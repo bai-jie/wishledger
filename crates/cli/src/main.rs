@@ -138,6 +138,8 @@ enum Sub {
         #[arg(default_value = "")]
         note: String,
     },
+    /// 内嵌的第三方程序的许可证
+    Licenses,
     /// 查看或设置询问 LLM 用的外部命令：llm -- 程序 参数 …
     Llm {
         /// 恢复默认（本机的 claude）
@@ -402,6 +404,10 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Serve => return serve(o),
         Sub::Agent(a) => return agent::run(o, a),
         Sub::Mcp(a) => return agent::mcp(o, a),
+        Sub::Licenses => {
+            let _ = writeln!(std::io::stdout(), "{}", wishledger_core::checker::LICENSES);
+            return Ok(());
+        }
         _ => args,
     };
     let now = (o.clock)();
@@ -409,7 +415,7 @@ fn run(args: Args) -> Result<(), String> {
     let _finish = Finish(&c);
     let guided = !args.json;
     let command = match args.command {
-        Sub::Serve | Sub::Agent(_) | Sub::Mcp(_) => unreachable!(),
+        Sub::Serve | Sub::Agent(_) | Sub::Mcp(_) | Sub::Licenses => unreachable!(),
         Sub::Approvals if guided && std::io::stdin().is_terminal() => {
             return prompt::answer_all(&c);
         }

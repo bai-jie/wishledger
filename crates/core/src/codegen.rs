@@ -103,6 +103,20 @@ pub fn typescript() -> String {
     declarations(&ts(&schema_of::<crate::runs::Context>(), 0))
 }
 
+/// 给一个应用的声明：设置的名字按它的清单写死。
+pub fn typescript_for(m: &Manifest) -> String {
+    let settings: String = m
+        .settings
+        .iter()
+        .map(|(k, s)| {
+            // 有默认值的，用户也可能清空
+            let need = if s.required { "" } else { "?" };
+            format!("    {}{need}: string;\n", Value::from(k.as_str()))
+        })
+        .collect();
+    declarations(&format!("{{\n  settings: {{\n{settings}  }};\n}}"))
+}
+
 fn declarations(context: &str) -> String {
     let mut out = String::from(
         "// 由 wishledger 生成，不要手改。应用的 actor 只能用这里声明的东西和标准 JavaScript 语法；\n\

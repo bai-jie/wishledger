@@ -551,6 +551,14 @@ fn examples(v: &[ExampleResult]) -> String {
         .join("\n")
 }
 
+fn unused(permissions: &[String]) -> String {
+    if permissions.is_empty() {
+        return String::new();
+    }
+    let p = esc(&permissions.join("、"));
+    format!("\n提示：清单里有这些权限，但代码没有用到，可以去掉：{p}")
+}
+
 fn rule(r: &Rule) -> String {
     let s = &r.spec;
     let outcome = match &s.outcome {
@@ -584,7 +592,16 @@ fn lines<T>(items: &[T], f: impl Fn(&T) -> String, empty: &str) -> String {
 pub fn response(r: &Response) -> String {
     match r {
         Response::Done => "好了".into(),
-        Response::Checked(c) => clean(&examples(&c.examples)),
+        Response::Checked(c) => {
+            let mut out = String::new();
+            for p in &c.problems {
+                let _ = writeln!(out, "代码有问题：{}", inline_or_block(p));
+            }
+            if c.problems.is_empty() {
+                out = examples(&c.examples);
+            }
+            clean(format!("{}{}", out.trim_end(), unused(&c.unused_permissions)).as_str())
+        }
         Response::Installed(i) => {
             let same = if i.review.needs_confirmation {
                 ""
@@ -592,8 +609,9 @@ pub fn response(r: &Response) -> String {
                 "（权限和正在用的版本相同，不用再确认）"
             };
             clean(&format!(
-                "已安装，还没有启用{same}\n{}",
-                examples(&i.examples)
+                "已安装，还没有启用{same}\n{}{}",
+                examples(&i.examples),
+                unused(&i.unused_permissions)
             ))
         }
         Response::Permissions(p) => permissions(p),

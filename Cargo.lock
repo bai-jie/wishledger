@@ -2470,6 +2470,7 @@ dependencies = [
  "getrandom 0.4.4",
  "jsonschema",
  "libc",
+ "miniz_oxide",
  "oxc_allocator",
  "oxc_codegen",
  "oxc_diagnostics",

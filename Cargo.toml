@@ -22,3 +22,5 @@ opt-level = 3
 # 运行应用、检查大块 JSON 时同理
 [profile.dev.package.rquickjs-sys]
 opt-level = 2
+[profile.dev.package.miniz_oxide]
+opt-level = 3

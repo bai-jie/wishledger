@@ -58,6 +58,7 @@ wl mcp ~/proj                     # 给别的 agent 用的 MCP server；要先�
 
 - `crates/core`：全部逻辑，入口 `System::execute(Command)`；`crates/cli`：命令行；`apps/`：样例应用。
 - 检查：`cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
+- 内嵌的 TypeScript 编译器在 `crates/core/vendor/typescript/`，来源、校验和、许可证见那里的 README。
 - 能力只在 `crates/core/src/capability.rs` 定义。改了之后运行 `UPDATE_GENERATED=1 cargo test -p wishledger-core generated`，更新 `apps/wishledger.d.ts`、`apps/schema.json` 和 `docs/capabilities.md` 的表格。
 
 ## 文档

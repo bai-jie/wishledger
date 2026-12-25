@@ -154,6 +154,7 @@ pub fn main() -> ! {
                     Work::StripTypes { name, source } => {
                         strip_types(&name, &source).map(|code| json!(code).to_string())
                     }
+                    Work::CheckTypes(c) => crate::checker::run(c, job.memory),
                 };
                 channel.lock().unwrap().write(match out {
                     // 已经是 JSON 文字，不再解析一遍

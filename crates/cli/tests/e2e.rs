@@ -1027,3 +1027,9 @@ fn stopping_the_server_ends_running_commands() {
     let t = e.ok(&["timeline"]);
     assert!(!t.contains("进行中") && t.contains("系统退出"), "{t}");
 }
+
+/// 内嵌的编译器的许可证能看到。
+#[test]
+fn licenses_are_available() {
+    assert!(Env::new().ok(&["licenses"]).contains("Apache License"));
+}

@@ -135,6 +135,8 @@ pub struct SystemOptions {
     /// 沙箱的帮手程序：main 开头认得 `sandbox::HELPER` 和 `os_sandbox::HELPER` 的可执行文件，
     /// 一般就是自己（`Helper::current`）。没有它就不能运行应用、检查例子和执行命令
     pub helper: Option<Helper>,
+    /// 检查应用时做类型检查（约 3 秒）。只有测试会关掉
+    pub check_types: bool,
 }
 
 impl SystemOptions {
@@ -148,6 +150,7 @@ impl SystemOptions {
             net: NetPolicy::default(),
             can_answer: false,
             helper: None,
+            check_types: true,
         }
     }
 }

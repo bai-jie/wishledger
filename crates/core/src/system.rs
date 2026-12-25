@@ -19,7 +19,7 @@ use crate::{
     broker::{Collector, PlanItem},
     builtin::{Cx, fs::FsActor},
     capability::{self, FsRestoreReply, ManualEvent, to_value},
-    codegen,
+    checker, codegen,
     command::*,
     core::{AppRow, Core, LoadedApp, Pending, SystemOptions, json_column},
     examples::{ExampleResult, run_examples},
@@ -197,7 +197,9 @@ impl System {
             Command::Check { package } => {
                 let r = c.check(&package, &|| c.closing_reason())?;
                 Response::Checked(CheckResult {
+                    problems: r.problems,
                     examples: r.examples,
+                    unused_permissions: r.unused_permissions,
                 })
             }
             Command::Install { package } => Response::Installed(c.install(*package)?),
@@ -377,6 +379,9 @@ impl System {
 pub(crate) struct Checked {
     /// 去掉类型的代码
     pub code: String,
+    pub problems: Vec<String>,
+    pub unused_permissions: Vec<String>,
+    /// 代码有问题时为空
     pub examples: Vec<ExampleResult>,
 }
 
@@ -409,7 +414,7 @@ impl Core {
         Ok((!out.is_empty()).then(|| out.join("；")))
     }
 
-    /// 检查应用包：清单、语法，都没有问题再跑例子。`stop` 要求停下时杀掉正在做的，返回错误。
+    /// 检查应用包：清单、语法、类型，都没有问题再跑例子。`stop` 要求停下时杀掉正在做的，返回错误。
     pub(crate) fn check(&self, p: &Package, stop: Stop) -> CommandResult<Checked> {
         p.validate().map_err(invalid)?;
         let actors = p.manifest.actors();
@@ -426,13 +431,26 @@ impl Core {
             let js = sandbox::strip_types(helper, name, source, &limits, stop).map_err(invalid)?;
             code.insert(name.clone(), js);
         }
+        let types = match self.options.check_types {
+            true => checker::check(helper, &p.manifest, &p.sources[&actors[0]], stop)
+                .map_err(invalid)?,
+            false => Default::default(),
+        };
         let code = code.remove(&actors[0]).unwrap_or_default();
-        let examples = self.try_examples(p, &code, stop);
+        let examples = match types.problems.is_empty() {
+            true => self.try_examples(p, &code, stop),
+            false => vec![],
+        };
         // 例子可能没有跑完
         if let Some(reason) = stop() {
             return Err(not_ready(reason));
         }
-        Ok(Checked { code, examples })
+        Ok(Checked {
+            code,
+            problems: types.problems,
+            unused_permissions: types.unused_permissions,
+            examples,
+        })
     }
 
     /// 用应用包里的例子跑一遍代码。
@@ -454,6 +472,9 @@ impl Core {
 
     /// 成为待启用版本；不确认任何东西。
     pub(crate) fn install_checked(&self, p: Package, c: Checked) -> CommandResult<InstallResult> {
+        if !c.problems.is_empty() {
+            return Err(invalid(format!("代码有问题：\n{}", c.problems.join("\n"))));
+        }
         let (code, examples) = (c.code, c.examples);
         if let Some(bad) = examples.iter().find(|e| !e.problems.is_empty()) {
             return Err(invalid(format!(
@@ -508,6 +529,7 @@ impl Core {
         })?;
         Ok(InstallResult {
             examples,
+            unused_permissions: c.unused_permissions,
             review: self.permissions(&id)?.0,
         })
     }

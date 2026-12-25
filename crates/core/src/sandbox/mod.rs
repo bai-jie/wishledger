@@ -32,6 +32,7 @@ use serde_json::Value;
 
 use crate::{
     bounds::{MAX_DEPTH, check_text, check_value},
+    checker::CheckJob,
     helper::Helper,
     text::clip,
     types::{Reply, RequestError},
@@ -129,6 +130,7 @@ enum Work {
         name: String,
         source: String,
     },
+    CheckTypes(CheckJob),
 }
 
 /// 子进程发来的一行。
@@ -217,6 +219,18 @@ impl Host for Nothing<'_> {
     fn cancelled(&self) -> Option<String> {
         (self.0)()
     }
+}
+
+/// 类型检查，见 checker。
+pub(crate) fn check_types(
+    helper: Option<&Helper>,
+    job: CheckJob,
+    limits: &SandboxLimits,
+    time: Duration,
+    stop: Stop,
+) -> Result<Value, String> {
+    let work = Work::CheckTypes(job);
+    exchange(helper, work, &Nothing(stop), &Budget::new(time), limits)
 }
 
 /// 去掉类型，得到可执行的 JS。
