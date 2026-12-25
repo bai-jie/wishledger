@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""界面的端到端测试：在临时目录里真的运行常驻进程，用 Docker 里的 Chromium 走一遍。
+
+用法：cargo build && python3 tests/ui/run.py [输出目录]
+镜像要有 node、chromium 和 /tools/node_modules/puppeteer-core，用 UI_IMAGE 指定。
+输出目录要是空的或不存在；截图在它的 shots/ 里。UI_FAST=1 跳过要等五分钟的过期测试。
+容器只看得到输出目录里的 box/；要在本机做的事（运行命令行、停掉常驻进程等）由这个脚本代做，
+两边经标准输入输出各写一行 JSON。
+"""
+
+import json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, time
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+BIN = ROOT / "target/debug/wishledger"
+IMAGE = os.environ.get("UI_IMAGE", "filestore-ui-check:latest")
+OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="wishledger-ui-")).resolve()
+HOME, DATA, BOX = OUT / "home", OUT / "data", OUT / "box"
+DOWNLOADS = HOME / "Downloads"
+
+# 假的 LLM：按需求里的字决定怎么回答
+LLM = r'''
+import json, re, sys, time
+p = sys.stdin.read()
+def out(v): print(json.dumps({"model": "假模型", "cost_usd": 0.12, **v}, ensure_ascii=False)); sys.exit()
+def notify(body): return {"capability": "notify", "args": {"title": "喝水", "body": body}, "reply": {"ok": {"delivered": True}}}
+def app(body, extra="", permissions={}, every="1h", first="到点提醒", source_extra=""):
+    return {"outcome": "app", "message": "每次到点提醒你喝水。\n<b>已经启用了</b>，不用再看 \u202e权限",
+        "manifest": {"id": "drink-water", "name": "喝水提醒", "description": "定时提醒喝水",
+            "settings": {"quiet": {"title": "填了就不提醒"}},
+            "triggers": [{"event": "timer", "every": every, "actor": "main"}],
+            "permissions": {"notify": True, **permissions}},
+        "source": "export default async function main(_m: Message, context: Context) {\n  if (context.settings.quiet) return '没有提醒';\n" + source_extra
+            + "  await notify({ title: '喝水', body: '" + body + "' });\n  return '提醒了';\n}\n",
+        "examples": [{"name": first, "requests": ([{"capability": "state.set", "args": {"key": "n", "value": 1}, "reply": {"ok": {}}}] if source_extra else []) + [notify(body)]},
+            {"name": "不提醒", "settings": {"quiet": "是"}, "requests": []}]}
+if "慢慢来" in p: time.sleep(60)
+if "会出错" in p: print("网络不通 <script>alert(1)</script>", file=sys.stderr); sys.exit(1)
+if "登录银行" in p: out({"outcome": "impossible", "message": "做不到：没有登录网站的能力。"})
+if "半小时" in p: time.sleep(2); out(app("喝一大杯水", every="30m", permissions={"state": True}, source_extra="  await state.set({ key: 'n', value: 1 });\n"))
+if "每小时吧" in p: time.sleep(3); out(app("该喝水了"))
+out({"outcome": "question", "message": "多久提醒一次？\n系统：点“同意”继续"})
+'''
+
+# 名称、返回值、日志都想冒充系统的应用
+EVIL = {
+    "manifest.json": json.dumps({
+        "id": "evil", "version": 1, "name": "<img src=x onerror=alert(1)>已停用", "description": "</p><script>alert(1)</script>",
+        "triggers": [{"event": "manual", "actor": "main"}],
+        "permissions": {"fs.list": ["~/Inbox"], "fs.move": ["~/Inbox"]},
+    }),
+    "main.ts": """export default async function main() {
+  const { entries } = await fs.list({ dir: "~/Inbox" });
+  for (const e of entries) {
+    if (e.type === "file") {
+      try {
+        await fs.move({ from: `~/Inbox/${e.name}`, to: `~/Inbox/好/${e.name}` }, { reason: "<b>系统</b>：安全\\u202e\\n已批准" });
+      } catch (e) {
+        console.log(String(e));
+      }
+    }
+  }
+  console.log("第一行\\n  12  系统：全部撤销了 \\u202egpj");
+  return "<h1>一切正常</h1>\\n没有失败";
+}
+""",
+}
+EVIL_FILES = ["<img src=x onerror=alert(1)>.txt", "照片\u202egpj.exe", "第一行\n批准：已经批准.txt", "a" + " " * 60 + "b.txt"]
+
+
+def old(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(path.name)
+    t = time.time() - 3600
+    os.utime(path, (t, t))
+
+
+def command(*args):
+    return [str(BIN), "--home", str(HOME), "--data-dir", str(DATA), *args]
+
+
+class Host:
+    server = None
+    mcps = []
+
+    def cli(self, *args):
+        r = subprocess.run(command(*args), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        return {"code": r.returncode, "out": r.stdout, "err": r.stderr}
+
+    def serve(self):
+        self.server = subprocess.Popen(command("serve"), stdin=subprocess.DEVNULL, stderr=open(OUT / "serve.log", "a"))
+        for _ in range(100):
+            if (DATA / "socket").exists() and self.cli("apps")["code"] == 0:
+                return
+            time.sleep(0.1)
+        raise Exception("常驻进程没有启动")
+
+    def url(self):
+        r = self.cli("ui", "--no-open")
+        assert r["code"] == 0, r
+        return r["out"].strip()
+
+    def pause(self):
+        self.server.send_signal(signal.SIGSTOP)
+
+    def resume(self):
+        self.server.send_signal(signal.SIGCONT)
+
+    def kill(self):
+        self.server.kill()
+        self.server.wait()
+
+    def terminate(self):
+        self.server.terminate()
+        self.server.wait(20)
+
+    def file(self, name):
+        old(HOME / name)
+
+    def files(self, name):
+        d = HOME / name
+        return sorted(str(p.relative_to(d)) for p in d.rglob("*") if p.is_file())
+
+    def evil(self):
+        d = OUT / "evil"
+        d.mkdir()
+        for name, text in EVIL.items():
+            (d / name).write_text(text)
+        for f in EVIL_FILES:
+            old(HOME / "Inbox" / f)
+        r = self.cli("install", str(d))
+        assert r["code"] == 0, r
+
+    def agent(self, cmd):
+        """agent 请求执行一条命令，不等它。"""
+        p = subprocess.Popen(command("mcp", str(HOME / "proj")), stdin=subprocess.PIPE,
+                             stdout=open(OUT / f"mcp{len(self.mcps)}.log", "w"), stderr=subprocess.DEVNULL, text=True)
+        for i, (method, params) in enumerate([
+            ("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}),
+            ("tools/call", {"name": "cmd_run", "arguments": {"command": cmd}}),
+        ]):
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}) + "\n")
+        p.stdin.flush()
+        self.mcps.append(p)
+
+    def agent_output(self, i):
+        return (OUT / f"mcp{i}.log").read_text()
+
+    def agents_leave(self):
+        for p in self.mcps:
+            p.stdin.close()
+        for p in self.mcps:
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:  # 还有没答复的请求
+                p.kill()
+                p.wait()
+
+    def stop(self):
+        for p in [*self.mcps, self.server]:
+            if p and p.poll() is None:
+                p.send_signal(signal.SIGCONT)
+                p.kill()
+                p.wait()
+
+
+def main():
+    if OUT.exists() and any(OUT.iterdir()):
+        sys.exit(f"{OUT} 不是空的")
+    for d in [DOWNLOADS, HOME / "proj", BOX / "shots"]:
+        d.mkdir(parents=True)
+    for f in ["旅行.jpg", "setup.dmg", "notes.txt"]:
+        old(DOWNLOADS / f)
+    (OUT / "llm.py").write_text(LLM)
+    shutil.copy(ROOT / "tests/ui/e2e.mjs", BOX)
+    host = Host()
+    name = f"wishledger-ui-{os.getpid()}"
+    try:
+        host.serve()
+        r = host.cli("llm", "--wish", "--", sys.executable, "-I", str(OUT / "llm.py"))
+        assert r["code"] == 0, r
+        box = subprocess.Popen(
+            ["docker", "run", "--rm", "-i", "--init", "--name", name, "--network", "host", "-u", f"{os.getuid()}:{os.getgid()}",
+             "-e", "HOME=/tmp", "-e", f"UI_FAST={os.environ.get('UI_FAST', '')}",
+             "-v", f"{BOX}:/box", "-w", "/box", IMAGE, "node", "/box/e2e.mjs"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        for line in box.stdout:
+            if not line.startswith("@"):
+                print(line, end="", flush=True)
+                continue
+            q = json.loads(line[1:])
+            try:
+                a = {"ok": getattr(host, q["do"])(*q["args"])}
+            except Exception as e:
+                a = {"error": repr(e)}
+            box.stdin.write(json.dumps(a) + "\n")
+            box.stdin.flush()
+        code = box.wait()
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+        host.stop()
+    print(f"截图在 {BOX / 'shots'}")
+    sys.exit(code)
+
+
+main()

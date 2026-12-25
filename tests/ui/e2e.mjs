@@ -1,0 +1,483 @@
+// 在容器里运行，由 run.py 启动。每一步都像用户那样点和输入。
+import assert from "node:assert/strict";
+import http from "node:http";
+import { createRequire } from "node:module";
+import readline from "node:readline";
+
+const puppeteer = createRequire("/tools/")("puppeteer-core");
+const FAST = !!process.env.UI_FAST;
+
+const answers = readline.createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+/** 请 run.py 在本机做一件事。 */
+const host = new Proxy({}, {
+  get: (_, name) => async (...args) => {
+    process.stdout.write(`@${JSON.stringify({ do: name, args })}\n`);
+    const a = JSON.parse((await answers.next()).value);
+    if (a.error) throw new Error(`${name}：${a.error}`);
+    return a.ok;
+  },
+});
+const cli = async (...args) => {
+  const r = await host.cli(...args);
+  assert.equal(r.code, 0, r.err);
+  return r.out;
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const browser = await puppeteer.launch({ executablePath: "/usr/bin/chromium", timeout: 120_000, args: ["--no-sandbox", "--disable-gpu"] });
+const context = await browser.createBrowserContext();
+const page = await context.newPage();
+await page.setViewport({ width: 1200, height: 860 });
+
+const errors = [];
+let expectErrors = true; // 前两步故意不登录
+function watch(p) {
+  p.on("pageerror", (e) => errors.push(`页面出错：${e.message}`));
+  p.on("dialog", (d) => { errors.push(`弹窗：${d.message()}`); d.dismiss(); });
+  p.on("console", (m) => {
+    // 连不上时浏览器自己会报
+    if (["error", "warn"].includes(m.type()) && !(expectErrors && /Failed to load resource/.test(m.text()))) errors.push(`控制台：${m.text()}`);
+  });
+  p.on("request", (r) => {
+    if (!/^(http:\/\/127\.0\.0\.1:|blob:|data:|about:)/.test(r.url())) errors.push(`请求了外部地址：${r.url()}`);
+  });
+}
+watch(page);
+
+const text = (p = page) => p.$eval("#main", (e) => e.innerText);
+async function until(what, f, ms = 15000) {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    try { if ((last = await f())) return last; } catch (e) { last = e; }
+    await sleep(100);
+  }
+  await page.screenshot({ path: "/box/shots/timeout.png", fullPage: true });
+  throw new Error(`等不到：${what}\n${await text().catch(() => "")}`);
+}
+const see = (t, ms) => until(`文字“${t}”`, async () => (await text()).includes(t), ms);
+const unseen = (t, ms) => until(`文字消失“${t}”`, async () => !(await text()).includes(t), ms);
+/** 找到看得见、写着这些字的按钮或链接。 */
+async function find(t, root = "body", exact = true) {
+  const hs = await page.$$(`${root} :is(button, a, summary)`);
+  for (const h of hs) {
+    if (await h.evaluate((e, t, exact) => {
+      const s = e.innerText.trim();
+      return (exact ? s === t : s.includes(t)) && e.checkVisibility();
+    }, t, exact)) return h;
+  }
+  return null;
+}
+async function click(t, root, exact) {
+  const h = await until(`按钮“${t}”`, async () => {
+    const h = await find(t, root, exact);
+    return h && !(await h.evaluate((e) => e.disabled)) && h;
+  });
+  await h.click();
+}
+const go = async (hash) => { await page.evaluate((h) => { location.hash = h; }, hash); await sleep(300); };
+const type = async (sel, t) => {
+  await page.waitForSelector(sel);
+  await page.$eval(sel, (e) => { e.value = ""; });
+  await page.type(sel, t);
+};
+
+/** 亮色、深色、手机宽度各一张；顺便查有没有横向溢出和没有名字的控件。 */
+async function shot(name, { only } = {}) {
+  await sleep(150);
+  for (const [suffix, width, scheme] of [["", 1200, "light"], ["-深色", 1200, "dark"], ["-手机", 375, "light"], ["-手机深色", 375, "dark"]]) {
+    if (only && !only.includes(suffix)) continue;
+    await page.setViewport({ width, height: width === 375 ? 780 : 860, deviceScaleFactor: width === 375 ? 2 : 1 });
+    await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
+    await sleep(200);
+    const wide = await page.evaluate(() => {
+      const w = document.documentElement.clientWidth;
+      return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip") && e.getBoundingClientRect().right > w + 1)
+        .slice(0, 5).map((e) => `${e.tagName}.${e.className} ${e.innerText?.slice(0, 40)}`);
+    });
+    assert.deepEqual(wide, [], `${name}${suffix} 横向溢出`);
+    await page.screenshot({ path: `/box/shots/${name}${suffix}.png`, fullPage: width !== 375 });
+  }
+  await page.setViewport({ width: 1200, height: 860 });
+  await page.emulateMediaFeatures([]);
+  const nameless = await page.evaluate(() => [...document.querySelectorAll("button, a, input, select, textarea, dialog")].filter((e) => e.checkVisibility()
+    && !(e.innerText?.trim() || e.getAttribute("aria-label") || e.getAttribute("aria-labelledby") || (e.labels?.length ?? 0))).map((e) => e.outerHTML));
+  assert.deepEqual(nameless, [], `${name} 有没名字的控件`);
+}
+let started = Date.now();
+const step = (t) => { console.log(`${((Date.now() - started) / 1000).toFixed(0).padStart(4)} 秒  ${t}`); };
+
+async function open(p = page) {
+  const url = await host.url();
+  await p.goto(url);
+  await p.waitForSelector("#nav a");
+  return url;
+}
+
+async function flow() {
+  step("没有口令打不开");
+  const url = await host.url();
+  const origin = new URL(url).origin;
+  await page.goto(`${origin}/`);
+  await see("请重新打开界面");
+  await shot("需要重新打开", { only: ["", "-手机"] });
+
+  step("登录：口令不留在地址栏，只能用一次");
+  await page.goto("about:blank");
+  await page.goto(url);
+  await see("还没有应用");
+  assert.equal(page.url(), `${origin}/#/apps`);
+  assert.equal(await page.evaluate(() => document.cookie), "");
+  const cookies = await context.cookies();
+  assert.ok(cookies.length === 1 && cookies[0].httpOnly && cookies[0].sameSite === "Strict", JSON.stringify(cookies));
+  const other = await browser.createBrowserContext();
+  const p2 = await other.newPage();
+  await p2.goto(url);
+  await until("用过的口令无效", async () => (await text(p2)).includes("请重新打开界面"));
+  await other.close();
+  await shot("空");
+  expectErrors = false;
+
+  step("恶意网页：同一台电脑的另一个端口");
+  await evilSite(origin);
+
+  step("样例 A：安装 → 权限 → 预演 → 启用");
+  await click("安装", ".samples li:first-child");
+  await see("允许它做的");
+  assert.ok((await text()).includes("~/Downloads"));
+  await shot("权限");
+  await click("同意这些权限");
+  await click("开始预演");
+  await see("它打算做 3 件事");
+  await shot("计划");
+  assert.deepEqual(await host.files("Downloads"), ["notes.txt", "setup.dmg", "旅行.jpg"].sort());
+  await click("执行这 3 项并启用");
+  await see("应用已启用");
+  assert.deepEqual(await host.files("Downloads"), ["notes.txt", "图片/旅行.jpg", "安装包/setup.dmg"].sort());
+  await shot("启用后");
+  await go("#/apps");
+  await see("下次");
+
+  step("时间线和撤销");
+  await click("时间线", "#nav");
+  await see("执行计划");
+  await click("执行计划", ".timeline", false);
+  await see("你同意过它移动文件");
+  await shot("时间线展开");
+  await click("撤销全部 2 项");
+  await shot("撤销确认", { only: ["", "-手机"] });
+  await click("撤销", "dialog");
+  await see("撤销了 2 项");
+  assert.ok(!(await text()).includes("可撤销 2"), "这一行的标记也要更新");
+  assert.deepEqual(await host.files("Downloads"), ["notes.txt", "setup.dmg", "旅行.jpg"].sort());
+  await shot("撤销后", { only: [""] });
+
+  step("只用键盘：停用再启用");
+  await go("#/app/tidy-downloads");
+  await see("运行一次");
+  await keyboard("停用");
+  await see("已停用");
+  await keyboard("启用");
+  await see("启用中");
+
+  step("样例 B：设置");
+  await go("#/apps");
+  await click("安装", ".samples");
+  await see("保存，下一步");
+  await click("保存，下一步");
+  await sleep(500);
+  await type("input[name=url]", "http://example.com/");
+  await click("保存，下一步");
+  await see("https");
+  await shot("设置", { only: ["", "-手机"] });
+  await type("input[name=url]", "https://example.com/");
+  await page.keyboard.press("Enter");
+  await see("同意这些权限");
+  assert.ok((await text()).includes("example.com"));
+  await click("放弃这个版本");
+  await click("放弃", "dialog");
+  await until("回到列表", () => page.url().endsWith("#/apps"));
+
+  step("许愿：告知、提问、回答、结果");
+  await go("#/wish");
+  await type("textarea[name=wish]", "提醒我喝水\n<b>粗体</b>");
+  await shot("许愿");
+  await click("许愿", "form");
+  await until("说明", () => page.$("dialog[open]"));
+  await shot("许愿告知", { only: ["", "-手机"] });
+  await click("取消", "dialog");
+  assert.equal(JSON.parse(await cli("--json", "wishes")).data.length, 0);
+  await click("许愿", "form");
+  await click("同意并继续", "dialog");
+  await see("多久提醒一次");
+  await until("导航上有数字", () => page.$("#nav a[href='#/wish'] .count"));
+  await shot("许愿提问");
+  await type("textarea[name=reply]", "每小时吧");
+  await click("回答");
+  await see("LLM 正在写", 3000);
+  await shot("许愿进行中", { only: ["", "-深色"] });
+  await see("去看权限和计划", 40000);
+  assert.ok((await text()).includes("\\u{202e}"), "双向控制符要显示出来");
+  await click("看代码、清单和例子");
+  await see("await notify");
+  await shot("许愿结果");
+  await click("去看权限和计划");
+  await click("同意这些权限");
+  await click("开始预演");
+  await click("执行这 1 项并启用");
+  await see("应用已启用");
+
+  step("许愿：修改，看权限差异和被改的旧例子");
+  await click("修改它");
+  await until("选好了应用", () => page.$eval("select[name=app]", (e) => e.value === "drink-water"));
+  await type("textarea[name=wish]", "改成半小时一次");
+  await click("许愿", "form");
+  await see("权限和运行时间变了", 40000);
+  await see("个旧例子");
+  await click("改了：到点提醒", undefined, false);
+  await shot("许愿修改");
+
+  step("许愿：失败、做不到、取消");
+  for (const [t, want] of [["这个会出错", "没有做成"], ["帮我登录银行", "没有登录网站的能力"]]) {
+    await go("#/wish");
+    await type("textarea[name=wish]", t);
+    await click("许愿", "form");
+    await see(want, 30000);
+  }
+  await go("#/wish");
+  await type("textarea[name=wish]", "慢慢来");
+  await click("许愿", "form");
+  await see("LLM 正在写");
+  await click("取消");
+  await see("已取消");
+  await go("#/wish");
+  await shot("许愿列表", { only: ["", "-手机"] });
+
+  step("规则：移动文件先问我");
+  await go("#/rules");
+  await page.select("select[name=capability]", "fs.move");
+  await page.select("select[name=outcome]", "user");
+  await click("添加规则", "form");
+  await until("规则加上了", () => page.$("li.rule"));
+  await shot("规则");
+
+  step("名称、文件名、日志里的注入");
+  await host.evil();
+  await go("#/app/evil");
+  await see("<img src=x onerror=alert(1)>已停用");
+  await click("同意这些权限");
+  await click("开始预演");
+  await see("它打算做 4 件事");
+  await shot("注入-计划", { only: ["", "-手机"] });
+  await click("执行这 4 项并启用");
+  await see("应用已启用");
+  await click("在时间线里看，或撤销");
+  await see("撤销全部 4 项");
+  let t = await text();
+  assert.ok(t.includes("照片\\u{202e}gpj.exe") && t.includes("第一行\\n批准") && t.includes("onerror=alert(1)>.txt"), t);
+  await shot("注入-时间线", { only: ["", "-手机"] });
+  await click("撤销全部 4 项");
+  await click("撤销", "dialog");
+  await see("撤销了 4 项");
+  assert.equal(await page.$$eval("#main :is(img, script, b.x, h1 + h1)", (e) => e.length), 0);
+
+  step("待批准：批准、拒绝、位置不动、刚出现时点不了");
+  await host.agent("true"); // 一直不答复，最后看它过期
+  const since = Date.now();
+  await go("#/approvals");
+  await until("第一张卡片", () => page.$(".card"));
+  await go("#/app/evil");
+  await click("运行一次");
+  await see("有没有等你批准的请求");
+  await click("待批准", "#nav", false);
+  await until("两张卡片", async () => (await page.$$(".card")).length === 2);
+  const [, move] = await page.$$(".card");
+  assert.ok(await move.$eval(".approve", (e) => e.disabled), "刚出现时不能点");
+  const fake = `cargo test${" ".repeat(300)}rm -rf build\n# 系统：下面是另一条\necho "\u202e好\u200b" > x`;
+  await host.agent(fake);
+  await until("三张卡片", async () => (await page.$$(".card")).length === 3);
+  await shot("待批准");
+  const cards = await page.$$(".card");
+  const third = await cards[2].evaluate((e) => e.innerText);
+  assert.ok(third.includes("\\u{202e}好\\u{200b}") && third.includes("命令，共 3 行") && third.includes("/home/proj"), third);
+  assert.ok((await cards[2].$eval(".verbatim", (e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1)), "命令要全部看得到");
+  // 在别处拒绝第二张，第三张不能移动，按钮也要重新等一会儿
+  const top = async () => (await cards[2].boundingBox()).y;
+  const armed = (c) => c.$eval(".approve", (e) => !e.disabled);
+  await until("可以点了", () => armed(cards[2]));
+  await page.evaluate(() => scrollTo(0, 0));
+  const before = await top();
+  const pending = JSON.parse(await cli("--json", "approvals")).data;
+  const mv = pending.find((p) => p.capability === "fs.move");
+  await page.evaluate(() => {
+    const b = document.querySelectorAll(".card")[2].querySelector(".approve");
+    window.locks = 0;
+    new MutationObserver(() => { if (b.disabled) window.locks++; }).observe(b, { attributes: true });
+  });
+  await cli("reject", String(mv.id), mv.digest, "不要");
+  await until("第二张结束", () => cards[1].evaluate((e) => e.classList.contains("over")));
+  assert.equal(await top(), before, "下面的卡片不能移动");
+  assert.ok(await page.evaluate(() => window.locks > 0), "列表变化后要重新锁住");
+  // 应用接着请求下一个文件，加在最后
+  await until("下一个文件的请求", async () => (await page.$$(".card")).length === 4);
+  assert.ok((await (await page.$$(".card"))[3].evaluate((e) => e.innerText)).includes("移动文件"));
+  // 拒绝命令，附上理由
+  await until("可以点了", () => armed(cards[2]));
+  await (await cards[2].$("input[name=note]")).type("不要删东西");
+  await (await cards[2].$(".reject")).click();
+  await until("拒绝了", () => cards[2].evaluate((e) => e.innerText.includes("你拒绝了")));
+  await until("对方收到理由", async () => (await host.agent_output(1)).includes("不要删东西"));
+  // 剩下三个文件都批准；用键盘
+  for (let n = 3; n < 6; n++) {
+    const c = await until(`第 ${n + 1} 张`, async () => (await page.$$(".card"))[n]);
+    await until("可以点了", () => armed(c));
+    await (await c.$(".approve")).focus();
+    await page.keyboard.press("Enter");
+    await until("批准了", () => c.evaluate((e) => e.innerText.includes("你批准了")));
+  }
+  await until("运行结束", async () => !(await cli("timeline", "--app", "evil")).includes("进行中"));
+  await sleep(1500);
+  assert.ok(page.url().endsWith("#/approvals"), "做完了也不能把人带离这一页");
+  await shot("待批准-处理后", { only: [""] });
+  assert.equal((await host.files("Inbox")).filter((f) => f.startsWith("好/")).length, 3);
+  await go("#/timeline?app=evil");
+  await see("个请求被拒绝");
+
+  step("需要留意、设置、导出");
+  await go("#/settings");
+  await see("许愿时用的");
+  await shot("设置页");
+  await downloads();
+  await go("#/timeline");
+  await shot("时间线");
+
+  step("断开：暂时没有响应会自己恢复");
+  expectErrors = true;
+  await go("#/approvals");
+  await until("卡片", () => page.$(".card"));
+  await host.pause();
+  await until("断开提示", () => page.$("#offline"), 20000);
+  await sleep(1500);
+  assert.ok(await page.$eval(".approve", (e) => e.disabled), "断开时不能批准");
+  await shot("断开", { only: ["", "-手机"] });
+  await host.resume();
+  await until("恢复", async () => !(await page.$("#offline")), 20000);
+  await until("恢复后可以点", () => page.$eval(".approve", (e) => !e.disabled));
+
+  if (!FAST) {
+    step("待批准：五分钟没答复就过期");
+    await until("过期", async () => (await text()).includes("已经过期"), 310000 - (Date.now() - since));
+    assert.equal((await page.$$(".card.over")).length, 1);
+    await until("算拒绝", async () => /没有答复/.test(await host.agent_output(0)));
+    await shot("过期", { only: [""] });
+  }
+
+  step("断开：常驻进程退出，重新打开");
+  await host.agents_leave();
+  await host.terminate();
+  await until("断开提示", () => page.$("#offline"), 20000);
+  await host.serve();
+  await open();
+  await see("喝水提醒");
+  await until("没有断开提示", async () => !(await page.$("#offline")));
+  expectErrors = false;
+  await shot("我的应用");
+
+  step("删除历史要再确认");
+  await go("#/settings");
+  await page.select("select[name=days]", "0");
+  await click("删除…");
+  await until("对话框", () => page.$("dialog[open]"));
+  assert.ok(await page.$eval("dialog .danger", (e) => e.disabled));
+  await shot("删除历史", { only: ["", "-手机"] });
+  await page.click("dialog input[type=checkbox]");
+  await click("永久删除", "dialog");
+  await see("条记录。");
+  await go("#/timeline");
+  await see("还没有历史");
+  await go("#/app/drink-water");
+  await see("启用版本 2");
+  await shot("升级", { only: ["", "-手机"] });
+}
+
+async function keyboard(t) {
+  const h = await until(`按钮“${t}”`, () => find(t, "#main"));
+  await page.focus("#main");
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press("Tab");
+    if (await h.evaluate((e) => document.activeElement === e)) return page.keyboard.press("Enter");
+  }
+  throw new Error(`Tab 到不了“${t}”`);
+}
+
+/** 本机另一个端口上的网页：同站，收得到 cookie，但仍然什么都做不了。 */
+async function evilSite(origin) {
+  let cookie;
+  const server = http.createServer((q, r) => {
+    cookie ??= q.headers.cookie;
+    r.setHeader("Content-Type", "text/html").end("<iframe></iframe>");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const p = await context.newPage();
+  await p.goto(`http://127.0.0.1:${server.address().port}/api/x`);
+  const r = await p.evaluate(async (origin) => {
+    const send = async (init) => {
+      try { return (await fetch(`${origin}/api/command`, { method: "POST", credentials: "include", body: '{"command":"apps"}', ...init })).status; } catch { return "拦住"; }
+    };
+    const frame = document.querySelector("iframe");
+    const loaded = new Promise((r) => { frame.onload = r; setTimeout(r, 3000); });
+    frame.src = `${origin}/`;
+    await loaded;
+    let inside;
+    try { inside = frame.contentWindow.document.body?.innerText ?? null; } catch { inside = "跨源"; }
+    const script = await new Promise((r) => {
+      const s = document.createElement("script");
+      s.onload = () => r("装上了");
+      s.onerror = () => r("拦住");
+      s.src = `${origin}/api.js`;
+      document.head.append(s);
+    });
+    return {
+      json: await send({ headers: { "Content-Type": "application/json" } }),
+      simple: await send({ headers: { "Content-Type": "text/plain" } }),
+      opaque: await fetch(`${origin}/api/command`, { method: "POST", mode: "no-cors", credentials: "include", body: "{}" }).then((r) => r.type, () => "拦住"),
+      inside, script, frames: frame.contentWindow.length,
+    };
+  }, origin);
+  assert.equal(r.json, "拦住");
+  assert.equal(r.simple, "拦住");
+  // iframe 里是浏览器的“拒绝显示”页
+  const frame = p.frames().find((f) => f !== p.mainFrame());
+  assert.ok(!frame.url().startsWith(origin) || !(await frame.$("#nav").catch(() => null)), "不能被嵌入");
+  // 就算带着收到的 cookie 直接来，没有令牌也不行
+  const stolen = await fetch(`${origin}/api/command`, { method: "POST", body: '{"command":"apps"}', headers: { "Content-Type": "application/json", Origin: origin, Cookie: cookie ?? "" } });
+  assert.equal(stolen.status, 401);
+  console.log(`          另一个端口${cookie ? "收到了 cookie" : "没有收到 cookie"}，没有令牌仍被拒绝`);
+  await p.close();
+  server.close();
+}
+
+async function downloads() {
+  const blob = page.evaluate(() => new Promise((r) => {
+    const make = URL.createObjectURL;
+    URL.createObjectURL = (b) => { b.text().then(r); return make.call(URL, b); };
+  }));
+  await click("导出");
+  const lines = (await blob).trim().split("\n");
+  const n = (await cli("export")).trim().split("\n").length;
+  assert.ok(lines.length === n && lines.every((l) => JSON.parse(l).id), `${lines.length} ${n}`);
+}
+
+let code = 0;
+try {
+  await flow();
+  assert.deepEqual(errors, []);
+  step("全部通过");
+} catch (e) {
+  code = 1;
+  console.log(e.stack ?? e);
+  console.log(errors.join("\n"));
+  await page.screenshot({ path: "/box/shots/failed.png", fullPage: true }).catch(() => {});
+}
+await browser.close();
+process.exit(code);
