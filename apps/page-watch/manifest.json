@@ -1,0 +1,19 @@
+{
+  "id": "page-watch",
+  "version": 1,
+  "name": "网页更新提醒",
+  "description": "定期读一个网页，关心的那部分文字变了就通知",
+  "settings": {
+    "url": { "title": "网址", "type": "url", "required": true },
+    "from": { "title": "从哪段文字开始", "description": "页面上看得到的一段文字；不填则从开头。只比较这之后的部分" },
+    "to": { "title": "到哪段文字为止", "description": "不填则到结尾。页面有广告、时间等会变的内容时，用这两项圈出关心的部分" }
+  },
+  "triggers": [
+    { "event": "timer", "every": "1h", "if_missed": "run_once", "actor": "main" }
+  ],
+  "permissions": {
+    "net.get": [{ "setting": "url" }],
+    "state": true,
+    "notify": true
+  }
+}

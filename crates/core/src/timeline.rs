@@ -1,0 +1,621 @@
+//! 时间线：由账本整理出给用户看的历史。
+
+use std::collections::BTreeMap;
+
+use rusqlite::params;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{
+    approver::Asked,
+    capability::{self, Effect},
+    core::Core,
+    ledger::{DbResult, Record, RecordType, field, has_field},
+    runs::{RunKind, RunStatus},
+    text::clip,
+};
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationStatus {
+    Succeeded,
+    /// 预演：没有执行
+    Previewed,
+    Denied,
+    Failed,
+    /// 崩溃后核对：没有执行，或只读操作被中断
+    NotExecuted,
+    Unknown,
+    InProgress,
+}
+
+/// 一个请求从头到尾的情况。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct Operation {
+    pub request_id: i64,
+    pub run_id: i64,
+    pub time: i64,
+    pub app_id: String,
+    pub capability: String,
+    pub args: Value,
+    /// 请求方说的原因，仅供参考
+    pub reason: Option<String>,
+    pub summary: String,
+    pub status: OperationStatus,
+    /// 决定的依据
+    pub basis: Option<String>,
+    /// 询问过谁、对方的答复；LLM 的理由是解读，不是事实
+    #[serde(default)]
+    pub asked: Vec<Asked>,
+    pub error: Option<String>,
+    pub reply: Option<Value>,
+    /// 太大没有放进来的部分，如 "args"、"reply.diff"；导出账本时可以看到
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omitted: Vec<String>,
+    /// 可以撤销，且还没撤销
+    pub undoable: bool,
+    /// 由哪个请求撤销了
+    pub undone_by: Option<i64>,
+    /// 这是对哪个请求的撤销
+    pub undo_of: Option<i64>,
+    /// “开始”记录的编号，撤销所需的信息在里面
+    #[serde(skip)]
+    pub start: Option<i64>,
+}
+
+impl Operation {
+    pub fn changes(&self) -> bool {
+        self.status == OperationStatus::Succeeded
+            && capability::find(&self.capability).is_some_and(|c| c.effect == Effect::Mutating)
+    }
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Flag {
+    /// 运行失败
+    Failed,
+    /// 有请求被拒绝
+    Denied,
+    /// 有请求失败
+    RequestFailed,
+    /// 有操作核对不出是否已执行
+    Unknown,
+    Paused,
+    /// 第一次出现的行为
+    FirstSeen,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryKind {
+    Run,
+    Preview,
+    Plan,
+    Undo,
+    /// 没有启动运行的事：错过定时、暂停等
+    Notice,
+}
+
+/// 时间线的一行。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct TimelineEntry {
+    pub kind: EntryKind,
+    /// 展开用；合并显示时是最近一次
+    pub run_id: Option<i64>,
+    pub time: i64,
+    pub app_id: String,
+    pub app_name: String,
+    pub app_version: Option<u32>,
+    /// 应哪个应用的请求而运行
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_by: Option<String>,
+    /// 由记录得出的事实
+    pub summary: String,
+    /// 应用自己的说法，仅供参考
+    pub app_says: Option<String>,
+    pub error: Option<String>,
+    pub flags: Vec<Flag>,
+    /// 还能撤销的操作数
+    pub undoable: usize,
+    pub undone: usize,
+    /// 合并了几次没有变化的运行
+    pub merged: usize,
+    /// 读取网页的次数，含合并进来的运行
+    #[serde(default)]
+    pub net_reads: usize,
+    /// 读了哪些网址；不同的运行不合并
+    #[serde(skip)]
+    urls: Vec<String>,
+    pub in_progress: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct RunDetail {
+    pub entry: TimelineEntry,
+    /// 由什么引起
+    pub cause: String,
+    /// 含它请求其他应用引起的操作
+    pub operations: Vec<Operation>,
+    pub logs: Option<String>,
+}
+
+fn text(v: &Value) -> Option<String> {
+    v.as_str().map(str::to_string)
+}
+
+/// 展开时，一次运行里分开存的回复最多取回多少字节，单个多大以内才取。
+const DETAIL_BYTES: u64 = 2 << 20;
+const DETAIL_PART: u64 = 96 << 10;
+
+impl Core {
+    /// 一次运行，以及它的请求引起的其他应用的运行。
+    fn run_tree(&self, run: i64) -> DbResult<Vec<i64>> {
+        self.store.tx(|tx| {
+            tx.prepare_cached(
+                "WITH RECURSIVE tree(id) AS (
+                   SELECT ?1 UNION
+                   SELECT s.id FROM tree
+                     JOIN records q ON q.run_id = tree.id AND q.type = 'request'
+                     JOIN records s ON s.parent_id = q.id AND s.type = 'run_start')
+                 SELECT id FROM tree ORDER BY id",
+            )?
+            .query_map([run], |r| r.get(0))?
+            .collect()
+        })
+    }
+
+    pub fn operations(&self, run: i64) -> DbResult<Vec<Operation>> {
+        self.operations_with(run, 0)
+    }
+
+    /// `room`：分开存的回复最多取回多少字节。
+    fn operations_with(&self, run: i64, mut room: u64) -> DbResult<Vec<Operation>> {
+        let mut ops: BTreeMap<i64, Operation> = BTreeMap::new();
+        for id in self.run_tree(run)? {
+            for r in self
+                .store
+                .records("run_id = ?1 AND request_id IS NOT NULL ORDER BY id", [id])?
+            {
+                self.collect(&mut ops, r, &mut room);
+            }
+        }
+        let undone: Vec<(i64, i64)> = self.store.tx(|tx| {
+            tx.prepare_cached(&format!(
+                "SELECT {}, q.id FROM records s
+                 JOIN records q ON q.run_id = s.id AND q.type = 'request'
+                 WHERE s.type = 'run_start' AND {} = ?1
+                 AND EXISTS(SELECT 1 FROM records r WHERE r.request_id = q.id AND (
+                   (r.type = 'reply' AND {}) OR
+                   (r.type = 'reconcile' AND {} = 'succeeded')))",
+                field("q", "$.undo_of"),
+                field("s", "$.undo_of_run"),
+                has_field("r", "$.reply.ok"),
+                field("r", "$.status"),
+            ))?
+            .query_map([run], |r| {
+                Ok((r.get::<_, Option<i64>>(0)?.unwrap_or_default(), r.get(1)?))
+            })?
+            .collect()
+        })?;
+        for (of, by) in undone {
+            if let Some(o) = ops.get_mut(&of) {
+                o.undone_by = Some(by);
+            }
+        }
+        let mut ops: Vec<_> = ops.into_values().collect();
+        for o in &mut ops {
+            o.undoable = o.changes()
+                && o.undone_by.is_none()
+                && o.undo_of.is_none()
+                && capability::find(&o.capability).is_some_and(|c| c.undoable);
+        }
+        Ok(ops)
+    }
+
+    fn entry(&self, start: &Record, room: u64) -> DbResult<(TimelineEntry, Vec<Operation>)> {
+        let ops = self.operations_with(start.id, room)?;
+        let end = self
+            .store
+            .records("run_id = ?1 AND type = 'run_end' LIMIT 1", [start.id])?
+            .pop();
+        let kind: RunKind =
+            serde_json::from_value(start.body["kind"].clone()).unwrap_or(RunKind::Event);
+        let status: Option<RunStatus> = end
+            .as_ref()
+            .and_then(|e| serde_json::from_value(e.body["status"].clone()).ok());
+        let mut flags = vec![];
+        if matches!(status, Some(RunStatus::Failed | RunStatus::Interrupted)) {
+            flags.push(Flag::Failed);
+        }
+        for (s, f) in [
+            (OperationStatus::Denied, Flag::Denied),
+            (OperationStatus::Failed, Flag::RequestFailed),
+            (OperationStatus::Unknown, Flag::Unknown),
+        ] {
+            if ops.iter().any(|o| o.status == s) {
+                flags.push(f);
+            }
+        }
+        if self.first_seen(start.id)? {
+            flags.push(Flag::FirstSeen);
+        }
+        if start.damaged.is_some() {
+            flags.push(Flag::Unknown);
+        }
+        let body = &start.body;
+        // 分开存的也取回来，已清理的就说已清理
+        let part = |at: &str| -> Option<Value> {
+            let e = end.as_ref()?;
+            let v = self.store.resolve(e, at);
+            Some(v.unwrap_or_else(|e| format!("（{}）", e.message).into())).filter(|v| !v.is_null())
+        };
+        let requested_by = match (kind, start.parent_id) {
+            (RunKind::Request, Some(p)) => {
+                self.store.record(p)?.and_then(|r| text(&r.body["app_id"]))
+            }
+            _ => None,
+        };
+        let mut urls: Vec<String> = ops
+            .iter()
+            .filter(|o| o.capability == "net.get" && o.status == OperationStatus::Succeeded)
+            .map(|o| o.args["url"].as_str().unwrap_or("?").to_string())
+            .collect();
+        urls.sort();
+        let entry = TimelineEntry {
+            kind: match kind {
+                RunKind::Event | RunKind::Request => EntryKind::Run,
+                RunKind::Preview => EntryKind::Preview,
+                RunKind::Plan => EntryKind::Plan,
+                RunKind::Undo => EntryKind::Undo,
+            },
+            run_id: Some(start.id),
+            time: start.time,
+            app_id: text(&body["app_id"]).unwrap_or_default(),
+            app_name: text(&body["app_name"]).unwrap_or_default(),
+            app_version: body["app_version"].as_u64().map(|v| v as u32),
+            requested_by,
+            summary: match &start.damaged {
+                Some(_) => "这次运行的记录已损坏，读不出内容".into(),
+                None => summarize(kind, &ops, end.is_none()),
+            },
+            app_says: part("/result").map(|v| match v {
+                Value::String(s) => clip(&s, 300),
+                v => clip(&v.to_string(), 300),
+            }),
+            error: part("/error")
+                .and_then(|v| text(&v))
+                .map(|e| clip(&e, 4000)),
+            flags,
+            undoable: ops.iter().filter(|o| o.undoable).count(),
+            undone: ops.iter().filter(|o| o.undone_by.is_some()).count(),
+            merged: 1,
+            net_reads: urls.len(),
+            urls,
+            in_progress: end.is_none(),
+        };
+        Ok((entry, ops))
+    }
+
+    fn first_seen(&self, run: i64) -> DbResult<bool> {
+        for id in self.run_tree(run)? {
+            let n: i64 = self.store.tx(|tx| {
+                tx.prepare_cached("SELECT COUNT(*) FROM seen_behaviors WHERE run_id = ?1")?
+                    .query_row([id], |r| r.get(0))
+            })?;
+            if n > 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 新的在前。`attention_first`：失败、被拒绝、第一次出现的行为排在前面。
+    pub fn timeline(
+        &self,
+        app: Option<&str>,
+        before: Option<i64>,
+        limit: usize,
+        attention_first: bool,
+    ) -> DbResult<Vec<TimelineEntry>> {
+        let mut out: Vec<TimelineEntry> = vec![];
+        let mut cursor = before.unwrap_or(i64::MAX);
+        // 无变化的会合并，所以多读一些；总量有上限
+        for _ in 0..20 {
+            // 应别的应用请求的运行平时算在对方那一行里；只看一个应用时单独列出
+            let batch = self.store.records(
+                &format!(
+                    "type IN ('run_start', 'skip', 'pause') AND id < ?1
+                     AND (?2 IS NULL OR {} = ?2)
+                     AND (?2 IS NOT NULL OR COALESCE({}, '') <> 'request')
+                     ORDER BY id DESC LIMIT 100",
+                    field("records", "$.app_id"),
+                    field("records", "$.kind"),
+                ),
+                params![cursor, app],
+            )?;
+            let done = batch.len() < 100;
+            for r in batch {
+                cursor = r.id;
+                let e = if r.kind == RecordType::RunStart {
+                    self.entry(&r, 0)?.0
+                } else {
+                    notice(&r)
+                };
+                let quiet = is_quiet(&e);
+                // 同一个应用两次有内容的运行之间，没有变化的合成一行
+                let last = out.iter().rposition(|o| o.app_id == e.app_id);
+                match last {
+                    Some(i) if quiet && is_quiet(&out[i]) && out[i].urls == e.urls => {
+                        out[i].merged += 1;
+                        out[i].net_reads += e.net_reads;
+                    }
+                    _ if out.len() >= limit => return Ok(sorted(out, attention_first)),
+                    _ => out.push(e),
+                }
+            }
+            if done {
+                break;
+            }
+        }
+        Ok(sorted(out, attention_first))
+    }
+
+    pub fn run_detail(&self, run: i64) -> DbResult<Option<RunDetail>> {
+        let Some(start) = self
+            .store
+            .record(run)?
+            .filter(|r| r.kind == RecordType::RunStart)
+        else {
+            return Ok(None);
+        };
+        let (entry, operations) = self.entry(&start, DETAIL_BYTES)?;
+        let cause = match start
+            .parent_id
+            .map(|p| self.store.record(p))
+            .transpose()?
+            .flatten()
+        {
+            Some(p) if p.kind == RecordType::Event => {
+                let payload = &p.body["payload"];
+                match p.body["type"].as_str().unwrap_or_default() {
+                    "timer" => match payload["missed"].as_u64().unwrap_or(0) {
+                        0 => "定时".into(),
+                        n => format!("定时（之前错过 {n} 次，补这一次）"),
+                    },
+                    "manual" => "手动触发".into(),
+                    t => format!(
+                        "事件 {t}（来自 {}）",
+                        p.body["source"].as_str().unwrap_or("?")
+                    ),
+                }
+            }
+            Some(p) if p.kind == RecordType::Request => {
+                format!("{} 的请求", p.body["app_id"].as_str().unwrap_or("?"))
+            }
+            Some(_) => "用户的命令".into(),
+            None => "原因记录已删除".into(),
+        };
+        let logs = self
+            .store
+            .records("run_id = ?1 AND type = 'run_end' LIMIT 1", [run])?
+            .pop()
+            .and_then(|e| self.store.resolve(&e, "/logs").ok())
+            .and_then(|l| text(&l));
+        Ok(Some(RunDetail {
+            entry,
+            cause,
+            operations,
+            logs,
+        }))
+    }
+}
+
+fn is_quiet(e: &TimelineEntry) -> bool {
+    matches!(e.kind, EntryKind::Run)
+        && !e.in_progress
+        && e.summary.starts_with(NO_CHANGE)
+        && e.flags.is_empty()
+}
+
+fn sorted(mut v: Vec<TimelineEntry>, attention_first: bool) -> Vec<TimelineEntry> {
+    if attention_first {
+        v.sort_by_key(|e| e.flags.is_empty()); // 稳定排序，组内仍按时间
+    }
+    v
+}
+
+const NO_CHANGE: &str = "没有变化";
+
+fn notice(r: &Record) -> TimelineEntry {
+    let app = text(&r.body["app_id"]).unwrap_or_default();
+    let reason = text(&r.body["reason"]).unwrap_or_default();
+    let paused = r.kind == RecordType::Pause;
+    TimelineEntry {
+        kind: EntryKind::Notice,
+        run_id: None,
+        time: r.time,
+        app_name: app.clone(),
+        app_id: app,
+        app_version: None,
+        requested_by: None,
+        summary: if paused {
+            format!("系统暂停了这个应用：{reason}")
+        } else {
+            format!("没有运行：{reason}")
+        },
+        app_says: None,
+        error: None,
+        flags: if paused { vec![Flag::Paused] } else { vec![] },
+        undoable: 0,
+        undone: 0,
+        merged: 1,
+        net_reads: 0,
+        urls: vec![],
+        in_progress: false,
+    }
+}
+
+fn summarize(kind: RunKind, ops: &[Operation], running: bool) -> String {
+    let count = |f: &dyn Fn(&&Operation) -> bool| ops.iter().filter(f).count();
+    let mut parts = vec![];
+    let previewed = count(&|o| o.status == OperationStatus::Previewed);
+    if kind == RunKind::Preview {
+        parts.push(format!("预演：打算做 {previewed} 件事"));
+    }
+    for c in capability::CAPABILITIES {
+        let n = count(&|o| o.capability == c.name && o.changes());
+        if n > 0 {
+            let done = c.done.replace("{n}", &n.to_string());
+            parts.push(if kind == RunKind::Undo {
+                format!("撤销：{done}")
+            } else {
+                done
+            });
+        }
+    }
+    let changed = !parts.is_empty();
+    for (s, t) in [
+        (OperationStatus::Denied, "个请求被拒绝"),
+        (OperationStatus::Failed, "个请求失败"),
+        (OperationStatus::Unknown, "个操作结果未知"),
+    ] {
+        let n = count(&|o| o.status == s);
+        if n > 0 {
+            parts.push(format!("{n} {t}"));
+        }
+    }
+    // 不算变化，但网址参数能把数据带出去，要看得到
+    let reads = count(&|o| o.capability == "net.get" && o.status == OperationStatus::Succeeded);
+    if reads > 0 {
+        parts.push(format!("读取网页 {reads} 次"));
+    }
+    if running {
+        parts.push("进行中".into());
+    } else if !changed {
+        parts.insert(0, NO_CHANGE.into());
+    }
+    parts.join("，")
+}
+
+impl Core {
+    fn collect(&self, ops: &mut BTreeMap<i64, Operation>, r: Record, room: &mut u64) {
+        let id = r.request_id.unwrap_or_default();
+        if r.kind == RecordType::Request {
+            let b = &r.body;
+            let capability = text(&b["capability"]).unwrap_or_default();
+            let bad = b["bad_args"].as_str();
+            let summary = match (&r.damaged, bad) {
+                (Some(_), _) => "记录已损坏，读不出内容".into(),
+                (_, Some(a)) => format!("{capability} {a}"),
+                _ => format!("{capability} {}", clip(&b["args"].to_string(), 500)),
+            };
+            ops.insert(
+                id,
+                Operation {
+                    request_id: id,
+                    run_id: r.run_id.unwrap_or_default(),
+                    time: r.time,
+                    app_id: text(&b["app_id"]).unwrap_or_default(),
+                    args: b["args"].clone(),
+                    reason: text(&b["reason"]),
+                    summary,
+                    capability,
+                    status: OperationStatus::InProgress,
+                    basis: None,
+                    asked: vec![],
+                    error: None,
+                    reply: None,
+                    omitted: r.refs.keys().map(|k| dotted(k)).collect(),
+                    undoable: false,
+                    undone_by: None,
+                    undo_of: b["undo_of"].as_i64(),
+                    start: None,
+                },
+            );
+            return;
+        }
+        let Some(o) = ops.get_mut(&id) else { return };
+        if r.damaged.is_some() {
+            if matches!(r.kind, RecordType::Reply | RecordType::Reconcile) {
+                o.status = OperationStatus::Unknown;
+                o.error = Some("记录已损坏，读不出结果".into());
+            }
+            return;
+        }
+        let b = &r.body;
+        match r.kind {
+            RecordType::Decision => {
+                // 重定向会有第二个决定；说明以第一个为准，依据以最后一个为准
+                if o.basis.is_none()
+                    && let Ok(s) = self.store.resolve(&r, "/summary")
+                    && let Some(s) = text(&s)
+                {
+                    o.summary = s;
+                }
+                o.basis = text(&b["basis"]["text"]);
+                let asked = self.store.resolve(&r, "/asked").unwrap_or_default();
+                o.asked = serde_json::from_value(asked).unwrap_or_default();
+            }
+            RecordType::Start => o.start = Some(r.id),
+            RecordType::Reply => {
+                let error = b["reply"].get("error").map(|e| {
+                    let m = self.store.resolve(&r, "/reply/error/message");
+                    (e["code"] == "denied", m.ok().and_then(|m| text(&m)))
+                });
+                o.status = match error {
+                    Some((denied, m)) => {
+                        o.error = Some(m.unwrap_or_default());
+                        if denied {
+                            OperationStatus::Denied
+                        } else {
+                            OperationStatus::Failed
+                        }
+                    }
+                    None if b["preview"] == true => OperationStatus::Previewed,
+                    None => OperationStatus::Succeeded,
+                };
+                self.take_reply(o, &r, room);
+            }
+            RecordType::Reconcile => {
+                o.error = text(&b["note"]);
+                self.take_reply(o, &r, room);
+                o.status = match b["status"].as_str() {
+                    Some("succeeded") => OperationStatus::Succeeded,
+                    Some("not_executed" | "interrupted") => OperationStatus::NotExecuted,
+                    _ => OperationStatus::Unknown,
+                };
+            }
+            _ => {}
+        }
+    }
+
+    /// 取出回复；分开存的部分，太大或放不下的只列出名字。
+    fn take_reply(&self, o: &mut Operation, r: &Record, room: &mut u64) {
+        let mut body = r.body.clone();
+        for (at, c) in &r.refs {
+            if c.size <= DETAIL_PART
+                && c.size <= *room
+                && let Ok(v) = self.store.resolve(r, at)
+                && let Some(slot) = body.pointer_mut(at)
+            {
+                *slot = v;
+                *room -= c.size;
+            } else {
+                o.omitted.push(dotted(at));
+            }
+        }
+        o.reply = body["reply"].get("ok").cloned();
+    }
+}
+
+/// `/reply/ok/diff` → `reply.diff`
+fn dotted(at: &str) -> String {
+    let at = at.replacen("/reply/ok", "/reply", 1);
+    at.trim_start_matches('/').replace('/', ".")
+}

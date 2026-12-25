@@ -1,0 +1,66 @@
+[
+  {
+    "name": "图片和安装包各归各位，其他不动",
+    "requests": [
+      {
+        "capability": "fs.list",
+        "args": { "dir": "~/Downloads" },
+        "reply": { "ok": { "skipped": 0, "entries": [
+          { "name": "a.JPG", "type": "file", "size": 1, "modified_ms": 1000 },
+          { "name": "app.dmg", "type": "file", "size": 1, "modified_ms": 1000 },
+          { "name": "notes.txt", "type": "file", "size": 1, "modified_ms": 1000 },
+          { "name": "link.png", "type": "symlink", "size": 1, "modified_ms": 1000 }
+        ] } }
+      },
+      {
+        "capability": "time.now",
+        "args": {},
+        "reply": { "ok": { "unix_ms": 1000000, "iso": "1970-01-01T00:16:40.000Z", "local": { "year": 1970, "month": 1, "day": 1, "hour": 0, "minute": 16, "second": 40, "weekday": 4 } } }
+      },
+      {
+        "capability": "fs.move",
+        "args": { "from": "~/Downloads/a.JPG", "to": "~/Downloads/图片/a.JPG" },
+        "reply": { "ok": { "to": "/home/x/Downloads/图片/a.JPG", "created_dirs": ["/home/x/Downloads/图片"] } }
+      },
+      {
+        "capability": "fs.move",
+        "args": { "from": "~/Downloads/app.dmg", "to": "~/Downloads/安装包/app.dmg" },
+        "reply": { "ok": { "to": "/home/x/Downloads/安装包/app.dmg", "created_dirs": [] } }
+      },
+      {
+        "capability": "notify",
+        "args": { "title": "整理下载文件夹", "body": "移动了 2 个文件" },
+        "reply": { "ok": { "delivered": true } }
+      }
+    ]
+  },
+  {
+    "name": "没下载完的、刚改过的、有同名文件的都不动",
+    "requests": [
+      {
+        "capability": "fs.list",
+        "args": { "dir": "~/Downloads" },
+        "reply": { "ok": { "skipped": 0, "entries": [
+          { "name": "b.png.crdownload", "type": "file", "size": 1, "modified_ms": 1000 },
+          { "name": "c.png", "type": "file", "size": 0, "modified_ms": 1000 },
+          { "name": "c.png.part", "type": "file", "size": 9, "modified_ms": 1000 },
+          { "name": "new.png", "type": "file", "size": 1, "modified_ms": 990000 },
+          { "name": "same.png", "type": "file", "size": 1, "modified_ms": 1000 },
+          { "name": "图片", "type": "directory", "size": 1, "modified_ms": 1000 }
+        ] } }
+      },
+      {
+        "capability": "time.now",
+        "args": {},
+        "reply": { "ok": { "unix_ms": 1000000, "iso": "1970-01-01T00:16:40.000Z", "local": { "year": 1970, "month": 1, "day": 1, "hour": 0, "minute": 16, "second": 40, "weekday": 4 } } }
+      },
+      {
+        "capability": "fs.list",
+        "args": { "dir": "~/Downloads/图片" },
+        "reply": { "ok": { "skipped": 0, "entries": [
+          { "name": "same.png", "type": "file", "size": 1, "modified_ms": 1000 }
+        ] } }
+      }
+    ]
+  }
+]

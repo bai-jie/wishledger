@@ -1,0 +1,185 @@
+// 由 wishledger 生成，不要手改。应用的 actor 只能用这里声明的东西和标准 JavaScript 语法；
+// 没有文件、网络、时钟（Date.now、new Date()）、随机数（Math.random）、定时器和模块加载。
+// 请求失败时抛出 RequestError；每个请求都要 await。
+
+type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+
+interface RequestOptions {
+  /** 为什么要做这个操作，写进账本给用户看 */
+  reason?: string;
+}
+
+type ErrorCode = "not_found" | "already_exists" | "unsupported" | "deadlock" | "limit_exceeded" | "network" | "timeout" | "failed" | "denied" | "invalid_args" | "changed" | "cross_device" | "unavailable";
+
+declare class RequestError extends Error {
+  code: ErrorCode;
+}
+
+declare namespace fs {
+  /** 列出目录里的文件。权限：目录。 */
+  function list(args: {
+    /** 目录，绝对路径或以 `~/` 开头 */
+    dir: string;
+  }, options?: RequestOptions): Promise<{
+    /** 每一项的名称、类型、大小、修改时间 */
+    entries: ({
+      /** 名称 */
+      name: string;
+      /** 类型 */
+      type: "file" | "directory" | "symlink" | "other";
+      /** 大小（字节） */
+      size: number;
+      /** 修改时间（毫秒时间戳） */
+      modified_ms: number;
+    })[];
+    /** 名称不是有效 UTF-8 而没有列出的项数 */
+    skipped: number;
+  }>;
+  /** 移动或重命名文件，不覆盖已有文件，自动新建目标目录。权限：目录。 */
+  function move(args: {
+    /** 原路径（只能是普通文件） */
+    from: string;
+    /** 目标路径（含文件名）；已存在时失败，不覆盖 */
+    to: string;
+  }, options?: RequestOptions): Promise<{
+    /** 实际目标路径 */
+    to: string;
+    /** 新建的目录 */
+    created_dirs: string[];
+  }>;
+}
+
+declare namespace time {
+  /** 当前时间。权限：无需权限。 */
+  function now(args?: {}, options?: RequestOptions): Promise<{
+    /** 毫秒时间戳 */
+    unix_ms: number;
+    /** 带时区的 ISO 8601 时间 */
+    iso: string;
+    /** 本地时间的各部分 */
+    local: {
+      year: number;
+      month: number;
+      day: number;
+      hour: number;
+      minute: number;
+      second: number;
+      /** 1（周一）到 7（周日） */
+      weekday: number;
+    };
+  }>;
+}
+
+declare namespace random {
+  /** 随机字节。权限：无需权限。 */
+  function bytes(args: {
+    /** 字节数（1～1024） */
+    length: number;
+  }, options?: RequestOptions): Promise<{
+    /** 随机字节（每项 0～255） */
+    bytes: number[];
+  }>;
+}
+
+/** 给用户发通知。权限：开 / 关。 */
+declare function notify(args: {
+  /** 标题 */
+  title: string;
+  /** 正文 */
+  body: string;
+}, options?: RequestOptions): Promise<{
+  /** 是否已交给系统 */
+  delivered: boolean;
+}>;
+
+declare namespace event {
+  /** 发出事件，启动订阅了它的应用。权限：事件类型。 */
+  function emit(args: {
+    /** 事件类型，必须以“应用 ID.”开头 */
+    type: string;
+    /** 内容，任意 JSON */
+    payload: JsonValue;
+  }, options?: RequestOptions): Promise<{}>;
+}
+
+declare namespace net {
+  /** 读取网页（GET）。权限：域名。 */
+  function get(args: {
+    /** 网址，只支持 `https://` */
+    url: string;
+  }, options?: RequestOptions): Promise<{
+    /** 状态码（非 2xx 也算成功的回复，由应用判断） */
+    status: number;
+    /** 重定向后的最终网址 */
+    url: string;
+    /** Content-Type */
+    content_type?: string | null;
+    /** 正文，按声明的字符集转成文本 */
+    body: string;
+  }>;
+}
+
+declare namespace state {
+  /** 读本应用保存的数据。权限：只限本应用的数据。 */
+  function get(args: {
+    /** 键 */
+    key: string;
+  }, options?: RequestOptions): Promise<{
+    /** 值，没有时为 null */
+    value: JsonValue;
+  }>;
+  /** 保存本应用的数据（保留旧值以便撤销）。权限：只限本应用的数据。 */
+  function set(args: {
+    /** 键 */
+    key: string;
+    /** 值，任意 JSON；null 表示删除 */
+    value: JsonValue;
+  }, options?: RequestOptions): Promise<{}>;
+}
+
+/** 请求任意能力，用来请求其他应用实现的能力，如 request("expense.add", {...})。 */
+declare function request(capability: string, args: JsonValue, options?: RequestOptions): Promise<any>;
+
+/** 写进这次运行的日志，方便排查。 */
+declare const console: Record<"log" | "info" | "warn" | "error" | "debug", (...args: unknown[]) => void>;
+
+/** 事件 manual 的内容 */
+type ManualPayload = {
+  /** 用户手动触发了哪个应用 */
+  app: string;
+};
+
+/** 事件 timer 的内容 */
+type TimerPayload = {
+  /** 预定时间（毫秒时间戳） */
+  scheduled_ms: number;
+  /** 实际时间（毫秒时间戳） */
+  actual_ms: number;
+  /** 之前错过、合并到这一次的次数 */
+  missed: number;
+};
+
+/** 交给 actor 的消息：事件，或其他应用的请求（返回值就是回复）。 */
+type Message = {
+  kind: "event";
+  type: string;
+  payload: JsonValue;
+  /** 发出事件的 actor */
+  source: string;
+} | {
+  kind: "request";
+  capability: string;
+  args: JsonValue;
+  /** 发出请求的应用 */
+  from: string;
+};
+
+/** actor 的第二个参数 */
+type Context = {
+  /** 设置的当前值 */
+  settings: Record<string, string>;
+};
+
+/** 写法：export default async function (message: Message, context: Context) { ... }
+ * 处理事件时可以返回一句话，说明做了什么。 */
+type Actor = (message: Message, context: Context) => Promise<unknown>;

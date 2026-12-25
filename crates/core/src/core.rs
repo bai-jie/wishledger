@@ -1,0 +1,528 @@
+//! 共享状态和基本操作。运行在 runs.rs，请求的经过在 broker.rs，用户命令在 system.rs。
+
+use std::{
+    collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+use rusqlite::{OptionalExtension, Transaction, params};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    asking::Approvals,
+    builtin::{self, BuiltinActor, net::NetPolicy},
+    helper::Helper,
+    ledger::{DbResult, NewRecord, RecordType, Store, append},
+    locks::ActorLocks,
+    manifest::{Config, Manifest, Package, Permissions, Provided},
+};
+
+/// 各种上限。
+#[derive(Debug, Clone)]
+pub struct Limits {
+    /// 一次运行的时长，不含等待审批
+    pub run_time: Duration,
+    pub memory: usize,
+    pub requests: u32,
+    /// 一个请求的参数或回复，应用的返回值
+    pub message_bytes: usize,
+    /// 一次运行最多发出几个事件
+    pub events: u32,
+    /// 一个应用最多有几个事件在排队
+    pub queue: usize,
+    /// 一次运行最多往账本里写多少字节
+    pub run_bytes: u64,
+    /// 一个应用 24 小时内最多往账本里写多少字节
+    pub app_bytes: u64,
+    pub chain_depth: u32,
+    /// `rate_window` 内一个应用最多由事件启动几次
+    pub runs_per_window: i64,
+    pub rate_window: Duration,
+    /// 连续失败几次后提醒
+    pub failures_to_notify: u32,
+    pub content_age: Duration,
+    pub content_bytes: i64,
+    /// 等用户答复多久，过后拒绝
+    pub ask_user_time: Duration,
+    /// 等 LLM 答复多久，过后改问用户
+    pub ask_llm_time: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            run_time: Duration::from_secs(60),
+            memory: 64 << 20,
+            requests: 5000,
+            message_bytes: 4 << 20,
+            events: 100,
+            queue: 100,
+            run_bytes: 20 << 20,
+            app_bytes: 100 << 20,
+            chain_depth: 8,
+            runs_per_window: 30,
+            rate_window: Duration::from_secs(600),
+            failures_to_notify: 3,
+            content_age: Duration::from_secs(30 * 86400),
+            content_bytes: 200 << 20,
+            ask_user_time: Duration::from_secs(300),
+            ask_llm_time: Duration::from_secs(60),
+        }
+    }
+}
+
+/// 交给界面显示的通知。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Notification {
+    /// 哪个应用发的；系统自己发的为 "wishledger"
+    pub app: String,
+    pub title: String,
+    pub body: String,
+}
+
+/// 返回是否已交给系统。
+pub type Notifier = Arc<dyn Fn(&Notification) -> bool + Send + Sync>;
+/// 当前时间（毫秒时间戳）。
+pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+
+pub fn system_clock() -> Clock {
+    Arc::new(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64)
+    })
+}
+
+#[derive(Clone)]
+pub struct SystemOptions {
+    pub data_dir: PathBuf,
+    /// `~` 指哪里
+    pub home: PathBuf,
+    pub notifier: Notifier,
+    pub clock: Clock,
+    pub limits: Limits,
+    pub net: NetPolicy,
+    /// 有人能答复待批准的请求：常驻进程，或在终端里
+    pub can_answer: bool,
+    /// 沙箱的帮手程序：main 开头认得 `sandbox::HELPER` 的可执行文件，
+    /// 一般就是自己（`Helper::current`）。没有它就不能运行应用和检查例子
+    pub helper: Option<Helper>,
+}
+
+impl SystemOptions {
+    pub fn new(data_dir: impl Into<PathBuf>, home: impl Into<PathBuf>) -> Self {
+        Self {
+            data_dir: data_dir.into(),
+            home: home.into(),
+            notifier: Arc::new(|_| false),
+            clock: system_clock(),
+            limits: Limits::default(),
+            net: NetPolicy::default(),
+            can_answer: false,
+            helper: None,
+        }
+    }
+}
+
+/// 一次运行所用的应用版本。升级不影响正在进行的运行。
+#[derive(Debug)]
+pub struct LoadedApp {
+    pub manifest: Manifest,
+    pub config: Config,
+    pub permissions: Permissions,
+    /// 去掉类型后的代码
+    pub code: String,
+}
+
+impl LoadedApp {
+    pub fn id(&self) -> &str {
+        &self.manifest.id
+    }
+    /// 第一版一个应用只有一个 actor。
+    pub fn actor_id(&self) -> String {
+        format!("{}/{}", self.manifest.id, self.manifest.actors()[0])
+    }
+}
+
+/// 待启用的“版本 + 设置”。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Pending {
+    pub config: Config,
+    /// 用户确认过的权限摘要
+    pub confirmed: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AppRow {
+    pub app: String,
+    pub enabled: bool,
+    pub paused: Option<String>,
+    pub active: Option<Config>,
+    pub pending: Option<Pending>,
+    pub failures: u32,
+    pub last_error: Option<String>,
+}
+
+pub struct Core {
+    pub options: SystemOptions,
+    pub store: Store,
+    pub builtins: Vec<Box<dyn BuiltinActor>>,
+    pub locks: ActorLocks,
+    pub(crate) approvals: Approvals,
+    pub(crate) answering: AtomicBool,
+    next_chain: AtomicU64,
+    /// 正在后台进行的运行数
+    pub(crate) busy: Mutex<usize>,
+    pub(crate) idle: Condvar,
+    /// 不再接受用户命令
+    closing: AtomicBool,
+    /// 每个应用排队的事件；有这一项就有一个线程在处理
+    pub(crate) queues: Mutex<HashMap<String, VecDeque<crate::runs::Delivery>>>,
+    /// 每个应用被停用、暂停过几次：开始时记下，之后变了就说明中途被停过
+    stops: Mutex<HashMap<String, u64>>,
+    /// 在 `Arc` 之外拿到自己，用来开后台线程
+    pub(crate) me: std::sync::Weak<Core>,
+    #[cfg(test)]
+    pub fault: Mutex<Option<&'static str>>,
+}
+
+/// 解析存着 JSON 的列。
+pub fn json_column<T: serde::de::DeserializeOwned>(text: &str) -> DbResult<T> {
+    serde_json::from_str(text).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+    })
+}
+
+const APP_COLUMNS: &str = "app, enabled, paused, active, pending, failures, last_error";
+
+fn app_row(r: &rusqlite::Row) -> DbResult<AppRow> {
+    let json = |i| -> DbResult<Option<String>> { r.get(i) };
+    Ok(AppRow {
+        app: r.get(0)?,
+        enabled: r.get(1)?,
+        paused: r.get(2)?,
+        active: json(3)?.map(|t| json_column(&t)).transpose()?,
+        pending: json(4)?.map(|t| json_column(&t)).transpose()?,
+        failures: r.get(5)?,
+        last_error: r.get(6)?,
+    })
+}
+
+pub fn save_app(tx: &Transaction, a: &AppRow) -> DbResult<()> {
+    let text = |v: Value| {
+        if v.is_null() {
+            None
+        } else {
+            Some(v.to_string())
+        }
+    };
+    tx.execute(
+        "INSERT OR REPLACE INTO apps(app, enabled, paused, active, pending, failures, last_error)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            a.app,
+            a.enabled,
+            a.paused,
+            text(json!(a.active)),
+            text(json!(a.pending)),
+            a.failures,
+            a.last_error
+        ],
+    )?;
+    Ok(())
+}
+
+impl Core {
+    pub fn new(options: SystemOptions, data_dir_id: (u64, u64)) -> DbResult<Arc<Self>> {
+        let store = Store::open(&options.data_dir.join("ledger.db"))?;
+        let builtins = builtin::all(&options, data_dir_id);
+        Ok(Arc::new_cyclic(|me| Self {
+            store,
+            builtins,
+            approvals: Approvals::default(),
+            answering: AtomicBool::new(options.can_answer),
+            options,
+            locks: ActorLocks::default(),
+            next_chain: AtomicU64::new(1),
+            busy: Mutex::new(0),
+            idle: Condvar::new(),
+            closing: AtomicBool::new(false),
+            queues: Mutex::default(),
+            stops: Mutex::default(),
+            me: me.clone(),
+            #[cfg(test)]
+            fault: Mutex::new(None),
+        }))
+    }
+
+    pub fn now(&self) -> i64 {
+        (self.options.clock)()
+    }
+
+    pub fn home(&self) -> &Path {
+        &self.options.home
+    }
+
+    pub fn limits(&self) -> &Limits {
+        &self.options.limits
+    }
+
+    pub fn append(&self, r: NewRecord) -> DbResult<i64> {
+        self.store.append(self.now(), r)
+    }
+
+    pub fn new_chain(&self) -> u64 {
+        self.next_chain.fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub fn notify(&self, app: &str, title: &str, body: &str) -> bool {
+        (self.options.notifier)(&Notification {
+            app: app.into(),
+            title: title.into(),
+            body: body.into(),
+        })
+    }
+
+    pub fn builtin(&self, id: &str) -> Option<&dyn BuiltinActor> {
+        self.builtins.iter().find(|b| b.id() == id).map(|b| &**b)
+    }
+
+    /// 只在测试里有效的崩溃点。
+    #[cfg(test)]
+    pub fn fault_point(&self, name: &str) {
+        if *self.fault.lock().unwrap() == Some(name) {
+            std::process::abort();
+        }
+    }
+    #[cfg(not(test))]
+    pub fn fault_point(&self, _name: &str) {}
+
+    pub fn app(&self, id: &str) -> DbResult<Option<AppRow>> {
+        self.store.tx(|tx| {
+            tx.prepare_cached(&format!("SELECT {APP_COLUMNS} FROM apps WHERE app = ?1"))?
+                .query_row([id], app_row)
+                .optional()
+        })
+    }
+
+    pub fn apps(&self) -> DbResult<Vec<AppRow>> {
+        self.store.tx(|tx| {
+            tx.prepare_cached(&format!("SELECT {APP_COLUMNS} FROM apps ORDER BY app"))?
+                .query_map([], app_row)?
+                .collect()
+        })
+    }
+
+    /// 读出、修改、写回一个应用的状态。
+    pub fn update_app<T>(
+        &self,
+        id: &str,
+        f: impl FnOnce(&Transaction, &mut AppRow) -> DbResult<T>,
+    ) -> DbResult<T> {
+        self.store.tx(|tx| {
+            let mut a = tx
+                .prepare_cached(&format!("SELECT {APP_COLUMNS} FROM apps WHERE app = ?1"))?
+                .query_row([id], app_row)
+                .optional()?
+                .unwrap_or(AppRow {
+                    app: id.into(),
+                    ..Default::default()
+                });
+            let v = f(tx, &mut a)?;
+            save_app(tx, &a)?;
+            Ok(v)
+        })
+    }
+
+    /// 用户的设置，如询问 LLM 用的命令。
+    pub fn config<T: serde::de::DeserializeOwned>(&self, key: &str) -> DbResult<Option<T>> {
+        let text: Option<String> = self.store.tx(|tx| {
+            tx.query_row("SELECT value FROM config WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+        })?;
+        text.map(|t| json_column(&t)).transpose()
+    }
+
+    pub fn set_config(&self, key: &str, value: Option<Value>) -> DbResult<()> {
+        self.store.tx(|tx| {
+            match value {
+                Some(v) => tx.execute(
+                    "INSERT OR REPLACE INTO config(key, value) VALUES(?1, ?2)",
+                    [key, &v.to_string()],
+                ),
+                None => tx.execute("DELETE FROM config WHERE key = ?1", [key]),
+            }
+            .map(|_| ())
+        })
+    }
+
+    pub fn package(&self, app: &str, version: u32) -> DbResult<Option<(Package, String)>> {
+        self.store.tx(|tx| {
+            tx.query_row(
+                "SELECT package, code FROM versions WHERE app = ?1 AND version = ?2",
+                params![app, version],
+                |r| Ok((json_column(&r.get::<_, String>(0)?)?, r.get(1)?)),
+            )
+            .optional()
+        })
+    }
+
+    pub fn load(&self, app: &str, config: &Config) -> Result<Arc<LoadedApp>, String> {
+        self.load_with(app, config, false)
+    }
+
+    /// `lenient`：还没填的设置先跳过。
+    pub fn load_with(
+        &self,
+        app: &str,
+        config: &Config,
+        lenient: bool,
+    ) -> Result<Arc<LoadedApp>, String> {
+        let (package, code) = self
+            .package(app, config.version)
+            .map_err(|e| e.to_string())?
+            .ok_or(format!("没有安装 {app} 的版本 {}", config.version))?;
+        let permissions = package
+            .manifest
+            .effective_permissions(&config.settings, lenient)?;
+        Ok(Arc::new(LoadedApp {
+            permissions,
+            manifest: package.manifest,
+            config: config.clone(),
+            code,
+        }))
+    }
+
+    /// 启用中的应用；停用、暂停的返回 None。
+    pub fn load_enabled(&self, app: &str) -> Option<Arc<LoadedApp>> {
+        let a = self.app(app).ok()??;
+        if !a.enabled || a.paused.is_some() {
+            return None;
+        }
+        self.load(app, a.active.as_ref()?).ok()
+    }
+
+    pub fn is_enabled(&self, app: &str) -> bool {
+        self.app(app)
+            .ok()
+            .flatten()
+            .is_some_and(|a| a.enabled && a.paused.is_none())
+    }
+
+    pub fn enabled_apps(&self) -> DbResult<Vec<Arc<LoadedApp>>> {
+        Ok(self
+            .apps()?
+            .iter()
+            .filter(|a| a.enabled && a.paused.is_none())
+            .filter_map(|a| self.load(&a.app, a.active.as_ref()?).ok())
+            .collect())
+    }
+
+    /// 哪个启用中的应用实现了这种能力。
+    pub fn provider(&self, capability: &str) -> DbResult<Option<(Arc<LoadedApp>, Provided)>> {
+        Ok(self.enabled_apps()?.into_iter().find_map(|a| {
+            let p = a.manifest.provides.get(capability)?.clone();
+            Some((a, p))
+        }))
+    }
+
+    /// 被停用、暂停过几次。
+    pub fn stops(&self, app: &str) -> u64 {
+        self.stops.lock().unwrap().get(app).copied().unwrap_or(0)
+    }
+
+    /// 记下应用被停用或暂停了，正在进行的运行随后中止。要在改应用状态的事务里调用。
+    pub(crate) fn count_stop(&self, app: &str) {
+        *self.stops.lock().unwrap().entry(app.into()).or_default() += 1;
+    }
+
+    /// 最近 24 小时往账本里写得太多的原因。
+    pub fn wrote_too_much(&self, app: &str) -> DbResult<Option<String>> {
+        let limit = self.limits().app_bytes;
+        let n = self.store.app_bytes(app, self.now() - 86_400_000)?;
+        Ok((n > limit).then(|| format!("24 小时内写进账本的内容超过 {} MB", limit >> 20)))
+    }
+
+    /// 由系统暂停应用并告诉用户。
+    pub fn pause(&self, app: &str, reason: &str, parent: i64) -> DbResult<()> {
+        let now = self.now();
+        let newly = self.update_app(app, |tx, a| {
+            if a.paused.is_some() {
+                return Ok(false);
+            }
+            a.paused = Some(reason.into());
+            self.count_stop(app);
+            append(
+                tx,
+                now,
+                NewRecord::new(RecordType::Pause, json!({"app_id": app, "reason": reason}))
+                    .parent(parent),
+            )?;
+            Ok(true)
+        })?;
+        if newly {
+            self.notify("wishledger", &format!("{app} 已暂停"), reason);
+        }
+        Ok(())
+    }
+
+    /// 等正在进行的运行和用户命令都结束。
+    pub fn wait_idle(&self) {
+        let mut n = self.busy.lock().unwrap();
+        while *n > 0 {
+            n = self.idle.wait(n).unwrap();
+        }
+    }
+
+    /// 之后不再接受用户命令；已经开始的由 `wait_idle` 等到做完。
+    pub fn close(&self) {
+        let _n = self.busy.lock().unwrap();
+        self.closing.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_closing(&self) -> bool {
+        self.closing.load(Ordering::Relaxed)
+    }
+
+    /// 正在退出时，说明没有做完的原因。
+    pub(crate) fn closing_reason(&self) -> Option<String> {
+        self.is_closing().then(|| "系统正在退出".into())
+    }
+
+    /// 开始处理一个用户命令，持有期间计入 `wait_idle`。正在退出时返回 None。
+    pub(crate) fn begin(&self) -> Option<Busy> {
+        let mut n = self.busy.lock().unwrap();
+        if self.closing.load(Ordering::Relaxed) {
+            return None;
+        }
+        *n += 1;
+        Some(Busy(self.me.upgrade()?))
+    }
+
+    /// 在后台线程里做事，计入 `wait_idle`。
+    pub(crate) fn spawn(&self, f: impl FnOnce(&Core) + Send + 'static) {
+        let core = self.me.upgrade().expect("Core 由 Arc 持有");
+        *self.busy.lock().unwrap() += 1;
+        let busy = Busy(core);
+        std::thread::spawn(move || f(&busy.0));
+    }
+}
+
+/// 有事在进行。
+pub(crate) struct Busy(Arc<Core>);
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        *self.0.busy.lock().unwrap() -= 1;
+        self.0.idle.notify_all();
+    }
+}
