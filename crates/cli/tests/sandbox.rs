@@ -7,7 +7,10 @@ use std::{
     net::TcpListener,
     os::{
         linux::net::SocketAddrExt,
-        unix::{fs::symlink, net::UnixListener},
+        unix::{
+            fs::{PermissionsExt, symlink},
+            net::UnixListener,
+        },
     },
     path::Path,
     sync::{Arc, Mutex},
@@ -314,6 +317,8 @@ fn records_real_effects_and_undoes_them() {
     fs::write(e.proj("bin"), [0u8, 159, 146, 150]).unwrap();
     fs::write(e.proj("sub/x"), "x").unwrap();
     fs::write(e.proj("later"), "1").unwrap();
+    // 和命令新建的目录权限不同，不受运行测试时的 umask 影响
+    fs::set_permissions(e.proj("sub"), fs::Permissions::from_mode(0o750)).unwrap();
     let r = e.cmd(
         "echo three >> edit; rm bin; rm -r sub; mkdir sub; echo n > sub/new; mkdir -p d/e; echo z > d/e/z; \
          chmod +x keep; echo 2 > later; touch -d 2001-01-01 edit2; exit 3",
@@ -376,9 +381,9 @@ fn records_real_effects_and_undoes_them() {
     for p in ["sub/new", "d", "n", "edit2"] {
         assert!(!e.proj(p).exists(), "{p}");
     }
-    use std::os::unix::fs::PermissionsExt;
-    let mode = fs::metadata(e.proj("keep")).unwrap().permissions().mode();
-    assert_eq!(mode & 0o111, 0);
+    let mode = |p| fs::metadata(e.proj(p)).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode("keep") & 0o111, 0);
+    assert_eq!(mode("sub"), 0o750);
     // 暂存目录清干净了
     let left = fs::read_dir(e.home().join("data/staging")).map_or(0, |d| d.count());
     assert_eq!(left, 0);
