@@ -33,4 +33,5 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       # 构建程序，并在 NixOS 虚拟机里跑 tests/nix/smoke.sh
-      - run: nix flake check -L
+      # 仓库是 git 的 SHA-256 格式，nix 2.37 才支持（NixOS/nix#16997），之前先当普通目录读
+      - run: nix flake check -L "path:$PWD"

@@ -74,12 +74,13 @@ wl mcp ~/proj                     # 给别的 agent 用的 MCP server；要先�
 ### NixOS 或装了 nix 的系统
 
 ```sh
-nix run github:bai-jie/wishledger -- ui            # 不安装，直接试；先按上面设好 WISHLEDGER_HOME
-nix profile install github:bai-jie/wishledger      # 装到自己的 profile
-nix develop                                        # 在仓库里：带好 Rust 等工具的开发环境
+src=https://github.com/bai-jie/wishledger/archive/main.tar.gz
+nix run $src -- ui          # 不安装，直接试；先按上面设好 WISHLEDGER_HOME
+nix profile install $src    # 装到自己的 profile
+nix develop $src            # 带好 Rust 等工具的开发环境
 ```
 
-用 flake 管理系统时，把 `github:bai-jie/wishledger` 加进 inputs，再把 `inputs.wishledger.packages.${pkgs.stdenv.hostPlatform.system}.default` 加进 `environment.systemPackages`。CI 产物里的 Linux 程序在 NixOS 上不能直接运行。
+不能写 `github:bai-jie/wishledger`，在仓库里也不能直接 `nix build`：这个仓库是 git 的 SHA-256 格式，nix 要到 2.37（还没发布）才读得了。用 flake 管理系统时，把上面的网址加进 inputs，再把 `inputs.wishledger.packages.${pkgs.stdenv.hostPlatform.system}.default` 加进 `environment.systemPackages`。CI 产物里的 Linux 程序在 NixOS 上不能直接运行。
 
 ## 开发
 
