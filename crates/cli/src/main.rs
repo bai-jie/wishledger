@@ -9,8 +9,9 @@ mod wish;
 
 use std::{
     io::{IsTerminal, Write},
+    os::unix::process::CommandExt,
     path::PathBuf,
-    process::ExitCode,
+    process::{ExitCode, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -24,11 +25,12 @@ use wishledger_core::{
     approver::{ASK_LLM, ASK_USER, Outcome, RuleSpec},
     command::{AppInfo, NextStep, Plan},
     helper::Helper,
-    llm::{LlmConfig, LlmUse},
+    llm::{LlmConfig, LlmUse, Place, find_program},
     manifest::Package,
     os_sandbox,
     review::PermissionReview,
     sandbox, server,
+    web::Opening,
 };
 
 #[derive(Parser)]
@@ -164,6 +166,12 @@ enum Sub {
     Mcp(agent::McpArgs),
     /// 常驻：按时运行应用，并为其他命令服务
     Serve,
+    /// 在浏览器里打开界面。没有常驻进程时自己就是常驻进程，窗口要一直开着
+    Ui {
+        /// 只显示网址，不打开浏览器。网址只能用一次，两分钟内有效；拿到它就能批准一切
+        #[arg(long)]
+        no_open: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -352,9 +360,13 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
     }
 }
 
-fn serve(mut o: SystemOptions) -> Result<(), String> {
+/// `ui`：打开界面；里面是要不要只显示网址。
+fn serve(mut o: SystemOptions, ui: Option<bool>) -> Result<(), String> {
     o.can_answer = true;
-    let system = Arc::new(System::open(o).map_err(|e| e.to_string())?);
+    let system = match System::open(o.clone()) {
+        Err(OpenError::Locked) if ui.is_some() => return ui_of_server(&o, ui == Some(true)),
+        r => Arc::new(r.map_err(|e| e.to_string())?),
+    };
     static STOP: AtomicBool = AtomicBool::new(false);
     ctrlc::set_handler(|| {
         // 第二次按下：不等运行结束
@@ -364,10 +376,78 @@ fn serve(mut o: SystemOptions) -> Result<(), String> {
     })
     .map_err(|e| e.to_string())?;
     let dir = system.options().data_dir.display().to_string();
-    server::serve(system, &STOP, |_| {
+    server::serve(system.clone(), &STOP, |web| {
         eprintln!("常驻进程已启动，数据目录 {dir}；按 Ctrl-C 停止");
+        if let Some(no_open) = ui {
+            match server::open_ui(&system, web) {
+                Ok(o) => {
+                    let used = Client::Local(system.clone()).agent_workdirs();
+                    show_ui(&o, no_open, used)
+                }
+                Err(e) => eprintln!("打不开界面：{e}"),
+            }
+        }
     })
     .map_err(|e| e.to_string())
+}
+
+/// 让正在运行的常驻进程打开界面。
+fn ui_of_server(o: &SystemOptions, no_open: bool) -> Result<(), String> {
+    let until = Instant::now() + Duration::from_secs(5);
+    while server::connect(&server::socket_path(&o.data_dir)).is_err() {
+        if Instant::now() > until {
+            return Err(OpenError::Locked.to_string());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let opening = server::send_open_ui(&o.data_dir, &o.home).map_err(|e| e.to_string())?;
+    let used = Client::Remote(Box::new(o.clone())).agent_workdirs();
+    show_ui(&opening, no_open, used);
+    Ok(())
+}
+
+/// `used`：agent 用过的工作目录，里面的程序不能用。
+fn show_ui(o: &Opening, no_open: bool, used: Result<Vec<PathBuf>, String>) {
+    if no_open {
+        let _ = writeln!(std::io::stdout(), "{}", o.url);
+        return;
+    }
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    // 给它本机网页而不是网址：进程参数别的用户也看得到
+    let opened = used.and_then(|used| {
+        let place = Place {
+            dir: std::path::Path::new("/"),
+            untrusted: &used,
+        };
+        let (found, path) = find_program(program, &[], &place)?;
+        std::process::Command::new(found)
+            .env("PATH", path)
+            .arg(&o.page)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            // 在这里按 Ctrl-C 不能连浏览器一起关掉
+            .process_group(0)
+            .spawn()
+            .map_err(|e| format!("{program}：{e}"))
+    });
+    match opened {
+        Ok(_) => eprintln!("正在打开浏览器"),
+        Err(e) => eprintln!("打不开浏览器（{}）", show::esc(&e)),
+    }
+    // 不是终端就可能写进日志，不显示口令
+    if std::io::stderr().is_terminal() {
+        eprintln!(
+            "没有反应的话，把这个网址贴到浏览器（只能用一次，两分钟内有效，不要给别人）：\n{}",
+            o.url
+        );
+    } else {
+        eprintln!("没有反应的话，在终端里运行 wishledger ui --no-open 得到网址");
+    }
 }
 
 fn read_package(dir: &std::path::Path) -> Result<Box<Package>, String> {
@@ -411,7 +491,8 @@ impl Drop for Finish<'_> {
 fn run(args: Args) -> Result<(), String> {
     let o = options(&args)?;
     let args = match args.command {
-        Sub::Serve => return serve(o),
+        Sub::Serve => return serve(o, None),
+        Sub::Ui { no_open } => return serve(o, Some(no_open)),
         Sub::Agent(a) => return agent::run(o, a),
         Sub::Mcp(a) => return agent::mcp(o, a),
         Sub::Licenses => {
@@ -425,7 +506,7 @@ fn run(args: Args) -> Result<(), String> {
     let _finish = Finish(&c);
     let guided = !args.json;
     let command = match args.command {
-        Sub::Serve | Sub::Agent(_) | Sub::Mcp(_) | Sub::Licenses => unreachable!(),
+        Sub::Serve | Sub::Ui { .. } | Sub::Agent(_) | Sub::Mcp(_) | Sub::Licenses => unreachable!(),
         Sub::Wish(a) => return wish::run(&c, a, args.json),
         Sub::Wishes { wish: Some(wish) } => Command::WishStatus { wish },
         Sub::Wishes { wish: None } => Command::Wishes { limit: 30 },

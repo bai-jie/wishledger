@@ -1081,3 +1081,74 @@ fn wishes_through_server() {
     assert!(e.err(&["preview", "hello"]).contains("还没有确认权限"));
     assert!(e.ok(&["licenses"]).contains("Apache License"));
 }
+
+/// 打开界面：口令不出现在进程参数和常驻进程的输出里；网址能用；进程退出后作废。
+#[test]
+fn ui_opens_without_leaking_the_code() {
+    use std::{
+        io::{Read, Write},
+        net::TcpStream,
+        os::unix::fs::PermissionsExt,
+    };
+    let e = Env::new();
+    // 假的浏览器：记下参数
+    let bin = e.path("bin");
+    fs::create_dir(&bin).unwrap();
+    for name in ["xdg-open", "open"] {
+        let p = bin.join(name);
+        fs::write(&p, "#!/bin/sh\necho \"$@\" > \"$0.args\"\n").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let log = e.path("log");
+    // 没有常驻进程：自己就是常驻进程
+    let child = e
+        .command(&["ui"])
+        .env("PATH", &path)
+        .stderr(fs::File::create(&log).unwrap())
+        .spawn()
+        .unwrap();
+    let server = Server(child);
+    let name = if cfg!(target_os = "macos") {
+        "open.args"
+    } else {
+        "xdg-open.args"
+    };
+    let start = Instant::now();
+    while !fs::read_to_string(bin.join(name)).is_ok_and(|t| t.ends_with('\n')) {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let args = fs::read_to_string(bin.join(name)).unwrap();
+    assert!(args.trim().ends_with("open.html"), "{args}");
+    let page = fs::read_to_string(args.trim()).unwrap();
+    let code = |s: &str| {
+        let s = s.split_once("#code=").unwrap().1;
+        s[..64].to_string()
+    };
+    let first = code(&page);
+    assert!(!fs::read_to_string(&log).unwrap().contains(&first));
+
+    // 有常驻进程：由它给出网址，每次不同
+    let url = e.ok(&["ui", "--no-open"]);
+    assert_ne!(code(&url), first);
+    let host = url[7..].split('/').next().unwrap().to_string();
+    let login = |code: &str| {
+        let mut s = TcpStream::connect(&host).ok()?;
+        let body = format!("{{\"code\":\"{code}\"}}");
+        let n = body.len();
+        write!(
+            s,
+            "POST /api/login HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
+             Content-Type: application/json\r\nContent-Length: {n}\r\n\r\n{body}"
+        )
+        .ok()?;
+        let mut out = String::new();
+        s.read_to_string(&mut out).ok()?;
+        Some(out[9..12].to_string())
+    };
+    assert_eq!(login(&code(&url)).as_deref(), Some("200"));
+    assert_eq!(login(&code(&url)).as_deref(), Some("401"));
+    server.terminate();
+    assert_eq!(login(&first), None);
+}
