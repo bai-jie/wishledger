@@ -1,7 +1,9 @@
 //! 终端里的提问。答复直接从终端读，不经过标准库的缓冲：显示完问题之后先清空已经输入的，
 //! 免得之前按下的键批准了还没看过的东西。
+//!
+//! 提问期间别的输出（如 agent 说的话）先攒着，不能插在问题和答复之间。
 
-use std::{io::Write, time::Duration};
+use std::{io::Write, sync::Mutex, time::Duration};
 
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
@@ -11,6 +13,43 @@ use rustix::{
 
 /// 问题显示出来多久之内的输入不算：来不及看，多半是之前按的。
 const SETTLE: Duration = Duration::from_millis(400);
+
+/// 正在提问时攒下的输出。
+static HELD: Mutex<Option<String>> = Mutex::new(None);
+
+/// 输出一段不是我们说的话（每行已有前缀）；正在提问时等问完再显示。
+pub fn say(text: &str) {
+    let text = &crate::show::fold(text, width());
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    match &mut *held {
+        None => println!("{text}"),
+        Some(h) if h.len() < 1 << 20 => {
+            h.push_str(text);
+            h.push('\n');
+        }
+        // 太多了：账本里有
+        Some(_) => {}
+    }
+}
+
+struct Hold;
+
+impl Hold {
+    fn new() -> Self {
+        *HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some(String::new());
+        Self
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(h) = held.take() {
+            print!("{h}");
+            let _ = std::io::stdout().flush();
+        }
+    }
+}
 
 /// 终端有多宽。
 pub fn width() -> usize {
@@ -28,6 +67,7 @@ fn show(text: &str) {
 /// 显示 `text` 和 `question`，读一行答复，去掉首尾空白；空行再问一次。
 /// `gone` 为真（不必再问了）或输入结束时返回 None。
 pub fn ask(text: &str, question: &str, gone: &dyn Fn() -> bool) -> Option<String> {
+    let _hold = Hold::new();
     if !text.is_empty() {
         println!("{text}");
     }
