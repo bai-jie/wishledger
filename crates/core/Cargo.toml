@@ -17,6 +17,7 @@ oxc_semantic = "0.164.0"
 oxc_span = "0.164.0"
 oxc_transformer = "0.164.0"
 libc = "0.2.192"
+miniz_oxide = "0.9.1"
 rquickjs = { version = "0.15.0", default-features = false }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 rustix = { version = "1.1.7", features = ["event", "fs", "process"] }

@@ -310,12 +310,19 @@ pub struct ExecutionResult {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct InstallResult {
     pub examples: Vec<ExampleResult>,
+    /// 清单里写了、代码里没有用到的权限
+    #[serde(default)]
+    pub unused_permissions: Vec<String>,
     pub review: PermissionReview,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct CheckResult {
+    /// 类型错误、漏写 `await` 等；有问题时不再跑例子
+    pub problems: Vec<String>,
     pub examples: Vec<ExampleResult>,
+    /// 清单里写了、代码里没有用到的权限
+    pub unused_permissions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

@@ -28,6 +28,8 @@ use crate::{
 
 /// 外部审查发现的问题的回归测试。
 mod hardening;
+/// 类型检查。
+mod type_check;
 /// 命令写回途中崩溃。
 #[cfg(target_os = "linux")]
 mod write_back;
@@ -48,6 +50,8 @@ fn options(root: &Path) -> SystemOptions {
     let mut o = SystemOptions::new(root.join("data"), root.join("home"));
     // 见 actor_helper
     o.helper = Some(crate::helper::Helper::current().unwrap());
+    // 每次约 3 秒；tests/type_check.rs 里专门测
+    o.check_types = false;
     o
 }
 

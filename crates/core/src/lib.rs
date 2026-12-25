@@ -8,6 +8,7 @@ pub mod bounds;
 pub mod broker;
 pub mod builtin;
 pub mod capability;
+pub mod checker;
 pub mod codegen;
 pub mod command;
 pub mod core;

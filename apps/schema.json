@@ -2669,6 +2669,13 @@
           "data": {
             "type": "object",
             "properties": {
+              "problems": {
+                "description": "类型错误、漏写 `await` 等；有问题时不再跑例子",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "examples": {
                 "type": "array",
                 "items": {
@@ -2690,10 +2697,19 @@
                     "problems"
                   ]
                 }
+              },
+              "unused_permissions": {
+                "description": "清单里写了、代码里没有用到的权限",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
-              "examples"
+              "problems",
+              "examples",
+              "unused_permissions"
             ]
           }
         },
@@ -2733,6 +2749,14 @@
                     "problems"
                   ]
                 }
+              },
+              "unused_permissions": {
+                "description": "清单里写了、代码里没有用到的权限",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": []
               },
               "review": {
                 "description": "一个版本（代入设置后）能做什么。`digest` 标识这份内容，确认时要带上它，\n保证确认的就是看过的。",
