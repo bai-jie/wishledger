@@ -1,14 +1,17 @@
-//! 类型检查：在沙箱的子进程里运行内嵌的 TypeScript 编译器（来源见 vendor/typescript/README.md），
-//! 再加几条编译器不管的检查（check.js）：漏写 `await`、用了沙箱里没有的时钟和随机数、
+//! 类型检查：在沙箱的子进程里运行 tsrs（TypeScript 7 的 Rust 移植），
+//! 再加几条编译器不管的检查（child.rs）：漏写 `await`、用了沙箱里没有的时钟和随机数、
 //! 用了清单里没有的权限。
 //!
 //! 只用来尽早发现写错的代码，不是安全边界：运行时仍由沙箱和 broker 把关。
 
-use std::{collections::BTreeMap, time::Duration};
+mod child;
 
-use rquickjs::{CatchResultExt, Context, Function, Runtime};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
+
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 use crate::{
     capability::for_apps,
@@ -19,21 +22,18 @@ use crate::{
     text::clip,
 };
 
-static BUNDLE: &[u8] = include_bytes!("../../vendor/typescript/bundle.json.zz");
-/// 内嵌的编译器的许可证，要随程序一起提供。
+/// 内嵌的编译器的许可证，要随程序一起提供。升级 tsrs 时从 `tsrs_core` 的包里重新复制。
 pub const LICENSES: &str = concat!(
-    "本程序内嵌了 TypeScript 6.0.3（微软），许可证如下。\n\n",
-    include_str!("../../vendor/typescript/LICENSE.txt"),
+    "本程序内嵌了 tsrs（TypeScript 的 Rust 移植，含微软的标准库声明），许可证如下。\n\n",
+    include_str!("../../licenses/tsrs/LICENSE"),
     "\n\n",
-    include_str!("../../vendor/typescript/ThirdPartyNoticeText.txt")
+    include_str!("../../licenses/tsrs/NOTICE")
 );
 
-/// 引擎的内存上限。平常一共用约 75 MB。
+/// 内存上限。平常一共用约 15 MB，复杂的类型运算会多很多。
 const MEMORY: usize = 384 << 20;
-/// 平常 3 秒左右；机器很忙时会慢几倍。
-const TIME: Duration = Duration::from_secs(60);
-/// JS 的栈：编译器是递归的。要比线程的栈（64 MB）小。
-const STACK: usize = 40 << 20;
+/// 平常不到 0.1 秒。嵌套几千层的代码会越来越慢，靠它中止。
+const TIME: Duration = Duration::from_secs(10);
 
 /// 交给子进程的内容。
 #[derive(Serialize, Deserialize)]
@@ -44,13 +44,13 @@ pub(crate) struct CheckJob {
     permissions: BTreeMap<String, Option<String>>,
 }
 
-/// check.js 的输出。
-#[derive(Deserialize)]
+/// child.rs 的输出。
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Output {
     problems: Vec<String>,
     /// 代码用到的权限
-    used: Vec<String>,
+    used: BTreeSet<String>,
     /// 有用变量当能力名的请求，`used` 可能不全
     dynamic: bool,
 }
@@ -103,7 +103,7 @@ pub fn check(
     }
     let unused: Vec<String> = declared
         .into_iter()
-        .filter(|d| problems.is_empty() && !out.used.contains(d))
+        .filter(|d| problems.is_empty() && !out.used.contains(d.as_str()))
         .cloned()
         .collect();
     let (unclear_permissions, unused_permissions) = match out.dynamic {
@@ -118,58 +118,33 @@ pub fn check(
 }
 
 /// 子进程里的一侧，已经放弃了系统权限。返回 JSON 文字。
-pub(crate) fn run(job: CheckJob, memory: usize) -> Result<String, String> {
-    let mut files = bundle()?;
-    let compiler = files.remove("typescript.js").ok_or("缺少编译器")?;
-    let input = json!({
-        "source": job.source,
-        "declarations": job.declarations,
-        "permissions": job.permissions,
-        "libs": files,
-    })
-    .to_string();
-    drop(files);
-    let rt = Runtime::new().map_err(|e| e.to_string())?;
-    rt.set_memory_limit(memory);
-    rt.set_max_stack_size(STACK);
-    // 用完就退出，少收几次垃圾
-    rt.set_gc_threshold(32 << 20);
-    let ctx = Context::full(&rt).map_err(|e| e.to_string())?;
-    ctx.with(|ctx| {
-        let run = || {
-            ctx.eval::<(), _>(compiler)?;
-            ctx.eval::<(), _>(include_str!("check.js"))?;
-            let f: Function = ctx.globals().get("__check")?;
-            f.call::<_, String>((input,))
-        };
-        run().catch(&ctx).map_err(|e| {
-            let e = e.to_string();
-            match e {
-                e if e.contains("out of memory") => "超过内存上限".into(),
-                e if e.contains("call stack") => "代码嵌套太深".into(),
-                e => clip(&e, 1000),
-            }
-        })
-    })
+pub(crate) fn run(job: &CheckJob) -> Result<String, String> {
+    // 编译器自己出错时会 panic
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| child::check(job)))
+        .map_err(|_| "编译器出错")??;
+    serde_json::to_string(&out).map_err(|e| e.to_string())
 }
 
-fn bundle() -> Result<BTreeMap<String, String>, String> {
-    let text = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(BUNDLE, 32 << 20)
-        .map_err(|e| format!("内嵌的编译器解不开：{e}"))?;
-    serde_json::from_slice(&text).map_err(|e| format!("内嵌的编译器解不开：{e}"))
-}
-
-#[cfg(test)]
+// 内存上限只在 Linux 上可靠
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
-    /// 打包的内容和 README 里记的一致。
+    /// 内存用尽时马上失败，不会空转到超时。
     #[test]
-    fn bundle_is_the_recorded_one() {
-        let hash = crate::builtin::changes::sha256(BUNDLE);
-        assert!(include_str!("../../vendor/typescript/README.md").contains(&hash));
-        let files = bundle().unwrap();
-        assert!(files["typescript.js"].contains("version = \"6.0.3\""));
-        assert!(LICENSES.contains("Apache License"));
+    fn running_out_of_memory_ends_at_once() {
+        let job = CheckJob {
+            source: format!("export default [{}];", "1,".repeat(4 << 20)),
+            declarations: String::new(),
+            permissions: BTreeMap::new(),
+        };
+        let limits = SandboxLimits {
+            memory: 0,
+            message_bytes: 1 << 20,
+        };
+        let helper = Helper::current().unwrap();
+        let time = Duration::from_secs(60);
+        let e = sandbox::check_types(Some(&helper), job, &limits, time, &|| None).unwrap_err();
+        assert!(e.contains("意外退出（信号"), "{e}");
     }
 }

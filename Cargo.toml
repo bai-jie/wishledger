@@ -19,8 +19,6 @@ debug = false
 opt-level = 3
 [profile.dev.package.similar]
 opt-level = 3
-# 运行应用、检查大块 JSON 时同理
+# 运行应用时同理
 [profile.dev.package.rquickjs-sys]
 opt-level = 2
-[profile.dev.package.miniz_oxide]
-opt-level = 3
