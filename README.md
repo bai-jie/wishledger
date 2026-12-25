@@ -4,7 +4,7 @@
 
 - 所有对外操作都经过 broker：送审批、记账，再转交给实现该能力的 actor 执行
 - 先做 macOS，之后做 Android
-- 现状：命令行（里程碑 1、2，以及询问用户和 LLM）可以试用，只在 Linux 上验证过；没做的见 [docs/status.md](docs/status.md)
+- 现状：命令行（里程碑 1、2、5）可以试用，只在 Linux 上验证过；没做的见 [docs/status.md](docs/status.md)
 
 ## 试用
 
@@ -15,7 +15,9 @@ cargo build
 
 # 先在临时目录里试，不碰真实文件：~ 会指向 $WISHLEDGER_HOME
 export WISHLEDGER_HOME=$(mktemp -d)
-alias wl=$PWD/target/debug/wishledger
+# 用复制出来的一份：直接用 target/ 里的，agent 在本项目里干活时能换掉它
+cp target/debug/wishledger $WISHLEDGER_HOME/
+alias wl=$WISHLEDGER_HOME/wishledger
 mkdir $WISHLEDGER_HOME/Downloads
 touch -d '1 hour ago' $WISHLEDGER_HOME/Downloads/{a.jpg,b.dmg,c.txt}
 
@@ -40,7 +42,16 @@ wl rules add ask-llm --capability notify --note "只允许和工作有关的"   
 wl approvals                     # 等你批准的请求
 ```
 
+让 claude 在一个目录里干活（只支持 Linux；先看 [status.md](docs/status.md) 里的不足）：
+
+```sh
+wl agent ~/proj -- 把测试补全     # 执行命令会逐条问你
+wl undo <编号>                    # 撤销它的全部改动
+wl mcp ~/proj                     # 给别的 agent 用的 MCP server；要先运行 wl serve 才能批准命令
+```
+
 - 其他命令见 `wl --help`；加 `--json` 输出 JSON。
+- wishledger 自己的程序不能在 agent 的工作目录里，否则会拒绝启动。长期用就复制到固定的地方，如 `~/.local/bin/`；更新后要重新复制，并重启常驻进程。
 - 取消 `WISHLEDGER_HOME` 就是真的个人文件夹。数据默认在 `~/.local/share/wishledger`（Mac：`~/Library/Application Support/wishledger`），可用 `--data-dir` 改。
 
 ## 开发
