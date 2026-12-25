@@ -1291,6 +1291,7 @@ fn crash_child() {
     let mut o = options(Path::new(root));
     o.can_answer = true;
     let s = System::open(o).unwrap();
+    #[cfg(target_os = "linux")]
     if let Some(step) = point.strip_prefix("apply:") {
         write_back::crash_child(&s, step.parse().unwrap());
         return;
