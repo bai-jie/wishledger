@@ -1,0 +1,921 @@
+//! 许愿：用户描述需求，LLM 生成清单、代码和例子；检查不通过就把问题交给 LLM 改，次数和费用有上限；
+//! 通过后安装为待启用版本。确认权限、预演、确认计划仍然都要用户自己来，这里一步也不代做。
+//!
+//! LLM 的输出完全不可信：只当数据解析，和手写的应用走同样的检查，另加几条更严的（`review_output`）。
+//! 在后台线程里进行，状态存在 `wishes` 表，每一步记进账本（记录类型 `wish`）。
+
+pub(crate) mod prompt;
+
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
+};
+
+use rusqlite::{OptionalExtension, params};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    agent::SYSTEM_DIRS,
+    bounds::check_value,
+    capability::{ScopeKind, permission_scope, to_value},
+    command::{CommandError, CommandErrorCode, CommandResult},
+    core::{Core, json_column},
+    examples::ExampleResult,
+    ledger::{DbResult, NewRecord, RecordType},
+    llm::{self, LlmUse},
+    manifest::{Example, Manifest, Package, PermissionSpec, ScopeItem},
+    sandbox::Stop,
+    system::Checked,
+    text::clip,
+};
+
+use prompt::{Feedback, Outcome, Output};
+
+const MAX_TEXT: usize = 10_000;
+/// LLM 一次最多写几个例子。
+const MAX_EXAMPLES: usize = 20;
+/// 一次许愿里用户最多说几次话。
+const MAX_MESSAGES: usize = 20;
+/// LLM 命令的标准输出最多多少字节。
+const MAX_OUTPUT: usize = 2 << 20;
+/// 交还给 LLM 的问题最多多少字。
+const MAX_FEEDBACK: usize = 20_000;
+/// 交还给 LLM 的它自己的输出最多多少字；提示词一共最多多少字节。
+const MAX_RETURNED: usize = 150_000;
+const MAX_PROMPT: usize = 600_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WishStatus {
+    /// 正在进行，看 `stage`
+    Working,
+    /// LLM 有问题要问用户，用 `ReplyWish` 回答
+    Question,
+    /// LLM 说做不到，原因在最后一条 `messages`
+    Impossible,
+    /// 出错，或一直没有通过检查；原因在 `error`
+    Failed,
+    Cancelled,
+    /// 已安装为待启用版本，见 `result`
+    Installed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WishStage {
+    /// 等 LLM 写
+    Writing,
+    /// 检查类型、跑例子
+    Checking,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Speaker {
+    User,
+    Llm,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Message {
+    pub by: Speaker,
+    pub text: String,
+    pub time: i64,
+}
+
+/// LLM 写了一次，和检查结果。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WishCall {
+    pub time: i64,
+    /// 用的模型；LLM 命令没有说则为空
+    pub model: Option<String>,
+    /// 花费（美元）；LLM 命令没有说则为空
+    pub cost_usd: Option<f64>,
+    /// 对方的对话编号
+    pub conversation: Option<String>,
+    /// 检查出的问题；为空表示没有问题
+    pub problems: Vec<String>,
+}
+
+/// 修改应用时，新版本和旧版本的例子的差别。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ExampleChange {
+    pub name: String,
+    /// 没有表示是新增的
+    pub before: Option<Example>,
+    /// 没有表示去掉了
+    pub after: Option<Example>,
+    /// 用新代码跑旧例子的结果：不通过说明应用对同样的输入做法变了
+    pub old_result: Option<ExampleResult>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WishResult {
+    pub app: String,
+    pub version: u32,
+    pub examples: Vec<ExampleResult>,
+    /// 改了或去掉了旧例子的排在前面，要单独给用户看
+    pub example_changes: Vec<ExampleChange>,
+}
+
+/// 一次许愿。`id` 是那条用户命令在账本里的编号。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Wish {
+    pub id: i64,
+    pub status: WishStatus,
+    /// 只在进行中有
+    pub stage: Option<WishStage>,
+    /// 要修改的应用和它原来的版本；没有表示新做一个
+    pub base: Option<WishBase>,
+    /// 用户和 LLM 说过的话。LLM 的话只供参考，不是事实
+    pub messages: Vec<Message>,
+    pub calls: Vec<WishCall>,
+    /// 总花费（美元）。不知道花了多少的调用（超时、取消、没有报告）按命令里写的单次上限算
+    pub cost_usd: f64,
+    pub result: Option<WishResult>,
+    pub error: Option<String>,
+    pub started: i64,
+    pub updated: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WishBase {
+    pub app: String,
+    pub version: u32,
+}
+
+/// 许愿之前要告诉用户的。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WishNotice {
+    pub text: String,
+    /// 执行哪个程序；同意时要带上，换了程序要重新同意
+    pub program: String,
+    pub accepted: bool,
+}
+
+const RUNNING: u8 = 0;
+const CANCELLED: u8 = 1;
+/// 正在安装或已经结束，不能再取消
+const INSTALLING: u8 = 2;
+
+/// 进行中的许愿。
+#[derive(Default)]
+pub struct Running(Mutex<HashMap<i64, Arc<AtomicU8>>>);
+
+/// 设置表里记着用户同意过哪个程序。
+const ACCEPTED: &str = "wish_accepted";
+
+fn error(code: CommandErrorCode, m: impl Into<String>) -> CommandError {
+    CommandError::new(code, m)
+}
+fn invalid(m: impl Into<String>) -> CommandError {
+    error(CommandErrorCode::Invalid, m)
+}
+fn not_ready(m: impl Into<String>) -> CommandError {
+    error(CommandErrorCode::NotReady, m)
+}
+
+/// 一次写和检查之后怎样。
+enum Next {
+    Say(WishStatus, String),
+    Ready(Box<(Package, Checked, Vec<ExampleChange>, String)>),
+    Fix(Feedback),
+}
+
+impl Core {
+    pub fn wish_notice(&self) -> DbResult<WishNotice> {
+        let command = self.llm_config(LlmUse::Wish)?.command;
+        let program = command.first().cloned().unwrap_or_default();
+        let accepted: Option<String> = self.config(ACCEPTED)?;
+        Ok(WishNotice {
+            text: format!(
+                "许愿时，你写的需求会交给外部命令 {program}，通常会发到云端的 LLM，可能产生费用；\
+                 修改应用时还会发送它的清单、源码和例子。\
+                 不会发送：设置里填的值、文件、历史记录、其他应用。需求里请不要写密码等隐私。"
+            ),
+            accepted: accepted.as_ref() == Some(&program),
+            program,
+        })
+    }
+
+    pub fn accept_wish_notice(&self, program: &str) -> CommandResult<()> {
+        if self.wish_notice()?.program != program {
+            return Err(error(
+                CommandErrorCode::Stale,
+                "许愿用的命令变了，请重新看一遍说明",
+            ));
+        }
+        self.set_config(ACCEPTED, Some(json!(program)))?;
+        Ok(())
+    }
+
+    pub fn wish(&self, id: i64) -> CommandResult<Wish> {
+        self.find_wish(id)?
+            .ok_or_else(|| error(CommandErrorCode::NotFound, "没有这次许愿"))
+    }
+
+    fn find_wish(&self, id: i64) -> DbResult<Option<Wish>> {
+        self.store.tx(|tx| {
+            tx.query_row("SELECT body FROM wishes WHERE id = ?1", [id], |r| {
+                json_column(&r.get::<_, String>(0)?)
+            })
+            .optional()
+        })
+    }
+
+    pub fn list_wishes(&self, limit: usize) -> DbResult<Vec<Wish>> {
+        self.store.tx(|tx| {
+            tx.prepare("SELECT body FROM wishes ORDER BY id DESC LIMIT ?1")?
+                .query_map([limit as i64], |r| json_column(&r.get::<_, String>(0)?))?
+                .collect()
+        })
+    }
+
+    /// 哪次许愿生成了这个版本。
+    pub fn wish_of(&self, app: &str, version: u32) -> DbResult<Option<i64>> {
+        self.store.tx(|tx| {
+            tx.query_row(
+                "SELECT id FROM wishes WHERE json_extract(body, '$.result.app') = ?1
+                   AND json_extract(body, '$.result.version') = ?2",
+                params![app, version],
+                |r| r.get(0),
+            )
+            .optional()
+        })
+    }
+
+    fn save_wish(&self, w: &mut Wish) -> DbResult<()> {
+        w.updated = self.now();
+        self.store.tx(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO wishes(id, body) VALUES(?1, ?2)",
+                params![w.id, to_value(w).to_string()],
+            )
+            .map(|_| ())
+        })
+    }
+
+    fn record_wish(&self, id: i64, step: &str, mut body: Value) -> DbResult<()> {
+        body["wish"] = json!(id);
+        body["step"] = json!(step);
+        self.append(NewRecord::new(RecordType::Wish, body).parent(id))
+            .map(|_| ())
+    }
+
+    pub fn start_wish(&self, id: i64, text: String, app: Option<String>) -> CommandResult<Wish> {
+        let base = match app {
+            None => None,
+            Some(app) => {
+                let version = self.target(&self.known(&app)?)?.0.version;
+                Some(WishBase { app, version })
+            }
+        };
+        let now = self.now();
+        let w = Wish {
+            id,
+            status: WishStatus::Working,
+            stage: None,
+            base,
+            messages: vec![],
+            calls: vec![],
+            cost_usd: 0.0,
+            result: None,
+            error: None,
+            started: now,
+            updated: now,
+        };
+        if text.trim().is_empty() {
+            return Err(invalid("要写明想要什么"));
+        }
+        self.go_on(&mut self.wishes.0.lock().unwrap(), w, text)
+    }
+
+    pub fn reply_wish(&self, id: i64, text: String) -> CommandResult<Wish> {
+        // 拿着锁，两个答复不会都算数
+        let mut running = self.wishes.0.lock().unwrap();
+        let w = self.wish(id)?;
+        match w.status {
+            WishStatus::Working => return Err(not_ready("正在进行，做完才能再说")),
+            WishStatus::Installed => {
+                return Err(not_ready("已经做好了；想改的话对这个应用再许愿"));
+            }
+            WishStatus::Question if text.trim().is_empty() => {
+                return Err(invalid("回答不能为空"));
+            }
+            _ => {}
+        }
+        self.go_on(&mut running, w, text)
+    }
+
+    /// 加上用户说的话，在后台开始。
+    fn go_on(
+        &self,
+        running: &mut HashMap<i64, Arc<AtomicU8>>,
+        mut w: Wish,
+        text: String,
+    ) -> CommandResult<Wish> {
+        if text.chars().count() > MAX_TEXT {
+            return Err(invalid(format!("太长了，最多 {MAX_TEXT} 个字")));
+        }
+        let said = w.messages.iter().filter(|m| m.by == Speaker::User).count();
+        if said >= MAX_MESSAGES {
+            return Err(not_ready("这次许愿说得太多了，请重新许愿"));
+        }
+        if !self.wish_notice()?.accepted {
+            return Err(not_ready("先看许愿的说明并同意：需求会发到云端"));
+        }
+        if self.is_closing() {
+            return Err(not_ready("系统正在退出"));
+        }
+        if running.len() >= self.limits().wishes {
+            return Err(not_ready(format!(
+                "已有 {} 次许愿正在进行，等它们做完或取消",
+                running.len()
+            )));
+        }
+        if !text.trim().is_empty() {
+            w.messages.push(Message {
+                by: Speaker::User,
+                text,
+                time: self.now(),
+            });
+        }
+        w.status = WishStatus::Working;
+        w.stage = Some(WishStage::Writing);
+        w.error = None;
+        self.save_wish(&mut w)?;
+        let flag = Arc::new(AtomicU8::new(RUNNING));
+        running.insert(w.id, flag.clone());
+        let started = w.clone();
+        self.spawn(move |c| {
+            // 不管怎样结束都要让出位置；只让出自己的，那里可能已经是用户补充说明后新的一轮
+            struct Done<'a>(&'a Core, i64, &'a Arc<AtomicU8>);
+            impl Drop for Done<'_> {
+                fn drop(&mut self) {
+                    let mut running = self.0.wishes.0.lock().unwrap_or_else(|e| e.into_inner());
+                    if running.get(&self.1).is_some_and(|f| Arc::ptr_eq(f, self.2)) {
+                        running.remove(&self.1);
+                    }
+                }
+            }
+            let done = Done(c, w.id, &flag);
+            if let Err(e) = c.work(&mut w, &flag) {
+                w.status = WishStatus::Failed;
+                w.error = Some(e);
+            }
+            // 从这里起不能再取消。拿着锁存最终状态并让出位置，中间插不进新的一轮
+            let mut running = c.wishes.0.lock().unwrap_or_else(|e| e.into_inner());
+            let last = flag.swap(INSTALLING, Ordering::Relaxed);
+            if last == CANCELLED {
+                w.status = WishStatus::Cancelled;
+                w.error = None;
+            }
+            w.stage = None;
+            let end = json!({"status": w.status, "error": w.error});
+            let saved = c
+                .record_wish(w.id, "end", end)
+                .and_then(|_| c.save_wish(&mut w));
+            if let Err(e) = saved {
+                eprintln!("账本出错：{e}");
+            }
+            running.remove(&w.id);
+            drop(running);
+            drop(done);
+            let title = match w.status {
+                WishStatus::Installed => "应用做好了，等你确认权限",
+                WishStatus::Question => "许愿：有个问题要问你",
+                WishStatus::Impossible => "许愿：做不到",
+                WishStatus::Failed => "许愿没有成功",
+                _ => return,
+            };
+            let said = w.messages.last().map(|m| format!("LLM 说：{}", m.text));
+            let body = w.error.clone().or(said).unwrap_or_default();
+            c.notify("wishledger", title, &clip(&body, 200));
+        });
+        Ok(started)
+    }
+
+    pub fn cancel_wish(&self, id: i64) -> CommandResult<Wish> {
+        let running = self.wishes.0.lock().unwrap();
+        let mut w = self.wish(id)?;
+        if let Some(flag) = running.get(&id) {
+            let r = flag.compare_exchange(RUNNING, CANCELLED, Ordering::Relaxed, Ordering::Relaxed);
+            return match r {
+                Err(INSTALLING) => Err(not_ready(
+                    "刚好做完了，请重新查看；不想要就放弃待启用的版本",
+                )),
+                // 后台很快会停下并记账
+                _ => {
+                    w.status = WishStatus::Cancelled;
+                    w.stage = None;
+                    Ok(w)
+                }
+            };
+        }
+        match w.status {
+            WishStatus::Installed => {
+                return Err(not_ready("已经做好了；不想要就放弃待启用的版本"));
+            }
+            WishStatus::Cancelled => return Ok(w),
+            _ => {}
+        }
+        w.status = WishStatus::Cancelled;
+        w.error = None;
+        self.record_wish(id, "end", json!({"status": w.status}))?;
+        self.save_wish(&mut w)?;
+        Ok(w)
+    }
+
+    /// 上次退出时没做完的。
+    pub(crate) fn interrupt_wishes(&self) -> DbResult<()> {
+        let open: Vec<Wish> = self.store.tx(|tx| {
+            tx.prepare("SELECT body FROM wishes WHERE json_extract(body, '$.status') = 'working'")?
+                .query_map([], |r| json_column(&r.get::<_, String>(0)?))?
+                .collect()
+        })?;
+        for mut w in open {
+            w.status = WishStatus::Failed;
+            w.stage = None;
+            w.error = Some("系统中途退出，没有做完".into());
+            self.record_wish(w.id, "end", json!({"status": w.status, "error": w.error}))?;
+            self.save_wish(&mut w)?;
+        }
+        Ok(())
+    }
+
+    fn work(&self, w: &mut Wish, flag: &AtomicU8) -> Result<(), String> {
+        let db = |e: rusqlite::Error| format!("账本出错：{e}");
+        let stopped = || {
+            if flag.load(Ordering::Relaxed) == CANCELLED {
+                Some("已取消".to_string())
+            } else {
+                self.closing_reason()
+            }
+        };
+        let base = match &w.base {
+            None => None,
+            Some(b) => {
+                let p = self.package(&b.app, b.version).map_err(db)?;
+                Some(p.ok_or("要修改的版本不在了")?.0)
+            }
+        };
+        let limits = self.limits();
+        let mut feedback: Option<Feedback> = None;
+        for _ in 0..limits.wish_calls {
+            if w.cost_usd >= limits.wish_cost_usd {
+                let last = last_problems(&feedback);
+                return Err(format!(
+                    "已经花了约 {:.2} 美元还没有做好，不再继续{last}",
+                    w.cost_usd
+                ));
+            }
+            w.stage = Some(WishStage::Writing);
+            self.save_wish(w).map_err(db)?;
+            let r = self.write_once(w, base.as_ref(), feedback.as_ref(), &stopped)?;
+            let raw = match &r.output {
+                Ok(v) => v.clone(),
+                Err(e) => json!(e),
+            };
+            w.stage = Some(WishStage::Checking);
+            self.save_wish(w).map_err(db)?;
+            let next = match r.output.and_then(|v| parse(v).map_err(|e| e.to_string())) {
+                Ok(o) => self.check_output(w, base.as_ref(), o, &raw, &stopped)?,
+                Err(e) => Next::Fix(Feedback {
+                    output: clip(&raw.to_string(), MAX_RETURNED),
+                    problems: vec![format!("输出的格式不对：{e}")],
+                }),
+            };
+            if let Some(reason) = stopped() {
+                return Err(reason);
+            }
+            match next {
+                Next::Say(status, text) => {
+                    w.messages.push(self.llm_says(text));
+                    w.status = status;
+                    return Ok(());
+                }
+                Next::Ready(ready) => {
+                    let (package, checked, example_changes, text) = *ready;
+                    if flag
+                        .compare_exchange(RUNNING, INSTALLING, Ordering::Relaxed, Ordering::Relaxed)
+                        .is_err()
+                    {
+                        return Err("已取消".into());
+                    }
+                    let (app, version) = (package.manifest.id.clone(), package.manifest.version);
+                    self.same_base(w)?;
+                    let r = self
+                        .install_checked(package, checked)
+                        .map_err(|e| e.message)?;
+                    let body = json!({"app": app, "version": version});
+                    self.record_wish(w.id, "installed", body).map_err(db)?;
+                    w.messages.push(self.llm_says(text));
+                    w.result = Some(WishResult {
+                        app,
+                        version,
+                        examples: r.examples,
+                        example_changes,
+                    });
+                    w.status = WishStatus::Installed;
+                    return Ok(());
+                }
+                Next::Fix(f) => {
+                    let body = json!({"problems": f.problems});
+                    self.record_wish(w.id, "check", body).map_err(db)?;
+                    if let Some(c) = w.calls.last_mut() {
+                        c.problems = f.problems.clone();
+                    }
+                    feedback = Some(f);
+                }
+            }
+        }
+        let last = last_problems(&feedback);
+        Err(format!(
+            "LLM 写了 {} 次都没有通过检查{last}",
+            limits.wish_calls
+        ))
+    }
+
+    fn llm_says(&self, text: String) -> Message {
+        Message {
+            by: Speaker::Llm,
+            text,
+            time: self.now(),
+        }
+    }
+
+    /// 让 LLM 写一次。命令本身失败（没登录、超时等）时直接结束，不再重试。
+    fn write_once(
+        &self,
+        w: &mut Wish,
+        base: Option<&Package>,
+        feedback: Option<&Feedback>,
+        stopped: &dyn Fn() -> Option<String>,
+    ) -> Result<llm::Reply, String> {
+        let db = |e: rusqlite::Error| format!("账本出错：{e}");
+        let config = self.llm_config(LlmUse::Wish).map_err(db)?;
+        // 排队等的时候命令可能换了
+        if !self.wish_notice().map_err(db)?.accepted {
+            return Err("许愿用的命令变了，要重新看说明并同意".into());
+        }
+        let text = prompt::prompt(&w.messages, base, feedback, &llm::nonce()?);
+        if text.len() > MAX_PROMPT {
+            return Err("应用太大，不能交给 LLM 修改".into());
+        }
+        let send = json!({
+            "program": config.command.first(),
+            "bytes": text.len(),
+            "sent_app": w.base,
+            "fixing": feedback.is_some(),
+        });
+        self.record_wish(w.id, "send", send).map_err(db)?;
+        let time = self.limits().wish_call_time;
+        let done = self
+            .with_llm_place(|p| llm::call(&config, p, time, text, MAX_OUTPUT, stopped))
+            .unwrap_or_else(|e| Err(e.into()));
+        let max_usd = config.max_usd().unwrap_or(0.0);
+        let (code, out, err) = match done {
+            Ok(r) => r,
+            Err(e) => {
+                // 可能已经花了钱
+                let cost = if e.started { max_usd } else { 0.0 };
+                w.cost_usd += cost;
+                let e = e.reason;
+                self.record_wish(w.id, "reply", json!({"error": e, "counted_usd": cost}))
+                    .map_err(db)?;
+                return Err(format!("LLM 命令：{e}"));
+            }
+        };
+        let r = llm::unwrap(&out);
+        let call = WishCall {
+            time: self.now(),
+            model: r.model.clone(),
+            cost_usd: r.cost_usd,
+            conversation: r.conversation.clone(),
+            problems: vec![],
+        };
+        let counted = r.cost_usd.unwrap_or(max_usd);
+        w.cost_usd += counted;
+        let mut body = to_value(&call);
+        body.as_object_mut().map(|b| b.shift_remove("problems"));
+        body["counted_usd"] = json!(counted);
+        body["exit_code"] = json!(code);
+        match &r.output {
+            Ok(v) if check_value(v).is_ok() => body["output"] = v.clone(),
+            _ => body["output"] = json!(clip(&out, 100_000)),
+        }
+        self.record_wish(w.id, "reply", body).map_err(db)?;
+        w.calls.push(call);
+        let reported = r.output.as_ref().is_err_and(|e| e.starts_with("出错"));
+        if reported || code != Some(0) {
+            let why = match &r.output {
+                Err(e) if reported => e.clone(),
+                _ => clip(err.lines().next().unwrap_or("没有说明原因"), 300),
+            };
+            return Err(format!("LLM 命令失败：{why}"));
+        }
+        Ok(r)
+    }
+
+    /// 看过的版本在生成期间没有变。
+    fn same_base(&self, w: &Wish) -> Result<(), String> {
+        let Some(b) = &w.base else { return Ok(()) };
+        let now = self
+            .known(&b.app)
+            .and_then(|a| self.target(&a))
+            .map_err(|e| e.message)?;
+        if now.0.version != b.version {
+            return Err("这期间应用换了版本，请对现在的版本重新许愿".into());
+        }
+        Ok(())
+    }
+
+    fn check_output(
+        &self,
+        w: &Wish,
+        base: Option<&Package>,
+        o: Output,
+        raw: &Value,
+        stop: Stop,
+    ) -> Result<Next, String> {
+        let fix = |problems: Vec<String>| {
+            let mut left = MAX_FEEDBACK;
+            let problems = problems
+                .iter()
+                .map(|p| clip(p, 4000))
+                .take_while(|p| {
+                    let fits = p.len() <= left;
+                    left = left.saturating_sub(p.len());
+                    fits
+                })
+                .collect();
+            Next::Fix(Feedback {
+                output: clip(&raw.to_string(), MAX_RETURNED),
+                problems,
+            })
+        };
+        let message = clip(o.message.trim(), 4000);
+        if message.is_empty() {
+            return Ok(fix(vec!["message 不能为空".into()]));
+        }
+        match o.outcome {
+            Outcome::Question => return Ok(Next::Say(WishStatus::Question, message)),
+            Outcome::Impossible => return Ok(Next::Say(WishStatus::Impossible, message)),
+            Outcome::App => {}
+        }
+        let version = match &w.base {
+            None => 1,
+            Some(b) => self.latest_version(&b.app).map_err(|e| e.to_string())? + 1,
+        };
+        let (package, changes) = match package(o, version, base) {
+            Ok(p) => p,
+            Err(e) => return Ok(fix(e)),
+        };
+        let mut problems = review_output(&package, base);
+        let id = &package.manifest.id;
+        if base.is_none() && self.latest_version(id).map_err(|e| e.to_string())? > 0 {
+            problems.push(format!("应用 ID {id} 已经用过了，换一个"));
+        }
+        if let Err(e) = self.check_providers(id, package.manifest.provides.keys()) {
+            problems.push(e.message);
+        }
+        let checked = match self.check(&package, stop) {
+            Ok(c) => c,
+            Err(e) => {
+                problems.push(e.message);
+                return Ok(fix(problems));
+            }
+        };
+        problems.extend(checked.problems.iter().cloned());
+        for p in &checked.unused_permissions {
+            problems.push(format!("清单里有权限 {p}，但代码没有用到，去掉它"));
+        }
+        if !checked.unclear_permissions.is_empty() {
+            problems.push(format!(
+                "看不出这些权限有没有用到：{}。没用到就从清单里去掉；用到的要在代码里直接写出来，\
+                 如 await fs.move(…)，不要用 globalThis、变量当能力名，也不要把 fs 这样的对象存进变量",
+                checked.unclear_permissions.join("、")
+            ));
+        }
+        for e in checked.examples.iter().filter(|e| !e.problems.is_empty()) {
+            problems.push(format!(
+                "例子“{}”不通过：\n{}",
+                e.name,
+                e.problems.join("\n")
+            ));
+        }
+        if !problems.is_empty() {
+            return Ok(fix(problems));
+        }
+        let changes = self.run_old_examples(&package, &checked.code, changes, stop);
+        Ok(Next::Ready(Box::new((package, checked, changes, message))))
+    }
+
+    /// 改了和去掉的旧例子也用新代码跑一遍，让用户看到差别。
+    fn run_old_examples(
+        &self,
+        p: &Package,
+        code: &str,
+        mut changes: Vec<ExampleChange>,
+        stop: Stop,
+    ) -> Vec<ExampleChange> {
+        let old = Package {
+            examples: changes.iter().filter_map(|c| c.before.clone()).collect(),
+            ..p.clone()
+        };
+        let mut results = self.try_examples(&old, code, stop).into_iter();
+        for c in changes.iter_mut().filter(|c| c.before.is_some()) {
+            c.old_result = results.next();
+        }
+        changes
+    }
+
+    /// 装过的最高版本；没装过是 0。
+    fn latest_version(&self, app: &str) -> DbResult<u32> {
+        self.store.tx(|tx| {
+            tx.query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM versions WHERE app = ?1",
+                [app],
+                |r| r.get(0),
+            )
+        })
+    }
+}
+
+fn last_problems(f: &Option<Feedback>) -> String {
+    f.as_ref().map_or(String::new(), |f| {
+        format!("。最后一次的问题：\n{}", clip(&f.problems.join("\n"), 3000))
+    })
+}
+
+fn parse(v: Value) -> Result<Output, String> {
+    check_value(&v)?;
+    serde_json::from_value(v).map_err(|e| e.to_string())
+}
+
+/// 把输出变成应用包，和旧例子合并。
+fn package(
+    o: Output,
+    version: u32,
+    base: Option<&Package>,
+) -> Result<(Package, Vec<ExampleChange>), Vec<String>> {
+    let mut problems = vec![];
+    let mut manifest = o.manifest;
+    if let Some(m) = manifest.as_object_mut() {
+        m.insert("version".into(), json!(version));
+    }
+    let manifest: Option<Manifest> = serde_json::from_value(manifest)
+        .map_err(|e| problems.push(format!("manifest 格式不对：{e}")))
+        .ok();
+    if o.examples.len() > MAX_EXAMPLES {
+        problems.push(format!("例子太多，最多 {MAX_EXAMPLES} 个"));
+    }
+    let mut examples: Vec<Example> = vec![];
+    for (i, e) in o.examples.into_iter().enumerate() {
+        match serde_json::from_value::<Example>(e) {
+            Ok(e) if examples.iter().any(|x| x.name == e.name) => {
+                problems.push(format!("有两个例子都叫“{}”", e.name));
+            }
+            Ok(e) => examples.push(e),
+            Err(e) => problems.push(format!("第 {} 个例子格式不对：{e}", i + 1)),
+        }
+    }
+    let (Some(manifest), true) = (manifest, problems.is_empty()) else {
+        return Err(problems);
+    };
+    let mut changes = vec![];
+    if let Some(base) = base {
+        let mut merged = vec![];
+        for old in &base.examples {
+            let new = examples
+                .iter()
+                .position(|e| e.name == old.name)
+                .map(|i| examples.remove(i));
+            let removed = new.is_none() && o.removed_examples.contains(&old.name);
+            if !removed && new.as_ref().is_none_or(|n| n == old) {
+                merged.push(old.clone());
+                continue;
+            }
+            merged.extend(new.clone());
+            changes.push(ExampleChange {
+                name: old.name.clone(),
+                before: Some(old.clone()),
+                after: new,
+                old_result: None,
+            });
+        }
+        changes.extend(examples.iter().map(|e| ExampleChange {
+            name: e.name.clone(),
+            before: None,
+            after: Some(e.clone()),
+            old_result: None,
+        }));
+        merged.append(&mut examples);
+        examples = merged;
+    }
+    Ok((
+        Package {
+            manifest,
+            sources: [("main".to_string(), o.source)].into(),
+            examples,
+        },
+        changes,
+    ))
+}
+
+/// 只对生成的应用要求的：身份、例子、范围不能太大。
+fn review_output(p: &Package, base: Option<&Package>) -> Vec<String> {
+    let mut out = vec![];
+    let m = &p.manifest;
+    if let Some(b) = base
+        && b.manifest.id != m.id
+    {
+        out.push(format!("修改时 id 要保持 {}", b.manifest.id));
+    }
+    let need = if base.is_some() { 1 } else { 2 };
+    if p.examples.len() < need {
+        out.push(format!("至少要有 {need} 个例子"));
+    }
+    if p.examples.iter().all(|e| e.requests.is_empty()) {
+        out.push("至少要有一个例子会发出请求".into());
+    }
+    for (key, spec) in &m.permissions {
+        let (Some(ScopeKind::Folders), PermissionSpec::Scope(items)) =
+            (permission_scope(key), spec)
+        else {
+            continue;
+        };
+        for i in items {
+            let folder = |m: &Manifest| match i {
+                ScopeItem::Literal(s) => Some(s.clone()),
+                ScopeItem::Setting { setting } => m.settings.get(setting)?.default.clone(),
+            };
+            let Some(f) = folder(m) else { continue };
+            // 用户已经确认过的范围
+            let before = base.is_some_and(|b| {
+                b.manifest
+                    .permissions
+                    .get(key)
+                    .is_some_and(|s| matches!(s, PermissionSpec::Scope(v) if v.contains(i)))
+                    && folder(&b.manifest).as_ref() == Some(&f)
+            });
+            if !before && too_wide(&f) {
+                out.push(format!(
+                    "{key} 的范围 {f} 太大或含有敏感内容：不能是整个个人文件夹、其中的隐藏目录和 Library、系统目录"
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn too_wide(folder: &str) -> bool {
+    let private = |p: &str| p.starts_with('.') || p.eq_ignore_ascii_case("library");
+    let mut parts = folder.split('/').filter(|p| !p.is_empty() && *p != ".");
+    match parts.next() {
+        Some("~") => parts.next().is_none_or(private),
+        // 根目录、`/home`、`/home/某人`
+        first => {
+            let path = format!("/{}", folder.trim_matches('/'));
+            first.is_none()
+                || SYSTEM_DIRS
+                    .iter()
+                    .any(|s| path == *s || path.starts_with(&format!("{s}/")))
+                || matches!(first, Some("home" | "Users")) && parts.nth(1).is_none_or(private)
+                || path.matches('/').count() < 2
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wide_folders() {
+        for f in [
+            "~",
+            "~/",
+            "/",
+            "//",
+            "/home",
+            "/home/a",
+            "/home/a/.ssh",
+            "~/.ssh",
+            "~/.config/x",
+            "~/Library/Mail",
+            "/etc/x",
+            "/data",
+        ] {
+            assert!(too_wide(f), "{f}");
+        }
+        for f in ["~/Downloads", "~/a/b", "/home/a/b", "/data/x"] {
+            assert!(!too_wide(f), "{f}");
+        }
+    }
+}

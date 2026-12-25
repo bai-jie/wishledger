@@ -10,10 +10,13 @@ use wishledger_core::{
     builtin::time::local,
     command::*,
     examples::ExampleResult,
+    llm::LlmUse,
+    manifest::{Example, Package},
     review::PermissionReview,
     text::{exact, is_deceptive},
     timeline::{EntryKind, Flag, Operation, OperationStatus, RunDetail, TimelineEntry},
     types::Resource,
+    wish::{ExampleChange, Speaker, Wish, WishStage, WishStatus},
 };
 
 pub use wishledger_core::text::escape as esc;
@@ -559,6 +562,141 @@ fn unused(permissions: &[String]) -> String {
     format!("\n提示：清单里有这些权限，但代码没有用到，可以去掉：{p}")
 }
 
+fn wish_status(w: &Wish) -> String {
+    match w.status {
+        WishStatus::Working => match w.stage {
+            Some(WishStage::Checking) => "正在检查".into(),
+            _ => "LLM 正在写".into(),
+        },
+        WishStatus::Question => "等你回答".into(),
+        WishStatus::Impossible => "LLM 说做不到".into(),
+        WishStatus::Failed => "没有成功".into(),
+        WishStatus::Cancelled => "已取消".into(),
+        WishStatus::Installed => match &w.result {
+            Some(r) => format!("做好了：{} 版本 {}", esc(&r.app), r.version),
+            None => "做好了".into(),
+        },
+    }
+}
+
+fn wish_line(w: &Wish) -> String {
+    let text = w.messages.first().map_or("", |m| m.text.as_str());
+    let line: String = text.chars().take(60).collect();
+    let status = wish_status(w);
+    format!("{:>6}  {}  {status}：{}", w.id, time(w.started), esc(&line))
+}
+
+/// 一次许愿：说过的话、写了几次、结果。
+pub fn wish(w: &Wish) -> String {
+    let mut out = format!("许愿 {}：{}", w.id, wish_status(w));
+    if let Some(b) = &w.base {
+        let _ = write!(out, "\n修改 {} 版本 {}", esc(&b.app), b.version);
+    }
+    for m in &w.messages {
+        let who = match m.by {
+            Speaker::User => "你",
+            Speaker::Llm => "LLM",
+        };
+        let _ = write!(out, "\n{who}说：{}", inline_or_block(&m.text));
+    }
+    for (i, c) in w.calls.iter().enumerate() {
+        let model = esc(c.model.as_deref().unwrap_or("未知模型"));
+        let _ = write!(out, "\n第 {} 次写（{model}", i + 1);
+        if let Some(c) = c.cost_usd {
+            let _ = write!(out, "，{c:.3} 美元");
+        }
+        out.push('）');
+        if !c.problems.is_empty() {
+            let _ = write!(out, "：检查出 {} 个问题", c.problems.len());
+            out += &block(&c.problems.join("\n"));
+        }
+    }
+    if let Some(r) = &w.result {
+        let _ = write!(out, "\n{}", examples(&r.examples));
+        out += &example_changes(&r.example_changes);
+        let _ = write!(
+            out,
+            "\n看清单、源码和例子：wishledger source {} {}",
+            esc(&r.app),
+            r.version
+        );
+    }
+    if let Some(e) = &w.error {
+        let _ = write!(out, "\n原因：{}", inline_or_block(e));
+    }
+    let next = match w.status {
+        WishStatus::Question => Some("回答"),
+        WishStatus::Failed | WishStatus::Impossible | WishStatus::Cancelled => Some("补充说明再试"),
+        _ => None,
+    };
+    if let Some(n) = next {
+        let _ = write!(out, "\n{n}：wishledger wish --reply {} \"…\"", w.id);
+    }
+    clean(&out)
+}
+
+fn example_changes(changes: &[ExampleChange]) -> String {
+    let mut out = String::new();
+    for c in changes {
+        let what = match (&c.before, &c.after) {
+            (Some(_), Some(_)) => "改了旧例子",
+            (Some(_), None) => "去掉了旧例子",
+            _ => {
+                let _ = write!(out, "\n新增例子：{}", esc(&c.name));
+                continue;
+            }
+        };
+        let _ = write!(out, "\n注意，{what}：{}", esc(&c.name));
+        if let Some(r) = &c.old_result {
+            out += match r.problems.is_empty() {
+                true => "（旧例子其实仍然通过）",
+                false => "。同样的情况，新版本的做法和旧例子不同：",
+            };
+            out += &r.problems.iter().map(|p| block(p)).collect::<String>();
+        }
+        for (title, e) in [("原来", &c.before), ("现在", &c.after)] {
+            if let Some(e) = e {
+                let _ = write!(out, "\n      {title}：{}", example(e));
+            }
+        }
+    }
+    out
+}
+
+/// 一个例子的内容：设置、事件、会发出的请求。
+fn example(e: &Example) -> String {
+    let mut out = String::new();
+    for (k, v) in &e.settings {
+        let _ = writeln!(out, "设置 {k} = {}", esc(v));
+    }
+    if let Some(m) = &e.message {
+        let _ = writeln!(out, "收到 {m}");
+    }
+    for r in &e.requests {
+        let reply = serde_json::to_string(&r.reply).unwrap_or_default();
+        let _ = writeln!(out, "{} {} → {reply}", r.capability, r.args);
+    }
+    if let Some(f) = &e.fails_with {
+        let _ = writeln!(out, "应当失败：{}", esc(f));
+    }
+    if out.is_empty() {
+        out.push_str("不发出请求");
+    }
+    block(&out)
+}
+
+fn package(p: &Package) -> String {
+    let m = serde_json::to_string_pretty(&p.manifest).unwrap_or_default();
+    let mut out = format!("清单：{}", block(&m));
+    for (name, s) in &p.sources {
+        let _ = write!(out, "\n{}.ts：{}", esc(name), block(s));
+    }
+    for e in &p.examples {
+        let _ = write!(out, "\n例子“{}”：{}", esc(&e.name), example(e));
+    }
+    clean(&out)
+}
+
 fn rule(r: &Rule) -> String {
     let s = &r.spec;
     let outcome = match &s.outcome {
@@ -602,6 +740,18 @@ pub fn response(r: &Response) -> String {
             }
             clean(format!("{}{}", out.trim_end(), unused(&c.unused_permissions)).as_str())
         }
+        Response::WishNotice(n) => clean(&format!(
+            "{}{}",
+            esc(&n.text),
+            if n.accepted {
+                "\n（你已经同意过）"
+            } else {
+                ""
+            }
+        )),
+        Response::Wish(w) => wish(w),
+        Response::Wishes(w) => lines(w, wish_line, "还没有许过愿"),
+        Response::Package(p) => package(p),
         Response::Installed(i) => {
             let same = if i.review.needs_confirmation {
                 ""
@@ -649,8 +799,16 @@ pub fn response(r: &Response) -> String {
             None => rule(r),
         }),
         Response::Approvals(a) => lines(a, approval, "没有等你批准的请求"),
-        Response::LlmConfig { config, is_default } => clean(&format!(
-            "审批时询问 LLM 用的命令{}：\n  {}",
+        Response::LlmConfig {
+            what,
+            config,
+            is_default,
+        } => clean(&format!(
+            "{}用的命令{}：\n  {}",
+            match what {
+                LlmUse::Approval => "审批时询问 LLM ",
+                LlmUse::Wish => "许愿",
+            },
             if *is_default { "（默认）" } else { "" },
             config
                 .command
@@ -678,8 +836,11 @@ pub fn response(r: &Response) -> String {
                     (_, true) => "  待启用",
                     _ => "",
                 };
+                let from = v
+                    .wish
+                    .map_or(String::new(), |w| format!("  由许愿 {w} 生成"));
                 format!(
-                    "{:>4}  {}  {}{mark}",
+                    "{:>4}  {}  {}{mark}{from}",
                     v.version,
                     time(v.installed_at),
                     esc(&v.manifest.name)

@@ -19,11 +19,12 @@ use crate::{
     broker::PlanItem,
     examples::ExampleResult,
     ledger::Record,
-    llm::LlmConfig,
+    llm::{LlmConfig, LlmUse},
     manifest::{Config, Manifest, Package, SettingSpec},
     review::PermissionReview,
     timeline::{RunDetail, TimelineEntry},
     types::Reply,
+    wish::{Wish, WishNotice},
 };
 
 /// 用户命令。
@@ -122,9 +123,14 @@ pub enum Command {
         note: String,
     },
     /// 使用 LLM 的外部命令是什么
-    LlmConfig {},
+    LlmConfig {
+        #[serde(default, rename = "use")]
+        what: LlmUse,
+    },
     /// 改使用 LLM 的命令；为空则恢复默认
     SetLlmConfig {
+        #[serde(default, rename = "use")]
+        what: LlmUse,
         config: Option<LlmConfig>,
     },
     /// 对一个工作目录启动 agent 会话
@@ -154,6 +160,43 @@ pub enum Command {
     },
     /// agent 用过的全部工作目录：里面的程序可能被它换过，不要在沙箱外执行
     AgentWorkdirs {},
+    /// 许愿之前要告诉用户的：内容会发给谁。没有同意过就不能许愿
+    WishNotice {},
+    /// 用户看过说明并同意。`program` 是说明里写的那个程序
+    AcceptWishNotice {
+        program: String,
+    },
+    /// 许愿：生成一个应用；写了 `app` 则是修改它。马上返回，在后台进行，用 `WishStatus` 看进度。
+    /// 做好后安装为待启用版本，其余步骤仍要用户逐一确认
+    Wish {
+        text: String,
+        #[serde(default)]
+        app: Option<String>,
+    },
+    /// 回答许愿中的提问；失败、做不到或取消之后，用来补充说明再试（可以为空）
+    ReplyWish {
+        wish: i64,
+        #[serde(default)]
+        text: String,
+    },
+    CancelWish {
+        wish: i64,
+    },
+    /// 一次许愿的进度和结果
+    WishStatus {
+        wish: i64,
+    },
+    /// 最近的许愿，新的在前
+    Wishes {
+        #[serde(default = "default_limit")]
+        limit: usize,
+    },
+    /// 一个版本的清单、源码和例子；不写版本则为待启用（没有则为正在用的）
+    Package {
+        app: String,
+        #[serde(default)]
+        version: Option<u32>,
+    },
     Apps {},
     Versions {
         app: String,
@@ -212,6 +255,10 @@ impl Command {
                 | Answer { .. }
                 | SetLlmConfig { .. }
                 | StartAgent { .. }
+                | AcceptWishNotice { .. }
+                | Wish { .. }
+                | ReplyWish { .. }
+                | CancelWish { .. }
                 | Rollback { .. }
                 | DeleteHistory { .. }
         )
@@ -331,6 +378,9 @@ pub struct VersionInfo {
     pub installed_at: i64,
     pub active: bool,
     pub pending: bool,
+    /// 由哪次许愿生成；手写的没有
+    #[serde(default)]
+    pub wish: Option<i64>,
     pub manifest: Manifest,
 }
 
@@ -356,7 +406,13 @@ pub enum Response {
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),
     Approvals(Vec<PendingApproval>),
+    WishNotice(WishNotice),
+    Wish(Box<Wish>),
+    Wishes(Vec<Wish>),
+    Package(Box<Package>),
     LlmConfig {
+        #[serde(rename = "use")]
+        what: LlmUse,
         config: LlmConfig,
         is_default: bool,
     },

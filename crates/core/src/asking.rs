@@ -23,7 +23,7 @@ use crate::{
     command::{CommandError, CommandErrorCode, CommandResult},
     core::Core,
     ledger::{NewRecord, RecordType},
-    llm::{self, LlmConfig},
+    llm::{self, LlmConfig, LlmUse},
     text::{clip, exact},
     types::{RequestError, RequestResult, Resource},
 };
@@ -201,7 +201,9 @@ impl Core {
         note: &str,
         cancelled: &dyn Fn() -> Option<String>,
     ) -> RequestResult<Asked> {
-        let config = self.llm_config().map_err(RequestError::failed)?;
+        let config = self
+            .llm_config(LlmUse::Approval)
+            .map_err(RequestError::failed)?;
         let timeout = self.limits().ask_llm_time;
         self.with_llm_place(|place| llm::ask(&config, place, timeout, q, note, cancelled))
             .map_err(RequestError::failed)
@@ -350,8 +352,10 @@ impl Core {
         }
     }
 
-    pub fn llm_config(&self) -> crate::ledger::DbResult<LlmConfig> {
-        Ok(self.config(llm::KEY)?.unwrap_or_default())
+    pub fn llm_config(&self, what: LlmUse) -> crate::ledger::DbResult<LlmConfig> {
+        Ok(self
+            .config(what.key())?
+            .unwrap_or_else(|| LlmConfig::default_for(what)))
     }
 
     pub fn can_answer(&self) -> bool {

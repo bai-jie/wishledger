@@ -4,7 +4,7 @@
 
 - 所有对外操作都经过 broker：送审批、记账，再转交给实现该能力的 actor 执行
 - 先做 macOS，之后做 Android
-- 现状：命令行（里程碑 1、2、5）可以试用，只在 Linux 上验证过；没做的见 [docs/status.md](docs/status.md)
+- 现状：命令行（里程碑 1、2、3、5）可以试用，只在 Linux 上验证过；没做的见 [docs/status.md](docs/status.md)
 
 ## 试用
 
@@ -32,6 +32,15 @@ wl next page-watch               # 接着确认、预演、启用
 wl trigger page-watch            # 手动触发一次
 
 wl serve                         # 常驻：定时只在它运行时生效；通知打印在这里
+```
+
+许愿：用一句话让 LLM 写应用（默认用本机已登录的 `claude`；**还没有用真实模型验证过**）：
+
+```sh
+wl wish "每天早上 9 点提醒我看日历"        # 需求会发到云端；做好后引导你确认，不会自己启用
+wl wish --app tidy-downloads "把 PDF 也移到“文档”"
+wl wishes                                  # 进度和历史；wl wish --cancel <编号> 取消
+wl source tidy-downloads                   # 看清单、源码和例子
 ```
 
 让某类操作先问你或问 LLM：

@@ -395,6 +395,7 @@ impl Core {
     /// 启动时：核对上次没做完的操作，结束中断的运行，处理还没处理的事件。
     pub fn recover(&self) -> DbResult<()> {
         self.void_asks()?;
+        self.interrupt_wishes()?;
         // 一个请求可能有几条“开始”，以最后一条为准
         let open = self.store.records(
             "type = 'start' AND NOT EXISTS(SELECT 1 FROM records r

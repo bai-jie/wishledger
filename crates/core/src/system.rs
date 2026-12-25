@@ -24,7 +24,6 @@ use crate::{
     core::{AppRow, Core, LoadedApp, Pending, SystemOptions, json_column},
     examples::{ExampleResult, run_examples},
     ledger::{NewRecord, RecordType, field},
-    llm::KEY as LLM_KEY,
     manifest::{Config, Package, check_setting},
     review::trigger_text,
     runs::{RunKind, RunStart},
@@ -293,15 +292,16 @@ impl System {
                 c.answer(id, &digest, allow, note)?;
                 Response::Done
             }
-            Command::LlmConfig {} => Response::LlmConfig {
-                is_default: c.config::<Value>(LLM_KEY)?.is_none(),
-                config: c.llm_config()?,
+            Command::LlmConfig { what } => Response::LlmConfig {
+                what,
+                is_default: c.config::<Value>(what.key())?.is_none(),
+                config: c.llm_config(what)?,
             },
-            Command::SetLlmConfig { config } => {
+            Command::SetLlmConfig { what, config } => {
                 if config.as_ref().is_some_and(|c| c.command.is_empty()) {
                     return Err(invalid("命令不能为空"));
                 }
-                c.set_config(LLM_KEY, config.as_ref().map(to_value))?;
+                c.set_config(what.key(), config.as_ref().map(to_value))?;
                 Response::Done
             }
             Command::StartAgent { agent } => Response::AgentStarted(c.start_agent(agent, parent)?),
@@ -331,6 +331,31 @@ impl System {
                     return Err(not_found("没有这个进行中的 agent 会话"));
                 }
                 Response::Done
+            }
+            Command::WishNotice {} => Response::WishNotice(c.wish_notice()?),
+            Command::AcceptWishNotice { program } => {
+                c.accept_wish_notice(&program)?;
+                Response::Done
+            }
+            Command::Wish { text, app } => {
+                Response::Wish(Box::new(c.start_wish(parent, text, app)?))
+            }
+            Command::ReplyWish { wish, text } => {
+                Response::Wish(Box::new(c.reply_wish(wish, text)?))
+            }
+            Command::CancelWish { wish } => Response::Wish(Box::new(c.cancel_wish(wish)?)),
+            Command::WishStatus { wish } => Response::Wish(Box::new(c.wish(wish)?)),
+            Command::Wishes { limit } => Response::Wishes(c.list_wishes(limit.clamp(1, 500))?),
+            Command::Package { app, version } => {
+                let a = c.known(&app)?;
+                let version = match version {
+                    Some(v) => v,
+                    None => c.target(&a)?.0.version,
+                };
+                let (p, _) = c
+                    .package(&app, version)?
+                    .ok_or(not_found(format!("没有版本 {version}")))?;
+                Response::Package(Box::new(p))
             }
             Command::Apps {} => Response::Apps(
                 c.apps()?
@@ -381,6 +406,8 @@ pub(crate) struct Checked {
     pub code: String,
     pub problems: Vec<String>,
     pub unused_permissions: Vec<String>,
+    /// 看不出有没有用到的权限
+    pub unclear_permissions: Vec<String>,
     /// 代码有问题时为空
     pub examples: Vec<ExampleResult>,
 }
@@ -449,6 +476,7 @@ impl Core {
             code,
             problems: types.problems,
             unused_permissions: types.unused_permissions,
+            unclear_permissions: types.unclear_permissions,
             examples,
         })
     }
@@ -1234,6 +1262,7 @@ impl Core {
                         .pending
                         .as_ref()
                         .is_some_and(|c| c.config.version == version),
+                    wish: self.wish_of(app, version)?,
                     manifest: p.manifest,
                 })
             })

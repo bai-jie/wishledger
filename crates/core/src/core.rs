@@ -57,6 +57,14 @@ pub struct Limits {
     pub ask_user_time: Duration,
     /// 等 LLM 答复多久，过后改问用户
     pub ask_llm_time: Duration,
+    /// 许愿：用户说一次话，最多让 LLM 写几次（第一次加改错）
+    pub wish_calls: u32,
+    /// 等 LLM 写一次最多多久
+    pub wish_call_time: Duration,
+    /// 一次许愿已经花了这么多就不再继续（美元；按 LLM 命令自己报的算）
+    pub wish_cost_usd: f64,
+    /// 同时进行几次许愿
+    pub wishes: usize,
     /// 沙箱里的一条命令
     pub command: os_sandbox::Limits,
     /// 一条命令最多写回多少字节，按文件大小算（稀疏文件也是）
@@ -85,6 +93,10 @@ impl Default for Limits {
             content_bytes: 200 << 20,
             ask_user_time: Duration::from_secs(300),
             ask_llm_time: Duration::from_secs(60),
+            wish_calls: 4,
+            wish_call_time: Duration::from_secs(300),
+            wish_cost_usd: 1.0,
+            wishes: 2,
             command: os_sandbox::Limits {
                 time: Duration::from_secs(1800),
                 memory: 2 << 30,
@@ -202,6 +214,7 @@ pub struct Core {
     pub(crate) approvals: Approvals,
     pub(crate) answering: AtomicBool,
     pub(crate) sessions: Sessions,
+    pub(crate) wishes: crate::wish::Running,
     next_chain: AtomicU64,
     /// 正在后台进行的运行数
     pub(crate) busy: Mutex<usize>,
@@ -274,6 +287,7 @@ impl Core {
             approvals: Approvals::default(),
             answering: AtomicBool::new(options.can_answer),
             sessions: Sessions::default(),
+            wishes: Default::default(),
             options,
             locks: ActorLocks::default(),
             next_chain: AtomicU64::new(1),

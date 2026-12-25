@@ -1,0 +1,160 @@
+//! `wishledger wish`：开始许愿，等它做完，再引导确认。
+
+use std::{
+    io::IsTerminal,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
+
+use wishledger_core::{
+    Command, Response,
+    wish::{Speaker, Wish, WishStage, WishStatus},
+};
+
+use crate::{Client, UNEXPECTED, guide, print, show, terminal};
+
+#[derive(clap::Args)]
+pub struct WishArgs {
+    /// 想要什么；和 --app 一起用时是想怎么改
+    #[arg(required_unless_present_any = ["cancel", "reply"])]
+    text: Option<String>,
+    /// 修改这个已有的应用
+    #[arg(long, conflicts_with_all = ["reply", "cancel"])]
+    app: Option<String>,
+    /// 回答一次许愿里的提问，或补充说明再试
+    #[arg(long, value_name = "编号")]
+    reply: Option<i64>,
+    /// 取消一次许愿
+    #[arg(long, value_name = "编号", conflicts_with_all = ["text", "reply"])]
+    cancel: Option<i64>,
+    /// 已经知道需求会发到云端，不再提示
+    #[arg(long)]
+    agree: bool,
+    /// 不等做完就返回；常驻进程在运行时才有用
+    #[arg(long)]
+    no_wait: bool,
+}
+
+fn wish(r: Response) -> Result<Wish, String> {
+    match r {
+        Response::Wish(w) => Ok(*w),
+        _ => Err(UNEXPECTED.into()),
+    }
+}
+
+/// 第一次许愿前说明内容会发给谁；没同意返回 false。
+fn agree(c: &Client, args: &WishArgs) -> Result<bool, String> {
+    let Response::WishNotice(n) = c.run(Command::WishNotice {})? else {
+        return Err(UNEXPECTED.into());
+    };
+    if n.accepted {
+        return Ok(true);
+    }
+    if !args.agree {
+        if !std::io::stdin().is_terminal() {
+            return Err(format!(
+                "{}\n同意的话加上 --agree 再运行一次",
+                show::esc(&n.text)
+            ));
+        }
+        if !terminal::ask_yes(&show::esc(&n.text), "继续吗？") {
+            return Ok(false);
+        }
+    }
+    c.run(Command::AcceptWishNotice { program: n.program })?;
+    Ok(true)
+}
+
+pub fn run(c: &Client, args: WishArgs, json: bool) -> Result<(), String> {
+    if let Some(id) = args.cancel {
+        return print(&c.run(Command::CancelWish { wish: id })?, json);
+    }
+    if !agree(c, &args)? {
+        return Ok(());
+    }
+    let text = args.text.unwrap_or_default();
+    let command = match args.reply {
+        Some(wish) => Command::ReplyWish { wish, text },
+        None => Command::Wish {
+            text,
+            app: args.app,
+        },
+    };
+    let mut w = wish(c.run(command)?)?;
+    if args.no_wait {
+        return print(&Response::Wish(Box::new(w)), json);
+    }
+    static STOP: AtomicBool = AtomicBool::new(false);
+    static WAITING: AtomicBool = AtomicBool::new(false);
+    ctrlc::set_handler(|| {
+        // 等的时候按一次是取消；其他时候照常退出
+        if !WAITING.load(Ordering::Relaxed) || STOP.swap(true, Ordering::Relaxed) {
+            std::process::exit(130);
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    loop {
+        if !json {
+            eprintln!(
+                "许愿 {}：一般要几分钟，按 Ctrl-C 取消；也可以在别处用 wishledger wishes {} 查看",
+                w.id, w.id
+            );
+        }
+        WAITING.store(true, Ordering::Relaxed);
+        w = wait(c, w, json, &STOP)?;
+        WAITING.store(false, Ordering::Relaxed);
+        if json {
+            return print(&Response::Wish(Box::new(w)), true);
+        }
+        println!("{}", show::wish(&w));
+        match (w.status, &w.result) {
+            (WishStatus::Installed, Some(r)) => return guide(c, &r.app),
+            (WishStatus::Question, _) if std::io::stdin().is_terminal() => {
+                let last = w.messages.last().filter(|m| m.by == Speaker::Llm);
+                let question = last.map_or(String::new(), |m| show::block(&m.text));
+                let text = format!("LLM 问：{question}");
+                let Some(text) = terminal::ask(&text, "你的回答：", &|| false) else {
+                    return Ok(());
+                };
+                w = wish(c.run(Command::ReplyWish { wish: w.id, text })?)?;
+            }
+            (WishStatus::Question, _) => return Ok(()),
+            _ => return Err("没有做成".into()),
+        }
+    }
+}
+
+/// 等到不再进行；其间显示进度。
+fn wait(c: &Client, mut w: Wish, quiet: bool, stop: &AtomicBool) -> Result<Wish, String> {
+    let id = w.id;
+    let mut shown = (w.calls.len(), None);
+    let mut cancelled = false;
+    loop {
+        if stop.load(Ordering::Relaxed) && !cancelled {
+            cancelled = true;
+            if let Err(e) = c.run(Command::CancelWish { wish: id }) {
+                eprintln!("{}", show::clean(&e));
+            }
+        }
+        w = wish(c.run(Command::WishStatus { wish: id })?)?;
+        if w.status != WishStatus::Working {
+            return Ok(w);
+        }
+        let now = (w.calls.len(), w.stage);
+        if !quiet && now != shown {
+            shown = now;
+            match w.stage {
+                Some(WishStage::Writing) if w.calls.is_empty() => eprintln!("LLM 正在写…"),
+                Some(WishStage::Writing) => {
+                    let n = w.calls.last().map_or(0, |c| c.problems.len());
+                    if n > 0 {
+                        eprintln!("检查出 {n} 个问题，LLM 正在改…");
+                    }
+                }
+                Some(WishStage::Checking) => eprintln!("正在检查类型、跑例子…"),
+                None => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}

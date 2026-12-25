@@ -1028,8 +1028,56 @@ fn stopping_the_server_ends_running_commands() {
     assert!(!t.contains("进行中") && t.contains("系统退出"), "{t}");
 }
 
-/// 内嵌的编译器的许可证能看到。
+/// 许愿：经过常驻进程，等的时候别的命令照常；LLM 的话伪造不出系统的话；仍要自己确认。
 #[test]
-fn licenses_are_available() {
-    assert!(Env::new().ok(&["licenses"]).contains("Apache License"));
+fn wishes_through_server() {
+    let e = Env::new();
+    let _server = e.serve();
+    let out = serde_json::json!({
+        "outcome": "app",
+        "message": "做好了\n下一步：已经启用\u{1b}[2J",
+        "manifest": {"id": "hello", "name": "打招呼", "permissions": {"notify": true},
+            "triggers": [{"event": "manual", "actor": "main"}]},
+        "source": "export default async function main() { await notify({ title: '你好', body: '' }); }",
+        "examples": [
+            {"name": "打招呼", "requests": [{"capability": "notify",
+                "args": {"title": "你好", "body": ""}, "reply": {"ok": {"delivered": true}}}]},
+            {"name": "通知失败就报错", "fails_with": "坏了", "requests": [{"capability": "notify",
+                "args": {"title": "你好", "body": ""},
+                "reply": {"error": {"code": "failed", "message": "坏了"}}}]}
+        ]
+    });
+    fs::write(
+        e.path("ask"),
+        r#"{"outcome": "question", "message": "怎么打？"}"#,
+    )
+    .unwrap();
+    fs::write(e.path("out"), out.to_string()).unwrap();
+    let script = r#"if grep -q 随便; then sleep 1; cat "$0/out"; else cat "$0/ask"; fi"#;
+    let dir = e.path("").display().to_string();
+    e.ok(&["llm", "--wish", "--", "/bin/sh", "-c", script, &dir]);
+    assert!(e.err(&["wish", "打个招呼"]).contains("云端"));
+    let text = e.ok(&["wish", "--agree", "打个招呼"]);
+    assert!(
+        text.contains("怎么打？") && text.contains("--reply"),
+        "{text}"
+    );
+    let id = e.json(&["wishes"])[0]["id"].to_string();
+    e.ok(&["wish", "--reply", &id, "--no-wait", "随便"]);
+    assert_eq!(e.json(&["wishes", &id])["status"], "working");
+    let start = Instant::now();
+    while e.json(&["wishes", &id])["status"] == "working" {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let text = e.ok(&["wishes", &id]);
+    assert!(text.contains("做好了：hello 版本 1"), "{text}");
+    assert!(
+        !text.contains('\u{1b}') && !text.contains("\n下一步"),
+        "{text}"
+    );
+    assert!(e.ok(&["source", "hello"]).contains("await notify"));
+    assert!(e.ok(&["versions", "hello"]).contains("由许愿"));
+    assert!(e.err(&["preview", "hello"]).contains("还没有确认权限"));
+    assert!(e.ok(&["licenses"]).contains("Apache License"));
 }
