@@ -7,7 +7,15 @@ publish.workspace = true
 [dependencies]
 getrandom = "0.4.4"
 jsonschema = { version = "0.67.0", default-features = false }
+oxc_allocator = "0.164.0"
+oxc_codegen = "0.164.0"
+oxc_diagnostics = "0.164.0"
+oxc_parser = "0.164.0"
+oxc_semantic = "0.164.0"
+oxc_span = "0.164.0"
+oxc_transformer = "0.164.0"
 libc = "0.2.192"
+rquickjs = { version = "0.15.0", default-features = false }
 rustix = { version = "1.1.7", features = ["event", "fs", "process"] }
 schemars = { version = "1.2.3", features = ["preserve_order"] }
 serde = { version = "1.0.230", features = ["derive"] }
