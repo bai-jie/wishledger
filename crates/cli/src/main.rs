@@ -162,6 +162,9 @@ enum RuleAction {
         folder: Vec<String>,
         #[arg(long)]
         domain: Vec<String>,
+        /// 只对 cmd.run：命令和它完全相同
+        #[arg(long)]
+        command: Vec<String>,
         /// 说明；询问 LLM 时也是判断标准
         #[arg(long, default_value = "")]
         note: String,
@@ -492,6 +495,7 @@ fn run(args: Args) -> Result<(), String> {
                     capability,
                     folder,
                     domain,
+                    command,
                     note,
                 }),
         } => {
@@ -509,6 +513,7 @@ fn run(args: Args) -> Result<(), String> {
                 capability,
                 folders: folder,
                 domains: domain,
+                commands: command,
                 note,
             };
             if let Some(n) = rule.notice()

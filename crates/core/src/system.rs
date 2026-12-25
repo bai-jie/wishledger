@@ -18,7 +18,7 @@ use crate::{
     approver::{BasisKind, Decision, Rule, RuleSpec, covers, list_rules},
     broker::{Collector, PlanItem},
     builtin::{Cx, fs::FsActor},
-    capability::{self, ManualEvent, to_value},
+    capability::{self, FsRestoreReply, ManualEvent, to_value},
     codegen,
     command::*,
     core::{AppRow, Core, LoadedApp, Pending, SystemOptions, json_column},
@@ -135,6 +135,7 @@ impl System {
     /// 常驻进程每秒调用一次：发出到期的定时事件，每小时清理一次过期内容。
     pub fn tick(&self) -> CommandResult<()> {
         self.core.tick()?;
+        self.core.end_orphan_agents()?;
         let hour = (self.core.now() / 3_600_000) as u64;
         if self.last_purge.swap(hour, Ordering::Relaxed) != hour {
             self.core.purge()?;
@@ -158,10 +159,13 @@ impl System {
         self.core.begin()
     }
 
-    /// 准备退出：不再接受命令，待批准的请求作废，再等其他运行和命令结束。
+    /// 准备退出：不再接受命令，待批准的请求作废，agent 会话中止，再等其他运行和命令结束。
     pub fn shut_down(&self) {
         self.core.close();
         self.core.stop_answering();
+        if let Err(e) = self.core.end_all_agents() {
+            eprintln!("账本出错：{e}");
+        }
         self.core.wait_idle();
     }
 
@@ -298,6 +302,34 @@ impl System {
                 c.set_config(LLM_KEY, config.as_ref().map(to_value))?;
                 Response::Done
             }
+            Command::StartAgent { agent } => Response::AgentStarted(c.start_agent(agent, parent)?),
+            Command::AgentRequest {
+                run,
+                capability,
+                args,
+                reason,
+            } => Response::Reply(c.agent_request(run, &capability, args, reason)?),
+            Command::AgentWorkdirs {} => Response::AgentWorkdirs(
+                c.agent_workdirs()?
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect(),
+            ),
+            Command::EndAgent {
+                run,
+                error,
+                says,
+                log,
+            } => {
+                let result = match error {
+                    Some(e) => Err(clip(&e, 4000)),
+                    None => Ok(json!(says.map(|s| clip(&s, 100_000)))),
+                };
+                if !c.end_agent(run, result, clip(&log, 300_000))? {
+                    return Err(not_found("没有这个进行中的 agent 会话"));
+                }
+                Response::Done
+            }
             Command::Apps {} => Response::Apps(
                 c.apps()?
                     .into_iter()
@@ -358,6 +390,7 @@ impl Core {
     fn rule_notice(&self, rule: &RuleSpec) -> CommandResult<Option<String>> {
         let mut out: Vec<String> = rule.notice().into_iter().collect();
         if let Some(app) = &rule.app
+            && app != crate::agent::AGENT
             && self.app(app)?.is_none()
         {
             out.push(format!("没有安装应用 {app}，这条规则现在不起作用"));
@@ -933,6 +966,9 @@ impl Core {
                 .transpose()?;
             start = up.flatten().ok_or(not_found("引起它的运行已删除"))?;
         }
+        if self.agent_running(start.id) {
+            return Err(not_ready("agent 还在运行，结束后再撤销"));
+        }
         let app = start.body["app_id"]
             .as_str()
             .unwrap_or_default()
@@ -979,7 +1015,16 @@ impl Core {
         };
         for o in ops {
             match self.undo_one(run_id, o) {
-                Ok((s, _)) => result.done.push(s),
+                Ok((s, reply)) => {
+                    result.done.push(s);
+                    let r: Option<FsRestoreReply> = serde_json::from_value(reply).ok();
+                    for p in r.into_iter().flat_map(|r| r.skipped) {
+                        result.skipped.push(ItemProblem {
+                            summary: p.path,
+                            reason: p.reason,
+                        });
+                    }
+                }
                 Err(e) => result.skipped.push(ItemProblem {
                     summary: o.summary.clone(),
                     reason: e.message,
@@ -1049,6 +1094,8 @@ impl Core {
             depth: 0,
             overlay: None,
             approve: &approve,
+            session: None,
+            record_data: &|_| Ok(()),
         };
         let r = self
             .store

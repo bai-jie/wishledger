@@ -14,8 +14,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# 大量内容算校验和，不优化会很慢
+# 大量文件算校验和、diff，不优化会很慢
 [profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.similar]
 opt-level = 3
 # 运行应用、检查大块 JSON 时同理
 [profile.dev.package.rquickjs-sys]

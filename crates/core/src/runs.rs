@@ -52,6 +52,8 @@ pub enum RunKind {
     /// 执行用户确认过的计划，不运行 actor
     Plan,
     Undo,
+    /// 用户启动的 agent 会话，由外部的 agent 发出请求
+    Agent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -118,6 +120,7 @@ impl Core {
             events: AtomicU32::new(0),
             stops: r.stops,
             logs: Mutex::default(),
+            session: None,
         });
         let result = sandbox::run(
             self.options.helper.as_ref(),
@@ -423,6 +426,8 @@ impl Core {
                     .parent(r.id),
             )?;
         }
+        // 核对用完了；里面是没有写回的改动
+        crate::builtin::cmd::remove_tree(&self.options.data_dir.join("staging"));
         self.store.tx(|tx| {
             tx.execute(
                 "UPDATE plans SET status = 'interrupted' WHERE status = 'executing'",
@@ -533,6 +538,8 @@ impl Core {
             depth: 0,
             overlay: None,
             approve: &approve,
+            session: None,
+            record_data: &|_| Ok(()),
         };
         let result = match (self.builtin(spec.actor), self.store.resolve(start, "/data")) {
             (Some(a), Ok(d)) => a.reconcile(&cx, capability, &d),

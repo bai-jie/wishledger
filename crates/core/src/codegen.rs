@@ -94,6 +94,7 @@ fn scope_text(s: ScopeKind) -> &'static str {
         ScopeKind::Folders => "目录",
         ScopeKind::Domains => "域名",
         ScopeKind::Events => "事件类型",
+        ScopeKind::Workdir => "工作目录；只有 agent 能请求",
     }
 }
 

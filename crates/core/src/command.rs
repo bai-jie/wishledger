@@ -1,8 +1,8 @@
-//! 用户的全部操作。命令行只通过 `System::execute(Command)`。
+//! 用户的全部操作。命令行和 MCP 都只通过 `System::execute(Command)`。
 //! 扩展：在 `Command` 和 `Response` 各加一项，再在 system.rs 的 `perform` 里处理。
 //!
 //! 约定：**这里返回的都是原始数据，由界面在显示时转义。** 名称、摘要、错误信息、日志等
-//! 都可能带有应用、文件名、网页、LLM 给的内容。每个字段单独转义
+//! 都可能带有应用、文件名、网页、agent、LLM 给的内容。每个字段单独转义
 //! （`text::escape`），一个字段只占一行；多行内容逐行加前缀，
 //! 让人一眼看出不是系统说的。通知（`Notification`）同样如此。
 
@@ -10,8 +10,10 @@ use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{
+    agent::{AgentSpec, AgentStarted},
     approver::{Rule, RuleSpec},
     asking::PendingApproval,
     broker::PlanItem,
@@ -21,6 +23,7 @@ use crate::{
     manifest::{Config, Manifest, Package, SettingSpec},
     review::PermissionReview,
     timeline::{RunDetail, TimelineEntry},
+    types::Reply,
 };
 
 /// 用户命令。
@@ -124,6 +127,33 @@ pub enum Command {
     SetLlmConfig {
         config: Option<LlmConfig>,
     },
+    /// 对一个工作目录启动 agent 会话
+    StartAgent {
+        agent: AgentSpec,
+    },
+    /// agent 发出的一个请求，照常审批和记账
+    AgentRequest {
+        run: i64,
+        capability: String,
+        args: Value,
+        #[serde(default)]
+        reason: Option<String>,
+    },
+    /// agent 会话结束
+    EndAgent {
+        run: i64,
+        /// 出错原因；没有表示正常结束
+        #[serde(default)]
+        error: Option<String>,
+        /// agent 自己的说法，仅供参考
+        #[serde(default)]
+        says: Option<String>,
+        /// 对话里 agent 说过的话
+        #[serde(default)]
+        log: String,
+    },
+    /// agent 用过的全部工作目录：里面的程序可能被它换过，不要在沙箱外执行
+    AgentWorkdirs {},
     Apps {},
     Versions {
         app: String,
@@ -181,6 +211,7 @@ impl Command {
                 | RemoveRule { .. }
                 | Answer { .. }
                 | SetLlmConfig { .. }
+                | StartAgent { .. }
                 | Rollback { .. }
                 | DeleteHistory { .. }
         )
@@ -322,6 +353,10 @@ pub enum Response {
         config: LlmConfig,
         is_default: bool,
     },
+    AgentStarted(AgentStarted),
+    AgentWorkdirs(Vec<String>),
+    /// 对 agent 的请求的回复
+    Reply(Reply),
     Rules(Vec<Rule>),
     RuleAdded {
         rule: Rule,
