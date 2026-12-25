@@ -124,6 +124,348 @@
         ]
       }
     },
+    "fs.read": {
+      "description": "读取文本文件，最大 1 MB",
+      "actor": "fs/main",
+      "permission": "fs.read",
+      "scope": "工作目录；只有 agent 能请求",
+      "undoable": false,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "文件"
+          },
+          "first_line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "description": "从第几行开始（从 1 数），默认从头",
+            "default": null
+          },
+          "lines": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "description": "最多读几行，默认 2000",
+            "default": null
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "内容（账本里只记校验和）"
+          },
+          "total_lines": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "文件共有几行"
+          }
+        },
+        "required": [
+          "content",
+          "total_lines"
+        ]
+      }
+    },
+    "fs.write": {
+      "description": "新建或整个覆盖一个文本文件",
+      "actor": "fs/main",
+      "permission": "fs.write",
+      "scope": "工作目录；只有 agent 能请求",
+      "undoable": true,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "文件；不存在就新建，连同上级目录"
+          },
+          "content": {
+            "type": "string",
+            "description": "完整的新内容"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "实际路径"
+          },
+          "created": {
+            "type": "boolean",
+            "description": "是否新建"
+          },
+          "diff": {
+            "type": "string",
+            "description": "文本改动"
+          }
+        },
+        "required": [
+          "path",
+          "created",
+          "diff"
+        ]
+      }
+    },
+    "fs.edit": {
+      "description": "把文件里的一段文字换成另一段",
+      "actor": "fs/main",
+      "permission": "fs.edit",
+      "scope": "工作目录；只有 agent 能请求",
+      "undoable": true,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "文件"
+          },
+          "old_text": {
+            "type": "string",
+            "description": "要换掉的原文，必须和文件里的完全一致，而且只出现一次",
+            "minLength": 1
+          },
+          "new_text": {
+            "type": "string",
+            "description": "换成什么"
+          },
+          "replace_all": {
+            "type": "boolean",
+            "description": "换掉每一处",
+            "default": false
+          }
+        },
+        "required": [
+          "path",
+          "old_text",
+          "new_text"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "实际路径"
+          },
+          "created": {
+            "type": "boolean",
+            "description": "是否新建"
+          },
+          "diff": {
+            "type": "string",
+            "description": "文本改动"
+          }
+        },
+        "required": [
+          "path",
+          "created",
+          "diff"
+        ]
+      }
+    },
+    "cmd.run": {
+      "description": "在沙箱里执行命令：只能改工作目录，不能联网，看不到个人文件夹里的其他内容",
+      "actor": "cmd/main",
+      "permission": "cmd.run",
+      "scope": "工作目录；只有 agent 能请求",
+      "undoable": true,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "交给 `/bin/sh -c` 的命令",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "dir": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "在哪个目录执行，默认是工作目录",
+            "default": null
+          },
+          "timeout_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 1,
+            "description": "超时秒数，默认 120，最多 1800",
+            "maximum": 1800,
+            "default": null
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "exit_code": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "退出码；被中止时没有"
+          },
+          "stopped": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "被中止的原因：超时、内存等"
+          },
+          "stdout": {
+            "type": "string",
+            "description": "标准输出，最多 256 KB"
+          },
+          "stderr": {
+            "type": "string",
+            "description": "标准错误，最多 256 KB"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "输出太长，丢掉了后面的"
+          },
+          "changes_total": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "实际改了几处"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "change": {
+                  "type": "string",
+                  "enum": [
+                    "created",
+                    "modified",
+                    "deleted"
+                  ]
+                },
+                "mode": {
+                  "description": "权限位的变化，如 `0644 → 0755`",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "target": {
+                  "description": "符号链接指向哪",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "change"
+              ]
+            },
+            "description": "实际改动，最多列 200 处"
+          },
+          "not_undoable_total": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "几处不能撤销"
+          },
+          "not_undoable": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "旧内容太大没有保存、不能撤销的，最多列 200 处"
+          },
+          "blocked_total": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "几处改动没有写回"
+          },
+          "blocked": {
+            "type": "array",
+            "items": {
+              "description": "一处没有做的和原因",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "reason"
+              ]
+            },
+            "description": "没有写回的改动和原因，最多列 200 处"
+          },
+          "diff": {
+            "type": "string",
+            "description": "文本改动"
+          }
+        },
+        "required": [
+          "stdout",
+          "stderr",
+          "truncated",
+          "changes_total",
+          "changes",
+          "not_undoable_total",
+          "not_undoable",
+          "blocked_total",
+          "blocked",
+          "diff"
+        ]
+      }
+    },
     "time.now": {
       "description": "当前时间",
       "actor": "time/main",
@@ -1896,6 +2238,13 @@
                   "type": "string"
                 }
               },
+              "commands": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "只对 cmd.run：命令和其中之一完全相同；允许规则还要求正好在 `folders` 里的目录执行，\n不含子目录"
+              },
               "note": {
                 "type": "string",
                 "description": "说明。询问 LLM 时会作为用户的判断标准交给它"
@@ -2022,6 +2371,145 @@
           "command"
         ],
         "description": "改使用 LLM 的命令；为空则恢复默认"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "start_agent"
+          },
+          "agent": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "workdir": {
+                "type": "string",
+                "description": "工作目录，绝对路径或以 `~/` 开头"
+              },
+              "task": {
+                "type": "string"
+              },
+              "conversation": {
+                "type": "string",
+                "description": "哪次对话：agent 自己的会话编号",
+                "default": ""
+              },
+              "allow_commands": {
+                "type": "boolean",
+                "description": "执行命令不用逐条询问用户（仍然在沙箱里，仍受用户的规则限制）",
+                "default": false
+              },
+              "owner_pid": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0,
+                "description": "这个进程退出后，会话自动结束",
+                "default": null
+              }
+            },
+            "required": [
+              "workdir",
+              "task"
+            ],
+            "description": "启动 agent 的要求。"
+          }
+        },
+        "required": [
+          "command",
+          "agent"
+        ],
+        "description": "对一个工作目录启动 agent 会话"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "agent_request"
+          },
+          "run": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "capability": {
+            "type": "string"
+          },
+          "args": true,
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "command",
+          "run",
+          "capability",
+          "args"
+        ],
+        "description": "agent 发出的一个请求，照常审批和记账"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "end_agent"
+          },
+          "run": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "出错原因；没有表示正常结束",
+            "default": null
+          },
+          "says": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "agent 自己的说法，仅供参考",
+            "default": null
+          },
+          "log": {
+            "type": "string",
+            "description": "对话里 agent 说过的话",
+            "default": ""
+          }
+        },
+        "required": [
+          "command",
+          "run"
+        ],
+        "description": "agent 会话结束"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "agent_workdirs"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "agent 用过的全部工作目录：里面的程序可能被它换过，不要在沙箱外执行"
       },
       {
         "type": "object",
@@ -2905,7 +3393,8 @@
                           "run",
                           "preview",
                           "plan",
-                          "undo"
+                          "undo",
+                          "agent"
                         ]
                       },
                       {
@@ -2958,6 +3447,14 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "task": {
+                    "description": "用户交给 agent 的任务",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
                   },
                   "error": {
                     "type": [
@@ -3248,7 +3745,8 @@
                         "run",
                         "preview",
                         "plan",
-                        "undo"
+                        "undo",
+                        "agent"
                       ]
                     },
                     {
@@ -3301,6 +3799,14 @@
                     "string",
                     "null"
                   ]
+                },
+                "task": {
+                  "description": "用户交给 agent 的任务",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
                 },
                 "error": {
                   "type": [
@@ -3416,7 +3922,8 @@
                           "run",
                           "preview",
                           "plan",
-                          "undo"
+                          "undo",
+                          "agent"
                         ]
                       },
                       {
@@ -3469,6 +3976,14 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "task": {
+                    "description": "用户交给 agent 的任务",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
                   },
                   "error": {
                     "type": [
@@ -3833,6 +4348,51 @@
                     ]
                   }
                 },
+                "command": {
+                  "description": "要执行的命令；只有 cmd.run 有",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "text": {
+                      "description": "原文",
+                      "type": "string"
+                    },
+                    "lines": {
+                      "description": "每行一项，全部都在；看不见的字符写成 `\\t`、`\\u{…}`",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "special": {
+                      "description": "原文里有看不见的字符；这时 `lines` 里原有的反斜杠写成两个",
+                      "type": "boolean"
+                    },
+                    "dir": {
+                      "description": "实际在哪个目录执行",
+                      "type": "string"
+                    },
+                    "workdir": {
+                      "description": "工作目录：命令能改的范围",
+                      "type": "string"
+                    },
+                    "timeout_seconds": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "lines",
+                    "special",
+                    "dir",
+                    "workdir",
+                    "timeout_seconds"
+                  ]
+                },
                 "truncated": {
                   "description": "内容太长，上面的不完整：只能拒绝，不能批准",
                   "type": "boolean"
@@ -3843,6 +4403,13 @@
                 },
                 "reason": {
                   "description": "请求方说的原因，仅供参考",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "task": {
+                  "description": "用户交给 agent 的任务",
                   "type": [
                     "string",
                     "null"
@@ -3977,6 +4544,149 @@
         "properties": {
           "result": {
             "type": "string",
+            "const": "agent_started"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "run_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "workdir": {
+                "description": "实际路径",
+                "type": "string"
+              }
+            },
+            "required": [
+              "run_id",
+              "workdir"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "agent_workdirs"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "reply"
+          },
+          "data": {
+            "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "ok": true
+                },
+                "required": [
+                  "ok"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "description": "失败的回复：错误类型和说明。",
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "description": "失败回复的错误类型。",
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "not_found",
+                              "already_exists",
+                              "unsupported",
+                              "deadlock",
+                              "limit_exceeded",
+                              "network",
+                              "timeout",
+                              "failed"
+                            ]
+                          },
+                          {
+                            "description": "没有得到允许",
+                            "type": "string",
+                            "const": "denied"
+                          },
+                          {
+                            "description": "参数不符合能力的格式",
+                            "type": "string",
+                            "const": "invalid_args"
+                          },
+                          {
+                            "description": "执行前发现现状和预演时不同",
+                            "type": "string",
+                            "const": "changed"
+                          },
+                          {
+                            "description": "跨文件系统移动",
+                            "type": "string",
+                            "const": "cross_device"
+                          },
+                          {
+                            "description": "没有应用实现这种能力，或实现它的应用已停用",
+                            "type": "string",
+                            "const": "unavailable"
+                          }
+                        ]
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "message"
+                    ]
+                  }
+                },
+                "required": [
+                  "error"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ],
+        "description": "对 agent 的请求的回复"
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
             "const": "rules"
           },
           "data": {
@@ -4042,6 +4752,13 @@
                   }
                 },
                 "domains": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "commands": {
+                  "description": "只对 cmd.run：命令和其中之一完全相同；允许规则还要求正好在 `folders` 里的目录执行，\n不含子目录",
                   "type": "array",
                   "items": {
                     "type": "string"
@@ -4135,6 +4852,13 @@
                     }
                   },
                   "domains": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "commands": {
+                    "description": "只对 cmd.run：命令和其中之一完全相同；允许规则还要求正好在 `folders` 里的目录执行，\n不含子目录",
                     "type": "array",
                     "items": {
                       "type": "string"

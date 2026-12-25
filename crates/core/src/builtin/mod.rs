@@ -2,11 +2,15 @@
 //! 新增一个：实现 `BuiltinActor`，在 `all()` 里登记，在 capability.rs 里定义能力。
 
 pub mod changes;
+pub mod cmd;
+pub mod edit;
 pub mod event;
 pub mod fs;
 pub mod net;
 pub mod notify;
 pub mod random;
+pub mod repository;
+pub mod snapshot;
 pub mod state;
 pub mod time;
 
@@ -15,6 +19,7 @@ use std::{collections::HashMap, sync::Mutex};
 use serde_json::Value;
 
 use crate::{
+    agent::Session,
     core::Core,
     text::clip,
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
@@ -40,6 +45,10 @@ pub struct Cx<'a> {
     pub overlay: Option<&'a Overlay>,
     /// 执行中遇到新的资源（如重定向到别的域名）时再次送审
     pub approve: &'a dyn Fn(Vec<Resource>) -> RequestResult<()>,
+    /// 由 agent 发出时有值
+    pub session: Option<&'a Session>,
+    /// 执行中才知道撤销需要什么时，再记一条“开始”；以最后一条为准
+    pub record_data: &'a dyn Fn(&Value) -> RequestResult<()>,
 }
 
 /// 崩溃后只有“开始”没有“回复”的请求，核对出的实际情况。
@@ -86,7 +95,12 @@ pub fn all(
         data_dir: data_dir_id,
     };
     vec![
-        Box::new(fs),
+        Box::new(fs.clone()),
+        Box::new(cmd::CmdActor {
+            fs,
+            staging: core_options.data_dir.join("staging"),
+            helper: core_options.helper.clone(),
+        }),
         Box::new(time::TimeActor),
         Box::new(random::RandomActor),
         Box::new(notify::NotifyActor),

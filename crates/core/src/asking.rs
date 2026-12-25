@@ -5,7 +5,6 @@
 
 use std::{
     collections::BTreeMap,
-    path::Path,
     sync::{Condvar, Mutex},
     time::{Duration, Instant},
 };
@@ -19,11 +18,13 @@ use crate::{
     approver::{
         ASK_LLM, ASK_USER, Answer, Approver, Asked, Basis, DecideRequest, Decision, Verdict,
     },
+    builtin::cmd::DEFAULT_SECONDS,
+    capability::{CmdRunArgs, parse},
     command::{CommandError, CommandErrorCode, CommandResult},
     core::Core,
     ledger::{NewRecord, RecordType},
     llm::{self, LlmConfig},
-    text::clip,
+    text::{clip, exact},
     types::{RequestError, RequestResult, Resource},
 };
 
@@ -41,12 +42,17 @@ pub struct PendingApproval {
     pub detail: String,
     /// 实际涉及的位置：解析符号链接后的路径、域名等
     pub resources: Vec<Resource>,
+    /// 要执行的命令；只有 cmd.run 有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<CommandView>,
     /// 内容太长，上面的不完整：只能拒绝，不能批准
     pub truncated: bool,
     /// 为什么要询问
     pub basis: String,
     /// 请求方说的原因，仅供参考
     pub reason: Option<String>,
+    /// 用户交给 agent 的任务
+    pub task: Option<String>,
     /// 问过的 LLM 的答复，是解读不是事实
     pub asked: Vec<Asked>,
     /// 毫秒时间戳
@@ -57,8 +63,42 @@ pub struct PendingApproval {
     pub digest: String,
 }
 
+/// 让用户逐字核对的命令，和实际执行的完全一致。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct CommandView {
+    /// 原文
+    pub text: String,
+    /// 每行一项，全部都在；看不见的字符写成 `\t`、`\u{…}`
+    pub lines: Vec<String>,
+    /// 原文里有看不见的字符；这时 `lines` 里原有的反斜杠写成两个
+    pub special: bool,
+    /// 实际在哪个目录执行
+    pub dir: String,
+    /// 工作目录：命令能改的范围
+    pub workdir: String,
+    pub timeout_seconds: u32,
+}
+
 /// 请求的参数写成 JSON 超过它就不能批准：太长，用户核对不了。
 const MAX_SHOWN: usize = 100_000;
+
+fn command_view(q: &DecideRequest) -> Option<CommandView> {
+    let workdir = q.workdir.as_ref().filter(|_| q.capability == "cmd.run")?;
+    let a: CmdRunArgs = parse(&q.args).ok()?;
+    let (lines, special) = exact(&a.command);
+    let dir = q.preview.resources.iter().find_map(|r| match r {
+        Resource::Path(p) => Some(p.clone()),
+        _ => None,
+    });
+    Some(CommandView {
+        lines,
+        special,
+        text: a.command,
+        dir: dir?,
+        workdir: workdir.to_string_lossy().into_owned(),
+        timeout_seconds: a.timeout_seconds.unwrap_or(DEFAULT_SECONDS),
+    })
+}
 
 #[derive(Default)]
 struct State {
@@ -81,6 +121,7 @@ fn digest(p: &PendingApproval) -> String {
         p.detail,
         p.basis,
         p.resources,
+        p.command,
         p.truncated
     ]);
     Sha256::digest(v.to_string().as_bytes())
@@ -95,7 +136,7 @@ pub(crate) struct Asking<'a> {
     pub run_id: i64,
     pub request_id: i64,
     pub reason: Option<&'a str>,
-    /// 不必再等的原因：应用停用
+    /// 不必再等的原因：应用停用、agent 结束
     pub cancelled: &'a dyn Fn() -> Option<String>,
 }
 
@@ -167,10 +208,14 @@ impl Core {
     }
 
     /// 准备好执行 LLM 命令的地方。
-    pub(crate) fn with_llm_place<T>(&self, f: impl FnOnce(&Path) -> T) -> Result<T, String> {
+    pub(crate) fn with_llm_place<T>(&self, f: impl FnOnce(&llm::Place) -> T) -> Result<T, String> {
         let dir = self.options.data_dir.join("empty");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        Ok(f(&dir))
+        let untrusted = self.agent_workdirs().map_err(|e| e.to_string())?;
+        Ok(f(&llm::Place {
+            dir: &dir,
+            untrusted: &untrusted,
+        }))
     }
 
     /// 等用户答复。没有人能答复时立刻返回。
@@ -203,11 +248,13 @@ impl Core {
             summary: q.preview.summary.clone(),
             detail: q.preview.detail.clone(),
             resources: q.preview.resources.clone(),
+            command: command_view(q),
             // 写文件看的是完整的 diff，其他的看参数
             truncated: q.preview.truncated
                 || q.preview.detail.is_empty() && q.args.to_string().len() > MAX_SHOWN,
             basis: basis.text.clone(),
             reason: a.reason.map(|r| r.chars().take(500).collect()),
+            task: q.task.clone(),
             asked: asked.to_vec(),
             since: now,
             expires: now + limit.as_millis() as i64,

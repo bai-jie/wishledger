@@ -1,6 +1,8 @@
 //! 命令行界面：把参数变成 `Command`，再把 `Response` 显示出来。
 
+mod agent;
 mod prompt;
+mod proxy;
 mod show;
 mod terminal;
 
@@ -23,6 +25,7 @@ use wishledger_core::{
     helper::Helper,
     llm::LlmConfig,
     manifest::Package,
+    os_sandbox,
     review::PermissionReview,
     sandbox, server,
 };
@@ -143,6 +146,10 @@ enum Sub {
         #[arg(last = true)]
         command: Vec<String>,
     },
+    /// 让 claude 在一个工作目录里干活：只能用经过审批和记账的工具
+    Agent(agent::AgentArgs),
+    /// 在标准输入输出上提供 MCP server，给别的 agent 用；权限只有这个工作目录
+    Mcp(agent::McpArgs),
     /// 常驻：按时运行应用，并为其他命令服务
     Serve,
 }
@@ -162,6 +169,9 @@ enum RuleAction {
         folder: Vec<String>,
         #[arg(long)]
         domain: Vec<String>,
+        /// 只对 cmd.run：命令和它完全相同
+        #[arg(long)]
+        command: Vec<String>,
         /// 说明；询问 LLM 时也是判断标准
         #[arg(long, default_value = "")]
         note: String,
@@ -262,6 +272,13 @@ impl Client {
                 .into_iter()
                 .find(|a| a.app == app)
                 .ok_or(format!("没有安装应用 {app}")),
+            _ => Err(UNEXPECTED.into()),
+        }
+    }
+
+    fn agent_workdirs(&self) -> Result<Vec<PathBuf>, String> {
+        match self.run(Command::AgentWorkdirs {})? {
+            Response::AgentWorkdirs(d) => Ok(d.into_iter().map(PathBuf::from).collect()),
             _ => Err(UNEXPECTED.into()),
         }
     }
@@ -383,6 +400,8 @@ fn run(args: Args) -> Result<(), String> {
     let o = options(&args)?;
     let args = match args.command {
         Sub::Serve => return serve(o),
+        Sub::Agent(a) => return agent::run(o, a),
+        Sub::Mcp(a) => return agent::mcp(o, a),
         _ => args,
     };
     let now = (o.clock)();
@@ -390,7 +409,7 @@ fn run(args: Args) -> Result<(), String> {
     let _finish = Finish(&c);
     let guided = !args.json;
     let command = match args.command {
-        Sub::Serve => unreachable!(),
+        Sub::Serve | Sub::Agent(_) | Sub::Mcp(_) => unreachable!(),
         Sub::Approvals if guided && std::io::stdin().is_terminal() => {
             return prompt::answer_all(&c);
         }
@@ -492,6 +511,7 @@ fn run(args: Args) -> Result<(), String> {
                     capability,
                     folder,
                     domain,
+                    command,
                     note,
                 }),
         } => {
@@ -509,6 +529,7 @@ fn run(args: Args) -> Result<(), String> {
                 capability,
                 folders: folder,
                 domains: domain,
+                commands: command,
                 note,
             };
             if let Some(n) = rule.notice()
@@ -553,8 +574,12 @@ fn print(r: &Response, json: bool) -> Result<(), String> {
 
 fn main() -> ExitCode {
     // 沙箱里的帮手角色，不解析其他参数，也不碰数据目录
-    if std::env::args().nth(1).as_deref() == Some(sandbox::HELPER) {
-        sandbox::helper_main();
+    let mut raw = std::env::args().skip(1);
+    match raw.next().as_deref() {
+        Some(sandbox::HELPER) => sandbox::helper_main(),
+        Some(os_sandbox::HELPER) => os_sandbox::helper_main(),
+        Some(agent::BRIDGE) => return agent::bridge(raw.next()),
+        _ => {}
     }
     match run(Args::parse()) {
         Ok(()) => ExitCode::SUCCESS,

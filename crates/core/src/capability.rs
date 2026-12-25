@@ -33,6 +33,8 @@ pub enum ScopeKind {
     Folders,
     Domains,
     Events,
+    /// 用户启动 agent 时给的工作目录；应用不能申请
+    Workdir,
 }
 
 pub struct CapabilitySpec {
@@ -131,6 +133,101 @@ types! {
         /// 新建的目录
         created_dirs: Vec<String>,
     }
+    FsReadArgs {
+        /// 文件
+        path: String,
+        /// 从第几行开始（从 1 数），默认从头
+        #[serde(default)]
+        first_line: Option<u32>,
+        /// 最多读几行，默认 2000
+        #[serde(default)]
+        lines: Option<u32>,
+    }
+    FsReadReply {
+        /// 内容（账本里只记校验和）
+        content: String,
+        /// 文件共有几行
+        total_lines: u32,
+    }
+    FsWriteArgs {
+        /// 文件；不存在就新建，连同上级目录
+        path: String,
+        /// 完整的新内容
+        content: String,
+    }
+    FsEditArgs {
+        /// 文件
+        path: String,
+        /// 要换掉的原文，必须和文件里的完全一致，而且只出现一次
+        #[schemars(length(min = 1))]
+        old_text: String,
+        /// 换成什么
+        new_text: String,
+        /// 换掉每一处
+        #[serde(default)]
+        replace_all: bool,
+    }
+    FsWriteReply {
+        /// 实际路径
+        path: String,
+        /// 是否新建
+        created: bool,
+        /// 文本改动
+        diff: String,
+    }
+    CmdRunArgs {
+        /// 交给 `/bin/sh -c` 的命令
+        #[schemars(length(min = 1, max = 20000))]
+        command: String,
+        /// 在哪个目录执行，默认是工作目录
+        #[serde(default)]
+        dir: Option<String>,
+        /// 超时秒数，默认 120，最多 1800
+        #[serde(default)]
+        #[schemars(range(min = 1, max = 1800))]
+        timeout_seconds: Option<u32>,
+    }
+    FileChange {
+        path: String,
+        change: ChangeKind,
+        /// 权限位的变化，如 `0644 → 0755`
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<String>,
+        /// 符号链接指向哪
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+    }
+    /// 一处没有做的和原因
+    PathProblem {
+        path: String,
+        reason: String,
+    }
+    CmdRunReply {
+        /// 退出码；被中止时没有
+        exit_code: Option<i32>,
+        /// 被中止的原因：超时、内存等
+        stopped: Option<String>,
+        /// 标准输出，最多 256 KB
+        stdout: String,
+        /// 标准错误，最多 256 KB
+        stderr: String,
+        /// 输出太长，丢掉了后面的
+        truncated: bool,
+        /// 实际改了几处
+        changes_total: u32,
+        /// 实际改动，最多列 200 处
+        changes: Vec<FileChange>,
+        /// 几处不能撤销
+        not_undoable_total: u32,
+        /// 旧内容太大没有保存、不能撤销的，最多列 200 处
+        not_undoable: Vec<String>,
+        /// 几处改动没有写回
+        blocked_total: u32,
+        /// 没有写回的改动和原因，最多列 200 处
+        blocked: Vec<PathProblem>,
+        /// 文本改动
+        diff: String,
+    }
     LocalTime {
         year: i32,
         month: u32,
@@ -220,7 +317,24 @@ types! {
     }
 }
 
-/// 已实现的能力。
+/// 撤销一组文件改动的结果。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FsRestoreReply {
+    pub restored: u32,
+    pub skipped: Vec<PathProblem>,
+}
+
+/// 读到的文件内容不进账本，只留大小和校验和。
+pub fn shorten_for_ledger(capability: &str, reply: &mut Value) {
+    if capability == "fs.read"
+        && let Some(Value::String(s)) = reply.pointer_mut("/ok/content")
+    {
+        let sum = crate::builtin::changes::sha256(s.as_bytes());
+        *s = format!("（{} 字节，没有记入账本，sha256 {sum}）", s.len());
+    }
+}
+
+/// 已实现的能力。范围是工作目录的只有 agent 能请求。
 pub static CAPABILITIES: &[CapabilitySpec] = &[
     CapabilitySpec {
         name: "fs.list",
@@ -247,6 +361,58 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "1",
         request: schema::<FsMoveArgs>,
         reply: schema::<FsMoveReply>,
+    },
+    CapabilitySpec {
+        name: "fs.read",
+        actor: "fs/main",
+        description: "读取文本文件，最大 1 MB",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::Workdir,
+        permission: "fs.read",
+        done: "读取文件 {n} 次",
+        milestone: "5",
+        request: schema::<FsReadArgs>,
+        reply: schema::<FsReadReply>,
+    },
+    CapabilitySpec {
+        name: "fs.write",
+        actor: "fs/main",
+        description: "新建或整个覆盖一个文本文件",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Workdir,
+        permission: "fs.write",
+        done: "写了 {n} 次文件",
+        milestone: "5",
+        request: schema::<FsWriteArgs>,
+        reply: schema::<FsWriteReply>,
+    },
+    CapabilitySpec {
+        name: "fs.edit",
+        actor: "fs/main",
+        description: "把文件里的一段文字换成另一段",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Workdir,
+        permission: "fs.edit",
+        done: "改了 {n} 次文件",
+        milestone: "5",
+        request: schema::<FsEditArgs>,
+        reply: schema::<FsWriteReply>,
+    },
+    CapabilitySpec {
+        name: "cmd.run",
+        actor: "cmd/main",
+        description: "在沙箱里执行命令：只能改工作目录，不能联网，看不到个人文件夹里的其他内容",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Workdir,
+        permission: "cmd.run",
+        done: "执行了 {n} 条命令",
+        milestone: "5",
+        request: schema::<CmdRunArgs>,
+        reply: schema::<CmdRunReply>,
     },
     CapabilitySpec {
         name: "time.now",
@@ -433,6 +599,8 @@ pub const RESERVED: &[&str] = &[
     "event",
     "manual",
     "timer",
+    "cmd",
+    "agent",
     "wishledger",
 ];
 
@@ -440,7 +608,7 @@ pub const RESERVED: &[&str] = &[
 pub fn for_apps() -> impl Iterator<Item = &'static CapabilitySpec> {
     CAPABILITIES
         .iter()
-        .filter(|c| c.scope != ScopeKind::Internal)
+        .filter(|c| !matches!(c.scope, ScopeKind::Internal | ScopeKind::Workdir))
 }
 
 pub fn find(name: &str) -> Option<&'static CapabilitySpec> {
@@ -451,7 +619,13 @@ pub fn find(name: &str) -> Option<&'static CapabilitySpec> {
 pub fn permission_scope(key: &str) -> Option<ScopeKind> {
     CAPABILITIES
         .iter()
-        .find(|c| c.permission == key && !matches!(c.scope, ScopeKind::Internal | ScopeKind::None))
+        .find(|c| {
+            c.permission == key
+                && !matches!(
+                    c.scope,
+                    ScopeKind::Internal | ScopeKind::None | ScopeKind::Workdir
+                )
+        })
         .map(|c| c.scope)
 }
 

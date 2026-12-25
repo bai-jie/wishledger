@@ -24,6 +24,10 @@
 | `approval.ask_user` | `approval/user` | 同上 | 允许 / 拒绝 / 没有答复，说明 | 只有 `approval/main` 能请求 | 无需 | 5 |
 | `fs.list` | `fs/main` | `dir`：目录，绝对路径或以 `~/` 开头 | `entries`：每一项的名称、类型、大小、修改时间<br>`skipped`：名称不是有效 UTF-8 而没有列出的项数 | 目录 | 无需（只读） | 1 |
 | `fs.move` | `fs/main` | `from`：原路径（只能是普通文件）<br>`to`：目标路径（含文件名）；已存在时失败，不覆盖 | `to`：实际目标路径<br>`created_dirs`：新建的目录 | 目录 | 是 | 1 |
+| `fs.read` | `fs/main` | `path`：文件<br>`first_line`：从第几行开始（从 1 数），默认从头<br>`lines`：最多读几行，默认 2000 | `content`：内容（账本里只记校验和）<br>`total_lines`：文件共有几行 | 工作目录；只有 agent 能请求 | 无需（只读） | 5 |
+| `fs.write` | `fs/main` | `path`：文件；不存在就新建，连同上级目录<br>`content`：完整的新内容 | `path`：实际路径<br>`created`：是否新建<br>`diff`：文本改动 | 工作目录；只有 agent 能请求 | 是 | 5 |
+| `fs.edit` | `fs/main` | `path`：文件<br>`old_text`：要换掉的原文，必须和文件里的完全一致，而且只出现一次<br>`new_text`：换成什么<br>`replace_all`：换掉每一处 | `path`：实际路径<br>`created`：是否新建<br>`diff`：文本改动 | 工作目录；只有 agent 能请求 | 是 | 5 |
+| `cmd.run` | `cmd/main` | `command`：交给 `/bin/sh -c` 的命令<br>`dir`：在哪个目录执行，默认是工作目录<br>`timeout_seconds`：超时秒数，默认 120，最多 1800 | `exit_code`：退出码；被中止时没有<br>`stopped`：被中止的原因：超时、内存等<br>`stdout`：标准输出，最多 256 KB<br>`stderr`：标准错误，最多 256 KB<br>`truncated`：输出太长，丢掉了后面的<br>`changes_total`：实际改了几处<br>`changes`：实际改动，最多列 200 处<br>`not_undoable_total`：几处不能撤销<br>`not_undoable`：旧内容太大没有保存、不能撤销的，最多列 200 处<br>`blocked_total`：几处改动没有写回<br>`blocked`：没有写回的改动和原因，最多列 200 处<br>`diff`：文本改动 | 工作目录；只有 agent 能请求 | 是 | 5 |
 | `time.now` | `time/main` | 无 | `unix_ms`：毫秒时间戳<br>`iso`：带时区的 ISO 8601 时间<br>`local`：本地时间的各部分 | 无需权限 | 无需（只读） | 1 |
 | `random.bytes` | `random/main` | `length`：字节数（1～1024） | `bytes`：随机字节（每项 0～255） | 无需权限 | 无需（只读） | 1 |
 | `notify` | `notify/main` | `title`：标题<br>`body`：正文 | `delivered`：是否已交给系统 | 开 / 关 | 否 | 1 |
@@ -37,6 +41,7 @@
 - `notify` 目前只打印到命令行，做 Mac 界面时再接系统通知。
 - `net.get` 只支持 `https` 默认端口，拒绝非公网地址；每次重定向都重新送审。正文上限 2 MB，总时长 20 秒。
 - `fs.*` 不能访问系统自己的数据目录。`fs.move` 只移动普通文件，不移动目录和符号链接，不支持跨文件系统。
+- `fs.read`、`fs.write`、`fs.edit`、`cmd.run` 只有 agent 能请求，范围是用户给的工作目录；做法见 design.md 的“接入 coding agent 的做法”。不能写的位置见 decisions.md 的 D27。
 - `event.emit` 只能发出以自己的应用 ID 开头的事件，防止冒充；一次运行最多 100 个。
 - 请求的参数最大 4 MB、最多嵌套 64 层。
 - `fs.move` 不覆盖已有文件，要用系统的原子操作保证，不能先检查再移动；目标目录不存在时自动创建并记账，撤销时若目录已空则一并删除。

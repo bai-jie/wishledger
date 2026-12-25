@@ -16,12 +16,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    agent::Sessions,
     asking::Approvals,
     builtin::{self, BuiltinActor, net::NetPolicy},
     helper::Helper,
     ledger::{DbResult, NewRecord, RecordType, Store, append},
     locks::ActorLocks,
     manifest::{Config, Manifest, Package, Permissions, Provided},
+    os_sandbox,
 };
 
 /// 各种上限。
@@ -41,6 +43,8 @@ pub struct Limits {
     pub run_bytes: u64,
     /// 一个应用 24 小时内最多往账本里写多少字节
     pub app_bytes: u64,
+    /// 一次 agent 会话最多往账本里写多少字节
+    pub agent_bytes: u64,
     pub chain_depth: u32,
     /// `rate_window` 内一个应用最多由事件启动几次
     pub runs_per_window: i64,
@@ -53,6 +57,12 @@ pub struct Limits {
     pub ask_user_time: Duration,
     /// 等 LLM 答复多久，过后改问用户
     pub ask_llm_time: Duration,
+    /// 沙箱里的一条命令
+    pub command: os_sandbox::Limits,
+    /// 一条命令最多写回多少字节，按文件大小算（稀疏文件也是）
+    pub changes_bytes: u64,
+    /// 命令前后整理改动各最多花多久
+    pub changes_time: Duration,
 }
 
 impl Default for Limits {
@@ -66,6 +76,7 @@ impl Default for Limits {
             queue: 100,
             run_bytes: 20 << 20,
             app_bytes: 100 << 20,
+            agent_bytes: 500 << 20,
             chain_depth: 8,
             runs_per_window: 30,
             rate_window: Duration::from_secs(600),
@@ -74,6 +85,16 @@ impl Default for Limits {
             content_bytes: 200 << 20,
             ask_user_time: Duration::from_secs(300),
             ask_llm_time: Duration::from_secs(60),
+            command: os_sandbox::Limits {
+                time: Duration::from_secs(1800),
+                memory: 2 << 30,
+                processes: 256,
+                file_size: 1 << 30,
+                output: 256 << 10,
+                free_disk: 2 << 30,
+            },
+            changes_bytes: 4 << 30,
+            changes_time: Duration::from_secs(120),
         }
     }
 }
@@ -111,8 +132,8 @@ pub struct SystemOptions {
     pub net: NetPolicy,
     /// 有人能答复待批准的请求：常驻进程，或在终端里
     pub can_answer: bool,
-    /// 沙箱的帮手程序：main 开头认得 `sandbox::HELPER` 的可执行文件，
-    /// 一般就是自己（`Helper::current`）。没有它就不能运行应用和检查例子
+    /// 沙箱的帮手程序：main 开头认得 `sandbox::HELPER` 和 `os_sandbox::HELPER` 的可执行文件，
+    /// 一般就是自己（`Helper::current`）。没有它就不能运行应用、检查例子和执行命令
     pub helper: Option<Helper>,
 }
 
@@ -177,6 +198,7 @@ pub struct Core {
     pub locks: ActorLocks,
     pub(crate) approvals: Approvals,
     pub(crate) answering: AtomicBool,
+    pub(crate) sessions: Sessions,
     next_chain: AtomicU64,
     /// 正在后台进行的运行数
     pub(crate) busy: Mutex<usize>,
@@ -248,6 +270,7 @@ impl Core {
             builtins,
             approvals: Approvals::default(),
             answering: AtomicBool::new(options.can_answer),
+            sessions: Sessions::default(),
             options,
             locks: ActorLocks::default(),
             next_chain: AtomicU64::new(1),
@@ -516,6 +539,19 @@ impl Core {
         std::thread::spawn(move || f(&busy.0));
     }
 }
+
+/// 写回途中的每一步，测试用它在第 N 步崩溃。
+#[cfg(test)]
+pub static CRASH_AT_STEP: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+
+#[cfg(test)]
+pub fn apply_step() {
+    if CRASH_AT_STEP.fetch_sub(1, Ordering::Relaxed) == 0 {
+        std::process::abort();
+    }
+}
+#[cfg(not(test))]
+pub fn apply_step() {}
 
 /// 有事在进行。
 pub(crate) struct Busy(Arc<Core>);

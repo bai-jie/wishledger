@@ -98,6 +98,7 @@ pub enum EntryKind {
     Preview,
     Plan,
     Undo,
+    Agent,
     /// 没有启动运行的事：错过定时、暂停等
     Notice,
 }
@@ -119,6 +120,9 @@ pub struct TimelineEntry {
     pub summary: String,
     /// 应用自己的说法，仅供参考
     pub app_says: Option<String>,
+    /// 用户交给 agent 的任务
+    #[serde(default)]
+    pub task: Option<String>,
     pub error: Option<String>,
     pub flags: Vec<Flag>,
     /// 还能撤销的操作数
@@ -273,6 +277,7 @@ impl Core {
                 RunKind::Preview => EntryKind::Preview,
                 RunKind::Plan => EntryKind::Plan,
                 RunKind::Undo => EntryKind::Undo,
+                RunKind::Agent => EntryKind::Agent,
             },
             run_id: Some(start.id),
             time: start.time,
@@ -288,6 +293,11 @@ impl Core {
                 Value::String(s) => clip(&s, 300),
                 v => clip(&v.to_string(), 300),
             }),
+            task: self
+                .store
+                .resolve(start, "/task")
+                .ok()
+                .and_then(|t| text(&t)),
             error: part("/error")
                 .and_then(|v| text(&v))
                 .map(|e| clip(&e, 4000)),
@@ -398,6 +408,11 @@ impl Core {
             Some(p) if p.kind == RecordType::Request => {
                 format!("{} 的请求", p.body["app_id"].as_str().unwrap_or("?"))
             }
+            Some(_) if start.body["kind"] == "agent" => format!(
+                "用户启动 agent；工作目录 {}；对话 {}",
+                start.body["workdir"].as_str().unwrap_or("?"),
+                start.body["conversation"].as_str().unwrap_or("?")
+            ),
             Some(_) => "用户的命令".into(),
             None => "原因记录已删除".into(),
         };
@@ -450,6 +465,7 @@ fn notice(r: &Record) -> TimelineEntry {
             format!("没有运行：{reason}")
         },
         app_says: None,
+        task: None,
         error: None,
         flags: if paused { vec![Flag::Paused] } else { vec![] },
         undoable: 0,

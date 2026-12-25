@@ -1,4 +1,4 @@
-//! 把结果变成给人看的文字。内容可能来自网页、应用、文件名，约定见 command.rs 开头：
+//! 把结果变成给人看的文字。内容可能来自网页、应用、文件名、agent，约定见 command.rs 开头：
 //! 单行的字段用 `esc`，多行的用 `block`（每行带前缀），这样伪造不出系统说的话。
 
 use std::fmt::Write;
@@ -190,6 +190,7 @@ fn entry(e: &TimelineEntry) -> String {
         EntryKind::Run | EntryKind::Notice | EntryKind::Preview => "",
         EntryKind::Plan => "[执行计划] ",
         EntryKind::Undo => "[撤销] ",
+        EntryKind::Agent => "[agent] ",
     };
     let mut out = format!(
         "{id:>6}  {}  {}：{kind}{}",
@@ -216,6 +217,16 @@ fn entry(e: &TimelineEntry) -> String {
     }
     if e.undone > 0 {
         let _ = write!(out, " 已撤销 {}", e.undone);
+    }
+    if let Some(t) = &e.task {
+        let line: String = t
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(80)
+            .collect();
+        let _ = write!(out, "\n        任务：{}", esc(&line));
     }
     if let Some(e) = &e.error {
         let _ = write!(
@@ -256,6 +267,7 @@ fn operation(o: &Operation) -> String {
     if let Some(e) = &o.error {
         let _ = write!(out, "\n        {}", inline_or_block(e));
     }
+    out += &effects(o);
     if !o.omitted.is_empty() {
         let what = esc(&o.omitted.join("、"));
         let _ = write!(
@@ -287,6 +299,85 @@ pub fn asked(a: &Asked) -> String {
     }
 }
 
+/// 命令和写文件的实际结果。
+fn effects(o: &Operation) -> String {
+    let Some(r) = &o.reply else {
+        return String::new();
+    };
+    let mut out = String::new();
+    if let Some(n) = r["exit_code"].as_i64() {
+        let _ = write!(out, "\n        退出码 {n}");
+    }
+    if let Some(s) = r["stopped"].as_str() {
+        let _ = write!(out, "\n        被中止：{}", esc(s));
+    }
+    for c in r["changes"].as_array().into_iter().flatten().take(50) {
+        let kind = match c["change"].as_str() {
+            Some("created") => "新建",
+            Some("deleted") => "删除",
+            _ => "修改",
+        };
+        let _ = write!(
+            out,
+            "\n        {kind} {}",
+            esc(c["path"].as_str().unwrap_or("?"))
+        );
+        if let Some(t) = c["target"].as_str() {
+            let _ = write!(out, "（符号链接 → {}）", esc(t));
+        }
+        if let Some(m) = c["mode"].as_str() {
+            let _ = write!(out, "（权限 {}）", esc(m));
+        }
+    }
+    if let Some(n) = r["changes_total"].as_u64().filter(|n| *n > 50) {
+        let _ = write!(out, "\n        共改动 {n} 处");
+    }
+    if let Some(n) = r["blocked_total"].as_u64().filter(|n| *n > 0) {
+        let _ = write!(out, "\n        没有写回的共 {n} 处");
+    }
+    for (key, what) in [("blocked", "没有写回"), ("skipped", "没有恢复")] {
+        for b in r[key].as_array().into_iter().flatten().take(50) {
+            let (p, why) = (b["path"].as_str(), b["reason"].as_str());
+            let _ = write!(
+                out,
+                "\n        {what} {}：{}",
+                esc(p.unwrap_or("?")),
+                esc(why.unwrap_or("?"))
+            );
+        }
+    }
+    if let Some(n) = r["not_undoable_total"].as_u64().filter(|n| *n > 0) {
+        let _ = write!(out, "\n        旧内容太大没有保存、不能撤销的共 {n} 处");
+    }
+    for p in r["not_undoable"].as_array().into_iter().flatten().take(50) {
+        let _ = write!(out, "\n        不能撤销 {}", esc(p.as_str().unwrap_or("?")));
+    }
+    if let Some(d) = r["diff"].as_str().filter(|d| !d.is_empty()) {
+        out += &block(d);
+    }
+    for (key, what) in [("stdout", "标准输出"), ("stderr", "标准错误")] {
+        let Some(s) = r[key].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let total = s.trim_end_matches('\n').split('\n').count();
+        let part: Vec<&str> = s.split('\n').take(OUTPUT_LINES).collect();
+        let _ = write!(out, "\n        {what}：{}", block(&part.join("\n")));
+        if total > OUTPUT_LINES {
+            let _ = write!(
+                out,
+                "\n        共 {total} 行，后面的没有显示（export --contents 里有）"
+            );
+        }
+    }
+    if r["truncated"] == true {
+        out.push_str("\n        输出太长，超过上限的部分没有保存");
+    }
+    out
+}
+
+/// 命令的输出最多显示几行。
+const OUTPUT_LINES: usize = 200;
+
 pub fn approval(p: &PendingApproval) -> String {
     approval_in(p, crate::terminal::width())
 }
@@ -304,26 +395,38 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
         };
         format!("共 {} 行{note}：{}", lines.len(), shown.concat())
     };
-    let _ = write!(out, "：{}", esc(&p.summary));
-    let places = p.resources.iter().map(|r| match r {
-        Resource::Path(s) | Resource::Domain(s) | Resource::Event(s) => esc(s),
-    });
-    for r in places {
-        let _ = write!(out, "\n        实际位置：{r}");
-    }
-    if p.detail.is_empty() {
-        for (k, v) in p.args.as_object().into_iter().flatten() {
-            let v = v.as_str().map_or_else(|| v.to_string(), str::to_string);
-            let _ = write!(out, "\n        {}，{}", esc(k), text(&v));
+    if let Some(c) = &p.command {
+        let _ = write!(out, "\n        命令，{}", text(&c.text));
+        let _ = write!(out, "\n        执行目录：{}", esc(&c.dir));
+        if c.dir != c.workdir {
+            let _ = write!(out, "\n        能改的范围：{}", esc(&c.workdir));
         }
+        let _ = write!(out, "\n        最长 {} 秒", c.timeout_seconds);
     } else {
-        let detail = p.detail.trim_end_matches('\n');
-        let _ = write!(out, "\n        改动，{}", text(detail));
+        let _ = write!(out, "：{}", esc(&p.summary));
+        let places = p.resources.iter().map(|r| match r {
+            Resource::Path(s) | Resource::Domain(s) | Resource::Event(s) => esc(s),
+        });
+        for r in places {
+            let _ = write!(out, "\n        实际位置：{r}");
+        }
+        if p.detail.is_empty() {
+            for (k, v) in p.args.as_object().into_iter().flatten() {
+                let v = v.as_str().map_or_else(|| v.to_string(), str::to_string);
+                let _ = write!(out, "\n        {}，{}", esc(k), text(&v));
+            }
+        } else {
+            let detail = p.detail.trim_end_matches('\n');
+            let _ = write!(out, "\n        改动，{}", text(detail));
+        }
     }
     if p.truncated {
         out.push_str("\n        内容太长，上面的不完整，所以不能批准，只能拒绝");
     }
     let _ = write!(out, "\n        为什么问：{}", esc(&p.basis));
+    if let Some(t) = &p.task {
+        let _ = write!(out, "\n        你交给它的任务：{}", inline_or_block(t));
+    }
     if let Some(r) = &p.reason {
         let _ = write!(out, "\n        对方说的原因：{}", esc(r));
     }
@@ -351,8 +454,10 @@ fn run_detail(d: &RunDetail) -> String {
     if let Some(v) = d.entry.app_version {
         let _ = write!(out, "；应用版本 {v}");
     }
+    let agent = d.entry.task.is_some();
     if let Some(s) = &d.entry.app_says {
-        let _ = write!(out, "\n应用说：{}", inline_or_block(s));
+        let who = if agent { "agent" } else { "应用" };
+        let _ = write!(out, "\n{who}说：{}", inline_or_block(s));
     }
     for o in &d.operations {
         let _ = write!(out, "\n{}", operation(o));
@@ -361,7 +466,16 @@ fn run_detail(d: &RunDetail) -> String {
         let _ = write!(out, "\n错误：{}", inline_or_block(e));
     }
     if let Some(l) = &d.logs {
-        let _ = write!(out, "\n应用的日志：{}", block(l));
+        let _ = write!(
+            out,
+            "\n{}：{}",
+            if agent {
+                "agent 说过的话"
+            } else {
+                "应用的日志"
+            },
+            block(l)
+        );
     }
     clean(out.trim_end())
 }
@@ -455,6 +569,7 @@ fn rule(r: &Rule) -> String {
     add("能力", s.capability.clone().unwrap_or_default());
     add("目录", s.folders.join("、"));
     add("域名", s.domains.join("、"));
+    add("命令", s.commands.join("；"));
     add("说明", s.note.clone());
     out
 }
@@ -530,6 +645,11 @@ pub fn response(r: &Response) -> String {
                 .collect::<Vec<_>>()
                 .join(" ")
         )),
+        Response::AgentStarted(a) => {
+            clean(&format!("agent 会话 {}：{}", a.run_id, esc(&a.workdir)))
+        }
+        Response::AgentWorkdirs(d) => clean(&d.join("\n")),
+        Response::Reply(r) => clean(&serde_json::to_string(r).unwrap_or_default()),
         Response::Apps(a) => lines(a, app, "没有应用"),
         Response::App(a) => app(a),
         Response::Versions(v) => lines(
@@ -580,37 +700,52 @@ mod tests {
         assert_eq!(block("a\r\nb\n"), "\n        | a\\r\n        | b");
     }
 
-    fn pending(body: &str) -> PendingApproval {
+    fn pending(command: &str, dir: &str) -> PendingApproval {
+        let (lines, special) = exact(command);
         serde_json::from_value(serde_json::json!({
-            "id": 7, "run_id": 1, "app": "x", "capability": "notify",
-            "args": {"body": body}, "summary": "通知", "detail": "",
-            "resources": [], "basis": "规则 1", "reason": null, "asked": [],
+            "id": 7, "run_id": 1, "app": "agent", "capability": "cmd.run",
+            "args": {"command": command}, "summary": "执行命令", "detail": "",
+            "resources": [], "basis": "默认规则", "reason": null, "task": "任务", "asked": [],
             "since": 0, "expires": 300_000, "digest": "d", "truncated": false,
+            "command": {"text": command, "lines": lines, "special": special, "dir": dir,
+                "workdir": "/w", "timeout_seconds": 120},
         }))
         .unwrap()
     }
 
     /// 审批时显示的和执行的逐字一致，也冒充不了别的行。
     #[test]
-    fn approval_shows_the_exact_content() {
-        let show = |c: &str| approval_in(&pending(c), 80);
-        let t = show("a\tb");
-        assert!(t.contains("| a\\tb") && t.contains("看不见的字符"), "{t}");
+    fn approval_shows_the_exact_command() {
+        let show = |c: &str| approval_in(&pending(c, "/w/sub"), 80);
+        let t = show("rm -rf build\tsrc");
+        assert!(
+            t.contains("| rm -rf build\\tsrc") && t.contains("看不见的字符"),
+            "{t}"
+        );
+        assert!(
+            t.contains("执行目录：/w/sub") && t.contains("最长 120 秒"),
+            "{t}"
+        );
         // 换行、很多空格都不能让伪造的内容看起来像另一项
-        let fake = "    12  x（notify）：通知：你好";
+        let fake = "    12  agent（cmd.run）：执行命令：cargo test";
         for c in [
-            format!("evil;:{}{fake}", "\n".repeat(61)),
-            format!("evil;:{}{fake}", " ".repeat(500)),
+            format!("touch evil;:{}{fake}", "\n".repeat(61)),
+            format!("touch evil;:{}{fake}", " ".repeat(500)),
         ] {
             let t = show(&c);
-            let line = t.lines().find(|l| l.contains("你好")).unwrap();
+            let line = t.lines().find(|l| l.contains("cargo test")).unwrap();
             assert!(
                 line.starts_with("        | ") || line.starts_with("        : "),
                 "{t}"
             );
+            assert!(
+                t.lines()
+                    .all(|l| l.chars().count() <= 80 || !l.contains("| ")),
+                "{t}"
+            );
         }
         assert!(show(&"a\n".repeat(61)).contains("共 62 行"));
-        let mut p = pending("x");
+        let mut p = pending("x", "/w");
         p.truncated = true;
         let t = approval_in(&p, 80);
         assert!(

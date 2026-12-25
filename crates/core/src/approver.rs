@@ -3,7 +3,7 @@
 //! 这里只查规则，不等待。结果是“询问”时由 asking.rs 请求指定的能力，再得出决定；
 //! 它在请求方自己的线程里等，不持有任何锁，等待的时间不计入运行时限。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use crate::{
     builtin::fs::resolve_scope,
     capability::{self, ScopeKind},
     ledger::{DbResult, Store},
-    manifest::{Permissions, Scope, valid_domain, valid_folder},
+    manifest::{Permissions, Scope, expand_home, valid_domain, valid_folder},
     types::{Preview, Resource},
 };
 
@@ -43,6 +43,10 @@ pub struct RuleSpec {
     pub folders: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub domains: Vec<String>,
+    /// 只对 cmd.run：命令和其中之一完全相同；允许规则还要求正好在 `folders` 里的目录执行，
+    /// 不含子目录
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
     /// 说明。询问 LLM 时会作为用户的判断标准交给它
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
@@ -62,9 +66,8 @@ impl RuleSpec {
     /// 添加之前要让用户知道的后果。
     pub fn notice(&self) -> Option<String> {
         matches!(&self.outcome, Outcome::Ask { capability } if capability == ASK_LLM).then(|| {
-            "匹配的请求（包括文件路径和网址）会交给外部命令里的 LLM，默认的 claude 会发到云端；\
-             它可能判断错，拿不准或出错时改为询问你"
-                .into()
+            "匹配的请求（包括文件路径、网址、命令和文件改动）会交给外部命令里的 LLM，默认的 claude 会发到云端；\
+             它可能判断错，拿不准或出错时改为询问你".into()
         })
     }
     pub fn validate(&self) -> Result<(), String> {
@@ -75,6 +78,9 @@ impl RuleSpec {
             && ![ASK_USER, ASK_LLM].contains(&capability.as_str())
         {
             return Err(format!("目前只能询问 {ASK_USER} 或 {ASK_LLM}"));
+        }
+        if !self.commands.is_empty() && self.capability.as_deref() != Some("cmd.run") {
+            return Err("写了命令的规则，能力要写 cmd.run".into());
         }
         if let Some(f) = self.folders.iter().find(|f| !valid_folder(f)) {
             return Err(format!(
@@ -120,6 +126,15 @@ pub struct DecideRequest {
     pub preview: Preview,
     /// 这次运行所用版本的权限
     pub permissions: Permissions,
+    /// 用户交给 agent 的任务
+    #[serde(default)]
+    pub task: Option<String>,
+    /// 没有别的规则匹配时，默认询问用户
+    #[serde(default)]
+    pub ask_by_default: bool,
+    /// 由 agent 发出时：工作目录
+    #[serde(default)]
+    pub workdir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -133,6 +148,8 @@ pub enum BasisKind {
     Rule,
     /// 用户直接下的命令（撤销）
     UserCommand,
+    /// 没有规则匹配时的默认规则
+    Default,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -293,6 +310,11 @@ impl Approver<'_> {
 
     fn rule_matches(&self, r: &RuleSpec, q: &DecideRequest) -> bool {
         let one = |res: &Resource| match res {
+            // 允许过一条命令，不等于在 agent 自己建的子目录里也允许
+            Resource::Path(p) if r.outcome == Outcome::Allow && !r.commands.is_empty() => r
+                .folders
+                .iter()
+                .any(|f| resolve_scope(f, self.home) == Path::new(p)),
             Resource::Path(p) => self.in_folders(&r.folders, p),
             Resource::Domain(d) => r.domains.iter().any(|s| domain_matches(s, d)),
             Resource::Event(_) => false,
@@ -301,6 +323,10 @@ impl Approver<'_> {
         let scoped = !(r.folders.is_empty() && r.domains.is_empty());
         capability_matches(r, &q.capability)
             && r.app.as_ref().is_none_or(|a| *a == q.app_id)
+            && (r.commands.is_empty()
+                || q.args["command"]
+                    .as_str()
+                    .is_some_and(|c| r.commands.iter().any(|x| x == c)))
             && match r.outcome {
                 _ if !scoped => true,
                 // 收紧的规则：碰到一处就算；放行的规则：全部在范围内才算
@@ -324,9 +350,27 @@ impl Approver<'_> {
                 .into(),
         };
         let mut ask: Option<Verdict> = None;
+        let mut allow = None;
+        let command = q.workdir.as_deref().filter(|_| q.capability == "cmd.run");
         for rule in list_rules(self.store)? {
             if !self.rule_matches(&rule.spec, q) {
-                continue;
+                // 管文件的规则，对能碰到那些文件的命令也有效
+                let reach = command.and_then(|w| self.reach(&rule.spec, &q.app_id, w));
+                match (&rule.spec.outcome, reach) {
+                    // 工作目录里面的位置在沙箱里藏起来，不许写的在写回时去掉；
+                    // 整个工作目录都不许读，就没法执行了
+                    (Outcome::Deny, Some(r)) if r.read && r.all => {
+                        let mut b = basis(&rule);
+                        b.text += "（不许读工作目录；命令绕不开它，所以不能执行）";
+                        return Ok(Verdict::Final(Decision {
+                            allowed: false,
+                            basis: b,
+                            asked: vec![],
+                        }));
+                    }
+                    (Outcome::Ask { .. }, Some(_)) => {}
+                    _ => continue,
+                }
             }
             match &rule.spec.outcome {
                 Outcome::Deny => {
@@ -345,17 +389,128 @@ impl Approver<'_> {
                         _ => false,
                     };
                     if stricter {
+                        let mut b = basis(&rule);
+                        if command.is_some() && !self.rule_matches(&rule.spec, q) {
+                            b.text += "（管的是文件，这条命令可能会碰到）";
+                        }
                         ask = Some(Verdict::Ask {
                             capability: capability.clone(),
-                            basis: basis(&rule),
+                            basis: b,
                             note: rule.spec.note.clone(),
                         });
                     }
                 }
-                Outcome::Allow => {}
+                Outcome::Allow => {
+                    allow.get_or_insert(basis(&rule));
+                }
             }
         }
-        Ok(ask.unwrap_or(Verdict::Final(base)))
+        Ok(match (ask, allow) {
+            (Some(a), _) => a,
+            (None, None) if q.ask_by_default => Verdict::Ask {
+                capability: ASK_USER.into(),
+                basis: Basis {
+                    kind: BasisKind::Default,
+                    rule_id: None,
+                    text: "默认规则：执行命令要询问用户".into(),
+                },
+                note: String::new(),
+            },
+            (None, Some(basis)) if q.ask_by_default => Verdict::Final(Decision {
+                allowed: true,
+                basis,
+                asked: vec![],
+            }),
+            _ => Verdict::Final(base),
+        })
+    }
+
+    /// 规则里的一个目录：解析符号链接前后的位置都算，免得换一个链接就管不到。
+    fn places(&self, folder: &str) -> [PathBuf; 2] {
+        [
+            expand_home(folder, self.home),
+            resolve_scope(folder, self.home),
+        ]
+    }
+
+    /// 文件规则（`fs.*`）和一个工作目录的关系。命令启动后读写文件不再经过 broker，
+    /// 所以这些规则要在命令之前、写回时另外执行。
+    fn reach(&self, r: &RuleSpec, app: &str, workdir: &Path) -> Option<Reach> {
+        let any = |list: &[&str]| list.iter().any(|c| capability_matches(r, c));
+        let (read, write) = (any(READS), any(WRITES));
+        // 只写了域名、限定了具体命令的规则和文件无关。管 cmd.run 的规则如果写了子目录，
+        // 也算不让命令碰那里
+        let only_command = r.capability.as_deref() == Some("cmd.run") && !r.folders.is_empty();
+        if r.app.as_ref().is_some_and(|a| a != app)
+            || !(read || write || only_command)
+            || !r.commands.is_empty()
+            || r.folders.is_empty() && !r.domains.is_empty()
+        {
+            return None;
+        }
+        let places: Vec<PathBuf> = r.folders.iter().flat_map(|f| self.places(f)).collect();
+        let all = r.folders.is_empty() || places.iter().any(|p| workdir.starts_with(p));
+        let inside: Vec<PathBuf> = places
+            .into_iter()
+            .filter(|p| p.starts_with(workdir) && p != workdir)
+            .collect();
+        (all && !only_command || !inside.is_empty()).then_some(Reach {
+            read: read || only_command,
+            all: all && !only_command,
+            inside,
+        })
+    }
+
+    /// 拒绝规则对工作目录里的命令意味着什么。
+    pub fn denials(&self, app: &str, workdir: &Path) -> DbResult<Denials> {
+        let rules = list_rules(self.store)?;
+        Ok(Denials(
+            rules
+                .iter()
+                .filter(|r| r.spec.outcome == Outcome::Deny)
+                .filter_map(|r| Some((r.id, self.reach(&r.spec, app, workdir)?)))
+                .collect(),
+        ))
+    }
+}
+
+const READS: &[&str] = &["fs.read", "fs.list"];
+const WRITES: &[&str] = &["fs.write", "fs.edit", "fs.move"];
+
+struct Reach {
+    /// 管读；否则只管写
+    read: bool,
+    /// 包括整个工作目录
+    all: bool,
+    /// 工作目录里面的位置
+    inside: Vec<PathBuf>,
+}
+
+/// 拒绝规则管到一个工作目录的部分：规则编号和范围。
+pub struct Denials(Vec<(i64, Reach)>);
+
+impl Denials {
+    /// 命令的沙箱里要看不到的位置。
+    pub fn hidden(&self, workdir: &Path) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = self
+            .0
+            .iter()
+            .filter(|(_, r)| r.read)
+            .flat_map(|(_, r)| r.inside.iter().cloned())
+            .filter(|p| p.starts_with(workdir))
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// 不能把改动写到这里的原因。
+    pub fn write(&self, path: &Path) -> Option<String> {
+        let (id, _) = self
+            .0
+            .iter()
+            .find(|(_, r)| r.all || r.inside.iter().any(|p| path.starts_with(p)))?;
+        Some(format!("规则 {id} 不允许"))
     }
 }
 

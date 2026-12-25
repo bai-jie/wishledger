@@ -161,6 +161,7 @@ CREATE TABLE IF NOT EXISTS plans(
   id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, status TEXT NOT NULL, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_workdirs(path TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS timers(
   app TEXT NOT NULL, timer TEXT NOT NULL, last INTEGER NOT NULL, PRIMARY KEY(app, timer));
 CREATE TABLE IF NOT EXISTS app_data(
@@ -344,8 +345,23 @@ impl Store {
                 )),
             ));
         }
+        let known: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'agent_workdirs')",
+            [],
+            |r| r.get(0),
+        )?;
         conn.execute_batch("BEGIN IMMEDIATE")?;
         conn.execute_batch(SCHEMA)?;
+        if !known {
+            // 这张表是后加的：以前的从历史里补上
+            conn.execute(
+                "INSERT OR IGNORE INTO agent_workdirs(path)
+                 SELECT json_extract(body, '$.workdir') FROM records
+                 WHERE type = 'run_start' AND json_valid(body)
+                   AND json_type(body, '$.workdir') = 'text'",
+                [],
+            )?;
+        }
         conn.execute_batch("COMMIT")?;
         conn.pragma_update(None, "user_version", FORMAT_VERSION)?;
         conn.execute("DELETE FROM flags", [])?;

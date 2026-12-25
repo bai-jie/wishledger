@@ -1,5 +1,10 @@
 use super::*;
-use crate::{bounds::MAX_DEPTH, ledger::NewRecord};
+use crate::{
+    agent::AgentSpec,
+    bounds::MAX_DEPTH,
+    ledger::NewRecord,
+    types::{ErrorCode, Reply},
+};
 
 fn nested(n: usize) -> Value {
     (0..n).fold(json!(1), |v, _| json!([v]))
@@ -637,6 +642,7 @@ fn deny(app: Option<&str>, capability: &str) -> Command {
             capability: Some(capability.into()),
             folders: vec![],
             domains: vec![],
+            commands: vec![],
             note: String::new(),
         },
     }
@@ -720,4 +726,84 @@ fn page_reads_are_visible_in_merged_entries() {
     let got: Vec<_> = t.iter().take(2).map(|t| (t.merged, t.net_reads)).collect();
     assert_eq!(got, [(3, 6), (2, 2)], "{t:?}");
     assert!(t[0].summary.contains("读取网页 2 次"));
+}
+
+#[test]
+fn agent_requests_have_the_same_limits() {
+    let e = Env::with(|o| o.limits.agent_bytes = 1 << 20);
+    let dir = e.dl("work");
+    fs::create_dir(&dir).unwrap();
+    let r = e.run(Command::StartAgent {
+        agent: AgentSpec {
+            workdir: dir.display().to_string(),
+            task: "测试".into(),
+            conversation: "c".into(),
+            allow_commands: false,
+            owner_pid: None,
+        },
+    });
+    let Response::AgentStarted(a) = r else {
+        panic!("{r:?}")
+    };
+    let ask = |args: Value| {
+        let c = Command::AgentRequest {
+            run: a.run_id,
+            capability: "fs.write".into(),
+            args,
+            reason: None,
+        };
+        match e.run(c) {
+            Response::Reply(Reply::Error(e)) => Some(e.code),
+            Response::Reply(Reply::Ok(_)) => None,
+            r => panic!("{r:?}"),
+        }
+    };
+    assert_eq!(
+        ask(json!({"path": "a", "x": nested(70)})),
+        Some(ErrorCode::LimitExceeded)
+    );
+    let mut last = None;
+    for i in 0..5 {
+        last = ask(json!({"path": format!("f{i}"), "content": i.to_string().repeat(400_000)}));
+    }
+    assert_eq!(last, Some(ErrorCode::LimitExceeded));
+}
+
+/// agent 用过的工作目录不随历史删除：里面的程序仍然不能在沙箱外执行。
+#[test]
+#[cfg(target_os = "linux")]
+fn used_workdirs_are_remembered_after_deleting_history() {
+    let mut e = Env::new();
+    let work = e.root.path().canonicalize().unwrap().join("home/proj");
+    fs::create_dir(&work).unwrap();
+    let agent = crate::agent::AgentSpec {
+        workdir: "~/proj".into(),
+        task: String::new(),
+        conversation: String::new(),
+        allow_commands: false,
+        owner_pid: None,
+    };
+    let Response::AgentStarted(a) = e.run(Command::StartAgent { agent }) else {
+        panic!()
+    };
+    e.run(Command::EndAgent {
+        run: a.run_id,
+        error: None,
+        says: None,
+        log: String::new(),
+    });
+    let used = |e: &Env| e.sys().core().agent_workdirs().unwrap();
+    // 加这张表之前留下的数据目录：从历史里补上
+    let store = &e.sys().core().store;
+    store
+        .tx(|tx| tx.execute("DROP TABLE agent_workdirs", []))
+        .unwrap();
+    e.restart();
+    assert_eq!(used(&e), std::slice::from_ref(&work));
+    e.clock.fetch_add(1000, Ordering::SeqCst);
+    e.run(Command::DeleteHistory { before: T0 + 500 });
+    assert!(e.records(RecordType::RunStart).is_empty());
+    assert_eq!(used(&e), std::slice::from_ref(&work));
+    e.restart();
+    assert_eq!(used(&e), [work]);
 }

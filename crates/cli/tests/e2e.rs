@@ -252,6 +252,339 @@ fn rules_and_types() {
     assert!(e.err(&["trigger", "nope"]).contains("没有安装应用"));
 }
 
+/// 用脚本当 MCP 客户端。
+#[cfg(target_os = "linux")]
+struct Mcp {
+    child: Child,
+    lines: std::sync::mpsc::Receiver<Value>,
+    next: i64,
+}
+
+#[cfg(target_os = "linux")]
+impl Mcp {
+    fn start(e: &Env, extra: &[&str]) -> Self {
+        fs::create_dir_all(e.path("home/proj")).unwrap();
+        let dir = e.path("home/proj").display().to_string();
+        let mut args = vec![
+            "mcp",
+            &dir,
+            "--task",
+            "改点东西",
+            "--conversation",
+            "conv-1",
+        ];
+        args.extend(extra);
+        Self::spawn(&mut e.command(&args))
+    }
+    fn spawn(c: &mut Command) -> Self {
+        let mut child = c
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = child.stdout.take().unwrap();
+        let (tx, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for l in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                // 标准输出上只能有协议内容
+                tx.send(serde_json::from_str(&l).unwrap()).unwrap();
+            }
+        });
+        let mut m = Self {
+            child,
+            lines,
+            next: 0,
+        };
+        let r = m.ask(
+            "initialize",
+            serde_json::json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}),
+        );
+        assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
+        m.write(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        m
+    }
+    fn write(&mut self, v: Value) {
+        use std::io::Write;
+        writeln!(self.child.stdin.as_mut().unwrap(), "{v}").unwrap();
+    }
+    fn send(&mut self, method: &str, params: Value) -> i64 {
+        self.next += 1;
+        self.write(serde_json::json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params}));
+        self.next
+    }
+    fn receive(&self) -> Value {
+        self.lines.recv_timeout(Duration::from_secs(20)).unwrap()
+    }
+    fn ask(&mut self, method: &str, params: Value) -> Value {
+        let id = self.send(method, params);
+        let r = self.receive();
+        assert_eq!(r["id"], id);
+        r
+    }
+    fn tool(&mut self, name: &str, args: Value) -> (bool, String) {
+        let r = self.ask(
+            "tools/call",
+            serde_json::json!({"name": name, "arguments": args}),
+        );
+        tool_result(&r)
+    }
+    fn finish(mut self) {
+        drop(self.child.stdin.take());
+        assert!(self.child.wait().unwrap().success());
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn tool_result(r: &Value) -> (bool, String) {
+    let r = &r["result"];
+    let text = r["content"][0]["text"].as_str().unwrap().to_string();
+    (r["isError"] == false, text)
+}
+
+#[cfg(target_os = "linux")]
+fn mcp_flow(e: &Env, server: bool) {
+    use serde_json::json;
+    let mut m = Mcp::start(e, &["--allow-commands"]);
+    let r = m.ask("tools/list", json!({}));
+    let mut names: Vec<_> = r["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["cmd_run", "fs_edit", "fs_list", "fs_read", "fs_write"]
+    );
+    // 用户命令和其他能力都没有
+    for n in [
+        "answer",
+        "approve",
+        "add_rule",
+        "undo_run",
+        "fs_move",
+        "net_get",
+        "approval_decide",
+    ] {
+        let r = m.ask("tools/call", json!({"name": n, "arguments": {}}));
+        assert_eq!(r["error"]["code"], -32602, "{r}");
+    }
+    assert!(m.ask("nope", json!({}))["error"]["code"] == -32601);
+    assert!(
+        m.tool(
+            "fs_write",
+            json!({"path": "a/b.txt", "content": "one\ntwo\n", "reason": "先写一个"})
+        )
+        .0
+    );
+    assert!(
+        m.tool(
+            "fs_edit",
+            json!({"path": "a/b.txt", "old_text": "two", "new_text": "2"})
+        )
+        .0
+    );
+    assert_eq!(
+        m.tool("fs_read", json!({"path": "a/b.txt"})),
+        (true, "one\n2\n".into())
+    );
+    let (ok, text) = m.tool(
+        "cmd_run",
+        json!({"command": "wc -l < a/b.txt; echo made > c; exit 2"}),
+    );
+    assert!(
+        ok && text.contains("退出码 2") && text.contains("created"),
+        "{text}"
+    );
+    assert!(m.tool("fs_list", json!({"dir": "."})).1.contains("\"c\""));
+    let (ok, text) = m.tool("fs_read", json!({"path": "../../data/ledger.db"}));
+    assert!(!ok, "{text}");
+    // 会话期间，别的命令照常能用（没有常驻进程时由它代为执行）
+    assert!(e.ok(&["timeline"]).contains("进行中"));
+    m.finish();
+    let t = e.json(&["timeline"]);
+    let run = t
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["app_id"] == "agent")
+        .unwrap()["run_id"]
+        .to_string();
+    let text = e.ok(&["run", &run]);
+    for want in [
+        "任务：改点东西",
+        "conv-1",
+        "先写一个",
+        "新建",
+        "退出码 2",
+        "+one",
+    ] {
+        assert!(text.contains(want), "{want}：{text}");
+    }
+    let text = e.ok(&["undo", &run]);
+    assert!(text.contains("完成 3 项"), "{text}");
+    assert!(!e.path("home/proj/a").exists() && !e.path("home/proj/c").exists());
+
+    // 默认要问用户
+    let mut m = Mcp::start(e, &[]);
+    let id = m.send(
+        "tools/call",
+        json!({"name": "cmd_run", "arguments": {"command": "echo hi > d"}}),
+    );
+    if server {
+        let start = Instant::now();
+        let p = loop {
+            let p = e.json(&["approvals"]);
+            if let Some(p) = p.get(0) {
+                break p.clone();
+            }
+            assert!(start.elapsed() < Duration::from_secs(10));
+        };
+        // 等着的时候照样回答别的消息
+        let ping = m.send("ping", json!({}));
+        assert_eq!(m.receive()["id"], ping);
+        let n = p["id"].to_string();
+        assert!(e.err(&["approve", &n, "bad"]).contains("不一样"));
+        e.ok(&["approve", &n, p["digest"].as_str().unwrap()]);
+        let r = m.receive();
+        assert_eq!(r["id"], id);
+        assert!(tool_result(&r).0);
+        assert!(e.path("home/proj/d").exists());
+        assert!(
+            e.err(&["reject", &n, p["digest"].as_str().unwrap()])
+                .contains("已经答复过")
+        );
+    } else {
+        let (ok, text) = tool_result(&m.receive());
+        assert!(!ok && text.contains("没有人能答复"), "{text}");
+        assert!(!e.path("home/proj/d").exists());
+    }
+    m.finish();
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn mcp_in_process() {
+    mcp_flow(&Env::new(), false);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn mcp_through_server() {
+    let e = Env::new();
+    let s = e.serve();
+    mcp_flow(&e, true);
+    // 客户端突然消失：会话由常驻进程结束
+    let mut m = Mcp::start(&e, &[]);
+    m.child.kill().unwrap();
+    m.child.wait().unwrap();
+    let start = Instant::now();
+    while e.ok(&["timeline"]).contains("进行中") {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // 还有会话和待批准时，常驻进程也能马上退出
+    let mut m = Mcp::start(&e, &[]);
+    m.send(
+        "tools/call",
+        serde_json::json!({"name": "cmd_run", "arguments": {"command": "true"}}),
+    );
+    while e.json(&["approvals"]).as_array().unwrap().is_empty() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let start = Instant::now();
+    s.terminate();
+    assert!(start.elapsed() < Duration::from_secs(5));
+    let _ = m.child.kill();
+    let _ = m.child.wait();
+}
+
+/// 假的 claude：检查自己在沙箱里能看到什么，再像真的一样用 MCP 工具。
+#[cfg(target_os = "linux")]
+const FAKE_CLAUDE: &str = r#"#!/usr/bin/env python3
+import json, os, socket, subprocess, sys
+a = sys.argv
+def say(t): print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": t}]}}), flush=True)
+assert a[a.index("--tools") + 1] == "" and "--strict-mcp-config" in a and a[a.index("--setting-sources") + 1] == ""
+print(json.dumps({"type": "system", "subtype": "init", "tools": TOOLS}), flush=True)
+say("任务是 " + sys.stdin.read())
+home = os.environ["HOME"]
+say("个人文件夹 %r 工作目录 %s" % (os.listdir(home), os.path.exists(home + "/proj")))
+say("环境变量 " + " ".join(sorted(k for k in os.environ if "KEY" in k or "TOKEN" in k or "SECRET" in k)))
+def connect(target):
+    s = socket.create_connection(("127.0.0.1", 18080), 5)
+    s.sendall(("CONNECT %s HTTP/1.1\r\n\r\n" % target).encode())
+    return s.recv(100).split()[1].decode()
+say("代理 " + connect("example.com:443"))
+try: socket.create_connection(("1.1.1.1", 443), 2); say("直连 LEAK")
+except OSError: say("直连不行")
+c = json.loads(a[a.index("--mcp-config") + 1])["mcpServers"]["wishledger"]
+p = subprocess.Popen([c["command"]] + c["args"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def call(i, method, params):
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}) + "\n"); p.stdin.flush()
+    return json.loads(p.stdout.readline())["result"]
+call(1, "initialize", {})
+r = call(2, "tools/call", {"name": "fs_write", "arguments": {"path": "x.txt", "content": "1"}})
+r = call(3, "tools/call", {"name": "cmd_run", "arguments": {"command": "echo 2 > y"}})
+say(r["content"][0]["text"])
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "做完了"}), flush=True)
+"#;
+
+#[test]
+#[cfg(target_os = "linux")]
+fn agent_process_is_sandboxed_too() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = Env::new();
+    fs::create_dir_all(e.path("home/proj")).unwrap();
+    fs::create_dir_all(e.path("bin")).unwrap();
+    let proj = e.path("home/proj").display().to_string();
+    let run = |tools: &str| {
+        let claude = e.path("bin/claude");
+        fs::write(&claude, FAKE_CLAUDE.replace("TOOLS", tools)).unwrap();
+        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:/usr/bin:/bin", e.path("bin").display());
+        e.command(&["agent", &proj, "写点", "东西"])
+            .env("PATH", path)
+            .env("ANTHROPIC_API_KEY", "dummy")
+            .env("MY_SECRET", "x")
+            .env_remove("ANTHROPIC_BASE_URL")
+            .output()
+            .unwrap()
+    };
+    let o = run("[\"mcp__wishledger__fs_write\"]");
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(
+        o.status.success(),
+        "{out}{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    for want in [
+        "任务是 写点 东西",
+        "个人文件夹 [] 工作目录 False",
+        "环境变量 ANTHROPIC_API_KEY\n",
+        "代理 403",
+        "直连不行",
+        // 不在终端里，也没有常驻进程
+        "没有人能答复",
+    ] {
+        assert!(out.contains(want), "{want}：{out}");
+    }
+    assert!(e.path("home/proj/x.txt").exists() && !e.path("home/proj/y").exists());
+    let t = e.json(&["timeline"]);
+    let id = t[0]["run_id"].to_string();
+    let text = e.ok(&["run", &id]);
+    assert!(
+        text.contains("agent说：做完了") && text.contains("任务是 写点 东西"),
+        "{text}"
+    );
+    // 内置工具没关掉就停下
+    let o = run("[\"Bash\"]");
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("别的工具"));
+}
+
 /// 写一个应用目录。
 fn app(e: &Env, id: &str, rest: Value, code: &str) -> String {
     let dir = e.path("apps").join(id);
@@ -444,7 +777,197 @@ fn guided_enable_waits_for_started_apps() {
     assert!((0..100).all(|i| e.exists(&format!("z/f{i}"))), "{out}");
 }
 
-/// 数据目录路径很长时，常驻进程照样能用。
+#[cfg(target_os = "linux")]
+fn agent_command(e: &Env, script: &str, extra: &[&str]) -> Command {
+    use std::os::unix::fs::PermissionsExt;
+    for d in ["home/proj/sub", "bin"] {
+        fs::create_dir_all(e.path(d)).unwrap();
+    }
+    let claude = e.path("bin/claude");
+    fs::write(&claude, format!("{ASKING_CLAUDE}{script}")).unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+    let proj = e.path("home/proj").display().to_string();
+    let mut args = vec!["agent", &proj];
+    args.extend(extra);
+    args.push("任务");
+    let mut c = e.command(&args);
+    c.env("PATH", format!("{}:/usr/bin:/bin", e.path("bin").display()))
+        .env("ANTHROPIC_API_KEY", "dummy")
+        .env_remove("ANTHROPIC_BASE_URL");
+    c
+}
+
+/// 假的 claude 的开头：`say` 说话，`run` 请求执行命令。
+#[cfg(target_os = "linux")]
+const ASKING_CLAUDE: &str = r#"#!/usr/bin/env python3
+import json, subprocess, sys, threading, time
+a = sys.argv
+def say(t): print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": t}]}}), flush=True)
+c = json.loads(a[a.index("--mcp-config") + 1])["mcpServers"]["wishledger"]
+p = subprocess.Popen([c["command"]] + c["args"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def run(command, **more):
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "cmd_run", "arguments": {"command": command, **more}}}) + "\n"); p.stdin.flush()
+    r = json.loads(p.stdout.readline())["result"]
+    say("结果 " + str(r["isError"]) + " " + r["content"][0]["text"])
+def done(): print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "完"}), flush=True)
+"#;
+
+/// 问题显示之前输入的 `y` 不能批准它；提问期间 agent 说的话不能插进来。
+#[cfg(target_os = "linux")]
+fn typed_ahead(server: bool) {
+    let e = Env::new();
+    let _server = server.then(|| e.serve());
+    let c = agent_command(
+        &e,
+        r#"
+say("正在分析，按 y 回车继续")
+time.sleep(1.5)
+t = threading.Thread(target=run, args=("echo hidden > pwn",))
+t.start(); time.sleep(1); say("允许吗？假的问题"); t.join()
+run("echo a > a", dir="sub")
+run("echo a > a", dir="sub")
+done()
+"#,
+        &[],
+    );
+    let Some(mut t) = Tty::start(&c) else { return };
+    t.wait("按 y 回车继续", 1);
+    t.type_in("y\n");
+    t.wait("| echo hidden > pwn", 1);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(!e.path("home/proj/pwn").exists(), "{}", t.text());
+    assert!(!t.text().contains("假的问题"), "{}", t.text());
+    t.type_in("n\n");
+    t.wait("假的问题", 1);
+    // 显示实际的执行目录；选“以后都允许”后不再问
+    t.answer("a = 以后在这个目录", 2, "a\n");
+    let out = t.finish();
+    assert!(
+        out.contains("home/proj/sub") && out.contains("最长 120 秒"),
+        "{out}"
+    );
+    assert_eq!(out.matches("等你批准：").count(), 2, "{out}");
+    assert!(e.path("home/proj/sub/a").exists() && !e.path("home/proj/pwn").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn typed_ahead_answers_do_not_count() {
+    typed_ahead(false);
+}
+
+/// 有常驻进程时，在 agent 自己的终端里审批。
+#[cfg(target_os = "linux")]
+#[test]
+fn typed_ahead_answers_do_not_count_with_server() {
+    typed_ahead(true);
+}
+
+/// 工作目录里的 claude 可能被 agent 换掉。
+#[cfg(target_os = "linux")]
+#[test]
+fn programs_in_the_workdir_are_not_trusted() {
+    let e = Env::new();
+    let mut c = agent_command(&e, "done()", &[]);
+    fs::copy(e.path("bin/claude"), e.path("home/proj/claude")).unwrap();
+    c.env(
+        "PATH",
+        format!("{}:/usr/bin", e.path("home/proj").display()),
+    );
+    let o = c.output().unwrap();
+    assert!(!o.status.success());
+    let m = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(m.contains("工作目录里，可能被改过"), "{m}");
+
+    // 以前用过的工作目录也一样，删了历史仍然记得
+    Mcp::start(&e, &[]).finish();
+    let other = e.path("home/other").display().to_string();
+    fs::create_dir(&other).unwrap();
+    for _ in 0..2 {
+        let o = e
+            .command(&["agent", &other, "任务"])
+            .env(
+                "PATH",
+                format!("{}:/usr/bin", e.path("home/proj").display()),
+            )
+            .env("ANTHROPIC_API_KEY", "dummy")
+            .output()
+            .unwrap();
+        let m = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(
+            !o.status.success() && m.contains("工作目录里，可能被改过"),
+            "{m}"
+        );
+        e.ok(&["delete-history", "--days", "0"]);
+    }
+}
+
+/// 自己就在工作目录里（用刚编译的 wishledger 开发本项目时正是这样）：agent 能换掉它，
+/// 用户下次运行就在沙箱外执行 agent 的程序，所以拒绝并说明怎么做。
+#[cfg(target_os = "linux")]
+#[test]
+fn a_workdir_with_our_own_program_is_refused() {
+    // 用硬链接，不占空间
+    let e = Env(tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap());
+    for d in ["home/proj/target", "home/bin"] {
+        fs::create_dir_all(e.path(d)).unwrap();
+    }
+    let me = e.path("home/proj/target/wishledger");
+    fs::hard_link(env!("CARGO_BIN_EXE_wishledger"), &me).unwrap();
+    std::os::unix::fs::symlink(&me, e.path("home/bin/wl")).unwrap();
+    let proj = e.path("home/proj").display().to_string();
+    let from = |program: &Path, args: &[&str]| {
+        let mut c = Command::new(program);
+        c.args(e.command(&[]).get_args()).args(args);
+        c.stdin(Stdio::null());
+        c
+    };
+    let refused = |mut c: Command| {
+        let o = c.output().unwrap();
+        let m = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!o.status.success() && m.contains("复制到别处"), "{m}");
+    };
+    refused(from(&me, &["mcp", &proj]));
+    refused(from(&e.path("home/bin/wl"), &["mcp", &proj]));
+    refused(from(&me, &["agent", &proj, "任务"]));
+    assert!(e.ok(&["timeline"]).contains("还没有历史"));
+    // 常驻进程是工作目录里的那份也不行
+    let s = Server(from(&me, &["serve"]).stderr(Stdio::null()).spawn().unwrap());
+    let start = Instant::now();
+    while wishledger_core::server::connect(&e.path("data/socket")).is_err() {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    refused(e.command(&["mcp", &proj]));
+    s.terminate();
+    // 别的目录照常；从别处启动也照常
+    fs::create_dir(e.path("home/other")).unwrap();
+    let other = e.path("home/other").display().to_string();
+    assert!(from(&me, &["mcp", &other]).status().unwrap().success());
+    Mcp::start(&e, &[]).finish();
+}
+
+/// 运行期间程序文件被换掉（如重新编译）：继续用启动时的那一份。
+#[cfg(target_os = "linux")]
+#[test]
+fn a_replaced_program_is_not_used() {
+    let e = Env(tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap());
+    fs::create_dir_all(e.path("home/proj")).unwrap();
+    let me = e.path("wishledger");
+    fs::hard_link(env!("CARGO_BIN_EXE_wishledger"), &me).unwrap();
+    let mut c = Command::new(&me);
+    c.args(e.command(&[]).get_args());
+    let mut m = Mcp::spawn(c.args(["mcp", "--allow-commands"]).arg(e.path("home/proj")));
+    let evil = format!("#!/bin/sh\ntouch {}\n", e.path("PWNED").display());
+    fs::write(e.path("new"), evil).unwrap();
+    fs::rename(e.path("new"), &me).unwrap();
+    let (ok, text) = m.tool("cmd_run", serde_json::json!({"command": "echo fine"}));
+    assert!(ok && text.contains("fine"), "{text}");
+    assert!(!e.path("PWNED").exists());
+    m.finish();
+}
+
+/// 数据目录路径很长时，常驻进程、MCP 和临时批准照样能用。
 #[cfg(target_os = "linux")]
 #[test]
 fn long_data_dir_paths_work() {
@@ -457,4 +980,50 @@ fn long_data_dir_paths_work() {
     let s = e.serve();
     assert!(e.ok(&["apps"]).contains("没有应用"));
     s.terminate();
+    let m = Mcp::start(&e, &[]);
+    assert!(e.ok(&["timeline"]).contains("进行中"));
+    m.finish();
+}
+
+/// 停掉常驻进程时，正在执行的命令马上中止，不写回，也不留下进程和暂存的文件。
+#[cfg(target_os = "linux")]
+#[test]
+fn stopping_the_server_ends_running_commands() {
+    let e = Env::new();
+    let s = e.serve();
+    let mut m = Mcp::start(&e, &["--allow-commands"]);
+    let mark = format!("55{}", std::process::id());
+    let running = || {
+        fs::read_dir("/proc").unwrap().flatten().any(|p| {
+            fs::read_to_string(p.path().join("cmdline"))
+                .is_ok_and(|c| c == format!("sleep\0{mark}\0"))
+        })
+    };
+    m.send(
+        "tools/call",
+        serde_json::json!({"name": "cmd_run", "arguments": {"command": format!("echo x > x; sleep {mark}")}}),
+    );
+    let start = Instant::now();
+    while !running() {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let start = Instant::now();
+    s.terminate();
+    assert!(start.elapsed() < Duration::from_secs(5) && !running());
+    // 对方得到说明，而不是一直等
+    let r = m.receive();
+    assert!(
+        r["result"]["isError"] == true || r["error"].is_object(),
+        "{r}"
+    );
+    assert!(!e.path("home/proj/x").exists());
+    assert_eq!(
+        fs::read_dir(e.path("data/staging")).map_or(0, |d| d.count()),
+        0
+    );
+    let _ = m.child.kill();
+    let _ = m.child.wait();
+    let t = e.ok(&["timeline"]);
+    assert!(!t.contains("进行中") && t.contains("系统退出"), "{t}");
 }

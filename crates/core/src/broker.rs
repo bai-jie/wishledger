@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    agent::Session,
     approver::{ASK_USER, Answer, Asked, Basis, DecideRequest, Decision, Verdict},
     asking::Asking,
     bounds,
@@ -65,6 +66,8 @@ pub struct Run {
     /// 开始时的 `Core::stops`；变了说明应用被停用过
     pub stops: u64,
     pub logs: Mutex<String>,
+    /// 由 agent 发出请求时有值
+    pub session: Option<Arc<Session>>,
 }
 
 /// 谁来处理。
@@ -118,6 +121,7 @@ struct Step<'a> {
     capability: &'a str,
     args: &'a Value,
     reason: Option<&'a str>,
+    session: Option<&'a Session>,
     /// 不要求应用已启用
     any_state: bool,
     /// 开始时的 `Core::stops`
@@ -149,7 +153,10 @@ impl Core {
             return Err(too_much(format!("请求超过 {} KB", limit / 1024)));
         }
         bounds::check_value(&args).map_err(too_much)?;
-        let most = self.limits().run_bytes;
+        let most = match run.session {
+            Some(_) => self.limits().agent_bytes,
+            None => self.limits().run_bytes,
+        };
         if self
             .store
             .run_bytes(run.id)
@@ -200,6 +207,7 @@ impl Core {
             capability,
             args: &args,
             reason: reason.as_deref(),
+            session: run.session.as_deref(),
             any_state: run.preview.is_some(),
             stops: run.stops,
         };
@@ -292,7 +300,8 @@ impl Core {
         match handler {
             Handler::Builtin(_, actor) => {
                 let approve = |_: Vec<Resource>| Ok(());
-                let cx = self.cx(step, c, &approve);
+                let record = |_: &Value| Ok(());
+                let cx = self.cx(step, c, &approve, &record);
                 actor.preview(&cx, step.capability, step.args)
             }
             Handler::App(app, p) => Preview::ok(
@@ -311,6 +320,7 @@ impl Core {
         step: &'a Step,
         c: Option<&'a Collector>,
         approve: &'a dyn Fn(Vec<Resource>) -> RequestResult<()>,
+        record_data: &'a dyn Fn(&Value) -> RequestResult<()>,
     ) -> Cx<'a> {
         Cx {
             core: self,
@@ -319,6 +329,8 @@ impl Core {
             depth: step.depth,
             overlay: c.map(|c| &c.overlay),
             approve,
+            session: step.session,
+            record_data,
         }
     }
 
@@ -333,6 +345,10 @@ impl Core {
             args: step.args.clone(),
             preview: preview.clone(),
             permissions: step.app.permissions.clone(),
+            task: step.session.map(|s| s.task.clone()),
+            ask_by_default: step.capability == "cmd.run"
+                && step.session.is_some_and(|s| !s.allow_commands),
+            workdir: step.session.map(|s| s.workdir.clone()),
         };
         let mut pointless = false;
         let decision = match self.approver().check(&q).map_err(internal)? {
@@ -391,20 +407,31 @@ impl Core {
             if let (true, Reply::Error(e)) = (pointless, &preview.outcome) {
                 return Err(e.clone());
             }
+            // 用户拒绝时写的话要让 agent 看到
+            let why = match decision.asked.last() {
+                Some(a) => a.reason.as_str(),
+                None => decision.basis.text.as_str(),
+            };
+            let why = match (step.session, why) {
+                (Some(_), w) if !w.is_empty() => format!("（{w}）"),
+                _ => String::new(),
+            };
             Err(RequestError::new(
                 ErrorCode::Denied,
-                format!("没有得到允许：{}", step.capability),
+                format!("没有得到允许：{}{why}", step.capability),
             ))
         }
     }
 
     /// 请求方已经停用或结束：不再允许新的操作，也不必再等答复。
     fn stopped(&self, step: &Step) -> Option<String> {
-        if self.stops(step.app.id()) != step.stops {
-            return Some("应用已停用".into());
+        match step.session {
+            Some(s) => s.ended().then(|| "agent 会话已结束".into()),
+            None if self.stops(step.app.id()) != step.stops => Some("应用已停用".into()),
+            // 预演的版本可能还没启用；执行计划由用户发起
+            None if step.any_state || self.is_enabled(step.app.id()) => None,
+            None => Some("应用已停用".into()),
         }
-        // 预演的版本可能还没启用；执行计划由用户发起
-        (!step.any_state && !self.is_enabled(step.app.id())).then(|| "应用已停用".into())
     }
 
     pub(crate) fn record_decision(
@@ -461,9 +488,16 @@ impl Core {
             let p = Preview::ok("执行中遇到新的资源", "", Value::Null).resources(resources);
             self.decide(step, &p, Asks::Ask)
         };
+        let record = |data: &Value| {
+            let p = Preview {
+                data: data.clone(),
+                ..preview.clone()
+            };
+            self.record_start(step.run_id, step.request_id, step.capability, &p)
+        };
         let result = actor
             .execute(
-                &self.cx(step, c, &approve),
+                &self.cx(step, c, &approve, &record),
                 step.capability,
                 step.args,
                 preview,
@@ -510,6 +544,7 @@ impl Core {
         done: Option<&Preview>,
     ) -> RequestResult<()> {
         body["reply"] = capability::to_value(&Reply::from(r.clone()));
+        capability::shorten_for_ledger(step.capability, &mut body["reply"]);
         let now = self.now();
         self.store
             .tx(|tx| {
@@ -566,6 +601,7 @@ impl Core {
             capability: &item.capability,
             args: &item.args,
             reason: item.reason.as_deref(),
+            session: None,
             any_state: true,
             stops,
         };

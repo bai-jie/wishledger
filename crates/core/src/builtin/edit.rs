@@ -1,0 +1,373 @@
+//! `fs/main` 的另一部分：读、写、改工作目录里的文本文件。只有 agent 能用。
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{
+    Cx, Reconciled,
+    changes::{Change, Content, Node, Source, Writer, diff, protected, sha256},
+    fs::{FsActor, absolute, resolve, text},
+    repository,
+};
+use crate::{
+    capability::{
+        FsEditArgs, FsReadArgs, FsReadReply, FsRestoreReply, FsWriteArgs, FsWriteReply, parse,
+        to_value,
+    },
+    types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
+};
+
+/// 能读写的文件大小。
+const MAX_FILE: u64 = 1 << 20;
+
+/// 执行、撤销和核对都用它。
+#[derive(Serialize, Deserialize)]
+struct WriteData {
+    /// 先是新建的目录，最后是文件
+    changes: Vec<Change>,
+    diff: String,
+    /// 这是在撤销
+    #[serde(default)]
+    undo: bool,
+}
+
+fn error(code: ErrorCode, m: impl Into<String>) -> RequestError {
+    RequestError::new(code, m)
+}
+
+fn write_data(v: &Value) -> RequestResult<WriteData> {
+    serde_json::from_value(v.clone()).map_err(RequestError::failed)
+}
+
+impl FsActor {
+    /// 实际路径（跟随符号链接）和末尾不存在的级数。
+    fn real(&self, path: &str) -> RequestResult<(PathBuf, usize)> {
+        let p = absolute(path, &self.home)?;
+        resolve(&p).map_err(|e| {
+            error(
+                ErrorCode::NotFound,
+                format!("解析路径 {}：{e}", p.display()),
+            )
+        })
+    }
+
+    pub(super) fn preview_file(&self, cx: &Cx, capability: &str, args: &Value) -> Preview {
+        let path = args["path"].as_str().unwrap_or_default();
+        let verb = match capability {
+            "fs.read" => "读取",
+            "fs.write" => "写入",
+            _ => "修改",
+        };
+        let summary = format!("{verb} {path}");
+        let real = self.real(path);
+        let resource = match &real {
+            Ok((p, _)) => p.to_string_lossy().into_owned(),
+            Err(_) => path.to_string(),
+        };
+        let r = real.and_then(|(real, missing)| {
+            if capability == "fs.read" {
+                if missing > 0 {
+                    return Err(error(ErrorCode::NotFound, format!("{path} 不存在")));
+                }
+                let mut p = Preview::ok(&summary, "", Value::Null);
+                p.data = Value::String(text(&real)?);
+                return Ok(p);
+            }
+            let session = cx
+                .session
+                .ok_or(error(ErrorCode::Denied, "只有 agent 能写文件"))?;
+            let rel = real
+                .strip_prefix(&session.workdir)
+                .map_err(|_| error(ErrorCode::Denied, format!("{path} 不在工作目录里")))?;
+            if let Some(why) = protected(&session.workdir, rel, false) {
+                return Err(error(ErrorCode::Denied, format!("{path} {why}")));
+            }
+            let (new, before) = self.new_content(capability, args, &real)?;
+            let old = match &before {
+                Some(Node::File {
+                    content: Some(c), ..
+                }) => match c {
+                    Content::Text(t) => Some(t.as_bytes()),
+                    Content::Hex(_) => None,
+                },
+                Some(_) => None,
+                None => Some(&b""[..]),
+            };
+            let (d, complete) = diff(&rel.to_string_lossy(), old, Some(new.as_bytes()));
+            let mode = match &before {
+                Some(Node::File { mode, .. }) => *mode,
+                _ => 0o644,
+            };
+            let mut changes = vec![];
+            let mut dir = real.parent();
+            for _ in 1..missing.max(1) {
+                let Some(p) = dir else { break };
+                changes.insert(
+                    0,
+                    Change {
+                        path: text(p)?,
+                        before: None,
+                        after: Some(Node::Dir { mode: 0o755 }),
+                    },
+                );
+                dir = p.parent();
+            }
+            let created = before.is_none();
+            changes.push(Change {
+                path: text(&real)?,
+                before,
+                after: Some(Node::File {
+                    mode,
+                    size: new.len() as u64,
+                    sha256: sha256(new.as_bytes()),
+                    content: None,
+                }),
+            });
+            let start = |_: &Path| Some(new.as_bytes().to_vec());
+            if !repository::find(&session.workdir, &changes, &start).is_empty() {
+                return Err(error(
+                    ErrorCode::Denied,
+                    format!("{path} {}", repository::WHY),
+                ));
+            }
+            let reply = FsWriteReply {
+                path: text(&real)?,
+                created,
+                diff: d.clone(),
+            };
+            let folder = real
+                .parent()
+                .unwrap_or(Path::new("/"))
+                .display()
+                .to_string();
+            let mut p = Preview::ok(&summary, format!("fs.write {folder}"), to_value(&reply));
+            p.detail = d.clone();
+            p.truncated = !complete;
+            p.data = to_value(&WriteData {
+                changes,
+                diff: d,
+                undo: false,
+            });
+            Ok(p)
+        });
+        r.unwrap_or_else(|e| Preview::failed(&summary, e))
+            .resources(vec![Resource::Path(resource)])
+    }
+
+    /// 写完后的全文，和现在的样子。
+    fn new_content(
+        &self,
+        capability: &str,
+        args: &Value,
+        real: &Path,
+    ) -> RequestResult<(String, Option<Node>)> {
+        let before = self.node(real, MAX_FILE)?;
+        let old = match &before {
+            None => None,
+            Some(Node::File {
+                content: Some(c), ..
+            }) => match c {
+                Content::Text(t) => Some(t.clone()),
+                // 可以整个覆盖，但不能按文字修改
+                Content::Hex(_) => None,
+            },
+            Some(Node::File { .. }) => {
+                return Err(error(ErrorCode::LimitExceeded, "文件超过 1 MB"));
+            }
+            Some(_) => return Err(error(ErrorCode::Unsupported, "这里不是普通文件")),
+        };
+        let new = if capability == "fs.write" {
+            parse::<FsWriteArgs>(args)?.content
+        } else {
+            let a: FsEditArgs = parse(args)?;
+            let old = old.ok_or(error(ErrorCode::NotFound, "文件不存在，或不是文本文件"))?;
+            match old.matches(&a.old_text).count() {
+                1 => old.replacen(&a.old_text, &a.new_text, 1),
+                0 => return Err(error(ErrorCode::NotFound, "文件里没有这段原文")),
+                _ if a.replace_all => old.replace(&a.old_text, &a.new_text),
+                n => {
+                    return Err(error(
+                        ErrorCode::InvalidArgs,
+                        format!("这段原文出现了 {n} 次，请多带一些上下文，或设 replace_all"),
+                    ));
+                }
+            }
+        };
+        if new.len() as u64 > MAX_FILE {
+            return Err(error(ErrorCode::LimitExceeded, "文件不能超过 1 MB"));
+        }
+        Ok((new, before))
+    }
+
+    pub(super) fn execute_file(
+        &self,
+        request: i64,
+        capability: &str,
+        args: &Value,
+        approved: &Preview,
+    ) -> RequestResult {
+        if capability == "fs.read" {
+            return self.read(args, approved.data.as_str().unwrap_or_default());
+        }
+        let d = write_data(&approved.data)?;
+        let (file, dirs) = d
+            .changes
+            .split_last()
+            .ok_or(RequestError::failed("没有内容"))?;
+        let path = Path::new(&file.path);
+        let after = file
+            .after
+            .as_ref()
+            .ok_or(RequestError::failed("没有内容"))?;
+        // 按现在的文件重新算一次内容；批准之后变过的话，校验和对不上
+        let (new, _) = self.new_content(capability, args, path)?;
+        if !matches!(after, Node::File { sha256: s, .. } if *s == sha256(new.as_bytes())) {
+            return Err(error(
+                ErrorCode::Changed,
+                format!("{} 之后又被改过", file.path),
+            ));
+        }
+        let writer = Writer::new(self, request, Source::Bytes(new.as_bytes()));
+        let made = writer.apply(dirs, false);
+        // 目录可能刚被别的请求建好；真有问题时下面打开会失败
+        if let Err(e) = writer.put(path, file.before.as_ref(), after) {
+            self.remove_empty_dirs(&made.done);
+            return Err(e);
+        }
+        Ok(to_value(&FsWriteReply {
+            path: file.path.clone(),
+            created: file.before.is_none(),
+            diff: d.diff,
+        }))
+    }
+
+    fn read(&self, args: &Value, real: &str) -> RequestResult {
+        let a: FsReadArgs = parse(args)?;
+        let node = self.node(Path::new(real), MAX_FILE)?;
+        let content = match node {
+            Some(Node::File {
+                content: Some(Content::Text(t)),
+                ..
+            }) => t,
+            Some(Node::File {
+                content: Some(_), ..
+            }) => {
+                return Err(error(ErrorCode::Unsupported, "不是 UTF-8 文本文件"));
+            }
+            Some(Node::File { .. }) => {
+                return Err(error(ErrorCode::LimitExceeded, "文件超过 1 MB"));
+            }
+            Some(_) => return Err(error(ErrorCode::Unsupported, "不是普通文件")),
+            None => return Err(error(ErrorCode::NotFound, "文件不存在")),
+        };
+        let total = content.lines().count();
+        let from = a.first_line.unwrap_or(1).max(1) as usize;
+        let count = a.lines.unwrap_or(2000) as usize;
+        let content = if from == 1 && count >= total {
+            content
+        } else {
+            content
+                .split_inclusive('\n')
+                .skip(from - 1)
+                .take(count)
+                .collect()
+        };
+        Ok(to_value(&FsReadReply {
+            content,
+            total_lines: total as u32,
+        }))
+    }
+
+    pub(super) fn preview_restore(&self, done: &Value) -> RequestResult<Preview> {
+        let d = write_data(done)?;
+        let file = d.changes.last().ok_or(RequestError::failed("没有内容"))?;
+        let what = if file.before.is_some() {
+            format!("把 {} 恢复成原来的内容", file.path)
+        } else {
+            format!("删除新建的 {}", file.path)
+        };
+        let mut p =
+            Preview::ok(what, "", Value::Null).resources(vec![Resource::Path(file.path.clone())]);
+        p.data = done.clone();
+        p.data["undo"] = Value::Bool(true);
+        Ok(p)
+    }
+
+    pub(super) fn execute_restore(&self, request: i64, undo: &Preview) -> RequestResult {
+        restore(self, request, &write_data(&undo.data)?.changes)
+    }
+
+    pub(super) fn reconcile_file(
+        &self,
+        request: i64,
+        capability: &str,
+        data: &Value,
+    ) -> Reconciled {
+        if capability == "fs.read" {
+            return Reconciled::NotExecuted;
+        }
+        let Ok(d) = write_data(data) else {
+            return Reconciled::Unknown;
+        };
+        let Some(file) = d.changes.last() else {
+            return Reconciled::Unknown;
+        };
+        let writer = Writer::new(self, request, Source::Saved);
+        if writer.settle(&d.changes, d.undo).is_err() {
+            return Reconciled::Unknown;
+        }
+        writer.clean(&d.changes);
+        let now = match self.node(Path::new(&file.path), 0) {
+            Ok(n) => n,
+            Err(_) => return Reconciled::Unknown,
+        };
+        let is = |want: &Option<Node>| match (&now, want) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.same(b),
+            _ => false,
+        };
+        if d.undo {
+            return if is(&file.before) {
+                Reconciled::Succeeded(serde_json::json!({"restored": 1, "skipped": []}))
+            } else if is(&file.after) {
+                Reconciled::NotExecuted
+            } else {
+                Reconciled::Unknown
+            };
+        }
+        if is(&file.after) {
+            Reconciled::Succeeded(to_value(&FsWriteReply {
+                path: file.path.clone(),
+                created: file.before.is_none(),
+                diff: d.diff,
+            }))
+        } else if is(&file.before) {
+            Reconciled::NotExecuted
+        } else {
+            Reconciled::Unknown
+        }
+    }
+}
+
+/// 撤销一组改动。全都做不了时算失败，否则列出跳过的。
+pub(super) fn restore(fs: &FsActor, request: i64, changes: &[Change]) -> RequestResult {
+    let r = Writer::new(fs, request, Source::Saved).apply(changes, true);
+    if r.done.is_empty()
+        && let Some(first) = r.skipped.first()
+    {
+        let more = match r.skipped.len() {
+            1 => String::new(),
+            n => format!(" 等 {n} 项都没有撤销"),
+        };
+        return Err(error(
+            ErrorCode::Changed,
+            format!("{}：{}{more}", first.path, first.reason),
+        ));
+    }
+    Ok(to_value(&FsRestoreReply {
+        restored: r.done.len() as u32,
+        skipped: r.skipped,
+    }))
+}

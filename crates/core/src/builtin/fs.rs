@@ -503,9 +503,10 @@ impl BuiltinActor for FsActor {
         "fs/main"
     }
 
-    fn preview(&self, _cx: &Cx, capability: &str, args: &Value) -> Preview {
+    fn preview(&self, cx: &Cx, capability: &str, args: &Value) -> Preview {
         let bad = |e| Preview::failed(capability, e);
         match capability {
+            "fs.read" | "fs.write" | "fs.edit" => self.preview_file(cx, capability, args),
             "fs.list" => parse(args).map_or_else(bad, |a| self.preview_list(&a)),
             _ => parse(args).map_or_else(bad, |a| self.preview_move(&a)),
         }
@@ -513,12 +514,15 @@ impl BuiltinActor for FsActor {
 
     fn execute(
         &self,
-        _cx: &Cx,
+        cx: &Cx,
         capability: &str,
-        _args: &Value,
+        args: &Value,
         approved: &Preview,
     ) -> RequestResult {
         match capability {
+            "fs.read" | "fs.write" | "fs.edit" => {
+                self.execute_file(cx.request_id, capability, args, approved)
+            }
             "fs.list" => self
                 .list(approved.data.as_str().unwrap_or_default())
                 .map(|r| to_value(&r)),
@@ -533,7 +537,10 @@ impl BuiltinActor for FsActor {
         }
     }
 
-    fn preview_undo(&self, _cx: &Cx, _capability: &str, done: &Value) -> RequestResult<Preview> {
+    fn preview_undo(&self, _cx: &Cx, capability: &str, done: &Value) -> RequestResult<Preview> {
+        if capability != "fs.move" {
+            return self.preview_restore(done);
+        }
         let d = move_data(done)?;
         let undo = MoveData {
             from: d.to,
@@ -554,7 +561,10 @@ impl BuiltinActor for FsActor {
         Ok(p)
     }
 
-    fn execute_undo(&self, _cx: &Cx, _capability: &str, undo: &Preview) -> RequestResult {
+    fn execute_undo(&self, cx: &Cx, capability: &str, undo: &Preview) -> RequestResult {
+        if capability != "fs.move" {
+            return self.execute_restore(cx.request_id, undo);
+        }
         let d = move_data(&undo.data)?;
         self.do_move(&d, false)?;
         Ok(to_value(&FsMoveReply {
@@ -563,9 +573,12 @@ impl BuiltinActor for FsActor {
         }))
     }
 
-    fn reconcile(&self, _cx: &Cx, capability: &str, data: &Value) -> Reconciled {
+    fn reconcile(&self, cx: &Cx, capability: &str, data: &Value) -> Reconciled {
         if capability == "fs.list" {
             return Reconciled::NotExecuted;
+        }
+        if capability != "fs.move" {
+            return self.reconcile_file(cx.request_id, capability, data);
         }
         let Ok(d) = move_data(data) else {
             return Reconciled::Unknown;
