@@ -4,7 +4,7 @@
 
 - 所有对外操作都经过 broker：送审批、记账，再转交给实现该能力的 actor 执行
 - 先做 macOS，之后做 Android
-- 现状：命令行（里程碑 1、2、3、5）可以试用，只在 Linux 上验证过；没做的见 [docs/status.md](docs/status.md)
+- 现状：命令行和网页界面（里程碑 1、2、3、5，以及 4 的网页部分）可以试用，只在 Linux 上验证过；没做的见 [docs/status.md](docs/status.md)
 
 ## 试用
 
@@ -21,6 +21,12 @@ alias wl=$WISHLEDGER_HOME/wishledger
 mkdir $WISHLEDGER_HOME/Downloads
 touch -d '1 hour ago' $WISHLEDGER_HOME/Downloads/{a.jpg,b.dmg,c.txt}
 
+wl ui                            # 在浏览器里打开界面，下面的事都能在里面做；这个窗口要开着
+```
+
+或者全用命令行（`wl ui` 开着时也可以另开一个终端用）：
+
+```sh
 wl install apps/tidy-downloads   # 在终端里会引导你：看权限 → 看计划 → 启用
 wl timeline                      # 做过什么
 wl run <编号>                    # 展开一次运行
@@ -33,6 +39,8 @@ wl trigger page-watch            # 手动触发一次
 
 wl serve                         # 常驻：定时只在它运行时生效；通知打印在这里
 ```
+
+界面只在本机、只对打开它的浏览器有效；常驻进程重启后要再运行一次 `wl ui`。浏览器没有自动打开时用 `wl ui --no-open` 得到网址（只能用一次，不要给别人）。
 
 许愿：用一句话让 LLM 写应用（默认用本机已登录的 `claude`；**还没有用真实模型验证过**）：
 
@@ -51,7 +59,7 @@ wl rules add ask-llm --capability notify --note "只允许和工作有关的"   
 wl approvals                     # 等你批准的请求
 ```
 
-让 claude 在一个目录里干活（只支持 Linux；先看 [status.md](docs/status.md) 里的不足）：
+让 claude 在一个目录里干活（界面里能批准和查看，但要在终端里启动；只支持 Linux；先看 [status.md](docs/status.md) 里的不足）：
 
 ```sh
 wl agent ~/proj -- 把测试补全     # 执行命令会逐条问你
@@ -67,6 +75,8 @@ wl mcp ~/proj                     # 给别的 agent 用的 MCP server；要先�
 
 - `crates/core`：全部逻辑，入口 `System::execute(Command)`；`crates/cli`：命令行；`apps/`：样例应用。
 - 检查：`cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
+- 界面：服务在 `crates/core/src/web/`，前端在它的 `assets/`（原生 ES 模块，没有构建步骤，编译时内嵌）。改了要重新 `cargo build`。
+- 界面的端到端测试要 Docker 和带 chromium、puppeteer-core 的镜像，不在 `cargo test` 里：`cargo build && python3 tests/ui/run.py [输出目录]`，约 7 分钟（`UI_FAST=1` 跳过等过期，约 2 分钟），说明见脚本开头。
 - 内嵌的 TypeScript 编译器在 `crates/core/vendor/typescript/`，来源、校验和、许可证见那里的 README。
 - 能力只在 `crates/core/src/capability.rs` 定义。改了之后运行 `UPDATE_GENERATED=1 cargo test -p wishledger-core generated`，更新 `apps/wishledger.d.ts`、`apps/schema.json` 和 `docs/capabilities.md` 的表格。
 

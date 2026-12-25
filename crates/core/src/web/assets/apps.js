@@ -1,0 +1,333 @@
+// 我的应用：列表，和一个应用的详情（启用的各个步骤、权限、设置、版本、源码）。
+
+import { installSample, run } from "/api.js";
+import {
+  action, block, button, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, named, thenGo, u,
+} from "/dom.js";
+import { appStatus, nextStep, permission, status, tag, time } from "/words.js";
+
+const link = (app) => `#/app/${encodeURIComponent(app)}`;
+
+export async function list(root, { shared, reload }) {
+  let seen;
+  async function draw() {
+    const [apps, problems] = [await run("apps"), await run("problems")];
+    const now = JSON.stringify([apps, problems]);
+    if (now === seen || root.querySelector("button:disabled")) return;
+    seen = now;
+    const samples = shared.samples.filter((s) => !apps.some((a) => a.app === s.id));
+    fill(root, h("h1", {}, "我的应用"),
+      problems.length > 0 && h("section", { class: "attention", "aria-labelledby": "problems" },
+        h("h2", { id: "problems" }, "需要留意"),
+        ul(problems.map((p) => [
+          h("a", { href: link(p.app) }, u(p.app)), "：", u(p.text), " ",
+          p.run_id && h("a", { href: `#/timeline?run=${p.run_id}` }, "看这次运行"),
+        ]))),
+      apps.length === 0 && empty("还没有应用",
+        h("p", {}, "用一句话说出你想要什么，让 LLM 写出来；或者先装一个样例看看怎么用。"),
+        h("a", { class: "button primary", href: "#/wish" }, "去许愿")),
+      apps.length > 0 && h("ul", { class: "rows apps" }, apps.map((a) => h("li", {}, row(a)))),
+      samples.length > 0 && h("section", { class: "samples", "aria-labelledby": "samples" },
+        h("h2", { id: "samples" }, "样例"),
+        h("p", { class: "hint" }, "安装后不会马上运行：先给你看权限和它打算做什么，你同意才启用。"),
+        h("ul", { class: "rows" }, samples.map((s) => h("li", {}, h("div", { class: "app-row" },
+          h("div", { class: "app-main" }, h("strong", {}, s.name), h("p", {}, s.description)),
+          action("安装", () => thenGo(() => installSample(s.id), () => link(s.id)), { "aria-label": `安装${s.name}` }, "正在检查代码、跑例子，要几秒…")))))));
+  }
+  const row = (a) => h("div", { class: "app-row" },
+    h("div", { class: "app-main" },
+      h("a", { class: "app-name", href: link(a.app) }, named(a.name, a.app)),
+      a.description && h("p", {}, u(a.description)),
+      h("p", { class: "meta" }, status(appStatus[a.status]), when(a),
+        a.failures > 0 && h("span", { class: "error-text" }, `连续失败 ${a.failures} 次`))),
+    a.next_step
+      ? h("a", { class: "button primary", href: link(a.app) },
+        a.active ? "新版本：" : "继续：", nextStep[a.next_step])
+      : a.status === "enabled"
+        ? action("运行一次", () => trigger(a.app), { "aria-label": `运行一次${a.name}` }, waiting())
+        : h("a", { class: "button", href: link(a.app) }, "查看"));
+  await draw();
+  return { changed: draw, title: "我的应用", reload };
+}
+
+const when = (a) => h("span", {},
+  a.triggers.length ? a.triggers.map((t) => t.replace(/（.*）$/, "")).join("、") : "没有定时",
+  a.next_run ? ["，下次 ", time(a.next_run)] : null);
+
+const waiting = () => h("span", {}, "正在运行…如果停住了，看看",
+  h("a", { href: "#/approvals" }, "有没有等你批准的请求"));
+
+const trigger = (app) => thenGo(() => run("trigger", { app }),
+  (d) => `#/timeline?app=${encodeURIComponent(app)}&run=${d.entry.run_id}`);
+
+/** 刚预演出的计划和执行结果；只在这个页面里留着，刷新后重新预演。 */
+const plans = new Map();
+const results = new Map();
+
+export async function one(root, { id }) {
+  let seen;
+  async function draw(force) {
+    const info = (await run("apps")).find((a) => a.app === id);
+    if (!info) {
+      fill(root, h("a", { class: "back", href: "#/apps" }, "我的应用"),
+        empty("没有这个应用", h("p", {}, "可能还没安装，或刚刚放弃了。")));
+      return;
+    }
+    // 正在填设置或等结果时不重画
+    const busy = root.querySelector("button:disabled, form[data-changed]");
+    const now = JSON.stringify(info);
+    if (force !== true && (now === seen || busy)) return;
+    seen = now;
+    const [review, settings, versions] = [
+      await run("permissions", { app: id }),
+      await run("settings", { app: id }),
+      await run("versions", { app: id }),
+    ];
+    const redraw = () => draw(true);
+    const ready = info.status !== "not_enabled_yet";
+    fill(root,
+      h("a", { class: "back", href: "#/apps" }, "我的应用"),
+      h("header", { class: "app-head" },
+        h("h1", {}, named(info.name, info.app)),
+        info.description && h("p", {}, u(info.description)),
+        h("p", { class: "meta" }, status(appStatus[info.status]),
+          info.active && `版本 ${info.active.version}`, ready && when(info))),
+      ready && h("div", { class: "buttons" }, controls(info, redraw)),
+      info.paused_reason && h("div", { class: "risk" }, h("strong", {}, "系统暂停了它："), u(info.paused_reason)),
+      info.failures > 0 && h("div", { class: "risk" },
+        h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", inlineOrBlock(info.last_error ?? "")),
+      results.has(id) && executed(results.get(id), info, redraw),
+      info.pending ? steps(info, review, settings, redraw)
+        : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review), settingsForm(info, settings, redraw)],
+      versionList(info, versions, redraw),
+      source(info));
+  }
+  await draw(true);
+  return { changed: () => draw(), title: "应用", stop: () => results.delete(id) };
+}
+
+function controls(info, redraw) {
+  const app = info.app;
+  const on = info.status === "enabled";
+  return [
+    on && action("运行一次", () => trigger(app), { class: "primary" }, waiting()),
+    on && !info.pending && action("先看看会做什么", () => preview(app, redraw), {}, waiting()),
+    on ? action("停用", async () => {
+      await run("disable", { app });
+      await redraw();
+    }, { title: "马上中止正在进行的运行；已经做完的不会退回" })
+      : action("启用", async () => {
+        await run("enable", { app });
+        await redraw();
+      }, { class: "primary" }),
+    h("a", { class: "button", href: `#/wish?app=${encodeURIComponent(app)}` }, "修改它"),
+    h("a", { class: "button", href: `#/timeline?app=${encodeURIComponent(app)}` }, "它做过什么"),
+  ];
+}
+
+async function preview(app, redraw) {
+  results.delete(app);
+  plans.set(app, await run("preview", { app }));
+  await redraw();
+}
+
+/** 待启用版本的各个步骤：设置 → 权限 → 预演 → 计划。只展开当前这一步。 */
+function steps(info, review, settings, redraw) {
+  const at = info.next_step;
+  const order = ["fill_settings", "confirm_permissions", "preview", "confirm_plan"];
+  // 计划只在刚预演后看得到，刷新过页面就要重新预演
+  const p = plans.get(info.app);
+  const now = at === "confirm_plan" && !p ? "preview" : at;
+  const names = ["设置", "权限", "预演", "计划"];
+  const shown = order.map((s, i) => [s, names[i]]).filter(([s]) => s !== "fill_settings" || settings.length);
+  const done = order.indexOf(now);
+  const body = {
+    fill_settings: () => settingsForm(info, settings, redraw, true),
+    confirm_permissions: () => [
+      abilities(review),
+      h("div", { class: "buttons" }, action("同意这些权限", async () => {
+        await run("confirm_permissions", { app: info.app, digest: review.digest });
+        await redraw();
+      }, { class: "primary" })),
+      settings.length > 0 && h("details", {}, h("summary", {}, "先改设置"), settingsForm(info, settings, redraw)),
+    ],
+    preview: () => [
+      h("p", {}, "预演只看它打算做什么：移动文件、发通知等都不会真的做。",
+        review.permissions.some((x) => x.startsWith("net.get")) && "网页会真的去读。"),
+      p?.error && at === "preview" && plan(p, info, redraw),
+      h("div", { class: "buttons" }, action(p ? "重新预演" : "开始预演",
+        () => preview(info.app, redraw), { class: "primary" }, waiting())),
+      h("details", {}, h("summary", {}, "权限和设置"), abilities(review), settingsForm(info, settings, redraw)),
+    ],
+    confirm_plan: () => [
+      plan(p, info, redraw),
+      h("details", {}, h("summary", {}, "权限和设置"), abilities(review), settingsForm(info, settings, redraw)),
+    ],
+  }[now];
+  const discard = async () => {
+    const seen = { app: info.app, version: info.pending.version };
+    const yes = await confirm({
+      title: "放弃待启用的版本？",
+      body: h("p", {}, info.active
+        ? "正在用的版本不受影响。放弃的版本仍留在版本列表里。"
+        : "它从没启用过，放弃后会从“我的应用”里消失。"),
+      ok: "放弃",
+    });
+    if (!yes) return;
+    plans.delete(info.app);
+    if (!info.active) return thenGo(() => run("discard_pending", seen), () => "#/apps");
+    await run("discard_pending", seen);
+    await redraw();
+  };
+  return h("section", { class: "steps", "aria-labelledby": "steps" },
+    h("h2", { id: "steps" }, info.active ? `启用版本 ${info.pending.version}` : "启用它"),
+    info.active && h("p", { class: "hint" },
+      `在你走完这些步骤之前，继续用版本 ${info.active.version} 和原来的设置。`),
+    h("ol", { class: "stepper" }, shown.map(([s, name]) => {
+      const i = order.indexOf(s);
+      return h("li", { class: i < done ? "done" : i === done ? "now" : undefined, "aria-current": i === done ? "step" : undefined }, name);
+    })),
+    body(),
+    h("p", { class: "discard" }, action("放弃这个版本", discard, { class: "link" })));
+}
+
+function abilities(r) {
+  const part = (title, items, empty) => (items.length > 0 || empty) && [
+    h("h3", {}, title), items.length ? ul(items, "plain dots") : h("p", {}, empty)];
+  return h("section", { class: "abilities" },
+    h("h2", {}, "它能做什么"),
+    r.risks.length > 0 && h("div", { class: "risk", role: "note" },
+      h("strong", {}, "注意"), ul(r.risks.map((x) => u(x)))),
+    r.changes.length > 0 && h("div", { class: "changes" },
+      h("strong", {}, "和正在用的版本相比"), ul(r.changes.map(permission))),
+    part("允许它做的", r.permissions.map(permission), "没有申请任何权限。"),
+    part("什么时候运行", r.triggers.map((x) => u(x)), "自己不会运行。"),
+    part("供其他应用请求的", r.provides.map((x) => u(x))),
+    h("p", { class: "hint" }, "超出这些的请求都会被拒绝，并记在时间线里。"));
+}
+
+function settingsForm(info, settings, redraw, required = false) {
+  if (settings.length === 0) return null;
+  // 必填的在前
+  const sorted = [...settings].sort((a, b) => Number(b.spec.required) - Number(a.spec.required));
+  const inputs = sorted.map((s) => {
+    const props = {
+      value: s.value ?? "", name: s.key, autocomplete: "off", spellcheck: "false",
+      "aria-required": s.spec.required ? "true" : undefined,
+      inputmode: s.spec.type === "url" ? "url" : undefined,
+      placeholder: { url: "https://…", folder: "~/…" }[s.spec.type],
+      oninput: () => form.setAttribute("data-changed", ""),
+    };
+    return [s, h("input", props)];
+  });
+  const form = h("form", { onsubmit: (e) => e.preventDefault() },
+    inputs.map(([s, input]) => field(
+      [u(s.spec.title), s.spec.required && h("span", { class: "required" }, "（必填）")], input,
+      [s.spec.description && u(s.spec.description),
+        info.active && s.value !== s.active_value
+          ? h("span", {}, " 正在用的是：", s.active_value ? u(s.active_value) : "没填") : null])),
+    h("div", { class: "buttons" }, action(required ? "保存，下一步" : "保存设置", async () => {
+      const values = Object.fromEntries(inputs
+        .filter(([s, i]) => i.value !== (s.value ?? "")).map(([s, i]) => [s.key, i.value]));
+      await run("set_settings", { app: info.app, values });
+      form.removeAttribute("data-changed");
+      await redraw();
+    }, required ? { class: "primary", type: "submit" } : { type: "submit" })));
+  return h("section", { class: "settings" }, !required && h("h2", {}, "设置"),
+    info.active && !info.pending && h("p", { class: "hint" }, "改了之后要重新预演、看过计划才生效。"), form);
+}
+
+function plan(p, info, redraw) {
+  const n = p.items.length;
+  const result = async () => {
+    const r = await run("confirm_plan", { plan: p.id });
+    plans.delete(info.app);
+    results.set(info.app, r);
+    await redraw();
+  };
+  const go = p.enables ? (n ? `执行这 ${n} 项并启用` : "启用") : `执行这 ${n} 项`;
+  return h("section", { class: "plan", "aria-labelledby": "plan" },
+    h("h3", { id: "plan" }, p.error ? "预演失败" : n ? `它打算做 ${n} 件事` : "现在没有要做的事"),
+    p.error && h("div", { class: "risk" }, inlineOrBlock(p.error)),
+    n > 0 && h("ol", { class: "plain items" }, p.items.map((i) => h("li", {},
+      i.app_id !== p.app && [u(i.app_id, "id"), " "], exact(i.preview.summary), " ",
+      !i.undoable && tag(["不能撤销", "warn"])))),
+    p.starts.length > 0 && h("div", { class: "risk" },
+      h("strong", {}, "还会启动这些应用，它们会做什么没有预演："), u(p.starts.join("、"))),
+    p.problems.length > 0 && [h("h3", {}, "预演中失败或被拒绝的"), ul(p.problems.map((x) => u(x)), "plain")],
+    p.app_says && h("p", { class: "says" }, "应用说：", u(p.app_says)),
+    !p.error && [
+      h("p", { class: "hint" }, n ? "还没有执行。同意后只做上面列出的；期间变过的会跳过并告诉你。" : ""),
+      h("div", { class: "buttons" },
+        (p.enables || n > 0) && action(go, result, { class: "primary" }, waiting()),
+        action("重新预演", () => preview(info.app, redraw), {}, waiting()))]);
+}
+
+function executed(r, info, redraw) {
+  return h("section", { class: "result", role: "status" },
+    h("h2", {}, r.enabled ? "做完了，应用已启用" : "做完了，但应用没有启用"),
+    r.done.length > 0 && ul(r.done.map((x) => exact(x)), "plain"),
+    skipped(r),
+    h("p", {}, h("a", { href: `#/timeline?run=${r.run_id}` }, "在时间线里看，或撤销"), " ",
+      button("知道了", () => { results.delete(info.app); redraw(); }, { class: "link" })));
+}
+
+export const skipped = (r) => r.skipped.length > 0 && h("div", { class: "risk" },
+  h("strong", {}, "没有做，请自己看一下"),
+  ul(r.skipped.map((s) => [exact(s.summary), "：", u(s.reason)])));
+
+function versionList(info, versions, redraw) {
+  const back = (v) => action("回退到它", async () => {
+    const yes = await confirm({
+      title: `回退到版本 ${v.version}？`,
+      body: [h("p", {}, "启用过、而且权限没变的版本会马上生效；否则要重新看权限和计划。"),
+        h("p", {}, "应用保存的数据和已经做过的事都不会退回。")],
+      ok: "回退",
+    });
+    if (!yes) return;
+    await run("rollback", { app: info.app, version: v.version });
+    await redraw();
+  }, { class: "link", "aria-label": `回退到版本 ${v.version}` });
+  return h("section", { class: "versions" }, h("h2", {}, "版本"),
+    h("ul", { class: "rows" }, versions.map((v) => h("li", { class: "version" },
+      h("span", {}, `版本 ${v.version}`), time(v.installed_at),
+      h("span", {}, v.active && tag(["正在用", "on"]), v.pending && tag(["待启用", "new"]),
+        v.wish && [" 来自", h("a", { href: `#/wish/${v.wish}` }, `许愿 ${v.wish}`)]),
+      info.active && !v.active && !v.pending ? back(v) : h("span", {})))));
+}
+
+/** 清单、源码和例子，展开时才取。 */
+export function source({ app }, version) {
+  const body = h("div", {});
+  let loaded = false;
+  return h("details", {
+    class: "source",
+    ontoggle: async (e) => {
+      if (!e.target.open || loaded) return;
+      loaded = true;
+      fill(body, h("p", { class: "loading" }, "正在读取…"));
+      try {
+        const p = await run("package", { app, ...(version ? { version } : {}) });
+        fill(body,
+          Object.entries(p.sources).map(([name, s]) => [h("h3", {}, u(`${name}.ts`)), block(s)]),
+          h("h3", {}, "清单"), block(JSON.stringify(p.manifest, null, 2)),
+          p.examples.length > 0 && h("h3", {}, "例子"),
+          p.examples.map((x) => h("div", { class: "example" }, h("strong", {}, u(x.name)), example(x))));
+      } catch (err) {
+        loaded = false;
+        fill(body, h("p", { class: "error-text" }, err.message));
+      }
+    },
+  }, h("summary", {}, "看代码、清单和例子"), body);
+}
+
+/** 一个例子的内容：设置、事件、会发出的请求。 */
+export function example(e) {
+  const lines = [
+    ...Object.entries(e.settings ?? {}).map(([k, v]) => `设置 ${k} = ${v}`),
+    ...(e.message ? [`收到 ${JSON.stringify(e.message)}`] : []),
+    ...e.requests.map((r) => `${r.capability} ${JSON.stringify(r.args)} → ${JSON.stringify(r.reply)}`),
+    ...(e.fails_with ? [`应当失败：${e.fails_with}`] : []),
+  ];
+  return block(lines.join("\n") || "不发出请求");
+}

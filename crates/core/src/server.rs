@@ -1,7 +1,8 @@
 //! 常驻进程：定时，并在数据目录里的 unix socket（0600）上接受命令。
 //!
-//! 协议：每个连接一问一答，各一行 JSON。请求 `{"home": …, "command": Command}`，
-//! 回答 `{"ok": Response}` 或 `{"error": CommandError}`。
+//! 协议：每个连接一问一答，各一行 JSON。请求 `{"home": …, "ask": {"command": Command}}`，
+//! 回答 `{"ok": Response}` 或 `{"error": CommandError}`；请求 `"ask": "open_ui"` 则打开网页界面，
+//! 回答 `{"ui": Opening}`。
 
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
@@ -11,7 +12,7 @@ use std::{
     },
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -22,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     command::{Command, CommandError, CommandErrorCode, Response},
     system::System,
+    web::{Opening, Web},
 };
 
 const MAX_LINE: u64 = 32 << 20;
@@ -30,13 +32,22 @@ const MAX_LINE: u64 = 32 << 20;
 struct Envelope {
     /// 双方对 `~` 的理解必须一致
     home: PathBuf,
-    command: Box<Command>,
+    ask: Ask,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Ask {
+    Command(Box<Command>),
+    /// 打开网页界面（没有监听就开始监听），给一个一次性的网址
+    OpenUi,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Answer {
     Ok(Box<Response>),
+    Ui(Opening),
     Error(CommandError),
 }
 
@@ -80,8 +91,19 @@ impl Drop for Listening {
     }
 }
 
+/// 网页界面，第一次打开时才开始监听。
+pub type Ui = OnceLock<Arc<Web>>;
+
+pub fn open_ui(system: &Arc<System>, ui: &Ui) -> io::Result<Opening> {
+    if ui.get().is_none() {
+        // 同时打开两次时多出来的那个没有人知道地址，不碍事
+        let _ = ui.set(Web::start(system.clone())?);
+    }
+    ui.get().expect("刚设置").open()
+}
+
 /// 在后台接受命令。持有数据目录的进程才能调用。
-pub fn listen(system: Arc<System>) -> io::Result<Listening> {
+pub fn listen(system: Arc<System>, ui: Arc<Ui>) -> io::Result<Listening> {
     let path = socket_path(&system.options().data_dir);
     // 我们持有数据目录的锁，留下的 socket 一定是上次崩溃剩的
     let _ = std::fs::remove_file(&path);
@@ -92,9 +114,9 @@ pub fn listen(system: Arc<System>) -> io::Result<Listening> {
         for stream in listener.incoming() {
             match stream {
                 Ok(stream) => {
-                    let s = system.clone();
+                    let (s, ui) = (system.clone(), ui.clone());
                     std::thread::spawn(move || {
-                        let _ = handle(&s, stream);
+                        let _ = handle(&s, &ui, stream);
                     });
                 }
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
@@ -105,9 +127,10 @@ pub fn listen(system: Arc<System>) -> io::Result<Listening> {
 }
 
 /// 一直运行到 `stop` 变为 true。`ready` 在可以接受命令时调用一次。
-pub fn serve(system: Arc<System>, stop: &AtomicBool, ready: impl FnOnce()) -> io::Result<()> {
-    let listening = listen(system.clone())?;
-    ready();
+pub fn serve(system: Arc<System>, stop: &AtomicBool, ready: impl FnOnce(&Ui)) -> io::Result<()> {
+    let ui = Arc::new(Ui::new());
+    let listening = listen(system.clone(), ui.clone())?;
+    ready(&ui);
     let mut last: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) {
         if last.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
@@ -123,7 +146,7 @@ pub fn serve(system: Arc<System>, stop: &AtomicBool, ready: impl FnOnce()) -> io
     Ok(())
 }
 
-fn handle(system: &System, stream: UnixStream) -> io::Result<()> {
+fn handle(system: &Arc<System>, ui: &Ui, stream: UnixStream) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     let mut line = String::new();
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
@@ -145,7 +168,19 @@ fn handle(system: &System, stream: UnixStream) -> io::Result<()> {
             system.options().home.display(),
             e.home.display()
         )),
-        Ok(e) => match system.execute(*e.command) {
+        Ok(Envelope {
+            ask: Ask::OpenUi, ..
+        }) => match open_ui(system, ui) {
+            Ok(o) => Answer::Ui(o),
+            Err(e) => Answer::Error(CommandError::new(
+                CommandErrorCode::Internal,
+                format!("打不开界面：{e}"),
+            )),
+        },
+        Ok(Envelope {
+            ask: Ask::Command(c),
+            ..
+        }) => match system.execute(*c) {
             Ok(r) => Answer::Ok(Box::new(r)),
             Err(e) => Answer::Error(e),
         },
@@ -155,16 +190,11 @@ fn handle(system: &System, stream: UnixStream) -> io::Result<()> {
     (&stream).write_all(&out)
 }
 
-/// 通过常驻进程执行命令。连不上时返回 `Err`。
-pub fn send(
-    data_dir: &Path,
-    home: &Path,
-    command: &Command,
-) -> io::Result<Result<Response, CommandError>> {
+fn ask(data_dir: &Path, home: &Path, ask: Ask) -> io::Result<Answer> {
     let mut stream = connect(&socket_path(data_dir))?;
     let mut out = serde_json::to_vec(&Envelope {
         home: home.into(),
-        command: Box::new(command.clone()),
+        ask,
     })?;
     out.push(b'\n');
     stream.write_all(&out)?;
@@ -175,8 +205,27 @@ pub fn send(
             "它中途退出了，命令可能没有做完；用 wishledger timeline 看做到哪了",
         ));
     }
-    Ok(match serde_json::from_str(&line)? {
-        Answer::Ok(r) => Ok(*r),
-        Answer::Error(e) => Err(e),
-    })
+    Ok(serde_json::from_str(&line)?)
+}
+
+/// 通过常驻进程执行命令。连不上时返回 `Err`。
+pub fn send(
+    data_dir: &Path,
+    home: &Path,
+    command: &Command,
+) -> io::Result<Result<Response, CommandError>> {
+    match ask(data_dir, home, Ask::Command(Box::new(command.clone())))? {
+        Answer::Ok(r) => Ok(Ok(*r)),
+        Answer::Error(e) => Ok(Err(e)),
+        Answer::Ui(_) => Err(io::ErrorKind::InvalidData.into()),
+    }
+}
+
+/// 让常驻进程打开网页界面。
+pub fn send_open_ui(data_dir: &Path, home: &Path) -> io::Result<Opening> {
+    match ask(data_dir, home, Ask::OpenUi)? {
+        Answer::Ui(o) => Ok(o),
+        Answer::Error(e) => Err(io::Error::other(e.message)),
+        Answer::Ok(_) => Err(io::ErrorKind::InvalidData.into()),
+    }
 }

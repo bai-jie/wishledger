@@ -1,0 +1,84 @@
+// 和常驻进程通信。换成别的外壳（如 Tauri）时只需要改这个文件：
+// 提供 login、status、run、installSample 四个函数。
+
+const KEY = "wishledger-token";
+
+/** 命令失败：code 是核心给的错误类型；offline 是连不上，logged-out 是登录失效。 */
+export class ApiError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+async function post(path, body, timeout = 60_000) {
+  let r;
+  try {
+    r = await fetch(path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Wishledger-Token": localStorage.getItem(KEY) ?? "",
+      },
+      body: JSON.stringify(body),
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(timeout),
+    });
+    if (r.ok) return await r.json();
+  } catch {
+    throw new ApiError("offline", "连不上常驻进程，不知道操作有没有完成。恢复后先看时间线");
+  }
+  if (r.status === 401) throw new ApiError("logged-out", "登录已失效");
+  throw new ApiError("internal", `界面出错（${r.status}）`);
+}
+
+/** 用网址里的一次性口令登录。口令马上从地址栏和历史里去掉。 */
+export async function login() {
+  const code = /^#code=([0-9a-f]+)$/.exec(location.hash)?.[1];
+  if (!code) return;
+  history.replaceState(null, "", "/#/apps");
+  const { token } = await post("/api/login", { code });
+  localStorage.setItem(KEY, token);
+}
+
+async function finish(answer) {
+  while (answer.running !== undefined) {
+    const job = answer.running;
+    await new Promise((r) => setTimeout(r, 500));
+    try {
+      answer = await post("/api/job", { job });
+    } catch (e) {
+      // 断开一会儿再连上，命令可能还在做
+      if (e.code !== "offline" || (await gone())) throw e;
+    }
+  }
+  if (answer.error) throw new ApiError(answer.error.code, answer.error.message);
+  return answer.ok;
+}
+
+async function gone() {
+  for (let i = 0; i < 5; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try {
+      await status();
+      return false;
+    } catch (e) {
+      if (e.code !== "offline") return true;
+    }
+  }
+  return true;
+}
+
+/** 待批准的请求、最后一条记录的编号、随程序附带的样例。 */
+export const status = () => post("/api/status", {}, 8000);
+
+/** 执行一条用户命令，等到做完，返回结果的内容。 */
+export async function run(command, args = {}) {
+  const r = await finish(await post("/api/command", { command, ...args }));
+  return r.data;
+}
+
+export async function installSample(sample) {
+  return (await finish(await post("/api/sample", { sample }))).data;
+}

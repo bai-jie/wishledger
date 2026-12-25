@@ -1,0 +1,202 @@
+// 时间线：一次运行一行，展开看每个操作的依据、改动、输出，和撤销。
+
+import { run } from "/api.js";
+import {
+  action, block, button, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, message, named, u,
+} from "/dom.js";
+import { skipped } from "/apps.js";
+import { asked, basis, capability, flags, operationStatus, status, tag, time } from "/words.js";
+
+const kinds = { plan: "执行计划", undo: "撤销" };
+const MAX = 500;
+
+export async function show(root, { query }) {
+  let app = query.get("app") || null;
+  let sort = true;
+  let limit = 30;
+  let seen;
+  const rows = h("div", {});
+  const news = h("div", { role: "status" });
+
+  const apps = await run("apps");
+  const names = new Map(apps.map((a) => [a.app, a.name]));
+  if (app && !names.has(app)) names.set(app, app);
+  const filter = h("select", { name: "app", onchange: () => { app = filter.value || null; limit = 30; refresh(); } },
+    h("option", { value: "" }, "全部应用"),
+    [...names].map(([id, name]) => h("option", { value: id, selected: id === app }, name === id ? id : `${name}（${id}）`)),
+    h("option", { value: "agent", selected: app === "agent" }, "agent 会话"));
+  const order = h("select", { name: "order", onchange: () => { sort = order.value === "attention"; refresh(); } },
+    h("option", { value: "attention" }, "需要留意的在前"), h("option", { value: "time" }, "按时间"));
+
+  async function refresh() {
+    fill(news);
+    let entries;
+    try {
+      entries = await run("timeline", { app, limit, attention_first: sort });
+    } catch (e) {
+      fill(rows, h("p", { class: "error-text" }, message(e)));
+      return;
+    }
+    const now = JSON.stringify([entries, limit]);
+    if (now === seen) return;
+    seen = now;
+    const important = sort ? entries.filter((e) => e.flags.length > 0) : [];
+    const rest = entries.slice(important.length);
+    const group = (title, items) => items.length > 0 && [
+      title && h("h2", {}, title), h("ul", { class: "rows timeline" }, items.map((e) => entryRow(e)))];
+    fill(rows,
+      entries.length === 0 && empty("还没有历史", h("p", {}, app ? "这个应用还没有运行过。" : "应用运行之后，做过的每件事都会记在这里。")),
+      group("失败、被拒绝或第一次出现的", important),
+      group(important.length > 0 && "其他", rest),
+      entries.length >= limit && (limit < MAX
+        ? h("p", { class: "buttons" }, button("显示更早的", () => { limit = Math.min(MAX, limit * 3); refresh(); }))
+        : h("p", { class: "hint" }, "更早的没有显示。可以在“设置”里导出全部历史。")));
+  }
+
+  await refresh();
+  const wanted = Number(query.get("run")) || null;
+  const single = h("div", {});
+  if (wanted) {
+    const row = rows.querySelector(`[data-run="${wanted}"]`);
+    if (row) {
+      row.querySelector("button").click();
+      requestAnimationFrame(() => row.scrollIntoView({ block: "start" }));
+    } else {
+      const d = await run("run", { run: wanted }).catch(() => null);
+      fill(single, h("h2", {}, `运行 ${wanted}`), d
+        ? h("ul", { class: "rows timeline" }, entryRow(d.entry, d))
+        : h("p", {}, "没有这次运行，可能历史已经删除。"));
+    }
+  }
+  fill(root, h("h1", {}, "时间线"),
+    h("div", { class: "filters" }, field("应用", filter), field("顺序", order)), single, news, rows);
+  return {
+    title: "时间线",
+    // 正在看明细时不挪动页面，只提示有新的
+    changed: () => {
+      if (!rows.querySelector("[aria-expanded=true]")) return refresh();
+      if (!news.hasChildNodes()) fill(news, button("有新的记录，点这里刷新", refresh));
+    },
+  };
+}
+
+function entryRow(e, detail) {
+  const id = `run-${e.run_id}`;
+  const body = h("div", { class: "detail", id, hidden: true });
+  const open = async () => {
+    const show = body.hidden;
+    body.hidden = !show;
+    head.setAttribute("aria-expanded", String(show));
+    if (!show || body.hasChildNodes()) return;
+    fill(body, h("p", { class: "loading" }, "正在读取…"));
+    try {
+      fill(body, runDetail(detail ?? await run("run", { run: e.run_id }), renew, body));
+    } catch (err) {
+      fill(body, h("p", { class: "error-text" }, message(err)));
+    }
+  };
+  const inside = (e, says = !e.error && e.app_says) => [
+    time(e.time),
+    h("span", { class: "entry" },
+      h("span", { class: "entry-app" }, named(e.app_name, e.app_id),
+        e.requested_by && ["（应 ", u(e.requested_by), " 的请求）"]),
+      h("span", { class: "entry-summary" }, kinds[e.kind] && !e.summary.startsWith(kinds[e.kind]) && [h("b", {}, kinds[e.kind]), "："], u(e.summary),
+        e.merged > 1 && `（合并了 ${e.merged} 次${e.net_reads > 0 ? `，共读取网页 ${e.net_reads} 次` : ""}）`),
+      e.task && h("span", { class: "entry-more" }, "任务：", u(e.task.split("\n")[0].slice(0, 80))),
+      e.error && h("span", { class: "entry-more error-text" }, u(e.error.split("\n")[0].slice(0, 200))),
+      says && h("span", { class: "entry-more" }, "应用说：", u(says.split("\n")[0].slice(0, 100)))),
+    h("span", { class: "entry-tags" }, e.flags.map((f) => tag(flags[f])),
+      e.in_progress && tag(["进行中", "new"]),
+      e.undone > 0 && tag([e.undoable > 0 ? `已撤销 ${e.undone}` : "已撤销", "off"]),
+      e.undoable > 0 && tag([`可撤销 ${e.undoable}`, "plain"])),
+  ];
+  const head = e.run_id
+    ? h("button", { type: "button", class: "entry-head", "aria-expanded": "false", "aria-controls": id, onclick: open }, inside(e))
+    : h("div", { class: "entry-head" }, inside(e));
+  const renew = (entry) => fill(head, inside(entry));
+  const row = h("li", { "data-run": e.run_id }, head, body);
+  if (detail) open();
+  return row;
+}
+
+/** `renew`：撤销之后更新这一行的标记。 */
+function runDetail(d, renew, body) {
+  const { entry: e, operations: ops } = d;
+  const agent = e.kind === "agent";
+  const result = h("div", {});
+  const undo = (args, count) => async () => {
+    const yes = await confirm({
+      title: count > 1 ? `撤销这次运行的 ${count} 项操作？` : "撤销这项操作？",
+      body: [h("p", {}, "会恢复成操作之前的样子。之后又被改过或移走的不会动，会列出来让你自己处理。"),
+        h("p", {}, "已经发出的通知和网络请求收不回来。")],
+      ok: "撤销",
+    });
+    if (!yes) return;
+    const r = await run(args.request ? "undo_request" : "undo_run", args);
+    const fresh = await run("run", { run: e.run_id });
+    renew(fresh.entry);
+    fill(body, undone(r, e), runDetail(fresh, renew, body));
+  };
+  return h("div", {},
+    result,
+    h("dl", { class: "facts" },
+      fact("由什么引起", d.cause === "用户的命令" ? "你的操作" : u(d.cause)),
+      e.app_version && !agent && fact("应用版本", e.app_version),
+      e.task && fact("你交给它的任务", inlineOrBlock(e.task)),
+      e.app_says && fact(agent ? "agent 说" : "应用说", inlineOrBlock(e.app_says)),
+      e.error && fact("错误", inlineOrBlock(e.error))),
+    e.undoable > 0 && h("div", { class: "buttons" },
+      action(e.undoable > 1 ? `撤销全部 ${e.undoable} 项` : "撤销", undo({ run: e.run_id }, e.undoable), {}, "正在撤销…")),
+    ops.length === 0 ? h("p", { class: "hint" }, "没有发出任何请求。")
+      : h("ol", { class: "operations" }, ops.map((o) => operation(o, e, undo))),
+    d.logs && h("details", {}, h("summary", {}, agent ? "agent 说过的话" : "应用的日志"), block(d.logs, { max: 200 })));
+}
+
+const fact = (name, value) => [h("dt", {}, name), h("dd", {}, value)];
+
+function undone(r, e) {
+  return h("div", { class: "result", role: "status" },
+    h("strong", {}, r.done.length > 0 ? `撤销了 ${r.done.length} 项` : "没有撤销成"),
+    ul(r.done.map((x) => exact(x)), "plain"), skipped(r),
+    r.removed_dirs.length > 0 && [h("p", {}, "顺便删掉了已经空了的文件夹："), ul(r.removed_dirs.map((x) => exact(x)), "plain")],
+    r.enabled && h("p", {}, "应用还在启用中，下次运行可能又会这样做。",
+      action("停用它", async () => { await run("disable", { app: e.app_id }); }, {}, "正在停用…")));
+}
+
+function operation(o, e, undo) {
+  const r = o.reply ?? {};
+  const state = o.undone_by ? ["已撤销", "off"] : operationStatus[o.status];
+  const command = o.capability === "cmd.run" && typeof o.args?.command === "string" && o.args.command;
+  return h("li", {},
+    h("div", { class: "operation-head" }, status(state), h("strong", {}, capability(o.capability)),
+      o.app_id !== e.app_id && u(o.app_id, "id")),
+    command ? block(command, { max: 40 }) : h("p", { class: "operation-summary" }, exact(o.summary)),
+    o.error && h("div", { class: "error-text" }, inlineOrBlock(o.error)),
+    h("dl", { class: "facts" },
+      o.basis && fact("依据", basis(o.basis)),
+      o.asked.map((a) => fact("询问", asked(a))),
+      o.reason && fact("它说的原因", u(o.reason)),
+      r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
+      r.stopped && fact("被中止", u(r.stopped))),
+    changes(r),
+    typeof r.diff === "string" && r.diff && h("details", { open: r.diff.length < 4000 }, h("summary", {}, "改动内容"), block(r.diff, { diff: true, max: 200 })),
+    [["stdout", "标准输出"], ["stderr", "标准错误"]].map(([k, name]) => typeof r[k] === "string" && r[k]
+      && h("details", { open: r[k].length < 1000 }, h("summary", {}, name), block(r[k], { max: 200 }))),
+    r.truncated === true && h("p", { class: "hint" }, "输出太长，超过上限的部分没有保存。"),
+    o.omitted?.length > 0 && h("p", { class: "hint" }, "太大，没有显示：", u(o.omitted.join("、")), "。导出的历史里有。"),
+    o.undoable && e.undoable > 1 && action("只撤销这一项", undo({ request: o.request_id }, 1), { class: "link" }, "正在撤销…"));
+}
+
+function changes(r) {
+  const each = (key, f) => Array.isArray(r[key]) ? r[key].slice(0, 200).map(f) : [];
+  const items = [
+    ...each("changes", (c) => [{ created: "新建", deleted: "删除" }[c.change] ?? "修改", " ", exact(c.path ?? "?"),
+      c.target && ["（符号链接 → ", u(c.target), "）"], c.mode && ["（权限 ", u(c.mode), "）"]]),
+    ...each("blocked", (b) => [h("b", {}, "没有写回"), " ", exact(b.path ?? "?"), "：", u(b.reason ?? "?")]),
+    ...each("skipped", (b) => typeof b === "object" && b && [h("b", {}, "没有恢复"), " ", exact(b.path ?? "?"), "：", u(b.reason ?? "?")]),
+    ...each("not_undoable", (p) => [h("b", {}, "不能撤销"), " ", exact(p)]),
+  ].filter(Boolean);
+  const total = (r.changes_total ?? 0) + (r.blocked_total ?? 0) + (r.not_undoable_total ?? 0);
+  return items.length > 0 && h("div", {}, ul(items, "plain"),
+    total > items.length && h("p", { class: "hint" }, `共 ${total} 处，只列出一部分。`));
+}

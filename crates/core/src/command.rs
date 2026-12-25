@@ -1,9 +1,9 @@
-//! 用户的全部操作。命令行和 MCP 都只通过 `System::execute(Command)`。
+//! 用户的全部操作。命令行、网页界面和 MCP 都只通过 `System::execute(Command)`。
 //! 扩展：在 `Command` 和 `Response` 各加一项，再在 system.rs 的 `perform` 里处理。
 //!
 //! 约定：**这里返回的都是原始数据，由界面在显示时转义。** 名称、摘要、错误信息、日志等
 //! 都可能带有应用、文件名、网页、agent、LLM 给的内容。每个字段单独转义
-//! （`text::escape`），一个字段只占一行；多行内容逐行加前缀，
+//! （`text::escape`，网页界面还要转义 HTML），一个字段只占一行；多行内容逐行加前缀，
 //! 让人一眼看出不是系统说的。通知（`Notification`）同样如此。
 
 use std::collections::BTreeMap;

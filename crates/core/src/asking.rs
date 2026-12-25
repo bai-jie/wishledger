@@ -265,7 +265,7 @@ impl Core {
         p.digest = digest(&p);
         let title = format!("等你批准（{} 秒内）", limit.as_secs());
         let body = format!(
-            "{}；查看和答复：wishledger approvals",
+            "{}；查看和答复：wishledger ui 或 wishledger approvals",
             clip(&p.summary, 200)
         );
         let mut s = self.approvals.state.lock().unwrap();
