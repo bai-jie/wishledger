@@ -500,6 +500,8 @@ const PURE: &[libc::c_long] = &[
     libc::SYS_brk,
     libc::SYS_rt_sigreturn,
     libc::SYS_rt_sigprocmask,
+    // 崩溃时标准库要先还原信号的处理方式才能结束，不给它就会空转
+    libc::SYS_rt_sigaction,
     libc::SYS_sigaltstack,
     libc::SYS_clock_gettime,
     libc::SYS_gettimeofday,
