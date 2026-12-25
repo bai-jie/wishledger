@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      # Ubuntu 默认限制非特权用户建 namespace，命令沙箱要用
+      - name: Allow unprivileged user namespaces
+        run: |
+          key=kernel.apparmor_restrict_unprivileged_userns
+          if sysctl "$key"; then sudo sysctl -w "$key=0"; fi
+      - run: cargo test --locked
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    # 还没在 macOS 上通过过，先只看结果，不算失败；通过后删掉这一行
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --locked --no-run
+      - run: cargo test --locked --no-fail-fast
+
+  build:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 用较旧的系统构建，较新的发行版也能运行
+          - { runner: ubuntu-22.04, name: wishledger-linux-x64 }
+          - { runner: macos-latest, name: wishledger-macos-arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    # 同上，macOS 通过后删掉这一行
+    continue-on-error: ${{ startsWith(matrix.runner, 'macos') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.runner }}
+      - run: cargo build --locked --release -p wishledger
+      # 先打包再上传，保留可执行权限
+      - run: |
+          mkdir "$NAME"
+          cp target/release/wishledger "$NAME/"
+          # 程序里内嵌了 TypeScript 编译器，要带上它的许可证
+          cp crates/core/vendor/typescript/LICENSE.txt "$NAME/TypeScript-LICENSE.txt"
+          cp crates/core/vendor/typescript/ThirdPartyNoticeText.txt "$NAME/TypeScript-ThirdPartyNotices.txt"
+          tar -czf "$NAME.tar.gz" "$NAME"
+        env:
+          NAME: ${{ matrix.name }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ matrix.name }}.tar.gz
+          archive: false
+          if-no-files-found: error
+          retention-days: 14

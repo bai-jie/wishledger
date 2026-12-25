@@ -75,6 +75,7 @@ wl mcp ~/proj                     # 给别的 agent 用的 MCP server；要先�
 
 - `crates/core`：全部逻辑，入口 `System::execute(Command)`；`crates/cli`：命令行；`apps/`：样例应用。
 - 检查：`cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
+- 推送到 `main` 或开 PR 时，GitHub Actions（`.github/workflows/ci.yml`）在 Linux 上跑同样的检查；也在 macOS 上编译和测试，但目前只看结果，不算失败。界面的端到端测试不在里面。Linux 检查通过后还会构建 release 版（Linux x64、macOS arm64，未签名），在那次运行页面的 Artifacts 里下载，保留 14 天。
 - 界面：服务在 `crates/core/src/web/`，前端在它的 `assets/`（原生 ES 模块，没有构建步骤，编译时内嵌）。改了要重新 `cargo build`。
 - 界面的端到端测试要 Docker 和带 chromium、puppeteer-core 的镜像，不在 `cargo test` 里：`cargo build && python3 tests/ui/run.py [输出目录]`，约 7 分钟（`UI_FAST=1` 跳过等过期，约 2 分钟），说明见脚本开头。
 - 内嵌的 TypeScript 编译器在 `crates/core/vendor/typescript/`，来源、校验和、许可证见那里的 README。

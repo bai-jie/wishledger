@@ -42,6 +42,7 @@
 - `wishledger mcp` 给别的 agent 用时，那个 agent 自己不在沙箱里，它的内置工具要你自己关掉，否则会绕过审批和记账。
 - 只支持原生安装的 claude，用官方登录或 API key；不支持 Bedrock、Vertex。
 - 总内存每 0.1 秒检查一次，瞬间暴涨时可能超出一些；没有用 cgroup。
+- Ubuntu 23.10 及以后默认用 AppArmor 限制普通用户建 namespace，命令沙箱可能建不起来（会拒绝执行，不会退回没有沙箱）。要管理员放开 `kernel.apparmor_restrict_unprivileged_userns`，或给 wishledger 单独写一条 AppArmor 规则；还没有在这样的系统上试过。
 - 沙箱靠系统内核隔离，内核有漏洞就可能被突破。禁止系统调用用的是黑名单。
 - 工作目录里另外挂载的磁盘会让沙箱建不起来；git worktree 和子模块的仓库数据在别处，里面的 git 命令用不了。
 - `.git/config` 里如果写了带密码的远程地址，agent 看得到。
