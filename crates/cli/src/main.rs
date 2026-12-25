@@ -1,0 +1,566 @@
+//! 命令行界面：把参数变成 `Command`，再把 `Response` 显示出来。
+
+mod prompt;
+mod show;
+mod terminal;
+
+use std::{
+    io::{IsTerminal, Write},
+    path::PathBuf,
+    process::ExitCode,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use clap::{Parser, Subcommand};
+use wishledger_core::{
+    Command, CommandError, Notification, OpenError, Response, System, SystemOptions,
+    approver::{ASK_LLM, ASK_USER, Outcome, RuleSpec},
+    command::{AppInfo, NextStep, Plan},
+    helper::Helper,
+    llm::LlmConfig,
+    manifest::Package,
+    review::PermissionReview,
+    sandbox, server,
+};
+
+#[derive(Parser)]
+#[command(
+    name = "wishledger",
+    version,
+    about = "看清应用能做什么、做过什么、哪些能撤销"
+)]
+struct Args {
+    /// 数据目录（账本、应用、设置）
+    #[arg(long, env = "WISHLEDGER_DATA_DIR", global = true)]
+    data_dir: Option<PathBuf>,
+    /// `~` 指哪里，默认是个人文件夹；试用时可以指到临时目录
+    #[arg(long, env = "WISHLEDGER_HOME", global = true)]
+    home: Option<PathBuf>,
+    /// 输出 JSON
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: Sub,
+}
+
+#[derive(Subcommand)]
+enum Sub {
+    /// 检查一个应用目录（清单、语法、例子），不安装
+    Check { dir: PathBuf },
+    /// 安装或升级一个应用目录；在终端里会接着引导完成确认
+    Install { dir: PathBuf },
+    /// 接着做待启用版本的下一步：确认权限、预演、确认计划
+    Next { app: String },
+    /// 列出应用
+    Apps,
+    /// 查看权限；--confirm 确认
+    Permissions {
+        app: String,
+        #[arg(long)]
+        confirm: bool,
+    },
+    /// 预演，得到计划
+    Preview { app: String },
+    /// 执行看过的计划（首次启用、升级时随后启用）
+    Confirm { plan: i64 },
+    /// 放弃待启用的版本和设置
+    Discard { app: String },
+    /// 查看或修改设置：settings <应用> 名字=值 …
+    Settings { app: String, values: Vec<String> },
+    /// 启用（也用来恢复被暂停的应用）
+    Enable { app: String },
+    /// 停用
+    Disable { app: String },
+    /// 手动触发一次
+    Trigger { app: String },
+    /// 撤销一次运行，或用 --request 只撤销一个操作
+    Undo {
+        #[arg(required_unless_present = "request")]
+        run: Option<i64>,
+        #[arg(long, conflicts_with = "run")]
+        request: Option<i64>,
+    },
+    /// 时间线
+    Timeline {
+        #[arg(long)]
+        app: Option<String>,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+        /// 只看 id 小于它的运行
+        #[arg(long)]
+        before: Option<i64>,
+        /// 严格按时间排，不把需要留意的排在前面
+        #[arg(long)]
+        by_time: bool,
+    },
+    /// 展开一次运行
+    Run { run: i64 },
+    /// 需要留意的事：暂停、连续失败、结果未知
+    Problems,
+    /// 查看、添加、删除规则
+    Rules {
+        #[command(subcommand)]
+        action: Option<RuleAction>,
+    },
+    /// 版本列表
+    Versions { app: String },
+    /// 回退到旧版本
+    Rollback { app: String, version: u32 },
+    /// 导出账本（每行一条 JSON 记录）
+    Export {
+        /// 把分开存的大块内容放回记录里
+        #[arg(long)]
+        contents: bool,
+    },
+    /// 删除多少天之前的历史（不能恢复）
+    DeleteHistory {
+        #[arg(long)]
+        days: u32,
+    },
+    /// 输出写应用用的 TypeScript 声明；加 --json 还有 JSON Schema
+    Types,
+    /// 正在等你批准的请求；在终端里会逐个询问
+    Approvals,
+    /// 批准一个请求。标识在 approvals 里，保证批准的就是看过的
+    Approve { id: i64, digest: String },
+    /// 拒绝一个请求
+    Reject {
+        id: i64,
+        digest: String,
+        /// 写给对方看的话
+        #[arg(default_value = "")]
+        note: String,
+    },
+    /// 查看或设置询问 LLM 用的外部命令：llm -- 程序 参数 …
+    Llm {
+        /// 恢复默认（本机的 claude）
+        #[arg(long, conflicts_with = "command")]
+        reset: bool,
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
+    /// 常驻：按时运行应用，并为其他命令服务
+    Serve,
+}
+
+#[derive(Subcommand)]
+enum RuleAction {
+    /// 添加规则。没写的条件表示不限；允许规则不能扩大清单的权限
+    Add {
+        #[arg(value_parser = ["allow", "deny", "ask-user", "ask-llm"])]
+        outcome: String,
+        #[arg(long)]
+        app: Option<String>,
+        /// 能力，如 fs.move 或 fs.*
+        #[arg(long)]
+        capability: Option<String>,
+        #[arg(long)]
+        folder: Vec<String>,
+        #[arg(long)]
+        domain: Vec<String>,
+        /// 说明；询问 LLM 时也是判断标准
+        #[arg(long, default_value = "")]
+        note: String,
+    },
+    Remove {
+        id: i64,
+    },
+}
+
+fn default_data_dir(home: &std::path::Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/wishledger")
+    } else {
+        home.join(".local/share/wishledger")
+    }
+}
+
+fn print_notification(n: &Notification) -> bool {
+    let line = format!(
+        "[通知] {}：{}：{}",
+        show::esc(&n.app),
+        show::esc(&n.title),
+        show::esc(&n.body)
+    );
+    writeln!(std::io::stderr(), "{line}").is_ok()
+}
+
+fn options(args: &Args) -> Result<SystemOptions, String> {
+    let home = match &args.home {
+        Some(h) => std::path::absolute(h).map_err(|e| e.to_string())?,
+        None => std::env::home_dir().ok_or("不知道个人文件夹在哪，请用 --home 指定")?,
+    };
+    if !home.is_dir() {
+        return Err(format!("home {} 不是目录", home.display()));
+    }
+    let data = match &args.data_dir {
+        Some(d) => std::path::absolute(d).map_err(|e| e.to_string())?,
+        None => default_data_dir(&home),
+    };
+    let mut o = SystemOptions::new(data, home);
+    o.notifier = Arc::new(print_notification);
+    o.can_answer = std::io::stdin().is_terminal();
+    o.helper = Some(Helper::current().map_err(|e| format!("打不开自己的可执行文件：{e}"))?);
+    Ok(o)
+}
+
+/// 执行命令：自己打开数据目录，或交给正在运行的常驻进程。
+#[derive(Clone)]
+enum Client {
+    Local(Arc<System>),
+    Remote(Box<SystemOptions>),
+}
+
+impl Client {
+    fn connect(o: SystemOptions) -> Result<Self, String> {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            match System::open(o.clone()) {
+                Ok(s) => return Ok(Self::Local(Arc::new(s))),
+                Err(OpenError::Other(e)) => return Err(e),
+                Err(OpenError::Locked) => {}
+            }
+            if server::connect(&server::socket_path(&o.data_dir)).is_ok() {
+                return Ok(Self::Remote(Box::new(o)));
+            }
+            // 另一个命令正在执行，等它结束
+            if Instant::now() > until {
+                return Err(OpenError::Locked.to_string());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn run(&self, c: Command) -> Result<Response, String> {
+        let r: Result<Response, CommandError> = match self {
+            Self::Local(s) => s.execute(c),
+            Self::Remote(o) => server::send(&o.data_dir, &o.home, &c)
+                .map_err(|e| format!("和常驻进程通信失败：{e}"))?,
+        };
+        r.map_err(|e| e.message)
+    }
+
+    /// 执行可能要等审批的命令：在终端里，同时逐个询问待批准的请求。
+    fn run_asking(&self, c: Command) -> Result<Response, String> {
+        prompt::while_running(self, None, || self.run(c))
+    }
+
+    fn permissions(&self, app: &str) -> Result<PermissionReview, String> {
+        match self.run(Command::Permissions { app: app.into() })? {
+            Response::Permissions(r) => Ok(r),
+            _ => Err(UNEXPECTED.into()),
+        }
+    }
+
+    fn app(&self, app: &str) -> Result<AppInfo, String> {
+        match self.run(Command::Apps {})? {
+            Response::Apps(a) => a
+                .into_iter()
+                .find(|a| a.app == app)
+                .ok_or(format!("没有安装应用 {app}")),
+            _ => Err(UNEXPECTED.into()),
+        }
+    }
+
+    fn preview(&self, app: &str) -> Result<Plan, String> {
+        match self.run_asking(Command::Preview { app: app.into() })? {
+            Response::Plan(p) => Ok(p),
+            _ => Err(UNEXPECTED.into()),
+        }
+    }
+}
+
+const UNEXPECTED: &str = "常驻进程的回答不符合预期，可能版本不同，请重启它";
+
+/// 引导完成待启用版本剩下的步骤。每一步都先显示再问。
+fn guide(c: &Client, app: &str) -> Result<(), String> {
+    if !std::io::stdin().is_terminal() {
+        println!("{}", show::next_step(&c.app(app)?));
+        return Ok(());
+    }
+    loop {
+        let info = c.app(app)?;
+        match info.next_step {
+            None => {
+                println!("{}", show::next_step(&info));
+                return Ok(());
+            }
+            Some(NextStep::FillSettings) => {
+                println!("{}", show::next_step(&info));
+                return Ok(());
+            }
+            Some(NextStep::ConfirmPermissions) => {
+                let r = c.permissions(app)?;
+                if !terminal::ask_yes(&show::permissions(&r), "允许这些权限吗？") {
+                    println!("没有确认。以后可以运行 wishledger next {app} 继续");
+                    return Ok(());
+                }
+                c.run(Command::ConfirmPermissions {
+                    app: app.into(),
+                    digest: r.digest,
+                })?;
+            }
+            Some(NextStep::Preview | NextStep::ConfirmPlan) => {
+                let p = c.preview(app)?;
+                let text = show::plan(&p);
+                if p.error.is_some() {
+                    println!("{text}");
+                }
+                if p.error.is_some() || !terminal::ask_yes(&text, "执行这份计划并启用吗？")
+                {
+                    println!("没有启用。以后可以运行 wishledger next {app} 重新预演");
+                    return Ok(());
+                }
+                let r = c.run_asking(Command::ConfirmPlan { plan: p.id })?;
+                println!("{}", show::response(&r));
+                return Ok(());
+            }
+        }
+    }
+}
+
+fn serve(mut o: SystemOptions) -> Result<(), String> {
+    o.can_answer = true;
+    let system = Arc::new(System::open(o).map_err(|e| e.to_string())?);
+    static STOP: AtomicBool = AtomicBool::new(false);
+    ctrlc::set_handler(|| {
+        // 第二次按下：不等运行结束
+        if STOP.swap(true, Ordering::Relaxed) {
+            std::process::exit(130);
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    let dir = system.options().data_dir.display().to_string();
+    server::serve(system, &STOP, || {
+        eprintln!("常驻进程已启动，数据目录 {dir}；按 Ctrl-C 停止");
+    })
+    .map_err(|e| e.to_string())
+}
+
+fn read_package(dir: &std::path::Path) -> Result<Box<Package>, String> {
+    Package::read_dir(dir).map(Box::new)
+}
+
+fn export(c: &Client, contents: bool) -> Result<(), String> {
+    let mut after = 0;
+    let mut out = std::io::stdout().lock();
+    loop {
+        let c1 = Command::Records {
+            after,
+            limit: 500,
+            contents,
+        };
+        let Response::Records(r) = c.run(c1)? else {
+            return Err(UNEXPECTED.into());
+        };
+        let Some(last) = r.last() else { return Ok(()) };
+        after = last.id;
+        for r in &r {
+            let line = serde_json::to_string(r).map_err(|e| e.to_string())?;
+            if writeln!(out, "{}", show::json_text(&line)).is_err() {
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// 不管怎样返回，都等引起的其他运行做完再退出。
+struct Finish<'a>(&'a Client);
+
+impl Drop for Finish<'_> {
+    fn drop(&mut self) {
+        if let Client::Local(s) = self.0 {
+            s.wait_idle();
+        }
+    }
+}
+
+fn run(args: Args) -> Result<(), String> {
+    let o = options(&args)?;
+    let args = match args.command {
+        Sub::Serve => return serve(o),
+        _ => args,
+    };
+    let now = (o.clock)();
+    let c = Client::connect(o)?;
+    let _finish = Finish(&c);
+    let guided = !args.json;
+    let command = match args.command {
+        Sub::Serve => unreachable!(),
+        Sub::Approvals if guided && std::io::stdin().is_terminal() => {
+            return prompt::answer_all(&c);
+        }
+        Sub::Approvals => Command::Approvals {},
+        Sub::Approve { id, digest } => Command::Answer {
+            id,
+            digest,
+            allow: true,
+            note: String::new(),
+        },
+        Sub::Reject { id, digest, note } => Command::Answer {
+            id,
+            digest,
+            allow: false,
+            note,
+        },
+        Sub::Llm { reset, command } => {
+            if !reset && command.is_empty() {
+                Command::LlmConfig {}
+            } else {
+                let config = (!reset).then_some(LlmConfig { command });
+                Command::SetLlmConfig { config }
+            }
+        }
+        Sub::Check { dir } => Command::Check {
+            package: read_package(&dir)?,
+        },
+        Sub::Install { dir } => {
+            let package = read_package(&dir)?;
+            let app = package.manifest.id.clone();
+            let r = c.run(Command::Install { package })?;
+            if guided {
+                println!("{}", show::response(&r));
+                return guide(&c, &app);
+            }
+            return print(&r, true);
+        }
+        Sub::Next { app } => return guide(&c, &app),
+        Sub::Apps => Command::Apps {},
+        Sub::Permissions {
+            app,
+            confirm: false,
+        } => Command::Permissions { app },
+        Sub::Permissions { app, confirm: true } => {
+            let r = c.permissions(&app)?;
+            if guided {
+                println!("{}", show::permissions(&r));
+            }
+            Command::ConfirmPermissions {
+                app,
+                digest: r.digest,
+            }
+        }
+        Sub::Preview { app } => Command::Preview { app },
+        Sub::Confirm { plan } => Command::ConfirmPlan { plan },
+        Sub::Discard { app } => Command::DiscardPending { app, version: None },
+        Sub::Settings { app, values } if values.is_empty() => Command::Settings { app },
+        Sub::Settings { app, values } => Command::SetSettings {
+            app,
+            values: values
+                .iter()
+                .map(|v| {
+                    v.split_once('=')
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .ok_or(format!("{v:?} 要写成 名字=值"))
+                })
+                .collect::<Result<_, _>>()?,
+        },
+        Sub::Enable { app } => Command::Enable { app },
+        Sub::Disable { app } => Command::Disable { app },
+        Sub::Trigger { app } => Command::Trigger { app },
+        Sub::Undo { run, request } => match (run, request) {
+            (_, Some(request)) => Command::UndoRequest { request },
+            (Some(run), None) => Command::UndoRun { run },
+            (None, None) => return Err("要写运行的编号".into()),
+        },
+        Sub::Timeline {
+            app,
+            limit,
+            before,
+            by_time,
+        } => Command::Timeline {
+            app,
+            before,
+            limit,
+            attention_first: !by_time,
+        },
+        Sub::Run { run } => Command::Run { run },
+        Sub::Problems => Command::Problems {},
+        Sub::Rules { action: None } => Command::Rules {},
+        Sub::Rules {
+            action: Some(RuleAction::Remove { id }),
+        } => Command::RemoveRule { id },
+        Sub::Rules {
+            action:
+                Some(RuleAction::Add {
+                    outcome,
+                    app,
+                    capability,
+                    folder,
+                    domain,
+                    note,
+                }),
+        } => {
+            let ask = |c: &str| Outcome::Ask {
+                capability: c.into(),
+            };
+            let rule = RuleSpec {
+                outcome: match outcome.as_str() {
+                    "allow" => Outcome::Allow,
+                    "ask-user" => ask(ASK_USER),
+                    "ask-llm" => ask(ASK_LLM),
+                    _ => Outcome::Deny,
+                },
+                app,
+                capability,
+                folders: folder,
+                domains: domain,
+                note,
+            };
+            if let Some(n) = rule.notice()
+                && guided
+                && std::io::stdin().is_terminal()
+            {
+                let text = format!("注意：{}", show::esc(&n));
+                if !terminal::ask_yes(&text, "添加这条规则吗？") {
+                    return Ok(());
+                }
+            }
+            Command::AddRule { rule }
+        }
+        Sub::Versions { app } => Command::Versions { app },
+        Sub::Rollback { app, version } => Command::Rollback { app, version },
+        Sub::Export { contents } => return export(&c, contents),
+        Sub::DeleteHistory { days } => Command::DeleteHistory {
+            before: now - i64::from(days) * 86_400_000,
+        },
+        Sub::Types => Command::Types {},
+    };
+    let r = c.run_asking(command)?;
+    // 先显示结果，再等引起的其他运行做完
+    print(&r, args.json)
+}
+
+fn print(r: &Response, json: bool) -> Result<(), String> {
+    let text = if json {
+        show::json_text(&serde_json::to_string_pretty(r).map_err(|e| e.to_string())?)
+    } else {
+        let text = show::response(r);
+        if std::io::stdout().is_terminal() {
+            show::fold(&text, terminal::width())
+        } else {
+            text
+        }
+    };
+    // 输出给 head 之类时对方可能提前关闭
+    let _ = writeln!(std::io::stdout(), "{text}");
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    // 沙箱里的帮手角色，不解析其他参数，也不碰数据目录
+    if std::env::args().nth(1).as_deref() == Some(sandbox::HELPER) {
+        sandbox::helper_main();
+    }
+    match run(Args::parse()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{}", show::clean(&e));
+            ExitCode::FAILURE
+        }
+    }
+}
