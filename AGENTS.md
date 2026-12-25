@@ -10,10 +10,10 @@
 
 ## 现状（2026-12-25）
 
-- 里程碑 1、2、5 和类型检查已实现（都在 Linux 上）。构建、测试、代码结构见 `README.md`。
-- 下一步：里程碑 3（许愿生成）、4（界面），见 `docs/status.md`。
+- 里程碑 1、2、3、5 已实现（都在 Linux 上）。构建、测试、代码结构见 `README.md`。
+- 下一步：里程碑 4（界面），见 `docs/status.md`。
 - 界面显示任何字段都要转义，约定见 `command.rs` 开头。数据的上限在 `core.rs` 的 `Limits` 和 `bounds.rs`。改账本格式要加 `ledger.rs` 的 `FORMAT_VERSION`（只多一张表不用）。在沙箱外启动程序要经过 `llm.rs` 的 `find_program`，不执行 agent 用过的工作目录里的。
-- 加用户操作：`crates/core/src/command.rs` 和 `system.rs`。加能力：`capability.rs` 和 `builtin/`。帮手程序：`helper.rs`。沙箱：`sandbox/`（`mod.rs` 可信的一侧，`child.rs` 子进程里）。审批：`approver.rs`（查规则）、`asking.rs`（询问和待批准）、`llm.rs`。类型检查：`checker/`，内嵌的编译器在 `crates/core/vendor/typescript/`。agent：`agent.rs`、`mcp.rs`、`os_sandbox/`、`builtin/cmd.rs`、`builtin/changes.rs`（比较和写回）、`builtin/snapshot.rs`、`builtin/repository.rs`（识别 git 仓库），启动 claude 在 `crates/cli/src/agent.rs`。
+- 加用户操作：`crates/core/src/command.rs` 和 `system.rs`。加能力：`capability.rs` 和 `builtin/`。帮手程序：`helper.rs`。沙箱：`sandbox/`（`mod.rs` 可信的一侧，`child.rs` 子进程里）。审批：`approver.rs`（查规则）、`asking.rs`（询问和待批准）、`llm.rs`。许愿：`wish/mod.rs`，提示词在 `wish/prompt.rs`（没用真实模型验证过）。类型检查：`checker/`，内嵌的编译器在 `crates/core/vendor/typescript/`。agent：`agent.rs`、`mcp.rs`、`os_sandbox/`、`builtin/cmd.rs`、`builtin/changes.rs`（比较和写回）、`builtin/snapshot.rs`、`builtin/repository.rs`（识别 git 仓库），启动 claude 在 `crates/cli/src/agent.rs`。
 - 待用户决定的问题见 `docs/design.md` 第 11 节。
 
 ## 约定
