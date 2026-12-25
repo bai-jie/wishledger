@@ -1,4 +1,4 @@
-//! 通过外部命令使用 LLM：`approval/llm` 的询问在这里。
+//! 通过外部命令使用 LLM：`approval/llm` 的询问在这里，许愿在 `wish/`。
 //! 询问时请求内容是不可信数据；任何不合格的情况都算“没有答复”。
 
 use std::{
@@ -21,16 +21,35 @@ use crate::{
 };
 
 /// 使用 LLM 的外部命令。提示词从标准输入给它；它要在标准输出给一个 JSON，
-/// 也认 `claude -p --output-format json` 的格式：
-/// `{"answer": "allow" | "deny" | "unsure", "reason": "…", "model": "…"}`
+/// 也认 `claude -p --output-format json` 的格式。
+/// - 询问：`{"answer": "allow" | "deny" | "unsure", "reason": "…", "model": "…"}`
+/// - 许愿：格式写在提示词里，另外可以带 `model`、`cost_usd`、`session_id`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LlmConfig {
     pub command: Vec<String>,
 }
 
-/// 存在设置表里的名字
-pub const KEY: &str = "llm";
+/// LLM 用在哪里；各用各的命令。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LlmUse {
+    /// 审批时询问
+    #[default]
+    Approval,
+    /// 许愿：生成和修改应用
+    Wish,
+}
+
+impl LlmUse {
+    /// 存在设置表里的名字
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Approval => "llm",
+            Self::Wish => "wish_llm",
+        }
+    }
+}
 
 const MAX_PROMPT: usize = 60_000;
 
@@ -58,6 +77,24 @@ impl Default for LlmConfig {
 }
 
 impl LlmConfig {
+    pub fn default_for(what: LlmUse) -> Self {
+        match what {
+            LlmUse::Approval => Self::default(),
+            LlmUse::Wish => Self::claude(
+                crate::wish::prompt::SYSTEM,
+                &crate::wish::prompt::output_schema(),
+                "0.5",
+            ),
+        }
+    }
+
+    /// 命令里写明的单次花费上限（claude 的 `--max-budget-usd`）。
+    pub fn max_usd(&self) -> Option<f64> {
+        let i = self.command.iter().position(|a| a == "--max-budget-usd")?;
+        let n: f64 = self.command.get(i + 1)?.parse().ok()?;
+        (n.is_finite() && n >= 0.0).then_some(n)
+    }
+
     fn claude(system: &str, schema: &Value, max_usd: &str) -> Self {
         let schema = schema.to_string();
         let command = [

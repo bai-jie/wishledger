@@ -23,7 +23,7 @@ use wishledger_core::{
     approver::{ASK_LLM, ASK_USER, Outcome, RuleSpec},
     command::{AppInfo, NextStep, Plan},
     helper::Helper,
-    llm::LlmConfig,
+    llm::{LlmConfig, LlmUse},
     manifest::Package,
     os_sandbox,
     review::PermissionReview,
@@ -142,6 +142,9 @@ enum Sub {
     Licenses,
     /// 查看或设置询问 LLM 用的外部命令：llm -- 程序 参数 …
     Llm {
+        /// 许愿用的命令，而不是审批时询问用的
+        #[arg(long)]
+        wish: bool,
         /// 恢复默认（本机的 claude）
         #[arg(long, conflicts_with = "command")]
         reset: bool,
@@ -432,12 +435,20 @@ fn run(args: Args) -> Result<(), String> {
             allow: false,
             note,
         },
-        Sub::Llm { reset, command } => {
+        Sub::Llm {
+            reset,
+            command,
+            wish,
+        } => {
+            let what = match wish {
+                true => LlmUse::Wish,
+                false => LlmUse::Approval,
+            };
             if !reset && command.is_empty() {
-                Command::LlmConfig {}
+                Command::LlmConfig { what }
             } else {
                 let config = (!reset).then_some(LlmConfig { command });
-                Command::SetLlmConfig { config }
+                Command::SetLlmConfig { what, config }
             }
         }
         Sub::Check { dir } => Command::Check {

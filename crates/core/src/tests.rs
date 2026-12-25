@@ -28,8 +28,8 @@ use crate::{
 
 /// 外部审查发现的问题的回归测试。
 mod hardening;
-/// 类型检查。
-mod type_check;
+/// 许愿和类型检查。
+mod wish;
 /// 命令写回途中崩溃。
 #[cfg(target_os = "linux")]
 mod write_back;
@@ -50,7 +50,7 @@ fn options(root: &Path) -> SystemOptions {
     let mut o = SystemOptions::new(root.join("data"), root.join("home"));
     // 见 actor_helper
     o.helper = Some(crate::helper::Helper::current().unwrap());
-    // 每次约 3 秒；tests/type_check.rs 里专门测
+    // 每次约 3 秒；tests/wish.rs 里专门测
     o.check_types = false;
     o
 }
@@ -1623,6 +1623,7 @@ fn can_answer(o: &mut SystemOptions) {
 /// 用一段 shell 代替 LLM。
 fn fake_llm(e: &Env, script: &str) {
     e.run(Command::SetLlmConfig {
+        what: Default::default(),
         config: Some(crate::llm::LlmConfig {
             command: vec!["/bin/sh".into(), "-c".into(), script.into()],
         }),

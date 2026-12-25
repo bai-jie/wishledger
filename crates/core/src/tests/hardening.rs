@@ -619,7 +619,10 @@ fn command_results_are_recorded() {
     e.fail(Command::Disable {
         app: "nosuch".into(),
     });
-    e.run(Command::SetLlmConfig { config: None });
+    e.run(Command::SetLlmConfig {
+        what: Default::default(),
+        config: None,
+    });
     let commands = e.records(RecordType::Command);
     let results = e.records(RecordType::CommandResult);
     assert_eq!(results.len(), 2);

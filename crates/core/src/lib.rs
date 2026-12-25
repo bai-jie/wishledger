@@ -31,6 +31,7 @@ pub mod text;
 pub mod timeline;
 pub mod types;
 mod typescript;
+pub mod wish;
 
 #[cfg(test)]
 mod tests;

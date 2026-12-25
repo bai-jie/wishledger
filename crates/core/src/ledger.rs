@@ -41,6 +41,8 @@ pub enum RecordType {
     Command,
     /// 用户的操作成功还是失败
     CommandResult,
+    /// 许愿的一步：发给 LLM、它的输出、检查结果、安装、结束
+    Wish,
     ContentPurged,
     HistoryDeleted,
     /// 认不出类型的坏记录，只在读取时出现
@@ -160,6 +162,7 @@ CREATE TABLE IF NOT EXISTS apps(
 CREATE TABLE IF NOT EXISTS plans(
   id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, status TEXT NOT NULL, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS wishes(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_workdirs(path TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS timers(
@@ -503,6 +506,11 @@ impl Store {
                 params![cut, before],
             )?;
             tx.execute("DELETE FROM flags", [])?;
+            tx.execute(
+                "DELETE FROM wishes WHERE json_extract(body, '$.updated') < ?1
+                   AND json_extract(body, '$.status') <> 'working'",
+                [before],
+            )?;
             tx.execute(
                 "DELETE FROM contents WHERE NOT EXISTS(
                    SELECT 1 FROM records WHERE instr(refs, contents.hash) > 0)",
