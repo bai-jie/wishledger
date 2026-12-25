@@ -43,6 +43,7 @@
 - 只支持原生安装的 claude，用官方登录或 API key；不支持 Bedrock、Vertex。
 - 总内存每 0.1 秒检查一次，瞬间暴涨时可能超出一些；没有用 cgroup。
 - Ubuntu 23.10 及以后默认用 AppArmor 限制普通用户建 namespace，命令沙箱可能建不起来（会拒绝执行，不会退回没有沙箱）。要管理员放开 `kernel.apparmor_restrict_unprivileged_userns`，或给 wishledger 单独写一条 AppArmor 规则；还没有在这样的系统上试过。
+- 在 NixOS 上，命令能读到整个 `/nix/store`（本来就是谁都能读的，不要把密钥写进 nix 配置）；能用的工具是启动 wishledger 时 `PATH` 里来自 `/nix/store` 的那些，需要编译工具就先进 `nix develop` 再启动。
 - 沙箱靠系统内核隔离，内核有漏洞就可能被突破。禁止系统调用用的是黑名单。
 - 工作目录里另外挂载的磁盘会让沙箱建不起来；git worktree 和子模块的仓库数据在别处，里面的 git 命令用不了。
 - `.git/config` 里如果写了带密码的远程地址，agent 看得到。

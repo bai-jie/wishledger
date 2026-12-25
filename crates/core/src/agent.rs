@@ -121,6 +121,7 @@ pub const SYSTEM_DIRS: &[&str] = &[
     "/dev",
     "/etc",
     "/lib",
+    "/nix",
     "/proc",
     "/root",
     "/run",

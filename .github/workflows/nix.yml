@@ -1,0 +1,36 @@
+name: Nix
+
+# 要重新编译全部依赖、再开一台 NixOS 虚拟机，比较慢：只在可能影响它的文件变动时跑
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - flake.nix
+      - flake.lock
+      - Cargo.lock
+      - "**/Cargo.toml"
+      - crates/core/src/os_sandbox/**
+      - tests/nix/**
+      - .github/workflows/nix.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nixos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      # 构建程序，并在 NixOS 虚拟机里跑 tests/nix/smoke.sh
+      - run: nix flake check -L

@@ -71,11 +71,21 @@ wl mcp ~/proj                     # 给别的 agent 用的 MCP server；要先�
 - wishledger 自己的程序不能在 agent 的工作目录里，否则会拒绝启动。长期用就复制到固定的地方，如 `~/.local/bin/`；更新后要重新复制，并重启常驻进程。
 - 取消 `WISHLEDGER_HOME` 就是真的个人文件夹。数据默认在 `~/.local/share/wishledger`（Mac：`~/Library/Application Support/wishledger`），可用 `--data-dir` 改。
 
+### NixOS 或装了 nix 的系统
+
+```sh
+nix run github:bai-jie/wishledger -- ui            # 不安装，直接试；先按上面设好 WISHLEDGER_HOME
+nix profile install github:bai-jie/wishledger      # 装到自己的 profile
+nix develop                                        # 在仓库里：带好 Rust 等工具的开发环境
+```
+
+用 flake 管理系统时，把 `github:bai-jie/wishledger` 加进 inputs，再把 `inputs.wishledger.packages.${pkgs.stdenv.hostPlatform.system}.default` 加进 `environment.systemPackages`。CI 产物里的 Linux 程序在 NixOS 上不能直接运行。
+
 ## 开发
 
 - `crates/core`：全部逻辑，入口 `System::execute(Command)`；`crates/cli`：命令行；`apps/`：样例应用。
 - 检查：`cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
-- 推送到 `main` 或开 PR 时，GitHub Actions（`.github/workflows/ci.yml`）在 Linux 上跑同样的检查；也在 macOS 上编译和测试，但目前只看结果，不算失败。界面的端到端测试不在里面。Linux 检查通过后还会构建 release 版（Linux x64、macOS arm64，未签名），在那次运行页面的 Artifacts 里下载，保留 14 天。
+- 推送到 `main` 或开 PR 时，GitHub Actions（`.github/workflows/ci.yml`）在 Linux 上跑同样的检查；也在 macOS 上编译和测试，但目前只看结果，不算失败。界面的端到端测试不在里面。`nix.yml` 只在相关文件变动时构建 flake，并在 NixOS 虚拟机里试一遍（`tests/nix/smoke.sh`）。Linux 检查通过后还会构建 release 版（Linux x64、macOS arm64，未签名），在那次运行页面的 Artifacts 里下载，保留 14 天。
 - 界面：服务在 `crates/core/src/web/`，前端在它的 `assets/`（原生 ES 模块，没有构建步骤，编译时内嵌）。改了要重新 `cargo build`。
 - 界面的端到端测试要 Docker 和带 chromium、puppeteer-core 的镜像，不在 `cargo test` 里：`cargo build && python3 tests/ui/run.py [输出目录]`，约 7 分钟（`UI_FAST=1` 跳过等过期，约 2 分钟），说明见脚本开头。
 - 内嵌的 TypeScript 编译器在 `crates/core/vendor/typescript/`，来源、校验和、许可证见那里的 README。
