@@ -13,7 +13,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  CARGO_TERM_COLOR: always
+  CARGO_TERM_COLOR: never
+
+# 写明 bash 才会带 pipefail，否则接了 tee 就看不出失败
+defaults:
+  run:
+    shell: bash
 
 jobs:
   linux:
@@ -26,13 +31,15 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets -- -D warnings 2>&1 | tee cargo.log
       # Ubuntu 默认限制非特权用户建 namespace，命令沙箱要用
       - name: Allow unprivileged user namespaces
         run: |
           key=kernel.apparmor_restrict_unprivileged_userns
           if sysctl "$key"; then sudo sysctl -w "$key=0"; fi
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast 2>&1 | tee cargo.log
+      - if: failure() && hashFiles('cargo.log') != ''
+        run: .github/annotate.sh cargo.log
 
   macos:
     runs-on: macos-latest
@@ -45,8 +52,10 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test --locked --no-run
-      - run: cargo test --locked --no-fail-fast
+      - run: cargo test --locked --no-run 2>&1 | tee cargo.log
+      - run: cargo test --locked --no-fail-fast 2>&1 | tee cargo.log
+      - if: failure() && hashFiles('cargo.log') != ''
+        run: .github/annotate.sh cargo.log
 
   build:
     needs: linux
