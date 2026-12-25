@@ -8,7 +8,7 @@
 
 ## 试用
 
-需要 Rust（在 1.100 上开发）和 C 编译器。运行时不依赖 Node 或 Docker。
+需要 Rust（在 1.101 上开发）和 C 编译器。运行时不依赖 Node 或 Docker。
 
 ```sh
 cargo build

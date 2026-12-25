@@ -196,7 +196,7 @@ impl CmdActor {
             }
         };
         let late = deadline(Instant::now());
-        let snapshot = Snapshot::take(&session.workdir, &|| ended().or_else(&late))
+        let snapshot = Snapshot::take(&session.workdir, &|| ended().or_else(late))
             .map_err(|e| failed(format!("没有执行命令：{e}")))?;
         let mut limits = cx.core.limits().command.clone();
         let seconds = u64::from(a.timeout_seconds.unwrap_or(DEFAULT_SECONDS));
@@ -221,7 +221,7 @@ impl CmdActor {
         let late = deadline(Instant::now());
         let rules = Rules {
             denied: &|p| denials.write(p),
-            stop: &|| ended().or_else(&late),
+            stop: &|| ended().or_else(late),
             max_bytes: cx.core.limits().changes_bytes,
         };
         let scan = Scanner::new(&self.fs, &session.workdir, &upper, &snapshot, rules)
