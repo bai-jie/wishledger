@@ -42,12 +42,12 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: cargo test --locked --no-fail-fast
       - run: cargo build --locked --release -p wishledger
-      # 先打包再上传，保留可执行权限；程序里内嵌了 TypeScript 编译器，要带上它的许可证
+      # 先打包再上传，保留可执行权限；程序里内嵌了 tsrs，要带上它的许可证
       - run: |
           mkdir "$PACKAGE"
           cp target/release/wishledger "$PACKAGE/"
-          cp crates/core/vendor/typescript/LICENSE.txt "$PACKAGE/TypeScript-LICENSE.txt"
-          cp crates/core/vendor/typescript/ThirdPartyNoticeText.txt "$PACKAGE/TypeScript-ThirdPartyNotices.txt"
+          cp crates/core/licenses/tsrs/LICENSE "$PACKAGE/tsrs-LICENSE.txt"
+          cp crates/core/licenses/tsrs/NOTICE "$PACKAGE/tsrs-NOTICE.txt"
           tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

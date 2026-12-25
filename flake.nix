@@ -36,10 +36,10 @@
           preBuild = "unset AWS_LC_SYS_USE_SYSTEM LIBSQLITE3_SYS_USE_PKG_CONFIG";
           # 测试要建 namespace，nix 的构建沙箱里跑不了；由 CI 直接跑 cargo test
           doCheck = false;
-          # 程序里内嵌了 TypeScript 编译器
+          # 程序里内嵌了 tsrs
           postInstall = ''
-            install -Dm644 -t $out/share/licenses/wishledger/typescript \
-              crates/core/vendor/typescript/{LICENSE.txt,ThirdPartyNoticeText.txt}
+            install -Dm644 -t $out/share/licenses/wishledger/tsrs \
+              crates/core/licenses/tsrs/{LICENSE,NOTICE}
           '';
           meta.mainProgram = "wishledger";
         };

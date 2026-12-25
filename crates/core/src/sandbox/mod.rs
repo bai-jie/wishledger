@@ -104,7 +104,7 @@ impl Budget {
 }
 
 pub struct SandboxLimits {
-    /// QuickJS 能用的内存
+    /// QuickJS 或编译器能用的内存
     pub memory: usize,
     /// 一个请求的参数或返回值
     pub message_bytes: usize,

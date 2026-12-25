@@ -18,7 +18,6 @@ oxc_semantic = "0.164.0"
 oxc_span = "0.164.0"
 oxc_transformer = "0.164.0"
 libc = "0.2.192"
-miniz_oxide = "0.9.1"
 rquickjs = { version = "0.15.0", default-features = false }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 rustix = { version = "1.1.7", features = ["event", "fs", "process"] }
@@ -28,6 +27,15 @@ serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha2 = "0.11.3"
 similar = "2.7.0"
 thiserror = "2.0.24"
+# 各个包要用同一个版本，升级时一起改；升级后重新复制 licenses/tsrs
+tsrs_ast = "=7.1.0"
+tsrs_checker = "=7.1.0"
+tsrs_compiler = "=7.1.0"
+# plain-ptrs：默认会预留 32 GB 地址空间，超过沙箱的上限
+tsrs_core = { version = "=7.1.0", features = ["plain-ptrs"] }
+tsrs_scanner = "=7.1.0"
+tsrs_tsoptions = "=7.1.0"
+tsrs_vfs = "=7.1.0"
 ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 url = "2.5.9"
 
