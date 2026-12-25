@@ -38,7 +38,7 @@
 <!-- /生成 -->
 
 - 审批的流程见 [design.md](design.md) 的“审批”。
-- `notify` 目前只打印到命令行，做 Mac 界面时再接系统通知。
+- `notify` 目前只打印到常驻进程所在的终端，网页界面里只能在时间线看到；做 Mac 外壳时再接系统通知。
 - `net.get` 只支持 `https` 默认端口，拒绝非公网地址；每次重定向都重新送审。正文上限 2 MB，总时长 20 秒。
 - `fs.*` 不能访问系统自己的数据目录。`fs.move` 只移动普通文件，不移动目录和符号链接，不支持跨文件系统。
 - `fs.read`、`fs.write`、`fs.edit`、`cmd.run` 只有 agent 能请求，范围是用户给的工作目录；做法见 design.md 的“接入 coding agent 的做法”。不能写的位置见 decisions.md 的 D27。
