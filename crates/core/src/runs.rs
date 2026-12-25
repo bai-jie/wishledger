@@ -1,0 +1,566 @@
+//! 运行和事件：发出事件、启动 actor、限制触发链和频率、崩溃后的恢复。
+
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{
+        Arc, Mutex,
+        atomic::AtomicU32,
+        mpsc::{Receiver, Sender, channel},
+    },
+};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    approver::{ASK_USER, Answer, Asked, Basis, BasisKind, Decision},
+    broker::{Collector, Run, internal},
+    builtin::{Cx, Reconciled},
+    capability::{self, Effect, to_value},
+    core::{Core, LoadedApp},
+    ledger::{DbResult, NewRecord, Record, RecordType, append, field},
+    sandbox::{self, Budget, SandboxLimits},
+    types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
+};
+
+/// 已发出的事件。
+pub struct Published {
+    /// 事件记录的 id
+    pub id: i64,
+    /// 每个订阅者处理完后断开
+    pub done: Vec<Receiver<()>>,
+}
+
+/// 排队等着交给一个应用的事件。
+pub struct Delivery {
+    event: Arc<Event>,
+    event_id: i64,
+    depth: u32,
+    /// 处理完就丢弃，等结果的人随之知道
+    _done: Sender<()>,
+}
+
+/// 运行由什么引起。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RunKind {
+    Event,
+    /// 别的应用的请求
+    Request,
+    Preview,
+    /// 执行用户确认过的计划，不运行 actor
+    Plan,
+    Undo,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    Succeeded,
+    Failed,
+    /// 进程中途退出
+    Interrupted,
+}
+
+/// 给应用的 actor 的第二个参数。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct Context {
+    /// 设置的当前值
+    pub settings: std::collections::BTreeMap<String, String>,
+}
+
+pub struct RunStart {
+    pub app: Arc<LoadedApp>,
+    pub kind: RunKind,
+    pub message: Message,
+    pub parent: i64,
+    pub chain: u64,
+    pub depth: u32,
+    pub preview: Option<Arc<Collector>>,
+    /// 决定要运行时的 `Core::stops`
+    pub stops: u64,
+}
+
+pub struct RunDone {
+    pub id: i64,
+    pub result: Result<Value, String>,
+}
+
+impl Core {
+    pub fn start_body(app: &LoadedApp, kind: RunKind) -> Value {
+        json!({
+            "app_id": app.id(),
+            "app_name": app.manifest.name,
+            "app_version": app.config.version,
+            "actor_id": app.actor_id(),
+            "kind": kind,
+        })
+    }
+
+    /// 运行一次 actor。调用者已拿到这个 actor 的锁。
+    pub fn run_actor(&self, r: RunStart) -> DbResult<RunDone> {
+        let mut body = Self::start_body(&r.app, r.kind);
+        body["message"] = to_value(&r.message);
+        body["depth"] = json!(r.depth);
+        body["settings"] = json!(r.app.config.settings);
+        let id = self.append(NewRecord::new(RecordType::RunStart, body).parent(r.parent))?;
+        let budget = Budget::new(self.limits().run_time);
+        let run = Arc::new(Run {
+            core: self.me.upgrade().expect("Core 由 Arc 持有"),
+            id,
+            chain: r.chain,
+            depth: r.depth,
+            app: r.app.clone(),
+            preview: r.preview,
+            budget: budget.clone(),
+            requests: AtomicU32::new(0),
+            events: AtomicU32::new(0),
+            stops: r.stops,
+            logs: Mutex::default(),
+        });
+        let result = sandbox::run(
+            self.options.helper.as_ref(),
+            &r.app.code,
+            &to_value(&r.message),
+            &to_value(&Context {
+                settings: r.app.config.settings.clone(),
+            }),
+            &*run,
+            &budget,
+            &self.sandbox_limits(),
+        );
+        let logs = std::mem::take(&mut *run.logs.lock().unwrap());
+        self.end_run(id, &result, logs)?;
+        Ok(RunDone { id, result })
+    }
+
+    pub fn sandbox_limits(&self) -> SandboxLimits {
+        SandboxLimits {
+            memory: self.limits().memory,
+            message_bytes: self.limits().message_bytes,
+        }
+    }
+
+    pub fn end_run(&self, id: i64, result: &Result<Value, String>, logs: String) -> DbResult<()> {
+        let mut body = match result {
+            Ok(v) => json!({"status": RunStatus::Succeeded, "result": v}),
+            Err(e) => json!({"status": RunStatus::Failed, "error": e}),
+        };
+        if !logs.is_empty() {
+            body["logs"] = json!(logs);
+        }
+        self.append(NewRecord::new(RecordType::RunEnd, body).run(id).parent(id))?;
+        Ok(())
+    }
+
+    /// 处理别的应用发来的请求：在请求方的线程里等结果。
+    pub(crate) fn run_for_request(
+        &self,
+        from: &Run,
+        app: Arc<LoadedApp>,
+        message: Message,
+        request_id: i64,
+    ) -> RequestResult {
+        let depth = from.depth + 1;
+        if depth > self.limits().chain_depth {
+            return Err(RequestError::new(
+                ErrorCode::LimitExceeded,
+                format!("触发链超过 {} 层", self.limits().chain_depth),
+            ));
+        }
+        if let Some(r) = self.wrote_too_much(app.id()).map_err(internal)? {
+            let r = format!("{} {r}", app.id());
+            return Err(RequestError::new(ErrorCode::LimitExceeded, r));
+        }
+        let actor = app.actor_id();
+        let stops = self.stops(app.id());
+        let _guard = self.locks.acquire(&actor, from.chain).map_err(|_| {
+            RequestError::new(
+                ErrorCode::Deadlock,
+                format!("{actor} 正在等待这次请求的一方，继续等会永远等下去（死锁）"),
+            )
+        })?;
+        let done = self
+            .run_actor(RunStart {
+                app: app.clone(),
+                kind: RunKind::Request,
+                message,
+                parent: request_id,
+                chain: from.chain,
+                depth,
+                preview: from.preview.clone(),
+                stops,
+            })
+            .map_err(internal)?;
+        done.result.map_err(|e| {
+            let first = e.lines().next().unwrap_or_default().to_string();
+            RequestError::failed(format!("{} 处理失败：{first}", app.manifest.name))
+        })
+    }
+
+    /// 哪些启用中的应用订阅了这种事件。
+    pub fn subscribers(&self, event_type: &str) -> DbResult<Vec<String>> {
+        Ok(self
+            .enabled_apps()?
+            .iter()
+            .filter(|a| a.manifest.triggers.iter().any(|t| t.event == event_type))
+            .map(|a| a.id().to_string())
+            .collect())
+    }
+
+    /// 发出事件：先记账，再在后台启动订阅者。
+    pub fn publish(&self, e: Event, parent: Option<i64>, depth: u32) -> DbResult<Published> {
+        self.publish_with(e, parent, depth, |_| Ok(()))
+    }
+
+    /// `also`：和事件记录在同一个事务里做的事。
+    pub fn publish_with(
+        &self,
+        e: Event,
+        parent: Option<i64>,
+        depth: u32,
+        also: impl FnOnce(&rusqlite::Transaction) -> DbResult<()>,
+    ) -> DbResult<Published> {
+        let to: Vec<String> = match &e.target {
+            Some(app) => vec![app.clone()],
+            None => self.subscribers(&e.event_type)?,
+        };
+        let mut body = to_value(&e);
+        body["depth"] = json!(depth);
+        body["deliver_to"] = json!(to);
+        let now = self.now();
+        let id = self.store.tx(|tx| {
+            also(tx)?;
+            append(
+                tx,
+                now,
+                NewRecord::new(RecordType::Event, body).parent(parent),
+            )
+        })?;
+        let e = Arc::new(e);
+        let done = to
+            .into_iter()
+            .map(|app| self.deliver(app, &e, id, depth))
+            .collect();
+        Ok(Published { id, done })
+    }
+
+    /// 交给一个应用。它一次只处理一个，所以每个应用最多一个线程，其余排队。
+    fn deliver(&self, app: String, event: &Arc<Event>, event_id: i64, depth: u32) -> Receiver<()> {
+        let (sender, done) = channel();
+        let d = Delivery {
+            event: event.clone(),
+            event_id,
+            depth,
+            _done: sender,
+        };
+        let mut queues = self.queues.lock().unwrap();
+        if let Some(q) = queues.get_mut(&app) {
+            if q.len() < self.limits().queue {
+                q.push_back(d);
+                return done;
+            }
+            drop(queues);
+            let body = json!({"app_id": app, "reason": "排队的事件太多"});
+            let r = self.append(NewRecord::new(RecordType::Skip, body).parent(event_id));
+            self.report(r.map(|_| ()));
+            return done;
+        }
+        queues.insert(app.clone(), [d].into());
+        drop(queues);
+        self.spawn(move |core| {
+            loop {
+                let mut queues = core.queues.lock().unwrap();
+                let Some(d) = queues.get_mut(&app).and_then(|q| q.pop_front()) else {
+                    queues.remove(&app);
+                    return;
+                };
+                drop(queues);
+                let message = Message::Event {
+                    event_type: d.event.event_type.clone(),
+                    payload: d.event.payload.clone(),
+                    source: d.event.source.clone(),
+                };
+                // 出了意外也要接着处理后面的
+                let handle = || core.handle_event(&app, message, d.event_id, d.depth);
+                if let Ok(r) = catch_unwind(AssertUnwindSafe(handle)) {
+                    core.report(r);
+                }
+            }
+        });
+        done
+    }
+
+    fn report(&self, r: DbResult<()>) {
+        if let Err(e) = r {
+            self.notify("wishledger", "账本出错", &e.to_string());
+        }
+    }
+
+    fn handle_event(&self, app: &str, message: Message, event: i64, depth: u32) -> DbResult<()> {
+        let skip = |reason: String| -> DbResult<()> {
+            let body = json!({"app_id": app, "reason": reason});
+            self.append(NewRecord::new(RecordType::Skip, body).parent(event))?;
+            Ok(())
+        };
+        let Some(a) = self.load_enabled(app) else {
+            return skip("应用已停用或暂停".into());
+        };
+        if depth > self.limits().chain_depth {
+            let r = format!(
+                "触发链超过 {} 层，可能在循环触发",
+                self.limits().chain_depth
+            );
+            skip(r.clone())?;
+            return self.pause(app, &r, event);
+        }
+        let chain = self.new_chain();
+        let actor = a.actor_id();
+        // 新的运行链不占着别的锁，不会死锁
+        let Ok(_guard) = self.locks.acquire(&actor, chain) else {
+            return skip("死锁".into());
+        };
+        // 等待期间可能升级、停用了：用此刻的版本
+        let stops = self.stops(app);
+        let Some(a) = self.load_enabled(app) else {
+            return skip("应用已停用或暂停".into());
+        };
+        let window = self.limits().rate_window;
+        let since = self.now() - window.as_millis() as i64;
+        let recent = self.recent_runs(app, since)?;
+        if recent >= self.limits().runs_per_window {
+            let r = format!(
+                "{} 分钟内运行超过 {} 次，可能在循环触发",
+                window.as_secs() / 60,
+                self.limits().runs_per_window
+            );
+            skip(r.clone())?;
+            return self.pause(app, &r, event);
+        }
+        if let Some(r) = self.wrote_too_much(app)? {
+            skip(r.clone())?;
+            return self.pause(app, &r, event);
+        }
+        let done = self.run_actor(RunStart {
+            app: a,
+            kind: RunKind::Event,
+            message,
+            parent: event,
+            chain,
+            depth,
+            preview: None,
+            stops,
+        })?;
+        // 被停用而中止的不算失败
+        if done.result.is_err() && self.stops(app) != stops {
+            return Ok(());
+        }
+        self.count_failures(app, done.result.err().as_deref())
+    }
+
+    fn recent_runs(&self, app: &str, since: i64) -> DbResult<i64> {
+        self.store.tx(|tx| {
+            tx.prepare_cached(&format!(
+                "SELECT COUNT(*) FROM records WHERE type = 'run_start' AND time >= ?1
+                 AND {} = ?2 AND {} = 'event'",
+                field("records", "$.app_id"),
+                field("records", "$.kind"),
+            ))?
+            .query_row(rusqlite::params![since, app], |r| r.get(0))
+        })
+    }
+
+    /// 连续失败要提醒：第 3、6、12、24… 次。
+    pub fn count_failures(&self, app: &str, error: Option<&str>) -> DbResult<()> {
+        let n = self.update_app(app, |_, a| {
+            a.failures = if error.is_some() { a.failures + 1 } else { 0 };
+            a.last_error = error.map(str::to_string);
+            Ok(a.failures)
+        })?;
+        let first = self.limits().failures_to_notify;
+        if let Some(e) = error
+            && n % first == 0
+            && (n / first).is_power_of_two()
+        {
+            let line = e.lines().next().unwrap_or_default();
+            self.notify("wishledger", &format!("{app} 连续失败 {n} 次"), line);
+        }
+        Ok(())
+    }
+
+    /// 启动时：核对上次没做完的操作，结束中断的运行，处理还没处理的事件。
+    pub fn recover(&self) -> DbResult<()> {
+        self.void_asks()?;
+        // 一个请求可能有几条“开始”，以最后一条为准
+        let open = self.store.records(
+            "type = 'start' AND NOT EXISTS(SELECT 1 FROM records r
+               WHERE r.request_id = records.request_id AND (r.type IN ('reply', 'reconcile')
+                 OR (r.type = 'start' AND r.id > records.id))) ORDER BY id",
+            [],
+        )?;
+        for s in open {
+            let request_id = s.request_id.unwrap_or_default();
+            let capability = s.body["capability"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let body = self.reconcile(request_id, &capability, &s);
+            let mut r = NewRecord::new(RecordType::Reconcile, body).request(request_id);
+            r.run_id = s.run_id;
+            self.append(r)?;
+        }
+        let runs = self.store.records(
+            "type = 'run_start' AND NOT EXISTS(SELECT 1 FROM records r
+               WHERE r.run_id = records.id AND r.type = 'run_end') ORDER BY id",
+            [],
+        )?;
+        for r in runs {
+            let body = json!({"status": RunStatus::Interrupted, "error": "系统中途退出，这次运行没有做完"});
+            self.append(
+                NewRecord::new(RecordType::RunEnd, body)
+                    .run(r.id)
+                    .parent(r.id),
+            )?;
+        }
+        self.store.tx(|tx| {
+            tx.execute(
+                "UPDATE plans SET status = 'interrupted' WHERE status = 'executing'",
+                [],
+            )
+        })?;
+        let events = self.store.records(
+            "type = 'event' AND CASE WHEN json_valid(body)
+               THEN json_array_length(body, '$.deliver_to') ELSE 1 END > (
+               SELECT COUNT(*) FROM records c WHERE c.parent_id = records.id
+               AND c.type IN ('run_start', 'skip')) ORDER BY id",
+            [],
+        )?;
+        for r in events {
+            let skip = |app: &str, why: &str| {
+                let body = json!({"app_id": app, "reason": format!("系统重启后没有补上：{why}")});
+                self.append(NewRecord::new(RecordType::Skip, body).parent(r.id))
+            };
+            if r.damaged.is_some() {
+                skip("", "事件的记录已损坏")?;
+                continue;
+            }
+            let event = self.store.resolve(&r, "").and_then(|b| {
+                serde_json::from_value::<Event>(b)
+                    .map(Arc::new)
+                    .map_err(RequestError::failed)
+            });
+            let body = &r.body;
+            let handled: Vec<String> = self
+                .store
+                .records("parent_id = ?1 AND type IN ('run_start', 'skip')", [r.id])?
+                .iter()
+                .filter_map(|c| c.body["app_id"].as_str().map(str::to_string))
+                .collect();
+            let depth = body["depth"].as_u64().unwrap_or(0) as u32;
+            for app in body["deliver_to"].as_array().into_iter().flatten() {
+                if let Some(app) = app.as_str()
+                    && !handled.iter().any(|h| h == app)
+                {
+                    match &event {
+                        Ok(e) => drop(self.deliver(app.into(), e, r.id, depth)),
+                        Err(e) => drop(skip(app, &e.message)?),
+                    }
+                }
+            }
+        }
+        self.purge()
+    }
+
+    /// 上次退出时还在等答复的请求作废。
+    fn void_asks(&self) -> DbResult<()> {
+        let open = self.store.records(
+            "type = 'ask' AND NOT EXISTS(SELECT 1 FROM records r
+               WHERE r.request_id = records.request_id AND (r.type = 'decision'
+                 OR (r.type = 'ask' AND r.id > records.id))) ORDER BY id",
+            [],
+        )?;
+        for a in open {
+            let id = a.request_id.unwrap_or_default();
+            let text = "等待答复时系统退出，请求作废";
+            let who = a.body["capability"].as_str().unwrap_or(ASK_USER);
+            let decision = Decision {
+                allowed: false,
+                basis: serde_json::from_value(a.body["basis"].clone()).unwrap_or(Basis {
+                    kind: BasisKind::Rule,
+                    rule_id: None,
+                    text: String::new(),
+                }),
+                asked: vec![Asked {
+                    capability: who.into(),
+                    answer: Answer::NoAnswer,
+                    reason: text.into(),
+                    model: None,
+                }],
+            };
+            let error = RequestError::new(ErrorCode::Denied, text);
+            for (kind, body) in [
+                (RecordType::Decision, to_value(&decision)),
+                (RecordType::Reply, json!({"reply": Reply::Error(error)})),
+            ] {
+                let mut r = NewRecord::new(kind, body).request(id);
+                r.run_id = a.run_id;
+                self.append(r)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn reconcile(&self, request_id: i64, capability: &str, start: &Record) -> Value {
+        if start.damaged.is_some() {
+            return json!({"status": "unknown", "note": "记录已损坏，核对不出是否已执行"});
+        }
+        let Some(spec) = capability::find(capability) else {
+            return json!({"status": "interrupted", "note": "对方应用的处理被中断，它自己的操作另有记录"});
+        };
+        let approve = |_: Vec<_>| Ok(());
+        let app = self
+            .store
+            .record(request_id)
+            .ok()
+            .flatten()
+            .and_then(|r| r.body["app_id"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        let cx = Cx {
+            core: self,
+            app_id: &app,
+            request_id,
+            depth: 0,
+            overlay: None,
+            approve: &approve,
+        };
+        let result = match (self.builtin(spec.actor), self.store.resolve(start, "/data")) {
+            (Some(a), Ok(d)) => a.reconcile(&cx, capability, &d),
+            _ => Reconciled::Unknown,
+        };
+        match result {
+            Reconciled::Succeeded(v) => {
+                json!({"status": "succeeded", "reply": Reply::Ok(v), "note": "核对：其实已完成"})
+            }
+            Reconciled::NotExecuted if spec.effect == Effect::ReadOnly => {
+                json!({"status": "interrupted", "note": "只读操作，没有影响"})
+            }
+            Reconciled::NotExecuted => {
+                json!({"status": "not_executed", "note": "核对：没有执行"})
+            }
+            Reconciled::Unknown => {
+                json!({"status": "unknown", "note": "核对不出是否已执行"})
+            }
+        }
+    }
+
+    pub fn purge(&self) -> DbResult<()> {
+        let l = self.limits();
+        self.store.purge(
+            self.now(),
+            l.content_age.as_millis() as i64,
+            l.content_bytes,
+        )?;
+        Ok(())
+    }
+}

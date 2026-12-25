@@ -1,0 +1,17 @@
+{
+  "id": "tidy-downloads",
+  "version": 1,
+  "name": "整理下载文件夹",
+  "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动",
+  "settings": {
+    "folder": { "title": "要整理的文件夹", "type": "folder", "default": "~/Downloads", "required": true }
+  },
+  "triggers": [
+    { "event": "timer", "daily": "21:00", "if_missed": "run_once", "actor": "main" }
+  ],
+  "permissions": {
+    "fs.list": [{ "setting": "folder" }],
+    "fs.move": [{ "setting": "folder" }],
+    "notify": true
+  }
+}

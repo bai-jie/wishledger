@@ -1,0 +1,1255 @@
+//! 打开系统，执行用户命令。
+
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+use rusqlite::{OptionalExtension, params};
+use serde_json::{Value, json};
+
+use crate::{
+    approver::{BasisKind, Decision, Rule, RuleSpec, covers, list_rules},
+    broker::{Collector, PlanItem},
+    builtin::{Cx, fs::FsActor},
+    capability::{self, ManualEvent, to_value},
+    codegen,
+    command::*,
+    core::{AppRow, Core, LoadedApp, Pending, SystemOptions, json_column},
+    examples::{ExampleResult, run_examples},
+    ledger::{NewRecord, RecordType, field},
+    llm::KEY as LLM_KEY,
+    manifest::{Config, Package, check_setting},
+    review::trigger_text,
+    runs::{RunKind, RunStart},
+    sandbox::{self, Stop},
+    text::clip,
+    timeline::{Operation, OperationStatus},
+    types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
+};
+
+/// 整个系统。持有数据目录的写锁，丢弃时释放。
+pub struct System {
+    core: Arc<Core>,
+    lock: File,
+    last_purge: AtomicU64,
+}
+
+impl Drop for System {
+    fn drop(&mut self) {
+        // 只关闭文件不够：别的线程正在启动子进程时，子进程会短暂地拿着同一个锁
+        let _ = rustix::fs::flock(&self.lock, rustix::fs::FlockOperation::Unlock);
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum OpenError {
+    #[error("数据目录正被另一个 wishledger 进程使用")]
+    Locked,
+    #[error("{0}")]
+    Other(String),
+}
+
+fn err(code: CommandErrorCode, m: impl Into<String>) -> CommandError {
+    CommandError::new(code, m)
+}
+fn invalid(m: impl Into<String>) -> CommandError {
+    err(CommandErrorCode::Invalid, m)
+}
+fn not_ready(m: impl Into<String>) -> CommandError {
+    err(CommandErrorCode::NotReady, m)
+}
+fn not_found(m: impl Into<String>) -> CommandError {
+    err(CommandErrorCode::NotFound, m)
+}
+
+/// 建好数据目录（0700）并拿到写锁。
+fn lock_data_dir(options: &mut SystemOptions) -> Result<(File, (u64, u64)), OpenError> {
+    let other = |what: &str, e: std::io::Error| OpenError::Other(format!("{what}：{e}"));
+    let dir = &options.data_dir;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| other(&format!("建不了数据目录 {}", dir.display()), e))?;
+    let dir = dir.canonicalize().map_err(|e| other("数据目录", e))?;
+    let meta = dir.metadata().map_err(|e| other("数据目录", e))?;
+    if meta.permissions().mode() & 0o077 != 0 {
+        let used =
+            dir.join("ledger.db").exists() || dir.read_dir().is_ok_and(|mut d| d.next().is_none());
+        if !used {
+            return Err(OpenError::Other(format!(
+                "{} 里有别的文件，不能当数据目录",
+                dir.display()
+            )));
+        }
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| other("数据目录要设成只有自己能访问", e))?;
+    }
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("lock"))
+        .map_err(|e| other("锁文件", e))?;
+    match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {}
+        Err(rustix::io::Errno::WOULDBLOCK) => return Err(OpenError::Locked),
+        Err(e) => return Err(OpenError::Other(format!("锁文件：{e}"))),
+    }
+    options.data_dir = dir;
+    Ok((file, (meta.dev(), meta.ino())))
+}
+
+impl System {
+    pub fn open(mut options: SystemOptions) -> Result<Self, OpenError> {
+        if !options.home.is_absolute() {
+            return Err(OpenError::Other("home 要写绝对路径".into()));
+        }
+        let (lock, id) = lock_data_dir(&mut options)?;
+        let fail = |e: rusqlite::Error| OpenError::Other(format!("打不开账本：{e}"));
+        let core = Core::new(options, id).map_err(fail)?;
+        core.recover().map_err(fail)?;
+        Ok(Self {
+            core,
+            lock,
+            last_purge: AtomicU64::new(0),
+        })
+    }
+
+    #[cfg(test)]
+    pub fn core(&self) -> &Core {
+        &self.core
+    }
+
+    pub fn options(&self) -> &SystemOptions {
+        &self.core.options
+    }
+
+    /// 常驻进程每秒调用一次：发出到期的定时事件，每小时清理一次过期内容。
+    pub fn tick(&self) -> CommandResult<()> {
+        self.core.tick()?;
+        let hour = (self.core.now() / 3_600_000) as u64;
+        if self.last_purge.swap(hour, Ordering::Relaxed) != hour {
+            self.core.purge()?;
+        }
+        Ok(())
+    }
+
+    /// 等后台的运行都结束。退出前要调用。
+    pub fn wait_idle(&self) {
+        self.core.wait_idle();
+    }
+
+    /// 不再接受常驻进程转来的命令，等已经开始的都做完。
+    pub fn close(&self) {
+        self.core.close();
+        self.core.wait_idle();
+    }
+
+    /// 开始处理一个转来的命令；拿着返回值期间，退出会等它。正在退出时返回 None。
+    pub(crate) fn begin(&self) -> Option<crate::core::Busy> {
+        self.core.begin()
+    }
+
+    /// 准备退出：不再接受命令，待批准的请求作废，再等其他运行和命令结束。
+    pub fn shut_down(&self) {
+        self.core.close();
+        self.core.stop_answering();
+        self.core.wait_idle();
+    }
+
+    pub fn execute(&self, command: Command) -> CommandResult {
+        if !command.is_change() {
+            return self.perform(command, 0);
+        }
+        let c = &*self.core;
+        let mut body = to_value(&command);
+        if let Some(p) = body.get_mut("package") {
+            // 源码另存在版本表里
+            let id = p["manifest"]["id"].as_str().unwrap_or_default();
+            *p = json!({"id": clip(id, 100), "version": p["manifest"]["version"]});
+        }
+        let id = c.append(NewRecord::new(RecordType::Command, body))?;
+        let r = self.perform(command, id);
+        let body = match &r {
+            Ok(_) => json!({"status": "succeeded"}),
+            Err(e) => json!({"status": "failed", "error": clip(&e.message, 1000)}),
+        };
+        c.append(NewRecord::new(RecordType::CommandResult, body).parent(id))?;
+        r
+    }
+
+    /// `parent`：命令自己的记录。
+    fn perform(&self, command: Command, parent: i64) -> CommandResult {
+        let c = &*self.core;
+        Ok(match command {
+            Command::Check { package } => {
+                let r = c.check(&package, &|| c.closing_reason())?;
+                Response::Checked(CheckResult {
+                    examples: r.examples,
+                })
+            }
+            Command::Install { package } => Response::Installed(c.install(*package)?),
+            Command::Permissions { app } => Response::Permissions(c.permissions(&app)?.0),
+            Command::ConfirmPermissions { app, digest } => {
+                c.confirm_permissions(&app, &digest)?;
+                Response::App(c.app_info(c.known(&app)?)?)
+            }
+            Command::Preview { app } => Response::Plan(c.preview_app(&app, parent)?),
+            Command::ConfirmPlan { plan } => Response::Executed(c.confirm_plan(plan, parent)?),
+            Command::DiscardPending { app, version } => {
+                c.discard(&app, version)?;
+                Response::Done
+            }
+            Command::Settings { app } => Response::Settings(c.settings(&app)?),
+            Command::SetSettings { app, values } => {
+                c.set_settings(&app, values)?;
+                Response::App(c.app_info(c.known(&app)?)?)
+            }
+            Command::Enable { app } => {
+                c.enable(&app)?;
+                Response::App(c.app_info(c.known(&app)?)?)
+            }
+            Command::Disable { app } => {
+                c.known(&app)?;
+                c.update_app(&app, |_, a| {
+                    a.enabled = false;
+                    c.count_stop(&app);
+                    Ok(())
+                })?;
+                Response::App(c.app_info(c.known(&app)?)?)
+            }
+            Command::Trigger { app } => Response::Triggered(Box::new(c.trigger(&app, parent)?)),
+            Command::UndoRun { run } => Response::Executed(c.undo(run, None, parent)?),
+            Command::UndoRequest { request } => {
+                let r = c
+                    .store
+                    .record(request)?
+                    .filter(|r| r.kind == RecordType::Request)
+                    .ok_or(not_found("没有这个请求"))?;
+                let run = r.run_id.unwrap_or_default();
+                Response::Executed(c.undo(run, Some(request), parent)?)
+            }
+            Command::Timeline {
+                app,
+                before,
+                limit,
+                attention_first,
+            } => Response::Timeline(c.timeline(
+                app.as_deref(),
+                before,
+                limit.clamp(1, 500),
+                attention_first,
+            )?),
+            Command::Run { run } => {
+                let d = c.run_detail(run)?.ok_or(not_found("没有这次运行"))?;
+                Response::Run(Box::new(d))
+            }
+            Command::Rules {} => Response::Rules(list_rules(&c.store)?),
+            Command::AddRule { rule } => {
+                rule.validate().map_err(invalid)?;
+                let notice = c.rule_notice(&rule)?;
+                let id = c.store.tx(|tx| {
+                    tx.execute(
+                        "INSERT INTO rules(body) VALUES(?1)",
+                        [to_value(&rule).to_string()],
+                    )?;
+                    Ok(tx.last_insert_rowid())
+                })?;
+                Response::RuleAdded {
+                    notice,
+                    rule: Rule { id, spec: rule },
+                }
+            }
+            Command::RemoveRule { id } => {
+                let n = c
+                    .store
+                    .tx(|tx| tx.execute("DELETE FROM rules WHERE id = ?1", [id]))?;
+                if n == 0 {
+                    return Err(not_found("没有这条规则"));
+                }
+                Response::Done
+            }
+            Command::Approvals {} => Response::Approvals(c.pending_approvals()),
+            Command::Answer {
+                id,
+                digest,
+                allow,
+                note,
+            } => {
+                c.answer(id, &digest, allow, note)?;
+                Response::Done
+            }
+            Command::LlmConfig {} => Response::LlmConfig {
+                is_default: c.config::<Value>(LLM_KEY)?.is_none(),
+                config: c.llm_config()?,
+            },
+            Command::SetLlmConfig { config } => {
+                if config.as_ref().is_some_and(|c| c.command.is_empty()) {
+                    return Err(invalid("命令不能为空"));
+                }
+                c.set_config(LLM_KEY, config.as_ref().map(to_value))?;
+                Response::Done
+            }
+            Command::Apps {} => Response::Apps(
+                c.apps()?
+                    .into_iter()
+                    .map(|a| c.app_info(a))
+                    .collect::<CommandResult<_>>()?,
+            ),
+            Command::Versions { app } => Response::Versions(c.versions(&app)?),
+            Command::Rollback { app, version } => {
+                c.rollback(&app, version)?;
+                Response::App(c.app_info(c.known(&app)?)?)
+            }
+            Command::Problems {} => Response::Problems(c.problems()?),
+            Command::Records {
+                after,
+                limit,
+                contents,
+            } => {
+                let mut v = c.store.records(
+                    "id > ?1 ORDER BY id LIMIT ?2",
+                    params![after, limit.min(10_000) as i64],
+                )?;
+                if contents {
+                    for r in &mut v {
+                        // 已清理的保留引用
+                        if let Ok(b) = c.store.resolve(r, "") {
+                            r.body = b;
+                            r.refs.clear();
+                        }
+                    }
+                }
+                Response::Records(v)
+            }
+            Command::DeleteHistory { before } => Response::HistoryDeleted {
+                records: c.store.delete_history(c.now(), before, parent)?,
+            },
+            Command::Types {} => Response::Types {
+                typescript: codegen::typescript(),
+                json_schema: codegen::json_schema(),
+            },
+        })
+    }
+}
+
+/// 检查应用包的结果。
+pub(crate) struct Checked {
+    /// 去掉类型的代码
+    pub code: String,
+    pub examples: Vec<ExampleResult>,
+}
+
+impl Core {
+    pub(crate) fn known(&self, app: &str) -> CommandResult<AppRow> {
+        self.app(app)?
+            .ok_or_else(|| not_found(format!("没有安装应用 {app}")))
+    }
+
+    /// 添加规则时要让用户知道的：内容会发给谁，规则现在有没有用。
+    fn rule_notice(&self, rule: &RuleSpec) -> CommandResult<Option<String>> {
+        let mut out: Vec<String> = rule.notice().into_iter().collect();
+        if let Some(app) = &rule.app
+            && self.app(app)?.is_none()
+        {
+            out.push(format!("没有安装应用 {app}，这条规则现在不起作用"));
+        }
+        if let Some(c) = &rule.capability
+            && !capability::CAPABILITIES.iter().any(|k| covers(c, k.name))
+            && !self.apps()?.iter().any(|a| {
+                let config = a.active.as_ref().or(a.pending.as_ref().map(|p| &p.config));
+                config
+                    .and_then(|x| self.load_with(&a.app, x, true).ok())
+                    .is_some_and(|l| l.manifest.provides.keys().any(|k| covers(c, k)))
+            })
+        {
+            out.push(format!("现在没有应用实现 {c}，这条规则不起作用"));
+        }
+        Ok((!out.is_empty()).then(|| out.join("；")))
+    }
+
+    /// 检查应用包：清单、语法，都没有问题再跑例子。`stop` 要求停下时杀掉正在做的，返回错误。
+    pub(crate) fn check(&self, p: &Package, stop: Stop) -> CommandResult<Checked> {
+        p.validate().map_err(invalid)?;
+        let actors = p.manifest.actors();
+        if p.sources.keys().ne(actors.iter()) {
+            return Err(invalid(format!(
+                "源码要正好包含这些 actor：{}",
+                actors.join("、")
+            )));
+        }
+        let helper = self.options.helper.as_ref();
+        let limits = self.sandbox_limits();
+        let mut code = BTreeMap::new();
+        for (name, source) in &p.sources {
+            let js = sandbox::strip_types(helper, name, source, &limits, stop).map_err(invalid)?;
+            code.insert(name.clone(), js);
+        }
+        let code = code.remove(&actors[0]).unwrap_or_default();
+        let examples = self.try_examples(p, &code, stop);
+        // 例子可能没有跑完
+        if let Some(reason) = stop() {
+            return Err(not_ready(reason));
+        }
+        Ok(Checked { code, examples })
+    }
+
+    /// 用应用包里的例子跑一遍代码。
+    pub(crate) fn try_examples(&self, p: &Package, code: &str, stop: Stop) -> Vec<ExampleResult> {
+        run_examples(
+            p,
+            code,
+            self.options.helper.as_ref(),
+            &self.sandbox_limits(),
+            self.limits().run_time.min(Duration::from_secs(10)),
+            stop,
+        )
+    }
+
+    fn install(&self, p: Package) -> CommandResult<InstallResult> {
+        let checked = self.check(&p, &|| self.closing_reason())?;
+        self.install_checked(p, checked)
+    }
+
+    /// 成为待启用版本；不确认任何东西。
+    pub(crate) fn install_checked(&self, p: Package, c: Checked) -> CommandResult<InstallResult> {
+        let (code, examples) = (c.code, c.examples);
+        if let Some(bad) = examples.iter().find(|e| !e.problems.is_empty()) {
+            return Err(invalid(format!(
+                "例子“{}”不通过：{}",
+                bad.name,
+                bad.problems.join("；")
+            )));
+        }
+        let m = &p.manifest;
+        let id = m.id.clone();
+        // 每种能力同一时间只由一个应用实现
+        self.check_providers(&id, m.provides.keys())?;
+        match self.package(&id, m.version)? {
+            Some((old, _)) if old == p => {}
+            Some(_) => {
+                return Err(invalid(format!(
+                    "版本 {} 已安装过且内容不同，修改后要把 version 加 1",
+                    m.version
+                )));
+            }
+            None => {
+                let latest: Option<u32> = self.store.tx(|tx| {
+                    tx.query_row(
+                        "SELECT MAX(version) FROM versions WHERE app = ?1",
+                        [&id],
+                        |r| r.get(0),
+                    )
+                })?;
+                if let Some(l) = latest.filter(|l| *l > m.version) {
+                    return Err(invalid(format!("已有更新的版本 {l}；要用旧版本请回退")));
+                }
+                self.store.tx(|tx| {
+                    tx.execute(
+                        "INSERT INTO versions(app, version, time, package, code) VALUES(?1, ?2, ?3, ?4, ?5)",
+                        params![id, m.version, self.now(), to_value(&p).to_string(), code],
+                    )
+                })?;
+            }
+        }
+        let version = m.version;
+        self.update_app(&id, |_, a| {
+            let old = a.pending.as_ref().map(|p| &p.config).or(a.active.as_ref());
+            let config = Config {
+                version,
+                settings: m.carry_settings(&old.map(|c| c.settings.clone()).unwrap_or_default()),
+            };
+            a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
+                config,
+                confirmed: None,
+            });
+            Ok(())
+        })?;
+        Ok(InstallResult {
+            examples,
+            review: self.permissions(&id)?.0,
+        })
+    }
+
+    pub(crate) fn check_providers<'a>(
+        &self,
+        app: &str,
+        provides: impl Iterator<Item = &'a String>,
+    ) -> CommandResult<()> {
+        let provides: Vec<_> = provides.collect();
+        for a in self.apps()?.iter().filter(|a| a.app != app) {
+            let Some(o) = a.active.as_ref().and_then(|c| self.load(&a.app, c).ok()) else {
+                continue;
+            };
+            if let Some(c) = provides
+                .iter()
+                .find(|c| o.manifest.provides.contains_key(**c))
+            {
+                return Err(invalid(format!(
+                    "能力 {c} 已由应用 {} 实现",
+                    o.manifest.name
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// 待启用的配置，没有则为正在用的。
+    pub(crate) fn target(&self, a: &AppRow) -> CommandResult<(Config, bool)> {
+        match (&a.pending, &a.active) {
+            (Some(p), _) => Ok((p.config.clone(), true)),
+            (None, Some(c)) => Ok((c.clone(), false)),
+            _ => Err(not_ready("没有可用的版本，请重新安装")),
+        }
+    }
+
+    fn permissions(&self, app: &str) -> CommandResult<(crate::review::PermissionReview, AppRow)> {
+        let a = self.known(app)?;
+        let (config, _) = self.target(&a)?;
+        let confirmed = a.pending.as_ref().and_then(|p| p.confirmed.clone());
+        let review = self
+            .review(app, &config, confirmed.as_deref())
+            .map_err(invalid)?;
+        Ok((review, a))
+    }
+
+    fn confirm_permissions(&self, app: &str, digest: &str) -> CommandResult<()> {
+        let (review, _) = self.permissions(app)?;
+        if !review.missing_settings.is_empty() {
+            return Err(missing(&review.missing_settings));
+        }
+        if review.digest != digest {
+            return Err(err(
+                CommandErrorCode::Stale,
+                "权限和你看到的不一样了，请重新查看",
+            ));
+        }
+        self.update_app(app, |_, a| {
+            if let Some(p) = &mut a.pending {
+                p.confirmed = Some(digest.into());
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// 可以预演或执行的配置：设置填好了，权限确认过了。
+    fn ready(&self, app: &str) -> CommandResult<(Arc<LoadedApp>, bool)> {
+        let (review, a) = self.permissions(app)?;
+        if !review.missing_settings.is_empty() {
+            return Err(missing(&review.missing_settings));
+        }
+        if review.needs_confirmation {
+            return Err(not_ready(
+                "还没有确认权限，或确认之后又有了新的风险，请再看一遍",
+            ));
+        }
+        let (config, pending) = self.target(&a)?;
+        Ok((self.load(app, &config).map_err(invalid)?, pending))
+    }
+
+    fn preview_app(&self, app: &str, parent: i64) -> CommandResult<Plan> {
+        let (loaded, enables) = self.ready(app)?;
+        self.check_providers(app, loaded.manifest.provides.keys())?;
+        if let Some(r) = self.wrote_too_much(app)? {
+            return Err(not_ready(r));
+        }
+        let collector = Arc::new(Collector::default());
+        // 只提供能力、没有 trigger 的应用没什么可预演的
+        let (run_id, result) = if loaded.manifest.triggers.is_empty() {
+            let body = Self::start_body(&loaded, RunKind::Preview);
+            let id = self.append(NewRecord::new(RecordType::RunStart, body).parent(parent))?;
+            self.end_run(id, &Ok(Value::Null), String::new())?;
+            (id, Ok(Value::Null))
+        } else {
+            let chain = self.new_chain();
+            let stops = self.stops(app);
+            let Ok(_guard) = self.locks.acquire(&loaded.actor_id(), chain) else {
+                return Err(not_ready("应用正忙"));
+            };
+            let done = self.run_actor(RunStart {
+                app: loaded.clone(),
+                kind: RunKind::Preview,
+                message: self.preview_message(&loaded),
+                parent,
+                chain,
+                depth: 0,
+                preview: Some(collector.clone()),
+                stops,
+            })?;
+            (done.id, done.result)
+        };
+        let mut plan = Plan {
+            id: 0,
+            app: app.into(),
+            config: loaded.config.clone(),
+            run_id,
+            starts: vec![],
+            items: std::mem::take(&mut collector.items.lock().unwrap()),
+            problems: std::mem::take(&mut collector.problems.lock().unwrap()),
+            app_says: result
+                .as_ref()
+                .ok()
+                .and_then(|v| v.as_str().map(|s| clip(s, 1000))),
+            error: result.err(),
+            enables,
+        };
+        for i in plan.items.iter().filter(|i| i.capability == "event.emit") {
+            let event = i.args["type"].as_str().unwrap_or_default();
+            plan.starts.extend(self.subscribers(event)?);
+        }
+        plan.starts.sort();
+        plan.starts.dedup();
+        plan.id = self.store.tx(|tx| {
+            // 新计划取代旧的
+            tx.execute(
+                "DELETE FROM plans WHERE app = ?1 AND status <> 'executing'",
+                [app],
+            )?;
+            tx.execute(
+                "INSERT INTO plans(app, status, body) VALUES(?1, ?2, ?3)",
+                params![
+                    app,
+                    if plan.error.is_some() {
+                        "failed"
+                    } else {
+                        "ready"
+                    },
+                    to_value(&plan).to_string()
+                ],
+            )?;
+            Ok(tx.last_insert_rowid())
+        })?;
+        Ok(plan)
+    }
+
+    /// 预演时交给 actor 的消息：像它的第一个 trigger 刚发生一样。
+    fn preview_message(&self, a: &LoadedApp) -> Message {
+        let timer = a.manifest.triggers.iter().any(|t| t.event == "timer");
+        let now = self.now();
+        let (event_type, payload, source) = if timer {
+            let p = json!({"scheduled_ms": now, "actual_ms": now, "missed": 0});
+            ("timer", p, "time/main")
+        } else {
+            ("manual", json!({"app": a.id()}), "manual/main")
+        };
+        Message::Event {
+            event_type: event_type.into(),
+            payload,
+            source: source.into(),
+        }
+    }
+
+    fn confirm_plan(&self, id: i64, parent: i64) -> CommandResult<ExecutionResult> {
+        let row: Option<(String, String)> = self.store.tx(|tx| {
+            tx.query_row("SELECT status, body FROM plans WHERE id = ?1", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()
+        })?;
+        let (status, body) = row.ok_or(not_found("没有这份计划，或它已被更新的预演取代"))?;
+        match status.as_str() {
+            "ready" => {}
+            "failed" => return Err(not_ready("这次预演失败了，请解决后重新预演")),
+            "interrupted" => return Err(not_ready("这份计划上次执行到一半中断了，请重新预演")),
+            _ => return Err(not_ready("这份计划已经执行过了")),
+        }
+        let plan: Plan = json_column(&body)?;
+        // 在看应用状态之前记下，执行中途停用就不再继续
+        let stops = self.stops(&plan.app);
+        let (loaded, enables) = self.ready(&plan.app)?;
+        if loaded.config != plan.config || enables != plan.enables {
+            return Err(err(
+                CommandErrorCode::Stale,
+                "预演之后版本或设置变了，请重新预演",
+            ));
+        }
+        if !enables && !self.is_enabled(&plan.app) {
+            return Err(not_ready("应用已停用，请先启用"));
+        }
+        self.check_providers(&plan.app, loaded.manifest.provides.keys())?;
+        let chain = self.new_chain();
+        let Ok(_guard) = self.locks.acquire(&loaded.actor_id(), chain) else {
+            return Err(not_ready("应用正忙"));
+        };
+        let claimed = self.store.tx(|tx| {
+            tx.execute(
+                "UPDATE plans SET status = 'executing' WHERE id = ?1 AND status = 'ready'",
+                [id],
+            )
+        })?;
+        if claimed == 0 {
+            return Err(not_ready("这份计划已经执行过了"));
+        }
+        let mut body = Self::start_body(&loaded, RunKind::Plan);
+        body["plan"] = json!(id);
+        body["preview_run"] = json!(plan.run_id);
+        let run_id = self.append(NewRecord::new(RecordType::RunStart, body).parent(parent))?;
+        let mut result = ExecutionResult {
+            run_id,
+            done: vec![],
+            skipped: vec![],
+            removed_dirs: vec![],
+            enabled: true,
+        };
+        for item in &plan.items {
+            let r = if self.stops(&plan.app) == stops {
+                self.execute_plan_item(run_id, &loaded, item, stops)
+            } else {
+                Err(RequestError::new(ErrorCode::Denied, "执行中途应用被停用"))
+            };
+            match r {
+                Ok(_) => result.done.push(item.preview.summary.clone()),
+                Err(e) => result.skipped.push(ItemProblem {
+                    summary: item.preview.summary.clone(),
+                    reason: e.message,
+                }),
+            }
+        }
+        self.end_run(run_id, &Ok(Value::Null), String::new())?;
+        self.store
+            .tx(|tx| tx.execute("UPDATE plans SET status = 'done' WHERE id = ?1", [id]))?;
+        if enables {
+            self.activate(&plan.app, &loaded, Some(stops))?;
+        }
+        result.enabled = self.is_enabled(&plan.app);
+        Ok(result)
+    }
+
+    fn execute_plan_item(
+        &self,
+        run_id: i64,
+        main: &LoadedApp,
+        item: &PlanItem,
+        stops: u64,
+    ) -> RequestResult {
+        if item.app_id == main.id() {
+            return self.execute_item(run_id, main, item, stops);
+        }
+        let stops = self.stops(&item.app_id);
+        // 预演时由别的应用代做的部分，用它自己的权限
+        let app = self
+            .load_enabled(&item.app_id)
+            .filter(|a| a.config.version == item.app_version)
+            .ok_or(RequestError::new(
+                ErrorCode::Changed,
+                format!("应用 {} 已停用或换了版本", item.app_id),
+            ))?;
+        self.execute_item(run_id, &app, item, stops)
+    }
+
+    /// 待启用的配置成为正在用的。`stops`：和记下的不同说明期间被停用过，就不启用。
+    fn activate(&self, app: &str, loaded: &LoadedApp, stops: Option<u64>) -> CommandResult<()> {
+        self.update_app(app, |tx, a| {
+            if stops.is_some_and(|s| s != self.stops(app)) {
+                return Ok(());
+            }
+            let was_running = a.enabled && a.paused.is_none();
+            a.active = Some(loaded.config.clone());
+            a.pending = None;
+            a.enabled = true;
+            a.paused = None;
+            a.failures = 0;
+            a.last_error = None;
+            tx.execute(
+                "INSERT OR IGNORE INTO used_versions(app, version) VALUES(?1, ?2)",
+                params![app, loaded.config.version],
+            )?;
+            self.reset_timers(tx, app, &loaded.manifest.triggers, was_running)
+        })?;
+        Ok(())
+    }
+
+    fn discard(&self, app: &str, version: Option<u32>) -> CommandResult<()> {
+        let a = self.known(app)?;
+        let Some(pending) = &a.pending else {
+            return Err(not_ready("没有待启用的版本"));
+        };
+        if version.is_some_and(|v| v != pending.config.version) {
+            return Err(err(
+                CommandErrorCode::Stale,
+                format!(
+                    "待启用的已经换成版本 {}，没有放弃它，请刷新后重新看",
+                    pending.config.version
+                ),
+            ));
+        }
+        if a.active.is_none() {
+            self.store
+                .tx(|tx| tx.execute("DELETE FROM apps WHERE app = ?1", [app]))?;
+        } else {
+            self.update_app(app, |_, a| {
+                a.pending = None;
+                Ok(())
+            })?;
+        }
+        self.store.tx(|tx| {
+            tx.execute(
+                "DELETE FROM plans WHERE app = ?1 AND status <> 'executing'",
+                [app],
+            )
+        })?;
+        Ok(())
+    }
+
+    fn settings(&self, app: &str) -> CommandResult<Vec<SettingInfo>> {
+        let a = self.known(app)?;
+        let (config, _) = self.target(&a)?;
+        let (p, _) = self
+            .package(app, config.version)?
+            .ok_or(not_found("没有这个版本"))?;
+        Ok(p.manifest
+            .settings
+            .into_iter()
+            .map(|(key, spec)| SettingInfo {
+                value: config.settings.get(&key).cloned(),
+                active_value: a
+                    .active
+                    .as_ref()
+                    .and_then(|c| c.settings.get(&key).cloned()),
+                key,
+                spec,
+            })
+            .collect())
+    }
+
+    fn set_settings(&self, app: &str, values: BTreeMap<String, String>) -> CommandResult<()> {
+        let a = self.known(app)?;
+        let (mut config, _) = self.target(&a)?;
+        let (p, _) = self
+            .package(app, config.version)?
+            .ok_or(not_found("没有这个版本"))?;
+        for (k, v) in values {
+            let spec = p
+                .manifest
+                .settings
+                .get(&k)
+                .ok_or_else(|| invalid(format!("没有设置 {k}")))?;
+            check_setting(&k, spec, &v).map_err(invalid)?;
+            if v.is_empty() {
+                config.settings.remove(&k);
+            } else {
+                config.settings.insert(k, v);
+            }
+        }
+        p.manifest
+            .effective_permissions(&config.settings, true)
+            .map_err(invalid)?;
+        self.update_app(app, |_, a| {
+            let confirmed = a.pending.as_ref().and_then(|p| p.confirmed.clone());
+            a.pending =
+                (a.active.as_ref() != Some(&config)).then_some(Pending { config, confirmed });
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    fn enable(&self, app: &str) -> CommandResult<()> {
+        let a = self.known(app)?;
+        let Some(config) = &a.active else {
+            return Err(not_ready("还没有启用过：先确认权限、预演，再确认计划"));
+        };
+        if a.enabled && a.paused.is_none() {
+            return Ok(());
+        }
+        let loaded = self.load(app, config).map_err(invalid)?;
+        self.check_providers(app, loaded.manifest.provides.keys())?;
+        self.update_app(app, |tx, a| {
+            a.enabled = true;
+            a.paused = None;
+            a.failures = 0;
+            // 停用期间的定时不算错过
+            self.reset_timers(tx, app, &loaded.manifest.triggers, false)
+        })?;
+        Ok(())
+    }
+
+    fn trigger(&self, app: &str, parent: i64) -> CommandResult<crate::timeline::RunDetail> {
+        let a = self.known(app)?;
+        if !self.is_enabled(app) {
+            return Err(not_ready(match a.paused {
+                Some(r) => format!("应用已暂停（{r}），请先启用"),
+                None => "应用没有启用".into(),
+            }));
+        }
+        if let Some(l) = self.load_enabled(app)
+            && l.manifest.triggers.is_empty()
+        {
+            return Err(not_ready("这个应用只处理其他应用的请求，不能手动触发"));
+        }
+        let event = Event {
+            event_type: "manual".into(),
+            payload: to_value(&ManualEvent { app: app.into() }),
+            source: "manual/main".into(),
+            target: Some(app.into()),
+        };
+        let published = self.publish(event, Some(parent), 0)?;
+        // 只等这一次运行，不等它引起的其他应用
+        for done in published.done {
+            let _ = done.recv();
+        }
+        for r in self
+            .store
+            .records("parent_id = ?1 ORDER BY id", [published.id])?
+        {
+            match r.kind {
+                RecordType::RunStart => {
+                    return self.run_detail(r.id)?.ok_or(not_found("没有这次运行"));
+                }
+                RecordType::Skip => {
+                    let reason = r.body["reason"].as_str().unwrap_or_default();
+                    return Err(not_ready(format!("没有运行：{reason}")));
+                }
+                _ => {}
+            }
+        }
+        Err(err(CommandErrorCode::Internal, "运行没有正常结束"))
+    }
+
+    fn undo(&self, run: i64, only: Option<i64>, parent: i64) -> CommandResult<ExecutionResult> {
+        // 找到最外层的运行：撤销以它为单位
+        let mut start = self
+            .store
+            .record(run)?
+            .filter(|r| r.kind == RecordType::RunStart)
+            .ok_or(not_found("没有这次运行"))?;
+        while start.body["kind"] == json!(RunKind::Request) {
+            let up = start
+                .parent_id
+                .map(|p| self.store.record(p))
+                .transpose()?
+                .flatten();
+            let up = up
+                .and_then(|q| q.run_id)
+                .map(|r| self.store.record(r))
+                .transpose()?;
+            start = up.flatten().ok_or(not_found("引起它的运行已删除"))?;
+        }
+        let app = start.body["app_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let actor = start.body["actor_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let Ok(_guard) = self.locks.acquire(&actor, self.new_chain()) else {
+            return Err(not_ready("应用正忙"));
+        };
+        // 拿到锁之后再看，避免同时撤销两次
+        let all = self.operations(start.id)?;
+        let mut ops: Vec<&Operation> = all
+            .iter()
+            .filter(|o| only.is_none_or(|id| o.request_id == id))
+            .collect();
+        if let Some(o) = ops.iter().find(|o| only.is_some() && o.undone_by.is_some()) {
+            return Err(not_ready(format!("已经撤销过了：{}", o.summary)));
+        }
+        let undone = ops.iter().any(|o| o.undone_by.is_some());
+        ops.retain(|o| o.undoable);
+        if ops.is_empty() {
+            return Err(not_ready(if undone {
+                "已经撤销过了"
+            } else {
+                "没有可以撤销的操作"
+            }));
+        }
+        ops.sort_by_key(|o| std::cmp::Reverse(o.request_id));
+        let mut body = start.body.clone();
+        for k in ["message", "settings", "plan", "preview_run", "depth"] {
+            body.as_object_mut().map(|o| o.shift_remove(k));
+        }
+        body["kind"] = json!(RunKind::Undo);
+        body["undo_of_run"] = json!(start.id);
+        let run_id = self.append(NewRecord::new(RecordType::RunStart, body).parent(parent))?;
+        let mut result = ExecutionResult {
+            run_id,
+            done: vec![],
+            skipped: vec![],
+            removed_dirs: vec![],
+            enabled: self.is_enabled(&app),
+        };
+        for o in ops {
+            match self.undo_one(run_id, o) {
+                Ok((s, _)) => result.done.push(s),
+                Err(e) => result.skipped.push(ItemProblem {
+                    summary: o.summary.clone(),
+                    reason: e.message,
+                }),
+            }
+        }
+        // 这次运行自动新建、现在已空的目录
+        if !result.done.is_empty()
+            && let Some(fs) = &self.fs_actor()
+        {
+            let dirs: Vec<String> = all
+                .iter()
+                .filter(|o| o.changes() && o.capability == "fs.move")
+                .filter_map(|o| o.reply.as_ref()?["created_dirs"].as_array())
+                .flatten()
+                .filter_map(|d| d.as_str().map(str::to_string))
+                .collect();
+            result.removed_dirs = fs.remove_empty_dirs(&dirs);
+        }
+        let summary = json!({"removed_dirs": result.removed_dirs});
+        let body = json!({"status": "succeeded", "result": null, "details": summary});
+        self.append(
+            NewRecord::new(RecordType::RunEnd, body)
+                .run(run_id)
+                .parent(run_id),
+        )?;
+        Ok(result)
+    }
+
+    fn fs_actor(&self) -> Option<FsActor> {
+        let meta = self.options.data_dir.metadata().ok()?;
+        Some(FsActor {
+            home: self.options.home.clone(),
+            data_dir: (meta.dev(), meta.ino()),
+        })
+    }
+
+    fn undo_one(&self, run_id: i64, o: &Operation) -> RequestResult<(String, Value)> {
+        let spec = capability::find(&o.capability).ok_or(RequestError::failed("没有这种能力"))?;
+        let actor = self
+            .builtin(spec.actor)
+            .ok_or(RequestError::failed("没有这个 actor"))?;
+        let body = json!({
+            "app_id": o.app_id,
+            "actor_id": actor.id(),
+            "capability": o.capability,
+            "args": self
+                .store
+                .record(o.request_id)
+                .ok()
+                .flatten()
+                .and_then(|r| self.store.resolve(&r, "/args").ok()),
+            "undo_of": o.request_id,
+        });
+        let id = self
+            .append(
+                NewRecord::new(RecordType::Request, body)
+                    .run(run_id)
+                    .parent(o.request_id),
+            )
+            .map_err(RequestError::failed)?;
+        let approve = |_: Vec<_>| Ok(());
+        let cx = Cx {
+            core: self,
+            app_id: &o.app_id,
+            request_id: id,
+            depth: 0,
+            overlay: None,
+            approve: &approve,
+        };
+        let r = self
+            .store
+            .record(o.start.unwrap_or_default())
+            .map_err(RequestError::failed)
+            .and_then(|r| r.ok_or(RequestError::failed("没有“开始”记录")))
+            .and_then(|r| self.store.resolve(&r, "/data"))
+            .map_err(|e| {
+                let m = format!("撤销所需的信息读不出，不能撤销：{}", e.message);
+                RequestError::new(e.code, m)
+            })
+            .and_then(|data| actor.preview_undo(&cx, &o.capability, &data))
+            .and_then(|p| {
+                let d = Decision::new(true, BasisKind::UserCommand, None, "用户要求撤销");
+                self.record_decision(run_id, id, &d, &p)?;
+                self.record_start(run_id, id, &o.capability, &p)?;
+                let v = actor.execute_undo(&cx, &o.capability, &p)?;
+                self.fault_point("after_undo");
+                Ok((p.summary, v))
+            });
+        let reply = match &r {
+            Ok((_, v)) => Reply::Ok(v.clone()),
+            Err(e) => Reply::Error(e.clone()),
+        };
+        self.append(
+            NewRecord::new(RecordType::Reply, json!({"reply": reply}))
+                .run(run_id)
+                .request(id),
+        )
+        .map_err(RequestError::failed)?;
+        r
+    }
+
+    fn app_info(&self, a: AppRow) -> CommandResult<AppInfo> {
+        let config = a.pending.as_ref().map(|p| &p.config).or(a.active.as_ref());
+        let manifest =
+            |c: Option<&Config>| Some(self.package(&a.app, c?.version).ok()??.0.manifest);
+        let (name, description) =
+            manifest(config).map_or((a.app.clone(), String::new()), |m| (m.name, m.description));
+        let triggers = manifest(a.active.as_ref().or(config)).map_or(vec![], |m| m.triggers);
+        let next_run = match a.enabled && a.paused.is_none() {
+            true => self.next_run(&a.app, &triggers)?,
+            false => None,
+        };
+        let next_step = match &a.pending {
+            None => None,
+            Some(p) => {
+                let r = self
+                    .review(&a.app, &p.config, p.confirmed.as_deref())
+                    .map_err(invalid)?;
+                let planned: Option<String> = self.store.tx(|tx| {
+                    tx.query_row(
+                        "SELECT body FROM plans WHERE app = ?1 AND status = 'ready' ORDER BY id DESC",
+                        [&a.app],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                })?;
+                let planned = planned
+                    .and_then(|t| serde_json::from_str::<Plan>(&t).ok())
+                    .is_some_and(|x| x.config == p.config);
+                Some(if !r.missing_settings.is_empty() {
+                    NextStep::FillSettings
+                } else if r.needs_confirmation {
+                    NextStep::ConfirmPermissions
+                } else if planned {
+                    NextStep::ConfirmPlan
+                } else {
+                    NextStep::Preview
+                })
+            }
+        };
+        Ok(AppInfo {
+            name,
+            description,
+            triggers: triggers.iter().map(trigger_text).collect(),
+            next_run,
+            status: if a.active.is_none() {
+                AppStatus::NotEnabledYet
+            } else if a.paused.is_some() {
+                AppStatus::Paused
+            } else if a.enabled {
+                AppStatus::Enabled
+            } else {
+                AppStatus::Disabled
+            },
+            paused_reason: a.paused,
+            active: a.active,
+            pending: a.pending.map(|p| p.config),
+            failures: a.failures,
+            last_error: a.last_error,
+            next_step,
+            app: a.app,
+        })
+    }
+
+    fn versions(&self, app: &str) -> CommandResult<Vec<VersionInfo>> {
+        let a = self.known(app)?;
+        let rows: Vec<(u32, i64, String)> = self.store.tx(|tx| {
+            tx.prepare(
+                "SELECT version, time, package FROM versions WHERE app = ?1 ORDER BY version DESC",
+            )?
+            .query_map([app], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect()
+        })?;
+        rows.into_iter()
+            .map(|(version, installed_at, package)| {
+                let p: Package = json_column(&package)?;
+                Ok(VersionInfo {
+                    version,
+                    installed_at,
+                    active: a.active.as_ref().is_some_and(|c| c.version == version),
+                    pending: a
+                        .pending
+                        .as_ref()
+                        .is_some_and(|c| c.config.version == version),
+                    manifest: p.manifest,
+                })
+            })
+            .collect()
+    }
+
+    fn rollback(&self, app: &str, version: u32) -> CommandResult<()> {
+        let a = self.known(app)?;
+        let active = a.active.ok_or(not_ready("还没有启用过任何版本"))?;
+        let (p, _) = self
+            .package(app, version)?
+            .ok_or(not_found(format!("没有版本 {version}")))?;
+        let config = Config {
+            version,
+            settings: p.manifest.carry_settings(&active.settings),
+        };
+        if config == active {
+            return Err(not_ready("正在用的就是这个版本"));
+        }
+        let review = self.review(app, &config, None).map_err(invalid)?;
+        // 只有确实启用过的版本才能跳过预演
+        let used: bool = self.store.tx(|tx| {
+            tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM used_versions WHERE app = ?1 AND version = ?2)",
+                params![app, version],
+                |r| r.get(0),
+            )
+        })?;
+        if used && !review.needs_confirmation && review.missing_settings.is_empty() && a.enabled {
+            let loaded = self.load(app, &config).map_err(invalid)?;
+            return self.activate(app, &loaded, None);
+        }
+        self.update_app(app, |_, a| {
+            a.pending = Some(Pending {
+                config,
+                confirmed: None,
+            });
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    fn problems(&self) -> CommandResult<Vec<Problem>> {
+        let mut out = vec![];
+        for a in self.apps()? {
+            if let Some(r) = &a.paused {
+                out.push(Problem {
+                    app: a.app.clone(),
+                    text: format!("已暂停：{r}"),
+                    run_id: None,
+                });
+            }
+            if a.failures > 0 {
+                let e = a.last_error.as_deref().unwrap_or_default();
+                let e = e.lines().next().unwrap_or_default();
+                out.push(Problem {
+                    app: a.app.clone(),
+                    text: format!("连续失败 {} 次，最近一次：{e}", a.failures),
+                    run_id: None,
+                });
+            }
+        }
+        let week = self.now() - 7 * 86_400_000;
+        for r in self.store.records(
+            &format!(
+                "type = 'reconcile' AND time >= ?1 AND {} = 'unknown' ORDER BY id",
+                field("records", "$.status")
+            ),
+            [week],
+        )? {
+            let Some(run) = r.run_id else { continue };
+            for o in self.operations(run)? {
+                if Some(o.request_id) == r.request_id && o.status == OperationStatus::Unknown {
+                    out.push(Problem {
+                        app: o.app_id,
+                        text: format!("核对不出是否已执行：{}", o.summary),
+                        run_id: Some(run),
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn missing(settings: &[String]) -> CommandError {
+    not_ready(format!("先填必填的设置：{}", settings.join("、")))
+}

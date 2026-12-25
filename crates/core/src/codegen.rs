@@ -1,0 +1,333 @@
+//! 由 capability.rs 生成：TypeScript 声明、JSON Schema、docs/capabilities.md 的表格。
+//! 改了能力之后运行 `UPDATE_GENERATED=1 cargo test -p wishledger-core generated` 更新文件。
+
+use std::fmt::Write;
+
+use serde_json::{Value, json};
+
+use crate::{
+    capability::{
+        CAPABILITIES, EVENTS, Effect, OTHER_CAPABILITIES, ScopeKind, for_apps, schema_of,
+    },
+    command::{Command, Response},
+    manifest::{Example, Manifest},
+    types::{ErrorCode, Message},
+};
+
+/// JSON Schema → TypeScript 类型。只处理我们自己用到的写法。
+fn ts(s: &Value, indent: usize) -> String {
+    let pad = "  ".repeat(indent + 1);
+    let Some(o) = s.as_object() else {
+        return "JsonValue".into();
+    };
+    if let Some(c) = o.get("const") {
+        return c.to_string();
+    }
+    if let Some(e) = o.get("enum").and_then(Value::as_array) {
+        return e
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join(" | ");
+    }
+    for k in ["oneOf", "anyOf"] {
+        if let Some(v) = o.get(k).and_then(Value::as_array) {
+            let v: Vec<_> = v.iter().map(|s| ts(s, indent)).collect();
+            return v.join(" | ");
+        }
+    }
+    let one = |t: &str| match t {
+        "string" => "string".to_string(),
+        "integer" | "number" => "number".into(),
+        "boolean" => "boolean".into(),
+        "null" => "null".into(),
+        "array" => {
+            let item = ts(o.get("items").unwrap_or(&Value::Null), indent);
+            if item.contains(" | ") {
+                format!("({item})[]")
+            } else {
+                format!("{item}[]")
+            }
+        }
+        "object" => {
+            let props = o.get("properties").and_then(Value::as_object);
+            let Some(props) = props.filter(|p| !p.is_empty()) else {
+                return match o.get("additionalProperties") {
+                    Some(v) if v.is_object() => format!("Record<string, {}>", ts(v, indent)),
+                    _ => "{}".into(),
+                };
+            };
+            let required = o.get("required").and_then(Value::as_array);
+            let mut out = String::from("{\n");
+            for (k, v) in props {
+                if let Some(d) = v["description"].as_str() {
+                    let _ = writeln!(out, "{pad}/** {} */", d.replace('\n', " "));
+                }
+                let need = required.is_some_and(|r| r.iter().any(|x| x == k));
+                let _ = writeln!(
+                    out,
+                    "{pad}{k}{}: {};",
+                    if need { "" } else { "?" },
+                    ts(v, indent + 1)
+                );
+            }
+            out + &"  ".repeat(indent) + "}"
+        }
+        _ => "JsonValue".into(),
+    };
+    match o.get("type") {
+        Some(Value::String(t)) => one(t),
+        Some(Value::Array(t)) => {
+            let t: Vec<_> = t.iter().filter_map(Value::as_str).map(one).collect();
+            t.join(" | ")
+        }
+        _ => "JsonValue".into(),
+    }
+}
+
+fn scope_text(s: ScopeKind) -> &'static str {
+    match s {
+        ScopeKind::Internal => "只有系统能请求",
+        ScopeKind::None => "无需权限",
+        ScopeKind::Switch => "开 / 关",
+        ScopeKind::OwnData => "只限本应用的数据",
+        ScopeKind::Folders => "目录",
+        ScopeKind::Domains => "域名",
+        ScopeKind::Events => "事件类型",
+    }
+}
+
+/// 应用代码能用的全部东西。
+pub fn typescript() -> String {
+    declarations(&ts(&schema_of::<crate::runs::Context>(), 0))
+}
+
+fn declarations(context: &str) -> String {
+    let mut out = String::from(
+        "// 由 wishledger 生成，不要手改。应用的 actor 只能用这里声明的东西和标准 JavaScript 语法；\n\
+         // 没有文件、网络、时钟（Date.now、new Date()）、随机数（Math.random）、定时器和模块加载。\n\
+         // 请求失败时抛出 RequestError；每个请求都要 await。\n\n\
+         type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };\n\n\
+         interface RequestOptions {\n  /** 为什么要做这个操作，写进账本给用户看 */\n  reason?: string;\n}\n\n",
+    );
+    let _ = writeln!(
+        out,
+        "type ErrorCode = {};\n",
+        ts(&schema_of::<ErrorCode>(), 0)
+    );
+    out.push_str("declare class RequestError extends Error {\n  code: ErrorCode;\n}\n\n");
+    let mut spaces: Vec<&str> = vec![];
+    for c in for_apps() {
+        let signature = |name: &str, indent| {
+            let request = (c.request)();
+            let args = if request["properties"]
+                .as_object()
+                .is_none_or(|p| p.is_empty())
+            {
+                "args?: {}".to_string()
+            } else {
+                format!("args: {}", ts(&request, indent))
+            };
+            let reply = ts(&(c.reply)(), indent);
+            format!("function {name}({args}, options?: RequestOptions): Promise<{reply}>;")
+        };
+        let doc = format!("/** {}。权限：{}。 */", c.description, scope_text(c.scope));
+        match c.name.split_once('.') {
+            None => {
+                let _ = writeln!(out, "{doc}\ndeclare {}\n", signature(c.name, 0));
+            }
+            Some((space, _)) if !spaces.contains(&space) => {
+                spaces.push(space);
+                let _ = writeln!(out, "declare namespace {space} {{");
+                for c in for_apps().filter(|c| c.name.starts_with(&format!("{space}."))) {
+                    let request = (c.request)();
+                    let none = request["properties"]
+                        .as_object()
+                        .is_none_or(|p| p.is_empty());
+                    let args = if none {
+                        "args?: {}".into()
+                    } else {
+                        format!("args: {}", ts(&request, 1))
+                    };
+                    let _ = writeln!(
+                        out,
+                        "  /** {}。权限：{}。 */\n  function {}({args}, options?: RequestOptions): Promise<{}>;",
+                        c.description,
+                        scope_text(c.scope),
+                        &c.name[space.len() + 1..],
+                        ts(&(c.reply)(), 1)
+                    );
+                }
+                out.push_str("}\n\n");
+            }
+            _ => {}
+        }
+    }
+    out.push_str(
+        "/** 请求任意能力，用来请求其他应用实现的能力，如 request(\"expense.add\", {...})。 */\n\
+         declare function request(capability: string, args: JsonValue, options?: RequestOptions): Promise<any>;\n\n\
+         /** 写进这次运行的日志，方便排查。 */\n\
+         declare const console: Record<\"log\" | \"info\" | \"warn\" | \"error\" | \"debug\", (...args: unknown[]) => void>;\n\n",
+    );
+    for e in EVENTS {
+        if let Some(p) = e.payload {
+            let mut name = e.name.to_string();
+            name[..1].make_ascii_uppercase();
+            let _ = writeln!(
+                out,
+                "/** 事件 {} 的内容 */\ntype {name}Payload = {};\n",
+                e.name,
+                ts(&p(), 0)
+            );
+        }
+    }
+    let _ = writeln!(
+        out,
+        "/** 交给 actor 的消息：事件，或其他应用的请求（返回值就是回复）。 */\ntype Message = {};\n",
+        ts(&schema_of::<Message>(), 0)
+    );
+    let _ = writeln!(
+        out,
+        "/** actor 的第二个参数 */\ntype Context = {context};\n",
+    );
+    out.push_str(
+        "/** 写法：export default async function (message: Message, context: Context) { ... }\n \
+         * 处理事件时可以返回一句话，说明做了什么。 */\n\
+         type Actor = (message: Message, context: Context) => Promise<unknown>;\n",
+    );
+    out
+}
+
+pub fn json_schema() -> Value {
+    let capabilities: serde_json::Map<String, Value> = CAPABILITIES
+        .iter()
+        .map(|c| {
+            let v = json!({
+                "description": c.description,
+                "actor": c.actor,
+                "permission": c.permission,
+                "scope": scope_text(c.scope),
+                "undoable": c.undoable,
+                "request": (c.request)(),
+                "reply": (c.reply)(),
+            });
+            (c.name.to_string(), v)
+        })
+        .collect();
+    let events: serde_json::Map<String, Value> = EVENTS
+        .iter()
+        .filter_map(|e| Some((e.name.to_string(), (e.payload?)())))
+        .collect();
+    json!({
+        "note": "由 wishledger 生成，不要手改",
+        "capabilities": capabilities,
+        "events": events,
+        "manifest": schema_of::<Manifest>(),
+        "examples": schema_of::<Vec<Example>>(),
+        "command": schema_of::<Command>(),
+        "response": schema_of::<Response>(),
+    })
+}
+
+/// 用字段的说明拼出表格里的“请求 / 回复”。
+fn fields(schema: &Value) -> String {
+    let Some(p) = schema["properties"].as_object().filter(|p| !p.is_empty()) else {
+        return "无".into();
+    };
+    p.iter()
+        .map(|(k, v)| match v["description"].as_str() {
+            Some(d) => format!("`{k}`：{d}"),
+            None => format!("`{k}`"),
+        })
+        .collect::<Vec<_>>()
+        .join("<br>")
+}
+
+pub fn capabilities_markdown() -> String {
+    let mut out = String::from(
+        "| 能力 | 实现它的 actor | 请求 | 回复 | 权限范围 | 可撤销 | 里程碑 |\n|---|---|---|---|---|---|---|\n",
+    );
+    for c in OTHER_CAPABILITIES {
+        let _ = writeln!(
+            out,
+            "| `{}` | `{}` | {} | {} | {} | {} | {} |",
+            c.name, c.actor, c.request, c.reply, c.scope, c.undoable, c.milestone
+        );
+    }
+    for c in CAPABILITIES {
+        let undo = match (c.effect, c.undoable) {
+            (_, true) => "是",
+            (Effect::ReadOnly, _) => "无需（只读）",
+            _ => "否",
+        };
+        let _ = writeln!(
+            out,
+            "| `{}` | `{}` | {} | {} | {} | {undo} | {} |",
+            c.name,
+            c.actor,
+            fields(&(c.request)()),
+            fields(&(c.reply)()),
+            scope_text(c.scope),
+            c.milestone
+        );
+    }
+    out
+}
+
+pub fn events_markdown() -> String {
+    let mut out =
+        String::from("| 事件类型 | 发出它的 actor | 内容 | 里程碑 |\n|---|---|---|---|\n");
+    for e in EVENTS {
+        let content = e.payload.map_or(e.content.to_string(), |p| fields(&p()));
+        let actor = match e.actor.split_once('（') {
+            Some((a, rest)) => format!("`{a}`（{rest}"),
+            None => format!("`{}`", e.actor),
+        };
+        let _ = writeln!(
+            out,
+            "| `{}` | {actor} | {content} | {} |",
+            e.name, e.milestone
+        );
+    }
+    out
+}
+
+/// 替换文档里 `<!-- 生成:名字 -->` 和 `<!-- /生成 -->` 之间的内容。
+pub fn replace_generated(doc: &str, name: &str, content: &str) -> Option<String> {
+    let open = format!("<!-- 生成:{name} -->\n");
+    let start = doc.find(&open)? + open.len();
+    let end = start + doc[start..].find("<!-- /生成 -->")?;
+    Some(format!("{}{content}{}", &doc[..start], &doc[end..]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// 生成物没有过期。
+    #[test]
+    fn generated_files_are_current() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let doc_path = root.join("docs/capabilities.md");
+        let doc = std::fs::read_to_string(&doc_path).unwrap();
+        let doc = replace_generated(&doc, "能力", &capabilities_markdown()).expect("标记");
+        let doc = replace_generated(&doc, "事件", &events_markdown()).expect("标记");
+        let schema = serde_json::to_string_pretty(&json_schema()).unwrap() + "\n";
+        for (path, want) in [
+            (doc_path, doc),
+            (root.join("apps/wishledger.d.ts"), typescript()),
+            (root.join("apps/schema.json"), schema),
+        ] {
+            if std::env::var_os("UPDATE_GENERATED").is_some() {
+                std::fs::write(&path, &want).unwrap();
+            }
+            let have = std::fs::read_to_string(&path).unwrap_or_default();
+            assert!(
+                have == want,
+                "{} 过期了，运行 UPDATE_GENERATED=1 cargo test -p wishledger-core generated",
+                path.display()
+            );
+        }
+    }
+}

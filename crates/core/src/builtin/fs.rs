@@ -1,0 +1,743 @@
+//! `fs/main`：文件。
+//!
+//! 路径先解析成不含符号链接的实际路径，审批看的是它；执行时从 `/` 逐级用
+//! O_NOFOLLOW 打开，所以批准之后路径上任何一级被换成符号链接都会失败。
+
+use std::{
+    ffi::OsStr,
+    io,
+    os::fd::OwnedFd,
+    path::{Component, Path, PathBuf},
+};
+
+use rustix::{
+    fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, RenameFlags, Stat},
+    io::Errno,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{BuiltinActor, Cx, Reconciled};
+use crate::{
+    capability::{
+        EntryType, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, parse, to_value,
+    },
+    manifest::expand_home,
+    types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
+};
+
+#[derive(Clone)]
+pub struct FsActor {
+    pub home: PathBuf,
+    /// 数据目录的 (设备, inode)：任何经过它的路径都拒绝
+    pub data_dir: (u64, u64),
+}
+
+/// 认出“还是那个文件，而且没被改过”。不含设备号：btrfs、外接盘、网络盘重新挂载后会变。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Fingerprint {
+    ino: u64,
+    size: u64,
+    mtime_ns: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct MoveData {
+    from: String,
+    to: String,
+    /// 目标路径上预计要新建的目录
+    create_dirs: Vec<String>,
+    file: Fingerprint,
+}
+
+fn error(code: ErrorCode, m: impl Into<String>) -> RequestError {
+    RequestError::new(code, m)
+}
+
+pub(super) fn io_error(what: &str, path: &Path, e: Errno) -> RequestError {
+    let p = path.display();
+    match e {
+        Errno::NOENT => error(ErrorCode::NotFound, format!("{what}：{p} 不存在")),
+        Errno::EXIST => error(ErrorCode::AlreadyExists, format!("{what}：{p} 已存在")),
+        Errno::LOOP | Errno::NOTDIR => error(
+            ErrorCode::Changed,
+            format!("{what}：{p} 不是目录，或路径上有一级变成了符号链接"),
+        ),
+        Errno::XDEV => error(
+            ErrorCode::CrossDevice,
+            format!("{what}：{p} 在另一个文件系统上，不支持跨文件系统移动"),
+        ),
+        Errno::INVAL | Errno::NOSYS | Errno::NOTSUP => error(
+            ErrorCode::Unsupported,
+            format!("{what}：{p} 所在的文件系统不支持“不覆盖地移动”"),
+        ),
+        e => error(
+            ErrorCode::Failed,
+            format!("{what}：{p}：{}", io::Error::from(e)),
+        ),
+    }
+}
+
+#[allow(clippy::unnecessary_cast)] // 各平台的字段类型不同
+fn stat_id(s: &Stat) -> (u64, u64) {
+    (s.st_dev as u64, s.st_ino as u64)
+}
+
+#[allow(clippy::unnecessary_cast)]
+fn fingerprint(s: &Stat) -> Fingerprint {
+    Fingerprint {
+        ino: s.st_ino as u64,
+        size: s.st_size as u64,
+        mtime_ns: mtime_ns(s),
+    }
+}
+
+#[allow(clippy::unnecessary_cast)]
+pub(super) fn mtime_ns(s: &Stat) -> i64 {
+    (s.st_mtime as i64)
+        .saturating_mul(1_000_000_000)
+        .saturating_add(s.st_mtime_nsec as i64)
+}
+
+pub(super) fn file_type(s: &Stat) -> FileType {
+    FileType::from_raw_mode(s.st_mode)
+}
+
+#[cfg(target_os = "linux")]
+const WALK: OFlags = OFlags::PATH
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+// macOS 没有 O_PATH（未在 Mac 上验证）
+#[cfg(not(target_os = "linux"))]
+const WALK: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+
+/// 把用户或应用写的路径变成绝对路径，不碰文件系统。
+pub(super) fn absolute(path: &str, home: &Path) -> RequestResult<PathBuf> {
+    let p = expand_home(path, home);
+    if !p.is_absolute() || p.components().any(|c| c == Component::ParentDir) {
+        return Err(error(
+            ErrorCode::InvalidArgs,
+            format!("路径 {path:?} 要写绝对路径或以 ~/ 开头，且不能含 .."),
+        ));
+    }
+    if path.contains('\0') {
+        return Err(error(ErrorCode::InvalidArgs, "路径里有空字符"));
+    }
+    // 重新拼一次，去掉多余的 `/` 和 `.`
+    Ok(p.components().collect())
+}
+
+/// 解析符号链接；末尾不存在的部分原样保留。返回（实际路径，其中不存在的级数）。
+pub(super) fn resolve(path: &Path) -> io::Result<(PathBuf, usize)> {
+    let mut existing = path.to_path_buf();
+    let mut missing = vec![];
+    loop {
+        match std::fs::symlink_metadata(&existing) {
+            Ok(_) => break,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let Some(name) = existing.file_name() else {
+                    return Err(e);
+                };
+                missing.push(name.to_os_string());
+                existing.pop();
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    // 悬空的符号链接在这里报错
+    let mut real = existing.canonicalize()?;
+    let n = missing.len();
+    real.extend(missing.into_iter().rev());
+    Ok((real, n))
+}
+
+/// 权限范围和规则里的目录：展开 `~` 并解析符号链接，尽力而为。
+pub fn resolve_scope(folder: &str, home: &Path) -> PathBuf {
+    let p = expand_home(folder, home);
+    resolve(&p).map(|r| r.0).unwrap_or(p)
+}
+
+pub(super) fn text(p: &Path) -> RequestResult<String> {
+    p.to_str()
+        .map(str::to_string)
+        .ok_or(error(ErrorCode::Unsupported, "路径不是有效的 UTF-8"))
+}
+
+pub(super) fn split(p: &Path) -> RequestResult<(&Path, &OsStr)> {
+    match (p.parent(), p.file_name()) {
+        (Some(d), Some(n)) => Ok((d, n)),
+        _ => Err(error(ErrorCode::InvalidArgs, "路径里没有文件名")),
+    }
+}
+
+impl FsActor {
+    fn check_dir(&self, fd: &OwnedFd, path: &Path) -> RequestResult<Stat> {
+        let s = rustix::fs::fstat(fd).map_err(|e| io_error("读取", path, e))?;
+        if stat_id(&s) == self.data_dir {
+            return Err(error(ErrorCode::Denied, "系统自己的数据目录不能访问"));
+        }
+        Ok(s)
+    }
+
+    /// 从 `/` 逐级打开一个不含符号链接的目录路径。
+    pub(super) fn open_dir(&self, path: &Path) -> RequestResult<OwnedFd> {
+        let mut fd = rustix::fs::openat(CWD, "/", WALK, Mode::empty())
+            .map_err(|e| io_error("打开", path, e))?;
+        self.check_dir(&fd, path)?;
+        for c in path.components() {
+            if let Component::Normal(name) = c {
+                fd = rustix::fs::openat(&fd, name, WALK, Mode::empty())
+                    .map_err(|e| io_error("打开目录", path, e))?;
+                self.check_dir(&fd, path)?;
+            }
+        }
+        Ok(fd)
+    }
+
+    fn stat(&self, dir: &OwnedFd, name: &OsStr, path: &Path) -> RequestResult<Stat> {
+        rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(|e| io_error("读取", path, e))
+    }
+
+    fn resolve_dir(&self, dir: &str) -> RequestResult<PathBuf> {
+        let p = absolute(dir, &self.home)?;
+        match resolve(&p) {
+            Ok((real, 0)) => Ok(real),
+            Ok((real, _)) => Err(io_error("打开目录", &real, Errno::NOENT)),
+            Err(e) => Err(error(
+                ErrorCode::Failed,
+                format!("解析路径 {}：{e}", p.display()),
+            )),
+        }
+    }
+
+    fn preview_list(&self, args: &FsListArgs) -> Preview {
+        let summary = format!("列出 {}", args.dir);
+        let lexical = expand_home(&args.dir, &self.home);
+        match self.resolve_dir(&args.dir).and_then(|p| Ok((text(&p)?, p))) {
+            Ok((real, path)) => {
+                let resources = vec![Resource::Path(real.clone())];
+                match self.open_dir(&path) {
+                    Ok(_) => {
+                        let mut p = Preview::ok(summary, format!("fs.list {real}"), Value::Null);
+                        p.data = Value::String(real);
+                        p
+                    }
+                    Err(e) => Preview::failed(summary, e),
+                }
+                .resources(resources)
+            }
+            Err(e) => Preview::failed(summary, e)
+                .resources(vec![Resource::Path(lexical.to_string_lossy().into())]),
+        }
+    }
+
+    fn list(&self, real: &str) -> RequestResult<FsListReply> {
+        let path = Path::new(real);
+        let fail = |e| io_error("列出", path, e);
+        let walk = self.open_dir(path)?;
+        let fd = rustix::fs::openat(
+            &walk,
+            ".",
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(fail)?;
+        let mut entries = vec![];
+        let mut skipped = 0;
+        for item in Dir::read_from(&fd).map_err(fail)? {
+            let item = item.map_err(fail)?;
+            let name = item.file_name();
+            if matches!(name.to_bytes(), b"." | b"..") {
+                continue;
+            }
+            let Ok(utf8) = name.to_str() else {
+                skipped += 1;
+                continue;
+            };
+            if entries.len() >= 20_000 {
+                return Err(error(ErrorCode::LimitExceeded, "目录里超过 20000 项"));
+            }
+            let s = match rustix::fs::statat(&fd, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(s) => s,
+                Err(Errno::NOENT) => continue, // 刚被删掉
+                Err(e) => return Err(fail(e)),
+            };
+            entries.push(FsEntry {
+                name: utf8.into(),
+                r#type: match file_type(&s) {
+                    FileType::RegularFile => EntryType::File,
+                    FileType::Directory => EntryType::Directory,
+                    FileType::Symlink => EntryType::Symlink,
+                    _ => EntryType::Other,
+                },
+                size: fingerprint(&s).size,
+                modified_ms: mtime_ns(&s).div_euclid(1_000_000),
+            });
+        }
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(FsListReply { entries, skipped })
+    }
+
+    fn preview_move(&self, args: &FsMoveArgs) -> Preview {
+        let summary = format!("把 {} 移动到 {}", args.from, args.to);
+        let mut resources = vec![];
+        let r = self.plan_move(args, &mut resources);
+        match r {
+            Ok(d) => {
+                let dir = |p: &str| {
+                    let p = Path::new(p).parent();
+                    p.map(|p| p.display().to_string()).unwrap_or_default()
+                };
+                let behavior = format!("fs.move {} → {}", dir(&d.from), dir(&d.to));
+                let reply = FsMoveReply {
+                    to: d.to.clone(),
+                    created_dirs: d.create_dirs.clone(),
+                };
+                let mut p = Preview::ok(summary, behavior, to_value(&reply));
+                p.check = serde_json::json!({"from": d.from, "to": d.to, "file": d.file});
+                p.data = to_value(&d);
+                p
+            }
+            Err(e) => Preview::failed(summary, e),
+        }
+        .resources(resources)
+    }
+
+    fn plan_move(
+        &self,
+        args: &FsMoveArgs,
+        resources: &mut Vec<Resource>,
+    ) -> RequestResult<MoveData> {
+        // 先填好两个资源，保证失败时审批看到的也是完整的
+        let mut real = |path: &str| -> RequestResult<(PathBuf, usize)> {
+            let lexical = absolute(path, &self.home);
+            let r = lexical.clone().and_then(|p| {
+                let (dir, name) = split(&p)?;
+                let (dir, missing) = resolve(dir).map_err(|e| {
+                    error(
+                        ErrorCode::NotFound,
+                        format!("解析路径 {}：{e}", p.display()),
+                    )
+                })?;
+                Ok((dir.join(name), missing))
+            });
+            let shown = match (&r, &lexical) {
+                (Ok((p, _)), _) | (_, Ok(p)) => p.to_string_lossy().into_owned(),
+                _ => path.to_string(),
+            };
+            resources.push(Resource::Path(shown));
+            r
+        };
+        let (from, to) = (real(&args.from), real(&args.to));
+        let ((from, from_missing), (to, to_missing)) = (from?, to?);
+        if from_missing > 0 {
+            return Err(io_error("移动", &from, Errno::NOENT));
+        }
+        if from == to {
+            return Err(error(ErrorCode::InvalidArgs, "原路径和目标路径相同"));
+        }
+        let (from_dir, from_name) = split(&from)?;
+        let from_fd = self.open_dir(from_dir)?;
+        let stat = self.stat(&from_fd, from_name, &from)?;
+        if file_type(&stat) != FileType::RegularFile {
+            return Err(error(
+                ErrorCode::Unsupported,
+                format!("{} 不是普通文件，第一版只支持移动文件", from.display()),
+            ));
+        }
+        // 目标所在目录中已存在的部分
+        let (to_dir, to_name) = split(&to)?;
+        let mut existing = to_dir;
+        let mut create_dirs = vec![];
+        for _ in 0..to_missing {
+            create_dirs.insert(0, text(existing)?);
+            existing = existing.parent().unwrap_or(Path::new("/"));
+        }
+        let to_fd = self.open_dir(existing)?;
+        if stat_id(&self.check_dir(&to_fd, existing)?).0 != stat_id(&stat).0 {
+            return Err(io_error("移动", &to, Errno::XDEV));
+        }
+        if to_missing == 0 {
+            match self.stat(&to_fd, to_name, &to) {
+                Ok(_) => return Err(io_error("移动", &to, Errno::EXIST)),
+                Err(e) if e.code == ErrorCode::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(MoveData {
+            from: text(&from)?,
+            to: text(&to)?,
+            create_dirs,
+            file: fingerprint(&stat),
+        })
+    }
+
+    /// 真正移动。`create`：允许新建目标目录。
+    fn do_move(&self, d: &MoveData, create: bool) -> RequestResult<Vec<String>> {
+        let (from, to) = (Path::new(&d.from), Path::new(&d.to));
+        let (from_dir, from_name) = split(from)?;
+        let (to_dir, to_name) = split(to)?;
+        let from_fd = self.open_dir(from_dir)?;
+        let before = self.stat(&from_fd, from_name, from)?;
+        if fingerprint(&before) != d.file {
+            return Err(error(
+                ErrorCode::Changed,
+                format!("{} 已被改过或换成了别的文件", from.display()),
+            ));
+        }
+        let mut created = vec![];
+        let r = self
+            .open_or_create(
+                to_dir,
+                if create { &d.create_dirs } else { &[] },
+                &mut created,
+            )
+            .and_then(|to_fd| {
+                rustix::fs::renameat_with(
+                    &from_fd,
+                    from_name,
+                    &to_fd,
+                    to_name,
+                    RenameFlags::NOREPLACE,
+                )
+                .map_err(|e| io_error("移动", if e == Errno::NOENT { from } else { to }, e))?;
+                // 核对：目标处确实是批准的那个文件
+                let now = self.stat(&to_fd, to_name, to)?;
+                if stat_id(&now) != stat_id(&before) {
+                    return Err(error(
+                        ErrorCode::Changed,
+                        format!("移动时 {} 被换成了别的文件，请检查 {}", d.from, d.to),
+                    ));
+                }
+                for fd in [&from_fd, &to_fd] {
+                    sync_dir(fd);
+                }
+                Ok(())
+            });
+        if let Err(e) = r {
+            self.remove_empty_dirs(&created);
+            return Err(e);
+        }
+        Ok(created)
+    }
+
+    fn open_or_create(
+        &self,
+        dir: &Path,
+        allowed: &[String],
+        created: &mut Vec<String>,
+    ) -> RequestResult<OwnedFd> {
+        let Some(first) = allowed.first() else {
+            return self.open_dir(dir);
+        };
+        let base = Path::new(first).parent().unwrap_or(Path::new("/"));
+        let mut fd = self.open_dir(base)?;
+        for d in allowed {
+            let path = Path::new(d);
+            let (_, name) = split(path)?;
+            match rustix::fs::mkdirat(&fd, name, Mode::from_raw_mode(0o777)) {
+                Ok(()) => {
+                    created.push(d.clone());
+                    sync_dir(&fd);
+                }
+                Err(Errno::EXIST) => {} // 同一份计划里前一步刚建好；下面仍不跟随符号链接
+                Err(e) => return Err(io_error("新建目录", path, e)),
+            }
+            fd = rustix::fs::openat(&fd, name, WALK, Mode::empty())
+                .map_err(|e| io_error("打开目录", path, e))?;
+            self.check_dir(&fd, path)?;
+        }
+        Ok(fd)
+    }
+
+    /// 删除空目录，返回实际删掉的。非空的保留。
+    pub fn remove_empty_dirs(&self, dirs: &[String]) -> Vec<String> {
+        let mut dirs = dirs.to_vec();
+        dirs.sort_by_key(|d| std::cmp::Reverse(d.len()));
+        dirs.dedup();
+        dirs.retain(|d| {
+            let path = Path::new(d);
+            split(path).is_ok_and(|(parent, name)| {
+                self.open_dir(parent)
+                    .is_ok_and(|fd| rustix::fs::unlinkat(&fd, name, AtFlags::REMOVEDIR).is_ok())
+            })
+        });
+        dirs
+    }
+
+    fn is_file(&self, path: &str, want: &Fingerprint) -> Option<bool> {
+        let path = Path::new(path);
+        let (dir, name) = split(path).ok()?;
+        match self.open_dir(dir).and_then(|fd| self.stat(&fd, name, path)) {
+            // 崩溃之后可能被改过内容，仍是那个文件
+            Ok(s) => Some(fingerprint(&s).ino == want.ino),
+            Err(e) if e.code == ErrorCode::NotFound => Some(false),
+            Err(_) => None,
+        }
+    }
+}
+
+/// 尽力让目录项落盘（O_PATH 打开的不能直接 fsync）。
+fn sync_dir(fd: &OwnedFd) {
+    if let Ok(f) = rustix::fs::openat(
+        fd,
+        ".",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        let _ = rustix::fs::fsync(&f);
+    }
+}
+
+fn move_data(v: &Value) -> RequestResult<MoveData> {
+    serde_json::from_value(v.clone()).map_err(RequestError::failed)
+}
+
+impl BuiltinActor for FsActor {
+    fn id(&self) -> &'static str {
+        "fs/main"
+    }
+
+    fn preview(&self, _cx: &Cx, capability: &str, args: &Value) -> Preview {
+        let bad = |e| Preview::failed(capability, e);
+        match capability {
+            "fs.list" => parse(args).map_or_else(bad, |a| self.preview_list(&a)),
+            _ => parse(args).map_or_else(bad, |a| self.preview_move(&a)),
+        }
+    }
+
+    fn execute(
+        &self,
+        _cx: &Cx,
+        capability: &str,
+        _args: &Value,
+        approved: &Preview,
+    ) -> RequestResult {
+        match capability {
+            "fs.list" => self
+                .list(approved.data.as_str().unwrap_or_default())
+                .map(|r| to_value(&r)),
+            _ => {
+                let d = move_data(&approved.data)?;
+                let created_dirs = self.do_move(&d, true)?;
+                Ok(to_value(&FsMoveReply {
+                    to: d.to,
+                    created_dirs,
+                }))
+            }
+        }
+    }
+
+    fn preview_undo(&self, _cx: &Cx, _capability: &str, done: &Value) -> RequestResult<Preview> {
+        let d = move_data(done)?;
+        let undo = MoveData {
+            from: d.to,
+            to: d.from,
+            create_dirs: vec![],
+            file: d.file,
+        };
+        let mut p = Preview::ok(
+            format!("把 {} 移回 {}", undo.from, undo.to),
+            "",
+            Value::Null,
+        );
+        p.resources = vec![
+            Resource::Path(undo.from.clone()),
+            Resource::Path(undo.to.clone()),
+        ];
+        p.data = to_value(&undo);
+        Ok(p)
+    }
+
+    fn execute_undo(&self, _cx: &Cx, _capability: &str, undo: &Preview) -> RequestResult {
+        let d = move_data(&undo.data)?;
+        self.do_move(&d, false)?;
+        Ok(to_value(&FsMoveReply {
+            to: d.to,
+            created_dirs: vec![],
+        }))
+    }
+
+    fn reconcile(&self, _cx: &Cx, capability: &str, data: &Value) -> Reconciled {
+        if capability == "fs.list" {
+            return Reconciled::NotExecuted;
+        }
+        let Ok(d) = move_data(data) else {
+            return Reconciled::Unknown;
+        };
+        match (self.is_file(&d.from, &d.file), self.is_file(&d.to, &d.file)) {
+            (Some(false), Some(true)) => Reconciled::Succeeded(to_value(&FsMoveReply {
+                to: d.to,
+                // 目录是谁建的已无法确定，按预计的算；撤销时只删空目录
+                created_dirs: d.create_dirs,
+            })),
+            (Some(true), Some(false)) => {
+                // 目录可能建好了但还没移动：清掉空的
+                self.remove_empty_dirs(&d.create_dirs);
+                Reconciled::NotExecuted
+            }
+            _ => Reconciled::Unknown,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::symlink};
+
+    fn setup() -> (tempfile::TempDir, FsActor) {
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir_all(t.path().join("dl")).unwrap();
+        fs::create_dir_all(t.path().join("data/sub")).unwrap();
+        let home = t.path().canonicalize().unwrap();
+        let s = rustix::fs::stat(t.path().join("data")).unwrap();
+        let actor = FsActor {
+            home,
+            data_dir: stat_id(&s),
+        };
+        (t, actor)
+    }
+
+    fn preview(a: &FsActor, from: &str, to: &str) -> Preview {
+        a.preview_move(&FsMoveArgs {
+            from: from.into(),
+            to: to.into(),
+        })
+    }
+
+    fn code(p: &Preview) -> ErrorCode {
+        match &p.outcome {
+            Reply::Error(e) => e.code,
+            r => panic!("应当失败：{r:?}"),
+        }
+    }
+    use crate::types::Reply;
+
+    #[test]
+    fn moves_without_overwriting() {
+        let (t, a) = setup();
+        fs::write(t.path().join("dl/a"), "a").unwrap();
+        let p = preview(&a, "~/dl/a", "~/dl/x/y/a");
+        let d = move_data(&p.data).unwrap();
+        assert_eq!(a.do_move(&d, true).unwrap().len(), 2);
+        assert!(t.path().join("dl/x/y/a").exists());
+        // 预演之后目标才出现：仍不覆盖
+        fs::write(t.path().join("dl/b"), "b").unwrap();
+        let d = move_data(&preview(&a, "~/dl/b", "~/dl/c").data).unwrap();
+        fs::write(t.path().join("dl/c"), "c").unwrap();
+        assert_eq!(
+            a.do_move(&d, true).unwrap_err().code,
+            ErrorCode::AlreadyExists
+        );
+        assert_eq!(fs::read_to_string(t.path().join("dl/c")).unwrap(), "c");
+        assert_eq!(
+            code(&preview(&a, "~/dl/b", "~/dl/c")),
+            ErrorCode::AlreadyExists
+        );
+    }
+
+    #[test]
+    fn resolves_symlinks_for_approval() {
+        let (t, a) = setup();
+        fs::create_dir(t.path().join("secret")).unwrap();
+        fs::write(t.path().join("dl/a"), "a").unwrap();
+        symlink(t.path().join("secret"), t.path().join("dl/link")).unwrap();
+        let p = preview(&a, "~/dl/a", "~/dl/link/a");
+        let real = a.home.join("secret/a").display().to_string();
+        assert!(p.resources.contains(&Resource::Path(real)));
+        // 符号链接本身和目录都不移动
+        assert_eq!(
+            code(&preview(&a, "~/dl/link", "~/dl/z")),
+            ErrorCode::Unsupported
+        );
+        assert_eq!(
+            code(&preview(&a, "~/dl/../secret/a", "~/dl/z")),
+            ErrorCode::InvalidArgs
+        );
+    }
+
+    #[test]
+    fn swapped_directory_after_approval_fails() {
+        let (t, a) = setup();
+        let p = |s: &str| t.path().join(s);
+        fs::create_dir(p("secret")).unwrap();
+        fs::create_dir(p("dl/out")).unwrap();
+        fs::write(p("dl/a"), "a").unwrap();
+        let d = move_data(&preview(&a, "~/dl/a", "~/dl/out/a").data).unwrap();
+        let new = move_data(&preview(&a, "~/dl/a", "~/dl/new/a").data).unwrap();
+        fs::remove_dir(p("dl/out")).unwrap();
+        symlink(p("secret"), p("dl/out")).unwrap();
+        symlink(p("secret"), p("dl/new")).unwrap();
+        assert_eq!(a.do_move(&d, true).unwrap_err().code, ErrorCode::Changed);
+        assert_eq!(a.do_move(&new, true).unwrap_err().code, ErrorCode::Changed);
+        assert!(p("dl/a").exists() && !p("secret/a").exists());
+    }
+
+    #[test]
+    fn replaced_or_edited_file_fails() {
+        let (t, a) = setup();
+        fs::write(t.path().join("dl/a"), "a").unwrap();
+        let d = move_data(&preview(&a, "~/dl/a", "~/dl/n/b").data).unwrap();
+        fs::write(t.path().join("dl/a"), "longer").unwrap();
+        assert_eq!(a.do_move(&d, true).unwrap_err().code, ErrorCode::Changed);
+        assert!(!t.path().join("dl/n").exists());
+    }
+
+    /// 重启或重新挂载后设备号可能变，不能因此撤销不了。
+    #[test]
+    fn stored_data_does_not_depend_on_device_number() {
+        let (t, a) = setup();
+        fs::write(t.path().join("dl/a"), "a").unwrap();
+        let p = preview(&a, "~/dl/a", "~/dl/b");
+        assert!(p.data["file"]["dev"].is_null() && p.check["file"]["dev"].is_null());
+        let mut data = p.data.clone();
+        data["file"]["dev"] = serde_json::json!(12345); // 更早的记录里有
+        let d = move_data(&data).unwrap();
+        a.do_move(&d, true).unwrap();
+        assert_eq!(
+            (a.is_file(&d.from, &d.file), a.is_file(&d.to, &d.file)),
+            (Some(false), Some(true))
+        );
+    }
+
+    #[test]
+    fn data_dir_is_never_accessible() {
+        let (t, a) = setup();
+        fs::write(t.path().join("dl/a"), "a").unwrap();
+        fs::write(t.path().join("data/sub/f"), "f").unwrap();
+        symlink(t.path().join("data/sub"), t.path().join("dl/s")).unwrap();
+        for dir in ["~/data", "~/data/sub", "~/dl/s"] {
+            assert_eq!(
+                code(&a.preview_list(&FsListArgs { dir: dir.into() })),
+                ErrorCode::Denied
+            );
+        }
+        assert_eq!(code(&preview(&a, "~/dl/a", "~/data/a")), ErrorCode::Denied);
+        assert_eq!(code(&preview(&a, "~/dl/s/f", "~/dl/f")), ErrorCode::Denied);
+        assert_eq!(
+            code(&preview(&a, "~/dl/a", "~/data/new/a")),
+            ErrorCode::Denied
+        );
+    }
+
+    #[test]
+    fn cross_device_is_reported() {
+        let (t, a) = setup();
+        let shm = Path::new("/dev/shm");
+        let same = |p: &Path| rustix::fs::stat(p).map(|s| s.st_dev).ok();
+        if !shm.is_dir() || same(shm) == same(t.path()) {
+            eprintln!("跳过：没有另一个文件系统");
+            return;
+        }
+        let other = tempfile::tempdir_in(shm).unwrap();
+        fs::write(t.path().join("dl/a"), "a").unwrap();
+        let to = other.path().join("a").display().to_string();
+        assert_eq!(code(&preview(&a, "~/dl/a", &to)), ErrorCode::CrossDevice);
+    }
+}

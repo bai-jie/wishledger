@@ -1,0 +1,548 @@
+//! 应用包：清单、TypeScript 源码和例子；以及由“版本 + 设置”得出的实际权限。
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{
+    bounds::check_value,
+    capability::{self, ScopeKind},
+    text::is_deceptive,
+    types::Reply,
+};
+
+/// 给人看的文字：限长，不含会伪造显示的字符。
+fn check_label(what: &str, s: &str, max: usize) -> Result<(), String> {
+    if s.chars().count() > max {
+        return Err(format!("{what}不能超过 {max} 个字"));
+    }
+    if s.chars().any(is_deceptive) {
+        return Err(format!("{what}里不能有换行等控制字符"));
+    }
+    Ok(())
+}
+
+/// 清单。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    /// 小写字母、数字和连字符
+    pub id: String,
+    /// 每次修改加 1
+    #[schemars(range(min = 1))]
+    pub version: u32,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// 用户可以改的设置；权限范围可以引用它们
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, SettingSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<Trigger>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub permissions: BTreeMap<String, PermissionSpec>,
+    /// 实现的能力
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub provides: BTreeMap<String, Provided>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SettingSpec {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(rename = "type", default)]
+    pub kind: SettingKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// 必填：没填之前不能预演和启用
+    #[serde(default)]
+    pub required: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingKind {
+    #[default]
+    Text,
+    /// 用在 net.get 的权限里时，范围是它的域名
+    Url,
+    Folder,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Trigger {
+    pub event: String,
+    /// 只用于 timer：每天几点，如 "21:00"（本地时间）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily: Option<String>,
+    /// 只用于 timer：间隔，如 "30m"、"1h"、"1d"，最短 1 分钟
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_missed: Option<IfMissed>,
+    pub actor: String,
+}
+
+/// 错过定时事件后怎么办。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IfMissed {
+    /// 不管错过几次，只补一次
+    #[default]
+    RunOnce,
+    /// 不补，只记账
+    Skip,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum PermissionSpec {
+    Switch(bool),
+    Scope(Vec<ScopeItem>),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ScopeItem {
+    Literal(String),
+    /// 引用一个设置的值
+    Setting {
+        setting: String,
+    },
+}
+
+/// 应用实现的一种能力。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Provided {
+    pub actor: String,
+    pub description: String,
+    /// 请求参数的 JSON Schema
+    pub request: Value,
+    /// 回复的 JSON Schema
+    pub reply: Value,
+}
+
+/// 例子：给定输入和各请求的回复，actor 应该发出哪些请求。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Example {
+    pub name: String,
+    #[serde(default)]
+    pub settings: BTreeMap<String, String>,
+    /// 交给 actor 的消息；默认是手动触发事件
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<Value>,
+    /// 预期发出的全部请求（不计顺序）和给它的回复
+    pub requests: Vec<ExampleRequest>,
+    /// 预期这次运行以失败结束，错误信息里要包含这段文字
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fails_with: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExampleRequest {
+    pub capability: String,
+    pub args: Value,
+    pub reply: Reply,
+}
+
+/// 安装一个版本所需的全部内容，不依赖文件系统。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Package {
+    pub manifest: Manifest,
+    /// actor 名字 → TypeScript 源码
+    pub sources: BTreeMap<String, String>,
+    #[serde(default)]
+    pub examples: Vec<Example>,
+}
+
+impl Package {
+    /// 读一个目录：manifest.json、<actor>.ts、examples.json（可选）。
+    pub fn read_dir(dir: &Path) -> Result<Self, String> {
+        let read = |name: &str| {
+            std::fs::read_to_string(dir.join(name))
+                .map_err(|e| format!("读不了 {}：{e}", dir.join(name).display()))
+        };
+        let manifest: Manifest = serde_json::from_str(&read("manifest.json")?)
+            .map_err(|e| format!("manifest.json 格式不对：{e}"))?;
+        let mut sources = BTreeMap::new();
+        for actor in manifest.actors() {
+            if !is_name(&actor) {
+                return Err(format!("actor 的名字 {actor:?} 不合格"));
+            }
+            sources.insert(actor.clone(), read(&format!("{actor}.ts"))?);
+        }
+        let examples = if dir.join("examples.json").exists() {
+            serde_json::from_str(&read("examples.json")?)
+                .map_err(|e| format!("examples.json 格式不对：{e}"))?
+        } else {
+            vec![]
+        };
+        Ok(Self {
+            manifest,
+            sources,
+            examples,
+        })
+    }
+}
+
+/// 整个应用包写成 JSON 最大多少字节，最多几个例子。
+const MAX_PACKAGE: usize = 4 << 20;
+const MAX_EXAMPLES: usize = 100;
+
+impl Package {
+    /// 清单、例子和总大小；不看代码。
+    pub fn validate(&self) -> Result<(), String> {
+        self.manifest.validate()?;
+        if self.examples.len() > MAX_EXAMPLES {
+            return Err(format!("例子超过 {MAX_EXAMPLES} 个"));
+        }
+        for e in &self.examples {
+            check_label("例子的名字", &e.name, 100)?;
+            let data = e.requests.iter().flat_map(|r| match &r.reply {
+                Reply::Ok(v) => vec![&r.args, v],
+                Reply::Error(_) => vec![&r.args],
+            });
+            for v in data.chain(&e.message) {
+                check_value(v).map_err(|m| format!("例子“{}”：{m}", e.name))?;
+            }
+        }
+        if capability::to_value(self).to_string().len() > MAX_PACKAGE {
+            return Err(format!("应用包超过 {} MB", MAX_PACKAGE >> 20));
+        }
+        Ok(())
+    }
+}
+
+/// 应用实际使用的“版本 + 设置”。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Config {
+    pub version: u32,
+    pub settings: BTreeMap<String, String>,
+}
+
+/// 一项权限的实际范围（设置已代入）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", content = "items", rename_all = "snake_case")]
+pub enum Scope {
+    On,
+    Folders(Vec<String>),
+    Domains(Vec<String>),
+    Events(Vec<String>),
+}
+
+pub type Permissions = BTreeMap<String, Scope>;
+
+fn is_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.starts_with(|c: char| c.is_ascii_lowercase())
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// "a.b" 形式：至少两段，每段是合格的名字（允许下划线）。
+fn is_dotted(s: &str) -> bool {
+    s.contains('.') && s.len() <= 128 && s.split('.').all(|p| is_name(&p.replace('_', "-")))
+}
+
+pub fn parse_daily(s: &str) -> Option<(u32, u32)> {
+    let (h, m) = s.split_once(':')?;
+    if h.len() != 2 || m.len() != 2 {
+        return None;
+    }
+    let (h, m) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some((h, m))
+}
+
+pub fn parse_every(s: &str) -> Option<i64> {
+    let unit = match s.chars().last()? {
+        'm' => 60_000,
+        'h' => 3_600_000,
+        'd' => 86_400_000,
+        _ => return None,
+    };
+    let n: i64 = s[..s.len() - 1].parse().ok()?;
+    (1..=10_000).contains(&n).then_some(n * unit)
+}
+
+pub fn valid_domain(s: &str) -> bool {
+    let host = s.strip_prefix("*.").unwrap_or(s);
+    host.contains('.')
+        && url::Host::parse(host).is_ok_and(|h| matches!(h, url::Host::Domain(d) if d == host))
+}
+
+pub fn valid_folder(s: &str) -> bool {
+    (s == "~" || s.starts_with("~/") || s.starts_with('/'))
+        && !s.split('/').any(|p| p == "..")
+        && !s.contains("//")
+        && !s.chars().any(is_deceptive)
+}
+
+impl Manifest {
+    pub fn actors(&self) -> Vec<String> {
+        let mut v: Vec<_> = self
+            .triggers
+            .iter()
+            .map(|t| t.actor.clone())
+            .chain(self.provides.values().map(|p| p.actor.clone()))
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    /// 除类型以外的检查。
+    pub fn validate(&self) -> Result<(), String> {
+        if !is_name(&self.id) || capability::RESERVED.contains(&self.id.as_str()) {
+            return Err(format!(
+                "应用 ID {:?} 不合格：只能用小写字母、数字、连字符，且不能和内置应用重名",
+                self.id
+            ));
+        }
+        if self.version == 0 || self.name.trim().is_empty() {
+            return Err("版本要从 1 开始，名称不能为空".into());
+        }
+        check_label("名称", &self.name, 40)?;
+        check_label("说明", &self.description, 500)?;
+        let actors = self.actors();
+        if actors.len() != 1 {
+            return Err("第一版一个应用只能有一个 actor，且要有 trigger 或实现的能力".into());
+        }
+        for (key, s) in &self.settings {
+            if !is_name(&key.replace('_', "-")) {
+                return Err(format!("设置的名字 {key:?} 不合格"));
+            }
+            check_label("设置的标题", &s.title, 100)?;
+            check_label("设置的说明", &s.description, 500)?;
+            if let Some(d) = &s.default {
+                check_setting(key, s, d)?;
+            }
+        }
+        for t in &self.triggers {
+            if t.event == "timer" {
+                match (&t.daily, &t.every) {
+                    (Some(d), None) if parse_daily(d).is_some() => {}
+                    (None, Some(e)) if parse_every(e).is_some() => {}
+                    _ => {
+                        return Err(
+                            "定时要写 daily（如 \"21:00\"）或 every（如 \"1h\"）之一".into()
+                        );
+                    }
+                }
+            } else {
+                if t.daily.is_some() || t.every.is_some() || t.if_missed.is_some() {
+                    return Err(format!("{} 事件不能写定时参数", t.event));
+                }
+                if t.event != "manual" && !is_dotted(&t.event) {
+                    return Err(format!("不认识的事件类型 {:?}", t.event));
+                }
+                if t.event == "fs.added" {
+                    return Err("事件 fs.added 还没有实现".into());
+                }
+            }
+        }
+        for (i, t) in self.triggers.iter().enumerate() {
+            if self.triggers[..i].contains(t) {
+                return Err(format!("重复的 trigger：{}", t.event));
+            }
+            if t.event != "timer" && self.triggers[..i].iter().any(|o| o.event == t.event) {
+                return Err(format!("同一个事件只能写一个 trigger：{}", t.event));
+            }
+        }
+        for (cap, p) in &self.provides {
+            let ns = cap.split('.').next().unwrap_or("");
+            if !is_dotted(cap) || capability::RESERVED.contains(&ns) {
+                return Err(format!(
+                    "实现的能力 {cap:?} 不合格：要写成“名字.操作”，且不能用内置应用的名字"
+                ));
+            }
+            check_label("能力的说明", &p.description, 200)?;
+            for s in [&p.request, &p.reply] {
+                check_value(s).map_err(|e| format!("{cap} 的请求或回复格式：{e}"))?;
+                if !(s.is_object() || s.is_boolean()) || jsonschema::validator_for(s).is_err() {
+                    return Err(format!("{cap} 的请求或回复格式不是有效的 JSON Schema"));
+                }
+            }
+        }
+        for (key, spec) in &self.permissions {
+            match capability::permission_scope(key) {
+                Some(ScopeKind::Switch | ScopeKind::OwnData) => {
+                    if !matches!(spec, PermissionSpec::Switch(_)) {
+                        return Err(format!("权限 {key} 只能写 true 或 false"));
+                    }
+                }
+                Some(_) => match spec {
+                    PermissionSpec::Scope(items) if items.len() > 50 => {
+                        return Err(format!("权限 {key} 的范围超过 50 项"));
+                    }
+                    PermissionSpec::Scope(items) if !items.is_empty() => {
+                        for i in items {
+                            if let ScopeItem::Setting { setting } = i
+                                && !self.settings.contains_key(setting)
+                            {
+                                return Err(format!("权限 {key} 引用了不存在的设置 {setting}"));
+                            }
+                        }
+                    }
+                    _ => return Err(format!("权限 {key} 要写明范围列表")),
+                },
+                None => {
+                    let ns = key.split('.').next().unwrap_or("");
+                    if capability::RESERVED.contains(&ns) || !is_dotted(key) {
+                        return Err(format!("不认识的权限 {key:?}"));
+                    }
+                    if !matches!(spec, PermissionSpec::Switch(_)) {
+                        return Err(format!("权限 {key} 只能写 true 或 false"));
+                    }
+                }
+            }
+        }
+        // 用默认设置试算一次，尽早发现写错的范围
+        self.effective_permissions(&self.default_settings(), true)?;
+        Ok(())
+    }
+
+    pub fn default_settings(&self) -> BTreeMap<String, String> {
+        self.settings
+            .iter()
+            .filter_map(|(k, s)| Some((k.clone(), s.default.clone()?)))
+            .collect()
+    }
+
+    /// 沿用旧设置里仍有效的值，其余用默认值。
+    pub fn carry_settings(&self, old: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+        let mut new = self.default_settings();
+        for (k, v) in old {
+            if let Some(s) = self.settings.get(k)
+                && check_setting(k, s, v).is_ok()
+            {
+                new.insert(k.clone(), v.clone());
+            }
+        }
+        new
+    }
+
+    pub fn missing_settings(&self, settings: &BTreeMap<String, String>) -> Vec<String> {
+        self.settings
+            .iter()
+            .filter(|(k, s)| s.required && settings.get(*k).is_none_or(|v| v.trim().is_empty()))
+            .map(|(k, s)| format!("{k}（{}）", s.title))
+            .collect()
+    }
+
+    /// 代入设置，得到实际权限。`lenient`：跳过还没填的设置。
+    pub fn effective_permissions(
+        &self,
+        settings: &BTreeMap<String, String>,
+        lenient: bool,
+    ) -> Result<Permissions, String> {
+        let mut out = BTreeMap::new();
+        for (key, spec) in &self.permissions {
+            let items = match spec {
+                PermissionSpec::Switch(false) => continue,
+                PermissionSpec::Switch(true) => {
+                    out.insert(key.clone(), Scope::On);
+                    continue;
+                }
+                PermissionSpec::Scope(items) => items,
+            };
+            let kind = capability::permission_scope(key).ok_or("不认识的权限")?;
+            let mut list = vec![];
+            for item in items {
+                let (value, setting) = match item {
+                    ScopeItem::Literal(s) => (s.clone(), None),
+                    ScopeItem::Setting { setting } => {
+                        match settings.get(setting).filter(|v| !v.is_empty()) {
+                            Some(v) => (v.clone(), self.settings.get(setting)),
+                            None if lenient => continue,
+                            None => return Err(format!("设置 {setting} 还没有填")),
+                        }
+                    }
+                };
+                let value = match kind {
+                    ScopeKind::Domains => {
+                        let v = match setting {
+                            Some(s) if s.kind == SettingKind::Url => url::Url::parse(&value)
+                                .ok()
+                                .and_then(|u| u.host_str().map(str::to_string))
+                                .ok_or(format!("{value:?} 不是有效的网址"))?,
+                            _ => value,
+                        };
+                        if !valid_domain(&v) {
+                            return Err(format!("{key} 的范围 {v:?} 不是有效的域名"));
+                        }
+                        v
+                    }
+                    ScopeKind::Folders if !valid_folder(&value) => {
+                        return Err(format!(
+                            "{key} 的范围 {value:?} 要写绝对路径或以 ~/ 开头，且不能含 ..、连续的 / 或控制字符"
+                        ));
+                    }
+                    ScopeKind::Events
+                        if !value.starts_with(&format!("{}.", self.id)) || !is_dotted(&value) =>
+                    {
+                        return Err(format!(
+                            "{key} 的范围 {value:?} 不合格：要写成“{}.名字”",
+                            self.id
+                        ));
+                    }
+                    _ => value,
+                };
+                if !list.contains(&value) {
+                    list.push(value);
+                }
+            }
+            let scope = match kind {
+                ScopeKind::Folders => Scope::Folders(list),
+                ScopeKind::Domains => Scope::Domains(list),
+                _ => Scope::Events(list),
+            };
+            out.insert(key.clone(), scope);
+        }
+        Ok(out)
+    }
+}
+
+pub fn check_setting(key: &str, spec: &SettingSpec, value: &str) -> Result<(), String> {
+    if value.len() > 4000 {
+        return Err(format!("设置 {key} 太长"));
+    }
+    if value.is_empty() {
+        return Ok(());
+    }
+    match spec.kind {
+        SettingKind::Text => Ok(()),
+        SettingKind::Folder if valid_folder(value) => Ok(()),
+        SettingKind::Folder => Err(format!(
+            "设置 {key} 要写绝对路径或以 ~/ 开头，且不能含 ..、连续的 / 或控制字符"
+        )),
+        SettingKind::Url => match url::Url::parse(value) {
+            Ok(u) if u.scheme() == "https" && u.host_str().is_some_and(valid_domain) => Ok(()),
+            _ => Err(format!("设置 {key} 要写 https:// 开头的网址")),
+        },
+    }
+}
+
+/// `~` 换成 home。
+pub fn expand_home(path: &str, home: &Path) -> PathBuf {
+    if path == "~" {
+        home.to_path_buf()
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        // 以 / 开头的会被 join 当成绝对路径
+        home.join(rest.trim_start_matches('/'))
+    } else {
+        PathBuf::from(path)
+    }
+}

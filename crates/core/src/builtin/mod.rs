@@ -1,0 +1,97 @@
+//! 内置 actor。每个负责一种资源的预演、执行、核对和撤销。
+//! 新增一个：实现 `BuiltinActor`，在 `all()` 里登记，在 capability.rs 里定义能力。
+
+pub mod changes;
+pub mod event;
+pub mod fs;
+pub mod net;
+pub mod notify;
+pub mod random;
+pub mod state;
+pub mod time;
+
+use std::{collections::HashMap, sync::Mutex};
+
+use serde_json::Value;
+
+use crate::{
+    core::Core,
+    text::clip,
+    types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
+};
+
+/// 数据的开头部分，放进给人看的一句话里。
+pub(crate) fn brief(v: &Value) -> String {
+    clip(&v.to_string(), 100)
+}
+
+/// 预演期间的临时状态：预演里的写入对同一次预演后面的读取可见。
+#[derive(Default)]
+pub struct Overlay(pub Mutex<HashMap<(String, String), Value>>);
+
+/// 内置 actor 处理一个请求时能用到的东西。
+pub struct Cx<'a> {
+    pub core: &'a Core,
+    pub app_id: &'a str,
+    pub request_id: i64,
+    /// 触发链的长度
+    pub depth: u32,
+    /// 预演时有值
+    pub overlay: Option<&'a Overlay>,
+    /// 执行中遇到新的资源（如重定向到别的域名）时再次送审
+    pub approve: &'a dyn Fn(Vec<Resource>) -> RequestResult<()>,
+}
+
+/// 崩溃后只有“开始”没有“回复”的请求，核对出的实际情况。
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reconciled {
+    /// 其实已完成；附上推断的回复
+    Succeeded(Value),
+    NotExecuted,
+    Unknown,
+}
+
+pub trait BuiltinActor: Send + Sync {
+    fn id(&self) -> &'static str;
+    /// 会发生什么。不能有任何副作用；涉及的资源必须填全，审批只看它。
+    fn preview(&self, cx: &Cx, capability: &str, args: &Value) -> Preview;
+    /// 按批准过的预演结果执行；现状和预演不同时必须失败。
+    fn execute(&self, cx: &Cx, capability: &str, args: &Value, approved: &Preview)
+    -> RequestResult;
+    /// 撤销的预演：给出反向操作的 `data`。
+    fn preview_undo(&self, _cx: &Cx, _capability: &str, _done: &Value) -> RequestResult<Preview> {
+        Err(RequestError::new(
+            ErrorCode::Unsupported,
+            "这种操作无法撤销",
+        ))
+    }
+    fn execute_undo(&self, _cx: &Cx, _capability: &str, _undo: &Preview) -> RequestResult {
+        Err(RequestError::new(
+            ErrorCode::Unsupported,
+            "这种操作无法撤销",
+        ))
+    }
+    /// `data` 是“开始”记录里的 `Preview::data`（执行和撤销都一样）。
+    fn reconcile(&self, _cx: &Cx, _capability: &str, _data: &Value) -> Reconciled {
+        Reconciled::Unknown
+    }
+}
+
+pub fn all(
+    core_options: &crate::core::SystemOptions,
+    data_dir_id: (u64, u64),
+) -> Vec<Box<dyn BuiltinActor>> {
+    let fs = fs::FsActor {
+        home: core_options.home.clone(),
+        data_dir: data_dir_id,
+    };
+    vec![
+        Box::new(fs),
+        Box::new(time::TimeActor),
+        Box::new(random::RandomActor),
+        Box::new(notify::NotifyActor),
+        Box::new(event::EventActor),
+        Box::new(state::StateActor),
+        Box::new(net::NetActor::new(core_options)),
+    ]
+}

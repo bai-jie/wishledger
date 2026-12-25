@@ -1,0 +1,58 @@
+/** 文件夹名 → 移进去的扩展名 */
+const CATEGORIES: Record<string, string[]> = {
+  "图片": ["jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "tiff", "svg"],
+  "安装包": ["dmg", "pkg", "exe", "msi", "deb", "rpm", "appimage", "apk"],
+};
+/** 下载中的临时文件 */
+const PARTIAL = [".crdownload", ".part", ".partial", ".download", ".tmp"];
+/** 刚改过的文件可能还在写，留给下次 */
+const SETTLE_MS = 60_000;
+
+function categoryOf(name: string): string | undefined {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return undefined;
+  const ext = name.slice(dot + 1).toLowerCase();
+  return Object.keys(CATEGORIES).find((c) => CATEGORIES[c].includes(ext));
+}
+
+export default async function main(_message: Message, context: Context) {
+  const folder = context.settings.folder;
+  const { entries } = await fs.list({ dir: folder });
+  const { unix_ms: now } = await time.now();
+  const names = new Set(entries.map((e) => e.name));
+
+  // 目标文件夹里已有的文件，避免同名冲突
+  const taken = new Map<string, Set<string>>();
+  for (const e of entries) {
+    if (e.type === "directory" && e.name in CATEGORIES) {
+      const inside = await fs.list({ dir: `${folder}/${e.name}` });
+      taken.set(e.name, new Set(inside.entries.map((x) => x.name)));
+    }
+  }
+
+  let moved = 0;
+  const conflicts: string[] = [];
+  for (const e of entries) {
+    if (e.type !== "file") continue;
+    const category = categoryOf(e.name);
+    if (!category) continue;
+    // Firefox 会先建好最终文件名，内容写在旁边的 .part 里
+    if (PARTIAL.some((p) => names.has(e.name + p))) continue;
+    if (now - e.modified_ms < SETTLE_MS) continue;
+    if (taken.get(category)?.has(e.name)) {
+      conflicts.push(e.name);
+      continue;
+    }
+    await fs.move(
+      { from: `${folder}/${e.name}`, to: `${folder}/${category}/${e.name}` },
+      { reason: `这是${category}` },
+    );
+    moved++;
+  }
+
+  if (moved > 0) {
+    await notify({ title: "整理下载文件夹", body: `移动了 ${moved} 个文件` });
+  }
+  const left = conflicts.length > 0 ? `；${conflicts.length} 个因为已有同名文件没有动` : "";
+  return moved > 0 || left ? `移动了 ${moved} 个文件${left}` : "没有要整理的文件";
+}

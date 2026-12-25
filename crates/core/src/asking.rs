@@ -1,0 +1,320 @@
+//! “询问”：请求 `approval/llm` 或 `approval/user` 判断，再由审批者作出决定。
+//!
+//! 在请求方自己的线程里等，不持有任何锁。待批准列表只在内存里；开始询问时先记账，
+//! 所以系统中途退出后能把没有答复的请求作废（见 runs.rs 的 `recover`）。
+
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{Condvar, Mutex},
+    time::{Duration, Instant},
+};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    approver::{
+        ASK_LLM, ASK_USER, Answer, Approver, Asked, Basis, DecideRequest, Decision, Verdict,
+    },
+    command::{CommandError, CommandErrorCode, CommandResult},
+    core::Core,
+    ledger::{NewRecord, RecordType},
+    llm::{self, LlmConfig},
+    text::clip,
+    types::{RequestError, RequestResult, Resource},
+};
+
+/// 待批准：正在等用户答复的一个请求。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PendingApproval {
+    /// 等于请求的编号
+    pub id: i64,
+    pub run_id: i64,
+    pub app: String,
+    pub capability: String,
+    pub args: Value,
+    pub summary: String,
+    /// 细节，如文件改动
+    pub detail: String,
+    /// 实际涉及的位置：解析符号链接后的路径、域名等
+    pub resources: Vec<Resource>,
+    /// 内容太长，上面的不完整：只能拒绝，不能批准
+    pub truncated: bool,
+    /// 为什么要询问
+    pub basis: String,
+    /// 请求方说的原因，仅供参考
+    pub reason: Option<String>,
+    /// 问过的 LLM 的答复，是解读不是事实
+    pub asked: Vec<Asked>,
+    /// 毫秒时间戳
+    pub since: i64,
+    /// 到时没有答复就拒绝（毫秒时间戳）
+    pub expires: i64,
+    /// 标识看到的这份内容，答复时要带上
+    pub digest: String,
+}
+
+/// 请求的参数写成 JSON 超过它就不能批准：太长，用户核对不了。
+const MAX_SHOWN: usize = 100_000;
+
+#[derive(Default)]
+struct State {
+    pending: BTreeMap<i64, (PendingApproval, Option<Asked>)>,
+}
+
+#[derive(Default)]
+pub struct Approvals {
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+fn digest(p: &PendingApproval) -> String {
+    let v = json!([
+        p.id,
+        p.app,
+        p.capability,
+        p.args,
+        p.summary,
+        p.detail,
+        p.basis,
+        p.resources,
+        p.truncated
+    ]);
+    Sha256::digest(v.to_string().as_bytes())
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// 谁在请求，以及怎样算不必再等。
+pub(crate) struct Asking<'a> {
+    pub run_id: i64,
+    pub request_id: i64,
+    pub reason: Option<&'a str>,
+    /// 不必再等的原因：应用停用
+    pub cancelled: &'a dyn Fn() -> Option<String>,
+}
+
+impl Core {
+    pub(crate) fn approver(&self) -> Approver<'_> {
+        Approver {
+            store: &self.store,
+            home: self.home(),
+        }
+    }
+
+    /// 询问，并得出决定。
+    pub(crate) fn ask(
+        &self,
+        a: &Asking,
+        q: &DecideRequest,
+        first: String,
+        basis: Basis,
+        note: &str,
+    ) -> RequestResult<Decision> {
+        let mut asked = vec![];
+        if first == ASK_LLM {
+            self.record_ask(a, ASK_LLM, &basis)?;
+            asked.push(self.ask_llm(q, note, a.cancelled)?);
+        }
+        if asked
+            .last()
+            .is_none_or(|x| matches!(x.answer, Answer::Unsure | Answer::NoAnswer))
+        {
+            let answer = self.ask_user(a, q, &basis, &asked)?;
+            asked.push(answer);
+        }
+        let allowed = asked.last().is_some_and(|x| x.answer == Answer::Allow);
+        // 等待期间规则可能变了：更严格的结果仍然有效
+        if allowed
+            && let Verdict::Final(d) = self.approver().check(q).map_err(RequestError::failed)?
+            && !d.allowed
+        {
+            return Ok(Decision { asked, ..d });
+        }
+        Ok(Decision {
+            allowed,
+            basis,
+            asked,
+        })
+    }
+
+    fn record_ask(&self, a: &Asking, capability: &str, basis: &Basis) -> RequestResult<()> {
+        let body = json!({"capability": capability, "basis": basis});
+        self.append(
+            NewRecord::new(RecordType::Ask, body)
+                .run(a.run_id)
+                .request(a.request_id),
+        )
+        .map(|_| ())
+        .map_err(RequestError::failed)
+    }
+
+    fn ask_llm(
+        &self,
+        q: &DecideRequest,
+        note: &str,
+        cancelled: &dyn Fn() -> Option<String>,
+    ) -> RequestResult<Asked> {
+        let config = self.llm_config().map_err(RequestError::failed)?;
+        let timeout = self.limits().ask_llm_time;
+        self.with_llm_place(|place| llm::ask(&config, place, timeout, q, note, cancelled))
+            .map_err(RequestError::failed)
+    }
+
+    /// 准备好执行 LLM 命令的地方。
+    pub(crate) fn with_llm_place<T>(&self, f: impl FnOnce(&Path) -> T) -> Result<T, String> {
+        let dir = self.options.data_dir.join("empty");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(f(&dir))
+    }
+
+    /// 等用户答复。没有人能答复时立刻返回。
+    fn ask_user(
+        &self,
+        a: &Asking,
+        q: &DecideRequest,
+        basis: &Basis,
+        asked: &[Asked],
+    ) -> RequestResult<Asked> {
+        let no_answer = |reason: String| Asked {
+            capability: ASK_USER.into(),
+            answer: Answer::NoAnswer,
+            reason,
+            model: None,
+        };
+        const NOBODY: &str = "没有人能答复：没有常驻进程，也不在终端里";
+        if !self.can_answer() {
+            return Ok(no_answer(NOBODY.into()));
+        }
+        self.record_ask(a, ASK_USER, basis)?;
+        let limit = self.limits().ask_user_time;
+        let now = self.now();
+        let mut p = PendingApproval {
+            id: a.request_id,
+            run_id: a.run_id,
+            app: q.app_id.clone(),
+            capability: q.capability.clone(),
+            args: q.args.clone(),
+            summary: q.preview.summary.clone(),
+            detail: q.preview.detail.clone(),
+            resources: q.preview.resources.clone(),
+            // 写文件看的是完整的 diff，其他的看参数
+            truncated: q.preview.truncated
+                || q.preview.detail.is_empty() && q.args.to_string().len() > MAX_SHOWN,
+            basis: basis.text.clone(),
+            reason: a.reason.map(|r| r.chars().take(500).collect()),
+            asked: asked.to_vec(),
+            since: now,
+            expires: now + limit.as_millis() as i64,
+            digest: String::new(),
+        };
+        p.digest = digest(&p);
+        let title = format!("等你批准（{} 秒内）", limit.as_secs());
+        let body = format!(
+            "{}；查看和答复：wishledger approvals",
+            clip(&p.summary, 200)
+        );
+        let mut s = self.approvals.state.lock().unwrap();
+        s.pending.insert(a.request_id, (p, None));
+        drop(s);
+        self.notify(&q.app_id, &title, &body);
+        let until = Instant::now() + limit;
+        let mut s = self.approvals.state.lock().unwrap();
+        loop {
+            if let Some((_, Some(_))) = s.pending.get(&a.request_id) {
+                let (_, answer) = s.pending.remove(&a.request_id).expect("刚查过");
+                return Ok(answer.expect("刚查过"));
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            let reason = if left.is_zero() {
+                Some(format!("{} 秒内没有答复", limit.as_secs()))
+            } else if !self.can_answer() {
+                Some("系统正在退出，请求作废".into())
+            } else {
+                // 查应用状态要读数据库，不能占着待批准列表的锁
+                drop(s);
+                let c = (a.cancelled)();
+                s = self.approvals.state.lock().unwrap();
+                c
+            };
+            if let Some(reason) = reason
+                && matches!(s.pending.get(&a.request_id), Some((_, None)))
+            {
+                s.pending.remove(&a.request_id);
+                return Ok(no_answer(reason));
+            }
+            if matches!(s.pending.get(&a.request_id), Some((_, None))) {
+                let wait = left.min(Duration::from_millis(300));
+                s = self.approvals.changed.wait_timeout(s, wait).unwrap().0;
+            }
+        }
+    }
+
+    pub fn pending_approvals(&self) -> Vec<PendingApproval> {
+        let s = self.approvals.state.lock().unwrap();
+        s.pending
+            .values()
+            .filter(|(_, answer)| answer.is_none())
+            .map(|(p, _)| p.clone())
+            .collect()
+    }
+
+    /// 用户的答复。必须对应看过的那份请求，而且只能答复一次。
+    pub fn answer(&self, id: i64, digest: &str, allow: bool, note: String) -> CommandResult<()> {
+        let mut s = self.approvals.state.lock().unwrap();
+        match s.pending.get_mut(&id) {
+            Some((p, None)) if p.digest != digest => Err(CommandError::new(
+                CommandErrorCode::Stale,
+                "这个请求和你看到的不一样，请重新查看",
+            )),
+            Some((p, None)) if allow && p.truncated => Err(CommandError::new(
+                CommandErrorCode::Invalid,
+                "内容太长，没有显示完整，不能批准；拒绝它，让对方分成几次",
+            )),
+            Some((_, answer @ None)) => {
+                *answer = Some(Asked {
+                    capability: ASK_USER.into(),
+                    answer: if allow { Answer::Allow } else { Answer::Deny },
+                    reason: note.chars().take(1000).collect(),
+                    model: None,
+                });
+                self.approvals.changed.notify_all();
+                Ok(())
+            }
+            _ => {
+                drop(s);
+                let asked = self
+                    .store
+                    .records("request_id = ?1 AND type = 'ask' ORDER BY id LIMIT 1", [id])?;
+                Err(if asked.is_empty() {
+                    CommandError::new(CommandErrorCode::NotFound, "没有这个待批准的请求")
+                } else {
+                    CommandError::new(
+                        CommandErrorCode::Stale,
+                        "这个请求已经答复过或过期了，这次答复没有生效",
+                    )
+                })
+            }
+        }
+    }
+
+    pub fn llm_config(&self) -> crate::ledger::DbResult<LlmConfig> {
+        Ok(self.config(llm::KEY)?.unwrap_or_default())
+    }
+
+    pub fn can_answer(&self) -> bool {
+        self.answering.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// 之后不再有人能答复：正在等的请求作废。
+    pub fn stop_answering(&self) {
+        self.answering
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        self.approvals.changed.notify_all();
+    }
+}

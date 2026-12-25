@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# 开发机硬盘和内存有限：依赖不带调试信息
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# 大量内容算校验和，不优化会很慢
+[profile.dev.package.sha2]
+opt-level = 3
+# 运行应用、检查大块 JSON 时同理
+[profile.dev.package.rquickjs-sys]
+opt-level = 2

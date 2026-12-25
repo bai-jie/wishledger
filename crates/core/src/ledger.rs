@@ -1,0 +1,507 @@
+//! 账本和其他持久化数据（SQLite）。记录只追加；大块内容放在 `contents` 表，可以单独清理。
+//! 记录的 `refs` 列记着 `body` 的哪个位置（JSON Pointer）被拿出去了，那里留 null；
+//! 引用不放在 `body` 里，所以应用的数据写成什么样都不会被当成引用。
+
+use std::{collections::BTreeMap, path::Path, sync::Mutex};
+
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::types::{ErrorCode, RequestError, RequestResult};
+
+/// 记录格式的版本，也是整个数据库的（`user_version`）。改了格式就加 1，并决定怎样读旧的；
+/// 目前没有需要保留的旧账本，所以只认这一版，其他的拒绝打开。
+pub const FORMAT_VERSION: u32 = 2;
+/// 一个值写成 JSON 超过这个长度就与记录分开存。
+const INLINE_LIMIT: usize = 4096;
+/// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
+const SPLIT_DEPTH: usize = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordType {
+    Event,
+    Request,
+    /// 开始询问 LLM 或用户
+    Ask,
+    Decision,
+    Start,
+    Reply,
+    /// 崩溃后的核对结果
+    Reconcile,
+    RunStart,
+    RunEnd,
+    /// 有事件但没有启动运行，及其原因
+    Skip,
+    /// 应用被系统暂停
+    Pause,
+    /// 用户的操作
+    Command,
+    /// 用户的操作成功还是失败
+    CommandResult,
+    ContentPurged,
+    HistoryDeleted,
+    /// 认不出类型的坏记录，只在读取时出现
+    Unreadable,
+}
+
+impl RecordType {
+    fn name(self) -> String {
+        serde_json::to_value(self)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct Record {
+    pub id: i64,
+    /// 毫秒时间戳
+    pub time: i64,
+    #[serde(rename = "type")]
+    pub kind: RecordType,
+    pub format_version: u32,
+    /// 属于哪次运行（等于该运行 run_start 记录的 id）
+    pub run_id: Option<i64>,
+    /// 由哪条记录引起
+    pub parent_id: Option<i64>,
+    /// 同一个请求的多条记录共用（等于 request 记录的 id）
+    pub request_id: Option<i64>,
+    pub body: Value,
+    /// 与记录分开存的部分：在 `body` 里的位置（JSON Pointer，那里是 null）→ 内容
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub refs: BTreeMap<String, ContentRef>,
+    /// 读不出内容的原因；有值时 `body` 是 null
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damaged: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ContentRef {
+    pub hash: String,
+    /// 字节数
+    pub size: u64,
+}
+
+/// 要追加的记录。`request` 和 `run_start` 的 request_id / run_id 就是自己的 id。
+pub struct NewRecord {
+    pub kind: RecordType,
+    pub run_id: Option<i64>,
+    pub parent_id: Option<i64>,
+    pub request_id: Option<i64>,
+    pub body: Value,
+}
+
+impl NewRecord {
+    pub fn new(kind: RecordType, body: Value) -> Self {
+        Self {
+            kind,
+            run_id: None,
+            parent_id: None,
+            request_id: None,
+            body,
+        }
+    }
+    pub fn run(mut self, id: i64) -> Self {
+        self.run_id = Some(id);
+        self
+    }
+    pub fn parent(mut self, id: impl Into<Option<i64>>) -> Self {
+        self.parent_id = id.into();
+        self
+    }
+    /// 属于某个请求；`parent_id` 也指向它。
+    pub fn request(mut self, id: i64) -> Self {
+        self.request_id = Some(id);
+        self.parent_id = Some(id);
+        self
+    }
+}
+
+pub type DbResult<T> = rusqlite::Result<T>;
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS records(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  time INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  format_version INTEGER NOT NULL,
+  run_id INTEGER, parent_id INTEGER, request_id INTEGER,
+  body TEXT NOT NULL, refs TEXT);
+CREATE TABLE IF NOT EXISTS run_bytes(
+  run_id INTEGER PRIMARY KEY, app TEXT NOT NULL, time INTEGER NOT NULL, bytes INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS run_bytes_app ON run_bytes(app, time);
+CREATE INDEX IF NOT EXISTS records_run ON records(run_id);
+CREATE INDEX IF NOT EXISTS records_parent ON records(parent_id);
+CREATE INDEX IF NOT EXISTS records_request ON records(request_id);
+CREATE INDEX IF NOT EXISTS records_type ON records(type, id);
+CREATE TABLE IF NOT EXISTS flags(name TEXT PRIMARY KEY);
+CREATE TRIGGER IF NOT EXISTS records_no_update BEFORE UPDATE ON records
+  BEGIN SELECT RAISE(ABORT, '账本只追加，不能修改'); END;
+CREATE TRIGGER IF NOT EXISTS records_no_delete BEFORE DELETE ON records
+  WHEN NOT EXISTS(SELECT 1 FROM flags WHERE name = 'deleting_history')
+  BEGIN SELECT RAISE(ABORT, '账本只追加，不能删除'); END;
+CREATE TABLE IF NOT EXISTS contents(
+  hash TEXT PRIMARY KEY, time INTEGER NOT NULL, size INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS seen_behaviors(
+  app TEXT NOT NULL, behavior TEXT NOT NULL, run_id INTEGER NOT NULL, PRIMARY KEY(app, behavior));
+CREATE INDEX IF NOT EXISTS seen_run ON seen_behaviors(run_id);
+CREATE TABLE IF NOT EXISTS versions(
+  app TEXT NOT NULL, version INTEGER NOT NULL, time INTEGER NOT NULL,
+  package TEXT NOT NULL, code TEXT NOT NULL, PRIMARY KEY(app, version));
+CREATE TABLE IF NOT EXISTS used_versions(app TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY(app, version));
+CREATE TABLE IF NOT EXISTS apps(
+  app TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0, paused TEXT,
+  active TEXT, pending TEXT, failures INTEGER NOT NULL DEFAULT 0, last_error TEXT);
+CREATE TABLE IF NOT EXISTS plans(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, status TEXT NOT NULL, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS timers(
+  app TEXT NOT NULL, timer TEXT NOT NULL, last INTEGER NOT NULL, PRIMARY KEY(app, timer));
+CREATE TABLE IF NOT EXISTS app_data(
+  app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(app, key));
+"#;
+
+pub struct Store {
+    conn: Mutex<Connection>,
+}
+
+/// 坏的记录也返回，只是没有内容：一条坏记录不能让整个历史看不了。
+fn from_row(r: &Row) -> DbResult<Record> {
+    let kind: String = r.get(2)?;
+    let format_version = r.get(3)?;
+    let parse = || -> Result<(RecordType, Value, BTreeMap<String, ContentRef>), String> {
+        if format_version != FORMAT_VERSION {
+            return Err(format!("不认识的记录格式 {format_version}"));
+        }
+        let text = |i| r.get::<_, Option<String>>(i).map_err(|e| e.to_string());
+        let json = |e: serde_json::Error| e.to_string();
+        Ok((
+            serde_json::from_value(json!(kind)).map_err(json)?,
+            serde_json::from_str(&text(7)?.unwrap_or_default()).map_err(json)?,
+            match text(8)? {
+                Some(t) => serde_json::from_str(&t).map_err(json)?,
+                None => BTreeMap::new(),
+            },
+        ))
+    };
+    let ((kind, body, refs), damaged) = match parse() {
+        Ok(v) => (v, None),
+        Err(e) => {
+            let kind = serde_json::from_value(json!(kind)).unwrap_or(RecordType::Unreadable);
+            ((kind, Value::Null, BTreeMap::new()), Some(e))
+        }
+    };
+    Ok(Record {
+        id: r.get(0)?,
+        time: r.get(1)?,
+        kind,
+        format_version,
+        run_id: r.get(4)?,
+        parent_id: r.get(5)?,
+        request_id: r.get(6)?,
+        body,
+        refs,
+        damaged,
+    })
+}
+
+const COLUMNS: &str = "id, time, type, format_version, run_id, parent_id, request_id, body, refs";
+
+/// SQL 里取记录 `table` 的 `body` 中的一项；坏记录得到 NULL，不会让查询失败。
+pub fn field(table: &str, path: &str) -> String {
+    format!("(CASE WHEN json_valid({table}.body) THEN json_extract({table}.body, '{path}') END)")
+}
+
+/// SQL 里判断 `body` 中有没有这一项（null 也算有）。
+pub fn has_field(table: &str, path: &str) -> String {
+    format!(
+        "(CASE WHEN json_valid({table}.body) THEN json_type({table}.body, '{path}') END IS NOT NULL)"
+    )
+}
+
+/// 超过上限的值拿出来，原处留 null。尽量只拿最里面的那一块，让记录里留下能直接看的部分。
+fn split(v: Value, at: &str, depth: usize, out: &mut Vec<(String, String)>) -> Value {
+    let text = v.to_string();
+    if text.len() <= INLINE_LIMIT && depth > 0 {
+        return v;
+    }
+    let mut whole = Some(text);
+    if let Value::Object(o) = v
+        && depth <= SPLIT_DEPTH
+        && (depth == 0 || (o.len() <= 50 && o.keys().all(|k| k.len() <= 100)))
+    {
+        let before = out.len();
+        let rest: serde_json::Map<String, Value> = o
+            .into_iter()
+            .map(|(k, v)| {
+                let key = k.replace('~', "~0").replace('/', "~1");
+                let v = split(v, &format!("{at}/{key}"), depth + 1, out);
+                (k, v)
+            })
+            .collect();
+        let rest = Value::Object(rest);
+        if depth == 0 || rest.to_string().len() <= INLINE_LIMIT {
+            return rest;
+        }
+        out.truncate(before);
+    }
+    out.push((at.into(), whole.take().unwrap_or_default()));
+    Value::Null
+}
+
+/// 追加一条记录。同时累计所属的运行写了多少字节（同样的内容只算一次）。
+pub fn append(tx: &Transaction, time: i64, r: NewRecord) -> DbResult<i64> {
+    let next: i64 = tx.query_row(
+        "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'records'), 0) + 1",
+        [],
+        |r| r.get(0),
+    )?;
+    let run_id = if r.kind == RecordType::RunStart {
+        Some(next)
+    } else {
+        r.run_id
+    };
+    let request_id = if r.kind == RecordType::Request {
+        Some(next)
+    } else {
+        r.request_id
+    };
+    let app = (r.kind == RecordType::RunStart)
+        .then(|| r.body["app_id"].as_str().unwrap_or_default().to_string());
+    let mut parts = vec![];
+    let body = split(r.body, "", 0, &mut parts).to_string();
+    let mut bytes = body.len();
+    let mut refs = BTreeMap::new();
+    for (at, text) in parts {
+        let hash = crate::builtin::changes::sha256(text.as_bytes());
+        let size = text.len() as u64;
+        let known = tx
+            .prepare_cached("UPDATE contents SET time = ?2 WHERE hash = ?1")?
+            .execute(params![hash, time])?;
+        if known == 0 {
+            tx.prepare_cached(
+                "INSERT INTO contents(hash, time, size, data) VALUES(?1, ?2, ?3, ?4)",
+            )?
+            .execute(params![hash, time, size as i64, text])?;
+            bytes += text.len();
+        }
+        refs.insert(at, ContentRef { hash, size });
+    }
+    let refs = (!refs.is_empty()).then(|| json!(refs).to_string());
+    bytes += refs.as_ref().map_or(0, String::len);
+    tx.prepare_cached(
+        "INSERT INTO records(id, time, type, format_version, run_id, parent_id, request_id, body, refs)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+    )?
+    .execute(params![
+        next,
+        time,
+        r.kind.name(),
+        FORMAT_VERSION,
+        run_id,
+        r.parent_id,
+        request_id,
+        body,
+        refs
+    ])?;
+    if let Some(app) = app {
+        tx.prepare_cached(
+            "INSERT INTO run_bytes(run_id, app, time, bytes) VALUES(?1, ?2, ?3, ?4)",
+        )?
+        .execute(params![next, app, time, bytes as i64])?;
+    } else if let Some(run) = run_id {
+        tx.prepare_cached("UPDATE run_bytes SET bytes = bytes + ?2 WHERE run_id = ?1")?
+            .execute(params![run, bytes as i64])?;
+    }
+    Ok(next)
+}
+
+impl Store {
+    pub fn open(path: &Path) -> DbResult<Self> {
+        let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        // “开始”记录必须先落盘再执行
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        conn.pragma_update(None, "fullfsync", "ON")?;
+        let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let used: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'records')",
+            [],
+            |r| r.get(0),
+        )?;
+        if used && version != FORMAT_VERSION {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_MISMATCH),
+                Some(format!(
+                    "它的格式是 {version}，这个版本的 wishledger 只认 {FORMAT_VERSION}；请换一个数据目录"
+                )),
+            ));
+        }
+        conn.execute_batch("BEGIN IMMEDIATE")?;
+        conn.execute_batch(SCHEMA)?;
+        conn.execute_batch("COMMIT")?;
+        conn.pragma_update(None, "user_version", FORMAT_VERSION)?;
+        conn.execute("DELETE FROM flags", [])?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    /// 在一个事务里执行。不要在里面等待任何东西。
+    pub fn tx<T>(&self, f: impl FnOnce(&Transaction) -> DbResult<T>) -> DbResult<T> {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn.transaction()?;
+        let v = f(&tx)?;
+        tx.commit()?;
+        Ok(v)
+    }
+
+    pub fn append(&self, time: i64, r: NewRecord) -> DbResult<i64> {
+        self.tx(|tx| append(tx, time, r))
+    }
+
+    /// 按条件查记录；`filter` 是写死在代码里的 SQL 条件。
+    pub fn records(&self, filter: &str, args: impl rusqlite::Params) -> DbResult<Vec<Record>> {
+        self.tx(|tx| {
+            tx.prepare_cached(&format!("SELECT {COLUMNS} FROM records WHERE {filter}"))?
+                .query_map(args, from_row)?
+                .collect()
+        })
+    }
+
+    pub fn record(&self, id: i64) -> DbResult<Option<Record>> {
+        Ok(self.records("id = ?1", [id])?.pop())
+    }
+
+    /// `body` 里 `at`（JSON Pointer，空表示全部）那一项的完整内容；已清理的报错。
+    pub fn resolve(&self, r: &Record, at: &str) -> RequestResult {
+        if let Some(e) = &r.damaged {
+            return Err(RequestError::failed(format!("记录已损坏：{e}")));
+        }
+        let mut v = r.body.pointer(at).cloned().unwrap_or_default();
+        for (p, c) in &r.refs {
+            let Some(rest) = p
+                .strip_prefix(at)
+                .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+            else {
+                continue;
+            };
+            let text: String = self
+                .tx(|tx| {
+                    tx.prepare_cached("SELECT data FROM contents WHERE hash = ?1")?
+                        .query_row([&c.hash], |r| r.get(0))
+                        .optional()
+                })
+                .map_err(RequestError::failed)?
+                .ok_or(RequestError::new(ErrorCode::NotFound, "内容已清理"))?;
+            if let Some(slot) = v.pointer_mut(rest) {
+                *slot = serde_json::from_str(&text).map_err(RequestError::failed)?;
+            }
+        }
+        Ok(v)
+    }
+
+    /// 一次运行往账本里写了多少字节。
+    pub fn run_bytes(&self, run: i64) -> DbResult<u64> {
+        self.sum_bytes("run_id = ?1", [run])
+    }
+
+    /// 一个应用从 `since` 起开始的运行一共写了多少。
+    pub fn app_bytes(&self, app: &str, since: i64) -> DbResult<u64> {
+        self.sum_bytes("app = ?1 AND time >= ?2", params![app, since])
+    }
+
+    fn sum_bytes(&self, filter: &str, args: impl rusqlite::Params) -> DbResult<u64> {
+        self.tx(|tx| {
+            tx.prepare_cached(&format!(
+                "SELECT COALESCE(SUM(bytes), 0) FROM run_bytes WHERE {filter}"
+            ))?
+            .query_row(args, |r| r.get::<_, i64>(0))
+            .map(|n| n as u64)
+        })
+    }
+
+    /// 清理过期或超出总量的内容，并记账。返回清理的数量。
+    pub fn purge(&self, now: i64, max_age_ms: i64, max_bytes: i64) -> DbResult<usize> {
+        self.tx(|tx| {
+            let mut stmt =
+                tx.prepare("SELECT hash, time, size FROM contents ORDER BY time DESC")?;
+            let rows: Vec<(String, i64, i64)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<DbResult<_>>()?;
+            // 只用来算最近一天的量
+            tx.execute(
+                "DELETE FROM run_bytes WHERE time < ?1",
+                [now - 7 * 86_400_000],
+            )?;
+            let mut total = 0;
+            let mut gone = vec![];
+            for (hash, time, size) in rows {
+                total += size;
+                if time < now - max_age_ms || total > max_bytes {
+                    tx.execute("DELETE FROM contents WHERE hash = ?1", [&hash])?;
+                    gone.push(hash);
+                }
+            }
+            if !gone.is_empty() {
+                append(
+                    tx,
+                    now,
+                    NewRecord::new(
+                        RecordType::ContentPurged,
+                        json!({"note": "内容已清理，用到它们的操作不能再撤销", "hashes": gone}),
+                    ),
+                )?;
+            }
+            Ok(gone.len())
+        })
+    }
+
+    /// 用户手动删除某个时间之前的历史（“只追加”的例外）。
+    /// 跨越这个时间点的运行整个保留。
+    pub fn delete_history(&self, now: i64, before: i64, parent: i64) -> DbResult<usize> {
+        self.tx(|tx| {
+            let cut: Option<i64> = tx.query_row(
+                "SELECT MIN(MIN(COALESCE(run_id, id), id)) FROM records WHERE time >= ?1",
+                [before],
+                |r| r.get(0),
+            )?;
+            // 还没结束的运行也保留
+            let open: Option<i64> = tx.query_row(
+                "SELECT MIN(id) FROM records s WHERE type = 'run_start' AND NOT EXISTS(
+                   SELECT 1 FROM records e WHERE e.run_id = s.id AND e.type = 'run_end')",
+                [],
+                |r| r.get(0),
+            )?;
+            let cut = cut.unwrap_or(i64::MAX).min(open.unwrap_or(i64::MAX));
+            tx.execute("INSERT INTO flags(name) VALUES('deleting_history')", [])?;
+            let n = tx.execute(
+                "DELETE FROM records WHERE id < ?1 AND time < ?2",
+                params![cut, before],
+            )?;
+            tx.execute("DELETE FROM flags", [])?;
+            tx.execute(
+                "DELETE FROM contents WHERE NOT EXISTS(
+                   SELECT 1 FROM records WHERE instr(refs, contents.hash) > 0)",
+                [],
+            )?;
+            append(
+                tx,
+                now,
+                NewRecord::new(
+                    RecordType::HistoryDeleted,
+                    json!({"before": before, "deleted": n}),
+                )
+                .parent(parent),
+            )?;
+            Ok(n)
+        })
+    }
+}

@@ -6,11 +6,14 @@
 3. `docs/glossary.md`：术语表
 4. `docs/design.md`：第一版设计草稿（用户尚未逐条确认）
 5. `docs/capabilities.md`：具体的 actor、能力和事件类型
+6. `docs/status.md`：还没实现的部分；`docs/decisions.md`：代用户做的决定
 
-## 现状（2026-12-24）
+## 现状（2026-12-25）
 
-- 只有文档，没有代码。
-- 下一步候选：里程碑 1（见 `docs/design.md` 第 9 节）。用户还没有说开始写代码。
+- 里程碑 1、2 和询问用户、LLM 已实现（都在 Linux 上）。构建、测试、代码结构见 `README.md`。
+- 下一步：里程碑 5（接入 agent）、3（许愿生成）、4（界面），见 `docs/status.md`。
+- 界面显示任何字段都要转义，约定见 `command.rs` 开头。数据的上限在 `core.rs` 的 `Limits` 和 `bounds.rs`。改账本格式要加 `ledger.rs` 的 `FORMAT_VERSION`（只多一张表不用）。
+- 加用户操作：`crates/core/src/command.rs` 和 `system.rs`。加能力：`capability.rs` 和 `builtin/`。帮手程序：`helper.rs`。沙箱：`sandbox/`（`mod.rs` 可信的一侧，`child.rs` 子进程里）。审批：`approver.rs`（查规则）、`asking.rs`（询问和待批准）、`llm.rs`。
 - 待用户决定的问题见 `docs/design.md` 第 11 节。
 
 ## 约定
@@ -19,5 +22,6 @@
 - 文档和代码只用术语表里的词，同一件事不用两种说法；新增概念先加到术语表。
 - 开发机是 Linux；Mac 应用的构建和签名要在 Mac 上做。
 - 文件操作类代码只在测试目录上跑，不要拿真实的下载文件夹试。
-- 有新的决定就更新对应文档。
+- 有新的决定就更新对应文档。代用户做的决定记进 `docs/decisions.md` 的“待确认”，只有用户能移到后两节；没实现或与设计不同的记进 `docs/status.md`。用户很可能只看文档，不看代码。
+- 开发机硬盘和内存有限：构建用 `-j2`，不做 release 构建。需要 Node 时用 Docker 的 `node:lts`。
 - 文档保持精简，只放和本项目有关、对后续工作有用的内容。

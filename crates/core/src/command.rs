@@ -1,0 +1,380 @@
+//! 用户的全部操作。命令行只通过 `System::execute(Command)`。
+//! 扩展：在 `Command` 和 `Response` 各加一项，再在 system.rs 的 `perform` 里处理。
+//!
+//! 约定：**这里返回的都是原始数据，由界面在显示时转义。** 名称、摘要、错误信息、日志等
+//! 都可能带有应用、文件名、网页、LLM 给的内容。每个字段单独转义
+//! （`text::escape`），一个字段只占一行；多行内容逐行加前缀，
+//! 让人一眼看出不是系统说的。通知（`Notification`）同样如此。
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    approver::{Rule, RuleSpec},
+    asking::PendingApproval,
+    broker::PlanItem,
+    examples::ExampleResult,
+    ledger::Record,
+    llm::LlmConfig,
+    manifest::{Config, Manifest, Package, SettingSpec},
+    review::PermissionReview,
+    timeline::{RunDetail, TimelineEntry},
+};
+
+/// 用户命令。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    /// 检查应用包（清单、语法、例子），不安装
+    Check {
+        package: Box<Package>,
+    },
+    /// 安装一个版本，成为待启用版本；例子不通过则拒绝
+    Install {
+        package: Box<Package>,
+    },
+    /// 查看待启用（没有则为正在用的）版本的权限
+    Permissions {
+        app: String,
+    },
+    /// 确认看过的权限
+    ConfirmPermissions {
+        app: String,
+        digest: String,
+    },
+    /// 预演待启用（没有则为正在用的）版本，得到计划
+    Preview {
+        app: String,
+    },
+    /// 执行看过的计划；如果是待启用版本，随后启用它
+    ConfirmPlan {
+        plan: i64,
+    },
+    /// 放弃待启用的版本和设置
+    DiscardPending {
+        app: String,
+        /// 看到的是哪个版本；写了就核对，期间换成了别的则报错
+        #[serde(default)]
+        version: Option<u32>,
+    },
+    Settings {
+        app: String,
+    },
+    /// 改设置：产生新的待启用配置，需要重新预演
+    SetSettings {
+        app: String,
+        values: BTreeMap<String, String>,
+    },
+    Enable {
+        app: String,
+    },
+    Disable {
+        app: String,
+    },
+    /// 手动触发，等运行结束
+    Trigger {
+        app: String,
+    },
+    /// 撤销一次运行里所有可撤销的操作
+    UndoRun {
+        run: i64,
+    },
+    /// 只撤销一个操作
+    UndoRequest {
+        request: i64,
+    },
+    Timeline {
+        #[serde(default)]
+        app: Option<String>,
+        /// 只要 id 小于它的
+        #[serde(default)]
+        before: Option<i64>,
+        #[serde(default = "default_limit")]
+        limit: usize,
+        /// 失败、被拒绝、第一次出现的行为排在前面
+        #[serde(default = "yes")]
+        attention_first: bool,
+    },
+    Run {
+        run: i64,
+    },
+    Rules {},
+    AddRule {
+        rule: RuleSpec,
+    },
+    RemoveRule {
+        id: i64,
+    },
+    /// 待批准：正在等用户答复的请求
+    Approvals {},
+    /// 答复一个待批准的请求。`digest` 是看到的那份的标识；过期、重复或内容不同都会报错
+    Answer {
+        id: i64,
+        digest: String,
+        allow: bool,
+        /// 写给请求方看的话，也会记账
+        #[serde(default)]
+        note: String,
+    },
+    /// 使用 LLM 的外部命令是什么
+    LlmConfig {},
+    /// 改使用 LLM 的命令；为空则恢复默认
+    SetLlmConfig {
+        config: Option<LlmConfig>,
+    },
+    Apps {},
+    Versions {
+        app: String,
+    },
+    /// 回退到旧版本。权限和正在用的相同则立即生效，否则要重新确认和预演
+    Rollback {
+        app: String,
+        version: u32,
+    },
+    /// 需要用户留意的事：暂停、连续失败、结果未知
+    Problems {},
+    /// 原始账本记录，用来导出
+    Records {
+        #[serde(default)]
+        after: i64,
+        #[serde(default = "default_limit")]
+        limit: usize,
+        /// 把分开存的大块内容放回记录里
+        #[serde(default)]
+        contents: bool,
+    },
+    /// 删除某个时间（毫秒时间戳）之前的历史
+    DeleteHistory {
+        before: i64,
+    },
+    /// 应用作者和 AI 用的类型声明
+    Types {},
+}
+
+fn default_limit() -> usize {
+    30
+}
+fn yes() -> bool {
+    true
+}
+
+impl Command {
+    /// 会改变状态的命令要记账。
+    pub fn is_change(&self) -> bool {
+        use Command::*;
+        matches!(
+            self,
+            Install { .. }
+                | ConfirmPermissions { .. }
+                | Preview { .. }
+                | ConfirmPlan { .. }
+                | DiscardPending { .. }
+                | SetSettings { .. }
+                | Enable { .. }
+                | Disable { .. }
+                | Trigger { .. }
+                | UndoRun { .. }
+                | UndoRequest { .. }
+                | AddRule { .. }
+                | RemoveRule { .. }
+                | Answer { .. }
+                | SetLlmConfig { .. }
+                | Rollback { .. }
+                | DeleteHistory { .. }
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AppStatus {
+    Enabled,
+    Disabled,
+    Paused,
+    /// 装了但从没启用过
+    NotEnabledYet,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AppInfo {
+    pub app: String,
+    pub name: String,
+    pub description: String,
+    pub status: AppStatus,
+    pub paused_reason: Option<String>,
+    pub active: Option<Config>,
+    pub pending: Option<Config>,
+    /// 什么时候运行：正在用的（没有则为待启用的）版本
+    pub triggers: Vec<String>,
+    /// 下一次定时（毫秒时间戳）；没有启用或没有定时则为空
+    pub next_run: Option<i64>,
+    /// 连续失败次数
+    pub failures: u32,
+    pub last_error: Option<String>,
+    /// 用户接下来该做什么；没有则为空
+    pub next_step: Option<NextStep>,
+}
+
+/// 待启用的版本还差哪一步。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NextStep {
+    FillSettings,
+    ConfirmPermissions,
+    Preview,
+    ConfirmPlan,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SettingInfo {
+    pub key: String,
+    pub spec: SettingSpec,
+    /// 待启用（没有则为正在用的）值
+    pub value: Option<String>,
+    pub active_value: Option<String>,
+}
+
+/// 计划：预演得到、等用户确认的操作列表。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct Plan {
+    #[serde(default)]
+    pub id: i64,
+    pub app: String,
+    pub config: Config,
+    /// 预演的那次运行
+    pub run_id: i64,
+    pub items: Vec<PlanItem>,
+    /// 其中的事件会启动哪些应用；它们会做什么没有预演
+    #[serde(default)]
+    pub starts: Vec<String>,
+    /// 预演中失败或被拒绝的请求，执行时不会有它们
+    pub problems: Vec<String>,
+    pub app_says: Option<String>,
+    /// 预演本身失败：不能确认
+    pub error: Option<String>,
+    /// 确认后会启用这个版本
+    pub enables: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ItemProblem {
+    pub summary: String,
+    pub reason: String,
+}
+
+/// 执行计划或撤销的结果。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ExecutionResult {
+    pub run_id: i64,
+    pub done: Vec<String>,
+    /// 没做的和原因
+    pub skipped: Vec<ItemProblem>,
+    pub removed_dirs: Vec<String>,
+    /// 应用现在是否启用
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct InstallResult {
+    pub examples: Vec<ExampleResult>,
+    pub review: PermissionReview,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct CheckResult {
+    pub examples: Vec<ExampleResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct VersionInfo {
+    pub version: u32,
+    pub installed_at: i64,
+    pub active: bool,
+    pub pending: bool,
+    pub manifest: Manifest,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct Problem {
+    pub app: String,
+    pub text: String,
+    pub run_id: Option<i64>,
+}
+
+/// 命令的结果。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "result", content = "data", rename_all = "snake_case")]
+pub enum Response {
+    Done,
+    Checked(CheckResult),
+    Installed(InstallResult),
+    Permissions(PermissionReview),
+    Plan(Plan),
+    Executed(ExecutionResult),
+    Settings(Vec<SettingInfo>),
+    Triggered(Box<RunDetail>),
+    Timeline(Vec<TimelineEntry>),
+    Run(Box<RunDetail>),
+    Approvals(Vec<PendingApproval>),
+    LlmConfig {
+        config: LlmConfig,
+        is_default: bool,
+    },
+    Rules(Vec<Rule>),
+    RuleAdded {
+        rule: Rule,
+        /// 要让用户知道的后果，如内容会发给云端
+        notice: Option<String>,
+    },
+    Apps(Vec<AppInfo>),
+    App(AppInfo),
+    Versions(Vec<VersionInfo>),
+    Problems(Vec<Problem>),
+    Records(Vec<Record>),
+    HistoryDeleted {
+        records: usize,
+    },
+    Types {
+        typescript: String,
+        json_schema: serde_json::Value,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandErrorCode {
+    NotFound,
+    /// 命令的内容不合格
+    Invalid,
+    /// 当前状态下不能这样做，如没确认权限就预演
+    NotReady,
+    /// 看过之后又变了，要重新看
+    Stale,
+    Internal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, thiserror::Error)]
+#[error("{message}")]
+pub struct CommandError {
+    pub code: CommandErrorCode,
+    pub message: String,
+}
+
+impl CommandError {
+    pub fn new(code: CommandErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<rusqlite::Error> for CommandError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::new(CommandErrorCode::Internal, format!("账本出错：{e}"))
+    }
+}
+
+pub type CommandResult<T = Response> = Result<T, CommandError>;

@@ -1,0 +1,232 @@
+[
+  {
+    "name": "第一次只记下内容，不通知",
+    "settings": {
+      "url": "https://example.com/news",
+      "from": "公告",
+      "to": "页脚"
+    },
+    "requests": [
+      {
+        "capability": "net.get",
+        "args": {
+          "url": "https://example.com/news"
+        },
+        "reply": {
+          "ok": {
+            "status": 200,
+            "url": "https://example.com/news",
+            "content_type": "text/html",
+            "body": "<style>p{}</style><p>广告 1</p><h1>公告</h1><p>甲 &amp; 乙</p><footer>页脚</footer><script>x()</script>"
+          }
+        }
+      },
+      {
+        "capability": "state.get",
+        "args": {
+          "key": "snapshot"
+        },
+        "reply": {
+          "ok": {
+            "value": null
+          }
+        }
+      },
+      {
+        "capability": "state.set",
+        "args": {
+          "key": "snapshot",
+          "value": {
+            "url": "https://example.com/news",
+            "from": "公告",
+            "to": "页脚",
+            "text": "公告 甲 & 乙"
+          }
+        },
+        "reply": {
+          "ok": {}
+        }
+      }
+    ]
+  },
+  {
+    "name": "只有广告变了：不算更新",
+    "settings": {
+      "url": "https://example.com/news",
+      "from": "公告",
+      "to": "页脚"
+    },
+    "requests": [
+      {
+        "capability": "net.get",
+        "args": {
+          "url": "https://example.com/news"
+        },
+        "reply": {
+          "ok": {
+            "status": 200,
+            "url": "https://example.com/news",
+            "content_type": "text/html",
+            "body": "<style>p{}</style><p>广告 2</p><h1>公告</h1><p>甲</p><footer>页脚</footer><script>x()</script>"
+          }
+        }
+      },
+      {
+        "capability": "state.get",
+        "args": {
+          "key": "snapshot"
+        },
+        "reply": {
+          "ok": {
+            "value": {
+              "url": "https://example.com/news",
+              "from": "公告",
+              "to": "页脚",
+              "text": "公告 甲"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "关心的部分变了：通知",
+    "settings": {
+      "url": "https://example.com/news",
+      "from": "公告",
+      "to": "页脚"
+    },
+    "requests": [
+      {
+        "capability": "net.get",
+        "args": {
+          "url": "https://example.com/news"
+        },
+        "reply": {
+          "ok": {
+            "status": 200,
+            "url": "https://example.com/news",
+            "content_type": "text/html",
+            "body": "<style>p{}</style><p>广告 2</p><h1>公告</h1><p>乙</p><footer>页脚</footer><script>x()</script>"
+          }
+        }
+      },
+      {
+        "capability": "state.get",
+        "args": {
+          "key": "snapshot"
+        },
+        "reply": {
+          "ok": {
+            "value": {
+              "url": "https://example.com/news",
+              "from": "公告",
+              "to": "页脚",
+              "text": "公告 甲"
+            }
+          }
+        }
+      },
+      {
+        "capability": "notify",
+        "args": {
+          "title": "网页有更新",
+          "body": "https://example.com/news\n公告 乙"
+        },
+        "reply": {
+          "ok": {
+            "delivered": true
+          }
+        }
+      },
+      {
+        "capability": "state.set",
+        "args": {
+          "key": "snapshot",
+          "value": {
+            "url": "https://example.com/news",
+            "from": "公告",
+            "to": "页脚",
+            "text": "公告 乙"
+          }
+        },
+        "reply": {
+          "ok": {}
+        }
+      }
+    ]
+  },
+  {
+    "name": "找不到目标内容：算失败",
+    "settings": {
+      "url": "https://example.com/news",
+      "from": "公告",
+      "to": "页脚"
+    },
+    "requests": [
+      {
+        "capability": "net.get",
+        "args": {
+          "url": "https://example.com/news"
+        },
+        "reply": {
+          "ok": {
+            "status": 200,
+            "url": "https://example.com/news",
+            "content_type": "text/html",
+            "body": "<p>改版了</p>"
+          }
+        }
+      }
+    ],
+    "fails_with": "找不到“公告”"
+  },
+  {
+    "name": "网站出错：算失败",
+    "settings": {
+      "url": "https://example.com/news",
+      "from": "公告",
+      "to": "页脚"
+    },
+    "requests": [
+      {
+        "capability": "net.get",
+        "args": {
+          "url": "https://example.com/news"
+        },
+        "reply": {
+          "ok": {
+            "status": 503,
+            "url": "https://example.com/news",
+            "content_type": "text/html",
+            "body": "oops"
+          }
+        }
+      }
+    ],
+    "fails_with": "503"
+  },
+  {
+    "name": "抓取失败：算失败",
+    "settings": {
+      "url": "https://example.com/news",
+      "from": "公告",
+      "to": "页脚"
+    },
+    "requests": [
+      {
+        "capability": "net.get",
+        "args": {
+          "url": "https://example.com/news"
+        },
+        "reply": {
+          "error": {
+            "code": "timeout",
+            "message": "读取超时"
+          }
+        }
+      }
+    ],
+    "fails_with": "读取超时"
+  }
+]
