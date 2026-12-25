@@ -1,0 +1,194 @@
+// 建页面元素。所有文字都只用文本节点，并且默认转义：界面上任何字段都可能来自应用、
+// 文件名、网页、LLM 或 agent（约定见 crates/core/src/command.rs 开头）。
+
+import { deceptive, invisible } from "/characters.js";
+
+const within = (ranges, c) => {
+  let lo = 0;
+  let hi = ranges.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (c < ranges[mid][0]) hi = mid - 1;
+    else if (c > ranges[mid][1]) lo = mid + 1;
+    else return true;
+  }
+  return false;
+};
+
+const code = (c) =>
+  ({ "\n": "\\n", "\r": "\\r", "\t": "\\t" })[c] ?? `\\u{${c.codePointAt(0).toString(16)}}`;
+
+/** 一个字段变成一行：控制字符、双向控制符等写成看得见的样子。 */
+export function escape(text) {
+  let out = "";
+  for (const c of String(text)) out += within(deceptive, c.codePointAt(0)) ? code(c) : c;
+  return out;
+}
+
+/** 给人逐字核对的文字，和 text.rs 的 exact 相同：每行一项，以及有没有看不见的字符。 */
+export function exactLines(text) {
+  const special = [...text].some((c) => c !== "\n" && within(invisible, c.codePointAt(0)));
+  const lines = text.split("\n").map((l) => {
+    let out = "";
+    for (const c of l) {
+      if (within(invisible, c.codePointAt(0))) out += code(c);
+      else out += special && c === "\\" ? "\\\\" : c;
+    }
+    return out;
+  });
+  return { lines, special };
+}
+
+/** 建一个元素。`onclick` 之类是函数，其余是属性；子项是元素、文字或数组，文字会转义。 */
+export function h(tag, props = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (typeof v === "function") e.addEventListener(k.slice(2), v);
+    else if (k === "value") e.value = v;
+    else e.setAttribute(k, v === true ? "" : escape(v));
+  }
+  append(e, children);
+  return e;
+}
+
+export function append(e, children) {
+  for (const c of [children].flat(Infinity)) {
+    if (c === undefined || c === null || c === false) continue;
+    e.append(c instanceof Node ? c : document.createTextNode(escape(c)));
+  }
+  return e;
+}
+
+export function fill(e, ...children) {
+  e.replaceChildren();
+  return append(e, children);
+}
+
+/** 夹在系统的话中间的外来文字：隔离文字方向，免得把旁边的字挪位。 */
+export const u = (text, cls) => h("bdi", { class: cls }, text);
+
+/** 名称由应用自己写，编号才认得准，所以两个都显示。 */
+export const named = (name, id) =>
+  name && name !== id ? [u(name, "name"), " ", u(id, "id")] : u(id, "name");
+
+/** 夹在中间的一长串空格会把后面的字挤远，标出来；平常的缩进不标。 */
+function withSpaces(line) {
+  let before = "";
+  return line.split(/( {4,}| +$)/).map((part, i) => {
+    const indent = /^[+-]?$/.test(before) && part.length < 24;
+    before += part;
+    return i % 2 && !indent ? h("span", { class: "spaces", title: `${part.length} 个空格` }, part) : part;
+  });
+}
+
+/** 路径、命令等要看准的一行文字。 */
+export const exact = (text) => h("bdi", { class: "exact" }, withSpaces(escape(text)));
+
+/** 多行外来内容：每行单独一个元素，带行号，折行的部分看得出仍属于同一行。 */
+export function block(text, { diff = false, max = Infinity } = {}) {
+  const lines = String(text).replace(/\n$/, "").split("\n");
+  const shown = lines.slice(0, max);
+  const box = verbatim(shown.map(escape), diff);
+  if (lines.length > max) {
+    const more = h("button", {
+      type: "button", class: "link",
+      onclick: () => wrap.replaceWith(block(text, { diff })),
+    }, `共 ${lines.length} 行，全部显示`);
+    const wrap = h("div", {}, box, more);
+    return wrap;
+  }
+  return box;
+}
+
+/** 已经转义好的各行。 */
+export function verbatim(lines, diff = false) {
+  const kind = (l) => {
+    if (!diff) return undefined;
+    if (l.startsWith("+")) return "added";
+    if (l.startsWith("-")) return "removed";
+    return l.startsWith("@@") ? "hunk" : undefined;
+  };
+  return h("ol", { class: "verbatim", tabindex: "0", "aria-label": `内容，共 ${lines.length} 行` },
+    lines.map((l) => h("li", { class: kind(l) }, h("span", {}, withSpaces(l)))));
+}
+
+/** 外来的话：只有一行就接在后面；多行的每行一段，左边有竖线，看得出从哪到哪都是对方说的。 */
+export const inlineOrBlock = (text) => {
+  const lines = String(text).trimEnd().split("\n");
+  return lines.length > 1 ? h("div", { class: "prose" }, lines.map((l) => h("p", {}, l))) : u(lines[0]);
+};
+
+export function button(text, onclick, props = {}) {
+  return h("button", { type: "button", onclick, ...props }, text);
+}
+
+/** 执行时按钮不可用，出错显示在按钮旁边。`waiting` 是执行较久时的说明。 */
+export function action(text, f, props = {}, waiting = "正在执行…") {
+  const note = h("span", { class: "action-note", role: "status" });
+  const b = button(text, async (event) => {
+    if (b.disabled || event.detail > 1) return;
+    b.disabled = true;
+    fill(note);
+    const timer = setTimeout(() => fill(note, waiting), 400);
+    try {
+      await f();
+      clearTimeout(timer);
+      fill(note);
+    } catch (e) {
+      clearTimeout(timer);
+      fill(note, h("span", { class: "error-text" }, message(e)));
+    } finally {
+      b.disabled = false;
+    }
+  }, props);
+  return h("span", { class: "action" }, b, note);
+}
+
+export const message = (e) => {
+  if (!e.code) console.error(e);
+  return e.code ? e.message : "界面出错了，请刷新页面";
+};
+
+/** 要用户再确认一次的对话框。`body` 说清后果；返回是否同意。 */
+export function confirm({ title, body, ok, danger = false, check }) {
+  return new Promise((resolve) => {
+    const agreed = check && h("input", { type: "checkbox", onchange: () => { yes.disabled = !agreed.checked; } });
+    const yes = button(ok, () => d.close("yes"), { class: danger ? "danger" : "primary", disabled: !!check });
+    const d = h("dialog", { "aria-labelledby": "dialog-title" },
+      h("h2", { id: "dialog-title" }, title),
+      h("div", { class: "dialog-body" }, body),
+      check && h("label", { class: "check" }, agreed, check),
+      h("div", { class: "buttons" }, button("取消", () => d.close(), { autofocus: true }), yes));
+    d.addEventListener("close", () => {
+      d.remove();
+      resolve(d.returnValue === "yes");
+    });
+    document.body.append(d);
+    d.showModal();
+  });
+}
+
+export const list = (items, cls) => h("ul", { class: cls }, items.map((i) => h("li", {}, i)));
+
+export const field = (label, control, hint) =>
+  h("label", { class: "field" }, h("span", { class: "label" }, label), control,
+    hint && h("span", { class: "hint" }, hint));
+
+export const empty = (title, ...rest) => h("div", { class: "empty" }, h("p", { class: "empty-title" }, title), rest);
+
+/** 做完一件事后跳到结果；其间用户去了别的页面就不打扰，免得他正要点的东西被换掉。 */
+export async function thenGo(f, where) {
+  const at = location.hash;
+  const to = where(await f());
+  if (location.hash === at) location.hash = to;
+}
+
+let timer;
+/** 页面底部的简短提示。 */
+export function toast(text) {
+  const box = document.getElementById("notice");
+  clearTimeout(timer);
+  fill(box, h("p", {}, text));
+  timer = setTimeout(() => fill(box), 6000);
+}

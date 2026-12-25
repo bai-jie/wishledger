@@ -364,7 +364,7 @@ fn serve(mut o: SystemOptions) -> Result<(), String> {
     })
     .map_err(|e| e.to_string())?;
     let dir = system.options().data_dir.display().to_string();
-    server::serve(system, &STOP, || {
+    server::serve(system, &STOP, |_| {
         eprintln!("常驻进程已启动，数据目录 {dir}；按 Ctrl-C 停止");
     })
     .map_err(|e| e.to_string())

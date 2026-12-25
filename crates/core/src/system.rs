@@ -142,6 +142,14 @@ impl System {
         Ok(())
     }
 
+    /// 最后一条记录的编号；变了说明有新的历史，界面用它决定要不要刷新。
+    pub fn last_record(&self) -> CommandResult<i64> {
+        Ok(self
+            .core
+            .store
+            .tx(|tx| tx.query_row("SELECT COALESCE(MAX(id), 0) FROM records", [], |r| r.get(0)))?)
+    }
+
     /// 等后台的运行都结束。退出前要调用。
     pub fn wait_idle(&self) {
         self.core.wait_idle();

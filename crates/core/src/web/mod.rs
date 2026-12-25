@@ -1,0 +1,614 @@
+//! 网页界面：在 127.0.0.1 上提供内嵌的前端，并把白名单里的用户命令交给 `System::execute`。
+//!
+//! 能用这个界面就能批准一切，所以：
+//! - 只有拿到一次性口令的浏览器能登录。口令经数据目录里的 socket 或文件（都只有自己能读）得到，
+//!   写在网址的 `#` 后面，不会发给服务器，用一次就作废。
+//! - 登录后每个请求要同时带两样：HttpOnly 的 cookie，和放在本源存储里的令牌。cookie 不区分端口，
+//!   同一台电脑上别的端口的网页服务收得到它；令牌按“地址 + 端口”隔离，它们拿不到。
+//! - 核对 Host（防 DNS rebinding）和 Origin，只接受 JSON 的 POST（防 CSRF）。
+//! - Linux 上直接拒绝其他用户的连接。
+//! - 登录只在内存里，进程退出就作废：之后别的程序占用同一个端口，骗到的也没有用。
+
+mod http;
+
+use std::{
+    collections::BTreeMap,
+    io::{self, Write},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    os::unix::fs::OpenOptionsExt,
+    path::PathBuf,
+    sync::{
+        Arc, Condvar, LazyLock, Mutex, MutexGuard,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    command::{Command, CommandError, CommandErrorCode, CommandResult, Response},
+    llm::{LlmConfig, LlmUse},
+    manifest::Package,
+    system::System,
+    text,
+};
+use http::{Reply, Request};
+
+/// 同时处理几个连接，多的直接关掉。
+const MAX_CONNECTIONS: usize = 32;
+/// 一次性口令多久没用就作废。
+const CODE_TIME: Duration = Duration::from_secs(120);
+/// 登录后多久没有动静就作废；页面开着时一直有。
+const IDLE_TIME: Duration = Duration::from_secs(12 * 3600);
+const MAX_SESSIONS: usize = 20;
+/// 命令多久没做完就先回答“还在做”，由页面再来问。
+const WAIT: Duration = Duration::from_millis(1500);
+const MAX_JOBS: usize = 32;
+/// 做完的命令的结果留多久。
+const KEEP_RESULT: Duration = Duration::from_secs(600);
+
+type Hash = [u8; 32];
+
+struct Session {
+    cookie: Hash,
+    token: Hash,
+    used: Instant,
+}
+
+#[derive(Default)]
+struct Jobs {
+    /// 没做完的为 None
+    all: BTreeMap<u64, Option<(Instant, Vec<u8>)>>,
+}
+
+pub struct Web {
+    system: Arc<System>,
+    address: SocketAddr,
+    codes: Mutex<Vec<(Hash, Instant)>>,
+    sessions: Mutex<Vec<Session>>,
+    jobs: Mutex<Jobs>,
+    changed: Condvar,
+    next_job: AtomicU64,
+    connections: AtomicUsize,
+}
+
+/// 打开界面用的。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Opening {
+    /// 带一次性口令的网址
+    pub url: String,
+    /// 会跳转到这个网址的本机网页，只有自己能读。把它交给浏览器，口令就不会出现在
+    /// 别的用户也看得到的进程参数里
+    pub page: PathBuf,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn secret() -> io::Result<String> {
+    let mut b = [0; 32];
+    getrandom::fill(&mut b).map_err(io::Error::other)?;
+    Ok(b.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// 只存和比较校验和：比较花的时间泄露不出原文。
+fn hash(s: &str) -> Hash {
+    Sha256::digest(s.as_bytes()).into()
+}
+
+fn js(body: &'static str) -> (&'static str, &'static [u8]) {
+    ("text/javascript; charset=utf-8", body.as_bytes())
+}
+
+/// 前端资源，全部内嵌。以后的外壳用同一套，只要换掉 `api.js` 里发命令的办法。
+fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
+    macro_rules! file {
+        ($name:literal) => {
+            include_str!(concat!("assets/", $name))
+        };
+    }
+    Some(match path {
+        "/" => ("text/html; charset=utf-8", file!("index.html").as_bytes()),
+        "/app.css" => ("text/css; charset=utf-8", file!("app.css").as_bytes()),
+        "/icon.svg" => ("image/svg+xml", file!("icon.svg").as_bytes()),
+        "/main.js" => js(file!("main.js")),
+        "/api.js" => js(file!("api.js")),
+        "/dom.js" => js(file!("dom.js")),
+        "/words.js" => js(file!("words.js")),
+        "/apps.js" => js(file!("apps.js")),
+        "/wish.js" => js(file!("wish.js")),
+        "/timeline.js" => js(file!("timeline.js")),
+        "/approvals.js" => js(file!("approvals.js")),
+        "/rules.js" => js(file!("rules.js")),
+        "/settings.js" => js(file!("settings.js")),
+        "/characters.js" => js(&CHARACTERS),
+        _ => return None,
+    })
+}
+
+/// 哪些字符要显式写出来：由 text.rs 生成，前端不另写一份。
+static CHARACTERS: LazyLock<String> = LazyLock::new(|| {
+    let ranges = |f: fn(char) -> bool| {
+        let mut out: Vec<(u32, u32)> = vec![];
+        for c in ('\0'..=char::MAX).filter(|c| f(*c)).map(u32::from) {
+            match out.last_mut() {
+                Some((_, last)) if *last + 1 == c => *last = c,
+                _ => out.push((c, c)),
+            }
+        }
+        json!(out)
+    };
+    format!(
+        "export const deceptive = {};\nexport const invisible = {};\n",
+        ranges(text::is_deceptive),
+        ranges(text::is_invisible)
+    )
+});
+
+fn samples() -> Vec<Package> {
+    macro_rules! sample {
+        ($name:literal) => {
+            (
+                include_str!(concat!("../../../../apps/", $name, "/manifest.json")),
+                include_str!(concat!("../../../../apps/", $name, "/main.ts")),
+                include_str!(concat!("../../../../apps/", $name, "/examples.json")),
+            )
+        };
+    }
+    [sample!("tidy-downloads"), sample!("page-watch")]
+        .into_iter()
+        .filter_map(|(manifest, source, examples)| {
+            Some(Package {
+                manifest: serde_json::from_str(manifest).ok()?,
+                sources: [("main".to_string(), source.to_string())].into(),
+                examples: serde_json::from_str(examples).ok()?,
+            })
+        })
+        .collect()
+}
+
+fn invalid(m: impl Into<String>) -> CommandError {
+    CommandError::new(CommandErrorCode::Invalid, m)
+}
+
+/// 界面能用哪些命令。新增的命令必须在这里表态。
+fn check_allowed(c: &Command) -> CommandResult<()> {
+    use Command::*;
+    match c {
+        Permissions { .. }
+        | ConfirmPermissions { .. }
+        | Preview { .. }
+        | ConfirmPlan { .. }
+        | DiscardPending { .. }
+        | Settings { .. }
+        | SetSettings { .. }
+        | Enable { .. }
+        | Disable { .. }
+        | Trigger { .. }
+        | UndoRun { .. }
+        | UndoRequest { .. }
+        | Timeline { .. }
+        | Run { .. }
+        | Rules {}
+        | AddRule { .. }
+        | RemoveRule { .. }
+        | Approvals {}
+        | Answer { .. }
+        | LlmConfig { .. }
+        | WishNotice {}
+        | AcceptWishNotice { .. }
+        | Wish { .. }
+        | ReplyWish { .. }
+        | CancelWish { .. }
+        | WishStatus { .. }
+        | Wishes { .. }
+        | Package { .. }
+        | Apps {}
+        | Versions { .. }
+        | Rollback { .. }
+        | Problems {}
+        | Records { .. }
+        | DeleteHistory { .. } => Ok(()),
+        SetLlmConfig { what, config } => match config {
+            Some(c) if !is_default_but_model(*what, c) => Err(invalid(
+                "界面里只能换默认命令的模型和花费上限；换成别的程序要在终端里用 wishledger llm",
+            )),
+            _ => Ok(()),
+        },
+        // 装任意代码、开 agent 会话、冒充 agent 都不给
+        Check { .. }
+        | Install { .. }
+        | StartAgent { .. }
+        | AgentRequest { .. }
+        | EndAgent { .. }
+        | AgentWorkdirs {}
+        | Types {} => Err(invalid("界面不提供这个命令")),
+    }
+}
+
+/// 和默认命令相比，只有模型和花费上限不同。它在沙箱外执行，不能让网页指定任意程序。
+fn is_default_but_model(what: LlmUse, c: &LlmConfig) -> bool {
+    let default = LlmConfig::default_for(what).command;
+    let ok = |i: usize, v: &str| match i.checked_sub(1).map(|i| default[i].as_str()) {
+        Some("--model") => {
+            (1..=64).contains(&v.len())
+                && v.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && v.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._-[]".contains(c))
+        }
+        Some("--max-budget-usd") => {
+            v.len() <= 5
+                && v.chars().all(|c| c.is_ascii_digit() || c == '.')
+                && v.parse().is_ok_and(|n: f64| (0.01..=5.0).contains(&n))
+        }
+        _ => false,
+    };
+    c.command.len() == default.len()
+        && (c.command.iter().zip(&default).enumerate()).all(|(i, (a, b))| a == b || ok(i, a))
+}
+
+fn answer(r: &CommandResult) -> Vec<u8> {
+    let v = match r {
+        Ok(r) => json!({"ok": r}),
+        Err(e) => json!({"error": e}),
+    };
+    v.to_string().into_bytes()
+}
+
+fn reply(body: Vec<u8>) -> Reply {
+    Reply::new(200, "application/json", body)
+}
+
+fn error(e: CommandError) -> Reply {
+    reply(answer(&Err(e)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Login {
+    code: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Sample {
+    sample: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Job {
+    job: u64,
+}
+
+fn body<T: DeserializeOwned>(r: &Request) -> CommandResult<T> {
+    serde_json::from_slice(&r.body).map_err(|e| invalid(format!("看不懂的命令：{e}")))
+}
+
+/// 连接的另一头是不是别的用户的程序。查不到时当作不是，还有登录把关。
+/// 源地址可以是 127.0.0.0/8 里的任何一个，浏览器总是用 127.0.0.1，别的都不要。
+#[cfg(target_os = "linux")]
+fn is_other_user(peer: SocketAddr, ours: SocketAddr) -> bool {
+    let me = rustix::process::geteuid().as_raw();
+    // 每行：序号 本端 对端 状态 队列 定时 重传 uid …；地址是 地址:端口，都是十六进制
+    if peer.ip() != Ipv4Addr::LOCALHOST {
+        return true;
+    }
+    let (from, to) = (
+        format!("0100007F:{:04X}", peer.port()),
+        format!("0100007F:{:04X}", ours.port()),
+    );
+    ["/proc/net/tcp", "/proc/net/tcp6"].iter().any(|table| {
+        std::fs::read_to_string(table).is_ok_and(|t| {
+            t.lines().skip(1).any(|l| {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                f.len() > 7
+                    && f[1].ends_with(&from)
+                    && f[2].ends_with(&to)
+                    // 已经关闭、等着过期的，uid 都是 0
+                    && f[3] != "06"
+                    && f[7].parse() != Ok(me)
+            })
+        })
+    })
+}
+#[cfg(not(target_os = "linux"))]
+fn is_other_user(_: SocketAddr, _: SocketAddr) -> bool {
+    false
+}
+
+impl Web {
+    /// 开始监听。端口由系统分配。
+    pub fn start(system: Arc<System>) -> io::Result<Arc<Self>> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let web = Arc::new(Self {
+            system,
+            address: listener.local_addr()?,
+            codes: Mutex::default(),
+            sessions: Mutex::default(),
+            jobs: Mutex::default(),
+            changed: Condvar::new(),
+            next_job: AtomicU64::new(1),
+            connections: AtomicUsize::new(0),
+        });
+        let w = web.clone();
+        std::thread::spawn(move || {
+            for s in listener.incoming() {
+                match s {
+                    Ok(s) => w.accept(s),
+                    Err(_) => std::thread::sleep(Duration::from_millis(100)),
+                }
+            }
+        });
+        Ok(web)
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// 新的一次性口令。
+    pub fn open(&self) -> io::Result<Opening> {
+        let code = secret()?;
+        let now = Instant::now();
+        let mut codes = lock(&self.codes);
+        codes.retain(|(_, t)| now.duration_since(*t) < CODE_TIME);
+        if codes.len() >= MAX_SESSIONS {
+            codes.remove(0);
+        }
+        codes.push((hash(&code), now));
+        drop(codes);
+        let url = format!("http://{}/#code={code}", self.address);
+        let dir = &self.system.options().data_dir;
+        let (page, new) = (dir.join("open.html"), dir.join("open.html.new"));
+        let _ = std::fs::remove_file(&new);
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&new)?;
+        write!(
+            f,
+            "<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer>\
+             <meta http-equiv=refresh content=\"0;url={url}\"><title>wishledger</title>\
+             <p>正在打开 wishledger…"
+        )?;
+        drop(f);
+        std::fs::rename(&new, &page)?;
+        Ok(Opening { url, page })
+    }
+
+    fn accept(self: &Arc<Self>, mut s: TcpStream) {
+        let Ok(peer) = s.peer_addr() else { return };
+        if self.connections.load(Ordering::Relaxed) >= MAX_CONNECTIONS
+            || is_other_user(peer, self.address)
+        {
+            return;
+        }
+        struct Count(Arc<Web>);
+        impl Drop for Count {
+            fn drop(&mut self) {
+                self.0.connections.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        self.connections.fetch_add(1, Ordering::Relaxed);
+        let me = Count(self.clone());
+        let _ = std::thread::Builder::new().spawn(move || {
+            let me = me;
+            let (reply, head) = match http::read(&mut s) {
+                Ok(Ok(r)) => (me.0.handle(&r), r.method == "HEAD"),
+                Ok(Err(e)) => (e, false),
+                Err(_) => return,
+            };
+            let _ = http::write(&mut s, &reply, head);
+        });
+    }
+
+    fn handle(self: &Arc<Self>, r: &Request) -> Reply {
+        let host = self.address.to_string();
+        if r.header("host") != Some(&host) {
+            return Reply::text(421, "地址不对");
+        }
+        if matches!(r.method.as_str(), "GET" | "HEAD") {
+            // 页面本身没有秘密，数据都要登录后才能取
+            return match asset(&r.path) {
+                Some((kind, body)) => Reply::new(200, kind, body),
+                None => Reply::text(404, "没有这个页面"),
+            };
+        }
+        if r.method != "POST" {
+            return Reply::text(405, "不支持");
+        }
+        let origin = format!("http://{host}");
+        if r.header("origin") != Some(&origin)
+            || r.has("sec-fetch-site") && r.header("sec-fetch-site") != Some("same-origin")
+        {
+            return Reply::text(403, "不是从这个界面发来的");
+        }
+        let kind = r.header("content-type").unwrap_or_default();
+        let kind = kind.split(';').next().unwrap_or_default().trim();
+        if !kind.eq_ignore_ascii_case("application/json") {
+            return Reply::text(415, "只接受 JSON");
+        }
+        if r.path == "/api/login" {
+            return self.login(r);
+        }
+        if !self.logged_in(r) {
+            return Reply::text(401, "没有登录，或登录已失效");
+        }
+        match r.path.as_str() {
+            "/api/status" => match self.status() {
+                Ok(v) => reply(v.to_string().into_bytes()),
+                Err(e) => error(e),
+            },
+            "/api/command" => match body::<Command>(r).and_then(|c| {
+                check_allowed(&c)?;
+                Ok(c)
+            }) {
+                Ok(c) => self.run(c),
+                Err(e) => error(e),
+            },
+            "/api/sample" => {
+                let find = |s: Sample| {
+                    samples()
+                        .into_iter()
+                        .find(|p| p.manifest.id == s.sample)
+                        .ok_or(invalid("没有这个样例"))
+                };
+                match body(r).and_then(find) {
+                    Ok(p) => self.run(Command::Install {
+                        package: Box::new(p),
+                    }),
+                    Err(e) => error(e),
+                }
+            }
+            "/api/job" => match body::<Job>(r) {
+                Ok(j) => self.job(j.job, Duration::from_millis(300)),
+                Err(e) => error(e),
+            },
+            _ => Reply::text(404, "没有这个接口"),
+        }
+    }
+
+    fn cookie_name(&self) -> String {
+        // cookie 不区分端口，名字带上端口，两个常驻进程才不会互相覆盖
+        format!("wishledger_{}", self.address.port())
+    }
+
+    fn login(&self, r: &Request) -> Reply {
+        let now = Instant::now();
+        let ok = body::<Login>(r).is_ok_and(|l| {
+            let h = hash(&l.code);
+            let mut codes = lock(&self.codes);
+            codes.retain(|(_, t)| now.duration_since(*t) < CODE_TIME);
+            let i = codes.iter().position(|(c, _)| *c == h);
+            i.map(|i| codes.remove(i)).is_some()
+        });
+        if !ok {
+            return Reply::text(401, "这个链接用过了或已过期");
+        }
+        let (Ok(cookie), Ok(token)) = (secret(), secret()) else {
+            return Reply::text(500, "取不到随机数");
+        };
+        let mut sessions = lock(&self.sessions);
+        if sessions.len() >= MAX_SESSIONS {
+            sessions.sort_by_key(|s| s.used);
+            sessions.remove(0);
+        }
+        sessions.push(Session {
+            cookie: hash(&cookie),
+            token: hash(&token),
+            used: now,
+        });
+        let mut out = reply(json!({"token": token}).to_string().into_bytes());
+        out.cookie = Some(format!(
+            "{}={cookie}; Path=/api/; HttpOnly; SameSite=Strict",
+            self.cookie_name()
+        ));
+        out
+    }
+
+    fn logged_in(&self, r: &Request) -> bool {
+        let name = self.cookie_name();
+        let cookie = r.header("cookie").and_then(|c| {
+            c.split(';')
+                .filter_map(|p| p.trim().split_once('='))
+                .find(|(k, _)| *k == name)
+        });
+        let (Some((_, cookie)), Some(token)) = (cookie, r.header("x-wishledger-token")) else {
+            return false;
+        };
+        let (cookie, token, now) = (hash(cookie), hash(token), Instant::now());
+        let mut sessions = lock(&self.sessions);
+        sessions.retain(|s| now.duration_since(s.used) < IDLE_TIME);
+        match sessions
+            .iter_mut()
+            .find(|s| s.cookie == cookie && s.token == token)
+        {
+            Some(s) => {
+                s.used = now;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// 页面每两秒来问一次：待批准的，和账本有没有新记录。
+    fn status(&self) -> CommandResult<Value> {
+        let approvals = self.system.execute(Command::Approvals {})?;
+        let Response::Approvals(approvals) = approvals else {
+            return Err(invalid("内部错误"));
+        };
+        let samples: Vec<_> = samples()
+            .into_iter()
+            .map(|p| {
+                let m = p.manifest;
+                json!({"id": m.id, "name": m.name, "description": m.description})
+            })
+            .collect();
+        Ok(json!({
+            "approvals": approvals,
+            "last_record": self.system.last_record()?,
+            "samples": samples,
+        }))
+    }
+
+    /// 在另一个线程里执行。等审批可能要几分钟，不能一直占着浏览器有限的连接。
+    fn run(self: &Arc<Self>, c: Command) -> Reply {
+        let not_ready = |m: &str| error(CommandError::new(CommandErrorCode::NotReady, m));
+        // 拿着它期间，退出会等
+        let Some(busy) = self.system.begin() else {
+            return not_ready("常驻进程正在退出，这个命令没有执行");
+        };
+        let id = self.next_job.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut jobs = lock(&self.jobs);
+            jobs.all
+                .retain(|_, j| j.as_ref().is_none_or(|(t, _)| t.elapsed() < KEEP_RESULT));
+            if jobs.all.values().filter(|j| j.is_none()).count() >= MAX_JOBS {
+                return not_ready("正在进行的操作太多，等一些做完再试");
+            }
+            jobs.all.insert(id, None);
+        }
+        let web = self.clone();
+        std::thread::spawn(move || {
+            let _busy = busy;
+            let run = std::panic::AssertUnwindSafe(|| web.system.execute(c));
+            let r = std::panic::catch_unwind(run).unwrap_or_else(|_| {
+                Err(CommandError::new(
+                    CommandErrorCode::Internal,
+                    "内部错误，命令可能没有做完",
+                ))
+            });
+            let done = Some((Instant::now(), answer(&r)));
+            lock(&web.jobs).all.insert(id, done);
+            web.changed.notify_all();
+        });
+        self.job(id, WAIT)
+    }
+
+    /// 等命令做完；没做完就回答编号。结果只给一次。
+    fn job(&self, id: u64, wait: Duration) -> Reply {
+        let jobs = lock(&self.jobs);
+        let (mut jobs, _) = self
+            .changed
+            .wait_timeout_while(jobs, wait, |j| matches!(j.all.get(&id), Some(None)))
+            .unwrap_or_else(|e| e.into_inner());
+        match jobs.all.get(&id) {
+            Some(None) => reply(json!({"running": id}).to_string().into_bytes()),
+            Some(Some(_)) => match jobs.all.remove(&id) {
+                Some(Some((_, body))) => reply(body),
+                _ => unreachable!("刚查过"),
+            },
+            None => error(CommandError::new(
+                CommandErrorCode::NotFound,
+                "找不到这次操作的结果，请看时间线",
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

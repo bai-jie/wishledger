@@ -116,7 +116,7 @@ fn cannot_write_outside() {
 #[test]
 fn no_network_or_outside_sockets() {
     let e = Env::new();
-    let _l = server::listen(e.system.clone()).unwrap();
+    let _l = server::listen(e.system.clone(), Default::default()).unwrap();
     let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = tcp.local_addr().unwrap().port();
     let name = format!("wl-test-{}", std::process::id());
@@ -125,6 +125,10 @@ fn no_network_or_outside_sockets() {
     // 工作目录里别人留下的 socket 也连不上
     let _inside = UnixListener::bind(e.proj("s.sock")).unwrap();
     let data = e.home().join("data/socket");
+    // 网页界面：连不上端口，也看不到里面有口令的那个文件
+    let web = wishledger_core::web::Web::start(e.system.clone()).unwrap();
+    let page = web.open().unwrap().page;
+    let ui = web.address().port();
     let script = format!(
         r#"
 import socket, os, ctypes
@@ -134,6 +138,8 @@ def t(n, f):
 def c(fam, a, kind=socket.SOCK_STREAM):
     s = socket.socket(fam, kind); s.settimeout(2); s.connect(a)
 t('local', lambda: c(socket.AF_INET, ('127.0.0.1', {port})))
+t('ui', lambda: c(socket.AF_INET, ('127.0.0.1', {ui})))
+t('page', lambda: open('{}'))
 t('net', lambda: c(socket.AF_INET, ('1.1.1.1', 443)))
 t('udp', lambda: c(socket.AF_INET, ('1.1.1.1', 53), socket.SOCK_DGRAM))
 t('abstract', lambda: c(socket.AF_UNIX, '\0{name}'))
@@ -157,13 +163,14 @@ t('kill1', kill)
 print(open('/proc/self/status').read().split('NoNewPrivs:')[1].split()[0])
 print([l for l in open('/proc/self/status') if l.startswith('CapEff') or l.startswith('CapBnd')])
 "#,
+        page.display(),
         data.display()
     );
     fs::write(e.proj("t.py"), script).unwrap();
     let r = e.cmd("python3 t.py");
     let out = r["stdout"].as_str().unwrap();
     assert!(!out.contains("LEAK"), "{out}");
-    assert_eq!(out.matches(" ok\n").count(), 15, "{r}");
+    assert_eq!(out.matches(" ok\n").count(), 17, "{r}");
     assert!(out.contains("\n1\n"), "{out}");
     assert_eq!(out.matches("0000000000000000").count(), 2, "{out}");
     tcp.set_nonblocking(true).unwrap();

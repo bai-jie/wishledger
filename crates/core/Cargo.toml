@@ -8,6 +8,7 @@ publish.workspace = true
 chrono = "0.4.46"
 encoding_rs = "0.8.44"
 getrandom = "0.4.4"
+httparse = "1.10.1"
 jsonschema = { version = "0.67.0", default-features = false }
 oxc_allocator = "0.164.0"
 oxc_codegen = "0.164.0"

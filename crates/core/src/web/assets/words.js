@@ -1,0 +1,107 @@
+// 把核心给的代号换成给人看的说法，以及时间的写法。
+
+import { exact, h, u } from "/dom.js";
+
+const pad = (n) => String(n).padStart(2, "0");
+
+/** 今天只写时间，其他写日期；完整时间放在提示里。 */
+export function time(ms) {
+  const d = new Date(ms);
+  const now = new Date();
+  const clock = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const day = `${d.getMonth() + 1}月${d.getDate()}日`;
+  const same = d.toDateString() === now.toDateString();
+  const year = d.getFullYear() === now.getFullYear() ? "" : `${d.getFullYear()}年`;
+  return h("time", { datetime: d.toISOString(), title: d.toLocaleString("zh-CN") },
+    same ? `今天 ${clock}` : `${year}${day} ${clock}`);
+}
+
+export const capabilities = {
+  "fs.list": "查看文件夹里的文件",
+  "fs.move": "移动文件",
+  "fs.read": "读文件内容",
+  "fs.write": "写文件",
+  "fs.edit": "改文件",
+  "cmd.run": "执行命令",
+  "net.get": "读取网页",
+  "notify": "发通知",
+  "event.emit": "发出事件",
+  "state.get": "读自己保存的数据",
+  "state.set": "保存自己的数据",
+  "time.now": "看时间",
+  "random.bytes": "取随机数",
+};
+export const capability = (c) => capabilities[c] ?? c;
+
+export const flags = {
+  failed: ["失败", "bad"],
+  denied: ["被拒绝", "bad"],
+  request_failed: ["有操作失败", "bad"],
+  unknown: ["结果未知", "bad"],
+  paused: ["已暂停", "bad"],
+  first_seen: ["首次", "new"],
+};
+
+export const appStatus = {
+  enabled: ["启用中", "on"],
+  disabled: ["已停用", "off"],
+  paused: ["已被系统暂停", "bad"],
+  not_enabled_yet: ["还没启用", "off"],
+};
+
+export const nextStep = {
+  fill_settings: "填设置",
+  confirm_permissions: "看权限",
+  preview: "预演",
+  confirm_plan: "看计划",
+};
+
+export const operationStatus = {
+  succeeded: ["完成", "on"],
+  previewed: ["只预演", "off"],
+  denied: ["被拒绝", "bad"],
+  failed: ["失败", "bad"],
+  not_executed: ["没有执行", "off"],
+  unknown: ["结果未知", "bad"],
+  in_progress: ["进行中", "new"],
+};
+
+/** 请求的参数，常见的换成好懂的名字。 */
+export const argument = {
+  from: "原来的位置", to: "移到", dir: "文件夹", path: "文件", url: "网址", title: "标题", body: "内容",
+  content: "完整的新内容", type: "事件类型", payload: "事件内容", key: "名字", value: "值",
+};
+
+export const answers = { allow: "允许", deny: "拒绝", unsure: "拿不准", no_answer: "没有答复" };
+
+export const tag = ([text, kind]) => h("span", { class: `tag ${kind}` }, text);
+export const status = ([text, kind]) => h("span", { class: `status ${kind}` }, text);
+
+/** 核心给的权限写成“代号（说明）：范围”，代号放到后面。 */
+export function permission(line) {
+  const m = /^(新增 |去掉 )?([a-z0-9.-]+)（([^（）]*(?:（[^（）]*）[^（）]*)*)）(?:：(.*))?$/su.exec(line);
+  if (!m) {
+    const [, change, rest] = /^(新增 |去掉 )?(.*)$/su.exec(line);
+    return [change && h("strong", {}, change), u(rest)];
+  }
+  const [, change, id, what, scope] = m;
+  return [
+    change && h("strong", {}, change), what, scope && ["：", exact(scope)], " ", u(id, "id"),
+  ];
+}
+
+/** 决定的依据。清单的权限是用户同意过的，照这样说。 */
+export function basis(text) {
+  const [, rule, rest] = /^规则 (\d+) ?(.*)$/s.exec(text) ?? [];
+  if (rule) return ["你加的", h("a", { href: "#/rules" }, `规则 ${rule}`), rest && [rest.startsWith("（") ? "" : "：", u(rest)]];
+  const name = /^清单的 (\S+) 权限$/.exec(text)?.[1];
+  return name && capabilities[name] ? `你同意过它${capabilities[name]}` : u(text);
+}
+
+/** 询问过谁和答复。LLM 的话要标明是解读。 */
+export function asked(a) {
+  const why = a.reason ? ["：", u(a.reason)] : [];
+  return a.capability === "approval.ask_llm"
+    ? ["问过 LLM（", u(a.model ?? "未知模型"), "；只是它的看法，可能有误）：", answers[a.answer], why]
+    : ["问过你：", answers[a.answer], why];
+}

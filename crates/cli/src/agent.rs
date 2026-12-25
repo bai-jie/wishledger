@@ -78,7 +78,7 @@ impl Session {
     fn start(client: Client, spec: AgentSpec) -> Result<Self, String> {
         // 没有常驻进程时，会话期间由自己接受其他命令，如在另一个终端里批准
         let listening = match &client {
-            Client::Local(s) => server::listen(s.clone())
+            Client::Local(s) => server::listen(s.clone(), Default::default())
                 .inspect_err(|e| eprintln!("会话期间不能同时用其他命令：{e}"))
                 .ok(),
             Client::Remote(_) => None,

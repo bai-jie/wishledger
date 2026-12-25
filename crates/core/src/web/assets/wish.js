@@ -1,0 +1,170 @@
+// 许愿：新建与修改、告知内容会发给谁、进度、回答提问、取消、结果。
+
+import { run } from "/api.js";
+import { action, block, button, confirm, field, fill, h, inlineOrBlock, list as ul, thenGo, toast, u } from "/dom.js";
+import { example, source } from "/apps.js";
+import { permission, tag, time } from "/words.js";
+
+const statuses = {
+  working: ["正在做", "new"],
+  question: ["等你回答", "warn"],
+  impossible: ["做不到", "bad"],
+  failed: ["没有成功", "bad"],
+  cancelled: ["已取消", "off"],
+  installed: ["做好了", "on"],
+};
+
+export const show = (root, page) => (page.id ? one(root, page) : start(root, page));
+
+/** 还没同意过就先说明内容会发给谁。返回是否可以继续。 */
+async function agree() {
+  const n = await run("wish_notice");
+  if (n.accepted) return true;
+  const yes = await confirm({
+    title: "你写的内容会发到云端",
+    body: [h("p", {}, u(n.text)), h("p", { class: "hint" }, "同意后不再问；换了程序会重新问。")],
+    ok: "同意并继续",
+  });
+  if (yes) await run("accept_wish_notice", { program: n.program });
+  return yes;
+}
+
+const examples = [
+  "每天早上 9 点提醒我看日历",
+  "下载文件夹里的 PDF 移到“文档”",
+  "某个网页更新了就通知我",
+];
+
+async function start(root, { query }) {
+  const [apps, notice] = [await run("apps"), await run("wish_notice")];
+  const text = h("textarea", { rows: "4", maxlength: "10000", name: "wish", "aria-describedby": "wish-hint" });
+  const target = h("select", { name: "app" },
+    h("option", { value: "" }, "做一个新应用"),
+    apps.map((a) => h("option", { value: a.app, selected: a.app === query.get("app") }, `修改：${a.name}（${a.app}）`)));
+  const recent = h("section", {});
+  let seen;
+  async function draw() {
+    const wishes = await run("wishes", { limit: 30 });
+    const now = JSON.stringify(wishes);
+    if (now === seen) return;
+    seen = now;
+    fill(recent, h("h2", {}, wishes.length ? "最近的许愿" : "例如"), wishes.length === 0
+      ? ul(examples.map((x) => button(x, () => { text.value = x; text.focus(); }, { class: "link" })), "plain")
+      : h("ul", { class: "rows wishes" }, wishes.map((w) => h("li", {}, h("a", { href: `#/wish/${w.id}` },
+        time(w.started),
+        h("span", { class: "wish-text" }, u((w.messages[0]?.text ?? "").slice(0, 100))),
+        tag(statuses[w.status]))))));
+  }
+  await draw();
+  fill(root, h("h1", {}, "许愿"),
+    h("form", { class: "wish-form", onsubmit: (e) => e.preventDefault() },
+      field("你想要什么？", text, h("span", { id: "wish-hint" },
+        "写清楚什么时候做、对什么做、做成什么样。不要写密码。")),
+      apps.length > 0 && field("做新的，还是改已有的", target),
+      h("div", { class: "buttons" }, action("许愿", async () => {
+        if (!text.value.trim()) {
+          text.focus();
+          toast("先写下你想要什么");
+          return;
+        }
+        if (!(await agree())) return;
+        await thenGo(() => run("wish", { text: text.value, app: target.value || null }), (w) => `#/wish/${w.id}`);
+      }, { class: "primary", type: "submit" })),
+      h("p", { class: "hint" }, "由 ", u(notice.program), " 写代码，内容通常会发到云端，可能产生费用。",
+        "做好后不会自己启用：先给你看权限和计划。")),
+    recent);
+  return { changed: draw, title: "许愿" };
+}
+
+async function one(root, { id }) {
+  const wish = Number(id);
+  const reply = h("textarea", { rows: "3", maxlength: "10000", name: "reply" });
+  const progress = h("p", { class: "progress", role: "status" });
+  let seen;
+  let timer;
+  let stopped = false;
+
+  async function draw() {
+    clearTimeout(timer);
+    const w = await run("wish_status", { wish });
+    if (stopped) return;
+    if (w.status === "working") {
+      timer = setTimeout(() => draw().catch(() => { timer = setTimeout(draw, 3000); }), 1000);
+      fill(progress, stage(w), h("span", { class: "hint" }, `已经 ${Math.max(0, Math.round((Date.now() - last(w)) / 1000))} 秒，一般要几分钟。可以离开这一页。`));
+    }
+    const now = JSON.stringify([w.status, w.messages, w.calls]);
+    if (now === seen) return;
+    seen = now;
+    const review = w.result && (await run("permissions", { app: w.result.app }).catch(() => null));
+    fill(root, h("a", { class: "back", href: "#/wish" }, "许愿"),
+      h("h1", {}, w.base ? ["修改 ", u(w.base.app)] : "做一个新应用", " ", tag(statuses[w.status])),
+      h("ol", { class: "talk" }, w.messages.map((m) => h("li", {},
+        h("span", { class: "who" }, m.by === "user" ? "你" : "LLM"), inlineOrBlock(m.text)))),
+      w.status === "working" && [progress, action("取消", async () => {
+        await run("cancel_wish", { wish });
+        await draw();
+      })],
+      w.error && h("div", { class: "risk" }, h("strong", {}, "没有做成"), inlineOrBlock(w.error)),
+      again(w),
+      w.result && result(w, review),
+      calls(w));
+  }
+
+  function again(w) {
+    const text = { question: ["你的回答", "回答"], failed: ["补充说明（可以不填）", "再试一次"],
+      impossible: ["换个说法，或补充说明", "再试一次"], cancelled: ["补充说明（可以不填）", "接着做"] }[w.status];
+    if (!text) return null;
+    return h("form", { onsubmit: (e) => e.preventDefault() }, field(text[0], reply),
+      h("div", { class: "buttons" }, action(text[1], async () => {
+        if (!(await agree())) return;
+        await run("reply_wish", { wish, text: reply.value });
+        reply.value = "";
+        await draw();
+      }, { class: "primary", type: "submit" })));
+  }
+
+  await draw();
+  return { title: "许愿", changed: draw, stop: () => { stopped = true; clearTimeout(timer); } };
+}
+
+const last = (w) => w.messages.filter((m) => m.by === "user").at(-1)?.time ?? w.started;
+
+function stage(w) {
+  const n = w.calls.at(-1)?.problems.length ?? 0;
+  if (w.stage === "checking") return "正在检查代码、跑例子。";
+  return n > 0 ? `检查出 ${n} 个问题，LLM 正在改。` : "LLM 正在写。";
+}
+
+function result(w, review) {
+  const r = w.result;
+  const changed = r.example_changes.filter((c) => c.before);
+  const current = review?.version === r.version;
+  return h("section", { class: "wish-result" },
+    h("h2", {}, "做好了：", u(r.app), ` 版本 ${r.version}`),
+    current && review.risks.length > 0 && h("div", { class: "risk" }, h("strong", {}, "注意"), ul(review.risks.map((x) => u(x)))),
+    current && review.changes.length > 0 && h("div", { class: "changes" },
+      h("strong", {}, "权限和运行时间变了"), ul(review.changes.map(permission))),
+    current && w.base && review.changes.length === 0 && h("p", {}, "权限和运行时间没有变。"),
+    changed.length > 0 && h("div", { class: "risk" },
+      h("strong", {}, `它改了或去掉了 ${changed.length} 个旧例子，看看是不是你要的`),
+      changed.map((c) => h("details", {}, h("summary", {}, c.after ? "改了：" : "去掉了：", u(c.name)),
+        c.old_result && (c.old_result.problems.length
+          ? [h("p", {}, "同样的情况，新版本的做法不同："), block(c.old_result.problems.join("\n"))]
+          : h("p", {}, "旧例子其实仍然通过。")),
+        h("p", {}, "原来"), example(c.before),
+        c.after && [h("p", {}, "现在"), example(c.after)]))),
+    h("p", { class: "buttons" }, h("a", { class: "button primary", href: `#/app/${encodeURIComponent(r.app)}` },
+      "去看权限和计划")),
+    h("p", { class: "hint" }, "还没有启用。"),
+    h("h3", {}, "它在这些情况下试过"),
+    ul(r.examples.map((e) => [u(e.name), e.problems.length ? "：不通过" : ""]), "plain"),
+    source({ app: r.app }, r.version));
+}
+
+function calls(w) {
+  if (w.calls.length === 0) return null;
+  const cost = w.cost_usd > 0 ? `，共 ${w.cost_usd.toFixed(2)} 美元` : "";
+  return h("details", {}, h("summary", {}, `写了 ${w.calls.length} 次${cost}`),
+    h("ol", { class: "plain" }, w.calls.map((c) => h("li", {}, time(c.time), " ", u(c.model ?? "未知模型"),
+      c.problems.length ? [`：检查出 ${c.problems.length} 个问题`, block(c.problems.join("\n"), { max: 20 })] : "：没有问题"))));
+}
