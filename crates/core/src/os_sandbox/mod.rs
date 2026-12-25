@@ -78,6 +78,18 @@ pub struct Spec {
     pub limits: Limits,
 }
 
+const NIX_STORE: &str = "/nix/store";
+
+/// 加上我们自己的 PATH 里实际位于 /nix/store 的目录（系统、用户的 profile 和 `nix develop`）。
+fn with_nix_path(base: &str) -> String {
+    let own = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&own)
+        .filter_map(|d| d.canonicalize().ok())
+        .filter(|d| d.starts_with(NIX_STORE))
+        .filter_map(|d| d.into_os_string().into_string().ok())
+        .fold(base.to_string(), |path, d| format!("{path}:{d}"))
+}
+
 impl Spec {
     /// 系统目录只读可见，其他都看不到。`home` 是真实的个人文件夹。
     pub fn new(argv: Vec<String>, home: &Path, limits: Limits) -> Self {
@@ -105,9 +117,16 @@ impl Spec {
         ] {
             binds.push(same(Path::new("/etc").join(f)));
         }
+        // NixOS：/bin/sh 和全部工具都在 /nix/store（谁都能读，不应有秘密），/etc 里的文件是
+        // 经 /etc/static 指过去的链接。不含 /nix/var，那里有 nix 守护进程的 socket。
+        let store = Path::new(NIX_STORE);
+        if store.is_dir() {
+            binds.push(same(store.into()));
+            binds.push(same("/etc/static".into()));
+        }
         let env = [
             ("HOME", home.to_string_lossy().into_owned()),
-            ("PATH", "/usr/local/bin:/usr/bin:/bin".into()),
+            ("PATH", with_nix_path("/usr/local/bin:/usr/bin:/bin")),
             ("LANG", "C.UTF-8".into()),
             ("TERM", "dumb".into()),
             ("TMPDIR", "/tmp".into()),
@@ -149,7 +168,9 @@ impl Spec {
         let extra = [
             (
                 "PATH",
-                format!("{home}/.cargo/bin:{home}/.bun/bin:/usr/local/bin:/usr/bin:/bin"),
+                with_nix_path(&format!(
+                    "{home}/.cargo/bin:{home}/.bun/bin:/usr/local/bin:/usr/bin:/bin"
+                )),
             ),
             ("CARGO_NET_OFFLINE", "true".into()),
         ];
