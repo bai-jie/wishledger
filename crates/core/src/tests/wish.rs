@@ -331,11 +331,11 @@ fn the_user_must_know_where_the_words_go() {
         text: "x".into(),
         app: None,
     };
-    // 换了程序要重新同意
+    // 换了程序要重新同意。按名字找：macOS 的在 /usr/bin，NixOS 两处都没有
     f.e.run(Command::SetLlmConfig {
         what: LlmUse::Wish,
         config: Some(LlmConfig {
-            command: vec!["/bin/false".into()],
+            command: vec!["false".into()],
         }),
     });
     let e = f.e.fail(wish());
@@ -345,7 +345,7 @@ fn the_user_must_know_where_the_words_go() {
     };
     assert_eq!(f.e.fail(old).code, CommandErrorCode::Stale);
     f.e.run(Command::AcceptWishNotice {
-        program: "/bin/false".into(),
+        program: "false".into(),
     });
     let w = f.wish("x", None);
     // 命令本身失败不重试
