@@ -5,6 +5,7 @@ mod prompt;
 mod proxy;
 mod show;
 mod terminal;
+mod wish;
 
 use std::{
     io::{IsTerminal, Write},
@@ -138,6 +139,12 @@ enum Sub {
         #[arg(default_value = "")]
         note: String,
     },
+    /// 许愿：用一句话描述需求，由 LLM 写出应用；做好后仍要你确认权限和计划才会启用
+    Wish(wish::WishArgs),
+    /// 最近的许愿；写编号则展开一次
+    Wishes { wish: Option<i64> },
+    /// 查看一个应用的清单、源码和例子
+    Source { app: String, version: Option<u32> },
     /// 内嵌的第三方程序的许可证
     Licenses,
     /// 查看或设置询问 LLM 用的外部命令：llm -- 程序 参数 …
@@ -419,6 +426,10 @@ fn run(args: Args) -> Result<(), String> {
     let guided = !args.json;
     let command = match args.command {
         Sub::Serve | Sub::Agent(_) | Sub::Mcp(_) | Sub::Licenses => unreachable!(),
+        Sub::Wish(a) => return wish::run(&c, a, args.json),
+        Sub::Wishes { wish: Some(wish) } => Command::WishStatus { wish },
+        Sub::Wishes { wish: None } => Command::Wishes { limit: 30 },
+        Sub::Source { app, version } => Command::Package { app, version },
         Sub::Approvals if guided && std::io::stdin().is_terminal() => {
             return prompt::answer_all(&c);
         }
