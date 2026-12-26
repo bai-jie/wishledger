@@ -1,0 +1,28 @@
+name: Engine
+
+# 提交进仓库的 engine.wasm 必须是由 crates/engine 编译出来的：重新编译一遍，逐字节比较
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - crates/engine/**
+      - crates/core/src/sandbox/engine.wasm
+      - crates/core/src/sandbox/engine.sources
+      - .github/workflows/engine.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: crates/engine/build.sh
+      - run: git diff --exit-code --stat

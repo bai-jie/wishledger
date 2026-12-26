@@ -1,4 +1,4 @@
-//! 沙箱：每次运行开一个子进程，在里面的 QuickJS 里跑应用的 actor。
+//! 沙箱：每次运行开一个子进程，在里面跑应用的 actor。JS 引擎 QuickJS 编译成了 WASM（engine.rs）。
 //!
 //! 这里是可信的一侧：启动帮手进程（同一个可执行文件加隐藏子命令 `HELPER`），处理它发来的
 //! 请求，超时、停用时直接杀掉。child.rs 是另一侧。两边用一对 socket 通信，一行一个 JSON：
@@ -9,6 +9,7 @@
 //! 由这一侧决定。找不到帮手程序就报错，不会退回在本进程里执行。
 
 mod child;
+mod engine;
 
 use std::{
     io::{ErrorKind, Read, Write},

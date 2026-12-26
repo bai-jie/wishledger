@@ -21,7 +21,7 @@
 | 中文 | 英文 | 含义 | 关系 |
 |---|---|---|---|
 | actor | actor | 接收并处理消息的代码，可以实现能力；默认在沙箱里运行 | 属于一个应用 |
-| 沙箱 | sandbox | 运行应用的 actor 的地方：单独的子进程加 QuickJS，只能通过 broker 收发消息 | 每次运行新开一个 |
+| 沙箱 | sandbox | 运行应用的 actor 的地方：单独的子进程，里面用 WASM 跑 QuickJS，只能通过 broker 收发消息 | 每次运行新开一个 |
 | 帮手程序 | helper | 在子进程里建立沙箱的程序，就是 wishledger 自己加一个隐藏子命令 | 沙箱和操作系统级沙箱都用它；启动时固定，找不到就不执行 |
 | 内置 actor | builtin actor | 不在沙箱里，能直接碰自己管的系统资源 | 一种 actor；属于内置应用 |
 | 审批者 | approver | 实现 `approval.decide` 能力的 actor | 一种内置 actor |

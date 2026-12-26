@@ -1,0 +1,20 @@
+# 应用沙箱里的 JS 引擎，编译成 WASM。改过之后运行 build.sh（见那里的说明）。
+# 不在主工作区里：目标平台不同，平时构建主程序也不用编译它。
+[workspace]
+
+[package]
+name = "engine"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rquickjs = { version = "0.15.0", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"
