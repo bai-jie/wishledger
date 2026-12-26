@@ -951,16 +951,19 @@ fn a_workdir_with_our_own_program_is_refused() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_replaced_program_is_not_used() {
-    let e = Env(tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap());
+    let e = Env::new();
     fs::create_dir_all(e.path("home/proj")).unwrap();
-    let me = e.path("wishledger");
+    // 硬链接要在同一个磁盘上。数据不放在那里：刚编译完时磁盘很忙，会超时
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let me = bin.path().join("wishledger");
     fs::hard_link(env!("CARGO_BIN_EXE_wishledger"), &me).unwrap();
     let mut c = Command::new(&me);
     c.args(e.command(&[]).get_args());
     let mut m = Mcp::spawn(c.args(["mcp", "--allow-commands"]).arg(e.path("home/proj")));
     let evil = format!("#!/bin/sh\ntouch {}\n", e.path("PWNED").display());
-    fs::write(e.path("new"), evil).unwrap();
-    fs::rename(e.path("new"), &me).unwrap();
+    let new = bin.path().join("new");
+    fs::write(&new, evil).unwrap();
+    fs::rename(new, &me).unwrap();
     let (ok, text) = m.tool("cmd_run", serde_json::json!({"command": "echo fine"}));
     assert!(ok && text.contains("fine"), "{text}");
     assert!(!e.path("PWNED").exists());
