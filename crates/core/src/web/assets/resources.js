@@ -1,0 +1,661 @@
+// 资源：模型服务、模型配置、各用途用哪套，和密钥库。
+
+import { ApiError, run } from "/api.js";
+import { action, button, confirm, empty, exact, field, fill, h, message, named, thenGo, toast, u } from "/dom.js";
+import { money, tag } from "/words.js";
+
+const COMMAND = "command";
+const page = (path, query) => `#/resources${path ? `/${path}` : ""}${query ? `?${new URLSearchParams(query)}` : ""}`;
+const invalid = (text) => new ApiError("invalid", text);
+const load = async () => ({ ...(await run("models")), secrets: await run("secrets") });
+
+/** 试过的结果，和刚添加的第一套配置；只在这次打开时留着。 */
+const tried = new Map();
+let fresh;
+
+export function show(root, p) {
+  const [kind, id] = (p.id ?? "").split("/");
+  if (kind === "service") return servicePage(root, id);
+  if (kind === "config") return configPage(root, id, p.query);
+  return overview(root);
+}
+
+// ---------- 总览 ----------
+
+async function overview(root) {
+  let seen;
+  async function draw(force) {
+    const data = await load();
+    const now = JSON.stringify(data);
+    // 正在填或等结果时不重画
+    const busy = root.querySelector("button:disabled, form[data-changed]") || root.querySelector("select:focus, input:focus");
+    if (force !== true && (now === seen || busy)) return;
+    seen = now;
+    const redraw = () => draw(true);
+    const problems = data.services.filter((s) => s.problem);
+    const body = data.services.length === 0
+      ? guide(0, serviceForm({ data, done: redraw }))
+      : data.configs.length === 0 ? guide(1, firstConfig(data, redraw)) : [
+        fresh && guide(2, tryFirst(data, redraw)),
+        problems.length > 0 && h("div", { class: "risk" }, h("strong", {}, "有模型服务用不了"),
+          problems.map((s) => h("p", {}, u(s.title), "：", u(s.problem), " ", h("a", { href: page(`service/${s.id}`) }, "去改")))),
+        uses(data, redraw), configs(data, redraw), services(data, redraw)];
+    fill(root, h("h1", {}, "资源"),
+      h("p", { class: "lead" }, summary(data)), body, secrets(data, redraw));
+  }
+  await draw(true);
+  return { changed: () => draw(), title: "资源" };
+}
+
+function summary(data) {
+  if (data.configs.length === 0) {
+    return "填一个模型的接口地址和密钥，许愿、审批和应用就都能用模型了。用哪个模型、最多花多少，都由你在这里决定；应用看不到密钥，也选不了模型。";
+  }
+  const d = data.configs.find((c) => c.id === of(data, "default")?.config);
+  const calls = data.services.reduce((n, s) => n + s.usage.calls, 0);
+  const cost = data.services.reduce((n, s) => n + s.usage.cost_usd, 0);
+  return [d ? ["没有单独选的都用 ", u(d.title, "name"), "。"] : "还没有选默认用哪套。",
+    calls ? `24 小时内一共问了 ${calls} 次，花了${money(cost)}。` : "24 小时内没有用过。"];
+}
+
+const of = (data, key) => data.uses.find((x) => x.key === key);
+const title = (data, id) => {
+  if (id === COMMAND) return "外部命令";
+  return data.configs.find((c) => c.id === id)?.title ?? "还没有模型";
+};
+const host = (url) => {
+  try {
+    return new URL(url.trim()).host;
+  } catch {
+    return "";
+  }
+};
+
+function usage(x) {
+  if (x.calls === 0) return "24 小时内没有用过";
+  return [`24 小时内 ${x.calls} 次，${money(x.cost_usd)}`,
+    x.unknown_cost > 0 && `（${x.unknown_cost} 次不知道花费）`,
+    x.failed > 0 && h("span", { class: "error-text" }, `，失败 ${x.failed} 次`)];
+}
+
+/** 从零开始的三步。 */
+const guide = (at, body) => h("section", { class: "steps", "aria-labelledby": "guide" },
+  h("h2", { id: "guide" }, ["先填接口地址和密钥", "选一个模型", "试一句"][at]),
+  h("ol", { class: "stepper" }, ["接口和密钥", "选模型", "试一句"].map((t, i) =>
+    h("li", { class: i < at ? "done" : i === at ? "now" : undefined, "aria-current": i === at ? "step" : undefined }, t))),
+  body);
+
+function firstConfig(data, redraw) {
+  return configForm({
+    data, first: true,
+    done: async (id) => {
+      fresh = id;
+      await redraw();
+    },
+  });
+}
+
+function tryFirst(data, redraw) {
+  const c = data.configs.find((x) => x.id === fresh);
+  const finish = async () => {
+    fresh = undefined;
+    await redraw();
+  };
+  if (!c) return null;
+  const ok = tried.has(c.id);
+  return [
+    h("p", {}, "真的问它一句话，确认接口、密钥和模型都对。会花一点点钱。"),
+    outcome(c.id),
+    h("div", { class: "buttons" }, tryButton(c, redraw, ok ? {} : { class: "primary" }),
+      ok && h("a", { class: "button primary", href: "#/wish" }, "去许愿"),
+      button(ok ? "看全部设置" : "不试了", finish, { class: "link" }))];
+}
+
+const tryButton = (c, redraw, props) => action(tried.has(c.id) ? "再试一句" : "试一句", async () => {
+  tried.delete(c.id);
+  tried.set(c.id, await run("try_model", { config: c.id }));
+  await redraw();
+}, { "aria-label": `用${c.title}试一句`, title: "真的问一句，会花一点点钱", ...props }, "正在等它回答…");
+
+const outcome = (id) => {
+  const t = tried.get(id);
+  return t && h("div", { class: "says", role: "status" },
+    h("p", {}, h("strong", {}, "能用。"), u(t.model), `，${(t.ms / 1000).toFixed(1)} 秒，`,
+      t.cost_usd === null ? "花费不明" : money(t.cost_usd)),
+    h("p", {}, "它说：", u(t.answer)));
+};
+
+// ---------- 用途 ----------
+
+/** 没有单独选时实际会用哪套。 */
+function inherited(data, x) {
+  const [app, what] = x.key.split("/");
+  if (what) return of(data, app).config;
+  return x.app || x.chosen ? of(data, "default").config : x.config;
+}
+
+/** 改了这个用途，还有哪些会跟着变；它自己在最前。 */
+function following(data, x) {
+  const inherits = (y) => {
+    if (y.chosen || y.config !== x.config || y.key === x.key) return false;
+    const app = y.key.split("/")[0];
+    return x.key === "default" ? app === y.key || !of(data, app).chosen : app === x.key;
+  };
+  return [x, ...data.uses.filter(inherits)];
+}
+
+/** 模型服务的名称和网站；没起名字时只写一次。 */
+const place = (s) => (s.title === host(s.base_url) ? u(s.title) : [u(s.title), "（", u(host(s.base_url)), "）"]);
+
+function uses(data, redraw) {
+  const row = (x) => {
+    const follow = x.key.includes("/") ? "跟着应用" : x.app ? "跟着默认" : x.chosen ? "不单独选" : "没有单独选";
+    const system = !x.app && x.key !== "default";
+    const pick = h("select", {
+      "aria-label": `${x.app && !x.key.includes("/") ? "整个应用：" : ""}${x.title}用哪套模型配置`,
+      onchange: async () => {
+        const config = pick.value || null;
+        try {
+          if (await agreeCloud(data, following(data, x), x.config, config ?? inherited(data, x))) {
+            await run("set_model_use", { use: x.key, config });
+          }
+        } catch (e) {
+          toast(message(e));
+        }
+        await redraw();
+      },
+    },
+      x.key !== "default" && h("option", { value: "" }, `${follow}（${title(data, inherited(data, x))}）`),
+      data.configs.map((c) => h("option", { value: c.id }, c.title)),
+      system && h("option", { value: COMMAND }, "外部命令"));
+    pick.value = x.chosen ?? "";
+    const own = data.configs.some((c) => c.id === x.config);
+    return h("li", { class: `use ${x.key.includes("/") ? "part" : ""}` },
+      h("span", {}, x.app && !x.key.includes("/") ? named(x.title, x.app) : u(x.title)), pick,
+      own ? h("a", { href: page(`config/${x.config}`, { use: x.key }), "aria-label": `改${x.title}用的模型和参数` }, "改参数") : h("span", {}));
+  };
+  const external = data.uses.some((x) => x.config === COMMAND);
+  return h("section", { "aria-labelledby": "uses" }, h("h2", { id: "uses" }, "用在哪里"),
+    h("p", { class: "hint" }, "应用只说它要用模型做什么，用哪套由你选；换了马上生效，不用重新确认应用的权限。"),
+    h("ul", { class: "rows" }, data.uses.map(row)),
+    external && h("p", { class: "hint" }, "“外部命令”是本机的一个程序，在", h("a", { href: "#/settings" }, "设置"), "里看。"));
+}
+
+/** 以前内容只留在本机，改了会发到云端：先问一次。 */
+async function agreeCloud(data, affected, from, to) {
+  const service = (id) => data.services.find((s) => s.id === data.configs.find((c) => c.id === id)?.service);
+  const next = service(to);
+  if (!service(from)?.local || (to !== COMMAND && (!next || next.local))) return true;
+  return askCloud(affected, to === COMMAND ? null : place(next));
+}
+
+const askCloud = (affected, where) => confirm({
+  title: "内容会从本机发出去",
+  body: [
+    h("p", {}, "现在用的模型在这台电脑或本地网络里。改了之后，",
+      affected.length > 0 && ["“", titles(affected), "”"],
+      "要处理的内容会", where ? ["发给 ", where, "。"] : "交给外部命令，它通常会发到云端。"),
+    h("p", {}, "可能包括应用读到的网页、文件名和你写的话。")],
+  ok: "可以发出去",
+});
+
+// ---------- 模型配置 ----------
+
+const efforts = { none: "不思考", minimal: "最少", low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高" };
+const effort = (e) => (efforts[e] ? `${efforts[e]}（${e}）` : e);
+
+function configs(data, redraw) {
+  const many = data.services.length > 1;
+  const row = (c) => {
+    const p = c.params;
+    const service = data.services.find((s) => s.id === c.service);
+    const used = data.uses.filter((x) => x.config === c.id);
+    return h("div", { class: "resource" },
+      h("div", { class: "app-main" },
+        h("strong", {}, u(c.title)),
+        h("p", { class: "hint" }, [
+          c.title !== c.model && u(c.model, "id"),
+          many && u(service?.title ?? c.service),
+          p.effort && ["思考强度：", u(efforts[p.effort] ?? p.effort)],
+          p.temperature !== undefined && `temperature ${p.temperature}`, p.top_p !== undefined && `top_p ${p.top_p}`,
+          ...Object.entries(p.other ?? {}).map(([k, v]) => u(`${k} ${JSON.stringify(v)}`)),
+        ].filter(Boolean).map((x, i) => [i > 0 && "，", x])),
+        h("p", { class: "meta" }, h("span", {}, used.length ? ["用在：", titles(used)] : "没有用到"), h("span", {}, usage(c.usage))),
+        c.id !== fresh && outcome(c.id)),
+      h("div", { class: "buttons" }, tryButton(c, redraw, {}),
+        h("a", { class: "button", href: page(`config/${c.id}`), "aria-label": `修改${c.title}` }, "修改"),
+        action("删除", () => removeConfig(data, c, redraw), { class: "link", "aria-label": `删除${c.title}` })));
+  };
+  return h("section", { "aria-labelledby": "configs" }, h("h2", { id: "configs" }, "模型配置"),
+    h("p", { class: "hint" }, "一套模型和参数，可以给许多用途共用。同一个模型也可以存几套，如一套快的、一套想得仔细的。"),
+    h("ul", { class: "rows" }, data.configs.map((c) => h("li", {}, row(c)))),
+    h("div", { class: "buttons" }, h("a", { class: "button", href: page("config") }, "添加模型配置")));
+}
+
+/** 太多时只说前几个。 */
+function titles(list) {
+  const name = (x) => (x.key.includes("/") ? `${x.title}（${x.app}）` : x.title);
+  return [list.slice(0, 6).map((x, i) => [i > 0 && "、", u(name(x))]), list.length > 6 && `等 ${list.length} 处`];
+}
+
+async function removeConfig(data, c, redraw) {
+  const others = data.configs.filter((x) => x.id !== c.id);
+  const direct = c.used_by.length > 0;
+  const to = h("select", { name: "replace" }, others.map((x) => h("option", { value: x.id }, x.title)));
+  // 先选默认的那套；删的就是默认的，就选同一个模型服务的
+  const near = others.find((x) => x.id === of(data, "default").config) ?? others.find((x) => x.service === c.service);
+  if (near) to.value = near.id;
+  const used = data.uses.filter((x) => x.config === c.id);
+  const yes = await confirm({
+    title: `删除“${c.title}”？`,
+    body: !direct ? h("p", {}, "没有用途选了它，删除不影响别的。")
+      : others.length ? [h("p", {}, "现在用在：", titles(used)), field("以后改用", to)]
+        : h("p", {}, "这是最后一套：删了之后，应用不能再问模型，直到你添加新的。"),
+    ok: "删除", danger: true,
+  });
+  if (!yes) return;
+  const next = direct && others.length ? to.value : null;
+  if (next && !(await agreeCloud(data, used, c.id, next))) return;
+  await run("remove_model_config", { id: c.id, replace_with: next });
+  tried.delete(c.id);
+  await redraw();
+}
+
+async function configPage(root, id, query) {
+  const data = await load();
+  const back = h("a", { class: "back", href: page() }, "资源");
+  const old = data.configs.find((c) => c.id === id);
+  if (id && !old) {
+    fill(root, back, empty("没有这套模型配置", h("p", {}, "可能已经删除了。")));
+    return { title: "资源" };
+  }
+  if (data.services.length === 0) {
+    location.hash = page();
+    return { title: "资源" };
+  }
+  fill(root, back, h("h1", {}, old ? ["修改 ", u(old.title)] : "添加模型配置"),
+    configForm({ data, old, use: query.get("use"), done: () => { location.hash = page(); } }));
+  return { title: "资源" };
+}
+
+function input(name, props = {}) {
+  return h("input", { name, autocomplete: "off", spellcheck: "false", ...props });
+}
+
+function configForm({ data, old, use, first, done }) {
+  const service = h("select", { name: "service", onchange: () => fetchModels() },
+    data.services.map((s) => h("option", { value: s.id }, `${s.title}${s.local ? "（本机或本地网络）" : ""}`)));
+  if (old) service.value = old.service;
+  const picker = modelPicker(old?.model ?? "", () => drawParams());
+  const name = input("title", { value: old && old.title !== old.model ? old.title : "", maxlength: "60", placeholder: "如：快速、仔细" });
+
+  let level = old?.params.effort ?? "";
+  const levels = h("div", {});
+  const known = h("span", {});
+  const number = (key) => input(key, { value: old?.params[key] ?? "", inputmode: "decimal", placeholder: "由模型服务决定" });
+  const [temperature, topP] = [number("temperature"), number("top_p")];
+  const other = h("textarea", { name: "other", rows: "2", spellcheck: "false", placeholder: "seed=1" });
+  other.value = Object.entries(old?.params.other ?? {})
+    .map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n");
+
+  function drawParams() {
+    const m = picker.found();
+    const can = !m?.params || m.params.some((x) => x.startsWith("reasoning"));
+    fill(levels);
+    // 换到不能选思考强度的模型：之前选的也去掉
+    if (m && !can && !m.efforts?.length) level = "";
+    else if (m?.efforts?.length) {
+      if (!m.efforts.includes(level)) level = "";
+      const s = h("select", { name: "effort", onchange: () => { level = s.value; } },
+        h("option", { value: "" }, "由模型服务决定"), m.efforts.map((e) => h("option", { value: e }, effort(e))));
+      s.value = level;
+      fill(levels, field("思考强度", s, "想得越多通常越准，也越慢、越贵。"));
+    } else if (m || picker.value()) {
+      const s = input("effort", { value: level, placeholder: "由模型服务决定", oninput: () => { level = s.value.trim(); } });
+      fill(levels, field("思考强度（可以不填）", s, "如 none、low、high；不知道这个模型支持哪些。"));
+    }
+    fill(known, m?.params ? ["这个模型支持的参数：", u(m.params.join("、"))] : "");
+  }
+
+  async function fetchModels() {
+    const id = service.value;
+    picker.waiting();
+    try {
+      const list = await run("list_models", { service: id });
+      if (service.value === id) picker.list(list);
+    } catch (e) {
+      if (service.value === id) {
+        picker.failed([message(e), "。可以直接填模型的名字，或",
+          h("a", { href: page(`service/${id}`) }, "检查接口地址和密钥"), "。"]);
+      }
+    }
+  }
+
+  // 共用的配置：说清谁会一起变，也可以只给其中一个改
+  const shared = old ? data.uses.filter((x) => x.config === old.id) : [];
+  const scope = h("select", { name: "scope" },
+    h("option", { value: "" }, `所有用它的地方（${shared.length} 处）`),
+    shared.map((x) => h("option", { value: x.key }, `只给“${x.key.includes("/") ? `${x.title}（${x.app}）` : x.title}”${x.key === "default" ? "和跟着默认的" : ""}`)));
+  if (shared.length > 1 && shared.some((x) => x.key === use)) scope.value = use;
+
+  const save = async () => {
+    const model = picker.value();
+    if (!model) throw invalid("先选一个模型，或填它的名字");
+    // 多半是筛选到一半就按了回车
+    if (picker.unknown() && !(await confirm({
+      title: `列表里没有“${model.slice(0, 80)}”`,
+      body: h("p", {}, "模型服务给出的列表里没有这个名字，写错了的话用不了。"), ok: "仍然用它",
+    }))) return;
+    const params = {};
+    if (level) params.effort = level;
+    for (const [key, i] of [["temperature", temperature], ["top_p", topP]]) {
+      if (!i.value.trim()) continue;
+      params[key] = Number(i.value);
+      if (!Number.isFinite(params[key])) throw invalid(`${key} 要填数字`);
+    }
+    const extra = others(other.value);
+    if (Object.keys(extra).length) params.other = extra;
+    const only = old && scope.value;
+    let label = name.value.trim();
+    // 另存的一套不要和原来的同名
+    if (only && (label || model) === old.title) {
+      label = `${old.title} · ${shared.find((x) => x.key === only).title}`.slice(0, 60);
+    }
+    const config = { title: label, service: service.value, model, params };
+    const target = data.services.find((s) => s.id === service.value);
+    const before = data.services.find((s) => s.id === old?.service);
+    const affected = only ? shared.filter((x) => x.key === only) : shared;
+    if (affected.length > 0 && before?.local && !target.local
+      && !(await askCloud(affected, place(target)))) return;
+    const r = await run("set_model_config", { id: only ? null : old?.id ?? null, config });
+    if (only) await run("set_model_use", { use: only, config: r.id });
+    tried.delete(r.id);
+    toast(r.notice ? `保存了。${r.notice}` : "保存了");
+    await done(r.id);
+  };
+
+  fetchModels();
+  return h("form", { onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
+    data.services.length > 1 ? field("模型服务", service)
+      : first && h("p", {}, "接口：", u(data.services[0].title), " ",
+        h("a", { href: page(`service/${data.services[0].id}`) }, "改接口或密钥")),
+    picker.node, levels,
+    field("名称（可以不填）", name, "不填就用模型的名字。"),
+    h("details", {}, h("summary", {}, "更多参数"),
+      h("div", { class: "more" },
+        h("p", { class: "hint" }, "一般不用改。", known),
+        h("div", { class: "pair" }, field("temperature", temperature, "0 到 2：越低越稳定，越高越多变。"), field("top_p", topP, "0 到 1。")),
+        field("其他参数", other, "每行一个：名字=值。原样发给模型服务。"))),
+    shared.length > 1 && h("div", { class: "changes" },
+      h("p", {}, "这套配置现在用在：", titles(shared), "。改了会一起变。"),
+      field("这次改给谁用", scope, "只给一个地方改时，会另存一套，原来的不变。")),
+    h("div", { class: "buttons" }, action(first ? "用这个模型" : "保存", save, { class: "primary", type: "submit" }),
+      !first && h("a", { href: page() }, "取消")));
+}
+
+/** 每行“名字=值”；值能当 JSON 看懂就是 JSON，否则是文字。和命令行的 --param 相同。 */
+function others(text) {
+  const out = {};
+  for (const line of text.split("\n").map((l) => l.trim()).filter(Boolean)) {
+    const at = line.indexOf("=");
+    if (at < 1) throw invalid(`其他参数里的“${line.slice(0, 40)}”要写成 名字=值`);
+    const value = line.slice(at + 1).trim();
+    try {
+      out[line.slice(0, at).trim()] = JSON.parse(value);
+    } catch {
+      out[line.slice(0, at).trim()] = value;
+    }
+  }
+  return out;
+}
+
+/** 可以筛选的模型列表；拿不到列表时就是一个输入框。 */
+function modelPicker(initial, changed) {
+  const MAX = 60;
+  let models = [];
+  let note = null;
+  const box = input("model", { value: initial, placeholder: "写几个字筛选，如 deepseek", oninput: () => draw() });
+  const below = h("div", { class: "models" });
+  const found = () => models.find((m) => m.id === box.value.trim());
+  const price = (m) => m.price && h("span", { class: "price" }, `输入 ${Number(m.price[0].toFixed(3))}，输出 ${Number(m.price[1].toFixed(3))}`);
+  function draw() {
+    changed();
+    const m = found();
+    if (note) return fill(below, h("p", { class: "hint", role: "status" }, note));
+    if (m) {
+      return fill(below, h("p", { class: "hint" }, m.name && [u(m.name), "。"],
+        m.price && [price(m), " 美元（每百万词元）。"], " ",
+        button("换一个模型", () => {
+          box.value = "";
+          draw();
+          box.focus();
+        }, { class: "link" })));
+    }
+    const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const match = models.filter((x) => words.every((w) => `${x.id} ${x.name ?? ""}`.toLowerCase().includes(w)));
+    fill(below,
+      h("p", { class: "hint", role: "status" }, match.length === 0
+        ? "列表里没有。名字确定没错的话，也可以直接用。"
+        : `${match.length} 个模型，价格是每百万词元多少美元。${match.length > MAX ? `只列出前 ${MAX} 个，多写几个字缩小范围。` : ""}`),
+      match.length > 0 && h("ul", { class: "rows model-list", "aria-label": "模型" }, match.slice(0, MAX).map((x) =>
+        h("li", {}, button([u(x.id), price(x)], () => {
+          box.value = x.id;
+          draw();
+          box.focus();
+        })))));
+  }
+  return {
+    node: h("div", { class: "field" }, h("label", { class: "field" }, h("span", { class: "label" }, "模型"), box), below),
+    value: () => box.value.trim(),
+    found,
+    unknown: () => models.length > 0 && !found(),
+    waiting() {
+      models = [];
+      note = "正在取模型列表…";
+      draw();
+    },
+    list(all) {
+      models = all;
+      note = all.length ? null : "模型服务没有列出任何模型，请直接填名字。";
+      draw();
+    },
+    failed(why) {
+      note = h("span", { class: "warning" }, "拿不到模型列表：", why);
+      draw();
+    },
+  };
+}
+
+// ---------- 模型服务 ----------
+
+function services(data, redraw) {
+  const row = (s) => h("div", { class: "resource" },
+    h("div", { class: "app-main" },
+      h("strong", {}, u(s.title)), s.problem && [" ", tag(["用不了", "bad"])],
+      h("p", {}, exact(s.base_url), s.local && " 在本机或本地网络"),
+      h("p", { class: "meta" }, h("span", {}, usage(s.usage)),
+        h("span", {}, `上限 ${s.daily_cost_usd} 美元、${s.daily_calls} 次`),
+        h("span", {}, s.secret ? ["密钥：", u(s.secret)] : "不用密钥"))),
+    h("div", { class: "buttons" },
+      h("a", { class: "button", href: page(`service/${s.id}`), "aria-label": `修改${s.title}` }, "修改"),
+      action("删除", async () => {
+        const using = data.configs.filter((c) => c.service === s.id);
+        if (using.length > 0) throw invalid(`先删除或改掉用它的模型配置：${using.map((c) => c.title).join("、")}`);
+        const yes = await confirm({
+          title: `删除模型服务“${s.title}”？`,
+          body: h("p", {}, "没有模型配置在用它。", s.secret && "它的密钥会留在密钥库里，不用了可以另外删除。"),
+          ok: "删除", danger: true,
+        });
+        if (!yes) return;
+        await run("remove_model_service", { id: s.id });
+        await redraw();
+      }, { class: "link", "aria-label": `删除${s.title}` })));
+  return h("section", { "aria-labelledby": "services" }, h("h2", { id: "services" }, "模型服务"),
+    h("p", { class: "hint" }, "兼容 OpenAI 格式的接口，云端的或本机的都行。到了 24 小时的上限就不再请求。"),
+    h("ul", { class: "rows" }, data.services.map((s) => h("li", {}, row(s)))),
+    h("div", { class: "buttons" }, h("a", { class: "button", href: page("service") }, "添加模型服务")));
+}
+
+async function servicePage(root, id) {
+  const data = await load();
+  const back = h("a", { class: "back", href: page() }, "资源");
+  const old = data.services.find((s) => s.id === id);
+  if (id && !old) {
+    fill(root, back, empty("没有这个模型服务", h("p", {}, "可能已经删除了。")));
+  } else {
+    fill(root, back, h("h1", {}, old ? ["修改 ", u(old.title)] : "添加模型服务"),
+      serviceForm({ data, old, done: () => { location.hash = page(); } }));
+  }
+  return { title: "资源" };
+}
+
+function serviceForm({ data, old, done }) {
+  const url = input("base_url", {
+    value: old?.base_url ?? "", inputmode: "url", placeholder: "https://openrouter.ai/api/v1", oninput: () => key.draw(),
+  });
+  const key = keyInput(old, data.secrets, () => host(url.value));
+  const name = input("title", { value: old?.title ?? "", maxlength: "100" });
+  const cost = input("daily_cost", { value: old?.daily_cost_usd ?? 1, inputmode: "decimal" });
+  const calls = input("daily_calls", { value: old?.daily_calls ?? 1000, inputmode: "numeric" });
+  const save = async () => {
+    if (!url.value.trim()) throw invalid("先填接口地址");
+    const [daily_cost_usd, daily_calls] = [Number(cost.value), Number(calls.value)];
+    if (!cost.value.trim() || !Number.isFinite(daily_cost_usd)) throw invalid("最多花多少要填数字");
+    if (!Number.isInteger(daily_calls)) throw invalid("最多请求几次要填整数");
+    const chosen = key.choice();
+    if (old?.local && remote(url.value)) {
+      const mine = data.configs.filter((c) => c.service === old.id).map((c) => c.id);
+      if (!(await askCloud(data.uses.filter((x) => mine.includes(x.config)), u(host(url.value))))) return;
+    }
+    // 名称还是原来的网站时，跟着新的地址变
+    const same = old && name.value.trim() === host(old.base_url);
+    await run("set_model_service", {
+      id: old?.id ?? null, key: chosen.key,
+      service: { title: same ? "" : name.value.trim(), base_url: url.value.trim(), secret: chosen.secret, daily_cost_usd, daily_calls },
+    });
+    key.clear();
+    toast("保存了");
+    await done();
+  };
+  const limits = h("div", { class: "pair" },
+    field("24 小时内最多花（美元）", cost, "按对方报告的花费算；它不报告时只有次数管用。"),
+    field("24 小时内最多请求（次）", calls));
+  return h("form", { onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
+    field("接口地址", url, "兼容 OpenAI 格式的，在服务商的文档里找。本机的模型如 http://localhost:11434/v1。"),
+    key.node,
+    field("名称（可以不填）", name, "不填就用网站。"),
+    old ? limits : h("details", {}, h("summary", {}, "花费上限：24 小时内 1 美元、1000 次"), limits),
+    h("div", { class: "buttons" }, action(old || data.services.length ? "保存" : "下一步", save, { class: "primary", type: "submit" }),
+      (old || data.services.length > 0) && h("a", { href: page() }, "取消")));
+}
+
+/** 不是本机和本地网络的。只用来提醒：能不能用由核心判断（models.rs 的 is_local）。 */
+function remote(url) {
+  let name;
+  try {
+    name = new URL(url.trim()).hostname;
+  } catch {
+    return false;
+  }
+  return !(/(^|\.)localhost$/.test(name) || /^(127|10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(name)
+    || name === "[::1]" || /^\[f[cd]/.test(name));
+}
+
+/** 粘贴新的、用密钥库里同一个网站的，或不用。只在保存时发出去，之后清空。 */
+function keyInput(old, all, site) {
+  let touched = false;
+  const paste = input("key", { type: "password", autocomplete: "new-password", placeholder: "粘贴到这里", "aria-label": "粘贴密钥" });
+  const pick = h("select", { name: "secret", "aria-label": "用哪条密钥", onchange: () => { touched = true; draw(); } });
+  const mine = () => (all.some((s) => s.id === old?.secret && s.send_to === site()) ? old.secret : null);
+  function draw() {
+    const match = all.filter((s) => s.send_to === site());
+    const before = pick.value;
+    fill(pick, h("option", { value: "paste" }, mine() ? "换一个新的密钥…" : "粘贴密钥"),
+      match.map((s) => h("option", { value: s.id }, s.id === mine() ? `现在的密钥（${s.id}）` : `密钥库里的：${s.title}（${s.id}）`)),
+      h("option", { value: "none" }, "不用密钥（本机的模型常常不需要）"));
+    const wanted = touched ? before : mine() ?? (old && !old.secret ? "none" : match[0]?.id);
+    pick.value = wanted ?? "paste";
+    if (!pick.value) pick.value = "paste";
+    paste.hidden = pick.value !== "paste";
+  }
+  draw();
+  return {
+    draw,
+    node: h("div", { class: "field" }, h("span", { class: "label" }, "密钥"), h("div", { class: "secret" }, pick, paste),
+      h("span", { class: "hint" }, "存进这台电脑的密钥库，只会发给这个网站；保存后不再显示。")),
+    clear: () => { paste.value = ""; },
+    choice() {
+      if (pick.value === "none") return { secret: null, key: null };
+      if (pick.value !== "paste") return { secret: pick.value, key: null };
+      const value = paste.value.trim();
+      if (!value) throw invalid("粘贴密钥，或选“不用密钥”");
+      return { secret: mine(), key: value };
+    },
+  };
+}
+
+// ---------- 密钥 ----------
+
+function secrets(data, redraw) {
+  const row = (s) => h("div", { class: "resource" },
+    h("div", { class: "app-main" },
+      h("strong", {}, named(s.title, s.id)), s.missing && [" ", tag(["值不见了，要重新填", "bad"])],
+      h("p", {}, "只会发给 ", u(s.send_to)),
+      h("p", { class: "meta" }, usedBy(s) ?? "没有用到")),
+    h("div", { class: "buttons" },
+      action("换值", async () => {
+        const value = input("value", { type: "password", autocomplete: "new-password", placeholder: "粘贴到这里" });
+        const yes = await confirm({
+          title: `换掉“${s.title}”的值`,
+          body: [h("p", {}, "用它的地方不用改，马上改用新的值。旧的值找不回来。"), field("新的密钥", value)], ok: "换掉",
+        });
+        const pasted = value.value.trim();
+        value.value = "";
+        if (!yes) return;
+        if (!pasted) throw invalid("没有填新的值，没有改");
+        await run("set_secret", { id: s.id, title: s.title, send_to: s.send_to, value: pasted });
+        toast("换好了");
+        await redraw();
+      }, { "aria-label": `换掉${s.title}的值` }),
+      action("删除", async () => {
+        const by = usedBy(s);
+        const yes = await confirm({
+          title: `删除密钥“${s.title}”？`,
+          body: [by && h("div", { class: "risk" }, h("strong", {}, "正在用"), h("p", {}, by),
+            h("p", {}, "删除后它们会失败，直到你重新选一条。")),
+          h("p", {}, "删除后找不回来。在服务商那里它仍然有效；怀疑泄露了的话，要去那里作废。")],
+          ok: "删除", danger: true,
+        });
+        if (!yes) return;
+        await run("remove_secret", { id: s.id });
+        await redraw();
+      }, { class: "link", "aria-label": `删除${s.title}` })));
+
+  const site = input("send_to", { placeholder: "api.example.com" });
+  const name = input("secret_title", { maxlength: "100" });
+  const value = input("value", { type: "password", autocomplete: "new-password", placeholder: "粘贴到这里" });
+  const add = async () => {
+    if (!value.value.trim()) throw invalid("还没有粘贴密钥");
+    // 常有人贴来整个网址
+    const to = host(site.value) || site.value.trim();
+    await run("set_secret", { title: name.value.trim() || `${to} 的密钥`, send_to: to, value: value.value.trim() });
+    value.value = "";
+    await redraw();
+  };
+  return h("section", { "aria-labelledby": "secrets" }, h("h2", { id: "secrets" }, "密钥"),
+    h("p", { class: "hint" }, "应用、历史和这个界面都只看得到名字。每条只会发给它登记的那个网站。"),
+    data.secrets.length > 0 && h("ul", { class: "rows" }, data.secrets.map((s) => h("li", {}, row(s)))),
+    h("details", {}, h("summary", {}, "添加密钥"),
+      h("form", { class: "more", onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
+        h("p", { class: "hint" }, "模型和应用要用的密钥，在填接口或应用的设置时就会存进来，通常不用先加。"),
+        field("只发给哪个网站", site), field("密钥", value), field("名称（可以不填）", name),
+        h("div", { class: "buttons" }, action("添加", add, { type: "submit" })))));
+}
+
+function usedBy(s) {
+  const parts = [
+    s.services.length > 0 && ["模型服务 ", s.services.map((x, i) => [i > 0 && "、", u(x)])],
+    s.used_by.length > 0 && ["应用 ", s.used_by.map((x, i) => [i > 0 && "、", h("a", { href: `#/app/${encodeURIComponent(x)}` }, u(x))])],
+  ].filter(Boolean);
+  return parts.length ? h("span", {}, "用在：", parts.map((x, i) => [i > 0 && "；", x])) : null;
+}

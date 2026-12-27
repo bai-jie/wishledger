@@ -222,7 +222,11 @@ async function flow() {
   await see("api-example-com");
   assert.ok(!(await cli("export", "--contents")).includes(KEY), "账本里不能有密钥");
 
+  step("资源：什么都没有，填接口、选模型、试一句");
+  await resources();
+
   step("许愿：告知、提问、回答、结果");
+  await host.wish_command();
   await go("#/wish");
   await type("textarea[name=wish]", "提醒我喝水\n<b>粗体</b>");
   await shot("许愿");
@@ -422,6 +426,154 @@ async function flow() {
   await go("#/app/drink-water");
   await see("启用版本 2");
   await shot("升级", { only: ["", "-手机"] });
+}
+
+/** 从没有模型开始，走到添加、换用途、改共用的、删除。 */
+async function resources() {
+  const url = await host.model_service();
+  await host.asker();
+  await go("#/app/asker");
+  await see("它要用模型，但还没有设置");
+  await go("#/wish");
+  await see("先设置一个模型");
+  assert.equal(await page.$("textarea[name=wish]"), null);
+  await shot("许愿-没有模型", { only: ["", "-手机"] });
+  await click("去设置");
+  await see("先填接口地址和密钥");
+  await shot("资源-第一步", { only: ["", "-手机", "-深色"] });
+
+  // 密钥不对：能看出原因，改了接着做
+  await type("input[name=base_url]", url);
+  await click("下一步");
+  await see("粘贴密钥，或选“不用密钥”");
+  await type("input[name=key]", "sk-wrong");
+  await click("下一步");
+  await see("不接受这个密钥");
+  await click("改接口或密钥");
+  await until("选中现在的密钥", () => page.$eval("select[name=secret]", (e) => e.selectedOptions[0].text.startsWith("现在的密钥")));
+  await shot("资源-改服务", { only: ["", "-手机"] });
+  await page.select("select[name=secret]", "paste");
+  await type("input[name=key]", KEY);
+  await click("保存");
+  await see("302 个模型");
+  assert.ok(!(await page.content()).includes(KEY));
+  assert.equal(JSON.parse(await cli("--json", "secrets")).data.filter((s) => s.title.includes("127.0.0.1")).length, 1, "换密钥不能多存一条");
+  await shot("资源-第二步", { only: ["", "-手机"] });
+  await type("input[name=model]", "fake");
+  await see("2 个模型");
+  // 筛选到一半按回车，不能就这样存下
+  await page.keyboard.press("Enter");
+  await until("问一次", () => page.$("dialog[open]"));
+  await click("取消", "dialog");
+  await click("fake/quick", ".model-list", false);
+  await see("Fake <b>Quick</b>");
+  await page.select("select[name=effort]", "low");
+  await type("input[name=title]", "快速");
+  await shot("资源-选好模型", { only: ["", "-手机"] });
+  await click("用这个模型");
+  await see("真的问它一句话");
+  await click("试一句", ".steps");
+  await see("我是 fake/quick，强度 low<b>粗</b>");
+  await shot("资源-第三步", { only: ["", "-手机"] });
+  await click("看全部设置");
+  await see("没有单独选的都用 快速");
+
+  // 再加一套，给应用的一个用途
+  await click("添加模型配置");
+  await type("input[name=model]", "fake/smart");
+  await page.select("select[name=effort]", "high");
+  await type("input[name=title]", "仔细");
+  await click("更多参数");
+  await type("input[name=temperature]", "0.3");
+  await type("textarea[name=other]", "seed=1");
+  await shot("资源-更多参数", { only: ["", "-手机"] });
+  await click("保存");
+  await see("思考强度：高");
+  const pick = (what) => `select[aria-label="${what}用哪套模型配置"]`;
+  const uses = async () => Object.fromEntries(JSON.parse(await cli("--json", "models")).data.uses.map((x) => [x.key, x.config]));
+  const smart = (await page.$$eval(`${pick("默认")} option`, (o) => o.map((x) => [x.text, x.value]))).find(([t]) => t === "仔细")[1];
+  await page.select(pick("写一句总结"), smart);
+  await until("换好了", async () => (await uses())["app:asker/write"] === smart);
+  await shot("资源");
+  await go("#/app/asker");
+  await see("写一句总结：仔细");
+  await shot("应用-用的模型", { only: ["", "-手机"] });
+  await click("同意这些权限");
+  await click("开始预演");
+  await see("我是 fake/quick，强度 low");
+  await see("我是 fake/smart，强度 high");
+  await click("启用");
+  await see("应用已启用");
+  const all = await cli("export", "--contents");
+  assert.ok(!all.includes(KEY) && !all.includes("sk-wrong"), "账本里不能有密钥");
+
+  // 共用的：只给一个用途改；再改全部
+  await go("#/resources");
+  await page.click(`a[aria-label="改给想法分类用的模型和参数"]`);
+  await see("改了会一起变");
+  assert.equal(await page.$eval("select[name=scope]", (e) => e.value), "app:asker/sort");
+  await see("由模型服务决定");
+  await page.select("select[name=effort]", "none");
+  await shot("资源-改共用的", { only: ["", "-手机"] });
+  await click("保存");
+  await see("快速 · 给想法分类");
+  const after = await uses();
+  assert.ok(after["app:asker/sort"] !== after.default && after.wish === after.default, JSON.stringify(after));
+
+  // 换成云端的：先问；拿不到模型列表时直接填名字
+  await click("添加模型服务");
+  await type("input[name=base_url]", "https://cloud.invalid/v1");
+  await page.select("select[name=secret]", "none");
+  await click("保存");
+  await see("cloud.invalid");
+  await click("添加模型配置");
+  await page.waitForSelector("select[name=service]");
+  await page.select("select[name=service]", "cloud-invalid");
+  await see("拿不到模型列表", 30000);
+  await type("input[name=model]", "big-one");
+  await click("保存");
+  await see("big-one", 30000);
+  await page.select(pick("默认"), "big-one");
+  await until("提醒", () => page.$("dialog[open]"));
+  await shot("资源-发到云端", { only: ["", "-手机"] });
+  await click("取消", "dialog");
+  await until("没有改", async () => (await page.$eval(pick("默认"), (e) => e.value)) === after.default);
+  assert.equal((await uses()).default, after.default);
+
+  // 删除：选代替的；最后一套和模型服务、密钥也删掉
+  const remove = async (label, ok) => {
+    await page.click(`button[aria-label="删除${label}"]`);
+    await until("对话框", () => page.$("dialog[open]"));
+    if (ok) await ok();
+    await click("删除", "dialog");
+    await until("删掉了", async () => !(await page.$(`button[aria-label="删除${label}"]`)));
+  };
+  await remove("快速", async () => {
+    await page.select("dialog select", smart);
+    await shot("资源-删除", { only: ["", "-手机"] });
+  });
+  assert.equal((await uses()).default, smart);
+  await remove("快速 · 给想法分类");
+  await remove("big-one");
+  await page.click(`button[aria-label="删除cloud.invalid"]`);
+  await click("删除", "dialog");
+  await unseen("cloud.invalid");
+  await remove("仔细", () => shot("资源-删除最后一套", { only: [""] }));
+  await see("选一个模型");
+  await click("改接口或密钥");
+  await see("24 小时内最多花");
+  await type("input[name=title]", "我的服务");
+  await click("保存");
+  await see("接口：我的服务");
+  await cli("models", "remove-service", JSON.parse(await cli("--json", "models")).data.services[0].id);
+  await see("先填接口地址和密钥");
+  await go("#/resources");
+  const secret = JSON.parse(await cli("--json", "secrets")).data.find((s) => s.title.includes("127.0.0.1"));
+  await page.click(`button[aria-label="换掉${secret.title}的值"]`);
+  await page.type("dialog input", "sk-other");
+  await click("换掉", "dialog");
+  await unseen("值不见了");
+  await remove(secret.title);
 }
 
 async function keyboard(t) {

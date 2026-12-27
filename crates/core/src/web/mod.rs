@@ -124,6 +124,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/timeline.js" => js(file!("timeline.js")),
         "/approvals.js" => js(file!("approvals.js")),
         "/rules.js" => js(file!("rules.js")),
+        "/resources.js" => js(file!("resources.js")),
         "/settings.js" => js(file!("settings.js")),
         "/characters.js" => js(&CHARACTERS),
         _ => return None,
@@ -159,16 +160,20 @@ fn samples() -> Vec<Package> {
             )
         };
     }
-    [sample!("tidy-downloads"), sample!("page-watch")]
-        .into_iter()
-        .filter_map(|(manifest, source, examples)| {
-            Some(Package {
-                manifest: serde_json::from_str(manifest).ok()?,
-                sources: [("main".to_string(), source.to_string())].into(),
-                examples: serde_json::from_str(examples).ok()?,
-            })
+    [
+        sample!("tidy-downloads"),
+        sample!("page-watch"),
+        sample!("page-digest"),
+    ]
+    .into_iter()
+    .filter_map(|(manifest, source, examples)| {
+        Some(Package {
+            manifest: serde_json::from_str(manifest).ok()?,
+            sources: [("main".to_string(), source.to_string())].into(),
+            examples: serde_json::from_str(examples).ok()?,
         })
-        .collect()
+    })
+    .collect()
 }
 
 fn invalid(m: impl Into<String>) -> CommandError {

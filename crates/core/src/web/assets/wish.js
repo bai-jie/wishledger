@@ -1,9 +1,9 @@
 // 许愿：新建与修改、告知内容会发给谁、进度、回答提问、取消、结果。
 
 import { run } from "/api.js";
-import { action, block, button, confirm, field, fill, h, inlineOrBlock, list as ul, thenGo, toast, u } from "/dom.js";
+import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, thenGo, toast, u } from "/dom.js";
 import { example, source } from "/apps.js";
-import { permission, tag, time } from "/words.js";
+import { money, permission, tag, time } from "/words.js";
 
 const statuses = {
   working: ["正在做", "new"],
@@ -48,6 +48,7 @@ async function start(root, { query }) {
     const now = JSON.stringify(wishes);
     if (now === seen) return;
     seen = now;
+    if (notice.no_model && wishes.length === 0) return;
     fill(recent, h("h2", {}, wishes.length ? "最近的许愿" : "例如"), wishes.length === 0
       ? ul(examples.map((x) => button(x, () => { text.value = x; text.focus(); }, { class: "link" })), "plain")
       : h("ul", { class: "rows wishes" }, wishes.map((w) => h("li", {}, h("a", { href: `#/wish/${w.id}` },
@@ -56,7 +57,9 @@ async function start(root, { query }) {
         tag(statuses[w.status]))))));
   }
   await draw();
-  fill(root, h("h1", {}, "许愿"),
+  fill(root, h("h1", {}, "许愿"), notice.no_model ? empty("先设置一个模型",
+    h("p", {}, "应用是由模型写的。填好一个模型的接口地址和密钥，就能开始许愿。"),
+    h("a", { class: "button primary", href: "#/resources" }, "去设置")) :
     h("form", { class: "wish-form", onsubmit: (e) => e.preventDefault() },
       field("你想要什么？", text, h("span", { id: "wish-hint" },
         "写清楚什么时候做、对什么做、做成什么样。不要写密码。")),
@@ -70,8 +73,8 @@ async function start(root, { query }) {
         if (!(await agree())) return;
         await thenGo(() => run("wish", { text: text.value, app: target.value || null }), (w) => `#/wish/${w.id}`);
       }, { class: "primary", type: "submit" })),
-      h("p", { class: "hint" }, "由 ", u(notice.to), " 上的模型写代码，可能产生费用。",
-        "做好后不会自己启用：先给你看权限和计划。")),
+      h("p", { class: "hint" }, "需求会交给 ", u(notice.to), "，可能产生费用；",
+        h("a", { href: "#/resources" }, "换一个"), "。做好后不会自己启用：先给你看权限和计划。")),
     recent);
   return { changed: draw, title: "许愿" };
 }
@@ -163,7 +166,7 @@ function result(w, review) {
 
 function calls(w) {
   if (w.calls.length === 0) return null;
-  const cost = w.cost_usd > 0 ? `，共 ${w.cost_usd.toFixed(2)} 美元` : "";
+  const cost = w.cost_usd > 0 ? `，共${money(w.cost_usd)}` : "";
   return h("details", {}, h("summary", {}, `写了 ${w.calls.length} 次${cost}`),
     h("ol", { class: "plain" }, w.calls.map((c) => h("li", {}, time(c.time), " ", u(c.model ?? "未知模型"),
       c.problems.length ? [`：检查出 ${c.problems.length} 个问题`, block(c.problems.join("\n"), { max: 20 })] : "：没有问题"))));

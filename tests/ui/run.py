@@ -8,7 +8,7 @@
 两边经标准输入输出各写一行 JSON。
 """
 
-import json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, time
+import http.server, json, os, pathlib, shutil, signal, subprocess, sys, tempfile, threading, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BIN = ROOT / "target/debug/wishledger"
@@ -74,6 +74,58 @@ KEYED = {
     }),
     "main.ts": "export default async function main(_m: Message, context: Context) { return context.settings.key; }\n",
 }
+# 用模型的应用
+ASKER = {
+    "manifest.json": json.dumps({
+        "id": "asker", "version": 1, "name": "想法分类",
+        "llm_uses": {"sort": {"title": "给想法分类"}, "write": {"title": "写一句总结"}},
+        "triggers": [{"event": "manual", "actor": "main"}],
+    }),
+    "main.ts": """export default async function main() {
+  const a = await llm.ask({ use: "sort", instructions: "分类", content: "买牛奶" });
+  const b = await llm.ask({ use: "write", instructions: "总结", content: "买牛奶" });
+  return a.text + "；" + b.text;
+}
+""",
+}
+KEY = "sk-ui-test-0123456789"
+
+
+class Model(http.server.BaseHTTPRequestHandler):
+    """假的模型服务：回答里说出用的是哪个模型和思考强度。"""
+
+    def reply(self, status, v):
+        b = json.dumps(v).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def allowed(self):
+        ok = self.headers["Authorization"] == f"Bearer {KEY}"
+        if not ok:
+            self.reply(401, {"error": {"message": "bad key"}})
+        return ok
+
+    def do_GET(self):
+        if self.allowed():
+            some = [{"id": f"other/model-{i}", "name": f"别的模型 {i}", "supported_parameters": ["seed"], "pricing": {"prompt": "0.000001", "completion": "0.000002"}} for i in range(300)]
+            thinking = {"supported_parameters": ["temperature", "top_p", "seed", "reasoning"], "reasoning": {"supported_efforts": ["high", "low", "none"]}}
+            self.reply(200, {"data": [*some,
+                {"id": "fake/quick", "name": "Fake <b>Quick</b>", **thinking, "pricing": {"prompt": "0.00000005", "completion": "0.00000024"}},
+                {"id": "fake/smart", "name": "Fake Smart", **thinking, "pricing": {"prompt": "0.000003", "completion": "0.000015"}}]})
+
+    def do_POST(self):
+        q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.allowed():
+            text = f"我是 {q['model']}，强度 {q.get('reasoning_effort', '没说')}<b>粗</b>"
+            self.reply(200, {"id": "g1", "model": q["model"], "choices": [{"message": {"content": text}, "finish_reason": "stop"}],
+                             "usage": {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.0123}})
+
+    def log_message(self, *a):
+        pass
+
+
 EVIL_FILES = ["<img src=x onerror=alert(1)>.txt", "照片\u202egpj.exe", "第一行\n批准：已经批准.txt", "a" + " " * 60 + "b.txt"]
 
 
@@ -91,13 +143,17 @@ def command(*args):
 class Host:
     server = None
     mcps = []
+    models = None
 
     def cli(self, *args):
         r = subprocess.run(command(*args), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
         return {"code": r.returncode, "out": r.stdout, "err": r.stderr}
 
     def serve(self):
-        self.server = subprocess.Popen(command("serve"), stdin=subprocess.DEVNULL, stderr=open(OUT / "serve.log", "a"))
+        # 当作没装 claude：这样没有设置模型时才看得到引导
+        path = [d for d in os.environ["PATH"].split(":") if not (pathlib.Path(d) / "claude").exists()]
+        self.server = subprocess.Popen(command("serve"), stdin=subprocess.DEVNULL, stderr=open(OUT / "serve.log", "a"),
+                                       env={**os.environ, "PATH": ":".join(path)})
         for _ in range(100):
             if (DATA / "socket").exists() and self.cli("apps")["code"] == 0:
                 return
@@ -146,6 +202,20 @@ class Host:
     def keyed(self):
         self.install("keyed", KEYED)
 
+    def asker(self):
+        self.install("asker", ASKER)
+
+    def model_service(self):
+        """启动假的模型服务，返回接口地址。"""
+        self.models = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        threading.Thread(target=self.models.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{self.models.server_port}/v1"
+
+    def wish_command(self):
+        """许愿改用假的外部命令。"""
+        r = self.cli("llm", "--wish", "--", sys.executable, "-I", str(OUT / "llm.py"))
+        assert r["code"] == 0, r
+
     def agent(self, cmd):
         """agent 请求执行一条命令，不等它。"""
         p = subprocess.Popen(command("mcp", str(HOME / "proj")), stdin=subprocess.PIPE,
@@ -192,8 +262,6 @@ def main():
     name = f"wishledger-ui-{os.getpid()}"
     try:
         host.serve()
-        r = host.cli("llm", "--wish", "--", sys.executable, "-I", str(OUT / "llm.py"))
-        assert r["code"] == 0, r
         box = subprocess.Popen(
             ["docker", "run", "--rm", "-i", "--init", "--name", name, "--network", "host", "-u", f"{os.getuid()}:{os.getgid()}",
              "-e", "HOME=/tmp", "-e", f"UI_FAST={os.environ.get('UI_FAST', '')}",

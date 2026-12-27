@@ -4,6 +4,7 @@ import { login, run, status } from "/api.js";
 import { button, empty, fill, h, message } from "/dom.js";
 import * as apps from "/apps.js";
 import * as approvals from "/approvals.js";
+import * as resources from "/resources.js";
 import * as rules from "/rules.js";
 import * as settings from "/settings.js";
 import * as timeline from "/timeline.js";
@@ -16,6 +17,7 @@ const pages = [
   ["timeline", "时间线", timeline.show],
   ["approvals", "待批准", approvals.show],
   ["rules", "规则", rules.show],
+  ["resources", "资源", resources.show],
   ["settings", "设置", settings.show],
 ];
 

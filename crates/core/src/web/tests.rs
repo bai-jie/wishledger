@@ -426,5 +426,5 @@ fn characters_come_from_the_core() {
 #[test]
 fn samples_are_valid() {
     let ids: Vec<_> = samples().into_iter().map(|p| p.manifest.id).collect();
-    assert_eq!(ids, ["tidy-downloads", "page-watch"]);
+    assert_eq!(ids, ["tidy-downloads", "page-watch", "page-digest"]);
 }
