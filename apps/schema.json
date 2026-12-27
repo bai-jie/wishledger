@@ -6577,8 +6577,7 @@
                         "amount",
                         "unit",
                         "estimated"
-                      ],
-                      "default": null
+                      ]
                     },
                     "conversation": {
                       "description": "对方的对话编号",
@@ -6631,8 +6630,7 @@
                     "unit",
                     "estimated"
                   ]
-                },
-                "default": []
+                }
               },
               "result": {
                 "type": [
@@ -7003,6 +7001,7 @@
               "status",
               "messages",
               "calls",
+              "costs",
               "started",
               "updated"
             ]
@@ -7182,8 +7181,7 @@
                           "amount",
                           "unit",
                           "estimated"
-                        ],
-                        "default": null
+                        ]
                       },
                       "conversation": {
                         "description": "对方的对话编号",
@@ -7236,8 +7234,7 @@
                       "unit",
                       "estimated"
                     ]
-                  },
-                  "default": []
+                  }
                 },
                 "result": {
                   "type": [
@@ -7608,6 +7605,7 @@
                 "status",
                 "messages",
                 "calls",
+                "costs",
                 "started",
                 "updated"
               ]

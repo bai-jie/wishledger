@@ -11,9 +11,10 @@ use serde_json::{Value, json};
 
 use crate::types::{ErrorCode, RequestError, RequestResult};
 
-/// 记录格式的版本，也是整个数据库的（`user_version`）。改了格式就加 1，并决定怎样读旧的；
-/// 目前没有需要保留的旧账本，所以只认这一版，其他的拒绝打开。
-pub const FORMAT_VERSION: u32 = 2;
+/// 记录格式的版本，也是整个数据库的（`user_version`）。改了任何一种存下来的格式就加 1；
+/// 目前没有需要保留的旧数据，所以只认这一版，其他的拒绝打开，不写转换。
+/// TODO：有真用户之前，要改成升级旧数据，见 `README.md` 开头的 TODO。
+pub const FORMAT_VERSION: u32 = 3;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -169,8 +170,8 @@ CREATE TABLE IF NOT EXISTS model_configs(id TEXT PRIMARY KEY, body TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS model_uses(id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS model_calls(
   time INTEGER NOT NULL, use TEXT NOT NULL, service TEXT NOT NULL, config TEXT NOT NULL, model TEXT NOT NULL,
-  input INTEGER NOT NULL, output INTEGER NOT NULL, cost REAL, unit TEXT NOT NULL DEFAULT '美元',
-  estimated INTEGER NOT NULL DEFAULT 0, partial INTEGER NOT NULL DEFAULT 0,
+  input INTEGER NOT NULL, output INTEGER NOT NULL, cost REAL, unit TEXT NOT NULL,
+  estimated INTEGER NOT NULL, partial INTEGER NOT NULL,
   ms INTEGER NOT NULL, failed INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS model_calls_time ON model_calls(time);
 CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -354,43 +355,12 @@ impl Store {
             return Err(rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_MISMATCH),
                 Some(format!(
-                    "它的格式是 {version}，这个版本的 wishledger 只认 {FORMAT_VERSION}；请换一个数据目录"
+                    "它的格式是 {version}，这个版本的 wishledger 只认 {FORMAT_VERSION}，不转换旧数据；请换一个数据目录，或删掉旧的"
                 )),
             ));
         }
-        let known: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'agent_workdirs')",
-            [],
-            |r| r.get(0),
-        )?;
         conn.execute_batch("BEGIN IMMEDIATE")?;
         conn.execute_batch(SCHEMA)?;
-        let has = |column: &str| -> DbResult<bool> {
-            conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('model_calls') WHERE name = ?1)",
-                [column],
-                |r| r.get(0),
-            )
-        };
-        if has("cost_usd")? {
-            // 以前没有单位，都当作美元
-            conn.execute_batch(
-                "ALTER TABLE model_calls RENAME COLUMN cost_usd TO cost;
-                 ALTER TABLE model_calls ADD COLUMN unit TEXT NOT NULL DEFAULT '美元';
-                 ALTER TABLE model_calls ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0;
-                 ALTER TABLE model_calls ADD COLUMN partial INTEGER NOT NULL DEFAULT 0;",
-            )?;
-        }
-        if !known {
-            // 这张表是后加的：以前的从历史里补上
-            conn.execute(
-                "INSERT OR IGNORE INTO agent_workdirs(path)
-                 SELECT json_extract(body, '$.workdir') FROM records
-                 WHERE type = 'run_start' AND json_valid(body)
-                   AND json_type(body, '$.workdir') = 'text'",
-                [],
-            )?;
-        }
         conn.execute_batch("COMMIT")?;
         conn.pragma_update(None, "user_version", FORMAT_VERSION)?;
         conn.execute("DELETE FROM flags", [])?;

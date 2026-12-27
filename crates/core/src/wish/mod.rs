@@ -97,7 +97,6 @@ pub struct WishCall {
     /// 用的模型；对方没有说则为空
     pub model: Option<String>,
     /// 花费；不知道时为空
-    #[serde(default)]
     pub cost: Option<Cost>,
     /// 对方的对话编号
     pub conversation: Option<String>,
@@ -139,7 +138,6 @@ pub struct Wish {
     pub messages: Vec<Message>,
     pub calls: Vec<WishCall>,
     /// 总花费，每种单位一项。外部命令不知道花了多少时（超时、取消、没有报告）按命令里写的单次上限算
-    #[serde(default)]
     pub costs: Vec<Cost>,
     pub result: Option<WishResult>,
     pub error: Option<String>,
@@ -153,23 +151,6 @@ impl Wish {
             add_cost(&mut self.costs, c);
         }
     }
-}
-
-/// 读出存着的许愿。以前只有 `cost_usd`，没有单位。
-fn read_wish(text: &str) -> DbResult<Wish> {
-    let mut v: Value = json_column(text)?;
-    let old = |v: &Value| v["cost_usd"].as_f64().filter(|c| *c > 0.0).map(Cost::usd);
-    if let Some(c) = old(&v) {
-        v["costs"] = json!([c]);
-    }
-    for call in v["calls"].as_array_mut().into_iter().flatten() {
-        if let Some(c) = old(call) {
-            call["cost"] = json!(c);
-        }
-    }
-    serde_json::from_value(v).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
-    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -278,7 +259,7 @@ impl Core {
     fn find_wish(&self, id: i64) -> DbResult<Option<Wish>> {
         self.store.tx(|tx| {
             tx.query_row("SELECT body FROM wishes WHERE id = ?1", [id], |r| {
-                read_wish(&r.get::<_, String>(0)?)
+                json_column(&r.get::<_, String>(0)?)
             })
             .optional()
         })
@@ -287,7 +268,7 @@ impl Core {
     pub fn list_wishes(&self, limit: usize) -> DbResult<Vec<Wish>> {
         self.store.tx(|tx| {
             tx.prepare("SELECT body FROM wishes ORDER BY id DESC LIMIT ?1")?
-                .query_map([limit as i64], |r| read_wish(&r.get::<_, String>(0)?))?
+                .query_map([limit as i64], |r| json_column(&r.get::<_, String>(0)?))?
                 .collect()
         })
     }
@@ -497,7 +478,7 @@ impl Core {
     pub(crate) fn interrupt_wishes(&self) -> DbResult<()> {
         let open: Vec<Wish> = self.store.tx(|tx| {
             tx.prepare("SELECT body FROM wishes WHERE json_extract(body, '$.status') = 'working'")?
-                .query_map([], |r| read_wish(&r.get::<_, String>(0)?))?
+                .query_map([], |r| json_column(&r.get::<_, String>(0)?))?
                 .collect()
         })?;
         for mut w in open {

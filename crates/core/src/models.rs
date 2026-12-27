@@ -118,7 +118,7 @@ pub struct ModelService {
     #[serde(default = "default_unit")]
     pub unit: String,
     /// 24 小时内最多花多少，单位是 `unit`。对方不报告花费、也没有填单价时不起作用，靠 `daily_calls`
-    #[serde(default = "default_cost", alias = "daily_cost_usd")]
+    #[serde(default = "default_cost")]
     pub daily_cost: f64,
     /// 24 小时内最多请求几次
     #[serde(default = "default_calls")]

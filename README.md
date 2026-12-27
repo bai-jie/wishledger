@@ -6,6 +6,12 @@
 - 先做 macOS，之后做 Android
 - 现状：命令行和网页界面（里程碑 1、2、3、5、6，以及 4 的网页部分）可以试用，只在 Linux 上验证过；没做的见 [docs/status.md](docs/status.md)
 
+> **TODO（有真用户之前）**
+>
+> 现在不考虑兼容性：改了存下来的格式后，旧的数据目录直接打不开。一旦有真用户，或准备发布给别人用，要：
+> 1. 去掉 [AGENTS.md](AGENTS.md) 里“不写兼容旧数据的代码”这条约定；
+> 2. 开始为格式变化写升级（`crates/core/src/ledger.rs` 的 `FORMAT_VERSION`）。
+
 ## 试用
 
 需要 Rust（在 1.101 上开发）和 C 编译器。运行时不依赖 Node 或 Docker。

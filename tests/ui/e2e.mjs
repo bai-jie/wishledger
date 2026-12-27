@@ -517,16 +517,6 @@ async function resources() {
   });
   await see("约 0.015 美元（估算）");
   await see("约 0.012 美元");
-  // 以前的记录只有数字，没有单位
-  assert.ok(await host.old_costs() > 0);
-  await go("#/apps");
-  await go("#/timeline?app=asker");
-  await until("展开", async () => {
-    const e = await page.$(".entry-head[aria-expanded=false]");
-    await e?.click();
-    return e;
-  });
-  await see("约 0.75 美元");
   const all = await cli("export", "--contents");
   assert.ok(!all.includes(KEY) && !all.includes("sk-wrong"), "账本里不能有密钥");
 
