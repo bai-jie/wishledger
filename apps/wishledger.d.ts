@@ -4,7 +4,10 @@
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
-interface RequestOptions {
+/** 没有参数：什么都不写，或写 {} */
+type NoArgs = Record<string, never>;
+
+         interface RequestOptions {
   /** 为什么要做这个操作，写进账本给用户看 */
   reason?: string;
 }
@@ -51,7 +54,7 @@ declare namespace fs {
 
 declare namespace time {
   /** 当前时间。权限：无需权限。 */
-  function now(args?: {}, options?: RequestOptions): Promise<{
+  function now(args?: NoArgs, options?: RequestOptions): Promise<{
     /** 毫秒时间戳 */
     unix_ms: number;
     /** 带时区的 ISO 8601 时间 */
@@ -136,7 +139,7 @@ declare namespace llm {
     /** 回答的原文 */
     text: string;
     /** 写了 `schema` 才有，已经核对过符合它 */
-    json?: JsonValue;
+    json?: unknown;
     /** 实际回答的模型 */
     model: string;
     /** 输入的词元数 */

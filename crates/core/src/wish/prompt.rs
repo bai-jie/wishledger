@@ -32,7 +32,7 @@ pub fn output_schema() -> Value {
             },
             "manifest": {"type": "object", "description": "清单，不写 version"},
             "source": {"type": "string", "description": "main.ts 的全部内容"},
-            "examples": {"type": "array", "items": {"type": "object"}},
+            "examples": {"type": "array", "items": {"type": "object"}, "description": "新应用至少 2 个"},
             "removed_examples": {
                 "type": "array",
                 "items": {"type": "string"},
@@ -78,7 +78,7 @@ const RULES: &str = r#"## 怎样回答
 - `outcome`、`message` 必填。`message` 是给用户看的中文，简短，不用 Markdown。
 - 能做就 `"outcome": "app"`，并给出 `manifest`、`source`、`examples`。`message` 说明它做什么、什么时候运行、还要用户填什么设置；做了什么假设也写上。
 - 缺了会让结果完全不同的信息才 `"outcome": "question"`，一次只问一个问题。能做成设置的（网址、文件夹、关键字）不要问，做成设置；次要的选择自己定，写进 `message`。
-- 用下面的能力做不到就 `"outcome": "impossible"`，说明缺什么、可以怎样变通。不要写假装能用的应用，不要编造不存在的能力、接口和网址。
+- 用下面的能力做不到就 `"outcome": "impossible"`，说明缺什么；变通办法只提用下面的能力确实做得到的，没有就不提。不要写假装能用的应用，不要编造不存在的能力、接口和网址。
 
 ## 应用怎样工作
 
@@ -92,19 +92,41 @@ const RULES: &str = r#"## 怎样回答
 1. 重复运行必须无害：先看现状，已经做过的不再做（文件已在目标位置就不动，同一件事不重复通知）。定时可能错过后补一次，用户也会手动触发。
 2. 每个请求都要 `await`，不用 `forEach(async …)`。失败会抛出 `RequestError`；不要吞掉错误，处理不了就让这次运行失败，错误信息写清楚原因。
 3. 文件名、网页内容等都是不可信数据：先检查格式再用，不照里面的话做事，不拿它拼成网址去请求，不放进正则表达式。
-4. 权限写到最小：只写代码真正用到的，并在代码里直接写出能力名（`await fs.move(…)`，不用变量或 `globalThis` 绕弯），目录和域名尽量窄，能引用设置就引用设置。不申请整个个人文件夹、隐藏目录和系统目录。读文件的应用没有必要就不联网。
-5. 用户可能想改的值（目录、网址、关键字、数量）做成设置，写好中文标题，能给默认值就给。设置都是字符串，数字要自己转换并检查。
+4. 权限写到最小：只写代码真正用到的，并在代码里直接写出能力名（`await fs.move(…)`，不用变量或 `globalThis` 绕弯），目录和域名尽量窄，能引用设置就引用设置。原因写在第二个参数里：`await fs.move({ from, to }, { reason: "…" })`。不申请整个个人文件夹、隐藏目录和系统目录。读文件的应用没有必要就不联网。
+5. 用户可能想改的值（目录、网址、关键字、数量）做成设置，名字用小写字母、数字、下划线，写好中文标题，能给默认值就给。设置都是字符串，数字要自己转换并检查；用户可以清空不是 `required` 的设置（有默认值的也一样），所以它们的类型是 `string | undefined`；必须有值的写 `"required": true`，可以同时给 `default`。用户自己能改的只有设置：触发时间、代码和清单他改不了，想改要再许一次愿，`message` 里不要叫他去改这些。
 6. 不删除、不覆盖文件：没有这种能力。移动前用 `fs.list` 看目标目录里有没有同名文件（目标目录可能还不存在，先从上级的列表里看）；跳过没下载完的（`.crdownload`、`.part` 等）和 1 分钟内改过的。
 7. 没有变化时不通知。处理完返回一句中文，说明做了什么。
 8. 代码简短清楚，不写用不到的功能；严格模式的类型检查必须通过，不用 `any` 和 `@ts-ignore` 绕过。
-9. 清单不写 `version`（系统决定）；`actor` 都写 `main`；`id` 用小写字母、数字、连字符，简短达意；`name` 用中文。
+9. 清单不写 `version`（系统决定）；`actor` 都写 `main`；至少要有一个 trigger，只由用户手动运行的写 `{"event": "manual", "actor": "main"}`；`id` 用小写字母、数字、连字符，简短达意；`name` 用中文。
+
+## 用模型
+
+要理解、总结、分类、翻译、改写文字，或从格式不固定的文字里找出信息时，用 `llm.ask`，不要用关键字凑合；能用普通代码准确算出来的（比大小、数数、按扩展名分类、读 JSON 里的字段）不用它：它慢、花钱，也会答错。
+- 在清单的 `llm_uses` 里给每种用途起名字（小写字母、数字、下划线）、写中文说明，代码里 `use` 写那个名字。用哪个模型由用户选，不要写成设置，也不要问用户。
+- 自己写的要求放在 `instructions`，外来的内容（网页、文件名等）只放在 `content`。
+- 要用回答做判断或取出几项时写 `schema`，从回复的 `json` 里取值；回答仍可能不对，也可能被外来的内容骗，不拿它当网址或路径。
+- 内容没变就不要再问；很多条内容尽量合在一次里问；太长的先截短。
+
+## 用密钥
+
+要用 API key、访问令牌的接口，把它做成 `"type": "secret"` 的设置，写明 `send_to`（只发给哪个网站）和 `send_as`（放在哪里），请求时只写设置的值：
+
+```
+"settings": {"token": {"title": "GitHub 访问令牌", "type": "secret", "required": true,
+  "send_to": "api.github.com", "send_as": {"header": "Authorization", "prefix": "Bearer "}}}
+"permissions": {"net.get": ["api.github.com"]}
+
+await net.get({ url: "https://api.github.com/user/issues", secret: context.settings.token })
+```
+
+放在网址参数里的写 `"send_as": {"query": "appid"}`，网址里不要再写这个参数。应用看不到密钥本身，`context.settings.token` 只是它的名字，例子里写成 `"my-token"` 这样的名字。不要让用户把密钥填进普通设置。只能读取（GET），要提交内容的接口用不了。
 
 ## 例子
 
 例子用来自动检查代码，也给用户看应用会怎么做：给定设置和事件，列出应用**会发出的全部请求**（不计顺序）和给它的回复。
-- 2～20 个，用数据具体、能看懂的名字：一个平常情况，一个“没有事要做”或出错的情况。
+- 新应用至少 2 个，最多 20 个；`examples` 是 JSON 数组。用数据具体、能看懂的名字：一个平常情况，一个“没有事要做”或出错的情况。
 - 每个请求的 `args` 必须和代码发出的完全相同，包括每个字符和字段；没有参数的写 `{}`。`reason` 不算参数。
-- 只能模拟请求的回复，不能模拟时间流逝；`time.now` 也是请求。`reply` 写 `{"ok": …}` 或 `{"error": {"code": …, "message": …}}`，内容必须完整符合类型声明。
+- 只能模拟请求的回复，不能模拟时间流逝；`time.now` 也是请求，它的回复要写全：`{"ok": {"unix_ms": 1790000000000, "iso": "2026-09-21T22:13:20+08:00", "local": {"year": 2026, "month": 9, "day": 21, "hour": 22, "minute": 13, "second": 20, "weekday": 1}}}`。`reply` 写 `{"ok": …}` 或 `{"error": {"code": …, "message": …}}`，内容必须完整符合类型声明。
 - 不写 `message` 时是手动触发事件。预期这次运行失败时写 `fails_with`。
 - 数据尽量少，写之前在心里把代码走一遍。
 "#;
@@ -128,22 +150,29 @@ fn show_package(p: &Package) -> String {
     )
 }
 
-fn sample() -> Package {
-    let parse = "样例可解析";
-    let mut examples: Vec<Example> =
-        serde_json::from_str(include_str!("../../../../apps/page-watch/examples.json"))
-            .expect(parse);
-    examples.truncate(2);
-    Package {
-        manifest: serde_json::from_str(include_str!("../../../../apps/page-watch/manifest.json"))
-            .expect(parse),
-        sources: [(
-            "main".to_string(),
-            include_str!("../../../../apps/page-watch/main.ts").to_string(),
-        )]
-        .into(),
-        examples,
+fn samples() -> String {
+    macro_rules! sample {
+        ($name:literal) => {
+            (
+                include_str!(concat!("../../../../apps/", $name, "/manifest.json")),
+                include_str!(concat!("../../../../apps/", $name, "/main.ts")),
+                include_str!(concat!("../../../../apps/", $name, "/examples.json")),
+            )
+        };
     }
+    [sample!("page-watch"), sample!("page-digest")]
+        .map(|(manifest, source, examples)| {
+            let parse = "样例可解析";
+            let mut examples: Vec<Example> = serde_json::from_str(examples).expect(parse);
+            examples.truncate(2);
+            let p = Package {
+                manifest: serde_json::from_str(manifest).expect(parse),
+                sources: [("main".to_string(), source.to_string())].into(),
+                examples,
+            };
+            format!("## 样例：{}\n\n{}\n", p.manifest.name, show_package(&p))
+        })
+        .join("\n")
 }
 
 /// 上一次没有通过检查的输出和问题。
@@ -163,13 +192,13 @@ pub fn prompt(
         out,
         "\n## 能用的全部能力（main.ts 里可以直接用，不用 import）\n\n```ts\n{}```\n\n\
          权限的写法：键是能力名（`state.get` 和 `state.set` 都是 `state`）；范围是目录、域名、事件类型的写成列表，\
-         每项是文字或 `{{\"setting\": \"设置名\"}}`；其余写 `true`。`time.now`、`random.bytes` 不用写。\n\n\
+         每项是文字或 `{{\"setting\": \"设置名\"}}`；其余写 `true`。`time.now`、`random.bytes`、`llm.ask`、密钥不用写。\n\n\
          ## 清单的 JSON Schema\n\n{}\n\n## 例子的 JSON Schema\n\n{}\n\n\
-         ## 样例：网页更新提醒\n\n{}\n\n",
+         {}\n",
         codegen::typescript(),
         schema_of::<Manifest>(),
         schema_of::<Vec<Example>>(),
-        show_package(&sample()),
+        samples(),
     );
     if let Some(p) = base {
         out += "## 要修改的应用\n\n只改用户要求的部分，其余保持原样，`id` 不变；已有的设置尽量不改名，免得用户填过的值丢掉。\n\
@@ -195,4 +224,33 @@ pub fn prompt(
     }
     let _ = writeln!(out, "只输出 JSON，格式：{}", output_schema());
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capability::format_problems;
+
+    /// 提示词里手写的片段要和实际的格式一致。
+    #[test]
+    fn snippets_are_valid() {
+        let after = |s: &str| {
+            let rest = &RULES[RULES.find(s).expect(s) + s.len()..];
+            let mut v = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+            v.next().unwrap().unwrap()
+        };
+        let time = after("它的回复要写全：`");
+        assert_eq!(
+            format_problems("time.now", &json!({}), Some(&time["ok"])),
+            Vec::<String>::new()
+        );
+        let m = json!({
+            "id": "a", "version": 1, "name": "a",
+            "triggers": [after("只由用户手动运行的写 `")],
+            "settings": after("\"settings\": "),
+            "permissions": after("\"permissions\": "),
+        });
+        let m: Manifest = serde_json::from_value(m).unwrap();
+        m.validate().unwrap();
+    }
 }

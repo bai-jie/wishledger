@@ -417,7 +417,7 @@ fn invalid_manifests_are_rejected() {
 #[test]
 fn samples_pass_their_examples() {
     let e = Env::new();
-    for s in ["tidy-downloads", "page-watch"] {
+    for s in ["tidy-downloads", "page-watch", "page-digest"] {
         let r = e.install(sample(s));
         assert!(r.examples.len() >= 2);
         assert!(r.review.risks.is_empty(), "{:?}", r.review.risks);

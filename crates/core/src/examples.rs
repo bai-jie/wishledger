@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    capability::{check_reply, check_request, to_value},
+    capability::{format_problems, to_value},
     helper::Helper,
     manifest::{Example, ExampleRequest, Package},
     runs::Context,
@@ -44,13 +44,6 @@ impl Host for Mock<'_> {
             .position(|r| r.capability == capability && r.args == args);
         if let Some(i) = found {
             let r = left.remove(i);
-            let ok = match &r.reply {
-                Reply::Ok(v) => check_reply(capability, v),
-                Reply::Error(_) => Ok(()),
-            };
-            if let Err(e) = check_request(capability, &args).and(ok) {
-                problem(format!("{capability}：{e}"));
-            }
             return r.reply;
         }
         let p = format!("多出的请求：{capability} {args}");
@@ -113,6 +106,23 @@ fn run_example(
     if let Err(e) = serde_json::from_value::<Message>(message.clone()) {
         return vec![format!("例子里的 message 不符合格式：{e}")];
     }
+    // 格式不对时先不跑：一次说全，也免得引出一串“多出的请求”
+    let bad: Vec<_> = e
+        .requests
+        .iter()
+        .flat_map(|r| {
+            let reply = match &r.reply {
+                Reply::Ok(v) => Some(v),
+                Reply::Error(_) => None,
+            };
+            format_problems(&r.capability, &r.args, reply)
+        })
+        .take(20)
+        .map(|p| clip(&p, 300))
+        .collect();
+    if !bad.is_empty() {
+        return bad;
+    }
     let mock = Mock {
         stop,
         left: Mutex::new(e.requests.clone()),
@@ -132,6 +142,8 @@ fn run_example(
         (Ok(_), None) => {}
         (Err(got), Some(want)) if got.contains(want.as_str()) => {}
         (Ok(_), Some(want)) => problems.push(format!("应当失败（{want}），但成功了")),
+        // 已经说过的不再说一遍
+        (Err(got), _) if problems.iter().any(|p| got.starts_with(p.as_str())) => {}
         (Err(got), _) => problems.push(format!("运行失败：{got}")),
     }
     for r in mock.left.lock().unwrap().iter() {

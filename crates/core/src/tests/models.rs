@@ -348,6 +348,7 @@ fn answers_must_match_the_schema() {
     assert_eq!(says(&e.trigger("notes")), r#"[{"kind":"家务"},200,0.02]"#);
     let asked = f.asked();
     assert_eq!(asked[0].body["response_format"]["type"], "json_schema");
+    assert!(asked[1].body["response_format"].is_null());
     let m = asked[1].body["messages"].as_array().unwrap();
     assert!(
         m.last().unwrap()["content"]
@@ -707,6 +708,7 @@ fn wishes_can_use_a_model_config() {
     assert!((w.cost_usd - 0.02).abs() < 1e-9);
     assert_eq!(w.calls[1].model.as_deref(), Some("fast-0101"));
     let asked = f.asked();
+    assert!(asked[0].body["response_format"].is_null());
     let text = asked[1].body["messages"][1]["content"].as_str().unwrap();
     assert!(text.contains("好的，我来写") && text.contains("用户：跟我打招呼"));
     assert_eq!(info(&e).configs[0].usage.calls, 2);
