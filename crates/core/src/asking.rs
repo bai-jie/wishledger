@@ -261,7 +261,7 @@ impl Core {
             // 写文件看的是完整的 diff，其他的看参数
             truncated: q.preview.truncated
                 || q.preview.detail.is_empty() && q.args.to_string().len() > MAX_SHOWN,
-            basis: basis.text.clone(),
+            basis: basis.shown(),
             reason: a.reason.map(|r| r.chars().take(500).collect()),
             task: q.task.clone(),
             asked: asked.to_vec(),

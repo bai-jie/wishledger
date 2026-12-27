@@ -218,6 +218,13 @@ pub fn report(r: &ContentsReport, done: bool) -> String {
             r.event_runs
         );
     }
+    if r.requested > 0 {
+        let _ = write!(
+            out,
+            "\n其中 {} 次运行是应别的应用的请求做的：对方的记录里还留着请求的参数和给它的回复，没有包括在内",
+            r.requested
+        );
+    }
     for s in &r.skipped {
         let _ = write!(out, "\n不能删除：{}：{}", esc(&s.summary), esc(&s.reason));
     }

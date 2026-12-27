@@ -144,7 +144,6 @@ pub struct Wish {
     pub started: i64,
     pub updated: i64,
     /// 说过的话、检查结果等内容已由用户删除
-    #[serde(default)]
     pub erased: bool,
 }
 

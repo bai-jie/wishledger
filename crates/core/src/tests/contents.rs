@@ -39,10 +39,10 @@ fn mover(id: &str) -> Package {
     )
 }
 
-fn delete(what: ContentScope) -> Command {
+pub fn delete(what: ContentScope) -> Command {
     Command::DeleteContents { what }
 }
-fn all() -> ContentScope {
+pub fn all() -> ContentScope {
     ContentScope::Many {
         app: None,
         before: None,
@@ -50,7 +50,7 @@ fn all() -> ContentScope {
 }
 
 impl Env {
-    fn delete(&self, what: ContentScope) -> ContentsReport {
+    pub fn delete(&self, what: ContentScope) -> ContentsReport {
         let Response::ContentsToDelete(check) =
             self.run(Command::CheckDeleteContents { what: what.clone() })
         else {
@@ -64,7 +64,7 @@ impl Env {
             r => panic!("{r:?}"),
         }
     }
-    fn detail(&self, run: i64) -> RunDetail {
+    pub fn detail(&self, run: i64) -> RunDetail {
         match self.run(Command::Run { run }) {
             Response::Run(d) => *d,
             r => panic!("{r:?}"),
@@ -77,14 +77,20 @@ impl Env {
         }
     }
     /// 数据目录里的哪个文件还有这段文字（密钥库除外）。
-    fn left(&self, text: &str) -> Vec<String> {
+    pub fn left(&self, text: &str) -> Vec<String> {
         let mut out = vec![];
-        for f in fs::read_dir(self.root.path().join("data")).unwrap() {
-            let f = f.unwrap();
-            if f.file_type().unwrap().is_file() && f.file_name() != "secrets.json" {
-                let bytes = fs::read(f.path()).unwrap();
-                if bytes.windows(text.len()).any(|w| w == text.as_bytes()) {
-                    out.push(f.file_name().to_string_lossy().into_owned());
+        let mut dirs = vec![self.root.path().join("data")];
+        while let Some(d) = dirs.pop() {
+            for f in fs::read_dir(d).unwrap() {
+                let f = f.unwrap();
+                let kind = f.file_type().unwrap();
+                if kind.is_dir() {
+                    dirs.push(f.path());
+                } else if kind.is_file() && f.file_name() != "secrets.json" {
+                    let bytes = fs::read(f.path()).unwrap();
+                    if bytes.windows(text.len()).any(|w| w == text.as_bytes()) {
+                        out.push(f.file_name().to_string_lossy().into_owned());
+                    }
                 }
             }
         }
@@ -176,8 +182,6 @@ fn deleting_the_contents_of_a_run_leaves_what_happened() {
         assert_eq!(a.capability, b.capability);
     }
     assert_eq!(e.left("机密合同"), Vec::<String>::new());
-    let x = e.fail(Command::UndoRun { run });
-    assert!(x.message.contains("没有可以撤销"), "{x}");
     assert!(e.dl("归档/机密合同.txt").exists());
 
     // 记了账，不含内容；账本别的地方仍然改不了
@@ -186,6 +190,8 @@ fn deleting_the_contents_of_a_run_leaves_what_happened() {
     assert_eq!(log[0].body["what"], json!({"run": run}));
     let x = e.fail(delete(ContentScope::Run(run)));
     assert!(x.message.contains("已经删除过"), "{x}");
+    let x = e.fail(Command::UndoRun { run });
+    assert!(x.message.contains("没有可以撤销"), "{x}");
     let store = &e.sys().core().store;
     let sneak = |sql: &str| {
         store.tx(|tx| {
@@ -198,16 +204,46 @@ fn deleting_the_contents_of_a_run_leaves_what_happened() {
             .tx(|tx| tx.execute("UPDATE records SET body = '{}'", []))
             .is_err()
     );
-    // 有标志也只能去掉东西，不能改别的
+    // 有标志也只能去掉东西：不能改值、加键、丢掉必须留的
+    let d = run_code(&e, json!({}), "return '说的话';");
+    let run = d.entry.run_id.unwrap();
+    let id = store.records("run_id = ?1 AND type = 'run_end'", [run]);
+    let id = id.unwrap()[0].id;
+    let set =
+        |body: &str| format!("UPDATE records SET body = '{body}', refs = NULL WHERE id = {id}");
+    let erased = r#""erased":{"by":1,"bytes":2}"#;
     for sql in [
-        "UPDATE records SET body = '{\"erased\":{\"by\":1},\"app_id\":\"other\"}', refs = NULL WHERE type = 'run_start'",
-        "UPDATE records SET body = '{\"erased\":{\"by\":1}}', refs = NULL, time = 1 WHERE type = 'run_start'",
-        "UPDATE records SET body = '{}', refs = NULL WHERE type = 'run_start'",
-        "DELETE FROM records",
+        set("{}"),
+        set(r#"{"status":"succeeded"}"#),
+        set(r#"{"status":"succeeded","erased":{"by":1}}"#),
+        set(r#"{"status":"succeeded","erased":{"by":1,"bytes":2,"why":"x"}}"#),
+        set(&format!(r#"{{"status":"failed",{erased}}}"#)),
+        set(&format!("{{{erased}}}")),
+        set(&format!(
+            r#"{{"status":"succeeded","result":"别的话",{erased}}}"#
+        )),
+        set(&format!(
+            r#"{{"status":"succeeded","新的键":null,{erased}}}"#
+        )),
+        set(&format!(
+            r#"{{"status":"succeeded","result":{{}},{erased}}}"#
+        )),
+        format!(
+            "{}; ",
+            set(&format!(r#"{{"status":"succeeded",{erased}}}"#)).replace("refs", "time = 1, refs")
+        ),
+        "DELETE FROM records".into(),
     ] {
-        assert!(sneak(sql).is_err(), "{sql}");
+        assert!(sneak(&sql).is_err(), "{sql}");
     }
-    assert!(sneak("UPDATE records SET body = '{\"erased\":{\"by\":1}}', refs = NULL WHERE type = 'run_start'").is_ok());
+    assert!(
+        sneak(&set(&format!(
+            r#"{{"status":"succeeded","result":null,{erased}}}"#
+        )))
+        .is_ok()
+    );
+    // 删过的不能再动
+    assert!(sneak(&set(&format!(r#"{{"status":"succeeded",{erased}}}"#))).is_err());
 }
 
 #[test]
@@ -328,7 +364,7 @@ fn unfinished_things_are_kept() {
 
 #[test]
 fn many_are_chosen_by_app_and_time() {
-    let mut e = Env::new();
+    let e = Env::new();
     for id in ["a", "b"] {
         e.enable(package(
             id,
@@ -340,18 +376,6 @@ fn many_are_chosen_by_app_and_time() {
     let old = [e.trigger("a"), e.trigger("b")].map(|d| d.entry.run_id.unwrap());
     e.clock.store(T0 + DAY, Ordering::SeqCst);
     let new = e.trigger("a").entry.run_id.unwrap();
-    // 换成旧版本留下的触发器：打开时要换新
-    let store = &e.sys().core().store;
-    store
-        .tx(|tx| {
-            tx.execute_batch(
-                "DROP TRIGGER records_no_update;
-                 CREATE TRIGGER records_no_update BEFORE UPDATE ON records
-                 BEGIN SELECT RAISE(ABORT, '旧的'); END;",
-            )
-        })
-        .unwrap();
-    e.restart();
     let r = e.delete(ContentScope::Many {
         app: Some("a".into()),
         before: Some(T0 + DAY),

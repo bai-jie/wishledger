@@ -1,0 +1,868 @@
+//! 删除内容之后，数据目录的每个文件、时间线、导出的历史里都找不到原文。
+//!
+//! 每个可能存下内容的位置放一段独特的文字（`mark`），删除后搜字节。新加了会存内容的地方，
+//! 就在 `World::new` 里再放一处：给 `STEPS` 加一个请求，或多执行一条命令。
+
+use super::{
+    contents::{all, delete},
+    models::Fake,
+    *,
+};
+use crate::{
+    agent::AgentSpec, approver::ASK_USER, contents::ContentScope, ledger::NewRecord,
+    secrets::SecretValue,
+};
+
+const MARK: &str = "zqmark-";
+
+/// 只在这一处出现的文字。开头说明它归谁：`req-`（一个请求）、`run-`、`wish-`、`cmd-`（用户的命令）。
+fn mark(place: &str) -> String {
+    format!("{MARK}{place}-0")
+}
+/// 超过 4 KB，会和记录分开存。
+fn big(place: &str) -> String {
+    mark(place).repeat(400)
+}
+
+/// 应用照着网页里写的去请求，这样文字不会出现在（不会删的）源码里。
+const FOLLOW: &str = "
+    const p = JSON.parse((await net.get({ url: 'http://a.example.com/todo' })).body);
+    for (const [c, args, reason] of p.todo) try { await request(c, args, { reason }); } catch {}
+    if (p.log) console.log(p.log);
+    if (p.error) throw new Error(p.error);
+    return p.says;";
+
+/// 各种请求：能力、参数、理由、应有的结果。
+fn steps() -> Vec<(&'static str, Value, String, OperationStatus)> {
+    use OperationStatus::*;
+    let url = |s: String| json!({"url": s});
+    vec![
+        (
+            "net.get",
+            url(format!("http://a.example.com/page?q={}", mark("req-url"))),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "net.get",
+            url(format!("http://{}.example.com/", mark("req-host"))),
+            String::new(),
+            Denied,
+        ),
+        (
+            "net.get",
+            json!({"url": 1, "x": mark("req-bad-args")}),
+            String::new(),
+            Failed,
+        ),
+        (
+            "fs.list",
+            json!({"dir": format!("~/Downloads/{}", mark("req-list"))}),
+            mark("req-reason"),
+            Failed,
+        ),
+        (
+            "fs.list",
+            json!({"dir": format!("~/{}", mark("req-outside"))}),
+            String::new(),
+            Denied,
+        ),
+        (
+            "fs.move",
+            json!({"from": "~/Downloads/a.txt", "to": format!("~/Downloads/{}/a.txt", mark("req-folder"))}),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "state.set",
+            json!({"key": "k", "value": mark("req-state")}),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "state.set",
+            json!({"key": "k", "value": big("req-state-big")}),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "state.set",
+            json!({"key": "k", "value": ""}),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "event.emit",
+            json!({"type": "aa.done", "payload": {"x": mark("run-event")}}),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "event.emit",
+            json!({"type": "aa.done", "payload": {"x": big("run-event-big")}}),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "event.emit",
+            json!({"type": format!("aa.{}", mark("req-event-type")), "payload": {}}),
+            String::new(),
+            Denied,
+        ),
+        (
+            "bb.echo",
+            json!({"x": mark("req-other")}),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "bb.echo",
+            json!({"x": big("req-other-big")}),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "llm.ask",
+            json!({"use": "u", "instructions": mark("req-ask"), "content": big("req-ask-big")}),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "llm.ask",
+            json!({"use": "u", "instructions": "说明", "content": mark("req-ask-short")}),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "aa.none",
+            json!({"x": mark("req-unknown")}),
+            String::new(),
+            Failed,
+        ),
+        (
+            Box::leak(format!("zz.{}", mark("req-name")).into_boxed_str()),
+            json!({}),
+            String::new(),
+            Failed,
+        ),
+    ]
+}
+
+struct World {
+    e: Env,
+    site: Site,
+    /// 做了 `steps` 的那次运行
+    run: i64,
+    wish: i64,
+}
+
+impl World {
+    fn new() -> Self {
+        let (site, f) = (site(), Fake::new());
+        let e = Env::with(|o| {
+            o.net.test_server = Some(site.addr);
+            o.can_answer = true;
+        });
+        f.add(&e);
+        e.run(Command::SetRecordInput {
+            app: None,
+            on: true,
+        });
+        let mut w = World {
+            e,
+            site,
+            run: 0,
+            wish: 0,
+        };
+        w.page("/page", &(mark("req-page") + &big("req-page-big")));
+        w.apps();
+        w.steps(&f);
+        w.failing();
+        w.asking();
+        w.agent();
+        w.wishing(&f);
+        w.commands();
+        w.e.sys().wait_idle();
+        w
+    }
+
+    fn page(&self, path: &str, body: &str) {
+        self.site
+            .pages
+            .lock()
+            .unwrap()
+            .insert(path.into(), html(body));
+    }
+    fn todo(&self, v: Value) {
+        self.page("/todo", &v.to_string());
+    }
+
+    /// 三个应用：`aa` 照网页做，`bb` 应它的请求，`ss` 收它的事件。预演和执行计划里也有内容。
+    fn apps(&self) {
+        let e = &self.e;
+        let provides = json!({"bb.echo": {"actor": "main", "description": "照样返回",
+            "request": {"type": "object"}, "reply": {"type": "object"}}});
+        e.enable(package("bb", 1, json!({"provides": provides}), &actor(
+            "if (message.kind === 'request') { console.log(JSON.stringify(message)); return message.args; }",
+        )));
+        e.enable(package(
+            "ss",
+            1,
+            json!({"triggers": [{"event": "aa.done", "actor": "main"}]}),
+            &actor("console.log(JSON.stringify(message)); return JSON.stringify(message);"),
+        ));
+        e.file("plan.txt", "x");
+        self.todo(json!({"todo": [
+            ["fs.move", {"from": "~/Downloads/plan.txt", "to": format!("~/Downloads/{}/p.txt", mark("req-plan"))}, ""],
+            ["state.set", {"key": "k", "value": big("req-plan-big")}, ""],
+            ["state.set", {"key": "k", "value": ""}, ""],
+        ], "says": mark("run-plan-says")}));
+        let m = json!({
+            "llm_uses": {"u": {"title": "用途"}},
+            "settings": {"x": {"title": "x"}},
+            "permissions": {"net.get": ["a.example.com"], "fs.move": ["~/Downloads"], "fs.list": ["~/Downloads"],
+                "state": true, "event.emit": ["aa.done"], "bb.echo": true},
+        });
+        e.enable(package("aa", 1, m, &actor(FOLLOW)));
+        e.run(Command::SetRecordInput {
+            app: Some("aa".into()),
+            on: true,
+        });
+    }
+
+    fn steps(&mut self, f: &Fake) {
+        self.e.file("a.txt", "x");
+        f.says(&mark("req-answer"));
+        f.says(&big("req-answer-big"));
+        let all = steps();
+        let todo: Vec<_> = all.iter().map(|(c, a, r, _)| json!([c, a, r])).collect();
+        self.todo(
+            json!({"todo": todo, "log": mark("run-log") + &big("run-log-big"),
+            "says": mark("run-says") + &big("run-says-big")}),
+        );
+        let d = self.e.trigger("aa");
+        self.run = d.entry.run_id.unwrap();
+        let own = d.operations.iter().filter(|o| o.run_id == self.run).skip(1);
+        for (o, (c, _, _, status)) in own.zip(&all) {
+            assert_eq!((o.capability.as_str(), o.status), (*c, *status), "{o:?}");
+        }
+        assert_eq!(d.operations.len(), all.len() + 1);
+        // 撤销，再撤销一次：出错信息里有路径
+        let moved = d
+            .operations
+            .iter()
+            .find(|o| o.capability == "fs.move")
+            .unwrap();
+        let undo = Command::UndoRequest {
+            request: moved.request_id,
+        };
+        self.e.run(undo.clone());
+        let x = self.e.fail(undo);
+        assert!(x.message.contains(&mark("req-folder")), "{x}");
+    }
+
+    /// “最近一次失败”是同一句话。
+    fn failing(&self) {
+        self.todo(json!({"todo": [], "error": mark("run-error") + &big("run-error-big")}));
+        assert!(self.e.trigger("aa").entry.error.unwrap().contains(MARK));
+        assert!(self.e.app("aa").last_error.unwrap().contains(MARK));
+    }
+
+    /// 答复一次，再答复一次（不生效）。
+    fn asking(&self) {
+        let e = &self.e;
+        e.file("ask.txt", "x");
+        ask_rule(e, ASK_USER, "");
+        self.todo(json!({"todo": [["fs.move",
+            {"from": "~/Downloads/ask.txt", "to": format!("~/Downloads/{}", mark("req-asked"))}, ""]]}));
+        std::thread::scope(|s| {
+            let t = s.spawn(|| e.trigger("aa"));
+            let p = wait_pending(e);
+            let say = |allow, note: String| Command::Answer {
+                id: p.id,
+                digest: p.digest.clone(),
+                allow,
+                note,
+            };
+            e.run(say(false, mark("req-note") + &big("req-note-big")));
+            e.fail(say(true, mark("req-late-note")));
+            assert!(t.join().unwrap().entry.error.is_none());
+        });
+    }
+
+    fn agent(&self) {
+        let e = &self.e;
+        let dir = e.root.path().canonicalize().unwrap().join("home/proj");
+        fs::create_dir(&dir).unwrap();
+        let agent = AgentSpec {
+            workdir: dir.display().to_string(),
+            task: mark("run-task") + &big("run-task-big"),
+            conversation: mark("run-conversation"),
+            allow_commands: false,
+            owner_pid: None,
+        };
+        let Response::AgentStarted(a) = e.run(Command::StartAgent { agent }) else {
+            panic!()
+        };
+        let ask = |capability: &str, args: Value| {
+            let c = Command::AgentRequest {
+                run: a.run_id,
+                capability: capability.into(),
+                args,
+                reason: None,
+            };
+            let Response::Reply(r) = e.run(c) else {
+                panic!()
+            };
+            r.into_result()
+        };
+        ask(
+            "fs.write",
+            json!({"path": "f", "content": mark("req-write") + &big("req-write-big")}),
+        )
+        .unwrap();
+        ask("fs.write", json!({"path": "f", "content": "换掉"})).unwrap();
+        ask("fs.read", json!({"path": format!("/{}", mark("req-read"))})).unwrap_err();
+        e.run(Command::EndAgent {
+            run: a.run_id,
+            error: None,
+            says: Some(mark("run-agent-says")),
+            log: mark("run-agent-log") + &big("run-agent-log-big"),
+        });
+    }
+
+    fn wishing(&mut self, f: &Fake) {
+        let e = &self.e;
+        let Response::WishNotice(n) = e.run(Command::WishNotice {}) else {
+            panic!()
+        };
+        e.run(Command::AcceptWishNotice { to: n.to });
+        f.says(&json!({"outcome": "question", "message": mark("wish-question")}).to_string());
+        f.says(&json!({"outcome": "impossible", "message": mark("wish-impossible")}).to_string());
+        let text = mark("wish-text") + &big("wish-text-big");
+        let Response::Wish(w) = e.run(Command::Wish { text, app: None }) else {
+            panic!()
+        };
+        self.wish = w.id;
+        e.sys().wait_idle();
+        e.run(Command::ReplyWish {
+            wish: w.id,
+            text: mark("wish-reply"),
+        });
+        e.sys().wait_idle();
+        assert_eq!(f.asked().len(), 4);
+        // 已经结束的不能再答复：命令里的话也算
+        let r = Command::ReplyWish {
+            wish: w.id,
+            text: "再试".repeat(6000) + &mark("wish-late"),
+        };
+        assert!(e.fail(r).message.contains("太长"));
+    }
+
+    /// 只留在用户命令里的，和因此出错的说明里的。
+    fn commands(&self) {
+        let e = &self.e;
+        let settings = |x: String| Command::SetSettings {
+            app: "aa".into(),
+            values: [("x".to_string(), x)].into(),
+        };
+        e.run(settings(mark("cmd-setting")));
+        e.run(Command::DiscardPending {
+            app: "aa".into(),
+            version: None,
+        });
+        let rule = RuleSpec {
+            outcome: Outcome::Deny,
+            app: Some("nobody".into()),
+            capability: None,
+            folders: vec![format!("~/{}", mark("cmd-rule"))],
+            domains: vec![],
+            commands: vec![],
+            note: mark("cmd-rule-note"),
+        };
+        let Response::RuleAdded { rule, .. } = e.run(Command::AddRule { rule }) else {
+            panic!()
+        };
+        e.run(Command::RemoveRule { id: rule.id });
+        let secret = Command::SetSecret {
+            id: None,
+            title: mark("cmd-secret"),
+            send_to: "example.com".into(),
+            value: Some(SecretValue("v".repeat(20))),
+        };
+        let Response::Secret(s) = e.run(secret) else {
+            panic!()
+        };
+        e.run(Command::RemoveSecret { id: s.id });
+        e.fail(Command::Trigger {
+            app: mark("cmd-app") + " 不是名字",
+        });
+        let mut bad = package("cc", 1, json!({}), &actor(""));
+        bad.manifest.id = mark("cmd-package") + " 不是名字";
+        e.fail(Command::Install {
+            package: bad.into(),
+        });
+        e.fail(Command::SetLlmConfig {
+            what: Default::default(),
+            config: Some(crate::llm::LlmConfig { command: vec![] }),
+        });
+    }
+
+    /// 文件、界面和导出里还有哪几处的文字。
+    fn left(&self) -> BTreeMap<String, String> {
+        let e = &self.e;
+        let mut text = String::new();
+        for f in e.left(MARK) {
+            text +=
+                &String::from_utf8_lossy(&fs::read(e.root.path().join("data").join(f)).unwrap());
+        }
+        let from_files = text.len();
+        let mut show = |c: Command| {
+            let r = e.run(c);
+            text += &serde_json::to_string(&r).unwrap();
+            r
+        };
+        show(Command::Records {
+            after: 0,
+            limit: 10_000,
+            contents: true,
+        });
+        for app in [None, Some("aa"), Some("bb"), Some("ss"), Some("agent")] {
+            let c = Command::Timeline {
+                app: app.map(Into::into),
+                before: None,
+                limit: 500,
+                attention_first: false,
+            };
+            let Response::Timeline(t) = show(c) else {
+                panic!()
+            };
+            for run in t.iter().filter_map(|t| t.run_id) {
+                show(Command::Run { run });
+            }
+        }
+        if let Response::Wishes(all) = show(Command::Wishes { limit: 500 }) {
+            for w in all {
+                show(Command::WishCalls { wish: w.id });
+            }
+        }
+        show(Command::Apps {});
+        show(Command::Problems {});
+        let mut out = BTreeMap::new();
+        for (at, _) in text.match_indices(MARK) {
+            let place: String = text[at + MARK.len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_lowercase() || *c == '-')
+                .collect();
+            let near = |back: usize| {
+                (at.saturating_sub(back)..at)
+                    .find(|i| text.is_char_boundary(*i))
+                    .unwrap_or(at)
+            };
+            let whence = if at < from_files { "文件" } else { "界面" };
+            out.entry(place.trim_end_matches('-').to_string())
+                .or_insert_with(|| format!("{whence}：{}", &text[near(200)..at]));
+        }
+        out
+    }
+
+    /// 只剩这些开头的。（长的文字在文件里会断开，只看得到前半个名字。）
+    fn assert_only(&self, allowed: &[&str]) {
+        let left: Vec<_> = self
+            .left()
+            .into_iter()
+            .filter(|(p, _)| {
+                !allowed
+                    .iter()
+                    .any(|a| p.starts_with(a) || a.starts_with(p.as_str()))
+            })
+            .collect();
+        assert!(left.is_empty(), "{left:#?}");
+    }
+
+    fn runs(&self) -> Vec<i64> {
+        self.e
+            .records(RecordType::RunStart)
+            .iter()
+            .map(|r| r.id)
+            .collect()
+    }
+}
+
+#[test]
+fn nothing_is_left_after_deleting_everything() {
+    let w = World::new();
+    // 先确认每一处真的放进去了
+    let before = w.left();
+    for place in [
+        "req-url",
+        "req-host",
+        "req-bad-args",
+        "req-list",
+        "req-reason",
+        "req-outside",
+        "req-folder",
+        "req-state",
+        "req-state-big",
+        "req-event-type",
+        "req-other",
+        "req-other-big",
+        "req-ask",
+        "req-ask-big",
+        "req-ask-short",
+        "req-unknown",
+        "req-name",
+        "req-page",
+        "req-page-big",
+        "req-answer",
+        "req-answer-big",
+        "req-plan",
+        "req-plan-big",
+        "req-asked",
+        "req-note",
+        "req-note-big",
+        "req-late-note",
+        "req-write",
+        "req-write-big",
+        "req-read",
+        "run-event",
+        "run-event-big",
+        "run-plan-says",
+        "run-log",
+        "run-log-big",
+        "run-says",
+        "run-says-big",
+        "run-error",
+        "run-error-big",
+        "run-task",
+        "run-task-big",
+        "run-conversation",
+        "run-agent-says",
+        "run-agent-log",
+        "run-agent-log-big",
+        "wish-question",
+        "wish-impossible",
+        "wish-text",
+        "wish-text-big",
+        "wish-reply",
+        "wish-late",
+        "cmd-setting",
+        "cmd-rule",
+        "cmd-rule-note",
+        "cmd-secret",
+        "cmd-app",
+        "cmd-package",
+    ] {
+        assert!(before.contains_key(place), "没有放进 {place}");
+    }
+    let r = w.e.delete(all());
+    assert_eq!((r.skipped_total, r.requested), (0, 0), "{r:?}");
+    w.assert_only(&[]);
+    // 留下的仍然看得懂
+    let d = w.e.detail(w.run);
+    let basis = |c: &str, s| {
+        d.operations
+            .iter()
+            .find(|o| o.capability == c && o.status == s)
+            .unwrap()
+            .basis
+            .clone()
+    };
+    assert_eq!(
+        basis("net.get", OperationStatus::Denied).as_deref(),
+        Some("超出清单的 net.get 权限")
+    );
+    assert_eq!(w.e.delete(all()).records, 0);
+    assert!(
+        w.e.fail(delete(ContentScope::Run(w.run)))
+            .message
+            .contains("已经删除过")
+    );
+}
+
+#[test]
+fn nothing_is_left_after_deleting_one_by_one() {
+    // 逐次运行
+    let w = World::new();
+    for run in w.runs() {
+        let c = delete(ContentScope::Run(run));
+        if let Err(x) = w.e.sys().execute(c) {
+            assert!(x.message.contains("已经删除过"), "{x}");
+        }
+    }
+    w.assert_only(&["wish-", "cmd-"]);
+    w.e.delete(ContentScope::Wish(w.wish));
+    w.assert_only(&["cmd-"]);
+
+    // 逐个请求
+    let w = World::new();
+    for q in w.e.records(RecordType::Request) {
+        let c = delete(ContentScope::Request(q.id));
+        if let Err(x) = w.e.sys().execute(c) {
+            assert!(x.message.contains("已经删除过"), "{x}");
+        }
+    }
+    w.assert_only(&["run-", "wish-", "cmd-"]);
+
+    // 逐个应用
+    let w = World::new();
+    for app in ["ss", "bb", "aa", "agent"] {
+        w.e.delete(ContentScope::Many {
+            app: Some(app.into()),
+            before: None,
+        });
+    }
+    w.assert_only(&["wish-", "cmd-"]);
+    let left = w.left();
+    assert!(
+        !left.contains_key("cmd-setting"),
+        "命令里写了应用的也算它的"
+    );
+}
+
+#[test]
+fn nothing_is_left_after_deleting_history() {
+    let w = World::new();
+    w.e.clock.fetch_add(1000, Ordering::SeqCst);
+    w.e.run(Command::DeleteHistory { before: T0 + 500 });
+    assert!(w.runs().is_empty());
+    w.assert_only(&[]);
+}
+
+/// `aa` 请求 `bb` 移动文件。
+fn asks_other(e: &Env) -> RunDetail {
+    e.file("机密.txt", "x");
+    let provides = json!({"bb.tidy": {"actor": "main", "description": "整理",
+        "request": {"type": "object"}, "reply": {"type": "object"}}});
+    let code = "if (message.kind !== 'request') return;
+        for (const f of (await fs.list({ dir: '~/Downloads' })).entries) if (f.type === 'file')
+          await fs.move({ from: '~/Downloads/' + f.name, to: '~/Downloads/子目录/' + f.name });
+        return { said: '机密的回复' };";
+    let permissions = json!({"fs.move": ["~/Downloads"], "fs.list": ["~/Downloads"]});
+    e.enable(package(
+        "bb",
+        1,
+        json!({"provides": provides, "permissions": permissions}),
+        &actor(code),
+    ));
+    let ask = "if ((await state.get({ key: 'on' })).value) await request('bb.tidy', {});
+        else await state.set({ key: 'on', value: 1 });";
+    e.enable(package(
+        "aa",
+        1,
+        json!({"permissions": {"bb.tidy": true, "state": true}}),
+        &actor(ask),
+    ));
+    e.trigger("aa")
+}
+
+#[test]
+fn undoing_covers_what_other_apps_did() {
+    let e = Env::new();
+    let d = asks_other(&e);
+    let run = d.entry.run_id.unwrap();
+    let theirs = d
+        .operations
+        .iter()
+        .find(|o| o.app_id == "bb")
+        .unwrap()
+        .run_id;
+    // `aa` 正在被撤销：`bb` 的也不能删
+    let store = &e.sys().core().store;
+    let body = json!({"app_id": "aa", "actor_id": "aa/main", "kind": "undo", "undo_of_run": run});
+    let undoing = store
+        .append(T0, NewRecord::new(RecordType::RunStart, body).parent(run))
+        .unwrap();
+    let x = e.fail(delete(ContentScope::Run(theirs)));
+    assert!(x.message.contains("正在撤销"), "{x}");
+    let end = NewRecord::new(RecordType::RunEnd, json!({"status": "succeeded"}));
+    store.append(T0, end.run(undoing).parent(undoing)).unwrap();
+
+    let undo = e.undo(run);
+    assert_eq!(undo.removed_dirs.len(), 1);
+    let r = e.delete(ContentScope::Many {
+        app: Some("bb".into()),
+        before: None,
+    });
+    assert_eq!((r.undoable, r.requested), (0, 1), "{r:?}");
+    assert!(e.left("机密.txt").is_empty() && e.left("home/Downloads/子目录").is_empty());
+    // 对方的回复记录里还有，删之前说明过
+    assert!(!e.left("机密的回复").is_empty());
+    let d = e.detail(run);
+    assert!(!d.entry.erased && d.operations.iter().any(|o| o.undone_by.is_some()));
+    // 先删撤销它的运行，也不会以为还能撤销
+    let e = Env::new();
+    let run = asks_other(&e).entry.run_id.unwrap();
+    let undo = e.undo(run).run_id;
+    e.delete(ContentScope::Run(undo));
+    let r = e.delete(ContentScope::Run(run));
+    assert_eq!((r.undoable, r.requested), (0, 0), "{r:?}");
+}
+
+#[test]
+fn a_running_command_can_still_write_contents() {
+    let e = Env::new();
+    e.install(package("x", 1, json!({}), &actor("return '说的话';")));
+    e.confirm_permissions("x");
+    let run = e.preview("x").run_id;
+    // 预演结束了，计划还没存下
+    let core = e.sys().core();
+    let command = core.store.record(run).unwrap().unwrap().parent_id.unwrap();
+    core.store
+        .tx(|tx| tx.execute("DELETE FROM plans", []))
+        .unwrap();
+    core.commands.lock().unwrap().insert(command);
+    let x = e.fail(delete(ContentScope::Run(run)));
+    assert!(x.message.contains("还在进行"), "{x}");
+    assert_eq!(e.delete(all()).skipped_total, 1);
+    core.commands.lock().unwrap().clear();
+    assert_eq!(e.delete(ContentScope::Run(run)).runs, 1);
+}
+
+#[test]
+fn the_last_error_of_a_kept_run_stays() {
+    let e = Env::new();
+    let body = "if (message.source === 'manual/main' && !(await state.get({ key: 'on' })).value) {
+          await state.set({ key: 'on', value: 1 }); return; }
+        throw new Error('坏在这里' + (await time.now()).unix_ms);";
+    e.enable(package(
+        "x",
+        1,
+        json!({"permissions": {"state": true}}),
+        &actor(body),
+    ));
+    let first = e.trigger("x").entry.run_id.unwrap();
+    e.clock.fetch_add(1, Ordering::SeqCst);
+    let second = e.trigger("x").entry.run_id.unwrap();
+    let last = || e.app("x").last_error.unwrap();
+    e.delete(ContentScope::Run(first));
+    assert!(last().contains("坏在这里"));
+    e.delete(ContentScope::Run(second));
+    assert_eq!(last(), "（内容已由你删除）");
+    assert_eq!(e.app("x").failures, 2);
+}
+
+#[test]
+fn old_plans_go_with_the_history_but_waiting_ones_stay() {
+    let e = Env::new();
+    for id in ["done", "waits"] {
+        e.file("a.txt", "x");
+        let p = package(
+            id,
+            1,
+            json!({"permissions": {"fs.move": ["~/Downloads"]}}),
+            &actor(&format!(
+                "await fs.move({{ from: '~/Downloads/a.txt', to: '~/Downloads/{id}.txt' }});"
+            )),
+        );
+        match id {
+            "done" => e.enable(p),
+            _ => drop(e.install(p)),
+        }
+    }
+    e.confirm_permissions("waits");
+    let plan = e.preview("waits");
+    e.clock.store(T0 + 1000, Ordering::SeqCst);
+    e.run(Command::DeleteHistory { before: T0 + 1000 });
+    let count = || -> i64 {
+        let store = &e.sys().core().store;
+        store
+            .tx(|tx| tx.query_row("SELECT COUNT(*) FROM plans", [], |r| r.get(0)))
+            .unwrap()
+    };
+    assert_eq!(count(), 1);
+    assert_eq!(e.delete(all()).skipped_total, 1);
+    let r = e.confirm(plan.id);
+    assert_eq!(r.done.len(), 1, "{r:?}");
+    e.delete(ContentScope::Run(r.run_id));
+    assert_eq!(count(), 0);
+}
+
+#[test]
+fn purging_keeps_what_fits_and_what_is_in_use() {
+    let e = Env::new();
+    let store = &e.sys().core().store;
+    let text = |c: char, n: usize| json!({"app_id": "x", "logs": c.to_string().repeat(n)});
+    let add = |time, r: NewRecord| store.append(T0 + time, r).unwrap();
+    let ended = |time, c, n| {
+        let run = add(
+            time,
+            NewRecord::new(RecordType::RunStart, json!({"app_id": "x"})),
+        );
+        add(
+            time,
+            NewRecord::new(RecordType::RunEnd, text(c, n)).run(run),
+        );
+    };
+    let left = || {
+        let found = |c: &char| !e.left(&c.to_string().repeat(200)).is_empty();
+        ['1', '2', '3', '4']
+            .into_iter()
+            .filter(found)
+            .collect::<String>()
+    };
+    let run = add(
+        0,
+        NewRecord::new(RecordType::RunStart, json!({"app_id": "x"})),
+    );
+    add(
+        0,
+        NewRecord::new(RecordType::Reply, text('1', 6000)).run(run),
+    );
+    ended(1, '2', 6000);
+    ended(2, '3', 50_000);
+    ended(3, '4', 6000);
+    // 放不下的那份清理掉，比它旧的还放得下；没结束的运行用到的不动
+    assert_eq!(store.purge(T0 + 10, i64::MAX, 20_000).unwrap(), 1);
+    store.checkpoint().unwrap();
+    assert_eq!(left(), "124");
+    let log = &e.records(RecordType::ContentPurged)[0].body;
+    assert_eq!((log["count"].as_i64(), log.get("hashes")), (Some(1), None));
+    assert!(log["bytes"].as_i64().unwrap() >= 50_000);
+    assert_eq!(store.purge(T0 + 10, 0, i64::MAX).unwrap(), 2);
+    store.checkpoint().unwrap();
+    assert_eq!(left(), "1");
+    add(
+        5,
+        NewRecord::new(RecordType::RunEnd, json!({"status": "succeeded"})).run(run),
+    );
+    assert_eq!(store.purge(T0 + 10, 0, i64::MAX).unwrap(), 1);
+}
+
+#[test]
+fn recorded_input_does_not_count_towards_the_limits() {
+    let f = Fake::new();
+    let e = Env::with(|o| o.limits.run_bytes = 30_000);
+    f.add(&e);
+    // 每次内容不同，否则只存一份
+    let body = "if (!(await state.get({ key: 'on' })).value) { await state.set({ key: 'on', value: 1 }); return; }
+        for (let i = 0; i < 4; i++) await llm.ask({ use: 'u', instructions: '说明', content: String(i).repeat(20000) });";
+    e.enable(package(
+        "x",
+        1,
+        json!({"llm_uses": {"u": {"title": "用途"}}, "permissions": {"state": true}}),
+        &actor(body),
+    ));
+    e.run(Command::SetRecordInput {
+        app: Some("x".into()),
+        on: true,
+    });
+    for _ in 0..4 {
+        f.says("好");
+    }
+    let d = e.trigger("x");
+    assert_eq!(d.entry.error, None);
+    let run = d.entry.run_id.unwrap();
+    assert!(e.sys().core().store.run_bytes(run).unwrap() < 10_000);
+    let recorded = |o: &crate::timeline::Operation| {
+        o.input_recorded == Some(true) && o.args["content"].is_string()
+    };
+    assert_eq!(
+        e.detail(run)
+            .operations
+            .iter()
+            .filter(|o| recorded(o))
+            .count(),
+        4
+    );
+}

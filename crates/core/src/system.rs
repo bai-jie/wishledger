@@ -199,7 +199,8 @@ impl System {
             }
             _ => {}
         }
-        let id = c.append(NewRecord::new(RecordType::Command, body))?;
+        let running = RunningCommand::start(c, body)?;
+        let id = running.id;
         let r = self.perform(command, id);
         let body = match &r {
             Ok(_) => json!({"status": "succeeded"}),
@@ -474,6 +475,29 @@ impl System {
                 json_schema: codegen::json_schema(),
             },
         })
+    }
+}
+
+/// 一条正在执行的用户命令：从写下记录，到写下结果。
+struct RunningCommand<'a> {
+    core: &'a Core,
+    id: i64,
+}
+
+impl<'a> RunningCommand<'a> {
+    fn start(core: &'a Core, body: Value) -> CommandResult<Self> {
+        // 拿着锁写记录：删除内容时不会看到一条还没登记的
+        let mut all = core.commands.lock().unwrap_or_else(|e| e.into_inner());
+        let id = core.append(NewRecord::new(RecordType::Command, body))?;
+        all.insert(id);
+        Ok(Self { core, id })
+    }
+}
+
+impl Drop for RunningCommand<'_> {
+    fn drop(&mut self) {
+        let mut all = self.core.commands.lock().unwrap_or_else(|e| e.into_inner());
+        all.remove(&self.id);
     }
 }
 

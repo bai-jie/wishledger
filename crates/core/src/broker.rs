@@ -444,8 +444,8 @@ impl Core {
             }
             // 用户拒绝时写的话要让 agent 看到
             let why = match decision.asked.last() {
-                Some(a) => a.reason.as_str(),
-                None => decision.basis.text.as_str(),
+                Some(a) => a.reason.clone(),
+                None => decision.basis.shown(),
             };
             let why = match (step.session, why) {
                 (Some(_), w) if !w.is_empty() => format!("（{w}）"),

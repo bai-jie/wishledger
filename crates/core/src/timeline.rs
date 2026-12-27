@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    approver::Asked,
+    approver::{Asked, Basis},
     capability::{self, Effect},
     core::Core,
     ledger::{DbResult, ERASED, Record, RecordType, field, has_field},
@@ -482,7 +482,10 @@ fn notice(r: &Record) -> TimelineEntry {
         summary: if paused {
             format!("系统暂停了这个应用：{reason}")
         } else {
-            format!("没有运行：{reason}")
+            match r.body["detail"].as_str() {
+                Some(d) => format!("没有运行：{reason}：{d}"),
+                None => format!("没有运行：{reason}"),
+            }
         },
         app_says: None,
         task: None,
@@ -605,7 +608,7 @@ impl Core {
                 {
                     o.summary = s;
                 }
-                o.basis = text(&b["basis"]["text"]);
+                o.basis = Basis::shown_of(&b["basis"]);
                 let asked = self.store.resolve(&r, "/asked").unwrap_or_default();
                 o.asked = serde_json::from_value(asked).unwrap_or_default();
             }

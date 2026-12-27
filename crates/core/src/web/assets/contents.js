@@ -51,6 +51,7 @@ export async function deleteContents(what, title, also) {
       h("p", {}, "仍然留着：什么时候、哪个应用、做了哪种事、结果、依据、模型和花费。"),
       r.undoable > 0 && h("div", { class: "risk" }, h("strong", {}, `其中 ${r.undoable} 项操作现在还能撤销，删除后就不能了。`)),
       r.event_runs > 0 && h("p", {}, `它发出的事件还引起了 ${r.event_runs} 次别的运行，里面可能有同样的内容，没有包括在内。`),
+      r.requested > 0 && h("p", {}, `其中 ${r.requested} 次运行是应别的应用的请求做的：对方的记录里还留着请求的参数和给它的回复，没有包括在内。`),
       also && h("p", {}, also),
       skipped(r),
     ],

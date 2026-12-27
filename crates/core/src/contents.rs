@@ -1,7 +1,7 @@
 //! 账本里的内容：要不要记发给模型的、保留多久、由用户删除。
 //!
 //! 删除内容时记录还在：留下时间、应用、能力、结果、依据、模型、花费和记录之间的关系，
-//! 其余都去掉，见 `kept`。它是白名单：以后给记录加了新字段，忘了在这里写就会被删掉，不会漏删。
+//! 其余都去掉，见 `KEEP` 和 `kept`：没写在里面的一律删掉，以后加了字段、命令忘了写也不会漏删。
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -14,7 +14,11 @@ use crate::{
     capability::{self, Effect, to_value},
     command::{CommandError, CommandErrorCode, CommandResult, ItemProblem},
     core::{Core, Pending, json_column},
-    ledger::{COLUMNS, DbResult, ERASED, NewRecord, Record, RecordType, append, field, from_row},
+    ledger::{
+        COLUMNS, ContentRef, DbResult, ERASED, NewRecord, Record, RecordType, WAITING_EVENT,
+        append, field, from_row, has_field, is_llm_request,
+    },
+    manifest::is_name,
     wish::{Wish, WishStatus},
 };
 
@@ -51,6 +55,8 @@ pub struct ContentsReport {
     pub undoable: usize,
     /// 它们发出的事件引起了几次别的运行，没有包括在内
     pub event_runs: usize,
+    /// 其中几次运行是应别的应用的请求做的，对方不在范围里：那边的记录还留着请求的参数和给它的回复
+    pub requested: usize,
     /// 没有删的一共几处
     pub skipped_total: usize,
     /// 没有删的和原因，最多列出一部分
@@ -245,23 +251,32 @@ impl Core {
     }
 
     pub fn check_delete_contents(&self, what: &ContentScope) -> CommandResult<ContentsReport> {
-        self.erase(what, None)
+        self.erase_contents(what, None)
     }
 
     /// `by`：用户那条命令的编号。
     pub fn delete_contents(&self, what: &ContentScope, by: i64) -> CommandResult<ContentsReport> {
-        let r = self.erase(what, Some(by))?;
+        let r = self.erase_contents(what, Some(by))?;
         self.store.checkpoint()?;
         Ok(r)
     }
 
     /// 全部在一个事务里：选出记录，去掉内容，记账。`by` 为空时只算不改。
-    fn erase(&self, what: &ContentScope, by: Option<i64>) -> CommandResult<ContentsReport> {
+    fn erase_contents(
+        &self,
+        what: &ContentScope,
+        by: Option<i64>,
+    ) -> CommandResult<ContentsReport> {
         // 拿着锁，删的时候许愿不会接着进行，也不会把旧内容存回来
         let _wishes = self.wishes.0.lock().unwrap_or_else(|e| e.into_inner());
+        // 也没有别的用户命令能开始或结束
+        let commands = self.commands.lock().unwrap_or_else(|e| e.into_inner());
+        let running: BTreeSet<i64> = (commands.iter().copied())
+            .filter(|c| Some(*c) != by)
+            .collect();
         let now = self.now();
         self.store.tx(|tx| {
-            let picked = match pick(tx, what, now)? {
+            let picked = match pick(tx, what, now, running)? {
                 Ok(p) => p,
                 Err(e) => return Ok(Err(e)),
             };
@@ -297,7 +312,10 @@ struct Picked {
     runs: BTreeSet<i64>,
     wishes: Vec<i64>,
     plans: Vec<i64>,
+    /// 这些运行里第一次出现的行为，不再记得
+    behaviors: BTreeSet<i64>,
     event_runs: usize,
+    requested: usize,
     skipped: Vec<ItemProblem>,
 }
 
@@ -309,10 +327,36 @@ struct RunRow {
     /// `parent` 记录的类型
     parent_type: Option<String>,
     undo_of: Option<i64>,
+    /// 由哪次运行的请求引起
+    asked_by: Option<i64>,
+    /// 执行的是哪份计划
+    plan: Option<i64>,
     ended: bool,
 }
 
-/// 全部运行和它们之间的关系，一次读出来：批量删除时不用为每次运行查一遍。
+/// 一份计划。
+pub(crate) struct PlanRow {
+    pub id: i64,
+    pub app: String,
+    /// 还要用：正在执行，或等着确认
+    pub waiting: bool,
+}
+
+/// 一条用户命令说的是谁：内容跟着它走。
+#[derive(Clone, Copy, PartialEq)]
+enum Owner {
+    Run(i64),
+    Wish(i64),
+}
+
+struct CommandRow {
+    id: i64,
+    time: i64,
+    app: Option<String>,
+    owner: Option<Owner>,
+}
+
+/// 全部运行、用户命令和它们之间的关系，一次读出来：批量删除时不用为每次运行查一遍。
 struct Runs {
     rows: BTreeMap<i64, RunRow>,
     /// 请求 → 因它启动的运行（别的应用代做）
@@ -321,16 +365,32 @@ struct Runs {
     next: BTreeMap<i64, Vec<i64>>,
     /// 事件 → 它启动的运行
     of_event: BTreeMap<i64, Vec<i64>>,
-    /// 预演的运行 → 计划，和计划是不是还要用
-    plans: BTreeMap<i64, (i64, bool)>,
+    /// 预演的运行 → 计划
+    plans: BTreeMap<i64, PlanRow>,
     /// 还有应用没处理的事件
     waiting_events: HashSet<i64>,
-    /// 请求 → 用户对它的答复（命令）
-    answers: BTreeMap<i64, i64>,
+    /// 用户的命令，按编号
+    commands: Vec<CommandRow>,
+    /// 运行 → 说它的命令，如撤销它、答复它的请求；也包括启动它的
+    commands_of_run: BTreeMap<i64, Vec<i64>>,
+    /// 请求 → 说它的命令
+    commands_of_request: BTreeMap<i64, Vec<i64>>,
+    /// 许愿 → 许愿、答复、取消的命令
+    commands_of_wish: BTreeMap<i64, Vec<i64>>,
+    /// 正在执行的命令
+    running: BTreeSet<i64>,
+    /// 运行 → 撤销它里面的请求的请求，和所在的（撤销的）运行
+    undos: BTreeMap<i64, Vec<(i64, i64)>>,
+}
+
+/// 记录 `table` 里的一个整数；不是整数得到 NULL。
+fn int(table: &str, path: &str) -> String {
+    let (v, b) = (field(table, path), format!("{table}.body"));
+    format!("(CASE WHEN json_valid({b}) AND json_type({b}, '{path}') = 'integer' THEN {v} END)")
 }
 
 impl Runs {
-    fn load(tx: &Transaction, now: i64) -> DbResult<Self> {
+    fn load(tx: &Transaction, now: i64, running: BTreeSet<i64>) -> DbResult<Self> {
         let mut r = Self {
             rows: BTreeMap::new(),
             of_request: BTreeMap::new(),
@@ -338,62 +398,131 @@ impl Runs {
             of_event: BTreeMap::new(),
             plans: waiting_plans(tx, now)?,
             waiting_events: HashSet::new(),
-            answers: BTreeMap::new(),
+            commands: vec![],
+            commands_of_run: BTreeMap::new(),
+            commands_of_request: BTreeMap::new(),
+            commands_of_wish: BTreeMap::new(),
+            running,
+            undos: BTreeMap::new(),
         };
+        // 计划 → 预演的运行
+        let mut previews: BTreeMap<i64, i64> =
+            r.plans.iter().map(|(run, p)| (p.id, *run)).collect();
+        let mut started: BTreeMap<i64, i64> = BTreeMap::new();
         let mut stmt = tx.prepare(&format!(
-            "SELECT s.id, s.time, {}, s.parent_id, p.type, {}, p.run_id,
+            "SELECT s.id, s.time, {}, s.parent_id, p.type, {}, p.run_id, {}, {},
                EXISTS(SELECT 1 FROM records e WHERE e.run_id = s.id AND e.type = 'run_end')
              FROM records s LEFT JOIN records p ON p.id = s.parent_id
              WHERE s.type = 'run_start' ORDER BY s.id",
             field("s", "$.app_id"),
-            field("s", "$.undo_of_run"),
+            int("s", "$.undo_of_run"),
+            int("s", "$.plan"),
+            int("s", "$.preview_run"),
         ))?;
         let mut rows = stmt.query([])?;
         while let Some(x) = rows.next()? {
+            let parent_type: Option<String> = x.get(4)?;
+            let by_request = parent_type.as_deref() == Some("request");
             let row = RunRow {
                 id: x.get(0)?,
                 time: x.get(1)?,
                 app: x.get::<_, Option<String>>(2)?.unwrap_or_default(),
                 parent: x.get(3)?,
-                parent_type: x.get(4)?,
+                parent_type,
                 undo_of: x.get(5)?,
-                ended: x.get(7)?,
+                asked_by: x.get::<_, Option<i64>>(6)?.filter(|_| by_request),
+                plan: x.get(7)?,
+                ended: x.get(9)?,
             };
             match (row.parent_type.as_deref(), row.parent) {
                 (Some("request"), Some(q)) => {
                     r.of_request.entry(q).or_default().push(row.id);
-                    if let Some(from) = x.get::<_, Option<i64>>(6)? {
+                    if let Some(from) = row.asked_by {
                         r.next.entry(from).or_default().push(row.id);
                     }
                 }
                 (Some("event"), Some(e)) => r.of_event.entry(e).or_default().push(row.id),
+                (Some("command"), Some(c)) => drop(started.insert(c, row.id)),
                 _ => {}
             }
             if let Some(u) = row.undo_of {
                 r.next.entry(u).or_default().push(row.id);
             }
+            if let (Some(plan), Some(preview)) = (row.plan, x.get::<_, Option<i64>>(8)?) {
+                previews.insert(plan, preview);
+            }
             r.rows.insert(row.id, row);
         }
         r.waiting_events = tx
-            .prepare(
-                "SELECT id FROM records WHERE type = 'event' AND CASE WHEN json_valid(body)
-                   THEN json_array_length(body, '$.deliver_to') ELSE 0 END > (
-                   SELECT COUNT(*) FROM records c WHERE c.parent_id = records.id
-                   AND c.type IN ('run_start', 'skip'))",
-            )?
+            .prepare(&format!("SELECT id FROM records WHERE {WAITING_EVENT}"))?
             .query_map([], |x| x.get(0))?
             .collect::<DbResult<_>>()?;
-        r.answers = tx
-            .prepare(&format!(
-                "SELECT {}, id FROM records WHERE type = 'command' AND {} = 'answer'",
-                field("records", "$.id"),
-                field("records", "$.command"),
-            ))?
-            .query_map([], |x| {
-                Ok((x.get::<_, Option<i64>>(0)?.unwrap_or_default(), x.get(1)?))
-            })?
-            .collect::<DbResult<_>>()?;
+        r.load_commands(tx, &previews, &started)?;
+        let mut stmt = tx.prepare(&format!(
+            "SELECT o.run_id, u.id, u.run_id FROM records u JOIN records o ON o.id = {}
+             WHERE u.type = 'request' AND o.type = 'request'",
+            int("u", "$.undo_of")
+        ))?;
+        let mut rows = stmt.query([])?;
+        while let Some(x) = rows.next()? {
+            if let (Some(run), Some(by)) = (x.get(0)?, x.get(2)?) {
+                r.undos.entry(run).or_default().push((x.get(1)?, by));
+            }
+        }
         Ok(r)
+    }
+
+    fn load_commands(
+        &mut self,
+        tx: &Transaction,
+        previews: &BTreeMap<i64, i64>,
+        started: &BTreeMap<i64, i64>,
+    ) -> DbResult<()> {
+        let mut stmt = tx.prepare(&format!(
+            "WITH c AS (SELECT id, time, {} AS name, {} AS app, {} AS run,
+                 COALESCE({}, CASE {} WHEN 'answer' THEN {} END) AS request, {} AS plan, {} AS wish
+               FROM records WHERE type = 'command')
+             SELECT c.*, q.run_id FROM c LEFT JOIN records q ON q.id = c.request ORDER BY c.id",
+            field("records", "$.command"),
+            field("records", "$.app"),
+            int("records", "$.run"),
+            int("records", "$.request"),
+            field("records", "$.command"),
+            int("records", "$.id"),
+            int("records", "$.plan"),
+            int("records", "$.wish"),
+        ))?;
+        let mut rows = stmt.query([])?;
+        while let Some(x) = rows.next()? {
+            let id: i64 = x.get(0)?;
+            let name: Option<String> = x.get(2)?;
+            let (run, request): (Option<i64>, Option<i64>) = (x.get(4)?, x.get(5)?);
+            let (plan, wish): (Option<i64>, Option<i64>) = (x.get(6)?, x.get(7)?);
+            let run = (run.or(x.get(8)?))
+                .or(plan.and_then(|p| previews.get(&p).copied()))
+                .or(started.get(&id).copied());
+            let wish = wish.or((name.as_deref() == Some("wish")).then_some(id));
+            let owner = run.map(Owner::Run).or(wish.map(Owner::Wish));
+            if let Some(q) = request {
+                self.commands_of_request.entry(q).or_default().push(id);
+            }
+            match owner {
+                Some(Owner::Run(r)) => self.commands_of_run.entry(r).or_default().push(id),
+                Some(Owner::Wish(w)) => self.commands_of_wish.entry(w).or_default().push(id),
+                None => {}
+            }
+            // 确认计划的命令，既说的是预演，也启动了执行
+            if let Some(r) = started.get(&id).filter(|r| run != Some(**r)) {
+                self.commands_of_run.entry(*r).or_default().push(id);
+            }
+            self.commands.push(CommandRow {
+                id,
+                time: x.get(1)?,
+                app: x.get(3)?,
+                owner,
+            });
+        }
+        Ok(())
     }
 
     /// 这些运行，和它们的请求引起的运行、对它们的撤销。
@@ -407,6 +536,18 @@ impl Runs {
         all
     }
 
+    /// 最外层的运行：撤销以它为单位。
+    fn root(&self, mut id: i64) -> i64 {
+        while let Some(up) = self.rows.get(&id).and_then(|r| r.asked_by) {
+            id = up;
+        }
+        id
+    }
+
+    fn command_running(&self, of: &BTreeMap<i64, Vec<i64>>, id: i64) -> bool {
+        (of.get(&id).into_iter().flatten()).any(|c| self.running.contains(c))
+    }
+
     /// 现在还不能删的原因。
     fn busy(&self, tx: &Transaction, runs: &BTreeSet<i64>) -> DbResult<Option<&'static str>> {
         for id in runs {
@@ -418,7 +559,18 @@ impl Runs {
                     return Ok(Some("引起它的事件还有应用没处理完"));
                 }
             }
-            if self.plans.get(id).is_some_and(|(_, waiting)| *waiting) {
+            // 命令还没做完：可能刚要撤销它，或预演完了还没存下计划
+            if self.command_running(&self.commands_of_run, *id) {
+                return Ok(Some("还在进行"));
+            }
+            let root = self.root(*id);
+            let undoing = (self.next.get(&root).into_iter().flatten())
+                .filter_map(|u| self.rows.get(u))
+                .any(|u| u.undo_of == Some(root) && !u.ended);
+            if undoing || self.command_running(&self.commands_of_run, root) {
+                return Ok(Some("正在撤销引起它的运行"));
+            }
+            if self.plans.get(id).is_some_and(|p| p.waiting) {
                 return Ok(Some("预演出的计划还等着你确认，先确认或放弃"));
             }
             if !self.waiting_events.is_empty()
@@ -438,17 +590,21 @@ impl Runs {
     }
 }
 
-/// 预演的运行 → 计划和它是不是还要用：正在执行，或等着确认。
+/// 预演的运行 → 计划和它是不是还要用。
 /// 不为启用新版本而做的预演没有“放弃”，过了一天就不算在等了。
-fn waiting_plans(tx: &Transaction, now: i64) -> DbResult<BTreeMap<i64, (i64, bool)>> {
-    let rows: Vec<(i64, String, String, Option<String>)> = tx
+pub(crate) fn waiting_plans(tx: &Transaction, now: i64) -> DbResult<BTreeMap<i64, PlanRow>> {
+    type Row = (i64, String, String, String, Option<String>);
+    let rows: Vec<Row> = tx
         .prepare(
-            "SELECT p.id, p.status, p.body, a.pending FROM plans p LEFT JOIN apps a ON a.app = p.app",
+            "SELECT p.id, p.app, p.status, p.body, a.pending
+             FROM plans p LEFT JOIN apps a ON a.app = p.app",
         )?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
         .collect::<DbResult<_>>()?;
     let mut out = BTreeMap::new();
-    for (id, status, body, pending) in rows {
+    for (id, app, status, body, pending) in rows {
         let body: Value = serde_json::from_str(&body).unwrap_or_default();
         let Some(run) = body["run_id"].as_i64() else {
             continue;
@@ -467,7 +623,7 @@ fn waiting_plans(tx: &Transaction, now: i64) -> DbResult<BTreeMap<i64, (i64, boo
             }
             _ => false,
         };
-        out.insert(run, (id, waiting));
+        out.insert(run, PlanRow { id, app, waiting });
     }
     Ok(out)
 }
@@ -500,8 +656,19 @@ impl Picked {
         self.records
             .extend(ids(tx, "SELECT id FROM records WHERE request_id = ?1", id)?);
         self.records.extend(events_of(tx, "q.id", id)?);
-        if let Some(c) = all.answers.get(&id) {
-            self.add_command(tx, *c)?;
+        self.add_commands(tx, all, all.commands_of_request.get(&id))
+    }
+
+    /// 对这些请求的撤销：所在的运行可能不在范围里（撤销以最外层的运行为单位），只删这些请求的。
+    fn add_undos(&mut self, tx: &Transaction, all: &Runs, undos: &[(i64, i64)]) -> DbResult<()> {
+        for (undo, run) in undos {
+            self.add_request(tx, all, *undo)?;
+            // 结束的记录里列着顺便删掉的空文件夹
+            self.records.extend(ids(
+                tx,
+                "SELECT id FROM records WHERE run_id = ?1 AND type = 'run_end'",
+                *run,
+            )?);
         }
         Ok(())
     }
@@ -511,43 +678,44 @@ impl Picked {
             if !self.runs.insert(*id) {
                 continue;
             }
+            self.behaviors.insert(*id);
             self.records
                 .extend(ids(tx, "SELECT id FROM records WHERE run_id = ?1", *id)?);
             self.records.extend(events_of(tx, "q.run_id", *id)?);
-            for q in ids(
-                tx,
-                "SELECT DISTINCT request_id FROM records WHERE run_id = ?1 AND type = 'ask'",
-                *id,
-            )? {
-                if let Some(c) = all.answers.get(&q) {
-                    self.add_command(tx, *c)?;
+            self.add_commands(tx, all, all.commands_of_run.get(id))?;
+            self.add_undos(tx, all, all.undos.get(id).map_or(&[], Vec::as_slice))?;
+            if let Some(r) = all.rows.get(id) {
+                if r.parent_type.as_deref() == Some("event") {
+                    self.records.extend(r.parent);
                 }
+                // 预演的历史已经整条删掉了，计划只能跟着执行它的运行走
+                let kept = |p: &i64| {
+                    all.plans
+                        .iter()
+                        .any(|(run, x)| x.id == *p && all.rows.contains_key(run))
+                };
+                self.plans.extend(r.plan.filter(|p| !kept(p)));
             }
-            if let Some(r) = all.rows.get(id)
-                && let Some(p) = r.parent
-            {
-                match r.parent_type.as_deref() {
-                    Some("event") => drop(self.records.insert(p)),
-                    Some("command") if r.undo_of.is_none() => self.add_command(tx, p)?,
-                    _ => {}
-                }
-            }
-            self.plans.extend(all.plans.get(id).map(|(plan, _)| *plan));
+            self.plans.extend(all.plans.get(id).map(|p| p.id));
         }
         Ok(())
     }
 
-    /// 用户的一条命令和它的结果。命令里没有内容的不动。
-    fn add_command(&mut self, tx: &Transaction, id: i64) -> DbResult<()> {
-        let name: Option<String> = tx
-            .prepare_cached(&format!(
-                "SELECT {} FROM records WHERE id = ?1 AND type = 'command'",
-                field("records", "$.command")
-            ))?
-            .query_row([id], |r| r.get(0))
-            .optional()?
-            .flatten();
-        if name.is_some_and(|n| kept_of_command(&n).is_some()) {
+    fn add_commands(
+        &mut self,
+        tx: &Transaction,
+        all: &Runs,
+        commands: Option<&Vec<i64>>,
+    ) -> DbResult<()> {
+        for c in commands.into_iter().flatten() {
+            self.add_command(tx, all, *c)?;
+        }
+        Ok(())
+    }
+
+    /// 用户的一条命令和它的结果。还没做完的不动：结果还没写，写下时会带着内容。
+    fn add_command(&mut self, tx: &Transaction, all: &Runs, id: i64) -> DbResult<()> {
+        if !all.running.contains(&id) {
             self.records.insert(id);
             self.records.extend(ids(
                 tx,
@@ -559,8 +727,13 @@ impl Picked {
     }
 
     /// 返回不能删的原因。
-    fn add_wish(&mut self, tx: &Transaction, w: &Wish) -> DbResult<Option<&'static str>> {
-        if w.status == WishStatus::Working {
+    fn add_wish(
+        &mut self,
+        tx: &Transaction,
+        all: &Runs,
+        w: &Wish,
+    ) -> DbResult<Option<&'static str>> {
+        if w.status == WishStatus::Working || all.command_running(&all.commands_of_wish, w.id) {
             return Ok(Some("还在进行"));
         }
         self.wishes.push(w.id);
@@ -569,24 +742,10 @@ impl Picked {
             "SELECT id FROM records WHERE parent_id = ?1 AND type = 'wish'",
             w.id,
         )?);
-        self.add_command(tx, w.id)?;
-        for c in ids(
-            tx,
-            &format!(
-                "SELECT id FROM records WHERE type = 'command' AND {} = 'reply_wish' AND {} = ?1",
-                field("records", "$.command"),
-                field("records", "$.wish"),
-            ),
-            w.id,
-        )? {
-            self.add_command(tx, c)?;
-        }
+        self.add_commands(tx, all, all.commands_of_wish.get(&w.id))?;
         Ok(None)
     }
 }
-
-/// 用户的一条命令：编号、名字、其中写的应用和许愿。
-type Named = (i64, Option<String>, Option<String>, Option<i64>);
 
 fn all_wishes(tx: &Transaction) -> DbResult<Vec<Wish>> {
     tx.prepare("SELECT body FROM wishes ORDER BY id")?
@@ -594,20 +753,26 @@ fn all_wishes(tx: &Transaction) -> DbResult<Vec<Wish>> {
         .collect()
 }
 
-fn pick(tx: &Transaction, what: &ContentScope, now: i64) -> DbResult<Result<Picked, CommandError>> {
+/// `running`：正在执行的用户命令。
+fn pick(
+    tx: &Transaction,
+    what: &ContentScope,
+    now: i64,
+    running: BTreeSet<i64>,
+) -> DbResult<Result<Picked, CommandError>> {
     let mut p = Picked::default();
     let mut emitted = BTreeSet::new();
+    let all = Runs::load(tx, now, running)?;
     match what {
         ContentScope::Wish(id) => {
             let Some(w) = all_wishes(tx)?.into_iter().find(|w| w.id == *id) else {
                 return Ok(Err(not_found("没有这次许愿")));
             };
-            if let Some(why) = p.add_wish(tx, &w)? {
+            if let Some(why) = p.add_wish(tx, &all, &w)? {
                 return Ok(Err(not_ready(format!("这次许愿{why}，不能删除内容"))));
             }
         }
         ContentScope::Run(id) => {
-            let all = Runs::load(tx, now)?;
             if !all.rows.contains_key(id) {
                 return Ok(Err(not_found("没有这次运行")));
             }
@@ -619,7 +784,6 @@ fn pick(tx: &Transaction, what: &ContentScope, now: i64) -> DbResult<Result<Pick
             for r in &runs {
                 emitted.extend(events_of(tx, "q.run_id", *r)?);
             }
-            p.event_runs = count_event_runs(&all, &emitted, &p.runs);
         }
         ContentScope::Request(id) => {
             let run: Option<i64> = tx
@@ -632,110 +796,140 @@ fn pick(tx: &Transaction, what: &ContentScope, now: i64) -> DbResult<Result<Pick
             let Some(run) = run else {
                 return Ok(Err(not_found("没有这个请求")));
             };
-            let all = Runs::load(tx, now)?;
-            let undos: Vec<(i64, i64)> = tx
-                .prepare(&format!(
-                    "SELECT id, run_id FROM records WHERE type = 'request' AND {} = ?1",
-                    field("records", "$.undo_of")
-                ))?
-                .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<DbResult<_>>()?;
             let runs = all.with_next(all.of_request.get(id).cloned().unwrap_or_default());
             let mut check = runs.clone();
             check.insert(run);
-            check.extend(undos.iter().map(|(_, r)| *r));
-            // 可能正在被撤销，还没轮到这个请求
-            check.extend(all.next.get(&run).into_iter().flatten());
             if let Some(why) = all.busy(tx, &check)? {
                 return Ok(Err(not_ready(format!("不能删除内容：它所在的运行{why}"))));
             }
             p.add_request(tx, &all, *id)?;
-            for (u, _) in undos {
-                p.add_request(tx, &all, u)?;
-            }
+            let undos: Vec<(i64, i64)> = tx
+                .prepare(&format!(
+                    "SELECT id, run_id FROM records WHERE type = 'request' AND {} = ?1",
+                    int("records", "$.undo_of")
+                ))?
+                .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<DbResult<_>>()?;
+            p.add_undos(tx, &all, &undos)?;
             p.add_runs(tx, &all, &runs)?;
+            // 只知道行为第一次出现在哪次运行，不知道是哪个请求的
+            p.behaviors.insert(run);
             // 计划里有同样的参数
-            p.plans.extend(all.plans.get(&run).map(|(plan, _)| *plan));
+            p.plans.extend(all.plans.get(&run).map(|p| p.id));
             emitted.extend(events_of(tx, "q.id", *id)?);
-            p.event_runs = count_event_runs(&all, &emitted, &p.runs);
         }
         ContentScope::Many { app, before } => {
             let before = before.unwrap_or(i64::MAX);
-            let of_app = |a: &str| app.as_deref().is_none_or(|x| x == a);
-            let all = Runs::load(tx, now)?;
-            for r in all.rows.values() {
-                if r.time >= before || !of_app(&r.app) || p.runs.contains(&r.id) {
-                    continue;
-                }
-                let runs = all.with_next(vec![r.id]);
-                match all.busy(tx, &runs)? {
-                    Some(why) => p.skip(all.label(r.id), why),
-                    None => p.add_runs(tx, &all, &runs)?,
-                }
-            }
-            let mut known = BTreeSet::new();
-            for w in all_wishes(tx)? {
-                known.insert(w.id);
-                let base = w.base.as_ref().map(|b| b.app.as_str());
-                let made = w.result.as_ref().map(|r| r.app.as_str());
-                let its = match app.as_deref() {
-                    None => true,
-                    a => a == base || a == made,
-                };
-                if its
-                    && w.updated < before
-                    && let Some(why) = p.add_wish(tx, &w)?
-                {
-                    p.skip(format!("许愿 {}", w.id), why);
-                }
-            }
-            // 用户的命令。许愿和 agent 会话的跟着它们走，除非没有做成
-            let run_parents: HashSet<i64> = all.rows.values().filter_map(|r| r.parent).collect();
-            let commands: Vec<Named> = tx
-                .prepare(&format!(
-                    "SELECT id, {}, {}, {} FROM records WHERE type = 'command' AND time < ?1",
-                    field("records", "$.command"),
-                    field("records", "$.app"),
-                    field("records", "$.wish"),
-                ))?
-                .query_map([before], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                })?
-                .collect::<DbResult<_>>()?;
-            for (id, name, a, wish) in commands {
-                let mine = match name.as_deref() {
-                    Some("wish") => known.contains(&id),
-                    Some("reply_wish") => wish.is_some_and(|w| known.contains(&w)),
-                    Some("start_agent") => run_parents.contains(&id),
-                    _ => false,
-                };
-                if !mine && (app.is_none() || app == &a) {
-                    p.add_command(tx, id)?;
-                }
-            }
-            if app.is_none() {
-                let events: Vec<i64> = ids(
-                    tx,
-                    "SELECT id FROM records WHERE type = 'event' AND time < ?1",
-                    before,
-                )?;
-                // 它启动的运行没有删的，也不删：两处内容相同
-                p.records.extend(events.into_iter().filter(|e| {
-                    !all.waiting_events.contains(e)
-                        && (all.of_event.get(e).into_iter().flatten()).all(|r| p.runs.contains(r))
-                }));
+            pick_many(tx, &all, &mut p, app.as_deref(), before)?;
+        }
+    }
+    p.event_runs = (emitted.iter())
+        .flat_map(|e| all.of_event.get(e).into_iter().flatten())
+        .filter(|r| !p.runs.contains(r))
+        .count();
+    for r in p.runs.iter().filter_map(|r| all.rows.get(r)) {
+        if let Some(q) = r
+            .parent
+            .filter(|q| r.asked_by.is_some() && !p.records.contains(q))
+        {
+            let gone = format!(
+                "SELECT 1 FROM records WHERE id = ?1 AND {}",
+                has_field("records", "$.erased")
+            );
+            if !tx.prepare_cached(&gone)?.exists([q])? {
+                p.requested += 1;
             }
         }
     }
     Ok(Ok(p))
 }
 
-/// 这些事件启动的、没有包括在内的运行有几次。
-fn count_event_runs(all: &Runs, events: &BTreeSet<i64>, runs: &BTreeSet<i64>) -> usize {
-    (events.iter())
-        .flat_map(|e| all.of_event.get(e).into_iter().flatten())
-        .filter(|r| !runs.contains(r))
-        .count()
+/// 一个应用的（不写是全部）在 `before` 以前开始的。
+fn pick_many(
+    tx: &Transaction,
+    all: &Runs,
+    p: &mut Picked,
+    app: Option<&str>,
+    before: i64,
+) -> DbResult<()> {
+    let of_app = |a: &str| app.is_none_or(|x| x == a);
+    for r in all.rows.values() {
+        if r.time >= before || !of_app(&r.app) || p.runs.contains(&r.id) {
+            continue;
+        }
+        let runs = all.with_next(vec![r.id]);
+        match all.busy(tx, &runs)? {
+            Some(why) => p.skip(all.label(r.id), why),
+            None => p.add_runs(tx, all, &runs)?,
+        }
+    }
+    // 预演的历史已经整条删掉了的计划
+    for (run, plan) in &all.plans {
+        if of_app(&plan.app) && !all.rows.contains_key(run) {
+            match plan.waiting {
+                true => p.skip(format!("{} 的计划 {}", plan.app, plan.id), "还等着你确认"),
+                false => p.plans.push(plan.id),
+            }
+        }
+    }
+    let mut known = BTreeSet::new();
+    for w in all_wishes(tx)? {
+        known.insert(w.id);
+        let base = w.base.as_ref().map(|b| b.app.as_str());
+        let made = w.result.as_ref().map(|r| r.app.as_str());
+        let its = app.is_none() || app == base || app == made;
+        if its
+            && w.updated < before
+            && let Some(why) = p.add_wish(tx, all, &w)?
+        {
+            p.skip(format!("许愿 {}", w.id), why);
+        }
+    }
+    // 说某次运行、某次许愿的命令跟着它们走，除非它们已经不在了
+    for c in all.commands.iter().filter(|c| c.time < before) {
+        let follows = match c.owner {
+            Some(Owner::Run(r)) => all.rows.contains_key(&r),
+            Some(Owner::Wish(w)) => known.contains(&w),
+            None => false,
+        };
+        if !follows && (app.is_none() || app == c.app.as_deref()) {
+            p.add_command(tx, all, c.id)?;
+        }
+    }
+    // 其余的记录：没有启动运行的原因、暂停，和关系已经不在了的
+    let mut stmt = tx.prepare(&format!(
+        "SELECT r.id, r.type, r.run_id, r.parent_id, {},
+           EXISTS(SELECT 1 FROM records p WHERE p.id = r.parent_id)
+         FROM records r WHERE r.time < ?1
+           AND r.type NOT IN ('command', 'content_purged', 'contents_deleted', 'history_deleted')",
+        field("r", "$.app_id")
+    ))?;
+    let mut rows = stmt.query([before])?;
+    while let Some(x) = rows.next()? {
+        let (id, kind): (i64, String) = (x.get(0)?, x.get(1)?);
+        let (run, parent): (Option<i64>, Option<i64>) = (x.get(2)?, x.get(3)?);
+        let its = match (app, run) {
+            (_, Some(r)) => app.is_none() && !all.rows.contains_key(&r),
+            (Some(a), _) => {
+                ["skip", "pause"].contains(&kind.as_str())
+                    && x.get::<_, Option<String>>(4)?.as_deref() == Some(a)
+            }
+            (None, _) => match kind.as_str() {
+                // 它启动的运行没有删的，也不删：两处内容相同
+                "event" => {
+                    !all.waiting_events.contains(&id)
+                        && (all.of_event.get(&id).into_iter().flatten()).all(|r| p.runs.contains(r))
+                }
+                "wish" => !parent.is_some_and(|w| known.contains(&w)),
+                "command_result" => !x.get::<_, bool>(5)?,
+                _ => true,
+            },
+        };
+        if its {
+            p.records.insert(id);
+        }
+    }
+    Ok(())
 }
 
 // ---------- 去掉内容 ----------
@@ -757,109 +951,183 @@ fn only(body: &Value, at: &[&str]) -> Value {
     out
 }
 
-/// 用户的哪些命令带有内容，和要留下的部分。
-fn kept_of_command(name: &str) -> Option<&'static [&'static str]> {
-    Some(match name {
-        "wish" => &["/command", "/app"],
-        "reply_wish" => &["/command", "/wish"],
-        "start_agent" => &["/command", "/agent/allow_commands"],
-        "answer" => &["/command", "/id", "/allow"],
-        "set_settings" => &["/command", "/app"],
-        _ => return None,
-    })
-}
+/// 各种记录删除内容后一定留下的字段（JSON Pointer）。数据库的触发器也按它把关。
+/// **不在这里、也没有在 `kept` 里另外写明的，一律删掉**：新加的记录类型、字段、用户命令，
+/// 忘了写也是安全的。这里只能写不含具体内容的字段（用户写的规则说明除外，它是依据）。
+pub(crate) const KEEP: &[(&str, &[&str])] = &[
+    (
+        "event",
+        &["/type", "/source", "/target", "/depth", "/deliver_to"],
+    ),
+    (
+        "run_start",
+        &[
+            "/app_id",
+            "/app_name",
+            "/app_version",
+            "/actor_id",
+            "/kind",
+            "/depth",
+            "/plan",
+            "/preview_run",
+            "/undo_of_run",
+            "/allow_commands",
+        ],
+    ),
+    ("run_end", &["/status"]),
+    // `capability` 见 `kept`
+    (
+        "request",
+        &[
+            "/app_id",
+            "/app_version",
+            "/actor_id",
+            "/preview",
+            "/undo_of",
+            "/input_recorded",
+        ],
+    ),
+    (
+        "ask",
+        &[
+            "/capability",
+            "/basis/kind",
+            "/basis/rule_id",
+            "/basis/text",
+        ],
+    ),
+    (
+        "decision",
+        &["/allowed", "/basis/kind", "/basis/rule_id", "/basis/text"],
+    ),
+    ("start", &["/capability"]),
+    ("reply", &["/preview", "/reply/error/code"]),
+    ("reconcile", &["/status", "/note", "/reply/error/code"]),
+    ("skip", &["/app_id", "/reason"]),
+    ("pause", &["/app_id", "/reason"]),
+    ("command", &["/command"]),
+    ("command_result", &["/status"]),
+    (
+        "wish",
+        &[
+            "/wish",
+            "/step",
+            "/to",
+            "/bytes",
+            "/sent_app",
+            "/fixing",
+            "/time",
+            "/model",
+            "/cost_usd",
+            "/counted_usd",
+            "/exit_code",
+            "/status",
+            "/app",
+            "/version",
+        ],
+    ),
+    ("content_purged", &["/note", "/count", "/bytes"]),
+    (
+        "contents_deleted",
+        &[
+            "/what",
+            "/runs",
+            "/requests",
+            "/wishes",
+            "/records",
+            "/bytes",
+            "/skipped",
+        ],
+    ),
+    ("history_deleted", &["/before", "/deleted"]),
+];
 
-/// 删除内容后一条记录还留下什么；None 表示这种记录里没有内容。`llm`：是问模型的请求的记录。
-fn kept(r: &Record, llm: bool) -> Option<Value> {
-    let b = &r.body;
-    Some(match r.kind {
-        RecordType::Event => {
-            let system = ["time/main", "manual/main"].contains(&b["source"].as_str()?);
-            let mut v = only(b, &["/type", "/source", "/target", "/depth", "/deliver_to"]);
-            if system {
-                v["payload"] = b["payload"].clone();
+/// 问模型的回复里另外留下的：模型和花费。
+pub(crate) const LLM_USED: &[&str] = &["/model", "/input_tokens", "/output_tokens", "/cost_usd"];
+
+/// 用户命令里可以留下的：说的是谁、开还是关。只留数字和是否，应用要是合格的名字。
+const COMMAND_FIELDS: &[&str] = &[
+    "/version",
+    "/plan",
+    "/run",
+    "/request",
+    "/id",
+    "/wish",
+    "/allow",
+    "/on",
+    "/days",
+    "/max_mb",
+    "/before",
+    "/package/version",
+    "/agent/allow_commands",
+];
+
+/// 删除内容后一条记录还留下什么。`kind` 是记录类型的名字，`llm`：是问模型的请求的记录。
+fn kept(kind: &str, b: &Value, llm: bool) -> Value {
+    let must = KEEP
+        .iter()
+        .find(|(k, _)| *k == kind)
+        .map_or(&[][..], |k| k.1);
+    let mut v = only(b, must);
+    match kind {
+        // 系统发的，里面只有时间和应用
+        "event" if ["time/main", "manual/main"].contains(&b["source"].as_str().unwrap_or("")) => {
+            v["payload"] = b["payload"].clone();
+        }
+        "request" => {
+            // 没有对上能力的请求，名字也是应用随便写的
+            let c = b["capability"].as_str().unwrap_or_default();
+            if b.get("bad_args").is_none() || capability::find(c).is_some() {
+                v["capability"] = b["capability"].clone();
             }
-            v
         }
-        RecordType::RunStart => only(
-            b,
-            &[
-                "/app_id",
-                "/app_name",
-                "/app_version",
-                "/actor_id",
-                "/kind",
-                "/depth",
-                "/plan",
-                "/preview_run",
-                "/undo_of_run",
-                "/allow_commands",
-            ],
-        ),
-        RecordType::RunEnd | RecordType::CommandResult => only(b, &["/status"]),
-        RecordType::Request => only(
-            b,
-            &[
-                "/app_id",
-                "/app_version",
-                "/actor_id",
-                "/capability",
-                "/preview",
-                "/undo_of",
-                "/input_recorded",
-            ],
-        ),
-        RecordType::Ask => only(b, &["/capability", "/basis"]),
-        RecordType::Decision => {
-            let mut v = only(b, &["/allowed", "/basis"]);
-            v["asked"] = (b["asked"].as_array().into_iter().flatten())
-                .map(|a| only(a, &["/capability", "/answer", "/model"]))
-                .collect();
-            v
+        "decision" => {
+            if let Some(asked) = b["asked"].as_array() {
+                v["asked"] = (asked.iter())
+                    .map(|a| only(a, &["/capability", "/answer", "/model"]))
+                    .collect();
+            }
         }
-        RecordType::Start => only(b, &["/capability"]),
-        RecordType::Reply | RecordType::Reconcile => {
-            let mut v = only(b, &["/preview", "/status", "/note", "/reply/error/code"]);
+        "reply" | "reconcile" => {
             if let Some(ok) = b.pointer("/reply/ok") {
-                let used = ["/model", "/input_tokens", "/output_tokens", "/cost_usd"];
-                v["reply"] = json!({"ok": if llm { only(ok, &used) } else { Value::Null }});
+                let used = match llm {
+                    true => only(ok, LLM_USED),
+                    false => Value::Null,
+                };
+                v["reply"]["ok"] = used;
             }
-            v
         }
-        RecordType::Command => only(b, kept_of_command(b["command"].as_str()?)?),
-        RecordType::Wish => only(
-            b,
-            &[
-                "/wish",
-                "/step",
-                "/to",
-                "/bytes",
-                "/sent_app",
-                "/fixing",
-                "/time",
-                "/model",
-                "/cost_usd",
-                "/counted_usd",
-                "/exit_code",
-                "/status",
-                "/app",
-                "/version",
-            ],
-        ),
-        RecordType::Skip
-        | RecordType::Pause
-        | RecordType::ContentPurged
-        | RecordType::ContentsDeleted
-        | RecordType::HistoryDeleted
-        | RecordType::Unreadable => return None,
-    })
+        "command" => {
+            let numbers = only(b, COMMAND_FIELDS);
+            for (k, x) in numbers.as_object().into_iter().flatten() {
+                if !x.is_string() {
+                    v[k] = x.clone();
+                }
+            }
+            for at in ["/app", "/package/id"] {
+                if b.pointer(at).and_then(Value::as_str).is_some_and(is_name) {
+                    let (first, rest) = at[1..].split_once('/').unwrap_or((&at[1..], ""));
+                    match rest {
+                        "" => v[first] = b[first].clone(),
+                        _ => v[first][rest] = b[first][rest].clone(),
+                    }
+                }
+            }
+            if let Some(what) = b.get("what") {
+                v["what"] = what.clone();
+            }
+        }
+        _ => {}
+    }
+    if let Some(o) = v.as_object_mut() {
+        o.retain(|_, x| !x.is_null());
+    }
+    v
 }
 
 /// 一个请求还能不能撤销，要看它的几条记录。
 #[derive(Default)]
 struct Undo {
-    /// 是问模型的
-    llm: bool,
     can: bool,
     done: bool,
     /// 撤销所需的信息还在
@@ -870,54 +1138,47 @@ struct Undo {
 fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsReport> {
     let mut report = ContentsReport {
         event_runs: p.event_runs,
+        requested: p.requested,
         skipped_total: p.skipped.len(),
         skipped: p.skipped.iter().take(MAX_SKIPPED).cloned().collect(),
         ..Default::default()
     };
     let mut hashes: BTreeMap<String, u64> = BTreeMap::new();
     let mut undo: BTreeMap<i64, Undo> = BTreeMap::new();
-    let mut errors = vec![];
-    let mut app_of_run = BTreeMap::new();
     if by.is_some() {
         tx.execute("INSERT INTO flags(name) VALUES('deleting_contents')", [])?;
     }
+    let llm = format!("SELECT {}", is_llm_request("?1"));
     for id in &p.records {
-        let (r, len): (Record, i64) = tx
-            .prepare_cached(&format!(
-                "SELECT {COLUMNS}, LENGTH(CAST(body AS BLOB)) FROM records WHERE id = ?1"
-            ))?
-            .query_row([id], |r| Ok((from_row(r)?, r.get(9)?)))?;
-        if r.erased() {
+        let (r, kind, raw): (Record, String, Option<String>) = tx
+            .prepare_cached(&format!("SELECT {COLUMNS} FROM records WHERE id = ?1"))?
+            .query_row([id], |r| Ok((from_row(r)?, r.get(2)?, r.get(7).ok())))?;
+        note_undo(tx, &r, &mut undo)?;
+        let raw = raw.unwrap_or_default();
+        // 坏的记录也尽量留下该留的
+        let old = match &r.damaged {
+            Some(_) => serde_json::from_str(&raw).unwrap_or(Value::Null),
+            None => r.body.clone(),
+        };
+        if old.get("erased").is_some() {
             continue;
         }
-        note_undo(tx, &r, &mut undo)?;
-        let llm = (r.request_id).is_some_and(|q| undo.get(&q).is_some_and(|u| u.llm));
-        if r.kind == RecordType::RunStart {
-            app_of_run.insert(r.id, r.body["app_id"].as_str().unwrap_or("").to_string());
-        }
-        let mut body = match &r.damaged {
-            Some(_) => json!({}),
-            None => match kept(&r, llm) {
-                Some(b) => b,
-                None => continue,
-            },
+        let llm = match r.request_id {
+            Some(q) if kind == "reply" => tx.prepare_cached(&llm)?.query_row([q], |r| r.get(0))?,
+            _ => false,
         };
+        let mut body = kept(&kind, &old, llm);
         // 运行和请求总要标上，界面靠它说明；别的没有东西可删就不动
         let mark = matches!(r.kind, RecordType::RunStart | RecordType::Request);
-        if !mark && r.refs.is_empty() && r.damaged.is_none() && same(&body, &r.body) {
+        if !mark && r.refs.is_empty() && r.damaged.is_none() && same(&body, &old) {
             continue;
         }
         match r.kind {
             RecordType::RunStart => report.runs += 1,
             RecordType::Request => report.requests += 1,
-            RecordType::RunEnd => {
-                if let (Some(e), Some(run)) = (r.body["error"].as_str(), r.run_id) {
-                    errors.push((run, e.to_string()));
-                }
-            }
             _ => {}
         }
-        let inline = (len as u64).saturating_sub(body.to_string().len() as u64);
+        let inline = (raw.len() as u64).saturating_sub(body.to_string().len() as u64);
         let apart: u64 = r.refs.values().map(|c| c.size).sum();
         report.records += 1;
         report.bytes += inline;
@@ -925,9 +1186,7 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
             hashes.insert(c.hash.clone(), c.size);
         }
         if let Some(by) = by {
-            body["erased"] = json!({"by": by, "bytes": inline + apart});
-            tx.prepare_cached("UPDATE records SET body = ?2, refs = NULL WHERE id = ?1")?
-                .execute(params![id, body.to_string()])?;
+            erase(tx, *id, &mut body, by, inline + apart)?;
         }
     }
     report.bytes += hashes.values().sum::<u64>();
@@ -956,26 +1215,24 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
             )?;
         }
     }
-    let Some(_) = by else { return Ok(report) };
+    if by.is_none() {
+        return Ok(report);
+    }
     tx.execute("DELETE FROM flags", [])?;
     for id in &p.plans {
         tx.execute("DELETE FROM plans WHERE id = ?1", [id])?;
     }
-    // 应用页上“最近一次失败”是同一句话
-    for (run, error) in errors {
-        if let Some(app) = app_of_run.get(&run) {
-            tx.execute(
-                "UPDATE apps SET last_error = ?3 WHERE app = ?1 AND last_error = ?2",
-                params![app, error, format!("（{ERASED}）")],
-            )?;
-        }
+    for run in &p.behaviors {
+        tx.prepare_cached("DELETE FROM seen_behaviors WHERE run_id = ?1")?
+            .execute([run])?;
     }
+    forget_rest(tx)?;
     // 同样的内容只存一份，别的记录还在用的不能删
     if !hashes.is_empty() {
         let mut stmt = tx.prepare("SELECT refs FROM records WHERE refs IS NOT NULL")?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
-            let refs: BTreeMap<String, crate::ledger::ContentRef> =
+            let refs: BTreeMap<String, ContentRef> =
                 serde_json::from_str(&r.get::<_, String>(0)?).unwrap_or_default();
             for c in refs.values() {
                 hashes.remove(&c.hash);
@@ -987,6 +1244,48 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
             .execute([h])?;
     }
     Ok(report)
+}
+
+/// 把一条记录换成只剩 `body` 的，标上是哪条命令删的、删了多少字节。
+fn erase(tx: &Transaction, id: i64, body: &mut Value, by: i64, bytes: u64) -> DbResult<()> {
+    body["erased"] = json!({"by": by, "bytes": bytes});
+    tx.prepare_cached("UPDATE records SET body = ?2, refs = NULL WHERE id = ?1")?
+        .execute(params![id, body.to_string()])?;
+    Ok(())
+}
+
+/// 账本以外跟着历史走的：来处已经不在的“出现过的行为”，和“最近一次失败”里的话。
+pub(crate) fn forget_rest(tx: &Transaction) -> DbResult<()> {
+    tx.execute(
+        "DELETE FROM seen_behaviors WHERE NOT EXISTS(
+           SELECT 1 FROM records WHERE id = seen_behaviors.run_id)",
+        [],
+    )?;
+    let erased = format!("（{ERASED}）");
+    let errors: Vec<(String, String)> = tx
+        .prepare("SELECT app, last_error FROM apps WHERE last_error IS NOT NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<DbResult<_>>()?;
+    for (app, error) in errors.iter().filter(|(_, e)| *e != erased) {
+        // 长的出错信息在账本里是分开存的，按哈希找
+        let hash = crate::builtin::changes::sha256(json!(error).to_string().as_bytes());
+        let still = tx
+            .prepare_cached(&format!(
+                "SELECT 1 FROM records s JOIN records e ON e.run_id = s.id AND e.type = 'run_end'
+                 WHERE s.type = 'run_start' AND {} = ?1
+                   AND ({} = ?2 OR instr(COALESCE(e.refs, ''), ?3) > 0)",
+                field("s", "$.app_id"),
+                field("e", "$.error"),
+            ))?
+            .exists(params![app, error, hash])?;
+        if !still {
+            tx.execute(
+                "UPDATE apps SET last_error = ?2 WHERE app = ?1",
+                params![app, erased],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// `only` 会漏掉的只有 null 和空的，所以比较时不算它们。
@@ -1011,8 +1310,9 @@ fn note_undo(tx: &Transaction, r: &Record, all: &mut BTreeMap<i64, Undo>) -> DbR
     match r.kind {
         RecordType::Request => {
             let c = r.body["capability"].as_str().unwrap_or_default();
-            u.can = capability::find(c).is_some_and(|c| c.undoable && c.effect == Effect::Mutating);
-            u.llm = c == "llm.ask";
+            // 内容已经删了的，本来就不能撤销了
+            u.can = !r.erased()
+                && capability::find(c).is_some_and(|c| c.undoable && c.effect == Effect::Mutating);
             u.is_undo_of = r.body["undo_of"].as_i64();
         }
         RecordType::Start => {

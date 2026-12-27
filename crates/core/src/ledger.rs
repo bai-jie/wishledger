@@ -4,14 +4,21 @@
 //! 记录的 `refs` 列记着 `body` 的哪个位置（JSON Pointer）被拿出去了，那里留 null；
 //! 引用不放在 `body` 里，所以应用的数据写成什么样都不会被当成引用。
 
-use std::{collections::BTreeMap, path::Path, sync::Mutex};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::Path,
+    sync::Mutex,
+};
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::types::{ErrorCode, RequestError, RequestResult};
+use crate::{
+    contents::{KEEP, LLM_USED, forget_rest, waiting_plans},
+    types::{ErrorCode, RequestError, RequestResult},
+};
 
 /// 记录格式的版本，也是整个数据库的（`user_version`）。改了格式就加 1，并决定怎样读旧的；
 /// 目前没有需要保留的旧账本，所以只认这一版，其他的拒绝打开。
@@ -112,7 +119,8 @@ pub struct NewRecord {
     pub parent_id: Option<i64>,
     pub request_id: Option<i64>,
     pub body: Value,
-    /// 多小都与记录分开存的位置（JSON Pointer），这样会按时清理
+    /// 多小都与记录分开存的位置（JSON Pointer），这样会按时清理。
+    /// 它们是因为用户打开了记录开关才多记的，不算进运行和应用的写入量上限
     pub apart: &'static [&'static str],
 }
 
@@ -165,18 +173,6 @@ CREATE INDEX IF NOT EXISTS records_parent ON records(parent_id);
 CREATE INDEX IF NOT EXISTS records_request ON records(request_id);
 CREATE INDEX IF NOT EXISTS records_type ON records(type, id);
 CREATE TABLE IF NOT EXISTS flags(name TEXT PRIMARY KEY);
-DROP TRIGGER IF EXISTS records_no_update;
-CREATE TRIGGER records_no_update BEFORE UPDATE ON records
-  WHEN NOT (EXISTS(SELECT 1 FROM flags WHERE name = 'deleting_contents')
-    AND NEW.id = OLD.id AND NEW.time = OLD.time AND NEW.type = OLD.type
-    AND NEW.format_version = OLD.format_version AND NEW.run_id IS OLD.run_id
-    AND NEW.parent_id IS OLD.parent_id AND NEW.request_id IS OLD.request_id
-    AND NEW.refs IS NULL AND json_type(NEW.body, '$.erased.by') IS 'integer'
-    AND NOT EXISTS(SELECT 1 FROM json_tree(NEW.body) n
-      WHERE n.atom IS NOT NULL AND n.fullkey NOT IN ('$.erased.by', '$.erased.bytes') AND NOT EXISTS(
-        SELECT 1 FROM json_tree(CASE WHEN json_valid(OLD.body) THEN OLD.body ELSE '{}' END) o
-        WHERE o.fullkey = n.fullkey AND o.atom IS n.atom)))
-  BEGIN SELECT RAISE(ABORT, '账本只追加，不能修改'); END;
 CREATE TRIGGER IF NOT EXISTS records_no_delete BEFORE DELETE ON records
   WHEN NOT EXISTS(SELECT 1 FROM flags WHERE name = 'deleting_history')
   BEGIN SELECT RAISE(ABORT, '账本只追加，不能删除'); END;
@@ -211,6 +207,90 @@ CREATE TABLE IF NOT EXISTS timers(
 CREATE TABLE IF NOT EXISTS app_data(
   app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(app, key));
 "#;
+
+/// 不许改记录。例外是用户删除内容（有标志时）：只能去掉东西，不能新增键、改值，
+/// 必须留下的字段（`KEEP`）也要和原来一样；多出的只有 `erased`。
+fn no_update_trigger() -> String {
+    let path = |p: &str| format!("${}", p.replace('/', "."));
+    let must: Vec<_> = (KEEP.iter())
+        .flat_map(|(kind, at)| at.iter().map(move |p| json!([kind, path(p)])))
+        .collect();
+    let used: Vec<_> = (LLM_USED.iter())
+        .map(|p| path(&format!("/reply/ok{p}")))
+        .collect();
+    let llm = is_llm_request("OLD.request_id");
+    format!(
+        r#"
+CREATE TRIGGER IF NOT EXISTS records_no_update BEFORE UPDATE ON records
+  WHEN NOT (EXISTS(SELECT 1 FROM flags WHERE name = 'deleting_contents')
+    AND NEW.id = OLD.id AND NEW.time = OLD.time AND NEW.type = OLD.type
+    AND NEW.format_version = OLD.format_version AND NEW.run_id IS OLD.run_id
+    AND NEW.parent_id IS OLD.parent_id AND NEW.request_id IS OLD.request_id
+    AND NEW.refs IS NULL AND json_valid(NEW.body)
+    AND json_type(NEW.body, '$.erased.by') IS 'integer'
+    AND json_type(NEW.body, '$.erased.bytes') IS 'integer'
+    AND NOT EXISTS(SELECT 1 FROM json_tree(NEW.body) n
+      WHERE n.fullkey NOT IN ('$', '$.erased', '$.erased.by', '$.erased.bytes') AND NOT EXISTS(
+        SELECT 1 FROM json_tree(CASE WHEN json_valid(OLD.body) THEN OLD.body ELSE '{{}}' END) o
+        WHERE o.fullkey = n.fullkey
+          AND (n.type = 'null' OR o.type = n.type AND o.atom IS n.atom)))
+    AND CASE WHEN json_valid(OLD.body) THEN
+      json_type(OLD.body, '$.erased') IS NULL
+      AND NOT EXISTS(SELECT 1 FROM json_each('{must}') k
+        WHERE json_extract(k.value, '$[0]') = OLD.type
+          AND json_extract(OLD.body, json_extract(k.value, '$[1]'))
+            IS NOT json_extract(NEW.body, json_extract(k.value, '$[1]')))
+      AND (OLD.type <> 'request' OR json_type(OLD.body, '$.bad_args') IS NOT NULL
+        OR json_extract(OLD.body, '$.capability') IS json_extract(NEW.body, '$.capability'))
+      AND (json_type(OLD.body, '$.reply.ok') IS NULL) = (json_type(NEW.body, '$.reply.ok') IS NULL)
+      AND (OLD.type <> 'reply' OR NOT {llm} OR NOT EXISTS(SELECT 1 FROM json_each('{used}') k
+        WHERE json_extract(OLD.body, k.value) IS NOT json_extract(NEW.body, k.value)))
+      ELSE 1 END)
+  BEGIN SELECT RAISE(ABORT, '账本只追加，不能修改'); END;"#,
+        must = json!(must),
+        used = json!(used),
+    )
+}
+
+/// SQL 条件：编号为 `id` 的请求是不是问模型的。
+pub(crate) fn is_llm_request(id: &str) -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM records q WHERE q.id = {id} AND q.type = 'request' AND {} = 'llm.ask')",
+        field("q", "$.capability")
+    )
+}
+
+/// SQL 条件：这条 `records` 是还有应用没处理的事件。
+pub(crate) const WAITING_EVENT: &str = "type = 'event' AND CASE WHEN json_valid(body)
+    THEN json_array_length(body, '$.deliver_to') ELSE 1 END > (
+    SELECT COUNT(*) FROM records c WHERE c.parent_id = records.id
+    AND c.type IN ('run_start', 'skip'))";
+
+/// 还用得着、不能清理的内容（哈希）：没结束的运行和引起它们的事件、
+/// 正在被撤销的运行、还没处理的事件里的。
+fn in_use(tx: &Transaction) -> DbResult<HashSet<String>> {
+    let sql = format!(
+        "WITH RECURSIVE open(id, parent, undoing) AS (
+           SELECT s.id, s.parent_id, {} FROM records s WHERE s.type = 'run_start' AND NOT EXISTS(
+             SELECT 1 FROM records e WHERE e.run_id = s.id AND e.type = 'run_end')),
+         used(id) AS (
+           SELECT id FROM open UNION SELECT undoing FROM open WHERE undoing IS NOT NULL UNION
+           SELECT s.id FROM used JOIN records q ON q.run_id = used.id AND q.type = 'request'
+             JOIN records s ON s.parent_id = q.id AND s.type = 'run_start')
+         SELECT refs FROM records WHERE refs IS NOT NULL AND (
+           run_id IN (SELECT id FROM used) OR id IN (SELECT parent FROM open) OR {WAITING_EVENT})",
+        field("s", "$.undo_of_run")
+    );
+    let mut out = HashSet::new();
+    let mut stmt = tx.prepare_cached(&sql)?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let refs: BTreeMap<String, ContentRef> =
+            serde_json::from_str(&r.get::<_, String>(0)?).unwrap_or_default();
+        out.extend(refs.into_values().map(|c| c.hash));
+    }
+    Ok(out)
+}
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -327,10 +407,11 @@ pub fn append(tx: &Transaction, time: i64, r: NewRecord) -> DbResult<i64> {
             parts.push((at.to_string(), v.take().to_string()));
         }
     }
+    let free = parts.len();
     let body = split(body, "", 0, &mut parts).to_string();
     let mut bytes = body.len();
     let mut refs = BTreeMap::new();
-    for (at, text) in parts {
+    for (i, (at, text)) in parts.into_iter().enumerate() {
         let hash = crate::builtin::changes::sha256(text.as_bytes());
         let size = text.len() as u64;
         let known = tx
@@ -341,7 +422,9 @@ pub fn append(tx: &Transaction, time: i64, r: NewRecord) -> DbResult<i64> {
                 "INSERT INTO contents(hash, time, size, data) VALUES(?1, ?2, ?3, ?4)",
             )?
             .execute(params![hash, time, size as i64, text])?;
-            bytes += text.len();
+            if i >= free {
+                bytes += text.len();
+            }
         }
         refs.insert(at, ContentRef { hash, size });
     }
@@ -405,6 +488,7 @@ impl Store {
         )?;
         conn.execute_batch("BEGIN IMMEDIATE")?;
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(&no_update_trigger())?;
         if !known {
             // 这张表是后加的：以前的从历史里补上
             conn.execute(
@@ -501,7 +585,7 @@ impl Store {
         })
     }
 
-    /// 清理过期或超出总量的内容，并记账。返回清理的数量。
+    /// 清理过期或超出总量的内容，并记账。返回清理的数量。进行中的运行用到的留着。
     pub fn purge(&self, now: i64, max_age_ms: i64, max_bytes: i64) -> DbResult<usize> {
         self.tx(|tx| {
             let mut stmt =
@@ -514,26 +598,38 @@ impl Store {
                 "DELETE FROM run_bytes WHERE time < ?1",
                 [now - 7 * 86_400_000],
             )?;
-            let mut total = 0;
-            let mut gone = vec![];
+            let used = in_use(tx)?;
+            // 只累计留下来的：一份放不下，不连累比它旧但放得下的
+            let mut total: i64 = (rows.iter())
+                .filter(|(hash, ..)| used.contains(hash))
+                .map(|(.., size)| size)
+                .sum();
+            let (mut gone, mut bytes) = (0, 0);
             for (hash, time, size) in rows {
-                total += size;
-                if time < now - max_age_ms || total > max_bytes {
+                if used.contains(&hash) {
+                    continue;
+                }
+                if time < now.saturating_sub(max_age_ms) || total.saturating_add(size) > max_bytes {
                     tx.execute("DELETE FROM contents WHERE hash = ?1", [&hash])?;
-                    gone.push(hash);
+                    gone += 1;
+                    bytes += size;
+                } else {
+                    total += size;
                 }
             }
-            if !gone.is_empty() {
+            if gone > 0 {
+                // 不记哈希：短的内容可以靠猜核对出来
                 append(
                     tx,
                     now,
                     NewRecord::new(
                         RecordType::ContentPurged,
-                        json!({"note": "内容已清理，用到它们的操作不能再撤销", "hashes": gone}),
+                        json!({"note": "内容已清理，用到它们的操作不能再撤销",
+                            "count": gone, "bytes": bytes}),
                     ),
                 )?;
             }
-            Ok(gone.len())
+            Ok(gone)
         })
     }
 
@@ -577,6 +673,7 @@ impl Store {
                 |r| r.get(0),
             )?;
             let cut = cut.unwrap_or(i64::MAX).min(open.unwrap_or(i64::MAX));
+            let plans = waiting_plans(tx, now)?;
             tx.execute("INSERT INTO flags(name) VALUES('deleting_history')", [])?;
             let n = tx.execute(
                 "DELETE FROM records WHERE id < ?1 AND time < ?2",
@@ -593,6 +690,15 @@ impl Store {
                    SELECT 1 FROM records WHERE instr(refs, contents.hash) > 0)",
                 [],
             )?;
+            // 等着确认的计划留着，其他的跟着它的预演走
+            for (_, p) in plans.iter().filter(|(_, p)| !p.waiting) {
+                tx.execute(
+                    "DELETE FROM plans WHERE id = ?1 AND NOT EXISTS(
+                       SELECT 1 FROM records WHERE id = json_extract(plans.body, '$.run_id'))",
+                    [p.id],
+                )?;
+            }
+            forget_rest(tx)?;
             append(
                 tx,
                 now,
