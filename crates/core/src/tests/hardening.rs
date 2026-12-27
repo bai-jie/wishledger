@@ -704,6 +704,7 @@ fn page_reads_are_visible_in_merged_entries() {
                 run_id: run,
                 parent_id: None,
                 request_id: request,
+                apart: &[],
             })
             .unwrap()
         };

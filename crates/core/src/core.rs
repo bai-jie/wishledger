@@ -51,8 +51,9 @@ pub struct Limits {
     pub rate_window: Duration,
     /// 连续失败几次后提醒
     pub failures_to_notify: u32,
-    pub content_age: Duration,
-    pub content_bytes: i64,
+    /// 用户没有选过时，内容保留多少天、一共最多多少 MB
+    pub content_days: u32,
+    pub content_mb: u32,
     /// 等用户答复多久，过后拒绝
     pub ask_user_time: Duration,
     /// 等 LLM 答复多久，过后改问用户
@@ -93,8 +94,8 @@ impl Default for Limits {
             runs_per_window: 30,
             rate_window: Duration::from_secs(600),
             failures_to_notify: 3,
-            content_age: Duration::from_secs(30 * 86400),
-            content_bytes: 200 << 20,
+            content_days: 30,
+            content_mb: 200,
             ask_user_time: Duration::from_secs(300),
             ask_llm_time: Duration::from_secs(60),
             model_call_time: Duration::from_secs(180),

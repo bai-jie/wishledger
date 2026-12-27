@@ -189,7 +189,14 @@ impl Core {
         match &handler {
             Ok(_) => {
                 body["args"] = args.clone();
-                capability::shorten_args_for_ledger(capability, &mut body["args"]);
+                if capability == "llm.ask" {
+                    let on = self.records_input(Some(run.app.id())).map_err(internal)?;
+                    if on {
+                        body["input_recorded"] = json!(true);
+                    } else {
+                        capability::shorten_args_for_ledger(capability, &mut body["args"]);
+                    }
+                }
             }
             Err(_) => body["bad_args"] = json!(clip(&args.to_string(), 500)),
         }
@@ -199,11 +206,16 @@ impl Core {
         if run.preview.is_some() {
             body["preview"] = json!(true);
         }
+        let apart: &[&str] = match body["input_recorded"] == true {
+            true => &["/args/instructions", "/args/content"],
+            false => &[],
+        };
         let request_id = self
             .append(
                 NewRecord::new(RecordType::Request, body)
                     .run(run.id)
-                    .parent(run.id),
+                    .parent(run.id)
+                    .apart(apart),
             )
             .map_err(|e| self.stop(run, e))?;
         let step = Step {

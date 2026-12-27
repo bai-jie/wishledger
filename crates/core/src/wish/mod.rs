@@ -143,12 +143,39 @@ pub struct Wish {
     pub error: Option<String>,
     pub started: i64,
     pub updated: i64,
+    /// 说过的话、检查结果等内容已由用户删除
+    #[serde(default)]
+    pub erased: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WishBase {
     pub app: String,
     pub version: u32,
+}
+
+impl Wish {
+    /// 只留下不是内容的：状态、时间、用的模型、花费、做出了哪个应用的哪个版本。
+    pub(crate) fn without_contents(self) -> Self {
+        Self {
+            messages: vec![],
+            calls: (self.calls.into_iter())
+                .map(|c| WishCall {
+                    conversation: None,
+                    problems: vec![],
+                    ..c
+                })
+                .collect(),
+            result: self.result.map(|r| WishResult {
+                examples: vec![],
+                example_changes: vec![],
+                ..r
+            }),
+            error: None,
+            erased: true,
+            ..self
+        }
+    }
 }
 
 /// 许愿之前要告诉用户的。
@@ -160,6 +187,9 @@ pub struct WishNotice {
     pub accepted: bool,
     /// 还不能许愿：没有设置模型，默认的外部命令也没有装
     pub no_model: bool,
+    /// 记录发给模型的完整内容
+    #[serde(default)]
+    pub records_input: bool,
 }
 
 const RUNNING: u8 = 0;
@@ -169,7 +199,7 @@ const INSTALLING: u8 = 2;
 
 /// 进行中的许愿。
 #[derive(Default)]
-pub struct Running(Mutex<HashMap<i64, Arc<AtomicU8>>>);
+pub struct Running(pub(crate) Mutex<HashMap<i64, Arc<AtomicU8>>>);
 
 /// 设置表里记着用户同意过哪个程序。
 const ACCEPTED: &str = "wish_accepted";
@@ -229,6 +259,7 @@ impl Core {
             accepted: accepted.as_ref() == Some(&to),
             to,
             no_model,
+            records_input: self.records_input(None)?,
         })
     }
 
@@ -292,8 +323,11 @@ impl Core {
     fn record_wish(&self, id: i64, step: &str, mut body: Value) -> DbResult<()> {
         body["wish"] = json!(id);
         body["step"] = json!(step);
-        self.append(NewRecord::new(RecordType::Wish, body).parent(id))
-            .map(|_| ())
+        // 发给模型的内容再短也分开存，到时一起清理
+        let r = NewRecord::new(RecordType::Wish, body)
+            .parent(id)
+            .apart(&["/instructions", "/content"]);
+        self.append(r).map(|_| ())
     }
 
     pub fn start_wish(&self, id: i64, text: String, app: Option<String>) -> CommandResult<Wish> {
@@ -317,6 +351,7 @@ impl Core {
             error: None,
             started: now,
             updated: now,
+            erased: false,
         };
         if text.trim().is_empty() {
             return Err(invalid("要写明想要什么"));
@@ -328,6 +363,9 @@ impl Core {
         // 拿着锁，两个答复不会都算数
         let mut running = self.wishes.0.lock().unwrap();
         let w = self.wish(id)?;
+        if w.erased {
+            return Err(not_ready("它的内容已由你删除，接不下去了，请重新许愿"));
+        }
         match w.status {
             WishStatus::Working => return Err(not_ready("正在进行，做完才能再说")),
             WishStatus::Installed => {
@@ -603,12 +641,19 @@ impl Core {
         if text.len() > MAX_PROMPT {
             return Err("应用太大，不能交给 LLM 修改".into());
         }
-        let send = json!({
+        let mut send = json!({
             "to": notice.to,
             "bytes": text.len(),
             "sent_app": w.base,
             "fixing": feedback.is_some(),
         });
+        if notice.records_input {
+            let own = matches!(&chosen, Chosen::Command(c) if !c.command.iter().any(|a| a == prompt::SYSTEM));
+            if !own {
+                send["instructions"] = json!(prompt::SYSTEM);
+            }
+            send["content"] = json!(text);
+        }
         self.record_wish(w.id, "send", send).map_err(db)?;
         let time = self.limits().wish_call_time;
         let config = match chosen {

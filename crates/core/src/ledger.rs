@@ -1,4 +1,6 @@
 //! 账本和其他持久化数据（SQLite）。记录只追加；大块内容放在 `contents` 表，可以单独清理。
+//! 例外只有用户的两种操作：删除历史（整条记录），和删除内容（`contents.rs`，记录还在，
+//! `body` 里只剩不是内容的部分和 `erased` 标记）。都要先插标志，触发器才放行。
 //! 记录的 `refs` 列记着 `body` 的哪个位置（JSON Pointer）被拿出去了，那里留 null；
 //! 引用不放在 `body` 里，所以应用的数据写成什么样都不会被当成引用。
 
@@ -13,6 +15,7 @@ use crate::types::{ErrorCode, RequestError, RequestResult};
 
 /// 记录格式的版本，也是整个数据库的（`user_version`）。改了格式就加 1，并决定怎样读旧的；
 /// 目前没有需要保留的旧账本，所以只认这一版，其他的拒绝打开。
+/// 只多出一张表、一种记录、一个可以没有的字段时不用加。
 pub const FORMAT_VERSION: u32 = 2;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
@@ -44,6 +47,8 @@ pub enum RecordType {
     /// 许愿的一步：发给 LLM、它的输出、检查结果、安装、结束
     Wish,
     ContentPurged,
+    /// 用户删除了一些记录里的内容，记录还在
+    ContentsDeleted,
     HistoryDeleted,
     /// 认不出类型的坏记录，只在读取时出现
     Unreadable,
@@ -82,6 +87,17 @@ pub struct Record {
     pub damaged: Option<String>,
 }
 
+/// 内容被用户删除之后，界面和错误信息里的说法。
+pub const ERASED: &str = "内容已由你删除";
+
+impl Record {
+    /// 内容已由用户删除：`body` 里有 `erased`，写着那条用户命令的编号和删了多少字节。
+    /// `body` 的第一层都是系统写的，应用的数据不会在那里。
+    pub fn erased(&self) -> bool {
+        self.body.get("erased").is_some()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ContentRef {
     pub hash: String,
@@ -96,6 +112,8 @@ pub struct NewRecord {
     pub parent_id: Option<i64>,
     pub request_id: Option<i64>,
     pub body: Value,
+    /// 多小都与记录分开存的位置（JSON Pointer），这样会按时清理
+    pub apart: &'static [&'static str],
 }
 
 impl NewRecord {
@@ -106,7 +124,12 @@ impl NewRecord {
             parent_id: None,
             request_id: None,
             body,
+            apart: &[],
         }
+    }
+    pub fn apart(mut self, at: &'static [&'static str]) -> Self {
+        self.apart = at;
+        self
     }
     pub fn run(mut self, id: i64) -> Self {
         self.run_id = Some(id);
@@ -142,7 +165,17 @@ CREATE INDEX IF NOT EXISTS records_parent ON records(parent_id);
 CREATE INDEX IF NOT EXISTS records_request ON records(request_id);
 CREATE INDEX IF NOT EXISTS records_type ON records(type, id);
 CREATE TABLE IF NOT EXISTS flags(name TEXT PRIMARY KEY);
-CREATE TRIGGER IF NOT EXISTS records_no_update BEFORE UPDATE ON records
+DROP TRIGGER IF EXISTS records_no_update;
+CREATE TRIGGER records_no_update BEFORE UPDATE ON records
+  WHEN NOT (EXISTS(SELECT 1 FROM flags WHERE name = 'deleting_contents')
+    AND NEW.id = OLD.id AND NEW.time = OLD.time AND NEW.type = OLD.type
+    AND NEW.format_version = OLD.format_version AND NEW.run_id IS OLD.run_id
+    AND NEW.parent_id IS OLD.parent_id AND NEW.request_id IS OLD.request_id
+    AND NEW.refs IS NULL AND json_type(NEW.body, '$.erased.by') IS 'integer'
+    AND NOT EXISTS(SELECT 1 FROM json_tree(NEW.body) n
+      WHERE n.atom IS NOT NULL AND n.fullkey NOT IN ('$.erased.by', '$.erased.bytes') AND NOT EXISTS(
+        SELECT 1 FROM json_tree(CASE WHEN json_valid(OLD.body) THEN OLD.body ELSE '{}' END) o
+        WHERE o.fullkey = n.fullkey AND o.atom IS n.atom)))
   BEGIN SELECT RAISE(ABORT, '账本只追加，不能修改'); END;
 CREATE TRIGGER IF NOT EXISTS records_no_delete BEFORE DELETE ON records
   WHEN NOT EXISTS(SELECT 1 FROM flags WHERE name = 'deleting_history')
@@ -184,7 +217,7 @@ pub struct Store {
 }
 
 /// 坏的记录也返回，只是没有内容：一条坏记录不能让整个历史看不了。
-fn from_row(r: &Row) -> DbResult<Record> {
+pub(crate) fn from_row(r: &Row) -> DbResult<Record> {
     let kind: String = r.get(2)?;
     let format_version = r.get(3)?;
     let parse = || -> Result<(RecordType, Value, BTreeMap<String, ContentRef>), String> {
@@ -223,7 +256,8 @@ fn from_row(r: &Row) -> DbResult<Record> {
     })
 }
 
-const COLUMNS: &str = "id, time, type, format_version, run_id, parent_id, request_id, body, refs";
+pub(crate) const COLUMNS: &str =
+    "id, time, type, format_version, run_id, parent_id, request_id, body, refs";
 
 /// SQL 里取记录 `table` 的 `body` 中的一项；坏记录得到 NULL，不会让查询失败。
 pub fn field(table: &str, path: &str) -> String {
@@ -287,7 +321,13 @@ pub fn append(tx: &Transaction, time: i64, r: NewRecord) -> DbResult<i64> {
     let app = (r.kind == RecordType::RunStart)
         .then(|| r.body["app_id"].as_str().unwrap_or_default().to_string());
     let mut parts = vec![];
-    let body = split(r.body, "", 0, &mut parts).to_string();
+    let mut body = r.body;
+    for at in r.apart {
+        if let Some(v) = body.pointer_mut(at).filter(|v| !v.is_null()) {
+            parts.push((at.to_string(), v.take().to_string()));
+        }
+    }
+    let body = split(body, "", 0, &mut parts).to_string();
     let mut bytes = body.len();
     let mut refs = BTreeMap::new();
     for (at, text) in parts {
@@ -342,6 +382,8 @@ impl Store {
         // “开始”记录必须先落盘再执行
         conn.pragma_update(None, "synchronous", "FULL")?;
         conn.pragma_update(None, "fullfsync", "ON")?;
+        // 删掉的内容用 0 盖住，不留在文件里
+        conn.pragma_update(None, "secure_delete", "ON")?;
         let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         let used: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'records')",
@@ -407,12 +449,16 @@ impl Store {
         Ok(self.records("id = ?1", [id])?.pop())
     }
 
-    /// `body` 里 `at`（JSON Pointer，空表示全部）那一项的完整内容；已清理的报错。
+    /// `body` 里 `at`（JSON Pointer，空表示全部）那一项的完整内容；已清理或删除的报错。
     pub fn resolve(&self, r: &Record, at: &str) -> RequestResult {
         if let Some(e) = &r.damaged {
             return Err(RequestError::failed(format!("记录已损坏：{e}")));
         }
-        let mut v = r.body.pointer(at).cloned().unwrap_or_default();
+        let v = r.body.pointer(at).cloned();
+        if v.is_none() && r.erased() {
+            return Err(RequestError::new(ErrorCode::NotFound, ERASED));
+        }
+        let mut v = v.unwrap_or_default();
         for (p, c) in &r.refs {
             let Some(rest) = p
                 .strip_prefix(at)
@@ -488,6 +534,29 @@ impl Store {
                 )?;
             }
             Ok(gone.len())
+        })
+    }
+
+    /// 把 WAL 里的写回数据库并清空它：删掉的内容在里面还有旧的一份。
+    pub fn checkpoint(&self) -> DbResult<()> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+        if busy != 0 {
+            eprintln!("账本正忙，刚删除的内容稍后才会从磁盘上抹掉");
+        }
+        Ok(())
+    }
+
+    /// 分开存的内容：几份、多少字节；以及整个账本文件的大小。
+    pub fn size(&self) -> DbResult<(u64, u64, u64)> {
+        self.tx(|tx| {
+            tx.query_row(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0),
+                   (SELECT page_count FROM pragma_page_count) * (SELECT page_size FROM pragma_page_size)
+                 FROM contents",
+                [],
+                |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64, r.get::<_, i64>(2)? as u64)),
+            )
         })
     }
 

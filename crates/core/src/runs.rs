@@ -485,7 +485,8 @@ impl Core {
                 }
             }
         }
-        self.purge()
+        self.purge()?;
+        Ok(())
     }
 
     /// 上次退出时还在等答复的请求作废。
@@ -573,15 +574,5 @@ impl Core {
                 json!({"status": "unknown", "note": "核对不出是否已执行"})
             }
         }
-    }
-
-    pub fn purge(&self) -> DbResult<()> {
-        let l = self.limits();
-        self.store.purge(
-            self.now(),
-            l.content_age.as_millis() as i64,
-            l.content_bytes,
-        )?;
-        Ok(())
     }
 }

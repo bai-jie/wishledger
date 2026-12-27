@@ -1,6 +1,7 @@
 //! 命令行界面：把参数变成 `Command`，再把 `Response` 显示出来。
 
 mod agent;
+mod contents;
 mod models;
 mod prompt;
 mod proxy;
@@ -135,7 +136,12 @@ enum Sub {
         #[arg(long)]
         contents: bool,
     },
-    /// 删除多少天之前的历史（不能恢复）
+    /// 内容：保留多久、现在占多少、要不要记发给模型的、删除内容但留下记录
+    Contents {
+        #[command(subcommand)]
+        action: Option<contents::ContentsAction>,
+    },
+    /// 删除多少天之前的历史，连记录一起（不能恢复）
     DeleteHistory {
         #[arg(long)]
         days: u32,
@@ -722,6 +728,11 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Versions { app } => Command::Versions { app },
         Sub::Rollback { app, version } => Command::Rollback { app, version },
         Sub::Export { contents } => return export(&c, contents),
+        Sub::Contents { action: None } => Command::Storage {},
+        Sub::Contents { action: Some(a) } => match contents::command(&c, a, now, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
         Sub::DeleteHistory { days } => Command::DeleteHistory {
             before: now - i64::from(days) * 86_400_000,
         },

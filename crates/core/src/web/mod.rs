@@ -228,6 +228,12 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Rollback { .. }
         | Problems {}
         | Records { .. }
+        | Storage {}
+        | SetContentRetention { .. }
+        | SetRecordInput { .. }
+        | WishCalls { .. }
+        | CheckDeleteContents { .. }
+        | DeleteContents { .. }
         | DeleteHistory { .. } => Ok(()),
         SetLlmConfig { what, config } => match config {
             Some(c) if !is_default_but_model(*what, c) => Err(invalid(

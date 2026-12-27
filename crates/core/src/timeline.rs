@@ -11,7 +11,7 @@ use crate::{
     approver::Asked,
     capability::{self, Effect},
     core::Core,
-    ledger::{DbResult, Record, RecordType, field, has_field},
+    ledger::{DbResult, ERASED, Record, RecordType, field, has_field},
     runs::{RunKind, RunStatus},
     text::clip,
 };
@@ -55,6 +55,15 @@ pub struct Operation {
     /// 太大没有放进来的部分，如 "args"、"reply.diff"；导出账本时可以看到
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub omitted: Vec<String>,
+    /// 按你设的时间或总量清理掉了的部分，写法同上
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub purged: Vec<String>,
+    /// 问模型时，有没有记录发给它的完整内容；没有记录时 `args` 里只有大小和校验和
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_recorded: Option<bool>,
+    /// 参数、回复等内容已由用户删除
+    #[serde(default)]
+    pub erased: bool,
     /// 可以撤销，且还没撤销
     pub undoable: bool,
     /// 由哪个请求撤销了
@@ -130,6 +139,9 @@ pub struct TimelineEntry {
     pub undone: usize,
     /// 合并了几次没有变化的运行
     pub merged: usize,
+    /// 内容已由用户删除
+    #[serde(default)]
+    pub erased: bool,
     /// 读取网页的次数，含合并进来的运行
     #[serde(default)]
     pub net_reads: usize,
@@ -215,6 +227,7 @@ impl Core {
         let mut ops: Vec<_> = ops.into_values().collect();
         for o in &mut ops {
             o.undoable = o.changes()
+                && !o.erased
                 && o.undone_by.is_none()
                 && o.undo_of.is_none()
                 && capability::find(&o.capability).is_some_and(|c| c.undoable);
@@ -255,7 +268,7 @@ impl Core {
         let body = &start.body;
         // 分开存的也取回来，已清理的就说已清理
         let part = |at: &str| -> Option<Value> {
-            let e = end.as_ref()?;
+            let e = end.as_ref().filter(|e| !e.erased())?;
             let v = self.store.resolve(e, at);
             Some(v.unwrap_or_else(|e| format!("（{}）", e.message).into())).filter(|v| !v.is_null())
         };
@@ -305,6 +318,7 @@ impl Core {
             undoable: ops.iter().filter(|o| o.undoable).count(),
             undone: ops.iter().filter(|o| o.undone_by.is_some()).count(),
             merged: 1,
+            erased: start.erased(),
             net_reads: urls.len(),
             urls,
             in_progress: end.is_none(),
@@ -361,7 +375,12 @@ impl Core {
                 // 同一个应用两次有内容的运行之间，没有变化的合成一行
                 let last = out.iter().rposition(|o| o.app_id == e.app_id);
                 match last {
-                    Some(i) if quiet && is_quiet(&out[i]) && out[i].urls == e.urls => {
+                    Some(i)
+                        if quiet
+                            && is_quiet(&out[i])
+                            && out[i].urls == e.urls
+                            && out[i].erased == e.erased =>
+                    {
                         out[i].merged += 1;
                         out[i].net_reads += e.net_reads;
                     }
@@ -408,6 +427,7 @@ impl Core {
             Some(p) if p.kind == RecordType::Request => {
                 format!("{} 的请求", p.body["app_id"].as_str().unwrap_or("?"))
             }
+            Some(_) if start.body["kind"] == "agent" && start.erased() => "用户启动 agent".into(),
             Some(_) if start.body["kind"] == "agent" => format!(
                 "用户启动 agent；工作目录 {}；对话 {}",
                 start.body["workdir"].as_str().unwrap_or("?"),
@@ -471,6 +491,7 @@ fn notice(r: &Record) -> TimelineEntry {
         undoable: 0,
         undone: 0,
         merged: 1,
+        erased: false,
         net_reads: 0,
         urls: vec![],
         in_progress: false,
@@ -527,11 +548,13 @@ impl Core {
     fn collect(&self, ops: &mut BTreeMap<i64, Operation>, r: Record, room: &mut u64) {
         let id = r.request_id.unwrap_or_default();
         if r.kind == RecordType::Request {
-            let b = &r.body;
+            let (b, omitted, purged) = self.fetch(&r, room);
+            let erased = r.erased();
             let capability = text(&b["capability"]).unwrap_or_default();
             let bad = b["bad_args"].as_str();
             let summary = match (&r.damaged, bad) {
                 (Some(_), _) => "记录已损坏，读不出内容".into(),
+                _ if erased => ERASED.into(),
                 (_, Some(a)) => format!("{capability} {a}"),
                 _ => format!("{capability} {}", clip(&b["args"].to_string(), 500)),
             };
@@ -551,7 +574,11 @@ impl Core {
                     asked: vec![],
                     error: None,
                     reply: None,
-                    omitted: r.refs.keys().map(|k| dotted(k)).collect(),
+                    omitted,
+                    purged,
+                    input_recorded: (b["capability"] == "llm.ask")
+                        .then(|| b["input_recorded"] == true),
+                    erased,
                     undoable: false,
                     undone_by: None,
                     undo_of: b["undo_of"].as_i64(),
@@ -615,22 +642,31 @@ impl Core {
         }
     }
 
-    /// 取出回复；分开存的部分，太大或放不下的只列出名字。
     fn take_reply(&self, o: &mut Operation, r: &Record, room: &mut u64) {
+        let (body, omitted, purged) = self.fetch(r, room);
+        o.omitted.extend(omitted);
+        o.purged.extend(purged);
+        o.reply = body["reply"].get("ok").cloned();
+    }
+
+    /// 记录的全文。分开存的部分，太大或放不下的、已经清理的只列出名字。
+    fn fetch(&self, r: &Record, room: &mut u64) -> (Value, Vec<String>, Vec<String>) {
         let mut body = r.body.clone();
+        let (mut omitted, mut purged) = (vec![], vec![]);
         for (at, c) in &r.refs {
-            if c.size <= DETAIL_PART
-                && c.size <= *room
-                && let Ok(v) = self.store.resolve(r, at)
-                && let Some(slot) = body.pointer_mut(at)
-            {
-                *slot = v;
-                *room -= c.size;
-            } else {
-                o.omitted.push(dotted(at));
+            if c.size > DETAIL_PART || c.size > *room {
+                omitted.push(dotted(at));
+                continue;
+            }
+            match (self.store.resolve(r, at), body.pointer_mut(at)) {
+                (Ok(v), Some(slot)) => {
+                    *slot = v;
+                    *room -= c.size;
+                }
+                _ => purged.push(dotted(at)),
             }
         }
-        o.reply = body["reply"].get("ok").cloned();
+        (body, omitted, purged)
     }
 }
 
