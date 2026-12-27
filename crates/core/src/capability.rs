@@ -719,17 +719,35 @@ fn validators(name: &str) -> Option<&'static Validators> {
 }
 
 pub fn check_schema(v: &jsonschema::Validator, value: &Value, what: &str) -> RequestResult<()> {
-    v.validate(value).map_err(|e| {
-        let at = e.instance_path().to_string();
-        let at = if at.is_empty() {
-            String::new()
-        } else {
-            format!("（{at}）")
-        };
-        // 不带上值本身：可能很大
-        let e = e.masked();
-        RequestError::new(ErrorCode::InvalidArgs, format!("{what}不符合格式{at}：{e}"))
-    })
+    v.validate(value)
+        .map_err(|e| RequestError::new(ErrorCode::InvalidArgs, describe(&e, what)))
+}
+
+fn describe(e: &jsonschema::ValidationError, what: &str) -> String {
+    let at = e.instance_path().to_string();
+    let at = if at.is_empty() {
+        String::new()
+    } else {
+        format!("（{at}）")
+    };
+    // 不带上值本身：可能很大
+    format!("{what}不符合格式{at}：{}", e.masked())
+}
+
+/// 一个请求和它的回复里全部不符合格式的地方，每样最多 10 处。
+pub fn format_problems(name: &str, args: &Value, reply: Option<&Value>) -> Vec<String> {
+    let Some(v) = validators(name) else {
+        return vec![];
+    };
+    let find = |v: &jsonschema::Validator, value: &Value, what: &str| {
+        v.iter_errors(value)
+            .take(10)
+            .map(|e| format!("{name}：{}", describe(&e, what)))
+            .collect::<Vec<_>>()
+    };
+    let mut out = find(&v.request, args, "请求的参数");
+    out.extend(reply.into_iter().flat_map(|r| find(&v.reply, r, "回复")));
+    out
 }
 
 pub fn check_request(name: &str, args: &Value) -> RequestResult<()> {

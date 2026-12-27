@@ -611,7 +611,7 @@ fn hostile_source_only_hurts_the_checker() {
             "{r:?}"
         );
     }
-    for s in ["tidy-downloads", "page-watch"] {
+    for s in ["tidy-downloads", "page-watch", "page-digest"] {
         let r = e.install(sample(s));
         assert!(r.unused_permissions.is_empty());
     }
@@ -742,4 +742,23 @@ fn a_reply_right_after_the_end_can_be_cancelled() {
     f.e.sys().wait_idle();
     assert!(start.elapsed() < Duration::from_secs(4));
     assert_eq!(f.get(id).status, WishStatus::Cancelled);
+}
+
+#[test]
+fn a_reason_in_the_wrong_place_is_reported() {
+    let e = Env::with(|o| o.check_types = true);
+    let check = |body: &str| {
+        let p = package("now", 1, json!({}), &actor(body));
+        e.run(Command::Check { package: p.into() })
+    };
+    for (body, ok) in [
+        ("await time.now();", true),
+        ("await time.now({}, { reason: '看时间' });", true),
+        ("await time.now({ reason: '看时间' });", false),
+    ] {
+        let Response::Checked(c) = check(body) else {
+            panic!()
+        };
+        assert_eq!(c.problems.is_empty(), ok, "{body}：{:?}", c.problems);
+    }
 }

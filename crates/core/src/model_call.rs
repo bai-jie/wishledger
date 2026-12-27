@@ -35,7 +35,9 @@ pub struct Question<'a> {
     pub untrusted: bool,
     /// 要求按这个 JSON Schema 回答
     pub schema: Option<&'a Value>,
-    /// 格式不对时让它改一次，还不对就算失败；为 false 则照样返回，由调用方处理
+    /// 要求对方按格式输出（`response_format`），不对时让它改一次，还不对就算失败。
+    /// 为 false 则只写在提示词里，照样返回，由调用方处理：内容长、嵌套深时，
+    /// 有的服务强制格式反而会输出乱码（2026-12 用 DeepSeek V4.1 Flash 实测）
     pub fix: bool,
     pub timeout: Duration,
 }
@@ -260,7 +262,9 @@ fn first_body(c: &ModelConfig, q: &Question) -> Value {
     };
     let mut body = json!({"model": c.model, "messages": messages});
     c.params.write(&mut body);
-    if let Some(s) = q.schema {
+    if let Some(s) = q.schema
+        && q.fix
+    {
         body["response_format"] = json!({
             "type": "json_schema",
             "json_schema": {"name": "reply", "schema": s}
@@ -337,6 +341,9 @@ fn converse(e: &Endpoint, c: &ModelConfig, q: &Question) -> (RequestResult<Answe
             return (Err(fail(ErrorCode::Failed, m)), cost);
         }
         fixed = true;
+        // 也可能正是强制格式弄乱的
+        let object = body.as_object_mut().expect("刚建的对象");
+        object.shift_remove("response_format");
         let m = body["messages"].as_array_mut().expect("刚建的数组");
         m.push(json!({"role": "assistant", "content": a.text}));
         m.push(json!({"role": "user", "content": format!(

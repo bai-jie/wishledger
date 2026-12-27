@@ -131,7 +131,7 @@ fn declarations(context: &str) -> String {
          // 没有文件、网络、时钟（Date.now、new Date()）、随机数（Math.random）、定时器和模块加载。\n\
          // 请求失败时抛出 RequestError；每个请求都要 await。\n\n\
          type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };\n\n\
-         interface RequestOptions {\n  /** 为什么要做这个操作，写进账本给用户看 */\n  reason?: string;\n}\n\n",
+         /** 没有参数：什么都不写，或写 {} */\ntype NoArgs = Record<string, never>;\n\n         interface RequestOptions {\n  /** 为什么要做这个操作，写进账本给用户看 */\n  reason?: string;\n}\n\n",
     );
     let _ = writeln!(
         out,
@@ -147,7 +147,7 @@ fn declarations(context: &str) -> String {
                 .as_object()
                 .is_none_or(|p| p.is_empty())
             {
-                "args?: {}".to_string()
+                "args?: NoArgs".to_string()
             } else {
                 format!("args: {}", ts(&request, indent))
             };
@@ -168,7 +168,7 @@ fn declarations(context: &str) -> String {
                         .as_object()
                         .is_none_or(|p| p.is_empty());
                     let args = if none {
-                        "args?: {}".into()
+                        "args?: NoArgs".into()
                     } else {
                         format!("args: {}", ts(&request, 1))
                     };
@@ -218,7 +218,8 @@ fn declarations(context: &str) -> String {
          * 处理事件时可以返回一句话，说明做了什么。 */\n\
          type Actor = (message: Message, context: Context) => Promise<unknown>;\n",
     );
-    out
+    // 格式由应用自己写，用时要断言成对应的类型；从 JsonValue 不能直接断言
+    out.replace("    json?: JsonValue;", "    json?: unknown;")
 }
 
 pub fn json_schema() -> Value {

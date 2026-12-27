@@ -1,0 +1,200 @@
+[
+  {
+    "name": "新内容：总结后通知",
+    "settings": {
+      "url": "https://example.com/news"
+    },
+    "requests": [
+      {
+        "capability": "net.get",
+        "args": {
+          "url": "https://example.com/news"
+        },
+        "reply": {
+          "ok": {
+            "status": 200,
+            "url": "https://example.com/news",
+            "content_type": "text/html",
+            "body": "<h1>公告</h1><p>周六停水</p><script>x()</script>"
+          }
+        }
+      },
+      {
+        "capability": "state.get",
+        "args": {
+          "key": "last"
+        },
+        "reply": {
+          "ok": {
+            "value": null
+          }
+        }
+      },
+      {
+        "capability": "llm.ask",
+        "args": {
+          "use": "summarize",
+          "instructions": "用中文把网页内容总结成最多三句话。",
+          "content": "公告 周六停水",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "sentences": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "maxItems": 3
+              }
+            },
+            "required": [
+              "sentences"
+            ]
+          }
+        },
+        "reply": {
+          "ok": {
+            "text": "{\"sentences\":[\"周六会停水。\"]}",
+            "json": {
+              "sentences": [
+                "周六会停水。"
+              ]
+            },
+            "model": "某个模型",
+            "input_tokens": 50,
+            "output_tokens": 10,
+            "cost_usd": 0.0001
+          }
+        }
+      },
+      {
+        "capability": "notify",
+        "args": {
+          "title": "网页总结",
+          "body": "周六会停水。"
+        },
+        "reply": {
+          "ok": {
+            "delivered": true
+          }
+        }
+      },
+      {
+        "capability": "state.set",
+        "args": {
+          "key": "last",
+          "value": {
+            "url": "https://example.com/news",
+            "focus": "",
+            "text": "公告 周六停水"
+          }
+        },
+        "reply": {
+          "ok": {}
+        }
+      }
+    ]
+  },
+  {
+    "name": "内容没变：不再问模型",
+    "settings": {
+      "url": "https://example.com/news"
+    },
+    "requests": [
+      {
+        "capability": "net.get",
+        "args": {
+          "url": "https://example.com/news"
+        },
+        "reply": {
+          "ok": {
+            "status": 200,
+            "url": "https://example.com/news",
+            "content_type": "text/html",
+            "body": "<h1>公告</h1> <p>周六停水</p>"
+          }
+        }
+      },
+      {
+        "capability": "state.get",
+        "args": {
+          "key": "last"
+        },
+        "reply": {
+          "ok": {
+            "value": {
+              "url": "https://example.com/news",
+              "focus": "",
+              "text": "公告 周六停水"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "还没有设置模型：说明原因",
+    "settings": {
+      "url": "https://example.com/news"
+    },
+    "fails_with": "还没有设置模型",
+    "requests": [
+      {
+        "capability": "net.get",
+        "args": {
+          "url": "https://example.com/news"
+        },
+        "reply": {
+          "ok": {
+            "status": 200,
+            "url": "https://example.com/news",
+            "content_type": "text/html",
+            "body": "<h1>公告</h1><p>周六停水</p>"
+          }
+        }
+      },
+      {
+        "capability": "state.get",
+        "args": {
+          "key": "last"
+        },
+        "reply": {
+          "ok": {
+            "value": null
+          }
+        }
+      },
+      {
+        "capability": "llm.ask",
+        "args": {
+          "use": "summarize",
+          "instructions": "用中文把网页内容总结成最多三句话。",
+          "content": "公告 周六停水",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "sentences": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "maxItems": 3
+              }
+            },
+            "required": [
+              "sentences"
+            ]
+          }
+        },
+        "reply": {
+          "error": {
+            "code": "unavailable",
+            "message": "还没有设置模型"
+          }
+        }
+      }
+    ]
+  }
+]
