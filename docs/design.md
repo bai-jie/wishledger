@@ -1,6 +1,6 @@
 # 第一版设计（草稿，2026-12-24；实现后更新到 2026-12-25）
 
-用词见 [glossary.md](glossary.md)，具体的 actor 和能力见 [capabilities.md](capabilities.md)。里程碑 1、2、3、5 已实现，4 做了网页界面；没做的见 [status.md](status.md)，实现时代你做的决定见 [decisions.md](decisions.md)。
+用词见 [glossary.md](glossary.md)，具体的 actor 和能力见 [capabilities.md](capabilities.md)。里程碑 1、2、3、5、6 已实现，4 做了网页界面；没做的见 [status.md](status.md)，实现时代你做的决定见 [decisions.md](decisions.md)。
 
 ## 1. 目标
 

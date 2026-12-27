@@ -160,16 +160,20 @@ fn samples() -> Vec<Package> {
             )
         };
     }
-    [sample!("tidy-downloads"), sample!("page-watch")]
-        .into_iter()
-        .filter_map(|(manifest, source, examples)| {
-            Some(Package {
-                manifest: serde_json::from_str(manifest).ok()?,
-                sources: [("main".to_string(), source.to_string())].into(),
-                examples: serde_json::from_str(examples).ok()?,
-            })
+    [
+        sample!("tidy-downloads"),
+        sample!("page-watch"),
+        sample!("page-digest"),
+    ]
+    .into_iter()
+    .filter_map(|(manifest, source, examples)| {
+        Some(Package {
+            manifest: serde_json::from_str(manifest).ok()?,
+            sources: [("main".to_string(), source.to_string())].into(),
+            examples: serde_json::from_str(examples).ok()?,
         })
-        .collect()
+    })
+    .collect()
 }
 
 fn invalid(m: impl Into<String>) -> CommandError {

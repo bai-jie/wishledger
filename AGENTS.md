@@ -8,9 +8,9 @@
 5. `docs/capabilities.md`：具体的 actor、能力和事件类型
 6. `docs/status.md`：还没实现的部分；`docs/decisions.md`：代用户做的决定
 
-## 现状（2026-12-25）
+## 现状（2026-12-27）
 
-- 里程碑 1、2、3、5 已实现，4 做了网页界面（都在 Linux 上）。构建、测试、代码结构见 `README.md`。
+- 里程碑 1、2、3、5、6 已实现，4 做了网页界面（都在 Linux 上）。构建、测试、代码结构见 `README.md`。
 - 下一步：里程碑 4 剩下的（Mac 外壳、系统通知、菜单栏，要在 Mac 上做），见 `docs/status.md`。
 - 界面显示任何字段都要转义，约定见 `command.rs` 开头；网页里只用 `dom.js` 的 `h`、`u`、`exact`、`block` 放文字，不用 `innerHTML`、内联脚本和样式。新增 `Command` 要在 `web/mod.rs` 的白名单里表态。改界面后跑 `tests/ui/run.py` 并看截图。数据的上限在 `core.rs` 的 `Limits` 和 `bounds.rs`。改账本格式要加 `ledger.rs` 的 `FORMAT_VERSION`（只多一张表不用）。在沙箱外启动程序要经过 `llm.rs` 的 `find_program`，不执行 agent 用过的工作目录里的。
 - 加用户操作：`crates/core/src/command.rs` 和 `system.rs`。加能力：`capability.rs` 和 `builtin/`。帮手程序：`helper.rs`。沙箱：`sandbox/`（`mod.rs` 可信的一侧，`child.rs` 子进程里，`engine.rs` 运行 WASM）；WASM 里的 JS 引擎在 `crates/engine`，改了要运行那里的 `build.sh`。密钥库：`secrets.rs`，值只能经 `Core::credential` 取，不能进回复、错误信息、账本。模型：`models.rs`（模型服务、模型配置、用途）、`model_call.rs`（发请求），能力 `llm.ask` 在 `builtin/llm.rs`。审批：`approver.rs`（查规则）、`asking.rs`（询问和待批准）、`llm.rs`（含外部命令）。许愿：`wish/mod.rs`，提示词在 `wish/prompt.rs`（改了要用真实模型重跑一批许愿，看一次写对的比例）。类型检查：`checker/`（`mod.rs` 可信的一侧，`child.rs` 子进程里，用 tsrs；不要用系统接口和线程，以后可能编译成 WASM）。网页界面：`web/`（`http.rs` 收发，`mod.rs` 登录和白名单，`assets/` 前端）。agent：`agent.rs`、`mcp.rs`、`os_sandbox/`、`builtin/cmd.rs`、`builtin/changes.rs`（比较和写回）、`builtin/snapshot.rs`、`builtin/repository.rs`（识别 git 仓库），启动 claude 在 `crates/cli/src/agent.rs`。

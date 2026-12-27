@@ -4,7 +4,7 @@
 
 - 所有对外操作都经过 broker：送审批、记账，再转交给实现该能力的 actor 执行
 - 先做 macOS，之后做 Android
-- 现状：命令行和网页界面（里程碑 1、2、3、5，以及 4 的网页部分）可以试用，只在 Linux 上验证过；没做的见 [docs/status.md](docs/status.md)
+- 现状：命令行和网页界面（里程碑 1、2、3、5、6，以及 4 的网页部分）可以试用，只在 Linux 上验证过；没做的见 [docs/status.md](docs/status.md)
 
 ## 试用
 

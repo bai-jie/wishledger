@@ -3,7 +3,7 @@
 import { run } from "/api.js";
 import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, thenGo, toast, u } from "/dom.js";
 import { example, source } from "/apps.js";
-import { permission, tag, time } from "/words.js";
+import { money, permission, tag, time } from "/words.js";
 
 const statuses = {
   working: ["正在做", "new"],
@@ -166,7 +166,7 @@ function result(w, review) {
 
 function calls(w) {
   if (w.calls.length === 0) return null;
-  const cost = w.cost_usd > 0 ? `，共 ${w.cost_usd.toFixed(2)} 美元` : "";
+  const cost = w.cost_usd > 0 ? `，共${money(w.cost_usd)}` : "";
   return h("details", {}, h("summary", {}, `写了 ${w.calls.length} 次${cost}`),
     h("ol", { class: "plain" }, w.calls.map((c) => h("li", {}, time(c.time), " ", u(c.model ?? "未知模型"),
       c.problems.length ? [`：检查出 ${c.problems.length} 个问题`, block(c.problems.join("\n"), { max: 20 })] : "：没有问题"))));

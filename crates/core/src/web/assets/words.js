@@ -16,6 +16,9 @@ export function time(ms) {
     same ? `今天 ${clock}` : `${year}${day} ${clock}`);
 }
 
+/** 花费；便宜的模型一次常常不到 0.001 美元，不要显示成 0。 */
+export const money = (n) => (n > 0 && n < 0.001 ? "不到 0.001 美元" : `约 ${Number(n.toFixed(3))} 美元`);
+
 export const capabilities = {
   "fs.list": "查看文件夹里的文件",
   "fs.move": "移动文件",

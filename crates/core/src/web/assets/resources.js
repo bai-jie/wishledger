@@ -2,7 +2,7 @@
 
 import { ApiError, run } from "/api.js";
 import { action, button, confirm, empty, exact, field, fill, h, message, named, thenGo, toast, u } from "/dom.js";
-import { tag } from "/words.js";
+import { money, tag } from "/words.js";
 
 const COMMAND = "command";
 const page = (path, query) => `#/resources${path ? `/${path}` : ""}${query ? `?${new URLSearchParams(query)}` : ""}`;
@@ -63,7 +63,6 @@ const title = (data, id) => {
   if (id === COMMAND) return "外部命令";
   return data.configs.find((c) => c.id === id)?.title ?? "还没有模型";
 };
-const money = (n) => (n > 0 && n < 0.001 ? "不到 0.001 美元" : `约 ${Number(n.toFixed(3))} 美元`);
 const host = (url) => {
   try {
     return new URL(url.trim()).host;
