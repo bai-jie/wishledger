@@ -310,6 +310,14 @@ impl System {
                 c.remove_model_service(&id)?;
                 Response::Done
             }
+            Command::SetModelPrice {
+                service,
+                model,
+                price,
+            } => {
+                c.set_model_price(&service, &model, price)?;
+                Response::Done
+            }
             Command::SetModelConfig { id, config } => {
                 let (id, notice) = c.set_model_config(id, config)?;
                 Response::ModelConfig { id, notice }
@@ -980,7 +988,7 @@ impl Core {
             answer: clip(&r.text, 500),
             model: r.model,
             ms: start.elapsed().as_millis() as u64,
-            cost_usd: r.cost_usd,
+            cost: r.cost,
         })
     }
 

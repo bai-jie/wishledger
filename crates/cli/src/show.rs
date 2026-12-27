@@ -608,8 +608,8 @@ pub fn wish(w: &Wish) -> String {
     for (i, c) in w.calls.iter().enumerate() {
         let model = esc(c.model.as_deref().unwrap_or("未知模型"));
         let _ = write!(out, "\n第 {} 次写（{model}", i + 1);
-        if let Some(c) = c.cost_usd {
-            let _ = write!(out, "，{c:.3} 美元");
+        if let Some(c) = &c.cost {
+            let _ = write!(out, "，{}", crate::models::cost(c, "估算"));
         }
         out.push('）');
         if !c.problems.is_empty() {

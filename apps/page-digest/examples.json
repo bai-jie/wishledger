@@ -64,7 +64,7 @@
             "model": "某个模型",
             "input_tokens": 50,
             "output_tokens": 10,
-            "cost_usd": 0.0001
+            "cost": {"amount": 0.0001, "unit": "美元", "estimated": false}
           }
         }
       },

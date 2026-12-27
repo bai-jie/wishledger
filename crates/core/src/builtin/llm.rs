@@ -100,7 +100,7 @@ impl BuiltinActor for LlmActor {
             model: r.model,
             input_tokens: r.input_tokens,
             output_tokens: r.output_tokens,
-            cost_usd: r.cost_usd,
+            cost: r.cost,
         }))
     }
 }

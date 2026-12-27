@@ -119,8 +119,12 @@ class Model(http.server.BaseHTTPRequestHandler):
         q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.allowed():
             text = f"我是 {q['model']}，强度 {q.get('reasoning_effort', '没说')}<b>粗</b>"
+            usage = {"prompt_tokens": 100, "completion_tokens": 10}
+            # 有的服务不报告花费
+            if q["model"] != "fake/smart":
+                usage["cost"] = 0.0123
             self.reply(200, {"id": "g1", "model": q["model"], "choices": [{"message": {"content": text}, "finish_reason": "stop"}],
-                             "usage": {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.0123}})
+                             "usage": usage})
 
     def log_message(self, *a):
         pass

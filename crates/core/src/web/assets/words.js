@@ -16,8 +16,11 @@ export function time(ms) {
     same ? `今天 ${clock}` : `${year}${day} ${clock}`);
 }
 
-/** 花费；便宜的模型一次常常不到 0.001 美元，不要显示成 0。 */
-export const money = (n) => (n > 0 && n < 0.001 ? "不到 0.001 美元" : `约 ${Number(n.toFixed(3))} 美元`);
+/** 花费，带单位；便宜的模型一次常常不到 0.001 美元，不要显示成 0。 */
+export const money = (c, mark = "估算") => [
+  c.amount > 0 && c.amount < 0.001 ? "不到 0.001 " : `约 ${Number(c.amount.toFixed(3))} `, u(c.unit), c.estimated && `（${mark}）`];
+/** 几次的总数，每种单位一项：不同单位不能相加。 */
+export const total = (costs) => costs.map((c, i) => [i > 0 && "、", money(c, "含估算")]);
 
 export const capabilities = {
   "fs.list": "查看文件夹里的文件",

@@ -21,7 +21,7 @@ use crate::{
     ledger::Record,
     llm::{LlmConfig, LlmUse},
     manifest::{Config, Manifest, Package, SettingSpec},
-    models::{ListedModel, ModelConfig, ModelService, ModelsInfo, ServiceInfo},
+    models::{Cost, ListedModel, ModelConfig, ModelService, ModelsInfo, Price, ServiceInfo},
     review::PermissionReview,
     secrets::{SecretInfo, SecretValue},
     timeline::{RunDetail, TimelineEntry},
@@ -144,6 +144,14 @@ pub enum Command {
     },
     RemoveModelService {
         id: String,
+    },
+    /// 填一个模型的单价，对方不报告花费时用来估算；不写 `price` 就是去掉
+    SetModelPrice {
+        service: String,
+        /// 模型在模型服务里的名字
+        model: String,
+        #[serde(default)]
+        price: Option<Price>,
     },
     /// 新建模型配置（不写 `id`），或修改已有的：所有用它的用途都会变
     SetModelConfig {
@@ -317,6 +325,7 @@ impl Command {
                 | SetSecret { .. }
                 | SetModelService { .. }
                 | RemoveModelService { .. }
+                | SetModelPrice { .. }
                 | SetModelConfig { .. }
                 | RemoveModelConfig { .. }
                 | SetModelUse { .. }
@@ -460,7 +469,8 @@ pub struct ModelTried {
     pub answer: String,
     pub model: String,
     pub ms: u64,
-    pub cost_usd: Option<f64>,
+    /// 不知道时为空
+    pub cost: Option<Cost>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

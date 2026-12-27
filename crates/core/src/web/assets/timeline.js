@@ -5,7 +5,7 @@ import {
   action, block, button, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, message, named, u,
 } from "/dom.js";
 import { skipped } from "/apps.js";
-import { asked, basis, capability, flags, operationStatus, status, tag, time } from "/words.js";
+import { asked, basis, capability, flags, money, operationStatus, status, tag, time } from "/words.js";
 
 const kinds = { plan: "执行计划", undo: "撤销" };
 const MAX = 500;
@@ -176,6 +176,7 @@ function operation(o, e, undo) {
       o.basis && fact("依据", basis(o.basis)),
       o.asked.map((a) => fact("询问", asked(a))),
       o.reason && fact("它说的原因", u(o.reason)),
+      o.capability === "llm.ask" && o.reply && fact("花费", r.cost ? money(r.cost) : "不知道"),
       r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
       r.stopped && fact("被中止", u(r.stopped))),
     changes(r),

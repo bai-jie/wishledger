@@ -7,7 +7,8 @@ use serde_json::{Map, Value};
 use wishledger_core::{
     command::{Command, ModelTried, Response},
     models::{
-        COMMAND, ConfigInfo, ListedModel, ModelConfig, ModelParams, ModelsInfo, ServiceInfo, Usage,
+        COMMAND, ConfigInfo, Cost, ListedModel, ModelConfig, ModelParams, ModelsInfo, Price,
+        ServiceInfo, USD, Usage,
     },
     secrets::SecretValue,
 };
@@ -44,20 +45,38 @@ pub enum ModelAction {
         /// 不用密钥，如本机的模型
         #[arg(long)]
         no_key: bool,
-        /// 24 小时内最多花多少美元
+        /// 花费单位。接口只报数字，不报单位，以这里填的为准
+        #[arg(long, default_value = USD)]
+        unit: String,
+        /// 24 小时内最多花多少，单位是 --unit
         #[arg(long, default_value_t = 1.0)]
         daily_cost: f64,
         /// 24 小时内最多请求几次
         #[arg(long, default_value_t = 1000)]
         daily_calls: u32,
     },
-    /// 修改模型服务的花费和次数上限
+    /// 修改模型服务的花费单位、花费和次数上限
     Limit {
         service: String,
+        /// 换了单位，填过的单价要重新填；以前花的仍按原来的单位统计
+        #[arg(long)]
+        unit: Option<String>,
         #[arg(long)]
         daily_cost: Option<f64>,
         #[arg(long)]
         daily_calls: Option<u32>,
+    },
+    /// 填一个模型的单价（每百万词元多少，单位是模型服务的花费单位）：
+    /// 对方不报告花费时用来估算。不写价格就是去掉
+    Price {
+        service: String,
+        /// 模型在模型服务里的名字
+        model: String,
+        /// 输入
+        #[arg(requires = "output")]
+        input: Option<f64>,
+        /// 输出，含思考
+        output: Option<f64>,
     },
     /// 删除模型服务
     RemoveService { service: String },
@@ -132,6 +151,7 @@ impl ModelAction {
                 title,
                 secret,
                 no_key,
+                unit,
                 daily_cost,
                 daily_calls,
             } => {
@@ -145,21 +165,31 @@ impl ModelAction {
                         title,
                         base_url: url,
                         secret,
-                        daily_cost_usd: daily_cost,
+                        unit,
+                        daily_cost,
                         daily_calls,
+                        prices: Default::default(),
                     },
                     key,
                 }
             }
             Self::Limit {
                 service,
+                unit,
                 daily_cost,
                 daily_calls,
             } => {
                 let all = info(c)?.services;
                 let old = all.into_iter().find(|s| s.id == service);
                 let mut s = old.ok_or("没有这个模型服务")?.service;
-                s.daily_cost_usd = daily_cost.unwrap_or(s.daily_cost_usd);
+                if let Some(unit) = unit {
+                    // 只换单位，上限的数字多半就不对了
+                    if daily_cost.is_none() {
+                        return Err("换单位时要写上新的 --daily-cost".into());
+                    }
+                    s.unit = unit;
+                }
+                s.daily_cost = daily_cost.unwrap_or(s.daily_cost);
                 s.daily_calls = daily_calls.unwrap_or(s.daily_calls);
                 Command::SetModelService {
                     id: Some(service),
@@ -167,6 +197,16 @@ impl ModelAction {
                     key: None,
                 }
             }
+            Self::Price {
+                service,
+                model,
+                input,
+                output,
+            } => Command::SetModelPrice {
+                service,
+                model,
+                price: (input.zip(output)).map(|(input, output)| Price { input, output }),
+            },
             Self::RemoveService { service } => Command::RemoveModelService { id: service },
             Self::List { service, .. } => Command::ListModels { service },
             Self::Add {
@@ -226,15 +266,27 @@ impl ModelAction {
     }
 }
 
+/// `mark`：有估算时怎么说明。
+pub fn cost(c: &Cost, mark: &str) -> String {
+    let amount = match c.amount {
+        a if a > 0.0 && a < 0.001 => "不到 0.001".into(),
+        a => format!("约 {a:.3}"),
+    };
+    let mark = match c.estimated {
+        true => format!("（{mark}）"),
+        false => String::new(),
+    };
+    format!("{amount} {}{mark}", esc(&c.unit))
+}
+
 fn usage(u: &Usage) -> String {
     if u.calls == 0 {
         return String::new();
     }
-    let cost = match u.cost_usd {
-        c if c > 0.0 && c < 0.001 => "不到 0.001".into(),
-        c => format!("约 {c:.3}"),
-    };
-    let mut out = format!("；24 小时内 {} 次，{cost} 美元", u.calls);
+    let mut out = format!("；24 小时内 {} 次", u.calls);
+    for c in &u.costs {
+        let _ = write!(out, "，{}", cost(c, "含估算"));
+    }
     if u.unknown_cost > 0 {
         let _ = write!(out, "（{} 次不知道花费）", u.unknown_cost);
     }
@@ -256,11 +308,22 @@ pub fn service(s: &ServiceInfo) -> String {
     }
     let _ = write!(
         out,
-        "；24 小时内最多 {} 美元、{} 次{}",
-        s.service.daily_cost_usd,
+        "；24 小时内最多 {} {}、{} 次{}",
+        s.service.daily_cost,
+        esc(&s.service.unit),
         s.service.daily_calls,
         usage(&s.usage)
     );
+    for (model, p) in &s.service.prices {
+        let _ = write!(
+            out,
+            "\n  单价（每百万词元）：{} 输入 {}、输出 {} {}",
+            esc(model),
+            p.input,
+            p.output,
+            esc(&s.service.unit)
+        );
+    }
     if let Some(p) = &s.problem {
         let _ = write!(out, "\n  用不了：{}", esc(p));
     }
@@ -324,8 +387,12 @@ pub fn all(m: &ModelsInfo) -> String {
 
 pub fn listed(m: &ListedModel) -> String {
     let mut out = esc(&m.id);
-    if let Some((i, o)) = m.price {
-        let _ = write!(out, "  每百万词元 输入 {i:.3}、输出 {o:.3} 美元");
+    if let Some(p) = m.price {
+        let _ = write!(
+            out,
+            "  每百万词元 输入 {:.3}、输出 {:.3}",
+            p.input, p.output
+        );
     }
     if let Some(e) = m.efforts.as_ref().filter(|e| !e.is_empty()) {
         let _ = write!(out, "；思考强度 {}", esc(&e.join("、")));
@@ -334,10 +401,7 @@ pub fn listed(m: &ListedModel) -> String {
 }
 
 pub fn tried(t: &ModelTried) -> String {
-    let cost = match t.cost_usd {
-        Some(c) => format!("{c:.6} 美元"),
-        None => "花费不明".into(),
-    };
+    let cost = (t.cost.as_ref()).map_or("花费不明".into(), |c| cost(c, "估算"));
     let seconds = t.ms as f64 / 1000.0;
     format!(
         "能用。{}，{seconds:.1} 秒，{cost}\n它说：{}",

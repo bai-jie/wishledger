@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{collections::HashMap, sync::OnceLock};
 
-use crate::types::{ErrorCode, RequestError, RequestResult};
+use crate::{
+    models::Cost,
+    types::{ErrorCode, RequestError, RequestResult},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
@@ -309,8 +312,8 @@ types! {
         input_tokens: u64,
         /// 输出的词元数，含思考
         output_tokens: u64,
-        /// 花费（美元）；对方没有报告时为 null
-        cost_usd: Option<f64>,
+        /// 花费；不知道时为 null
+        cost: Option<Cost>,
     }
     StateGetArgs {
         /// 键

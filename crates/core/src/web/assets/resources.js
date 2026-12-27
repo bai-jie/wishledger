@@ -2,7 +2,7 @@
 
 import { ApiError, run } from "/api.js";
 import { action, button, confirm, empty, exact, field, fill, h, message, named, thenGo, toast, u } from "/dom.js";
-import { money, tag } from "/words.js";
+import { money, tag, total } from "/words.js";
 
 const COMMAND = "command";
 const page = (path, query) => `#/resources${path ? `/${path}` : ""}${query ? `?${new URLSearchParams(query)}` : ""}`;
@@ -53,9 +53,16 @@ function summary(data) {
   }
   const d = data.configs.find((c) => c.id === of(data, "default")?.config);
   const calls = data.services.reduce((n, s) => n + s.usage.calls, 0);
-  const cost = data.services.reduce((n, s) => n + s.usage.cost_usd, 0);
+  const costs = [];
+  for (const c of data.services.flatMap((s) => s.usage.costs)) {
+    const same = costs.find((x) => x.unit === c.unit);
+    if (same) {
+      same.amount += c.amount;
+      same.estimated ||= c.estimated;
+    } else costs.push({ ...c });
+  }
   return [d ? ["没有单独选的都用 ", u(d.title, "name"), "。"] : "还没有选默认用哪套。",
-    calls ? `24 小时内一共问了 ${calls} 次，花了${money(cost)}。` : "24 小时内没有用过。"];
+    calls ? [`24 小时内一共问了 ${calls} 次`, costs.length > 0 && ["，花了", total(costs)], "。"] : "24 小时内没有用过。"];
 }
 
 const of = (data, key) => data.uses.find((x) => x.key === key);
@@ -71,10 +78,11 @@ const host = (url) => {
   }
 };
 
-function usage(x) {
+/** `priced`：不知道花费时，去哪里填单价。 */
+function usage(x, priced) {
   if (x.calls === 0) return "24 小时内没有用过";
-  return [`24 小时内 ${x.calls} 次，${money(x.cost_usd)}`,
-    x.unknown_cost > 0 && `（${x.unknown_cost} 次不知道花费）`,
+  return [`24 小时内 ${x.calls} 次`, x.costs.length > 0 && ["，", total(x.costs)],
+    x.unknown_cost > 0 && [`（${x.unknown_cost} 次不知道花费`, priced && ["，", h("a", { href: priced }, "填单价")], "）"],
     x.failed > 0 && h("span", { class: "error-text" }, `，失败 ${x.failed} 次`)];
 }
 
@@ -121,7 +129,7 @@ const outcome = (id) => {
   const t = tried.get(id);
   return t && h("div", { class: "says", role: "status" },
     h("p", {}, h("strong", {}, "能用。"), u(t.model), `，${(t.ms / 1000).toFixed(1)} 秒，`,
-      t.cost_usd === null ? "花费不明" : money(t.cost_usd)),
+      t.cost ? money(t.cost) : "花费不明"),
     h("p", {}, "它说：", u(t.answer)));
 };
 
@@ -220,7 +228,7 @@ function configs(data, redraw) {
           p.temperature !== undefined && `temperature ${p.temperature}`, p.top_p !== undefined && `top_p ${p.top_p}`,
           ...Object.entries(p.other ?? {}).map(([k, v]) => u(`${k} ${JSON.stringify(v)}`)),
         ].filter(Boolean).map((x, i) => [i > 0 && "，", x])),
-        h("p", { class: "meta" }, h("span", {}, used.length ? ["用在：", titles(used)] : "没有用到"), h("span", {}, usage(c.usage))),
+        h("p", { class: "meta" }, h("span", {}, used.length ? ["用在：", titles(used)] : "没有用到"), h("span", {}, usage(c.usage, !service?.prices?.[c.model] && page(`config/${c.id}`)))),
         c.id !== fresh && outcome(c.id)),
       h("div", { class: "buttons" }, tryButton(c, redraw, {}),
         h("a", { class: "button", href: page(`config/${c.id}`), "aria-label": `修改${c.title}` }, "修改"),
@@ -286,7 +294,7 @@ function configForm({ data, old, use, first, done }) {
   const service = h("select", { name: "service", onchange: () => fetchModels() },
     data.services.map((s) => h("option", { value: s.id }, `${s.title}${s.local ? "（本机或本地网络）" : ""}`)));
   if (old) service.value = old.service;
-  const picker = modelPicker(old?.model ?? "", () => drawParams());
+  const picker = modelPicker(old?.model ?? "", () => drawParams(), () => data.services.find((s) => s.id === service.value)?.unit ?? "");
   const name = input("title", { value: old && old.title !== old.model ? old.title : "", maxlength: "60", placeholder: "如：快速、仔细" });
 
   let level = old?.params.effort ?? "";
@@ -298,8 +306,11 @@ function configForm({ data, old, use, first, done }) {
   other.value = Object.entries(old?.params.other ?? {})
     .map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n");
 
+  const prices = priceInputs(() => data.services.find((s) => s.id === service.value), picker);
+
   function drawParams() {
     const m = picker.found();
+    prices.draw();
     const can = !m?.params || m.params.some((x) => x.startsWith("reasoning"));
     fill(levels);
     // 换到不能选思考强度的模型：之前选的也去掉
@@ -355,6 +366,7 @@ function configForm({ data, old, use, first, done }) {
     }
     const extra = others(other.value);
     if (Object.keys(extra).length) params.other = extra;
+    const price = prices.value();
     const only = old && scope.value;
     let label = name.value.trim();
     // 另存的一套不要和原来的同名
@@ -367,6 +379,7 @@ function configForm({ data, old, use, first, done }) {
     const affected = only ? shared.filter((x) => x.key === only) : shared;
     if (affected.length > 0 && before?.local && !target.local
       && !(await askCloud(affected, place(target)))) return;
+    if (price !== undefined) await run("set_model_price", { service: service.value, model, price });
     const r = await run("set_model_config", { id: only ? null : old?.id ?? null, config });
     if (only) await run("set_model_use", { use: only, config: r.id });
     tried.delete(r.id);
@@ -381,6 +394,7 @@ function configForm({ data, old, use, first, done }) {
         h("a", { href: page(`service/${data.services[0].id}`) }, "改接口或密钥")),
     picker.node, levels,
     field("名称（可以不填）", name, "不填就用模型的名字。"),
+    prices.node,
     h("details", {}, h("summary", {}, "更多参数"),
       h("div", { class: "more" },
         h("p", { class: "hint" }, "一般不用改。", known),
@@ -391,6 +405,43 @@ function configForm({ data, old, use, first, done }) {
       field("这次改给谁用", scope, "只给一个地方改时，会另存一套，原来的不变。")),
     h("div", { class: "buttons" }, action(first ? "用这个模型" : "保存", save, { class: "primary", type: "submit" }),
       !first && h("a", { href: page() }, "取消")));
+}
+
+/** 模型的单价：填过的、模型列表里给的，或空着。改了哪个模型的，只对那个模型起作用。 */
+function priceInputs(service, picker) {
+  const box = (name) => input(name, { inputmode: "decimal", oninput: () => { touched = true; say(); } });
+  const [from, to] = [box("price_input"), box("price_output")];
+  const note = h("span", {});
+  const about = h("p", { class: "hint" });
+  let shown;
+  let touched = false;
+  const saved = () => service()?.prices?.[picker.value()];
+  const say = () => fill(note, from.value || to.value
+    ? [`输入 ${from.value || "？"}，输出 ${to.value || "？"} `, u(service()?.unit ?? ""), !touched && !saved() && "（模型列表里的）"] : "没有填");
+  return {
+    node: h("details", {}, h("summary", {}, "单价：", note),
+      h("div", { class: "more" }, about, h("div", { class: "pair" }, field("输入", from), field("输出（含思考）", to)))),
+    draw() {
+      const now = JSON.stringify([service()?.id, picker.value()]);
+      // 模型列表到了以后还能补上
+      if (now === shown && (touched || from.value || to.value)) return;
+      if (now !== shown) touched = false;
+      shown = now;
+      const p = saved() ?? picker.found()?.price;
+      for (const [i, n] of [[from, p?.input], [to, p?.output]]) i.value = n === undefined ? "" : String(Number(n.toFixed(6)));
+      fill(about, "每百万词元多少（", u(service()?.unit ?? ""), "），两项都填或都不填。对方不报告花费时用来估算；报告了就用它报的。同一个模型的配置共用一个单价。");
+      say();
+    },
+    /** 要存的；没有变时是 undefined，去掉是 null。 */
+    value() {
+      const texts = [from.value.trim(), to.value.trim()];
+      const old = saved();
+      if (texts.every((t) => !t)) return old ? null : undefined;
+      const [a, b] = texts.map(Number);
+      if (texts.some((t) => !t) || !Number.isFinite(a) || !Number.isFinite(b)) throw invalid("单价的输入和输出都要填数字，或都空着");
+      return old?.input === a && old?.output === b ? undefined : { input: a, output: b };
+    },
+  };
 }
 
 /** 每行“名字=值”；值能当 JSON 看懂就是 JSON，否则是文字。和命令行的 --param 相同。 */
@@ -410,21 +461,21 @@ function others(text) {
 }
 
 /** 可以筛选的模型列表；拿不到列表时就是一个输入框。 */
-function modelPicker(initial, changed) {
+function modelPicker(initial, changed, unit) {
   const MAX = 60;
   let models = [];
   let note = null;
   const box = input("model", { value: initial, placeholder: "写几个字筛选，如 deepseek", oninput: () => draw() });
   const below = h("div", { class: "models" });
   const found = () => models.find((m) => m.id === box.value.trim());
-  const price = (m) => m.price && h("span", { class: "price" }, `输入 ${Number(m.price[0].toFixed(3))}，输出 ${Number(m.price[1].toFixed(3))}`);
+  const price = (m) => m.price && h("span", { class: "price" }, `输入 ${Number(m.price.input.toFixed(3))}，输出 ${Number(m.price.output.toFixed(3))}`);
   function draw() {
     changed();
     const m = found();
     if (note) return fill(below, h("p", { class: "hint", role: "status" }, note));
     if (m) {
       return fill(below, h("p", { class: "hint" }, m.name && [u(m.name), "。"],
-        m.price && [price(m), " 美元（每百万词元）。"], " ",
+        m.price && [price(m), " ", u(unit()), "（每百万词元）。"], " ",
         button("换一个模型", () => {
           box.value = "";
           draw();
@@ -436,7 +487,7 @@ function modelPicker(initial, changed) {
     fill(below,
       h("p", { class: "hint", role: "status" }, match.length === 0
         ? "列表里没有。名字确定没错的话，也可以直接用。"
-        : `${match.length} 个模型，价格是每百万词元多少美元。${match.length > MAX ? `只列出前 ${MAX} 个，多写几个字缩小范围。` : ""}`),
+        : [`${match.length} 个模型，价格是每百万词元多少`, u(unit()), "。", match.length > MAX && `只列出前 ${MAX} 个，多写几个字缩小范围。`]),
       match.length > 0 && h("ul", { class: "rows model-list", "aria-label": "模型" }, match.slice(0, MAX).map((x) =>
         h("li", {}, button([u(x.id), price(x)], () => {
           box.value = x.id;
@@ -474,7 +525,7 @@ function services(data, redraw) {
       h("strong", {}, u(s.title)), s.problem && [" ", tag(["用不了", "bad"])],
       h("p", {}, exact(s.base_url), s.local && " 在本机或本地网络"),
       h("p", { class: "meta" }, h("span", {}, usage(s.usage)),
-        h("span", {}, `上限 ${s.daily_cost_usd} 美元、${s.daily_calls} 次`),
+        h("span", {}, `上限 ${s.daily_cost} `, u(s.unit), `、${s.daily_calls} 次`),
         h("span", {}, s.secret ? ["密钥：", u(s.secret)] : "不用密钥"))),
     h("div", { class: "buttons" },
       h("a", { class: "button", href: page(`service/${s.id}`), "aria-label": `修改${s.title}` }, "修改"),
@@ -515,36 +566,50 @@ function serviceForm({ data, old, done }) {
   });
   const key = keyInput(old, data.secrets, () => host(url.value));
   const name = input("title", { value: old?.title ?? "", maxlength: "100" });
-  const cost = input("daily_cost", { value: old?.daily_cost_usd ?? 1, inputmode: "decimal" });
+  const DOLLAR = "美元";
+  const other = h("p", { class: "hint", role: "status" });
+  const unit = input("unit", { value: old?.unit ?? DOLLAR, maxlength: "20", list: "units", oninput: () => warn() });
+  const warn = () => fill(other, unit.value.trim() !== DOLLAR
+    && "许愿“一次花到 1 美元就停”的限制管不到别的单位：只限制写几次，和这里的上限。");
+  warn();
+  const cost = input("daily_cost", { value: old?.daily_cost ?? 1, inputmode: "decimal" });
   const calls = input("daily_calls", { value: old?.daily_calls ?? 1000, inputmode: "numeric" });
   const save = async () => {
     if (!url.value.trim()) throw invalid("先填接口地址");
-    const [daily_cost_usd, daily_calls] = [Number(cost.value), Number(calls.value)];
-    if (!cost.value.trim() || !Number.isFinite(daily_cost_usd)) throw invalid("最多花多少要填数字");
+    const [daily_cost, daily_calls] = [Number(cost.value), Number(calls.value)];
+    if (!cost.value.trim() || !Number.isFinite(daily_cost)) throw invalid("最多花多少要填数字");
     if (!Number.isInteger(daily_calls)) throw invalid("最多请求几次要填整数");
     const chosen = key.choice();
     if (old?.local && remote(url.value)) {
       const mine = data.configs.filter((c) => c.service === old.id).map((c) => c.id);
       if (!(await askCloud(data.uses.filter((x) => mine.includes(x.config)), u(host(url.value))))) return;
     }
+    const priced = Object.keys(old?.prices ?? {}).length;
+    if (priced > 0 && unit.value.trim() !== old.unit && !(await confirm({
+      title: "换花费单位？",
+      body: h("p", {}, `按“${old.unit}”填过的单价（${priced} 个模型）会去掉，要重新填。以前花的仍按原来的单位统计。`), ok: "换单位",
+    }))) return;
     // 名称还是原来的网站时，跟着新的地址变
     const same = old && name.value.trim() === host(old.base_url);
     await run("set_model_service", {
       id: old?.id ?? null, key: chosen.key,
-      service: { title: same ? "" : name.value.trim(), base_url: url.value.trim(), secret: chosen.secret, daily_cost_usd, daily_calls },
+      service: { title: same ? "" : name.value.trim(), base_url: url.value.trim(), secret: chosen.secret, unit: unit.value.trim(), daily_cost, daily_calls },
     });
     key.clear();
     toast("保存了");
     await done();
   };
-  const limits = h("div", { class: "pair" },
-    field("24 小时内最多花（美元）", cost, "按对方报告的花费算；它不报告时只有次数管用。"),
-    field("24 小时内最多请求（次）", calls));
+  const limits = h("div", { class: "more" },
+    field("花费单位", unit, "接口只报数字，不报单位，以你填的为准。不同单位分开统计，不换算。"),
+    h("datalist", { id: "units" }, [DOLLAR, "人民币", "积分"].map((x) => h("option", { value: x }))), other,
+    h("div", { class: "pair" },
+      field("24 小时内最多花（按上面的单位）", cost, "对方报告多少算多少；它不报告时按单价估算，没有单价就只有次数管用。"),
+      field("24 小时内最多请求（次）", calls)));
   return h("form", { onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
     field("接口地址", url, "兼容 OpenAI 格式的，在服务商的文档里找。本机的模型如 http://localhost:11434/v1。"),
     key.node,
     field("名称（可以不填）", name, "不填就用网站。"),
-    old ? limits : h("details", {}, h("summary", {}, "花费上限：24 小时内 1 美元、1000 次"), limits),
+    old ? limits : h("details", {}, h("summary", {}, "花费单位和上限：24 小时内 1 美元、1000 次"), limits),
     h("div", { class: "buttons" }, action(old || data.services.length ? "保存" : "下一步", save, { class: "primary", type: "submit" }),
       (old || data.services.length > 0) && h("a", { href: page() }, "取消")));
 }
