@@ -22,6 +22,7 @@ use crate::{
     llm::{LlmConfig, LlmUse},
     manifest::{Config, Manifest, Package, SettingSpec},
     review::PermissionReview,
+    secrets::{SecretInfo, SecretValue},
     timeline::{RunDetail, TimelineEntry},
     types::Reply,
     wish::{Wish, WishNotice},
@@ -110,6 +111,24 @@ pub enum Command {
     },
     RemoveRule {
         id: i64,
+    },
+    /// 密钥库里有哪些密钥，不含值
+    Secrets {},
+    /// 新建密钥（不写 `id`），或修改已有的
+    SetSecret {
+        #[serde(default)]
+        id: Option<String>,
+        /// 名称；空着就用网站
+        #[serde(default)]
+        title: String,
+        /// 只能发给哪个网站
+        send_to: String,
+        /// 不写则保持原来的。记账时去掉
+        #[serde(default)]
+        value: Option<SecretValue>,
+    },
+    RemoveSecret {
+        id: String,
     },
     /// 待批准：正在等用户答复的请求
     Approvals {},
@@ -252,6 +271,8 @@ impl Command {
                 | UndoRequest { .. }
                 | AddRule { .. }
                 | RemoveRule { .. }
+                | SetSecret { .. }
+                | RemoveSecret { .. }
                 | Answer { .. }
                 | SetLlmConfig { .. }
                 | StartAgent { .. }
@@ -406,6 +427,8 @@ pub enum Response {
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),
     Approvals(Vec<PendingApproval>),
+    Secrets(Vec<SecretInfo>),
+    Secret(SecretInfo),
     WishNotice(WishNotice),
     Wish(Box<Wish>),
     Wishes(Vec<Wish>),

@@ -28,6 +28,8 @@ use crate::{
 
 /// 外部审查发现的问题的回归测试。
 mod hardening;
+/// 密钥库和带密钥的请求。
+mod secrets;
 /// 许愿和类型检查。
 mod wish;
 /// 命令写回途中崩溃。
@@ -1099,6 +1101,8 @@ struct Site {
     addr: SocketAddr,
     pages: Arc<Mutex<BTreeMap<String, String>>>,
     hits: Arc<Mutex<Vec<String>>>,
+    /// 收到的请求原文
+    raw: Arc<Mutex<Vec<String>>>,
 }
 
 /// 本机网站：路径 → 完整的 HTTP 响应。
@@ -1107,10 +1111,11 @@ fn site() -> Site {
     let addr = l.local_addr().unwrap();
     let pages: Arc<Mutex<BTreeMap<String, String>>> = Arc::default();
     let hits: Arc<Mutex<Vec<String>>> = Arc::default();
-    let (p, h) = (pages.clone(), hits.clone());
+    let raw: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (p, h, w) = (pages.clone(), hits.clone(), raw.clone());
     std::thread::spawn(move || {
         for s in l.incoming() {
-            let (p, h) = (p.clone(), h.clone());
+            let (p, h, w) = (p.clone(), h.clone(), w.clone());
             std::thread::spawn(move || {
                 let mut s = s.unwrap();
                 let mut buf = [0; 4096];
@@ -1125,7 +1130,11 @@ fn site() -> Site {
                     .unwrap_or("")
                     .to_string();
                 h.lock().unwrap().push(format!("{host}{path}"));
-                let body = p.lock().unwrap().get(&path).cloned();
+                w.lock().unwrap().push(text.clone());
+                let all = p.lock().unwrap();
+                let no_query = path.split('?').next().unwrap_or("");
+                let body = all.get(&path).or(all.get(no_query)).cloned();
+                drop(all);
                 if body.as_deref() == Some("hang") {
                     std::thread::sleep(Duration::from_secs(5));
                     return;
@@ -1136,7 +1145,12 @@ fn site() -> Site {
             });
         }
     });
-    Site { addr, pages, hits }
+    Site {
+        addr,
+        pages,
+        hits,
+        raw,
+    }
 }
 
 fn html(body: &str) -> String {

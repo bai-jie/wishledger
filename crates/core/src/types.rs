@@ -88,6 +88,8 @@ pub enum Resource {
     Domain(String),
     /// 事件类型
     Event(String),
+    /// 用到的密钥在密钥库里的名字
+    Secret(String),
 }
 
 /// 预演结果：如果执行，会发生什么。

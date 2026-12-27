@@ -13,6 +13,7 @@ use wishledger_core::{
     llm::LlmUse,
     manifest::{Example, Package},
     review::PermissionReview,
+    secrets::SecretInfo,
     text::{exact, is_deceptive},
     timeline::{EntryKind, Flag, Operation, OperationStatus, RunDetail, TimelineEntry},
     types::Resource,
@@ -408,10 +409,13 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
     } else {
         let _ = write!(out, "：{}", esc(&p.summary));
         let places = p.resources.iter().map(|r| match r {
-            Resource::Path(s) | Resource::Domain(s) | Resource::Event(s) => esc(s),
+            Resource::Path(s) | Resource::Domain(s) | Resource::Event(s) => {
+                format!("实际位置：{}", esc(s))
+            }
+            Resource::Secret(s) => format!("带上密钥：{}", esc(s)),
         });
         for r in places {
-            let _ = write!(out, "\n        实际位置：{r}");
+            let _ = write!(out, "\n        {r}");
         }
         if p.detail.is_empty() {
             for (k, v) in p.args.as_object().into_iter().flatten() {
@@ -720,6 +724,23 @@ fn rule(r: &Rule) -> String {
     out
 }
 
+fn secret(s: &SecretInfo) -> String {
+    let mut out = format!(
+        "{}  {}，只能发给 {}",
+        esc(&s.id),
+        esc(&s.spec.title),
+        esc(&s.spec.send_to)
+    );
+    if s.missing {
+        out += "；值不见了，要重新填";
+    }
+    if !s.used_by.is_empty() {
+        let apps: Vec<_> = s.used_by.iter().map(|a| esc(a)).collect();
+        let _ = write!(out, "；在用它的应用：{}", apps.join("、"));
+    }
+    out
+}
+
 fn lines<T>(items: &[T], f: impl Fn(&T) -> String, empty: &str) -> String {
     if items.is_empty() {
         return empty.into();
@@ -780,6 +801,13 @@ pub fn response(r: &Response) -> String {
                 if !s.spec.description.is_empty() {
                     let _ = write!(out, "。{}", esc(&s.spec.description));
                 }
+                if let Some(site) = &s.spec.send_to {
+                    let _ = write!(
+                        out,
+                        "\n  填密钥库里的名字；没有就先运行 wishledger secrets add {}",
+                        esc(site)
+                    );
+                }
                 if s.value != s.active_value {
                     let _ = write!(
                         out,
@@ -798,6 +826,8 @@ pub fn response(r: &Response) -> String {
             Some(n) => format!("{}\n注意：{}", rule(r), esc(n)),
             None => rule(r),
         }),
+        Response::Secrets(s) => lines(s, secret, "密钥库是空的"),
+        Response::Secret(s) => secret(s),
         Response::Approvals(a) => lines(a, approval, "没有等你批准的请求"),
         Response::LlmConfig {
             what,

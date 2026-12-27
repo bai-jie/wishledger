@@ -25,6 +25,7 @@ pub mod review;
 pub mod runs;
 pub mod sandbox;
 pub mod scheduler;
+pub mod secrets;
 pub mod server;
 pub mod system;
 pub mod text;

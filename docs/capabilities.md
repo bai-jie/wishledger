@@ -32,7 +32,7 @@
 | `random.bytes` | `random/main` | `length`：字节数（1～1024） | `bytes`：随机字节（每项 0～255） | 无需权限 | 无需（只读） | 1 |
 | `notify` | `notify/main` | `title`：标题<br>`body`：正文 | `delivered`：是否已交给系统 | 开 / 关 | 否 | 1 |
 | `event.emit` | `event/main` | `type`：事件类型，必须以“应用 ID.”开头<br>`payload`：内容，任意 JSON | 无 | 事件类型 | 否 | 2 |
-| `net.get` | `net/main` | `url`：网址，只支持 `https://` | `status`：状态码（非 2xx 也算成功的回复，由应用判断）<br>`url`：重定向后的最终网址<br>`content_type`：Content-Type<br>`body`：正文，按声明的字符集转成文本 | 域名 | 否 | 2 |
+| `net.get` | `net/main` | `url`：网址，只支持 `https://`<br>`secret`：要带上的密钥：直接写“密钥”类型设置的值；放在哪里由清单的 `send_as` 决定 | `status`：状态码（非 2xx 也算成功的回复，由应用判断）<br>`url`：重定向后的最终网址<br>`content_type`：Content-Type<br>`body`：正文，按声明的字符集转成文本 | 域名 | 否 | 2 |
 | `state.get` | `state/main` | `key`：键 | `value`：值，没有时为 null | 只限本应用的数据 | 无需（只读） | 2 |
 | `state.set` | `state/main` | `key`：键<br>`value`：值，任意 JSON；null 表示删除 | 无 | 只限本应用的数据 | 是 | 2 |
 <!-- /生成 -->
@@ -40,6 +40,7 @@
 - 审批的流程见 [design.md](design.md) 的“审批”。
 - `notify` 目前只打印到常驻进程所在的终端，网页界面里只能在时间线看到；做 Mac 外壳时再接系统通知。
 - `net.get` 只支持 `https` 默认端口，拒绝非公网地址；每次重定向都重新送审。正文上限 2 MB，总时长 20 秒。
+- `net.get` 带 `secret` 时，用户在设置里选的密钥由 `net/main` 放进请求。跳转到别的网站就不带，做法见 design.md 的“密钥”。
 - `fs.*` 不能访问系统自己的数据目录。`fs.move` 只移动普通文件，不移动目录和符号链接，不支持跨文件系统。
 - `fs.read`、`fs.write`、`fs.edit`、`cmd.run` 只有 agent 能请求，范围是用户给的工作目录；做法见 design.md 的“接入 coding agent 的做法”。不能写的位置见 decisions.md 的 D27。
 - `event.emit` 只能发出以自己的应用 ID 开头的事件，防止冒充；一次运行最多 100 个。

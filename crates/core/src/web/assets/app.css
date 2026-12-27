@@ -94,6 +94,7 @@ input:not([type=checkbox]), textarea, select {
 }
 textarea { resize: vertical; max-width: none; }
 ::placeholder { color: var(--muted); opacity: .8; }
+.secret { display: grid; gap: 8px; }
 .check { display: flex; gap: 8px; align-items: baseline; }
 .inline { grid-template-columns: 1fr 1fr; align-items: end; }
 .inline .buttons { grid-column: 1 / -1; }

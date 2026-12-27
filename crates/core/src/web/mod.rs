@@ -196,6 +196,9 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Rules {}
         | AddRule { .. }
         | RemoveRule { .. }
+        | Secrets {}
+        | SetSecret { .. }
+        | RemoveSecret { .. }
         | Approvals {}
         | Answer { .. }
         | LlmConfig { .. }

@@ -13,7 +13,7 @@ use crate::{
     builtin::fs::resolve_scope,
     capability::{self, ScopeKind},
     ledger::{DbResult, Store},
-    manifest::{Permissions, Scope, expand_home, valid_domain, valid_folder},
+    manifest::{Permissions, SECRET, Scope, expand_home, valid_domain, valid_folder},
     types::{Preview, Resource},
 };
 
@@ -269,6 +269,7 @@ impl Approver<'_> {
             (Scope::Folders(f), Resource::Path(p)) => self.in_folders(f, p),
             (Scope::Domains(d), Resource::Domain(h)) => d.iter().any(|s| domain_matches(s, h)),
             (Scope::Events(e), Resource::Event(t)) => e.contains(t),
+            (Scope::Secrets(s), Resource::Secret(id)) => s.contains(id),
             _ => false,
         }
     }
@@ -287,6 +288,15 @@ impl Approver<'_> {
             }
             _ => {}
         }
+        // 密钥另有一项权限，和能力自己的范围分开核对
+        let (secrets, resources): (Vec<_>, Vec<_>) =
+            (q.preview.resources.iter()).partition(|r| matches!(r, Resource::Secret(_)));
+        let secret_scope = q.permissions.get(SECRET);
+        if let Some(Resource::Secret(id)) =
+            (secrets.iter()).find(|r| secret_scope.is_none_or(|s| !self.in_scope(s, r)))
+        {
+            return deny(format!("设置里没有选密钥 {id}"));
+        }
         let Some(scope) = q.permissions.get(key) else {
             return deny(format!("清单里没有 {key} 权限"));
         };
@@ -294,16 +304,11 @@ impl Approver<'_> {
             return allow(format!("清单的 {key} 权限"));
         }
         // 需要范围的能力：资源必须填了，而且全部在范围内
-        match q
-            .preview
-            .resources
-            .iter()
-            .find(|r| !self.in_scope(scope, r))
-        {
-            Some(Resource::Path(r) | Resource::Domain(r) | Resource::Event(r)) => {
-                deny(format!("{r} 超出清单的 {key} 权限"))
-            }
-            None if q.preview.resources.is_empty() => deny("不清楚涉及什么资源".into()),
+        match resources.iter().find(|r| !self.in_scope(scope, r)) {
+            Some(
+                Resource::Path(r) | Resource::Domain(r) | Resource::Event(r) | Resource::Secret(r),
+            ) => deny(format!("{r} 超出清单的 {key} 权限")),
+            None if resources.is_empty() => deny("不清楚涉及什么资源".into()),
             None => allow(format!("清单的 {key} 权限")),
         }
     }
@@ -317,7 +322,7 @@ impl Approver<'_> {
                 .any(|f| resolve_scope(f, self.home) == Path::new(p)),
             Resource::Path(p) => self.in_folders(&r.folders, p),
             Resource::Domain(d) => r.domains.iter().any(|s| domain_matches(s, d)),
-            Resource::Event(_) => false,
+            Resource::Event(_) | Resource::Secret(_) => false,
         };
         let resources = &q.preview.resources;
         let scoped = !(r.folders.is_empty() && r.domains.is_empty());

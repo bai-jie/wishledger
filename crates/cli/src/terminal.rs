@@ -109,6 +109,30 @@ pub fn ask(text: &str, question: &str, gone: &dyn Fn() -> bool) -> Option<String
     }
 }
 
+/// 读一行不显示出来的内容，如密钥。不在终端里时从标准输入读。
+pub fn ask_hidden(question: &str) -> Result<String, String> {
+    use rustix::termios::{LocalModes, OptionalActions, isatty, tcgetattr, tcsetattr};
+    let stdin = std::io::stdin();
+    let failed = |e: Errno| format!("读不了终端：{e}");
+    let mut line = String::new();
+    if !isatty(&stdin) {
+        stdin.read_line(&mut line).map_err(|e| e.to_string())?;
+        return Ok(line.trim().to_string());
+    }
+    let before = tcgetattr(&stdin).map_err(failed)?;
+    let mut quiet = before.clone();
+    quiet.local_modes.remove(LocalModes::ECHO);
+    eprint!("{question}");
+    tcsetattr(&stdin, OptionalActions::Flush, &quiet).map_err(failed)?;
+    let r = stdin.read_line(&mut line);
+    // 不管读成没有，都要恢复显示
+    let restored = tcsetattr(&stdin, OptionalActions::Now, &before);
+    eprintln!();
+    r.map_err(|e| e.to_string())?;
+    restored.map_err(failed)?;
+    Ok(line.trim().to_string())
+}
+
 pub fn ask_yes(text: &str, question: &str) -> bool {
     let answer = ask(text, &format!("{question} [y/n] "), &|| false);
     matches!(answer.as_deref(), Some("y" | "Y" | "yes" | "是"))

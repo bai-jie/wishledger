@@ -6,6 +6,7 @@ import readline from "node:readline";
 
 const puppeteer = createRequire("/tools/")("puppeteer-core");
 const FAST = !!process.env.UI_FAST;
+const KEY = "sk-ui-test-0123456789";
 
 const answers = readline.createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 /** 请 run.py 在本机做一件事。 */
@@ -197,6 +198,29 @@ async function flow() {
   await click("放弃这个版本");
   await click("放弃", "dialog");
   await until("回到列表", () => page.url().endsWith("#/apps"));
+
+  step("密钥：粘贴一次，之后只见名字");
+  await host.keyed();
+  await go("#/app/keyed");
+  await see("只会发给 api.example.com");
+  await shot("密钥-粘贴", { only: ["", "-手机"] });
+  await type("input[type=password]", KEY);
+  await click("保存，下一步");
+  await see("使用密钥，但看不到密钥本身");
+  assert.ok(!(await page.content()).includes(KEY));
+  await click("先改设置");
+  await until("选中了刚存的", () => page.$eval(".secret select", (e) => e.value === "api-example-com"));
+  await page.select(".secret select", "new");
+  await until("可以再粘贴一条", () => page.$eval(".secret input", (e) => e.checkVisibility()));
+  await shot("密钥-选择", { only: ["", "-手机", "-深色"] });
+  await page.select(".secret select", "api-example-com");
+  await click("同意这些权限");
+  await click("开始预演");
+  await click("启用");
+  await see("应用已启用");
+  await click("运行一次");
+  await see("api-example-com");
+  assert.ok(!(await cli("export", "--contents")).includes(KEY), "账本里不能有密钥");
 
   step("许愿：告知、提问、回答、结果");
   await go("#/wish");

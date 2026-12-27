@@ -1,6 +1,6 @@
 //! 确认权限时给用户看的内容，以及外带数据的风险提示。
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -11,7 +11,8 @@ use crate::{
     builtin::fs::resolve_scope,
     capability,
     core::{Core, LoadedApp},
-    manifest::{Config, IfMissed, Scope, Trigger},
+    manifest::{Config, IfMissed, SECRET, Scope, Trigger},
+    secrets::SecretSpec,
 };
 
 /// 一个版本（代入设置后）能做什么。`digest` 标识这份内容，确认时要带上它，
@@ -36,7 +37,9 @@ pub struct PermissionReview {
     pub needs_confirmation: bool,
 }
 
-fn scope_text(s: &Scope, home: &Path) -> String {
+type Secrets = BTreeMap<String, SecretSpec>;
+
+fn scope_text(s: &Scope, home: &Path, secrets: &Secrets) -> String {
     match s {
         Scope::On => String::new(),
         // 实际位置可能因为 `~` 或符号链接而不是字面上那样
@@ -55,6 +58,16 @@ fn scope_text(s: &Scope, home: &Path) -> String {
             format!("：{}", v.join("、"))
         }
         Scope::Domains(v) | Scope::Events(v) => format!("：{}", v.join("、")),
+        Scope::Secrets(v) => {
+            let v: Vec<_> = v
+                .iter()
+                .map(|id| match secrets.get(id) {
+                    Some(s) => format!("{}（{id}），只能发给 {}", s.title, s.send_to),
+                    None => format!("{id}（密钥库里没有）"),
+                })
+                .collect();
+            format!("：{}", v.join("、"))
+        }
     }
 }
 
@@ -81,17 +94,18 @@ pub(crate) fn trigger_text(t: &Trigger) -> String {
     }
 }
 
-fn lines(a: &LoadedApp, home: &Path) -> (Vec<String>, Vec<String>, Vec<String>) {
+fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<String>, Vec<String>) {
     let permissions = a
         .permissions
         .iter()
         .map(|(k, s)| {
             let what = match capability::CAPABILITIES.iter().find(|c| c.permission == k) {
                 Some(_) if k == "state" => "读写本应用自己的数据",
+                None if k == SECRET => "使用密钥，但看不到密钥本身",
                 Some(c) => c.description,
                 None => "请求其他应用实现的能力",
             };
-            format!("{k}（{what}）{}", scope_text(s, home))
+            format!("{k}（{what}）{}", scope_text(s, home, secrets))
         })
         .collect();
     let provides = a
@@ -219,7 +233,7 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
     } else {
         add("它能让这些应用移动文件", to(starts, moves_files));
     }
-    for k in app.permissions.keys() {
+    for k in app.permissions.keys().filter(|k| *k != SECRET) {
         let known = capability::permission_scope(k).is_some()
             || others.iter().any(|o| o.manifest.provides.contains_key(k));
         if !known {
@@ -265,7 +279,12 @@ impl Core {
             .package(app, config.version)
             .map_err(|e| e.to_string())?
             .ok_or("没有这个版本")?;
-        let missing = package.manifest.missing_settings(&config.settings);
+        let mut missing = package.manifest.missing_settings(&config.settings);
+        missing.extend(
+            self.unusable_secrets(&package.manifest, config)
+                .map_err(|e| e.to_string())?,
+        );
+        let secrets = self.secret_specs().map_err(|e| e.to_string())?;
         let permissions = package
             .manifest
             .effective_permissions(&config.settings, true)?;
@@ -288,10 +307,10 @@ impl Core {
         let same = active
             .as_ref()
             .is_some_and(|x| self::digest(x, &risks_of(x)) == digest);
-        let (permissions, triggers, provides) = lines(&a, self.home());
+        let (permissions, triggers, provides) = lines(&a, self.home(), &secrets);
         let mut changes = vec![];
         if let Some(old) = &active {
-            let (p, t, v) = lines(old, self.home());
+            let (p, t, v) = lines(old, self.home(), &secrets);
             for (new, old) in [(&permissions, &p), (&triggers, &t), (&provides, &v)] {
                 changes.extend(
                     new.iter()

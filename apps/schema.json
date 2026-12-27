@@ -671,6 +671,14 @@
           "url": {
             "type": "string",
             "description": "网址，只支持 `https://`"
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "要带上的密钥：直接写“密钥”类型设置的值；放在哪里由清单的 `send_as` 决定",
+            "default": null
           }
         },
         "required": [
@@ -863,6 +871,11 @@
                   "type": "string",
                   "const": "url",
                   "description": "用在 net.get 的权限里时，范围是它的域名"
+                },
+                {
+                  "type": "string",
+                  "const": "secret",
+                  "description": "密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身"
                 }
               ],
               "default": "text"
@@ -877,6 +890,56 @@
               "type": "boolean",
               "description": "必填：没填之前不能预演和启用",
               "default": false
+            },
+            "send_to": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "只用于 secret：密钥只能发给这个网站，如 `api.example.com`"
+            },
+            "send_as": {
+              "anyOf": [
+                {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "query": {
+                          "type": "string",
+                          "description": "网址参数的名字，如 `appid`"
+                        }
+                      },
+                      "required": [
+                        "query"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "header": {
+                          "type": "string",
+                          "description": "请求头的名字，如 `Authorization`"
+                        },
+                        "prefix": {
+                          "type": "string",
+                          "description": "写在密钥前面的文字，如 `Bearer `（注意后面的空格）"
+                        }
+                      },
+                      "required": [
+                        "header"
+                      ]
+                    }
+                  ],
+                  "description": "密钥放在请求的哪里。"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "只用于 secret：密钥放在请求的哪里，按网站的接口文档写"
             }
           },
           "required": [
@@ -1201,6 +1264,11 @@
                               "type": "string",
                               "const": "url",
                               "description": "用在 net.get 的权限里时，范围是它的域名"
+                            },
+                            {
+                              "type": "string",
+                              "const": "secret",
+                              "description": "密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身"
                             }
                           ],
                           "default": "text"
@@ -1215,6 +1283,56 @@
                           "type": "boolean",
                           "description": "必填：没填之前不能预演和启用",
                           "default": false
+                        },
+                        "send_to": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "只用于 secret：密钥只能发给这个网站，如 `api.example.com`"
+                        },
+                        "send_as": {
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "query": {
+                                      "type": "string",
+                                      "description": "网址参数的名字，如 `appid`"
+                                    }
+                                  },
+                                  "required": [
+                                    "query"
+                                  ]
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "header": {
+                                      "type": "string",
+                                      "description": "请求头的名字，如 `Authorization`"
+                                    },
+                                    "prefix": {
+                                      "type": "string",
+                                      "description": "写在密钥前面的文字，如 `Bearer `（注意后面的空格）"
+                                    }
+                                  },
+                                  "required": [
+                                    "header"
+                                  ]
+                                }
+                              ],
+                              "description": "密钥放在请求的哪里。"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "只用于 secret：密钥放在请求的哪里，按网站的接口文档写"
                         }
                       },
                       "required": [
@@ -1559,6 +1677,11 @@
                               "type": "string",
                               "const": "url",
                               "description": "用在 net.get 的权限里时，范围是它的域名"
+                            },
+                            {
+                              "type": "string",
+                              "const": "secret",
+                              "description": "密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身"
                             }
                           ],
                           "default": "text"
@@ -1573,6 +1696,56 @@
                           "type": "boolean",
                           "description": "必填：没填之前不能预演和启用",
                           "default": false
+                        },
+                        "send_to": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "只用于 secret：密钥只能发给这个网站，如 `api.example.com`"
+                        },
+                        "send_as": {
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "query": {
+                                      "type": "string",
+                                      "description": "网址参数的名字，如 `appid`"
+                                    }
+                                  },
+                                  "required": [
+                                    "query"
+                                  ]
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "header": {
+                                      "type": "string",
+                                      "description": "请求头的名字，如 `Authorization`"
+                                    },
+                                    "prefix": {
+                                      "type": "string",
+                                      "description": "写在密钥前面的文字，如 `Bearer `（注意后面的空格）"
+                                    }
+                                  },
+                                  "required": [
+                                    "header"
+                                  ]
+                                }
+                              ],
+                              "description": "密钥放在请求的哪里。"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "只用于 secret：密钥放在请求的哪里，按网站的接口文档写"
                         }
                       },
                       "required": [
@@ -2272,6 +2445,76 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "id"
+        ]
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "secrets"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "密钥库里有哪些密钥，不含值"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_secret"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "title": {
+            "type": "string",
+            "description": "名称；空着就用网站",
+            "default": ""
+          },
+          "send_to": {
+            "type": "string",
+            "description": "只能发给哪个网站"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "不写则保持原来的。记账时去掉",
+            "default": null
+          }
+        },
+        "required": [
+          "command",
+          "send_to"
+        ],
+        "description": "新建密钥（不写 `id`），或修改已有的"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "remove_secret"
+          },
+          "id": {
+            "type": "string"
           }
         },
         "required": [
@@ -3267,6 +3510,23 @@
                                   "kind",
                                   "value"
                                 ]
+                              },
+                              {
+                                "description": "用到的密钥在密钥库里的名字",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "secret"
+                                  },
+                                  "value": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "value"
+                                ]
                               }
                             ]
                           }
@@ -3544,6 +3804,11 @@
                           "description": "用在 net.get 的权限里时，范围是它的域名",
                           "type": "string",
                           "const": "url"
+                        },
+                        {
+                          "description": "密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身",
+                          "type": "string",
+                          "const": "secret"
                         }
                       ],
                       "default": "text"
@@ -3558,6 +3823,56 @@
                       "description": "必填：没填之前不能预演和启用",
                       "type": "boolean",
                       "default": false
+                    },
+                    "send_to": {
+                      "description": "只用于 secret：密钥只能发给这个网站，如 `api.example.com`",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "send_as": {
+                      "description": "只用于 secret：密钥放在请求的哪里，按网站的接口文档写",
+                      "anyOf": [
+                        {
+                          "description": "密钥放在请求的哪里。",
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "query": {
+                                  "description": "网址参数的名字，如 `appid`",
+                                  "type": "string"
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "query"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "header": {
+                                  "description": "请求头的名字，如 `Authorization`",
+                                  "type": "string"
+                                },
+                                "prefix": {
+                                  "description": "写在密钥前面的文字，如 `Bearer `（注意后面的空格）",
+                                  "type": "string"
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "header"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "additionalProperties": false,
@@ -4564,6 +4879,23 @@
                           "kind",
                           "value"
                         ]
+                      },
+                      {
+                        "description": "用到的密钥在密钥库里的名字",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "secret"
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "value"
+                        ]
                       }
                     ]
                   }
@@ -4711,6 +5043,105 @@
                 "digest"
               ]
             }
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "secrets"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "description": "密钥库里的一条，不含值。",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "description": "给人看的名称",
+                  "type": "string"
+                },
+                "send_to": {
+                  "description": "只能发给这个网站，如 `api.example.com`",
+                  "type": "string"
+                },
+                "used_by": {
+                  "description": "哪些应用在用（含待启用的）",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "missing": {
+                  "description": "值不见了，要重新填",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "send_to",
+                "used_by",
+                "missing"
+              ]
+            }
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "secret"
+          },
+          "data": {
+            "description": "密钥库里的一条，不含值。",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "description": "给人看的名称",
+                "type": "string"
+              },
+              "send_to": {
+                "description": "只能发给这个网站，如 `api.example.com`",
+                "type": "string"
+              },
+              "used_by": {
+                "description": "哪些应用在用（含待启用的）",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "missing": {
+                "description": "值不见了，要重新填",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "send_to",
+              "used_by",
+              "missing"
+            ]
           }
         },
         "required": [
@@ -5915,6 +6346,11 @@
                               "description": "用在 net.get 的权限里时，范围是它的域名",
                               "type": "string",
                               "const": "url"
+                            },
+                            {
+                              "description": "密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身",
+                              "type": "string",
+                              "const": "secret"
                             }
                           ],
                           "default": "text"
@@ -5929,6 +6365,56 @@
                           "description": "必填：没填之前不能预演和启用",
                           "type": "boolean",
                           "default": false
+                        },
+                        "send_to": {
+                          "description": "只用于 secret：密钥只能发给这个网站，如 `api.example.com`",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "send_as": {
+                          "description": "只用于 secret：密钥放在请求的哪里，按网站的接口文档写",
+                          "anyOf": [
+                            {
+                              "description": "密钥放在请求的哪里。",
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "query": {
+                                      "description": "网址参数的名字，如 `appid`",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "query"
+                                  ]
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "header": {
+                                      "description": "请求头的名字，如 `Authorization`",
+                                      "type": "string"
+                                    },
+                                    "prefix": {
+                                      "description": "写在密钥前面的文字，如 `Bearer `（注意后面的空格）",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "header"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "additionalProperties": false,
@@ -7003,6 +7489,11 @@
                                 "description": "用在 net.get 的权限里时，范围是它的域名",
                                 "type": "string",
                                 "const": "url"
+                              },
+                              {
+                                "description": "密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身",
+                                "type": "string",
+                                "const": "secret"
                               }
                             ],
                             "default": "text"
@@ -7017,6 +7508,56 @@
                             "description": "必填：没填之前不能预演和启用",
                             "type": "boolean",
                             "default": false
+                          },
+                          "send_to": {
+                            "description": "只用于 secret：密钥只能发给这个网站，如 `api.example.com`",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "send_as": {
+                            "description": "只用于 secret：密钥放在请求的哪里，按网站的接口文档写",
+                            "anyOf": [
+                              {
+                                "description": "密钥放在请求的哪里。",
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "query": {
+                                        "description": "网址参数的名字，如 `appid`",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "query"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "header": {
+                                        "description": "请求头的名字，如 `Authorization`",
+                                        "type": "string"
+                                      },
+                                      "prefix": {
+                                        "description": "写在密钥前面的文字，如 `Bearer `（注意后面的空格）",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "header"
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "additionalProperties": false,

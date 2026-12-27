@@ -121,7 +121,7 @@ function card(p, name, rearm) {
         ["最长", `${c.timeout_seconds} 秒`]]),
     ] : [
       h("p", { class: "ask-summary" }, exact(p.summary)),
-      facts(p.resources.map((r) => ["实际位置", exact(r.value)])),
+      facts(p.resources.map((r) => [r.kind === "secret" ? "带上密钥" : "实际位置", exact(r.value)])),
       p.detail ? [h("h3", {}, "改动"), diff(p.detail)]
         : [h("h3", {}, "请求的全部内容"), Object.entries(p.args ?? {}).map(([k, v]) =>
           h("div", { class: "argument" }, h("span", { class: "label" }, argument[k] ?? u(k)), shown(exactLines(typeof v === "string" ? v : JSON.stringify(v)))))],

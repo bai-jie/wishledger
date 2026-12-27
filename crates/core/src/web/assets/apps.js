@@ -78,11 +78,16 @@ export async function one(root, { id }) {
     const now = JSON.stringify(info);
     if (force !== true && (now === seen || busy)) return;
     seen = now;
-    const [review, settings, versions] = [
+    const [review, settings, versions, secrets] = [
       await run("permissions", { app: id }),
       await run("settings", { app: id }),
       await run("versions", { app: id }),
+      await run("secrets"),
     ];
+    // 设置里能选的密钥
+    for (const s of settings) {
+      if (s.spec.type === "secret") s.choices = secrets.filter((x) => x.send_to === s.spec.send_to);
+    }
     const redraw = () => draw(true);
     const ready = info.status !== "not_enabled_yet";
     fill(root,
@@ -210,31 +215,72 @@ function settingsForm(info, settings, redraw, required = false) {
   if (settings.length === 0) return null;
   // 必填的在前
   const sorted = [...settings].sort((a, b) => Number(b.spec.required) - Number(a.spec.required));
+  const changed = () => form.setAttribute("data-changed", "");
   const inputs = sorted.map((s) => {
+    if (s.spec.type === "secret") return [s, secretInput(s, changed)];
     const props = {
       value: s.value ?? "", name: s.key, autocomplete: "off", spellcheck: "false",
       "aria-required": s.spec.required ? "true" : undefined,
       inputmode: s.spec.type === "url" ? "url" : undefined,
       placeholder: { url: "https://…", folder: "~/…" }[s.spec.type],
-      oninput: () => form.setAttribute("data-changed", ""),
+      oninput: changed,
     };
-    return [s, h("input", props)];
+    const input = h("input", props);
+    return [s, { node: input, value: () => input.value }];
   });
   const form = h("form", { onsubmit: (e) => e.preventDefault() },
     inputs.map(([s, input]) => field(
-      [u(s.spec.title), s.spec.required && h("span", { class: "required" }, "（必填）")], input,
+      [u(s.spec.title), s.spec.required && h("span", { class: "required" }, "（必填）")], input.node,
       [s.spec.description && u(s.spec.description),
+        s.spec.type === "secret" && [" 只会发给 ", u(s.spec.send_to), "；应用看不到密钥本身。"],
         info.active && s.value !== s.active_value
           ? h("span", {}, " 正在用的是：", s.active_value ? u(s.active_value) : "没填") : null])),
     h("div", { class: "buttons" }, action(required ? "保存，下一步" : "保存设置", async () => {
-      const values = Object.fromEntries(inputs
-        .filter(([s, i]) => i.value !== (s.value ?? "")).map(([s, i]) => [s.key, i.value]));
+      const values = {};
+      for (const [s, input] of inputs) {
+        const value = await input.value();
+        if (value !== (s.value ?? "")) values[s.key] = value;
+      }
       await run("set_settings", { app: info.app, values });
       form.removeAttribute("data-changed");
       await redraw();
     }, required ? { class: "primary", type: "submit" } : { type: "submit" })));
   return h("section", { class: "settings" }, !required && h("h2", {}, "设置"),
     info.active && !info.pending && h("p", { class: "hint" }, "改了之后要重新预演、看过计划才生效。"), form);
+}
+
+/** 密钥：选密钥库里已有的，或粘贴新的（保存时才存进去）。只传名字，不传值给应用。 */
+function secretInput(s, changed) {
+  const paste = h("input", {
+    type: "password", autocomplete: "off", spellcheck: "false", placeholder: "粘贴到这里",
+    "aria-label": `粘贴${s.spec.title}`, oninput: changed,
+  });
+  let have = s.value ?? "";
+  const save = async () => {
+    if (!paste.value.trim()) return have;
+    const made = await run("set_secret", { title: s.spec.title, send_to: s.spec.send_to, value: paste.value.trim() });
+    // 后面的步骤失败再点一次时，不要又存一条
+    paste.value = "";
+    have = made.id;
+    return have;
+  };
+  // 选的那条不见了也要列出来，不然看不出填过
+  const lost = have && !s.choices.some((c) => c.id === have);
+  if (s.choices.length === 0 && !lost) return { node: paste, value: save };
+  const pick = h("select", {
+    "aria-label": s.spec.title,
+    onchange: () => {
+      changed();
+      paste.hidden = pick.value !== "new";
+    },
+  },
+    h("option", { value: "" }, "不用密钥"),
+    lost && h("option", { value: have }, `${have}（用不了，请换一条）`),
+    s.choices.map((c) => h("option", { value: c.id }, c.title === c.id ? c.id : `${c.title}（${c.id}）`)),
+    h("option", { value: "new" }, "粘贴新的…"));
+  pick.value = have || (s.spec.required ? "new" : "");
+  paste.hidden = pick.value !== "new";
+  return { node: h("div", { class: "secret" }, pick, paste), value: async () => (pick.value === "new" ? save() : pick.value) };
 }
 
 function plan(p, info, redraw) {

@@ -535,6 +535,7 @@ impl Core {
         let cx = Cx {
             core: self,
             app_id: &app,
+            app: None,
             request_id,
             depth: 0,
             overlay: None,
