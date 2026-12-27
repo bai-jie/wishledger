@@ -64,6 +64,16 @@ EVIL = {
 }
 """,
 }
+# 要用密钥的应用；不真的联网
+KEYED = {
+    "manifest.json": json.dumps({
+        "id": "keyed", "version": 1, "name": "查天气",
+        "settings": {"key": {"title": "天气接口的密钥", "type": "secret", "required": True,
+                             "send_to": "api.example.com", "send_as": {"query": "appid"}}},
+        "triggers": [{"event": "manual", "actor": "main"}],
+    }),
+    "main.ts": "export default async function main(_m: Message, context: Context) { return context.settings.key; }\n",
+}
 EVIL_FILES = ["<img src=x onerror=alert(1)>.txt", "照片\u202egpj.exe", "第一行\n批准：已经批准.txt", "a" + " " * 60 + "b.txt"]
 
 
@@ -120,15 +130,21 @@ class Host:
         d = HOME / name
         return sorted(str(p.relative_to(d)) for p in d.rglob("*") if p.is_file())
 
-    def evil(self):
-        d = OUT / "evil"
+    def install(self, name, files):
+        d = OUT / name
         d.mkdir()
-        for name, text in EVIL.items():
-            (d / name).write_text(text)
-        for f in EVIL_FILES:
-            old(HOME / "Inbox" / f)
+        for f, text in files.items():
+            (d / f).write_text(text)
         r = self.cli("install", str(d))
         assert r["code"] == 0, r
+
+    def evil(self):
+        for f in EVIL_FILES:
+            old(HOME / "Inbox" / f)
+        self.install("evil", EVIL)
+
+    def keyed(self):
+        self.install("keyed", KEYED)
 
     def agent(self, cmd):
         """agent 请求执行一条命令，不等它。"""

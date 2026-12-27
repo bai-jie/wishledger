@@ -69,7 +69,7 @@ export const operationStatus = {
 /** 请求的参数，常见的换成好懂的名字。 */
 export const argument = {
   from: "原来的位置", to: "移到", dir: "文件夹", path: "文件", url: "网址", title: "标题", body: "内容",
-  content: "完整的新内容", type: "事件类型", payload: "事件内容", key: "名字", value: "值",
+  content: "完整的新内容", secret: "带上密钥", type: "事件类型", payload: "事件内容", key: "名字", value: "值",
 };
 
 export const answers = { allow: "允许", deny: "拒绝", unsure: "拿不准", no_answer: "没有答复" };
