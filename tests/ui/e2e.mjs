@@ -529,9 +529,14 @@ async function resources() {
   await click("更多参数");
   await type("input[name=temperature]", "0.3");
   await type("textarea[name=other]", "seed=1");
+  // 模型列表里有价格的，先替用户填上
+  await click("单价：", "body", false);
+  assert.deepEqual(await page.$$eval("input[name^=price_]", (e) => e.map((x) => x.value)), ["3", "15"]);
+  await type("input[name=price_output]", "1500");
   await shot("资源-更多参数", { only: ["", "-手机"] });
   await click("保存");
   await see("思考强度：高");
+  assert.deepEqual(JSON.parse(await cli("--json", "models")).data.services[0].prices, { "fake/quick": { input: 0.05, output: 0.24 }, "fake/smart": { input: 3, output: 1500 } });
   const pick = (what) => `select[aria-label="${what}用哪套模型配置"]`;
   const uses = async () => Object.fromEntries(JSON.parse(await cli("--json", "models")).data.uses.map((x) => [x.key, x.config]));
   const smart = (await page.$$eval(`${pick("默认")} option`, (o) => o.map((x) => [x.text, x.value]))).find(([t]) => t === "仔细")[1];
@@ -547,6 +552,14 @@ async function resources() {
   await see("我是 fake/smart，强度 high");
   await click("启用");
   await see("应用已启用");
+  await go("#/timeline?app=asker");
+  await until("展开", async () => {
+    const e = await page.$(".entry-head[aria-expanded=false]");
+    await e?.click();
+    return e;
+  });
+  await see("约 0.015 美元（估算）");
+  await see("约 0.012 美元");
   const all = await cli("export", "--contents");
   assert.ok(!all.includes(KEY) && !all.includes("sk-wrong"), "账本里不能有密钥");
 
@@ -564,6 +577,50 @@ async function resources() {
   await see("快速 · 给想法分类");
   const after = await uses();
   assert.ok(after["app:asker/sort"] !== after.default && after.wish === after.default, JSON.stringify(after));
+
+  // 换花费单位：填过的单价去掉，以前花的分开算
+  await go("#/resources");
+  await see("（含估算）");
+  await page.click(`a[aria-label^="修改127.0.0.1"]`);
+  await page.waitForSelector("input[name=unit]");
+  // 写法不同的美元不算换单位
+  for (const same of ["USD", "$"]) {
+    await type("input[name=unit]", same);
+    await unseen("管不到别的单位");
+    assert.equal(await page.$eval("input[name=daily_cost]", (e) => e.value), "1");
+  }
+  // 换了单位，原来的上限不能照用
+  await type("input[name=unit]", "<b>积分</b>");
+  assert.equal(await page.$eval("input[name=daily_cost]", (e) => e.value), "");
+  await click("保存");
+  await see("最多花多少要填数字");
+  await type("input[name=daily_cost]", "500");
+  await see("管不到别的单位");
+  await shot("资源-花费单位", { only: ["", "-手机", "-深色"] });
+  await click("保存");
+  await until("提醒", () => page.$("dialog[open]"));
+  await click("换单位", "dialog");
+  await see("上限 500 <b>积分</b>");
+  await page.click(`button[aria-label="用快速试一句"]`);
+  await see("0.012 <b>积分</b>、约");
+  await page.click(`button[aria-label="用仔细试一句"]`);
+  await see("花费不明");
+  await see("1 次不知道花费，填单价");
+  await shot("资源-两种单位", { only: ["", "-手机"] });
+  // 单价写错了：展开那一栏，看得到是哪里
+  await click("填单价", "body", false);
+  await until("预填", () => page.$eval("input[name=price_input]", (e) => e.value === "3"));
+  await page.$eval("input[name=price_input]", (e) => { e.value = "9999999"; });
+  await click("保存");
+  await see("0 到 1000000 之间");
+  assert.ok(await page.$eval("input[name=price_input]", (e) => e.checkVisibility()));
+  await click("取消");
+  // 命令行也替用户填单价
+  const at = JSON.parse(await cli("--json", "models")).data.services[0].id;
+  await cli("models", "add", at, "other/model-7", "--title", "命令行加的");
+  const filled = JSON.parse(await cli("--json", "models")).data;
+  assert.deepEqual(filled.services[0].prices["other/model-7"], { input: 1, output: 2 });
+  await cli("models", "remove", filled.configs.find((c) => c.title === "命令行加的").id);
 
   // 换成云端的：先问；拿不到模型列表时直接填名字
   await click("添加模型服务");

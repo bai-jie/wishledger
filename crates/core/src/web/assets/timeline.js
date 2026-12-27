@@ -216,8 +216,8 @@ function operation(o, e, undo, erase) {
 /** 用的模型、词元数和花费。 */
 function used(o) {
   const r = o.capability === "llm.ask" && o.reply;
-  return r && r.model && fact("模型", [u(r.model), `，输入 ${r.input_tokens}、输出 ${r.output_tokens} 个词元`,
-    typeof r.cost_usd === "number" && `，${money(r.cost_usd)}`]);
+  return r && r.model && [fact("模型", [u(r.model), `，输入 ${r.input_tokens}、输出 ${r.output_tokens} 个词元`]),
+    fact("花费", r.cost ? money(r.cost) : "不知道")];
 }
 
 /** 问模型：发出去的和它的回答。 */

@@ -19,6 +19,7 @@ use crate::{
         append, field, from_row, has_field, is_llm_request,
     },
     manifest::is_name,
+    models::Cost,
     wish::{Wish, WishStatus},
 };
 
@@ -92,7 +93,7 @@ pub struct WishCallContent {
     pub instructions: Option<String>,
     pub content: Option<String>,
     pub model: Option<String>,
-    pub cost_usd: Option<f64>,
+    pub cost: Option<Cost>,
     /// 模型写的
     pub output: Option<String>,
     pub error: Option<String>,
@@ -209,7 +210,7 @@ impl Core {
                     instructions: None,
                     content: None,
                     model: None,
-                    cost_usd: None,
+                    cost: None,
                     output: None,
                     error: None,
                     missing: r.erased().then(|| ERASED.into()),
@@ -244,7 +245,7 @@ impl Core {
             } else {
                 (c.output, c.error) = (get("/output"), get("/error"));
                 c.model = r.body["model"].as_str().map(Into::into);
-                c.cost_usd = r.body["cost_usd"].as_f64();
+                c.cost = serde_json::from_value(r.body["cost"].clone()).ok();
             }
         }
         Ok(out)
@@ -1018,8 +1019,8 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
             "/fixing",
             "/time",
             "/model",
-            "/cost_usd",
-            "/counted_usd",
+            "/cost",
+            "/counted",
             "/exit_code",
             "/status",
             "/app",
@@ -1042,8 +1043,8 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
     ("history_deleted", &["/before", "/deleted"]),
 ];
 
-/// 问模型的回复里另外留下的：模型和花费。
-pub(crate) const LLM_USED: &[&str] = &["/model", "/input_tokens", "/output_tokens", "/cost_usd"];
+/// 问模型的回复里另外留下的：模型和花费（单位是用户填的）。
+pub(crate) const LLM_USED: &[&str] = &["/model", "/input_tokens", "/output_tokens", "/cost"];
 
 /// 用户命令里可以留下的：说的是谁、开还是关。只留数字和是否，应用要是合格的名字。
 const COMMAND_FIELDS: &[&str] = &[

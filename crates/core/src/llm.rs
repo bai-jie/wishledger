@@ -206,7 +206,7 @@ pub fn unwrap(text: &str) -> Reply {
     r.cost_usd = v["total_cost_usd"]
         .as_f64()
         .or(v["cost_usd"].as_f64())
-        .filter(|c| *c >= 0.0);
+        .and_then(crate::models::sane_cost);
     r.output = if v["is_error"] == true {
         let what = v["result"].as_str().or(v["subtype"].as_str());
         Err(format!("出错：{}", clip(what.unwrap_or_default(), 200)))

@@ -6,6 +6,12 @@
 - 先做 macOS，之后做 Android
 - 现状：命令行和网页界面（里程碑 1、2、3、5、6，以及 4 的网页部分）可以试用，只在 Linux 上验证过；没做的见 [docs/status.md](docs/status.md)
 
+> **TODO（有真用户之前）**
+>
+> 现在不考虑兼容性：改了存下来的格式后，旧的数据目录直接打不开。一旦有真用户，或准备发布给别人用，要：
+> 1. 去掉 [AGENTS.md](AGENTS.md) 里“不写兼容旧数据的代码”这条约定；
+> 2. 开始为格式变化写升级（`crates/core/src/ledger.rs` 的 `FORMAT_VERSION`）。
+
 ## 试用
 
 需要 Rust（在 1.101 上开发）和 C 编译器。运行时不依赖 Node 或 Docker。
@@ -57,6 +63,8 @@ wl settings <应用> key=api-example-com
 wl models add-service https://openrouter.ai/api/v1   # 提示后粘贴密钥；默认 24 小时内最多花 1 美元
 wl models list openrouter-ai deepseek                # 有哪些模型和价格
 wl models add openrouter-ai deepseek/deepseek-v4.1-flash --title 快速 --effort low
+wl models limit <模型服务> --unit 人民币 --daily-cost 10   # 花费单位不是美元时；接口只报数字，不报单位
+wl models price <模型服务> <模型> 1 2                 # 对方不报告花费时，用单价（每百万词元：输入、输出）估算
 wl models try <模型配置>                              # 真的问一句
 wl models use app:page-watch <模型配置>               # 给某个应用、用途、许愿（wish）或审批（approval）单独选
 wl models                                            # 看用在哪里、花了多少

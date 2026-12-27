@@ -146,8 +146,16 @@ declare namespace llm {
     input_tokens: number;
     /** 输出的词元数，含思考 */
     output_tokens: number;
-    /** 花费（美元）；对方没有报告时为 null */
-    cost_usd?: number | null;
+    /** 花费；不知道时为 null */
+    cost?: {
+      amount: number;
+      /** 单位，如 `美元` */
+      unit: string;
+      /** 对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算 */
+      estimated: boolean;
+      /** 只知道一部分，实际不止这些 */
+      partial?: boolean;
+    } | null;
   }>;
 }
 

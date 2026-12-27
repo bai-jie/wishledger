@@ -189,7 +189,7 @@ fn problems_go_back_to_the_llm() {
         assert!(f.prompt(i + 2).contains(want));
         assert!(f.prompt(i + 2).contains("你上次的输出"));
     }
-    assert!((w.cost_usd - 0.4).abs() < 1e-9);
+    assert!((w.costs[0].amount - 0.4).abs() < 1e-9);
 }
 
 #[test]
@@ -690,7 +690,7 @@ fn calls_without_a_reported_cost_count_as_the_maximum() {
         }),
     });
     let w = f.wish("x", None);
-    assert!((w.cost_usd - 0.6).abs() < 1e-9, "{w:?}");
+    assert!((w.costs[0].amount - 0.6).abs() < 1e-9, "{w:?}");
     let w = f.reply(w.id, "");
     assert!(w.error.unwrap().contains("没有结果"));
     let w = f.reply(w.id, "");
@@ -708,7 +708,7 @@ fn calls_without_a_reported_cost_count_as_the_maximum() {
     f.e.run(Command::AcceptWishNotice {
         to: "/nowhere".into(),
     });
-    assert_eq!(f.wish("x", None).cost_usd, 0.0);
+    assert_eq!(f.wish("x", None).costs, []);
 }
 
 /// 刚结束就补充说明：新的一轮照样能取消。

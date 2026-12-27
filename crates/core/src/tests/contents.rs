@@ -406,10 +406,11 @@ fn money_and_model_survive() {
     let d = e.detail(d.entry.run_id.unwrap());
     assert_eq!(
         o(&d).reply.unwrap(),
-        json!({"model": "fast-0101", "input_tokens": 100, "output_tokens": 10, "cost_usd": 0.01})
+        json!({"model": "fast-0101", "input_tokens": 100, "output_tokens": 10,
+            "cost": {"amount": 0.01, "unit": "美元", "estimated": false}})
     );
     let usage = &super::models::info(&e).services[0].usage;
-    assert!((usage.cost_usd - 0.01).abs() < 1e-9);
+    assert!((usage.costs[0].amount - 0.01).abs() < 1e-9);
     // 同一句话还在日志和应用说的话里：只删了这个请求的
     assert_eq!(d.entry.app_says.as_deref(), Some("回答的话"));
     e.delete(ContentScope::Run(d.entry.run_id.unwrap()));
@@ -464,8 +465,16 @@ fn wishes_keep_their_input_and_can_be_erased() {
     assert_eq!((r.wishes, r.runs), (1, 0), "{r:?}");
     let after = get();
     assert!(after.erased && after.messages.is_empty());
-    assert!((after.cost_usd - 0.01).abs() < 1e-9);
+    assert!((after.costs[0].amount - 0.01).abs() < 1e-9);
     assert_eq!(after.calls.len(), 1);
+    // 花费连同单位（用户填的）都留下
+    let said = |r: &Record| r.body["step"] == "reply" && r.erased();
+    let steps = e.records(RecordType::Wish);
+    let paid = &steps.iter().find(|r| said(r)).unwrap().body;
+    assert_eq!(
+        (&paid["cost"]["unit"], &paid["counted"]["amount"]),
+        (&json!("美元"), &json!(0.01))
+    );
     assert!(e.left("降压药").is_empty() && e.left("你想几点提醒").is_empty());
     let c = calls();
     assert!(c[0].missing.as_ref().unwrap().contains("已由你删除") && c[0].output.is_none());

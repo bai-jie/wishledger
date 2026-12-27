@@ -797,12 +797,6 @@ fn used_workdirs_are_remembered_after_deleting_history() {
         log: String::new(),
     });
     let used = |e: &Env| e.sys().core().agent_workdirs().unwrap();
-    // 加这张表之前留下的数据目录：从历史里补上
-    let store = &e.sys().core().store;
-    store
-        .tx(|tx| tx.execute("DROP TABLE agent_workdirs", []))
-        .unwrap();
-    e.restart();
     assert_eq!(used(&e), std::slice::from_ref(&work));
     e.clock.fetch_add(1000, Ordering::SeqCst);
     e.run(Command::DeleteHistory { before: T0 + 500 });

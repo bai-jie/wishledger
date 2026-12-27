@@ -208,6 +208,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Models {}
         | SetModelService { .. }
         | RemoveModelService { .. }
+        | SetModelPrice { .. }
         | SetModelConfig { .. }
         | RemoveModelConfig { .. }
         | SetModelUse { .. }

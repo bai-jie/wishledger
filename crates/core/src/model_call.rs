@@ -5,7 +5,7 @@
 
 use std::{
     io::Read,
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -17,7 +17,7 @@ use crate::{
     bounds::{MAX_DEPTH, check_text},
     capability::check_schema,
     core::{Core, ModelList},
-    models::{DAY, ListedModel, ModelConfig, ModelService},
+    models::{Cost, DAY, ListedModel, ModelConfig, ModelService, Price, sane_cost},
     secrets::SecretValue,
     text::clip,
     types::{ErrorCode, RequestError, RequestResult},
@@ -46,17 +46,14 @@ pub struct Question<'a> {
 #[derive(Debug)]
 pub struct Failed {
     pub error: RequestError,
-    /// 不知道花了多少时为空
-    pub cost_usd: Option<f64>,
+    /// 还没有发出请求，或不知道花了多少时为空
+    pub cost: Option<Cost>,
 }
 
 impl From<RequestError> for Failed {
     /// 还没有发出请求
     fn from(error: RequestError) -> Self {
-        Self {
-            error,
-            cost_usd: Some(0.0),
-        }
+        Self { error, cost: None }
     }
 }
 
@@ -75,8 +72,8 @@ pub struct Answered {
     pub model: String,
     pub input_tokens: u64,
     pub output_tokens: u64,
-    /// 对方没有报告时为空
-    pub cost_usd: Option<f64>,
+    /// 对方报告的，或按单价估算的；都没有时为空
+    pub cost: Option<Cost>,
     /// 对方的编号
     pub conversation: Option<String>,
 }
@@ -90,6 +87,68 @@ const LIST_AGE: i64 = 3_600_000;
 struct Endpoint {
     base: String,
     key: Option<SecretValue>,
+}
+
+/// 怎么算一次请求的花费。
+struct Pricing {
+    unit: String,
+    price: Option<Price>,
+}
+
+impl Pricing {
+    fn new(s: &ModelService, model: &str) -> Self {
+        Self {
+            unit: s.unit.clone(),
+            price: s.prices.get(model).copied(),
+        }
+    }
+
+    fn cost(&self, reported: Option<f64>, input: u64, output: u64) -> Option<Cost> {
+        // 词元数也没有报告时没法估算
+        let estimate = || {
+            let p = self.price.filter(|_| input > 0 || output > 0)?;
+            sane_cost(p.of(input, output))
+        };
+        Some(Cost {
+            amount: reported.or_else(estimate)?,
+            unit: self.unit.clone(),
+            estimated: reported.is_none(),
+            partial: false,
+        })
+    }
+}
+
+/// 一次提问到现在花了多少；格式不对时会问两遍。
+#[derive(Default)]
+struct Spent {
+    known: Option<Cost>,
+    /// 有一遍不知道花了多少
+    unknown: bool,
+}
+
+impl Spent {
+    fn add(&mut self, c: Option<Cost>) {
+        match c {
+            Some(c) => {
+                self.known = Some(match self.known.take() {
+                    Some(k) => k.plus(&c),
+                    None => c,
+                })
+            }
+            None => self.unknown = true,
+        }
+    }
+
+    fn total(&self) -> Option<Cost> {
+        let known = self.known.clone()?;
+        if self.unknown && known.amount == 0.0 {
+            return None;
+        }
+        Some(Cost {
+            partial: self.unknown,
+            ..known
+        })
+    }
 }
 
 fn fail(code: ErrorCode, m: impl Into<String>) -> RequestError {
@@ -210,7 +269,7 @@ fn extract(text: &str) -> Option<Value> {
     json_of(inner.unwrap_or(t).trim())
 }
 
-fn read_answer(body: &str) -> RequestResult<Answered> {
+fn read_answer(body: &str, pricing: &Pricing) -> RequestResult<Answered> {
     let v = json_of(body).ok_or(fail(ErrorCode::Failed, "看不懂模型服务的回答"))?;
     // 有的服务出错时也回 200
     if v["choices"].is_null() && !v["error"].is_null() {
@@ -218,15 +277,16 @@ fn read_answer(body: &str) -> RequestResult<Answered> {
     }
     let c = &v["choices"][0];
     let usage = &v["usage"];
+    let tokens = |k: &str| usage[k].as_u64().unwrap_or(0);
+    let (input_tokens, output_tokens) = (tokens("prompt_tokens"), tokens("completion_tokens"));
+    let reported = usage["cost"].as_f64().and_then(sane_cost);
     let a = Answered {
         text: text_of(&c["message"]["content"]).unwrap_or_default(),
         json: None,
         model: clip(v["model"].as_str().unwrap_or_default(), 200),
-        input_tokens: usage["prompt_tokens"].as_u64().unwrap_or(0),
-        output_tokens: usage["completion_tokens"].as_u64().unwrap_or(0),
-        cost_usd: usage["cost"]
-            .as_f64()
-            .filter(|c| c.is_finite() && *c >= 0.0),
+        input_tokens,
+        output_tokens,
+        cost: pricing.cost(reported, input_tokens, output_tokens),
         conversation: v["id"].as_str().map(|s| clip(s, 200)),
     };
     Ok(a)
@@ -274,71 +334,69 @@ fn first_body(c: &ModelConfig, q: &Question) -> Value {
 }
 
 /// 问到有合格的回答为止：不支持指定格式就去掉再问，格式不对就让它改一次。
-/// 出错时也返回已经花掉的。
-fn converse(e: &Endpoint, c: &ModelConfig, q: &Question) -> (RequestResult<Answered>, Option<f64>) {
+/// 花掉的随时记进 `spent`，出错或不再等的时候也看得到。
+fn converse(
+    e: &Endpoint,
+    c: &ModelConfig,
+    pricing: &Pricing,
+    q: &Question,
+    spent: &Mutex<Spent>,
+) -> RequestResult<Answered> {
     let until = Instant::now() + q.timeout;
     let mut body = first_body(c, q);
-    // 有一次没报告，总数就不知道
-    let mut cost = Some(0.0);
-    let (mut input, mut output) = (0, 0);
-    let validator = match q.schema.map(jsonschema::validator_for).transpose() {
-        Ok(v) => v,
-        Err(_) => {
-            let m = "schema 不是有效的 JSON Schema";
-            return (Err(fail(ErrorCode::InvalidArgs, m)), cost);
-        }
-    };
+    // 对方明说拒绝的不花钱
+    let add = |c| spent.lock().unwrap().add(c);
+    add(pricing.cost(Some(0.0), 0, 0));
+    let (mut input, mut output) = (0u64, 0u64);
+    let validator = (q.schema.map(jsonschema::validator_for).transpose())
+        .map_err(|_| fail(ErrorCode::InvalidArgs, "schema 不是有效的 JSON Schema"))?;
     let mut fixed = false;
     loop {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
             let m = format!("模型服务超过 {} 秒没有答完", q.timeout.as_secs());
-            return (Err(fail(ErrorCode::Timeout, m)), cost);
+            return Err(fail(ErrorCode::Timeout, m));
         }
-        let (status, text) = match e.send("/chat/completions", Some(&body), left) {
-            Ok(r) => r,
-            // 对方可能已经算了钱
-            Err(e) => return (Err(e), None),
-        };
+        let sent = e.send("/chat/completions", Some(&body), left);
+        // 对方可能已经算了钱
+        let (status, text) = sent.inspect_err(|_| add(None))?;
         if !(200..300).contains(&status) {
             let object = body.as_object_mut().expect("刚建的对象");
             if matches!(status, 400 | 404 | 422) && object.shift_remove("response_format").is_some()
             {
                 continue;
             }
-            return (Err(refused(status, &text)), cost);
+            return Err(refused(status, &text));
         }
-        let mut a = match read_answer(&text) {
-            Ok(a) => a,
-            Err(e) => return (Err(e), None),
-        };
-        input += a.input_tokens;
-        output += a.output_tokens;
-        cost = cost.zip(a.cost_usd).map(|(x, y)| x + y);
-        (a.input_tokens, a.output_tokens, a.cost_usd) = (input, output, cost);
+        let mut a = read_answer(&text, pricing).inspect_err(|_| add(None))?;
+        input = input.saturating_add(a.input_tokens);
+        output = output.saturating_add(a.output_tokens);
+        add(a.cost.take());
+        (a.input_tokens, a.output_tokens) = (input, output);
+        a.cost = spent.lock().unwrap().total();
         if let Some(why) = unusable(&text, &a) {
-            return (Err(fail(ErrorCode::Failed, why)), cost);
+            return Err(fail(ErrorCode::Failed, why));
         }
         let Some(v) = &validator else {
-            return (Ok(a), cost);
+            return Ok(a);
         };
         if !q.fix {
             a.json = extract(&a.text);
-            return (Ok(a), cost);
+            return Ok(a);
         }
         let problem = match extract(&a.text) {
             None => "不是一个 JSON".to_string(),
             Some(j) => match check_schema(v, &j, "") {
                 Ok(()) => {
                     a.json = Some(j);
-                    return (Ok(a), cost);
+                    return Ok(a);
                 }
                 Err(e) => e.message,
             },
         };
         if fixed {
             let m = format!("模型没有按要求的格式回答：{problem}");
-            return (Err(fail(ErrorCode::Failed, m)), cost);
+            return Err(fail(ErrorCode::Failed, m));
         }
         fixed = true;
         // 也可能正是强制格式弄乱的
@@ -369,8 +427,10 @@ impl Core {
         let u = self
             .model_usage("service", id)
             .map_err(RequestError::failed)?;
-        let m = if u.cost_usd >= s.daily_cost_usd {
-            format!("24 小时内已经花了约 {:.2} 美元，到了上限", u.cost_usd)
+        // 改过单位的话，以前按别的单位花的不算
+        let spent = (u.costs.iter().find(|c| c.unit == s.unit)).map_or(0.0, |c| c.amount);
+        let m = if spent >= s.daily_cost {
+            format!("24 小时内已经花了约 {spent:.2} {}，到了上限", s.unit)
         } else if u.calls >= s.daily_calls {
             format!("24 小时内已经请求了 {} 次，到了上限", u.calls)
         } else {
@@ -394,10 +454,13 @@ impl Core {
             .ok_or(fail(ErrorCode::Unavailable, "模型配置里的模型服务不在了"))?;
         self.spent_too_much(&c.service, &service)?;
         let endpoint = self.endpoint(&service)?;
+        let pricing = Pricing::new(&service, &c.model);
         let start = Instant::now();
         // 停用、取消时马上返回；请求留在那个线程里自己结束
         let (sender, done) = mpsc::channel();
         let config = c.clone();
+        let spent = Arc::new(Mutex::new(Spent::default()));
+        let theirs = spent.clone();
         let own = (
             q.what.to_string(),
             q.instructions.to_string(),
@@ -416,19 +479,24 @@ impl Core {
                 fix,
                 timeout,
             };
-            let _ = sender.send(converse(&endpoint, &config, &q));
+            let _ = sender.send(converse(&endpoint, &config, &pricing, &q, &theirs));
         });
-        let (result, cost) = loop {
+        let result = loop {
             match done.recv_timeout(Duration::from_millis(50)) {
                 Ok(r) => break r,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if let Some(why) = cancelled() {
-                        break (Err(fail(ErrorCode::Denied, why)), None);
+                        spent.lock().unwrap().add(None);
+                        break Err(fail(ErrorCode::Denied, why));
                     }
                 }
-                Err(_) => break (Err(RequestError::failed("请求模型时出错")), None),
+                Err(_) => {
+                    spent.lock().unwrap().add(None);
+                    break Err(RequestError::failed("请求模型时出错"));
+                }
             }
         };
+        let cost = spent.lock().unwrap().total();
         let now = self.now();
         let (input, output) = match &result {
             Ok(a) => (a.input_tokens, a.output_tokens),
@@ -441,17 +509,20 @@ impl Core {
                     [now - 90 * DAY],
                 )?;
                 tx.execute(
-                    "INSERT INTO model_calls(time, use, service, config, model, input, output, cost_usd, ms, failed)
-                     VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    "INSERT INTO model_calls(time, use, service, config, model, input, output, cost, unit, estimated, partial, ms, failed)
+                     VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                     params![
                         now,
                         q.what,
                         c.service,
                         id,
                         c.model,
-                        input as i64,
-                        output as i64,
-                        cost,
+                        i64::try_from(input).unwrap_or(i64::MAX),
+                        i64::try_from(output).unwrap_or(i64::MAX),
+                        cost.as_ref().map(|c| c.amount),
+                        service.unit,
+                        cost.as_ref().is_some_and(|c| c.estimated),
+                        cost.as_ref().is_some_and(|c| c.partial),
                         start.elapsed().as_millis() as i64,
                         result.is_err()
                     ],
@@ -465,10 +536,7 @@ impl Core {
                 }
                 Ok(a)
             }
-            Err(error) => Err(Failed {
-                error,
-                cost_usd: cost,
-            }),
+            Err(error) => Err(Failed { error, cost }),
         }
     }
 
@@ -522,7 +590,9 @@ fn listed(v: &Value) -> Option<ListedModel> {
         name: v["name"].as_str().map(|s| clip(s, 200)),
         params: strings(&v["supported_parameters"]),
         efforts: strings(&v["reasoning"]["supported_efforts"]),
-        price: price("prompt").zip(price("completion")),
+        price: (price("prompt").zip(price("completion")))
+            .map(|(input, output)| Price { input, output })
+            .filter(Price::is_valid),
     })
 }
 
@@ -553,9 +623,11 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(m.efforts.unwrap(), ["high", "none"]);
-        let (i, o) = m.price.unwrap();
-        assert!((i - 0.15).abs() < 1e-9 && (o - 0.6).abs() < 1e-9);
-        // 只有名字的也行
+        let p = m.price.unwrap();
+        assert!((p.input - 0.15).abs() < 1e-9 && (p.output - 0.6).abs() < 1e-9);
+        // 只有名字的也行；大得存不了的价格当作没有
+        let m = listed(&json!({"id": "x", "pricing": {"prompt": "5", "completion": "1"}})).unwrap();
+        assert!(m.price.is_none());
         let m = listed(&json!({"id": "local"})).unwrap();
         assert!(m.params.is_none() && m.price.is_none());
     }

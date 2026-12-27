@@ -743,7 +743,13 @@ fn run(args: Args) -> Result<(), String> {
         l.retain(|m| m.id.to_lowercase().contains(&f));
     }
     // 先显示结果，再等引起的其他运行做完
-    print(&r, args.json)
+    print(&r, args.json)?;
+    if let Response::ModelConfig { id, .. } = &r
+        && let Some(said) = models::fill_price(&c, id)
+    {
+        eprintln!("{said}");
+    }
+    Ok(())
 }
 
 fn print(r: &Response, json: bool) -> Result<(), String> {

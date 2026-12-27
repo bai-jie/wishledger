@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use super::*;
 use crate::{
-    models::{ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo},
+    models::{Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price},
     secrets::SecretValue,
 };
 
@@ -134,6 +134,7 @@ pub fn save_service(e: &Env, id: Option<&str>, service: ModelService, key: Optio
         id: id.map(Into::into),
         service,
         key: key.map(|k| SecretValue(k.into())),
+        change_unit: true,
     };
     match e.run(c) {
         Response::ModelService(s) => s.id,
@@ -207,7 +208,7 @@ fn an_app_asks_the_model_the_user_chose() {
     assert_eq!(
         said,
         json!({"text": "家务 （密钥）", "json": null, "model": "fast-0101",
-            "input_tokens": 100, "output_tokens": 10, "cost_usd": 0.01})
+            "input_tokens": 100, "output_tokens": 10, "cost": {"amount": 0.01, "unit": "美元", "estimated": false}})
     );
     let asked = f.asked();
     assert_eq!(asked.len(), 1);
@@ -245,7 +246,7 @@ fn an_app_asks_the_model_the_user_chose() {
         (i.services[0].usage.calls, i.configs[0].usage.calls),
         (1, 1)
     );
-    assert!((i.services[0].usage.cost_usd - 0.01).abs() < 1e-9);
+    assert!((i.services[0].usage.costs[0].amount - 0.01).abs() < 1e-9);
     assert!(i.services[0].local && i.services[0].problem.is_none());
 }
 
@@ -339,7 +340,7 @@ fn answers_must_match_the_schema() {
         "try {
            const r = await llm.ask({ use: 'sort', instructions: '分类', schema: {
              type: 'object', properties: { kind: { type: 'string' } }, required: ['kind'] } });
-           return JSON.stringify([r.json, r.input_tokens, r.cost_usd]);
+           return JSON.stringify([r.json, r.input_tokens, r.cost && r.cost.amount]);
          } catch (e) { return (e as RequestError).code + (e as RequestError).message; }",
     ));
     // 第一次不对，告诉它哪里不对
@@ -399,7 +400,7 @@ fn failures_say_what_to_do() {
         let got = error();
         assert!(got.contains(want), "{want}：{got}");
     }
-    let u = info(&e).services[0].usage;
+    let u = info(&e).services[0].usage.clone();
     assert_eq!((u.calls, u.failed), (7, 7));
 }
 
@@ -410,7 +411,7 @@ fn spending_is_limited_per_day() {
     let s = info(&e).services.remove(0);
     let limit = |cost: f64, calls: u32| {
         let service = ModelService {
-            daily_cost_usd: cost,
+            daily_cost: cost,
             daily_calls: calls,
             ..s.service.clone()
         };
@@ -536,6 +537,7 @@ fn services_and_configs_are_checked() {
             id: None,
             service,
             key: None,
+            change_unit: false,
         })
         .message
     };
@@ -562,6 +564,7 @@ fn services_and_configs_are_checked() {
         id: Some(service.id.clone()),
         service: moved,
         key: None,
+        change_unit: false,
     });
     assert_eq!(m.code, CommandErrorCode::Invalid);
 
@@ -598,13 +601,16 @@ fn services_and_configs_are_checked() {
     };
     let ListedModel { name, price, .. } = &l[0];
     assert_eq!(name.as_deref(), Some("快的"));
-    assert!((price.unwrap().1 - 0.4).abs() < 1e-9);
+    assert!((price.unwrap().output - 0.4).abs() < 1e-9);
     // 试一句
     f.says("我是模型");
     let Response::ModelTried(t) = e.run(Command::TryModel { config: c }) else {
         panic!()
     };
-    assert_eq!((t.answer.as_str(), t.cost_usd), ("我是模型", Some(0.01)));
+    assert_eq!(
+        (t.answer.as_str(), t.cost),
+        ("我是模型", Some(Cost::usd(0.01)))
+    );
     let m = e.fail(Command::RemoveModelService { id: service.id });
     assert!(m.message.contains("还在用它"));
 }
@@ -705,7 +711,7 @@ fn wishes_can_use_a_model_config() {
     let w = wish();
     assert_eq!(w.status, WishStatus::Installed, "{w:?}");
     assert!(w.calls[0].problems[0].contains("不是一个 JSON"), "{w:?}");
-    assert!((w.cost_usd - 0.02).abs() < 1e-9);
+    assert!((w.costs[0].amount - 0.02).abs() < 1e-9);
     assert_eq!(w.calls[1].model.as_deref(), Some("fast-0101"));
     let asked = f.asked();
     assert!(asked[0].body["response_format"].is_null());
@@ -716,7 +722,7 @@ fn wishes_can_use_a_model_config() {
     f.raw(200, reply("{\"outcome\":", "length"));
     let w = wish();
     assert!(w.error.unwrap().contains("没有写完"));
-    assert!((w.cost_usd - 0.01).abs() < 1e-9);
+    assert!((w.costs[0].amount - 0.01).abs() < 1e-9);
     // 换了模型服务要重新同意；只换模型不用
     let service = info(&e).services[0].id.clone();
     save_config(&e, Some(&c), config(&service, "slow"));
@@ -729,4 +735,261 @@ fn wishes_can_use_a_model_config() {
     let s = save_service(&e, None, other.service(), None);
     save_config(&e, Some(&c), config(&s, "slow"));
     assert!(!accepted());
+}
+
+/// 报告花费 `cost` 的回答；None 表示不报告。
+fn costing(cost: Option<f64>) -> Value {
+    let mut v = reply("好", "stop");
+    v["usage"]["cost"] = json!(cost);
+    v
+}
+
+fn cost(amount: f64, unit: &str, estimated: bool) -> Cost {
+    Cost {
+        amount,
+        unit: unit.into(),
+        estimated,
+        partial: false,
+    }
+}
+
+fn set_price(service: &str, model: &str, price: Option<(f64, f64)>) -> Command {
+    Command::SetModelPrice {
+        service: service.into(),
+        model: model.into(),
+        price: price.map(|(input, output)| Price { input, output }),
+    }
+}
+
+#[test]
+fn costs_have_units_and_can_be_estimated() {
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    let id = info(&e).services[0].id.clone();
+    let ask = |cost| {
+        f.raw(200, costing(cost));
+        says(&e.trigger("notes")).to_string()
+    };
+    e.enable(app(
+        "notes",
+        "const r = await llm.ask({ use: 'sort', instructions: '分类' }); return JSON.stringify(r.cost ?? null);",
+    ));
+    // 没有报告、没有单价：不知道
+    assert_eq!(ask(None), "null");
+    let u = info(&e).services[0].usage.clone();
+    assert_eq!((u.unknown_cost, u.costs), (1, vec![]));
+
+    // 单价只认同一个模型的；报告了就用报告的
+    e.run(set_price(&id, "slow", Some((9.0, 9.0))));
+    assert_eq!(ask(None), "null");
+    e.run(set_price(&id, "fast", Some((1000.0, 10_000.0))));
+    // 输入 100、输出 10 个词元
+    let want = r#"{"amount":0.2,"unit":"美元","estimated":true}"#;
+    assert_eq!(ask(None), want);
+    let want = r#"{"amount":0.5,"unit":"美元","estimated":false}"#;
+    assert_eq!(ask(Some(0.5)), want);
+    let u = info(&e).services[0].usage.clone();
+    assert_eq!(
+        (u.unknown_cost, u.costs),
+        (2, vec![cost(0.7, "美元", true)])
+    );
+    // 词元数也没有报告
+    let mut v = costing(None);
+    v["usage"] = Value::Null;
+    f.raw(200, v);
+    assert_eq!(says(&e.trigger("notes")), "null");
+    // 估算的也计入每天的上限
+    f.raw(200, costing(None));
+    e.trigger("notes");
+    f.raw(200, costing(None));
+    e.trigger("notes");
+    let error = e.trigger("notes").entry.error.unwrap();
+    assert!(error.contains("约 1.10 美元，到了上限"), "{error}");
+
+    // 换单位：以前的不变，分开算；原来的单价去掉
+    let mut s = info(&e).services.remove(0).service;
+    s.unit = " 积分 ".into();
+    s.daily_cost = 5000.0;
+    save_service(&e, Some(&id), s, None);
+    let s = info(&e).services.remove(0);
+    assert_eq!(
+        (s.service.unit.as_str(), s.service.prices.len()),
+        ("积分", 0)
+    );
+    e.clock.fetch_add(1000, Ordering::SeqCst);
+    assert!(ask(Some(30.0)).contains(r#""unit":"积分""#));
+    let i = info(&e);
+    let u = &i.services[0].usage;
+    assert_eq!(u.costs.len(), 2);
+    assert_eq!(u.costs[0], cost(30.0, "积分", false));
+    assert!((u.costs[1].amount - 1.1).abs() < 1e-9 && u.costs[1].unit == "美元");
+    assert_eq!(i.configs[0].usage, *u);
+    // 只改别的，单价还在；在 set_model_service 里写的单价不算
+    e.run(set_price(&id, "fast", Some((1.0, 2.0))));
+    let mut s = info(&e).services.remove(0).service;
+    s.daily_calls = 7;
+    s.prices.clear();
+    save_service(&e, Some(&id), s, None);
+    let s = info(&e).services.remove(0).service;
+    assert_eq!(s.prices.len(), 1);
+    e.run(set_price(&id, "fast", None));
+    assert!(info(&e).services[0].service.prices.is_empty());
+}
+
+#[test]
+fn units_and_prices_are_checked() {
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    let s = info(&e).services.remove(0);
+    let with = |unit: &str, daily_cost: f64| Command::SetModelService {
+        id: Some(s.id.clone()),
+        service: ModelService {
+            unit: unit.into(),
+            daily_cost,
+            ..s.service.clone()
+        },
+        key: None,
+        change_unit: true,
+    };
+    for (unit, want) in [("USD", "美元"), ("$", "美元"), ("", "美元"), ("元", "元")] {
+        e.run(with(unit, 1.0));
+        assert_eq!(info(&e).services[0].service.unit, want);
+    }
+    for (unit, daily) in [
+        ("5 元", 1.0),
+        ("元\u{202e}", 1.0),
+        ("元\n", -1.0),
+        (&"长".repeat(21), 1.0),
+        ("美元", 1001.0),
+        ("积分", 1e7),
+    ] {
+        e.fail(with(unit, daily));
+    }
+    e.fail(set_price("没有", "fast", Some((1.0, 1.0))));
+    e.fail(set_price(&s.id, "有 空格", Some((1.0, 1.0))));
+    e.fail(set_price(&s.id, "fast", Some((-1.0, 1.0))));
+    e.fail(set_price(&s.id, "fast", Some((1.0, f64::NAN))));
+}
+
+/// 许愿的花费上限是美元的：别的单位不拿来比，靠次数和模型服务自己的上限。
+#[test]
+fn wishes_do_not_compare_other_units_with_the_dollar_limit() {
+    use crate::wish::Wish;
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    let s = info(&e).services.remove(0);
+    let service = ModelService {
+        unit: "积分".into(),
+        daily_cost: 21.0,
+        ..s.service
+    };
+    save_service(&e, Some(&s.id), service, None);
+    let Response::WishNotice(n) = e.run(Command::WishNotice {}) else {
+        panic!()
+    };
+    e.run(Command::AcceptWishNotice { to: n.to });
+    let wish = || -> Wish {
+        let r = e.run(Command::Wish {
+            text: "跟我打招呼".into(),
+            app: None,
+        });
+        let Response::Wish(w) = r else { panic!() };
+        e.sys().wait_idle();
+        match e.run(Command::WishStatus { wish: w.id }) {
+            Response::Wish(w) => *w,
+            r => panic!("{r:?}"),
+        }
+    };
+    for _ in 0..6 {
+        f.raw(200, costing(Some(5.0)));
+    }
+    let w = wish();
+    assert_eq!(w.calls.len(), 4, "{w:?}");
+    assert!(w.error.unwrap().contains("写了 4 次"));
+    assert_eq!(w.costs, [cost(20.0, "积分", false)]);
+    assert_eq!(w.calls[0].cost, Some(cost(5.0, "积分", false)));
+    // 到了模型服务自己的上限
+    let error = wish().error.unwrap();
+    assert!(error.contains("约 25.00 积分，到了上限"), "{error}");
+}
+
+#[test]
+fn a_known_part_of_the_cost_is_kept() {
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    e.enable(app(
+        "notes",
+        "const r = await llm.ask({ use: 'sort', instructions: '分类', schema: { type: 'object' } });
+         return JSON.stringify([r.cost ?? null, r.input_tokens]);",
+    ));
+    let ok = |cost: Value| {
+        let mut v = reply("{}", "stop");
+        v["usage"]["cost"] = cost;
+        v
+    };
+    // 第一遍格式不对，花了 0.25；第二遍不知道
+    f.raw(200, costing(Some(0.25)));
+    f.raw(200, ok(json!(null)));
+    let want = r#"[{"amount":0.25,"unit":"美元","estimated":false,"partial":true},200]"#;
+    assert_eq!(says(&e.trigger("notes")), want);
+    // 第二遍连不成也一样
+    f.raw(200, costing(Some(0.25)));
+    f.raw(200, json!("看不懂"));
+    assert!(e.trigger("notes").entry.error.is_some());
+    let u = info(&e).services[0].usage.clone();
+    assert_eq!((u.calls, u.unknown_cost), (2, 2));
+    assert_eq!((u.costs[0].amount, u.costs[0].partial), (0.5, true));
+    // 大得离谱的当作没有报告；词元数加起来不会溢出
+    f.raw(200, ok(json!(1e300)));
+    assert_eq!(says(&e.trigger("notes")), "[null,100]");
+    let service = info(&e).services[0].id.clone();
+    e.run(set_price(&service, "fast", Some((1.0, 1.0))));
+    for text in ["不是 JSON", "{}"] {
+        let mut v = reply(text, "stop");
+        v["usage"] = json!({"prompt_tokens": u64::MAX, "completion_tokens": u64::MAX});
+        f.raw(200, v);
+    }
+    let d = e.trigger("notes");
+    assert!(says(&d).starts_with("[null,"), "{}", says(&d));
+    let u = info(&e).services[0].usage.clone();
+    assert_eq!((u.unknown_cost, u.costs[0].amount), (4, 0.5));
+}
+
+#[test]
+fn prices_set_at_the_same_time_are_all_kept() {
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    let s = info(&e).services.remove(0);
+    std::thread::scope(|t| {
+        for n in 0..8 {
+            let (e, s) = (&e, &s);
+            t.spawn(move || {
+                for i in 0..5 {
+                    e.run(set_price(&s.id, &format!("m{n}-{i}"), Some((1.0, 2.0))));
+                    save_service(e, Some(&s.id), s.service.clone(), None);
+                }
+            });
+        }
+    });
+    assert_eq!(info(&e).services[0].service.prices.len(), 40);
+}
+
+#[test]
+fn changing_the_unit_must_be_explicit() {
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    let s = info(&e).services.remove(0);
+    let change = |unit: &str| Command::SetModelService {
+        id: Some(s.id.clone()),
+        service: ModelService {
+            unit: unit.into(),
+            ..s.service.clone()
+        },
+        key: None,
+        change_unit: false,
+    };
+    e.run(change("USD"));
+    let m = e.fail(change("积分")).message;
+    assert!(m.contains("重新填每天的上限"), "{m}");
+    assert_eq!(info(&e).services[0].service, s.service);
 }
