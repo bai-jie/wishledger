@@ -57,6 +57,8 @@ wl settings <应用> key=api-example-com
 wl models add-service https://openrouter.ai/api/v1   # 提示后粘贴密钥；默认 24 小时内最多花 1 美元
 wl models list openrouter-ai deepseek                # 有哪些模型和价格
 wl models add openrouter-ai deepseek/deepseek-v4.1-flash --title 快速 --effort low
+wl models limit <模型服务> --unit 人民币 --daily-cost 10   # 花费单位不是美元时；接口只报数字，不报单位
+wl models price <模型服务> <模型> 1 2                 # 对方不报告花费时，用单价（每百万词元：输入、输出）估算
 wl models try <模型配置>                              # 真的问一句
 wl models use app:page-watch <模型配置>               # 给某个应用、用途、许愿（wish）或审批（approval）单独选
 wl models                                            # 看用在哪里、花了多少

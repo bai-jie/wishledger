@@ -8,7 +8,7 @@
 两边经标准输入输出各写一行 JSON。
 """
 
-import http.server, json, os, pathlib, shutil, signal, subprocess, sys, tempfile, threading, time
+import http.server, json, os, pathlib, shutil, signal, sqlite3, subprocess, sys, tempfile, threading, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BIN = ROOT / "target/debug/wishledger"
@@ -119,8 +119,12 @@ class Model(http.server.BaseHTTPRequestHandler):
         q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.allowed():
             text = f"我是 {q['model']}，强度 {q.get('reasoning_effort', '没说')}<b>粗</b>"
+            usage = {"prompt_tokens": 100, "completion_tokens": 10}
+            # 有的服务不报告花费
+            if q["model"] != "fake/smart":
+                usage["cost"] = 0.0123
             self.reply(200, {"id": "g1", "model": q["model"], "choices": [{"message": {"content": text}, "finish_reason": "stop"}],
-                             "usage": {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.0123}})
+                             "usage": usage})
 
     def log_message(self, *a):
         pass
@@ -210,6 +214,19 @@ class Host:
         self.models = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
         threading.Thread(target=self.models.serve_forever, daemon=True).start()
         return f"http://127.0.0.1:{self.models.server_port}/v1"
+
+    def old_costs(self):
+        """把账本里报告的花费改成以前的写法：只有数字，没有单位。"""
+        c = sqlite3.connect(DATA / "ledger.db", timeout=10)
+        [(trigger,)] = c.execute("SELECT sql FROM sqlite_schema WHERE name = 'records_no_update'").fetchall()
+        with c:
+            c.execute("BEGIN IMMEDIATE")
+            c.execute("DROP TRIGGER records_no_update")
+            n = c.execute("""UPDATE records SET body = json_set(json_remove(body, '$.reply.ok.cost'), '$.reply.ok.cost_usd', 0.75)
+                WHERE type = 'reply' AND json_extract(body, '$.reply.ok.cost.amount') = 0.0123""").rowcount
+            c.execute(trigger)
+        c.close()
+        return n
 
     def wish_command(self):
         """许愿改用假的外部命令。"""

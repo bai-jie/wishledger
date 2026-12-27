@@ -30,7 +30,7 @@ use crate::{
     llm::{self, LlmUse},
     manifest::{Example, Manifest, Package, PermissionSpec, ScopeItem},
     model_call::Question,
-    models::{Chosen, ModelConfig, WISH},
+    models::{Chosen, Cost, ModelConfig, USD, WISH, add_cost},
     sandbox::Stop,
     system::Checked,
     text::clip,
@@ -96,8 +96,9 @@ pub struct WishCall {
     pub time: i64,
     /// 用的模型；对方没有说则为空
     pub model: Option<String>,
-    /// 花费（美元）；对方没有说则为空
-    pub cost_usd: Option<f64>,
+    /// 花费；不知道时为空
+    #[serde(default)]
+    pub cost: Option<Cost>,
     /// 对方的对话编号
     pub conversation: Option<String>,
     /// 检查出的问题；为空表示没有问题
@@ -137,12 +138,38 @@ pub struct Wish {
     /// 用户和 LLM 说过的话。LLM 的话只供参考，不是事实
     pub messages: Vec<Message>,
     pub calls: Vec<WishCall>,
-    /// 总花费（美元）。不知道花了多少的调用（超时、取消、没有报告）按命令里写的单次上限算
-    pub cost_usd: f64,
+    /// 总花费，每种单位一项。外部命令不知道花了多少时（超时、取消、没有报告）按命令里写的单次上限算
+    #[serde(default)]
+    pub costs: Vec<Cost>,
     pub result: Option<WishResult>,
     pub error: Option<String>,
     pub started: i64,
     pub updated: i64,
+}
+
+impl Wish {
+    fn spend(&mut self, c: Option<Cost>) {
+        if let Some(c) = c.filter(|c| c.amount > 0.0) {
+            add_cost(&mut self.costs, c);
+        }
+    }
+}
+
+/// 读出存着的许愿。以前只有 `cost_usd`，没有单位。
+fn read_wish(text: &str) -> DbResult<Wish> {
+    let mut v: Value = json_column(text)?;
+    let old = |v: &Value| v["cost_usd"].as_f64().filter(|c| *c > 0.0).map(Cost::usd);
+    if let Some(c) = old(&v) {
+        v["costs"] = json!([c]);
+    }
+    for call in v["calls"].as_array_mut().into_iter().flatten() {
+        if let Some(c) = old(call) {
+            call["cost"] = json!(c);
+        }
+    }
+    serde_json::from_value(v).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -251,7 +278,7 @@ impl Core {
     fn find_wish(&self, id: i64) -> DbResult<Option<Wish>> {
         self.store.tx(|tx| {
             tx.query_row("SELECT body FROM wishes WHERE id = ?1", [id], |r| {
-                json_column(&r.get::<_, String>(0)?)
+                read_wish(&r.get::<_, String>(0)?)
             })
             .optional()
         })
@@ -260,7 +287,7 @@ impl Core {
     pub fn list_wishes(&self, limit: usize) -> DbResult<Vec<Wish>> {
         self.store.tx(|tx| {
             tx.prepare("SELECT body FROM wishes ORDER BY id DESC LIMIT ?1")?
-                .query_map([limit as i64], |r| json_column(&r.get::<_, String>(0)?))?
+                .query_map([limit as i64], |r| read_wish(&r.get::<_, String>(0)?))?
                 .collect()
         })
     }
@@ -312,7 +339,7 @@ impl Core {
             base,
             messages: vec![],
             calls: vec![],
-            cost_usd: 0.0,
+            costs: vec![],
             result: None,
             error: None,
             started: now,
@@ -470,7 +497,7 @@ impl Core {
     pub(crate) fn interrupt_wishes(&self) -> DbResult<()> {
         let open: Vec<Wish> = self.store.tx(|tx| {
             tx.prepare("SELECT body FROM wishes WHERE json_extract(body, '$.status') = 'working'")?
-                .query_map([], |r| json_column(&r.get::<_, String>(0)?))?
+                .query_map([], |r| read_wish(&r.get::<_, String>(0)?))?
                 .collect()
         })?;
         for mut w in open {
@@ -502,11 +529,12 @@ impl Core {
         let limits = self.limits();
         let mut feedback: Option<Feedback> = None;
         for _ in 0..limits.wish_calls {
-            if w.cost_usd >= limits.wish_cost_usd {
+            // 别的单位没法和美元比：靠次数，和模型服务自己的上限
+            let spent = (w.costs.iter().find(|c| c.unit == USD)).map_or(0.0, |c| c.amount);
+            if spent >= limits.wish_cost_usd {
                 let last = last_problems(&feedback);
                 return Err(format!(
-                    "已经花了约 {:.2} 美元还没有做好，不再继续{last}",
-                    w.cost_usd
+                    "已经花了约 {spent:.2} 美元还没有做好，不再继续{last}"
                 ));
             }
             w.stage = Some(WishStage::Writing);
@@ -623,11 +651,11 @@ impl Core {
             Ok(r) => r,
             Err(e) => {
                 // 可能已经花了钱
-                let cost = if e.started { max_usd } else { 0.0 };
-                w.cost_usd += cost;
+                let cost = (e.started && max_usd > 0.0).then(|| Cost::usd(max_usd));
                 let e = e.reason;
-                self.record_wish(w.id, "reply", json!({"error": e, "counted_usd": cost}))
+                self.record_wish(w.id, "reply", json!({"error": e, "counted": cost}))
                     .map_err(db)?;
+                w.spend(cost);
                 return Err(format!("LLM 命令：{e}"));
             }
         };
@@ -635,13 +663,14 @@ impl Core {
         let call = WishCall {
             time: self.now(),
             model: r.model.clone(),
-            cost_usd: r.cost_usd,
+            cost: r.cost_usd.map(Cost::usd),
             conversation: r.conversation.clone(),
             problems: vec![],
         };
-        let counted = r.cost_usd.unwrap_or(max_usd);
-        w.cost_usd += counted;
-        let mut body = reply_body(&call, counted);
+        let counted = Some(r.cost_usd.unwrap_or(max_usd)).filter(|c| *c > 0.0);
+        let counted = counted.map(Cost::usd);
+        let mut body = reply_body(&call, &counted);
+        w.spend(counted);
         body["exit_code"] = json!(code);
         match &r.output {
             Ok(v) if check_value(v).is_ok() => body["output"] = v.clone(),
@@ -683,24 +712,22 @@ impl Core {
         let a = match self.ask_model(id, config, &q, stopped) {
             Ok(a) => a,
             Err(e) => {
-                let cost = e.cost_usd.unwrap_or(0.0);
-                w.cost_usd += cost;
                 let m = e.error.message;
-                self.record_wish(w.id, "reply", json!({"error": m, "counted_usd": cost}))
+                self.record_wish(w.id, "reply", json!({"error": m, "counted": e.cost}))
                     .map_err(db)?;
+                w.spend(e.cost);
                 return Err(m);
             }
         };
         let call = WishCall {
             time: self.now(),
             model: Some(a.model.clone()),
-            cost_usd: a.cost_usd,
+            cost: a.cost.clone(),
             conversation: a.conversation.clone(),
             problems: vec![],
         };
-        let counted = a.cost_usd.unwrap_or(0.0);
-        w.cost_usd += counted;
-        let mut body = reply_body(&call, counted);
+        let mut body = reply_body(&call, &a.cost);
+        w.spend(a.cost);
         body["output"] = match &a.json {
             Some(v) if check_value(v).is_ok() => v.clone(),
             _ => json!(clip(&a.text, 100_000)),
@@ -711,7 +738,8 @@ impl Core {
             text: a.json.is_none().then_some(a.text),
             output: a.json.ok_or("不是一个 JSON".into()),
             model: Some(a.model),
-            cost_usd: a.cost_usd,
+            // 已经算过了
+            cost_usd: None,
             conversation: a.conversation,
         })
     }
@@ -842,10 +870,10 @@ impl Core {
 }
 
 /// 账本里记一次回答用的，还没有内容。
-fn reply_body(call: &WishCall, counted: f64) -> Value {
+fn reply_body(call: &WishCall, counted: &Option<Cost>) -> Value {
     let mut body = to_value(call);
     body.as_object_mut().map(|b| b.shift_remove("problems"));
-    body["counted_usd"] = json!(counted);
+    body["counted"] = json!(counted);
     body
 }
 

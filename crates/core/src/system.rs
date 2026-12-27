@@ -303,11 +303,22 @@ impl System {
                 Response::Done
             }
             Command::Models {} => Response::Models(c.models_info()?),
-            Command::SetModelService { id, service, key } => {
-                Response::ModelService(c.set_model_service(id, service, key)?)
-            }
+            Command::SetModelService {
+                id,
+                service,
+                key,
+                change_unit,
+            } => Response::ModelService(c.set_model_service(id, service, key, change_unit)?),
             Command::RemoveModelService { id } => {
                 c.remove_model_service(&id)?;
+                Response::Done
+            }
+            Command::SetModelPrice {
+                service,
+                model,
+                price,
+            } => {
+                c.set_model_price(&service, &model, price)?;
                 Response::Done
             }
             Command::SetModelConfig { id, config } => {
@@ -980,7 +991,7 @@ impl Core {
             answer: clip(&r.text, 500),
             model: r.model,
             ms: start.elapsed().as_millis() as u64,
-            cost_usd: r.cost_usd,
+            cost: r.cost,
         })
     }
 

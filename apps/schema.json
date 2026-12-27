@@ -785,13 +785,36 @@
             "minimum": 0,
             "description": "输出的词元数，含思考"
           },
-          "cost_usd": {
+          "cost": {
             "type": [
-              "number",
+              "object",
               "null"
             ],
-            "format": "double",
-            "description": "花费（美元）；对方没有报告时为 null"
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "type": "number",
+                "format": "double"
+              },
+              "unit": {
+                "type": "string",
+                "description": "单位，如 `美元`"
+              },
+              "estimated": {
+                "type": "boolean",
+                "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算"
+              },
+              "partial": {
+                "type": "boolean",
+                "description": "只知道一部分，实际不止这些"
+              }
+            },
+            "required": [
+              "amount",
+              "unit",
+              "estimated"
+            ],
+            "description": "花费；不知道时为 null"
           }
         },
         "required": [
@@ -2708,10 +2731,15 @@
                 ],
                 "description": "密钥库里的名字；本机的服务可以不要"
               },
-              "daily_cost_usd": {
+              "unit": {
+                "type": "string",
+                "description": "花费单位。接口只报数字，不报单位，以这里填的为准",
+                "default": "美元"
+              },
+              "daily_cost": {
                 "type": "number",
                 "format": "double",
-                "description": "24 小时内最多花多少（美元）。对方不报告花费时不起作用，靠 `daily_calls`",
+                "description": "24 小时内最多花多少，单位是 `unit`。对方不报告花费、也没有填单价时不起作用，靠 `daily_calls`",
                 "default": 1.0
               },
               "daily_calls": {
@@ -2720,6 +2748,30 @@
                 "minimum": 0,
                 "description": "24 小时内最多请求几次",
                 "default": 1000
+              },
+              "prices": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "input": {
+                      "type": "number",
+                      "format": "double"
+                    },
+                    "output": {
+                      "type": "number",
+                      "format": "double",
+                      "description": "含思考"
+                    }
+                  },
+                  "required": [
+                    "input",
+                    "output"
+                  ],
+                  "description": "单价：每百万词元多少，单位是模型服务的花费单位。"
+                },
+                "description": "对方不报告花费时用来估算：模型的名字 → 单价。用 `set_model_price` 改，在 `set_model_service` 里写的不算"
               }
             },
             "required": [
@@ -2734,6 +2786,11 @@
             ],
             "description": "填了就存进密钥库给它用。记账时去掉",
             "default": null
+          },
+          "change_unit": {
+            "type": "boolean",
+            "description": "要换花费单位，每天的上限已经按新单位填过。不写的话，单位变了就不接受",
+            "default": false
           }
         },
         "required": [
@@ -2758,6 +2815,53 @@
           "command",
           "id"
         ]
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_model_price"
+          },
+          "service": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "description": "模型在模型服务里的名字"
+          },
+          "price": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "input": {
+                "type": "number",
+                "format": "double"
+              },
+              "output": {
+                "type": "number",
+                "format": "double",
+                "description": "含思考"
+              }
+            },
+            "required": [
+              "input",
+              "output"
+            ],
+            "description": "单价：每百万词元多少，单位是模型服务的花费单位。",
+            "default": null
+          }
+        },
+        "required": [
+          "command",
+          "service",
+          "model"
+        ],
+        "description": "填一个模型的单价，对方不报告花费时用来估算；不写 `price` 就是去掉"
       },
       {
         "type": "object",
@@ -5490,8 +5594,13 @@
                         "null"
                       ]
                     },
-                    "daily_cost_usd": {
-                      "description": "24 小时内最多花多少（美元）。对方不报告花费时不起作用，靠 `daily_calls`",
+                    "unit": {
+                      "description": "花费单位。接口只报数字，不报单位，以这里填的为准",
+                      "type": "string",
+                      "default": "美元"
+                    },
+                    "daily_cost": {
+                      "description": "24 小时内最多花多少，单位是 `unit`。对方不报告花费、也没有填单价时不起作用，靠 `daily_calls`",
                       "type": "number",
                       "format": "double",
                       "default": 1.0
@@ -5502,6 +5611,30 @@
                       "format": "uint32",
                       "minimum": 0,
                       "default": 1000
+                    },
+                    "prices": {
+                      "description": "对方不报告花费时用来估算：模型的名字 → 单价。用 `set_model_price` 改，在 `set_model_service` 里写的不算",
+                      "type": "object",
+                      "additionalProperties": {
+                        "description": "单价：每百万词元多少，单位是模型服务的花费单位。",
+                        "type": "object",
+                        "properties": {
+                          "input": {
+                            "type": "number",
+                            "format": "double"
+                          },
+                          "output": {
+                            "description": "含思考",
+                            "type": "number",
+                            "format": "double"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "input",
+                          "output"
+                        ]
+                      }
                     },
                     "local": {
                       "description": "在这台电脑或本地网络里：内容不会发到外网",
@@ -5523,13 +5656,40 @@
                           "format": "uint32",
                           "minimum": 0
                         },
-                        "cost_usd": {
-                          "description": "只含对方报告了花费的",
-                          "type": "number",
-                          "format": "double"
+                        "costs": {
+                          "description": "每种单位一项，最近用的在前；不含不知道花费的",
+                          "type": "array",
+                          "items": {
+                            "description": "花了多少。不同单位的不能相加，也不换算。",
+                            "type": "object",
+                            "properties": {
+                              "amount": {
+                                "type": "number",
+                                "format": "double"
+                              },
+                              "unit": {
+                                "description": "单位，如 `美元`",
+                                "type": "string"
+                              },
+                              "estimated": {
+                                "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                                "type": "boolean"
+                              },
+                              "partial": {
+                                "description": "只知道一部分，实际不止这些",
+                                "type": "boolean"
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "amount",
+                              "unit",
+                              "estimated"
+                            ]
+                          }
                         },
                         "unknown_cost": {
-                          "description": "没有报告花费的次数",
+                          "description": "不知道花费，或只知道一部分的次数：对方没有报告，也没有填单价",
                           "type": "integer",
                           "format": "uint32",
                           "minimum": 0
@@ -5548,7 +5708,7 @@
                       },
                       "required": [
                         "calls",
-                        "cost_usd",
+                        "costs",
                         "unknown_cost",
                         "failed",
                         "average_ms"
@@ -5636,13 +5796,40 @@
                           "format": "uint32",
                           "minimum": 0
                         },
-                        "cost_usd": {
-                          "description": "只含对方报告了花费的",
-                          "type": "number",
-                          "format": "double"
+                        "costs": {
+                          "description": "每种单位一项，最近用的在前；不含不知道花费的",
+                          "type": "array",
+                          "items": {
+                            "description": "花了多少。不同单位的不能相加，也不换算。",
+                            "type": "object",
+                            "properties": {
+                              "amount": {
+                                "type": "number",
+                                "format": "double"
+                              },
+                              "unit": {
+                                "description": "单位，如 `美元`",
+                                "type": "string"
+                              },
+                              "estimated": {
+                                "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                                "type": "boolean"
+                              },
+                              "partial": {
+                                "description": "只知道一部分，实际不止这些",
+                                "type": "boolean"
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "amount",
+                              "unit",
+                              "estimated"
+                            ]
+                          }
                         },
                         "unknown_cost": {
-                          "description": "没有报告花费的次数",
+                          "description": "不知道花费，或只知道一部分的次数：对方没有报告，也没有填单价",
                           "type": "integer",
                           "format": "uint32",
                           "minimum": 0
@@ -5661,7 +5848,7 @@
                       },
                       "required": [
                         "calls",
-                        "cost_usd",
+                        "costs",
                         "unknown_cost",
                         "failed",
                         "average_ms"
@@ -5761,8 +5948,13 @@
                   "null"
                 ]
               },
-              "daily_cost_usd": {
-                "description": "24 小时内最多花多少（美元）。对方不报告花费时不起作用，靠 `daily_calls`",
+              "unit": {
+                "description": "花费单位。接口只报数字，不报单位，以这里填的为准",
+                "type": "string",
+                "default": "美元"
+              },
+              "daily_cost": {
+                "description": "24 小时内最多花多少，单位是 `unit`。对方不报告花费、也没有填单价时不起作用，靠 `daily_calls`",
                 "type": "number",
                 "format": "double",
                 "default": 1.0
@@ -5773,6 +5965,30 @@
                 "format": "uint32",
                 "minimum": 0,
                 "default": 1000
+              },
+              "prices": {
+                "description": "对方不报告花费时用来估算：模型的名字 → 单价。用 `set_model_price` 改，在 `set_model_service` 里写的不算",
+                "type": "object",
+                "additionalProperties": {
+                  "description": "单价：每百万词元多少，单位是模型服务的花费单位。",
+                  "type": "object",
+                  "properties": {
+                    "input": {
+                      "type": "number",
+                      "format": "double"
+                    },
+                    "output": {
+                      "description": "含思考",
+                      "type": "number",
+                      "format": "double"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "input",
+                    "output"
+                  ]
+                }
               },
               "local": {
                 "description": "在这台电脑或本地网络里：内容不会发到外网",
@@ -5794,13 +6010,40 @@
                     "format": "uint32",
                     "minimum": 0
                   },
-                  "cost_usd": {
-                    "description": "只含对方报告了花费的",
-                    "type": "number",
-                    "format": "double"
+                  "costs": {
+                    "description": "每种单位一项，最近用的在前；不含不知道花费的",
+                    "type": "array",
+                    "items": {
+                      "description": "花了多少。不同单位的不能相加，也不换算。",
+                      "type": "object",
+                      "properties": {
+                        "amount": {
+                          "type": "number",
+                          "format": "double"
+                        },
+                        "unit": {
+                          "description": "单位，如 `美元`",
+                          "type": "string"
+                        },
+                        "estimated": {
+                          "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                          "type": "boolean"
+                        },
+                        "partial": {
+                          "description": "只知道一部分，实际不止这些",
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "amount",
+                        "unit",
+                        "estimated"
+                      ]
+                    }
                   },
                   "unknown_cost": {
-                    "description": "没有报告花费的次数",
+                    "description": "不知道花费，或只知道一部分的次数：对方没有报告，也没有填单价",
                     "type": "integer",
                     "format": "uint32",
                     "minimum": 0
@@ -5819,7 +6062,7 @@
                 },
                 "required": [
                   "calls",
-                  "cost_usd",
+                  "costs",
                   "unknown_cost",
                   "failed",
                   "average_ms"
@@ -5913,23 +6156,27 @@
                   }
                 },
                 "price": {
-                  "description": "每百万词元多少美元：输入、输出",
+                  "description": "对方说的单价",
                   "type": [
-                    "array",
+                    "object",
                     "null"
                   ],
-                  "prefixItems": [
-                    {
+                  "properties": {
+                    "input": {
                       "type": "number",
                       "format": "double"
                     },
-                    {
+                    "output": {
+                      "description": "含思考",
                       "type": "number",
                       "format": "double"
                     }
-                  ],
-                  "minItems": 2,
-                  "maxItems": 2
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "input",
+                    "output"
+                  ]
                 }
               },
               "required": [
@@ -5965,12 +6212,36 @@
                 "format": "uint64",
                 "minimum": 0
               },
-              "cost_usd": {
+              "cost": {
+                "description": "不知道时为空",
                 "type": [
-                  "number",
+                  "object",
                   "null"
                 ],
-                "format": "double"
+                "properties": {
+                  "amount": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "unit": {
+                    "description": "单位，如 `美元`",
+                    "type": "string"
+                  },
+                  "estimated": {
+                    "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                    "type": "boolean"
+                  },
+                  "partial": {
+                    "description": "只知道一部分，实际不止这些",
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "amount",
+                  "unit",
+                  "estimated"
+                ]
               }
             },
             "required": [
@@ -6277,13 +6548,37 @@
                         "null"
                       ]
                     },
-                    "cost_usd": {
-                      "description": "花费（美元）；对方没有说则为空",
+                    "cost": {
+                      "description": "花费；不知道时为空",
                       "type": [
-                        "number",
+                        "object",
                         "null"
                       ],
-                      "format": "double"
+                      "properties": {
+                        "amount": {
+                          "type": "number",
+                          "format": "double"
+                        },
+                        "unit": {
+                          "description": "单位，如 `美元`",
+                          "type": "string"
+                        },
+                        "estimated": {
+                          "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                          "type": "boolean"
+                        },
+                        "partial": {
+                          "description": "只知道一部分，实际不止这些",
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "amount",
+                        "unit",
+                        "estimated"
+                      ],
+                      "default": null
                     },
                     "conversation": {
                       "description": "对方的对话编号",
@@ -6306,10 +6601,38 @@
                   ]
                 }
               },
-              "cost_usd": {
-                "description": "总花费（美元）。不知道花了多少的调用（超时、取消、没有报告）按命令里写的单次上限算",
-                "type": "number",
-                "format": "double"
+              "costs": {
+                "description": "总花费，每种单位一项。外部命令不知道花了多少时（超时、取消、没有报告）按命令里写的单次上限算",
+                "type": "array",
+                "items": {
+                  "description": "花了多少。不同单位的不能相加，也不换算。",
+                  "type": "object",
+                  "properties": {
+                    "amount": {
+                      "type": "number",
+                      "format": "double"
+                    },
+                    "unit": {
+                      "description": "单位，如 `美元`",
+                      "type": "string"
+                    },
+                    "estimated": {
+                      "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                      "type": "boolean"
+                    },
+                    "partial": {
+                      "description": "只知道一部分，实际不止这些",
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "amount",
+                    "unit",
+                    "estimated"
+                  ]
+                },
+                "default": []
               },
               "result": {
                 "type": [
@@ -6680,7 +7003,6 @@
               "status",
               "messages",
               "calls",
-              "cost_usd",
               "started",
               "updated"
             ]
@@ -6831,13 +7153,37 @@
                           "null"
                         ]
                       },
-                      "cost_usd": {
-                        "description": "花费（美元）；对方没有说则为空",
+                      "cost": {
+                        "description": "花费；不知道时为空",
                         "type": [
-                          "number",
+                          "object",
                           "null"
                         ],
-                        "format": "double"
+                        "properties": {
+                          "amount": {
+                            "type": "number",
+                            "format": "double"
+                          },
+                          "unit": {
+                            "description": "单位，如 `美元`",
+                            "type": "string"
+                          },
+                          "estimated": {
+                            "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                            "type": "boolean"
+                          },
+                          "partial": {
+                            "description": "只知道一部分，实际不止这些",
+                            "type": "boolean"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "amount",
+                          "unit",
+                          "estimated"
+                        ],
+                        "default": null
                       },
                       "conversation": {
                         "description": "对方的对话编号",
@@ -6860,10 +7206,38 @@
                     ]
                   }
                 },
-                "cost_usd": {
-                  "description": "总花费（美元）。不知道花了多少的调用（超时、取消、没有报告）按命令里写的单次上限算",
-                  "type": "number",
-                  "format": "double"
+                "costs": {
+                  "description": "总花费，每种单位一项。外部命令不知道花了多少时（超时、取消、没有报告）按命令里写的单次上限算",
+                  "type": "array",
+                  "items": {
+                    "description": "花了多少。不同单位的不能相加，也不换算。",
+                    "type": "object",
+                    "properties": {
+                      "amount": {
+                        "type": "number",
+                        "format": "double"
+                      },
+                      "unit": {
+                        "description": "单位，如 `美元`",
+                        "type": "string"
+                      },
+                      "estimated": {
+                        "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                        "type": "boolean"
+                      },
+                      "partial": {
+                        "description": "只知道一部分，实际不止这些",
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "amount",
+                      "unit",
+                      "estimated"
+                    ]
+                  },
+                  "default": []
                 },
                 "result": {
                   "type": [
@@ -7234,7 +7608,6 @@
                 "status",
                 "messages",
                 "calls",
-                "cost_usd",
                 "started",
                 "updated"
               ]
