@@ -91,15 +91,20 @@ pub fn check(
         .map_err(|e| format!("类型检查没有做成：{e}"))?;
     let out: Output =
         serde_json::from_value(out).map_err(|e| format!("类型检查的结果看不懂：{e}"))?;
+    let llm = crate::capability::LLM.to_string();
     let declared: Vec<&String> = manifest
         .permissions
         .iter()
         .filter(|(_, s)| **s != PermissionSpec::Switch(false))
         .map(|(k, _)| k)
+        .chain((!manifest.llm_uses.is_empty()).then_some(&llm))
         .collect();
     let mut problems: Vec<String> = out.problems.iter().map(|p| clip(p, 2000)).collect();
     for u in out.used.iter().filter(|u| !declared.contains(u)) {
-        problems.push(format!("用到了 {}，但清单里没有这项权限", clip(u, 200)));
+        problems.push(match **u == llm {
+            true => "用到了 llm.ask，但清单里没有写 llm_uses".into(),
+            false => format!("用到了 {}，但清单里没有这项权限", clip(u, 200)),
+        });
     }
     let unused: Vec<String> = declared
         .into_iter()

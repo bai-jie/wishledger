@@ -28,6 +28,8 @@ use crate::{
 
 /// 外部审查发现的问题的回归测试。
 mod hardening;
+/// 模型服务、模型配置和 `llm.ask`。
+mod models;
 /// 密钥库和带密钥的请求。
 mod secrets;
 /// 许愿和类型检查。

@@ -6,6 +6,7 @@ pub mod cmd;
 pub mod edit;
 pub mod event;
 pub mod fs;
+pub mod llm;
 pub mod net;
 pub mod notify;
 pub mod random;
@@ -14,7 +15,7 @@ pub mod snapshot;
 pub mod state;
 pub mod time;
 
-use std::{collections::HashMap, sync::Mutex};
+use std::{collections::HashMap, sync::Mutex, time::Duration};
 
 use serde_json::Value;
 
@@ -47,6 +48,10 @@ pub struct Cx<'a> {
     pub overlay: Option<&'a Overlay>,
     /// 执行中遇到新的资源（如重定向到别的域名）时再次送审
     pub approve: &'a dyn Fn(Vec<Resource>) -> RequestResult<()>,
+    /// 不必再等的原因，如应用停用
+    pub cancelled: &'a dyn Fn() -> Option<String>,
+    /// 这次运行还能等模型多久
+    pub model_time: Duration,
     /// 由 agent 发出时有值
     pub session: Option<&'a Session>,
     /// 执行中才知道撤销需要什么时，再记一条“开始”；以最后一条为准
@@ -109,5 +114,6 @@ pub fn all(
         Box::new(event::EventActor),
         Box::new(state::StateActor),
         Box::new(net::NetActor::new(core_options)),
+        Box::new(llm::LlmActor),
     ]
 }

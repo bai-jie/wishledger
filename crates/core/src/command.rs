@@ -21,6 +21,7 @@ use crate::{
     ledger::Record,
     llm::{LlmConfig, LlmUse},
     manifest::{Config, Manifest, Package, SettingSpec},
+    models::{ListedModel, ModelConfig, ModelService, ModelsInfo, ServiceInfo},
     review::PermissionReview,
     secrets::{SecretInfo, SecretValue},
     timeline::{RunDetail, TimelineEntry},
@@ -129,6 +130,48 @@ pub enum Command {
     },
     RemoveSecret {
         id: String,
+    },
+    /// 模型服务、模型配置，和各用途用哪套
+    Models {},
+    /// 新建模型服务（不写 `id`），或修改已有的
+    SetModelService {
+        #[serde(default)]
+        id: Option<String>,
+        service: ModelService,
+        /// 填了就存进密钥库给它用。记账时去掉
+        #[serde(default)]
+        key: Option<SecretValue>,
+    },
+    RemoveModelService {
+        id: String,
+    },
+    /// 新建模型配置（不写 `id`），或修改已有的：所有用它的用途都会变
+    SetModelConfig {
+        #[serde(default)]
+        id: Option<String>,
+        config: ModelConfig,
+    },
+    RemoveModelConfig {
+        id: String,
+        /// 还有用途在用它时，改用哪一套
+        #[serde(default)]
+        replace_with: Option<String>,
+    },
+    /// 一个用途（`default`、`approval`、`wish`、`app:应用`、`app:应用/用途`）用哪套配置
+    SetModelUse {
+        #[serde(rename = "use")]
+        what: String,
+        /// 不写则跟着上一级；审批和许愿可以写 `command`，用外部命令
+        #[serde(default)]
+        config: Option<String>,
+    },
+    /// 模型服务有哪些模型
+    ListModels {
+        service: String,
+    },
+    /// 用一套配置真的问一句，看能不能用；会花一点钱
+    TryModel {
+        config: String,
     },
     /// 待批准：正在等用户答复的请求
     Approvals {},
@@ -272,6 +315,12 @@ impl Command {
                 | AddRule { .. }
                 | RemoveRule { .. }
                 | SetSecret { .. }
+                | SetModelService { .. }
+                | RemoveModelService { .. }
+                | SetModelConfig { .. }
+                | RemoveModelConfig { .. }
+                | SetModelUse { .. }
+                | TryModel { .. }
                 | RemoveSecret { .. }
                 | Answer { .. }
                 | SetLlmConfig { .. }
@@ -405,6 +454,15 @@ pub struct VersionInfo {
     pub manifest: Manifest,
 }
 
+/// 试问一句的结果。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ModelTried {
+    pub answer: String,
+    pub model: String,
+    pub ms: u64,
+    pub cost_usd: Option<f64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Problem {
     pub app: String,
@@ -427,6 +485,15 @@ pub enum Response {
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),
     Approvals(Vec<PendingApproval>),
+    Models(ModelsInfo),
+    ModelService(ServiceInfo),
+    ModelConfig {
+        id: String,
+        /// 要让用户知道的，如没能核对参数
+        notice: Option<String>,
+    },
+    ModelList(Vec<ListedModel>),
+    ModelTried(ModelTried),
     Secrets(Vec<SecretInfo>),
     Secret(SecretInfo),
     WishNotice(WishNotice),

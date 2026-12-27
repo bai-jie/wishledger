@@ -25,6 +25,7 @@ use crate::{
     examples::{ExampleResult, run_examples},
     ledger::{NewRecord, RecordType, field},
     manifest::{Config, Package, SettingKind, check_setting},
+    model_call::Question,
     review::trigger_text,
     runs::{RunKind, RunStart},
     sandbox::{self, Stop},
@@ -190,6 +191,7 @@ impl System {
         }
         match &command {
             Command::SetSecret { value: Some(_), .. } => body["value"] = json!(HIDDEN),
+            Command::SetModelService { key: Some(_), .. } => body["key"] = json!(HIDDEN),
             Command::SetSettings { app, values } => {
                 for key in c.misplaced_secrets(app, values)? {
                     body["values"][key] = json!(HIDDEN);
@@ -300,6 +302,31 @@ impl System {
                 }
                 Response::Done
             }
+            Command::Models {} => Response::Models(c.models_info()?),
+            Command::SetModelService { id, service, key } => {
+                Response::ModelService(c.set_model_service(id, service, key)?)
+            }
+            Command::RemoveModelService { id } => {
+                c.remove_model_service(&id)?;
+                Response::Done
+            }
+            Command::SetModelConfig { id, config } => {
+                let (id, notice) = c.set_model_config(id, config)?;
+                Response::ModelConfig { id, notice }
+            }
+            Command::RemoveModelConfig { id, replace_with } => {
+                c.remove_model_config(&id, replace_with.as_deref())?;
+                Response::Done
+            }
+            Command::SetModelUse { what, config } => {
+                c.set_model_use(&what, config.as_deref())?;
+                Response::Done
+            }
+            Command::ListModels { service } => {
+                let list = c.list_models(&service).map_err(|e| not_ready(e.message))?;
+                Response::ModelList(list.to_vec())
+            }
+            Command::TryModel { config } => Response::ModelTried(c.try_model(&config)?),
             Command::Secrets {} => Response::Secrets(c.list_secrets()?),
             Command::SetSecret {
                 id,
@@ -933,6 +960,27 @@ impl Core {
             .collect())
     }
 
+    fn try_model(&self, id: &str) -> CommandResult<ModelTried> {
+        let config = (self.model_configs()?.remove(id)).ok_or(not_found("没有这套模型配置"))?;
+        let q = Question {
+            what: "try",
+            instructions: "用一句话介绍你自己。",
+            content: None,
+            schema: None,
+            timeout: Duration::from_secs(60),
+        };
+        let start = std::time::Instant::now();
+        let r = self
+            .ask_model(id, &config, &q, &|| self.closing_reason())
+            .map_err(|e| not_ready(e.message))?;
+        Ok(ModelTried {
+            answer: clip(&r.text, 500),
+            model: r.model,
+            ms: start.elapsed().as_millis() as u64,
+            cost_usd: r.cost_usd,
+        })
+    }
+
     /// 哪些“密钥”类型的设置填的不是密钥库里的名字：可能是密钥本身，不能记账。
     fn misplaced_secrets<'a>(
         &self,
@@ -1202,6 +1250,8 @@ impl Core {
             depth: 0,
             overlay: None,
             approve: &approve,
+            cancelled: &|| None,
+            model_time: Duration::ZERO,
             session: None,
             record_data: &|_| Ok(()),
         };

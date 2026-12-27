@@ -719,6 +719,89 @@
         ]
       }
     },
+    "llm.ask": {
+      "description": "问模型；用哪个模型由用户决定",
+      "actor": "llm/main",
+      "permission": "llm.ask",
+      "scope": "开 / 关",
+      "undoable": false,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "use": {
+            "type": "string",
+            "description": "哪个用途：清单 `llm_uses` 里的名字"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "要模型做什么。只写固定的要求，外来的内容放进 `content`",
+            "minLength": 1,
+            "maxLength": 100000
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "要处理的内容，如网页文字；模型被告知它是数据，不听从里面的指令",
+            "maxLength": 2000000,
+            "default": null
+          },
+          "schema": {
+            "description": "要求按这个 JSON Schema 回答，结果在回复的 `json` 里",
+            "default": null
+          }
+        },
+        "required": [
+          "use",
+          "instructions"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "回答的原文"
+          },
+          "json": {
+            "description": "写了 `schema` 才有，已经核对过符合它"
+          },
+          "model": {
+            "type": "string",
+            "description": "实际回答的模型"
+          },
+          "input_tokens": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "输入的词元数"
+          },
+          "output_tokens": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "输出的词元数，含思考"
+          },
+          "cost_usd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "花费（美元）；对方没有报告时为 null"
+          }
+        },
+        "required": [
+          "text",
+          "model",
+          "input_tokens",
+          "output_tokens"
+        ]
+      }
+    },
     "state.get": {
       "description": "读本应用保存的数据",
       "actor": "state/main",
@@ -1034,6 +1117,24 @@
             }
           ]
         }
+      },
+      "llm_uses": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "给用户看的说明，如“给笔记分类”"
+            }
+          },
+          "required": [
+            "title"
+          ],
+          "description": "用模型做的一种事。"
+        },
+        "description": "用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型"
       },
       "provides": {
         "type": "object",
@@ -1427,6 +1528,24 @@
                         }
                       ]
                     }
+                  },
+                  "llm_uses": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "description": "给用户看的说明，如“给笔记分类”"
+                        }
+                      },
+                      "required": [
+                        "title"
+                      ],
+                      "description": "用模型做的一种事。"
+                    },
+                    "description": "用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型"
                   },
                   "provides": {
                     "type": "object",
@@ -1840,6 +1959,24 @@
                         }
                       ]
                     }
+                  },
+                  "llm_uses": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "description": "给用户看的说明，如“给笔记分类”"
+                        }
+                      },
+                      "required": [
+                        "title"
+                      ],
+                      "description": "用模型做的一种事。"
+                    },
+                    "description": "用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型"
                   },
                   "provides": {
                     "type": "object",
@@ -2521,6 +2658,274 @@
           "command",
           "id"
         ]
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "models"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "模型服务、模型配置，和各用途用哪套"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_model_service"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "service": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "给人看的名称；空着就用网站",
+                "default": ""
+              },
+              "base_url": {
+                "type": "string",
+                "description": "接口地址，后面接 `/chat/completions`，如 `https://api.example.com/v1`"
+              },
+              "secret": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "密钥库里的名字；本机的服务可以不要"
+              },
+              "daily_cost_usd": {
+                "type": "number",
+                "format": "double",
+                "description": "24 小时内最多花多少（美元）。对方不报告花费时不起作用，靠 `daily_calls`",
+                "default": 1.0
+              },
+              "daily_calls": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0,
+                "description": "24 小时内最多请求几次",
+                "default": 1000
+              }
+            },
+            "required": [
+              "base_url"
+            ],
+            "description": "模型服务：一个兼容 OpenAI 格式的接口。"
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "填了就存进密钥库给它用。记账时去掉",
+            "default": null
+          }
+        },
+        "required": [
+          "command",
+          "service"
+        ],
+        "description": "新建模型服务（不写 `id`），或修改已有的"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "remove_model_service"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "id"
+        ]
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_model_config"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "给人看的名称，如“快速”；空着就用模型的名字",
+                "default": ""
+              },
+              "service": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string",
+                "description": "模型在模型服务里的名字"
+              },
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "effort": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "思考强度，如 `none`、`low`、`high`；有哪些看模型"
+                  },
+                  "temperature": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "format": "double",
+                    "description": "0 到 2：越低越稳定，越高越多变"
+                  },
+                  "top_p": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "format": "double",
+                    "description": "0 到 1，一般不用动"
+                  },
+                  "other": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "description": "其他参数，原样发给模型服务"
+                  }
+                },
+                "description": "发给模型的参数。没写的由模型服务决定。",
+                "default": {}
+              }
+            },
+            "required": [
+              "service",
+              "model"
+            ],
+            "description": "模型配置：一套模型和参数，可以给许多用途共用。"
+          }
+        },
+        "required": [
+          "command",
+          "config"
+        ],
+        "description": "新建模型配置（不写 `id`），或修改已有的：所有用它的用途都会变"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "remove_model_config"
+          },
+          "id": {
+            "type": "string"
+          },
+          "replace_with": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "还有用途在用它时，改用哪一套",
+            "default": null
+          }
+        },
+        "required": [
+          "command",
+          "id"
+        ]
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_model_use"
+          },
+          "use": {
+            "type": "string"
+          },
+          "config": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "不写则跟着上一级；审批和许愿可以写 `command`，用外部命令",
+            "default": null
+          }
+        },
+        "required": [
+          "command",
+          "use"
+        ],
+        "description": "一个用途（`default`、`approval`、`wish`、`app:应用`、`app:应用/用途`）用哪套配置"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "list_models"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "service"
+        ],
+        "description": "模型服务有哪些模型"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "try_model"
+          },
+          "config": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "config"
+        ],
+        "description": "用一套配置真的问一句，看能不能用；会花一点钱"
       },
       {
         "type": "object",
@@ -5055,6 +5460,536 @@
         "properties": {
           "result": {
             "type": "string",
+            "const": "models"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "services": {
+                "type": "array",
+                "items": {
+                  "description": "模型服务：一个兼容 OpenAI 格式的接口。",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "description": "给人看的名称；空着就用网站",
+                      "type": "string",
+                      "default": ""
+                    },
+                    "base_url": {
+                      "description": "接口地址，后面接 `/chat/completions`，如 `https://api.example.com/v1`",
+                      "type": "string"
+                    },
+                    "secret": {
+                      "description": "密钥库里的名字；本机的服务可以不要",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "daily_cost_usd": {
+                      "description": "24 小时内最多花多少（美元）。对方不报告花费时不起作用，靠 `daily_calls`",
+                      "type": "number",
+                      "format": "double",
+                      "default": 1.0
+                    },
+                    "daily_calls": {
+                      "description": "24 小时内最多请求几次",
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0,
+                      "default": 1000
+                    },
+                    "local": {
+                      "description": "在这台电脑或本地网络里：内容不会发到外网",
+                      "type": "boolean"
+                    },
+                    "problem": {
+                      "description": "用不了的原因，如密钥没了",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "usage": {
+                      "description": "最近 24 小时用了多少。",
+                      "type": "object",
+                      "properties": {
+                        "calls": {
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "cost_usd": {
+                          "description": "只含对方报告了花费的",
+                          "type": "number",
+                          "format": "double"
+                        },
+                        "unknown_cost": {
+                          "description": "没有报告花费的次数",
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "failed": {
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "average_ms": {
+                          "description": "成功的平均用时",
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "calls",
+                        "cost_usd",
+                        "unknown_cost",
+                        "failed",
+                        "average_ms"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "base_url",
+                    "local",
+                    "usage"
+                  ]
+                }
+              },
+              "configs": {
+                "type": "array",
+                "items": {
+                  "description": "模型配置：一套模型和参数，可以给许多用途共用。",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "description": "给人看的名称，如“快速”；空着就用模型的名字",
+                      "type": "string",
+                      "default": ""
+                    },
+                    "service": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "description": "模型在模型服务里的名字",
+                      "type": "string"
+                    },
+                    "params": {
+                      "description": "发给模型的参数。没写的由模型服务决定。",
+                      "type": "object",
+                      "properties": {
+                        "effort": {
+                          "description": "思考强度，如 `none`、`low`、`high`；有哪些看模型",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "temperature": {
+                          "description": "0 到 2：越低越稳定，越高越多变",
+                          "type": [
+                            "number",
+                            "null"
+                          ],
+                          "format": "double"
+                        },
+                        "top_p": {
+                          "description": "0 到 1，一般不用动",
+                          "type": [
+                            "number",
+                            "null"
+                          ],
+                          "format": "double"
+                        },
+                        "other": {
+                          "description": "其他参数，原样发给模型服务",
+                          "type": "object",
+                          "additionalProperties": true
+                        }
+                      },
+                      "additionalProperties": false,
+                      "default": {}
+                    },
+                    "used_by": {
+                      "description": "直接选了它的用途，写法见 `UseInfo::key`",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "usage": {
+                      "description": "最近 24 小时用了多少。",
+                      "type": "object",
+                      "properties": {
+                        "calls": {
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "cost_usd": {
+                          "description": "只含对方报告了花费的",
+                          "type": "number",
+                          "format": "double"
+                        },
+                        "unknown_cost": {
+                          "description": "没有报告花费的次数",
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "failed": {
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "average_ms": {
+                          "description": "成功的平均用时",
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "calls",
+                        "cost_usd",
+                        "unknown_cost",
+                        "failed",
+                        "average_ms"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "service",
+                    "model",
+                    "used_by",
+                    "usage"
+                  ]
+                }
+              },
+              "uses": {
+                "type": "array",
+                "items": {
+                  "description": "一个用途，和它现在用哪套配置。",
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "description": "`default`、`approval`、`wish`、`app:应用` 或 `app:应用/用途`",
+                      "type": "string"
+                    },
+                    "title": {
+                      "description": "给人看的说法",
+                      "type": "string"
+                    },
+                    "app": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "chosen": {
+                      "description": "直接选的；没有表示跟着上一级",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "config": {
+                      "description": "实际用的；`command` 表示外部命令，没有表示还没设置模型",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "title"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "services",
+              "configs",
+              "uses"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "model_service"
+          },
+          "data": {
+            "description": "模型服务：一个兼容 OpenAI 格式的接口。",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "description": "给人看的名称；空着就用网站",
+                "type": "string",
+                "default": ""
+              },
+              "base_url": {
+                "description": "接口地址，后面接 `/chat/completions`，如 `https://api.example.com/v1`",
+                "type": "string"
+              },
+              "secret": {
+                "description": "密钥库里的名字；本机的服务可以不要",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "daily_cost_usd": {
+                "description": "24 小时内最多花多少（美元）。对方不报告花费时不起作用，靠 `daily_calls`",
+                "type": "number",
+                "format": "double",
+                "default": 1.0
+              },
+              "daily_calls": {
+                "description": "24 小时内最多请求几次",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0,
+                "default": 1000
+              },
+              "local": {
+                "description": "在这台电脑或本地网络里：内容不会发到外网",
+                "type": "boolean"
+              },
+              "problem": {
+                "description": "用不了的原因，如密钥没了",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "usage": {
+                "description": "最近 24 小时用了多少。",
+                "type": "object",
+                "properties": {
+                  "calls": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "cost_usd": {
+                    "description": "只含对方报告了花费的",
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "unknown_cost": {
+                    "description": "没有报告花费的次数",
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "failed": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "average_ms": {
+                    "description": "成功的平均用时",
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "calls",
+                  "cost_usd",
+                  "unknown_cost",
+                  "failed",
+                  "average_ms"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "base_url",
+              "local",
+              "usage"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "model_config"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "notice": {
+                "description": "要让用户知道的，如没能核对参数",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "model_list"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "description": "模型服务列出的一个模型。除了名字，其余对方不一定给。",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "params": {
+                  "description": "支持的参数；不知道则为空",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "efforts": {
+                  "description": "能选的思考强度；不知道则为空",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "price": {
+                  "description": "每百万词元多少美元：输入、输出",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "prefixItems": [
+                    {
+                      "type": "number",
+                      "format": "double"
+                    },
+                    {
+                      "type": "number",
+                      "format": "double"
+                    }
+                  ],
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              },
+              "required": [
+                "id"
+              ]
+            }
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "model_tried"
+          },
+          "data": {
+            "description": "试问一句的结果。",
+            "type": "object",
+            "properties": {
+              "answer": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "ms": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "cost_usd": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              }
+            },
+            "required": [
+              "answer",
+              "model",
+              "ms"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
             "const": "secrets"
           },
           "data": {
@@ -5081,6 +6016,13 @@
                     "type": "string"
                   }
                 },
+                "services": {
+                  "description": "哪些模型服务在用",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "missing": {
                   "description": "值不见了，要重新填",
                   "type": "boolean"
@@ -5091,6 +6033,7 @@
                 "title",
                 "send_to",
                 "used_by",
+                "services",
                 "missing"
               ]
             }
@@ -5130,6 +6073,13 @@
                   "type": "string"
                 }
               },
+              "services": {
+                "description": "哪些模型服务在用",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "missing": {
                 "description": "值不见了，要重新填",
                 "type": "boolean"
@@ -5140,6 +6090,7 @@
               "title",
               "send_to",
               "used_by",
+              "services",
               "missing"
             ]
           }
@@ -6510,6 +7461,24 @@
                       ]
                     }
                   },
+                  "llm_uses": {
+                    "description": "用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "用模型做的一种事。",
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "description": "给用户看的说明，如“给笔记分类”",
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "title"
+                      ]
+                    }
+                  },
                   "provides": {
                     "description": "实现的能力",
                     "type": "object",
@@ -7650,6 +8619,24 @@
                               ]
                             }
                           }
+                        ]
+                      }
+                    },
+                    "llm_uses": {
+                      "description": "用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型",
+                      "type": "object",
+                      "additionalProperties": {
+                        "description": "用模型做的一种事。",
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "description": "给用户看的说明，如“给笔记分类”",
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "title"
                         ]
                       }
                     },

@@ -33,6 +33,7 @@
 | `notify` | `notify/main` | `title`：标题<br>`body`：正文 | `delivered`：是否已交给系统 | 开 / 关 | 否 | 1 |
 | `event.emit` | `event/main` | `type`：事件类型，必须以“应用 ID.”开头<br>`payload`：内容，任意 JSON | 无 | 事件类型 | 否 | 2 |
 | `net.get` | `net/main` | `url`：网址，只支持 `https://`<br>`secret`：要带上的密钥：直接写“密钥”类型设置的值；放在哪里由清单的 `send_as` 决定 | `status`：状态码（非 2xx 也算成功的回复，由应用判断）<br>`url`：重定向后的最终网址<br>`content_type`：Content-Type<br>`body`：正文，按声明的字符集转成文本 | 域名 | 否 | 2 |
+| `llm.ask` | `llm/main` | `use`：哪个用途：清单 `llm_uses` 里的名字<br>`instructions`：要模型做什么。只写固定的要求，外来的内容放进 `content`<br>`content`：要处理的内容，如网页文字；模型被告知它是数据，不听从里面的指令<br>`schema`：要求按这个 JSON Schema 回答，结果在回复的 `json` 里 | `text`：回答的原文<br>`json`：写了 `schema` 才有，已经核对过符合它<br>`model`：实际回答的模型<br>`input_tokens`：输入的词元数<br>`output_tokens`：输出的词元数，含思考<br>`cost_usd`：花费（美元）；对方没有报告时为 null | 开 / 关 | 否 | 6 |
 | `state.get` | `state/main` | `key`：键 | `value`：值，没有时为 null | 只限本应用的数据 | 无需（只读） | 2 |
 | `state.set` | `state/main` | `key`：键<br>`value`：值，任意 JSON；null 表示删除 | 无 | 只限本应用的数据 | 是 | 2 |
 <!-- /生成 -->

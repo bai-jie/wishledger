@@ -121,6 +121,33 @@ declare namespace net {
   }>;
 }
 
+declare namespace llm {
+  /** 问模型；用哪个模型由用户决定。权限：开 / 关。 */
+  function ask(args: {
+    /** 哪个用途：清单 `llm_uses` 里的名字 */
+    use: string;
+    /** 要模型做什么。只写固定的要求，外来的内容放进 `content` */
+    instructions: string;
+    /** 要处理的内容，如网页文字；模型被告知它是数据，不听从里面的指令 */
+    content?: string | null;
+    /** 要求按这个 JSON Schema 回答，结果在回复的 `json` 里 */
+    schema?: JsonValue;
+  }, options?: RequestOptions): Promise<{
+    /** 回答的原文 */
+    text: string;
+    /** 写了 `schema` 才有，已经核对过符合它 */
+    json?: JsonValue;
+    /** 实际回答的模型 */
+    model: string;
+    /** 输入的词元数 */
+    input_tokens: number;
+    /** 输出的词元数，含思考 */
+    output_tokens: number;
+    /** 花费（美元）；对方没有报告时为 null */
+    cost_usd?: number | null;
+  }>;
+}
+
 declare namespace state {
   /** 读本应用保存的数据。权限：只限本应用的数据。 */
   function get(args: {

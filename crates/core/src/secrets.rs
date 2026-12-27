@@ -171,6 +171,8 @@ pub struct SecretInfo {
     pub spec: SecretSpec,
     /// 哪些应用在用（含待启用的）
     pub used_by: Vec<String>,
+    /// 哪些模型服务在用
+    pub services: Vec<String>,
     /// 值不见了，要重新填
     pub missing: bool,
 }
@@ -289,10 +291,15 @@ impl Core {
                 }
             }
         }
+        let services = self.model_services()?;
         Ok(self
             .all_secrets()?
             .into_iter()
             .map(|(id, spec)| SecretInfo {
+                services: (services.values())
+                    .filter(|s| s.secret.as_ref() == Some(&id))
+                    .map(|s| s.title.clone())
+                    .collect(),
                 used_by: users.remove(&id).unwrap_or_default(),
                 missing: !values.contains_key(&id),
                 id,
@@ -387,6 +394,11 @@ impl Core {
         self.change_values(|all| {
             all.remove(id);
         })
+    }
+
+    /// 登记过，但值不见了。
+    pub fn secret_missing(&self, id: &str) -> bool {
+        self.read_values().is_ok_and(|v| !v.contains_key(id))
     }
 
     /// 这条密钥能不能发给这个网站；不能时是原因。

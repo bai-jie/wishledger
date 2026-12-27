@@ -105,7 +105,15 @@ fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<Str
                 Some(c) => c.description,
                 None => "请求其他应用实现的能力",
             };
-            format!("{k}（{what}）{}", scope_text(s, home, secrets))
+            // 用途也列出来：看得出为什么要用模型
+            let uses: Vec<_> = a.manifest.llm_uses.values().map(|u| &*u.title).collect();
+            match k == capability::LLM {
+                true => format!(
+                    "{k}（问模型，内容会发给你选的模型服务）：{}",
+                    uses.join("、")
+                ),
+                false => format!("{k}（{what}）{}", scope_text(s, home, secrets)),
+            }
         })
         .collect();
     let provides = a
@@ -123,13 +131,16 @@ fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<Str
 
 /// 风险也算在内：装了别的应用之后有了新的风险，要重新确认。
 fn digest(a: &LoadedApp, risks: &[String]) -> String {
-    let v = json!({
+    let mut v = json!({
         "app": a.id(),
         "permissions": a.permissions,
         "triggers": a.manifest.triggers,
         "provides": a.manifest.provides,
         "risks": risks,
     });
+    if !a.manifest.llm_uses.is_empty() {
+        v["llm_uses"] = json!(a.manifest.llm_uses);
+    }
     Sha256::digest(v.to_string().as_bytes())
         .iter()
         .take(16)
@@ -193,6 +204,9 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
     let mut out = vec![];
     if reads_files(app) && uses_net(app) {
         out.push("既能看到文件又能联网：文件名等信息可能放在网址里发出去".into());
+    }
+    if reads_files(app) && !app.manifest.llm_uses.is_empty() {
+        out.push("既能看到文件又能问模型：文件名等信息可能发给你选的模型服务".into());
     }
     let mut all = vec![app];
     all.extend(others);

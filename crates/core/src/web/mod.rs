@@ -199,6 +199,14 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Secrets {}
         | SetSecret { .. }
         | RemoveSecret { .. }
+        | Models {}
+        | SetModelService { .. }
+        | RemoveModelService { .. }
+        | SetModelConfig { .. }
+        | RemoveModelConfig { .. }
+        | SetModelUse { .. }
+        | ListModels { .. }
+        | TryModel { .. }
         | Approvals {}
         | Answer { .. }
         | LlmConfig { .. }

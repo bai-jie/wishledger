@@ -4,9 +4,9 @@
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicU32, AtomicU64, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use schemars::JsonSchema;
@@ -61,6 +61,8 @@ pub struct Run {
     pub preview: Option<Arc<Collector>>,
     pub budget: Arc<Budget>,
     pub requests: AtomicU32,
+    /// 等模型用了多久
+    pub model_ms: AtomicU64,
     /// 已发出的事件数
     pub events: AtomicU32,
     /// 开始时的 `Core::stops`；变了说明应用被停用过
@@ -126,6 +128,8 @@ struct Step<'a> {
     any_state: bool,
     /// 开始时的 `Core::stops`
     stops: u64,
+    /// 还能等模型多久
+    model_time: Duration,
 }
 
 /// 规则要求询问时怎么办。
@@ -183,7 +187,10 @@ impl Core {
             "capability": capability,
         });
         match &handler {
-            Ok(_) => body["args"] = args.clone(),
+            Ok(_) => {
+                body["args"] = args.clone();
+                capability::shorten_args_for_ledger(capability, &mut body["args"]);
+            }
             Err(_) => body["bad_args"] = json!(clip(&args.to_string(), 500)),
         }
         if let Some(r) = &reason {
@@ -210,6 +217,8 @@ impl Core {
             session: run.session.as_deref(),
             any_state: run.preview.is_some(),
             stops: run.stops,
+            model_time: (self.limits().model_run_time)
+                .saturating_sub(Duration::from_millis(run.model_ms.load(Ordering::Relaxed))),
         };
         let result = match handler {
             Ok(h) => self.process(run, &step, h),
@@ -272,7 +281,17 @@ impl Core {
             return reply;
         }
         match handler {
-            Handler::Builtin(_, actor) => self.execute(step, actor, &preview, collector),
+            Handler::Builtin(_, actor) => {
+                let start = Instant::now();
+                let r = self.execute(step, actor, &preview, collector);
+                if step.capability == "llm.ask" {
+                    let ms = start.elapsed();
+                    run.budget.add_wait(ms);
+                    run.model_ms
+                        .fetch_add(ms.as_millis() as u64, Ordering::Relaxed);
+                }
+                r
+            }
             Handler::App(app, provided) => {
                 self.start(step, &preview)?;
                 let result = self.call_app(run, step, app, &provided);
@@ -301,7 +320,7 @@ impl Core {
             Handler::Builtin(_, actor) => {
                 let approve = |_: Vec<Resource>| Ok(());
                 let record = |_: &Value| Ok(());
-                let cx = self.cx(step, c, &approve, &record);
+                let cx = self.cx(step, c, &approve, &record, &|| None);
                 actor.preview(&cx, step.capability, step.args)
             }
             Handler::App(app, p) => Preview::ok(
@@ -321,6 +340,7 @@ impl Core {
         c: Option<&'a Collector>,
         approve: &'a dyn Fn(Vec<Resource>) -> RequestResult<()>,
         record_data: &'a dyn Fn(&Value) -> RequestResult<()>,
+        cancelled: &'a dyn Fn() -> Option<String>,
     ) -> Cx<'a> {
         Cx {
             core: self,
@@ -330,6 +350,8 @@ impl Core {
             depth: step.depth,
             overlay: c.map(|c| &c.overlay),
             approve,
+            cancelled,
+            model_time: step.model_time,
             session: step.session,
             record_data,
         }
@@ -498,7 +520,7 @@ impl Core {
         };
         let result = actor
             .execute(
-                &self.cx(step, c, &approve, &record),
+                &self.cx(step, c, &approve, &record, &|| self.stopped(step)),
                 step.capability,
                 step.args,
                 preview,
@@ -605,6 +627,7 @@ impl Core {
             session: None,
             any_state: true,
             stops,
+            model_time: Duration::ZERO,
         };
         let handler = match self.find_handler(&item.capability) {
             Ok(h) => h,
