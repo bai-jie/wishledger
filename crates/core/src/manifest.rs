@@ -7,11 +7,12 @@ use std::{
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     bounds::check_value,
     capability::{self, ScopeKind},
+    models::Cost,
     secrets::{self, SendAs},
     text::is_deceptive,
     types::Reply,
@@ -162,6 +163,7 @@ pub struct Example {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<Value>,
     /// 预期发出的全部请求（不计顺序）和给它的回复
+    #[serde(deserialize_with = "example_requests")]
     pub requests: Vec<ExampleRequest>,
     /// 预期这次运行以失败结束，错误信息里要包含这段文字
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -174,6 +176,30 @@ pub struct ExampleRequest {
     pub capability: String,
     pub args: Value,
     pub reply: Reply,
+}
+
+/// 以前的例子里，`llm.ask` 的回复写的是 `cost_usd`，没有单位：读成现在的 `cost`。
+fn example_requests<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<ExampleRequest>, D::Error> {
+    let mut all = Vec::<ExampleRequest>::deserialize(d)?;
+    for r in all.iter_mut().filter(|r| r.capability == "llm.ask") {
+        let Reply::Ok(Value::Object(o)) = &mut r.reply else {
+            continue;
+        };
+        if o.contains_key("cost") {
+            continue;
+        }
+        let new = match o.get("cost_usd") {
+            Some(Value::Null) => Value::Null,
+            Some(Value::Number(n)) => json!(n.as_f64().map(Cost::usd)),
+            // 没有写，或写错了：照常检查
+            _ => continue,
+        };
+        o.shift_remove("cost_usd");
+        o.insert("cost".into(), new);
+    }
+    Ok(all)
 }
 
 /// 安装一个版本所需的全部内容，不依赖文件系统。

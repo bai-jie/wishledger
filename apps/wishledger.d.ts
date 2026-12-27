@@ -153,6 +153,8 @@ declare namespace llm {
       unit: string;
       /** 对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算 */
       estimated: boolean;
+      /** 只知道一部分，实际不止这些 */
+      partial?: boolean;
     } | null;
   }>;
 }

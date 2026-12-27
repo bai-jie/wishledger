@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use wishledger_core::{
     command::{Command, ModelTried, Response},
     models::{
-        COMMAND, ConfigInfo, Cost, ListedModel, ModelConfig, ModelParams, ModelsInfo, Price,
+        self, COMMAND, ConfigInfo, Cost, ListedModel, ModelConfig, ModelParams, ModelsInfo, Price,
         ServiceInfo, USD, Usage,
     },
     secrets::SecretValue,
@@ -136,6 +136,43 @@ fn params(p: Params) -> Result<ModelParams, String> {
     })
 }
 
+/// 添加或修改模型配置之后：模型列表里有价格、又没有填过单价的，替用户填上，返回要说的话。
+/// 只是方便估算：取不到列表、填不成都不算错。
+pub fn fill_price(c: &Client, config: &str) -> Option<String> {
+    let all = info(c).ok()?;
+    let config = all.configs.into_iter().find(|x| x.id == config)?.config;
+    let service = all.services.into_iter().find(|s| s.id == config.service)?;
+    let model = config.model;
+    if service.service.prices.contains_key(&model) {
+        return None;
+    }
+    let service_id = service.id.clone();
+    let Ok(Response::ModelList(list)) = c.run(Command::ListModels {
+        service: service_id.clone(),
+    }) else {
+        return None;
+    };
+    let mut p = list.into_iter().find(|m| m.id == model)?.price?;
+    // 列表里的是换算出来的，去掉多余的小数
+    for n in [&mut p.input, &mut p.output] {
+        *n = (*n * 1e6).round() / 1e6;
+    }
+    let set = Command::SetModelPrice {
+        service: service_id,
+        model: model.clone(),
+        price: Some(p),
+    };
+    c.run(set).ok()?;
+    Some(format!(
+        "单价按模型列表填好了：{} 输入 {}、输出 {} {}（每百万词元），对方不报告花费时用来估算；\
+         要改用 wishledger models price",
+        esc(&model),
+        p.input,
+        p.output,
+        esc(&service.service.unit)
+    ))
+}
+
 fn info(c: &Client) -> Result<ModelsInfo, String> {
     match c.run(Command::Models {})? {
         Response::Models(m) => Ok(m),
@@ -171,6 +208,7 @@ impl ModelAction {
                         prices: Default::default(),
                     },
                     key,
+                    change_unit: false,
                 }
             }
             Self::Limit {
@@ -182,19 +220,23 @@ impl ModelAction {
                 let all = info(c)?.services;
                 let old = all.into_iter().find(|s| s.id == service);
                 let mut s = old.ok_or("没有这个模型服务")?.service;
-                if let Some(unit) = unit {
-                    // 只换单位，上限的数字多半就不对了
-                    if daily_cost.is_none() {
-                        return Err("换单位时要写上新的 --daily-cost".into());
-                    }
-                    s.unit = unit;
+                let unit = match unit {
+                    Some(u) => models::unit(&u).map_err(|e| e.to_string())?,
+                    None => s.unit.clone(),
+                };
+                let change_unit = unit != s.unit;
+                // 只换单位，上限的数字多半就不对了
+                if change_unit && daily_cost.is_none() {
+                    return Err("换单位时要写上新的 --daily-cost".into());
                 }
+                s.unit = unit;
                 s.daily_cost = daily_cost.unwrap_or(s.daily_cost);
                 s.daily_calls = daily_calls.unwrap_or(s.daily_calls);
                 Command::SetModelService {
                     id: Some(service),
                     service: s,
                     key: None,
+                    change_unit,
                 }
             }
             Self::Price {
@@ -269,6 +311,7 @@ impl ModelAction {
 /// `mark`：有估算时怎么说明。
 pub fn cost(c: &Cost, mark: &str) -> String {
     let amount = match c.amount {
+        a if c.partial => format!("至少 {a:.6}"),
         a if a > 0.0 && a < 0.001 => "不到 0.001".into(),
         a => format!("约 {a:.3}"),
     };
@@ -288,7 +331,12 @@ fn usage(u: &Usage) -> String {
         let _ = write!(out, "，{}", cost(c, "含估算"));
     }
     if u.unknown_cost > 0 {
-        let _ = write!(out, "（{} 次不知道花费）", u.unknown_cost);
+        let all = if u.costs.iter().any(|c| c.partial) {
+            "全部"
+        } else {
+            ""
+        };
+        let _ = write!(out, "（{} 次不知道{all}花费）", u.unknown_cost);
     }
     if u.failed > 0 {
         let _ = write!(out, "，失败 {} 次", u.failed);

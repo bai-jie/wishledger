@@ -803,6 +803,10 @@
               "estimated": {
                 "type": "boolean",
                 "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算"
+              },
+              "partial": {
+                "type": "boolean",
+                "description": "只知道一部分，实际不止这些"
               }
             },
             "required": [
@@ -2782,6 +2786,11 @@
             ],
             "description": "填了就存进密钥库给它用。记账时去掉",
             "default": null
+          },
+          "change_unit": {
+            "type": "boolean",
+            "description": "要换花费单位，每天的上限已经按新单位填过。不写的话，单位变了就不接受",
+            "default": false
           }
         },
         "required": [
@@ -5665,6 +5674,10 @@
                               "estimated": {
                                 "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
                                 "type": "boolean"
+                              },
+                              "partial": {
+                                "description": "只知道一部分，实际不止这些",
+                                "type": "boolean"
                               }
                             },
                             "additionalProperties": false,
@@ -5676,7 +5689,7 @@
                           }
                         },
                         "unknown_cost": {
-                          "description": "不知道花费的次数：对方没有报告，也没有填单价",
+                          "description": "不知道花费，或只知道一部分的次数：对方没有报告，也没有填单价",
                           "type": "integer",
                           "format": "uint32",
                           "minimum": 0
@@ -5801,6 +5814,10 @@
                               "estimated": {
                                 "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
                                 "type": "boolean"
+                              },
+                              "partial": {
+                                "description": "只知道一部分，实际不止这些",
+                                "type": "boolean"
                               }
                             },
                             "additionalProperties": false,
@@ -5812,7 +5829,7 @@
                           }
                         },
                         "unknown_cost": {
-                          "description": "不知道花费的次数：对方没有报告，也没有填单价",
+                          "description": "不知道花费，或只知道一部分的次数：对方没有报告，也没有填单价",
                           "type": "integer",
                           "format": "uint32",
                           "minimum": 0
@@ -6011,6 +6028,10 @@
                         "estimated": {
                           "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
                           "type": "boolean"
+                        },
+                        "partial": {
+                          "description": "只知道一部分，实际不止这些",
+                          "type": "boolean"
                         }
                       },
                       "additionalProperties": false,
@@ -6022,7 +6043,7 @@
                     }
                   },
                   "unknown_cost": {
-                    "description": "不知道花费的次数：对方没有报告，也没有填单价",
+                    "description": "不知道花费，或只知道一部分的次数：对方没有报告，也没有填单价",
                     "type": "integer",
                     "format": "uint32",
                     "minimum": 0
@@ -6208,6 +6229,10 @@
                   },
                   "estimated": {
                     "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                    "type": "boolean"
+                  },
+                  "partial": {
+                    "description": "只知道一部分，实际不止这些",
                     "type": "boolean"
                   }
                 },
@@ -6541,6 +6566,10 @@
                         "estimated": {
                           "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
                           "type": "boolean"
+                        },
+                        "partial": {
+                          "description": "只知道一部分，实际不止这些",
+                          "type": "boolean"
                         }
                       },
                       "additionalProperties": false,
@@ -6589,6 +6618,10 @@
                     },
                     "estimated": {
                       "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                      "type": "boolean"
+                    },
+                    "partial": {
+                      "description": "只知道一部分，实际不止这些",
                       "type": "boolean"
                     }
                   },
@@ -7138,6 +7171,10 @@
                           "estimated": {
                             "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
                             "type": "boolean"
+                          },
+                          "partial": {
+                            "description": "只知道一部分，实际不止这些",
+                            "type": "boolean"
                           }
                         },
                         "additionalProperties": false,
@@ -7186,6 +7223,10 @@
                       },
                       "estimated": {
                         "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                        "type": "boolean"
+                      },
+                      "partial": {
+                        "description": "只知道一部分，实际不止这些",
                         "type": "boolean"
                       }
                     },

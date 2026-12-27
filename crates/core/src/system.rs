@@ -303,9 +303,12 @@ impl System {
                 Response::Done
             }
             Command::Models {} => Response::Models(c.models_info()?),
-            Command::SetModelService { id, service, key } => {
-                Response::ModelService(c.set_model_service(id, service, key)?)
-            }
+            Command::SetModelService {
+                id,
+                service,
+                key,
+                change_unit,
+            } => Response::ModelService(c.set_model_service(id, service, key, change_unit)?),
             Command::RemoveModelService { id } => {
                 c.remove_model_service(&id)?;
                 Response::Done

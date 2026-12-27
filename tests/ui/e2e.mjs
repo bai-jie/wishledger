@@ -517,6 +517,16 @@ async function resources() {
   });
   await see("约 0.015 美元（估算）");
   await see("约 0.012 美元");
+  // 以前的记录只有数字，没有单位
+  assert.ok(await host.old_costs() > 0);
+  await go("#/apps");
+  await go("#/timeline?app=asker");
+  await until("展开", async () => {
+    const e = await page.$(".entry-head[aria-expanded=false]");
+    await e?.click();
+    return e;
+  });
+  await see("约 0.75 美元");
   const all = await cli("export", "--contents");
   assert.ok(!all.includes(KEY) && !all.includes("sk-wrong"), "账本里不能有密钥");
 
@@ -538,7 +548,17 @@ async function resources() {
   await see("（含估算）");
   await page.click(`a[aria-label^="修改127.0.0.1"]`);
   await page.waitForSelector("input[name=unit]");
+  // 写法不同的美元不算换单位
+  for (const same of ["USD", "$"]) {
+    await type("input[name=unit]", same);
+    await unseen("管不到别的单位");
+    assert.equal(await page.$eval("input[name=daily_cost]", (e) => e.value), "1");
+  }
+  // 换了单位，原来的上限不能照用
   await type("input[name=unit]", "<b>积分</b>");
+  assert.equal(await page.$eval("input[name=daily_cost]", (e) => e.value), "");
+  await click("保存");
+  await see("最多花多少要填数字");
   await type("input[name=daily_cost]", "500");
   await see("管不到别的单位");
   await shot("资源-花费单位", { only: ["", "-手机", "-深色"] });
@@ -552,6 +572,20 @@ async function resources() {
   await see("花费不明");
   await see("1 次不知道花费，填单价");
   await shot("资源-两种单位", { only: ["", "-手机"] });
+  // 单价写错了：展开那一栏，看得到是哪里
+  await click("填单价", "body", false);
+  await until("预填", () => page.$eval("input[name=price_input]", (e) => e.value === "3"));
+  await page.$eval("input[name=price_input]", (e) => { e.value = "9999999"; });
+  await click("保存");
+  await see("0 到 1000000 之间");
+  assert.ok(await page.$eval("input[name=price_input]", (e) => e.checkVisibility()));
+  await click("取消");
+  // 命令行也替用户填单价
+  const at = JSON.parse(await cli("--json", "models")).data.services[0].id;
+  await cli("models", "add", at, "other/model-7", "--title", "命令行加的");
+  const filled = JSON.parse(await cli("--json", "models")).data;
+  assert.deepEqual(filled.services[0].prices["other/model-7"], { input: 1, output: 2 });
+  await cli("models", "remove", filled.configs.find((c) => c.title === "命令行加的").id);
 
   // 换成云端的：先问；拿不到模型列表时直接填名字
   await click("添加模型服务");

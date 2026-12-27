@@ -134,6 +134,7 @@ pub fn save_service(e: &Env, id: Option<&str>, service: ModelService, key: Optio
         id: id.map(Into::into),
         service,
         key: key.map(|k| SecretValue(k.into())),
+        change_unit: true,
     };
     match e.run(c) {
         Response::ModelService(s) => s.id,
@@ -536,6 +537,7 @@ fn services_and_configs_are_checked() {
             id: None,
             service,
             key: None,
+            change_unit: false,
         })
         .message
     };
@@ -562,6 +564,7 @@ fn services_and_configs_are_checked() {
         id: Some(service.id.clone()),
         service: moved,
         key: None,
+        change_unit: false,
     });
     assert_eq!(m.code, CommandErrorCode::Invalid);
 
@@ -746,6 +749,7 @@ fn cost(amount: f64, unit: &str, estimated: bool) -> Cost {
         amount,
         unit: unit.into(),
         estimated,
+        partial: false,
     }
 }
 
@@ -845,6 +849,7 @@ fn units_and_prices_are_checked() {
             ..s.service.clone()
         },
         key: None,
+        change_unit: true,
     };
     for (unit, want) in [("USD", "美元"), ("$", "美元"), ("", "美元"), ("元", "元")] {
         e.run(with(unit, 1.0));
@@ -959,4 +964,163 @@ fn older_costs_are_read_as_dollars() {
     assert_eq!(w.costs, [Cost::usd(0.3)]);
     assert_eq!(w.calls[0].cost, Some(Cost::usd(0.3)));
     assert_eq!(w.calls[1].cost, None);
+}
+
+#[test]
+fn a_known_part_of_the_cost_is_kept() {
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    e.enable(app(
+        "notes",
+        "const r = await llm.ask({ use: 'sort', instructions: '分类', schema: { type: 'object' } });
+         return JSON.stringify([r.cost ?? null, r.input_tokens]);",
+    ));
+    let ok = |cost: Value| {
+        let mut v = reply("{}", "stop");
+        v["usage"]["cost"] = cost;
+        v
+    };
+    // 第一遍格式不对，花了 0.25；第二遍不知道
+    f.raw(200, costing(Some(0.25)));
+    f.raw(200, ok(json!(null)));
+    let want = r#"[{"amount":0.25,"unit":"美元","estimated":false,"partial":true},200]"#;
+    assert_eq!(says(&e.trigger("notes")), want);
+    // 第二遍连不成也一样
+    f.raw(200, costing(Some(0.25)));
+    f.raw(200, json!("看不懂"));
+    assert!(e.trigger("notes").entry.error.is_some());
+    let u = info(&e).services[0].usage.clone();
+    assert_eq!((u.calls, u.unknown_cost), (2, 2));
+    assert_eq!((u.costs[0].amount, u.costs[0].partial), (0.5, true));
+    // 大得离谱的当作没有报告；词元数加起来不会溢出
+    f.raw(200, ok(json!(1e300)));
+    assert_eq!(says(&e.trigger("notes")), "[null,100]");
+    let service = info(&e).services[0].id.clone();
+    e.run(set_price(&service, "fast", Some((1.0, 1.0))));
+    for text in ["不是 JSON", "{}"] {
+        let mut v = reply(text, "stop");
+        v["usage"] = json!({"prompt_tokens": u64::MAX, "completion_tokens": u64::MAX});
+        f.raw(200, v);
+    }
+    let d = e.trigger("notes");
+    assert!(says(&d).starts_with("[null,"), "{}", says(&d));
+    let u = info(&e).services[0].usage.clone();
+    assert_eq!((u.unknown_cost, u.costs[0].amount), (4, 0.5));
+}
+
+#[test]
+fn prices_set_at_the_same_time_are_all_kept() {
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    let s = info(&e).services.remove(0);
+    std::thread::scope(|t| {
+        for n in 0..8 {
+            let (e, s) = (&e, &s);
+            t.spawn(move || {
+                for i in 0..5 {
+                    e.run(set_price(&s.id, &format!("m{n}-{i}"), Some((1.0, 2.0))));
+                    save_service(e, Some(&s.id), s.service.clone(), None);
+                }
+            });
+        }
+    });
+    assert_eq!(info(&e).services[0].service.prices.len(), 40);
+}
+
+#[test]
+fn changing_the_unit_must_be_explicit() {
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    let s = info(&e).services.remove(0);
+    let change = |unit: &str| Command::SetModelService {
+        id: Some(s.id.clone()),
+        service: ModelService {
+            unit: unit.into(),
+            ..s.service.clone()
+        },
+        key: None,
+        change_unit: false,
+    };
+    e.run(change("USD"));
+    let m = e.fail(change("积分")).message;
+    assert!(m.contains("重新填每天的上限"), "{m}");
+    assert_eq!(info(&e).services[0].service, s.service);
+}
+
+/// 加花费单位之前的应用：例子里的回复写的是 `cost_usd`。
+#[test]
+fn older_apps_can_be_installed_and_changed() {
+    use crate::{examples::ExampleResult, wish::Wish};
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    let old = |name: &str, cost: Value| {
+        json!({"name": name, "requests": [
+            {"capability": "llm.ask", "args": {"use": "sort", "instructions": name},
+             "reply": {"ok": {"text": "好", "json": null, "model": "m",
+                "input_tokens": 1, "output_tokens": 1, "cost_usd": cost}}}
+        ], "message": {"kind": "event", "type": "manual", "payload": name, "source": "manual/main"}})
+    };
+    let source = actor(
+        "const r = await llm.ask({ use: 'sort', instructions: String((message as any).payload) }); return r.text;",
+    );
+    let text = json!({
+        "manifest": {"id": "notes", "version": 1, "name": "笔记",
+            "llm_uses": {"sort": {"title": "给笔记分类"}},
+            "triggers": [{"event": "manual", "actor": "main"}]},
+        "sources": {"main": source},
+        "examples": [old("一", json!(0.5)), old("二", json!(null))]
+    });
+    let read = |text: &Value| serde_json::from_value::<Package>(text.clone()).unwrap();
+    let passed = |r: &[ExampleResult]| r.len() == 2 && r.iter().all(|r| r.problems.is_empty());
+    let r = e.install(read(&text));
+    assert!(passed(&r.examples), "{:?}", r.examples);
+    // 存着的也是以前的写法
+    let put = |c: &rusqlite::Transaction| {
+        c.execute("UPDATE versions SET package = ?1", [text.to_string()])
+    };
+    e.sys().core().store.tx(put).unwrap();
+    e.install(read(&text));
+
+    let Response::WishNotice(n) = e.run(Command::WishNotice {}) else {
+        panic!()
+    };
+    e.run(Command::AcceptWishNotice { to: n.to });
+    let mut manifest = text["manifest"].clone();
+    manifest["name"] = json!("新笔记");
+    f.says(
+        &json!({"outcome": "app", "message": "改了名字", "manifest": manifest,
+            "source": source, "examples": []})
+        .to_string(),
+    );
+    let Response::Wish(w) = e.run(Command::Wish {
+        text: "改个名字".into(),
+        app: Some("notes".into()),
+    }) else {
+        panic!()
+    };
+    e.sys().wait_idle();
+    let Response::Wish(w) = e.run(Command::WishStatus { wish: w.id }) else {
+        panic!()
+    };
+    let w: Wish = *w;
+    assert_eq!(w.calls.len(), 1, "{w:?}");
+    assert!(passed(&w.result.unwrap().examples));
+
+    // 代码里还读 `cost_usd` 的能装能跑，只是读不到
+    let mut reads = text.clone();
+    reads["manifest"]["version"] = json!(8);
+    let code = source.replace(
+        "return r.text;",
+        "if ((r as any).cost_usd !== undefined) throw new Error('读到了');",
+    );
+    reads["sources"]["main"] = json!(code);
+    assert!(passed(&e.install(read(&reads)).examples));
+    // 写错的照样指出来
+    let mut bad = text.clone();
+    bad["manifest"]["version"] = json!(9);
+    bad["examples"][0] = old("一", json!("很多"));
+    let bad = Command::Install {
+        package: read(&bad).into(),
+    };
+    assert!(e.fail(bad).message.contains("cost_usd"));
 }

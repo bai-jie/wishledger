@@ -176,7 +176,7 @@ function operation(o, e, undo) {
       o.basis && fact("依据", basis(o.basis)),
       o.asked.map((a) => fact("询问", asked(a))),
       o.reason && fact("它说的原因", u(o.reason)),
-      o.capability === "llm.ask" && o.reply && fact("花费", r.cost ? money(r.cost) : "不知道"),
+      o.capability === "llm.ask" && o.reply && fact("花费", costOf(r)),
       r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
       r.stopped && fact("被中止", u(r.stopped))),
     changes(r),
@@ -186,6 +186,12 @@ function operation(o, e, undo) {
     r.truncated === true && h("p", { class: "hint" }, "输出太长，超过上限的部分没有保存。"),
     o.omitted?.length > 0 && h("p", { class: "hint" }, "太大，没有显示：", u(o.omitted.join("、")), "。导出的历史里有。"),
     o.undoable && e.undoable > 1 && action("只撤销这一项", undo({ request: o.request_id }, 1), { class: "link" }, "正在撤销…"));
+}
+
+/** 以前的记录只有 `cost_usd`，没有单位。 */
+function costOf(r) {
+  const c = r.cost ?? (typeof r.cost_usd === "number" ? { amount: r.cost_usd, unit: "美元" } : null);
+  return c ? money(c) : "不知道";
 }
 
 function changes(r) {

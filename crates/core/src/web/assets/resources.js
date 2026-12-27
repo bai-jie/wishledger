@@ -59,6 +59,7 @@ function summary(data) {
     if (same) {
       same.amount += c.amount;
       same.estimated ||= c.estimated;
+      same.partial ||= c.partial;
     } else costs.push({ ...c });
   }
   return [d ? ["没有单独选的都用 ", u(d.title, "name"), "。"] : "还没有选默认用哪套。",
@@ -82,7 +83,7 @@ const host = (url) => {
 function usage(x, priced) {
   if (x.calls === 0) return "24 小时内没有用过";
   return [`24 小时内 ${x.calls} 次`, x.costs.length > 0 && ["，", total(x.costs)],
-    x.unknown_cost > 0 && [`（${x.unknown_cost} 次不知道花费`, priced && ["，", h("a", { href: priced }, "填单价")], "）"],
+    x.unknown_cost > 0 && [`（${x.unknown_cost} 次不知道${x.costs.some((c) => c.partial) ? "全部" : ""}花费`, priced && ["，", h("a", { href: priced }, "填单价")], "）"],
     x.failed > 0 && h("span", { class: "error-text" }, `，失败 ${x.failed} 次`)];
 }
 
@@ -418,17 +419,20 @@ function priceInputs(service, picker) {
   const saved = () => service()?.prices?.[picker.value()];
   const say = () => fill(note, from.value || to.value
     ? [`输入 ${from.value || "？"}，输出 ${to.value || "？"} `, u(service()?.unit ?? ""), !touched && !saved() && "（模型列表里的）"] : "没有填");
+  const node = h("details", {}, h("summary", {}, "单价：", note),
+    h("div", { class: "more" }, about, h("div", { class: "pair" }, field("输入", from), field("输出（含思考）", to))));
   return {
-    node: h("details", {}, h("summary", {}, "单价：", note),
-      h("div", { class: "more" }, about, h("div", { class: "pair" }, field("输入", from), field("输出（含思考）", to)))),
+    node,
     draw() {
       const now = JSON.stringify([service()?.id, picker.value()]);
       // 模型列表到了以后还能补上
       if (now === shown && (touched || from.value || to.value)) return;
       if (now !== shown) touched = false;
       shown = now;
-      const p = saved() ?? picker.found()?.price;
-      for (const [i, n] of [[from, p?.input], [to, p?.output]]) i.value = n === undefined ? "" : String(Number(n.toFixed(6)));
+      const mine = saved();
+      const p = mine ?? picker.found()?.price;
+      // 列表里的是换算出来的，去掉多余的小数
+      for (const [i, n] of [[from, p?.input], [to, p?.output]]) i.value = n === undefined ? "" : String(mine ? n : Number(n.toFixed(6)));
       fill(about, "每百万词元多少（", u(service()?.unit ?? ""), "），两项都填或都不填。对方不报告花费时用来估算；报告了就用它报的。同一个模型的配置共用一个单价。");
       say();
     },
@@ -438,7 +442,10 @@ function priceInputs(service, picker) {
       const old = saved();
       if (texts.every((t) => !t)) return old ? null : undefined;
       const [a, b] = texts.map(Number);
-      if (texts.some((t) => !t) || !Number.isFinite(a) || !Number.isFinite(b)) throw invalid("单价的输入和输出都要填数字，或都空着");
+      if (texts.some((t) => !t) || ![a, b].every((n) => n >= 0 && n <= 1_000_000)) {
+        node.open = true;
+        throw invalid("单价的输入和输出都要填 0 到 1000000 之间的数字，或都空着");
+      }
       return old?.input === a && old?.output === b ? undefined : { input: a, output: b };
     },
   };
@@ -568,16 +575,26 @@ function serviceForm({ data, old, done }) {
   const name = input("title", { value: old?.title ?? "", maxlength: "100" });
   const DOLLAR = "美元";
   const other = h("p", { class: "hint", role: "status" });
-  const unit = input("unit", { value: old?.unit ?? DOLLAR, maxlength: "20", list: "units", oninput: () => warn() });
-  const warn = () => fill(other, unit.value.trim() !== DOLLAR
-    && "许愿“一次花到 1 美元就停”的限制管不到别的单位：只限制写几次，和这里的上限。");
-  warn();
-  const cost = input("daily_cost", { value: old?.daily_cost ?? 1, inputmode: "decimal" });
+  const before = { unit: old?.unit ?? DOLLAR, cost: String(old?.daily_cost ?? 1) };
+  const unit = input("unit", { value: before.unit, maxlength: "20", list: "units", oninput: () => unitChanged() });
+  let refilled = false;
+  const cost = input("daily_cost", { value: before.cost, inputmode: "decimal", oninput: () => { refilled = true; } });
+  const unitChanged = () => {
+    const now = unitName(unit.value);
+    // 上限的数字是按原来的单位填的，不能就这样用在新单位上
+    if (!refilled) cost.value = now === before.unit ? before.cost : "";
+    fill(other, now !== before.unit && "按新的单位重新填一下最多花多少。",
+      now !== DOLLAR && "许愿“一次花到 1 美元就停”的限制管不到别的单位：只限制写几次，和这里的上限。");
+  };
+  unitChanged();
   const calls = input("daily_calls", { value: old?.daily_calls ?? 1000, inputmode: "numeric" });
   const save = async () => {
     if (!url.value.trim()) throw invalid("先填接口地址");
     const [daily_cost, daily_calls] = [Number(cost.value), Number(calls.value)];
-    if (!cost.value.trim() || !Number.isFinite(daily_cost)) throw invalid("最多花多少要填数字");
+    if (!cost.value.trim() || !Number.isFinite(daily_cost)) {
+      if (limitsBox) limitsBox.open = true;
+      throw invalid("最多花多少要填数字，按现在的花费单位算");
+    }
     if (!Number.isInteger(daily_calls)) throw invalid("最多请求几次要填整数");
     const chosen = key.choice();
     if (old?.local && remote(url.value)) {
@@ -585,14 +602,15 @@ function serviceForm({ data, old, done }) {
       if (!(await askCloud(data.uses.filter((x) => mine.includes(x.config)), u(host(url.value))))) return;
     }
     const priced = Object.keys(old?.prices ?? {}).length;
-    if (priced > 0 && unit.value.trim() !== old.unit && !(await confirm({
+    const change = !!old && unitName(unit.value) !== old.unit;
+    if (priced > 0 && change && !(await confirm({
       title: "换花费单位？",
       body: h("p", {}, `按“${old.unit}”填过的单价（${priced} 个模型）会去掉，要重新填。以前花的仍按原来的单位统计。`), ok: "换单位",
     }))) return;
     // 名称还是原来的网站时，跟着新的地址变
     const same = old && name.value.trim() === host(old.base_url);
     await run("set_model_service", {
-      id: old?.id ?? null, key: chosen.key,
+      id: old?.id ?? null, key: chosen.key, change_unit: change,
       service: { title: same ? "" : name.value.trim(), base_url: url.value.trim(), secret: chosen.secret, unit: unit.value.trim(), daily_cost, daily_calls },
     });
     key.clear();
@@ -605,13 +623,20 @@ function serviceForm({ data, old, done }) {
     h("div", { class: "pair" },
       field("24 小时内最多花（按上面的单位）", cost, "对方报告多少算多少；它不报告时按单价估算，没有单价就只有次数管用。"),
       field("24 小时内最多请求（次）", calls)));
+  const limitsBox = old ? null : h("details", {}, h("summary", {}, "花费单位和上限：24 小时内 1 美元、1000 次"), limits);
   return h("form", { onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
     field("接口地址", url, "兼容 OpenAI 格式的，在服务商的文档里找。本机的模型如 http://localhost:11434/v1。"),
     key.node,
     field("名称（可以不填）", name, "不填就用网站。"),
-    old ? limits : h("details", {}, h("summary", {}, "花费单位和上限：24 小时内 1 美元、1000 次"), limits),
+    limitsBox ?? limits,
     h("div", { class: "buttons" }, action(old || data.services.length ? "保存" : "下一步", save, { class: "primary", type: "submit" }),
       (old || data.services.length > 0) && h("a", { href: page() }, "取消")));
+}
+
+/** 写法不同的美元当成同一个；和核心的一样（models.rs 的 unit）。 */
+function unitName(s) {
+  const name = s.trim();
+  return ["", "$", "us$", "usd", "美金", "美元"].includes(name.toLowerCase()) ? "美元" : name;
 }
 
 /** 不是本机和本地网络的。只用来提醒：能不能用由核心判断（models.rs 的 is_local）。 */

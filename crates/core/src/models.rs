@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, Transaction, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -41,6 +41,17 @@ pub struct Cost {
     pub unit: String,
     /// 对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算
     pub estimated: bool,
+    /// 只知道一部分，实际不止这些
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
+}
+
+/// 一次花费最多算多少，与每天的上限能填的最大值相同；更大的多半是对方写错了，当作没有报告。
+const MAX_COST: f64 = 1_000_000.0;
+
+/// 合理的花费数字：别处把许多次加起来时也不会变成无穷大。
+pub fn sane_cost(c: f64) -> Option<f64> {
+    (0.0..=MAX_COST).contains(&c).then_some(c)
 }
 
 impl Cost {
@@ -49,6 +60,7 @@ impl Cost {
             amount,
             unit: USD.into(),
             estimated: false,
+            partial: false,
         }
     }
 
@@ -57,6 +69,7 @@ impl Cost {
         debug_assert_eq!(self.unit, other.unit);
         self.amount += other.amount;
         self.estimated |= other.estimated;
+        self.partial |= other.partial;
         self
     }
 }
@@ -79,12 +92,9 @@ pub struct Price {
 }
 
 impl Price {
-    fn check(&self) -> Result<(), String> {
+    pub fn is_valid(&self) -> bool {
         let ok = |n: f64| (0.0..=1_000_000.0).contains(&n);
-        match ok(self.input) && ok(self.output) {
-            true => Ok(()),
-            false => Err("单价要在 0 到 1000000 之间".into()),
-        }
+        ok(self.input) && ok(self.output)
     }
 
     pub fn of(&self, input: u64, output: u64) -> f64 {
@@ -166,7 +176,7 @@ pub struct Usage {
     pub calls: u32,
     /// 每种单位一项，最近用的在前；不含不知道花费的
     pub costs: Vec<Cost>,
-    /// 不知道花费的次数：对方没有报告，也没有填单价
+    /// 不知道花费，或只知道一部分的次数：对方没有报告，也没有填单价
     pub unknown_cost: u32,
     pub failed: u32,
     /// 成功的平均用时
@@ -248,7 +258,7 @@ fn label(what: &str, s: &str, max: usize) -> CommandResult<String> {
 }
 
 /// 花费单位：写法不同的美元当成同一个。
-fn unit(s: &str) -> CommandResult<String> {
+pub fn unit(s: &str) -> CommandResult<String> {
     let s = label("花费单位", s, 20)?;
     if s.chars().any(|c| c.is_numeric()) {
         return Err(invalid("花费单位里不能有数字"));
@@ -476,6 +486,21 @@ struct Declared {
     uses: Table<String>,
 }
 
+fn write_row<T: Serialize>(tx: &Transaction, table: &str, id: &str, v: &T) -> DbResult<()> {
+    tx.execute(
+        &format!("INSERT OR REPLACE INTO {table}(id, body) VALUES(?1, ?2)"),
+        params![id, to_value(v).to_string()],
+    )
+    .map(|_| ())
+}
+
+fn read_service(tx: &Transaction, id: &str) -> DbResult<Option<ModelService>> {
+    tx.query_row("SELECT body FROM model_services WHERE id = ?1", [id], |r| {
+        json_column(&r.get::<_, String>(0)?)
+    })
+    .optional()
+}
+
 impl Core {
     fn table<T: serde::de::DeserializeOwned>(&self, name: &str) -> DbResult<Table<T>> {
         self.store.tx(|tx| {
@@ -489,13 +514,7 @@ impl Core {
     }
 
     fn put<T: Serialize>(&self, name: &str, id: &str, v: &T) -> DbResult<()> {
-        self.store.tx(|tx| {
-            tx.execute(
-                &format!("INSERT OR REPLACE INTO {name}(id, body) VALUES(?1, ?2)"),
-                params![id, to_value(v).to_string()],
-            )
-            .map(|_| ())
-        })
+        self.store.tx(|tx| write_row(tx, name, id, v))
     }
 
     pub fn model_services(&self) -> DbResult<Table<ModelService>> {
@@ -561,6 +580,7 @@ impl Core {
         id: Option<String>,
         mut service: ModelService,
         key: Option<SecretValue>,
+        change_unit: bool,
     ) -> CommandResult<ServiceInfo> {
         service.check()?;
         let site = service.site().map_err(invalid)?;
@@ -570,10 +590,15 @@ impl Core {
             Some(_) => return Err(not_found("没有这个模型服务")),
             None => new_id(&service.title, &site, |id| all.contains_key(id)),
         };
-        // 换了单位，原来的单价就不对了
-        service.prices = (all.get(&id).filter(|old| old.unit == service.unit))
-            .map(|old| old.prices.clone())
-            .unwrap_or_default();
+        if let Some(old) = all.get(&id)
+            && old.unit != service.unit
+            && !change_unit
+        {
+            return Err(invalid(format!(
+                "花费单位从“{}”换成“{}”时，要按新单位重新填每天的上限，并写明 change_unit",
+                old.unit, service.unit
+            )));
+        }
         if let Some(key) = key {
             // 同一个网站的那条就换成新的值，不要越存越多
             let old = match &service.secret {
@@ -589,7 +614,13 @@ impl Core {
         if let Some(s) = &service.secret {
             self.check_secret(s, &site)?.map_err(invalid)?;
         }
-        self.put("model_services", &id, &service)?;
+        // 单价以写进去的那一刻为准：期间可能又填了别的
+        self.store.tx(|tx| {
+            let old = read_service(tx, &id)?.filter(|old| old.unit == service.unit);
+            // 换了单位，原来的单价就不对了
+            service.prices = old.map(|old| old.prices).unwrap_or_default();
+            write_row(tx, "model_services", &id, &service)
+        })?;
         self.model_lists.lock().unwrap().remove(&id);
         let info = self.models_info()?.services;
         info.into_iter()
@@ -604,24 +635,25 @@ impl Core {
         model: &str,
         price: Option<Price>,
     ) -> CommandResult<()> {
-        let mut service = (self.model_service(id)?).ok_or(not_found("没有这个模型服务"))?;
         let model = model_name(model)?;
-        match price {
-            Some(p) => {
-                p.check().map_err(invalid)?;
-                service.prices.insert(model, p);
-            }
-            None => {
-                service.prices.remove(&model);
-            }
+        if price.is_some_and(|p| !p.is_valid()) {
+            return Err(invalid("单价要在 0 到 1000000 之间"));
         }
-        if service.prices.len() > MAX_PRICES {
-            return Err(invalid(format!(
-                "一个模型服务最多填 {MAX_PRICES} 个模型的单价"
-            )));
-        }
-        self.put("model_services", id, &service)?;
-        Ok(())
+        // 读和写在同一个事务里：同时填几个模型的不会互相盖掉
+        self.store.tx(|tx| {
+            let Some(mut service) = read_service(tx, id)? else {
+                return Ok(Err(not_found("没有这个模型服务")));
+            };
+            match price {
+                Some(p) => service.prices.insert(model, p),
+                None => service.prices.remove(&model),
+            };
+            if service.prices.len() > MAX_PRICES {
+                let m = format!("一个模型服务最多填 {MAX_PRICES} 个模型的单价");
+                return Ok(Err(invalid(m)));
+            }
+            write_row(tx, "model_services", id, &service).map(Ok)
+        })?
     }
 
     pub fn remove_model_service(&self, id: &str) -> CommandResult<()> {
@@ -863,7 +895,7 @@ impl Core {
         self.store.tx(|tx| {
             let costs = tx
                 .prepare_cached(&format!(
-                    "SELECT unit, SUM(cost), MAX(estimated) FROM model_calls
+                    "SELECT unit, SUM(cost), MAX(estimated), MAX(partial) FROM model_calls
                      WHERE {by} = ?1 AND time > ?2 AND cost IS NOT NULL
                      GROUP BY unit ORDER BY MAX(time) DESC"
                 ))?
@@ -872,12 +904,13 @@ impl Core {
                         unit: r.get(0)?,
                         amount: r.get(1)?,
                         estimated: r.get(2)?,
+                        partial: r.get(3)?,
                     })
                 })?
                 .collect::<DbResult<_>>()?;
             tx.query_row(
                 &format!(
-                    "SELECT COUNT(*), COALESCE(SUM(cost IS NULL), 0), COALESCE(SUM(failed), 0),
+                    "SELECT COUNT(*), COALESCE(SUM(cost IS NULL OR partial), 0), COALESCE(SUM(failed), 0),
                        COALESCE(AVG(CASE WHEN failed THEN NULL ELSE ms END), 0)
                      FROM model_calls WHERE {by} = ?1 AND time > ?2"
                 ),

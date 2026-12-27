@@ -170,7 +170,8 @@ CREATE TABLE IF NOT EXISTS model_uses(id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS model_calls(
   time INTEGER NOT NULL, use TEXT NOT NULL, service TEXT NOT NULL, config TEXT NOT NULL, model TEXT NOT NULL,
   input INTEGER NOT NULL, output INTEGER NOT NULL, cost REAL, unit TEXT NOT NULL DEFAULT '美元',
-  estimated INTEGER NOT NULL DEFAULT 0, ms INTEGER NOT NULL, failed INTEGER NOT NULL);
+  estimated INTEGER NOT NULL DEFAULT 0, partial INTEGER NOT NULL DEFAULT 0,
+  ms INTEGER NOT NULL, failed INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS model_calls_time ON model_calls(time);
 CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_workdirs(path TEXT PRIMARY KEY);
@@ -364,17 +365,20 @@ impl Store {
         )?;
         conn.execute_batch("BEGIN IMMEDIATE")?;
         conn.execute_batch(SCHEMA)?;
-        let only_usd: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('model_calls') WHERE name = 'cost_usd')",
-            [],
-            |r| r.get(0),
-        )?;
-        if only_usd {
+        let has = |column: &str| -> DbResult<bool> {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('model_calls') WHERE name = ?1)",
+                [column],
+                |r| r.get(0),
+            )
+        };
+        if has("cost_usd")? {
             // 以前没有单位，都当作美元
             conn.execute_batch(
                 "ALTER TABLE model_calls RENAME COLUMN cost_usd TO cost;
                  ALTER TABLE model_calls ADD COLUMN unit TEXT NOT NULL DEFAULT '美元';
-                 ALTER TABLE model_calls ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0;",
+                 ALTER TABLE model_calls ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE model_calls ADD COLUMN partial INTEGER NOT NULL DEFAULT 0;",
             )?;
         }
         if !known {

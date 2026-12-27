@@ -141,6 +141,9 @@ pub enum Command {
         /// 填了就存进密钥库给它用。记账时去掉
         #[serde(default)]
         key: Option<SecretValue>,
+        /// 要换花费单位，每天的上限已经按新单位填过。不写的话，单位变了就不接受
+        #[serde(default)]
+        change_unit: bool,
     },
     RemoveModelService {
         id: String,
