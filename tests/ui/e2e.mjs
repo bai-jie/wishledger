@@ -255,8 +255,9 @@ async function flow() {
   await click("写了 2 次", undefined, false);
   await click("看每次发出去的和模型写的");
   await click("发出去的内容", "ol li:first-child");
-  await see("用户：提醒我喝水");
   await shot("许愿-发出去的", { only: ["", "-手机"] });
+  await click("全部显示", "ol li:first-child", false);
+  await see("用户：提醒我喝水");
   await click("去看权限和计划");
   await click("同意这些权限");
   await click("开始预演");
@@ -435,6 +436,7 @@ async function flow() {
   await see("会一直留着");
   await click("保存", "#main section:last-child");
   await until("存下了", async () => (await cli("contents")).includes("永不自动清理，总量不限"));
+  await until("重画了", () => page.$("select[name=content-max] option[selected][value='']"));
   await page.select("select[name=content-days]", "7");
   await click("保存", "#main section:last-child");
   await until("对话框", () => page.$("dialog[open]"));

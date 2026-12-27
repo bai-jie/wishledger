@@ -69,7 +69,7 @@ const pick = (name, all, now, other) => h("select", { name },
 
 /** 设置页：大块内容保留多久。 */
 export async function keeping() {
-  const box = h("div", {});
+  const box = h("div", { class: "keeping" });
   async function draw() {
     const s = await run("storage");
     const days = pick("content-days", DAYS, s.days, (n) => `${n} 天`);

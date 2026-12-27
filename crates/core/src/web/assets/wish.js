@@ -184,7 +184,7 @@ function calls(w) {
 /** 每次发出去的和模型写的；点开才去取。 */
 function sent(w) {
   const box = h("div", {});
-  const text = (name, value) => value && h("details", {}, h("summary", {}, name), block(value, { max: 200 }));
+  const text = (name, value) => value && h("details", {}, h("summary", {}, name), block(value, { max: 40 }));
   const load = async () => {
     const all = await run("wish_calls", { wish: w.id });
     fill(box, h("ol", { class: "plain" }, all.map((c) => h("li", {}, time(c.time), " 发给 ", u(c.to), `，${size(c.bytes)}`,
