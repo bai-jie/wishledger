@@ -511,6 +511,10 @@ fn summarize(kind: RunKind, ops: &[Operation], running: bool) -> String {
     if reads > 0 {
         parts.push(format!("读取网页 {reads} 次"));
     }
+    let asked = count(&|o| o.capability == "llm.ask" && o.status == OperationStatus::Succeeded);
+    if asked > 0 {
+        parts.push(format!("问了模型 {asked} 次"));
+    }
     if running {
         parts.push("进行中".into());
     } else if !changed {

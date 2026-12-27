@@ -67,7 +67,7 @@ pub trait Host: Send + Sync {
     }
 }
 
-/// 一次运行的时间上限和中止标志。等待审批的时间不算在内。
+/// 一次运行的时间上限和中止标志。等待审批和模型的时间不算在内。
 pub struct Budget {
     start: Instant,
     limit: Duration,
@@ -84,10 +84,13 @@ impl Budget {
             aborted: Mutex::new(None),
         })
     }
-    /// 把等待审批的时间扣除。
+    /// 把等待审批或模型的时间扣除。
     pub fn add_wait(&self, d: Duration) {
         self.waited_ms
             .fetch_add(d.as_millis() as u64, Ordering::Relaxed);
+    }
+    pub fn waited(&self) -> Duration {
+        Duration::from_millis(self.waited_ms.load(Ordering::Relaxed))
     }
     /// 中止运行：之后 actor 不能再执行，也不能再发请求。
     pub fn abort(&self, reason: impl Into<String>) {
@@ -97,9 +100,7 @@ impl Budget {
         if let Some(r) = self.aborted.lock().unwrap().clone() {
             return Some(r);
         }
-        let used = self.start.elapsed().saturating_sub(Duration::from_millis(
-            self.waited_ms.load(Ordering::Relaxed),
-        ));
+        let used = self.start.elapsed().saturating_sub(self.waited());
         (used > self.limit).then(|| format!("运行超过 {} 秒，已中止", self.limit.as_secs_f32()))
     }
 }

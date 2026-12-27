@@ -66,7 +66,7 @@ impl RuleSpec {
     /// 添加之前要让用户知道的后果。
     pub fn notice(&self) -> Option<String> {
         matches!(&self.outcome, Outcome::Ask { capability } if capability == ASK_LLM).then(|| {
-            "匹配的请求（包括文件路径、网址、命令和文件改动）会交给外部命令里的 LLM，默认的 claude 会发到云端；\
+            "匹配的请求（包括文件路径、网址、命令和文件改动）会交给你给审批选的模型，通常会发到云端；\
              它可能判断错，拿不准或出错时改为询问你".into()
         })
     }

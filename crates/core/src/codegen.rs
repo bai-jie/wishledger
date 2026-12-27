@@ -114,7 +114,15 @@ pub fn typescript_for(m: &Manifest) -> String {
             format!("    {}{need}: string;\n", Value::from(k.as_str()))
         })
         .collect();
+    let uses: Vec<_> = (m.llm_uses.keys())
+        .map(|k| Value::from(k.as_str()).to_string())
+        .collect();
+    let uses = match uses.is_empty() {
+        true => "never".into(),
+        false => uses.join(" | "),
+    };
     declarations(&format!("{{\n  settings: {{\n{settings}  }};\n}}"))
+        .replace("    use: string;", &format!("    use: {uses};"))
 }
 
 fn declarations(context: &str) -> String {

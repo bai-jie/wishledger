@@ -47,6 +47,12 @@ fn agree(c: &Client, args: &WishArgs) -> Result<bool, String> {
     let Response::WishNotice(n) = c.run(Command::WishNotice {})? else {
         return Err(UNEXPECTED.into());
     };
+    if n.no_model {
+        return Err(
+            "还没有设置模型。先添加模型服务和模型：\n  wishledger models add-service <接口地址>\n  wishledger models add <模型服务> <模型>"
+                .into(),
+        );
+    }
     if n.accepted {
         return Ok(true);
     }
@@ -61,7 +67,7 @@ fn agree(c: &Client, args: &WishArgs) -> Result<bool, String> {
             return Ok(false);
         }
     }
-    c.run(Command::AcceptWishNotice { program: n.program })?;
+    c.run(Command::AcceptWishNotice { to: n.to })?;
     Ok(true)
 }
 

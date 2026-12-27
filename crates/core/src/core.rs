@@ -57,6 +57,10 @@ pub struct Limits {
     pub ask_user_time: Duration,
     /// 等 LLM 答复多久，过后改问用户
     pub ask_llm_time: Duration,
+    /// 应用问模型：等一次最多多久
+    pub model_call_time: Duration,
+    /// 一次运行里等模型一共最多多久；不算在 `run_time` 里
+    pub model_run_time: Duration,
     /// 许愿：用户说一次话，最多让 LLM 写几次（第一次加改错）
     pub wish_calls: u32,
     /// 等 LLM 写一次最多多久
@@ -93,6 +97,8 @@ impl Default for Limits {
             content_bytes: 200 << 20,
             ask_user_time: Duration::from_secs(300),
             ask_llm_time: Duration::from_secs(60),
+            model_call_time: Duration::from_secs(180),
+            model_run_time: Duration::from_secs(600),
             wish_calls: 4,
             wish_call_time: Duration::from_secs(300),
             wish_cost_usd: 1.0,
@@ -206,6 +212,9 @@ pub struct AppRow {
     pub last_error: Option<String>,
 }
 
+/// 一个模型服务的模型列表。
+pub type ModelList = Arc<Vec<crate::models::ListedModel>>;
+
 pub struct Core {
     pub options: SystemOptions,
     pub store: Store,
@@ -217,6 +226,8 @@ pub struct Core {
     pub(crate) wishes: crate::wish::Running,
     /// 改 secrets.json 时一次一个
     pub(crate) secrets: Mutex<()>,
+    /// 各模型服务的模型列表，和取来的时间
+    pub(crate) model_lists: Mutex<HashMap<String, (i64, ModelList)>>,
     next_chain: AtomicU64,
     /// 正在后台进行的运行数
     pub(crate) busy: Mutex<usize>,
@@ -291,6 +302,7 @@ impl Core {
             sessions: Sessions::default(),
             wishes: Default::default(),
             secrets: Mutex::new(()),
+            model_lists: Mutex::default(),
             options,
             locks: ActorLocks::default(),
             next_chain: AtomicU64::new(1),

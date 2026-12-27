@@ -1,6 +1,7 @@
 //! 命令行界面：把参数变成 `Command`，再把 `Response` 显示出来。
 
 mod agent;
+mod models;
 mod prompt;
 mod proxy;
 mod show;
@@ -118,6 +119,11 @@ enum Sub {
     Secrets {
         #[command(subcommand)]
         action: Option<SecretAction>,
+    },
+    /// 模型：查看、添加、选择模型服务和模型配置
+    Models {
+        #[command(subcommand)]
+        action: Option<models::ModelAction>,
     },
     /// 版本列表
     Versions { app: String },
@@ -531,6 +537,8 @@ fn run(args: Args) -> Result<(), String> {
     let c = Client::connect(o)?;
     let _finish = Finish(&c);
     let guided = !args.json;
+    // 只显示名字里有它的模型
+    let mut find = None;
     let command = match args.command {
         Sub::Serve | Sub::Ui { .. } | Sub::Agent(_) | Sub::Mcp(_) | Sub::Licenses => unreachable!(),
         Sub::Wish(a) => return wish::run(&c, a, args.json),
@@ -706,6 +714,11 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Secrets {
             action: Some(SecretAction::Remove { id }),
         } => Command::RemoveSecret { id },
+        Sub::Models { action: None } => Command::Models {},
+        Sub::Models { action: Some(a) } => {
+            find = a.find().map(str::to_lowercase);
+            a.command(&c)?
+        }
         Sub::Versions { app } => Command::Versions { app },
         Sub::Rollback { app, version } => Command::Rollback { app, version },
         Sub::Export { contents } => return export(&c, contents),
@@ -714,7 +727,10 @@ fn run(args: Args) -> Result<(), String> {
         },
         Sub::Types => Command::Types {},
     };
-    let r = c.run_asking(command)?;
+    let mut r = c.run_asking(command)?;
+    if let (Response::ModelList(l), Some(f)) = (&mut r, find) {
+        l.retain(|m| m.id.to_lowercase().contains(&f));
+    }
     // 先显示结果，再等引起的其他运行做完
     print(&r, args.json)
 }

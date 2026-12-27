@@ -4,9 +4,10 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Mutex,
-        atomic::AtomicU32,
+        atomic::{AtomicU32, AtomicU64},
         mpsc::{Receiver, Sender, channel},
     },
+    time::Duration,
 };
 
 use schemars::JsonSchema;
@@ -87,6 +88,8 @@ pub struct RunStart {
 pub struct RunDone {
     pub id: i64,
     pub result: Result<Value, String>,
+    /// 其中等待审批和模型的时间
+    pub waited: Duration,
 }
 
 impl Core {
@@ -117,6 +120,7 @@ impl Core {
             preview: r.preview,
             budget: budget.clone(),
             requests: AtomicU32::new(0),
+            model_ms: AtomicU64::new(0),
             events: AtomicU32::new(0),
             stops: r.stops,
             logs: Mutex::default(),
@@ -135,7 +139,11 @@ impl Core {
         );
         let logs = std::mem::take(&mut *run.logs.lock().unwrap());
         self.end_run(id, &result, logs)?;
-        Ok(RunDone { id, result })
+        Ok(RunDone {
+            id,
+            result,
+            waited: budget.waited(),
+        })
     }
 
     pub fn sandbox_limits(&self) -> SandboxLimits {
@@ -196,6 +204,8 @@ impl Core {
                 stops,
             })
             .map_err(internal)?;
+        // 对方等模型的时间，请求方也不算
+        from.budget.add_wait(done.waited);
         done.result.map_err(|e| {
             let first = e.lines().next().unwrap_or_default().to_string();
             RequestError::failed(format!("{} 处理失败：{first}", app.manifest.name))
@@ -540,6 +550,8 @@ impl Core {
             depth: 0,
             overlay: None,
             approve: &approve,
+            cancelled: &|| None,
+            model_time: Duration::ZERO,
             session: None,
             record_data: &|_| Ok(()),
         };

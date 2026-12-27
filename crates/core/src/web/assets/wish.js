@@ -21,11 +21,11 @@ async function agree() {
   const n = await run("wish_notice");
   if (n.accepted) return true;
   const yes = await confirm({
-    title: "你写的内容会发到云端",
-    body: [h("p", {}, u(n.text)), h("p", { class: "hint" }, "同意后不再问；换了程序会重新问。")],
+    title: "你写的内容会发给模型",
+    body: [h("p", {}, u(n.text)), h("p", { class: "hint" }, "同意后不再问；换了模型服务会重新问。")],
     ok: "同意并继续",
   });
-  if (yes) await run("accept_wish_notice", { program: n.program });
+  if (yes) await run("accept_wish_notice", { to: n.to });
   return yes;
 }
 
@@ -70,7 +70,7 @@ async function start(root, { query }) {
         if (!(await agree())) return;
         await thenGo(() => run("wish", { text: text.value, app: target.value || null }), (w) => `#/wish/${w.id}`);
       }, { class: "primary", type: "submit" })),
-      h("p", { class: "hint" }, "由 ", u(notice.program), " 写代码，内容通常会发到云端，可能产生费用。",
+      h("p", { class: "hint" }, "由 ", u(notice.to), " 上的模型写代码，可能产生费用。",
         "做好后不会自己启用：先给你看权限和计划。")),
     recent);
   return { changed: draw, title: "许愿" };

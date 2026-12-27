@@ -24,6 +24,7 @@ use crate::{
     core::Core,
     ledger::{NewRecord, RecordType},
     llm::{self, LlmConfig, LlmUse},
+    models::Chosen,
     text::{clip, exact},
     types::{RequestError, RequestResult, Resource},
 };
@@ -201,9 +202,15 @@ impl Core {
         note: &str,
         cancelled: &dyn Fn() -> Option<String>,
     ) -> RequestResult<Asked> {
-        let config = self
-            .llm_config(LlmUse::Approval)
+        let chosen = self
+            .model_for_system(LlmUse::Approval)
             .map_err(RequestError::failed)?;
+        let config = match chosen {
+            Chosen::Config(id, c) => {
+                return Ok(llm::ask_model(self, &id, &c, q, note, cancelled));
+            }
+            Chosen::Command(c) => c,
+        };
         let timeout = self.limits().ask_llm_time;
         self.with_llm_place(|place| llm::ask(&config, place, timeout, q, note, cancelled))
             .map_err(RequestError::failed)

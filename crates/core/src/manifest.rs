@@ -47,9 +47,20 @@ pub struct Manifest {
     pub triggers: Vec<Trigger>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub permissions: BTreeMap<String, PermissionSpec>,
+    /// 用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub llm_uses: BTreeMap<String, LlmUseSpec>,
     /// 实现的能力
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub provides: BTreeMap<String, Provided>,
+}
+
+/// 用模型做的一种事。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LlmUseSpec {
+    /// 给用户看的说明，如“给笔记分类”
+    pub title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -367,6 +378,20 @@ impl Manifest {
                 }
             }
         }
+        if self.llm_uses.len() > 20 {
+            return Err("llm_uses 超过 20 项".into());
+        }
+        for (key, u) in &self.llm_uses {
+            if !is_name(&key.replace('_', "-")) {
+                return Err(format!(
+                    "llm_uses 的名字 {key:?} 不合格：用小写字母、数字、下划线"
+                ));
+            }
+            if u.title.trim().is_empty() {
+                return Err(format!("llm_uses 的 {key} 没有写 title"));
+            }
+            check_label("llm_uses 的 title", &u.title, 40)?;
+        }
         for t in &self.triggers {
             if t.event == "timer" {
                 match (&t.daily, &t.every) {
@@ -416,6 +441,9 @@ impl Manifest {
         for (key, spec) in &self.permissions {
             if key == SECRET {
                 return Err("不用写权限 secret：有 \"type\": \"secret\" 的设置就行".into());
+            }
+            if key == capability::LLM {
+                return Err("不用写权限 llm.ask：写了 llm_uses 就行".into());
             }
             match capability::permission_scope(key) {
                 Some(ScopeKind::Switch | ScopeKind::OwnData) => {
@@ -550,6 +578,9 @@ impl Manifest {
                 _ => Scope::Events(list),
             };
             out.insert(key.clone(), scope);
+        }
+        if !self.llm_uses.is_empty() {
+            out.insert(capability::LLM.into(), Scope::On);
         }
         let mut list: Vec<String> = vec![];
         for (key, s) in &self.settings {

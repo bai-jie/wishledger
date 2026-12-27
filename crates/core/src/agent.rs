@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -207,6 +207,7 @@ fn app(workdir: &str) -> LoadedApp {
                 actor: "main".into(),
             }],
             permissions: Default::default(),
+            llm_uses: Default::default(),
             provides: Default::default(),
         },
         config: Config {
@@ -270,6 +271,7 @@ impl Core {
             // 会话本身不限时；每条命令各有上限
             budget: Budget::new(Duration::from_secs(365 * 86400)),
             requests: AtomicU32::new(0),
+            model_ms: AtomicU64::new(0),
             events: AtomicU32::new(0),
             stops: 0,
             logs: Mutex::default(),

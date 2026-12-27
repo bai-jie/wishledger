@@ -1,0 +1,721 @@
+//! 模型都是假的：本机的一个 HTTP 服务，按顺序给出事先放好的回答。
+
+use std::collections::VecDeque;
+
+use super::*;
+use crate::{
+    models::{ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo},
+    secrets::SecretValue,
+};
+
+pub const KEY: &str = "sk-model-abc123";
+
+#[derive(Clone)]
+pub struct Got {
+    pub path: String,
+    pub head: String,
+    pub body: Value,
+}
+
+/// 假的模型服务。
+pub struct Fake {
+    pub addr: SocketAddr,
+    pub answers: Arc<Mutex<VecDeque<(u16, Value)>>>,
+    pub got: Arc<Mutex<Vec<Got>>>,
+    /// 每次回答前等多少毫秒
+    pub delay: Arc<AtomicI64>,
+}
+
+impl Fake {
+    pub fn new() -> Self {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let s = Self {
+            addr: l.local_addr().unwrap(),
+            answers: Arc::default(),
+            got: Arc::default(),
+            delay: Arc::default(),
+        };
+        let (answers, got, delay) = (s.answers.clone(), s.got.clone(), s.delay.clone());
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let (answers, got, delay) = (answers.clone(), got.clone(), delay.clone());
+                std::thread::spawn(move || {
+                    let mut c = c.unwrap();
+                    let mut all = vec![];
+                    let mut buf = [0; 8192];
+                    let (head, body) = loop {
+                        let n = c.read(&mut buf).unwrap_or(0);
+                        all.extend(&buf[..n]);
+                        let text = String::from_utf8_lossy(&all).to_string();
+                        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                            assert!(n > 0, "请求不完整");
+                            continue;
+                        };
+                        let len = (head.to_lowercase().split("content-length: ").nth(1))
+                            .and_then(|r| r.split("\r\n").next()?.parse().ok())
+                            .unwrap_or(0);
+                        if body.len() >= len || n == 0 {
+                            break (head.to_string(), body.to_string());
+                        }
+                    };
+                    let path = head.split(' ').nth(1).unwrap_or("").to_string();
+                    let body = serde_json::from_str(&body).unwrap_or(Value::Null);
+                    got.lock().unwrap().push(Got {
+                        path: path.clone(),
+                        head,
+                        body,
+                    });
+                    let (status, answer) = if path.ends_with("/models") {
+                        (200, models())
+                    } else {
+                        std::thread::sleep(Duration::from_millis(
+                            delay.load(Ordering::SeqCst) as u64
+                        ));
+                        let next = answers.lock().unwrap().pop_front();
+                        next.unwrap_or((500, json!({"error": {"message": "没有准备回答"}})))
+                    };
+                    let text = answer.to_string();
+                    let _ = write!(
+                        c,
+                        "HTTP/1.1 {status} X\r\nlocation: http://evil.test/\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                        text.len()
+                    );
+                });
+            }
+        });
+        s
+    }
+    pub fn says(&self, text: &str) {
+        self.raw(200, reply(text, "stop"));
+    }
+    pub fn raw(&self, status: u16, v: Value) {
+        self.answers.lock().unwrap().push_back((status, v));
+    }
+    /// 收到的提问，不含取模型列表的。
+    pub fn asked(&self) -> Vec<Got> {
+        let all = self.got.lock().unwrap();
+        all.iter()
+            .filter(|g| g.path.ends_with("/chat/completions"))
+            .cloned()
+            .collect()
+    }
+    pub fn service(&self) -> ModelService {
+        serde_json::from_value(json!({
+            "title": "假服务", "base_url": format!("http://{}/v1", self.addr)
+        }))
+        .unwrap()
+    }
+    /// 添加这个服务（带密钥）和一套默认配置，返回配置的编号。
+    pub fn add(&self, e: &Env) -> String {
+        let s = save_service(e, None, self.service(), Some(KEY));
+        save_config(e, None, config(&s, "fast"))
+    }
+}
+
+pub fn reply(text: &str, finish: &str) -> Value {
+    json!({
+        "id": "gen-1", "model": "fast-0101",
+        "choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": finish}],
+        "usage": {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.01}
+    })
+}
+
+fn models() -> Value {
+    json!({"data": [
+        {"id": "fast", "name": "快的", "supported_parameters": ["temperature", "reasoning", "seed"],
+         "reasoning": {"supported_efforts": ["high", "none"]},
+         "pricing": {"prompt": "0.0000001", "completion": "0.0000004"}},
+        {"id": "slow"},
+    ]})
+}
+
+pub fn save_service(e: &Env, id: Option<&str>, service: ModelService, key: Option<&str>) -> String {
+    let c = Command::SetModelService {
+        id: id.map(Into::into),
+        service,
+        key: key.map(|k| SecretValue(k.into())),
+    };
+    match e.run(c) {
+        Response::ModelService(s) => s.id,
+        r => panic!("{r:?}"),
+    }
+}
+
+pub fn config(service: &str, model: &str) -> ModelConfig {
+    ModelConfig {
+        title: String::new(),
+        service: service.into(),
+        model: model.into(),
+        params: ModelParams::default(),
+    }
+}
+
+pub fn save_config(e: &Env, id: Option<&str>, config: ModelConfig) -> String {
+    match e.run(Command::SetModelConfig {
+        id: id.map(Into::into),
+        config,
+    }) {
+        Response::ModelConfig { id, .. } => id,
+        r => panic!("{r:?}"),
+    }
+}
+
+pub fn set_use(what: &str, config: Option<&str>) -> Command {
+    Command::SetModelUse {
+        what: what.into(),
+        config: config.map(Into::into),
+    }
+}
+
+pub fn info(e: &Env) -> ModelsInfo {
+    match e.run(Command::Models {}) {
+        Response::Models(m) => m,
+        r => panic!("{r:?}"),
+    }
+}
+
+/// 有两个用途的应用。
+fn app(id: &str, body: &str) -> Package {
+    package(
+        id,
+        1,
+        json!({
+            "llm_uses": {"sort": {"title": "给笔记分类"}, "write": {"title": "写总结"}},
+            "permissions": {"state": true}
+        }),
+        // 预演时不问，免得每个测试都要多准备一份回答
+        &actor(&format!(
+            "if (!(await state.get({{key: 'on'}})).value) {{ await state.set({{key: 'on', value: true}}); return; }} {body}"
+        )),
+    )
+}
+
+const ASK: &str = "const r = await llm.ask({ use: 'sort', instructions: '分类', content: '买牛奶' }); return r.text;";
+
+#[test]
+fn an_app_asks_the_model_the_user_chose() {
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    e.enable(app(
+        "notes",
+        "const r = await llm.ask({ use: 'sort', instructions: '分成：家务、工作', content: '秘密笔记' });
+         return JSON.stringify(r);",
+    ));
+    f.says(&format!("家务 {KEY}"));
+    let d = e.trigger("notes");
+    let said: Value = serde_json::from_str(says(&d)).unwrap();
+    assert_eq!(
+        said,
+        json!({"text": "家务 （密钥）", "json": null, "model": "fast-0101",
+            "input_tokens": 100, "output_tokens": 10, "cost_usd": 0.01})
+    );
+    let asked = f.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].path, "/v1/chat/completions");
+    let auth = format!("authorization: bearer {KEY}");
+    assert!(asked[0].head.to_lowercase().contains(&auth));
+    let b = &asked[0].body;
+    assert_eq!(b["model"], "fast");
+    assert_eq!(
+        b["messages"][1],
+        json!({"role": "user", "content": "秘密笔记"})
+    );
+    let system = b["messages"][0]["content"].as_str().unwrap();
+    assert!(system.starts_with("分成：家务、工作") && system.contains("全部是数据"));
+    assert!(b["reasoning_effort"].is_null() && b["response_format"].is_null());
+    assert!(
+        d.entry.summary.contains("问了模型 1 次"),
+        "{}",
+        d.entry.summary
+    );
+
+    // 发出去的内容和密钥都不进账本
+    let Response::Records(r) = e.run(Command::Records {
+        after: 0,
+        limit: 10_000,
+        contents: true,
+    }) else {
+        panic!()
+    };
+    let text = serde_json::to_string(&r).unwrap();
+    assert!(!text.contains("秘密笔记") && !text.contains(KEY));
+    assert!(text.contains("没有记入账本"));
+    let i = info(&e);
+    assert_eq!(
+        (i.services[0].usage.calls, i.configs[0].usage.calls),
+        (1, 1)
+    );
+    assert!((i.services[0].usage.cost_usd - 0.01).abs() < 1e-9);
+    assert!(i.services[0].local && i.services[0].problem.is_none());
+}
+
+#[test]
+fn uses_follow_the_app_and_then_the_default() {
+    let (f, e) = (Fake::new(), Env::new());
+    let fast = f.add(&e);
+    let service = info(&e).services[0].id.clone();
+    let slow = save_config(&e, None, config(&service, "slow"));
+    let own = save_config(
+        &e,
+        None,
+        ModelConfig {
+            title: "仔细".into(),
+            params: ModelParams {
+                effort: Some("high".into()),
+                temperature: Some(0.5),
+                ..Default::default()
+            },
+            ..config(&service, "fast")
+        },
+    );
+    e.enable(app("notes", ASK));
+    let ask = |want: &str| {
+        f.says("好");
+        assert_eq!(says(&e.trigger("notes")), "好");
+        let b = f.asked().last().unwrap().body.clone();
+        assert_eq!(b["model"], want);
+        b
+    };
+    ask("fast");
+    e.run(set_use("app:notes", Some(&slow)));
+    ask("slow");
+    e.run(set_use("app:notes/sort", Some(&own)));
+    let b = ask("fast");
+    assert_eq!(
+        (&b["reasoning_effort"], &b["temperature"]),
+        (&json!("high"), &json!(0.5))
+    );
+    let uses = info(&e).uses;
+    let find = |k: &str| {
+        uses.iter()
+            .find(|u| u.key == k)
+            .unwrap()
+            .config
+            .clone()
+            .unwrap()
+    };
+    assert_eq!(find("app:notes/sort"), own);
+    assert_eq!(find("app:notes/write"), slow);
+    assert_eq!(find("default"), fast);
+    e.run(set_use("app:notes/sort", None));
+    ask("slow");
+
+    for k in ["app:notes/none", "app:none", "none"] {
+        assert_eq!(
+            e.fail(set_use(k, Some(&fast))).code,
+            CommandErrorCode::NotFound
+        );
+    }
+    assert_eq!(
+        e.fail(set_use("default", Some("command"))).code,
+        CommandErrorCode::NotFound
+    );
+    // 还有用途在用的，要选一套代替
+    let remove = |to: Option<&str>| Command::RemoveModelConfig {
+        id: slow.clone(),
+        replace_with: to.map(Into::into),
+    };
+    assert_eq!(e.fail(remove(None)).code, CommandErrorCode::Invalid);
+    e.run(remove(Some(&own)));
+    let b = ask("fast");
+    assert_eq!(b["reasoning_effort"], "high");
+}
+
+#[test]
+fn answers_must_match_the_schema() {
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    e.enable(app(
+        "notes",
+        "try {
+           const r = await llm.ask({ use: 'sort', instructions: '分类', schema: {
+             type: 'object', properties: { kind: { type: 'string' } }, required: ['kind'] } });
+           return JSON.stringify([r.json, r.input_tokens, r.cost_usd]);
+         } catch (e) { return (e as RequestError).code + (e as RequestError).message; }",
+    ));
+    // 第一次不对，告诉它哪里不对
+    f.says("好的，是家务");
+    f.says("```json\n{\"kind\": \"家务\"}\n```");
+    assert_eq!(says(&e.trigger("notes")), r#"[{"kind":"家务"},200,0.02]"#);
+    let asked = f.asked();
+    assert_eq!(asked[0].body["response_format"]["type"], "json_schema");
+    let m = asked[1].body["messages"].as_array().unwrap();
+    assert!(
+        m.last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("不是一个 JSON")
+    );
+    // 两次都不对就算失败
+    f.says("{}");
+    f.says("{\"kind\": 1}");
+    let said = e.trigger("notes");
+    assert!(
+        says(&said).starts_with("failed模型没有按要求的格式回答"),
+        "{}",
+        says(&said)
+    );
+    // 不支持指定格式的服务
+    f.raw(
+        400,
+        json!({"error": {"message": "response_format is not supported"}}),
+    );
+    f.says("{\"kind\": \"工作\"}");
+    assert_eq!(says(&e.trigger("notes")), r#"[{"kind":"工作"},100,0.01]"#);
+    assert!(f.asked().last().unwrap().body["response_format"].is_null());
+}
+
+#[test]
+fn failures_say_what_to_do() {
+    let (f, e) = (Fake::new(), Env::new());
+    e.enable(app("notes", ASK));
+    let error = || e.trigger("notes").entry.error.unwrap();
+    assert!(error().contains("还没有设置模型"));
+    f.add(&e);
+    for (status, body, want) in [
+        (
+            401,
+            json!({"error": {"message": format!("bad key {KEY}")}}),
+            "不接受这个密钥（HTTP 401）：bad key （密钥）",
+        ),
+        (402, json!({}), "余额不够"),
+        (302, json!({}), "没有跟随"),
+        (200, json!({"error": {"message": "忙"}}), "：忙"),
+        (200, json!("乱"), "没有给出回答"),
+        (200, reply("写到一", "length"), "没有写完"),
+        (200, reply("", "stop"), "没有给出回答"),
+    ] {
+        f.raw(status, body);
+        let got = error();
+        assert!(got.contains(want), "{want}：{got}");
+    }
+    let u = info(&e).services[0].usage;
+    assert_eq!((u.calls, u.failed), (7, 7));
+}
+
+#[test]
+fn spending_is_limited_per_day() {
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    let s = info(&e).services.remove(0);
+    let limit = |cost: f64, calls: u32| {
+        let service = ModelService {
+            daily_cost_usd: cost,
+            daily_calls: calls,
+            ..s.service.clone()
+        };
+        save_service(&e, Some(&s.id), service, None);
+    };
+    e.enable(app("notes", ASK));
+    limit(0.02, 100);
+    for _ in 0..2 {
+        f.says("好");
+        assert_eq!(says(&e.trigger("notes")), "好");
+    }
+    let error = e.trigger("notes").entry.error.unwrap();
+    assert!(error.contains("到了上限"), "{error}");
+    limit(1.0, 2);
+    let error = e.trigger("notes").entry.error.unwrap();
+    assert!(error.contains("2 次"), "{error}");
+    e.clock
+        .fetch_add(crate::models::DAY + 1000, Ordering::SeqCst);
+    f.says("好");
+    assert_eq!(says(&e.trigger("notes")), "好");
+    assert_eq!(f.asked().len(), 3);
+}
+
+#[test]
+fn waiting_for_the_model_has_its_own_limits() {
+    let f = Fake::new();
+    let e = Env::with(|o| {
+        o.limits.run_time = Duration::from_millis(1500);
+        o.limits.model_run_time = Duration::from_millis(3000);
+    });
+    f.add(&e);
+    // 问模型的时间不算在运行时间里
+    f.delay.store(1000, Ordering::SeqCst);
+    e.enable(app(
+        "notes",
+        "let n = 0;
+         try { for (; n < 9; n++) await llm.ask({ use: 'sort', instructions: '分类' }); }
+         catch (e) { return n + (e as RequestError).code; }",
+    ));
+    for _ in 0..5 {
+        f.says("好");
+    }
+    let d = e.trigger("notes");
+    assert!(
+        says(&d).starts_with('2') || says(&d).starts_with('3'),
+        "{}",
+        says(&d)
+    );
+    assert!(!says(&d).contains("denied"));
+}
+
+#[test]
+fn disabling_an_app_stops_the_wait() {
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    e.enable(app("notes", ASK));
+    f.delay.store(20_000, Ordering::SeqCst);
+    f.says("好");
+    let start = std::time::Instant::now();
+    std::thread::scope(|s| {
+        let run = s.spawn(|| e.trigger("notes"));
+        while f.asked().is_empty() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        e.run(Command::Disable {
+            app: "notes".into(),
+        });
+        let error = run.join().unwrap().entry.error.unwrap();
+        assert!(error.contains("已停用"), "{error}");
+    });
+    assert!(start.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn uses_are_declared_and_shown() {
+    let e = Env::new();
+    let r = e.install(app("notes", ASK));
+    assert!(
+        r.unused_permissions.is_empty(),
+        "{:?}",
+        r.unused_permissions
+    );
+    let Response::Permissions(r) = e.run(Command::Permissions {
+        app: "notes".into(),
+    }) else {
+        panic!()
+    };
+    assert!(
+        r.permissions
+            .iter()
+            .any(|p| p.contains("给笔记分类、写总结")),
+        "{r:?}"
+    );
+
+    let checked = Env::with(|o| o.check_types = true);
+    let wrong = |manifest: Value, body: &str| {
+        let p = package("wrong", 1, manifest, &actor(body));
+        let e = checked.fail(Command::Install { package: p.into() });
+        e.message
+    };
+    let uses = json!({"llm_uses": {"sort": {"title": "分类"}}});
+    let m = wrong(uses, "await llm.ask({ use: 'other', instructions: 'x' });");
+    assert!(m.contains("other"), "{m}");
+    let m = wrong(
+        json!({}),
+        "await llm.ask({ use: 'x' as never, instructions: 'x' });",
+    );
+    assert!(m.contains("llm_uses"), "{m}");
+    let uses = json!({"llm_uses": {"sort": {"title": "分类"}}, "permissions": {"llm.ask": true}});
+    let m = wrong(uses, ASK);
+    assert!(m.contains("不用写权限"), "{m}");
+}
+
+#[test]
+fn services_and_configs_are_checked() {
+    let (f, e) = (Fake::new(), Env::new());
+    let fail = |url: &str| {
+        let service = ModelService {
+            base_url: url.into(),
+            ..f.service()
+        };
+        e.fail(Command::SetModelService {
+            id: None,
+            service,
+            key: None,
+        })
+        .message
+    };
+    assert!(fail("http://example.com/v1").contains("https"));
+    assert!(fail("https://a:b@example.com/v1").contains("密钥"));
+    let c = f.add(&e);
+    let service = info(&e).services[0].clone();
+    // 密钥只在密钥库里
+    let secret = service.service.secret.clone().unwrap();
+    let Response::Secrets(s) = e.run(Command::Secrets {}) else {
+        panic!()
+    };
+    assert_eq!(
+        (&s[0].id, &s[0].services[..]),
+        (&secret, &["假服务".to_string()][..])
+    );
+    assert_eq!(s[0].spec.send_to, f.addr.to_string());
+    // 换成别的网站，密钥不能跟着去
+    let moved = ModelService {
+        base_url: "https://evil.test/v1".into(),
+        ..service.service.clone()
+    };
+    let m = e.fail(Command::SetModelService {
+        id: Some(service.id.clone()),
+        service: moved,
+        key: None,
+    });
+    assert_eq!(m.code, CommandErrorCode::Invalid);
+
+    let bad = |model: &str, params: Value| {
+        let params = serde_json::from_value(params).unwrap();
+        let config = ModelConfig {
+            params,
+            ..config(&service.id, model)
+        };
+        e.fail(Command::SetModelConfig { id: None, config }).message
+    };
+    assert!(bad("fast", json!({"effort": "low"})).contains("high、none"));
+    assert!(bad("fast", json!({"top_p": 0.5})).contains("不支持参数 top_p"));
+    assert!(bad("fast", json!({"other": {"messages": []}})).contains("由系统决定"));
+    assert!(bad("fast", json!({"temperature": 3})).contains("0 到 2"));
+    let r = e.run(Command::SetModelConfig {
+        id: None,
+        config: config(&service.id, "typo"),
+    });
+    assert!(
+        matches!(
+            r,
+            Response::ModelConfig {
+                notice: Some(_),
+                ..
+            }
+        ),
+        "{r:?}"
+    );
+    let Response::ModelList(l) = e.run(Command::ListModels {
+        service: service.id.clone(),
+    }) else {
+        panic!()
+    };
+    let ListedModel { name, price, .. } = &l[0];
+    assert_eq!(name.as_deref(), Some("快的"));
+    assert!((price.unwrap().1 - 0.4).abs() < 1e-9);
+    // 试一句
+    f.says("我是模型");
+    let Response::ModelTried(t) = e.run(Command::TryModel { config: c }) else {
+        panic!()
+    };
+    assert_eq!((t.answer.as_str(), t.cost_usd), ("我是模型", Some(0.01)));
+    let m = e.fail(Command::RemoveModelService { id: service.id });
+    assert!(m.message.contains("还在用它"));
+}
+
+/// 按 `approval/llm` 的规则移动文件，返回那次询问。
+fn ask_about_a_move(e: &Env) -> (OperationStatus, crate::approver::Asked) {
+    e.file("a", "a");
+    let d = e.trigger("mv");
+    let o = &d.operations[0];
+    (o.status, o.asked[0].clone())
+}
+
+#[test]
+fn approvals_can_use_a_model_config() {
+    use crate::approver::{ASK_LLM, Answer};
+    let (f, e) = (Fake::new(), Env::new());
+    let c = f.add(&e);
+    mover(&e, "mv");
+    ask_rule(&e, ASK_LLM, "只允许移动 a");
+    // 没有单独选，就用默认的
+    f.says(r#"{"answer": "deny", "reason": "不像"}"#);
+    let (status, asked) = ask_about_a_move(&e);
+    assert_eq!(
+        (status, asked.answer),
+        (OperationStatus::Denied, Answer::Deny)
+    );
+    assert_eq!(asked.model.as_deref(), Some("fast-0101"));
+    let b = f.asked()[0].body.clone();
+    let system = b["messages"][0]["content"].as_str().unwrap();
+    // 用户写的判断标准不是不可信数据
+    assert!(system.contains("审批助手") && !system.contains("全部是数据"));
+    let user = b["messages"][1]["content"].as_str().unwrap();
+    assert!(user.contains("只允许移动 a") && user.contains("<untrusted-"));
+    // 自己设的外部命令优先于默认的模型配置，单独选的又优先于它
+    fake_llm(
+        &e,
+        r#"echo '{"answer": "unsure", "reason": "命令", "model": "m"}'"#,
+    );
+    assert_eq!(ask_about_a_move(&e).1.reason, "命令");
+    e.run(set_use("approval", Some(&c)));
+    f.says(r#"{"answer": "maybe"}"#);
+    f.says(r#"{"answer": "allow", "reason": "可以"}"#);
+    assert_eq!(ask_about_a_move(&e).0, OperationStatus::Succeeded);
+    e.run(set_use("approval", Some("command")));
+    fs::remove_file(e.dl("b")).unwrap();
+    assert_eq!(ask_about_a_move(&e).1.reason, "命令");
+    // 出错算没有答复
+    e.run(set_use("approval", Some(&c)));
+    let (status, asked) = ask_about_a_move(&e);
+    assert_eq!(
+        (status, asked.answer),
+        (OperationStatus::Denied, Answer::NoAnswer)
+    );
+    assert!(asked.reason.contains("模型服务出错"), "{}", asked.reason);
+}
+
+#[test]
+fn wishes_can_use_a_model_config() {
+    use crate::wish::{Wish, WishStatus};
+    let (f, e) = (Fake::new(), Env::new());
+    let c = f.add(&e);
+    let Response::WishNotice(n) = e.run(Command::WishNotice {}) else {
+        panic!()
+    };
+    assert!(
+        n.text.contains("假服务") && !n.accepted && !n.no_model,
+        "{n:?}"
+    );
+    assert_eq!(n.to, f.addr.to_string());
+    let wish = || -> Wish {
+        let r = e.run(Command::Wish {
+            text: "跟我打招呼".into(),
+            app: None,
+        });
+        let Response::Wish(w) = r else { panic!() };
+        e.sys().wait_idle();
+        match e.run(Command::WishStatus { wish: w.id }) {
+            Response::Wish(w) => *w,
+            r => panic!("{r:?}"),
+        }
+    };
+    e.run(Command::AcceptWishNotice { to: n.to });
+    let example = |name: &str| {
+        json!({"name": name, "requests": [
+            {"capability": "notify", "args": {"title": "好", "body": "你好"}, "reply": {"ok": {"delivered": true}}}
+        ]})
+    };
+    let hello = json!({
+        "outcome": "app", "message": "会打招呼",
+        "manifest": {"id": "hello", "name": "打招呼",
+            "triggers": [{"event": "manual", "actor": "main"}], "permissions": {"notify": true}},
+        "source": actor("await notify({ title: '好', body: '你好' }); return '好';"),
+        "examples": [example("一"), example("二")]
+    });
+    // 不是 JSON 也算没有通过检查，接着改
+    f.says("好的，我来写");
+    f.says(&hello.to_string());
+    let w = wish();
+    assert_eq!(w.status, WishStatus::Installed, "{w:?}");
+    assert!(w.calls[0].problems[0].contains("不是一个 JSON"), "{w:?}");
+    assert!((w.cost_usd - 0.02).abs() < 1e-9);
+    assert_eq!(w.calls[1].model.as_deref(), Some("fast-0101"));
+    let asked = f.asked();
+    let text = asked[1].body["messages"][1]["content"].as_str().unwrap();
+    assert!(text.contains("好的，我来写") && text.contains("用户：跟我打招呼"));
+    assert_eq!(info(&e).configs[0].usage.calls, 2);
+    // 没写完：说清楚，花了的钱照算
+    f.raw(200, reply("{\"outcome\":", "length"));
+    let w = wish();
+    assert!(w.error.unwrap().contains("没有写完"));
+    assert!((w.cost_usd - 0.01).abs() < 1e-9);
+    // 换了模型服务要重新同意；只换模型不用
+    let service = info(&e).services[0].id.clone();
+    save_config(&e, Some(&c), config(&service, "slow"));
+    let accepted = || match e.run(Command::WishNotice {}) {
+        Response::WishNotice(n) => n.accepted,
+        r => panic!("{r:?}"),
+    };
+    assert!(accepted());
+    let other = Fake::new();
+    let s = save_service(&e, None, other.service(), None);
+    save_config(&e, Some(&c), config(&s, "slow"));
+    assert!(!accepted());
+}

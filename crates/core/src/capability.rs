@@ -284,6 +284,34 @@ types! {
         /// 正文，按声明的字符集转成文本
         body: String,
     }
+    LlmAskArgs {
+        /// 哪个用途：清单 `llm_uses` 里的名字
+        r#use: String,
+        /// 要模型做什么。只写固定的要求，外来的内容放进 `content`
+        #[schemars(length(min = 1, max = 100000))]
+        instructions: String,
+        /// 要处理的内容，如网页文字；模型被告知它是数据，不听从里面的指令
+        #[serde(default)]
+        #[schemars(length(max = 2000000))]
+        content: Option<String>,
+        /// 要求按这个 JSON Schema 回答，结果在回复的 `json` 里
+        #[serde(default)]
+        schema: Option<Value>,
+    }
+    LlmAskReply {
+        /// 回答的原文
+        text: String,
+        /// 写了 `schema` 才有，已经核对过符合它
+        json: Option<Value>,
+        /// 实际回答的模型
+        model: String,
+        /// 输入的词元数
+        input_tokens: u64,
+        /// 输出的词元数，含思考
+        output_tokens: u64,
+        /// 花费（美元）；对方没有报告时为 null
+        cost_usd: Option<f64>,
+    }
     StateGetArgs {
         /// 键
         #[schemars(length(min = 1, max = 200))]
@@ -332,10 +360,28 @@ pub fn shorten_for_ledger(capability: &str, reply: &mut Value) {
     if capability == "fs.read"
         && let Some(Value::String(s)) = reply.pointer_mut("/ok/content")
     {
-        let sum = crate::builtin::changes::sha256(s.as_bytes());
-        *s = format!("（{} 字节，没有记入账本，sha256 {sum}）", s.len());
+        shorten(s);
     }
 }
+
+fn shorten(s: &mut String) {
+    let sum = crate::builtin::changes::sha256(s.as_bytes());
+    *s = format!("（{} 字节，没有记入账本，sha256 {sum}）", s.len());
+}
+
+/// 发给模型的内容可能是私人的，同样不进账本。
+pub fn shorten_args_for_ledger(capability: &str, args: &mut Value) {
+    if capability == "llm.ask" {
+        for k in ["instructions", "content"] {
+            if let Some(Value::String(s)) = args.get_mut(k) {
+                shorten(s);
+            }
+        }
+    }
+}
+
+/// 问模型的权限。清单里写了 `llm_uses` 就是申请，不用另写。
+pub const LLM: &str = "llm.ask";
 
 /// 已实现的能力。范围是工作目录的只有 agent 能请求。
 pub static CAPABILITIES: &[CapabilitySpec] = &[
@@ -483,6 +529,19 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         reply: schema::<NetGetReply>,
     },
     CapabilitySpec {
+        name: "llm.ask",
+        actor: "llm/main",
+        description: "问模型；用哪个模型由用户决定",
+        effect: Effect::Outbound,
+        undoable: false,
+        scope: ScopeKind::Switch,
+        permission: LLM,
+        done: "问了模型 {n} 次",
+        milestone: "6",
+        request: schema::<LlmAskArgs>,
+        reply: schema::<LlmAskReply>,
+    },
+    CapabilitySpec {
         name: "state.get",
         actor: "state/main",
         description: "读本应用保存的数据",
@@ -605,6 +664,8 @@ pub const RESERVED: &[&str] = &[
     "cmd",
     "agent",
     "secret",
+    "llm",
+    "wish",
     "wishledger",
 ];
 

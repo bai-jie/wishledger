@@ -19,6 +19,8 @@ pub mod llm;
 pub mod locks;
 pub mod manifest;
 pub mod mcp;
+pub mod model_call;
+pub mod models;
 pub mod os_sandbox;
 pub mod process;
 pub mod review;

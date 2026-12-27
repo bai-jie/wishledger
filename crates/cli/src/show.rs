@@ -22,6 +22,8 @@ use wishledger_core::{
 
 pub use wishledger_core::text::escape as esc;
 
+use crate::models;
+
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
     s.split('\n').map(esc).collect::<Vec<_>>().join("\n")
@@ -738,6 +740,10 @@ fn secret(s: &SecretInfo) -> String {
         let apps: Vec<_> = s.used_by.iter().map(|a| esc(a)).collect();
         let _ = write!(out, "；在用它的应用：{}", apps.join("、"));
     }
+    if !s.services.is_empty() {
+        let all: Vec<_> = s.services.iter().map(|a| esc(a)).collect();
+        let _ = write!(out, "；在用它的模型服务：{}", all.join("、"));
+    }
     out
 }
 
@@ -826,6 +832,14 @@ pub fn response(r: &Response) -> String {
             Some(n) => format!("{}\n注意：{}", rule(r), esc(n)),
             None => rule(r),
         }),
+        Response::Models(m) => clean(&models::all(m)),
+        Response::ModelService(s) => clean(&models::service(s)),
+        Response::ModelConfig { id, notice } => clean(&match notice {
+            Some(n) => format!("{}\n注意：{}", esc(id), esc(n)),
+            None => esc(id),
+        }),
+        Response::ModelList(l) => lines(l, models::listed, "没有符合的模型"),
+        Response::ModelTried(t) => clean(&models::tried(t)),
         Response::Secrets(s) => lines(s, secret, "密钥库是空的"),
         Response::Secret(s) => secret(s),
         Response::Approvals(a) => lines(a, approval, "没有等你批准的请求"),

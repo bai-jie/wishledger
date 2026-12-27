@@ -1,4 +1,4 @@
-//! 通过外部命令使用 LLM：`approval/llm` 的询问在这里，许愿在 `wish/`。
+//! 审批时询问 LLM（`approval/llm`），和使用 LLM 的外部命令；许愿在 `wish/`，模型服务在 `model_call.rs`。
 //! 询问时请求内容是不可信数据；任何不合格的情况都算“没有答复”。
 
 use std::{
@@ -16,6 +16,9 @@ use serde_json::{Value, json};
 use crate::{
     approver::{ASK_LLM, Answer, Asked, DecideRequest},
     bounds::{MAX_DEPTH, check_text},
+    core::Core,
+    model_call::Question,
+    models::{APPROVAL, ModelConfig},
     process,
     text::clip,
 };
@@ -167,6 +170,8 @@ struct Output {
 pub struct Reply {
     /// 模型给的内容；出错时是原因
     pub output: Result<Value, String>,
+    /// 不是 JSON 时的原文
+    pub text: Option<String>,
     pub model: Option<String>,
     pub cost_usd: Option<f64>,
     /// 对方的对话编号
@@ -179,6 +184,7 @@ const BAD: &str = "输出不合格";
 pub fn unwrap(text: &str) -> Reply {
     let mut r = Reply {
         output: Err(BAD.into()),
+        text: None,
         model: None,
         cost_usd: None,
         conversation: None,
@@ -326,7 +332,7 @@ pub fn ask(
     note: &str,
     cancelled: &dyn Fn() -> Option<String>,
 ) -> Asked {
-    let r = (|| {
+    let r = (|| -> Result<Output, String> {
         let prompt = prompt(q, note, &nonce()?).ok_or("内容太长，没有交给 LLM")?;
         let (code, out, err) = call(config, place, timeout, prompt, 1 << 20, cancelled)?;
         parse(&out).map_err(|e| match code {
@@ -335,6 +341,41 @@ pub fn ask(
             _ => format!("命令失败：{}", err.lines().next().unwrap_or_default()),
         })
     })();
+    asked(r)
+}
+
+/// 用模型配置询问；提示词和外部命令的相同。
+pub fn ask_model(
+    core: &Core,
+    id: &str,
+    config: &ModelConfig,
+    q: &DecideRequest,
+    note: &str,
+    cancelled: &dyn Fn() -> Option<String>,
+) -> Asked {
+    asked((|| {
+        let prompt = prompt(q, note, &nonce()?).ok_or("内容太长，没有交给 LLM")?;
+        let question = Question {
+            what: APPROVAL,
+            instructions: SYSTEM,
+            content: Some(&prompt),
+            untrusted: false,
+            schema: Some(&answer_schema()),
+            fix: true,
+            timeout: core.limits().ask_llm_time,
+        };
+        let a = core
+            .ask_model(id, config, &question, cancelled)
+            .map_err(|e| e.error.message)?;
+        let mut o: Output =
+            serde_json::from_value(a.json.unwrap_or_default()).map_err(|_| BAD.to_string())?;
+        // 模型自己报的名字不算数
+        o.model = Some(a.model);
+        Ok(o)
+    })())
+}
+
+fn asked(r: Result<Output, String>) -> Asked {
     match r {
         Ok(o) => Asked {
             capability: ASK_LLM.into(),
