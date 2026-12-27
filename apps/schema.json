@@ -3001,7 +3001,7 @@
         "required": [
           "command"
         ],
-        "description": "使用 LLM 的外部命令是什么"
+        "description": "审批和许愿不用模型配置时，使用 LLM 的外部命令是什么"
       },
       {
         "type": "object",
@@ -3050,7 +3050,7 @@
         "required": [
           "command"
         ],
-        "description": "改使用 LLM 的命令；为空则恢复默认"
+        "description": "改成用这个外部命令；为空则恢复默认"
       },
       {
         "type": "object",
@@ -3213,15 +3213,15 @@
             "type": "string",
             "const": "accept_wish_notice"
           },
-          "program": {
+          "to": {
             "type": "string"
           }
         },
         "required": [
           "command",
-          "program"
+          "to"
         ],
-        "description": "用户看过说明并同意。`program` 是说明里写的那个程序"
+        "description": "用户看过说明并同意。`to` 和说明里的相同"
       },
       {
         "type": "object",
@@ -6114,18 +6114,23 @@
               "text": {
                 "type": "string"
               },
-              "program": {
-                "description": "执行哪个程序；同意时要带上，换了程序要重新同意",
+              "to": {
+                "description": "交给谁：模型服务的网站，或外部命令的程序。同意时要带上，换了要重新同意",
                 "type": "string"
               },
               "accepted": {
+                "type": "boolean"
+              },
+              "no_model": {
+                "description": "还不能许愿：没有设置模型，默认的外部命令也没有装",
                 "type": "boolean"
               }
             },
             "required": [
               "text",
-              "program",
-              "accepted"
+              "to",
+              "accepted",
+              "no_model"
             ]
           }
         },
@@ -6266,14 +6271,14 @@
                       "format": "int64"
                     },
                     "model": {
-                      "description": "用的模型；LLM 命令没有说则为空",
+                      "description": "用的模型；对方没有说则为空",
                       "type": [
                         "string",
                         "null"
                       ]
                     },
                     "cost_usd": {
-                      "description": "花费（美元）；LLM 命令没有说则为空",
+                      "description": "花费（美元）；对方没有说则为空",
                       "type": [
                         "number",
                         "null"
@@ -6820,14 +6825,14 @@
                         "format": "int64"
                       },
                       "model": {
-                        "description": "用的模型；LLM 命令没有说则为空",
+                        "description": "用的模型；对方没有说则为空",
                         "type": [
                           "string",
                           "null"
                         ]
                       },
                       "cost_usd": {
-                        "description": "花费（美元）；LLM 命令没有说则为空",
+                        "description": "花费（美元）；对方没有说则为空",
                         "type": [
                           "number",
                           "null"

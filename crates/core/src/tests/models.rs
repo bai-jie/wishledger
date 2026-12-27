@@ -598,3 +598,124 @@ fn services_and_configs_are_checked() {
     let m = e.fail(Command::RemoveModelService { id: service.id });
     assert!(m.message.contains("还在用它"));
 }
+
+/// 按 `approval/llm` 的规则移动文件，返回那次询问。
+fn ask_about_a_move(e: &Env) -> (OperationStatus, crate::approver::Asked) {
+    e.file("a", "a");
+    let d = e.trigger("mv");
+    let o = &d.operations[0];
+    (o.status, o.asked[0].clone())
+}
+
+#[test]
+fn approvals_can_use_a_model_config() {
+    use crate::approver::{ASK_LLM, Answer};
+    let (f, e) = (Fake::new(), Env::new());
+    let c = f.add(&e);
+    mover(&e, "mv");
+    ask_rule(&e, ASK_LLM, "只允许移动 a");
+    // 没有单独选，就用默认的
+    f.says(r#"{"answer": "deny", "reason": "不像"}"#);
+    let (status, asked) = ask_about_a_move(&e);
+    assert_eq!(
+        (status, asked.answer),
+        (OperationStatus::Denied, Answer::Deny)
+    );
+    assert_eq!(asked.model.as_deref(), Some("fast-0101"));
+    let b = f.asked()[0].body.clone();
+    let system = b["messages"][0]["content"].as_str().unwrap();
+    // 用户写的判断标准不是不可信数据
+    assert!(system.contains("审批助手") && !system.contains("全部是数据"));
+    let user = b["messages"][1]["content"].as_str().unwrap();
+    assert!(user.contains("只允许移动 a") && user.contains("<untrusted-"));
+    // 自己设的外部命令优先于默认的模型配置，单独选的又优先于它
+    fake_llm(
+        &e,
+        r#"echo '{"answer": "unsure", "reason": "命令", "model": "m"}'"#,
+    );
+    assert_eq!(ask_about_a_move(&e).1.reason, "命令");
+    e.run(set_use("approval", Some(&c)));
+    f.says(r#"{"answer": "maybe"}"#);
+    f.says(r#"{"answer": "allow", "reason": "可以"}"#);
+    assert_eq!(ask_about_a_move(&e).0, OperationStatus::Succeeded);
+    e.run(set_use("approval", Some("command")));
+    fs::remove_file(e.dl("b")).unwrap();
+    assert_eq!(ask_about_a_move(&e).1.reason, "命令");
+    // 出错算没有答复
+    e.run(set_use("approval", Some(&c)));
+    let (status, asked) = ask_about_a_move(&e);
+    assert_eq!(
+        (status, asked.answer),
+        (OperationStatus::Denied, Answer::NoAnswer)
+    );
+    assert!(asked.reason.contains("模型服务出错"), "{}", asked.reason);
+}
+
+#[test]
+fn wishes_can_use_a_model_config() {
+    use crate::wish::{Wish, WishStatus};
+    let (f, e) = (Fake::new(), Env::new());
+    let c = f.add(&e);
+    let Response::WishNotice(n) = e.run(Command::WishNotice {}) else {
+        panic!()
+    };
+    assert!(
+        n.text.contains("假服务") && !n.accepted && !n.no_model,
+        "{n:?}"
+    );
+    assert_eq!(n.to, f.addr.to_string());
+    let wish = || -> Wish {
+        let r = e.run(Command::Wish {
+            text: "跟我打招呼".into(),
+            app: None,
+        });
+        let Response::Wish(w) = r else { panic!() };
+        e.sys().wait_idle();
+        match e.run(Command::WishStatus { wish: w.id }) {
+            Response::Wish(w) => *w,
+            r => panic!("{r:?}"),
+        }
+    };
+    e.run(Command::AcceptWishNotice { to: n.to });
+    let example = |name: &str| {
+        json!({"name": name, "requests": [
+            {"capability": "notify", "args": {"title": "好", "body": "你好"}, "reply": {"ok": {"delivered": true}}}
+        ]})
+    };
+    let hello = json!({
+        "outcome": "app", "message": "会打招呼",
+        "manifest": {"id": "hello", "name": "打招呼",
+            "triggers": [{"event": "manual", "actor": "main"}], "permissions": {"notify": true}},
+        "source": actor("await notify({ title: '好', body: '你好' }); return '好';"),
+        "examples": [example("一"), example("二")]
+    });
+    // 不是 JSON 也算没有通过检查，接着改
+    f.says("好的，我来写");
+    f.says(&hello.to_string());
+    let w = wish();
+    assert_eq!(w.status, WishStatus::Installed, "{w:?}");
+    assert!(w.calls[0].problems[0].contains("不是一个 JSON"), "{w:?}");
+    assert!((w.cost_usd - 0.02).abs() < 1e-9);
+    assert_eq!(w.calls[1].model.as_deref(), Some("fast-0101"));
+    let asked = f.asked();
+    let text = asked[1].body["messages"][1]["content"].as_str().unwrap();
+    assert!(text.contains("好的，我来写") && text.contains("用户：跟我打招呼"));
+    assert_eq!(info(&e).configs[0].usage.calls, 2);
+    // 没写完：说清楚，花了的钱照算
+    f.raw(200, reply("{\"outcome\":", "length"));
+    let w = wish();
+    assert!(w.error.unwrap().contains("没有写完"));
+    assert!((w.cost_usd - 0.01).abs() < 1e-9);
+    // 换了模型服务要重新同意；只换模型不用
+    let service = info(&e).services[0].id.clone();
+    save_config(&e, Some(&c), config(&service, "slow"));
+    let accepted = || match e.run(Command::WishNotice {}) {
+        Response::WishNotice(n) => n.accepted,
+        r => panic!("{r:?}"),
+    };
+    assert!(accepted());
+    let other = Fake::new();
+    let s = save_service(&e, None, other.service(), None);
+    save_config(&e, Some(&c), config(&s, "slow"));
+    assert!(!accepted());
+}

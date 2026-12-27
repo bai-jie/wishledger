@@ -357,6 +357,7 @@ impl System {
                 if config.as_ref().is_some_and(|c| c.command.is_empty()) {
                     return Err(invalid("命令不能为空"));
                 }
+                c.prefer_command(what, config.is_some())?;
                 c.set_config(what.key(), config.as_ref().map(to_value))?;
                 Response::Done
             }
@@ -389,8 +390,8 @@ impl System {
                 Response::Done
             }
             Command::WishNotice {} => Response::WishNotice(c.wish_notice()?),
-            Command::AcceptWishNotice { program } => {
-                c.accept_wish_notice(&program)?;
+            Command::AcceptWishNotice { to } => {
+                c.accept_wish_notice(&to)?;
                 Response::Done
             }
             Command::Wish { text, app } => {
@@ -966,13 +967,15 @@ impl Core {
             what: "try",
             instructions: "用一句话介绍你自己。",
             content: None,
+            untrusted: true,
             schema: None,
+            fix: true,
             timeout: Duration::from_secs(60),
         };
         let start = std::time::Instant::now();
         let r = self
             .ask_model(id, &config, &q, &|| self.closing_reason())
-            .map_err(|e| not_ready(e.message))?;
+            .map_err(|e| not_ready(e.error.message))?;
         Ok(ModelTried {
             answer: clip(&r.text, 500),
             model: r.model,

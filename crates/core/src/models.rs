@@ -327,6 +327,13 @@ impl ModelParams {
     }
 }
 
+fn use_key(what: LlmUse) -> &'static str {
+    match what {
+        LlmUse::Approval => APPROVAL,
+        LlmUse::Wish => WISH,
+    }
+}
+
 /// 某个用途该用什么。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Chosen {
@@ -422,10 +429,7 @@ impl Core {
 
     /// 审批或许愿用什么：自己选的 → 自己设过的外部命令 → 默认的模型配置 → 默认的外部命令。
     pub fn model_for_system(&self, what: LlmUse) -> DbResult<Chosen> {
-        let key = match what {
-            LlmUse::Approval => APPROVAL,
-            LlmUse::Wish => WISH,
-        };
+        let key = use_key(what);
         let uses = self.model_uses()?;
         let own_command = self.config::<Value>(what.key())?.is_some();
         let id = match uses.get(key) {
@@ -439,6 +443,16 @@ impl Core {
             return Ok(Chosen::Config(id.clone(), Box::new(c)));
         }
         Ok(Chosen::Command(self.llm_config(what)?))
+    }
+
+    /// 刚设置了外部命令：之前选的模型配置让位；恢复默认时，之前选的“外部命令”也去掉。
+    pub(crate) fn prefer_command(&self, what: LlmUse, set: bool) -> DbResult<()> {
+        let key = use_key(what);
+        if set || self.model_uses()?.get(key).is_some_and(|c| c == COMMAND) {
+            self.store
+                .tx(|tx| tx.execute("DELETE FROM model_uses WHERE id = ?1", [key]))?;
+        }
+        Ok(())
     }
 
     pub fn set_model_service(

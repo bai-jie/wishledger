@@ -88,7 +88,9 @@ impl BuiltinActor for LlmActor {
             what: &what,
             instructions: &a.instructions,
             content: a.content.as_deref(),
+            untrusted: true,
             schema: a.schema.as_ref(),
+            fix: true,
             timeout: left,
         };
         let r = cx.core.ask_model(&t.id, &t.config, &q, cx.cancelled)?;

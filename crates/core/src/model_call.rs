@@ -29,17 +29,45 @@ pub struct Question<'a> {
     pub what: &'a str,
     /// 要模型做什么
     pub instructions: &'a str,
-    /// 要处理的内容，是不可信数据
+    /// 要处理的内容
     pub content: Option<&'a str>,
+    /// `content` 全部是不可信数据；为 false 表示其中自己标明了哪些是
+    pub untrusted: bool,
     /// 要求按这个 JSON Schema 回答
     pub schema: Option<&'a Value>,
+    /// 格式不对时让它改一次，还不对就算失败；为 false 则照样返回，由调用方处理
+    pub fix: bool,
     pub timeout: Duration,
+}
+
+/// 没有答成，和可能已经花掉的钱。
+#[derive(Debug)]
+pub struct Failed {
+    pub error: RequestError,
+    /// 不知道花了多少时为空
+    pub cost_usd: Option<f64>,
+}
+
+impl From<RequestError> for Failed {
+    /// 还没有发出请求
+    fn from(error: RequestError) -> Self {
+        Self {
+            error,
+            cost_usd: Some(0.0),
+        }
+    }
+}
+
+impl From<Failed> for RequestError {
+    fn from(f: Failed) -> Self {
+        f.error
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Answered {
     pub text: String,
-    /// 要求了格式才有，已经核对过
+    /// 要求了格式才有；`Question::fix` 时已经核对过
     pub json: Option<Value>,
     /// 实际回答的模型
     pub model: String,
@@ -220,7 +248,7 @@ const DATA: &str =
 
 fn first_body(c: &ModelConfig, q: &Question) -> Value {
     let mut system = q.instructions.to_string();
-    if q.content.is_some() {
+    if q.content.is_some() && q.untrusted {
         system += &format!("\n\n{DATA}");
     }
     if let Some(s) = q.schema {
@@ -290,6 +318,10 @@ fn converse(e: &Endpoint, c: &ModelConfig, q: &Question) -> (RequestResult<Answe
         let Some(v) = &validator else {
             return (Ok(a), cost);
         };
+        if !q.fix {
+            a.json = extract(&a.text);
+            return (Ok(a), cost);
+        }
         let problem = match extract(&a.text) {
             None => "不是一个 JSON".to_string(),
             Some(j) => match check_schema(v, &j, "") {
@@ -348,7 +380,7 @@ impl Core {
         c: &ModelConfig,
         q: &Question,
         cancelled: &dyn Fn() -> Option<String>,
-    ) -> RequestResult<Answered> {
+    ) -> Result<Answered, Failed> {
         let service = self
             .model_service(&c.service)
             .map_err(RequestError::failed)?
@@ -364,15 +396,17 @@ impl Core {
             q.instructions.to_string(),
             q.content.map(str::to_string),
             q.schema.cloned(),
-            q.timeout,
+            (q.untrusted, q.fix, q.timeout),
         );
         std::thread::spawn(move || {
-            let (what, instructions, content, schema, timeout) = own;
+            let (what, instructions, content, schema, (untrusted, fix, timeout)) = own;
             let q = Question {
                 what: &what,
                 instructions: &instructions,
                 content: content.as_deref(),
+                untrusted,
                 schema: schema.as_ref(),
+                fix,
                 timeout,
             };
             let _ = sender.send(converse(&endpoint, &config, &q));
@@ -417,12 +451,18 @@ impl Core {
                 )
             })
             .map_err(RequestError::failed)?;
-        result.map(|mut a| {
-            if a.model.is_empty() {
-                a.model = c.model.clone();
+        match result {
+            Ok(mut a) => {
+                if a.model.is_empty() {
+                    a.model = c.model.clone();
+                }
+                Ok(a)
             }
-            a
-        })
+            Err(error) => Err(Failed {
+                error,
+                cost_usd: cost,
+            }),
+        }
     }
 
     /// 模型服务有哪些模型；记住一小时。

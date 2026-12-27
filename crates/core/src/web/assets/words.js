@@ -24,6 +24,7 @@ export const capabilities = {
   "fs.edit": "改文件",
   "cmd.run": "执行命令",
   "net.get": "读取网页",
+  "llm.ask": "问模型",
   "notify": "发通知",
   "event.emit": "发出事件",
   "state.get": "读自己保存的数据",
@@ -70,6 +71,7 @@ export const operationStatus = {
 export const argument = {
   from: "原来的位置", to: "移到", dir: "文件夹", path: "文件", url: "网址", title: "标题", body: "内容",
   content: "完整的新内容", secret: "带上密钥", type: "事件类型", payload: "事件内容", key: "名字", value: "值",
+  use: "用途", instructions: "要求", schema: "回答的格式",
 };
 
 export const answers = { allow: "允许", deny: "拒绝", unsure: "拿不准", no_answer: "没有答复" };
@@ -102,6 +104,6 @@ export function basis(text) {
 export function asked(a) {
   const why = a.reason ? ["：", u(a.reason)] : [];
   return a.capability === "approval.ask_llm"
-    ? ["问过 LLM（", u(a.model ?? "未知模型"), "；只是它的看法，可能有误）：", answers[a.answer], why]
+    ? ["问过模型（", u(a.model ?? "未知模型"), "；只是它的看法，可能有误）：", answers[a.answer], why]
     : ["问过你：", answers[a.answer], why];
 }

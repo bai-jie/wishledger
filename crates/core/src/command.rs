@@ -184,12 +184,12 @@ pub enum Command {
         #[serde(default)]
         note: String,
     },
-    /// 使用 LLM 的外部命令是什么
+    /// 审批和许愿不用模型配置时，使用 LLM 的外部命令是什么
     LlmConfig {
         #[serde(default, rename = "use")]
         what: LlmUse,
     },
-    /// 改使用 LLM 的命令；为空则恢复默认
+    /// 改成用这个外部命令；为空则恢复默认
     SetLlmConfig {
         #[serde(default, rename = "use")]
         what: LlmUse,
@@ -224,9 +224,9 @@ pub enum Command {
     AgentWorkdirs {},
     /// 许愿之前要告诉用户的：内容会发给谁。没有同意过就不能许愿
     WishNotice {},
-    /// 用户看过说明并同意。`program` 是说明里写的那个程序
+    /// 用户看过说明并同意。`to` 和说明里的相同
     AcceptWishNotice {
-        program: String,
+        to: String,
     },
     /// 许愿：生成一个应用；写了 `app` 则是修改它。马上返回，在后台进行，用 `WishStatus` 看进度。
     /// 做好后安装为待启用版本，其余步骤仍要用户逐一确认

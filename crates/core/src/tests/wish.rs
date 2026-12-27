@@ -36,7 +36,7 @@ impl Fake {
     }
     fn accept(&self) {
         self.e.run(Command::AcceptWishNotice {
-            program: "/bin/sh".into(),
+            to: "/bin/sh".into(),
         });
     }
     /// 第 n 次调用的输出，包成 `claude -p --output-format json` 的样子。
@@ -341,12 +341,10 @@ fn the_user_must_know_where_the_words_go() {
     let e = f.e.fail(wish());
     assert!(e.message.contains("云端"), "{e}");
     let old = Command::AcceptWishNotice {
-        program: "/bin/sh".into(),
+        to: "/bin/sh".into(),
     };
     assert_eq!(f.e.fail(old).code, CommandErrorCode::Stale);
-    f.e.run(Command::AcceptWishNotice {
-        program: "false".into(),
-    });
+    f.e.run(Command::AcceptWishNotice { to: "false".into() });
     let w = f.wish("x", None);
     // 命令本身失败不重试
     assert_eq!((w.status, w.calls.len()), (WishStatus::Failed, 1));
@@ -708,7 +706,7 @@ fn calls_without_a_reported_cost_count_as_the_maximum() {
         }),
     });
     f.e.run(Command::AcceptWishNotice {
-        program: "/nowhere".into(),
+        to: "/nowhere".into(),
     });
     assert_eq!(f.wish("x", None).cost_usd, 0.0);
 }

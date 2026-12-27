@@ -56,8 +56,8 @@ export async function show(root) {
       folders: words(folder), domains: words(domain), note: note.value.trim(),
     };
     if (outcome.value === "llm" && !(await confirm({
-      title: "这些请求的内容会发到云端",
-      body: h("p", {}, "包括文件路径、网址、命令和文件改动，会交给“设置”里的 LLM 命令，默认的会发到云端。它可能判断错；拿不准或出错时会来问你。"),
+      title: "这些请求的内容会发给模型",
+      body: h("p", {}, "包括文件路径、网址、命令和文件改动，会交给你给审批选的模型，通常会发到云端。它可能判断错；拿不准或出错时会来问你。"),
       ok: "添加规则",
     }))) return;
     if (outcome.value === "allow" && app.value !== "" && app.value !== "agent") {

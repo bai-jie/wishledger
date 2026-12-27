@@ -29,6 +29,8 @@ use crate::{
     ledger::{DbResult, NewRecord, RecordType},
     llm::{self, LlmUse},
     manifest::{Example, Manifest, Package, PermissionSpec, ScopeItem},
+    model_call::Question,
+    models::{Chosen, ModelConfig, WISH},
     sandbox::Stop,
     system::Checked,
     text::clip,
@@ -92,9 +94,9 @@ pub struct Message {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct WishCall {
     pub time: i64,
-    /// 用的模型；LLM 命令没有说则为空
+    /// 用的模型；对方没有说则为空
     pub model: Option<String>,
-    /// 花费（美元）；LLM 命令没有说则为空
+    /// 花费（美元）；对方没有说则为空
     pub cost_usd: Option<f64>,
     /// 对方的对话编号
     pub conversation: Option<String>,
@@ -153,9 +155,11 @@ pub struct WishBase {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WishNotice {
     pub text: String,
-    /// 执行哪个程序；同意时要带上，换了程序要重新同意
-    pub program: String,
+    /// 交给谁：模型服务的网站，或外部命令的程序。同意时要带上，换了要重新同意
+    pub to: String,
     pub accepted: bool,
+    /// 还不能许愿：没有设置模型，默认的外部命令也没有装
+    pub no_model: bool,
 }
 
 const RUNNING: u8 = 0;
@@ -189,28 +193,53 @@ enum Next {
 
 impl Core {
     pub fn wish_notice(&self) -> DbResult<WishNotice> {
-        let command = self.llm_config(LlmUse::Wish)?.command;
-        let program = command.first().cloned().unwrap_or_default();
+        let (to, who, no_model) = match self.model_for_system(LlmUse::Wish)? {
+            Chosen::Config(_, c) => {
+                let s = self.model_service(&c.service)?;
+                let site = s.as_ref().and_then(|s| s.site().ok()).unwrap_or_default();
+                let who = match s {
+                    Some(s) if s.is_local() => {
+                        format!(
+                            "发给模型服务“{}”（{site}，在本机或本地网络；它也可能再转发到别处）",
+                            s.title
+                        )
+                    }
+                    Some(s) => format!("发给模型服务“{}”（{site}），可能产生费用", s.title),
+                    None => "发给已经不在的模型服务".into(),
+                };
+                (site, who, false)
+            }
+            Chosen::Command(c) => {
+                let program = c.command.first().cloned().unwrap_or_default();
+                let found = self
+                    .with_llm_place(|p| llm::find_program(&program, &[], p).is_ok())
+                    .unwrap_or(false);
+                let own = self.config::<Value>(LlmUse::Wish.key())?.is_some();
+                let who = format!("交给外部命令 {program}，通常会发到云端的 LLM，可能产生费用");
+                (program, who, !own && !found)
+            }
+        };
         let accepted: Option<String> = self.config(ACCEPTED)?;
         Ok(WishNotice {
             text: format!(
-                "许愿时，你写的需求会交给外部命令 {program}，通常会发到云端的 LLM，可能产生费用；\
+                "许愿时，你写的需求会{who}；\
                  修改应用时还会发送它的清单、源码和例子。\
                  不会发送：设置里填的值、文件、历史记录、其他应用。需求里请不要写密码等隐私。"
             ),
-            accepted: accepted.as_ref() == Some(&program),
-            program,
+            accepted: accepted.as_ref() == Some(&to),
+            to,
+            no_model,
         })
     }
 
-    pub fn accept_wish_notice(&self, program: &str) -> CommandResult<()> {
-        if self.wish_notice()?.program != program {
+    pub fn accept_wish_notice(&self, to: &str) -> CommandResult<()> {
+        if self.wish_notice()?.to != to {
             return Err(error(
                 CommandErrorCode::Stale,
-                "许愿用的命令变了，请重新看一遍说明",
+                "许愿用的模型变了，请重新看一遍说明",
             ));
         }
-        self.set_config(ACCEPTED, Some(json!(program)))?;
+        self.set_config(ACCEPTED, Some(json!(to)))?;
         Ok(())
     }
 
@@ -326,8 +355,14 @@ impl Core {
         if said >= MAX_MESSAGES {
             return Err(not_ready("这次许愿说得太多了，请重新许愿"));
         }
-        if !self.wish_notice()?.accepted {
-            return Err(not_ready("先看许愿的说明并同意：需求会发到云端"));
+        let notice = self.wish_notice()?;
+        if notice.no_model {
+            return Err(not_ready("还没有设置模型：先添加模型服务和模型"));
+        }
+        if !notice.accepted {
+            return Err(not_ready(
+                "先看许愿的说明并同意：需求会发给模型，可能在云端",
+            ));
         }
         if self.is_closing() {
             return Err(not_ready("系统正在退出"));
@@ -479,7 +514,7 @@ impl Core {
             let r = self.write_once(w, base.as_ref(), feedback.as_ref(), &stopped)?;
             let raw = match &r.output {
                 Ok(v) => v.clone(),
-                Err(e) => json!(e),
+                Err(e) => json!(r.text.as_ref().unwrap_or(e)),
             };
             w.stage = Some(WishStage::Checking);
             self.save_wish(w).map_err(db)?;
@@ -558,23 +593,28 @@ impl Core {
         stopped: &dyn Fn() -> Option<String>,
     ) -> Result<llm::Reply, String> {
         let db = |e: rusqlite::Error| format!("账本出错：{e}");
-        let config = self.llm_config(LlmUse::Wish).map_err(db)?;
-        // 排队等的时候命令可能换了
-        if !self.wish_notice().map_err(db)?.accepted {
-            return Err("许愿用的命令变了，要重新看说明并同意".into());
+        let chosen = self.model_for_system(LlmUse::Wish).map_err(db)?;
+        // 排队等的时候可能换了
+        let notice = self.wish_notice().map_err(db)?;
+        if !notice.accepted {
+            return Err("许愿用的模型变了，要重新看说明并同意".into());
         }
         let text = prompt::prompt(&w.messages, base, feedback, &llm::nonce()?);
         if text.len() > MAX_PROMPT {
             return Err("应用太大，不能交给 LLM 修改".into());
         }
         let send = json!({
-            "program": config.command.first(),
+            "to": notice.to,
             "bytes": text.len(),
             "sent_app": w.base,
             "fixing": feedback.is_some(),
         });
         self.record_wish(w.id, "send", send).map_err(db)?;
         let time = self.limits().wish_call_time;
+        let config = match chosen {
+            Chosen::Config(id, c) => return self.write_with_model(w, &id, &c, &text, stopped),
+            Chosen::Command(c) => c,
+        };
         let done = self
             .with_llm_place(|p| llm::call(&config, p, time, text, MAX_OUTPUT, stopped))
             .unwrap_or_else(|e| Err(e.into()));
@@ -601,9 +641,7 @@ impl Core {
         };
         let counted = r.cost_usd.unwrap_or(max_usd);
         w.cost_usd += counted;
-        let mut body = to_value(&call);
-        body.as_object_mut().map(|b| b.shift_remove("problems"));
-        body["counted_usd"] = json!(counted);
+        let mut body = reply_body(&call, counted);
         body["exit_code"] = json!(code);
         match &r.output {
             Ok(v) if check_value(v).is_ok() => body["output"] = v.clone(),
@@ -620,6 +658,62 @@ impl Core {
             return Err(format!("LLM 命令失败：{why}"));
         }
         Ok(r)
+    }
+
+    /// 用模型配置写一次。
+    fn write_with_model(
+        &self,
+        w: &mut Wish,
+        id: &str,
+        config: &ModelConfig,
+        text: &str,
+        stopped: &dyn Fn() -> Option<String>,
+    ) -> Result<llm::Reply, String> {
+        let db = |e: rusqlite::Error| format!("账本出错：{e}");
+        let q = Question {
+            what: WISH,
+            instructions: prompt::SYSTEM,
+            content: Some(text),
+            untrusted: false,
+            schema: Some(&prompt::output_schema()),
+            // 格式不对也当成没有通过检查，连同其他问题一起交还
+            fix: false,
+            timeout: self.limits().wish_call_time,
+        };
+        let a = match self.ask_model(id, config, &q, stopped) {
+            Ok(a) => a,
+            Err(e) => {
+                let cost = e.cost_usd.unwrap_or(0.0);
+                w.cost_usd += cost;
+                let m = e.error.message;
+                self.record_wish(w.id, "reply", json!({"error": m, "counted_usd": cost}))
+                    .map_err(db)?;
+                return Err(m);
+            }
+        };
+        let call = WishCall {
+            time: self.now(),
+            model: Some(a.model.clone()),
+            cost_usd: a.cost_usd,
+            conversation: a.conversation.clone(),
+            problems: vec![],
+        };
+        let counted = a.cost_usd.unwrap_or(0.0);
+        w.cost_usd += counted;
+        let mut body = reply_body(&call, counted);
+        body["output"] = match &a.json {
+            Some(v) if check_value(v).is_ok() => v.clone(),
+            _ => json!(clip(&a.text, 100_000)),
+        };
+        self.record_wish(w.id, "reply", body).map_err(db)?;
+        w.calls.push(call);
+        Ok(llm::Reply {
+            text: a.json.is_none().then_some(a.text),
+            output: a.json.ok_or("不是一个 JSON".into()),
+            model: Some(a.model),
+            cost_usd: a.cost_usd,
+            conversation: a.conversation,
+        })
     }
 
     /// 看过的版本在生成期间没有变。
@@ -745,6 +839,14 @@ impl Core {
             )
         })
     }
+}
+
+/// 账本里记一次回答用的，还没有内容。
+fn reply_body(call: &WishCall, counted: f64) -> Value {
+    let mut body = to_value(call);
+    body.as_object_mut().map(|b| b.shift_remove("problems"));
+    body["counted_usd"] = json!(counted);
+    body
 }
 
 fn last_problems(f: &Option<Feedback>) -> String {

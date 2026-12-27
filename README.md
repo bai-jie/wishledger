@@ -49,10 +49,21 @@ wl secrets add api.example.com   # 提示后粘贴；只会发给这个网站
 wl settings <应用> key=api-example-com
 ```
 
-许愿：用一句话让 LLM 写应用（默认用本机已登录的 `claude`；**还没有用真实模型验证过**）：
+模型：填一个兼容 OpenAI 格式的接口（云端的或本机的），许愿、审批和应用都能用。第一套模型配置就是默认的：
 
 ```sh
-wl wish "每天早上 9 点提醒我看日历"        # 需求会发到云端；做好后引导你确认，不会自己启用
+wl models add-service https://openrouter.ai/api/v1   # 提示后粘贴密钥；默认 24 小时内最多花 1 美元
+wl models list openrouter-ai deepseek                # 有哪些模型和价格
+wl models add openrouter-ai deepseek/deepseek-v4.1-flash --title 快速 --effort low
+wl models try <模型配置>                              # 真的问一句
+wl models use app:page-watch <模型配置>               # 给某个应用、用途、许愿（wish）或审批（approval）单独选
+wl models                                            # 看用在哪里、花了多少
+```
+
+许愿：用一句话让 LLM 写应用（没有设置模型时用本机已登录的 `claude`；**还没有用真实模型验证过**）：
+
+```sh
+wl wish "每天早上 9 点提醒我看日历"        # 需求会发给模型；做好后引导你确认，不会自己启用
 wl wish --app tidy-downloads "把 PDF 也移到“文档”"
 wl wishes                                  # 进度和历史；wl wish --cancel <编号> 取消
 wl source tidy-downloads                   # 看清单、源码和例子
