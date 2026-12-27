@@ -145,6 +145,9 @@ h1 .tag { vertical-align: 4px; }
 .stepper li::before { content: counter(s) " "; font-variant-numeric: tabular-nums; }
 .stepper .done::before { content: "✓ "; }
 .stepper .now { color: var(--accent); font-weight: 700; border-color: var(--accent); }
+/* 内容已由用户删除 */
+.erased { color: var(--muted); font-style: normal; }
+.erase { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
 .discard { border-top: 1px solid var(--line); padding-top: 12px; }
 .abilities h3, .plan h3 { margin-top: 6px; }
 .version { display: grid; grid-template-columns: 70px 130px 1fr auto; gap: 12px; align-items: center; padding: 8px 0; }

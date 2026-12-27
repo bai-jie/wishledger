@@ -3,6 +3,7 @@
 import { run } from "/api.js";
 import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, thenGo, toast, u } from "/dom.js";
 import { example, source } from "/apps.js";
+import { deleteContents, ERASED, recordInput, size } from "/contents.js";
 import { money, permission, tag, time } from "/words.js";
 
 const statuses = {
@@ -53,7 +54,7 @@ async function start(root, { query }) {
       ? ul(examples.map((x) => button(x, () => { text.value = x; text.focus(); }, { class: "link" })), "plain")
       : h("ul", { class: "rows wishes" }, wishes.map((w) => h("li", {}, h("a", { href: `#/wish/${w.id}` },
         time(w.started),
-        h("span", { class: "wish-text" }, u((w.messages[0]?.text ?? "").slice(0, 100))),
+        h("span", { class: "wish-text" }, w.erased ? ERASED : u((w.messages[0]?.text ?? "").slice(0, 100))),
         tag(statuses[w.status]))))));
   }
   await draw();
@@ -74,7 +75,9 @@ async function start(root, { query }) {
         await thenGo(() => run("wish", { text: text.value, app: target.value || null }), (w) => `#/wish/${w.id}`);
       }, { class: "primary", type: "submit" })),
       h("p", { class: "hint" }, "需求会交给 ", u(notice.to), "，可能产生费用；",
-        h("a", { href: "#/resources" }, "换一个"), "。做好后不会自己启用：先给你看权限和计划。")),
+        h("a", { href: "#/resources" }, "换一个"), "。做好后不会自己启用：先给你看权限和计划。"),
+      h("details", {}, h("summary", {}, "记录"), recordInput(null, notice.records_input,
+        "平时只记大小和模型写的，不记发出去的全文。打开后，在一次许愿的“每次发出去的和模型写的”里能看到。"))),
     recent);
   return { changed: draw, title: "许愿" };
 }
@@ -95,12 +98,13 @@ async function one(root, { id }) {
       timer = setTimeout(() => draw().catch(() => { timer = setTimeout(draw, 3000); }), 1000);
       fill(progress, stage(w), h("span", { class: "hint" }, `已经 ${Math.max(0, Math.round((Date.now() - last(w)) / 1000))} 秒，一般要几分钟。可以离开这一页。`));
     }
-    const now = JSON.stringify([w.status, w.messages, w.calls]);
+    const now = JSON.stringify([w.status, w.messages, w.calls, w.erased]);
     if (now === seen) return;
     seen = now;
     const review = w.result && (await run("permissions", { app: w.result.app }).catch(() => null));
     fill(root, h("a", { class: "back", href: "#/wish" }, "许愿"),
       h("h1", {}, w.base ? ["修改 ", u(w.base.app)] : "做一个新应用", " ", tag(statuses[w.status])),
+      w.erased && h("p", { class: "erased" }, `${ERASED}。时间、模型、花费和做出了哪个应用还在。`),
       h("ol", { class: "talk" }, w.messages.map((m) => h("li", {},
         h("span", { class: "who" }, m.by === "user" ? "你" : "LLM"), inlineOrBlock(m.text)))),
       w.status === "working" && [progress, action("取消", async () => {
@@ -110,13 +114,17 @@ async function one(root, { id }) {
       w.error && h("div", { class: "risk" }, h("strong", {}, "没有做成"), inlineOrBlock(w.error)),
       again(w),
       w.result && result(w, review),
-      calls(w));
+      calls(w),
+      w.status !== "working" && !w.erased && h("p", { class: "erase" }, action("删除这次许愿的内容…", async () => {
+        const also = w.result && "做出来的应用不受影响。";
+        if (await deleteContents({ wish }, "删除这次许愿的内容？", also)) await draw();
+      }, { class: "link" }, "正在看有哪些内容…")));
   }
 
   function again(w) {
     const text = { question: ["你的回答", "回答"], failed: ["补充说明（可以不填）", "再试一次"],
       impossible: ["换个说法，或补充说明", "再试一次"], cancelled: ["补充说明（可以不填）", "接着做"] }[w.status];
-    if (!text) return null;
+    if (!text || w.erased) return null;
     return h("form", { onsubmit: (e) => e.preventDefault() }, field(text[0], reply),
       h("div", { class: "buttons" }, action(text[1], async () => {
         if (!(await agree())) return;
@@ -159,7 +167,7 @@ function result(w, review) {
     h("p", { class: "buttons" }, h("a", { class: "button primary", href: `#/app/${encodeURIComponent(r.app)}` },
       "去看权限和计划")),
     h("p", { class: "hint" }, "还没有启用。"),
-    h("h3", {}, "它在这些情况下试过"),
+    !w.erased && h("h3", {}, "它在这些情况下试过"),
     ul(r.examples.map((e) => [u(e.name), e.problems.length ? "：不通过" : ""]), "plain"),
     source({ app: r.app }, r.version));
 }
@@ -169,5 +177,22 @@ function calls(w) {
   const cost = w.cost_usd > 0 ? `，共${money(w.cost_usd)}` : "";
   return h("details", {}, h("summary", {}, `写了 ${w.calls.length} 次${cost}`),
     h("ol", { class: "plain" }, w.calls.map((c) => h("li", {}, time(c.time), " ", u(c.model ?? "未知模型"),
-      c.problems.length ? [`：检查出 ${c.problems.length} 个问题`, block(c.problems.join("\n"), { max: 20 })] : "：没有问题"))));
+      c.problems.length ? [`：检查出 ${c.problems.length} 个问题`, block(c.problems.join("\n"), { max: 20 })] : w.erased ? "" : "：没有问题"))),
+    !w.erased && sent(w));
+}
+
+/** 每次发出去的和模型写的；点开才去取。 */
+function sent(w) {
+  const box = h("div", {});
+  const text = (name, value) => value && h("details", {}, h("summary", {}, name), block(value, { max: 200 }));
+  const load = async () => {
+    const all = await run("wish_calls", { wish: w.id });
+    fill(box, h("ol", { class: "plain" }, all.map((c) => h("li", {}, time(c.time), " 发给 ", u(c.to), `，${size(c.bytes)}`,
+      c.missing ? h("p", { class: "hint" }, "看不到内容：", u(c.missing))
+        : !c.input_recorded && h("p", { class: "hint" }, "没有记录发出去的内容。要看的话，在“许愿”页的“记录”里打开，之后的就会记。"),
+      text("固定的说明", c.instructions), text("发出去的内容", c.content), text("模型写的", c.output),
+      c.error && h("p", { class: "error-text" }, u(c.error))))));
+  };
+  fill(box, action("看每次发出去的和模型写的", load, { class: "link" }));
+  return box;
 }
