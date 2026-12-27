@@ -71,6 +71,16 @@ wl wishes                                  # 进度和历史；wl wish --cancel 
 wl source tidy-downloads                   # 看清单、源码和例子
 ```
 
+账本里的内容（界面里在“时间线”、许愿的页面和“设置”）：
+
+```sh
+wl contents                                      # 保留多久、占了多少
+wl contents keep --days never --max-mb 1024      # 不按时间清理，总量最多 1 GB
+wl contents record on --app page-digest          # 记录这个应用发给模型的完整内容；许愿的用 --wish
+wl contents wish <编号>                          # 看一次许愿每次发出去的和模型写的
+wl contents delete --run <编号>                  # 删除内容，留下记录；也可以 --request、--wish，或 --app、--days、--all
+```
+
 让某类操作先问你或问 LLM：
 
 ```sh
