@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::{
     bounds::check_value,
     capability::{self, ScopeKind},
+    secrets::{self, SendAs},
     text::is_deceptive,
     types::Reply,
 };
@@ -64,6 +65,12 @@ pub struct SettingSpec {
     /// 必填：没填之前不能预演和启用
     #[serde(default)]
     pub required: bool,
+    /// 只用于 secret：密钥只能发给这个网站，如 `api.example.com`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_to: Option<String>,
+    /// 只用于 secret：密钥放在请求的哪里，按网站的接口文档写
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_as: Option<SendAs>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -74,6 +81,8 @@ pub enum SettingKind {
     /// 用在 net.get 的权限里时，范围是它的域名
     Url,
     Folder,
+    /// 密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身
+    Secret,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -240,7 +249,12 @@ pub enum Scope {
     Folders(Vec<String>),
     Domains(Vec<String>),
     Events(Vec<String>),
+    /// 密钥库里的名字
+    Secrets(Vec<String>),
 }
+
+/// 使用密钥的权限。清单里不用写：有“密钥”类型的设置就是申请，用户选了哪条就是哪条。
+pub const SECRET: &str = "secret";
 
 pub type Permissions = BTreeMap<String, Scope>;
 
@@ -329,6 +343,29 @@ impl Manifest {
             if let Some(d) = &s.default {
                 check_setting(key, s, d)?;
             }
+            match (s.kind, &s.send_to, &s.send_as) {
+                (SettingKind::Secret, Some(to), Some(how)) => {
+                    // net.get 只能访问默认端口的域名
+                    if !valid_domain(to) || to.starts_with("*.") {
+                        return Err(format!(
+                            "设置 {key} 的 send_to 要写一个域名，如 api.example.com"
+                        ));
+                    }
+                    how.validate().map_err(|e| format!("设置 {key}：{e}"))?;
+                    if s.default.is_some() {
+                        return Err(format!("设置 {key} 是密钥，不能写默认值"));
+                    }
+                }
+                (SettingKind::Secret, ..) => {
+                    return Err(format!("设置 {key} 是密钥，要写 send_to 和 send_as"));
+                }
+                (_, None, None) => {}
+                _ => {
+                    return Err(format!(
+                        "设置 {key} 的 send_to 和 send_as 只用于 \"type\": \"secret\""
+                    ));
+                }
+            }
         }
         for t in &self.triggers {
             if t.event == "timer" {
@@ -377,6 +414,9 @@ impl Manifest {
             }
         }
         for (key, spec) in &self.permissions {
+            if key == SECRET {
+                return Err("不用写权限 secret：有 \"type\": \"secret\" 的设置就行".into());
+            }
             match capability::permission_scope(key) {
                 Some(ScopeKind::Switch | ScopeKind::OwnData) => {
                     if !matches!(spec, PermissionSpec::Switch(_)) {
@@ -511,6 +551,19 @@ impl Manifest {
             };
             out.insert(key.clone(), scope);
         }
+        let mut list: Vec<String> = vec![];
+        for (key, s) in &self.settings {
+            if s.kind == SettingKind::Secret
+                && let Some(v) = settings
+                    .get(key)
+                    .filter(|v| !v.is_empty() && !list.contains(v))
+            {
+                list.push(v.clone());
+            }
+        }
+        if !list.is_empty() {
+            out.insert(SECRET.into(), Scope::Secrets(list));
+        }
         Ok(out)
     }
 }
@@ -524,6 +577,7 @@ pub fn check_setting(key: &str, spec: &SettingSpec, value: &str) -> Result<(), S
     }
     match spec.kind {
         SettingKind::Text => Ok(()),
+        SettingKind::Secret => secrets::check_id(value).map_err(|e| format!("设置 {key}：{e}")),
         SettingKind::Folder if valid_folder(value) => Ok(()),
         SettingKind::Folder => Err(format!(
             "设置 {key} 要写绝对路径或以 ~/ 开头，且不能含 ..、连续的 / 或控制字符"

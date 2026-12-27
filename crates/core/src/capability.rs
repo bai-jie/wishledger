@@ -270,6 +270,9 @@ types! {
     NetGetArgs {
         /// 网址，只支持 `https://`
         url: String,
+        /// 要带上的密钥：直接写“密钥”类型设置的值；放在哪里由清单的 `send_as` 决定
+        #[serde(default)]
+        secret: Option<String>,
     }
     NetGetReply {
         /// 状态码（非 2xx 也算成功的回复，由应用判断）
@@ -601,6 +604,7 @@ pub const RESERVED: &[&str] = &[
     "timer",
     "cmd",
     "agent",
+    "secret",
     "wishledger",
 ];
 

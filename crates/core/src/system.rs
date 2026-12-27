@@ -24,10 +24,11 @@ use crate::{
     core::{AppRow, Core, LoadedApp, Pending, SystemOptions, json_column},
     examples::{ExampleResult, run_examples},
     ledger::{NewRecord, RecordType, field},
-    manifest::{Config, Package, check_setting},
+    manifest::{Config, Package, SettingKind, check_setting},
     review::trigger_text,
     runs::{RunKind, RunStart},
     sandbox::{self, Stop},
+    secrets::HIDDEN,
     text::clip,
     timeline::{Operation, OperationStatus},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
@@ -187,6 +188,15 @@ impl System {
             let id = p["manifest"]["id"].as_str().unwrap_or_default();
             *p = json!({"id": clip(id, 100), "version": p["manifest"]["version"]});
         }
+        match &command {
+            Command::SetSecret { value: Some(_), .. } => body["value"] = json!(HIDDEN),
+            Command::SetSettings { app, values } => {
+                for key in c.misplaced_secrets(app, values)? {
+                    body["values"][key] = json!(HIDDEN);
+                }
+            }
+            _ => {}
+        }
         let id = c.append(NewRecord::new(RecordType::Command, body))?;
         let r = self.perform(command, id);
         let body = match &r {
@@ -288,6 +298,17 @@ impl System {
                 if n == 0 {
                     return Err(not_found("没有这条规则"));
                 }
+                Response::Done
+            }
+            Command::Secrets {} => Response::Secrets(c.list_secrets()?),
+            Command::SetSecret {
+                id,
+                title,
+                send_to,
+                value,
+            } => Response::Secret(c.set_secret(id, title, &send_to, value)?),
+            Command::RemoveSecret { id } => {
+                c.remove_secret(&id)?;
                 Response::Done
             }
             Command::Approvals {} => Response::Approvals(c.pending_approvals()),
@@ -912,6 +933,30 @@ impl Core {
             .collect())
     }
 
+    /// 哪些“密钥”类型的设置填的不是密钥库里的名字：可能是密钥本身，不能记账。
+    fn misplaced_secrets<'a>(
+        &self,
+        app: &str,
+        values: &'a BTreeMap<String, String>,
+    ) -> CommandResult<Vec<&'a str>> {
+        let Some(a) = self.app(app)? else {
+            return Ok(vec![]);
+        };
+        let version = self.target(&a)?.0.version;
+        let Some((p, _)) = self.package(app, version)? else {
+            return Ok(vec![]);
+        };
+        let mut out = vec![];
+        for (k, v) in values {
+            let is_secret =
+                (p.manifest.settings.get(k)).is_some_and(|s| s.kind == SettingKind::Secret);
+            if is_secret && !v.is_empty() && self.secret(v)?.is_none() {
+                out.push(k.as_str());
+            }
+        }
+        Ok(out)
+    }
+
     fn set_settings(&self, app: &str, values: BTreeMap<String, String>) -> CommandResult<()> {
         let a = self.known(app)?;
         let (mut config, _) = self.target(&a)?;
@@ -925,6 +970,10 @@ impl Core {
                 .get(&k)
                 .ok_or_else(|| invalid(format!("没有设置 {k}")))?;
             check_setting(&k, spec, &v).map_err(invalid)?;
+            if spec.kind == SettingKind::Secret && !v.is_empty() {
+                self.check_secret(&v, spec.send_to.as_deref().unwrap_or_default())?
+                    .map_err(invalid)?;
+            }
             if v.is_empty() {
                 config.settings.remove(&k);
             } else {
@@ -1148,6 +1197,7 @@ impl Core {
         let cx = Cx {
             core: self,
             app_id: &o.app_id,
+            app: None,
             request_id: id,
             depth: 0,
             overlay: None,

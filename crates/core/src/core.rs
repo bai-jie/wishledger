@@ -215,6 +215,8 @@ pub struct Core {
     pub(crate) answering: AtomicBool,
     pub(crate) sessions: Sessions,
     pub(crate) wishes: crate::wish::Running,
+    /// 改 secrets.json 时一次一个
+    pub(crate) secrets: Mutex<()>,
     next_chain: AtomicU64,
     /// 正在后台进行的运行数
     pub(crate) busy: Mutex<usize>,
@@ -288,6 +290,7 @@ impl Core {
             answering: AtomicBool::new(options.can_answer),
             sessions: Sessions::default(),
             wishes: Default::default(),
+            secrets: Mutex::new(()),
             options,
             locks: ActorLocks::default(),
             next_chain: AtomicU64::new(1),

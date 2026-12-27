@@ -2,6 +2,9 @@
 //!
 //! 重定向自己逐跳处理，每一跳的域名都重新送审；域名解析后先检查 IP，
 //! 连接用的就是检查过的那个 IP。
+//!
+//! 带密钥时：`url` 里始终没有密钥，只在发出前放进去，而且只发给它登记的网站；
+//! 回复和错误信息在返回前抹掉密钥。
 
 use std::{
     io::Read,
@@ -24,6 +27,8 @@ use url::Url;
 use super::{BuiltinActor, Cx};
 use crate::{
     capability::{NetGetArgs, NetGetReply, parse, to_value},
+    manifest::SettingKind,
+    secrets::{SecretValue, SendAs},
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
 
@@ -51,6 +56,50 @@ impl Default for NetPolicy {
 
 pub struct NetActor {
     policy: NetPolicy,
+}
+
+/// 这次请求要带上的密钥。
+struct Credential {
+    value: SecretValue,
+    send_as: SendAs,
+    /// 只能发给它
+    host: String,
+}
+
+impl Credential {
+    fn find(cx: &Cx, id: &str, host: &str) -> RequestResult<Self> {
+        let app = cx.app.ok_or(RequestError::failed("不知道是哪个应用"))?;
+        let send_as = (app.manifest.settings.iter())
+            .find(|(k, s)| {
+                s.kind == SettingKind::Secret
+                    && app.config.settings.get(*k).is_some_and(|v| v == id)
+            })
+            .and_then(|(_, s)| s.send_as.clone())
+            .ok_or_else(|| {
+                let m = "secret 要写“密钥”类型设置的值，如 context.settings.api_key";
+                RequestError::new(ErrorCode::InvalidArgs, m)
+            })?;
+        Ok(Self {
+            value: cx.core.credential(id, host)?,
+            send_as,
+            host: host.into(),
+        })
+    }
+
+    /// 实际发出的网址。应用自己写了同名参数时不发，免得不清楚用的是哪个。
+    fn url(&self, url: &Url) -> RequestResult<Url> {
+        let mut url = url.clone();
+        if let SendAs::Query { query } = &self.send_as {
+            if url.query_pairs().any(|(k, _)| k == query.as_str()) {
+                return Err(RequestError::new(
+                    ErrorCode::InvalidArgs,
+                    format!("网址里不要写参数 {query}，系统会把密钥放进去"),
+                ));
+            }
+            url.query_pairs_mut().append_pair(query, &self.value.0);
+        }
+        Ok(url)
+    }
 }
 
 fn network(m: impl Into<String>) -> RequestError {
@@ -172,9 +221,25 @@ impl NetActor {
         Ok((u, host))
     }
 
-    fn get(&self, cx: &Cx, url: &str) -> RequestResult<NetGetReply> {
+    fn get(&self, cx: &Cx, a: &NetGetArgs) -> RequestResult<NetGetReply> {
+        let (url, host) = self.check_url(&a.url)?;
+        let Some(id) = &a.secret else {
+            return self.fetch(cx, url, None);
+        };
+        let c = Credential::find(cx, id, &host)?;
+        match self.fetch(cx, url, Some(&c)) {
+            Ok(r) => Ok(NetGetReply {
+                status: r.status,
+                url: c.value.hide(&r.url),
+                content_type: r.content_type.map(|t| c.value.hide(&t)),
+                body: c.value.hide(&r.body),
+            }),
+            Err(e) => Err(RequestError::new(e.code, c.value.hide(&e.message))),
+        }
+    }
+
+    fn fetch(&self, cx: &Cx, mut url: Url, c: Option<&Credential>) -> RequestResult<NetGetReply> {
         let deadline = Instant::now() + self.policy.timeout;
-        let (mut url, _) = self.check_url(url)?;
         for hop in 0.. {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -198,7 +263,20 @@ impl NetActor {
                     test_server: self.policy.test_server,
                 },
             );
-            let mut res = agent.get(url.as_str()).call().map_err(|e| match e {
+            let c = c.filter(|c| url.host_str().map(|h| h.trim_end_matches('.')) == Some(&*c.host));
+            let request = match c {
+                None => agent.get(url.as_str()),
+                Some(c) => {
+                    let r = agent.get(c.url(&url)?.as_str());
+                    match &c.send_as {
+                        SendAs::Header { header, prefix } => {
+                            r.header(header, format!("{prefix}{}", c.value.0))
+                        }
+                        SendAs::Query { .. } => r,
+                    }
+                }
+            };
+            let mut res = request.call().map_err(|e| match e {
                 ureq::Error::Timeout(_) => RequestError::new(ErrorCode::Timeout, "读取超时"),
                 e => network(format!("读取 {url} 失败：{e}")),
             })?;
@@ -219,6 +297,14 @@ impl NetActor {
                     .join(&location)
                     .map_err(|_| network(format!("重定向到无效的网址 {location:?}")))?;
                 let (next, host) = self.check_url(next.as_str())?;
+                if let Some(c) = c
+                    && c.value.is_in(next.as_str())
+                {
+                    return Err(network(format!(
+                        "{} 想在重定向里带上密钥，没有跟随",
+                        c.host
+                    )));
+                }
                 (cx.approve)(vec![Resource::Domain(host.clone())]).map_err(|e| {
                     RequestError::new(e.code, format!("重定向到 {host}，没有得到允许"))
                 })?;
@@ -276,15 +362,28 @@ impl BuiltinActor for NetActor {
     fn id(&self) -> &'static str {
         "net/main"
     }
-    fn preview(&self, _cx: &Cx, _capability: &str, args: &Value) -> Preview {
+    fn preview(&self, cx: &Cx, _capability: &str, args: &Value) -> Preview {
         let a = match parse::<NetGetArgs>(args) {
             Ok(a) => a,
             Err(e) => return Preview::failed("读取网页", e),
         };
-        let summary = format!("读取 {}", a.url);
+        let mut summary = format!("读取 {}", a.url);
+        if let Some(id) = &a.secret {
+            summary += &format!("，带上密钥 {id}");
+        }
         match self.check_url(&a.url) {
-            Ok((_, host)) => Preview::ok(summary, format!("net.get {host}"), Value::Null)
-                .resources(vec![Resource::Domain(host)]),
+            Ok((url, host)) => {
+                let mut resources = vec![Resource::Domain(host.clone())];
+                resources.extend(a.secret.clone().map(Resource::Secret));
+                let ready = (a.secret.as_deref()).map_or(Ok(()), |id| {
+                    Credential::find(cx, id, &host)?.url(&url).map(|_| ())
+                });
+                match ready {
+                    Ok(()) => Preview::ok(summary, format!("net.get {host}"), Value::Null),
+                    Err(e) => Preview::failed(summary, e),
+                }
+                .resources(resources)
+            }
             Err(e) => Preview::failed(summary, e).resources(vec![Resource::Domain(a.url)]),
         }
     }
@@ -296,7 +395,7 @@ impl BuiltinActor for NetActor {
         _approved: &Preview,
     ) -> RequestResult {
         let a: NetGetArgs = parse(args)?;
-        self.get(cx, &a.url).map(|r| to_value(&r))
+        self.get(cx, &a).map(|r| to_value(&r))
     }
 }
 

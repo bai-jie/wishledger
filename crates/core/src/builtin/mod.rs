@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::{
     agent::Session,
-    core::Core,
+    core::{Core, LoadedApp},
     text::clip,
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
@@ -38,6 +38,8 @@ pub struct Overlay(pub Mutex<HashMap<(String, String), Value>>);
 pub struct Cx<'a> {
     pub core: &'a Core,
     pub app_id: &'a str,
+    /// 发出请求的应用；撤销和核对时没有
+    pub app: Option<&'a LoadedApp>,
     pub request_id: i64,
     /// 触发链的长度
     pub depth: u32,

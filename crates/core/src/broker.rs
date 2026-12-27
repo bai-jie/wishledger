@@ -325,6 +325,7 @@ impl Core {
         Cx {
             core: self,
             app_id: step.app.id(),
+            app: Some(step.app),
             request_id: step.request_id,
             depth: step.depth,
             overlay: c.map(|c| &c.overlay),

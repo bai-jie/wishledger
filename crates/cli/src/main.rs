@@ -29,7 +29,9 @@ use wishledger_core::{
     manifest::Package,
     os_sandbox,
     review::PermissionReview,
-    sandbox, server,
+    sandbox,
+    secrets::SecretValue,
+    server,
     web::Opening,
 };
 
@@ -112,6 +114,11 @@ enum Sub {
         #[command(subcommand)]
         action: Option<RuleAction>,
     },
+    /// 密钥库：查看、添加、修改、删除密钥。应用的设置里写它的名字，看不到值
+    Secrets {
+        #[command(subcommand)]
+        action: Option<SecretAction>,
+    },
     /// 版本列表
     Versions { app: String },
     /// 回退到旧版本
@@ -171,6 +178,25 @@ enum Sub {
         /// 只显示网址，不打开浏览器。网址只能用一次，两分钟内有效；拿到它就能批准一切
         #[arg(long)]
         no_open: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SecretAction {
+    /// 添加一条。值在提示后输入（不显示），或从标准输入读；不要写在命令里
+    Add {
+        /// 只能发给哪个网站，如 api.example.com
+        site: String,
+        /// 名称，默认用网站
+        #[arg(long, default_value = "")]
+        title: String,
+    },
+    /// 换成新的值；用它的应用不用重新确认
+    Replace {
+        id: String,
+    },
+    Remove {
+        id: String,
     },
 }
 
@@ -652,6 +678,34 @@ fn run(args: Args) -> Result<(), String> {
             }
             Command::AddRule { rule }
         }
+        Sub::Secrets { action: None } => Command::Secrets {},
+        Sub::Secrets {
+            action: Some(SecretAction::Add { site, title }),
+        } => Command::SetSecret {
+            id: None,
+            title,
+            send_to: site,
+            value: Some(SecretValue(terminal::ask_hidden("粘贴密钥（不会显示）：")?)),
+        },
+        Sub::Secrets {
+            action: Some(SecretAction::Replace { id }),
+        } => {
+            let Response::Secrets(all) = c.run(Command::Secrets {})? else {
+                return Err(UNEXPECTED.into());
+            };
+            let old = all.into_iter().find(|s| s.id == id).ok_or("没有这条密钥")?;
+            Command::SetSecret {
+                id: Some(id),
+                title: old.spec.title,
+                send_to: old.spec.send_to,
+                value: Some(SecretValue(terminal::ask_hidden(
+                    "粘贴新的密钥（不会显示）：",
+                )?)),
+            }
+        }
+        Sub::Secrets {
+            action: Some(SecretAction::Remove { id }),
+        } => Command::RemoveSecret { id },
         Sub::Versions { app } => Command::Versions { app },
         Sub::Rollback { app, version } => Command::Rollback { app, version },
         Sub::Export { contents } => return export(&c, contents),
