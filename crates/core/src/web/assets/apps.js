@@ -78,11 +78,12 @@ export async function one(root, { id }) {
     const now = JSON.stringify(info);
     if (force !== true && (now === seen || busy)) return;
     seen = now;
-    const [review, settings, versions, secrets] = [
+    const [review, settings, versions, secrets, models] = [
       await run("permissions", { app: id }),
       await run("settings", { app: id }),
       await run("versions", { app: id }),
       await run("secrets"),
+      await run("models"),
     ];
     // 设置里能选的密钥
     for (const s of settings) {
@@ -102,6 +103,7 @@ export async function one(root, { id }) {
       info.failures > 0 && h("div", { class: "risk" },
         h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", inlineOrBlock(info.last_error ?? "")),
       results.has(id) && executed(results.get(id), info, redraw),
+      llmUses(id, models),
       info.pending ? steps(info, review, settings, redraw)
         : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review), settingsForm(info, settings, redraw)],
       versionList(info, versions, redraw),
@@ -109,6 +111,20 @@ export async function one(root, { id }) {
   }
   await draw(true);
   return { changed: () => draw(), title: "应用", stop: () => results.delete(id) };
+}
+
+/** 应用用模型做什么，和现在各用哪套。 */
+function llmUses(app, { uses, configs }) {
+  const mine = uses.filter((x) => x.app === app && x.key.includes("/"));
+  if (mine.length === 0) return null;
+  if (configs.length === 0) {
+    return h("div", { class: "risk" }, h("strong", {}, "它要用模型，但还没有设置"),
+      h("p", {}, "先", h("a", { href: "#/resources" }, "添加一个模型"), "，不然它一问就会失败。"));
+  }
+  const name = (x) => u(configs.find((c) => c.id === x.config)?.title ?? "还没有模型", "name");
+  return h("section", { "aria-labelledby": "llm-uses" }, h("h2", { id: "llm-uses" }, "用的模型"),
+    ul(mine.map((x) => [u(x.title), "：", name(x), !x.chosen && h("span", { class: "hint" }, "（没有单独选）")]), "plain"),
+    h("p", {}, h("a", { href: "#/resources" }, "换模型或参数")));
 }
 
 function controls(info, redraw) {
@@ -158,7 +174,8 @@ function steps(info, review, settings, redraw) {
     ],
     preview: () => [
       h("p", {}, "预演只看它打算做什么：移动文件、发通知等都不会真的做。",
-        review.permissions.some((x) => x.startsWith("net.get")) && "网页会真的去读。"),
+        review.permissions.some((x) => x.startsWith("net.get")) && "网页会真的去读。",
+        review.permissions.some((x) => x.startsWith("llm.ask")) && "模型会真的去问，可能花一点钱。"),
       p?.error && at === "preview" && plan(p, info, redraw),
       h("div", { class: "buttons" }, action(p ? "重新预演" : "开始预演",
         () => preview(info.app, redraw), { class: "primary" }, waiting())),

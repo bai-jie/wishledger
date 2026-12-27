@@ -575,8 +575,8 @@ impl Core {
             Some(r) if r == id || !all.contains_key(r) => {
                 return Err(not_found("没有用来代替的那套模型配置"));
             }
-            // 只剩这一套、只当默认用：删了就是不再用模型
-            None if used.iter().any(|k| k != DEFAULT) || (!used.is_empty() && all.len() > 1) => {
+            // 只剩这一套：删了就是不再用模型
+            None if !used.is_empty() && all.len() > 1 => {
                 return Err(invalid("还有用途在用它，要选另一套代替"));
             }
             _ => {}

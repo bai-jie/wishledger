@@ -319,6 +319,15 @@ fn uses_follow_the_app_and_then_the_default() {
     e.run(remove(Some(&own)));
     let b = ask("fast");
     assert_eq!(b["reasoning_effort"], "high");
+    // 最后一套没有别的能代替：选过它的都不再选
+    for id in [&fast, &own] {
+        let rest = info(&e).configs.len() > 1;
+        e.run(Command::RemoveModelConfig {
+            id: id.clone(),
+            replace_with: rest.then(|| own.clone()),
+        });
+    }
+    assert!(info(&e).uses.iter().all(|u| u.chosen.is_none()));
 }
 
 #[test]

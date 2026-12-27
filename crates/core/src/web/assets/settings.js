@@ -1,18 +1,25 @@
-// 设置：用哪个 LLM，导出和删除历史。
+// 设置：外部命令，导出和删除历史。
 
 import { run } from "/api.js";
 import { action, confirm, escape, exact, field, fill, h, toast, u, verbatim } from "/dom.js";
 
 export async function show(root) {
+  const { uses, configs } = await run("models");
+  const now = (key) => {
+    const { config } = uses.find((x) => x.key === key);
+    const c = configs.find((x) => x.id === config);
+    return h("p", {}, c ? ["现在没有用到：用的是模型配置 ", u(c.title, "name"), "。"] : "现在用的就是它。");
+  };
   fill(root, h("h1", {}, "设置"),
-    h("section", {}, h("h2", {}, "LLM"),
-      h("p", { class: "lead" }, "许愿和“先问 LLM”的规则会用到它。它在本机执行一个程序，默认是你自己登录过的 claude，内容会发到云端。"),
-      await llm("wish", "许愿时用的"), await llm("approval", "帮你审批时用的")),
+    h("section", {}, h("h2", {}, "外部命令"),
+      h("p", { class: "lead" }, "许愿和“先问 LLM”的规则没有用模型配置时，才在本机执行这个程序，默认是你自己登录过的 claude，内容会发到云端。用哪个模型在",
+        h("a", { href: "#/resources" }, "资源"), "里选。"),
+      await llm("wish", "许愿时用的", now), await llm("approval", "帮你审批时用的", now)),
     history());
   return { title: "设置" };
 }
 
-async function llm(use, title) {
+async function llm(use, title, now) {
   const box = h("div", { class: "llm-command" });
   async function draw() {
     const c = await run("llm_config", { use });
@@ -36,7 +43,7 @@ async function llm(use, title) {
       toast("恢复成默认的了");
       await draw();
     };
-    fill(box, h("h3", {}, title),
+    fill(box, h("h3", {}, title), now(use),
       h("p", {}, "程序：", exact(command[0]), c.is_default ? "（默认）" : "（改过）"),
       known ? h("form", { class: "inline", onsubmit: (e) => e.preventDefault() },
         field("模型", m), field("每次最多花（美元）", b),
