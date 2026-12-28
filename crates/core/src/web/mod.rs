@@ -225,6 +225,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | ClearAppData { .. }
         | Trigger { .. }
         | AppView { .. }
+        | Glance { .. }
         | AppAct { .. }
         | UndoRun { .. }
         | UndoRequest { .. }

@@ -460,7 +460,10 @@ impl World {
     fn clicking(&self) {
         let e = &self.e;
         let source = "
-            export async function view(): Promise<View> { return { type: 'text', text: '空的' }; }
+            export async function view(): Promise<View> {
+              const { value } = await state.get({ key: 'glance' });
+              return { type: 'column', glance: { label: '要点', value: value ?? '' }, children: [] };
+            }
             export async function act(a: UiAction): Promise<string> {
               const { key, how, says } = a.data;
               await state.set({ key, value: a.values });
@@ -474,6 +477,15 @@ impl World {
             }";
         let m = json!({"triggers": [], "ui": {"actor": "main"}, "permissions": {"state": true}});
         e.enable(package("uu", 1, m, source));
+        // 要点存下后数据又没有了：还没有再算，存着的就是删掉的内容
+        let store = &e.sys().core().store;
+        let value = json!(mark("run-g")).to_string();
+        let put = "INSERT INTO app_data VALUES('uu', 'glance', ?1)";
+        store.tx(|tx| tx.execute(put, [value])).unwrap();
+        assert!(super::ui::glance(e, "uu").unwrap().value.contains(MARK));
+        let drop = "DELETE FROM app_data WHERE app = 'uu'";
+        store.tx(|tx| tx.execute(drop, [])).unwrap();
+        assert!(e.app("uu").glance.is_some() && e.app("uu").glance_stale);
         for how in ["ok", "wrong", "error", "refused"] {
             let m = |what: &str| mark(&format!("run-act-{how}-{what}"));
             // 比分开存的上限大，比 data 的上限小
@@ -857,6 +869,7 @@ fn nothing_is_left_after_deleting_everything() {
         "run-act-fix-question",
         "run-act-fix-text",
         "cmd-skipped-click",
+        "run-g",
         "run-task",
         "run-task-big",
         "run-conversation",

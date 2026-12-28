@@ -326,6 +326,7 @@ impl System {
             Command::AppView { app, preview } => {
                 Response::AppView(Box::new(c.app_view(&app, preview)?))
             }
+            Command::Glance { app } => Response::Glance(c.fresh_glance(&app)?),
             Command::AppAct {
                 app,
                 version,
@@ -1854,12 +1855,15 @@ impl Core {
                 })
             }
         };
+        let (glance, glance_stale) = self.glance(&a, ui && a.active.is_some())?;
         Ok(AppInfo {
             name,
             description,
             triggers: triggers.iter().map(trigger_text).collect(),
             next_run,
             ui,
+            glance,
+            glance_stale,
             status: if a.active.is_none() {
                 AppStatus::NotEnabledYet
             } else if a.paused.is_some() {

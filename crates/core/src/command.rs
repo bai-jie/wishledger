@@ -34,7 +34,7 @@ use crate::{
     timeline::{RunDetail, TimelineEntry},
     trial::{Trial, TrialInfo},
     types::Reply,
-    ui::view::View,
+    ui::view::{Glance, View},
     uninstall::{AppData, UninstallCheck, UninstalledApp},
     wish::{Wish, WishNotice, fix::FixCheck},
 };
@@ -153,6 +153,10 @@ pub enum Command {
         /// 看待启用的版本（要预演的应用，权限要确认过）；默认看正在用的
         #[serde(default)]
         preview: bool,
+    },
+    /// 应用现在的要点；存下的旧了才画一次界面。首页先用 `Apps` 里存下的，再对 `glance_stale` 的用它
+    Glance {
+        app: String,
     },
     /// 在应用的界面里做一次操作，等运行结束。不等于批准：应用发出的请求照常送审
     AppAct {
@@ -581,6 +585,12 @@ pub struct AppInfo {
     pub triggers: Vec<String>,
     /// 有自己的界面：同一个版本
     pub ui: bool,
+    /// 应用上次说的最要紧的一条，不可信；没有启用、还没有画过就没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glance: Option<Glance>,
+    /// 数据变了、过了一阵，该用 `Command::Glance` 再算
+    #[serde(default)]
+    pub glance_stale: bool,
     /// 下一次定时（毫秒时间戳）；没有启用或没有定时则为空
     pub next_run: Option<i64>,
     /// 连续失败次数
@@ -766,6 +776,7 @@ pub enum Response {
     AppDataCleared(AppData),
     Triggered(Box<RunDetail>),
     AppView(Box<AppView>),
+    Glance(Option<Glance>),
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),
     Approvals(Vec<PendingApproval>),
