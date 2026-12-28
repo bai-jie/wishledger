@@ -372,7 +372,7 @@ impl Core {
     fn preview(&self, step: &Step, handler: &Handler, c: Option<&Collector>) -> Preview {
         match handler {
             Handler::Builtin(_, actor) => {
-                let approve = |_: Vec<Resource>| Ok(());
+                let approve = |_, _| Ok(());
                 let record = |_: &Value| Ok(());
                 let cx = self.cx(step, c, &approve, &record, &|| None);
                 actor.preview(&cx, step.capability, step.args)
@@ -392,7 +392,7 @@ impl Core {
         &'a self,
         step: &'a Step,
         c: Option<&'a Collector>,
-        approve: &'a dyn Fn(Vec<Resource>) -> RequestResult<()>,
+        approve: &'a dyn Fn(String, Vec<Resource>) -> RequestResult<()>,
         record_data: &'a dyn Fn(&Value) -> RequestResult<()>,
         cancelled: &'a dyn Fn() -> Option<String>,
     ) -> Cx<'a> {
@@ -589,8 +589,8 @@ impl Core {
         c: Option<&Collector>,
     ) -> RequestResult {
         self.start(step, preview)?;
-        let approve = |resources: Vec<Resource>| {
-            let p = Preview::ok("执行中遇到新的资源", "", Value::Null).resources(resources);
+        let approve = |summary: String, resources: Vec<Resource>| {
+            let p = Preview::ok(summary, "", Value::Null).resources(resources);
             self.decide(step, &p, Asks::Ask)
         };
         let record = |data: &Value| {

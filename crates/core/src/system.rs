@@ -1755,7 +1755,7 @@ impl Core {
                 .store
                 .tx(|tx| is_cleared(tx, &o.app_id, o.request_id))
                 .map_err(RequestError::failed)?;
-        let approve = |_: Vec<_>| Ok(());
+        let approve = |_, _| Ok(());
         let cx = Cx {
             core: self,
             app_id: &o.app_id,

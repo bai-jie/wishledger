@@ -604,6 +604,92 @@ fn a_redirect_to_a_closed_site_is_not_followed() {
     assert_eq!(*s.hits.lock().unwrap(), ["a.example.com/go"]);
 }
 
+/// 重定向再问时，写明从哪里到哪里和完整的新网址；网址不同就是另一份请求。
+#[test]
+fn a_redirect_is_asked_with_the_whole_url() {
+    let s = site();
+    let e = Env::with(|o| {
+        can_answer(o);
+        o.net.test_server = Some(s.addr);
+    });
+    let to = "http://b.example.com/ok?token=abc&next=%2Fpay";
+    {
+        let mut p = s.pages.lock().unwrap();
+        p.insert("/go".into(), redirect(to));
+        p.insert("/ok?token=abc&next=%2Fpay".into(), html("好"));
+    }
+    let body = "if ((message as any).source !== 'manual/main') return;
+        try { return (await net.get({ url: 'http://a.example.com/go' })).body; }
+        catch (e) { return (e as RequestError).code; }";
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+        "permissions": {"net.get": ["*.example.com"]}});
+    e.enable(package("web", 1, m, &actor(body)));
+    choose(&e, "web", "net.get:*.example.com", Choice::Ask);
+    for allow in [true, false] {
+        s.hits.lock().unwrap().clear();
+        std::thread::scope(|scope| {
+            let t = scope.spawn(|| e.trigger("web"));
+            let p = wait_pending(&e);
+            assert_eq!(p.summary, "读取 http://a.example.com/go");
+            e.run(answer(&p, true));
+            let p = wait_pending(&e);
+            let want = format!("从 http://a.example.com/go 重定向到 {to}");
+            assert_eq!(p.summary, want);
+            let mut other = p.clone();
+            other.summary = want.replace("abc", "abd");
+            assert_ne!(crate::asking::digest(&other), p.digest);
+            e.run(answer(&p, allow));
+            let d = t.join().unwrap();
+            assert_eq!(says(&d), if allow { "好" } else { "denied" });
+        });
+        assert_eq!(s.hits.lock().unwrap().len(), 1 + usize::from(allow));
+    }
+}
+
+/// 前一个网站可以把密钥告诉后一个：后面的重定向里出现密钥，一样不跟随，也不显示。
+#[test]
+fn a_key_in_a_later_redirect_is_not_followed_or_shown() {
+    let s = site();
+    let e = Env::with(|o| {
+        can_answer(o);
+        o.net.test_server = Some(s.addr);
+    });
+    {
+        let mut p = s.pages.lock().unwrap();
+        p.insert("/one".into(), redirect("http://b.example.com/two"));
+        p.insert(
+            "/two".into(),
+            redirect("http://b.example.com/ok?k=0123456789"),
+        );
+    }
+    let body = "try { await net.get({ url: 'http://a.example.com/one', secret: context.settings.key }); return 'ok'; }
+        catch (e) { return (e as RequestError).message; }";
+    let m = json!({
+        "settings": {"key": {"title": "接口密钥", "type": "secret", "required": true,
+            "send_to": "a.example.com", "send_as": {"header": "X-Key"}}},
+        "permissions": {"net.get": ["a.example.com", "*.example.com"]}
+    });
+    e.install(package("web", 1, m, &actor(body)));
+    let secret = Command::SetSecret {
+        id: None,
+        title: "测试".into(),
+        send_to: "a.example.com".into(),
+        value: Some(SecretValue("0123456789".into())),
+    };
+    let Response::Secret(k) = e.run(secret) else {
+        panic!()
+    };
+    e.run(Command::SetSettings {
+        app: "web".into(),
+        values: [("key".to_string(), k.id)].into(),
+    });
+    e.finish_pending("web");
+    let d = e.trigger("web");
+    assert_eq!(says(&d), "b.example.com 想在重定向里带上密钥，没有跟随");
+    assert!(!format!("{d:?}").contains("0123456789"));
+    assert!(s.hits.lock().unwrap().iter().all(|h| !h.contains("/ok")));
+}
+
 #[test]
 fn each_use_of_the_model_has_its_own_switch() {
     let (f, e) = (Fake::new(), Env::new());

@@ -683,7 +683,7 @@ impl Core {
         let Some(spec) = capability::find(capability) else {
             return json!({"status": "interrupted", "note": "对方应用的处理被中断，它自己的操作另有记录"});
         };
-        let approve = |_: Vec<_>| Ok(());
+        let approve = |_, _| Ok(());
         let app = self
             .store
             .record(request_id)

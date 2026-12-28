@@ -92,7 +92,7 @@ pub struct CommandView {
     pub timeout_seconds: u32,
 }
 
-/// 请求的参数写成 JSON 超过它就不能批准：太长，用户核对不了。
+/// 请求的参数写成 JSON，连同要做什么的说明，超过它就不能批准：太长，用户核对不了。
 const MAX_SHOWN: usize = 100_000;
 
 fn command_view(q: &DecideRequest) -> Option<CommandView> {
@@ -333,9 +333,12 @@ impl Core {
         if !self.can_answer() {
             return Ok(no_answer(NOBODY.into()));
         }
-        // 写文件看的是完整的 diff，其他的看参数
-        let truncated = q.preview.truncated
-            || q.preview.detail.is_empty() && q.args.to_string().len() > MAX_SHOWN;
+        // 写文件看的是完整的 diff，其他的看参数；重定向到哪里只在 summary 里
+        let args = match q.preview.detail.is_empty() {
+            true => q.args.to_string().len(),
+            false => 0,
+        };
+        let truncated = q.preview.truncated || q.preview.summary.len() + args > MAX_SHOWN;
         let approver = self.approver();
         let touched = approver.touched(q);
         if let Some(r) = a.in_run {
