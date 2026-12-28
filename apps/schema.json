@@ -5226,7 +5226,7 @@
                 ]
               },
               "failure": {
-                "description": "失败、有请求被拒绝或失败时，为什么",
+                "description": "失败时为什么；做完了，但有请求没做成而且不是代码的错时，那个请求为什么",
                 "type": [
                   "object",
                   "null"
@@ -5915,7 +5915,7 @@
                 ]
               },
               "failure": {
-                "description": "失败、有请求被拒绝或失败时，为什么",
+                "description": "失败时为什么；做完了，但有请求没做成而且不是代码的错时，那个请求为什么",
                 "type": [
                   "object",
                   "null"
@@ -7294,13 +7294,23 @@
                   "digest": {
                     "description": "发出去的材料的标识：接着做之前核对，变了就不再发",
                     "type": "string"
+                  },
+                  "model": {
+                    "description": "用户看的时候是哪个模型（模型服务、地址、参数都算）的标识；变了也不再发",
+                    "type": "string"
+                  },
+                  "tried": {
+                    "description": "模型写过了，算修过一次；中途退出、模型服务不回答等不算",
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "run",
                   "to",
                   "with",
-                  "digest"
+                  "digest",
+                  "model",
+                  "tried"
                 ]
               },
               "messages": {
@@ -7780,8 +7790,12 @@
                       "null"
                     ],
                     "properties": {
+                      "failed": {
+                        "description": "那次运行失败了；没有失败的是结果不对",
+                        "type": "boolean"
+                      },
                       "proof": {
-                        "description": "新例子，和旧代码跑它时不对的地方：说明它重现了这次失败",
+                        "description": "能证明的新例子，和旧代码跑它时不对的地方。失败了的：旧代码以同样的错误失败；\n结果不对的：旧代码通不过。新代码都通过。为空表示没能证明",
                         "type": "array",
                         "items": {
                           "type": "object",
@@ -7811,14 +7825,24 @@
                         ]
                       },
                       "wider": {
-                        "description": "比原来多要的权限",
+                        "description": "比正在用的版本多要的：权限、供别人请求的能力、把内容送出去的路",
                         "type": "array",
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "wider_than": {
+                        "description": "和哪个版本比的；空表示还没有启用过，`wider` 是全部",
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "uint32",
+                        "minimum": 0
                       }
                     },
                     "required": [
+                      "failed",
                       "proof",
                       "wider"
                     ]
@@ -7987,13 +8011,23 @@
                     "digest": {
                       "description": "发出去的材料的标识：接着做之前核对，变了就不再发",
                       "type": "string"
+                    },
+                    "model": {
+                      "description": "用户看的时候是哪个模型（模型服务、地址、参数都算）的标识；变了也不再发",
+                      "type": "string"
+                    },
+                    "tried": {
+                      "description": "模型写过了，算修过一次；中途退出、模型服务不回答等不算",
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "run",
                     "to",
                     "with",
-                    "digest"
+                    "digest",
+                    "model",
+                    "tried"
                   ]
                 },
                 "messages": {
@@ -8473,8 +8507,12 @@
                         "null"
                       ],
                       "properties": {
+                        "failed": {
+                          "description": "那次运行失败了；没有失败的是结果不对",
+                          "type": "boolean"
+                        },
                         "proof": {
-                          "description": "新例子，和旧代码跑它时不对的地方：说明它重现了这次失败",
+                          "description": "能证明的新例子，和旧代码跑它时不对的地方。失败了的：旧代码以同样的错误失败；\n结果不对的：旧代码通不过。新代码都通过。为空表示没能证明",
                           "type": "array",
                           "items": {
                             "type": "object",
@@ -8504,14 +8542,24 @@
                           ]
                         },
                         "wider": {
-                          "description": "比原来多要的权限",
+                          "description": "比正在用的版本多要的：权限、供别人请求的能力、把内容送出去的路",
                           "type": "array",
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "wider_than": {
+                          "description": "和哪个版本比的；空表示还没有启用过，`wider` 是全部",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "minimum": 0
                         }
                       },
                       "required": [
+                        "failed",
                         "proof",
                         "wider"
                       ]
@@ -8588,8 +8636,12 @@
                 "format": "uint32",
                 "minimum": 0
               },
+              "failed": {
+                "description": "那次运行失败了；做完了的要由用户说明哪里不对",
+                "type": "boolean"
+              },
               "failure": {
-                "description": "为空表示做完了，没有请求被拒绝或失败；这时要由用户说明哪里不对",
+                "description": "失败原因。是推测，可能不准。",
                 "type": [
                   "object",
                   "null"
@@ -8797,6 +8849,7 @@
               "app",
               "app_name",
               "version",
+              "failed",
               "to",
               "who",
               "always",

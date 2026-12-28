@@ -10,7 +10,7 @@ use std::{
 
 use serde_json::json;
 
-use super::{Job, MAX_REPLY_LINE, Work, engine};
+use super::{Job, MAX_REPLY_LINE, Stopped, StoppedBy, Work, engine};
 use crate::{text::clip, typescript::strip_types};
 
 /// 和系统通信的 socket。两个方向都是一行一个 JSON。
@@ -64,14 +64,15 @@ pub fn main() -> ! {
     let work = move || {
         let line = channel.lock().unwrap().read();
         let out = match serde_json::from_str::<Job>(&line) {
-            Err(e) => Err(format!("沙箱收到的内容看不懂：{e}")),
+            Err(e) => Err(system(format!("沙箱收到的内容看不懂：{e}"))),
             Ok(job) => {
                 drop(line);
                 perform(job, &channel)
             }
         };
         if let Err(e) = out {
-            let failed = json!({"failed": clip(&e, 4000)}).to_string();
+            let e = Stopped::new(e.by, clip(&e.reason, 4000));
+            let failed = json!({"stopped": e}).to_string();
             channel.lock().unwrap().write(failed.as_bytes());
         }
         exit();
@@ -83,28 +84,33 @@ pub fn main() -> ! {
     exit()
 }
 
+fn system(reason: String) -> Stopped {
+    Stopped::new(StoppedBy::System, reason)
+}
+
 /// 做完并发出结果。
-fn perform(job: Job, channel: &Arc<Mutex<Channel>>) -> Result<(), String> {
-    let failed = |e| format!("沙箱建不起来：{e}");
+fn perform(job: Job, channel: &Arc<Mutex<Channel>>) -> Result<(), Stopped> {
+    let failed = |e| system(format!("沙箱建不起来：{e}"));
+    let theirs = |e| Stopped::new(StoppedBy::App, e);
     let limit = job.message_bytes;
     let text = match &job.work {
         Work::Run { .. } => {
             let engine = engine::load(job.memory + EXTRA_MEMORY, channel.clone())
                 .map_err(|e| failed(e.to_string()))?;
             lock_down(&job).map_err(failed)?;
-            return engine.run(job);
+            return (engine.run(job)).map_err(|e| Stopped::new(StoppedBy::Limit, e));
         }
         Work::StripTypes { name, source } => {
             lock_down(&job).map_err(failed)?;
-            json!(strip_types(name, source)?).to_string()
+            json!(strip_types(name, source).map_err(theirs)?).to_string()
         }
         Work::CheckTypes(c) => {
             lock_down(&job).map_err(failed)?;
-            crate::checker::run(c)?
+            crate::checker::run(c).map_err(theirs)?
         }
     };
     if text.len() > limit {
-        return Err(format!("返回值超过 {} KB", limit / 1024));
+        return Err(theirs(format!("返回值超过 {} KB", limit / 1024)));
     }
     // 已经是 JSON 文字，不再解析一遍
     let done = format!("{{\"done\":{text}}}");

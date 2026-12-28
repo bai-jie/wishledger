@@ -14,6 +14,7 @@ use crate::{
     failure::Failure,
     ledger::{DbResult, ERASED, Record, RecordType, field, has_field},
     runs::{RunKind, RunStatus},
+    sandbox::StoppedBy,
     text::clip,
     types::ErrorCode,
     wish::fix::RunFix,
@@ -167,7 +168,10 @@ pub struct RunDetail {
     /// 含它请求其他应用引起的操作
     pub operations: Vec<Operation>,
     pub logs: Option<String>,
-    /// 失败、有请求被拒绝或失败时，为什么
+    /// 没有做完时，是谁停下的
+    #[serde(skip)]
+    pub(crate) stopped_by: Option<StoppedBy>,
+    /// 失败时为什么；做完了，但有请求没做成而且不是代码的错时，那个请求为什么
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<Failure>,
     /// 为它让模型修过的许愿
@@ -450,17 +454,20 @@ impl Core {
             Some(_) => "用户的命令".into(),
             None => "原因记录已删除".into(),
         };
-        let logs = self
+        let end = self
             .store
             .records("run_id = ?1 AND type = 'run_end' LIMIT 1", [run])?
-            .pop()
-            .and_then(|e| self.store.resolve(&e, "/logs").ok())
+            .pop();
+        let logs = (end.as_ref())
+            .and_then(|e| self.store.resolve(e, "/logs").ok())
             .and_then(|l| text(&l));
+        let by = end.map(|e| e.body["stopped_by"].clone());
         let mut d = RunDetail {
             entry,
             cause,
             operations,
             logs,
+            stopped_by: by.and_then(|b| serde_json::from_value(b).ok()),
             failure: None,
             fixes: self.fixes_of(run)?,
         };

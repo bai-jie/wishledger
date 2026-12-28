@@ -1044,9 +1044,9 @@ fn shapes() -> Vec<Shape> {
         ),
         shape(
             RunEnd,
-            json!({"status": "succeeded"}),
+            json!({"status": "failed", "stopped_by": "app"}),
             &["/logs", "/error", "/says"],
-            &["/status"],
+            &["/status", "/stopped_by"],
         ),
         shape(
             Request,

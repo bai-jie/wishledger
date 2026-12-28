@@ -1,6 +1,9 @@
 //! 确认权限时给用户看的内容，以及外带数据的风险提示。
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -12,7 +15,7 @@ use crate::{
     builtin::fs::resolve_scope,
     capability,
     core::{Core, LoadedApp},
-    manifest::{Config, IfMissed, Package, SECRET, Scope, Trigger},
+    manifest::{Config, IfMissed, Package, PermissionSpec, SECRET, Scope, ScopeItem, Trigger},
     secrets::SecretSpec,
 };
 
@@ -134,6 +137,28 @@ fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<Str
     )
 }
 
+/// 一项权限比原来多出来的范围；只留下多的。没有多的返回 false。
+fn more(new: &mut Scope, old: Option<&Scope>, home: &Path) -> bool {
+    match (new, old) {
+        (_, None) => true,
+        (Scope::Folders(new), Some(Scope::Folders(old))) => {
+            let real = |f: &str| resolve_scope(f, home);
+            new.retain(|n| !old.iter().any(|o| real(n).starts_with(real(o))));
+            !new.is_empty()
+        }
+        (Scope::Domains(new), Some(Scope::Domains(old))) => {
+            new.retain(|n| !old.iter().any(|o| o == n || domain_matches(o, n)));
+            !new.is_empty()
+        }
+        (Scope::Events(new), Some(Scope::Events(old)))
+        | (Scope::Secrets(new), Some(Scope::Secrets(old))) => {
+            new.retain(|n| !old.contains(n));
+            !new.is_empty()
+        }
+        (new, Some(old)) => new != old,
+    }
+}
+
 /// 风险也算在内：装了别的应用之后有了新的风险，要重新确认。
 fn digest(a: &LoadedApp, risks: &[String]) -> String {
     let mut v = json!({
@@ -237,23 +262,51 @@ fn leading(links: &Links, to: usize, avoid: impl Fn(usize) -> bool) -> Vec<Vec<u
     paths
 }
 
-fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
+/// 一条风险。
+struct Risk {
+    text: String,
+    /// 每条路从哪到哪：和别的版本比时，看有没有多出来的，不比文字
+    ways: Vec<String>,
+}
+
+impl Risk {
+    fn new(text: impl Into<String>) -> Self {
+        let text = text.into();
+        Self {
+            ways: vec![text.clone()],
+            text,
+        }
+    }
+    fn with(text: String, kind: &str, ends: impl IntoIterator<Item = String>) -> Self {
+        let ways = ends.into_iter().map(|e| format!("{kind} {e}")).collect();
+        Self { text, ways }
+    }
+}
+
+fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<Risk> {
     let mut out = vec![];
     if reads_files(app) && uses_net(app) {
         let to = match app.permissions.get("net.get") {
-            Some(Scope::Domains(d)) => d.join("、"),
-            _ => String::new(),
+            Some(Scope::Domains(d)) => d.clone(),
+            _ => vec![],
         };
         out.push(match reads_content(app) {
-            true => format!("既能读文件内容又能联网：读到的内容可能放在网址里发给 {to}"),
-            false => "既能看到文件又能联网：文件名等信息可能放在网址里发出去".into(),
+            true => Risk::with(
+                format!(
+                    "既能读文件内容又能联网：读到的内容可能放在网址里发给 {}",
+                    to.join("、")
+                ),
+                "内容",
+                to,
+            ),
+            false => Risk::new("既能看到文件又能联网：文件名等信息可能放在网址里发出去"),
         });
     }
     if reads_files(app) && uses_model(app) {
-        out.push(match reads_content(app) {
-            true => "读到的文件内容会发给你选的模型服务；选本机的模型才不离开这台电脑".into(),
-            false => "既能看到文件又能问模型：文件名等信息可能发给你选的模型服务".into(),
-        });
+        out.push(Risk::new(match reads_content(app) {
+            true => "读到的文件内容会发给你选的模型服务；选本机的模型才不离开这台电脑",
+            false => "既能看到文件又能问模型：文件名等信息可能发给你选的模型服务",
+        }));
     }
     let mut all = vec![app];
     all.extend(others);
@@ -295,38 +348,38 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
     };
     let first: fn(&[usize]) -> Option<&usize> = <[usize]>::first;
     let last: fn(&[usize]) -> Option<&usize> = <[usize]>::last;
-    let mut add = |text: &str, names: String| {
-        if !names.is_empty() {
-            out.push(format!("{text}：{names}"));
+    let ids = |paths: &[Vec<usize>], end: fn(&[usize]) -> Option<&usize>| -> Vec<String> {
+        (paths.iter())
+            .map(|p| all[*end(p).expect("至少有两端")].id().to_string())
+            .collect()
+    };
+    let mut add = |text: &str, paths: &[Vec<usize>], end: fn(&[usize]) -> Option<&usize>| {
+        if !paths.is_empty() {
+            let line = format!("{text}：{}", names(paths, end));
+            out.push(Risk::with(line, text, ids(paths, end)));
         }
     };
     if uses_net(app) {
         let v = from(&sending, &|a| !uses_net(a));
-        add("这些应用的数据可能经它发到网上", names(&v, first));
+        add("这些应用的数据可能经它发到网上", &v, first);
     } else {
         let v = to(&sending, uses_net);
-        add("它的数据可能经这些应用发到网上", names(&v, last));
+        add("它的数据可能经这些应用发到网上", &v, last);
     }
     // 读到的文件内容也可能经别的应用发给模型
     if uses_model(app) {
         let v = from(&sending, &|a| reads_content(a) && !uses_model(a));
-        add(
-            "这些应用读到的文件内容可能经它发给模型服务",
-            names(&v, first),
-        );
+        add("这些应用读到的文件内容可能经它发给模型服务", &v, first);
     } else if reads_content(app) {
         let v = to(&sending, uses_model);
-        add(
-            "它读到的文件内容可能经这些应用发给模型服务",
-            names(&v, last),
-        );
+        add("它读到的文件内容可能经这些应用发给模型服务", &v, last);
     }
     if moves_files(app) {
         let v = from(&starting, &|a| !moves_files(a));
-        add("这些应用能让它移动文件", names(&v, first));
+        add("这些应用能让它移动文件", &v, first);
     } else {
         let v = to(&starting, moves_files);
-        add("它能让这些应用移动文件", names(&v, last));
+        add("它能让这些应用移动文件", &v, last);
     }
     // 自己既不读也不发，但一头接着会读的，一头接着会发的
     let sinks: [(Is, &str); 2] = [(uses_net, "发到网上"), (uses_model, "发给模型服务")];
@@ -355,20 +408,23 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
             }
         }
         if !sources.is_empty() {
-            out.push(format!(
+            let line = format!(
                 "别的应用读到的文件内容可能经过它{how}：{} 读到的，交给 {}",
                 names(&sources, first),
                 names(&ends, last),
-            ));
+            );
+            let pairs = ids(&sources, first).into_iter().zip(ids(&ends, last));
+            let pairs = pairs.map(|(a, b)| format!("{a} {b}"));
+            out.push(Risk::with(line, how, pairs));
         }
     }
     for k in app.permissions.keys().filter(|k| *k != SECRET) {
         let known = capability::permission_scope(k).is_some()
             || others.iter().any(|o| o.manifest.provides.contains_key(k));
         if !known {
-            out.push(format!(
+            out.push(Risk::new(format!(
                 "{k} 现在没有应用实现；以后由谁实现，数据就会交给谁"
-            ));
+            )));
         }
     }
     let real_home = home.canonicalize().unwrap_or(home.into());
@@ -378,7 +434,7 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
                 .iter()
                 .find(|f| real_home.starts_with(resolve_scope(f, home)))
         {
-            out.push(format!("{k} 的范围很大：{f} 包含整个个人文件夹"));
+            out.push(Risk::new(format!("{k} 的范围很大：{f} 包含整个个人文件夹")));
         }
     }
     out
@@ -399,44 +455,71 @@ impl Core {
             .collect()
     }
 
-    /// 新版本比旧版本多要的权限；只收窄的不算。
+    /// `new` 启用后，比正在用的版本多要了什么：权限、供别人请求的能力、用模型做的事，
+    /// 和能把内容送出去的路（含经别的应用中转）。从来没有启用过的，全部算多要的。
+    /// `settings`：新版本会用的设置。返回和哪个版本比的。
     pub(crate) fn wider(
         &self,
-        old: &Package,
         new: &Package,
         settings: &BTreeMap<String, String>,
-    ) -> Result<Vec<String>, String> {
-        let of = |p: &Package| p.manifest.effective_permissions(settings, true);
-        let (before, mut more) = (of(old)?, of(new)?);
-        more.retain(|k, s| match (s, before.get(k)) {
-            (_, None) => true,
-            (Scope::Folders(new), Some(Scope::Folders(old))) => {
-                let real = |f: &str| resolve_scope(f, self.home());
-                new.retain(|n| !old.iter().any(|o| real(n).starts_with(real(o))));
-                !new.is_empty()
-            }
-            (Scope::Domains(new), Some(Scope::Domains(old))) => {
-                new.retain(|n| !old.iter().any(|o| o == n || domain_matches(o, n)));
-                !new.is_empty()
-            }
-            (Scope::Events(new), Some(Scope::Events(old)))
-            | (Scope::Secrets(new), Some(Scope::Secrets(old))) => {
-                new.retain(|n| !old.contains(n));
-                !new.is_empty()
-            }
-            (new, Some(old)) => new != old,
-        });
-        let secrets = self.secret_specs().map_err(|e| e.to_string())?;
-        let a = LoadedApp {
+    ) -> Result<(Option<u32>, Vec<String>), String> {
+        let db = |e: rusqlite::Error| e.to_string();
+        let app = &new.manifest.id;
+        let active = self.app(app).map_err(db)?.and_then(|a| a.active);
+        // 正在用的版本读不出来就说不出多了什么，不能当作没有
+        let old = (active.as_ref())
+            .map(|c| self.load_with(app, c, true))
+            .transpose()?;
+        let config = Config {
+            version: new.manifest.version,
+            settings: settings.clone(),
+        };
+        let mut a = LoadedApp {
+            permissions: new.manifest.effective_permissions(settings, true)?,
             manifest: new.manifest.clone(),
-            config: Config {
-                version: new.manifest.version,
-                settings: settings.clone(),
-            },
-            permissions: more,
+            config,
             code: String::new(),
         };
-        Ok(lines(&a, self.home(), &secrets).0)
+        let others = self.other_apps(app);
+        let others: Vec<&LoadedApp> = others.iter().map(|a| &**a).collect();
+        let mut ways = risks(&a, &others, self.home());
+        // 范围由还没填的设置决定的：现在代入不了，也要说
+        let mut later = vec![];
+        for (k, spec) in &new.manifest.permissions {
+            let PermissionSpec::Scope(items) = spec else {
+                continue;
+            };
+            let before = old.as_ref().and_then(|o| o.manifest.permissions.get(k));
+            for i in items {
+                let ScopeItem::Setting { setting } = i else {
+                    continue;
+                };
+                let had = matches!(before, Some(PermissionSpec::Scope(b)) if b.contains(i));
+                if !had && settings.get(setting).is_none_or(|v| v.is_empty()) {
+                    later.push(format!("{k}：范围由设置“{setting}”决定，还没有填"));
+                }
+            }
+        }
+        if let Some(old) = &old {
+            let seen: BTreeSet<String> = (risks(old, &others, self.home()).into_iter())
+                .flat_map(|r| r.ways)
+                .collect();
+            ways.retain(|r| r.ways.iter().any(|w| !seen.contains(w)));
+            let uses = &old.manifest.llm_uses;
+            let new_use = (new.manifest.llm_uses.iter()).any(|(k, u)| uses.get(k) != Some(u));
+            let home = self.home();
+            a.permissions.retain(|k, s| {
+                (k == capability::LLM && new_use) || more(s, old.permissions.get(k), home)
+            });
+            (a.manifest.provides).retain(|k, _| !old.manifest.provides.contains_key(k));
+            (a.manifest.llm_uses).retain(|k, u| uses.get(k) != Some(u));
+        }
+        let secrets = self.secret_specs().map_err(db)?;
+        let (mut out, _, provides) = lines(&a, self.home(), &secrets);
+        out.extend(later);
+        out.extend(provides.into_iter().map(|p| format!("供别的应用请求 {p}")));
+        out.extend(ways.into_iter().map(|r| r.text));
+        Ok((old.map(|o| o.config.version), out))
     }
 
     pub fn review(
@@ -475,7 +558,10 @@ impl Core {
         let active = row.active.as_ref().and_then(|c| self.load(app, c).ok());
         let others = self.other_apps(app);
         let others: Vec<&LoadedApp> = others.iter().map(|a| &**a).collect();
-        let risks_of = |a: &LoadedApp| risks(a, &others, self.home());
+        let risks_of = |a: &LoadedApp| -> Vec<String> {
+            let v = risks(a, &others, self.home());
+            v.into_iter().map(|r| r.text).collect()
+        };
         let risks = risks_of(&a);
         let digest = digest(&a, &risks);
         let same = active

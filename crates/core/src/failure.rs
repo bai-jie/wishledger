@@ -9,7 +9,7 @@ use crate::{
     capability,
     core::Core,
     ledger::{DbResult, Record, RecordType},
-    runs::INTERRUPTED,
+    sandbox::StoppedBy,
     timeline::{EntryKind, Operation, OperationStatus, RunDetail, TimelineEntry},
     types::ErrorCode,
 };
@@ -61,44 +61,25 @@ fn other(reason: impl Into<String>, advice: impl Into<String>, go: Option<Place>
 const AGAIN: &str = "过一会儿再运行一次。";
 const OURS: &str = "再运行一次；还是这样，就是 wishledger 自己的问题，改应用没有用。";
 
-/// 不是应用抛出来的错：系统自己写的话，都在开头。
-fn system_error(e: &str) -> Option<Failure> {
-    let starts = |p: &[&str]| p.iter().any(|p| e.starts_with(p));
-    if starts(&[INTERRUPTED, "系统正在退出"]) {
-        return Some(other("运行到一半时系统退出了。", "再运行一次就行。", None));
-    }
-    if starts(&["应用已停用", "执行中途应用被停用"]) {
-        return Some(other(
+/// 不是应用自己抛出的错。
+fn stopped(by: StoppedBy) -> Option<Failure> {
+    Some(match by {
+        StoppedBy::App => return None,
+        StoppedBy::Exit => other("运行到一半时系统退出了。", "再运行一次就行。", None),
+        StoppedBy::Disabled => other(
             "运行到一半时你停用了它。",
             "想让它做完，就重新启用，再运行一次。",
             None,
-        ));
-    }
-    if starts(&[
-        "账本出错",
-        "沙箱启动失败",
-        "找不到沙箱的帮手程序",
-        "沙箱意外退出；",
-    ]) {
-        return Some(other("系统自己出了问题，不是应用的错。", OURS, None));
-    }
-    let limits = [
-        "运行超过 ",
-        "请求超过 ",
-        "发出的事件超过 ",
-        "写进账本的内容超过 ",
-    ];
-    if starts(&limits) && e.contains("已中止") || starts(&["超过内存上限", "沙箱意外退出（"])
-    {
-        return Some(code(
-            "它用的时间、内存或请求数超过了上限，多半是代码做得太多，或者停不下来。",
-        ));
-    }
-    None
+        ),
+        StoppedBy::System => other("系统自己出了问题，不是应用的错。", OURS, None),
+        StoppedBy::Limit => {
+            code("它用的时间、内存或请求数超过了上限，多半是代码做得太多，或者停不下来。")
+        }
+    })
 }
 
 /// JS 引擎自己报的错：一定是代码没有处理好。
-fn engine_error(e: &str) -> bool {
+pub(crate) fn engine_error(e: &str) -> bool {
     let first = e.lines().next().unwrap_or_default();
     [
         "cannot read property",
@@ -117,7 +98,7 @@ fn engine_error(e: &str) -> bool {
 }
 
 impl Core {
-    /// 没有失败、也没有请求被拒绝或失败的，返回空。
+    /// 做完了的不说是代码的错：请求没做成可能是应用料到的，结果对不对只有用户知道。
     pub(crate) fn failure_of(&self, start: &Record, d: &RunDetail) -> DbResult<Option<Failure>> {
         let e: &TimelineEntry = &d.entry;
         let ours = matches!(
@@ -139,9 +120,10 @@ impl Core {
         };
         let last = own().rfind(bad);
         let Some(error) = &e.error else {
-            return last.map(|o| self.failed_request(start, o)).transpose();
+            let f = last.map(|o| self.failed_request(start, o)).transpose()?;
+            return Ok(f.filter(|f| !f.code));
         };
-        if let Some(f) = system_error(error) {
+        if let Some(f) = d.stopped_by.and_then(stopped) {
             return Ok(Some(f));
         }
         // 执行计划和撤销不运行代码
@@ -214,6 +196,10 @@ impl Core {
         }
         if o.status == OperationStatus::Denied {
             return Ok(denied(what, o, error));
+        }
+        // 请求的错误由系统写
+        if error.starts_with("账本出错") && capability::find(&o.capability).is_some() {
+            return Ok(other("系统自己出了问题，不是应用的错。", OURS, None));
         }
         Ok(match o.code.unwrap_or(ErrorCode::Failed) {
             _ if capability::find(&o.capability).is_none()

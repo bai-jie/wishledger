@@ -28,6 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -57,6 +58,36 @@ const MAX_SOURCE: usize = 256 * 1024;
 /// 隔多久看一次该不该停下。
 const POLL: Duration = Duration::from_millis(50);
 
+/// 一次运行没有做完，是谁停下的。由运行的一侧记下，不从错误文字里猜：文字可能是应用写的。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StoppedBy {
+    /// 应用自己抛出的错
+    App,
+    /// 用的时间、内存、请求数等超过上限
+    Limit,
+    /// 应用被停用
+    Disabled,
+    /// 系统自己出了问题
+    System,
+    /// 系统退出了
+    Exit,
+}
+
+/// 没有做完的原因。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stopped {
+    pub by: StoppedBy,
+    pub reason: String,
+}
+
+impl Stopped {
+    pub fn new(by: StoppedBy, reason: impl Into<String>) -> Self {
+        let reason = reason.into();
+        Self { by, reason }
+    }
+}
+
 /// 处理子进程发来的请求。
 pub trait Host: Send + Sync {
     fn request(&self, capability: &str, args: Value, reason: Option<String>) -> Reply;
@@ -72,7 +103,7 @@ pub struct Budget {
     start: Instant,
     limit: Duration,
     waited_ms: AtomicU64,
-    aborted: Mutex<Option<String>>,
+    aborted: Mutex<Option<Stopped>>,
 }
 
 impl Budget {
@@ -93,15 +124,19 @@ impl Budget {
         Duration::from_millis(self.waited_ms.load(Ordering::Relaxed))
     }
     /// 中止运行：之后 actor 不能再执行，也不能再发请求。
-    pub fn abort(&self, reason: impl Into<String>) {
-        self.aborted.lock().unwrap().get_or_insert(reason.into());
+    pub fn abort(&self, by: StoppedBy, reason: impl Into<String>) {
+        let stopped = Stopped::new(by, reason);
+        self.aborted.lock().unwrap().get_or_insert(stopped);
     }
-    pub fn stopped(&self) -> Option<String> {
+    pub fn stopped(&self) -> Option<Stopped> {
         if let Some(r) = self.aborted.lock().unwrap().clone() {
             return Some(r);
         }
         let used = self.start.elapsed().saturating_sub(self.waited());
-        (used > self.limit).then(|| format!("运行超过 {} 秒，已中止", self.limit.as_secs_f32()))
+        (used > self.limit).then(|| {
+            let reason = format!("运行超过 {} 秒，已中止", self.limit.as_secs_f32());
+            Stopped::new(StoppedBy::Limit, reason)
+        })
     }
 }
 
@@ -146,7 +181,10 @@ enum FromChild {
     },
     Log(String),
     Done(Value),
+    /// 应用抛出的错
     Failed(String),
+    /// 不是应用抛出的：沙箱建不起来，或引擎崩溃
+    Stopped(Stopped),
 }
 
 /// 离开时一定杀掉子进程。
@@ -199,7 +237,7 @@ pub fn run(
     host: &dyn Host,
     budget: &Budget,
     limits: &SandboxLimits,
-) -> Result<Value, String> {
+) -> Result<Value, Stopped> {
     let work = Work::Run {
         code: js.into(),
         message: message.clone(),
@@ -232,7 +270,7 @@ pub(crate) fn check_types(
     stop: Stop,
 ) -> Result<Value, String> {
     let work = Work::CheckTypes(job);
-    exchange(helper, work, &Nothing(stop), &Budget::new(time), limits)
+    exchange(helper, work, &Nothing(stop), &Budget::new(time), limits).map_err(|e| e.reason)
 }
 
 /// 去掉类型，得到可执行的 JS。
@@ -254,7 +292,7 @@ pub fn strip_types(
     match exchange(helper, work, &Nothing(stop), &budget, limits) {
         Ok(Value::String(code)) => Ok(code),
         Ok(_) => Err(format!("{name}.ts 处理失败")),
-        Err(e) => Err(format!("{name}.ts：{e}")),
+        Err(e) => Err(format!("{name}.ts：{}", e.reason)),
     }
 }
 
@@ -264,10 +302,15 @@ fn exchange(
     host: &dyn Host,
     budget: &Budget,
     limits: &SandboxLimits,
-) -> Result<Value, String> {
-    let helper = helper.ok_or("找不到沙箱的帮手程序，不能运行应用")?;
-    let stop = || budget.stopped().or_else(|| host.cancelled());
-    let (mut child, socket) = spawn(helper)?;
+) -> Result<Value, Stopped> {
+    let ours = |e: String| Stopped::new(StoppedBy::System, e);
+    let theirs = |e: String| Stopped::new(StoppedBy::App, e);
+    let helper = helper.ok_or_else(|| ours("找不到沙箱的帮手程序，不能运行应用".into()))?;
+    let stop = || {
+        let disabled = || Some(Stopped::new(StoppedBy::Disabled, host.cancelled()?));
+        budget.stopped().or_else(disabled)
+    };
+    let (mut child, socket) = spawn(helper).map_err(ours)?;
     let mut socket = Lines {
         socket,
         buffer: vec![],
@@ -283,7 +326,7 @@ fn exchange(
         // 正常由我们按时杀掉；这是我们自己出问题时的保险
         cpu_seconds: budget.limit.as_secs() + 5,
     };
-    let job = serde_json::to_string(&job).map_err(|e| e.to_string())?;
+    let job = serde_json::to_string(&job).map_err(|e| ours(e.to_string()))?;
     let mut ended = socket.write(job).err();
     loop {
         let line = match ended.take() {
@@ -295,9 +338,9 @@ fn exchange(
             Err(End::Stopped(reason)) => return Err(reason),
             Err(End::Closed) => return Err(stop().unwrap_or_else(|| died(&mut child.0))),
         };
-        let bad = |e: String| format!("沙箱发来的内容不合格，已中止：{e}");
+        let bad = |e: String| theirs(format!("沙箱发来的内容不合格，已中止：{e}"));
         // 外面包了两层
-        let too_big = |e: String| format!("应用给出的{e}，已中止");
+        let too_big = |e: String| theirs(format!("应用给出的{e}，已中止"));
         check_text(&line, MAX_DEPTH + 2).map_err(too_big)?;
         match serde_json::from_str(&line).map_err(|e| bad(e.to_string()))? {
             FromChild::Request {
@@ -310,9 +353,9 @@ fn exchange(
                 if let Some(reason) = stop() {
                     return Err(reason);
                 }
-                let reply = serde_json::to_string(&reply).map_err(|e| e.to_string())?;
+                let reply = serde_json::to_string(&reply).map_err(|e| ours(e.to_string()))?;
                 if reply.len() as u64 >= MAX_REPLY_LINE {
-                    return Err("回复太大，已中止".into());
+                    return Err(Stopped::new(StoppedBy::Limit, "回复太大，已中止"));
                 }
                 ended = socket.write(reply).err();
             }
@@ -321,31 +364,39 @@ fn exchange(
                 check_value(&v).map_err(too_big)?;
                 return stop().map_or(Ok(v), Err);
             }
-            FromChild::Failed(e) => return Err(stop().unwrap_or_else(|| clip(&e, 4000))),
+            FromChild::Failed(e) => return Err(stop().unwrap_or_else(|| theirs(clip(&e, 4000)))),
+            FromChild::Stopped(s) => {
+                let s = Stopped::new(s.by, clip(&s.reason, 4000));
+                return Err(stop().unwrap_or(s));
+            }
         }
     }
 }
 
 /// 子进程自己结束了：多半是超过了内存上限。
-fn died(child: &mut Child) -> String {
+fn died(child: &mut Child) -> Stopped {
     let until = Instant::now() + Duration::from_secs(1);
     loop {
         match child.try_wait() {
             Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(2)),
             Ok(Some(s)) if s.signal().is_some() => {
-                return format!(
+                let reason = format!(
                     "沙箱意外退出（信号 {}），多半是超过内存上限或嵌套太深",
                     s.signal().unwrap_or_default()
                 );
+                return Stopped::new(StoppedBy::Limit, reason);
             }
-            _ => return "沙箱意外退出；帮手程序可能不对".into(),
+            _ => {
+                let reason = "沙箱意外退出；帮手程序可能不对";
+                return Stopped::new(StoppedBy::System, reason);
+            }
         }
     }
 }
 
 enum End {
     Closed,
-    Stopped(String),
+    Stopped(Stopped),
 }
 
 /// 按行收发，一行的长度有上限；其间一直检查该不该停下。
@@ -354,7 +405,7 @@ struct Lines<'a> {
     buffer: Vec<u8>,
     searched: usize,
     limit: usize,
-    stop: &'a dyn Fn() -> Option<String>,
+    stop: &'a dyn Fn() -> Option<Stopped>,
 }
 
 impl Lines<'_> {
@@ -377,6 +428,7 @@ impl Lines<'_> {
 
     fn read(&mut self) -> Result<String, End> {
         let mut chunk = [0u8; 64 * 1024];
+        let too_odd = |e: String| End::Stopped(Stopped::new(StoppedBy::App, e));
         loop {
             if let Some(i) = self.buffer[self.searched..]
                 .iter()
@@ -386,12 +438,12 @@ impl Lines<'_> {
                 let line = std::mem::replace(&mut self.buffer, rest);
                 self.searched = 0;
                 return String::from_utf8(line)
-                    .map_err(|_| End::Stopped("沙箱发来的内容不合格，已中止".into()));
+                    .map_err(|_| too_odd("沙箱发来的内容不合格，已中止".into()));
             }
             self.searched = self.buffer.len();
             if self.buffer.len() > self.limit {
                 let kb = self.limit / 1024;
-                return Err(End::Stopped(format!("沙箱发来的内容超过 {kb} KB，已中止")));
+                return Err(too_odd(format!("沙箱发来的内容超过 {kb} KB，已中止")));
             }
             self.check()?;
             match self.socket.read(&mut chunk) {

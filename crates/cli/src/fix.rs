@@ -132,7 +132,7 @@ pub fn run(c: &Client, args: FixArgs, json: bool) -> Result<(), String> {
             "多半不是代码的错，改代码会白花钱。\n{why}\n还是要改的话，加上 --anyway"
         ));
     }
-    if f.failure.is_none() && args.text.trim().is_empty() {
+    if !f.failed && args.text.trim().is_empty() {
         return Err(
             "这次运行没有失败；要写明哪里不对，如 wishledger fix 运行 \"价格应该按分算\"".into(),
         );

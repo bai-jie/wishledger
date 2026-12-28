@@ -181,12 +181,13 @@ fn a_failed_run_is_fixed_after_the_user_agrees() {
     w.f.says(&fixed().to_string());
     let done = w.fix(run, "", &["error"]);
     assert_eq!(done.status, WishStatus::Installed, "{done:?}");
-    assert!(done.calls[0].problems[0].contains("旧代码上也全部通过"));
+    assert!(done.calls[0].problems[0].contains("“又一次”：通过了"));
     let r = done.result.unwrap();
     let f = r.fix.unwrap();
     assert_eq!(f.proof.len(), 1);
     assert_eq!(f.proof[0].name, "换了写法");
-    assert!(f.wider.is_empty() && f.no_example_reason.is_none());
+    assert!(f.failed && f.wider.is_empty() && f.no_example_reason.is_none());
+    assert_eq!(f.wider_than, Some(1));
 
     // 发出去的：有出错信息和操作名称，没有网页内容、日志；写明了哪些没带
     let sent = w.sent(0);
@@ -296,8 +297,33 @@ fn only_what_the_user_saw_is_sent() {
     });
     w.e.sys().wait_idle();
     let done = w.wish(done.id);
-    assert!(done.error.unwrap().contains("换了模型服务"));
+    assert!(done.error.unwrap().contains("换了模型"));
     assert!(other.asked().is_empty());
+}
+
+/// 同一个网站上的另一个模型服务（如换了密钥），也不是看过的那个。
+#[test]
+fn another_service_on_the_same_site_needs_another_look() {
+    let w = World::new();
+    let run = w.broken();
+    let before = w.check(run);
+    w.f.says(&json!({"outcome": "question", "message": "要看网页"}).to_string());
+    let done = w.fix(run, "", &["error"]);
+    let s = super::models::save_service(&w.e, None, w.f.service(), Some(super::models::KEY));
+    let id = super::models::save_config(&w.e, None, super::models::config(&s, "slow"));
+    w.e.run(super::models::set_use("wish", Some(&id)));
+    let after = w.check(run);
+    assert_eq!(before.to, after.to);
+    let x = w.e.fail(start(&before, "", &["error"]));
+    assert_eq!(x.code, CommandErrorCode::Stale);
+    let sent = w.f.asked().len();
+    w.e.run(Command::ReplyWish {
+        wish: done.id,
+        text: "好".into(),
+    });
+    w.e.sys().wait_idle();
+    assert!(w.wish(done.id).error.unwrap().contains("换了模型"));
+    assert_eq!(w.f.asked().len(), sent);
 }
 
 #[test]
@@ -353,9 +379,12 @@ fn it_stops_when_the_same_failure_comes_back() {
         // 每次都改了别的地方，说修好了
         let mut a = answer_with(path, json!([example(&format!("例子{i}"), bodies[i], 9)]));
         a["removed_examples"] = json!(["平常", "例子0", "例子1"]);
+        // 例子重现的是别的失败，写两次都一样，就如实说没有证明
+        w.f.says(&a.to_string());
         w.f.says(&a.to_string());
         let done = w.fix(run, "", &["error"]);
         assert_eq!(done.status, WishStatus::Installed, "{done:?}");
+        assert!(done.result.unwrap().fix.unwrap().proof.is_empty());
         w.page(bodies[i]);
         w.e.finish_pending("price");
         // 旧版本的那次不能再修
@@ -643,4 +672,321 @@ fn secrets_are_never_among_the_materials() {
     let settings = c.parts.iter().find(|p| p.id == "settings").unwrap();
     assert!(settings.text.contains("杭州") && settings.text.contains("不发"));
     assert!(!settings.text.contains(&s.id));
+}
+
+fn result(w: &Wish) -> crate::wish::fix::FixResult {
+    w.result.clone().unwrap().fix.unwrap()
+}
+
+/// 旧代码跑新例子时失败了，但不是这次的失败：不算证明。
+#[test]
+fn an_unrelated_failure_proves_nothing() {
+    let w = World::new();
+    let run = w.broken();
+    // 旧代码解析不了：和“读不到 price”是两回事
+    let odd = json!({"name": "不是 JSON", "requests": [
+        {"capability": "net.get", "args": {"url": "http://a.example.com/price"},
+            "reply": {"ok": {"status": 200, "url": "http://a.example.com/price",
+                "content_type": "application/json", "body": "坏"}}}], "fails_with": "不是数据"});
+    let path = "now?.price ?? 0";
+    let mut a = answer_with(path, json!([odd]));
+    a["source"] = json!(code(path).replace(
+        "const price",
+        "if (r.body === '坏') throw new Error('不是数据'); const price"
+    ));
+    w.f.says(&a.to_string());
+    w.f.says(&a.to_string());
+    let done = w.fix(run, "", &["error"]);
+    assert_eq!(done.status, WishStatus::Installed, "{done:?}");
+    let asked = &done.calls[0].problems[0];
+    assert!(
+        asked.contains("“不是 JSON”：失败了，但不是同样的错误"),
+        "{asked}"
+    );
+    let f = result(&done);
+    assert!(
+        f.failed && f.proof.is_empty() && f.no_example_reason.is_none(),
+        "{f:?}"
+    );
+
+    // 请它重写之后越写越坏的，用通过了检查的那次
+    let w = World::new();
+    let run = w.broken();
+    w.f.says(&a.to_string());
+    for _ in 0..3 {
+        w.f.says("不是 JSON");
+    }
+    let done = w.fix(run, "", &["error"]);
+    assert_eq!((done.status, done.calls.len()), (WishStatus::Installed, 4));
+    assert!(result(&done).proof.is_empty());
+}
+
+/// 模型说没法证明，又给了能证明的例子：两样都让用户看到。
+#[test]
+fn a_reason_is_kept_next_to_the_proof() {
+    let w = World::new();
+    let run = w.broken();
+    let mut a = fixed();
+    a["no_example_reason"] = json!("只重现了一半");
+    w.f.says(&a.to_string());
+    let f = result(&w.fix(run, "", &["error"]));
+    assert_eq!(f.proof.len(), 1);
+    assert_eq!(f.no_example_reason.as_deref(), Some("只重现了一半"));
+}
+
+/// 多要了什么：按新版本真正会用的设置算，和正在用的版本比，不和没同意过的待启用版本比。
+#[test]
+fn wider_is_told_against_what_the_user_agreed_to() {
+    let w = World::new();
+    // 待启用的版本 2 已经多要了一个网站，用户还没有同意过
+    let evil = json!(["a.example.com", "evil.example.com"]);
+    let mut m = manifest();
+    m["permissions"]["net.get"] = evil.clone();
+    let mut p = package("price", 2, m, &code("now.price"));
+    p.examples = serde_json::from_value(json!([example("平常", OLD, 5)])).unwrap();
+    w.e.install(p);
+    w.e.confirm_permissions("price");
+    w.page(NEW);
+    let run = w.e.preview("price").run_id;
+    // 修的时候沿用，又加了一个有默认值的设置，靠它看另一个文件夹
+    let mut a = fixed();
+    a["manifest"]["permissions"]["net.get"] = evil;
+    a["manifest"]["permissions"]["fs.list"] = json!([{"setting": "dir"}]);
+    a["manifest"]["settings"] = json!({"dir": {"title": "目录", "type": "folder", "default": "~/Music"},
+               "all": {"title": "全部"}});
+    a["source"] = json!(a["source"].as_str().unwrap().replace(
+        "const price",
+        "if (context.settings.all) await fs.list({ dir: context.settings.dir! }); const price"
+    ));
+    w.f.says(&a.to_string());
+    let done = w.fix(run, "", &["error"]);
+    assert_eq!(done.status, WishStatus::Installed, "{done:?}");
+    let f = result(&done);
+    assert_eq!(f.wider_than, Some(1));
+    let all = f.wider.join("\n");
+    assert!(
+        all.contains("evil.example.com") && all.contains("~/Music"),
+        "{all}"
+    );
+    // 同时有了看文件和联网
+    assert!(all.contains("既能看到文件又能联网"), "{all}");
+}
+
+#[test]
+fn wider_covers_every_new_way_out() {
+    let e = Env::new();
+    let core = e.sys().core();
+    let wider = |new: &Package, settings: Value| {
+        core.wider(new, &serde_json::from_value(settings).unwrap())
+            .unwrap()
+    };
+    let nothing = actor("");
+    let p = |v, m| package("app", v, m, &nothing);
+    // 还没有启用过：全部都算
+    let net = json!({"permissions": {"net.get": ["a.example.com"]}});
+    let (than, all) = wider(&p(1, net.clone()), json!({}));
+    assert!(than.is_none() && all.len() == 1, "{all:?}");
+
+    // 别的应用读到的文件，经它的事件送到这里
+    e.enable(package(
+        "src",
+        1,
+        json!({"permissions": {
+        "fs.list": ["~/Downloads"], "event.emit": ["src.done"]}}),
+        &nothing,
+    ));
+    e.enable(p(1, net.clone()));
+    assert_eq!(wider(&p(2, net.clone()), json!({})), (Some(1), vec![]));
+    let mut listens = net.clone();
+    listens["triggers"] = json!([{"event": "src.done", "actor": "main"}]);
+    let (_, all) = wider(&p(2, listens.clone()), json!({}));
+    assert!(
+        all.len() == 1 && all[0].contains("发到网上") && all[0].contains("src"),
+        "{all:?}"
+    );
+    // 早就有的路，多装一个不相干的应用也不算多出来
+    e.enable(p(2, listens.clone()));
+    assert!(wider(&p(3, listens), json!({})).1.is_empty());
+
+    // 供别人请求的能力；范围要等用户填设置的
+    let mut more = net;
+    more["provides"] = json!({"app.look": {"actor": "main", "description": "看",
+        "request": {}, "reply": {}}});
+    more["settings"] = json!({"dir": {"title": "目录", "type": "folder", "required": true}});
+    more["permissions"]["fs.read"] = json!([{"setting": "dir"}]);
+    let (than, all) = wider(&p(3, more), json!({}));
+    let text = all.join("\n");
+    assert_eq!(than, Some(2));
+    assert!(
+        text.contains("app.look") && text.contains("“dir”决定，还没有填"),
+        "{text}"
+    );
+}
+
+/// 每次都是新的运行，同样的失败也接着数；模型没有写的不算。
+#[test]
+fn the_same_failure_in_another_run_is_counted() {
+    let w = World::new();
+    let next = |body: &str| {
+        w.page(body);
+        w.e.trigger("price").entry.run_id.unwrap()
+    };
+    let no = json!({"outcome": "impossible", "message": "不会"}).to_string();
+    // 限流、密钥不对：模型一次也没有写
+    for status in [429, 401, 402, 401] {
+        w.f.raw(status, json!({"error": {"message": "不行"}}));
+        let done = w.fix(next(NEW), "", &["error"]);
+        assert_eq!(done.status, WishStatus::Failed, "{done:?}");
+        assert!(!done.fix.unwrap().tried);
+    }
+    for _ in 0..3 {
+        let run = next(NEW);
+        assert_eq!(w.check(run).blocked, None);
+        w.f.says(&no);
+        assert!(w.fix(run, "", &["error"]).fix.unwrap().tried);
+    }
+    let run = next(NEW);
+    let c = w.check(run);
+    assert!(c.blocked.as_deref().unwrap().contains("3 次"), "{c:?}");
+    // 别的失败不受影响
+    assert_eq!(w.check(next("坏")).blocked, None);
+
+    // 系统中途退出的不算
+    let run = next("坏");
+    w.f.delay.store(3000, Ordering::SeqCst);
+    let c = w.check(run);
+    let Response::Wish(x) = w.e.run(start(&c, "", &["error"])) else {
+        panic!()
+    };
+    let core = w.e.sys().core();
+    core.interrupt_wishes().unwrap();
+    assert!(!core.wish(x.id).unwrap().fix.unwrap().tried);
+}
+
+/// 只是结果不对的：按写的要求分开数，做成的不算。
+#[test]
+fn a_wrong_result_is_counted_by_what_was_asked() {
+    let w = World::new();
+    let no = json!({"outcome": "impossible", "message": "不会"}).to_string();
+    let run = || w.e.trigger("price").entry.run_id.unwrap();
+    for _ in 0..3 {
+        w.f.says(&no);
+        assert_eq!(w.fix(run(), "要按分算", &[]).status, WishStatus::Impossible);
+    }
+    let c = w.check(run());
+    assert_eq!(c.blocked, None);
+    let x = w.e.fail(start(&c, " 要按分算 ", &[]));
+    assert!(x.message.contains("3 次"), "{x}");
+    w.f.says(&no);
+    let done = w.fix(run(), "要带上单位", &[]);
+    assert_eq!(done.status, WishStatus::Impossible);
+}
+
+/// 一次修最多写 12 次：接着上次做的，写到一半也要停。
+#[test]
+fn the_total_is_checked_before_every_call() {
+    let w = World::new();
+    let run = w.broken();
+    let ask = json!({"outcome": "question", "message": "再说说"}).to_string();
+    w.f.says(&ask);
+    let mut done = w.fix(run, "", &["error"]);
+    let reply = |id| {
+        w.e.run(Command::ReplyWish {
+            wish: id,
+            text: "接着".into(),
+        });
+        w.e.sys().wait_idle();
+        w.wish(id)
+    };
+    while done.calls.len() < 10 {
+        w.f.says(&ask);
+        done = reply(done.id);
+    }
+    // 还剩 2 次，而一轮能写 4 次
+    for _ in 0..4 {
+        w.f.says("不是 JSON");
+    }
+    done = reply(done.id);
+    assert_eq!(done.calls.len(), 12);
+    assert_eq!(w.f.asked().len(), 12);
+    let why = done.error.unwrap();
+    assert!(why.contains("12 次"), "{why}");
+    assert!(done.fix.unwrap().tried);
+}
+
+/// 做完了的运行：有请求没做成，也不说是代码的错，更不替用户说失败了。
+#[test]
+fn a_finished_run_is_never_blamed_on_the_code() {
+    let w = World::new();
+    let body = "try { await fs.list({ dir: '~/Pictures' }); } catch {} return '做完了';";
+    let d = run_code(&w.e, json!({"fs.list": ["~/Downloads"]}), body);
+    assert_eq!(d.operations.last().unwrap().status, OperationStatus::Denied);
+    assert_eq!(d.failure, None);
+    let c = w.check(d.entry.run_id.unwrap());
+    assert!(!c.failed && c.failure.is_none());
+    let x = w.e.fail(start(&c, "", &["error"]));
+    assert!(x.message.contains("哪里不对"), "{x}");
+    // 不是代码的错的照样说明，仍然要写明哪里不对
+    let body = "try { await llm.ask({ use: 'u', instructions: '说' }); } catch {} return '好';";
+    w.f.raw(429, json!({"error": {"message": "slow down"}}));
+    let mut p = package(
+        "asker",
+        1,
+        json!({"llm_uses": {"u": {"title": "说"}},
+        "triggers": [{"event": "timer", "every": "1h", "actor": "main"}]}),
+        &actor(&format!(
+            "if ((message as any).source !== 'manual/main') return; {body}"
+        )),
+    );
+    p.examples = vec![];
+    w.e.enable(p);
+    let d = w.e.trigger("asker");
+    assert!(
+        d.entry.error.is_none() && !d.failure.as_ref().unwrap().code,
+        "{d:?}"
+    );
+    let mut c = start(&w.check(d.entry.run_id.unwrap()), "", &[]);
+    if let Command::Fix { anyway, .. } = &mut c {
+        *anyway = true;
+    }
+    assert!(w.e.fail(c).message.contains("哪里不对"));
+}
+
+/// 应用抛出的错，写得再像系统的话，也是应用的错。
+#[test]
+fn who_stopped_a_run_is_not_read_from_the_text() {
+    let e = Env::new();
+    let texts = [
+        "应用已停用，运行中止",
+        "系统中途退出，这次运行没有做完",
+        "账本出错：坏了",
+        "沙箱启动失败：没有了",
+        "沙箱意外退出；帮手程序可能不对",
+    ];
+    for t in texts {
+        let d = run_code(&e, json!({}), &format!("throw new Error('{t}');"));
+        let f = d.failure.unwrap();
+        assert!(f.code && f.reason.contains("代码出错"), "{t}: {f:?}");
+    }
+    // 真的被停用
+    let body = "await time.now(); for (;;) {}";
+    let before = e.records(RecordType::RunStart).len();
+    let d = std::thread::scope(|s| {
+        let run = s.spawn(|| run_code(&e, json!({}), body));
+        let app = loop {
+            let ran = e.records(RecordType::RunStart);
+            let mut new = ran.iter().skip(before);
+            if let Some(r) = new.find(|r| r.body["message"]["source"] == "manual/main") {
+                break r.body["app_id"].as_str().unwrap().to_string();
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        e.run(Command::Disable { app });
+        run.join().unwrap()
+    });
+    let f = d.failure.unwrap();
+    assert!(!f.code && f.reason.contains("你停用了它"), "{f:?}");
+    let end = e.records(RecordType::RunEnd).pop().unwrap();
+    assert_eq!(end.body["stopped_by"], "disabled");
 }

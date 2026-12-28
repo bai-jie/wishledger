@@ -156,6 +156,17 @@ pub struct Wish {
 }
 
 impl Wish {
+    /// 修一次运行，连同用户补充说明后接着来的，写得太多了。
+    fn too_many(&self) -> Option<String> {
+        let n = self.calls.len();
+        (self.fix.is_some() && n >= fix::MAX_CALLS).then(|| {
+            format!(
+                "为这次运行已经写了 {n} 次还没有修好，不再接着花钱。可以回退到以前能用的版本，\
+                 或对这个应用重新许愿，换个说法讲清楚要什么"
+            )
+        })
+    }
+
     fn spend(&mut self, c: Option<Cost>) {
         if let Some(c) = c.filter(|c| c.amount > 0.0) {
             add_cost(&mut self.costs, c);
@@ -242,6 +253,30 @@ enum Next {
     Say(WishStatus, String),
     Ready(Box<Ready>),
     Fix(Feedback),
+    /// 通过了检查，但没有证明修好了：请它再写一次，不行就用这个
+    Unproven(Box<Ready>, Feedback),
+}
+
+/// 没有做成。
+struct Quit {
+    reason: String,
+    /// 模型写过但没写对，算修过一次；系统退出、模型服务不回答等不算
+    tried: bool,
+}
+
+impl From<String> for Quit {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            tried: false,
+        }
+    }
+}
+
+impl From<&str> for Quit {
+    fn from(reason: &str) -> Self {
+        reason.to_string().into()
+    }
 }
 
 /// 通过了检查，可以安装。
@@ -415,11 +450,8 @@ impl Core {
             }
             _ => {}
         }
-        if w.fix.is_some() && w.calls.len() >= fix::MAX_CALLS {
-            return Err(not_ready(format!(
-                "为这次失败已经写了 {} 次还没有修好，不再接着花钱。可以回退到以前能用的版本，或对这个应用重新许愿，换个说法讲清楚要什么",
-                w.calls.len()
-            )));
+        if let Some(why) = w.too_many() {
+            return Err(not_ready(why));
         }
         self.go_on(&mut running, w, text)
     }
@@ -482,16 +514,22 @@ impl Core {
                 }
             }
             let done = Done(c, w.id, &flag);
-            if let Err(e) = c.work(&mut w, &flag) {
-                w.status = WishStatus::Failed;
-                w.error = Some(e);
-            }
+            let tried = match c.work(&mut w, &flag) {
+                Ok(()) => matches!(w.status, WishStatus::Installed | WishStatus::Impossible),
+                Err(e) => {
+                    w.status = WishStatus::Failed;
+                    w.error = Some(e.reason);
+                    e.tried
+                }
+            };
             // 从这里起不能再取消。拿着锁存最终状态并让出位置，中间插不进新的一轮
             let mut running = c.wishes.0.lock().unwrap_or_else(|e| e.into_inner());
             let last = flag.swap(INSTALLING, Ordering::Relaxed);
             if last == CANCELLED {
                 w.status = WishStatus::Cancelled;
                 w.error = None;
+            } else if let Some(f) = w.fix.as_mut().filter(|_| tried) {
+                f.tried = true;
             }
             w.stage = None;
             let end = json!({"status": w.status, "error": w.error});
@@ -566,7 +604,53 @@ impl Core {
         Ok(())
     }
 
-    fn work(&self, w: &mut Wish, flag: &AtomicU8) -> Result<(), String> {
+    fn work(&self, w: &mut Wish, flag: &AtomicU8) -> Result<(), Quit> {
+        // 通过了检查，只是没有证明修好了的
+        let mut unproven = None;
+        let ready = match (self.write(w, flag, &mut unproven), unproven) {
+            (Ok(Some(r)), _) => r,
+            (Err(q), Some(r)) if q.tried => r,
+            (Ok(None), Some(r)) if w.status == WishStatus::Impossible => {
+                w.messages.pop();
+                r
+            }
+            (Ok(None), _) => return Ok(()),
+            (Err(q), _) => return Err(q),
+        };
+        if flag
+            .compare_exchange(RUNNING, INSTALLING, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+        {
+            return Err("已取消".into());
+        }
+        self.same_base(w)?;
+        let m = &ready.package.manifest;
+        let (app, version) = (m.id.clone(), m.version);
+        let r = self
+            .install_checked(ready.package, ready.checked)
+            .map_err(|e| e.message)?;
+        let body = json!({"app": app, "version": version});
+        self.record_wish(w.id, "installed", body)
+            .map_err(|e| format!("账本出错：{e}"))?;
+        w.messages.push(self.llm_says(ready.message));
+        w.result = Some(WishResult {
+            app,
+            version,
+            examples: r.examples,
+            example_changes: ready.example_changes,
+            fix: ready.fix,
+        });
+        w.status = WishStatus::Installed;
+        Ok(())
+    }
+
+    /// 写到通过检查为止；没有写应用，只说了话的返回空。
+    fn write(
+        &self,
+        w: &mut Wish,
+        flag: &AtomicU8,
+        unproven: &mut Option<Box<Ready>>,
+    ) -> Result<Option<Box<Ready>>, Quit> {
         let db = |e: rusqlite::Error| format!("账本出错：{e}");
         let stopped = || {
             if flag.load(Ordering::Relaxed) == CANCELLED {
@@ -584,18 +668,35 @@ impl Core {
         };
         let limits = self.limits();
         let mut feedback: Option<Feedback> = None;
-        for _ in 0..limits.wish_calls {
+        let wrong = |reason: String| Quit {
+            reason,
+            tried: true,
+        };
+        for n in 1..=limits.wish_calls {
             // 别的单位没法和美元比：靠次数，和模型服务自己的上限
             let spent = (w.costs.iter().find(|c| c.unit == USD)).map_or(0.0, |c| c.amount);
             if spent >= limits.wish_cost_usd {
                 let last = last_problems(&feedback);
-                return Err(format!(
+                return Err(wrong(format!(
                     "已经花了约 {spent:.2} 美元还没有做好，不再继续{last}"
-                ));
+                )));
+            }
+            // 用户补充说明后接着来的，也从一开始数起
+            if let Some(why) = w.too_many() {
+                return Err(wrong(why + &last_problems(&feedback)));
             }
             w.stage = Some(WishStage::Writing);
             self.save_wish(w).map_err(db)?;
-            let r = self.write_once(w, base.as_ref(), feedback.as_ref(), &stopped)?;
+            let r = match self.write_once(w, base.as_ref(), feedback.as_ref(), &stopped) {
+                Ok(r) => r,
+                // 这一轮还没有写过的不算
+                Err(q) => {
+                    return Err(Quit {
+                        tried: q.tried && n > 1 && stopped().is_none(),
+                        ..q
+                    });
+                }
+            };
             let raw = match &r.output {
                 Ok(v) => v.clone(),
                 Err(e) => json!(r.text.as_ref().unwrap_or(e)),
@@ -610,61 +711,35 @@ impl Core {
                 }),
             };
             if let Some(reason) = stopped() {
-                return Err(reason);
+                return Err(reason.into());
             }
-            match next {
+            let f = match next {
                 Next::Say(status, text) => {
                     w.messages.push(self.llm_says(text));
                     w.status = status;
-                    return Ok(());
+                    return Ok(None);
                 }
-                Next::Ready(ready) => {
-                    let Ready {
-                        package,
-                        checked,
-                        example_changes,
-                        fix,
-                        message,
-                    } = *ready;
-                    if flag
-                        .compare_exchange(RUNNING, INSTALLING, Ordering::Relaxed, Ordering::Relaxed)
-                        .is_err()
-                    {
-                        return Err("已取消".into());
-                    }
-                    let (app, version) = (package.manifest.id.clone(), package.manifest.version);
-                    self.same_base(w)?;
-                    let r = self
-                        .install_checked(package, checked)
-                        .map_err(|e| e.message)?;
-                    let body = json!({"app": app, "version": version});
-                    self.record_wish(w.id, "installed", body).map_err(db)?;
-                    w.messages.push(self.llm_says(message));
-                    w.result = Some(WishResult {
-                        app,
-                        version,
-                        examples: r.examples,
-                        example_changes,
-                        fix,
-                    });
-                    w.status = WishStatus::Installed;
-                    return Ok(());
+                Next::Ready(ready) => return Ok(Some(ready)),
+                // 只请它再写一次
+                Next::Unproven(ready, _) if unproven.is_some() => return Ok(Some(ready)),
+                Next::Unproven(ready, f) => {
+                    *unproven = Some(ready);
+                    f
                 }
-                Next::Fix(f) => {
-                    let body = json!({"problems": f.problems});
-                    self.record_wish(w.id, "check", body).map_err(db)?;
-                    if let Some(c) = w.calls.last_mut() {
-                        c.problems = f.problems.clone();
-                    }
-                    feedback = Some(f);
-                }
+                Next::Fix(f) => f,
+            };
+            let body = json!({"problems": f.problems});
+            self.record_wish(w.id, "check", body).map_err(db)?;
+            if let Some(c) = w.calls.last_mut() {
+                c.problems = f.problems.clone();
             }
+            feedback = Some(f);
         }
         let last = last_problems(&feedback);
-        Err(format!(
+        Err(wrong(format!(
             "LLM 写了 {} 次都没有通过检查{last}",
             limits.wish_calls
-        ))
+        )))
     }
 
     fn llm_says(&self, text: String) -> Message {
@@ -682,7 +757,7 @@ impl Core {
         base: Option<&Package>,
         feedback: Option<&Feedback>,
         stopped: &dyn Fn() -> Option<String>,
-    ) -> Result<llm::Reply, String> {
+    ) -> Result<llm::Reply, Quit> {
         let db = |e: rusqlite::Error| format!("账本出错：{e}");
         let chosen = self.model_for_system(LlmUse::Wish).map_err(db)?;
         // 排队等的时候可能换了
@@ -690,7 +765,7 @@ impl Core {
         if !notice.accepted {
             return Err("许愿用的模型变了，要重新看说明并同意".into());
         }
-        let failure = self.fix_material(w, &notice.to)?;
+        let failure = self.fix_material(w, &chosen)?;
         let text = prompt::prompt(
             &w.messages,
             base,
@@ -746,7 +821,7 @@ impl Core {
                 self.record_wish(w.id, "reply", json!({"error": e, "counted": cost}))
                     .map_err(db)?;
                 w.spend(cost);
-                return Err(format!("LLM 命令：{e}"));
+                return Err(asked(format!("LLM 命令：{e}")));
             }
         };
         let r = llm::unwrap(&out);
@@ -774,7 +849,7 @@ impl Core {
                 Err(e) if reported => e.clone(),
                 _ => clip(err.lines().next().unwrap_or("没有说明原因"), 300),
             };
-            return Err(format!("LLM 命令失败：{why}"));
+            return Err(asked(format!("LLM 命令失败：{why}")));
         }
         Ok(r)
     }
@@ -787,7 +862,7 @@ impl Core {
         config: &ModelConfig,
         text: &str,
         stopped: &dyn Fn() -> Option<String>,
-    ) -> Result<llm::Reply, String> {
+    ) -> Result<llm::Reply, Quit> {
         let db = |e: rusqlite::Error| format!("账本出错：{e}");
         let q = Question {
             what: WISH,
@@ -806,7 +881,7 @@ impl Core {
                 self.record_wish(w.id, "reply", json!({"error": m, "counted": e.cost}))
                     .map_err(db)?;
                 w.spend(e.cost);
-                return Err(m);
+                return Err(asked(m));
             }
         };
         let call = WishCall {
@@ -855,7 +930,7 @@ impl Core {
         raw: &Value,
         stop: Stop,
     ) -> Result<Next, String> {
-        let fix = |problems: Vec<String>| {
+        let feedback = |problems: Vec<String>| {
             let mut left = MAX_FEEDBACK;
             let problems = problems
                 .iter()
@@ -866,11 +941,12 @@ impl Core {
                     fits
                 })
                 .collect();
-            Next::Fix(Feedback {
+            Feedback {
                 output: clip(&raw.to_string(), MAX_RETURNED),
                 problems,
-            })
+            }
         };
+        let fix = |problems| Next::Fix(feedback(problems));
         let message = clip(o.message.trim(), 4000);
         if message.is_empty() {
             return Ok(fix(vec!["message 不能为空".into()]));
@@ -925,24 +1001,29 @@ impl Core {
         if !problems.is_empty() {
             return Ok(fix(problems));
         }
-        let fixed = match (&w.fix, base) {
-            (Some(_), Some(base)) => {
-                let reason = no_example.as_deref();
-                match self.check_fixed(w, base, &package, &changes, reason, stop)? {
-                    Ok(f) => Some(f),
-                    Err(problem) => return Ok(fix(vec![problem])),
+        let (fixed, unproven) = match (&w.fix, base) {
+            (Some(f), Some(base)) => {
+                if fix::unchanged(base, &package) {
+                    return Ok(fix(vec!["代码和清单都没有改，这个问题还会发生".into()]));
                 }
+                let reason = no_example.as_deref();
+                let (r, problem) = self.check_fixed(f, base, &package, &changes, reason, stop)?;
+                (Some(r), problem)
             }
-            _ => None,
+            _ => (None, None),
         };
         let example_changes = self.run_old_examples(&package, &checked.code, changes, stop);
-        Ok(Next::Ready(Box::new(Ready {
+        let ready = Box::new(Ready {
             package,
             checked,
             example_changes,
             fix: fixed,
             message,
-        })))
+        });
+        Ok(match unproven {
+            None => Next::Ready(ready),
+            Some(p) => Next::Unproven(ready, feedback(vec![p])),
+        })
     }
 
     /// 改了和去掉的旧例子也用新代码跑一遍，让用户看到差别。
@@ -959,7 +1040,7 @@ impl Core {
         };
         let mut results = self.try_examples(&old, code, stop).into_iter();
         for c in changes.iter_mut().filter(|c| c.before.is_some()) {
-            c.old_result = results.next();
+            c.old_result = results.next().map(|t| t.result);
         }
         changes
     }
@@ -973,6 +1054,14 @@ impl Core {
                 |r| r.get(0),
             )
         })
+    }
+}
+
+/// 模型或外部命令没有正常回答。
+fn asked(reason: String) -> Quit {
+    Quit {
+        reason,
+        tried: true,
     }
 }
 

@@ -22,7 +22,7 @@ use crate::{
     capability::{self, Effect, to_value},
     core::{Core, LoadedApp, update_app},
     ledger::{DbResult, NewRecord, Record, RecordType, WAITING_EVENT, append, field},
-    sandbox::{self, Budget, SandboxLimits},
+    sandbox::{self, Budget, SandboxLimits, StoppedBy},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
 };
 
@@ -59,7 +59,7 @@ pub enum RunKind {
 }
 
 /// 中断的运行的错误信息。
-pub(crate) const INTERRUPTED: &str = "系统中途退出，这次运行没有做完";
+const INTERRUPTED: &str = "系统中途退出，这次运行没有做完";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -96,11 +96,19 @@ pub struct RunDone {
     pub waited: Duration,
 }
 
-fn end_record(id: i64, result: &Result<Value, String>, logs: String) -> NewRecord {
+fn end_record(
+    id: i64,
+    result: &Result<Value, String>,
+    by: Option<StoppedBy>,
+    logs: String,
+) -> NewRecord {
     let mut body = match result {
         Ok(v) => json!({"status": RunStatus::Succeeded, "result": v}),
         Err(e) => json!({"status": RunStatus::Failed, "error": e}),
     };
+    if let Some(by) = by {
+        body["stopped_by"] = json!(by);
+    }
     if !logs.is_empty() {
         body["logs"] = json!(logs);
     }
@@ -163,6 +171,8 @@ impl Core {
             &budget,
             &self.sandbox_limits(),
         );
+        let by = result.as_ref().err().map(|e| e.by);
+        let result = result.map_err(|e| e.reason);
         let logs = std::mem::take(&mut *run.logs.lock().unwrap());
         // 运行中被停用而中止的不算失败
         let counts =
@@ -170,7 +180,7 @@ impl Core {
         let (error, now) = (result.as_ref().err(), self.now());
         // 在一个事务里：中间若正好删除内容，“最近一次失败”会把它写回来
         let failures = self.store.tx(|tx| {
-            append(tx, now, end_record(id, &result, logs))?;
+            append(tx, now, end_record(id, &result, by, logs))?;
             match counts {
                 true => count_failures(tx, r.app.id(), id, error.map(String::as_str)).map(Some),
                 false => Ok(None),
@@ -194,7 +204,7 @@ impl Core {
     }
 
     pub fn end_run(&self, id: i64, result: &Result<Value, String>, logs: String) -> DbResult<()> {
-        self.append(end_record(id, result, logs)).map(|_| ())
+        self.append(end_record(id, result, None, logs)).map(|_| ())
     }
 
     /// 处理别的应用发来的请求：在请求方的线程里等结果。
@@ -455,7 +465,11 @@ impl Core {
             [],
         )?;
         for r in runs {
-            let body = json!({"status": RunStatus::Interrupted, "error": INTERRUPTED});
+            let body = json!({
+                "status": RunStatus::Interrupted,
+                "error": INTERRUPTED,
+                "stopped_by": StoppedBy::Exit,
+            });
             self.append(
                 NewRecord::new(RecordType::RunEnd, body)
                     .run(r.id)

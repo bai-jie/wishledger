@@ -14,7 +14,7 @@ use crate::{
     helper::Helper,
     manifest::{Example, ExampleRequest, Package},
     runs::Context,
-    sandbox::{self, Budget, Host, SandboxLimits, Stop},
+    sandbox::{self, Budget, Host, SandboxLimits, Stop, Stopped},
     text::clip,
     types::{ErrorCode, Message, Reply, RequestError},
 };
@@ -24,6 +24,13 @@ pub struct ExampleResult {
     pub name: String,
     /// 为空表示通过
     pub problems: Vec<String>,
+}
+
+/// 跑了一个例子。
+pub struct Tried {
+    pub result: ExampleResult,
+    /// 代码没有做完的原因，原样；例子本来就预期失败时也有
+    pub stopped: Option<Stopped>,
 }
 
 /// 一次检查里全部例子最多跑多久；一个例子的上限另由调用者给。
@@ -66,20 +73,25 @@ pub fn run_examples(
     limits: &SandboxLimits,
     time: Duration,
     stop: Stop,
-) -> Vec<ExampleResult> {
+) -> Vec<Tried> {
     let start = Instant::now();
     package
         .examples
         .iter()
         .take_while(|_| stop().is_none())
-        .map(|e| ExampleResult {
-            name: e.name.clone(),
-            problems: if start.elapsed() < TOTAL_TIME {
+        .map(|e| {
+            let (problems, stopped) = if start.elapsed() < TOTAL_TIME {
                 run_example(package, code, e, helper, limits, time, stop)
             } else {
                 let s = TOTAL_TIME.as_secs();
-                vec![format!("前面的例子一共跑了超过 {s} 秒，这个没有跑")]
-            },
+                let p = format!("前面的例子一共跑了超过 {s} 秒，这个没有跑");
+                (vec![p], None)
+            };
+            let name = e.name.clone();
+            Tried {
+                result: ExampleResult { name, problems },
+                stopped,
+            }
         })
         .collect()
 }
@@ -92,7 +104,7 @@ fn run_example(
     limits: &SandboxLimits,
     time: Duration,
     stop: Stop,
-) -> Vec<String> {
+) -> (Vec<String>, Option<Stopped>) {
     let m = &package.manifest;
     let mut settings = m.default_settings();
     settings.extend(e.settings.clone());
@@ -104,7 +116,7 @@ fn run_example(
         })
     });
     if let Err(e) = serde_json::from_value::<Message>(message.clone()) {
-        return vec![format!("例子里的 message 不符合格式：{e}")];
+        return (vec![format!("例子里的 message 不符合格式：{e}")], None);
     }
     // 格式不对时先不跑：一次说全，也免得引出一串“多出的请求”
     let bad: Vec<_> = e
@@ -121,7 +133,7 @@ fn run_example(
         .map(|p| clip(&p, 300))
         .collect();
     if !bad.is_empty() {
-        return bad;
+        return (bad, None);
     }
     let mock = Mock {
         stop,
@@ -138,17 +150,18 @@ fn run_example(
         limits,
     );
     let mut problems = std::mem::take(&mut *mock.problems.lock().unwrap());
-    match (result, &e.fails_with) {
-        (Ok(_), None) => {}
-        (Err(got), Some(want)) if got.contains(want.as_str()) => {}
-        (Ok(_), Some(want)) => problems.push(format!("应当失败（{want}），但成功了")),
+    let stopped = result.err();
+    match (stopped.as_ref().map(|s| &s.reason), &e.fails_with) {
+        (None, None) => {}
+        (Some(got), Some(want)) if got.contains(want.as_str()) => {}
+        (None, Some(want)) => problems.push(format!("应当失败（{want}），但成功了")),
         // 已经说过的不再说一遍
-        (Err(got), _) if problems.iter().any(|p| got.starts_with(p.as_str())) => {}
-        (Err(got), _) => problems.push(format!("运行失败：{got}")),
+        (Some(got), _) if problems.iter().any(|p| got.starts_with(p.as_str())) => {}
+        (Some(got), _) => problems.push(format!("运行失败：{got}")),
     }
     for r in mock.left.lock().unwrap().iter() {
         let p = format!("没有发出请求：{} {}", r.capability, r.args);
         problems.push(clip(&p, 300));
     }
-    problems
+    (problems, stopped)
 }

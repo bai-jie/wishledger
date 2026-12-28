@@ -26,7 +26,7 @@ use crate::{
     checker, codegen,
     command::*,
     core::{AppRow, Core, LoadedApp, Pending, SystemOptions, json_column},
-    examples::{ExampleResult, run_examples},
+    examples::{ExampleResult, Tried, run_examples},
     ledger::{NewRecord, RecordType, field},
     manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
@@ -605,7 +605,9 @@ impl Core {
         };
         let code = code.remove(&actors[0]).unwrap_or_default();
         let examples = match types.problems.is_empty() {
-            true => self.try_examples(p, &code, stop),
+            true => (self.try_examples(p, &code, stop).into_iter())
+                .map(|t| t.result)
+                .collect(),
             false => vec![],
         };
         // 例子可能没有跑完
@@ -622,7 +624,7 @@ impl Core {
     }
 
     /// 用应用包里的例子跑一遍代码。
-    pub(crate) fn try_examples(&self, p: &Package, code: &str, stop: Stop) -> Vec<ExampleResult> {
+    pub(crate) fn try_examples(&self, p: &Package, code: &str, stop: Stop) -> Vec<Tried> {
         run_examples(
             p,
             code,
@@ -703,7 +705,7 @@ impl Core {
     }
 
     /// 换版本时沿用的设置。选定的文件夹要是现在读不了或换了位置，就让用户重选。
-    fn carried(
+    pub(crate) fn carried(
         &self,
         new: &Manifest,
         old: Option<&Config>,

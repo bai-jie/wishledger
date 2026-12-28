@@ -23,7 +23,7 @@ use crate::{
     core::{Core, LoadedApp},
     ledger::{NewRecord, RecordType, append},
     manifest::Provided,
-    sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE},
+    sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, StoppedBy},
     text::clip,
     types::{ErrorCode, Message, Preview, Reply, RequestError, RequestResult, Resource},
 };
@@ -89,14 +89,14 @@ impl Host for Run {
         let n = self.requests.fetch_add(1, Ordering::Relaxed);
         if n >= self.core.limits().requests {
             let r = format!("请求超过 {} 个，已中止", self.core.limits().requests);
-            self.budget.abort(&r);
+            self.budget.abort(StoppedBy::Limit, &r);
             return Reply::Error(RequestError::new(ErrorCode::LimitExceeded, r));
         }
         if capability == "event.emit" {
             let max = self.core.limits().events;
             if self.events.fetch_add(1, Ordering::Relaxed) >= max {
                 let r = format!("发出的事件超过 {max} 个，已中止");
-                self.budget.abort(&r);
+                self.budget.abort(StoppedBy::Limit, &r);
                 return Reply::Error(RequestError::new(ErrorCode::LimitExceeded, r));
             }
         }
@@ -172,7 +172,7 @@ impl Core {
             > most
         {
             let r = format!("写进账本的内容超过 {} MB，已中止", most >> 20);
-            run.budget.abort(&r);
+            run.budget.abort(StoppedBy::Limit, &r);
             return Err(too_much(r));
         }
         // 先看格式：不合格的反正不会执行，只记摘要
@@ -250,7 +250,8 @@ impl Core {
 
     /// 账本写不进去：不能继续运行。
     fn stop(&self, run: &Run, e: rusqlite::Error) -> RequestError {
-        run.budget.abort(format!("账本出错，已中止：{e}"));
+        let reason = format!("账本出错，已中止：{e}");
+        run.budget.abort(StoppedBy::System, reason);
         internal(e)
     }
 

@@ -33,6 +33,9 @@ export function lastFailure(f, id, app) {
     : h("div", {}, u(f.reason), f.advice && u(f.advice), " ", place(f.go, app), " ", see);
 }
 
+/** 做完了的，说的是其中一个没做成的请求，不是运行失败了。 */
+const title = (failed, f) => !failed ? "有请求没有做成" : f.code ? "多半是代码的错" : "多半不是代码的错";
+
 const outcomes = {
   working: "正在修", question: "等你回答", impossible: "模型说改代码修不了", failed: "没有修成", cancelled: "取消了",
 };
@@ -44,11 +47,12 @@ export function fixing(d) {
   const { entry: e, failure: f, fixes = [] } = d;
   if (e.erased || e.in_progress) return null;
   const can = ["run", "preview", "plan"].includes(e.kind);
+  const failed = !!e.error;
   return [
-    f && h("div", { class: "why" }, h("strong", {}, f.code ? "多半是代码的错" : "多半不是代码的错"), why(f, e.app_id),
-      can && h("p", {}, f.code ? h("a", { class: "button", href: link(e.run_id) }, "让模型修")
+    f && h("div", { class: "why" }, h("strong", {}, title(failed, f)), why(f, e.app_id),
+      can && failed && h("p", {}, f.code ? h("a", { class: "button", href: link(e.run_id) }, "让模型修")
         : h("a", { href: link(e.run_id) }, "还是想让模型改代码"))),
-    !f && can && h("p", {}, h("a", { href: link(e.run_id) }, "结果不对？告诉模型哪里不对")),
+    !failed && can && h("p", {}, h("a", { href: link(e.run_id) }, "结果不对？告诉模型哪里不对")),
     fixes.length > 0 && h("div", {}, h("p", {}, "为这次运行让模型修过："), tried(fixes)),
   ];
 }
@@ -68,9 +72,9 @@ export async function one(root, { id }) {
     const open = !c.blocked && (!f || f.code);
     fill(root,
       h("a", { class: "back", href: runLink(c.run) }, "回到这次运行"),
-      h("h1", {}, f ? "让模型修：" : "这里不对：", named(c.app_name, c.app)),
+      h("h1", {}, c.failed ? "让模型修：" : "结果不对：", named(c.app_name, c.app)),
       news,
-      f && h("section", { class: "why" }, h("h2", {}, f.code ? "多半是代码的错" : "多半不是代码的错"), why(f, c.app),
+      f && h("section", { class: "why" }, h("h2", {}, title(c.failed, f)), why(f, c.app),
         h("p", { class: "hint" }, "这是按记录推测的，可能不准。")),
       c.blocked && h("div", { class: "risk" }, h("strong", {}, "现在不能修"), h("p", {}, u(c.blocked)),
         h("p", {}, h("a", { href: `#/app/${encodeURIComponent(c.app)}` }, "去应用页"), " ",
@@ -95,7 +99,7 @@ export async function one(root, { id }) {
     };
     count();
     const begin = async () => {
-      if (!c.failure && !text.value.trim()) {
+      if (!c.failed && !text.value.trim()) {
         text.focus();
         toast("先写下哪里不对");
         return;
@@ -114,7 +118,7 @@ export async function one(root, { id }) {
       }
     };
     return h("form", { class: "fix-form", onsubmit: (e) => e.preventDefault() },
-      c.failure ? field("你的说明（可以不填）", text, "比如它本来应该怎么做。不要写密码。")
+      c.failed ? field("你的说明（可以不填）", text, "比如它本来应该怎么做。不要写密码。")
         : field("哪里不对？", text, "写清楚它做了什么、本来应该怎样。不要写密码。"),
       h("section", { "aria-labelledby": "sends" }, h("h2", { id: "sends" }, "会发出去的"),
         h("p", {}, "下面这些会", u(c.who), "。"),
@@ -170,14 +174,17 @@ export function fixResult(r) {
   const f = r.fix;
   if (!f) return null;
   return [
-    f.wider.length > 0 && h("div", { class: "risk", role: "note" }, h("strong", {}, "它多要了权限，看看是不是真的需要"),
+    f.wider.length > 0 && h("div", { class: "risk", role: "note" }, h("strong", {}, f.wider_than
+      ? `比正在用的版本 ${f.wider_than} 多要了这些，看看是不是真的需要` : "它还没有启用过，这些都要你同意才能做"),
       ul(f.wider.map(permission)), h("p", {}, "出错信息和网页里可能有人故意写话骗模型。看不出为什么需要，就不要同意。")),
     f.proof.length > 0
       ? h("div", { class: "changes" }, h("strong", {}, "怎样知道修好了"),
-        h("p", {}, "这些新例子重现了失败：旧代码通不过，新代码通过。真实的情况还要看预演。"),
+        h("p", {}, f.failed ? "这些新例子重现了失败：旧代码以同样的错误失败，新代码通过。"
+          : "这些新例子旧代码通不过，新代码通过。是不是你要的样子，看看例子。", "真实的情况还要看预演。"),
         f.proof.map((p) => h("details", {}, h("summary", {}, u(p.name)), h("p", {}, "旧代码跑它时："), block(p.problems.join("\n"), { max: 20 }))))
-      : h("div", { class: "risk" }, h("strong", {}, "没有例子能证明修好了"),
-        h("p", {}, "模型说的原因：", u(f.no_example_reason ?? "没有说")), h("p", {}, "启用之后留意它下一次运行。")),
+      : h("div", { class: "risk" }, h("strong", {}, "通过了检查，没能证明修好了这次的问题"),
+        !f.no_example_reason && h("p", {}, "它加的例子没有重现这次的问题。"), h("p", {}, "启用之后留意它下一次运行。")),
+    f.no_example_reason && h("p", {}, "模型说为什么没有例子能证明：", u(f.no_example_reason)),
   ];
 }
 

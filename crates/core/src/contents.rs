@@ -1033,7 +1033,7 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
             "/allow_commands",
         ],
     ),
-    ("run_end", &["/status"]),
+    ("run_end", &["/status", "/stopped_by"]),
     // `capability` 见 `kept`
     (
         "request",

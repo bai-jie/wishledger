@@ -532,6 +532,9 @@ fn run_detail(d: &RunDetail) -> String {
     }
     if let Some(f) = &d.failure {
         let (app, run) = (d.entry.app_id.as_str(), d.entry.run_id);
+        if d.entry.error.is_none() {
+            out.push_str("\n有请求没有做成。");
+        }
         let _ = write!(out, "\n{}", fix::failure(f, app));
         if let (true, Some(run)) = (f.code, run) {
             let _ = write!(out, "\n让模型修：wishledger fix {run}");
@@ -736,29 +739,37 @@ pub fn wish(w: &Wish) -> String {
     clean(&out)
 }
 
-/// 凭什么说修好了，权限有没有变大。
+/// 凭什么说修好了，比正在用的版本多要了什么。
 fn fixed(f: &FixResult) -> String {
     let mut out = String::new();
+    let how = match f.failed {
+        true => "原来的代码以同样的错误失败",
+        false => "原来的代码通不过",
+    };
     for e in &f.proof {
-        let _ = write!(
-            out,
-            "\n修好的证明：例子“{}”，原来的代码跑不过，新代码通过。原来的代码：",
-            esc(&e.name)
-        );
+        let name = esc(&e.name);
+        let _ = write!(out, "\n例子“{name}”：{how}，新代码通过。原来的代码：");
         out += &e.problems.iter().map(|p| block(p)).collect::<String>();
     }
-    if let Some(r) = &f.no_example_reason {
-        let _ = write!(
-            out,
-            "\n注意，没有例子能证明修好了，要自己看看。模型说的原因：{}",
-            inline_or_block(r)
-        );
+    if f.proof.is_empty() {
+        out.push_str("\n注意，通过了检查，没能证明修好了这次的问题，要自己看看");
     }
-    if f.wider.is_empty() {
-        out.push_str("\n没有多要权限");
-    } else {
-        out.push_str("\n注意，比原来多要这些权限：");
-        out += &f.wider.iter().map(|p| block(p)).collect::<String>();
+    if let Some(r) = &f.no_example_reason {
+        let r = inline_or_block(r);
+        let _ = write!(out, "\n模型说为什么没有例子能证明：{r}");
+    }
+    let wider = f.wider.iter().map(|p| block(p)).collect::<String>();
+    match (f.wider_than, f.wider.is_empty()) {
+        (Some(v), true) => {
+            let _ = write!(out, "\n没有比正在用的版本 {v} 多要权限");
+        }
+        (Some(v), false) => {
+            let _ = write!(out, "\n注意，比正在用的版本 {v} 多要了这些：{wider}");
+        }
+        (None, true) => {}
+        (None, false) => {
+            let _ = write!(out, "\n它还没有启用过，这些都要你同意才能做：{wider}");
+        }
     }
     out
 }
