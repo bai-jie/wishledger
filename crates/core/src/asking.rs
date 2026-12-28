@@ -71,8 +71,8 @@ pub struct PendingApproval {
     pub expires: i64,
     /// 标识看到的这份内容，答复时要带上
     pub digest: String,
-    /// 由哪些应用一层层请求出来的
-    #[serde(skip)]
+    /// 由哪些应用一层层请求出来的：第一个是引起它的，后面是经过的。没有就是 `app` 自己要做的
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub askers: Vec<String>,
 }
 
@@ -177,7 +177,7 @@ fn about(q: &DecideRequest, touched: &[&ItemNow]) -> String {
     }
 }
 
-fn digest(p: &PendingApproval) -> String {
+pub(crate) fn digest(p: &PendingApproval) -> String {
     let v = json!([
         p.id,
         p.app,
@@ -189,7 +189,8 @@ fn digest(p: &PendingApproval) -> String {
         p.resources,
         p.command,
         p.truncated,
-        p.whole_run
+        p.whole_run,
+        p.askers
     ]);
     Sha256::digest(v.to_string().as_bytes())
         .iter()
@@ -378,8 +379,12 @@ impl Core {
         };
         p.digest = digest(&p);
         let title = format!("等你批准（{} 秒内）", limit.as_secs());
+        let by = match p.askers.first() {
+            Some(a) => format!("（由应用 {a} 引起）"),
+            None => String::new(),
+        };
         let body = format!(
-            "{}；查看和答复：wishledger ui 或 wishledger approvals",
+            "{}{by}；查看和答复：wishledger ui 或 wishledger approvals",
             clip(&p.summary, 200)
         );
         let mut s = self.approvals.state.lock().unwrap();

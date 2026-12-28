@@ -2052,6 +2052,16 @@ fn prompt_fences_untrusted_data() {
     };
     let p = crate::llm::prompt(&q, "标准", "abc").unwrap();
     assert_eq!(p.matches("</untrusted-abc>").count(), 1);
+    assert!(!p.contains("requested_by"));
+    // 别的应用引起的，也告诉模型是谁
+    let mut caused = q.clone();
+    caused.askers = vec![crate::approver::AskedBy {
+        app_id: "aa".into(),
+        app_version: 1,
+        capability: "x.do".into(),
+    }];
+    let p = crate::llm::prompt(&caused, "", "abc").unwrap();
+    assert!(p.contains("requested_by") && p.contains("\"x.do\""), "{p}");
     let mut long = q.clone();
     long.args = json!({"command": "x".repeat(100_000)});
     assert!(crate::llm::prompt(&long, "", "abc").is_none());

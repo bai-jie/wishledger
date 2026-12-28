@@ -811,6 +811,62 @@ fn allowing_the_whole_run_covers_only_this_item() {
     });
 }
 
+/// 别的应用引起的：写明是谁，“都允许”也只管它引起的。
+#[test]
+fn a_request_caused_by_another_app_says_so() {
+    let e = Env::with(can_answer);
+    for n in ["a", "b", "c"] {
+        e.file(n, n);
+    }
+    let provides = |id: &str| {
+        json!({id: {"actor": "main", "description": "移走",
+            "request": {"type": "object", "properties": {"n": {"type": "string"}},
+                "required": ["n"], "additionalProperties": false}, "reply": true}})
+    };
+    let m = json!({"provides": provides("bb.move"), "triggers": [],
+        "permissions": {"fs.move": ["~/Downloads"]}});
+    let code = "const { n } = (message as any).args;
+        await fs.move({ from: `~/Downloads/${n}`, to: `~/Downloads/${n}.done` }); return null;";
+    e.enable(package("bb", 1, m, &actor(code)));
+    let m = json!({"provides": provides("cc.move"), "triggers": [],
+        "permissions": {"bb.move": true}});
+    let code = "await request('bb.move', { n: (message as any).args.n }); return null;";
+    e.enable(package("cc", 1, m, &actor(code)));
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+        "permissions": {"bb.move": true, "cc.move": true}});
+    let code = "if ((message as any).source !== 'manual/main') return;
+        await request('bb.move', { n: 'a' });
+        await request('bb.move', { n: 'b' });
+        await request('cc.move', { n: 'c' });";
+    e.enable(package("aa", 1, m, &actor(code)));
+    choose(&e, "bb", MOVE, Choice::Ask);
+    std::thread::scope(|s| {
+        let t = s.spawn(|| e.trigger("aa"));
+        let p = wait_pending(&e);
+        assert_eq!((p.app.as_str(), &p.askers[..]), ("bb", &["aa".into()][..]));
+        // 是看过的内容的一部分，也会显示出来
+        assert!(serde_json::to_value(&p).unwrap()["askers"] == json!(["aa"]));
+        let mut other = p.clone();
+        other.askers.clear();
+        assert_ne!(crate::asking::digest(&other), p.digest);
+        assert_eq!(crate::asking::digest(&p), p.digest);
+        let from = &e.sys().waiting()[0].from;
+        assert!(
+            from.contains("（bb），由应用“") && from.contains("（aa）引起"),
+            "{from}"
+        );
+        e.run(whole_run(&p));
+        // b 不再问；经过 cc 的是另一回事，照样问
+        let p = wait_pending(&e);
+        assert!(p.summary.contains("Downloads/c"), "{}", p.summary);
+        assert_eq!(p.askers, ["aa", "cc"]);
+        assert!(e.dl("b.done").exists());
+        e.run(answer(&p, true));
+        assert!(t.join().unwrap().failure.is_none());
+    });
+    assert!(e.dl("c.done").exists());
+}
+
 /// 又多出一条要求询问的规则，说过的“都允许”不包括它。
 #[test]
 fn a_new_rule_asks_again_within_the_run() {

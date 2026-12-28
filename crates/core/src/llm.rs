@@ -131,7 +131,7 @@ impl LlmConfig {
 /// 提示词；内容太长时返回 None，宁可去问用户也不让模型只看一部分。
 pub fn prompt(q: &DecideRequest, note: &str, nonce: &str) -> Option<String> {
     // JSON 里的 < 都转义，内容就造不出结束标签
-    let data = json!({
+    let mut data = json!({
         "app": q.app_id,
         "capability": q.capability,
         "args": q.args,
@@ -140,6 +140,12 @@ pub fn prompt(q: &DecideRequest, note: &str, nonce: &str) -> Option<String> {
         "detail": q.preview.detail,
         "undoable": crate::capability::find(&q.capability).is_some_and(|c| c.undoable),
     });
+    // 不是它自己要做的：由哪些应用一层层请求出来，各请求了什么
+    if !q.askers.is_empty() {
+        data["requested_by"] = (q.askers.iter())
+            .map(|a| json!({"app": a.app_id, "capability": a.capability}))
+            .collect();
+    }
     let data = serde_json::to_string_pretty(&data)
         .ok()?
         .replace('<', "\\u003c");
