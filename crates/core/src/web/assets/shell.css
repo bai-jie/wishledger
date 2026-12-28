@@ -34,7 +34,6 @@ section > .heading + * { margin-top: -6px; }
 .ask-box input::-webkit-search-cancel-button { -webkit-appearance: none; }
 .found .rows { margin-top: 2px; }
 .found-wish .tile { color: var(--accent); background: var(--accent-soft); }
-.need .row-main > p { -webkit-line-clamp: 1; }
 .need .button { flex: none; font-size: var(--text-s); padding: 5px 14px; min-height: 32px !important; }
 .need.bad .tile:not([class*="hue-"]) { background: var(--bad-soft); color: var(--bad); }
 .needs details { margin-top: 2px; }
@@ -112,7 +111,8 @@ section > .heading + * { margin-top: -6px; }
   .connection.lost { color: var(--bad); }
   .connection.lost::before { background: var(--bad); }
   #offline { left: 224px; }
-  .page-apps, .page-open { max-width: 1240px; }
+  .page-apps { max-width: 1240px; }
+  .page-open { max-width: 940px; }
 }
 @media (min-width: 1160px) {
   /* 右边一栏：要处理的和刚发生的。没有就不留空 */
@@ -124,8 +124,8 @@ section > .heading + * { margin-top: -6px; }
   .page-apps:has(> .home-side:not(:empty)) > .home-head { grid-column: 1; }
   .home-side .need { flex-wrap: wrap; }
   .home-side .need .button { width: 100%; justify-content: center; margin-bottom: 6px; }
-  .app-rows { columns: 2; column-gap: 32px; }
-  .app-rows > li { break-inside: avoid; }
+  .app-rows { display: grid; grid-template-columns: 1fr 1fr; column-gap: 32px; }
+  .app-rows > li:nth-child(2) { border: 0; }
 }
 @media (max-width: 1159px) { .just-now { display: none; } }
 @media (max-width: 760px) {
@@ -135,7 +135,7 @@ section > .heading + * { margin-top: -6px; }
   #nav .icon { width: 22px; height: 22px; }
   #nav a[aria-current] { background: var(--sunken); }
   #nav .count { position: absolute; top: 2px; left: calc(50% + 5px); line-height: 1.5; box-shadow: 0 0 0 2px var(--surface); }
-  .brand, .connection, .nav-ask, .nav-pinned { display: none; }
+  .brand, .connection, #nav .nav-ask, .nav-pinned { display: none; }
   /* 打开应用时整个屏幕都给它；返回在左上角 */
   body[data-page="open"] #nav { display: none; }
   body[data-page="open"] .page { padding-bottom: calc(28px + env(safe-area-inset-bottom)); }

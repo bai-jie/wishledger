@@ -5,6 +5,7 @@
 
 import { run, status } from "/api.js";
 import { button, empty, exact, exactLines, field, fill, h, inlineOrBlock, message, named, u, verbatim } from "/dom.js";
+import { tile } from "/icons.js";
 import { contract } from "/permissions.js";
 import { appTitle, argument, asked, basis, capabilities, capability, time } from "/words.js";
 
@@ -19,7 +20,7 @@ export async function show(root, { id, shared }) {
     const now = await status().catch(() => null);
     if (now) shared.approvals = now.approvals;
   }
-  const names = new Map((await run("apps")).map((a) => [a.app, a.name]));
+  const apps = new Map((await run("apps")).map((a) => [a.app, a]));
   const cards = new Map();
   const box = h("div", { class: "cards" });
   const none = h("div", {});
@@ -47,7 +48,7 @@ export async function show(root, { id, shared }) {
     }
     for (const p of shared.approvals) {
       if (cards.has(key(p))) continue;
-      const c = card(p, names.get(p.app) ?? p.app, rearm);
+      const c = card(p, apps.get(p.app) ?? { name: p.app }, rearm);
       cards.set(key(p), c);
       box.append(c.element);
       moved = true;
@@ -100,7 +101,8 @@ const shown = ({ lines, special }) => [
   verbatim(lines),
 ];
 
-function card(p, name, rearm) {
+/** 先一句话说清要做什么，再列细节，最后是按钮。`app`：名称、图标和颜色。 */
+function card(p, app, rearm) {
   let over = false;
   let locked = true;
   let sending = false;
@@ -145,12 +147,12 @@ function card(p, name, rearm) {
 
   const c = p.command;
   const body = h("div", { class: "card-body" },
+    h("p", { class: "ask-summary" }, c ? `在你的电脑上执行 ${c.lines.length === 1 ? "这条命令" : `这 ${c.lines.length} 行命令`}` : exact(p.summary)),
     c ? [
-      h("h3", {}, `命令，共 ${c.lines.length} 行`), shown(c),
+      shown(c),
       facts([["执行目录", exact(c.dir)], c.dir !== c.workdir && ["能改的范围", exact(c.workdir)],
         ["最长", `${c.timeout_seconds} 秒`]]),
     ] : [
-      h("p", { class: "ask-summary" }, exact(p.summary)),
       facts(p.resources.map((r) => [r.kind === "secret" ? "带上密钥" : "实际位置", exact(r.value)])),
       p.detail ? [h("h3", {}, "改动"), diff(p.detail)]
         : [h("h3", {}, "请求的全部内容"), Object.entries(p.args ?? {}).map(([k, v]) =>
@@ -165,11 +167,12 @@ function card(p, name, rearm) {
     p.capability in capabilities && h("p", {}, button("看约定", () => contract([p.capability], p.app === "agent" ? null : p.app), { class: "link" })));
   const foot = h("div", { class: "card-foot" },
     p.truncated && h("p", { class: "warning" }, "内容太长，上面显示的不完整，所以不能批准，只能拒绝。"),
-    field("拒绝的理由（可以不填，会告诉对方）", note),
+    h("details", {}, h("summary", {}, "附上拒绝的理由"), field("会告诉对方；可以不填", note)),
     h("div", { class: "buttons decide" }, buttons));
   const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": title },
-    h("header", {}, h("h2", { id: title }, p.app === "agent" ? named(name, p.app) : appTitle(name, p.app), " 想要", u(capability(p.capability))),
-      h("span", { class: "meta" }, time(p.since), left)),
+    h("header", {}, tile(p.app === "agent" ? { icon: "terminal" } : app),
+      h("div", {}, h("h2", { id: title }, p.app === "agent" ? named(app.name, p.app) : appTitle(app.name, p.app), " 想要", u(capability(p.capability))),
+        h("span", { class: "meta" }, time(p.since), left))),
     body, foot, outcome);
 
   function finish(text) {

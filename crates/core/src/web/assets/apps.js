@@ -93,10 +93,11 @@ export async function one(root, { id }) {
       info.pending ? (review.one_step ? together(info, review, settings, look, asks(info, models).length > 0, redraw)
         : steps(info, review, settings, redraw))
         : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review, info, redraw), settingsForm(info, settings, redraw, false, review.one_step)],
-      versionList(info, versions, redraw),
+      h("details", { class: "inner", open: !!info.pending && !!info.active }, h("summary", {}, "版本和代码"),
+        h("p", { class: "hint" }, "应用 ID：", u(info.app, "id"), info.active && `，正在用版本 ${info.active.version}`),
+        versionList(info, versions, redraw),
+        source(info)),
       info.pending && h("p", {}, "看不懂代码？", h("a", { href: explain(id) }, "让模型用大白话解释它")),
-      source(info),
-      h("p", { class: "hint" }, "应用 ID：", u(info.app, "id"), info.active && `，正在用版本 ${info.active.version}`),
       data && leaving(info, data, () => forget(id), redraw));
   }
   await draw(true);

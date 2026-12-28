@@ -71,7 +71,7 @@ function entries(r, changed) {
     return h("li", { class: "permission" },
       h("div", {},
         h("p", {}, named(e), " ", e.added && tag(["新版本多要的", "new"])),
-        first && h("p", { class: "hint" }, u(e.about), " ", u(e.of.permission, "id"), " ",
+        first && h("p", { class: "hint" }, u(e.about), " ",
           e.contracts?.length > 0 && button("看约定", () => contract(e.contracts, r.app), { class: "link", "aria-label": `看约定：${e.title}` })),
         e.fixed && h("p", { class: "hint" }, "不能单独关：", u(e.fixed)),
         (e.stricter ?? []).map((s) => h("p", { class: "hint" }, s.rule ? h("a", { href: "#/rules" }, u(s.text)) : u(s.text))),
