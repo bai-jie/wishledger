@@ -647,7 +647,19 @@ fn one_missed_answer_ends_the_asking() {
     moves(&e, "mv", &["a", "b", "c", "d"]);
     choose(&e, "mv", MOVE, Choice::Ask);
     let start = std::time::Instant::now();
-    let d = e.trigger("mv");
+    // 桌面版看的列表里只出现过问了的那一个，过期就没了
+    let mut waited = vec![];
+    let d = std::thread::scope(|s| {
+        let t = s.spawn(|| e.trigger("mv"));
+        while !t.is_finished() {
+            waited.extend(e.sys().waiting().into_iter().map(|w| w.id));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        t.join().unwrap()
+    });
+    waited.dedup();
+    assert_eq!(waited, [d.operations[0].request_id]);
+    assert!(e.sys().waiting_ids().is_empty());
     assert!(start.elapsed() < Duration::from_secs(5), "每个都等了");
     assert_eq!(d.operations.len(), 4);
     for o in &d.operations {
@@ -700,6 +712,9 @@ fn allowing_the_whole_run_covers_only_this_item() {
         // b 不再问；in/c 还碰到另一条，照样问
         let p = wait_pending(&e);
         assert!(p.summary.contains("in/c"), "{}", p.summary);
+        // 桌面版看的列表里，放行了的不再出现
+        assert_eq!(e.sys().waiting_ids(), [p.id]);
+        assert_eq!(e.sys().waiting()[0].id, p.id);
         // 途中改成“不允许”，说过的就不算了
         deny(&e, "mv", MOVE);
         e.run(answer(&p, true));

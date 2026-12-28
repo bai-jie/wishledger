@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=wishledger
+Comment=用自然语言许愿生成应用，并看清它们做过什么
+Exec=wishledger-desktop
+Icon=wishledger-desktop
+Terminal=false
+Categories=Utility;
+StartupNotify=true

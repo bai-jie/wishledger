@@ -106,7 +106,7 @@ fn js(body: &'static str) -> (&'static str, &'static [u8]) {
     ("text/javascript; charset=utf-8", body.as_bytes())
 }
 
-/// 前端资源，全部内嵌。以后的外壳用同一套，只要换掉 `api.js` 里发命令的办法。
+/// 前端资源，全部内嵌。
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     macro_rules! file {
         ($name:literal) => {
@@ -348,7 +348,7 @@ fn body<T: DeserializeOwned>(r: &Request) -> CommandResult<T> {
 
 /// 连接的另一头是不是别的用户的程序。查不到时当作不是，还有登录把关。
 /// 源地址可以是 127.0.0.0/8 里的任何一个，浏览器总是用 127.0.0.1，别的都不要。
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn is_other_user(peer: SocketAddr, ours: SocketAddr) -> bool {
     let me = rustix::process::geteuid().as_raw();
     // 每行：序号 本端 对端 状态 队列 定时 重传 uid …；地址是 地址:端口，都是十六进制
@@ -373,7 +373,7 @@ fn is_other_user(peer: SocketAddr, ours: SocketAddr) -> bool {
         })
     })
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn is_other_user(_: SocketAddr, _: SocketAddr) -> bool {
     false
 }

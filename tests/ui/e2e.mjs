@@ -249,6 +249,15 @@ async function flow() {
   await shot("空");
   expectErrors = false;
 
+  step("账本还是空的时候，别处做的事也会马上出现");
+  await go("#/rules");
+  await page.waitForSelector("select[name=capability]");
+  await cli("rules", "add", "ask-user", "--capability", "notify");
+  await until("别处加的规则", () => page.$("li.rule"));
+  await cli("rules", "remove", "1");
+  await until("别处删的规则", async () => !(await page.$("li.rule")));
+  await go("#/apps");
+
   step("恶意网页：同一台电脑的另一个端口");
   await evilSite(origin);
   step("就算混进了脚本：发不出去，也写不进页面");
@@ -591,6 +600,39 @@ async function flow() {
   await shot("时间线");
 
   step("断开：暂时没有响应会自己恢复");
+  await go("#/approvals/99999");
+  await see("你要看的那个请求已经答复过");
+  const [left] = JSON.parse(await cli("--json", "approvals")).data;
+  await go(`#/approvals/${left.id}`);
+  await until("移到那张卡片", () => page.evaluate(() => document.activeElement.matches(".card")));
+  assert.ok(await page.$eval(".approve", (e) => e.disabled), "移过去时也不能马上点");
+  await unseen("你要看的那个请求");
+  // 从通知点开得很快，页面手里的列表还是旧的：先问一次；真的晚到了，来了再移过去
+  await page.evaluate((id) => {
+    const real = window.fetch;
+    window.late = 1;
+    window.fetch = async (url, o) => {
+      const r = await real(url, o);
+      if (url !== "/api/status" || !window.late) return r;
+      const s = await r.json();
+      s.approvals = s.approvals.filter((a) => a.id !== id);
+      return Response.json(s);
+    };
+  }, left.id);
+  await go("#/timeline");
+  await until("旧的列表", async () => !(await page.title()).includes("待批准"));
+  await page.evaluate(() => { window.late = 0; });
+  await page.evaluate((id) => { location.hash = `#/approvals/${id}`; }, left.id);
+  await until("直接移到那张卡片", () => page.evaluate(() => document.activeElement.matches(".card")));
+  await unseen("你要看的那个请求");
+  await page.evaluate(() => { window.late = 1; });
+  await go("#/timeline");
+  await until("旧的列表", async () => !(await page.title()).includes("待批准"));
+  await go(`#/approvals/${left.id}`);
+  await see("你要看的那个请求已经答复过");
+  await page.evaluate(() => { window.late = 0; });
+  await until("晚到的也移过去", () => page.evaluate(() => document.activeElement.matches(".card")));
+  await unseen("你要看的那个请求");
   expectErrors = true;
   await go("#/approvals");
   await until("卡片", () => page.$(".card"));
@@ -617,6 +659,10 @@ async function flow() {
   await host.terminate();
   await until("断开提示", () => page.$("#offline"), 20000);
   await host.serve();
+  // 桌面版：登录后直接去原来那一页
+  await page.goto(`${await host.url()}/rules`);
+  await page.waitForSelector("li.rule");
+  assert.ok(page.url().endsWith("/#/rules"));
   await open();
   await see("喝水提醒");
   await until("没有断开提示", async () => !(await page.$("#offline")));

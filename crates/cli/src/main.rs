@@ -2,10 +2,12 @@
 
 mod agent;
 mod contents;
+mod desktop;
 mod explain;
 mod fix;
 mod models;
 mod permissions;
+mod places;
 mod prompt;
 mod proxy;
 mod show;
@@ -229,6 +231,9 @@ enum Sub {
     Mcp(agent::McpArgs),
     /// 常驻：按时运行应用，并为其他命令服务
     Serve,
+    /// 桌面版运行它，不是给人用的
+    #[command(name = "__desktop", hide = true)]
+    Desktop,
 }
 
 #[derive(Subcommand)]
@@ -277,14 +282,6 @@ enum RuleAction {
     },
 }
 
-fn default_data_dir(home: &std::path::Path) -> PathBuf {
-    if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/wishledger")
-    } else {
-        home.join(".local/share/wishledger")
-    }
-}
-
 fn print_notification(n: &Notification) -> bool {
     let line = format!(
         "[通知] {}：{}：{}",
@@ -296,17 +293,7 @@ fn print_notification(n: &Notification) -> bool {
 }
 
 fn options(args: &Args) -> Result<SystemOptions, String> {
-    let home = match &args.home {
-        Some(h) => std::path::absolute(h).map_err(|e| e.to_string())?,
-        None => std::env::home_dir().ok_or("不知道个人文件夹在哪，请用 --home 指定")?,
-    };
-    if !home.is_dir() {
-        return Err(format!("home {} 不是目录", home.display()));
-    }
-    let data = match &args.data_dir {
-        Some(d) => std::path::absolute(d).map_err(|e| e.to_string())?,
-        None => default_data_dir(&home),
-    };
+    let (data, home) = places::places(args.data_dir.as_deref(), args.home.as_deref())?;
     let mut o = SystemOptions::new(data, home);
     o.notifier = Arc::new(print_notification);
     o.can_answer = std::io::stdin().is_terminal();
@@ -621,6 +608,7 @@ fn run(args: Args) -> Result<(), String> {
     let o = options(&args)?;
     let args = match args.command {
         Sub::Serve => return serve(o, None),
+        Sub::Desktop => return desktop::run(o),
         Sub::Ui { no_open } => return serve(o, Some(no_open)),
         Sub::Agent(a) => return agent::run(o, a),
         Sub::Mcp(a) => return agent::mcp(o, a),
@@ -637,7 +625,12 @@ fn run(args: Args) -> Result<(), String> {
     // 只显示名字里有它的模型
     let mut find = None;
     let command = match args.command {
-        Sub::Serve | Sub::Ui { .. } | Sub::Agent(_) | Sub::Mcp(_) | Sub::Licenses => unreachable!(),
+        Sub::Serve
+        | Sub::Ui { .. }
+        | Sub::Desktop
+        | Sub::Agent(_)
+        | Sub::Mcp(_)
+        | Sub::Licenses => unreachable!(),
         Sub::Wish(a) => return wish::run(&c, a, args.json),
         Sub::Fix(a) => return fix::run(&c, a, args.json),
         Sub::Changes { app, from, to } => Command::VersionChanges { app, from, to },

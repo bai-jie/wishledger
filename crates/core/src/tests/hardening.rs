@@ -163,7 +163,7 @@ fn pure_compute_filter_blocks_everything_else() {
         assert_eq!(o.status.code(), Some(77), "{o:?}");
         return;
     }
-    crate::os_sandbox::linux::seccomp_pure_compute().unwrap();
+    crate::os_sandbox::seccomp::seccomp_pure_compute().unwrap();
     // SAFETY: 都是普通的系统调用，指针指向常量；最后立即退出
     unsafe {
         let path = c"/etc/passwd".as_ptr();

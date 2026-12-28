@@ -385,7 +385,8 @@ impl Core {
         let mut s = self.approvals.state.lock().unwrap();
         s.pending.insert(a.request_id, (p, None));
         drop(s);
-        self.notify(&q.app_id, &title, &body);
+        // 桌面版自己看待批准列表，通知里不带内容
+        self.notify_here(&q.app_id, &title, &body);
         let until = Instant::now() + limit;
         let mut s = self.approvals.state.lock().unwrap();
         loop {
@@ -434,6 +435,13 @@ impl Core {
             .filter(|(_, answer)| answer.is_none())
             .map(|(p, _)| p.clone())
             .collect()
+    }
+
+    /// 正在等的请求的编号。
+    pub(crate) fn waiting_ids(&self) -> Vec<i64> {
+        let s = self.approvals.state.lock().unwrap();
+        let waiting = s.pending.iter().filter(|(_, (_, answer))| answer.is_none());
+        waiting.map(|(id, _)| *id).collect()
     }
 
     /// 用户的答复。必须对应看过的那份请求，而且只能答复一次。

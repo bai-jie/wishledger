@@ -138,7 +138,7 @@ type RlimitKind = libc::c_int;
 const EXTRA_MEMORY: usize = 160 << 20;
 
 /// 之后只能收发 0 号 fd、用有限的内存和 CPU。做不到就不执行。
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn lock_down(s: &Job) -> Result<(), String> {
     // SAFETY: 没有指针参数
     unsafe {
@@ -159,11 +159,11 @@ fn lock_down(s: &Job) -> Result<(), String> {
     rlimit(libc::RLIMIT_CPU, s.cpu_seconds)?;
     crate::core_dump::forbid()?;
     rlimit(libc::RLIMIT_FSIZE, 0)?;
-    crate::os_sandbox::linux::seccomp_pure_compute()
+    crate::os_sandbox::seccomp::seccomp_pure_compute()
 }
 
 /// 没有和 seccomp 对应的办法，只尽力限制。应用的代码主要靠 WASM 隔离（engine.rs）。
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn lock_down(s: &Job) -> Result<(), String> {
     rlimit(libc::RLIMIT_CPU as _, s.cpu_seconds)?;
     let _ = rlimit(libc::RLIMIT_AS as _, 4 << 30);

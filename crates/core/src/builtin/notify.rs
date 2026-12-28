@@ -32,7 +32,7 @@ impl BuiltinActor for NotifyActor {
         _approved: &Preview,
     ) -> RequestResult {
         let a: NotifyArgs = parse(args)?;
-        let delivered = cx.core.notify(cx.app_id, &a.title, &a.body);
+        let delivered = cx.core.notify(cx.app_id, &a.title, &a.body, "");
         Ok(to_value(&NotifyReply { delivered }))
     }
 }
