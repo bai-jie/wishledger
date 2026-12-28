@@ -458,7 +458,7 @@ impl Core {
 
     /// 登记一次提问，占掉一次次数；24 小时内用得太多就不登记，返回原因。
     /// 检查和登记在一个事务里，同时问几次也不会一起越过上限。花费要问完才知道，
-    /// 进行中的按估算的算：和这个模型平时一次花的、按单价算的相比，取大的。
+    /// 进行中的按估算的算：这个模型平时一次花多少（至少是发出去的那部分），没问过的按单价算。
     fn start_call(
         &self,
         id: &str,
@@ -467,8 +467,8 @@ impl Core {
         s: &ModelService,
         pricing: &Pricing,
     ) -> RequestResult<i64> {
-        let by_price = pricing.cost(None, expected_input(c, q), EXPECTED_OUTPUT);
-        let by_price = by_price.map_or(0.0, |c| c.amount);
+        let input = expected_input(c, q);
+        let by_price = |output| pricing.cost(None, input, output).map_or(0.0, |c| c.amount);
         let now = self.now();
         let r = self.store.tx(|tx| {
             tx.execute("DELETE FROM model_calls WHERE time < ?1", [now - 90 * DAY])?;
@@ -481,12 +481,12 @@ impl Core {
             )?;
             // 改过单位的话，以前按别的单位花的不算
             let known = (u.costs.iter().find(|c| c.unit == s.unit)).map_or(0.0, |c| c.amount);
-            let spent = known + running;
-            let m = if spent >= s.daily_cost {
-                let also = if running > 0.0 { "（含正在问的估算）" } else { "" };
-                format!("24 小时内已经花了约 {spent:.2} {}{also}，到了上限", s.unit)
+            let m = if known >= s.daily_cost {
+                format!("24 小时内已经花了约 {known:.2} {}，到了上限；", s.unit)
+            } else if known + running >= s.daily_cost {
+                "正在问的几次答完后，24 小时内的花费可能就到上限了；等它们答完再试，也".into()
             } else if u.calls >= s.daily_calls {
-                format!("24 小时内已经请求了 {} 次，到了上限", u.calls)
+                format!("24 小时内已经请求了 {} 次，到了上限；", u.calls)
             } else {
                 let usual: Option<f64> = tx
                     .query_row(
@@ -497,17 +497,21 @@ impl Core {
                     )
                     .optional()?
                     .flatten();
+                let expected = match usual {
+                    Some(usual) => usual.max(by_price(0)),
+                    None => by_price(EXPECTED_OUTPUT),
+                };
                 tx.execute(
                     "INSERT INTO model_calls(time, use, service, config, model, input, output, unit, estimated, partial, ms, failed, running, expected)
                      VALUES(?1, ?2, ?3, ?4, ?5, 0, 0, ?6, 0, 0, 0, 0, 1, ?7)",
-                    params![now, q.what, c.service, id, c.model, s.unit, usual.unwrap_or(0.0).max(by_price)],
+                    params![now, q.what, c.service, id, c.model, s.unit, expected],
                 )?;
                 return Ok(Ok(tx.last_insert_rowid()));
             };
             Ok(Err(m))
         });
         r.map_err(RequestError::failed)?.map_err(|m| {
-            let m = format!("模型服务“{}”{m}；可以在模型服务的设置里调高", s.title);
+            let m = format!("模型服务“{}”{m}可以在模型服务的设置里调高", s.title);
             fail(ErrorCode::LimitExceeded, m)
         })
     }

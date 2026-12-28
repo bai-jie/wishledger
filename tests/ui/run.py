@@ -93,6 +93,7 @@ KEY = "sk-ui-test-0123456789"
 
 class Model(http.server.BaseHTTPRequestHandler):
     """假的模型服务：回答里说出用的是哪个模型和思考强度。"""
+    slow = threading.Event()
 
     def reply(self, status, v):
         b = json.dumps(v).encode()
@@ -118,9 +119,9 @@ class Model(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.allowed():
-            # 慢的一套：看别的先到时怎样
+            # 慢的一套：等测试放行，看别的先到时怎样
             if q.get("temperature") == 1.5:
-                time.sleep(6)
+                self.slow.wait(60)
             text = f"我是 {q['model']}，强度 {q.get('reasoning_effort', '没说')}<b>粗</b>"
             usage = {"prompt_tokens": 100, "completion_tokens": 10}
             # 有的服务不报告花费
@@ -217,6 +218,9 @@ class Host:
         self.models = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
         threading.Thread(target=self.models.serve_forever, daemon=True).start()
         return f"http://127.0.0.1:{self.models.server_port}/v1"
+
+    def slow_model_answers(self):
+        Model.slow.set()
 
     def wish_command(self):
         """许愿改用假的外部命令。"""

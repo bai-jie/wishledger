@@ -722,6 +722,7 @@ async function trying() {
   assert.ok(await (await find("发出去试试", first)).evaluate((e) => e.disabled), "还在等就能再发");
   assert.equal(await page.$eval(`${two} input[name=trial-temperature]`, (e) => e.value), "1.5");
   await shot("时间线-边等边换", { only: ["", "-手机"] });
+  await host.slow_model_answers();
   await see("强度 none");
   await see("都有结果了");
   assert.equal((await page.$$(`${first} .answer`)).length, 3);

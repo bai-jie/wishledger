@@ -1054,4 +1054,13 @@ fn asking_at_once_stays_within_the_limits() {
     e.run(set_price(&service, "fast", Some((1.0, 20.0))));
     limit(&f, &e, 1000, 0.03);
     assert_eq!(ask(&f, &e, &c, 8), 2);
+    // 问过的按平时花的算：单价填得再高，也不会一次就把别的都拦下
+    let (f, e) = (Fake::new(), Env::new());
+    let c = f.add(&e);
+    let service = info(&e).services[0].id.clone();
+    e.run(set_price(&service, "fast", Some((1.0, 900_000.0))));
+    f.says("好");
+    assert_eq!(ask(&f, &e, &c, 1), 1);
+    limit(&f, &e, 1000, 1.0);
+    assert_eq!(ask(&f, &e, &c, 4), 4);
 }
