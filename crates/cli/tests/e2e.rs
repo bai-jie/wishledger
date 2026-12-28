@@ -1795,6 +1795,10 @@ fn the_phone_app_hears_when_the_next_timer_is() {
     e.ok(&["confirm", &plan["id"].to_string()]);
     let next = e.json(&["apps"])[0]["next_run"].clone();
     assert!(next.is_i64(), "{next}");
-    let p = Phone::start(&e, true);
-    p.0.wait("/state", |s| s["busy"] == false && s["next"] == next);
+    let mut p = Phone::start(&e, true);
+    let told = |s: &Value| s["busy"] == false && s["next"] == next;
+    p.0.wait("/state", told);
+    // 没有变化也再说一遍：手机改了时间后外壳要等它重新算
+    p.say(json!({"now": {"files": true, "looking": false}}));
+    p.0.wait("/state", told);
 }

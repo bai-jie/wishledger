@@ -213,14 +213,22 @@ fn say(mut stream: &UnixStream, answer: &Answer) -> io::Result<()> {
 
 /// 一直发到对方断开，或系统退出。
 fn send_news(system: &System, stream: &UnixStream) -> io::Result<()> {
-    tell_news(system, |n| say(stream, &Answer::News(n)))
+    tell_news(
+        system,
+        || system.is_closing(),
+        |n| say(stream, &Answer::News(n)),
+    )
 }
 
-/// 把消息逐条交给 `tell`，直到它出错，或系统退出。
-pub fn tell_news(system: &System, mut tell: impl FnMut(News) -> io::Result<()>) -> io::Result<()> {
+/// 把消息逐条交给 `tell`，直到它出错，或 `over`；那时已经在排队的通知仍会交出去。
+pub fn tell_news(
+    system: &System,
+    over: impl Fn() -> bool,
+    mut tell: impl FnMut(News) -> io::Result<()>,
+) -> io::Result<()> {
     let notices = system.listen();
     let mut told: Option<(Vec<i64>, Instant)> = None;
-    while !system.is_closing() {
+    while !over() {
         let ids = system.waiting_ids();
         if told
             .as_ref()
@@ -233,7 +241,7 @@ pub fn tell_news(system: &System, mut tell: impl FnMut(News) -> io::Result<()>) 
             tell(News::Notice(n))?;
         }
     }
-    Ok(())
+    notices.try_iter().try_for_each(|n| tell(News::Notice(n)))
 }
 
 fn start(data_dir: &Path, home: &Path, ask: Ask) -> io::Result<UnixStream> {

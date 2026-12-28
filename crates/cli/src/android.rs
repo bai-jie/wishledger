@@ -72,7 +72,7 @@ enum Say<'a> {
     Close {
         key: String,
     },
-    /// 有没有在做的，和下一次定时（毫秒时间戳）。有变化就说；说之前到点的都已经开始了
+    /// 有没有在做的，和下一次定时（毫秒时间戳）。有变化、外壳又说了 `now` 就说；说之前到点的都已经开始了
     State {
         busy: bool,
         next: Option<i64>,
@@ -91,10 +91,15 @@ fn say(s: &Say) -> std::io::Result<()> {
 static STOP: AtomicBool = AtomicBool::new(false);
 static FILES: AtomicBool = AtomicBool::new(false);
 static LOOKING: AtomicBool = AtomicBool::new(false);
+/// 外壳又说了手机上怎样：可能改了时间或时区，重新算下一次，再说一遍。
+static AGAIN: AtomicBool = AtomicBool::new(false);
+/// 收尾的运行也做完了，不会再有通知。
+static OVER: AtomicBool = AtomicBool::new(false);
 
 fn now(n: Now) {
     FILES.store(n.files, Ordering::Relaxed);
     LOOKING.store(n.looking, Ordering::Relaxed);
+    AGAIN.store(true, Ordering::Relaxed);
 }
 
 /// 没有权限时系统不报错，只让文件夹看起来是空的。
@@ -145,9 +150,10 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
         STOP.store(true, Ordering::Relaxed);
     });
     let s = system.clone();
-    std::thread::spawn(move || {
+    let news = std::thread::spawn(move || {
         let mut notices = Notices::default();
-        let _ = tell_news(&s, |n| {
+        let over = || OVER.load(Ordering::Relaxed);
+        let _ = tell_news(&s, over, |n| {
             let all = match n {
                 News::Waiting(w) => notices.waiting(&w, LOOKING.load(Ordering::Relaxed)),
                 News::Notice(n) => notices.notice(n, Instant::now()).into_iter().collect(),
@@ -160,6 +166,8 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
     let _ = say(&Say::Ready {});
     keep_time(&system);
     system.shut_down();
+    OVER.store(true, Ordering::Relaxed);
+    let _ = news.join();
     Ok(())
 }
 
@@ -169,6 +177,9 @@ fn keep_time(system: &System) {
     // 算下一次要查全部应用，账本没有新记录时不变；换了时区会变，隔一会儿也算一次
     let mut next: Option<(i64, Instant, Option<i64>)> = None;
     while !STOP.load(Ordering::Relaxed) {
+        if AGAIN.swap(false, Ordering::Relaxed) {
+            (told, next) = (None, None);
+        }
         if let Err(e) = system.tick() {
             eprintln!("定时出错：{e}");
         }
