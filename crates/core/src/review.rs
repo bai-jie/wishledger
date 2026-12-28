@@ -19,7 +19,7 @@ use crate::{
         Config, IfMissed, ItemNow, Package, PermissionSpec, SECRET, Scope, ScopeItem, Trigger,
     },
     secrets::SecretSpec,
-    switches::{ClosedRisk, Look, PermissionEntry, choices_of, lost, with_choices},
+    switches::{ClosedRisk, Look, PermissionEntry, choices_of, mismatches, with_choices},
 };
 
 /// 一个版本（代入设置后）能做什么。`digest` 标识这份内容，确认时要带上它，
@@ -607,18 +607,11 @@ impl Core {
             (a.manifest.provides).retain(|k, _| !old.manifest.provides.contains_key(k));
             (a.manifest.llm_uses).retain(|k, u| uses.get(k) != Some(u));
         }
-        // 以前收紧过的换了写法，就变回“允许”了
+        // 以前收紧过的换了写法、换了地方，就变回“允许”了
         let rules = list_rules(&self.store).map_err(db)?;
-        let (now, before) = (
-            new.manifest.items(settings),
-            (old.as_ref()).map(|o| o.manifest.items(&o.config.settings)),
-        );
-        let has = |all: &[ItemNow], of| all.iter().any(|i| i.of == of);
-        let lost: Vec<_> = (choices_of(&rules, app).into_iter())
-            .filter(|(of, _)| !has(&now, of.clone()))
-            .filter(|(of, _)| before.as_ref().is_none_or(|b| has(b, of.clone())))
-            .map(|(of, c)| lost(&of, c))
-            .collect();
+        let before = (old.as_ref()).map(|o| o.manifest.items(&o.config.settings));
+        let now = new.manifest.items(settings);
+        let lost = mismatches(&choices_of(&rules, app), before.as_deref(), &now);
         let secrets = self.secret_specs().map_err(db)?;
         let (mut out, _, provides) = lines(&a, self.home(), &secrets);
         out.extend(later);
@@ -688,8 +681,15 @@ impl Core {
         });
         let waiting =
             (row.pending.as_ref()).and_then(|p| self.load_with(app, &p.config, true).ok());
+        let versions: Vec<_> = [row.active.as_ref(), row.pending.as_ref().map(|p| &p.config)]
+            .into_iter()
+            .flatten()
+            .filter_map(|c| self.load_with(app, c, true).ok())
+            .map(|a| a.manifest.items(&a.config.settings))
+            .collect();
         let look = Look {
             core: self,
+            versions: &versions,
             app: &a,
             others: &others,
             active: active.as_deref(),

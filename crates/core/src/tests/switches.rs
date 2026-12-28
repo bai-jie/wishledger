@@ -236,11 +236,18 @@ fn a_waiting_approval_does_not_get_around_it() {
         let t = s.spawn(|| e.trigger("mv"));
         let p = wait_pending(&e);
         assert!(p.basis.contains("每次问我"), "{}", p.basis);
+        // 不用答复就结束；赶在结束之前批准的不算
+        let start = std::time::Instant::now();
         deny(&e, "mv", MOVE);
-        e.run(answer(&p, true));
+        let x = e.fail(answer(&p, true));
+        assert_eq!(x.code, CommandErrorCode::Stale);
         let d = t.join().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(pending(&e).is_empty());
         denied_by_switch(&d.operations[0]);
-        assert_eq!(d.operations[0].asked[0].answer, Answer::Allow);
+        let asked = &d.operations[0].asked[0];
+        assert_eq!(asked.answer, Answer::NoAnswer);
+        assert!(asked.reason.contains("改成了不允许"), "{asked:?}");
         let f = d.failure.unwrap();
         assert_eq!(f.go, Some(Place::Permissions("mv".into())), "{f:?}");
         assert!(f.reason.contains("不允许"), "{f:?}");
@@ -309,7 +316,7 @@ fn another_app_does_not_get_around_it() {
         let p = wait_pending(&e);
         assert_eq!(p.app, "bb");
         deny(&e, "aa", "bb.move");
-        e.run(answer(&p, true));
+        e.fail(answer(&p, true));
         let d = t.join().unwrap();
         let o = d.operations.iter().find(|o| o.app_id == "bb").unwrap();
         denied_by_switch(o);
@@ -949,7 +956,7 @@ fn allowing_the_whole_run_covers_only_this_item() {
         assert_eq!(e.sys().waiting()[0].id, p.id);
         // 途中改成“不允许”，说过的就不算了
         deny(&e, "mv", MOVE);
-        e.run(answer(&p, true));
+        e.fail(answer(&p, true));
         let d = t.join().unwrap();
         let ok: Vec<_> = (d.operations.iter())
             .map(|o| o.status == OperationStatus::Succeeded)
@@ -1188,6 +1195,8 @@ fn builtin_contracts_come_from_the_definitions() {
     let m = json!({"llm_uses": {"x": {"title": "用"}}});
     e.install(package("notes", 1, m, &actor("")));
     assert!(content(Some("notes")).contains("不记账"));
+    // 没说是哪个应用：不能说成一律不记账
+    assert!(content(None).contains("看每个应用的记录开关"));
     e.run(Command::SetRecordInput {
         app: Some("notes".into()),
         on: true,
@@ -1198,4 +1207,198 @@ fn builtin_contracts_come_from_the_definitions() {
         app: None,
     });
     assert_eq!(x.code, CommandErrorCode::NotFound);
+}
+
+/// 收紧的那一条换了地方，总的范围没变：原来的地方变回了“允许”，要重新看。
+#[test]
+fn moving_a_tightened_item_is_shown_even_if_the_scope_is_the_same() {
+    let e = Env::new();
+    for d in ["A", "B"] {
+        fs::create_dir(e.dl(d)).unwrap();
+    }
+    let m = json!({
+        "settings": {"f": {"title": "哪里", "type": "folder", "required": true, "default": "~/Downloads/A"}},
+        "permissions": {"fs.move": ["~/Downloads/A", "~/Downloads/B", {"setting": "f"}]}
+    });
+    e.enable(package("mv", 1, m, &actor("")));
+    deny(&e, "mv", "fs.move:@f");
+    assert!(!e.permissions("mv").needs_confirmation);
+    e.run(Command::SetSettings {
+        app: "mv".into(),
+        values: [("f".to_string(), "~/Downloads/B".to_string())].into(),
+    });
+    let r = e.permissions("mv");
+    assert!(r.needs_confirmation);
+    let text = &r.unmatched[0];
+    assert!(
+        text.contains("Downloads/A") && text.contains("Downloads/B"),
+        "{text}"
+    );
+    assert!(r.changes.is_empty(), "{:?}", r.changes);
+    assert_eq!(e.app("mv").next_step, Some(NextStep::ConfirmPermissions));
+
+    // 两个版本里管的地方不一样：两处都给人看，标识也都算
+    let seen = |active| entry_in(&e, "mv", "fs.move:@f", active).unwrap();
+    let (new, old) = (seen(false), seen(true));
+    assert!(new.other_scope.as_ref().unwrap().contains("Downloads/A"));
+    assert!(old.other_scope.as_ref().unwrap().contains("Downloads/B"));
+    assert_eq!(new.seen, old.seen);
+    // 看过以后又换了地方：过时的不算
+    fs::create_dir(e.dl("C")).unwrap();
+    e.run(Command::SetSettings {
+        app: "mv".into(),
+        values: [("f".to_string(), "~/Downloads/C".to_string())].into(),
+    });
+    let x = e.fail(change("mv", "fs.move:@f", Choice::Allow, new.seen));
+    assert_eq!(x.code, CommandErrorCode::Stale);
+    choose(&e, "mv", "fs.move:@f", Choice::Allow);
+}
+
+fn ask_about(e: &Env, capability: &str) {
+    e.run(Command::AddRule {
+        rule: RuleSpec {
+            outcome: Outcome::Ask {
+                capability: ASK_USER.into(),
+            },
+            app: None,
+            capability: Some(capability.into()),
+            folders: vec![],
+            domains: vec![],
+            commands: vec![],
+            note: String::new(),
+        },
+    });
+}
+
+/// 正在问模型时改成“每次问我”：这一次没有问过，要停下。问过、批准了的不断。
+#[test]
+fn asking_from_now_on_stops_what_was_not_asked() {
+    let f = Fake::new();
+    let e = Env::with(can_answer);
+    f.add(&e);
+    let body = "if ((message as any).source !== 'manual/main') return;
+        try { return (await llm.ask({ use: 'sort', instructions: '做' })).text; } catch (e) { return (e as RequestError).code; }";
+    let m = json!({"llm_uses": {"sort": {"title": "分类"}},
+        "triggers": [{"event": "timer", "every": "1h", "actor": "main"}]});
+    e.enable(package("notes", 1, m, &actor(body)));
+    f.says("慢慢答");
+    f.delay.store(8000, Ordering::SeqCst);
+    let start = std::time::Instant::now();
+    std::thread::scope(|s| {
+        let t = s.spawn(|| e.trigger("notes"));
+        while f.asked().is_empty() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        choose(&e, "notes", "llm.ask:sort", Choice::Ask);
+        let d = t.join().unwrap();
+        assert_eq!(says(&d), "denied");
+        assert!(d.operations[0].asked.is_empty());
+    });
+    assert!(start.elapsed() < Duration::from_secs(7), "等到它答完了");
+
+    // 等答复时又多了一条要问的，也批准在它之后：照常做完
+    f.answers.lock().unwrap().clear();
+    f.says("好");
+    f.delay.store(1000, Ordering::SeqCst);
+    std::thread::scope(|s| {
+        let t = s.spawn(|| e.trigger("notes"));
+        let p = wait_pending(&e);
+        ask_about(&e, "llm.ask");
+        e.run(answer(&p, true));
+        assert_eq!(says(&t.join().unwrap()), "好");
+    });
+}
+
+/// 在等 bb 忙完的时候改成“每次问我”，也一样。
+#[test]
+fn asking_from_now_on_covers_waiting_for_another_app() {
+    let e = Env::with(can_answer);
+    e.file("a", "x");
+    through(&e);
+    fs::rename(e.dl("b"), e.dl("a")).unwrap();
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+        "permissions": {"bb.move": true}});
+    let code = "if ((message as any).source === 'manual/main') await request('bb.move', {});";
+    e.enable(package("cc", 1, m, &actor(code)));
+    choose(&e, "bb", MOVE, Choice::Ask);
+    std::thread::scope(|s| {
+        let busy = s.spawn(|| e.trigger("cc"));
+        let p = wait_pending(&e);
+        let t = s.spawn(|| e.trigger("aa"));
+        std::thread::sleep(Duration::from_millis(500));
+        choose(&e, "aa", "bb.move", Choice::Ask);
+        e.run(answer(&p, true));
+        assert!(busy.join().unwrap().entry.error.is_none());
+        let d = t.join().unwrap();
+        assert_eq!(d.operations.len(), 1, "bb 又运行了");
+        let error = d.operations[0].error.clone().unwrap();
+        assert!(error.contains("做到一半时不再允许"), "{error}");
+    });
+}
+
+/// 按网站写的规则也管得到问模型：内容就发给那个网站。
+#[test]
+fn rules_about_the_model_service_are_mentioned() {
+    let e = Env::new();
+    let service = json!({"title": "服务", "base_url": "https://model.example.com/v1"});
+    let service = serde_json::from_value(service).unwrap();
+    let id = super::models::save_service(&e, None, service, None);
+    super::models::save_config(&e, None, super::models::config(&id, "fast"));
+    let m = json!({"llm_uses": {"sort": {"title": "分类"}}});
+    e.install(package("notes", 1, m, &actor("")));
+    for (domain, n) in [("other.example.com", 0), ("*.example.com", 1)] {
+        e.run(Command::AddRule {
+            rule: RuleSpec {
+                outcome: Outcome::Deny,
+                app: None,
+                capability: None,
+                folders: vec![],
+                domains: vec![domain.into()],
+                commands: vec![],
+                note: String::new(),
+            },
+        });
+        let i = entry(&e, "notes", "llm.ask:sort");
+        assert_eq!(i.stricter.len(), n, "{domain} {i:?}");
+    }
+}
+
+/// 卸载途中的开关：不能再收紧；刚收紧的一起删；留下来的去得掉。
+#[test]
+fn switches_do_not_outlive_the_app() {
+    let e = Env::new();
+    e.enable(lister(1, "folder"));
+    let of = PermissionItem::from(CHOSEN);
+    let core = e.sys().core();
+    let tighten = |tx: &rusqlite::Transaction| {
+        let spec = RuleSpec {
+            outcome: Outcome::Deny,
+            app: Some("ls".into()),
+            capability: None,
+            folders: vec![],
+            domains: vec![],
+            commands: vec![],
+            note: String::new(),
+        };
+        crate::approver::add_rule(tx, &spec, Some(&of))
+    };
+    core.leaving.lock().unwrap().insert("ls".into());
+    let x = e.fail(change("ls", CHOSEN, Choice::Deny, None));
+    assert_eq!(x.code, CommandErrorCode::NotReady);
+    core.leaving.lock().unwrap().clear();
+    // 看过之后、删之前才收紧的
+    core.store.tx(tighten).unwrap();
+    core.store
+        .tx(|tx| crate::uninstall::remove(tx, "ls", "ls", 0))
+        .unwrap();
+    assert!(rules(&e).is_empty());
+    // 应用不在了却留着的：两种办法都去得掉，别的改不了
+    core.store.tx(tighten).unwrap();
+    let x = e.fail(change("ls", CHOSEN, Choice::Ask, None));
+    assert_eq!(x.code, CommandErrorCode::NotFound);
+    e.run(change("ls", CHOSEN, Choice::Allow, None));
+    assert!(rules(&e).is_empty());
+    let id = core.store.tx(tighten).unwrap();
+    e.run(Command::RemoveRule { id });
+    assert!(rules(&e).is_empty());
 }

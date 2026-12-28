@@ -27,6 +27,7 @@ use crate::{
     capability::{self, CmdRunArgs, parse},
     command::{CommandError, CommandErrorCode, CommandResult},
     core::Core,
+    failure::CLOSED,
     ledger::{NewRecord, RecordType},
     llm::{self, LlmConfig, LlmUse},
     manifest::{ItemNow, PermissionItem},
@@ -162,6 +163,8 @@ impl AskedInRun {
 #[derive(Default)]
 pub struct Approvals {
     state: Mutex<State>,
+    /// 正在问用户的请求；批准时再查一遍规则
+    questions: Mutex<BTreeMap<i64, DecideRequest>>,
     changed: Condvar,
 }
 
@@ -219,22 +222,24 @@ impl Core {
         }
     }
 
-    /// 询问，并得出决定。
+    /// 询问，并得出决定；还有得到答复时，要求询问的是哪些规则。
     pub(crate) fn ask(
         &self,
         a: &Asking,
         q: &DecideRequest,
         mut need: ToAsk,
-    ) -> RequestResult<Decision> {
+    ) -> RequestResult<(Decision, BTreeSet<i64>)> {
         let mut asked = vec![];
         // 等待期间可能收紧了：更严格的结果有效
         let check = || self.approver().check(q).map_err(RequestError::failed);
         if need.capability == ASK_LLM {
             asked.push(self.ask_llm(a, q, &need.basis, &need.note)?);
             match check()? {
-                Verdict::Final(d) if !d.allowed => return Ok(Decision { asked, ..d }),
-                Verdict::Ask(now) if now.capability == ASK_USER => need = now,
-                _ => {}
+                Verdict::Final(d) if !d.allowed => {
+                    return Ok((Decision { asked, ..d }, BTreeSet::new()));
+                }
+                Verdict::Ask(now) => need = now,
+                Verdict::Final(_) => {}
             }
         }
         // 模型拒绝了就是拒绝；模型同意了而现在要问用户，或者模型没说清，再问用户
@@ -244,21 +249,28 @@ impl Core {
             Answer::Unsure | Answer::NoAnswer => true,
         });
         if ask_user {
-            asked.push(self.ask_user(a, q, &need, &asked)?);
+            let id = a.request_id;
+            (self.approvals.questions.lock().unwrap()).insert(id, q.clone());
+            let answer = self.ask_user(a, q, &need, &asked);
+            self.approvals.questions.lock().unwrap().remove(&id);
+            asked.push(answer?);
         }
-        let allowed = asked.last().is_some_and(|x| x.answer == Answer::Allow);
-        if allowed
-            && ask_user
-            && let Verdict::Final(d) = check()?
-            && !d.allowed
-        {
-            return Ok(Decision { asked, ..d });
+        let answer = asked.last().map(|x| x.answer);
+        if ask_user && answer != Some(Answer::Deny) {
+            match check()? {
+                Verdict::Final(d) if !d.allowed => {
+                    return Ok((Decision { asked, ..d }, BTreeSet::new()));
+                }
+                Verdict::Ask(now) => need.rules = now.rules,
+                Verdict::Final(_) => {}
+            }
         }
-        Ok(Decision {
-            allowed,
+        let d = Decision {
+            allowed: answer == Some(Answer::Allow),
             basis: need.basis,
             asked,
-        })
+        };
+        Ok((d, need.rules))
     }
 
     /// `to`：内容发给哪个网站或外部命令；问用户时没有。
@@ -419,7 +431,7 @@ impl Core {
             } else {
                 // 查应用状态要读数据库，不能占着待批准列表的锁
                 drop(s);
-                let c = (a.cancelled)();
+                let c = (a.cancelled)().or_else(|| self.closed(q).map(|_| CLOSED.into()));
                 s = self.approvals.state.lock().unwrap();
                 c
             };
@@ -433,6 +445,14 @@ impl Core {
                 let wait = left.min(Duration::from_millis(300));
                 s = self.approvals.changed.wait_timeout(s, wait).unwrap().0;
             }
+        }
+    }
+
+    /// 现在已经不允许了的，依据是什么；查不了时为空。
+    fn closed(&self, q: &DecideRequest) -> Option<Basis> {
+        match self.approver().check(q).ok()? {
+            Verdict::Final(d) if !d.allowed => Some(d.basis),
+            _ => None,
         }
     }
 
@@ -462,6 +482,13 @@ impl Core {
         note: String,
         whole_run: bool,
     ) -> CommandResult<()> {
+        let q = self.approvals.questions.lock().unwrap().get(&id).cloned();
+        if allow && let Some(basis) = q.and_then(|q| self.closed(&q)) {
+            return Err(CommandError::new(
+                CommandErrorCode::Stale,
+                format!("已经不允许了，这次批准没有生效：{}", basis.shown()),
+            ));
+        }
         let mut s = self.approvals.state.lock().unwrap();
         match s.pending.get_mut(&id) {
             Some((p, None)) if p.digest != digest => Err(CommandError::new(
@@ -503,7 +530,7 @@ impl Core {
                 } else {
                     CommandError::new(
                         CommandErrorCode::Stale,
-                        "这个请求已经答复过或过期了，这次答复没有生效",
+                        "这个请求已经答复过、过期了，或已经不允许了，这次答复没有生效",
                     )
                 })
             }

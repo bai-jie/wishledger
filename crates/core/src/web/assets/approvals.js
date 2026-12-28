@@ -201,7 +201,7 @@ function card(p, names, rearm) {
     lock: (yes) => { locked = yes; update(); },
     end: () => {
       if (over || sending) return false;
-      finish("这个请求已经过期、作废，或在别处答复过了");
+      finish("这个请求不用答复了：已经过期、作废、在别处答复过了，或者你改成了“不允许”");
       return true;
     },
   };

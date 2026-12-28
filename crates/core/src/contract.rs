@@ -133,6 +133,9 @@ impl Core {
                 Instead::DigestByDefault if app.is_some() && recorded => {
                     "你打开了这个应用的记录，会原样记账".into()
                 }
+                Instead::DigestByDefault if app.is_none() => {
+                    "看每个应用的记录开关：关着时只记大小和校验和，打开了就原样记账".into()
+                }
                 Instead::DigestByDefault => {
                     "不记账，只记大小和校验和；可以为这个应用打开完整的记录".into()
                 }
