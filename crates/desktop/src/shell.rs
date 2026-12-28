@@ -1,7 +1,7 @@
 //! 桌面版的总管：一个线程按顺序处理全部事件，决定窗口、托盘、通知怎么变。
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -13,10 +13,10 @@ use std::{
 use tauri::{AppHandle, Manager, Url, WebviewWindow};
 
 use crate::{
-    linux::{self, Shows, Tray},
     notices::{Do, Key, Notices},
     pages::{self, LOST, NO_ADDRESS, Place, State},
     server::{Asks, Line, News, Next, Notice, Restarts, Said, Server},
+    sys::{self, HAS_DOCK, ICON, LEAVE, PLACE, Shows},
 };
 
 pub enum Event {
@@ -32,7 +32,11 @@ pub enum Event {
     /// 用户关窗口
     Close,
     /// 有没有托盘
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Tray(bool),
+    /// 从睡眠里醒来
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    Woke,
     Title(String),
     Loaded(Url),
     Saved(Option<PathBuf>),
@@ -74,7 +78,7 @@ pub struct Shell {
     pub tell: Tell,
     pub program: PathBuf,
     pub args: Vec<String>,
-    pub tray: Option<ksni::blocking::Handle<Tray>>,
+    pub tray: Option<sys::TrayHandle>,
     pub notifier: Sender<Do>,
     pub server: Option<Server>,
     pub status: Status,
@@ -109,25 +113,27 @@ pub enum Status {
 }
 
 /// 窗口缩到托盘时，用户该知道什么：现在应用还会不会定时运行。启动中的，等有了结果再说。
-fn in_tray(s: &Status) -> Option<(&'static str, &'static str)> {
-    match s {
-        Status::Starting { .. } => None,
-        Status::Running { own: true, .. } => Some((
-            "wishledger 还在运行",
-            "应用照常定时运行。点托盘里的图标再打开；要退出，右键点它。",
-        )),
-        Status::Running { own: false, .. } => Some((
-            "wishledger 还在托盘里",
-            "点图标再打开；要退出，右键点它。在别处启动的常驻进程不受影响。",
-        )),
-        Status::Stopped { own: true } => Some((
-            "应用现在不会定时运行",
-            "常驻进程停了。点托盘里的图标，看原因、重新启动；要退出，右键点它。",
-        )),
-        Status::Stopped { own: false } => {
-            Some((LOST, "点托盘里的图标，看原因、重新连接；要退出，右键点它。"))
-        }
-    }
+fn in_tray(s: &Status) -> Option<(String, String)> {
+    let (title, body) = match s {
+        Status::Starting { .. } => return None,
+        Status::Running { own: true, .. } => (
+            "wishledger 还在运行".into(),
+            format!("应用照常定时运行。点{ICON}再打开；{LEAVE}。"),
+        ),
+        Status::Running { own: false, .. } => (
+            format!("wishledger 还在{PLACE}里"),
+            format!("点{ICON}再打开；{LEAVE}。在别处启动的常驻进程不受影响。"),
+        ),
+        Status::Stopped { own: true } => (
+            "应用现在不会定时运行".into(),
+            format!("常驻进程停了。点{ICON}，看原因、重新启动；{LEAVE}。"),
+        ),
+        Status::Stopped { own: false } => (
+            LOST.into(),
+            format!("点{ICON}，看原因、重新连接；{LEAVE}。"),
+        ),
+    };
+    Some((title, body))
 }
 
 /// 托盘菜单上写的：现在怎样，和退出会怎样。
@@ -210,6 +216,13 @@ impl Shell {
             Event::Close => self.close(),
             Event::Tray(there) => {
                 self.no_tray_since = (!there).then(|| self.no_tray_since.unwrap_or(Instant::now()));
+            }
+            Event::Woke => {
+                // 睡着时登录可能过期了；睡着的时间不算在 `elapsed` 里
+                self.logged_in_at = None;
+                if self.title.ends_with(LOGGED_OUT) {
+                    self.log_in();
+                }
             }
             Event::Title(t) => {
                 // 常驻进程还在，登录却失效了：换一个新的网址，不用用户去终端
@@ -396,27 +409,19 @@ impl Shell {
             self.log_in();
         }
         if let Some(w) = self.window() {
-            let _ = self.app.run_on_main_thread(move || {
-                if let Ok(w) = w.gtk_window() {
-                    linux::present(&w, token.as_deref());
-                }
-            });
+            let _ = (self.app).run_on_main_thread(move || sys::present(&w, token.as_deref()));
         }
     }
 
     fn close(&mut self) {
         let Some(w) = self.window() else { return };
         let running = matches!(self.status, Status::Running { own: true, .. });
-        if self.tray.is_some() && self.no_tray_since.is_none() {
-            let _ = w.hide();
+        if HAS_DOCK || (self.tray.is_some() && self.no_tray_since.is_none()) {
+            sys::hide(&w);
             self.say_in_tray();
         } else if running {
             let tell = self.tell.clone();
-            let _ = self.app.run_on_main_thread(move || {
-                if let Ok(w) = w.gtk_window() {
-                    linux::ask_to_close(&w, tell);
-                }
-            });
+            let _ = (self.app).run_on_main_thread(move || sys::ask_to_close(&w, tell));
         } else {
             // 没有要接着运行的：常驻进程停着、还没启动好，或者在别处
             (self.tell)(Event::Quit);
@@ -427,13 +432,13 @@ impl Shell {
     fn say_in_tray(&mut self) {
         let say = match &self.status {
             Status::Starting { .. } => false,
-            Status::Running { data_dir, .. } => linux::first_time(data_dir),
+            Status::Running { data_dir, .. } => first_time(data_dir),
             Status::Stopped { .. } => !std::mem::replace(&mut self.told_stopped, true),
         };
         if let Some((title, body)) = in_tray(&self.status)
             && say
         {
-            self.tell_user("tray", title, body);
+            self.tell_user("tray", &title, &body);
         }
     }
 
@@ -460,7 +465,7 @@ impl Shell {
     fn draw_tray(&self) {
         let Some(t) = &self.tray else { return };
         let (status, quit) = on_tray(&self.status, self.waiting, self.no_address);
-        linux::update(
+        sys::update(
             t,
             Shows {
                 waiting: self.waiting,
@@ -480,10 +485,37 @@ impl Shell {
             s.end(QUIT);
         }
         if let Some(t) = &self.tray {
-            t.shutdown().wait();
+            sys::remove(t);
         }
         self.shared.done.store(true, Ordering::Relaxed);
-        self.app.exit(0);
+        sys::exit(&self.app);
+    }
+}
+
+/// 数据目录里记着提醒过一次了。
+pub fn first_time(data_dir: &Path) -> bool {
+    let told = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(data_dir.join("desktop-told"));
+    // 记不下来就每次都说
+    !matches!(told, Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists)
+}
+
+/// 注销、关机、Ctrl-C 时也好好退出：收回通知，等正在进行的运行。
+pub fn quit_on_signals(tell: &Tell) {
+    use tokio::signal::unix::{SignalKind, signal};
+    for kind in [SignalKind::terminate(), SignalKind::interrupt()] {
+        let tell = tell.clone();
+        tauri::async_runtime::spawn(async move {
+            match signal(kind) {
+                Ok(mut s) => {
+                    s.recv().await;
+                    tell(Event::Quit);
+                }
+                Err(e) => eprintln!("{e}"),
+            }
+        });
     }
 }
 
@@ -507,6 +539,14 @@ mod tests {
         let (title, body) = in_tray(&lost).unwrap();
         assert!(title == LOST && !body.contains("运行") && !body.contains("停了"));
         assert_eq!(on_tray(&lost, 0, false), (LOST.into(), ""));
+    }
+
+    #[test]
+    fn tells_only_once_that_it_keeps_running() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(first_time(d.path()));
+        assert!(!first_time(d.path()));
+        assert!(first_time(Path::new("/nonexistent")));
     }
 
     #[test]

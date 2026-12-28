@@ -3,7 +3,7 @@
 use std::{
     cell::Cell,
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -15,13 +15,21 @@ use std::{
 use futures_util::StreamExt;
 use gtk::{glib::translate::ToGlibPtr, prelude::*};
 use ksni::blocking::{Handle, TrayMethods};
-use tauri::async_runtime::block_on;
+use tauri::{WebviewWindow, async_runtime::block_on};
 use zbus::{Connection, Proxy, Variant, connection::Builder};
 
 use crate::{
     notices::{Do, Key, markup},
+    once,
     shell::{Event, Tell},
 };
+
+/// 说给用户听的：窗口关掉后留在哪里、点哪里再打开、怎么退出。
+pub const PLACE: &str = "托盘";
+pub const ICON: &str = "托盘里的图标";
+pub const LEAVE: &str = "要退出，右键点它";
+/// 窗口关掉后，任务栏里就没有它了。
+pub const HAS_DOCK: bool = false;
 
 /// 也是 .desktop 文件和图标的名字。
 const NAME: &str = "wishledger-desktop";
@@ -32,11 +40,7 @@ const PATH: &str = "/io/github/bai_jie/wishledger";
 
 /// 同一个数据目录只开一个，所以名字里带上它。
 fn bus_name(which: &str) -> String {
-    // FNV-1a：不同版本的程序算出来也一样
-    let hash = which.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
-    });
-    format!("io.github.bai_jie.wishledger.d{hash:016x}")
+    format!("io.github.bai_jie.wishledger.d{}", once::key(which))
 }
 
 struct Service {
@@ -60,9 +64,11 @@ impl Service {
     }
 }
 
+/// 留着它，名字才一直占着；通知也从这里发。
+pub type Hold = Connection;
+
 pub enum Instance {
-    /// 留着它，名字才一直占着
-    First(Connection),
+    First(Hold),
     /// 已经开着，叫它到前面了
     Already,
 }
@@ -117,23 +123,6 @@ pub fn instance(which: &str, tell: Tell, quitting: Arc<AtomicBool>) -> Result<In
     }
 }
 
-/// 注销、关机、Ctrl-C 时也好好退出：收回通知，等正在进行的运行。
-pub fn quit_on_signals(tell: &Tell) {
-    use tokio::signal::unix::{SignalKind, signal};
-    for kind in [SignalKind::terminate(), SignalKind::interrupt()] {
-        let tell = tell.clone();
-        tauri::async_runtime::spawn(async move {
-            match signal(kind) {
-                Ok(mut s) => {
-                    s.recv().await;
-                    tell(Event::Quit);
-                }
-                Err(e) => eprintln!("{e}"),
-            }
-        });
-    }
-}
-
 // ---------- 系统通知 ----------
 
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
@@ -142,7 +131,7 @@ const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 type Shown = Arc<Mutex<HashMap<u32, (Key, String)>>>;
 
 /// 在自己的线程里发：通知服务可能很久才答复，或者根本没有，不能让窗口等它。
-pub fn notifier(c: Connection, tell: Tell) -> Sender<Do> {
+pub fn notifier(c: Hold, tell: Tell) -> Sender<Do> {
     let (send, todo) = channel();
     std::thread::spawn(move || {
         let mut n = None;
@@ -381,8 +370,11 @@ impl ksni::Tray for Tray {
     }
 }
 
+pub type TrayHandle = Handle<Tray>;
+
 /// 现在没有托盘也留着，出现了就用上。
-pub fn tray(tell: Tell, icon: &tauri::image::Image) -> Result<Handle<Tray>, String> {
+pub fn tray(app: &tauri::App, tell: Tell) -> Result<TrayHandle, String> {
+    let icon = app.default_window_icon().ok_or("没有图标")?;
     let argb = |dot: bool| ksni::Icon {
         width: icon.width() as i32,
         height: icon.height() as i32,
@@ -398,8 +390,12 @@ pub fn tray(tell: Tell, icon: &tauri::image::Image) -> Result<Handle<Tray>, Stri
     .map_err(|e| e.to_string())
 }
 
-pub fn update(tray: &Handle<Tray>, shows: Shows) {
+pub fn update(tray: &TrayHandle, shows: Shows) {
     tray.update(|t| t.shows = shows);
+}
+
+pub fn remove(tray: &TrayHandle) {
+    tray.shutdown().wait();
 }
 
 /// 换成托盘要的字节顺序；`dot`：右下角加一个点，表示有请求等批准。
@@ -423,18 +419,31 @@ fn argb(rgba: &[u8], width: usize, dot: bool) -> Vec<u8> {
 
 /// 开窗口之前调用。没有桌面的字体设置时（Wayland 上常见），GDK 的分辨率是 -1，
 /// WebKit 照用，页面会缩成一条。
-pub fn fix_resolution() {
+pub fn prepare(_: &tauri::App, _: &Tell) -> Result<(), String> {
     if let (Some(screen), Some(settings)) = (gtk::gdk::Screen::default(), gtk::Settings::default())
         && screen.resolution() <= 0.0
     {
         let dpi = f64::from(settings.gtk_xft_dpi()) / 1024.0;
         screen.set_resolution(if dpi > 0.0 { dpi } else { 96.0 });
     }
+    Ok(())
+}
+
+pub fn on_run_event(_: &tauri::RunEvent, _: &Tell) {}
+
+/// 事情都做完了，真的退出。
+pub fn exit(app: &tauri::AppHandle) {
+    app.exit(0);
+}
+
+pub fn hide(w: &WebviewWindow) {
+    let _ = w.hide();
 }
 
 /// 带到前面。
-pub fn present(w: &gtk::ApplicationWindow, token: Option<&str>) {
-    let display = WidgetExt::display(w);
+pub fn present(w: &WebviewWindow, token: Option<&str>) {
+    let Ok(w) = w.gtk_window() else { return };
+    let display = WidgetExt::display(&w);
     let wayland = display.type_().name() == "GdkWaylandDisplay";
     match token {
         Some(token) => {
@@ -461,7 +470,8 @@ pub fn present(w: &gtk::ApplicationWindow, token: Option<&str>) {
 }
 
 /// 没有托盘时关窗口：问一声，免得程序还在却找不到。
-pub fn ask_to_close(w: &gtk::ApplicationWindow, tell: Tell) {
+pub fn ask_to_close(w: &WebviewWindow, tell: Tell) {
+    let Ok(w) = w.gtk_window() else { return };
     // 只在 GTK 的线程里用
     thread_local!(static ASKING: Cell<bool> = const { Cell::new(false) });
     if ASKING.replace(true) {
@@ -469,7 +479,7 @@ pub fn ask_to_close(w: &gtk::ApplicationWindow, tell: Tell) {
     }
     use gtk::{ButtonsType, DialogFlags, MessageDialog, MessageType, ResponseType};
     let d = MessageDialog::new(
-        Some(w),
+        Some(&w),
         DialogFlags::MODAL | DialogFlags::DESTROY_WITH_PARENT,
         MessageType::Question,
         ButtonsType::None,
@@ -483,7 +493,6 @@ pub fn ask_to_close(w: &gtk::ApplicationWindow, tell: Tell) {
     d.add_button("最小化", ResponseType::Accept);
     d.set_default_response(ResponseType::Accept);
     d.connect_destroy(|_| ASKING.set(false));
-    let w = w.clone();
     d.connect_response(move |d, r| {
         d.close();
         match r {
@@ -498,16 +507,6 @@ pub fn ask_to_close(w: &gtk::ApplicationWindow, tell: Tell) {
 /// 桌面设置的“下载”文件夹。
 pub fn downloads() -> Option<PathBuf> {
     gtk::glib::user_special_dir(gtk::glib::UserDirectory::Downloads)
-}
-
-/// 数据目录里记着提醒过一次了。
-pub fn first_time(data_dir: &Path) -> bool {
-    let told = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(data_dir.join("desktop-told"));
-    // 记不下来就每次都说
-    !matches!(told, Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists)
 }
 
 #[cfg(test)]
@@ -565,13 +564,5 @@ mod tests {
         assert_eq!(dot[..4], [4, 1, 2, 3]);
         let at = (7 * 10 + 7) * 4;
         assert_eq!(dot[at..at + 4], [0xff, 0xe8, 0x6a, 0x17]);
-    }
-
-    #[test]
-    fn tells_only_once_that_it_keeps_running() {
-        let d = tempfile::tempdir().unwrap();
-        assert!(first_time(d.path()));
-        assert!(!first_time(d.path()));
-        assert!(first_time(Path::new("/nonexistent")));
     }
 }
