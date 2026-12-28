@@ -283,6 +283,8 @@ impl FsActor {
         const KEY: &str = "看名称像私钥或密码库";
         match (capability, paths.as_slice()) {
             ("fs.read", [p]) if is_key_file(p) => Err(deny(KEY)),
+            // 真是文件夹的可以列；是文件和不存在的，报同样的错
+            ("fs.list", [p]) if is_key_file(p) && !p.is_dir() => Err(deny(KEY)),
             // 可以整理它们，但不能改了名再读
             ("fs.move", [from, to]) if is_key_file(from) && !is_key_file(to) => Err(deny(KEY)),
             _ => Ok(()),

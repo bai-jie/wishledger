@@ -193,18 +193,29 @@ fn sends_to(a: &LoadedApp, b: &LoadedApp) -> bool {
     a.id() != b.id() && (starts(a, b) || requests(b, a))
 }
 
-type Next = fn(&LoadedApp, &LoadedApp) -> bool;
 type Is = fn(&LoadedApp) -> bool;
 
-/// 从 `from` 出发按 `next` 能到的应用，每个给出最短的一条路（下标，含两端），不含自己。
-/// `avoid`：不经过这个应用（ID）。
-fn reachable(apps: &[&LoadedApp], from: usize, next: Next, avoid: &str) -> Vec<Vec<usize>> {
+/// 谁能到谁：`[a][b]`。先一次算好，应用多时找路才快。
+type Links = Vec<Vec<bool>>;
+
+fn links(apps: &[&LoadedApp], next: fn(&LoadedApp, &LoadedApp) -> bool) -> Links {
+    apps.iter()
+        .map(|a| apps.iter().map(|b| next(a, b)).collect())
+        .collect()
+}
+
+/// 从 `from` 出发能到的应用，每个给出最短的一条路（下标，含两端），不含自己。
+/// `avoid`：不经过这些。
+fn reachable(links: &Links, from: usize, avoid: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
+    let mut seen: Vec<bool> = (0..links.len()).map(avoid).collect();
+    seen[from] = true;
     let mut paths = vec![vec![from]];
     let mut i = 0;
     while i < paths.len() {
         let at = *paths[i].last().expect("至少有起点");
-        for (j, b) in apps.iter().enumerate() {
-            if b.id() != avoid && paths.iter().all(|p| p.last() != Some(&j)) && next(apps[at], b) {
+        for (j, next) in links[at].iter().enumerate() {
+            if *next && !seen[j] {
+                seen[j] = true;
                 let mut p = paths[i].clone();
                 p.push(j);
                 paths.push(p);
@@ -213,6 +224,16 @@ fn reachable(apps: &[&LoadedApp], from: usize, next: Next, avoid: &str) -> Vec<V
         i += 1;
     }
     paths.remove(0);
+    paths
+}
+
+/// 反过来：能到 `to` 的应用，每个给出最短的一条路。
+fn leading(links: &Links, to: usize, avoid: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
+    let back = (0..links.len())
+        .map(|a| links.iter().map(|l| l[a]).collect())
+        .collect();
+    let mut paths = reachable(&back, to, avoid);
+    paths.iter_mut().for_each(|p| p.reverse());
     paths
 }
 
@@ -236,6 +257,7 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
     }
     let mut all = vec![app];
     all.extend(others);
+    let (sending, starting) = (links(&all, sends_to), links(&all, starts));
     let name = |i: usize| {
         let m = &all[i].manifest;
         match m.name == m.id {
@@ -261,15 +283,13 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
         v.join("、")
     };
     // 能到它这里的，和从它能到的
-    let from = |next: Next, has: &dyn Fn(&LoadedApp) -> bool| {
-        (1..all.len())
-            .filter(|i| has(all[*i]))
-            .flat_map(|i| reachable(&all, i, next, ""))
-            .filter(|p| p.last() == Some(&0))
-            .collect::<Vec<_>>()
+    let from = |links: &Links, has: &dyn Fn(&LoadedApp) -> bool| {
+        let mut v = leading(links, 0, |_| false);
+        v.retain(|p| has(all[p[0]]));
+        v
     };
-    let to = |next: Next, has: Is| {
-        let mut v = reachable(&all, 0, next, "");
+    let to = |links: &Links, has: Is| {
+        let mut v = reachable(links, 0, |_| false);
         v.retain(|p| has(all[p[p.len() - 1]]));
         v
     };
@@ -281,31 +301,31 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
         }
     };
     if uses_net(app) {
-        let v = from(sends_to, &|a| !uses_net(a));
+        let v = from(&sending, &|a| !uses_net(a));
         add("这些应用的数据可能经它发到网上", names(&v, first));
     } else {
-        let v = to(sends_to, uses_net);
+        let v = to(&sending, uses_net);
         add("它的数据可能经这些应用发到网上", names(&v, last));
     }
     // 读到的文件内容也可能经别的应用发给模型
     if uses_model(app) {
-        let v = from(sends_to, &|a| reads_content(a) && !uses_model(a));
+        let v = from(&sending, &|a| reads_content(a) && !uses_model(a));
         add(
             "这些应用读到的文件内容可能经它发给模型服务",
             names(&v, first),
         );
     } else if reads_content(app) {
-        let v = to(sends_to, uses_model);
+        let v = to(&sending, uses_model);
         add(
             "它读到的文件内容可能经这些应用发给模型服务",
             names(&v, last),
         );
     }
     if moves_files(app) {
-        let v = from(starts, &|a| !moves_files(a));
+        let v = from(&starting, &|a| !moves_files(a));
         add("这些应用能让它移动文件", names(&v, first));
     } else {
-        let v = to(starts, moves_files);
+        let v = to(&starting, moves_files);
         add("它能让这些应用移动文件", names(&v, last));
     }
     // 自己既不读也不发，但一头接着会读的，一头接着会发的
@@ -314,16 +334,22 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
         if sends(app) {
             continue;
         }
+        // 不经过它就到得了的，不关它的事。同一个应用的两份算一个
+        let same = |a: usize, b: usize| all[a].id() == all[b].id();
+        let is_source = |i: usize| reads_content(all[i]) && !sends(all[i]);
+        let is_end = |i: usize| sends(all[i]);
+        let others = || 1..all.len();
+        // 避开每个会发的，哪些会读的到得了它；避开每个会读的，它到得了哪些会发的
+        let before: BTreeMap<usize, _> = (others().filter(|j| is_end(*j)))
+            .map(|j| (j, leading(&sending, 0, |x| same(x, j))))
+            .collect();
         let (mut sources, mut ends) = (vec![], vec![]);
-        for i in (1..all.len()).filter(|i| reads_content(all[*i]) && !sends(all[*i])) {
-            for end in reachable(&all, 0, sends_to, all[i].id()) {
-                let to = all[end[end.len() - 1]];
-                // 不经过它就到得了的，不关它的事
-                let source = reachable(&all, i, sends_to, to.id())
-                    .into_iter()
-                    .find(|p| sends(to) && p.last() == Some(&0));
+        for i in others().filter(|i| is_source(*i)) {
+            for end in reachable(&sending, 0, |x| same(x, i)) {
+                let source =
+                    (before.get(&end[end.len() - 1]).into_iter().flatten()).find(|p| p[0] == i);
                 if let Some(p) = source {
-                    sources.push(p);
+                    sources.push(p.clone());
                     ends.push(end);
                 }
             }

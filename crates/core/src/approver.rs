@@ -285,10 +285,14 @@ pub fn list_rules(store: &Store) -> DbResult<Vec<Rule>> {
 }
 
 /// 选定的文件夹换了位置：以前同意的不是现在这里。
+const MOVED: &str = "你选的文件夹换了位置，和你确认时不一样，应用用不了；请到它的设置里重新选";
+
+fn moved_detail(folder: &str, now: &str) -> String {
+    format!("{folder} 现在通到 {now}")
+}
+
 pub fn moved_text(folder: &str, now: &str) -> String {
-    format!(
-        "你选的文件夹 {folder} 现在通到 {now}，和你确认时不一样，应用用不了；请到它的设置里重新选"
-    )
+    format!("{MOVED}：{}", moved_detail(folder, now))
 }
 
 impl Approver<'_> {
@@ -350,13 +354,13 @@ impl Approver<'_> {
         let moved = |p: &str| match scope {
             Scope::Folders(f) => (f.iter().filter(|f| chosen.contains(f))).find_map(|f| {
                 let now = moved_to(f, self.home).filter(|now| Path::new(p).starts_with(now))?;
-                Some(moved_text(f, &now.display().to_string()))
+                Some(moved_detail(f, &now.display().to_string()))
             }),
             _ => None,
         };
         // 需要范围的能力：资源必须填了，而且全部在范围内
         match resources.iter().find(|r| !self.in_scope(scope, chosen, r)) {
-            Some(Resource::Path(p)) if let Some(why) = moved(p) => deny(why),
+            Some(Resource::Path(p)) if let Some(why) = moved(p) => deny(MOVED.into()).detail(&why),
             Some(
                 Resource::Path(r) | Resource::Domain(r) | Resource::Event(r) | Resource::Secret(r),
             ) => deny(format!("超出清单的 {key} 权限")).detail(r),

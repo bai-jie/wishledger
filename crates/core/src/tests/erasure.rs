@@ -180,6 +180,7 @@ impl World {
         w.failing();
         w.asking();
         w.agent();
+        w.reading();
         w.wishing(&f);
         w.commands();
         w.e.sys().wait_idle();
@@ -329,6 +330,85 @@ impl World {
             says: Some(mark("run-agent-says")),
             log: mark("run-agent-log") + &big("run-agent-log-big"),
         });
+    }
+
+    /// 读选定的文件夹：选的、读到和列出的、碰不到的、换了位置的。
+    fn reading(&self) {
+        let e = &self.e;
+        let home = e.options.home.clone();
+        let chosen = mark("cmd-chosen");
+        let dir = home.join(&chosen);
+        fs::create_dir(&dir).unwrap();
+        let hidden = format!(".{}", mark("req-hidden"));
+        // 文件里写着接着读哪几个：碰不到的，和看名称像私钥的
+        let next = format!("{hidden}\n{}.key\n", mark("req-private"));
+        fs::write(dir.join(mark("req-file")), next).unwrap();
+        fs::write(dir.join(&hidden), mark("req-secret")).unwrap();
+        fs::write(dir.join(format!("{}.pdf", mark("req-listed"))), "x").unwrap();
+        fs::write(dir.join("b.txt"), mark("req-content")).unwrap();
+        let folder = json!({"title": "文件夹", "type": "folder", "required": true});
+        let provides = |c: &str| json!({c: {"actor": "main", "description": "测试", "request": {}, "reply": {}}});
+        let body = "const { folder } = context.settings;
+            for (const x of (await fs.list({ dir: folder })).entries) {
+              if (x.name.endsWith('.pdf')) continue;
+              const { content } = await fs.read({ path: `${folder}/${x.name}` });
+              if (!x.name.endsWith('.txt')) for (const n of content.trim().split('\\n'))
+                try { await fs.read({ path: `${folder}/${n}` }); } catch {}
+            }";
+        e.install(package(
+            "rr",
+            1,
+            json!({"settings": {"folder": folder}, "provides": provides("rr.get"),
+                "permissions": {"fs.list": [{"setting": "folder"}], "fs.read": [{"setting": "folder"}]}}),
+            &actor(body),
+        ));
+        let choose = |folder: &str| {
+            e.run(Command::SetSettings {
+                app: "rr".into(),
+                values: [("folder".to_string(), folder.to_string())].into(),
+            });
+        };
+        choose(&format!("~/{chosen}"));
+        e.finish_pending("rr");
+        let d = e.trigger("rr");
+        assert_eq!(d.entry.error, None);
+        let list = &d.operations[0];
+        assert_eq!(list.reply.as_ref().unwrap()["hidden"], 1, "{list:?}");
+        // 换了位置：依据里有新旧两处
+        let real = home.join("实际");
+        fs::rename(&dir, &real).unwrap();
+        let swap = |place: &str| {
+            let _ = fs::remove_file(&dir);
+            let to = home.join(mark(place));
+            fs::create_dir(&to).unwrap();
+            std::os::unix::fs::symlink(to, &dir).unwrap();
+        };
+        swap("req-moved");
+        let d = e.trigger("rr");
+        let basis = d.operations[0].basis.clone().unwrap();
+        assert!(
+            basis.contains("换了位置") && basis.contains(&mark("req-moved")),
+            "{basis}"
+        );
+        swap("cmd-moved");
+        let x = e.fail(Command::Preview { app: "rr".into() });
+        assert!(x.message.contains(&mark("cmd-moved")), "{x}");
+        // 设置不是内容，会一直在；换成别的才看得出账本里还有没有
+        choose("~/实际");
+        e.finish_pending("rr");
+        // 经别的应用送出去的提醒每次现算，不存下来
+        e.install(package(
+            "nn",
+            1,
+            json!({"provides": provides("nn.send"),
+            "permissions": {"net.get": ["a.example.com"]}}),
+            &actor(""),
+        ));
+        let m = json!({"permissions": {"rr.get": true, "nn.send": true}});
+        let r = e.install(package("mm", 1, m, &actor(""))).review;
+        assert!(r.risks.iter().any(|x| x.contains("可能经过它")), "{r:?}");
+        e.confirm_permissions("mm");
+        assert!(e.left("可能经过它").is_empty());
     }
 
     fn wishing(&mut self, f: &Fake) {
@@ -543,6 +623,12 @@ fn nothing_is_left_after_deleting_everything() {
         "req-write",
         "req-write-big",
         "req-read",
+        "req-file",
+        "req-listed",
+        "req-private",
+        "req-moved",
+        "cmd-chosen",
+        "cmd-moved",
         "run-event",
         "run-event-big",
         "run-plan-says",
@@ -578,6 +664,10 @@ fn nothing_is_left_after_deleting_everything() {
     ] {
         assert!(before.contains_key(place), "没有放进 {place}");
     }
+    // 读到的内容从来不记
+    for place in ["req-content", "req-secret"] {
+        assert!(!before.contains_key(place), "记下了 {place}");
+    }
     let r = w.e.delete(all());
     assert_eq!((r.skipped_total, r.requested), (0, 0), "{r:?}");
     w.assert_only(&[]);
@@ -595,6 +685,10 @@ fn nothing_is_left_after_deleting_everything() {
         basis("net.get", OperationStatus::Denied).as_deref(),
         Some("超出清单的 net.get 权限")
     );
+    let moved = (w.runs().into_iter().flat_map(|r| w.e.detail(r).operations))
+        .filter_map(|o| o.basis)
+        .find(|b| b.contains("换了位置"));
+    assert!(moved.unwrap().ends_with("重新选"));
     assert_eq!(w.e.delete(all()).records, 0);
     assert!(
         w.e.fail(delete(ContentScope::Run(w.run)))
@@ -629,7 +723,7 @@ fn nothing_is_left_after_deleting_one_by_one() {
 
     // 逐个应用
     let w = World::new();
-    for app in ["ss", "bb", "aa", "agent"] {
+    for app in ["ss", "bb", "aa", "rr", "agent"] {
         w.e.delete(ContentScope::Many {
             app: Some(app.into()),
             before: None,

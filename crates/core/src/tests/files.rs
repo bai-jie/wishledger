@@ -459,6 +459,13 @@ fn hidden_and_private_files_are_not_listed() {
          return r.entries.map((x) => x.name).join() + ' ' + r.hidden + ' ' + r.skipped;",
     );
     assert_eq!(says(&d), "图片,照片.png,证书.key 6 0");
+    // 列出来的文件夹都打得开
+    let d = run_code(
+        &e,
+        json!({"fs.list": ["~/Downloads"]}),
+        "return (await fs.list({ dir: '~/Downloads/证书.key' })).entries.length;",
+    );
+    assert_eq!(d.entry.error, None);
 
     // 样例不会因为它们失败
     e.install(sample("tidy-downloads"));
@@ -487,7 +494,7 @@ fn the_data_dir_is_not_listed() {
 fn errors_do_not_tell_what_exists_in_private_places() {
     let e = Env::with(|o| o.data_dir = o.home.join("Downloads/wl-data"));
     fs::create_dir_all(e.dl(".ssh")).unwrap();
-    for f in [".env", ".ssh/config", "id_rsa", "a.txt"] {
+    for f in [".env", ".ssh/config", "id_rsa", "有.pem", "a.txt"] {
         e.file(f, "x");
     }
     fs::write(e.options.data_dir.join("有"), "x").unwrap();
@@ -509,11 +516,13 @@ fn errors_do_not_tell_what_exists_in_private_places() {
          await same(read, 'wl-data/有', 'wl-data/无');
          await same(read, '链接有', '链接无');
          await same((dir) => fs.list({ dir }), '.ssh', '.nothing');
+         await same((dir) => fs.list({ dir }), 'id_rsa', 'sub/id_rsa');
+         await same((dir) => fs.list({ dir }), '有.pem', '无.pem');
          await same((from) => fs.move({ from, to: folder + '/x' }), '.env', '.nothing');
          await same((to) => fs.move({ from: folder + '/a.txt', to }), '.env', '.nothing');
          return out.join();",
     );
-    assert_eq!(says(&d), ["same"; 8].join(","));
+    assert_eq!(says(&d), ["same"; 10].join(","));
 }
 
 /// 名称换一种写法也认得出，读和改名都一样。
@@ -745,4 +754,40 @@ fn content_passed_on_by_an_app_in_between_is_explained() {
     e.install(p);
     let r = e.install(app("beside", 1, json!({"permissions": {"out.send": true}})));
     assert!(r.review.risks.is_empty(), "{:?}", r.review.risks);
+}
+
+/// 应用很多、互相都能请求时，确认权限也不能明显变慢。
+#[test]
+fn many_connected_apps_are_reviewed_quickly() {
+    const N: usize = 40;
+    let e = Env::new();
+    for i in 0..N {
+        let mut permissions: serde_json::Map<String, Value> = (0..N)
+            .filter(|j| *j != i)
+            .map(|j| (format!("a{j}.get"), json!(true)))
+            .collect();
+        let mut m = json!({"provides": {format!("a{i}.get"): {
+            "actor": "main", "description": "测试", "request": {}, "reply": {}}}});
+        // 一半会读，另一半会发；最后一个自己什么也不做
+        if i % 2 == 0 {
+            m["settings"] =
+                json!({"folder": {"title": "文件夹", "type": "folder", "required": true}});
+            permissions.insert("fs.read".into(), json!([{"setting": "folder"}]));
+        } else if i < N - 1 {
+            permissions.insert("net.get".into(), json!(["a.example.com"]));
+            m["llm_uses"] = json!({"u": {"title": "用途"}});
+        }
+        m["permissions"] = permissions.into();
+        e.install(package(&format!("a{i}"), 1, m, &actor("")));
+    }
+    let started = std::time::Instant::now();
+    let app = format!("a{}", N - 1);
+    let Response::Permissions(r) = e.run(Command::Permissions { app }) else {
+        panic!()
+    };
+    let took = started.elapsed();
+    eprintln!("{N} 个应用：{took:?}");
+    let risks = r.risks.join("\n");
+    assert!(risks.contains("可能经过它发到网上") && risks.contains("可能经过它发给模型服务"));
+    assert!(took < Duration::from_secs(1), "{took:?}");
 }

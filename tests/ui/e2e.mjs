@@ -235,6 +235,23 @@ async function flow() {
   await see("读到的文件内容会发给你选的模型服务");
   await see("隐藏文件和私钥读不到");
   await shot("读文件的权限", { only: ["", "-手机"] });
+  // 选好的文件夹不在了（像拔掉外接盘）：没动它就不交，别的设置照样能存
+  await host.unplug();
+  await click("先改设置");
+  await type("input[name=days]", "30");
+  await click("保存设置");
+  await until("存好了", async () => JSON.parse(await cli("--json", "settings", "notes-digest")).data.find((s) => s.key === "days").value === "30");
+  await host.unplug(true);
+  // 换成了指向别处的：说明原因，重新选才行
+  await host.move_notes();
+  await go("#/apps");
+  await go("#/app/notes-digest");
+  await see("你选的文件夹换了位置");
+  await shot("文件夹换了位置", { only: ["", "-手机"] });
+  await host.move_notes(true);
+  await go("#/apps");
+  await go("#/app/notes-digest");
+  await see("读到的文件内容会发给你选的模型服务");
   await click("同意这些权限");
   await click("开始预演");
   await see("预演失败");
