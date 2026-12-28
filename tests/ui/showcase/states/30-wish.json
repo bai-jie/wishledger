@@ -6,6 +6,10 @@
       "messages": [{ "by": "user", "text": "每小时提醒我喝水，晚上 10 点以后不要提醒", "time": "@-40s" }],
       "calls": [], "costs": [], "result": null, "error": null, "started": "@-40s", "updated": "@-40s", "erased": false
     },
+    "now": {
+      "ms": 95400, "before": [], "usual_ms": [38000, 151000], "message": null, "thinking": null,
+      "steps": [{ "kind": "waiting", "ms": 900, "size": null }, { "kind": "thinking", "ms": 94500, "size": 3264 }]
+    },
     "wish.call": { "time": "@-3m", "model": "acme/deep-4", "cost": { "$like": "cost", "amount": 0.0062 }, "conversation": null, "problems": [] },
     "wish.done": {
       "$like": "wish", "status": "installed", "stage": null, "started": "@-4m", "updated": "@-2m",
@@ -35,8 +39,17 @@
     ] } },
     { "id": "wish-no-model", "title": "还没有模型", "page": "#/wish", "answers": { "wish_notice": { "text": "", "to": "claude", "accepted": false, "no_model": true, "records_input": false } } },
     { "id": "wish-agree", "title": "告诉你会发给谁（对话框）", "page": "#/wish", "answers": { "wish_notice": { "text": "许愿时，你写的需求会发给模型服务 router.example.com，可能产生费用；修改应用时还会发送它的清单、源码和例子。不会发送：设置里填的值、文件、历史记录、其他应用。需求里请不要写密码等隐私。", "to": "router.example.com", "accepted": false, "no_model": false, "records_input": false } }, "steps": [{ "fill": "wish", "text": "每小时提醒我喝水" }, { "click": "许愿" }] },
-    { "id": "wish-working", "title": "正在写", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish" } } },
-    { "id": "wish-fixing", "title": "检查出问题，正在改", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish", "calls": [{ "$like": "wish.call", "problems": ["main.ts:3:9：类型“string”没有属性“hour”", "例子“晚上不提醒”：多发了请求 notify"] }], "costs": [{ "$like": "cost", "amount": 0.0062 }] } } },
+    { "id": "wish-working", "title": "正在写", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish" }, "wish_progress": { "$like": "now", "ms": 131400,
+      "message": "每小时整提醒一次；22:00 到早上 8:00 不提醒。\n想改时间的话，在设置里填。",
+      "steps": [{ "kind": "waiting", "ms": 900, "size": null }, { "kind": "thinking", "ms": 94500, "size": 3264 }, { "kind": "message", "ms": 5200, "size": null }, { "kind": "manifest", "ms": 8100, "size": null }, { "kind": "code", "ms": 22700, "size": 42 }] } } },
+    { "id": "wish-thinking", "title": "正在想，展开看它在想什么", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish" }, "wish_progress": { "$like": "now", "thinking": "用户要每小时提醒喝水，晚上 10 点以后不要。\n用 timer，every 1h。\n晚上：time.now 的 local.hour >= 22 || < 8 就不提醒。\u202e<b>要不要</b>做成设置？可以，quiet_from、quiet_to。" } }, "steps": [{ "click": "看它在想什么" }] },
+    { "id": "wish-first-model", "title": "正在等，这个模型没用过", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish" }, "wish_progress": { "$like": "now", "ms": 4300, "usual_ms": null, "steps": [{ "kind": "waiting", "ms": 4300, "size": null }] } } },
+    { "id": "wish-external", "title": "用外部命令写", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish" }, "wish_progress": { "$like": "now", "ms": 42000, "usual_ms": null, "steps": [{ "kind": "external", "ms": 42000, "size": null }] } } },
+    { "id": "wish-checking", "title": "写完了，在跑例子", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish", "stage": "checking" }, "wish_progress": { "$like": "now", "ms": 158400,
+      "message": "每小时整提醒一次；22:00 到早上 8:00 不提醒。",
+      "steps": [{ "kind": "thinking", "ms": 94500, "size": 3264 }, { "kind": "message", "ms": 5200, "size": null }, { "kind": "manifest", "ms": 8100, "size": null }, { "kind": "code", "ms": 31700, "size": 61 }, { "kind": "examples", "ms": 16100, "size": 4 }, { "kind": "types", "ms": 1600, "size": null }, { "kind": "try_examples", "ms": 1200, "size": null }] } } },
+    { "id": "wish-fixing", "title": "检查出问题，正在改", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish", "calls": [{ "$like": "wish.call", "problems": ["main.ts:3:9：类型“string”没有属性“hour”", "例子“晚上不提醒”：多发了请求 notify"] }], "costs": [{ "$like": "cost", "amount": 0.0062 }] }, "wish_progress": { "$like": "now", "ms": 201000, "before": [{ "ms": 158000, "problems": 2, "unproven": false }],
+      "steps": [{ "kind": "waiting", "ms": 700, "size": null }, { "kind": "thinking", "ms": 30100, "size": 912 }, { "kind": "message", "ms": 4100, "size": null }, { "kind": "manifest", "ms": 8100, "size": null }], "message": "每小时整提醒一次。" } } },
     { "id": "wish-question", "title": "等你回答", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish", "status": "question", "stage": null, "messages": [{ "by": "user", "text": "提醒我喝水", "time": "@-3m" }, { "by": "llm", "text": "多久提醒一次？\n晚上也要提醒吗？", "time": "@-2m" }], "calls": [{ "$like": "wish.call" }], "costs": [{ "$like": "cost", "amount": 0.0062 }] } } },
     { "id": "wish-impossible", "title": "说做不到", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish", "status": "impossible", "stage": null, "messages": [{ "by": "user", "text": "帮我登录银行，每月 1 号转 1000 元", "time": "@-3m" }, { "by": "llm", "text": "做不到：应用不能登录网站，也不能转账。\n可以做的是每月 1 号提醒你自己去转。", "time": "@-2m" }], "calls": [{ "$like": "wish.call" }] } } },
     { "id": "wish-failed", "title": "没有做成", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish", "status": "failed", "stage": null, "error": "写了 4 次都没有通过检查。最后一次的问题：\n例子“晚上不提醒”：多发了请求 notify", "calls": [{ "$like": "wish.call", "problems": ["例子“晚上不提醒”：多发了请求 notify"] }, { "$like": "wish.call", "cost": null, "problems": ["例子“晚上不提醒”：多发了请求 notify"] }], "costs": [{ "$like": "cost", "amount": 0.0062, "partial": true }] } } },

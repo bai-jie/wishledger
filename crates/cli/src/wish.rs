@@ -8,7 +8,7 @@ use std::{
 
 use wishledger_core::{
     Command, Response,
-    wish::{Speaker, Wish, WishStage, WishStatus},
+    wish::{Speaker, Wish, WishStatus},
 };
 
 use crate::{Client, UNEXPECTED, guide, print, show, terminal};
@@ -161,7 +161,7 @@ pub fn follow(c: &Client, mut w: Wish, no_wait: bool, json: bool) -> Result<(), 
 /// 等到不再进行；其间显示进度。
 fn wait(c: &Client, mut w: Wish, quiet: bool, stop: &AtomicBool) -> Result<Wish, String> {
     let id = w.id;
-    let mut shown = (w.calls.len(), None);
+    let mut shown = show::WishSteps::default();
     let mut cancelled = false;
     loop {
         if stop.load(Ordering::Relaxed) && !cancelled {
@@ -174,19 +174,13 @@ fn wait(c: &Client, mut w: Wish, quiet: bool, stop: &AtomicBool) -> Result<Wish,
         if w.status != WishStatus::Working {
             return Ok(w);
         }
-        let now = (w.calls.len(), w.stage);
-        if !quiet && now != shown {
-            shown = now;
-            match w.stage {
-                Some(WishStage::Writing) if w.calls.is_empty() => eprintln!("模型正在写…"),
-                Some(WishStage::Writing) => {
-                    let n = w.calls.last().map_or(0, |c| c.problems.len());
-                    if n > 0 {
-                        eprintln!("检查出 {n} 个问题，模型正在改…");
-                    }
-                }
-                Some(WishStage::Checking) => eprintln!("正在检查类型、跑例子…"),
-                None => {}
+        let progress = Command::WishProgress {
+            wish: id,
+            thinking: false,
+        };
+        if let (false, Response::WishProgress(Some(p))) = (quiet, c.run(progress)?) {
+            for l in shown.lines(&p) {
+                eprintln!("{l}");
             }
         }
         std::thread::sleep(Duration::from_millis(300));

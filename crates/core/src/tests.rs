@@ -42,6 +42,8 @@ mod hardening;
 mod models;
 /// 密钥库和带密钥的请求。
 mod secrets;
+/// 边出边收模型的回答，和进度。
+mod stream;
 /// 试问：换个模型或参数，用同样的输入再问一次。
 mod trials;
 /// 按条存取的数据和应用界面。

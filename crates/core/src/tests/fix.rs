@@ -2,7 +2,7 @@
 
 use super::{
     contents::delete,
-    models::Fake,
+    models::{Fake, Part, delta, finish},
     ui::{NOTES, act, act_on, see, show_ui, ui_package},
     *,
 };
@@ -406,6 +406,40 @@ fn it_stops_when_the_same_failure_comes_back() {
     w.page("null");
     let run = w.e.trigger("price").entry.run_id.unwrap();
     assert_eq!(w.check(run).blocked, None);
+}
+
+#[test]
+fn progress_tells_a_rewrite_for_proof_from_a_failed_check() {
+    let w = World::new();
+    w.page("坏");
+    let run = w.e.trigger("price").entry.run_id.unwrap();
+    // 例子重现的是别的失败：通过了检查，但证明不了
+    let mut a = answer_with("price", json!([example("例子", "{\"price\":9}", 9)]));
+    a["removed_examples"] = json!(["平常"]);
+    for wait in [1, 3000] {
+        let mut parts = vec![delta(json!({"reasoning": "想想"})), Part::Wait(wait)];
+        parts.push(delta(json!({"content": a.to_string()})));
+        parts.extend(finish("stop", 0.01));
+        w.f.streams(parts);
+    }
+    let Response::Wish(wish) = w.e.run(start(&w.check(run), "", &["error"])) else {
+        panic!()
+    };
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    let p = loop {
+        let p = w.e.sys().core().wish_progress(wish.id, true);
+        if let Some(p) = p.filter(|p| !p.before.is_empty() && p.thinking.is_some()) {
+            break p;
+        }
+        let now = w.wish(wish.id);
+        assert!(now.status == WishStatus::Working, "没有写第二次：{now:?}");
+        assert!(std::time::Instant::now() < until, "等不到第二次");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(p.before.len(), 1);
+    assert!(p.before[0].unproven && p.before[0].problems == 1, "{p:?}");
+    w.e.sys().wait_idle();
+    assert_eq!(w.wish(wish.id).status, WishStatus::Installed);
 }
 
 #[test]

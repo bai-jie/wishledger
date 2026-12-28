@@ -2,6 +2,7 @@
 
 import { ApiError, run } from "/api.js";
 import { action, block, button, field, fill, h, inlineOrBlock, message, toast, u } from "/dom.js";
+import { doing, follow, set } from "/progress.js";
 import { askCloud, effort, place } from "/resources.js";
 import { exactMoney, tag, time } from "/words.js";
 
@@ -112,10 +113,21 @@ function chooser({ info, data }, answers, show, said, stale) {
     }, {}, "正在停下…");
     fill(waiting, stop, h("span", { class: "hint" }, "已经发出去的，对方可能照样收费。"));
     let changedSince = false;
+    /** 还在答的：每套的说明写在哪里。 */
+    const answering = new Map();
+    const unfollow = follow(() => run("trial_progress", { request: info.request }), (all) => {
+      const left = [...answering];
+      for (const p of all) {
+        const i = left.findIndex(([a]) => a.config === p.config && same(a.params, p.params));
+        if (i >= 0) set(left.splice(i, 1)[0][1], doing(p.answer));
+      }
+    });
     try {
       await Promise.all(asks.map(async (a) => {
         const c = data.configs.find((x) => x.id === a.config);
-        const box = h("section", { class: "trial-answer", "aria-busy": "true" }, h("h4", {}, u(c.title)), h("p", { class: "loading" }, "正在等它回答…"));
+        const said = h("p", { class: "loading" }, "正在等它回答…");
+        const box = h("section", { class: "trial-answer", "aria-busy": "true" }, h("h4", {}, u(c.title)), said);
+        answering.set(a, said);
         answers.append(box);
         try {
           box.replaceWith(show(await run("run_trial", { request: info.request, ...a })));
@@ -123,9 +135,12 @@ function chooser({ info, data }, answers, show, said, stale) {
           changedSince ||= e.code === "stale";
           box.removeAttribute("aria-busy");
           fill(box, h("h4", {}, u(c.title)), h("p", { class: "error-text" }, message(e)));
+        } finally {
+          answering.delete(a);
         }
       }));
     } finally {
+      unfollow();
       fill(waiting);
     }
     if (changedSince) await stale();

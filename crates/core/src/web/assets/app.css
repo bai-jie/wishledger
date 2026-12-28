@@ -186,7 +186,17 @@ details > section, details > div { padding-left: 0; }
 .talk .who { color: var(--muted); font-size: 13px; line-height: 25px; }
 .prose { display: grid; gap: 4px; border-left: 3px solid var(--line); padding-left: 12px; overflow-wrap: anywhere; min-width: 0; }
 .prose p { min-height: 1em; unicode-bidi: isolate; }
-.progress { display: grid; }
+
+/* 许愿、解释的进度 */
+.wish-now, .saying { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; min-width: 0; }
+.now-doing { font-weight: 600; }
+.now-steps { list-style: none; padding: 0; display: grid; gap: 3px; }
+.now-steps li { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto; gap: 10px; align-items: baseline; }
+.now-steps li::before { content: none; }
+.now-last { color: var(--accent); }
+.now-time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
+.now-said:empty { display: none; }
+.now-thought .verbatim { max-height: 240px; overflow-y: auto; overflow-anchor: none; }
 
 /* 时间线 */
 .filters { display: flex; gap: 16px; flex-wrap: wrap; }

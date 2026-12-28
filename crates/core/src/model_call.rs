@@ -1,10 +1,10 @@
 //! 向模型服务发请求：兼容 OpenAI 格式的 `/chat/completions` 和 `/models`。
+//! 要对方边出边发（`model_stream.rs`），不支持的就等它一次给全。
 //!
 //! 地址由用户自己填，所以可以是本机的，和 `net.get` 的限制不同；不跟随重定向，
 //! 密钥就不会被带到别处。回复和错误信息在返回前抹掉密钥。
 
 use std::{
-    io::Read,
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -17,6 +17,10 @@ use crate::{
     bounds::{MAX_DEPTH, check_text},
     capability::check_schema,
     core::{Core, ModelList},
+    model_hints,
+    model_stream::{
+        Count, Line, Live, Overdue, Patience, Problem, Reply, SoFar, Streamed, read, text_of,
+    },
     models::{
         Cost, DAY, ListedModel, Model, ModelConfig, ModelService, Price, sane_cost, usage_of,
     },
@@ -86,8 +90,9 @@ pub struct Answered {
 /// 按格式回答不了时，出错信息的开头。
 pub const BAD_FORMAT: &str = "模型没有按要求的格式回答";
 
-const MAX_BODY: u64 = 16 << 20;
 const MAX_LISTED: usize = 3000;
+/// 到了总时限，收的一方自己会停，可能刚好答完；再过这么久还没停就不等它了
+const GRACE: Duration = Duration::from_secs(2);
 const LIST_TIME: Duration = Duration::from_secs(15);
 /// 模型列表记住多久
 const LIST_AGE: i64 = 3_600_000;
@@ -106,6 +111,7 @@ struct Endpoint {
 }
 
 /// 怎么算一次请求的花费。
+#[derive(Clone)]
 struct Pricing {
     unit: String,
     price: Option<Price>,
@@ -132,6 +138,32 @@ impl Pricing {
             partial: false,
         })
     }
+
+    /// 边出边发的一遍花了多少。对方没有报告的，按收到的字数和单价估算，不然每天的上限就管不住了；
+    /// 没有收完整的（`whole` 为 false），至少是到那时为止的。
+    fn received(&self, got: &SoFar, whole: bool) -> Option<Cost> {
+        let usage = got.usage.as_ref();
+        let whole = whole || got.settled;
+        let tokens = |k: &str| usage.and_then(|u| u[k].as_u64()).unwrap_or(0);
+        let (mut input, mut output) = (tokens("prompt_tokens"), tokens("completion_tokens"));
+        // 写到一半时报告的 0，多半是还没有算
+        let reported = (usage.and_then(|u| u["cost"].as_f64()).and_then(sane_cost))
+            .filter(|c| whole || *c > 0.0);
+        if usage.is_none() || !whole {
+            // 什么也没有收到时，对方收不收费说不准
+            if reported.is_none() && got.words.chars == 0 {
+                return None;
+            }
+            (input, output) = (input.max(got.input), output.max(got.words.tokens()));
+        }
+        let c = self.cost(reported, input, output)?;
+        // 单价是 0 的，写多少都不要钱
+        let free = c.estimated && c.amount == 0.0;
+        Some(Cost {
+            partial: !whole && !free,
+            ..c
+        })
+    }
 }
 
 /// 一次提问到现在花了多少；格式不对时会问两遍。
@@ -140,10 +172,18 @@ struct Spent {
     known: Option<Cost>,
     /// 有一遍不知道花了多少
     unknown: bool,
+    /// 发出去了一遍，还没有记
+    pending: bool,
+    /// 已经不等了，之后的不再记
+    closed: bool,
 }
 
 impl Spent {
     fn add(&mut self, c: Option<Cost>) {
+        if self.closed {
+            return;
+        }
+        self.pending = false;
         match c {
             Some(c) => {
                 self.known = Some(match self.known.take() {
@@ -157,13 +197,11 @@ impl Spent {
 
     fn total(&self) -> Option<Cost> {
         let known = self.known.clone()?;
-        if self.unknown && known.amount == 0.0 {
+        let partial = self.unknown || known.partial;
+        if partial && known.amount == 0.0 {
             return None;
         }
-        Some(Cost {
-            partial: self.unknown,
-            ..known
-        })
+        Some(Cost { partial, ..known })
     }
 }
 
@@ -172,13 +210,14 @@ fn fail(code: ErrorCode, m: impl Into<String>) -> RequestError {
 }
 
 impl Endpoint {
-    /// 发出请求，返回状态码和正文。`body` 为空就是 GET。
+    /// 发出请求，返回状态码和回答。`body` 为空就是 GET。
     fn send(
         &self,
         path: &str,
         body: Option<&Value>,
         time: Duration,
-    ) -> RequestResult<(u16, String)> {
+        line: &Line,
+    ) -> RequestResult<(u16, Reply)> {
         let config = Config::builder()
             .proxy(None)
             .max_redirects(0)
@@ -188,6 +227,22 @@ impl Endpoint {
             .user_agent("wishledger")
             .build();
         let agent = Agent::new_with_config(config);
+        if !line.open(&agent) {
+            return Err(cancelled());
+        }
+        let r = self.send_with(&agent, path, body, time, line);
+        line.close();
+        r
+    }
+
+    fn send_with(
+        &self,
+        agent: &Agent,
+        path: &str,
+        body: Option<&Value>,
+        time: Duration,
+        line: &Line,
+    ) -> RequestResult<(u16, Reply)> {
         let url = format!("{}{path}", self.base);
         let auth = self.key.as_ref().map(|k| format!("Bearer {}", k.0));
         let sent = match body {
@@ -206,13 +261,9 @@ impl Endpoint {
                 r.send(b.to_string())
             }
         };
-        let late = || {
-            let m = format!("模型服务超过 {}没有答完", spoken(time));
-            fail(ErrorCode::Timeout, m)
-        };
         let hide = |t: &str| self.key.as_ref().map_or(t.to_string(), |k| k.hide(t));
         let failed = |e: ureq::Error| match e {
-            ureq::Error::Timeout(_) => late(),
+            ureq::Error::Timeout(_) => late(time),
             e => fail(
                 ErrorCode::Network,
                 hide(&format!("连不上模型服务：{}", net_error::explain(&e))),
@@ -220,23 +271,74 @@ impl Endpoint {
         };
         let mut res: Response<ureq::Body> = sent.map_err(failed)?;
         let status = res.status().as_u16();
-        let mut bytes = vec![];
-        res.body_mut()
-            .as_reader()
-            .take(MAX_BODY + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| match net_error::timed_out(&e) {
-                true => late(),
-                false => fail(
-                    ErrorCode::Network,
-                    hide(&format!("读不完模型服务的回答：{e}")),
-                ),
-            })?;
-        if bytes.len() as u64 > MAX_BODY {
-            return Err(fail(ErrorCode::LimitExceeded, "模型服务的回答太大"));
+        let streaming =
+            (200..300).contains(&status) && body.is_some_and(|b| b["stream"] == Value::Bool(true));
+        let mut reader = res.body_mut().as_reader();
+        let reply = read(&mut reader, streaming, self.key.as_ref(), line);
+        match reply.map_err(|p| self.broken(p, time, false))? {
+            Reply::Whole(t) => Ok((status, Reply::Whole(hide(&t)))),
+            r => Ok((status, r)),
         }
-        Ok((status, hide(&String::from_utf8_lossy(&bytes))))
     }
+
+    /// 取一样东西，等它给全。
+    fn get(&self, path: &str, time: Duration) -> RequestResult<(u16, String)> {
+        let patience = Patience {
+            first: time,
+            quiet: time,
+        };
+        let line = Line::new(patience, None);
+        match self.send(path, None, time, &line)? {
+            (status, Reply::Whole(t)) => Ok((status, t)),
+            (status, Reply::Streamed(s)) => Ok((status, s.value.to_string())),
+        }
+    }
+
+    /// 没有收完整的原因。`partly`：已经出了一部分。
+    fn broken(&self, p: Problem, time: Duration, partly: bool) -> RequestError {
+        let hide = |t: &str| self.key.as_ref().map_or(t.to_string(), |k| k.hide(t));
+        match p {
+            Problem::TooBig => fail(ErrorCode::LimitExceeded, "模型服务的回答太大"),
+            Problem::Garbled => fail(ErrorCode::Failed, "看不懂模型服务的回答"),
+            Problem::Unfinished => fail(
+                ErrorCode::Failed,
+                "模型服务停下了，却没有说答完了，回答可能不完整；可以再试一次",
+            ),
+            Problem::Said(code, m) => {
+                let code = code.filter(|c| (400..600).contains(c));
+                let why = match (m.trim(), code) {
+                    ("", None) => String::new(),
+                    ("", Some(c)) => format!("（{c}）"),
+                    (m, None) => format!("：{}", clip(m, 300)),
+                    (m, Some(c)) => format!("（{c}）：{}", clip(m, 300)),
+                };
+                let when = if partly { "回答到一半，" } else { "" };
+                fail(ErrorCode::Failed, format!("{when}模型服务出错{why}"))
+            }
+            Problem::Broken(Some(e)) if net_error::timed_out(&e) => late(time),
+            Problem::Broken(e) if partly => {
+                let why = e.map_or(String::new(), |e| format!("（{e}）"));
+                let m = format!("回答到一半，和模型服务的连接断了{why}；可以再试一次");
+                fail(ErrorCode::Network, hide(&m))
+            }
+            Problem::Broken(e) => {
+                let why = e.map_or("连接断了".into(), |e| e.to_string());
+                fail(
+                    ErrorCode::Network,
+                    hide(&format!("读不完模型服务的回答：{why}")),
+                )
+            }
+        }
+    }
+}
+
+fn late(time: Duration) -> RequestError {
+    let m = format!("模型服务超过 {}没有答完", spoken(time));
+    fail(ErrorCode::Timeout, m)
+}
+
+fn cancelled() -> RequestError {
+    fail(ErrorCode::Denied, "已经取消")
 }
 
 /// “90 秒”“10 分钟”。
@@ -272,19 +374,6 @@ fn refused(status: u16, body: &str) -> RequestError {
     fail(ErrorCode::Failed, format!("{what}（HTTP {status}）{said}"))
 }
 
-fn text_of(content: &Value) -> Option<String> {
-    match content {
-        Value::String(s) => Some(s.clone()),
-        Value::Array(parts) => Some(
-            parts
-                .iter()
-                .filter_map(|p| p["text"].as_str())
-                .collect::<String>(),
-        ),
-        _ => None,
-    }
-}
-
 /// 从回答里取出 JSON：可能包在 ``` 里。
 fn extract(text: &str) -> Option<Value> {
     let t = text.trim();
@@ -295,11 +384,10 @@ fn extract(text: &str) -> Option<Value> {
     json_of(inner.unwrap_or(t).trim())
 }
 
-fn read_answer(body: &str, pricing: &Pricing) -> RequestResult<Answered> {
-    let v = json_of(body).ok_or(fail(ErrorCode::Failed, "看不懂模型服务的回答"))?;
+fn read_answer(v: &Value, pricing: &Pricing) -> RequestResult<Answered> {
     // 有的服务出错时也回 200
     if v["choices"].is_null() && !v["error"].is_null() {
-        return Err(refused(200, body));
+        return Err(refused(200, &v.to_string()));
     }
     let c = &v["choices"][0];
     let usage = &v["usage"];
@@ -319,17 +407,30 @@ fn read_answer(body: &str, pricing: &Pricing) -> RequestResult<Answered> {
     Ok(a)
 }
 
-/// 没有可用内容的原因。
-fn unusable(body: &str, a: &Answered) -> Option<&'static str> {
-    let v = json_of(body)?;
-    match v["choices"][0]["finish_reason"].as_str() {
-        Some("length") => {
-            Some("模型的回答超过了长度上限，没有写完；思考太久也会这样，可以把思考强度调低")
+/// 没有可用内容的原因。只有认得的正常原因才算答完了：停在半路的回答看起来常常像是完整的。
+/// 多数服务照 OpenAI 的写法，也有的把各家模型自己的原因原样转过来。
+fn unusable(v: &Value, a: &Answered) -> Option<String> {
+    let why = v["choices"][0]["finish_reason"].as_str().unwrap_or("");
+    let m = match why.to_ascii_lowercase().as_str() {
+        // 一次给全的收到了整个 JSON，没有写原因也算；边出边发的在 `read` 里已经算断开
+        "" | "stop" | "end_turn" | "stop_sequence" | "eos" | "eos_token" | "complete"
+        | "completed" => {
+            return (a.text.trim().is_empty()).then(|| "模型没有给出回答".into());
         }
-        Some("content_filter") => Some("模型服务的内容审查拦下了回答"),
-        _ if a.text.trim().is_empty() => Some("模型没有给出回答"),
-        _ => None,
-    }
+        "length" | "max_tokens" | "model_length" | "model_context_window_exceeded" => {
+            "模型的回答超过了长度上限，没有写完；思考太久也会这样，可以把思考强度调低"
+        }
+        "content_filter" | "safety" | "refusal" => "模型服务的内容审查拦下了回答",
+        "insufficient_system_resource" => "模型服务的资源不足，回答到一半被打断了；过一会儿再试",
+        "error" => "模型服务出错，没有答完；可以再试一次",
+        _ => {
+            return Some(format!(
+                "模型没有正常答完，回答可能不完整；对方说的原因是“{}”",
+                clip(why, 60)
+            ));
+        }
+    };
+    Some(m.into())
 }
 
 const DATA: &str =
@@ -347,7 +448,10 @@ fn first_body(c: &ModelConfig, q: &Question) -> Value {
         Some(t) => json!([{"role": "system", "content": system}, {"role": "user", "content": t}]),
         None => json!([{"role": "user", "content": system}]),
     };
-    let mut body = json!({"model": c.model, "messages": messages});
+    let mut body = json!({
+        "model": c.model, "messages": messages,
+        "stream": true, "stream_options": {"include_usage": true}
+    });
     c.params.write(&mut body);
     if let Some(s) = q.schema
         && q.fix
@@ -360,21 +464,37 @@ fn first_body(c: &ModelConfig, q: &Question) -> Value {
     body
 }
 
-/// 粗略估计词元数：汉字约一字一个，其余约四字节一个。
-fn guess(text: &str) -> u64 {
-    let wide = text.chars().filter(|c| c.len_utf8() > 2).count();
-    let rest: usize = (text.chars().map(char::len_utf8).filter(|n| *n <= 2)).sum();
-    (wide + rest.div_ceil(4)) as u64
+/// 对方不认流式的写法时，去掉它不认的那部分；返回有没有去掉什么。
+/// 错误信息里没有提到的不算，免得白白再问一遍。
+fn without_stream(body: &mut Value, status: u16, said: &str) -> bool {
+    if !matches!(status, 400 | 404 | 405 | 422 | 501) {
+        return false;
+    }
+    let said = said.to_lowercase();
+    let object = body.as_object_mut().expect("刚建的对象");
+    if said.contains("stream_options") && object.shift_remove("stream_options").is_some() {
+        return true;
+    }
+    let named = |(i, _): (usize, &str)| !said[..i].ends_with("up");
+    if said.match_indices("stream").any(named) && object.shift_remove("stream").is_some() {
+        object.shift_remove("stream_options");
+        return true;
+    }
+    false
+}
+
+/// 发出去的大约多少词元。
+fn input_of(body: &Value) -> u64 {
+    let messages = body["messages"].as_array().into_iter().flatten();
+    messages
+        .filter_map(|m| m["content"].as_str())
+        .map(|t| Count::of(t).tokens())
+        .sum()
 }
 
 /// 问一遍大约发出去多少词元；格式不对时再问的不算。
 pub(crate) fn expected_input(c: &ModelConfig, q: &Question) -> u64 {
-    let body = first_body(c, q);
-    let messages = body["messages"].as_array().into_iter().flatten();
-    messages
-        .filter_map(|m| m["content"].as_str())
-        .map(guess)
-        .sum()
+    input_of(&first_body(c, q))
 }
 
 /// 中间的一个；有两个时取小的。
@@ -444,6 +564,7 @@ fn converse(
     q: &Question,
     spent: &Mutex<Spent>,
     go: &dyn Fn() -> bool,
+    line: &Line,
 ) -> RequestResult<Answered> {
     let until = Instant::now() + q.timeout;
     let mut body = first_body(c, q);
@@ -455,16 +576,28 @@ fn converse(
     loop {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            let m = format!("模型服务超过 {}没有答完", spoken(q.timeout));
-            return Err(fail(ErrorCode::Timeout, m));
+            return Err(late(q.timeout));
         }
         if !go() {
-            return Err(fail(ErrorCode::Denied, "已经取消"));
+            return Err(cancelled());
         }
-        let sent = e.send("/chat/completions", Some(&body), left);
+        if let Some(l) = &line.live {
+            l.begin(fixed);
+        }
+        line.sending(input_of(&body));
+        spent.lock().unwrap().pending = true;
+        let sent = e.send("/chat/completions", Some(&body), left, line);
         // 对方可能已经算了钱
-        let (status, text) = sent.inspect_err(|_| add(None))?;
+        let (status, reply) = sent.inspect_err(|_| add(None))?;
         if !(200..300).contains(&status) {
+            spent.lock().unwrap().pending = false;
+            let text = match reply {
+                Reply::Whole(t) => t,
+                Reply::Streamed(s) => s.value.to_string(),
+            };
+            if without_stream(&mut body, status, &text) {
+                continue;
+            }
             let object = body.as_object_mut().expect("刚建的对象");
             if matches!(status, 400 | 404 | 422) && object.shift_remove("response_format").is_some()
             {
@@ -472,13 +605,42 @@ fn converse(
             }
             return Err(refused(status, &text));
         }
-        let mut a = read_answer(&text, pricing).inspect_err(|_| add(None))?;
+        let (value, streamed) = match reply {
+            Reply::Whole(t) => match json_of(&t) {
+                Some(v) => (v, None),
+                None => {
+                    add(None);
+                    return Err(fail(ErrorCode::Failed, "看不懂模型服务的回答"));
+                }
+            },
+            Reply::Streamed(Streamed {
+                value,
+                problem,
+                torn,
+            }) => (value, Some((problem, torn))),
+        };
+        let mut a = read_answer(&value, pricing).inspect_err(|_| add(None))?;
+        match streamed {
+            None => {
+                if let Some(l) = &line.live {
+                    l.say(&a.text);
+                }
+            }
+            Some((problem, torn)) => {
+                let got = line.so_far();
+                a.cost = pricing.received(&got, problem.is_none() && !torn);
+                if let Some(p) = problem {
+                    add(a.cost.take());
+                    return Err(e.broken(p, left, got.words.chars > 0));
+                }
+            }
+        }
         input = input.saturating_add(a.input_tokens);
         output = output.saturating_add(a.output_tokens);
         add(a.cost.take());
         (a.input_tokens, a.output_tokens) = (input, output);
         a.cost = spent.lock().unwrap().total();
-        if let Some(why) = unusable(&text, &a) {
+        if let Some(why) = unusable(&value, &a) {
             return Err(fail(ErrorCode::Failed, why));
         }
         let Some(v) = &validator else {
@@ -622,6 +784,17 @@ impl Core {
         q: &Question,
         cancelled: &dyn Fn() -> Option<String>,
     ) -> Result<Answered, Failed> {
+        self.ask_model_live(m, q, cancelled, None)
+    }
+
+    /// 同上；`live` 边出边记，给用户看进度。
+    pub(crate) fn ask_model_live(
+        &self,
+        m: &Model,
+        q: &Question,
+        cancelled: &dyn Fn() -> Option<String>,
+        live: Option<Arc<Live>>,
+    ) -> Result<Answered, Failed> {
         let c = &m.config;
         let service = (m.service.as_ref())
             .ok_or(fail(ErrorCode::Unavailable, "模型配置里的模型服务不在了"))?;
@@ -656,7 +829,13 @@ impl Core {
             })?;
         }
         let start = Instant::now();
-        // 停用、取消时马上返回；请求留在那个线程里自己结束
+        // 停用、取消时马上返回，并断开连接，让那个线程也结束
+        let patience = Patience {
+            first: self.limits().model_first_time,
+            quiet: self.limits().model_quiet_time,
+        };
+        let line = Arc::new(Line::new(patience, live));
+        let their_line = line.clone();
         let (sender, steps) = mpsc::channel();
         let (allow, allowed) = mpsc::channel();
         let config = c.clone();
@@ -664,12 +843,14 @@ impl Core {
         // 对方明说拒绝的不花钱
         spent.lock().unwrap().add(pricing.cost(Some(0.0), 0, 0));
         let theirs = spent.clone();
+        let timeout = q.timeout.saturating_sub(waited);
+        let their_pricing = pricing.clone();
         let own = (
             q.what.to_string(),
             q.instructions.to_string(),
             q.content.map(str::to_string),
             q.schema.cloned(),
-            (q.untrusted, q.fix, q.timeout.saturating_sub(waited)),
+            (q.untrusted, q.fix, timeout),
         );
         std::thread::spawn(move || {
             let (what, instructions, content, schema, (untrusted, fix, timeout)) = own;
@@ -683,7 +864,15 @@ impl Core {
                 timeout,
             };
             let go = || sender.send(Step::Send).is_ok() && allowed.recv().is_ok();
-            let r = converse(&endpoint, &config, &pricing, &q, &theirs, &go);
+            let r = converse(
+                &endpoint,
+                &config,
+                &their_pricing,
+                &q,
+                &theirs,
+                &go,
+                &their_line,
+            );
             let _ = sender.send(Step::Done(Box::new(r)));
         });
         let mut sent = false;
@@ -699,20 +888,42 @@ impl Core {
                 }
                 Err(e) => {
                     let why = match e {
-                        mpsc::RecvTimeoutError::Timeout => match cancelled() {
-                            Some(why) => fail(ErrorCode::Denied, why),
-                            None => continue,
+                        mpsc::RecvTimeoutError::Timeout => match (cancelled(), line.overdue()) {
+                            (Some(why), _) => fail(ErrorCode::Denied, why),
+                            _ if start.elapsed() >= timeout + GRACE => late(q.timeout),
+                            (_, None) => continue,
+                            (_, Some(Overdue::Ending)) => {
+                                line.hang_up();
+                                continue;
+                            }
+                            (_, Some(Overdue::Silent(t))) => {
+                                let t = spoken(t);
+                                let m = format!("模型服务 {t}没有任何回音，不再等了；可以再试一次");
+                                fail(ErrorCode::Timeout, m)
+                            }
+                            (_, Some(Overdue::Stalled(t))) => {
+                                let t = spoken(t);
+                                let m = format!(
+                                    "模型写到一半，{t}没有新的内容，不再等了；可以再试一次"
+                                );
+                                fail(ErrorCode::Timeout, m)
+                            }
                         },
                         _ => RequestError::failed("请求模型时出错"),
                     };
-                    // 发出去的那遍还没有答完，不知道花了多少
-                    if sent {
-                        spent.lock().unwrap().add(None);
+                    // 先断开再算：收的一方可能刚好记过了，不能记两遍
+                    line.cut();
+                    let mut s = spent.lock().unwrap();
+                    if s.pending {
+                        s.add(pricing.received(&line.so_far(), false));
                     }
+                    s.closed = true;
                     break Err(why);
                 }
             }
         };
+        // 答完了的已经断开，这时什么也不做
+        line.cut();
         let cost = spent.lock().unwrap().total();
         let ms = start.elapsed().as_millis() as u64;
         let now = self.now();
@@ -815,7 +1026,7 @@ impl Core {
 }
 
 fn fetch_models(e: &Endpoint) -> RequestResult<ModelList> {
-    let (status, body) = e.send("/models", None, LIST_TIME)?;
+    let (status, body) = e.get("/models", LIST_TIME)?;
     if !(200..300).contains(&status) {
         return Err(refused(status, &body));
     }
@@ -843,7 +1054,7 @@ fn listed(v: &Value) -> Option<ListedModel> {
         let n = p.as_f64().or(p.as_str().and_then(|s| s.parse().ok()))?;
         (n.is_finite() && n >= 0.0).then_some(n * 1e6)
     };
-    Some(ListedModel {
+    let mut m = ListedModel {
         id: id.into(),
         name: v["name"].as_str().map(|s| clip(s, 200)),
         params: strings(&v["supported_parameters"]),
@@ -851,7 +1062,12 @@ fn listed(v: &Value) -> Option<ListedModel> {
         price: (price("prompt").zip(price("completion")))
             .map(|(input, output)| Price { input, output })
             .filter(Price::is_valid),
-    })
+        context: v["context_length"].as_u64(),
+        max_output: v["top_provider"]["max_completion_tokens"].as_u64(),
+        hints: vec![],
+    };
+    m.hints = model_hints::of(&m);
+    Some(m)
 }
 
 #[cfg(test)]
@@ -885,7 +1101,7 @@ mod tests {
             std::thread::sleep(Duration::from_secs(5));
         });
         let e = Endpoint { base, key: None };
-        let e = e.send("/models", None, Duration::from_millis(300));
+        let e = e.get("/models", Duration::from_millis(300));
         let e = e.unwrap_err();
         assert_eq!(e.code, ErrorCode::Timeout, "{e:?}");
         assert_eq!(e.message, "模型服务超过 1 秒没有答完");

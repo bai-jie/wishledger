@@ -536,7 +536,9 @@ impl Core {
             timeout: limits.explain_time,
         };
         let stopped = || self.closing_reason();
-        let body = match self.ask_model(&model, &q, &stopped) {
+        let now = self.progress.explaining(app, id, p.clone());
+        let asked = self.ask_model_live(&model, &q, &stopped, Some(now.live.clone()));
+        let body = match asked {
             Ok(a) => {
                 match prompt::parse(&a.text, &p) {
                     Some((said, bad)) => {
@@ -567,6 +569,7 @@ impl Core {
         x.ended = Some(self.now());
         self.record_explanation(&x, "reply", body)?;
         self.save_explanation(&x)?;
+        drop(now);
         Ok(x)
     }
 

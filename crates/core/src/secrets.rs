@@ -55,7 +55,7 @@ impl SecretValue {
     }
 
     /// 可能出现在文字里的写法：原样，和放进网址时的写法。
-    fn forms(&self) -> [String; 2] {
+    pub(crate) fn forms(&self) -> [String; 2] {
         let encoded = url::form_urlencoded::byte_serialize(self.0.as_bytes()).collect();
         [self.0.clone(), encoded]
     }

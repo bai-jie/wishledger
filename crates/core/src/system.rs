@@ -481,6 +481,15 @@ impl System {
                 diff: c.version_changes(&app, from, to)?,
             },
             Command::WishStatus { wish } => Response::Wish(Box::new(c.wish(wish)?)),
+            Command::WishProgress { wish, thinking } => {
+                Response::WishProgress(c.wish_progress(wish, thinking).map(Box::new))
+            }
+            Command::ExplainProgress { app } => {
+                Response::ExplainProgress(c.explain_progress(&app).map(Box::new))
+            }
+            Command::TrialProgress { request } => {
+                Response::TrialProgress(c.trial_progress(request))
+            }
             Command::Wishes { limit } => Response::Wishes(c.list_wishes(limit.clamp(1, 500))?),
             Command::Explanations { app } => {
                 Response::Explanations(Box::new(c.explain_info(&app)?))
@@ -634,6 +643,16 @@ impl Core {
 
     /// 检查应用包：清单、语法、类型，都没有问题再跑例子。`stop` 要求停下时杀掉正在做的，返回错误。
     pub(crate) fn check(&self, p: &Package, stop: Stop) -> CommandResult<Checked> {
+        self.check_steps(p, stop, &|| {})
+    }
+
+    /// `examples`：类型检查完，要跑例子了。
+    pub(crate) fn check_steps(
+        &self,
+        p: &Package,
+        stop: Stop,
+        examples: &dyn Fn(),
+    ) -> CommandResult<Checked> {
         p.validate().map_err(invalid)?;
         let actors = p.manifest.actors();
         if p.sources.keys().ne(actors.iter()) {
@@ -656,9 +675,11 @@ impl Core {
         };
         let code = code.remove(&actors[0]).unwrap_or_default();
         let examples = match types.problems.is_empty() {
-            true => (self.try_examples(p, &code, stop).into_iter())
-                .map(|t| t.result)
-                .collect(),
+            true => {
+                examples();
+                let all = self.try_examples(p, &code, stop).into_iter();
+                all.map(|t| t.result).collect()
+            }
             false => vec![],
         };
         // 例子可能没有跑完
