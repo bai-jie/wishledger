@@ -264,22 +264,30 @@ impl FsActor {
         }))
     }
 
-    fn read(&self, cx: &Cx, args: &Value, real: &str) -> RequestResult {
-        let a: FsReadArgs = parse(args)?;
-        let node = self.small_node(Path::new(real), MAX_FILE, cx.cancelled)?;
-        let (size, sum, raw) = match node {
+    /// 整个文件的大小、校验和、内容。`fs.read` 和 `fs.read_raw` 都只从这里读。
+    fn whole(
+        &self,
+        cx: &Cx,
+        real: &str,
+        max: u64,
+        too_big: &str,
+    ) -> RequestResult<(u64, String, Content)> {
+        match self.small_node(Path::new(real), max, cx.cancelled)? {
             Some(Node::File {
                 size,
                 sha256,
                 content: Some(c),
                 ..
-            }) => (size, sha256, c),
-            Some(Node::File { .. }) => {
-                return Err(error(ErrorCode::LimitExceeded, "文件超过 1 MB"));
-            }
-            Some(_) => return Err(error(ErrorCode::Unsupported, "不是普通文件")),
-            None => return Err(error(ErrorCode::NotFound, "文件不存在")),
-        };
+            }) => Ok((size, sha256, c)),
+            Some(Node::File { .. }) => Err(error(ErrorCode::LimitExceeded, too_big)),
+            Some(_) => Err(error(ErrorCode::Unsupported, "不是普通文件")),
+            None => Err(error(ErrorCode::NotFound, "文件不存在")),
+        }
+    }
+
+    fn read(&self, cx: &Cx, args: &Value, real: &str) -> RequestResult {
+        let a: FsReadArgs = parse(args)?;
+        let (size, sum, raw) = self.whole(cx, real, MAX_FILE, "文件超过 1 MB")?;
         // agent 会接着改文件，写回去的是 UTF-8，所以只让它读 UTF-8 的
         let (content, encoding) = if cx.session.is_some() {
             if a.encoding.is_some() {
@@ -340,19 +348,7 @@ impl FsActor {
         if cx.file_bytes.load(Ordering::Relaxed) > cx.core.limits().file_bytes {
             return Err(too_much(cx));
         }
-        let (size, sum, raw) = match self.small_node(Path::new(real), MAX_RAW, cx.cancelled)? {
-            Some(Node::File {
-                size,
-                sha256,
-                content: Some(c),
-                ..
-            }) => (size, sha256, c),
-            Some(Node::File { .. }) => {
-                return Err(error(ErrorCode::LimitExceeded, "文件超过 3 MB"));
-            }
-            Some(_) => return Err(error(ErrorCode::Unsupported, "不是普通文件")),
-            None => return Err(error(ErrorCode::NotFound, "文件不存在")),
-        };
+        let (size, sum, raw) = self.whole(cx, real, MAX_RAW, "文件超过 3 MB")?;
         let raw = bytes(&raw).ok_or(RequestError::failed("读到的内容不完整"))?;
         if cx.file_bytes.fetch_add(size, Ordering::Relaxed) + size > cx.core.limits().file_bytes {
             return Err(too_much(cx));
