@@ -347,10 +347,14 @@ impl Approver<'_> {
         if *scope == Scope::On && matches!(kind, ScopeKind::Switch | ScopeKind::OwnData) {
             return allow(format!("清单的 {key} 权限"));
         }
-        let chosen = match q.permissions.get(capability::FILE_CONTENT) {
-            Some(Scope::Folders(f)) => f.as_slice(),
-            _ => &[],
-        };
+        let chosen: Vec<String> = (q.permissions.iter())
+            .filter(|(k, _)| capability::file_content(k).is_some())
+            .flat_map(|(_, s)| match s {
+                Scope::Folders(f) => f.as_slice(),
+                _ => &[],
+            })
+            .cloned()
+            .collect();
         let moved = |p: &str| match scope {
             Scope::Folders(f) => (f.iter().filter(|f| chosen.contains(f))).find_map(|f| {
                 let now = moved_to(f, self.home).filter(|now| Path::new(p).starts_with(now))?;
@@ -359,7 +363,7 @@ impl Approver<'_> {
             _ => None,
         };
         // 需要范围的能力：资源必须填了，而且全部在范围内
-        match resources.iter().find(|r| !self.in_scope(scope, chosen, r)) {
+        match resources.iter().find(|r| !self.in_scope(scope, &chosen, r)) {
             Some(Resource::Path(p)) if let Some(why) = moved(p) => deny(MOVED.into()).detail(&why),
             Some(
                 Resource::Path(r) | Resource::Domain(r) | Resource::Event(r) | Resource::Secret(r),
@@ -537,7 +541,7 @@ impl Approver<'_> {
     }
 }
 
-const READS: &[&str] = &["fs.read", "fs.list"];
+const READS: &[&str] = &[capability::FILE_CONTENT, capability::RAW_CONTENT, "fs.list"];
 const WRITES: &[&str] = &["fs.write", "fs.edit", "fs.move"];
 
 struct Reach {
@@ -578,7 +582,11 @@ impl Denials {
 }
 
 fn capability_matches(r: &RuleSpec, name: &str) -> bool {
-    r.capability.as_deref().is_none_or(|c| covers(c, name))
+    r.capability.as_deref().is_none_or(|c| {
+        covers(c, name)
+            // 不许读内容的地方，换一种读法也不许
+            || name == capability::RAW_CONTENT && covers(c, capability::FILE_CONTENT)
+    })
 }
 
 /// 规则里写的能力（可以是 "fs.*"）包不包括 `name`。

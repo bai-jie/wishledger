@@ -70,6 +70,16 @@ declare namespace fs {
     /** 按什么编码读的 */
     encoding: "utf-8" | "utf-16le" | "utf-16be" | "gbk" | "big5" | "shift_jis" | "euc-jp" | "euc-kr" | "windows-1251" | "windows-1252";
   }>;
+  /** 读取任何类型的文件原样的字节，最大 3 MB。只用来读 Word、图片这类不是文本的文件，文本用 fs.read。权限：目录。 */
+  function read_raw(args: {
+    /** 文件，绝对路径或以 `~/` 开头 */
+    path: string;
+  }, options?: RequestOptions): Promise<{
+    /** 原样的内容，用标准的 base64 写（账本里只记校验和） */
+    data: string;
+    /** 大小（字节） */
+    size: number;
+  }>;
 }
 
 declare namespace time {

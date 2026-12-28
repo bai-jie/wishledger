@@ -661,7 +661,9 @@ fn summarize(kind: RunKind, ops: &[Operation], running: bool) -> String {
         parts.push(format!("读取网页 {reads} 次"));
     }
     // agent 读文件是平常事，次数多；应用读到的可能接着发给模型
-    let files = count(&|o| o.capability == "fs.read" && o.status == OperationStatus::Succeeded);
+    let files = count(&|o| {
+        capability::file_content(&o.capability).is_some() && o.status == OperationStatus::Succeeded
+    });
     if files > 0 && kind != RunKind::Agent {
         parts.push(format!("读取文件 {files} 次"));
     }

@@ -148,7 +148,7 @@ struct Step<'a> {
     model_time: Duration,
     /// 这次运行读到的文件内容有多少字节
     file_bytes: &'a AtomicU64,
-    /// 应用读了哪个文件，`fs.read` 执行后才有
+    /// 应用读了哪个文件，`fs.read`、`fs.read_raw` 执行后才有
     read: OnceLock<FileRead>,
 }
 

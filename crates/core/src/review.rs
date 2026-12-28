@@ -121,12 +121,10 @@ fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<Str
                     "{k}（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：{}",
                     uses.join("、")
                 ),
-                false if k == capability::FILE_CONTENT => format!(
-                    "{k}（{}）{}",
-                    capability::FILE_CONTENT_IS,
-                    scope_text(s, home, secrets)
-                ),
-                false => format!("{k}（{what}）{}", scope_text(s, home, secrets)),
+                false => {
+                    let what = capability::file_content(k).unwrap_or(what);
+                    format!("{k}（{what}）{}", scope_text(s, home, secrets))
+                }
             }
         })
         .collect();
@@ -194,7 +192,7 @@ fn reads_files(a: &LoadedApp) -> bool {
 }
 
 fn reads_content(a: &LoadedApp) -> bool {
-    a.permissions.contains_key(capability::FILE_CONTENT)
+    (a.permissions.keys()).any(|k| capability::file_content(k).is_some())
 }
 
 fn uses_model(a: &LoadedApp) -> bool {
