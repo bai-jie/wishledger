@@ -169,6 +169,49 @@ export function confirm({ title, body, ok, danger = false, check }) {
   });
 }
 
+/** 一层层点进去选一个文件夹；返回选中的路径，取消则为 null。`list(folder)` 取一层。 */
+export function chooseFolder(title, start, list) {
+  return new Promise((resolve) => {
+    let here;
+    const where = h("div", { class: "folder-here", role: "status" });
+    const rows = h("ul", { class: "folders" });
+    const yes = button("选这个文件夹", () => d.close("yes"), { class: "primary", disabled: true });
+    const open = async (folder) => {
+      yes.disabled = true;
+      let problem;
+      try {
+        here = await list(folder);
+      } catch (e) {
+        problem = h("p", { class: "error-text" }, message(e));
+        // 原来填的打不开：从头选
+        here ??= await list(null).catch(() => undefined);
+      }
+      fill(where, problem, here && ["现在在：", exact(here.folder)]);
+      if (!here) return;
+      yes.disabled = false;
+      const row = (text, to) => h("li", {}, button(text, () => open(to), { class: "link" }));
+      fill(rows,
+        here.parent && row("↑ 上一级", here.parent),
+        here.folders.map((n) => row(exact(n), `${here.folder.replace(/\/$/, "")}/${n}`)),
+        here.folders.length === 0 && h("li", { class: "hint" }, "里面没有别的文件夹。"),
+        here.more && h("li", { class: "hint" }, "太多，没有列全；可以直接填写路径。"));
+      rows.scrollTop = 0;
+    };
+    const d = h("dialog", { "aria-labelledby": "folder-title" },
+      h("h2", { id: "folder-title" }, title),
+      where, rows,
+      h("p", { class: "hint" }, "隐藏的文件夹和系统文件夹不列出来，应用也读不到。"),
+      h("div", { class: "buttons" }, button("取消", () => d.close()), yes));
+    d.addEventListener("close", () => {
+      d.remove();
+      resolve(d.returnValue === "yes" && here ? here.folder : null);
+    });
+    document.body.append(d);
+    d.showModal();
+    open(start || null);
+  });
+}
+
 export const list = (items, cls) => h("ul", { class: cls }, items.map((i) => h("li", {}, i)));
 
 export const field = (label, control, hint) =>

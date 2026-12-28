@@ -33,7 +33,8 @@ export default async function main(_message: Message, context: Context) {
   let moved = 0;
   const conflicts: string[] = [];
   for (const e of entries) {
-    if (e.type !== "file") continue;
+    // 隐藏文件应用碰不到，一般也不会列出来
+    if (e.type !== "file" || e.name.startsWith(".")) continue;
     const category = categoryOf(e.name);
     if (!category) continue;
     // Firefox 会先建好最终文件名，内容写在旁边的 .part 里

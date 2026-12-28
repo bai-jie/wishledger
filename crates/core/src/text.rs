@@ -20,6 +20,15 @@ pub fn is_invisible(c: char) -> bool {
             | '\u{fe00}'..='\u{fe0f}' | '\u{ffa0}' | '\u{e0100}'..='\u{e01ef}')
 }
 
+/// 比较名称用：不同写法、大小写、看不见的字符都算同一个。有的文件系统也这样认，
+/// 如用 `id_rſa` 打开的就是 `id_rsa`。
+pub fn same_name(s: &str) -> String {
+    let s: String = s.chars().filter(|c| !is_invisible(*c)).collect();
+    let nfkc = icu_normalizer::ComposingNormalizerBorrowed::new_nfkc();
+    nfkc.normalize(&nfkc.normalize(&s).to_lowercase())
+        .into_owned()
+}
+
 /// 给人逐字核对的文字：每行一项，看不见的字符写成 `\t`、`\u{…}`。
 /// 有这种字符时原有的反斜杠也写成两个，免得混淆；第二项说明是不是这样。
 pub fn exact(s: &str) -> (Vec<String>, bool) {

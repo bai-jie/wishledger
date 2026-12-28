@@ -74,6 +74,11 @@ pub enum Command {
         app: String,
         values: BTreeMap<String, String>,
     },
+    /// 选文件夹用：一个文件夹里有哪些文件夹；不写就从个人文件夹开始
+    Folders {
+        #[serde(default)]
+        folder: Option<String>,
+    },
     Enable {
         app: String,
     },
@@ -433,6 +438,19 @@ pub struct SettingInfo {
     pub active_value: Option<String>,
 }
 
+/// 选文件夹时看到的一层。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct FolderList {
+    /// 现在在哪里；个人文件夹写成 `~`
+    pub folder: String,
+    /// 上一级；已经是最上面时没有
+    pub parent: Option<String>,
+    /// 里面的文件夹的名称，不含隐藏的和应用读不到的
+    pub folders: Vec<String>,
+    /// 太多，没有列全
+    pub more: bool,
+}
+
 /// 计划：预演得到、等用户确认的操作列表。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Plan {
@@ -531,6 +549,7 @@ pub enum Response {
     Plan(Plan),
     Executed(ExecutionResult),
     Settings(Vec<SettingInfo>),
+    Folders(FolderList),
     Triggered(Box<RunDetail>),
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),

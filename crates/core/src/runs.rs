@@ -142,6 +142,7 @@ impl Core {
             budget: budget.clone(),
             requests: AtomicU32::new(0),
             model_ms: AtomicU64::new(0),
+            file_bytes: AtomicU64::new(0),
             events: AtomicU32::new(0),
             stops: r.stops,
             logs: Mutex::default(),
@@ -564,6 +565,7 @@ impl Core {
             approve: &approve,
             cancelled: &|| None,
             model_time: Duration::ZERO,
+            file_bytes: &AtomicU64::new(0),
             session: None,
             record_data: &|_| Ok(()),
         };

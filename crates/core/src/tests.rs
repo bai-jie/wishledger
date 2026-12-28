@@ -30,6 +30,8 @@ use crate::{
 mod contents;
 /// 删除内容之后，哪里都找不到原文。
 mod erasure;
+/// 应用读取用户选定的文件夹。
+mod files;
 /// 外部审查发现的问题的回归测试。
 mod hardening;
 /// 模型服务、模型配置和 `llm.ask`。
@@ -421,10 +423,17 @@ fn invalid_manifests_are_rejected() {
 #[test]
 fn samples_pass_their_examples() {
     let e = Env::new();
-    for s in ["tidy-downloads", "page-watch", "page-digest"] {
+    for s in [
+        "tidy-downloads",
+        "page-watch",
+        "page-digest",
+        "notes-digest",
+    ] {
         let r = e.install(sample(s));
         assert!(r.examples.len() >= 2);
-        assert!(r.review.risks.is_empty(), "{:?}", r.review.risks);
+        // 只有笔记总结会把文件内容发给模型
+        let risky = s == "notes-digest";
+        assert_eq!(r.review.risks.len(), risky as usize, "{:?}", r.review.risks);
     }
 }
 
@@ -1956,7 +1965,6 @@ fn apps_cannot_ask_for_agent_capabilities() {
     let e = Env::new();
     for (c, args) in [
         ("cmd.run", "command: 'true'"),
-        ("fs.read", "path: '~/Downloads/a'"),
         ("fs.write", "path: '~/Downloads/a', content: ''"),
         (
             "fs.edit",
