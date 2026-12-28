@@ -909,7 +909,11 @@ pub fn wish(w: &Wish) -> String {
     if let Some(n) = next {
         let _ = write!(out, "\n{n}：wishledger wish --reply {} \"…\"", w.id);
     }
-    if let (WishStatus::Question, false, Some(f)) = (w.status, w.erased || w.uninstalled || w.stuck.is_some(), &w.fix) {
+    if let (WishStatus::Question, false, Some(f)) = (
+        w.status,
+        w.erased || w.uninstalled || w.stuck.is_some(),
+        &w.fix,
+    ) {
         let _ = write!(
             out,
             "\n它要看没有带上的内容时，重新开始，用 --with 带上：wishledger fix {0} --show 看有哪些",

@@ -1033,7 +1033,10 @@ fn a_wish_about_an_old_version_is_not_continued() {
     f.wish("提醒我喝水", None);
     f.says(2, json!({"outcome": "question", "message": "几点？"}));
     let waiting = f.wish("改时间", Some("drink-water"));
-    assert_eq!((waiting.status, waiting.stuck), (WishStatus::Question, None));
+    assert_eq!(
+        (waiting.status, waiting.stuck),
+        (WishStatus::Question, None)
+    );
     f.says(3, water(GOOD));
     let other = f.wish("改文字", Some("drink-water"));
     assert_eq!(other.result.unwrap().version, 2);
