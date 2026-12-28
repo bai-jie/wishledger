@@ -46,6 +46,7 @@
 - `fs.*` 不能访问系统自己的数据目录。`fs.move` 只移动普通文件，不移动目录和符号链接，不支持跨文件系统。
 - 应用用 `fs.read` 时，范围只能引用由用户填的文件夹设置；不写 `lines` 就读到底。一次运行最多读到 20 MB，按原文件大小算。编码自动认，转成 UTF-8；agent 只能读 UTF-8 的，不能写 `encoding`。做法见 design.md 的“读文件内容”。
 - 应用用 `fs.*` 碰不到私密位置（隐藏文件和目录、`~/Library`、系统目录），`fs.list` 也不列出它们和像私钥的文件，只在 `hidden` 里给出个数（agent 的照样列出）；`fs.read` 也不读看名称像私钥或密码库的文件，`fs.move` 不能把它们改名成别的类型。
+- 应用写文件用 `fs.create`、`fs.append`、`fs.replace`：范围也只能引用由用户填的文件夹设置，只能写 `.txt`、`.md`、`.markdown`、`.csv`、`.tsv`、`.log`，写完最大 1 MB，原来的要是 UTF-8 文本。账本里的回复比应用拿到的多一项 `diff`。做法见 design.md 的“写文件”。
 - `fs.write`、`fs.edit`、`cmd.run` 只有 agent 能请求；这三个和 agent 的 `fs.read`、`fs.list`，范围是用户给的工作目录；做法见 design.md 的“接入 coding agent 的做法”。不能写的位置见 decisions.md 的 D27。
 - `event.emit` 只能发出以自己的应用 ID 开头的事件，防止冒充；一次运行最多 100 个。
 - 请求的参数最大 4 MB、最多嵌套 64 层。
