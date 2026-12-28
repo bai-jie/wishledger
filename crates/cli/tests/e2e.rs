@@ -328,7 +328,10 @@ fn an_exported_app_can_be_installed_again() {
     e.ok(&["uninstall", "counter", "--yes"]);
 
     let text = e.ok(&["install", file]);
-    assert!(text.contains("2 条数据") && text.contains("启用时才放回"), "{text}");
+    assert!(
+        text.contains("2 条数据") && text.contains("启用时才放回"),
+        "{text}"
+    );
     // 不要其中一条
     let o = e.output(&["data", "remove", "counter", "备注"]);
     assert!(String::from_utf8_lossy(&o.stderr).contains("还没有删除"));
@@ -341,7 +344,10 @@ fn an_exported_app_can_be_installed_again() {
 
     fs::write(e.path("bad.json"), &saved[..saved.len() / 2]).unwrap();
     let bad = e.path("bad.json");
-    assert!(e.err(&["install", bad.to_str().unwrap()]).contains("不完整"));
+    assert!(
+        e.err(&["install", bad.to_str().unwrap()])
+            .contains("不完整")
+    );
 }
 
 #[test]

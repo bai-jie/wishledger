@@ -224,7 +224,11 @@ impl Core {
                 .unwrap_or_default()
                 .with_timezone(&chrono::Local)
                 .to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
-            code: p.sources.iter().map(|(k, s)| (k.clone(), lines(s))).collect(),
+            code: p
+                .sources
+                .iter()
+                .map(|(k, s)| (k.clone(), lines(s)))
+                .collect(),
             manifest: p.manifest,
             examples: p.examples,
             settings,

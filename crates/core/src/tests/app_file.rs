@@ -157,7 +157,10 @@ fn an_exported_app_comes_back_with_its_settings_and_data() {
     assert_eq!(e.timeline().len(), before);
 
     set(&e, "counter", json!({"from": "~/Documents/a"}));
-    assert_eq!(e.app("counter").next_step, Some(NextStep::ConfirmPermissions));
+    assert_eq!(
+        e.app("counter").next_step,
+        Some(NextStep::ConfirmPermissions)
+    );
     e.confirm_permissions("counter");
     // 预演看得到带来的数据，但还没有放进去
     let plan = e.preview("counter");
@@ -182,7 +185,14 @@ fn brought_data_is_seen_before_agreeing_and_put_back_after() {
     let e = Env::new();
     e.enable(ui_package("notes", json!({"state": true}), NOTES));
     for t in ["买菜", "洗碗"] {
-        act(&e, "notes", "add", Value::Null, json!({"text": t, "n": "1"})).unwrap();
+        act(
+            &e,
+            "notes",
+            "add",
+            Value::Null,
+            json!({"text": t, "n": "1"}),
+        )
+        .unwrap();
     }
     let f = export(&e, "notes");
     uninstall(&e, "notes", true);
@@ -272,7 +282,11 @@ fn app_files_are_checked() {
         ("more", json!(1), "不合格"),
         ("exported_at", json!("昨天"), "时间"),
         ("code", json!({"other": []}), "源码"),
-        ("code", json!({"main": ["export const x: number = '';"]}), "view"),
+        (
+            "code",
+            json!({"main": ["export const x: number = '';"]}),
+            "view",
+        ),
         ("data", json!({"": 1}), "不合格"),
         ("data", json!({"k": null}), "没有值"),
         ("data", json!({"k": deep}), "嵌套"),
@@ -337,7 +351,14 @@ fn giving_up_drops_brought_data() {
 fn putting_back_and_enabling_happen_together() {
     let e = Env::new();
     e.enable(ui_package("notes", json!({"state": true}), NOTES));
-    act(&e, "notes", "add", Value::Null, json!({"text": "买菜", "n": "1"})).unwrap();
+    act(
+        &e,
+        "notes",
+        "add",
+        Value::Null,
+        json!({"text": "买菜", "n": "1"}),
+    )
+    .unwrap();
     let f = export(&e, "notes");
     for (point, done) in [("enabling", false), ("enabled", true)] {
         let root = tempfile::tempdir().unwrap();
@@ -357,7 +378,12 @@ fn saved_data_is_listed_and_shown_in_parts() {
     let code = "for (let i = 0; i < 250; i++) await state.set({ key: `k/${String(i).padStart(3, '0')}`, value: i });
         await state.set({ key: 'long', value: '长'.repeat(50_000) });
         await state.set({ key: 'obj', value: { a: [1] } });";
-    e.enable(package("k", 1, json!({"permissions": {"state": true}}), &actor(code)));
+    e.enable(package(
+        "k",
+        1,
+        json!({"permissions": {"state": true}}),
+        &actor(code),
+    ));
     let a = listed(&e, "k", None);
     assert_eq!((a.all.items, a.items.len()), (252, 200));
     let b = listed(&e, "k", a.next.as_deref());
@@ -367,7 +393,10 @@ fn saved_data_is_listed_and_shown_in_parts() {
     assert_eq!(sum, a.all.bytes);
     assert!(a.items[0].time > 0);
     let v = value(&e, "k", "obj", 0);
-    assert_eq!((v.text.as_str(), v.is_text), ("{\n  \"a\": [\n    1\n  ]\n}", false));
+    assert_eq!(
+        (v.text.as_str(), v.is_text),
+        ("{\n  \"a\": [\n    1\n  ]\n}", false)
+    );
     let (mut all, mut from) = (String::new(), Some(0));
     while let Some(at) = from {
         let v = value(&e, "k", "long", at);
@@ -389,7 +418,12 @@ fn saved_data_is_listed_and_shown_in_parts() {
 fn removing_some_data_follows_the_rules_of_clearing() {
     let e = Env::new();
     let code = "await state.set({ key: 'a', value: 1 }); await state.set({ key: 'b', value: 2 });";
-    e.enable(package("k", 1, json!({"permissions": {"state": true}}), &actor(code)));
+    e.enable(package(
+        "k",
+        1,
+        json!({"permissions": {"state": true}}),
+        &actor(code),
+    ));
     let run = e.trigger("k").entry.run_id.unwrap();
     let plan = e.preview("k");
     assert_eq!(e.fail(remove("k", &[])).code, CommandErrorCode::Invalid);
@@ -411,12 +445,10 @@ fn removing_some_data_follows_the_rules_of_clearing() {
     assert!(r.is_err() || matches!(r, Ok(Response::Executed(x)) if x.done.is_empty()));
     assert_eq!(value(&e, "k", "b", 0).text, "2");
     // 账本只记几条，不记是哪些
-    let last = |e: &Env| {
-        let all = e.records(RecordType::Command);
-        let mine = all.into_iter().filter(|r| r.body["command"] == "remove_app_data");
-        mine.last().unwrap().body
-    };
-    assert_eq!(last(&e)["keys"], 2);
+    let last = (e.records(RecordType::Command).into_iter())
+        .rfind(|r| r.body["command"] == "remove_app_data")
+        .unwrap();
+    assert_eq!(last.body["keys"], 2);
 }
 
 /// 账本里只留下装了哪个应用。

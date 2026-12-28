@@ -109,7 +109,13 @@ fn show_value(c: &Client, app: String, key: String, json: bool) -> Result<(), St
 pub fn list(l: &AppDataList) -> String {
     let mut out = super::uninstall::data(&l.all);
     for i in &l.items {
-        let _ = write!(out, "\n{}  {}  {}", time(i.time), size(i.bytes), esc(&i.key));
+        let _ = write!(
+            out,
+            "\n{}  {}  {}",
+            time(i.time),
+            size(i.bytes),
+            esc(&i.key)
+        );
     }
     if let Some(k) = &l.next {
         let _ = write!(out, "\n后面还有，接着列：加上 --after {}", esc(k));
@@ -119,7 +125,13 @@ pub fn list(l: &AppDataList) -> String {
 
 pub fn value(v: &AppDataValue) -> String {
     let i = &v.item;
-    format!("{}  {}  {}{}", esc(&i.key), time(i.time), size(i.bytes), block(&v.text))
+    format!(
+        "{}  {}  {}{}",
+        esc(&i.key),
+        time(i.time),
+        size(i.bytes),
+        block(&v.text)
+    )
 }
 
 pub fn brought(d: &AppData, at: i64) -> String {
@@ -189,7 +201,12 @@ pub fn imported(r: &ImportResult) -> String {
         let _ = writeln!(out, "{}", super::uninstall::data(&r.data));
     }
     for s in &r.skipped {
-        let _ = writeln!(out, "没有用文件里的设置 {}：{}", esc(&s.summary), esc(&s.reason));
+        let _ = writeln!(
+            out,
+            "没有用文件里的设置 {}：{}",
+            esc(&s.summary),
+            esc(&s.reason)
+        );
     }
     if !r.to_fill.is_empty() {
         let _ = writeln!(out, "要重新填的设置：{}", esc(&r.to_fill.join("、")));

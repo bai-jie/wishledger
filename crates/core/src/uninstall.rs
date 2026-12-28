@@ -373,12 +373,7 @@ impl Core {
     }
 
     /// `from`：上一段的 `next`，第一段是 0。
-    pub fn app_data_value(
-        &self,
-        app: &str,
-        key: &str,
-        from: usize,
-    ) -> CommandResult<AppDataValue> {
+    pub fn app_data_value(&self, app: &str, key: &str, from: usize) -> CommandResult<AppDataValue> {
         self.known(app)?;
         let (item, text) = self
             .store
