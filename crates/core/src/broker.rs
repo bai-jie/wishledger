@@ -15,13 +15,13 @@ use serde_json::{Value, json};
 
 use crate::{
     agent::Session,
-    approver::{ASK_USER, Answer, Asked, Basis, DecideRequest, Decision, Verdict},
-    asking::Asking,
+    approver::{ASK_USER, Answer, Asked, AskedBy, Basis, DecideRequest, Decision, Verdict},
+    asking::{AskedInRun, Asking},
     bounds,
     builtin::{BuiltinActor, Cx, FileRead, Overlay},
     capability::{self, CapabilitySpec, Effect},
     core::{Core, LoadedApp},
-    failure::ASKER,
+    failure::{ASKER, WITHDRAWN},
     ledger::{NewRecord, RecordType, append},
     manifest::Provided,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stopped, StoppedBy},
@@ -34,6 +34,9 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PlanItem {
     pub app_id: String,
+    /// 由哪些应用一层层请求出来的；执行时它们也要仍然允许
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub askers: Vec<AskedBy>,
     pub app_version: u32,
     pub actor_id: String,
     pub capability: String,
@@ -72,6 +75,8 @@ pub struct Run {
     /// 开始时的 `Core::stops`；变了说明应用被停用过
     pub stops: u64,
     pub askers: Askers,
+    /// 问用户的情况，和它请求别的应用引起的运行共用
+    pub asked: Arc<AskedInRun>,
     pub logs: Mutex<String>,
     /// 由 agent 发出请求时有值
     pub session: Option<Arc<Session>>,
@@ -79,9 +84,16 @@ pub struct Run {
     pub action: bool,
 }
 
-/// 一层层请求出这次运行的应用，和它们那次运行开始时的 `Core::stops`。
-/// 其中一个停用或卸载了，这次运行也就不用做了。
-pub type Askers = Vec<(String, u64)>;
+/// 请求出这次运行的一个应用。它停用或卸载了，这次运行也就不用做了。
+#[derive(Clone)]
+pub struct Asker {
+    pub by: AskedBy,
+    /// 它那次运行开始时的 `Core::stops`
+    pub stops: u64,
+}
+
+/// 一层层请求出这次运行的应用，最先的在前。
+pub type Askers = Vec<Asker>;
 
 /// 谁来处理。
 enum Handler<'a> {
@@ -144,7 +156,9 @@ struct Step<'a> {
     any_state: bool,
     /// 开始时的 `Core::stops`
     stops: u64,
-    askers: &'a [(String, u64)],
+    askers: &'a [Asker],
+    /// 这次运行里问用户的情况；agent 没有，它的会话可以很长
+    asked: Option<&'a AskedInRun>,
     /// 还能等模型多久
     model_time: Duration,
     /// 这次运行读到的文件内容有多少字节
@@ -252,6 +266,7 @@ impl Core {
             any_state: run.preview.is_some(),
             stops: run.stops,
             askers: &run.askers,
+            asked: run.session.is_none().then_some(&*run.asked),
             model_time: (self.limits().model_run_time)
                 .saturating_sub(Duration::from_millis(run.model_ms.load(Ordering::Relaxed))),
             file_bytes: &run.file_bytes,
@@ -307,6 +322,7 @@ impl Core {
             let reply = preview.outcome.clone().into_result();
             c.items.lock().unwrap().push(PlanItem {
                 app_id: step.app.id().into(),
+                askers: step.askers.iter().map(|a| a.by.clone()).collect(),
                 app_version: step.app.config.version,
                 actor_id: step.app.actor_id(),
                 capability: step.capability.into(),
@@ -332,7 +348,7 @@ impl Core {
             }
             Handler::App(app, provided) => {
                 self.start(step, &preview)?;
-                let result = self.call_app(run, step, app, &provided);
+                let result = self.call_app(run, step, app, &provided, &preview);
                 self.finish(step, result, Some(&preview))
             }
         }
@@ -397,9 +413,8 @@ impl Core {
         }
     }
 
-    /// 送审并记账。得到“拒绝”时返回错误；给应用的说明里不含实际路径。
-    fn decide(&self, step: &Step, preview: &Preview, asks: Asks) -> RequestResult<()> {
-        let q = DecideRequest {
+    fn question(&self, step: &Step, preview: &Preview) -> DecideRequest {
+        DecideRequest {
             request_id: step.request_id,
             app_id: step.app.id().into(),
             app_version: step.app.config.version,
@@ -412,23 +427,38 @@ impl Core {
             ask_by_default: step.capability == "cmd.run"
                 && step.session.is_some_and(|s| !s.allow_commands),
             workdir: step.session.map(|s| s.workdir.clone()),
-        };
+            items: (step.app.manifest).items(&step.app.config.settings),
+            askers: step.askers.iter().map(|a| a.by.clone()).collect(),
+        }
+    }
+
+    /// 已经允许、还没做完的请求，现在是不是不允许了。查不了也算不允许。
+    fn withdrawn(&self, step: &Step, preview: &Preview) -> Option<String> {
+        let now = self.approver().check(&self.question(step, preview));
+        match now {
+            Ok(Verdict::Final(d)) if !d.allowed => {
+                Some(format!("没有得到允许：{}，{WITHDRAWN}", step.capability))
+            }
+            Ok(_) => None,
+            Err(e) => Some(internal(e).message),
+        }
+    }
+
+    /// 送审并记账。得到“拒绝”时返回错误；给应用的说明里不含实际路径。
+    fn decide(&self, step: &Step, preview: &Preview, asks: Asks) -> RequestResult<()> {
+        let q = self.question(step, preview);
         let mut pointless = false;
         let decision = match self.approver().check(&q).map_err(internal)? {
             Verdict::Final(d) => d,
-            Verdict::Ask {
-                capability,
-                basis,
-                note,
-            } => match asks {
+            Verdict::Ask(need) => match asks {
                 // 现在执行一定会失败，不用为它打扰用户；失败原因由 broker 返回
                 _ if matches!(preview.outcome, Reply::Error(_)) => {
                     pointless = true;
                     Decision {
                         allowed: false,
                         basis: Basis {
-                            text: format!("{}（现在执行一定会失败，没有询问）", basis.text),
-                            ..basis
+                            text: format!("{}（现在执行一定会失败，没有询问）", need.basis.text),
+                            ..need.basis
                         },
                         asked: vec![],
                     }
@@ -436,14 +466,14 @@ impl Core {
                 Asks::Later => Decision {
                     allowed: true,
                     basis: Basis {
-                        text: format!("{}（只预演，没有询问）", basis.text),
-                        ..basis
+                        text: format!("{}（只预演，没有询问）", need.basis.text),
+                        ..need.basis
                     },
                     asked: vec![],
                 },
                 Asks::Confirmed => Decision {
                     allowed: true,
-                    basis,
+                    basis: need.basis,
                     asked: vec![Asked {
                         capability: ASK_USER.into(),
                         answer: Answer::Allow,
@@ -458,9 +488,10 @@ impl Core {
                         request_id: step.request_id,
                         reason: step.reason,
                         askers: step.askers,
+                        in_run: step.asked,
                         cancelled: &cancelled,
                     };
-                    self.ask(&a, &q, capability, basis, &note)?
+                    self.ask(&a, &q, need)?
                 }
             },
         };
@@ -488,10 +519,10 @@ impl Core {
     }
 
     /// 请求出这次运行的应用里，有没有停用或卸载了的。
-    fn asker_stopped(&self, askers: &[(String, u64)]) -> Option<String> {
+    fn asker_stopped(&self, askers: &[Asker]) -> Option<String> {
         (askers.iter())
-            .find(|(app, stops)| self.stops(app) != *stops)
-            .map(|(app, _)| format!("{ASKER}{app} 已停用"))
+            .find(|a| self.stops(&a.by.app_id) != a.stops)
+            .map(|a| format!("{ASKER}{} 已停用", a.by.app_id))
     }
 
     /// 请求方已经停用或结束：不再允许新的操作，也不必再等答复。
@@ -569,9 +600,15 @@ impl Core {
             };
             self.record_start(step.run_id, step.request_id, step.capability, &p)
         };
+        // 问模型要排队、重试，可能等很久：其间收紧了就不再发
+        let cancelled = || {
+            let slow = step.capability == "llm.ask";
+            self.stopped(step)
+                .or_else(|| slow.then(|| self.withdrawn(step, preview))?)
+        };
         let result = actor
             .execute(
-                &self.cx(step, c, &approve, &record, &|| self.stopped(step)),
+                &self.cx(step, c, &approve, &record, &cancelled),
                 step.capability,
                 step.args,
                 preview,
@@ -590,13 +627,15 @@ impl Core {
         step: &Step,
         app: Arc<LoadedApp>,
         provided: &Provided,
+        preview: &Preview,
     ) -> RequestResult {
         let message = Message::Request {
             capability: step.capability.into(),
             args: step.args.clone(),
             from: run.app.id().into(),
         };
-        let reply = self.run_for_request(run, app, message, step.request_id)?;
+        let withdrawn = || self.withdrawn(step, preview);
+        let reply = self.run_for_request(run, app, message, step.request_id, &withdrawn)?;
         check(&provided.reply, &reply, "回复")?;
         if reply.to_string().len() > self.limits().message_bytes {
             return Err(RequestError::new(ErrorCode::LimitExceeded, "回复太大"));
@@ -650,7 +689,7 @@ impl Core {
         app: &LoadedApp,
         item: &PlanItem,
         stops: u64,
-        askers: &[(String, u64)],
+        askers: &[Asker],
     ) -> RequestResult {
         let mut body = json!({
             "app_id": item.app_id,
@@ -682,6 +721,7 @@ impl Core {
             any_state: true,
             stops,
             askers,
+            asked: None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
             read: OnceLock::new(),

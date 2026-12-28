@@ -5,6 +5,7 @@ mod contents;
 mod explain;
 mod fix;
 mod models;
+mod permissions;
 mod prompt;
 mod proxy;
 mod show;
@@ -82,11 +83,25 @@ enum Sub {
         #[arg(long)]
         uninstalled: bool,
     },
-    /// 查看权限；--confirm 确认
+    /// 查看权限；--confirm 确认；--set 收紧其中一条
     Permissions {
         app: String,
         #[arg(long)]
         confirm: bool,
+        /// 改一条，马上生效：ask 每次问我，deny 不允许，allow 放回允许。哪一条见列出来的
+        #[arg(long, num_args = 2, value_names = ["哪一条", "ask|deny|allow"], conflicts_with = "confirm")]
+        set: Vec<String>,
+        /// 放回允许时不再询问
+        #[arg(long, requires = "set")]
+        yes: bool,
+        /// 有待启用的版本时，看正在用的
+        #[arg(long, conflicts_with_all = ["confirm", "set"])]
+        active: bool,
+    },
+    /// 看约定：一种能力会交出去什么、拿回来什么、哪些不记账
+    Contracts {
+        #[command(subcommand)]
+        action: permissions::ContractAction,
     },
     /// 预演，得到计划
     Preview { app: String },
@@ -181,7 +196,13 @@ enum Sub {
     /// 正在等你批准的请求；在终端里会逐个询问
     Approvals,
     /// 批准一个请求。标识在 approvals 里，保证批准的就是看过的
-    Approve { id: i64, digest: String },
+    Approve {
+        id: i64,
+        digest: String,
+        /// 这次运行里，这一条都允许，不再逐个问；只有应用的请求能选
+        #[arg(long)]
+        whole_run: bool,
+    },
     /// 拒绝一个请求
     Reject {
         id: i64,
@@ -341,7 +362,10 @@ impl Client {
     }
 
     fn permissions(&self, app: &str) -> Result<PermissionReview, String> {
-        match self.run(Command::Permissions { app: app.into() })? {
+        match self.run(Command::Permissions {
+            app: app.into(),
+            active: false,
+        })? {
             Response::Permissions(r) => Ok(r),
             _ => Err(UNEXPECTED.into()),
         }
@@ -393,7 +417,7 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
             }
             Some(NextStep::ConfirmPermissions) => {
                 let r = c.permissions(app)?;
-                if !terminal::ask_yes(&show::permissions(&r), "允许这些权限吗？") {
+                if !terminal::ask_yes(&show::review(&r), "允许这些权限吗？") {
                     println!("没有确认。以后可以运行 wishledger next {app} 继续");
                     return Ok(());
                 }
@@ -414,7 +438,7 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
                     Ok(_) => return Err(UNEXPECTED.into()),
                     Err(e) => {
                         let e = show::clean(&e);
-                        println!("{}\n\n{e}", show::permissions(&r));
+                        println!("{}\n\n{e}", show::review(&r));
                         println!("没有启用。以后可以运行 wishledger next {app} 重新看");
                         return Ok(());
                     }
@@ -625,17 +649,23 @@ fn run(args: Args) -> Result<(), String> {
             return prompt::answer_all(&c);
         }
         Sub::Approvals => Command::Approvals {},
-        Sub::Approve { id, digest } => Command::Answer {
+        Sub::Approve {
+            id,
+            digest,
+            whole_run,
+        } => Command::Answer {
             id,
             digest,
             allow: true,
             note: String::new(),
+            whole_run,
         },
         Sub::Reject { id, digest, note } => Command::Answer {
             id,
             digest,
             allow: false,
             note,
+            whole_run: false,
         },
         Sub::Check { dir } => Command::Check {
             package: read_package(&dir)?,
@@ -653,9 +683,22 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Next { app } => return guide(&c, &app),
         Sub::Apps { uninstalled: true } => Command::UninstalledApps {},
         Sub::Apps { .. } => Command::Apps {},
+        Sub::Contracts {
+            action: permissions::ContractAction::Show { capability, app },
+        } => Command::Contract { capability, app },
+        Sub::Permissions { app, set, yes, .. } if !set.is_empty() => {
+            match permissions::set(&c, app, &set[0], &set[1], yes, args.json)? {
+                Some(c) => c,
+                None => return Ok(()),
+            }
+        }
+        Sub::Permissions {
+            app, active: true, ..
+        } => Command::Permissions { app, active: true },
         Sub::Permissions {
             app,
             confirm: false,
+            ..
         } => {
             let r = c.permissions(&app)?;
             let seen = (r.one_step.clone()).filter(|_| guided).filter(|_| {
@@ -670,11 +713,11 @@ fn run(args: Args) -> Result<(), String> {
             }
             return Ok(());
         }
-        Sub::Permissions { app, confirm: true } => {
+        Sub::Permissions { app, .. } => {
             not_together(&c, &app)?;
             let r = c.permissions(&app)?;
             if guided {
-                println!("{}", show::permissions(&r));
+                println!("{}", show::review(&r));
             }
             Command::ConfirmPermissions {
                 app,

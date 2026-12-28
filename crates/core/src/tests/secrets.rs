@@ -276,7 +276,10 @@ fn choosing_a_key_needs_confirmation() {
     let err = e.fail(settings("app", &b));
     assert!(err.message.contains("只能发给 b.example.com"), "{err}");
     e.run(settings("app", &a));
-    let review = |e: &Env| match e.run(Command::Permissions { app: "app".into() }) {
+    let review = |e: &Env| match e.run(Command::Permissions {
+        app: "app".into(),
+        active: false,
+    }) {
         Response::Permissions(r) => r,
         r => panic!("{r:?}"),
     };

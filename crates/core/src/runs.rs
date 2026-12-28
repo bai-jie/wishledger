@@ -16,8 +16,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    approver::{ASK_USER, Answer, Asked, Basis, BasisKind, Decision},
-    broker::{Askers, Collector, Run, internal},
+    approver::{ASK_USER, Answer, Asked, AskedBy, Basis, BasisKind, Decision},
+    asking::AskedInRun,
+    broker::{Asker, Askers, Collector, Run, internal},
     builtin::{Cx, Reconciled},
     capability::{self, Effect, to_value},
     core::{Core, LoadedApp, find_app, update_app},
@@ -93,6 +94,7 @@ pub struct RunStart {
     /// 决定要运行时的 `Core::stops`
     pub stops: u64,
     pub askers: Askers,
+    pub asked: Arc<AskedInRun>,
 }
 
 pub struct RunDone {
@@ -179,6 +181,7 @@ impl Core {
             events: AtomicU32::new(0),
             stops: r.stops,
             askers: r.askers,
+            asked: r.asked,
             logs: Mutex::default(),
             session: None,
             action: r.kind == RunKind::Action,
@@ -250,6 +253,7 @@ impl Core {
         app: Arc<LoadedApp>,
         message: Message,
         request_id: i64,
+        withdrawn: &dyn Fn() -> Option<String>,
     ) -> RequestResult {
         let depth = from.depth + 1;
         if depth > self.limits().chain_depth {
@@ -263,7 +267,15 @@ impl Core {
             return Err(RequestError::new(ErrorCode::LimitExceeded, r));
         }
         let mut askers = from.askers.clone();
-        askers.push((from.app.id().into(), from.stops));
+        if let Message::Request { capability, .. } = &message {
+            askers.push(Asker {
+                by: AskedBy {
+                    app_id: from.app.id().into(),
+                    capability: capability.clone(),
+                },
+                stops: from.stops,
+            });
+        }
         let actor = app.actor_id();
         let stops = self.stops(app.id());
         let _guard = self.locks.acquire(&actor, from.chain).map_err(|_| {
@@ -277,6 +289,9 @@ impl Core {
             let m = format!("应用 {} 已卸载", app.id());
             return Err(RequestError::failed(m));
         }
+        if let Some(why) = withdrawn() {
+            return Err(RequestError::new(ErrorCode::Denied, why));
+        }
         let done = self
             .run_actor(RunStart {
                 app: app.clone(),
@@ -288,6 +303,7 @@ impl Core {
                 preview: from.preview.clone(),
                 stops,
                 askers,
+                asked: from.asked.clone(),
             })
             .map_err(internal)?;
         // 对方等模型的时间，请求方也不算
@@ -450,6 +466,7 @@ impl Core {
                 preview: None,
                 stops,
                 askers: vec![],
+                asked: Arc::default(),
             })?;
             return Ok(());
         }
@@ -477,6 +494,7 @@ impl Core {
             preview: None,
             stops,
             askers: vec![],
+            asked: Arc::default(),
         })?;
         Ok(())
     }

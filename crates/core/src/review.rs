@@ -11,12 +11,15 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    approver::{domain_matches, moved_text},
+    approver::{domain_matches, list_rules, moved_text},
     builtin::fs::resolve_scope,
     capability,
     core::{Core, LoadedApp},
-    manifest::{Config, IfMissed, Package, PermissionSpec, SECRET, Scope, ScopeItem, Trigger},
+    manifest::{
+        Config, IfMissed, ItemNow, Package, PermissionSpec, SECRET, Scope, ScopeItem, Trigger,
+    },
     secrets::SecretSpec,
+    switches::{ClosedRisk, Look, PermissionEntry, choices_of, lost, with_choices},
 };
 
 /// 一个版本（代入设置后）能做什么。`digest` 标识这份内容，确认时要带上它，
@@ -29,13 +32,25 @@ pub struct PermissionReview {
     /// 还没填的必填设置；填完才能确认
     pub missing_settings: Vec<String>,
     pub permissions: Vec<String>,
+    /// 每一条权限，和用户选了什么
+    pub items: Vec<PermissionEntry>,
+    /// 以前收紧过、这个版本里对不上的
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmatched: Vec<String>,
     /// 什么时候运行
     pub triggers: Vec<String>,
     /// 实现哪些能力供其他应用请求
     pub provides: Vec<String>,
     /// 和正在用的版本相比的变化
     pub changes: Vec<String>,
+    /// 按清单算，不看用户收紧了什么：以后放开就走得通了
     pub risks: Vec<String>,
+    /// `risks` 里因为收紧了权限，现在走不通的
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closed: Vec<ClosedRisk>,
+    /// 有的收紧以后，换成另一种的：如读不了内容，但还看得到文件名
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<String>,
     pub digest: String,
     /// false：和正在用的版本相同，或已经确认过
     pub needs_confirmation: bool,
@@ -44,9 +59,9 @@ pub struct PermissionReview {
     pub one_step: Option<String>,
 }
 
-type Secrets = BTreeMap<String, SecretSpec>;
+pub(crate) type Secrets = BTreeMap<String, SecretSpec>;
 
-fn scope_text(s: &Scope, home: &Path, secrets: &Secrets) -> String {
+pub(crate) fn scope_text(s: &Scope, home: &Path, secrets: &Secrets) -> String {
     match s {
         Scope::On => String::new(),
         // 实际位置可能因为 `~` 或符号链接而不是字面上那样
@@ -103,29 +118,31 @@ pub(crate) fn trigger_text(t: &Trigger) -> String {
 
 const HAS_UI: &str = "打开它的界面时；在里面点按钮、勾选、提交表单时，填的内容会交给它";
 
+/// 一项权限能做什么。
+pub(crate) fn about(key: &str) -> &'static str {
+    match capability::CAPABILITIES
+        .iter()
+        .find(|c| c.permission == key)
+    {
+        _ if key == SECRET => "使用密钥，但看不到密钥本身",
+        _ if key == capability::LLM => "问模型，内容会发给你选的模型服务；下面的用途是应用自己写的",
+        _ if key == capability::FILE_CONTENT => capability::FILE_CONTENT_IS,
+        Some(_) if key == "state" => "读写本应用自己的数据",
+        Some(c) => c.description,
+        None => "请求其他应用实现的能力",
+    }
+}
+
 fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<String>, Vec<String>) {
     let permissions = a
         .permissions
         .iter()
         .map(|(k, s)| {
-            let what = match capability::CAPABILITIES.iter().find(|c| c.permission == k) {
-                Some(_) if k == "state" => "读写本应用自己的数据",
-                None if k == SECRET => "使用密钥，但看不到密钥本身",
-                Some(c) => c.description,
-                None => "请求其他应用实现的能力",
-            };
+            let what = about(k);
             // 用途也列出来：看得出为什么要用模型
             let uses: Vec<_> = a.manifest.llm_uses.values().map(|u| &*u.title).collect();
             match k == capability::LLM {
-                true => format!(
-                    "{k}（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：{}",
-                    uses.join("、")
-                ),
-                false if k == capability::FILE_CONTENT => format!(
-                    "{k}（{}）{}",
-                    capability::FILE_CONTENT_IS,
-                    scope_text(s, home, secrets)
-                ),
+                true => format!("{k}（{what}）：{}", uses.join("、")),
                 false => format!("{k}（{what}）{}", scope_text(s, home, secrets)),
             }
         })
@@ -142,7 +159,7 @@ fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<Str
 }
 
 /// 一项权限比原来多出来的范围；只留下多的。没有多的返回 false。
-fn more(new: &mut Scope, old: Option<&Scope>, home: &Path) -> bool {
+pub(crate) fn more(new: &mut Scope, old: Option<&Scope>, home: &Path) -> bool {
     match (new, old) {
         (_, None) => true,
         (Scope::Folders(new), Some(Scope::Folders(old))) => {
@@ -181,7 +198,7 @@ fn digest(a: &LoadedApp, risks: &[String]) -> String {
     hash(&v)
 }
 
-fn hash(v: &Value) -> String {
+pub(crate) fn hash(v: &Value) -> String {
     Sha256::digest(v.to_string().as_bytes())
         .iter()
         .take(16)
@@ -274,10 +291,10 @@ fn leading(links: &Links, to: usize, avoid: impl Fn(usize) -> bool) -> Vec<Vec<u
 }
 
 /// 一条风险。
-struct Risk {
-    text: String,
+pub(crate) struct Risk {
+    pub text: String,
     /// 每条路从哪到哪：和别的版本比时，看有没有多出来的，不比文字
-    ways: Vec<String>,
+    pub ways: Vec<String>,
 }
 
 impl Risk {
@@ -294,7 +311,7 @@ impl Risk {
     }
 }
 
-fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<Risk> {
+pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<Risk> {
     let mut out = vec![];
     if reads_files(app) && uses_net(app) {
         let to = match app.permissions.get("net.get") {
@@ -476,6 +493,14 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<Risk> {
     out
 }
 
+/// 看过的权限，和改开关时要用的。
+pub(crate) struct Looked {
+    pub review: PermissionReview,
+    /// 标识，不含开关
+    pub base: String,
+    pub items: Vec<ItemNow>,
+}
+
 impl Core {
     /// 其他应用正在用的和待启用的版本（含停用的：随时可能再启用）。
     fn other_apps(&self, app: &str) -> Vec<std::sync::Arc<LoadedApp>> {
@@ -550,11 +575,24 @@ impl Core {
             (a.manifest.provides).retain(|k, _| !old.manifest.provides.contains_key(k));
             (a.manifest.llm_uses).retain(|k, u| uses.get(k) != Some(u));
         }
+        // 以前收紧过的换了写法，就变回“允许”了
+        let rules = list_rules(&self.store).map_err(db)?;
+        let (now, before) = (
+            new.manifest.items(settings),
+            (old.as_ref()).map(|o| o.manifest.items(&o.config.settings)),
+        );
+        let has = |all: &[ItemNow], of| all.iter().any(|i| i.of == of);
+        let lost: Vec<_> = (choices_of(&rules, app).into_iter())
+            .filter(|(of, _)| !has(&now, of.clone()))
+            .filter(|(of, _)| before.as_ref().is_none_or(|b| has(b, of.clone())))
+            .map(|(of, c)| lost(&of, c))
+            .collect();
         let secrets = self.secret_specs().map_err(db)?;
         let (mut out, _, provides) = lines(&a, self.home(), &secrets);
         out.extend(later);
         out.extend(provides.into_iter().map(|p| format!("供别的应用请求 {p}")));
         out.extend(ways.into_iter().map(|r| r.text));
+        out.extend(lost);
         Ok((old.map(|o| o.config.version), out))
     }
 
@@ -564,6 +602,15 @@ impl Core {
         config: &Config,
         confirmed: Option<&str>,
     ) -> Result<PermissionReview, String> {
+        Ok(self.look_at(app, config, confirmed)?.review)
+    }
+
+    pub(crate) fn look_at(
+        &self,
+        app: &str,
+        config: &Config,
+        confirmed: Option<&str>,
+    ) -> Result<Looked, String> {
         let (package, _) = self
             .package(app, config.version)
             .map_err(|e| e.to_string())?
@@ -594,15 +641,32 @@ impl Core {
         let active = row.active.as_ref().and_then(|c| self.load(app, c).ok());
         let others = self.other_apps(app);
         let others: Vec<&LoadedApp> = others.iter().map(|a| &**a).collect();
-        let risks_of = |a: &LoadedApp| -> Vec<String> {
-            let v = risks(a, &others, self.home());
-            v.into_iter().map(|r| r.text).collect()
+        let text_of = |v: &[Risk]| -> Vec<String> { v.iter().map(|r| r.text.clone()).collect() };
+        let rules = list_rules(&self.store).map_err(|e| e.to_string())?;
+        let choices = choices_of(&rules, app);
+        let all_risks = risks(&a, &others, self.home());
+        let risks = text_of(&all_risks);
+        let base = digest(&a, &risks);
+        let items = a.manifest.items(&config.settings);
+        let digest = with_choices(&base, &items, &choices);
+        let same = active.as_ref().is_some_and(|x| {
+            let risks = text_of(&self::risks(x, &others, self.home()));
+            let items = x.manifest.items(&x.config.settings);
+            with_choices(&self::digest(x, &risks), &items, &choices) == digest
+        });
+        let waiting =
+            (row.pending.as_ref()).and_then(|p| self.load_with(app, &p.config, true).ok());
+        let look = Look {
+            core: self,
+            app: &a,
+            others: &others,
+            active: active.as_deref(),
+            pending: waiting.as_deref(),
+            rules: &rules,
+            secrets: &secrets,
         };
-        let risks = risks_of(&a);
-        let digest = digest(&a, &risks);
-        let same = active
-            .as_ref()
-            .is_some_and(|x| self::digest(x, &risks_of(x)) == digest);
+        let (closed, left) = look.closed(&all_risks);
+        let (entries, unmatched) = (look.entries(), look.unmatched());
         let (permissions, triggers, provides) = lines(&a, self.home(), &secrets);
         let mut changes = vec![];
         if let Some(old) = &active {
@@ -619,11 +683,15 @@ impl Core {
                         .map(|l| format!("去掉 {l}")),
                 );
             }
-            if changes.is_empty() && !same {
+            if changes.is_empty() && !same && unmatched.is_empty() {
                 changes.push("实现的能力的请求或回复格式有变化".into());
             }
         }
-        Ok(PermissionReview {
+        let review = PermissionReview {
+            items: entries,
+            unmatched,
+            closed,
+            left,
             app: app.into(),
             name: a.manifest.name.clone(),
             version: config.version,
@@ -643,6 +711,11 @@ impl Core {
             provides,
             changes,
             digest,
+        };
+        Ok(Looked {
+            review,
+            base,
+            items,
         })
     }
 }

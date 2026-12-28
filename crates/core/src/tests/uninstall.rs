@@ -187,6 +187,7 @@ fn a_new_app_with_the_same_id_starts_from_nothing() {
     for c in [
         Command::Permissions {
             app: "keeper".into(),
+            active: false,
         },
         Command::Enable {
             app: "keeper".into(),

@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    approver::{ASK_USER, Answer, BasisKind},
+    approver::{ASK_USER, Answer, Asked, BasisKind},
     capability,
     core::Core,
     ledger::{DbResult, Record, RecordType},
@@ -28,7 +28,7 @@ pub struct Failure {
     pub go: Option<Place>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Place {
     /// 这个应用的设置
@@ -36,6 +36,8 @@ pub enum Place {
     /// 模型服务和模型配置
     Models,
     Rules,
+    /// 这个应用的权限（权限开关）
+    Permissions(String),
     /// 另一次运行
     Run(i64),
 }
@@ -60,14 +62,29 @@ fn other(reason: impl Into<String>, advice: impl Into<String>, go: Option<Place>
 
 /// 停用的是请求它的应用时，错误信息里这样写，后面是应用的编号。
 pub(crate) const ASKER: &str = "请求它的应用 ";
+/// 请求已经允许、还没做完时又收紧了：给应用的错误信息里这样写。
+pub(crate) const WITHDRAWN: &str = "做到一半时不再允许";
 const AGAIN: &str = "过一会儿再运行一次。";
 const OURS: &str = "再运行一次；还是这样，就是 wishledger 自己的问题，改应用没有用。";
 
+/// 系统写的话里，请求它的是哪个应用。
+fn asker_in(text: &str) -> Option<&str> {
+    let (_, rest) = text.split_once(ASKER)?;
+    rest.split_once(' ').map(|(app, _)| app)
+}
+
+/// 被用户收紧的权限、规则，或审批挡住的。
+fn blocked(o: &Operation) -> bool {
+    o.status == OperationStatus::Denied
+        && (!o.asked.is_empty()
+            || matches!(o.basis_kind, Some(BasisKind::Rule | BasisKind::Switch))
+            || o.error.as_deref().is_some_and(|e| e.contains(WITHDRAWN)))
+}
+
 /// 应用停用了，运行中止。停用的可能是请求它的那个应用，看系统写的错误信息。
 fn disabled(error: &str) -> Failure {
-    let asker = error.split_once(ASKER).and_then(|(_, r)| r.split_once(' '));
-    match asker {
-        Some((app, _)) => other(
+    match asker_in(error) {
+        Some(app) => other(
             format!("运行到一半时，请求它的应用 {app} 停用或卸载了。"),
             format!("想让它做完，就启用 {app}，再运行一次 {app}。"),
             None,
@@ -158,8 +175,17 @@ impl Core {
             let m = m.lines().next().unwrap_or_default();
             !m.is_empty() && error.contains(m)
         });
-        if let Some(o) = cause.next_back() {
+        let cause = (cause.next_back())
+            .map(|o| self.failed_request(start, o))
+            .transpose()?;
+        // 被你挡住的先说：应用没料到，后面才抛出别的错，看起来像代码写错了
+        if cause.as_ref().is_none_or(|f| f.code)
+            && let Some(o) = own().rfind(|o| blocked(o))
+        {
             return self.failed_request(start, o).map(Some);
+        }
+        if cause.is_some() {
+            return Ok(cause);
         }
         if !engine_error(error) {
             // 应用自己抛的，而它读的网页没有正常返回
@@ -322,8 +348,29 @@ impl Core {
     }
 }
 
+/// 问过，对方同意了：那就是后来又因为别的原因不允许。
+fn allowed(a: &Asked) -> bool {
+    a.answer == Answer::Allow
+}
+
 fn denied(what: &str, o: &Operation, error: &str) -> Failure {
-    if let Some(a) = o.asked.last() {
+    let basis = o.basis.as_deref().unwrap_or_default();
+    if error.contains(WITHDRAWN) {
+        return other(
+            format!("它正要“{what}”时，你收紧了它的权限或规则，没有做完。"),
+            "想让它做，就改回来，再运行一次。",
+            Some(Place::Permissions(o.app_id.clone())),
+        );
+    }
+    if o.basis_kind == Some(BasisKind::Switch) && o.asked.last().is_none_or(allowed) {
+        let app = asker_in(basis).unwrap_or(&o.app_id);
+        return other(
+            format!("{basis}。"),
+            "想让它做，就到权限那里改回来；不想让它做，就停用它，或用“修改它”说清楚不要做什么。",
+            Some(Place::Permissions(app.into())),
+        );
+    }
+    if let Some(a) = o.asked.last().filter(|a| !allowed(a)) {
         let again =
             "想让它做，就再运行一次并批准；不想让它做，就停用它，或用“修改它”说清楚不要做什么。";
         let who = match (a.capability == ASK_USER, a.answer) {
@@ -331,7 +378,11 @@ fn denied(what: &str, o: &Operation, error: &str) -> Failure {
             (true, _) => format!("它要“{what}”，等你批准，但没有等到答复。"),
             (false, _) => format!("审批时，模型没有同意它“{what}”。"),
         };
-        let go = (a.capability != ASK_USER).then_some(Place::Rules);
+        let go = match (&o.basis_kind, a.capability == ASK_USER) {
+            (Some(BasisKind::Switch), _) => Some(Place::Permissions(o.app_id.clone())),
+            (_, false) => Some(Place::Rules),
+            _ => None,
+        };
         return other(who, again, go);
     }
     let Some(basis) = &o.basis_kind else {

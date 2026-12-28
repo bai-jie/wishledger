@@ -141,6 +141,7 @@ fn a_folder_swapped_after_approval_is_not_followed() {
             digest: p.digest,
             allow: true,
             note: String::new(),
+            whole_run: false,
         });
         let d = t.join().unwrap();
         assert!(says(&d).starts_with("changed："), "{}", says(&d));
@@ -261,7 +262,10 @@ fn only_the_user_decides_which_folder() {
     }
     // 选整个个人文件夹可以，但要提醒
     choose(&e, "r", "~").unwrap();
-    let Response::Permissions(r) = e.run(Command::Permissions { app: "r".into() }) else {
+    let Response::Permissions(r) = e.run(Command::Permissions {
+        app: "r".into(),
+        active: false,
+    }) else {
         panic!()
     };
     assert!(
@@ -733,7 +737,10 @@ fn content_passed_on_by_an_app_in_between_is_explained() {
             &["可能经它", text, "jia（经过 yi）"],
         );
         // 中间的那个也重新算
-        let Response::Permissions(r) = e.run(Command::Permissions { app: "yi".into() }) else {
+        let Response::Permissions(r) = e.run(Command::Permissions {
+            app: "yi".into(),
+            active: false,
+        }) else {
             panic!()
         };
         assert!(r.risks.iter().any(|x| x.contains("jia 读到的")), "{r:?}");
@@ -783,7 +790,7 @@ fn many_connected_apps_are_reviewed_quickly() {
     }
     let started = std::time::Instant::now();
     let app = format!("a{}", N - 1);
-    let Response::Permissions(r) = e.run(Command::Permissions { app }) else {
+    let Response::Permissions(r) = e.run(Command::Permissions { app, active: false }) else {
         panic!()
     };
     let took = started.elapsed();

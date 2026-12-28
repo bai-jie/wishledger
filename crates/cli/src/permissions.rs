@@ -1,0 +1,221 @@
+//! `wishledger permissions --set`：收紧一条权限，或放回“允许”。`wishledger contracts`：看约定。
+
+use std::{fmt::Write, io::IsTerminal};
+
+use wishledger_core::{
+    Command, Response,
+    approver::Choice,
+    contract::{Contract, ContractField},
+    manifest::PermissionItem,
+    switches::PermissionEntry,
+};
+
+use crate::{
+    Client, UNEXPECTED,
+    show::{block, clean, esc, plain},
+    terminal,
+};
+
+#[derive(clap::Subcommand)]
+pub enum ContractAction {
+    /// 看一种内置能力会交出去什么、拿回来什么、哪些不记账
+    Show {
+        /// 能力，如 fs.read
+        capability: String,
+        /// 对哪个应用来说：问模型记不记内容，每个应用可以不同
+        #[arg(long)]
+        app: Option<String>,
+    },
+}
+
+fn choice(s: &str) -> Result<Choice, String> {
+    Ok(match s {
+        "allow" => Choice::Allow,
+        "ask" => Choice::Ask,
+        "deny" => Choice::Deny,
+        _ => return Err(format!("{s:?} 要写成 allow、ask（每次问我）或 deny")),
+    })
+}
+
+/// 放进命令里给用户复制的参数。
+fn quoted(s: &str) -> String {
+    let safe = |c: char| c.is_ascii_alphanumeric() || "-_./:@~*".contains(c);
+    match !s.is_empty() && s.chars().all(safe) && !s.contains('*') {
+        true => s.into(),
+        false => format!("'{}'", esc(s).replace('\'', r"'\''")),
+    }
+}
+
+/// 要直接执行的命令；用户没有同意就返回 None。
+pub fn set(
+    c: &Client,
+    app: String,
+    key: &str,
+    to: &str,
+    yes: bool,
+    json: bool,
+) -> Result<Option<Command>, String> {
+    let to = choice(to)?;
+    let of = PermissionItem::from(key);
+    let mut entry: Option<PermissionEntry> = None;
+    // 待启用的版本里没有的，可能在正在用的版本里
+    for active in [false, true] {
+        let command = Command::Permissions {
+            app: app.clone(),
+            active,
+        };
+        match c.run(command) {
+            Ok(Response::Permissions(r)) => {
+                entry = entry.or(r.items.into_iter().find(|e| e.of == of));
+            }
+            Ok(_) => return Err(UNEXPECTED.into()),
+            Err(e) if !active => return Err(e),
+            Err(_) => {}
+        }
+    }
+    let command = Command::SetPermission {
+        app: app.clone(),
+        of,
+        choice: to,
+        seen: entry.as_ref().and_then(|e| e.seen.clone()),
+    };
+    let Some(e) = entry else {
+        // 不在清单里的只能去掉，由核心核对
+        return Ok(Some(command));
+    };
+    if to != Choice::Allow {
+        let notes = if to == Choice::Ask {
+            &e.if_ask
+        } else {
+            &e.if_deny
+        };
+        if !json && e.choices.contains(&to) {
+            for n in notes {
+                println!("{}", esc(n));
+            }
+        }
+        return Ok(Some(command));
+    }
+    if e.choice == Choice::Allow || yes {
+        return Ok(Some(command));
+    }
+    let mut text = format!(
+        "“{}”现在是“{}”。放回“允许”，它就能直接做，不再问你。",
+        name(&e),
+        e.choice.title()
+    );
+    if !e.opens.is_empty() {
+        text += "\n注意，放回以后可能会：";
+        for o in &e.opens {
+            let _ = write!(text, "\n  - {}", esc(o));
+        }
+    }
+    let text = clean(&text);
+    if json || !std::io::stdin().is_terminal() {
+        eprintln!("{text}\n还没有改。确定的话加上 --yes 再运行一次");
+        return Ok(None);
+    }
+    Ok(terminal::ask_yes(&text, "放回“允许”吗？").then_some(command))
+}
+
+fn name(e: &PermissionEntry) -> String {
+    let scope = match &e.scope {
+        Some(s) => format!("：{}", esc(s)),
+        None if e.unset => "：设置还没有填".into(),
+        None => String::new(),
+    };
+    format!("{}{scope}", esc(&e.title))
+}
+
+/// 每一条权限：选了什么、为什么不能选、更严的规则，和看约定的命令。
+pub fn entries(app: &str, all: &[PermissionEntry]) -> String {
+    if all.is_empty() {
+        return "没有申请任何权限\n".into();
+    }
+    let mut out = String::from("允许它做的：\n");
+    let mut before = "";
+    for e in all {
+        let added = if e.added {
+            "（新版本多要的）"
+        } else {
+            ""
+        };
+        let _ = writeln!(out, "  - [{}] {}{added}", e.choice.title(), name(e));
+        if before != e.of.permission {
+            let _ = writeln!(out, "      {}：{}", esc(&e.of.permission), esc(&e.about));
+            if let Some((first, more)) = e.contracts.split_first() {
+                let more = match more.is_empty() {
+                    true => String::new(),
+                    false => format!("（还有 {}）", esc(&more.join("、"))),
+                };
+                let first = esc(first);
+                let _ = writeln!(out, "      约定：wishledger contracts show {first}{more}");
+            }
+        }
+        before = &e.of.permission;
+        for s in &e.stricter {
+            let _ = writeln!(out, "      {}", esc(&s.text));
+        }
+        match &e.fixed {
+            Some(why) => {
+                let _ = writeln!(out, "      不能单独关：{}", esc(why));
+            }
+            None if plain(app) => {
+                let _ = writeln!(out, "      哪一条：{}", quoted(&e.key));
+            }
+            None => {}
+        }
+    }
+    if plain(app) {
+        let _ = writeln!(
+            out,
+            "收紧一条，马上生效：wishledger permissions {app} --set 哪一条 ask|deny|allow"
+        );
+    }
+    out
+}
+
+fn fields(out: &mut String, all: &[ContractField], depth: usize) {
+    for f in all {
+        let optional = if f.optional { "，可以没有" } else { "" };
+        let _ = write!(
+            out,
+            "\n{}{}（{}{optional}）{}",
+            "  ".repeat(depth),
+            esc(&f.name),
+            esc(&f.kind),
+            esc(&f.description)
+        );
+        if let Some(u) = &f.unrecorded {
+            let _ = write!(out, "\n{}  {}", "  ".repeat(depth), esc(u));
+        }
+        fields(out, &f.fields, depth + 1);
+    }
+}
+
+pub fn contract(c: &Contract) -> String {
+    let mut out = format!(
+        "{}（{}），{} 定的\n{}\n交给：{}",
+        esc(&c.title),
+        esc(&c.capability),
+        esc(&c.set_by),
+        esc(&c.description),
+        esc(&c.handled_by)
+    );
+    for (title, all) in [("交出去", &c.request), ("拿回来", &c.reply)] {
+        let none = if all.is_empty() { "没有" } else { "" };
+        let _ = write!(out, "\n{title}：{none}");
+        fields(&mut out, all, 1);
+    }
+    for n in &c.notes {
+        let _ = write!(out, "\n说明：{}", esc(n));
+    }
+    let raw = |v: &serde_json::Value| serde_json::to_string_pretty(v).unwrap_or_default();
+    let _ = write!(
+        out,
+        "\n原始格式（JSON Schema）\n  请求：{}\n  回复：{}",
+        block(&raw(&c.request_schema)),
+        block(&raw(&c.reply_schema))
+    );
+    clean(&out)
+}

@@ -55,7 +55,7 @@
     { "id": "app-no-model", "title": "要用模型但还没有设置", "page": "#/app/page-digest", "answers": { "models": { "$like": "no-models" } } },
     { "id": "app-update", "title": "有新版本", "page": "#/app/drink-water", "answers": {
       "apps": [{ "$like": "app.update" }],
-      "permissions": { "$like": "review", "version": 2, "permissions": ["notify（给用户发通知）", "state（读写本应用自己的数据）"], "triggers": ["每隔 30 分钟（错过了补一次）"], "changes": ["新增 state（读写本应用自己的数据）", "新增 每隔 30 分钟（错过了补一次）", "去掉 每隔 1 小时（错过了补一次）"], "needs_confirmation": true },
+      "permissions": { "$like": "review", "version": 2, "permissions": ["notify（给用户发通知）", "state（读写本应用自己的数据）"], "items": [{"$like": "perm.notify"}, {"$like": "perm.state"}], "triggers": ["每隔 30 分钟（错过了补一次）"], "changes": ["新增 state（读写本应用自己的数据）", "新增 每隔 30 分钟（错过了补一次）", "去掉 每隔 1 小时（错过了补一次）"], "needs_confirmation": true },
       "versions": [{ "$like": "version", "version": 2, "installed_at": "@-10m", "active": false, "pending": true, "wish": 88 }, { "$like": "version" }] } },
     { "id": "app-paused", "title": "被系统暂停、连续失败", "page": "#/app/page-watch", "answers": {
       "apps": [{ "$like": "app.watch", "status": "paused", "paused_reason": "10 分钟内运行了 31 次，超过 30 次", "failures": 4, "last_error": "Error: 网站返回了状态码 503\n    at main (main.ts:21:11)", "next_run": null }],
@@ -64,7 +64,7 @@
     { "id": "app-source", "title": "看代码、清单和例子", "page": "#/app/drink-water", "steps": [{ "click": "看代码、清单和例子" }] },
     { "id": "app-odd", "title": "名称和权限带特殊字符", "page": "#/app/evil", "answers": {
       "apps": [{ "$like": "app", "app": "evil", "name": "<img src=x onerror=alert(1)>已停用", "description": "</p><script>alert(1)</script>", "triggers": ["手动触发时"], "next_run": null }],
-      "permissions": { "$like": "review", "app": "evil", "name": "<img src=x onerror=alert(1)>已停用", "permissions": ["fs.move（移动或重命名文件，不覆盖已有文件，自动新建目标目录）：~/Inbox（即 /home/me/averyveryverylongfoldername/averyveryverylongfoldername/averyveryverylongfoldername/Inbox）", "fs.read（读文件内容）：~/照片\\u{202e}gpj"], "triggers": ["手动触发时"] },
+      "permissions": { "$like": "review", "app": "evil", "name": "<img src=x onerror=alert(1)>已停用", "permissions": ["fs.move（移动或重命名文件，不覆盖已有文件，自动新建目标目录）：~/Inbox（即 /home/me/averyveryverylongfoldername/averyveryverylongfoldername/averyveryverylongfoldername/Inbox）", "fs.read（读文件内容）：~/照片\\u{202e}gpj"], "items": [{"$like": "perm.fs.move", "of": {"permission": "fs.move", "item": "~/Inbox"}, "key": "fs.move:~/Inbox", "scope": "~/Inbox（即 /home/me/averyveryverylongfoldername/averyveryverylongfoldername/averyveryverylongfoldername/Inbox）"}, {"$like": "perm.fs.read", "of": {"permission": "fs.read", "item": "~/照片\\u{202e}gpj"}, "key": "fs.read:~/照片\\u{202e}gpj", "scope": "~/照片\\u{202e}gpj"}], "triggers": ["手动触发时"] },
       "settings": [], "versions": [{ "$like": "version", "wish": null }] } },
     { "id": "app-clear", "title": "清除它保存的数据（对话框）", "page": "#/app/page-watch", "answers": { "apps": [{ "$like": "app.watch" }] }, "steps": [{ "click": "清除它保存的数据…" }] },
     { "id": "app-uninstall", "title": "卸载（对话框）", "page": "#/app/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "check_uninstall": { "$like": "uninstall" } }, "steps": [{ "click": "卸载…" }] },

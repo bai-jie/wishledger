@@ -197,6 +197,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
     use Command::*;
     match c {
         Permissions { .. }
+        | SetPermission { .. }
+        | Contract { .. }
         | ConfirmPermissions { .. }
         | Preview { .. }
         | ConfirmPlan { .. }

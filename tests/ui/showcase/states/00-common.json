@@ -23,17 +23,49 @@
       "$like": "app", "app": "expense", "name": "记账", "description": "记下每一笔花费，看这个月花在哪里", "triggers": [], "next_run": null, "ui": true
     },
     "review": {
-      "app": "drink-water", "name": "喝水提醒", "version": 1, "missing_settings": [], "permissions": ["notify（给用户发通知）"],
+      "app": "drink-water", "name": "喝水提醒", "version": 1, "missing_settings": [], "permissions": ["notify（给用户发通知）"], "items": [{"$like": "perm.notify"}],
       "triggers": ["每隔 1 小时（错过了补一次）"], "provides": [], "changes": [], "risks": [], "digest": "7c8be49fdf59339b", "needs_confirmation": false
+    },
+    "perm.fs.list": {
+      "of": { "permission": "fs.list" }, "key": "fs.list", "title": "查看文件夹里的文件", "about": "列出目录里的文件", "choice": "allow", "choices": ["allow", "ask", "deny"], "in_use": true,
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"], "contracts": ["fs.list"]
+    },
+    "perm.fs.move": {
+      "of": { "permission": "fs.move" }, "key": "fs.move", "title": "移动文件", "about": "移动或重命名文件，不覆盖已有文件，自动新建目标目录", "choice": "allow", "choices": ["allow", "ask", "deny"], "in_use": true,
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"], "contracts": ["fs.move"]
+    },
+    "perm.fs.read": {
+      "of": { "permission": "fs.read" }, "key": "fs.read", "title": "读文件内容", "about": "读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到", "choice": "allow", "choices": ["allow", "ask", "deny"], "in_use": true,
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"], "contracts": ["fs.read"]
+    },
+    "perm.net.get": {
+      "of": { "permission": "net.get" }, "key": "net.get", "title": "读取网页", "about": "读取网页（GET）", "choice": "allow", "choices": ["allow", "ask", "deny"], "in_use": true,
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"], "contracts": ["net.get"]
+    },
+    "perm.llm.ask": {
+      "of": { "permission": "llm.ask" }, "key": "llm.ask", "title": "问模型", "about": "问模型，内容会发给你选的模型服务；下面的用途是应用自己写的", "choice": "allow", "choices": ["allow", "ask", "deny"], "in_use": true,
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"], "contracts": ["llm.ask"]
+    },
+    "perm.notify": {
+      "of": { "permission": "notify" }, "key": "notify", "title": "发通知", "about": "给用户发通知", "choice": "allow", "choices": ["allow", "deny"], "in_use": true,
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"], "contracts": ["notify"]
+    },
+    "perm.state": {
+      "of": { "permission": "state" }, "key": "state", "title": "保存自己的数据", "about": "读写本应用自己的数据", "choice": "allow", "choices": [], "in_use": true, "fixed": "只碰它自己的数据。关了它，应用会忘记做过什么，有界面的打不开；不想让它存，就停用它，或清除它保存的数据",
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"], "contracts": ["state.get", "state.list", "state.set"]
+    },
+    "perm.other": {
+      "of": { "permission": "other" }, "key": "other", "title": "请求别的应用", "about": "请求其他应用实现的能力", "choice": "allow", "choices": ["allow", "ask", "deny"], "in_use": true,
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"]
     },
     "review.tidy": {
       "$like": "review", "app": "tidy-downloads", "name": "整理下载文件夹",
-      "permissions": ["fs.list（列出目录里的文件）：~/Downloads（即 /home/me/Downloads）", "fs.move（移动或重命名文件，不覆盖已有文件，自动新建目标目录）：~/Downloads（即 /home/me/Downloads）", "notify（给用户发通知）"],
+      "permissions": ["fs.list（列出目录里的文件）：~/Downloads（即 /home/me/Downloads）", "fs.move（移动或重命名文件，不覆盖已有文件，自动新建目标目录）：~/Downloads（即 /home/me/Downloads）", "notify（给用户发通知）"], "items": [{"$like": "perm.fs.list", "of": {"permission": "fs.list", "item": {"setting": "folder"}}, "key": "fs.list:@folder", "scope": "~/Downloads（即 /home/me/Downloads）"}, {"$like": "perm.fs.move", "of": {"permission": "fs.move", "item": {"setting": "folder"}}, "key": "fs.move:@folder", "scope": "~/Downloads（即 /home/me/Downloads）"}, {"$like": "perm.notify"}],
       "triggers": ["每天 21:00（错过了补一次）"]
     },
     "review.digest": {
       "$like": "review", "app": "page-digest", "name": "网页总结",
-      "permissions": ["net.get（读取网页（GET））：news.example.com", "llm.ask（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：总结网页内容", "state（读写本应用自己的数据）", "notify（给用户发通知）"],
+      "permissions": ["net.get（读取网页（GET））：news.example.com", "llm.ask（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：总结网页内容", "state（读写本应用自己的数据）", "notify（给用户发通知）"], "items": [{"$like": "perm.net.get", "of": {"permission": "net.get", "item": "news.example.com"}, "key": "net.get:news.example.com", "scope": "news.example.com"}, {"$like": "perm.llm.ask", "of": {"permission": "llm.ask", "item": "summary"}, "key": "llm.ask:summary", "scope": "总结网页内容"}, {"$like": "perm.state"}, {"$like": "perm.notify"}],
       "triggers": ["每天 08:00（错过了补一次）"]
     },
     "setting": { "key": "quiet", "spec": { "title": "填了就不提醒", "type": "text", "required": false }, "value": null, "active_value": null },
