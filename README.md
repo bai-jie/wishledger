@@ -179,7 +179,7 @@ tar -xzf dist/wishledger-*.tar.gz -C ~/.local --strip-components=1
 
 ### 安装（Mac）
 
-要 macOS 14 或更新。**还没有在 Mac 上试过。** 装好 Rust 和 Xcode 命令行工具（`xcode-select --install`），在 Mac 上编译、打包；或在 GitHub 上手动运行 `package.yml`，从那次运行的 Artifacts 里下载：
+要 macOS 14 或更新。**还没有在 Mac 上试过。** 装好 Rust 和 Xcode 命令行工具（`xcode-select --install`），在 Mac 上编译、打包；或在 GitHub 上手动运行 `package.yml`，从那次运行的 Artifacts 里下载（只有 Apple 芯片的，Intel 的要自己编译）：
 
 ```sh
 cargo build --release -p wishledger

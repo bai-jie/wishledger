@@ -53,7 +53,7 @@ pub fn once(
         .mode(0o600)
         .open(dir.join(format!("{name}.lock")))
         .map_err(bad)?;
-    // 名字要短：路径最多 103 个字节
+    // 名字要短：路径在 macOS 上最多 103 个字节
     let socket = dir.join(name);
     let until = Instant::now() + wait;
     loop {
@@ -72,6 +72,16 @@ pub fn once(
         }
         match ask(&socket, hidden) {
             Ok(true) => return Ok(Once::Already),
+            // 路径太长，先开的那个也没能在这里听，等多久都一样
+            Err(e) if e.kind() == io::ErrorKind::InvalidInput => {
+                return match hidden {
+                    true => Ok(Once::Already),
+                    false => Err(format!(
+                        "已经开着了，但叫不到前面，请自己点它的图标：路径太长（{}）",
+                        socket.display()
+                    )),
+                };
+            }
             _ if Instant::now() > until => return Err("已经开着的那个没有反应".into()),
             // 它正在退出，或者刚启动、还没开始听
             _ => std::thread::sleep(Duration::from_millis(200)),
@@ -160,6 +170,20 @@ mod tests {
             assert!(matches!(next.join().unwrap(), Ok(Once::First(_))));
         });
         assert!(opened.try_recv().is_err());
+    }
+
+    #[test]
+    fn says_at_once_when_the_path_is_too_long() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("x".repeat(120));
+        let start = Instant::now();
+        let again = |hidden| once(&dir, "x", Duration::from_secs(60), hidden, |_| panic!());
+        let Ok(Once::First(_first)) = again(false) else {
+            panic!("应该是第一个");
+        };
+        assert!(again(false).is_err_and(|e| e.contains("太长")));
+        assert!(matches!(again(true), Ok(Once::Already)));
+        assert!(start.elapsed() < Duration::from_secs(30));
     }
 
     #[test]

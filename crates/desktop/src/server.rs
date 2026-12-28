@@ -326,11 +326,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let program = script(dir.path(), "cat; sleep 0.3");
         let s = Server::start(&program, &[], |_| ()).unwrap();
-        let proc = PathBuf::from(format!("/proc/{}", s.child.id()));
+        let pid = s.child.id() as i32;
+        // 僵尸也算在；不看 /proc，Mac 上没有。SAFETY: 信号 0 只问在不在
+        let there = || unsafe { libc::kill(pid, 0) } == 0;
         s.end(Duration::ZERO);
-        assert!(proc.exists());
+        assert!(there());
         let until = Instant::now() + Duration::from_secs(10);
-        while proc.exists() {
+        while there() {
             assert!(Instant::now() < until, "还留着");
             std::thread::sleep(Duration::from_millis(20));
         }

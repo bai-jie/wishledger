@@ -21,6 +21,7 @@ mod shell;
 mod sys;
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     process::ExitCode,
     sync::{
@@ -125,22 +126,27 @@ fn run(a: Args) -> Result<(), String> {
         .map_err(|e| eprintln!("开机启动：{e}"))
         .ok();
 
+    let shared = Arc::new(Shared::default());
     let (send, events) = channel();
     let send = Mutex::new(send);
     let quitting = Arc::new(AtomicBool::new(false));
-    let quits = quitting.clone();
+    let (quits, ending) = (quitting.clone(), shared.clone());
     let tell: Tell = Arc::new(move |e| {
-        if matches!(e, Event::Quit) {
+        let quit = matches!(e, Event::Quit);
+        if quit {
             quits.store(true, Ordering::Relaxed);
         }
-        let _ = send.lock().unwrap_or_else(|e| e.into_inner()).send(e);
+        let sent = send.lock().unwrap_or_else(|e| e.into_inner()).send(e);
+        // 总管崩溃了，没有人收尾：直接退出，常驻进程会自己跟着停
+        if quit && sent.is_err() && !ending.done.load(Ordering::Relaxed) {
+            std::process::exit(1);
+        }
     });
     let hold = match sys::instance(&which, tell.clone(), quitting, hidden)? {
         Instance::First(c) => c,
         Instance::Already => return Ok(()),
     };
 
-    let shared = Arc::new(Shared::default());
     let page = shared.clone();
     let app = sys::builder(hidden)
         .register_uri_scheme_protocol(pages::SCHEME, move |_, _| {
@@ -205,8 +211,8 @@ fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell, visible: bool) ->
         tell.clone(),
         tell.clone(),
     );
-    // macOS 存完后不说存到了哪里
-    let saved_to = Mutex::new(None);
+    // macOS 存完后不说存到了哪里。可能同时存几个
+    let saved_to = Mutex::new(HashMap::new());
     let w = WebviewWindowBuilder::new(app, shell::WINDOW, WebviewUrl::External(own))
         .title(pages::title(0))
         .inner_size(1100.0, 800.0)
@@ -244,7 +250,7 @@ fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell, visible: bool) ->
                     let (downloads, home) = (sys::downloads(), std::env::home_dir());
                     match pages::save_to(destination, downloads.as_deref(), home.as_deref()) {
                         Some(to) => {
-                            *saved_to.lock().unwrap() = Some(to.clone());
+                            saved_to.lock().unwrap().insert(url, to.clone());
                             *destination = to;
                         }
                         None => {
@@ -253,8 +259,9 @@ fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell, visible: bool) ->
                         }
                     }
                 }
-                DownloadEvent::Finished { path, success, .. } => {
-                    let path = path.or(saved_to.lock().unwrap().take());
+                DownloadEvent::Finished { url, path, success } => {
+                    let known = saved_to.lock().unwrap().remove(&url);
+                    let path = path.or(known);
                     on_save(Event::Saved(path.filter(|_| success)));
                 }
                 _ => {}

@@ -3,8 +3,10 @@
 //! 窗口关掉后，Dock 里的图标还在，和别的 Mac 程序一样；点它或菜单栏的图标都能再打开。
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
     path::PathBuf,
+    rc::Rc,
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -14,7 +16,7 @@ use std::{
 };
 
 use block2::{DynBlock, RcBlock};
-use dispatch2::DispatchQueue;
+use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, define_class, msg_send,
     rc::{Retained, autoreleasepool},
@@ -22,9 +24,12 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSApplicationTerminateReply, NSWorkspace, NSWorkspaceDidWakeNotification,
+    NSApplication, NSApplicationTerminateReply, NSWindow, NSWindowDidExitFullScreenNotification,
+    NSWindowStyleMask, NSWorkspace, NSWorkspaceDidWakeNotification,
 };
-use objc2_foundation::{NSActivityOptions, NSArray, NSBundle, NSError, NSProcessInfo, NSString};
+use objc2_foundation::{
+    NSActivityOptions, NSArray, NSBundle, NSError, NSNotificationCenter, NSProcessInfo, NSString,
+};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification,
     UNNotificationDefaultActionIdentifier, UNNotificationInterruptionLevel,
@@ -102,6 +107,10 @@ pub fn instance(
 static TELL: OnceLock<Tell> = OnceLock::new();
 /// 系统在等我们退出（注销、关机、Dock 里的“退出”），退完要告诉它。
 static ASKED_TO_QUIT: AtomicBool = AtomicBool::new(false);
+/// 收完尾，已经在退出了：系统再来问就不用等。
+static EXITING: AtomicBool = AtomicBool::new(false);
+/// 系统问了之后，最多让它等多久：比 `shell.rs` 的 `QUIT` 长，比系统放弃注销的两分钟短。
+const ANSWER: Duration = Duration::from_secs(30);
 
 /// 登录后自动启动、没有窗口时，不把别的程序挤到后面。
 pub fn builder(hidden: bool) -> tauri::Builder<Wry> {
@@ -126,7 +135,10 @@ pub fn prepare(app: &App, tell: &Tell) -> Result<(), String> {
         }),
         _ => {}
     });
-    quit_properly()?;
+    // 不成也能用，只是从 Dock 退出、注销时不等手头的运行
+    if let Err(e) = quit_properly() {
+        eprintln!("{e}");
+    }
 
     let t = tell.clone();
     let woke = RcBlock::new(move |_| t(Event::Woke));
@@ -174,7 +186,7 @@ fn quit_properly() -> Result<(), String> {
         objc2::ffi::class_addMethod(class, sel!(applicationShouldTerminate:), imp, types)
     };
     if !added.as_bool() {
-        // 窗口库自己有了：那就不该再加
+        // 窗口库自己有了，不能再加。`tests/mac_quit.rs` 会先发现
         return Err(bad.into());
     }
     // 它在设置时就记下有哪些方法，要重新设置一次
@@ -188,12 +200,27 @@ unsafe extern "C-unwind" fn should_terminate(
     _: Sel,
     _: *mut AnyObject,
 ) -> NSApplicationTerminateReply {
-    let Some(tell) = TELL.get() else {
+    let Some(tell) = TELL.get().filter(|_| !EXITING.load(Ordering::Relaxed)) else {
         return NSApplicationTerminateReply::TerminateNow;
     };
     ASKED_TO_QUIT.store(true, Ordering::Relaxed);
     tell(Event::Quit);
+    // 万一收尾卡住了，也不能一直挡着注销
+    after(ANSWER, answer);
     NSApplicationTerminateReply::TerminateLater
+}
+
+/// 告诉系统可以退出了，在主线程调用。
+fn answer() {
+    if let Some(mtm) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(true);
+    }
+}
+
+/// 过一会儿在主线程做。
+fn after(wait: Duration, work: impl FnOnce() + Send + 'static) {
+    let when = DispatchTime::try_from(wait).unwrap_or(DispatchTime::NOW);
+    let _ = DispatchQueue::main().after(when, work);
 }
 
 /// 事情都做完了，真的退出。
@@ -201,12 +228,11 @@ pub fn exit(app: &AppHandle) {
     let app = app.clone();
     // 不能在窗口库的事件里答复：它会接着退出，再进同一个事件循环
     DispatchQueue::main().exec_async(move || {
-        match MainThreadMarker::new() {
-            Some(mtm) if ASKED_TO_QUIT.load(Ordering::Relaxed) => {
-                NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(true);
-            }
-            _ => app.exit(0),
-        };
+        EXITING.store(true, Ordering::Relaxed);
+        match ASKED_TO_QUIT.load(Ordering::Relaxed) {
+            true => answer(),
+            false => app.exit(0),
+        }
     });
 }
 
@@ -462,7 +488,8 @@ impl Delegate {
 pub fn notifier(hold: Hold, tell: Tell) -> Sender<Do> {
     let (send, todo) = channel();
     std::thread::spawn(move || {
-        // 程序不是从 .app 里打开的时，一碰通知中心就会崩溃
+        // 程序不是从 .app 里打开的时，一碰通知中心就会崩溃。
+        // 以后不要在 `crates/desktop/` 下直接放 `Info.plist`：会被嵌进程序，这里就判断错了
         if NSBundle::mainBundle().bundleIdentifier().is_none() {
             eprintln!("不是从 wishledger.app 打开的，系统不让发通知");
             // 还要一直占着
@@ -697,29 +724,88 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 // ---------- 窗口 ----------
 
+/// 要藏起来，还没藏；这时又打开就不藏了。
+static CLOSE: AtomicBool = AtomicBool::new(false);
+/// 正在退出全屏，做完再藏。只在主线程改。
+static LEAVING: AtomicBool = AtomicBool::new(false);
+
 /// 关窗口：程序还在，Dock 里的图标也在。
 pub fn hide(w: &WebviewWindow) {
-    if !w.is_fullscreen().unwrap_or(false) {
+    CLOSE.store(true, Ordering::Relaxed);
+    let window = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        if LEAVING.load(Ordering::Relaxed) {
+            return;
+        }
+        match full_screen(&window) {
+            false => hide_now(&window),
+            // 直接藏起来会留下一块黑屏：先退出全屏，等动画做完
+            true => leave_full_screen(window),
+        }
+    });
+}
+
+fn hide_now(w: &WebviewWindow) {
+    if CLOSE.swap(false, Ordering::Relaxed) {
         let _ = w.hide();
-        return;
     }
-    // 全屏时直接藏起来会留下一块黑屏：先退出全屏，等动画做完
-    let _ = w.set_fullscreen(false);
-    let w = w.clone();
-    std::thread::spawn(move || {
-        for _ in 0..30 {
-            std::thread::sleep(Duration::from_millis(100));
-            if !w.is_fullscreen().unwrap_or(false) {
-                break;
+}
+
+/// 在主线程调用。不用 `is_fullscreen`：它在动画开始前就变了。
+fn full_screen(w: &WebviewWindow) -> bool {
+    let Ok(w) = w.ns_window() else { return false };
+    // SAFETY: 窗口库给的就是 NSWindow，`w` 还在它就在；我们在主线程
+    let w = unsafe { &*w.cast::<NSWindow>() };
+    w.styleMask().contains(NSWindowStyleMask::FullScreen)
+}
+
+fn leave_full_screen(w: WebviewWindow) {
+    let Ok(window) = w.ns_window() else { return };
+    LEAVING.store(true, Ordering::Relaxed);
+    let over = Arc::new(AtomicBool::new(false));
+    let left = {
+        let w = w.clone();
+        move || {
+            if over.swap(true, Ordering::Relaxed) {
+                return;
+            }
+            LEAVING.store(false, Ordering::Relaxed);
+            match full_screen(&w) {
+                // 没退成：留在原来的样子，用户可以再关一次
+                true => CLOSE.store(false, Ordering::Relaxed),
+                false => hide_now(&w),
             }
         }
-        std::thread::sleep(Duration::from_millis(500));
-        let _ = w.hide();
+    };
+    let observer = Rc::new(RefCell::new(None));
+    let (mine, then) = (observer.clone(), left.clone());
+    let done = RcBlock::new(move |_| {
+        if let Some(o) = mine.take() {
+            let o: Retained<ProtocolObject<dyn NSObjectProtocol>> = o;
+            // SAFETY: 就是下面加的那个
+            unsafe { NSNotificationCenter::defaultCenter().removeObserver((*o).as_ref()) };
+        }
+        // 等窗口库也处理完这件事
+        DispatchQueue::main().exec_async(then.clone());
     });
+    // SAFETY: 名字是系统的常量，`window` 是活着的 NSWindow；它在主线程发，块也只在主线程用
+    let added = unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(NSWindowDidExitFullScreenNotification),
+            Some(&*window.cast::<AnyObject>()),
+            None,
+            &done,
+        )
+    };
+    observer.replace(Some(added));
+    let _ = w.set_fullscreen(false);
+    // 动画约一秒；没退成时没有通知
+    after(Duration::from_secs(5), left);
 }
 
 /// 带到前面。
 pub fn present(w: &WebviewWindow, _: Option<&str>) {
+    CLOSE.store(false, Ordering::Relaxed);
     // 用 Cmd+H 藏起来的整个程序也要叫回来
     let _ = w.app_handle().show();
     let _ = w.show();
