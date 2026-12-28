@@ -28,6 +28,7 @@ use super::{BuiltinActor, Cx};
 use crate::{
     capability::{NetGetArgs, NetGetReply, parse, to_value},
     manifest::SettingKind,
+    net_error,
     secrets::{SecretValue, SendAs},
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
@@ -278,7 +279,7 @@ impl NetActor {
             };
             let mut res = request.call().map_err(|e| match e {
                 ureq::Error::Timeout(_) => RequestError::new(ErrorCode::Timeout, "读取超时"),
-                e => network(format!("读取 {url} 失败：{e}")),
+                e => network(format!("读取 {url} 失败：{}", net_error::explain(&e))),
             })?;
             let status = res.status().as_u16();
             let header = |name: &str| {
@@ -317,11 +318,9 @@ impl NetActor {
                 .as_reader()
                 .take(self.policy.max_body as u64 + 1)
                 .read_to_end(&mut body)
-                .map_err(|e| match e.kind() {
-                    std::io::ErrorKind::TimedOut => {
-                        RequestError::new(ErrorCode::Timeout, "读取超时")
-                    }
-                    _ => network(format!("读取正文失败：{e}")),
+                .map_err(|e| match net_error::timed_out(&e) {
+                    true => RequestError::new(ErrorCode::Timeout, "读取超时"),
+                    false => network(format!("读取正文失败：{e}")),
                 })?;
             if body.len() > self.policy.max_body {
                 return Err(RequestError::new(
