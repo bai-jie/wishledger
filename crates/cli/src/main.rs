@@ -91,7 +91,7 @@ enum Sub {
     Preview { app: String },
     /// 执行看过的计划（首次启用、升级时随后启用）
     Confirm { plan: i64 },
-    /// 放弃待启用的版本和设置
+    /// 放弃待启用的版本和设置；从没启用过的应用就此卸载，不能恢复
     Discard { app: String },
     /// 查看或修改设置：settings <应用> 名字=值 …
     Settings { app: String, values: Vec<String> },

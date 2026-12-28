@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::{
     approver::{ASK_USER, Answer, Asked, Basis, BasisKind, Decision},
-    broker::{Collector, Run, internal},
+    broker::{Askers, Collector, Run, internal},
     builtin::{Cx, Reconciled},
     capability::{self, Effect, to_value},
     core::{Core, LoadedApp, find_app, update_app},
@@ -90,6 +90,7 @@ pub struct RunStart {
     pub preview: Option<Arc<Collector>>,
     /// 决定要运行时的 `Core::stops`
     pub stops: u64,
+    pub askers: Askers,
 }
 
 pub struct RunDone {
@@ -175,6 +176,7 @@ impl Core {
             file_bytes: AtomicU64::new(0),
             events: AtomicU32::new(0),
             stops: r.stops,
+            askers: r.askers,
             logs: Mutex::default(),
             session: None,
             action: r.kind == RunKind::Action,
@@ -258,6 +260,8 @@ impl Core {
             let r = format!("{} {r}", app.id());
             return Err(RequestError::new(ErrorCode::LimitExceeded, r));
         }
+        let mut askers = from.askers.clone();
+        askers.push((from.app.id().into(), from.stops));
         let actor = app.actor_id();
         let stops = self.stops(app.id());
         let _guard = self.locks.acquire(&actor, from.chain).map_err(|_| {
@@ -281,6 +285,7 @@ impl Core {
                 depth,
                 preview: from.preview.clone(),
                 stops,
+                askers,
             })
             .map_err(internal)?;
         // 对方等模型的时间，请求方也不算
@@ -442,6 +447,7 @@ impl Core {
                 depth,
                 preview: None,
                 stops,
+                askers: vec![],
             })?;
             return Ok(());
         }
@@ -468,6 +474,7 @@ impl Core {
             depth,
             preview: None,
             stops,
+            askers: vec![],
         })?;
         Ok(())
     }

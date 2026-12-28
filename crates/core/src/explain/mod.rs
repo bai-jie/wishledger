@@ -171,6 +171,8 @@ pub struct ExplainInfo {
     pub permissions: Vec<PermissionFact>,
     /// 这个应用自己最近 24 小时用模型花了多少
     pub usage: Usage,
+    /// 这段时间里卸载过又装上：也算了卸载之前的
+    pub usage_from_before: bool,
     /// 这个版本的，旧的在前
     pub explanations: Vec<Explanation>,
 }
@@ -408,6 +410,7 @@ impl Core {
                 "substr(use, 1, instr(use || '/', '/') - 1)",
                 &format!("app:{app}"),
             )?,
+            usage_from_before: self.uninstalled_since(app, self.now() - DAY)?,
             explanations,
         })
     }

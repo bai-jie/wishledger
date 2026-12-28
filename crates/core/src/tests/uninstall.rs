@@ -249,6 +249,9 @@ fn moved_files_can_be_put_back_after_uninstalling() {
     let r = e.undo(run);
     assert!(!r.enabled, "现在启用的不是那时的应用");
     assert_eq!((r.done.len(), r.skipped.len()), (1, 0), "{r:?}");
+    let undo = detail(&e, r.run_id);
+    assert!(undo.entry.uninstalled, "撤销的是以前那个应用做的事");
+    assert!(undo.operations.iter().all(|o| o.uninstalled));
     assert!(e.dl("a").exists() && !e.dl("d").exists());
     assert_eq!(data(&e, "keeper"), count);
     let new = e.trigger("keeper");
@@ -425,6 +428,193 @@ fn cleared_data_does_not_come_back() {
     assert!(gone.is_empty());
 }
 
+/// 实现 `bb.copy`：每次把自己的旧数据抄到一个新的键。`own` 是它自己运行时做的。
+fn copier(own: &str) -> Package {
+    let provides = json!({"bb.copy": {"actor": "main", "description": "抄一份",
+        "request": {"type": "object"}, "reply": true}});
+    let m = json!({"provides": provides, "triggers": [{"event": "manual", "actor": "main"}],
+        "permissions": {"state": true}});
+    let code = format!(
+        "if (message.kind !== 'request') {{ {own} return; }}
+         const n = (await state.list({{ prefix: 'c' }})).items.length;
+         const v = (await state.get({{ key: 'old' }})).value;
+         await state.set({{ key: 'c' + n, value: v }}); return null;"
+    );
+    package("bb", 1, m, &actor(&code))
+}
+
+const KEEPS: &str = "await state.set({ key: 'old', value: '旧数据' });";
+
+/// 别的应用的计划里由它做的那几项，也是按旧的数据来的。
+#[test]
+fn plans_of_other_apps_do_not_bring_cleared_data_back() {
+    let e = Env::new();
+    e.enable(copier(KEEPS));
+    let m = json!({"permissions": {"bb.copy": true}});
+    e.enable(package("aa", 1, m, &actor("await request('bb.copy', {});")));
+    assert_eq!(data(&e, "bb").items, 2);
+    let plan = e.preview("aa");
+    assert!(plan.items.iter().any(|i| i.app_id == "bb"));
+    e.run(clear("bb"));
+    // 已经在执行那份计划，才轮到它做的
+    let core = e.sys().core();
+    let bb = core.load_enabled("bb").unwrap();
+    let item = plan.items.iter().find(|i| i.app_id == "bb").unwrap();
+    let runs = (plan.run_id, plan.run_id);
+    let r = core.execute_item(runs, &bb, item, core.stops("bb"), &[]);
+    assert_eq!(r.unwrap_err().code, ErrorCode::Changed);
+    let r = e.sys().execute(Command::ConfirmPlan { plan: plan.id });
+    assert_eq!(data(&e, "bb"), AppData::default());
+    assert_eq!(r.unwrap_err().code, CommandErrorCode::NotFound);
+}
+
+/// 预演途中它卸载了、数据清除了，这次预演就不算数。
+#[test]
+fn previews_going_on_do_not_keep_what_an_app_had() {
+    for cleared in [false, true] {
+        let (f, e) = (Fake::new(), Env::new());
+        f.add(&e);
+        e.enable(copier(KEEPS));
+        let m = json!({"llm_uses": {"u": {"title": "用途"}},
+            "permissions": {"bb.copy": true}});
+        let code = "await request('bb.copy', {});
+            await llm.ask({ use: 'u', instructions: '说', content: '话' });";
+        f.says("好");
+        e.enable(package("aa", 1, m, &actor(code)));
+        let asked = f.asked().len();
+        f.says("好");
+        f.delay.store(3000, Ordering::SeqCst);
+        std::thread::scope(|s| {
+            let t = s.spawn(|| e.sys().execute(Command::Preview { app: "aa".into() }));
+            while f.asked().len() == asked {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if cleared {
+                e.run(clear("bb"));
+            } else {
+                uninstall(&e, "bb", false);
+                e.enable(copier(""));
+            }
+            let r = t.join().unwrap();
+            if let Ok(Response::Plan(p)) = &r {
+                e.confirm(p.id);
+            }
+            assert_eq!(data(&e, "bb"), AppData::default());
+            let why = r.unwrap_err();
+            assert_eq!(why.code, CommandErrorCode::Stale);
+            assert!(why.message.contains("bb"), "{why}");
+        });
+    }
+}
+
+/// 撤销的途中清除了数据，后面几项不能再写回来。
+#[test]
+fn undoing_meanwhile_does_not_bring_cleared_data_back() {
+    let e = Env::new();
+    let code = "const old = (await state.get({ key: 'k' })).value;
+        await state.set({ key: 'k', value: old ? null : '旧数据' });";
+    e.enable(package(
+        "k",
+        1,
+        json!({"permissions": {"state": true}}),
+        &actor(code),
+    ));
+    let run = e.trigger("k").entry.run_id.unwrap();
+    let core = e.sys().core();
+    let ops = core.operations(run).unwrap();
+    let o = ops.iter().find(|o| o.undoable).unwrap();
+    e.run(clear("k"));
+    let r = core.undo_one(run, o);
+    assert_eq!(data(&e, "k"), AppData::default());
+    assert!(r.unwrap_err().message.contains("清除"));
+}
+
+/// 从没启用过的，放弃就是卸载：不给以后的同名应用留下什么。
+#[test]
+fn discarding_what_was_never_enabled_leaves_nothing() {
+    let (f, e) = (Fake::new(), Env::new());
+    let config = f.add(&e);
+    e.install(keeper(1));
+    rule_for(&e, Some("keeper"));
+    rule_for(&e, None);
+    e.run(set_use("app:keeper", Some(&config)));
+    f.says("{\"summary\": \"旧的解释\", \"sections\": []}");
+    explain(&e, "keeper", ExplainAsk::Overview).unwrap();
+    e.confirm_permissions("keeper");
+    let run = e.preview("keeper").run_id;
+    let discard = |version| Command::DiscardPending {
+        app: "keeper".into(),
+        version,
+    };
+    assert_eq!(e.fail(discard(Some(2))).code, CommandErrorCode::Stale);
+    e.run(discard(Some(1)));
+    assert_eq!(mentions(&e, "keeper"), Vec::<String>::new());
+    assert!(detail(&e, run).entry.uninstalled);
+    let Response::Rules(rules) = e.run(Command::Rules {}) else {
+        panic!()
+    };
+    assert_eq!(rules.len(), 1, "不针对它的规则留着");
+    // 同一个版本号，内容不同
+    let mut p = keeper(1);
+    p.sources.get_mut("main").unwrap().push_str("// 新的");
+    e.install(p);
+    assert!(explanations(&e, "keeper").explanations.is_empty());
+    assert_eq!(
+        e.app("keeper").next_step,
+        Some(NextStep::ConfirmPermissions)
+    );
+    // 启用过的，放弃的只是新版本
+    e.finish_pending("keeper");
+    e.install(keeper(2));
+    e.run(discard(None));
+    assert_eq!(look(&e, "keeper").versions, 2);
+}
+
+/// 它请求别的应用做的事在等批准：不用再等，也不能再做。
+#[test]
+fn what_it_asked_others_to_do_is_stopped_too() {
+    for uninstalls in [true, false] {
+        let e = Env::with(|o| {
+            o.can_answer = true;
+            o.limits.ask_user_time = Duration::from_secs(20);
+        });
+        let provides = json!({"bb.move": {"actor": "main", "description": "移走",
+            "request": {"type": "object"}, "reply": true}});
+        let m = json!({"provides": provides, "triggers": [],
+            "permissions": {"fs.move": ["~/Downloads"]}});
+        let code = "await fs.move({ from: '~/Downloads/a', to: '~/Downloads/b' }); return null;";
+        e.enable(package("bb", 1, m, &actor(code)));
+        let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+            "permissions": {"bb.move": true}});
+        let code = "if ((message as any).source !== 'manual/main') return;
+            await request('bb.move', {});";
+        e.enable(package("aa", 1, m, &actor(code)));
+        ask_rule(&e, ASK_USER, "");
+        e.file("a", "x");
+        std::thread::scope(|s| {
+            let t = s.spawn(|| e.sys().execute(Command::Trigger { app: "aa".into() }));
+            assert_eq!(wait_pending(&e).app, "bb");
+            let c = look(&e, "aa");
+            assert_eq!((c.running, c.approvals), (1, 1));
+            assert_eq!(look(&e, "bb").approvals, 1);
+            let start = std::time::Instant::now();
+            if uninstalls {
+                e.run(command(&c, false));
+            } else {
+                e.run(Command::Disable { app: "aa".into() });
+            }
+            let Response::Triggered(d) = t.join().unwrap().unwrap() else {
+                panic!()
+            };
+            assert!(start.elapsed() < Duration::from_secs(15), "一直等到了超时");
+            assert!(d.entry.error.unwrap().contains("停用"));
+        });
+        assert!(e.sys().core().pending_approvals().is_empty());
+        assert!(e.dl("a").exists());
+        assert_eq!(e.app("bb").status, AppStatus::Enabled);
+    }
+}
+
 #[test]
 fn apps_that_need_it_are_named_and_get_an_error() {
     let e = Env::new();
@@ -514,8 +704,13 @@ fn models_and_fixes_of_the_old_app_do_not_reach_the_new_one() {
         panic!()
     };
     let adopt = t.adopt.clone().unwrap();
+    let used = explanations(&e, "ask");
+    assert!(used.usage.calls > 0 && !used.usage_from_before);
     uninstall(&e, "ask", false);
     e.install(p());
+    let now = explanations(&e, "ask");
+    assert_eq!(now.usage.calls, used.usage.calls, "用量接着算");
+    assert!(now.usage_from_before);
 
     let failure = detail(&e, run).failure.unwrap();
     assert!(!failure.code && failure.advice.is_none(), "{failure:?}");

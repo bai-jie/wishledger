@@ -231,8 +231,8 @@ function steps(info, review, settings, redraw) {
       title: "放弃待启用的版本？",
       body: h("p", {}, info.active
         ? "正在用的版本不受影响。放弃的版本仍留在版本列表里。"
-        : "它从没启用过，放弃后会从“我的应用”里消失。"),
-      ok: "放弃",
+        : "它从没启用过，放弃就是卸载：代码、设置和只针对它的规则都会删掉，不能恢复；正在改它的许愿也会取消。"),
+      ok: "放弃", danger: !info.active,
     });
     if (!yes) return;
     plans.delete(info.app);

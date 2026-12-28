@@ -227,7 +227,7 @@ fn swap(cx: &Cx, d: &SetData) -> RequestResult<()> {
         .store
         .tx(|tx| {
             // 数据在这之后清除过：不能再写回来
-            if is_cleared(tx, Some(&d.app), cx.request_id)? {
+            if is_cleared(tx, &d.app, cx.request_id)? {
                 return Err(rusqlite::Error::QueryReturnedNoRows);
             }
             if d.new.is_null() {

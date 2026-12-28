@@ -67,7 +67,7 @@ pub enum Command {
     ConfirmPlan {
         plan: i64,
     },
-    /// 放弃待启用的版本和设置
+    /// 放弃待启用的版本和设置；从没启用过的应用就此卸载
     DiscardPending {
         app: String,
         /// 看到的是哪个版本；写了就核对，期间换成了别的则报错

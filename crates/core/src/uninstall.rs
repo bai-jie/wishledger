@@ -122,12 +122,9 @@ pub(crate) fn is_gone(tx: &Transaction, app: &str, record: i64) -> DbResult<bool
     Ok(record <= past(tx, app)?.uninstalled)
 }
 
-/// 这个请求之后，应用保存的数据清除过。
-pub(crate) fn is_cleared(tx: &Transaction, app: Option<&str>, request: i64) -> DbResult<bool> {
-    match app {
-        Some(app) => Ok(request <= past(tx, app)?.cleared),
-        None => Ok(false),
-    }
+/// 这条记录之后，应用保存的数据清除过，或它卸载过。
+pub(crate) fn is_cleared(tx: &Transaction, app: &str, record: i64) -> DbResult<bool> {
+    Ok(record <= past(tx, app)?.cleared)
 }
 
 fn data_of(tx: &Transaction, app: &str) -> DbResult<AppData> {
@@ -148,8 +145,8 @@ fn last_record(tx: &Transaction) -> DbResult<i64> {
     tx.query_row("SELECT COALESCE(MAX(id), 0) FROM records", [], |r| r.get(0))
 }
 
-/// 要作废的计划：它自己的，和别的应用里要由它做、会启动它的。正在执行的别的应用的不动，
-/// 轮到它做的那几项会因为找不到它而跳过。
+/// 要作废的计划：它自己的，和别的应用里要由它做、会启动它的。别的应用正在执行的不动，
+/// 轮到它做的那几项会跳过（见 `execute_item`）。
 fn plans_with(tx: &Transaction, app: &str) -> DbResult<Vec<i64>> {
     let all: Vec<(i64, String, String, String)> = tx
         .prepare("SELECT id, app, status, body FROM plans")?
@@ -252,6 +249,16 @@ impl Core {
 
     pub(crate) fn is_gone(&self, app: &str, record: i64) -> DbResult<bool> {
         self.store.tx(|tx| is_gone(tx, app, record))
+    }
+
+    pub(crate) fn uninstalled_since(&self, app: &str, time: i64) -> DbResult<bool> {
+        self.store.tx(|tx| {
+            tx.query_row(
+                "SELECT COUNT(*) FROM removed WHERE app = ?1 AND uninstalled > 0 AND time > ?2",
+                params![app, time],
+                |r| Ok(r.get::<_, i64>(0)? > 0),
+            )
+        })
     }
 
     pub fn uninstalled_apps(&self) -> CommandResult<Vec<UninstalledApp>> {
@@ -409,7 +416,7 @@ impl Core {
             },
             running: self.running(app)?,
             approvals: (self.pending_approvals().iter())
-                .filter(|p| p.app == app)
+                .filter(|p| p.app == app || p.askers.iter().any(|a| a == app))
                 .count(),
             plans,
             versions: versions.len(),
@@ -422,6 +429,10 @@ impl Core {
             contents: ContentsReport::default(),
             digest: digest.iter().take(8).map(|b| format!("{b:02x}")).collect(),
         })
+    }
+
+    pub(crate) fn uninstall_digest(&self, app: &str) -> CommandResult<String> {
+        Ok(self.look_uninstall(app)?.digest)
     }
 
     /// 什么也不改。
@@ -544,10 +555,10 @@ impl Core {
             let data = data_of(tx, app)?;
             tx.execute("DELETE FROM app_data WHERE app = ?1", [app])?;
             // 按旧的数据预演出来的，要重新预演
-            tx.execute(
-                "DELETE FROM plans WHERE app = ?1 AND status <> 'executing'",
-                [app],
-            )?;
+            for id in plans_with(tx, app)? {
+                let sql = "DELETE FROM plans WHERE id = ?1 AND status <> 'executing'";
+                tx.execute(sql, [id])?;
+            }
             tx.execute(
                 "INSERT INTO removed(app, cleared) VALUES(?1, ?2)
                  ON CONFLICT(app) DO UPDATE SET cleared = excluded.cleared",

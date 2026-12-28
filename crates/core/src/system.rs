@@ -38,7 +38,7 @@ use crate::{
     timeline::{Operation, OperationStatus, RunDetail},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
     ui::view::UiAction,
-    uninstall::is_gone,
+    uninstall::{STATE_SET, is_cleared, is_gone},
     wish::fix::FixRequest,
 };
 
@@ -245,7 +245,7 @@ impl System {
             Command::Preview { app } => Response::Plan(c.preview_app(&app, parent)?),
             Command::ConfirmPlan { plan } => Response::Executed(c.confirm_plan(plan, parent)?),
             Command::DiscardPending { app, version } => {
-                c.discard(&app, version)?;
+                c.discard(&app, version, parent)?;
                 Response::Done
             }
             Command::Settings { app } => Response::Settings(c.settings(&app)?),
@@ -929,6 +929,7 @@ impl Core {
                 depth: 0,
                 preview: Some(collector.clone()),
                 stops,
+                askers: vec![],
             })?;
             (done.id, done.result.map_err(|e| e.reason))
         };
@@ -954,9 +955,16 @@ impl Core {
         }
         plan.starts.sort();
         plan.starts.dedup();
-        plan.id = self.store.tx(|tx| {
+        let id = self.store.tx(|tx| {
             if find_app(tx, app)?.is_none() || is_gone(tx, app, run_id)? {
                 return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            // 预演途中，别的应用可能卸载了又装上，数据也可能清除了
+            let others = plan.items.iter().map(|i| &i.app_id);
+            for other in others.chain(&plan.starts).chain([&plan.app]) {
+                if is_cleared(tx, other, run_id)? {
+                    return Ok(Err(other.clone()));
+                }
             }
             // 新计划取代旧的
             tx.execute(
@@ -975,7 +983,11 @@ impl Core {
                     to_value(&plan).to_string()
                 ],
             )?;
-            Ok(tx.last_insert_rowid())
+            Ok(Ok(tx.last_insert_rowid()))
+        })?;
+        plan.id = id.map_err(|other| {
+            let m = format!("预演的时候，应用 {other} 卸载了或清除了数据，请重新预演");
+            err(CommandErrorCode::Stale, m)
         })?;
         Ok(plan)
     }
@@ -1051,7 +1063,7 @@ impl Core {
         };
         for item in &plan.items {
             let r = if self.stops(&plan.app) == stops {
-                self.execute_plan_item(run_id, &loaded, item, stops)
+                self.execute_plan_item((run_id, plan.run_id), &loaded, item, stops)
             } else {
                 Err(RequestError::new(ErrorCode::Denied, "执行中途应用被停用"))
             };
@@ -1075,14 +1087,15 @@ impl Core {
 
     fn execute_plan_item(
         &self,
-        run_id: i64,
+        runs: (i64, i64),
         main: &LoadedApp,
         item: &PlanItem,
         stops: u64,
     ) -> RequestResult {
         if item.app_id == main.id() {
-            return self.execute_item(run_id, main, item, stops);
+            return self.execute_item(runs, main, item, stops, &[]);
         }
+        let askers = [(main.id().to_string(), stops)];
         let stops = self.stops(&item.app_id);
         // 预演时由别的应用代做的部分，用它自己的权限
         let app = self
@@ -1092,7 +1105,7 @@ impl Core {
                 ErrorCode::Changed,
                 format!("应用 {} 已停用或换了版本", item.app_id),
             ))?;
-        self.execute_item(run_id, &app, item, stops)
+        self.execute_item(runs, &app, item, stops, &askers)
     }
 
     /// 待启用的配置成为正在用的。`stops`：和记下的不同说明期间被停用过，就不启用。
@@ -1118,7 +1131,10 @@ impl Core {
         Ok(())
     }
 
-    fn discard(&self, app: &str, version: Option<u32>) -> CommandResult<()> {
+    /// 从没启用过的应用，放弃就是卸载：留下什么都会让以后装的同名应用沿用。
+    fn discard(&self, app: &str, version: Option<u32>, by: i64) -> CommandResult<()> {
+        // 先记下，之后又装了新版本就对不上
+        let digest = self.uninstall_digest(app)?;
         let a = self.known(app)?;
         let Some(pending) = &a.pending else {
             return Err(not_ready("没有待启用的版本"));
@@ -1133,16 +1149,13 @@ impl Core {
             ));
         }
         if a.active.is_none() {
-            self.store
-                .tx(|tx| tx.execute("DELETE FROM apps WHERE app = ?1", [app]))?;
-            // 以后装的同名应用要重新打开
-            self.set_records_input(Some(app), false)?;
-        } else {
-            self.update_app(app, |_, a| {
-                a.pending = None;
-                Ok(())
-            })?;
+            self.uninstall(app, &digest, false, by)?;
+            return Ok(());
         }
+        self.update_app(app, |_, a| {
+            a.pending = None;
+            Ok(())
+        })?;
         self.store.tx(|tx| {
             tx.execute(
                 "DELETE FROM plans WHERE app = ?1 AND status <> 'executing'",
@@ -1529,7 +1542,7 @@ impl Core {
         })
     }
 
-    fn undo_one(&self, run_id: i64, o: &Operation) -> RequestResult<(String, Value)> {
+    pub(crate) fn undo_one(&self, run_id: i64, o: &Operation) -> RequestResult<(String, Value)> {
         let spec = capability::find(&o.capability).ok_or(RequestError::failed("没有这种能力"))?;
         let actor = self
             .builtin(spec.actor)
@@ -1553,6 +1566,12 @@ impl Core {
                     .parent(o.request_id),
             )
             .map_err(RequestError::failed)?;
+        // 记下请求之后再看：在这之后才清除的，写数据时会发现
+        let cleared = o.capability == STATE_SET
+            && self
+                .store
+                .tx(|tx| is_cleared(tx, &o.app_id, o.request_id))
+                .map_err(RequestError::failed)?;
         let approve = |_: Vec<_>| Ok(());
         let cx = Cx {
             core: self,
@@ -1573,6 +1592,10 @@ impl Core {
             .store
             .record(o.start.unwrap_or_default())
             .map_err(RequestError::failed)
+            .and_then(|r| match cleared {
+                true => Err(RequestError::failed("它保存的数据已经清除，不能再撤销")),
+                false => Ok(r),
+            })
             .and_then(|r| r.ok_or(RequestError::failed("没有“开始”记录")))
             .and_then(|r| self.store.resolve(&r, "/data"))
             .map_err(|e| {

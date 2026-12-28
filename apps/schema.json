@@ -2980,7 +2980,7 @@
           "command",
           "app"
         ],
-        "description": "放弃待启用的版本和设置"
+        "description": "放弃待启用的版本和设置；从没启用过的应用就此卸载"
       },
       {
         "type": "object",
@@ -13629,6 +13629,10 @@
                   "average_ms"
                 ]
               },
+              "usage_from_before": {
+                "description": "这段时间里卸载过又装上：也算了卸载之前的",
+                "type": "boolean"
+              },
               "explanations": {
                 "description": "这个版本的，旧的在前",
                 "type": "array",
@@ -13953,6 +13957,7 @@
               "notice",
               "permissions",
               "usage",
+              "usage_from_before",
               "explanations"
             ]
           }

@@ -282,7 +282,7 @@ impl Core {
         let removed = self.removed()?;
         for o in &mut ops {
             let past = removed.get(&o.app_id).copied().unwrap_or_default();
-            o.uninstalled = o.request_id <= past.uninstalled;
+            o.uninstalled = o.undo_of.unwrap_or(o.request_id) <= past.uninstalled;
             o.undoable = o.changes()
                 && !(o.capability == STATE_SET && o.request_id <= past.cleared)
                 && !o.erased
@@ -391,7 +391,11 @@ impl Core {
             undone: ops.iter().filter(|o| o.undone_by.is_some()).count(),
             merged: 1,
             erased: start.erased(),
-            uninstalled: self.is_gone(body["app_id"].as_str().unwrap_or_default(), start.id)?,
+            uninstalled: self.is_gone(
+                body["app_id"].as_str().unwrap_or_default(),
+                // 撤销的是卸载前的运行，就也算那个应用的
+                body["undo_of_run"].as_i64().unwrap_or(start.id),
+            )?,
             net_reads: urls.len(),
             urls,
             in_progress: end.is_none(),

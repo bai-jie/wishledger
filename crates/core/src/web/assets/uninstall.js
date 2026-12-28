@@ -18,9 +18,9 @@ export async function missing(root, id) {
   fill(root, h("a", { class: "back", href: "#/apps" }, "我的应用"), was
     ? empty(["应用 ", named(was.name, id), " 已经卸载"],
       h("p", {}, time(was.time), " 卸载的。做过的事还在时间线里，移动过的文件也仍能在那里撤销。"),
-      h("p", {}, "再装它就是一个新应用：设置、权限和数据都从头来。"),
+      h("p", {}, "再装它就是一个新应用：设置、权限和数据都从头来，只有最近 24 小时的用量（写进记录的、问模型的）接着算。"),
       h("div", { class: "buttons" }, h("a", { class: "button", href: timeline(id) }, "它做过什么")))
-    : empty("没有这个应用", h("p", {}, "可能还没安装，或刚刚放弃了。")));
+    : empty("没有这个应用", h("p", {}, "可能还没安装。")));
 }
 
 const amount = (d) => `${d.items} 条数据，约 ${size(d.bytes)}`;

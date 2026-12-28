@@ -1610,7 +1610,8 @@ fn note_undo(tx: &Transaction, r: &Record, all: &mut BTreeMap<i64, Undo>) -> DbR
             // 内容已经删了的，本来就不能撤销了
             u.can = !r.erased()
                 && capability::find(c).is_some_and(|c| c.undoable && c.effect == Effect::Mutating)
-                && !(c == STATE_SET && is_cleared(tx, r.body["app_id"].as_str(), r.id)?);
+                && !(c == STATE_SET
+                    && is_cleared(tx, r.body["app_id"].as_str().unwrap_or_default(), r.id)?);
             u.is_undo_of = r.body["undo_of"].as_i64();
         }
         RecordType::Start => {
