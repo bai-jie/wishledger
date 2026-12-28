@@ -1,6 +1,9 @@
 // 把核心给的代号换成给人看的说法，以及时间的写法。
 
+import { capabilities } from "/capabilities.js";
 import { exact, h, named, u } from "/dom.js";
+
+export { capabilities };
 
 const pad = (n) => String(n).padStart(2, "0");
 
@@ -29,23 +32,6 @@ export const exactMoney = (c) => {
 /** 几次的总数，每种单位一项：不同单位不能相加。 */
 export const total = (costs) => costs.map((c, i) => [i > 0 && "、", money(c, "含估算")]);
 
-export const capabilities = {
-  "fs.list": "查看文件夹里的文件",
-  "fs.move": "移动文件",
-  "fs.read": "读文件内容",
-  "fs.write": "写文件",
-  "fs.edit": "改文件",
-  "cmd.run": "执行命令",
-  "net.get": "读取网页",
-  "llm.ask": "问模型",
-  "notify": "发通知",
-  "event.emit": "发出事件",
-  "state.get": "读自己保存的数据",
-  "state.list": "列出自己保存的数据",
-  "state.set": "保存自己的数据",
-  "time.now": "看时间",
-  "random.bytes": "取随机数",
-};
 export const capability = (c) => capabilities[c] ?? c;
 
 const encodings = {
@@ -88,6 +74,12 @@ export const operationStatus = {
   unknown: ["结果未知", "bad"],
   in_progress: ["进行中", "new"],
 };
+
+/** 一条权限的三档。 */
+export const choices = { allow: ["允许", "on"], ask: ["每次问我", "warn"], deny: ["不允许", "bad"] };
+
+/** 清单 `permissions` 里的名字；和能力不完全一样。 */
+export const permissionTitle = (key) => ({ secret: "用密钥", state: "保存自己的数据" })[key] ?? capability(key);
 
 /** 请求的参数，常见的换成好懂的名字。 */
 export const argument = {

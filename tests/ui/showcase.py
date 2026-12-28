@@ -49,7 +49,7 @@ def page(path):
     if path == "/showcase/":
         path = "/showcase/index.html"
     folder, name = (PAGES, path[len("/showcase/"):]) if path.startswith("/showcase/") else (ASSETS, path[1:])
-    if path in ("/api.js", "/characters.js"):
+    if path in ("/api.js", "/characters.js", "/capabilities.js"):
         folder = PAGES
     file = folder / name
     if "/" in name or not file.is_file() or file.suffix not in TYPES:

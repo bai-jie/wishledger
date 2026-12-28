@@ -244,6 +244,13 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 
 .rule { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; gap: 12px; padding: 12px 0; align-items: baseline; }
 .rule .tag { justify-self: start; }
+.permission { display: grid; grid-template-columns: minmax(0, 1fr) 116px; gap: 4px 16px; padding: 10px 0; align-items: start; }
+.permission > div { display: grid; gap: 4px; min-width: 0; }
+.permission > .tag { justify-self: end; }
+.permission select.ask { border-color: var(--warn); color: var(--warn); }
+.permission select.deny { border-color: var(--bad); color: var(--bad); }
+.contract-fields .contract-fields { padding: 4px 0 4px 16px; }
+.contract-fields li { overflow-wrap: anywhere; }
 .llm-command { border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 10px; }
 
 /* 资源 */

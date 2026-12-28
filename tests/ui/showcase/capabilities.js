@@ -1,0 +1,1 @@
+export const capabilities = {"cmd.run":"执行命令","event.emit":"发出事件","fs.edit":"改文件","fs.list":"查看文件夹里的文件","fs.move":"移动文件","fs.read":"读文件内容","fs.write":"写文件","llm.ask":"问模型","net.get":"读取网页","notify":"发通知","random.bytes":"取随机数","state.get":"读自己保存的数据","state.list":"列出自己保存的数据","state.set":"保存自己的数据","time.now":"看时间"};

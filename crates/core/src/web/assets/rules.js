@@ -2,7 +2,8 @@
 
 import { run } from "/api.js";
 import { action, confirm, empty, exact, field, fill, h, toast, u } from "/dom.js";
-import { capabilities, tag } from "/words.js";
+import { openAgain } from "/permissions.js";
+import { capabilities, choices, permissionTitle, tag } from "/words.js";
 
 const outcomes = {
   deny: ["拒绝", "bad", "deny"],
@@ -17,7 +18,9 @@ export async function show(root) {
   const box = h("div", {});
 
   async function draw() {
-    const rules = await run("rules");
+    const all = await run("rules");
+    const rules = all.filter((r) => !r.switch);
+    const switches = all.filter((r) => r.switch);
     fill(box, rules.length === 0 ? empty("还没有规则", h("p", {}, "没有规则时，应用只能做你在权限里同意过的事；agent 执行命令会逐条问你。"))
       : h("ul", { class: "rows" }, rules.map((r) => h("li", { class: "rule" }, tag(outcomes[kind(r.outcome)]),
         h("div", {}, describe(r), h("p", { class: "hint" }, `规则 ${r.id}`, r.note && ["：", u(r.note)])),
@@ -33,7 +36,16 @@ export async function show(root) {
           if (!yes) return;
           await run("remove_rule", { id: r.id });
           await draw();
-        }, { class: "link", "aria-label": `删除规则 ${r.id}` })))));
+        }, { class: "link", "aria-label": `删除规则 ${r.id}` })))),
+    switches.length > 0 && h("section", {}, h("h2", {}, "应用的权限里，你收紧的"),
+      h("p", { class: "hint" }, "在应用页的权限旁边改；卸载应用时会一起删掉。"),
+      h("ul", { class: "rows" }, switches.map((r) => h("li", { class: "rule" },
+        tag(choices[kind(r.outcome) === "deny" ? "deny" : "ask"]),
+        h("div", {}, h("a", { href: `#/app/${encodeURIComponent(r.app)}` }, u(r.app, "name")), " ", item(r.switch)),
+        action("改回允许", async () => {
+          await openAgain(r.app, r.switch);
+          await draw();
+        }, { class: "link", "aria-label": `改回允许：${r.app} ${permissionTitle(r.switch.permission)}` }))))));
   }
 
   const outcome = h("select", { name: "outcome" }, Object.entries(outcomes).map(([k, [t]]) =>
@@ -83,6 +95,10 @@ export async function show(root) {
         h("div", { class: "buttons" }, action("添加规则", add, { class: "primary", type: "submit" })))));
   return { title: "规则", changed: draw };
 }
+
+/** 清单里的哪一条。 */
+const item = ({ permission, item: x }) => [u(permissionTitle(permission)),
+  typeof x === "string" ? ["：", exact(x)] : x && ["：设置“", u(x.setting), "”决定的"]];
 
 function describe(r) {
   const list = (items) => items.map((x, i) => [i > 0 && "、", exact(x)]);
