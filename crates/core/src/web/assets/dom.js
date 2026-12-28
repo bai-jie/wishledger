@@ -70,6 +70,20 @@ export function fill(e, ...children) {
   return append(e, children);
 }
 
+/**
+ * 一页可能同时有几次在取数据，回来的先后不一定。每次取之前要一个号，取完发现已经有更晚的一次（`late`）
+ * 就不画：旧的回答不会盖掉新的。`must`：用户刚做了什么，一定要画；被更晚的一次取代了，就由那一次来画。
+ */
+export function turns() {
+  let last = 0;
+  let owed = false;
+  return (must = false) => {
+    const mine = ++last;
+    owed ||= must;
+    return { late: () => mine !== last, must: () => owed, drawn: () => { owed = false; } };
+  };
+}
+
 const titleOf = (details) => details.querySelector("summary")?.textContent.replace(/\d+/g, "#");
 
 /**

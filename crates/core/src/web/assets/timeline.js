@@ -2,7 +2,7 @@
 
 import { run } from "/api.js";
 import {
-  action, block, button, confirm, empty, exact, failure, field, fill, h, inlineOrBlock, list as ul, message, named, u,
+  action, block, button, confirm, empty, exact, failure, field, fill, h, inlineOrBlock, list as ul, message, named, turns, u,
 } from "/dom.js";
 import { skipped } from "/apps.js";
 import { deleteContents, ERASED } from "/contents.js";
@@ -23,6 +23,7 @@ export async function show(root, { query }) {
   let sort = true;
   let limit = 30;
   let seen;
+  const begin = turns();
   const rows = h("div", {});
   const news = h("div", { role: "status" });
 
@@ -38,18 +39,39 @@ export async function show(root, { query }) {
   const order = h("select", { name: "order", onchange: () => { sort = order.value === "attention"; refresh(); } },
     h("option", { value: "attention" }, "需要留意的在前"), h("option", { value: "time" }, "按时间"));
 
-  async function refresh() {
-    fill(news);
+  /** 正在看一行的明细，或撤销的结果。 */
+  const reading = () => rows.querySelector("[aria-expanded=true]");
+  const hint = () => news.hasChildNodes() || fill(news, button("有新的记录，点这里刷新", () => refresh()));
+
+  /** `auto`：不是用户要的，只是有了新的记录。 */
+  async function refresh(auto = false) {
+    const turn = begin(!auto);
     let entries;
+    let problem;
     try {
       entries = await run("timeline", { app, limit, attention_first: sort });
     } catch (e) {
-      fill(rows, h("p", { class: "error-text" }, message(e)));
+      problem = e;
+    }
+    if (turn.late()) return;
+    const now = problem ? undefined : JSON.stringify([entries, limit]);
+    if (now && now === seen) {
+      turn.drawn();
+      fill(news);
       return;
     }
-    const now = JSON.stringify([entries, limit]);
-    if (now === seen) return;
+    // 等的时候可能展开了一行
+    if (!turn.must() && reading()) {
+      hint();
+      return;
+    }
+    turn.drawn();
+    fill(news);
     seen = now;
+    if (problem) {
+      fill(rows, h("p", { class: "error-text" }, message(problem)));
+      return;
+    }
     const important = sort ? entries.filter((e) => e.flags.length > 0) : [];
     const rest = entries.slice(important.length);
     const group = (title, items) => items.length > 0 && [
@@ -83,10 +105,7 @@ export async function show(root, { query }) {
   return {
     title: "时间线",
     // 正在看明细时不挪动页面，只提示有新的
-    changed: () => {
-      if (!rows.querySelector("[aria-expanded=true]")) return refresh();
-      if (!news.hasChildNodes()) fill(news, button("有新的记录，点这里刷新", refresh));
-    },
+    changed: () => (reading() ? hint() : refresh(true)),
   };
 }
 

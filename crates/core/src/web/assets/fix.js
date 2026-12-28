@@ -176,7 +176,10 @@ export async function one(root, { id }) {
     // 可能正在勾选、填写：只提示，不换掉
     changed: async () => {
       if (root.querySelector("button:disabled")) return;
-      if (JSON.stringify(await run("check_fix", { run: wanted })) !== shown) changedSince();
+      const before = shown;
+      const now = JSON.stringify(await run("check_fix", { run: wanted }));
+      // 等的时候可能重新看过了
+      if (shown === before && now !== before) changedSince();
     },
   };
 }

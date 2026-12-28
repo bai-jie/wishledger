@@ -1,7 +1,7 @@
 // 模型页：模型服务、模型配置、各用途用哪套，和密钥库。
 
 import { ApiError, run } from "/api.js";
-import { action, button, confirm, empty, exact, field, fill, h, message, named, refill, thenGo, toast, u } from "/dom.js";
+import { action, button, confirm, empty, exact, field, fill, h, message, named, refill, thenGo, toast, turns, u } from "/dom.js";
 import { money, tag, total } from "/words.js";
 
 const COMMAND = "command";
@@ -24,12 +24,16 @@ export function show(root, p) {
 
 async function overview(root) {
   let seen;
+  const begin = turns();
   async function draw(force) {
+    const turn = begin(force === true);
     const data = await load();
+    if (turn.late()) return;
     const now = JSON.stringify(data);
     // 正在填或等结果时不重画
     const busy = root.querySelector("button:disabled, form[data-changed]") || root.querySelector("select:focus, input:focus");
-    if (force !== true && (now === seen || busy)) return;
+    if (!turn.must() && (now === seen || busy)) return;
+    turn.drawn();
     seen = now;
     const redraw = () => draw(true);
     const problems = data.services.filter((s) => s.problem);

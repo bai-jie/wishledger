@@ -125,6 +125,58 @@ async function open(p = page) {
   return url;
 }
 
+/** 时间线的回答晚到。 */
+async function lateAnswers() {
+  await go("#/apps");
+  await go("#/timeline");
+  const first = () => page.waitForSelector(".timeline button[aria-expanded]");
+  await first();
+  // 扣住接下来一次 timeline 的回答，放行以后才交给页面
+  const hold = () => page.evaluate(() => {
+    const real = window.fetch;
+    const open = new Promise((ok) => { window.letGo = ok; });
+    window.held = false;
+    window.gave = false;
+    window.fetch = async (path, o) => {
+      if (window.held || !o?.body?.includes('"timeline"')) return real(path, o);
+      window.held = true;
+      const r = await real(path, o);
+      await open;
+      setTimeout(() => { window.gave = true; }, 300);
+      return r;
+    };
+    window.putBack = () => { window.fetch = real; };
+  });
+  const letGo = async () => {
+    await page.evaluate(() => window.letGo());
+    await until("晚到的也到了", () => page.evaluate(() => window.gave));
+    await page.evaluate(() => window.putBack());
+  };
+  const held = () => until("扣住了", () => page.evaluate(() => window.held));
+
+  await hold();
+  await page.select("select[name=order]", "time");
+  await held();
+  await page.select("select[name=app]", "agent");
+  await see("这个应用还没有运行过");
+  await letGo();
+  await see("这个应用还没有运行过");
+  await page.select("select[name=app]", "");
+  await first();
+
+  // 自动刷新的回答还没到，用户展开了一行
+  await hold();
+  await cli("trigger", "keyed");
+  await held();
+  await (await first()).click();
+  await see("由什么引起");
+  await letGo();
+  await see("有新的记录，点这里刷新");
+  assert.ok((await text()).includes("由什么引起"), "展开的不能收起");
+  await click("有新的记录，点这里刷新");
+  await unseen("由什么引起");
+}
+
 async function fixing() {
   step("让模型修：看原因、选材料、看改了哪里、启用");
   // 画不出来的界面没有运行，错误带到许愿里
@@ -443,6 +495,9 @@ async function flow() {
   await click("运行一次");
   await see("api-example-com");
   assert.ok(!(await cli("export", "--contents")).includes(KEY), "账本里不能有密钥");
+
+  step("时间线：晚到的回答不盖掉新的，等的时候展开的不收起");
+  await lateAnswers();
 
   step("模型：什么都没有，填接口、选模型、试一句");
   await resources();

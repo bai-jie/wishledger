@@ -3,7 +3,7 @@
 import { ApiError, installSample, run } from "/api.js";
 import {
   action, block, button, chooseFolder, confirm, empty, exact, failure, field, fill, h, list as ul, message, named, refill, thenGo,
-  toast, u,
+  toast, turns, u,
 } from "/dom.js";
 import { recordInput } from "/contents.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
@@ -19,10 +19,14 @@ const opening = (app) => `#/open/${encodeURIComponent(app)}`;
 
 export async function list(root, { shared, reload }) {
   let seen;
+  const begin = turns();
   async function draw() {
+    const turn = begin();
     const [apps, problems] = [await run("apps"), await run("problems")];
     const now = JSON.stringify([apps, problems]);
-    if (now === seen || root.querySelector("button:disabled")) return;
+    if (now === seen || turn.late()) return;
+    const notice = apps.length === 0 && await run("wish_notice");
+    if (turn.late() || root.querySelector("button:disabled")) return;
     seen = now;
     const samples = shared.samples.filter((s) => !apps.some((a) => a.app === s.id));
     fill(root, h("h1", {}, "我的应用"),
@@ -33,7 +37,7 @@ export async function list(root, { shared, reload }) {
           h("a", { href: apps.some((a) => a.app === p.app) ? link(p.app) : `#/timeline?run=${p.run_id}` }, u(p.app)), "：", u(p.text), " ",
           lastFailure(p.failure, p.run_id, p.app),
         ]))),
-      apps.length === 0 && ((await run("wish_notice")).no_model
+      notice && (notice.no_model
         ? empty("还没有应用",
           h("p", {}, "用一句话说出你想要什么，模型就把它写成应用。先添加一个模型：要一个模型服务的接口地址和密钥。"),
           h("p", {}, "没有的话，也可以先装下面的样例看看怎么用。"),
@@ -88,22 +92,27 @@ const forget = (app) => [plans, views, results, outdated].forEach((m) => m.delet
 
 export async function one(root, { id }) {
   let seen;
+  const begin = turns();
   async function draw(force) {
-    const info = (await run("apps")).find((a) => a.app === id);
-    if (!info) {
+    // 正在填设置或等结果时不重画
+    const busy = () => root.querySelector("button:disabled:not([data-arming]), form[data-changed], section.settings :is(input, select):focus");
+    const find = async () => (await run("apps")).find((a) => a.app === id);
+    const gone = () => {
       seen = undefined;
       forget(id);
       return missing(root, id);
-    }
-    // 正在填设置或等结果时不重画
-    const busy = () => root.querySelector("button:disabled:not([data-arming]), form[data-changed], section.settings :is(input, select):focus");
-    if (force !== true && busy()) return;
+    };
+    // 但应用在别处卸载了还是要说
+    if (force !== true && busy()) return (await find()) ? undefined : gone();
+    const turn = begin(force === true);
+    const info = await find();
+    if (turn.late()) return;
+    if (!info) return gone();
     const data = info.active && await run("app_data", { app: id });
     const review = await run("permissions", { app: id });
     // 正等用户同意时不换掉他在看的；变了，同意时会说
     const now = JSON.stringify([info, data, info.pending ? null : review]);
-    if (force !== true && (now === seen || busy())) return;
-    seen = now;
+    if (!turn.must() && now === seen) return;
     const [settings, versions, secrets, models] = [
       await run("settings", { app: id }),
       await run("versions", { app: id }),
@@ -111,11 +120,10 @@ export async function one(root, { id }) {
       await run("models"),
     ];
     const look = info.next_step === "agree_and_enable" && await drawn(id);
-    // 取数据、画界面时可能开始填了
-    if (force !== true && busy()) {
-      seen = undefined;
-      return;
-    }
+    // 取数据、画界面时可能又取了一次，或开始填了
+    if (turn.late() || !turn.must() && busy()) return;
+    turn.drawn();
+    seen = now;
     // 设置里能选的密钥
     for (const s of settings) {
       if (s.spec.type === "secret") s.choices = secrets.filter((x) => x.send_to === s.spec.send_to);

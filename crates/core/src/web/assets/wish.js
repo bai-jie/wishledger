@@ -1,7 +1,7 @@
 // 许愿：新建与修改、告知内容会发给谁、进度、回答提问、取消、结果。
 
 import { run } from "/api.js";
-import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, named, thenGo, toast, u } from "/dom.js";
+import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, named, refill, thenGo, toast, turns, u } from "/dom.js";
 import { example, explain, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size } from "/contents.js";
 import { follow, wishNow } from "/progress.js";
@@ -85,10 +85,12 @@ async function start(root, { query }) {
     apps.map((a) => h("option", { value: a.app, selected: a.app === query.get("app") }, `修改：${a.name}（${a.app}）`)));
   const recent = h("section", {});
   let seen;
+  const begin = turns();
   async function draw() {
+    const turn = begin();
     const wishes = await run("wishes", { limit: 30 });
     const now = JSON.stringify(wishes);
-    if (now === seen) return;
+    if (now === seen || turn.late()) return;
     seen = now;
     if (notice.no_model && wishes.length === 0) return;
     fill(recent, h("h2", {}, wishes.length ? "最近的许愿" : "例如"), wishes.length === 0
@@ -130,6 +132,7 @@ async function one(root, { id }) {
   let unfollow;
   let seen;
   let stopped = false;
+  const begin = turns();
 
   /** 正在做的时候跟着进度；做完了就重画。 */
   function watch() {
@@ -142,8 +145,9 @@ async function one(root, { id }) {
   }
 
   async function draw() {
+    const turn = begin();
     const w = await run("wish_status", { wish });
-    if (stopped) return;
+    if (stopped || turn.late()) return;
     if (w.status === "working") {
       watch();
     } else {
@@ -152,15 +156,16 @@ async function one(root, { id }) {
     }
     const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled, w.stuck]);
     if (drawn === seen) return;
-    seen = drawn;
-    // 出错的原因里说过为什么接不下去，就不再说一遍
-    const told = w.stuck && w.error?.includes(w.stuck);
-    const afresh = h("p", {}, h("a", { href: `#/wish${w.base ? `?app=${encodeURIComponent(w.base.app)}` : ""}` }, "重新许愿"));
     // 现在装着同名的，也不是它做的那个
     const here = w.result && !w.uninstalled;
     const review = here && (await run("permissions", { app: w.result.app }).catch(() => null));
     const made = here && (await run("apps")).find((a) => a.app === w.result.app);
-    fill(root, h("a", { class: "back", href: "#/wish" }, "许愿"),
+    if (stopped || turn.late()) return;
+    seen = drawn;
+    // 出错的原因里说过为什么接不下去，就不再说一遍
+    const told = w.stuck && w.error?.includes(w.stuck);
+    const afresh = h("p", {}, h("a", { href: `#/wish${w.base ? `?app=${encodeURIComponent(w.base.app)}` : ""}` }, "重新许愿"));
+    refill(root, h("a", { class: "back", href: "#/wish" }, "许愿"),
       h("h1", {}, w.base ? ["修改 ", u(w.base.app)] : "做一个新应用", " ", states(w)),
       fixOf(w),
       w.uninstalled && h("p", { class: "erased" }, "这个应用后来卸载了", !["installed", "working"].includes(w.status) && "，接不下去了；还想要的话重新许愿", "。",

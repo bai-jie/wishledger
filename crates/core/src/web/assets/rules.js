@@ -1,7 +1,7 @@
 // 规则：哪些请求允许、拒绝，或先问用户、问模型。
 
 import { run } from "/api.js";
-import { action, confirm, empty, exact, field, fill, h, toast, u } from "/dom.js";
+import { action, confirm, empty, exact, field, fill, h, toast, turns, u } from "/dom.js";
 import { openAgain } from "/permissions.js";
 import { capabilities, choices, permissionTitle, tag } from "/words.js";
 
@@ -17,8 +17,14 @@ export async function show(root) {
   const apps = await run("apps");
   const box = h("div", {});
 
+  let seen;
+  const begin = turns();
   async function draw() {
+    const turn = begin();
     const all = await run("rules");
+    const now = JSON.stringify(all);
+    if (now === seen || turn.late()) return;
+    seen = now;
     const rules = all.filter((r) => !r.switch);
     const switches = all.filter((r) => r.switch);
     fill(box, rules.length === 0 ? empty("还没有规则", h("p", {}, "没有规则时，应用只能做你在权限里同意过的事；agent 执行命令会逐条问你。"))
