@@ -504,14 +504,11 @@ function relations(zip: Zip, part: string): Map<string, { type: string; target: 
 const related = (r: Map<string, { type: string; target: string }>, type: string) =>
   [...r.values()].find((v) => v.type === type)?.target;
 
-// ---- 到这里为止相同 ----
-
 /** 回复里的文字合计最多多少字节：一条消息最大 4 MB，留出写成 JSON 时多的 */
 const MAX_TEXT = 3_500_000;
 
 /** 写成 JSON 后大约多少字节 */
 function bytes(s: string): number {
-  if (s.length * 3 <= MAX_TEXT / 4) return s.length * 3;
   let n = 0;
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
@@ -519,6 +516,8 @@ function bytes(s: string): number {
   }
   return n;
 }
+
+// ---- 到这里为止相同 ----
 
 // ---- 编号 ----
 

@@ -1,4 +1,4 @@
-//! 附带的“Word 读取”：用代码造文件，交给它读，核对读出的文字。
+//! 附带的“Word 读取”和“Excel 读取”：用代码造文件，交给它们读，核对读出的内容。
 
 use super::*;
 
@@ -125,27 +125,32 @@ fn t(text: &str) -> String {
     format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#)
 }
 
-/// 装上“Word 读取”，再让另一个应用读出这些文件交给它。每个回复用 `each` 算出一小段，合在一起返回。
-fn run(files: &[Vec<u8>], each: &str) -> RunDetail {
+const WORD: (&str, &str) = ("docx-reader", "docx.text");
+const EXCEL: (&str, &str) = ("xlsx-reader", "xlsx.cells");
+
+/// 装上 `with` 这个应用，再让另一个应用读出这些文件交给它；`more` 是另外的参数。
+/// 每个回复用 `each` 算出一小段，合在一起返回。
+fn run(with: (&str, &str), files: &[Vec<u8>], more: &str, each: &str) -> RunDetail {
     let e = Env::new();
-    e.enable(sample("docx-reader"));
+    e.enable(sample(with.0));
     for (i, f) in files.iter().enumerate() {
-        fs::write(e.dl(&format!("{i}.docx")), f).unwrap();
+        fs::write(e.dl(&format!("{i}.bin")), f).unwrap();
     }
     let body = format!(
         "if (!(await state.get({{ key: 'on' }})).value) {{ await state.set({{ key: 'on', value: true }}); return; }}
          const out = [];
          for (let i = 0; i < {}; i++) {{
-           const {{ data }} = await fs.read_raw({{ path: `${{context.settings.folder}}/${{i}}.docx` }});
-           const r = await request('docx.text', {{ file: data }});
+           const {{ data }} = await fs.read_raw({{ path: `${{context.settings.folder}}/${{i}}.bin` }});
+           const r = await request('{}', {{ file: data {more} }});
            out.push({each});
          }}
          return out.join();",
-        files.len()
+        files.len(),
+        with.1
     );
     let manifest = json!({
         "settings": {"folder": {"title": "文件夹", "type": "folder", "required": true}},
-        "permissions": {"fs.read_raw": [{"setting": "folder"}], "docx.text": true, "state": true},
+        "permissions": {"fs.read_raw": [{"setting": "folder"}], with.1: true, "state": true},
     });
     e.install(package("user", 1, manifest, &actor(&body)));
     e.run(Command::SetSettings {
@@ -159,16 +164,20 @@ fn run(files: &[Vec<u8>], each: &str) -> RunDetail {
 }
 
 /// 每个文件的回复。
-fn read(files: &[Vec<u8>]) -> Vec<Value> {
-    let d = run(files, "''");
+fn read_with(with: (&str, &str), files: &[Vec<u8>], more: &str) -> Vec<Value> {
+    let d = run(with, files, more, "''");
     let replies: Vec<_> = d
         .operations
         .iter()
-        .filter(|o| o.capability == "docx.text")
+        .filter(|o| o.capability == with.1)
         .map(|o| o.reply.clone().unwrap())
         .collect();
     assert_eq!(replies.len(), files.len());
     replies
+}
+
+fn read(files: &[Vec<u8>]) -> Vec<Value> {
+    read_with(WORD, files, "")
 }
 
 fn text(reply: &Value) -> &str {
@@ -457,7 +466,7 @@ fn word_files_unpack_whatever_the_compression() {
         format!("{}:{n}", s.encode_utf16().count())
     };
     let js = "r.text.length + ':' + r.text.split('').reduce((n: number, c: string) => (n * 31 + c.charCodeAt(0)) % 1000003, 7)";
-    let told = run(&files, js);
+    let told = run(WORD, &files, "", js);
     let expected: Vec<_> = (0..files.len()).map(|i| sum(&bodies[i / 5])).collect();
     assert_eq!(says(&told), expected.join(","));
     // 开头不是 PK 的不当作 zip
@@ -533,4 +542,186 @@ fn word_files_that_cannot_be_read_say_why() {
         assert!(problem.contains(why), "{why}：{problem}");
         assert_eq!(r["text"], "");
     }
+}
+
+/// 一份 xlsx。`sheets` 是每张工作表的名字、在工作簿里另外的属性、内容；`book` 放在工作簿里的工作表列表前面。
+fn xlsx(book: &str, sheets: &[(&str, &str, String)], strings: &str, styles: &str) -> Vec<u8> {
+    let x = |root: &str, inside: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><{root} xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{inside}</{root}>"#
+        )
+    };
+    let listed: String = sheets
+        .iter()
+        .enumerate()
+        .map(|(i, (name, more, _))| {
+            format!(
+                r#"<sheet name="{name}" sheetId="{}" {more} r:id="s{i}"/>"#,
+                i + 1
+            )
+        })
+        .collect();
+    let book = x("workbook", &format!("{book}<sheets>{listed}</sheets>"));
+    let paths: Vec<_> = (0..sheets.len())
+        .map(|i| format!("worksheets/s{i}.xml"))
+        .collect();
+    let ids: Vec<_> = (0..sheets.len()).map(|i| format!("s{i}")).collect();
+    let mut to: Vec<_> = ids
+        .iter()
+        .zip(&paths)
+        .map(|(id, p)| (id.as_str(), "worksheet", p.as_str()))
+        .collect();
+    // 位置可以从最上面写起
+    to.extend([
+        ("a", "sharedStrings", "/xl/strings.xml"),
+        ("b", "styles", "styles.xml"),
+    ]);
+    let (rels, root) = (
+        links(&to),
+        links(&[("a", "officeDocument", "xl/workbook.xml")]),
+    );
+    let sheet_rels = links(&[("c", "comments", "../comments.xml")]);
+    let (strings, styles) = (x("sst", strings), x("styleSheet", styles));
+    let mut parts: Vec<(String, String)> = vec![
+        ("_rels/.rels".into(), root),
+        ("xl/workbook.xml".into(), book),
+        ("xl/_rels/workbook.xml.rels".into(), rels),
+        ("xl/strings.xml".into(), strings),
+        ("xl/styles.xml".into(), styles),
+        ("xl/worksheets/_rels/s0.xml.rels".into(), sheet_rels),
+    ];
+    for (path, (_, _, content)) in paths.iter().zip(sheets) {
+        parts.push((format!("xl/{path}"), x("worksheet", content)));
+    }
+    let parts: Vec<_> = parts
+        .iter()
+        .map(|(n, c)| (n.as_str(), c.as_bytes()))
+        .collect();
+    zip(&parts)
+}
+
+#[test]
+fn excel_cells_come_back_as_shown() {
+    let formats = [
+        ("0", "General"),
+        ("14", ""),
+        ("22", ""),
+        ("10", ""),
+        ("164", "yyyy&quot;年&quot;m&quot;月&quot;d&quot;日&quot;"),
+        ("165", "[h]:mm:ss"),
+        ("166", "h:mm AM/PM"),
+        ("167", "[Red]&quot;day&quot; #,##0.00_);\\(#,##0.00\\)"),
+        ("168", "[$-804]yyyy/m/d hh:mm"),
+    ];
+    let own: String = formats[4..]
+        .iter()
+        .map(|(id, code)| format!(r#"<numFmt numFmtId="{id}" formatCode="{code}"/>"#))
+        .collect();
+    let used: String = formats
+        .iter()
+        .map(|(id, _)| format!(r#"<xf numFmtId="{id}"/>"#))
+        .collect();
+    let styles = format!(
+        r#"<numFmts>{own}</numFmts><cellStyleXfs><xf numFmtId="9"/></cellStyleXfs><cellXfs>{used}</cellXfs>"#
+    );
+    let strings = "<si><t>名称</t></si><si><r><t>两种</t></r><r><rPr/><t xml:space=\"preserve\"> 字体</t></r><rPh><t>zhu</t></rPh></si><si><t>第一行_x000D_\n第二行</t></si>";
+    let n = |at: &str, style: u8, v: &str| format!(r#"<c r="{at}" s="{style}"><v>{v}</v></c>"#);
+    let rows = [
+        r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c><c r="D1" t="s"><v>2</v></c><c r="E1" s="1"/></row>"#.to_string(),
+        format!("<row r='3' hidden='1'>{}{}{}</row>", n("A3", 0, "0.30000000000000004"), n("B3", 7, "-1234.5"), n("C3", 3, "0.125")),
+        format!(
+            "<row>{}{}{}{}{}{}</row>",
+            n("A4", 1, "46037"), n("B4", 2, "46037.354166666664"), n("C4", 4, "59"), n("D4", 5, "1.5"), n("E4", 6, "0.75001157"), n("F4", 8, "46037.99999999")
+        ),
+        r#"<row r="5"><c t="b"><v>1</v></c><c t="e"><v>#N/A</v></c><c t="str"><f>A1&amp;"x"</f><v>名称x</v></c><c t="inlineStr"><is><t>直接写</t></is></c><c><f>1+1</f></c></row>"#.to_string(),
+        "<row r='6'><c r='A6' s='1'/></row>".into(),
+    ]
+    .concat();
+    let sheets = [
+        (
+            "甲 &amp; 乙",
+            "",
+            format!("<sheetData>{rows}</sheetData><drawing r:id='d'/>"),
+        ),
+        (
+            "藏着的",
+            r#"state="veryHidden""#,
+            format!(
+                "<sheetData><row r='2'>{}</row></sheetData>",
+                n("B2", 1, "0")
+            ),
+        ),
+    ];
+    let files = [
+        xlsx("", &sheets, strings, &styles),
+        xlsx("<workbookPr date1904='1'/>", &sheets, strings, &styles),
+    ];
+    let r = &read_with(EXCEL, &files, "")[0];
+    assert_eq!(r["problem"], Value::Null, "{r}");
+    assert_eq!(
+        r["sheets"],
+        json!([
+            {"name": "甲 & 乙", "hidden": false, "rows": [
+                {"row": 1, "cells": ["名称", "", "两种 字体", "第一行\n第二行"]},
+                {"row": 3, "hidden": true, "cells": ["0.3", "-1234.5", "12.5%"]},
+                {"row": 4, "cells": ["2026-01-15", "2026-01-15 08:30", "1900-02-28", "36:00", "18:00:01", "2026-01-16 00:00"]},
+                {"row": 5, "cells": ["TRUE", "#N/A", "名称x", "直接写"]},
+            ]},
+            {"name": "藏着的", "hidden": true, "rows": [{"row": 2, "cells": ["", "0"]}]},
+        ])
+    );
+    assert_eq!(
+        r["skipped"],
+        json!([
+            "1 个公式没有存下结果",
+            "1 张工作表里有图片或图表",
+            "1 张工作表里有批注"
+        ])
+    );
+    // 从 1904 年数起的，只读一张
+    let more = ", sheet: '藏着的'";
+    let r = &read_with(EXCEL, &files, more);
+    assert_eq!(
+        r[1]["sheets"][0]["rows"][0]["cells"],
+        json!(["", "1904-01-01"])
+    );
+    assert_eq!(r[1]["sheets"].as_array().unwrap().len(), 1);
+    let r = &read_with(EXCEL, &files[..1], ", sheet: '没有'")[0];
+    assert_eq!(r["problem"], "没有叫“没有”的工作表，有：甲 & 乙、藏着的");
+}
+
+#[test]
+fn excel_files_that_cannot_be_read_say_why() {
+    let sheet = |rows: &str| [("一", "", format!("<sheetData>{rows}</sheetData>"))];
+    // 每行最右边一格有字：格子不多，空格子很多
+    let wide: String = (1..=300)
+        .map(|i| format!("<row r='{i}'><c r='XFD{i}'><v>1</v></c></row>"))
+        .collect();
+    // 字不多，格子太多，一条消息放不下
+    let long = "<row><c><v>1</v></c></row>".repeat(39_000);
+    let cases = [
+        (docx("", &[]), "这是 Word 文件"),
+        (xlsx("", &sheet(&wide), "", ""), "内容太多"),
+        (xlsx("", &sheet(&long), "", ""), "内容太多"),
+        (zip(&[("a.txt", b"a")]), "里面没有工作簿"),
+        (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1".to_vec(), "旧格式"),
+        (b"a,b\n1,2".to_vec(), "不是 Excel 文件"),
+    ];
+    let files: Vec<_> = cases.iter().map(|(f, _)| f.clone()).collect();
+    for (r, (_, why)) in read_with(EXCEL, &files, "").iter().zip(&cases) {
+        let problem = r["problem"].as_str().unwrap_or("读出来了");
+        assert!(problem.contains(why), "{why}：{problem}");
+        assert_eq!(r["sheets"], json!([]));
+    }
+}
+
+/// 应用不能引用别的文件，解压和 XML 的代码只好各放一份。
+#[test]
+fn both_readers_unpack_with_the_same_code() {
+    let shared = |app: &str| {
+        let main = sample(app).sources["main"].clone();
+        let (shared, _) = main.split_once("// ---- 到这里为止相同 ----").unwrap();
+        shared.to_string()
+    };
+    assert!(shared(WORD.0) == shared(EXCEL.0));
 }

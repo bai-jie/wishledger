@@ -1,0 +1,60 @@
+{
+  "id": "xlsx-reader",
+  "version": 1,
+  "name": "Excel 读取",
+  "description": "读出 Excel 文件（xlsx）里的内容，交给别的应用用。自己不读文件，也不联网",
+  "provides": {
+    "xlsx.cells": {
+      "actor": "main",
+      "description": "读出 Excel 文件（xlsx）里每张工作表的单元格。公式给存下的结果，不重新计算",
+      "request": {
+        "type": "object",
+        "required": ["file"],
+        "additionalProperties": false,
+        "properties": {
+          "file": { "type": "string", "description": "整个文件，base64，就是 fs.read_raw 返回的 data" },
+          "sheet": { "type": "string", "description": "只读叫这个名字的工作表；不写就全部读" }
+        }
+      },
+      "reply": {
+        "type": "object",
+        "required": ["sheets", "skipped", "problem"],
+        "additionalProperties": false,
+        "properties": {
+          "sheets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "hidden", "rows"],
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string" },
+                "hidden": { "type": "boolean", "description": "在 Excel 里是隐藏的" },
+                "rows": {
+                  "type": "array",
+                  "description": "只有有内容的行",
+                  "items": {
+                    "type": "object",
+                    "required": ["row", "cells"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "row": { "type": "integer", "description": "第几行，从 1 开始" },
+                      "hidden": { "type": "boolean", "description": "这一行是隐藏的；没有隐藏就不写" },
+                      "cells": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "从 A 列起，空的是 \"\"。日期如 2026-01-15，百分比如 12.5%，其他数字是不带逗号和货币符号的原数"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "skipped": { "type": "array", "items": { "type": "string" }, "description": "没读出来的东西，如“1 张工作表里有图片或图表”；给用户看结果时要一起说" },
+          "problem": { "type": ["string", "null"], "description": "整个文件读不了的原因，如有密码；读得了时为 null" }
+        }
+      }
+    }
+  }
+}

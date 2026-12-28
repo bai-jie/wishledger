@@ -549,6 +549,7 @@ fn samples_pass_their_examples() {
         "expense",
         "todo",
         "docx-reader",
+        "xlsx-reader",
         "notes-digest",
     ] {
         let r = e.install(sample(s));
