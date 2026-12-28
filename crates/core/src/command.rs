@@ -35,6 +35,7 @@ use crate::{
     trial::{Trial, TrialInfo},
     types::Reply,
     ui::view::View,
+    unanswered::Unanswered,
     uninstall::{AppData, UninstallCheck, UninstalledApp},
     wish::{Wish, WishNotice, fix::FixCheck},
 };
@@ -309,6 +310,19 @@ pub enum Command {
         #[serde(default)]
         whole_run: bool,
     },
+    /// 没等到答复的请求
+    Unanswered {},
+    /// 重新运行一次没等到答复的那次运行，等它结束。`request` 是请求的编号，`digest` 是看到的那份的标识
+    Rerun {
+        request: i64,
+        digest: String,
+        /// 批准这个请求：遇到完全相同的不再问，只算一次。否则到时再问
+        allow: bool,
+    },
+    /// 不允许一个没等到答复的请求：从列表里去掉，不重新运行
+    Dismiss {
+        request: i64,
+    },
     /// 审批和许愿不用模型配置时，使用模型的外部命令是什么
     LlmConfig {
         #[serde(default, rename = "use")]
@@ -541,6 +555,8 @@ impl Command {
                 | UseTrial { .. }
                 | RemoveSecret { .. }
                 | Answer { .. }
+                | Rerun { .. }
+                | Dismiss { .. }
                 | SetLlmConfig { .. }
                 | StartAgent { .. }
                 | AcceptWishNotice { .. }
@@ -769,6 +785,7 @@ pub enum Response {
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),
     Approvals(Vec<PendingApproval>),
+    Unanswered(Vec<Unanswered>),
     Models(ModelsInfo),
     ModelService(ServiceInfo),
     ModelConfig {

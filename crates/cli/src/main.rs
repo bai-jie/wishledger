@@ -205,6 +205,18 @@ enum Sub {
         #[arg(long)]
         whole_run: bool,
     },
+    /// 没等到你答复的请求：可以批准，并让应用重新运行一次
+    Unanswered,
+    /// 重新运行一次没等到答复的那次运行。请求的编号和标识在 unanswered 里
+    Rerun {
+        request: i64,
+        digest: String,
+        /// 批准这个请求：遇到完全相同的不再问，只算一次。不加就到时再问
+        #[arg(long)]
+        approve: bool,
+    },
+    /// 不允许一个没等到答复的请求，不重新运行
+    Dismiss { request: i64 },
     /// 拒绝一个请求
     Reject {
         id: i64,
@@ -660,6 +672,17 @@ fn run(args: Args) -> Result<(), String> {
             note,
             whole_run: false,
         },
+        Sub::Unanswered => Command::Unanswered {},
+        Sub::Rerun {
+            request,
+            digest,
+            approve,
+        } => Command::Rerun {
+            request,
+            digest,
+            allow: approve,
+        },
+        Sub::Dismiss { request } => Command::Dismiss { request },
         Sub::Check { dir } => Command::Check {
             package: read_package(&dir)?,
         },

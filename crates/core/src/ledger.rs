@@ -223,6 +223,10 @@ CREATE TABLE IF NOT EXISTS app_data(
 CREATE TABLE IF NOT EXISTS removed(
   app TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', time INTEGER NOT NULL DEFAULT 0,
   uninstalled INTEGER NOT NULL DEFAULT 0, cleared INTEGER NOT NULL DEFAULT 0);
+-- 没等到答复的请求，见 unanswered.rs。`why` 为空是还在等；`rerun` 是批准后重新运行的事件
+CREATE TABLE IF NOT EXISTS unanswered(
+  request_id INTEGER PRIMARY KEY, event INTEGER NOT NULL, apps TEXT NOT NULL, fingerprint TEXT NOT NULL,
+  until INTEGER NOT NULL, partial INTEGER NOT NULL, why TEXT, rerun INTEGER, view TEXT NOT NULL);
 "#;
 
 /// 不许改记录。例外是用户删除内容（有标志时）：只能去掉东西，不能新增键、改值，

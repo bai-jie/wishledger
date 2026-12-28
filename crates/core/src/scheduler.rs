@@ -189,7 +189,7 @@ impl Core {
             });
         }
         let missed = if late { n } else { n - 1 };
-        self.publish_with(event(payload(missed)), None, 0, advance)?;
+        self.publish_with(event(payload(missed)), None, 0, |tx, _| advance(tx))?;
         Ok(())
     }
 }

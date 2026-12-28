@@ -21,6 +21,7 @@ use wishledger_core::{
     text::{exact, is_deceptive},
     timeline::{EntryKind, Flag, Operation, OperationStatus, RunDetail, TimelineEntry},
     types::Resource,
+    unanswered::Unanswered,
     wish::{ExampleChange, Speaker, Wish, WishStage, WishStatus, fix::FixResult},
 };
 
@@ -502,6 +503,94 @@ pub fn approval(p: &PendingApproval) -> String {
 
 fn approval_in(p: &PendingApproval, width: usize) -> String {
     let left = (p.expires - p.since) / 1000;
+    let mut out = asked_for(p);
+    if p.truncated {
+        out.push_str("\n        内容太长，上面的不完整，所以不能批准，只能拒绝");
+    }
+    if let Some(what) = &p.whole_run {
+        let _ = write!(
+            out,
+            "\n        这次运行里，“{}”都允许：wishledger approve {} {} --whole-run",
+            esc(what),
+            p.id,
+            p.digest
+        );
+    }
+    let approve = if p.truncated {
+        String::new()
+    } else {
+        format!("批准：wishledger approve {} {}；", p.id, p.digest)
+    };
+    let _ = write!(
+        out,
+        "\n        {} 起等 {left} 秒；{approve}拒绝：wishledger reject {} {}",
+        time(p.since),
+        p.id,
+        p.digest
+    );
+    fold(&clean(&out), width)
+}
+
+/// 没等到答复的一个请求。
+fn unanswered(x: &Unanswered) -> String {
+    let p = &x.request;
+    let mut out = asked_for(p);
+    let _ = write!(
+        out,
+        "\n        {} 问的，没等到：{}",
+        time(p.since),
+        esc(&x.why)
+    );
+    if let Some(run) = x.run_id {
+        let cause = x.cause.as_deref().unwrap_or_default();
+        let _ = write!(
+            out,
+            "\n        那次运行：{run}（{}），原因：{}",
+            esc(&x.app),
+            esc(cause)
+        );
+    }
+    if x.done_total > 0 {
+        let _ = write!(
+            out,
+            "\n        那次运行已经做了 {} 件事，重新运行会从头再来，可能再做一遍：",
+            x.done_total
+        );
+        for d in &x.done {
+            let _ = write!(out, "\n        - {}", esc(d));
+        }
+        if x.done_total > x.done.len() {
+            out.push_str("\n        - …");
+        }
+    }
+    if let Some(why) = &x.blocked {
+        let _ = write!(out, "\n        现在不能重新运行：{}", esc(why));
+    } else {
+        let _ = match &x.ask_again {
+            Some(why) => write!(out, "\n        不能直接批准：{}", esc(why)),
+            None => write!(
+                out,
+                "\n        批准，并重新运行一次（只对完全相同的请求算一次）：wishledger rerun {} {} --approve",
+                p.id, p.digest
+            ),
+        };
+        let _ = write!(
+            out,
+            "\n        重新运行，到时再问你：wishledger rerun {} {}",
+            p.id, p.digest
+        );
+    }
+    let _ = write!(
+        out,
+        "\n        不允许：wishledger dismiss {}；留到 {}",
+        p.id,
+        time(x.until)
+    );
+    fold(&clean(&out), crate::terminal::width())
+}
+
+/// 请求了什么、为什么问。
+fn asked_for(p: &PendingApproval) -> String {
     let mut out = format!("{:>6}  {} 请求 {}", p.id, esc(&p.app), esc(&p.capability));
     let text = |s: &str| {
         let (lines, special) = exact(s);
@@ -541,9 +630,6 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
             let _ = write!(out, "\n        改动，{}", text(detail));
         }
     }
-    if p.truncated {
-        out.push_str("\n        内容太长，上面的不完整，所以不能批准，只能拒绝");
-    }
     let _ = write!(out, "\n        为什么问：{}", esc(&p.basis));
     if let Some(t) = &p.task {
         let _ = write!(out, "\n        你交给它的任务：{}", inline_or_block(t));
@@ -561,28 +647,7 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
             esc(&p.capability)
         );
     }
-    if let Some(what) = &p.whole_run {
-        let _ = write!(
-            out,
-            "\n        这次运行里，“{}”都允许：wishledger approve {} {} --whole-run",
-            esc(what),
-            p.id,
-            p.digest
-        );
-    }
-    let approve = if p.truncated {
-        String::new()
-    } else {
-        format!("批准：wishledger approve {} {}；", p.id, p.digest)
-    };
-    let _ = write!(
-        out,
-        "\n        {} 起等 {left} 秒；{approve}拒绝：wishledger reject {} {}",
-        time(p.since),
-        p.id,
-        p.digest
-    );
-    fold(&clean(&out), width)
+    out
 }
 
 fn run_detail(d: &RunDetail) -> String {
@@ -1257,6 +1322,7 @@ pub fn response(r: &Response) -> String {
         Response::Secrets(s) => lines(s, secret, "密钥库是空的"),
         Response::Secret(s) => secret(s),
         Response::Approvals(a) => lines(a, approval, "没有等你批准的请求"),
+        Response::Unanswered(a) => lines(a, unanswered, "没有没等到答复的请求"),
         Response::LlmConfig {
             what,
             config,
