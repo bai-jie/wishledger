@@ -7,7 +7,7 @@ use std::{
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -39,6 +39,9 @@ pub struct PermissionReview {
     pub digest: String,
     /// false：和正在用的版本相同，或已经确认过
     pub needs_confirmation: bool,
+    /// 只有界面的应用才有：标识这份权限连同版本和设置，同意并启用时要带上
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub one_step: Option<String>,
 }
 
 type Secrets = BTreeMap<String, SecretSpec>;
@@ -175,6 +178,10 @@ fn digest(a: &LoadedApp, risks: &[String]) -> String {
     if a.manifest.ui.is_some() {
         v["ui"] = json!(true);
     }
+    hash(&v)
+}
+
+fn hash(v: &Value) -> String {
     Sha256::digest(v.to_string().as_bytes())
         .iter()
         .take(16)
@@ -622,6 +629,7 @@ impl Core {
             version: config.version,
             needs_confirmation: !same && confirmed != Some(digest.as_str()),
             missing_settings: missing,
+            one_step: (a.manifest.one_step()).then(|| hash(&json!([digest, config]))),
             risks,
             permissions,
             triggers,

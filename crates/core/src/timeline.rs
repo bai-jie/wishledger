@@ -129,6 +129,8 @@ pub enum EntryKind {
     Run,
     Preview,
     Plan,
+    /// 用户同意并启用了一个只有界面的应用
+    Enable,
     Undo,
     Agent,
     /// 用户在应用的界面里做的一次操作
@@ -336,6 +338,7 @@ impl Core {
                 RunKind::Event | RunKind::Request => EntryKind::Run,
                 RunKind::Preview => EntryKind::Preview,
                 RunKind::Plan => EntryKind::Plan,
+                RunKind::Enable => EntryKind::Enable,
                 RunKind::Undo => EntryKind::Undo,
                 RunKind::Agent => EntryKind::Agent,
                 RunKind::Action => EntryKind::Action,
@@ -348,6 +351,9 @@ impl Core {
             requested_by,
             summary: match &start.damaged {
                 Some(_) => "这次运行的记录已损坏，读不出内容".into(),
+                None if kind == RunKind::Enable => {
+                    format!("启用版本 {}", body["app_version"].as_u64().unwrap_or(0))
+                }
                 None => summarize(kind, &ops, end.is_none()),
             },
             app_says: part("/result").map(|v| match v {
@@ -456,6 +462,23 @@ impl Core {
         Ok(sorted(out, attention_first))
     }
 
+    /// 一步启用时同意了什么。
+    fn agreed(&self, start: &Record) -> String {
+        let agreed = self.store.resolve(start, "/agreed").unwrap_or_default();
+        let lines = |k: &str| {
+            let v = agreed[k].as_array().into_iter().flatten();
+            v.filter_map(Value::as_str).collect::<Vec<_>>().join("；")
+        };
+        let mut out = "你看过权限和打开时的样子，同意并启用了它".to_string();
+        for (what, k) in [("权限", "permissions"), ("要留意的", "risks")] {
+            let v = lines(k);
+            if !v.is_empty() {
+                out += &format!("。{what}：{v}");
+            }
+        }
+        out
+    }
+
     pub fn run_detail(&self, run: i64) -> DbResult<Option<RunDetail>> {
         let Some(start) = self
             .store
@@ -495,6 +518,7 @@ impl Core {
                 start.body["workdir"].as_str().unwrap_or("?"),
                 start.body["conversation"].as_str().unwrap_or("?")
             ),
+            Some(_) if start.body["kind"] == "enable" => self.agreed(&start),
             Some(_) => "用户的命令".into(),
             None => "原因记录已删除".into(),
         };

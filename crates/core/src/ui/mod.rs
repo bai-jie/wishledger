@@ -181,11 +181,11 @@ fn invalid(m: impl Into<String>) -> CommandError {
 }
 
 impl Core {
-    /// 画出应用的界面。`preview`：看待启用的版本，要先确认过权限。
+    /// 画出应用的界面。`preview`：看待启用的版本，见 `to_look_at`。
     pub(crate) fn app_view(&self, app: &str, preview: bool) -> CommandResult<AppView> {
         let row = self.known(app)?;
         let loaded = if preview {
-            self.ready(app)?.0
+            self.to_look_at(app)?
         } else {
             let config = row
                 .active

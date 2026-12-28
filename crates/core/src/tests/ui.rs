@@ -467,6 +467,8 @@ fn drawing_does_not_wait_for_a_running_action() {
     let source = NOTES.replace("throw new Error(\"出了错\")", "while (true) {}");
     e.enable(ui_package("notes", json!({"state": true}), &source));
     add(&e, "先记一条");
+    let runs = || e.records(RecordType::RunStart).len();
+    let before = runs();
     std::thread::scope(|s| {
         let busy = s.spawn(|| {
             act(
@@ -477,7 +479,7 @@ fn drawing_does_not_wait_for_a_running_action() {
                 json!({"text": "坏", "n": "1"}),
             )
         });
-        while e.records(RecordType::RunStart).len() < 4 {
+        while runs() == before {
             std::thread::sleep(Duration::from_millis(5));
         }
         let start = std::time::Instant::now();
@@ -503,7 +505,6 @@ fn actions_need_the_version_that_was_seen() {
     p.manifest.version = 2;
     e.install(p);
     // 待启用的只能看
-    e.confirm_permissions("notes");
     let c = Command::AppView {
         app: "notes".into(),
         preview: true,
@@ -512,10 +513,8 @@ fn actions_need_the_version_that_was_seen() {
         panic!()
     };
     assert_eq!((v.version, v.enabled), (2, false));
-    let plan = e.preview("notes");
-    assert!(plan.ui && plan.items.is_empty());
     add(&e, "还是旧版本");
-    e.confirm(plan.id);
+    e.finish_pending("notes");
     let r = act(
         &e,
         "notes",

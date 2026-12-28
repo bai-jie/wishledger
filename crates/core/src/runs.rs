@@ -54,6 +54,8 @@ pub enum RunKind {
     Preview,
     /// 执行用户确认过的计划，不运行 actor
     Plan,
+    /// 用户同意并启用只有界面的应用，不运行 actor
+    Enable,
     Undo,
     /// 用户启动的 agent 会话，由外部的 agent 发出请求
     Agent,

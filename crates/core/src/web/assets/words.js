@@ -74,6 +74,8 @@ export const nextStep = {
   fill_settings: "填设置",
   confirm_permissions: "看权限",
   preview: "预演",
+  add_model: "添加模型",
+  agree_and_enable: "看一眼并启用",
   confirm_plan: "看计划",
 };
 

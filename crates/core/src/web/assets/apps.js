@@ -6,6 +6,7 @@ import {
 } from "/dom.js";
 import { recordInput } from "/contents.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
+import { ARM_MS } from "/approvals.js";
 import { still } from "/view.js";
 import { appStatus, appTitle, nextStep, permission, status, tag, time } from "/words.js";
 
@@ -77,6 +78,8 @@ const plans = new Map();
 /** 预演时画出的界面；画不出来时是原因 */
 const views = new Map();
 const results = new Map();
+/** 看的时候版本、设置或权限变了，没有启用：重画后说明原因 */
+const outdated = new Map();
 
 export async function one(root, { id }) {
   let seen;
@@ -88,7 +91,7 @@ export async function one(root, { id }) {
       return;
     }
     // 正在填设置或等结果时不重画
-    const busy = root.querySelector("button:disabled, form[data-changed]");
+    const busy = root.querySelector("button:disabled:not([data-arming]), form[data-changed]");
     const now = JSON.stringify(info);
     if (force !== true && (now === seen || busy)) return;
     seen = now;
@@ -103,6 +106,7 @@ export async function one(root, { id }) {
     for (const s of settings) {
       if (s.spec.type === "secret") s.choices = secrets.filter((x) => x.send_to === s.spec.send_to);
     }
+    const look = info.next_step === "agree_and_enable" && await drawn(id);
     const redraw = () => draw(true);
     const ready = info.status !== "not_enabled_yet";
     fill(root,
@@ -118,20 +122,25 @@ export async function one(root, { id }) {
         h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", failure(info.last_error ?? ""),
         h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
       results.has(id) && executed(results.get(id), info, redraw),
-      llmUses(info, models),
-      info.pending ? steps(info, review, settings, redraw)
-        : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review), settingsForm(info, settings, redraw)],
+      info.next_step !== "add_model" && llmUses(info, models),
+      info.pending ? (review.one_step ? together(info, review, settings, look, asks(info, models).length > 0, redraw)
+        : steps(info, review, settings, redraw))
+        : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review), settingsForm(info, settings, redraw, false, review.one_step)],
       versionList(info, versions, redraw),
       info.pending && h("p", {}, "看不懂代码？", h("a", { href: explain(id) }, "让模型用大白话解释它")),
       source(info));
   }
   await draw(true);
-  return { changed: () => draw(), title: "应用", stop: () => results.delete(id) };
+  return { changed: () => draw(), title: "应用", stop: () => { results.delete(id); outdated.delete(id); } };
 }
 
+/** 应用用模型做的事。 */
+const asks = (info, { uses }) => uses.filter((x) => x.app === info.app && x.key.includes("/"));
+
 /** 应用用模型做什么，和现在各用哪套。 */
-function llmUses(info, { uses, configs }) {
-  const mine = uses.filter((x) => x.app === info.app && x.key.includes("/"));
+function llmUses(info, models) {
+  const { configs } = models;
+  const mine = asks(info, models);
   if (mine.length === 0) return null;
   if (configs.length === 0) {
     return h("div", { class: "risk" }, h("strong", {}, "它要用模型，但还没有设置"),
@@ -167,12 +176,16 @@ function controls(info, redraw) {
   ];
 }
 
+/** 启用前画一次界面；画不出来时是原因，`its` 表示是应用的错。 */
+const drawn = (app) => run("app_view", { app, preview: true })
+  .catch((e) => ({ error: message(e), its: e.code === "cannot_draw" }));
+
 async function preview(app, redraw) {
   results.delete(app);
   const p = await run("preview", { app });
   views.delete(app);
   if (p.ui && p.enables && !p.error) {
-    views.set(app, await run("app_view", { app, preview: true }).catch((e) => ({ error: message(e), its: e.code === "cannot_draw" })));
+    views.set(app, await drawn(app));
   }
   plans.set(app, p);
   await redraw();
@@ -181,22 +194,15 @@ async function preview(app, redraw) {
 /** 待启用版本的各个步骤：设置 → 权限 → 预演 → 计划。只展开当前这一步。 */
 function steps(info, review, settings, redraw) {
   const at = info.next_step;
-  const order = ["fill_settings", "confirm_permissions", "preview", "confirm_plan"];
+  const names = { fill_settings: "设置", confirm_permissions: "权限", preview: "预演", confirm_plan: "计划" };
   // 计划只在刚预演后看得到，刷新过页面就要重新预演
   const p = plans.get(info.app);
   const now = at === "confirm_plan" && !p ? "preview" : at;
   // 上面已经有“让模型修”，不再放一个差不多的
   const broken = !!p?.error || !!views.get(info.app)?.its;
-  const names = ["设置", "权限", "预演", "计划"];
-  const shown = order.map((s, i) => [s, names[i]]).filter(([s]) => s !== "fill_settings" || settings.length);
-  const done = order.indexOf(now);
+  if (!settings.length) delete names.fill_settings;
   const body = {
-    fill_settings: () => [
-      // 不只是没填：选的文件夹换了位置等
-      review.missing_settings.filter((x) => !settings.some((s) => x === `${s.key}（${s.spec.title}）`))
-        .map((x) => h("p", { class: "error-text" }, u(x))),
-      settingsForm(info, settings, redraw, true),
-    ],
+    fill_settings: () => fillSettings(info, review, settings, redraw),
     confirm_permissions: () => [
       abilities(review),
       h("div", { class: "buttons" }, action("同意这些权限", async () => {
@@ -219,6 +225,80 @@ function steps(info, review, settings, redraw) {
       h("details", {}, h("summary", {}, "权限和设置"), abilities(review), settingsForm(info, settings, redraw)),
     ],
   }[now];
+  return pending(info, names, now, body(), broken, redraw);
+}
+
+const fillSettings = (info, review, settings, redraw) => [
+  // 不只是没填：选的文件夹换了位置等
+  review.missing_settings.filter((x) => !settings.some((s) => x === `${s.key}（${s.spec.title}）`))
+    .map((x) => h("p", { class: "error-text" }, u(x))),
+  settingsForm(info, settings, redraw, true),
+];
+
+/** 只有界面的应用：设置 → 模型 → 权限和打开时的样子在一页里看，一步启用。 */
+function together(info, review, settings, look, needsModel, redraw) {
+  const { app, next_step: at } = info;
+  const names = { fill_settings: "设置", add_model: "模型", agree_and_enable: "看一眼并启用" };
+  if (!settings.length) delete names.fill_settings;
+  if (!needsModel) delete names.add_model;
+  const [picture, can] = look ? firstLook(app, look) : [];
+  // 更新，而且权限没变
+  const same = info.active && !review.needs_confirmation;
+  const enable = async () => {
+    if (document.querySelector("section.steps form[data-changed]")) {
+      throw Object.assign(new Error("下面的设置改了还没保存，请先保存，再看一遍"), { code: "invalid" });
+    }
+    try {
+      results.set(app, await run("agree_and_enable", { app, seen: review.one_step }));
+      outdated.delete(app);
+    } catch (e) {
+      if (e.code !== "stale") throw e;
+      outdated.set(app, message(e));
+    }
+    await redraw();
+  };
+  const body = {
+    fill_settings: () => fillSettings(info, review, settings, redraw),
+    add_model: () => [
+      h("p", {}, "它要用模型，但还没有模型可用。添加好后回到这里，看过权限和界面再启用。"),
+      h("div", { class: "buttons" }, h("a", { class: "button primary", href: "#/resources" }, "添加模型")),
+      abilities(review),
+    ],
+    agree_and_enable: () => [
+      outdated.has(app) && h("div", { class: "risk", role: "alert" }, u(outdated.get(app))),
+      abilities(review),
+      same && h("p", {}, "权限和正在用的版本一样。"),
+      picture,
+      can ? h("div", { class: "buttons" }, armed(action(same ? "启用" : "同意并启用", enable, { class: "primary" }, waiting())))
+        : look.its === false && h("div", { class: "buttons" }, action("再试一次", redraw)),
+      settings.length > 0 && h("details", {}, h("summary", {}, "先改设置"), settingsForm(info, settings, redraw)),
+    ],
+  }[at];
+  return pending(info, names, at, body(), look && !can && look.its !== false, redraw);
+}
+
+/** 出现后过一会儿才点得了，免得点到刚换出来的按钮。`data-arming`：不算在忙，页面照样可以重画。 */
+function armed(e) {
+  const b = e.querySelector("button");
+  const wait = () => setTimeout(() => {
+    if (!b.isConnected) return;
+    if (document.hidden) {
+      document.addEventListener("visibilitychange", wait, { once: true });
+      return;
+    }
+    b.disabled = false;
+    b.removeAttribute("data-arming");
+  }, ARM_MS);
+  b.disabled = true;
+  b.setAttribute("data-arming", "");
+  wait();
+  return e;
+}
+
+/** 待启用的版本：走到哪一步、这一步的内容、放弃。`broken`：里面已经有“让模型修”，不再放一个差不多的。 */
+function pending(info, names, now, body, broken, redraw) {
+  const order = Object.keys(names);
+  const done = order.indexOf(now);
   const discard = async () => {
     const seen = { app: info.app, version: info.pending.version };
     const yes = await confirm({
@@ -237,12 +317,11 @@ function steps(info, review, settings, redraw) {
   return h("section", { class: "steps", "aria-labelledby": "steps" },
     h("h2", { id: "steps" }, info.active ? `启用版本 ${info.pending.version}` : "启用它"),
     info.active && h("p", { class: "hint" },
-      `在你走完这些步骤之前，继续用版本 ${info.active.version} 和原来的设置。`),
-    h("ol", { class: "stepper" }, shown.map(([s, name]) => {
-      const i = order.indexOf(s);
-      return h("li", { class: i < done ? "done" : i === done ? "now" : undefined, "aria-current": i === done ? "step" : undefined }, name);
-    })),
-    body(),
+      `在你启用之前，继续用版本 ${info.active.version} 和原来的设置。`),
+    order.length > 1 && h("ol", { class: "stepper" }, order.map((s, i) => h("li", {
+      class: i < done ? "done" : i === done ? "now" : undefined, "aria-current": i === done ? "step" : undefined,
+    }, names[s]))),
+    body,
     h("p", { class: "discard" }, !broken && ["不是你想要的？", h("a", { href: `#/wish?app=${encodeURIComponent(info.app)}` }, "让模型接着改"), "，或 "],
       action("放弃这个版本", discard, { class: "link" })));
 }
@@ -262,7 +341,7 @@ function abilities(r) {
     h("p", { class: "hint" }, "超出这些的请求都会被拒绝，并记在时间线里。"));
 }
 
-function settingsForm(info, settings, redraw, required = false) {
+function settingsForm(info, settings, redraw, required = false, oneStep) {
   if (settings.length === 0) return null;
   // 必填的在前
   const sorted = [...settings].sort((a, b) => Number(b.spec.required) - Number(a.spec.required));
@@ -309,7 +388,7 @@ function settingsForm(info, settings, redraw, required = false) {
       await redraw();
     }, required ? { class: "primary", type: "submit" } : { type: "submit" })));
   return h("section", { class: "settings" }, !required && h("h2", {}, "设置"),
-    info.active && !info.pending && h("p", { class: "hint" }, "改了之后要重新预演、看过计划才生效。"), form);
+    info.active && !info.pending && h("p", { class: "hint" }, oneStep ? "改了之后要再看一眼、启用才生效。" : "改了之后要重新预演、看过计划才生效。"), form);
 }
 
 /** 密钥：选密钥库里已有的，或粘贴新的（保存时才存进去）。只传名字，不传值给应用。 */
@@ -365,7 +444,7 @@ function plan(p, info, redraw) {
       h("strong", {}, "还会启动这些应用，它们会做什么没有预演："), u(p.starts.join("、"))),
     p.problems.length > 0 && [h("h3", {}, "预演中失败或被拒绝的"), ul(p.problems.map((x) => u(x)), "plain")],
     p.app_says && h("p", { class: "says" }, "应用说：", u(p.app_says)),
-    views.has(p.app) && p.enables && firstLook(p.app, views.get(p.app)),
+    views.has(p.app) && p.enables && firstLook(p.app, views.get(p.app))[0],
     !p.error && [
       h("p", { class: "hint" }, n ? "还没有执行。同意后只做上面列出的；期间变过的会跳过并告诉你。" : ""),
       h("div", { class: "buttons" },
@@ -373,15 +452,17 @@ function plan(p, info, redraw) {
         action("重新预演", () => preview(info.app, redraw), {}, waiting()))]);
 }
 
-/** 第一次打开时的样子，不能点。 */
+/** 打开时的样子，不能点；和画出来了没有。 */
 const firstLook = (app, v) => {
   let look;
+  let can = !v.error;
   try {
     look = v.its ? cannotDraw(app, v.error) : v.error ? h("div", { class: "risk" }, u(v.error)) : still(v.view);
   } catch (e) {
     look = cannotDraw(app, message(e));
+    can = false;
   }
-  return [h("h3", {}, "打开时的样子（启用后才能点）"), look];
+  return [[h("h3", {}, "打开时的样子（启用后才能点）"), look], can];
 };
 
 function executed(r, info, redraw) {
@@ -402,7 +483,7 @@ function versionList(info, versions, redraw) {
   const back = (v) => action("回退到它", async () => {
     const yes = await confirm({
       title: `回退到版本 ${v.version}？`,
-      body: [h("p", {}, "启用过、而且权限没变的版本会马上生效；否则要重新看权限和计划。"),
+      body: [h("p", {}, "启用过、而且权限没变的版本会马上生效；否则要重新看过才启用。"),
         h("p", {}, "应用保存的数据和已经做过的事都不会退回。")],
       ok: "回退",
     });

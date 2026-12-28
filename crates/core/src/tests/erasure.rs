@@ -1346,6 +1346,12 @@ fn shapes() -> Vec<Shape> {
             &["/app_id", "/app_name", "/app_version", "/kind", "/depth"],
         ),
         shape(
+            RunStart,
+            json!({"app_id": "aa", "app_name": "甲", "app_version": 1, "kind": "enable", "depth": 0, "agreed": {}}),
+            &["/agreed/permissions", "/agreed/risks"],
+            &["/app_id", "/app_name", "/app_version", "/kind", "/depth"],
+        ),
+        shape(
             RunEnd,
             json!({"status": "succeeded", "stopped_by": "input"}),
             &["/input_error", "/logs"],

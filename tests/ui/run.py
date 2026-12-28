@@ -375,8 +375,9 @@ class Host:
             old(HOME / "Inbox" / f)
         self.install("evil", EVIL)
 
-    def panel(self):
-        self.install("panel", PANEL)
+    def panel(self, version=1):
+        manifest = json.loads(PANEL["manifest.json"]) | {"version": version}
+        self.install(f"panel{version}", PANEL | {"manifest.json": json.dumps(manifest)})
 
     def tricky(self, version):
         self.install(f"tricky{version}", tricky(version))
