@@ -1,8 +1,7 @@
 // 在容器里运行，由 showcase.py --shots 启动：给每个状态截图，查脚本错误和横向溢出，拼成一张。
 import fs from "node:fs";
-import { createRequire } from "node:module";
+import { NAME, launch } from "/ui/browsers.mjs";
 
-const puppeteer = createRequire("/tools/")("puppeteer-core");
 const [base, ...only] = process.argv.slice(2);
 const SIZES = { desktop: { width: 1200, height: 860 }, phone: { width: 390, height: 844 } };
 const PAGES = 4;
@@ -11,7 +10,7 @@ const groups = await (await fetch(`${base}/showcase/states.json`)).json();
 const states = groups.flatMap((g) => g.states.map((s) => ({ ...s, group: g.id, groupTitle: g.title })))
   .filter((s) => only.length === 0 || only.includes(s.id) || only.includes(s.group));
 const problems = [];
-const browser = await puppeteer.launch({ executablePath: "/usr/bin/chromium", timeout: 120_000, args: ["--no-sandbox", "--disable-gpu"] });
+const browser = await launch();
 
 /** 比页面宽的元素；自己能横向滚动的里面不算。 */
 function overflow() {
@@ -35,7 +34,7 @@ async function worker() {
   // 各用一个窗口：同一个窗口里只有最前的标签页算看得见，按钮要看得见才能点
   const context = await browser.createBrowserContext();
   const page = await context.newPage();
-  await (await page.createCDPSession()).send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  if (NAME === "chromium") await (await page.createCDPSession()).send("Emulation.setFocusEmulationEnabled", { enabled: true });
   // 还有操作在排队的状态，离开时会问一次；不回答就一直等着
   page.on("dialog", (d) => d.accept());
   for (let job; (job = jobs.shift());) {
