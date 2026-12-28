@@ -170,14 +170,19 @@ pub(super) fn check(job: &CheckJob) -> Result<Output, String> {
     };
     let syntax = program.get_syntactic_diagnostics(&ctx, Some(main));
     if !syntax.is_empty() {
-        syntax.iter().for_each(|d| w.diagnostic(*d));
+        syntax.iter().for_each(|d| w.diagnostic(*d, None));
         return Ok(w.done());
     }
     let mut found = program.get_options_diagnostics();
     found.extend(program.get_global_diagnostics(&ctx));
     found.extend(program.get_semantic_diagnostics(&ctx, Some(main)));
     found.extend(program.get_semantic_diagnostics(&ctx, Some(entry)));
-    found.iter().for_each(|d| w.diagnostic(*d));
+    let mut checker = program.get_type_checker(&ctx);
+    let c: &mut Checker = &mut checker;
+    for d in found {
+        let hint = interface_hint(c, main, d);
+        w.diagnostic(d, hint);
+    }
 
     // 跳过检查的注释会让上面的检查落空
     for (at, _) in job.source.match_indices("@ts-") {
@@ -193,8 +198,6 @@ pub(super) fn check(job: &CheckJob) -> Result<Output, String> {
         }
     }
 
-    let mut checker = program.get_type_checker(&ctx);
-    let c: &mut Checker = &mut checker;
     main.as_node().for_each_child(&mut |n| {
         w.visit(c, n);
         false
@@ -211,6 +214,131 @@ pub(super) fn check(job: &CheckJob) -> Result<Output, String> {
 /// 同一个符号总是同一个地址：都在 tsrs 的内存区里，进程结束前不释放。
 fn key(s: P<Symbol>) -> usize {
     std::ptr::from_ref::<Symbol>(&s) as usize
+}
+
+fn message(d: P<Diagnostic>) -> String {
+    let mut text = Vec::new();
+    tsrs_compiler::diagnosticwriter::write_flattened_diagnostic_message(&mut text, d, "\n");
+    String::from_utf8_lossy(&text).into_owned()
+}
+
+/// 把 `interface` 声明的数据当 `JsonValue` 存或读：原文没有说改成 `type` 就行。
+/// 只在有问题的那个值的类型里确实找到了这样的 `interface` 时才说。
+fn interface_hint(c: &mut Checker, main: P<SourceFile>, d: P<Diagnostic>) -> Option<String> {
+    // 不能赋给、不能当参数；不能断言
+    if !matches!(d.code(), 2322 | 2345 | 2352)
+        || d.file().is_none_or(|f| f.file_name() != "/main.ts")
+    {
+        return None;
+    }
+    let text = message(d);
+    if !text.contains("JsonValue") {
+        return None;
+    }
+    let mut types = vec![];
+    source_types(c, main, main.as_node(), (d.pos()?, d.end()?), &mut types);
+    let (mut names, mut seen) = (vec![], HashSet::new());
+    for t in types {
+        find_interfaces(c, t, &mut seen, &mut names);
+    }
+    // 断言的原文不说是哪一个；另外两种会点名，不是它就是别的地方错了
+    let blamed = |n: &&String| {
+        let missing = format!("Index signature for type 'string' is missing in type '{n}");
+        d.code() == 2352
+            || (text.match_indices(&missing))
+                .any(|(i, _)| text[i + missing.len()..].starts_with(['\'', '<']))
+    };
+    let name = names.iter().find(blamed)?;
+    Some(format!(
+        "\n{name} 是用 interface 声明的，不能当 JsonValue 用；改成 type {name} = {{ … }}"
+    ))
+}
+
+/// 报错的位置上，被赋值、传参或断言的那个值的类型。
+fn source_types(
+    c: &mut Checker,
+    main: P<SourceFile>,
+    node: P<Node>,
+    (pos, end): (u32, u32),
+    out: &mut Vec<P<Type>>,
+) {
+    node.for_each_child(&mut |n| {
+        if n.pos() > pos.into() || n.end() < end.into() {
+            return false;
+        }
+        // return 只标这一个词
+        let here = (n.end() == end.into() || n.kind() == Kind::ReturnStatement)
+            && tsrs_scanner::get_token_pos_of_node(n, main, false) == pos;
+        if here && let Some(e) = source_of(n) {
+            out.push(c.get_type_at_location(e));
+            if let Kind::AsExpression = n.kind() {
+                out.push(c.get_type_at_location(n));
+            }
+        }
+        source_types(c, main, n, (pos, end), out);
+        false
+    });
+}
+/// 报错常标在变量名、属性名、等号左边上，要看的是赋给它的值。
+fn source_of(n: P<Node>) -> Option<P<Node>> {
+    if matches!(n.kind(), Kind::AsExpression | Kind::ReturnStatement) {
+        return n.expression();
+    }
+    let parent = n.parent()?;
+    match parent.kind() {
+        Kind::PropertyAssignment | Kind::VariableDeclaration if parent.name() == Some(n) => {
+            parent.initializer()
+        }
+        Kind::BinaryExpression => {
+            let x = parent.as_binary_expression();
+            let assigned = ast::is_assignment_operator(x.operator_token().kind());
+            Some(if assigned { x.right.get() } else { n })
+        }
+        _ => Some(n),
+    }
+}
+
+/// 类型里用到的、main.ts 里用 `interface` 声明的类型的名字。
+fn find_interfaces(
+    c: &mut Checker,
+    t: P<Type>,
+    seen: &mut HashSet<usize>,
+    names: &mut Vec<String>,
+) {
+    let id = std::ptr::from_ref::<Type>(&t) as usize;
+    if seen.len() > 200 || !seen.insert(id) {
+        return;
+    }
+    let mut inner: Vec<P<Type>> = vec![];
+    if t.flags().intersects(TypeFlags::UnionOrIntersection) {
+        inner.extend(t.types());
+    } else if !t.flags().intersects(TypeFlags::Object) {
+        return;
+    } else if c.is_array_type_exported(t) || tsrs_checker::is_tuple_type_exported(t) {
+        inner.extend(c.get_type_arguments_exported(t));
+    } else {
+        let index = c.get_index_infos_of_type_exported(t);
+        for d in t.symbol().iter().flat_map(|s| s.declarations()) {
+            let ours =
+                ast::get_source_file_of_node(*d).is_some_and(|f| f.file_name() == "/main.ts");
+            match d.kind() {
+                Kind::InterfaceDeclaration if ours && index.is_empty() => {
+                    names.push(d.name().unwrap().text().to_string());
+                }
+                Kind::InterfaceDeclaration if ours => {}
+                // Date、Map 这类标准库里的，和类，改成 type 也没有用
+                Kind::InterfaceDeclaration | Kind::ClassDeclaration => return,
+                _ => {}
+            }
+        }
+        inner.extend(index.iter().filter_map(|i| i.value_type.get()));
+        for p in c.get_properties_of_type_exported(t).iter().copied() {
+            inner.push(c.get_type_of_symbol_exported(p));
+        }
+    }
+    for t in inner {
+        find_interfaces(c, t, seen, names);
+    }
 }
 
 /// 走语法树时收集的内容。
@@ -317,16 +445,14 @@ impl Walk<'_> {
             dynamic: self.dynamic,
         }
     }
-    fn diagnostic(&mut self, d: P<Diagnostic>) {
-        let mut text = Vec::new();
-        tsrs_compiler::diagnosticwriter::write_flattened_diagnostic_message(&mut text, d, "\n");
+    fn diagnostic(&mut self, d: P<Diagnostic>, hint: Option<String>) {
         let pos = d
             .pos()
             .filter(|_| d.file().is_some_and(|f| f.file_name() == "/main.ts"));
         // 2801：把 Promise 当条件用。原文没有说怎么改
         let text = match d.code() {
             2801 => FORGOT.into(),
-            code => format!("{}（TS{code}）", String::from_utf8_lossy(&text)),
+            code => format!("{}（TS{code}）{}", message(d), hint.unwrap_or_default()),
         };
         match pos {
             Some(p) => {

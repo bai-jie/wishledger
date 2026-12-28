@@ -1,9 +1,9 @@
-interface Snapshot {
+type Snapshot = {
   url: string;
   from: string;
   to: string;
   text: string;
-}
+};
 
 const ENTITIES: Record<string, string> = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ",

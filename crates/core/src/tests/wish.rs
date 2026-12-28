@@ -626,6 +626,100 @@ fn type_errors_and_lost_promises_are_found() {
     assert!(e.message.contains("不能当 actor"), "{e}");
 }
 
+/// 用 `interface` 声明的数据不能存进 `state`，报错要说改成 `type`；别的错误不能乱说。
+#[test]
+fn interfaces_kept_in_state_are_explained() {
+    let e = Env::with(|o| o.check_types = true);
+    let check = |body: &str| problems(&e, json!({"state": true}), body).0;
+    let declare = "interface Item { name: string; price?: number }
+type Bill = { items: Item[] };
+interface Open { [key: string]: JsonValue }
+const item: Item = { name: 'a' }, bill: Bill = { items: [item] }, open: Open = {};
+const saved = (await state.get({ key: 'a' })).value;
+const show = (x: Item | JsonValue) => x;
+show(item);
+await state.set({ key: 'a', value: open });
+let any: JsonValue = null;
+";
+    // 有问题的行；真时要带上改法
+    let cases = [
+        (
+            "await state.set({ key: 'a', value: item });",
+            "TS2322",
+            true,
+        ),
+        (
+            "await state.set({ key: 'a', value: bill });",
+            "TS2322",
+            true,
+        ),
+        (
+            "await state.set({ key: 'a', value: { x: [item] } });",
+            "TS2322",
+            true,
+        ),
+        (
+            "const value = item; await state.set({ key: 'a', value });",
+            "TS2322",
+            true,
+        ),
+        (
+            "const args = { key: 'a', value: item }; await state.set(args);",
+            "TS2345",
+            true,
+        ),
+        ("any = bill;", "TS2322", true),
+        ("const v: JsonValue = item;", "TS2322", true),
+        (
+            "const f = (): JsonValue => { return item; };",
+            "TS2322",
+            true,
+        ),
+        ("const v = saved as Item;", "TS2352", true),
+        ("const v = saved as Bill;", "TS2352", true),
+        ("const v = saved as Record<string, Item>;", "TS2352", true),
+        // 改成 type 也没有用的
+        (
+            "const r = { x: new Date(0), item }; const v: { x: JsonValue; item: Item } = r;",
+            "TS2322",
+            false,
+        ),
+        ("const v: Item = saved;", "TS2322", false),
+        ("const s: string = saved;", "TS2322", false),
+        (
+            "await state.set({ key: 'a', value: new Date(0) });",
+            "TS2322",
+            false,
+        ),
+        ("const n: number = item;", "TS2322", false),
+        ("await state.set({ key: item, value: 1 });", "TS2322", false),
+    ];
+    let mut body = String::from(declare);
+    for (code, ..) in cases {
+        body += &format!("{{ {code} }}\n");
+    }
+    let found = check(&body);
+    for (i, (code, want, hint)) in cases.iter().enumerate() {
+        let line = format!("main.ts:{}:", declare.lines().count() + 1 + i);
+        let p = (found.iter().find(|p| p.starts_with(&line)))
+            .unwrap_or_else(|| panic!("{code}：{found:#?}"));
+        assert!(p.contains(want), "{code}：{p}");
+        assert_eq!(p.contains("改成 type Item"), *hint, "{code}：{p}");
+    }
+    assert_eq!(found.len(), cases.len(), "{found:#?}");
+
+    // 照着改就能通过
+    let fixed = check(
+        "type Item = { name: string; price?: number };
+         type Bill = { items: Item[] };
+         const bill: Bill = { items: [{ name: 'a' }] };
+         await state.set({ key: 'a', value: bill });
+         const v = (await state.get({ key: 'a' })).value as Bill;
+         await state.set({ key: 'b', value: v.items });",
+    );
+    assert!(fixed.is_empty(), "{fixed:#?}");
+}
+
 #[test]
 fn hostile_source_only_hurts_the_checker() {
     let e = Env::with(|o| o.check_types = true);
