@@ -894,7 +894,8 @@ pub fn wish(w: &Wish) -> String {
     if let Some(e) = &w.error {
         let _ = write!(out, "\n原因：{}", inline_or_block(e));
     }
-    if let Some(why) = &w.stuck {
+    let told = |why: &&String| w.error.as_ref().is_some_and(|e| e.contains(*why));
+    if let Some(why) = w.stuck.as_ref().filter(|why| !told(why)) {
         let _ = write!(out, "\n接不下去了：{}", esc(why));
     }
     let next = match w.status {

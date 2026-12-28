@@ -171,7 +171,7 @@ async function one(root, { id }) {
       })],
       w.error && h("div", { class: "risk" }, h("strong", {}, "没有做成"), inlineOrBlock(w.error),
         !w.stuck && h("p", {}, "再试一次不行的话，可以", h("a", { href: "#/resources" }, "换一个模型"), "。")),
-      w.stuck && h("div", { class: "risk" }, h("strong", {}, "接不下去了"), h("p", {}, u(w.stuck)),
+      w.stuck && h("div", { class: "risk" }, h("strong", {}, "接不下去了"), !w.error?.includes(w.stuck) && h("p", {}, u(w.stuck)),
         h("p", {}, h("a", { href: `#/wish${w.base ? `?app=${encodeURIComponent(w.base.app)}` : ""}` }, "重新许愿"))),
       again(w),
       w.result && result(w, review, made),

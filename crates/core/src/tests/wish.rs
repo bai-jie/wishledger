@@ -210,8 +210,45 @@ fn attempts_and_cost_are_limited() {
     let w = f.reply(w.id, "再试试");
     assert!(w.error.unwrap().contains("美元"));
     assert_eq!(f.calls(), 7);
-    let w = f.reply(w.id, "");
-    assert_eq!((w.status, f.calls()), (WishStatus::Failed, 7));
+    // 花到上限之后，再说什么都不会再发出去：直接说明，不装作在做
+    let e = refused(&f, w.id);
+    assert!(e.contains("0.65 美元") && e.contains("重新许愿"), "{e}");
+    assert_eq!(f.calls(), 7);
+}
+
+/// 补充说明被拒绝的原因；和看这次许愿时说的一样。
+fn refused(f: &Fake, wish: i64) -> String {
+    let e = f.e.fail(Command::ReplyWish {
+        wish,
+        text: "接着做".into(),
+    });
+    assert_eq!(e.code, CommandErrorCode::NotReady);
+    assert_eq!(f.get(wish).stuck.as_ref(), Some(&e.message));
+    e.message
+}
+
+/// 花到上限时模型才提问：回答了也用不上，不说在等用户回答。
+#[test]
+fn a_question_after_the_money_is_spent_is_not_asked() {
+    let (told, notices) = mpsc::channel();
+    let f = Fake::with(|o| {
+        o.check_types = false;
+        o.notifier = Arc::new(move |n| told.send(n.title.clone()).is_ok());
+    });
+    f.raw(
+        1,
+        &json!({"type": "result", "is_error": false, "total_cost_usd": 1.2,
+            "structured_output": {"outcome": "question", "message": "几点？"}})
+        .to_string(),
+    );
+    let w = f.wish("提醒我喝水", None);
+    assert_eq!((w.status, f.calls()), (WishStatus::Failed, 1), "{w:?}");
+    let e = w.error.unwrap();
+    assert!(e.contains("有问题要问") && e.contains("1.20 美元"), "{e}");
+    assert_eq!(w.messages.last().unwrap().text, "几点？");
+    assert_eq!(notices.try_iter().collect::<Vec<_>>(), ["许愿没有成功"]);
+    assert!(refused(&f, w.id).contains("1.20 美元"));
+    assert_eq!(f.calls(), 1);
 }
 
 #[test]
@@ -850,8 +887,7 @@ fn calls_without_a_reported_cost_count_as_the_maximum() {
     assert!((w.costs[0].amount - 0.6).abs() < 1e-9, "{w:?}");
     let w = f.reply(w.id, "");
     assert!(w.error.unwrap().contains("没有结果"));
-    let w = f.reply(w.id, "");
-    assert!(w.error.unwrap().contains("1.20 美元"));
+    assert!(refused(&f, w.id).contains("1.20 美元"));
     // 没有启动的不算
     f.command("true");
     f.e.run(Command::SetLlmConfig {

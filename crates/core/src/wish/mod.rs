@@ -362,11 +362,30 @@ impl Core {
         if done || w.erased || w.uninstalled {
             return None;
         }
+        self.used_up(w).or_else(|| self.same_base(w).err())
+    }
+
+    /// 用户再说一句也不会再发给模型了：说得太多，或花得太多。
+    fn used_up(&self, w: &Wish) -> Option<String> {
         let said = w.messages.iter().filter(|m| m.by == Speaker::User).count();
         if said >= MAX_MESSAGES {
             return Some("这次许愿说得太多了，请重新许愿".into());
         }
-        w.too_many().or_else(|| self.same_base(w).err())
+        self.spent_out(w)
+    }
+
+    /// 花费到了一次许愿的上限，或为一次运行写得太多。
+    fn spent_out(&self, w: &Wish) -> Option<String> {
+        // 别的单位没法和美元比：靠次数，和模型服务自己的上限
+        let spent = (w.costs.iter().find(|c| c.unit == USD)).map_or(0.0, |c| c.amount);
+        let most = self.limits().wish_cost_usd;
+        if spent >= most {
+            return Some(format!(
+                "这次许愿已经花了约 {spent:.2} 美元，到了一次许愿的上限（{most} 美元）。\
+                 还想要的话，请重新许愿"
+            ));
+        }
+        w.too_many()
     }
 
     fn find_wish(&self, id: i64) -> DbResult<Option<Wish>> {
@@ -708,16 +727,8 @@ impl Core {
             tried: true,
         };
         for n in 1..=limits.wish_calls {
-            // 别的单位没法和美元比：靠次数，和模型服务自己的上限
-            let spent = (w.costs.iter().find(|c| c.unit == USD)).map_or(0.0, |c| c.amount);
-            if spent >= limits.wish_cost_usd {
-                let last = last_problems(&feedback);
-                return Err(wrong(format!(
-                    "已经花了约 {spent:.2} 美元还没有做好，不再继续{last}"
-                )));
-            }
             // 用户补充说明后接着来的，也从一开始数起
-            if let Some(why) = w.too_many() {
+            if let Some(why) = self.spent_out(w) {
                 return Err(wrong(why + &last_problems(&feedback)));
             }
             // 换了版本的话，写出来也装不上
@@ -752,6 +763,16 @@ impl Core {
             }
             let f = match next {
                 Next::Say(status, text) => {
+                    // 回答了也不能再发给模型，就不让用户白答
+                    if status == WishStatus::Question
+                        && let Some(why) = self.used_up(w)
+                    {
+                        // 有通过了检查的，就用那个
+                        if unproven.is_none() {
+                            w.messages.push(self.llm_says(text));
+                        }
+                        return Err(wrong(format!("模型还有问题要问，但{why}")));
+                    }
                     w.messages.push(self.llm_says(text));
                     w.status = status;
                     return Ok(None);
