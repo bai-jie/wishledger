@@ -138,6 +138,13 @@ impl Env {
         self.system = None;
         self.system = Some(System::open(self.options.clone()).unwrap());
     }
+    /// 过了几天，常驻进程一直开着。
+    fn days_pass(&self, days: usize) {
+        for _ in 0..days {
+            self.clock.fetch_add(86_400_000, Ordering::SeqCst);
+            self.sys().core().check_clock().unwrap();
+        }
+    }
     fn dl(&self, name: &str) -> PathBuf {
         self.root.path().join("home/Downloads").join(name)
     }
@@ -1456,6 +1463,11 @@ fn crash_child() {
         write_back::crash_child(&s, step.parse().unwrap());
         return;
     }
+    if point == "installing" {
+        *s.core().fault.lock().unwrap() = Some("installing");
+        let package = Box::new(package("x", 1, json!({}), &actor("return '旧的'")));
+        let _ = s.execute(Command::Install { package });
+    }
     let app = s.core().apps().unwrap()[0].app.clone();
     if point == "while_asking" {
         std::thread::scope(|t| {
@@ -1463,11 +1475,6 @@ fn crash_child() {
             while s.core().pending_approvals().is_empty() {
                 std::thread::sleep(Duration::from_millis(5));
             }
-    if point == "installing" {
-        *s.core().fault.lock().unwrap() = Some("installing");
-        let package = Box::new(package("x", 1, json!({}), &actor("return '旧的'")));
-        let _ = s.execute(Command::Install { package });
-    }
             std::process::abort();
         });
     } else if point == "after_undo" {
@@ -1685,7 +1692,12 @@ fn ledger_is_append_only_and_contents_can_be_purged() {
     );
     // 清理后不能撤销，并且说明原因
     let day = 86_400_000;
-    assert!(store.purge(T0 + 31 * day, 30 * day, i64::MAX).unwrap() > 0);
+    assert!(
+        store
+            .purge(T0 + 31 * day, T0 + 31 * day, 30 * day, i64::MAX)
+            .unwrap()
+            > 0
+    );
     assert_eq!(e.records(RecordType::ContentPurged).len(), 1);
     let u = e.undo(d.entry.run_id.unwrap());
     assert!(u.skipped[0].reason.contains("已清理"), "{u:?}");

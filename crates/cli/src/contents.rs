@@ -189,6 +189,13 @@ pub fn storage(s: &StorageInfo) -> String {
             s.purged
         );
     }
+    if let (Some(until), Some(_)) = (s.waits_until, s.days) {
+        let _ = write!(
+            out,
+            "\n离上次运行隔了很久，也可能是系统时间不对：过期的内容先不清理，等到 {} 时间还是没有改回去，再照常清理",
+            show::time(until)
+        );
+    }
     out
 }
 

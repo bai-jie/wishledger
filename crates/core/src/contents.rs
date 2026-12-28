@@ -88,6 +88,9 @@ pub struct StorageInfo {
     pub file_bytes: u64,
     /// 刚才因此清理了几份
     pub purged: usize,
+    /// 隔了很久才又运行，也可能是系统时间不对：过期的等到这个时间再清理
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_until: Option<i64>,
 }
 
 /// 许愿或解释应用时问模型的一次。
@@ -148,6 +151,7 @@ impl Core {
         let r = self.retention()?;
         self.store.purge(
             self.now(),
+            self.sure_now()?,
             r.days.map_or(i64::MAX, |d| d as i64 * DAY),
             r.max_mb.map_or(i64::MAX, |m| (m as i64) << 20),
         )
@@ -163,6 +167,7 @@ impl Core {
             bytes,
             file_bytes,
             purged: 0,
+            waits_until: self.purge_waits()?,
         })
     }
 

@@ -286,11 +286,23 @@ fn hundreds_of_clicks_do_not_pause_the_app() {
     assert!(r.message.contains("操作了 300 次"), "{r}");
     assert_eq!(e.app("notes").status, AppStatus::Enabled);
     assert!(e.sys().last_record().unwrap() - start < 300 * 15);
-    let bytes = e.sys().core().store.app_bytes("notes", 0).unwrap();
+    let bytes = e
+        .sys()
+        .core()
+        .store
+        .app_bytes("notes", 0, i64::MAX)
+        .unwrap();
     assert!(bytes < 300 * 4000, "{bytes}");
     // 列表的回复再长，账本里也只有条数；看几次界面都不变
     see(&e, "notes").unwrap();
-    assert_eq!(e.sys().core().store.app_bytes("notes", 0).unwrap(), bytes);
+    assert_eq!(
+        e.sys()
+            .core()
+            .store
+            .app_bytes("notes", 0, i64::MAX)
+            .unwrap(),
+        bytes
+    );
     // 过一会儿又能点
     e.clock.fetch_add(601_000, Ordering::SeqCst);
     add(&e, "好了");

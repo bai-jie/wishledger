@@ -181,6 +181,106 @@ fn deleting_history_keeps_contents_still_used() {
     );
 }
 
+// ---------- 系统时间不对 ----------
+
+#[test]
+fn timers_go_on_after_the_clock_is_set_back() {
+    let e = Env::with(|o| o.limits.runs_per_window = 2);
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}]});
+    e.enable(package("hourly", 1, m, &actor("")));
+    let at = |t: i64| {
+        e.clock.store(t, Ordering::SeqCst);
+        e.sys().tick().unwrap();
+        e.sys().wait_idle();
+        runs_of(&e, "hourly", "event").len()
+    };
+    // 往后跳了八小时，又走了一会儿
+    assert_eq!(at(T0 + 8 * H), 1);
+    assert_eq!(at(T0 + 9 * H), 2);
+    // 改回来：从现在重新计，在时间线里说一声，只说一次
+    assert_eq!(at(T0 + 2 * H), 2);
+    assert_eq!(at(T0 + 2 * H + 1000), 2);
+    let said = |e: &Env| {
+        let all = e.timeline().into_iter();
+        all.filter(|t| t.summary == "系统时间往回改了，它的定时从现在重新计")
+            .count()
+    };
+    assert_eq!(said(&e), 1);
+    assert_eq!(at(T0 + 3 * H), 3);
+    // 在错的时间里运行的不算在最近几分钟里
+    assert_eq!(e.app("hourly").status, AppStatus::Enabled);
+    assert_eq!(e.app("hourly").next_run, Some(T0 + 4 * H));
+}
+
+/// 在错的时间里提前跑过的，真到了点还要跑。
+#[test]
+fn a_daily_timer_runs_at_the_real_time_too() {
+    use chrono::{Local, TimeZone};
+    let local = |h: u32, m: u32| {
+        let t = Local.with_ymd_and_hms(2026, 1, 5, h, m, 0).unwrap();
+        t.timestamp_millis()
+    };
+    let e = Env::new();
+    e.clock.store(local(13, 0), Ordering::SeqCst);
+    let m = json!({"triggers": [{"event": "timer", "daily": "21:00", "actor": "main"}]});
+    e.enable(package("daily", 1, m, &actor("")));
+    let at = |t: i64| {
+        e.clock.store(t, Ordering::SeqCst);
+        e.sys().tick().unwrap();
+        e.sys().wait_idle();
+        runs_of(&e, "daily", "event").len()
+    };
+    assert_eq!(at(local(21, 0)), 1);
+    assert_eq!(at(local(13, 5)), 1);
+    assert_eq!(at(local(20, 59)), 1);
+    assert_eq!(at(local(21, 0)), 2);
+}
+
+#[test]
+fn a_wrong_clock_does_not_purge() {
+    let mut e = Env::new();
+    let body = "await state.set({ key: 'v', value: '旧'.repeat(3000) });";
+    e.enable(package(
+        "x",
+        1,
+        json!({"permissions": {"state": true}}),
+        &actor(body),
+    ));
+    e.trigger("x");
+    let storage = |e: &Env| match e.run(Command::Storage {}) {
+        Response::Storage(s) => s,
+        r => panic!("{r:?}"),
+    };
+    let n = storage(&e).contents;
+    assert!(n > 0);
+    let jump = |e: &mut Env, t: i64| {
+        e.clock.store(t, Ordering::SeqCst);
+        e.sys().tick().unwrap();
+        // 重启也记得
+        e.restart();
+    };
+    jump(&mut e, T0 + 60 * DAY);
+    let s = storage(&e);
+    assert_eq!((s.contents, s.waits_until), (n, Some(T0 + 61 * DAY)));
+    // 其间花的钱，改回来以后也算在最近一天里
+    let store = &e.sys().core().store;
+    let sql = "INSERT INTO model_calls(time, use, service, config, model, input, output, cost, unit, estimated, partial, ms, failed)
+               VALUES(?1, 'u', 's', 'c', 'm', 1, 1, 0.5, '美元', 0, 0, 5, 0)";
+    store.tx(|tx| tx.execute(sql, [T0 + 60 * DAY])).unwrap();
+    jump(&mut e, T0 + H);
+    let s = storage(&e);
+    assert_eq!((s.contents, s.waits_until), (n, None));
+    let spent = e.sys().core().model_usage("service", "s").unwrap();
+    assert_eq!((spent.calls, spent.costs[0].amount), (1, 0.5));
+    // 真的过了这么久：等一天再清理
+    jump(&mut e, T0 + 60 * DAY);
+    jump(&mut e, T0 + 60 * DAY + 23 * H);
+    assert_eq!(storage(&e).contents, n);
+    jump(&mut e, T0 + 61 * DAY);
+    let s = storage(&e);
+    assert_eq!((s.contents, s.waits_until), (0, None));
+}
+
 // ---------- 等别的应用、撤销 ----------
 
 #[test]

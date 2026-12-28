@@ -137,12 +137,12 @@ fn count_failures(tx: &Transaction, app: &str, run: i64, error: Option<&str>) ->
     })
 }
 
-impl Core {
 /// 是不是用户在界面里的操作。
 fn is_action(m: &Message) -> bool {
     matches!(m, Message::Event { event_type, .. } if event_type == ui::ACTION)
 }
 
+impl Core {
     pub fn start_body(app: &LoadedApp, kind: RunKind) -> Value {
         json!({
             "app_id": app.id(),
@@ -432,6 +432,12 @@ fn is_action(m: &Message) -> bool {
         self.spawn(move |core| {
             loop {
                 let mut queues = core.queues.lock().unwrap();
+                if let Some(q) = queues.get_mut(&app)
+                    && core.is_closing()
+                {
+                    // 留给下次启动补上，见 `recover`；界面操作不补做，所以做完
+                    q.retain(|d| d.event.event_type == ui::ACTION);
+                }
                 let Some(d) = queues.get_mut(&app).and_then(|q| q.pop_front()) else {
                     queues.remove(&app);
                     return;
@@ -470,12 +476,6 @@ fn is_action(m: &Message) -> bool {
         };
         let Some(a) = self.load_enabled(app) else {
             return off();
-                if let Some(q) = queues.get_mut(&app)
-                    && core.is_closing()
-                {
-                    // 留给下次启动补上，见 `recover`；界面操作不补做，所以做完
-                    q.retain(|d| d.event.event_type == ui::ACTION);
-                }
         };
         if depth > self.limits().chain_depth {
             let r = format!(
@@ -491,6 +491,10 @@ fn is_action(m: &Message) -> bool {
         let Ok(_guard) = self.locks.acquire(&actor, chain) else {
             return skip("死锁".into());
         };
+        // 等到时已经在退出了：同 `deliver`，留给下次启动
+        if self.is_closing() && !is_action(&message) {
+            return Ok(());
+        }
         // 等待期间可能升级、停用了：用此刻的版本
         let stops = self.stops(app);
         let Some(a) = self.load_enabled(app) else {
@@ -525,10 +529,6 @@ fn is_action(m: &Message) -> bool {
                 self.limits().runs_per_window
             );
             skip(r.clone())?;
-        // 等到时已经在退出了：同 `deliver`，留给下次启动
-        if self.is_closing() && !is_action(&message) {
-            return Ok(());
-        }
             return self.pause(app, &r, event);
         }
         if let Some(r) = self.wrote_too_much(app)? {
@@ -552,15 +552,18 @@ fn is_action(m: &Message) -> bool {
 
     /// `rate_window` 内这个应用这样运行过几次。
     pub(crate) fn recent_runs(&self, app: &str, kind: RunKind) -> DbResult<i64> {
-        let since = self.now() - self.limits().rate_window.as_millis() as i64;
+        let now = self.now();
+        let since = now - self.limits().rate_window.as_millis() as i64;
         let kind = to_value(&kind);
         self.store.tx(|tx| {
             tx.prepare_cached(&format!(
                 "SELECT COUNT(*) FROM run_bytes b JOIN records r ON r.id = b.run_id
-                 WHERE b.app = ?1 AND b.time >= ?2 AND {} = ?3",
+                 WHERE b.app = ?1 AND b.time BETWEEN ?2 AND ?4 AND {} = ?3",
                 field("r", "$.kind"),
             ))?
-            .query_row(rusqlite::params![app, since, kind.as_str()], |r| r.get(0))
+            .query_row(rusqlite::params![app, since, kind.as_str(), now], |r| {
+                r.get(0)
+            })
         })
     }
 

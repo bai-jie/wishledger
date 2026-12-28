@@ -618,6 +618,8 @@ fn notice(r: &Record) -> TimelineEntry {
         requested_by: None,
         summary: if paused {
             format!("系统暂停了这个应用：{reason}")
+        } else if r.body["timers_restarted"] == true {
+            reason
         } else {
             match r.body["detail"].as_str() {
                 Some(d) => format!("没有运行：{reason}：{d}"),

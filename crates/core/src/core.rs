@@ -259,6 +259,7 @@ pub struct Core {
     pub store: Store,
     pub builtins: Vec<Box<dyn BuiltinActor>>,
     pub locks: ActorLocks,
+    pub(crate) clock: Mutex<crate::clock::Watch>,
     pub(crate) approvals: Approvals,
     pub(crate) answering: AtomicBool,
     pub(crate) listeners: crate::news::Listeners,
@@ -396,6 +397,7 @@ impl Core {
             model_lists: Mutex::default(),
             options,
             locks: ActorLocks::default(),
+            clock: Mutex::default(),
             next_chain: AtomicU64::new(1),
             busy: Mutex::new(0),
             idle: Condvar::new(),
@@ -601,7 +603,8 @@ impl Core {
     /// 最近 24 小时往账本里写得太多的原因。
     pub fn wrote_too_much(&self, app: &str) -> DbResult<Option<String>> {
         let limit = self.limits().app_bytes;
-        let n = self.store.app_bytes(app, self.now() - 86_400_000)?;
+        let now = self.now();
+        let n = self.store.app_bytes(app, now - 86_400_000, now)?;
         Ok((n > limit).then(|| format!("24 小时内写进账本的内容超过 {} MB", limit >> 20)))
     }
 

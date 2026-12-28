@@ -753,9 +753,12 @@ impl Store {
         self.sum_bytes("run_id = ?1", [run])
     }
 
-    /// 一个应用从 `since` 起开始的运行一共写了多少。
-    pub fn app_bytes(&self, app: &str, since: i64) -> DbResult<u64> {
-        self.sum_bytes("app = ?1 AND time >= ?2", params![app, since])
+    /// 一个应用从 `since` 到 `now` 开始的运行一共写了多少。
+    pub fn app_bytes(&self, app: &str, since: i64, now: i64) -> DbResult<u64> {
+        self.sum_bytes(
+            "app = ?1 AND time BETWEEN ?2 AND ?3",
+            params![app, since, now],
+        )
     }
 
     fn sum_bytes(&self, filter: &str, args: impl rusqlite::Params) -> DbResult<u64> {
@@ -769,7 +772,8 @@ impl Store {
     }
 
     /// 清理过期或超出总量的内容，并记账。返回清理的数量。进行中的运行用到的留着。
-    pub fn purge(&self, now: i64, max_age_ms: i64, max_bytes: i64) -> DbResult<usize> {
+    /// `sure`：过没过期以什么时间为准，见 `clock.rs`。
+    pub fn purge(&self, now: i64, sure: i64, max_age_ms: i64, max_bytes: i64) -> DbResult<usize> {
         self.tx(|tx| {
             let mut stmt =
                 tx.prepare("SELECT hash, time, size FROM contents ORDER BY time DESC")?;
@@ -779,8 +783,14 @@ impl Store {
             // 只用来算最近一天的量
             tx.execute(
                 "DELETE FROM run_bytes WHERE time < ?1",
-                [now - 7 * 86_400_000],
+                [sure - 7 * 86_400_000],
             )?;
+            // 没有要清理的，就不用为找出还用得着的翻一遍历史
+            let oldest = sure.saturating_sub(max_age_ms);
+            let all = (rows.iter()).fold(0i64, |n, (.., size)| n.saturating_add(*size));
+            if all <= max_bytes && rows.last().is_none_or(|(_, time, _)| *time >= oldest) {
+                return Ok(0);
+            }
             let used = in_use(tx)?;
             // 只累计留下来的：一份放不下，不连累比它旧但放得下的
             let mut total: i64 = (rows.iter())
@@ -792,7 +802,7 @@ impl Store {
                 if used.contains(&hash) {
                     continue;
                 }
-                if time < now.saturating_sub(max_age_ms) || total.saturating_add(size) > max_bytes {
+                if time < oldest || total.saturating_add(size) > max_bytes {
                     tx.execute("DELETE FROM contents WHERE hash = ?1", [&hash])?;
                     gone += 1;
                     bytes += size;

@@ -129,6 +129,7 @@ impl System {
         let (lock, id) = lock_data_dir(&mut options)?;
         let fail = |e: rusqlite::Error| OpenError::Other(format!("打不开账本：{e}"));
         let core = Core::new(options, id).map_err(fail)?;
+        core.check_clock().map_err(fail)?;
         core.recover().map_err(fail)?;
         core.settle_calls().map_err(fail)?;
         Ok(Self {
@@ -149,6 +150,7 @@ impl System {
 
     /// 常驻进程每秒调用一次：发出到期的定时事件，每小时清理一次过期内容。
     pub fn tick(&self) -> CommandResult<()> {
+        self.core.check_clock()?;
         self.core.tick()?;
         self.core.end_orphan_agents()?;
         let hour = (self.core.now() / 3_600_000) as u64;
@@ -818,11 +820,9 @@ impl Core {
             version: m.version,
             settings: self.carried(m, old.as_ref())?,
         };
-        self.store.tx(|tx| {
-            tx.execute("INSERT OR IGNORE INTO apps(app) VALUES(?1)", [&id])?;
         let now = self.now();
         // 在一个事务里：只留下版本、没有应用的话，界面上看不到它，也换不了内容
-            update_app(tx, &id, |a| {
+        self.store.tx(|tx| {
             if new {
                 tx.execute(
                     "INSERT INTO versions(app, version, time, package, code) VALUES(?1, ?2, ?3, ?4, ?5)",
@@ -830,6 +830,8 @@ impl Core {
                 )?;
                 self.fault_point("installing");
             }
+            tx.execute("INSERT OR IGNORE INTO apps(app) VALUES(?1)", [&id])?;
+            update_app(tx, &id, |a| {
                 a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
                     config,
                     confirmed: None,
@@ -1603,8 +1605,6 @@ impl Core {
                 _ => {}
             }
         }
-        Err(err(CommandErrorCode::Internal, "运行没有正常结束"))
-    }
         if self.is_closing() {
             return Err(not_ready("系统正在退出，还没有运行；下次启动后会补上"));
         }

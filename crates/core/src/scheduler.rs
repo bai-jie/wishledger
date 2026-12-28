@@ -8,14 +8,12 @@ use serde_json::{Value, json};
 
 use crate::{
     capability::{TimerEvent, to_value},
+    clock::GRACE_MS,
     core::Core,
     ledger::{DbResult, NewRecord, RecordType, append},
     manifest::{IfMissed, Trigger, parse_daily, parse_every},
     types::Event,
 };
-
-/// 比预定时间晚这么多以上算“错过”。
-const GRACE_MS: i64 = 60_000;
 
 /// 当地某天的某个时刻。夏令时跳过的时刻顺延一小时，重复的取第一次。
 fn at(day: chrono::NaiveDate, time: NaiveTime) -> Option<DateTime<Local>> {
@@ -134,6 +132,7 @@ impl Core {
     pub fn tick(&self) -> DbResult<()> {
         let now = self.now();
         for app in self.enabled_apps()? {
+            self.restart_timers(app.id(), now)?;
             for t in app.manifest.triggers.iter().filter(|t| t.event == "timer") {
                 let key = timer_key(t);
                 let last = self.last_timer(app.id(), t)?;
@@ -146,6 +145,21 @@ impl Core {
         Ok(())
     }
 
+    /// 处理到的时间比现在晚，说明系统时间往回改过：从现在重新计，否则到那时才会再运行。
+    fn restart_timers(&self, app: &str, now: i64) -> DbResult<()> {
+        self.store.tx(|tx| {
+            let n = tx
+                .prepare_cached("UPDATE timers SET last = ?2 WHERE app = ?1 AND last > ?3")?
+                .execute(params![app, now, now + GRACE_MS])?;
+            if n > 0 {
+                let reason = "系统时间往回改了，它的定时从现在重新计";
+                let body = json!({"app_id": app, "reason": reason, "timers_restarted": true});
+                append(tx, now, NewRecord::new(RecordType::Skip, body))?;
+            }
+            Ok(())
+        })
+    }
+
     fn fire(
         &self,
         app: &str,
@@ -155,6 +169,7 @@ impl Core {
         n: u32,
         now: i64,
     ) -> DbResult<()> {
+        // 晚得多才算“错过”
         let late = now - scheduled > GRACE_MS;
         let advance = |tx: &rusqlite::Transaction| {
             tx.execute(
