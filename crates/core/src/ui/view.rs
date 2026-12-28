@@ -790,7 +790,7 @@ impl Walk {
         match shallow::<View>(o, &[nested], at)? {
             View::Column { glance, .. } => {
                 if let Some(g) = glance {
-                    if self.parts > 1 {
+                    if self.nodes > 1 {
                         return Err(format!("{at} 的 glance 只能写在最外面的 column 上"));
                     }
                     label(at, "glance.label", &g.label, 10)?;
@@ -1418,7 +1418,7 @@ mod tests {
             (column(json!("x")), "界面（column） 不合格"),
             (
                 json!({"type": "list", "empty": "", "items": [
-                    {"key": "a", "children": []}, {"key": "a", "children": []}]}),
+                    {"key": "a", "title": "a"}, {"key": "a", "title": "b"}]}),
                 "items[1] 的 key 和前面的重复",
             ),
             (

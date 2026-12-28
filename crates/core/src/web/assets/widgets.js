@@ -4,7 +4,7 @@
 // 所以焦点、滚动位置、填了一半的都不丢。处理函数因此不能引用自己建的元素，要用 event.currentTarget。
 
 import { escape, fill, h } from "/dom.js";
-import { appIcon, hue, icon, tile } from "/icons.js";
+import { SVG, appIcon, hue, icon, tile } from "/icons.js";
 
 /** 列表先显示几条。 */
 const FIRST = 50;
@@ -111,7 +111,7 @@ const find = (root, key) => [...root.querySelectorAll(inputs)].find((e) => noteO
 // ---------- 小的部分 ----------
 
 const svg = (tag, props, ...children) => {
-  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  const e = document.createElementNS(SVG, tag);
   for (const [k, v] of Object.entries(props)) if (v !== undefined) e.setAttribute(k, v);
   for (const c of children.filter(Boolean)) e.append(typeof c === "string" ? document.createTextNode(escape(c)) : c);
   return e;

@@ -4,7 +4,7 @@
     "app": {
       "app": "drink-water", "name": "喝水提醒", "description": "定时提醒喝水", "icon": "drop", "color": "blue", "status": "enabled", "paused_reason": null,
       "active": { "version": 1, "settings": {} }, "pending": null, "triggers": ["每隔 1 小时（错过了补一次）"], "next_run": "@25m",
-      "failures": 0, "last_error": null, "next_step": null, "asks_models": false, "ui": false, "records_input": false
+      "failures": 0, "last_error": null, "next_step": null, "asks_models": false, "ui": false, "records_input": false, "glance_stale": false
     },
     "app.tidy": {
       "$like": "app", "app": "tidy-downloads", "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动",
@@ -20,7 +20,8 @@
       "active": { "version": 2, "settings": { "url": "https://shop.example.com/item/42" } }
     },
     "app.expense": {
-      "$like": "app", "app": "expense", "name": "记账", "description": "记下每一笔花费，看这个月花在哪里", "triggers": [], "next_run": null, "ui": true
+      "$like": "app", "app": "expense", "name": "记账", "description": "记下每一笔花费，看这个月花在哪里", "triggers": [], "next_run": null, "ui": true,
+      "glance": { "label": "这个月", "value": "¥4,431", "mini": { "kind": "trend", "values": [3000, 3000, 3480, 3667, 4126, 4431] } }
     },
     "review": {
       "app": "drink-water", "name": "喝水提醒", "version": 1, "missing_settings": [], "permissions": ["notify（给用户发通知）"], "items": [{"$like": "perm.notify"}],
