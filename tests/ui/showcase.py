@@ -5,7 +5,7 @@
   python3 tests/ui/showcase.py [--port 8790]        打开网址看；改了前端或数据，刷新就行
   python3 tests/ui/showcase.py --shots 输出目录 [状态或组的编号…]
       给每个状态截图（桌面、手机宽度），各拼成一张 contact-*.png，
-      并列出脚本错误、横向溢出、没有准备的回复；要 Docker，镜像和 run.py 的一样
+      并列出脚本错误、横向溢出、没有准备的回复；要 Docker，镜像和 UI_BROWSER 都和 run.py 的一样
 
 用的就是真正的前端（crates/core/src/web/assets/），只把 api.js 换成 showcase/api.js。
 示意数据在 showcase/states/，写法见那里的 README.md；和 Rust 的类型由
@@ -17,7 +17,8 @@ import argparse, http.server, json, os, pathlib, subprocess, sys, threading
 HERE = pathlib.Path(__file__).resolve().parent
 PAGES = HERE / "showcase"
 ASSETS = HERE.parents[1] / "crates/core/src/web/assets"
-IMAGE = os.environ.get("UI_IMAGE", "filestore-ui-check:latest")
+BROWSER = os.environ.get("UI_BROWSER") or "chromium"
+IMAGE = os.environ.get("UI_IMAGE") or ("filestore-ui-check:latest" if BROWSER == "chromium" else "wishledger-ui-browsers:latest")
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json"}
 # 和 http.rs 的相同，只多允许展示页自己把界面嵌进来
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
@@ -85,8 +86,8 @@ def shots(url, out, only):
     try:
         return subprocess.run(
             ["docker", "run", "--rm", "--init", "--name", name, "--network", "host", "-u", f"{os.getuid()}:{os.getgid()}",
-             "-e", "HOME=/tmp", "-e", "TZ=Asia/Shanghai", "-v", f"{PAGES}:/showcase:ro", "-v", f"{out}:/out", "-w", "/out",
-             IMAGE, "node", "/showcase/shots.mjs", url, *only]).returncode
+             "-e", "HOME=/tmp", "-e", "TZ=Asia/Shanghai", "-e", f"UI_BROWSER={BROWSER}", "-v", f"{HERE}:/ui:ro", "-v", f"{out}:/out", "-w", "/out",
+             IMAGE, "node", "/ui/showcase/shots.mjs", url, *only]).returncode
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 
