@@ -1,4 +1,4 @@
-// 外壳：登录、导航、每两秒问一次状态、按网址显示页面。
+// 导航：登录、每两秒问一次状态、按网址显示页面。
 
 import { login, run, status } from "/api.js";
 import { button, empty, fill, h, message } from "/dom.js";
@@ -95,7 +95,7 @@ async function show(focus = true) {
   }
   if (focus) {
     window.scrollTo(0, 0);
-    main.focus({ preventScroll: true });
+    if (!here.focus?.()) main.focus({ preventScroll: true });
   }
 }
 
@@ -111,7 +111,8 @@ function loggedOut() {
   document.getElementById("offline")?.remove();
   fill(main, h("div", { class: "page" }, empty("请重新打开界面",
     h("p", {}, "为了安全，每次启动常驻进程后都要重新打开一次；链接也只能用一次。"),
-    h("p", {}, "在终端里运行："), h("pre", { class: "command" }, "wishledger ui"))));
+    h("p", {}, "在终端里运行："), h("pre", { class: "command" }, "wishledger ui"),
+    h("p", {}, "桌面版会自动重新打开；没有的话，点一下托盘里的图标。"))));
 }
 
 function online(yes) {
@@ -123,7 +124,7 @@ function online(yes) {
   if (!yes) {
     document.body.append(h("div", { id: "offline", role: "alert" },
       h("strong", {}, "连不上常驻进程。"),
-      " 现在看到的可能已经过时。它如果停了，请在终端里运行 wishledger ui 重新打开；暂时断开会自动恢复。"));
+      " 现在看到的可能已经过时。它如果停了，请在终端里运行 wishledger ui 重新打开（桌面版不用）；暂时断开会自动恢复。"));
   }
   current.changed?.(shared);
 }
@@ -157,10 +158,12 @@ async function poll() {
 }
 
 async function start() {
+  let ready = false;
   window.addEventListener("hashchange", () => {
     // 又用新的链接打开了同一个标签页
     if (location.hash.startsWith("#code=")) location.reload();
-    else if (!ended) show();
+    // 还没登录完时只换了网址，登录完就显示那一页
+    else if (ready && !ended) show();
   });
   try {
     await login();
@@ -169,6 +172,7 @@ async function start() {
     if (e.code === "logged-out") return loggedOut();
     online(false);
   }
+  ready = true;
   await show();
   shared.last_record = 0;
   poll();

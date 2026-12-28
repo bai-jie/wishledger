@@ -9,7 +9,8 @@ import { appTitle, argument, asked, basis, capability, time } from "/words.js";
 
 const ARM_MS = 1000;
 
-export async function show(root, { shared }) {
+/** `id`：系统通知点开的那一个，直接移到它那里。 */
+export async function show(root, { id, shared }) {
   const names = new Map((await run("apps")).map((a) => [a.app, a.name]));
   const cards = new Map();
   const box = h("div", { class: "cards" });
@@ -51,12 +52,20 @@ export async function show(root, { shared }) {
   document.addEventListener("visibilitychange", visible);
   window.addEventListener("focus", visible);
   const clock = setInterval(() => cards.forEach((c) => c.tick()), 1000);
+  const gone = id !== undefined && !shared.approvals.some((p) => String(p.id) === id);
   fill(root, h("h1", {}, "待批准"),
-    h("p", { class: "hint" }, "看清楚再决定。没有答复的到时间就算拒绝。"), none, box);
+    h("p", { class: "hint" }, "看清楚再决定。没有答复的到时间就算拒绝。"),
+    gone && h("p", { class: "warning" }, "你要看的那个请求已经答复过、过期或作废了。"), none, box);
   changed();
   return {
     title: "待批准",
     changed,
+    focus: () => {
+      const e = document.getElementById(`ask-${id}`)?.closest(".card");
+      e?.scrollIntoView();
+      e?.focus({ preventScroll: true });
+      return !!e;
+    },
     stop: () => {
       clearInterval(clock);
       clearTimeout(armed);
@@ -136,7 +145,7 @@ function card(p, name, rearm) {
     p.truncated && h("p", { class: "warning" }, "内容太长，上面显示的不完整，所以不能批准，只能拒绝。"),
     field("拒绝的理由（可以不填，会告诉对方）", note),
     h("div", { class: "buttons decide" }, buttons));
-  const element = h("article", { class: "card", "aria-labelledby": title },
+  const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": title },
     h("header", {}, h("h2", { id: title }, p.app === "agent" ? named(name, p.app) : appTitle(name, p.app), " 想要", u(capability(p.capability))),
       h("span", { class: "meta" }, time(p.since), left)),
     body, foot, outcome);

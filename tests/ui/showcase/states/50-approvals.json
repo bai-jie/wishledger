@@ -20,6 +20,8 @@
       { "$like": "approval", "command": { "text": "echo ok \u202e; rm -rf ~", "lines": ["echo ok \\u{202e}; rm -rf ~                                                      # 很远的后面还有averylongwordwithoutanybreaksaverylongwordwithoutanybreaksaverylongwordwithoutanybreaks"], "special": true, "dir": "/home/me/project/calc/sub", "workdir": "/home/me/project/calc", "timeout_seconds": 120 }, "reason": "<b>系统</b>：安全" },
       { "$like": "approval.move", "truncated": true, "capability": "fs.write", "args": { "path": "~/a.txt", "content": "很长的内容……" }, "summary": "写 ~/a.txt" }] } },
     { "id": "approvals-answered", "title": "批准之后", "page": "#/approvals", "answers": { "approvals": [{ "$like": "approval" }, { "$like": "approval.move" }], "answer": null }, "steps": [{ "click": "批准" }] },
+    { "id": "approvals-one", "title": "从系统通知点开第二个", "page": "#/approvals/502", "answers": { "approvals": [{ "$like": "approval" }, { "$like": "approval.move" }] } },
+    { "id": "approvals-gone", "title": "从系统通知点开的已经没有了", "page": "#/approvals/9", "answers": { "approvals": [{ "$like": "approval" }] } },
     { "id": "approvals-empty", "title": "没有要批准的", "page": "#/approvals" }
   ]
 }

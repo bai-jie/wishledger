@@ -552,6 +552,13 @@ async function flow() {
   await shot("时间线");
 
   step("断开：暂时没有响应会自己恢复");
+  await go("#/approvals/99999");
+  await see("你要看的那个请求已经答复过");
+  const [left] = JSON.parse(await cli("--json", "approvals")).data;
+  await go(`#/approvals/${left.id}`);
+  await until("移到那张卡片", () => page.evaluate(() => document.activeElement.matches(".card")));
+  assert.ok(await page.$eval(".approve", (e) => e.disabled), "移过去时也不能马上点");
+  await unseen("你要看的那个请求");
   expectErrors = true;
   await go("#/approvals");
   await until("卡片", () => page.$(".card"));
@@ -577,6 +584,10 @@ async function flow() {
   await host.terminate();
   await until("断开提示", () => page.$("#offline"), 20000);
   await host.serve();
+  // 桌面版：登录后直接去原来那一页
+  await page.goto(`${await host.url()}/rules`);
+  await page.waitForSelector("li.rule");
+  assert.ok(page.url().endsWith("/#/rules"));
   await open();
   await see("喝水提醒");
   await until("没有断开提示", async () => !(await page.$("#offline")));
