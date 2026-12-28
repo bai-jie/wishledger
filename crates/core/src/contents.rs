@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    agent::AGENT,
     capability::{self, Effect, to_value},
     command::{CommandError, CommandErrorCode, CommandResult, ItemProblem},
     core::{Core, Pending, json_column},
@@ -283,6 +284,10 @@ impl Core {
             };
             let report = remove(tx, &picked, by)?;
             if report.records == 0 && !matches!(what, ContentScope::Many { .. }) {
+                if let Some(p) = report.skipped.first() {
+                    let m = format!("没有删除：{}：{}", p.summary, p.reason);
+                    return Ok(Err(not_ready(m)));
+                }
                 return Ok(Err(not_ready("它的内容已经删除过了")));
             }
             if let Some(by) = by {
@@ -480,12 +485,13 @@ impl Runs {
         started: &BTreeMap<i64, i64>,
     ) -> DbResult<()> {
         let mut stmt = tx.prepare(&format!(
-            "WITH c AS (SELECT id, time, {} AS name, {} AS app, {} AS run,
+            "WITH c AS (SELECT id, time, {} AS name, COALESCE({}, {}) AS app, {} AS run,
                  COALESCE({}, CASE {} WHEN 'answer' THEN {} END) AS request, {} AS plan, {} AS wish
                FROM records WHERE type = 'command')
              SELECT c.*, q.run_id FROM c LEFT JOIN records q ON q.id = c.request ORDER BY c.id",
             field("records", "$.command"),
             field("records", "$.app"),
+            field("records", "$.package.id"),
             int("records", "$.run"),
             int("records", "$.request"),
             field("records", "$.command"),
@@ -519,7 +525,10 @@ impl Runs {
             self.commands.push(CommandRow {
                 id,
                 time: x.get(1)?,
-                app: x.get(3)?,
+                app: match name.as_deref() {
+                    Some("start_agent") => Some(AGENT.into()),
+                    _ => x.get(3)?,
+                },
                 owner,
             });
         }
@@ -820,6 +829,13 @@ fn pick(
             emitted.extend(events_of(tx, "q.id", *id)?);
         }
         ContentScope::Many { app, before } => {
+            // 命令会留在账本里，不能带着随便写的文字；出错说明里也不重复它
+            if app.as_deref().is_some_and(|a| !is_name(a)) {
+                return Ok(Err(CommandError::new(
+                    CommandErrorCode::Invalid,
+                    "应用的名字不对",
+                )));
+            }
             let before = before.unwrap_or(i64::MAX);
             pick_many(tx, &all, &mut p, app.as_deref(), before)?;
         }
@@ -897,12 +913,12 @@ fn pick_many(
             p.add_command(tx, all, c.id)?;
         }
     }
-    // 其余的记录：没有启动运行的原因、暂停，和关系已经不在了的
+    // 其余的记录：没有启动运行的原因、暂停、清理，和关系已经不在了的
     let mut stmt = tx.prepare(&format!(
         "SELECT r.id, r.type, r.run_id, r.parent_id, {},
            EXISTS(SELECT 1 FROM records p WHERE p.id = r.parent_id)
          FROM records r WHERE r.time < ?1
-           AND r.type NOT IN ('command', 'content_purged', 'contents_deleted', 'history_deleted')",
+           AND r.type <> 'command'",
         field("r", "$.app_id")
     ))?;
     let mut rows = stmt.query([before])?;
@@ -1044,7 +1060,15 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
 ];
 
 /// 问模型的回复里另外留下的：模型和花费（单位是用户填的）。
-pub(crate) const LLM_USED: &[&str] = &["/model", "/input_tokens", "/output_tokens", "/cost"];
+pub(crate) const LLM_USED: &[&str] = &[
+    "/reply/ok/model",
+    "/reply/ok/input_tokens",
+    "/reply/ok/output_tokens",
+    "/reply/ok/cost",
+];
+
+/// 问过谁、怎么答的；理由是内容。
+const ASKED: &[&str] = &["/asked/*/capability", "/asked/*/answer", "/asked/*/model"];
 
 /// 用户命令里可以留下的：说的是谁、开还是关。只留数字和是否，应用要是合格的名字。
 const COMMAND_FIELDS: &[&str] = &[
@@ -1062,6 +1086,41 @@ const COMMAND_FIELDS: &[&str] = &[
     "/package/version",
     "/agent/allow_commands",
 ];
+
+/// 用户删除内容的命令：范围。
+const WHAT: &[&str] = &[
+    "/what/request",
+    "/what/run",
+    "/what/wish",
+    "/what/many/app",
+    "/what/many/before",
+];
+
+/// 一种记录里清理、删除内容之后还要留下的位置（`*` 是数组的每一项）。
+/// 账本把大的部分分开存时，这些总是留在记录里。
+pub(crate) fn keeps(kind: &str, b: &Value, llm: bool) -> Vec<&'static str> {
+    let must = KEEP.iter().find(|(k, _)| *k == kind);
+    let also: &[&str] = match kind {
+        "decision" => ASKED,
+        "reply" if llm => LLM_USED,
+        _ => &[],
+    };
+    // 这些位置上也可能是随便写的文字；这么长的不会是名字，照内容处理
+    let names: &[&[&str]] = match kind {
+        "request" => &[&["/capability"]],
+        "command" => &[COMMAND_FIELDS, WHAT, &["/app", "/package/id"]],
+        _ => &[],
+    };
+    let short = |p: &&str| {
+        let text = b.pointer(p).and_then(Value::as_str);
+        text.is_none_or(|s| s.len() <= 200)
+    };
+    (must.map_or(&[][..], |k| k.1).iter())
+        .chain(also)
+        .chain(names.iter().copied().flatten().filter(|p| short(p)))
+        .copied()
+        .collect()
+}
 
 /// 删除内容后一条记录还留下什么。`kind` 是记录类型的名字，`llm`：是问模型的请求的记录。
 fn kept(kind: &str, b: &Value, llm: bool) -> Value {
@@ -1091,11 +1150,10 @@ fn kept(kind: &str, b: &Value, llm: bool) -> Value {
         }
         "reply" | "reconcile" => {
             if let Some(ok) = b.pointer("/reply/ok") {
-                let used = match llm {
-                    true => only(ok, LLM_USED),
-                    false => Value::Null,
-                };
-                v["reply"]["ok"] = used;
+                match llm && ok.is_object() {
+                    true => v["reply"]["ok"] = only(b, LLM_USED)["reply"]["ok"].clone(),
+                    false => v["reply"]["ok"] = Value::Null,
+                }
             }
         }
         "command" => {
@@ -1114,8 +1172,13 @@ fn kept(kind: &str, b: &Value, llm: bool) -> Value {
                     }
                 }
             }
-            if let Some(what) = b.get("what") {
-                v["what"] = what.clone();
+            if b.get("what").is_some() {
+                v["what"] = only(b, WHAT)["what"].clone();
+                if let Some(app) = v.pointer_mut("/what/many/app")
+                    && !app.as_str().is_some_and(is_name)
+                {
+                    *app = Value::Null;
+                }
             }
         }
         _ => {}
@@ -1146,9 +1209,9 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
     };
     let mut hashes: BTreeMap<String, u64> = BTreeMap::new();
     let mut undo: BTreeMap<i64, Undo> = BTreeMap::new();
-    if by.is_some() {
-        tx.execute("INSERT INTO flags(name) VALUES('deleting_contents')", [])?;
-    }
+    // 预览也真的改一遍再退回，这样说的和之后做的一致
+    tx.execute_batch("SAVEPOINT erasing")?;
+    tx.execute("INSERT INTO flags(name) VALUES('deleting_contents')", [])?;
     let llm = format!("SELECT {}", is_llm_request("?1"));
     for id in &p.records {
         let (r, kind, raw): (Record, String, Option<String>) = tx
@@ -1174,22 +1237,35 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
         if !mark && r.refs.is_empty() && r.damaged.is_none() && same(&body, &old) {
             continue;
         }
+        let inline = (raw.len() as u64).saturating_sub(body.to_string().len() as u64);
+        let apart: u64 = r.refs.values().map(|c| c.size).sum();
+        // 账本不让改的（我们的错误）留着并说明，不连累别的
+        if !erase(tx, *id, &mut body, by.unwrap_or(0), inline + apart)? {
+            eprintln!("删除内容：账本不允许改记录 {id}（{kind}）");
+            report.skipped_total += 1;
+            if report.skipped.len() < MAX_SKIPPED {
+                report.skipped.push(ItemProblem {
+                    summary: format!("账本记录 {id}（{kind}）"),
+                    reason: "账本不允许这样改，内容还在。这是 wishledger 的错误".into(),
+                });
+            }
+            continue;
+        }
         match r.kind {
             RecordType::RunStart => report.runs += 1,
             RecordType::Request => report.requests += 1,
             _ => {}
         }
-        let inline = (raw.len() as u64).saturating_sub(body.to_string().len() as u64);
-        let apart: u64 = r.refs.values().map(|c| c.size).sum();
         report.records += 1;
         report.bytes += inline;
         for c in r.refs.values() {
             hashes.insert(c.hash.clone(), c.size);
         }
-        if let Some(by) = by {
-            erase(tx, *id, &mut body, by, inline + apart)?;
-        }
     }
+    if by.is_none() {
+        tx.execute_batch("ROLLBACK TO erasing")?;
+    }
+    tx.execute_batch("RELEASE erasing")?;
     report.bytes += hashes.values().sum::<u64>();
     let undone: BTreeSet<i64> = (undo.values())
         .filter(|u| u.done)
@@ -1247,12 +1323,20 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
     Ok(report)
 }
 
-/// 把一条记录换成只剩 `body` 的，标上是哪条命令删的、删了多少字节。
-fn erase(tx: &Transaction, id: i64, body: &mut Value, by: i64, bytes: u64) -> DbResult<()> {
+/// 把一条记录换成只剩 `body` 的，标上是哪条命令删的、删了多少字节。触发器不允许就返回否。
+fn erase(tx: &Transaction, id: i64, body: &mut Value, by: i64, bytes: u64) -> DbResult<bool> {
     body["erased"] = json!({"by": by, "bytes": bytes});
-    tx.prepare_cached("UPDATE records SET body = ?2, refs = NULL WHERE id = ?1")?
-        .execute(params![id, body.to_string()])?;
-    Ok(())
+    let done = tx
+        .prepare_cached("UPDATE records SET body = ?2, refs = NULL WHERE id = ?1")?
+        .execute(params![id, body.to_string()]);
+    match done {
+        Err(rusqlite::Error::SqliteFailure(e, _))
+            if e.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER =>
+        {
+            Ok(false)
+        }
+        done => done.map(|_| true),
+    }
 }
 
 /// 账本以外跟着历史走的：来处已经不在的“出现过的行为”，和“最近一次失败”里的话。
