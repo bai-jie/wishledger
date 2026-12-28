@@ -102,6 +102,8 @@ async function show(focus = true) {
 let ended = false;
 /** 有变化而页面还没有跟着重画（取数据出错了）：下次再试。 */
 let behind = false;
+/** 数过等你回答的许愿了。 */
+let counted = false;
 function loggedOut() {
   ended = true;
   current.stop?.();
@@ -133,18 +135,18 @@ async function poll() {
   if (ended) return;
   try {
     const s = await status();
-    const first = shared.last_record === 0;
     const news = s.last_record !== shared.last_record || !shared.online;
     const asked = JSON.stringify(s.approvals.map((a) => a.digest));
     const other = asked !== JSON.stringify(shared.approvals.map((a) => a.digest));
     Object.assign(shared, s);
+    behind ||= news || other;
     online(true);
-    if (news) {
+    if (news || !counted) {
       const w = await run("wishes", { limit: 10 });
       wishes = w.filter((x) => x.status === "question").length;
     }
-    if (news || other) drawNav();
-    behind ||= (news && !first) || other;
+    if (news || other || !counted) drawNav();
+    counted = true;
     if (behind) {
       await current.changed?.(shared);
       behind = false;
@@ -174,7 +176,6 @@ async function start() {
   }
   ready = true;
   await show();
-  shared.last_record = 0;
   poll();
 }
 

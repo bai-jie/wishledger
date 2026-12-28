@@ -219,6 +219,15 @@ async function flow() {
   await shot("空");
   expectErrors = false;
 
+  step("账本还是空的时候，别处做的事也会马上出现");
+  await go("#/rules");
+  await page.waitForSelector("select[name=capability]");
+  await cli("rules", "add", "ask-user", "--capability", "notify");
+  await until("别处加的规则", () => page.$("li.rule"));
+  await cli("rules", "remove", "1");
+  await until("别处删的规则", async () => !(await page.$("li.rule")));
+  await go("#/apps");
+
   step("恶意网页：同一台电脑的另一个端口");
   await evilSite(origin);
 
