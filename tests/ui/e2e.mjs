@@ -268,8 +268,9 @@ async function flow() {
   await go("#/apps");
   await click("安装", ".samples");
   await see("保存，下一步");
+  await page.$eval("input[name=url]", (e) => { e.dataset.before = "yes"; });
   await click("保存，下一步");
-  await sleep(500);
+  await until("存完重画了", () => page.$("input[name=url]:not([data-before])"));
   await type("input[name=url]", "http://example.com/");
   await click("保存，下一步");
   await see("https");
@@ -327,8 +328,13 @@ async function flow() {
   await shot("读文件的权限", { only: ["", "-手机"] });
   // 选好的文件夹不在了（像拔掉外接盘）：没动它就不交，别的设置照样能存
   await host.unplug();
-  await click("先改设置");
-  await type("input[name=days]", "30");
+  // 刚存过，页面可能正好重画，展开的又收起来；填了字以后就不会再重画
+  await until("填好天数", async () => {
+    const shown = () => page.$eval("input[name=days]", (e) => e.checkVisibility() && e.value).catch(() => false);
+    if (!(await shown())) await click("先改设置");
+    await type("input[name=days]", "30");
+    return (await shown()) === "30";
+  });
   await click("保存设置");
   await until("存好了", async () => JSON.parse(await cli("--json", "settings", "notes-digest")).data.find((s) => s.key === "days").value === "30");
   await host.unplug(true);
