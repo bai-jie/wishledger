@@ -871,3 +871,115 @@ fn old_encodings_are_converted_for_apps() {
         "{left}"
     );
 }
+
+/// 移动的范围比选的文件夹大：不能把没选的文件移进来再读，移出去、里面移动照旧。
+#[test]
+fn files_cannot_be_moved_into_the_folder_to_be_read() {
+    let e = Env::new();
+    for d in ["笔记", "笔记/子"] {
+        fs::create_dir_all(e.dl(d)).unwrap();
+    }
+    e.file("税.txt", "秘密");
+    e.file("笔记/a.txt", "a");
+    e.file("笔记/b.txt", "b");
+    let d = read_in(
+        &e,
+        "r",
+        "~/Downloads/笔记",
+        "const mv = (from: string, to: string) => tried(() => fs.move({ from: '~/Downloads/' + from, to: '~/Downloads/' + to }));
+         return [await mv('税.txt', '笔记/税.txt'), await mv('税.txt', '笔记/新/税.txt'),
+           (await mv('笔记/a.txt', '笔记/子/a.txt')).slice(0, 1), (await mv('笔记/b.txt', 'b.txt')).slice(0, 1),
+           await mv('b.txt', '笔记/b.txt'), (await mv('税.txt', '2.txt')).slice(0, 1)].join('|');",
+    );
+    let said = says(&d);
+    let parts: Vec<_> = said.split('|').collect();
+    for i in [0, 1, 4] {
+        assert!(
+            parts[i].starts_with("denied") && parts[i].contains("移进自己能读的文件夹"),
+            "{said}"
+        );
+    }
+    assert_eq!([parts[2], parts[3], parts[5]], ["{"; 3], "{said}");
+    assert!(!e.dl("笔记/税.txt").exists() && e.dl("2.txt").exists() && e.dl("b.txt").exists());
+
+    // 撤销它自己做的移动不受影响
+    let out = (d.operations.iter())
+        .find(|o| o.args["to"] == "~/Downloads/b.txt")
+        .unwrap();
+    e.run(Command::UndoRequest {
+        request: out.request_id,
+    });
+    assert!(e.dl("笔记/b.txt").exists());
+}
+
+/// 计划里的也一样：预演后才收窄了能读的文件夹，那一项不做。
+#[test]
+fn a_plan_does_not_move_files_into_the_folder_either() {
+    let e = Env::new();
+    fs::create_dir_all(e.dl("笔记")).unwrap();
+    e.file("税.txt", "秘密");
+    let code =
+        "return await fs.move({ from: '~/Downloads/税.txt', to: '~/Downloads/笔记/税.txt' });";
+    e.install(reader("r", json!({}), code));
+    choose(&e, "r", "~/Downloads/笔记").unwrap();
+    e.finish_pending("r");
+    // 上面首次运行只记了标记；这次才移动
+    let plan = e.preview("r");
+    assert!(plan.items.iter().all(|i| i.capability != "fs.move"));
+    assert!(
+        plan.problems
+            .iter()
+            .any(|p| p.contains("移进自己能读的文件夹")),
+        "{plan:?}"
+    );
+}
+
+/// 两个应用合伙时拦不住：确认任何一个的权限时都要提醒。
+#[test]
+fn another_app_that_can_feed_the_folder_is_explained() {
+    let mover = |id: &str, folder: &str| {
+        let m = json!({"permissions": {"fs.move": [folder]}});
+        package(id, 1, m, &actor(""))
+    };
+    let only_reads = |id: &str| {
+        let mut p = reader(id, json!({}), "");
+        p.manifest.permissions.remove("fs.move");
+        p
+    };
+    let risks = |e: &Env, app: &str| match e.run(Command::Permissions {
+        app: app.into(),
+        active: false,
+    }) {
+        Response::Permissions(r) => r.risks.join("\n"),
+        r => panic!("{r:?}"),
+    };
+    let e = Env::new();
+    for d in ["笔记/深", "别处"] {
+        fs::create_dir_all(e.dl(d)).unwrap();
+    }
+    e.install(only_reads("du"));
+    choose(&e, "du", "~/Downloads/笔记").unwrap();
+    e.install(mover("wai", "~/Downloads"));
+    assert!(risks(&e, "wai").contains("移进这些应用读的文件夹，它们就读得到了：du"));
+    assert!(risks(&e, "du").contains("移进它读的文件夹，它就读得到了：wai"));
+
+    // 只在选的文件夹里面、或完全在别处移动的，不提醒
+    for (n, folder) in [
+        "~/Downloads/笔记",
+        "~/Downloads/笔记/深",
+        "~/Downloads/别处",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let e = Env::new();
+        for d in ["笔记/深", "别处"] {
+            fs::create_dir_all(e.dl(d)).unwrap();
+        }
+        e.install(only_reads("du"));
+        choose(&e, "du", "~/Downloads/笔记").unwrap();
+        e.install(mover("yi", folder));
+        let all = risks(&e, "yi") + &risks(&e, "du");
+        assert!(!all.contains("读得到了"), "{n} {all}");
+    }
+}

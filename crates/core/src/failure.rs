@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     approver::{ASK_USER, Answer, Asked, BasisKind},
+    builtin::fs::BRINGS_IN,
     capability,
     core::Core,
     ledger::{DbResult, Record, RecordType},
@@ -406,6 +407,9 @@ fn denied(what: &str, o: &Operation, error: &str) -> Failure {
             .is_some_and(|b| b.contains("设置里没有选这个密钥")) =>
         {
             code("它要用一个设置里没有的密钥。")
+        }
+        _ if error.contains(BRINGS_IN) => {
+            code("它要把别处的文件移进它能读的文件夹。不许这样做：不然它就能读到你没有选的文件。")
         }
         BasisKind::Permission => code(format!(
             "它要“{what}”，超出了你同意过的权限。可能是代码写错了，也可能是真的需要更多权限。"

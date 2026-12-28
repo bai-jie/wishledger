@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     approver::{domain_matches, list_rules, moved_text},
-    builtin::fs::resolve_scope,
+    builtin::fs::{chosen_place, readable, resolve_scope},
     capability,
     core::{Core, LoadedApp},
     manifest::{
@@ -226,6 +226,22 @@ fn moves_files(a: &LoadedApp) -> bool {
     a.permissions.contains_key("fs.move")
 }
 
+/// a 能把 b 读不到的文件移进 b 读的文件夹。自己这样做会被拒绝（`fs::brings_in`），
+/// 两个应用之间没有请求也没有事件，拦不住，只能提醒。
+fn feeds(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
+    let Some(Scope::Folders(moves)) = a.permissions.get("fs.move") else {
+        return false;
+    };
+    let moves: Vec<_> = moves.iter().map(|f| resolve_scope(f, home)).collect();
+    let reads: Vec<_> = (readable(&b.permissions).iter())
+        .map(|f| chosen_place(f, home))
+        .collect();
+    let within = |m: &Path| reads.iter().any(|r| m.starts_with(r));
+    a.id() != b.id()
+        && (moves.iter()).any(|m| within(m) || reads.iter().any(|r| r.starts_with(m)))
+        && !moves.iter().all(|m| within(m))
+}
+
 /// a 能请求 b 实现的能力。
 fn requests(a: &LoadedApp, b: &LoadedApp) -> bool {
     a.permissions
@@ -434,6 +450,22 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
         let v = to(&starting, moves_files);
         add("它能让这些应用移动文件", &v, last);
     }
+    let pairs = |has: &dyn Fn(&LoadedApp) -> bool| -> Vec<Vec<usize>> {
+        let hit = (1..all.len()).filter(|i| has(all[*i]));
+        hit.map(|i| vec![0, i]).collect()
+    };
+    let v = pairs(&|a| feeds(a, app, home));
+    add(
+        "这些应用能把你没有选的文件移进它读的文件夹，它就读得到了",
+        &v,
+        last,
+    );
+    let v = pairs(&|b| feeds(app, b, home));
+    add(
+        "它能把别处的文件移进这些应用读的文件夹，它们就读得到了",
+        &v,
+        last,
+    );
     // 自己既不读也不发，但一头接着会读的，一头接着会发的
     let sinks: [(Is, &str); 2] = [(uses_net, "发到网上"), (uses_model, "发给模型服务")];
     for (sends, how) in sinks {
