@@ -58,3 +58,7 @@ wasmtime = { version = "=52.0.1", default-features = false, features = ["craneli
 [dev-dependencies]
 rustix = { version = "1.1.7", features = ["net"] }
 tempfile = "3.27.0"
+
+# 测试里假的 Secret Service
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "6.9.0", default-features = false, features = ["p2p", "service"] }

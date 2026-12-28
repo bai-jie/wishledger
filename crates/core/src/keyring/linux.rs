@@ -235,3 +235,197 @@ impl Keyring for SecretService {
         })
     }
 }
+
+/// 和假的服务直接连着说话，不经过真的 D-Bus，所以碰不到真的钥匙串。
+#[cfg(test)]
+mod tests {
+    use std::{
+        os::unix::net::UnixStream,
+        sync::{Arc, Mutex},
+    };
+
+    use zbus::{Guid, fdo, interface, object_server::SignalEmitter};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Fake {
+        locked: bool,
+        /// 用户怎么答复弹窗
+        refuse: bool,
+        prompts: usize,
+        item: Option<(HashMap<String, String>, Vec<u8>)>,
+    }
+
+    type Shared = Arc<Mutex<Fake>>;
+
+    fn path(p: &str) -> OwnedObjectPath {
+        p.try_into().unwrap()
+    }
+
+    fn matches(s: &Shared, want: &HashMap<String, String>) -> bool {
+        let s = s.lock().unwrap();
+        s.item.as_ref().is_some_and(|(a, _)| a == want)
+    }
+
+    struct Service(Shared);
+    #[interface(name = "org.freedesktop.Secret.Service")]
+    impl Service {
+        fn open_session(&self, kind: &str, _input: Variant<'_>) -> (OwnedVariant, OwnedObjectPath) {
+            assert_eq!(kind, "plain");
+            let empty = OwnedVariant::try_from(Variant::from("")).unwrap();
+            (empty, path("/session/1"))
+        }
+        fn read_alias(&self, name: &str) -> OwnedObjectPath {
+            assert_eq!(name, "default");
+            path("/collection")
+        }
+        fn unlock(&self, _what: Vec<OwnedObjectPath>) -> (Vec<OwnedObjectPath>, OwnedObjectPath) {
+            (vec![], path("/prompt"))
+        }
+        fn search_items(
+            &self,
+            want: HashMap<String, String>,
+        ) -> (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) {
+            let found = if matches(&self.0, &want) {
+                vec![path("/item")]
+            } else {
+                vec![]
+            };
+            (found, vec![])
+        }
+    }
+
+    struct Collection(Shared);
+    #[interface(name = "org.freedesktop.Secret.Collection")]
+    impl Collection {
+        #[zbus(property)]
+        fn locked(&self) -> bool {
+            self.0.lock().unwrap().locked
+        }
+        fn create_item(
+            &self,
+            properties: HashMap<String, OwnedVariant>,
+            secret: Secret,
+            replace: bool,
+        ) -> (OwnedObjectPath, OwnedObjectPath) {
+            assert!(replace && secret.0 == path("/session/1"));
+            let a = &properties["org.freedesktop.Secret.Item.Attributes"];
+            let a = HashMap::<String, String>::try_from(a.try_clone().unwrap()).unwrap();
+            self.0.lock().unwrap().item = Some((a, secret.2));
+            (path("/item"), path("/"))
+        }
+    }
+
+    struct Item(Shared);
+    #[interface(name = "org.freedesktop.Secret.Item")]
+    impl Item {
+        fn get_secret(&self, session: OwnedObjectPath) -> fdo::Result<(Secret,)> {
+            let s = self.0.lock().unwrap();
+            let (_, v) = s.item.as_ref().ok_or(fdo::Error::Failed("没有".into()))?;
+            Ok(((session, vec![], v.clone(), "text/plain".into()),))
+        }
+        fn delete(&self) -> OwnedObjectPath {
+            self.0.lock().unwrap().item = None;
+            path("/")
+        }
+    }
+
+    struct Prompt(Shared);
+    #[interface(name = "org.freedesktop.Secret.Prompt")]
+    impl Prompt {
+        async fn prompt(
+            &self,
+            _window: &str,
+            #[zbus(signal_emitter)] to: SignalEmitter<'_>,
+        ) -> fdo::Result<()> {
+            let refuse = {
+                let mut s = self.0.lock().unwrap();
+                s.prompts += 1;
+                s.locked = s.refuse;
+                s.refuse
+            };
+            Self::completed(&to, refuse, Variant::from("")).await?;
+            Ok(())
+        }
+        fn dismiss(&self) {}
+        #[zbus(signal)]
+        async fn completed(
+            to: &SignalEmitter<'_>,
+            dismissed: bool,
+            result: Variant<'_>,
+        ) -> zbus::Result<()>;
+    }
+
+    /// 连上一个新开的假服务，做一件事。
+    fn with<T>(s: &Shared, can_ask: bool, f: impl AsyncFnOnce(Session) -> T) -> Result<T, Trouble> {
+        let (a, b) = UnixStream::pair().unwrap();
+        let s = s.clone();
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            block_on(async {
+                let c = Builder::unix_stream(a)
+                    .server(Guid::generate())
+                    .p2p()
+                    .serve_at(SERVICE, Service(s.clone()))
+                    .serve_at("/collection", Collection(s.clone()))
+                    .serve_at("/item", Item(s.clone()))
+                    .serve_at("/prompt", Prompt(s))
+                    .build()
+                    .await
+                    .unwrap();
+                let mut all = pin!(zbus::MessageStream::from(&c));
+                // 对方断开就结束
+                while poll_fn(|cx| all.as_mut().poll_next(cx))
+                    .await
+                    .is_some_and(|m| m.is_ok())
+                {}
+                drop(stop);
+            });
+        });
+        let r = block_on(async {
+            let s = Session::open(Builder::unix_stream(b).p2p(), can_ask).await?;
+            Ok(f(s).await)
+        });
+        let _ = stopped.recv_timeout(Duration::from_secs(5));
+        r
+    }
+
+    #[test]
+    fn speaks_the_secret_service_protocol() {
+        let s = Shared::default();
+        let get = |n: &'static str| with(&s, true, async move |x| x.get(n).await).unwrap();
+        assert_eq!(get("a"), Ok(None));
+        with(&s, true, async |x| x.put("a", &[1, 0, 255]).await)
+            .unwrap()
+            .unwrap();
+        assert_eq!(get("a"), Ok(Some(vec![1, 0, 255])));
+        assert_eq!(get("b"), Ok(None));
+        with(&s, true, async |x| x.remove("a").await)
+            .unwrap()
+            .unwrap();
+        assert_eq!(get("a"), Ok(None));
+        assert_eq!(s.lock().unwrap().prompts, 0);
+    }
+
+    #[test]
+    fn asks_to_unlock_once_and_respects_a_refusal() {
+        let s = Shared::default();
+        with(&s, true, async |x| x.put("a", b"k").await)
+            .unwrap()
+            .unwrap();
+        let lock = |refuse| {
+            let mut s = s.lock().unwrap();
+            (s.locked, s.refuse) = (true, refuse);
+        };
+        let get = |can_ask| with(&s, can_ask, async |x| x.get("a").await);
+        lock(true);
+        assert_eq!(get(true), Err(locked()));
+        assert_eq!(s.lock().unwrap().prompts, 1);
+        // 没有桌面：不弹，也不等
+        assert!(matches!(get(false), Err(Trouble::Refused(m)) if m.contains("没有桌面")));
+        assert_eq!(s.lock().unwrap().prompts, 1);
+        lock(false);
+        assert_eq!(get(true), Ok(Ok(Some(b"k".to_vec()))));
+    }
+}
