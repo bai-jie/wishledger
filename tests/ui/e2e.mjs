@@ -70,11 +70,18 @@ async function find(t, root = "body", exact = true) {
   return null;
 }
 async function click(t, root, exact) {
-  const h = await until(`按钮“${t}”`, async () => {
+  // 页面正好重画时，找到的可能已经不在页面上：重新找。还在的点不了就是真的点不了
+  await until(`按钮“${t}”`, async () => {
     const h = await find(t, root, exact);
-    return h && !(await h.evaluate((e) => e.disabled)) && h;
+    if (!h || await h.evaluate((e) => e.disabled)) return false;
+    try {
+      await h.click();
+      return true;
+    } catch (e) {
+      if (await h.evaluate((e) => e.isConnected)) throw e;
+      return false;
+    }
   });
-  await h.click();
 }
 const go = async (hash) => { await page.evaluate((h) => { location.hash = h; }, hash); await sleep(300); };
 const type = async (sel, t) => {
@@ -151,8 +158,8 @@ async function fixing() {
   await click("看全文", ".material:last-child");
   await see("没有横线<b>.mp3");
   await click("发给模型，开始修");
-  await see("它多要了权限", 40000);
-  await see("旧代码通不过，新代码通过");
+  await see("比正在用的版本 1 多要了这些", 40000);
+  await see("旧代码以同样的错误失败，新代码通过");
   await click("文件名没有横线", ".changes");
   await see("运行失败：cannot read property 'trim'");
   await see("+  const names = entries.map");
@@ -178,7 +185,7 @@ async function fixing() {
   const good = JSON.parse(await cli("--json", "timeline", "--app", "songs")).data.find((e) => e.kind === "run" && !e.error).run_id;
   await go(`#/timeline?run=${good}`);
   await click("结果不对？告诉模型哪里不对");
-  await see("这里不对：");
+  await see("结果不对：");
   await click("发给模型，开始修");
   await until("提醒先写", async () => (await page.evaluate(() => document.body.innerText)).includes("先写下哪里不对"));
 }
