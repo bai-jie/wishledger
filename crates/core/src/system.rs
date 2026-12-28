@@ -30,6 +30,7 @@ use crate::{
     ledger::{NewRecord, RecordType, field},
     manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
+    news::{Notice, Waiting},
     review::trigger_text,
     runs::{RunKind, RunStart},
     sandbox::{self, Stop},
@@ -173,6 +174,19 @@ impl System {
     /// 开始处理一个转来的命令；拿着返回值期间，退出会等它。正在退出时返回 None。
     pub(crate) fn begin(&self) -> Option<crate::core::Busy> {
         self.core.begin()
+    }
+
+    pub(crate) fn listen(&self) -> std::sync::mpsc::Receiver<Notice> {
+        self.core.listeners.add()
+    }
+    pub(crate) fn waiting(&self) -> Vec<Waiting> {
+        self.core.waiting()
+    }
+    pub(crate) fn waiting_ids(&self) -> Vec<i64> {
+        self.core.waiting_ids()
+    }
+    pub(crate) fn is_closing(&self) -> bool {
+        self.core.is_closing()
     }
 
     /// 准备退出：不再接受命令，待批准的请求作废，agent 会话中止，再等其他运行和命令结束。

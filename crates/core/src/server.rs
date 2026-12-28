@@ -2,7 +2,7 @@
 //!
 //! 协议：每个连接一问一答，各一行 JSON。请求 `{"home": …, "ask": {"command": Command}}`，
 //! 回答 `{"ok": Response}` 或 `{"error": CommandError}`；请求 `"ask": "open_ui"` 则打开网页界面，
-//! 回答 `{"ui": Opening}`。
+//! 回答 `{"ui": Opening}`；`"ask": "watch"` 则一直发 `{"news": News}`，每行一条，直到一方断开。
 
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
@@ -22,11 +22,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     command::{Command, CommandError, CommandErrorCode, Response},
+    news::News,
     system::System,
     web::{Opening, Web},
 };
 
 const MAX_LINE: u64 = 32 << 20;
+/// 没有变化也隔这么久说一声。
+const STILL_HERE: Duration = Duration::from_secs(5);
+/// 这么久没有动静，就当常驻进程没有反应。
+const SILENT: Duration = Duration::from_secs(30);
 
 #[derive(Serialize, Deserialize)]
 struct Envelope {
@@ -41,6 +46,8 @@ enum Ask {
     Command(Box<Command>),
     /// 打开网页界面（没有监听就开始监听），给一个一次性的网址
     OpenUi,
+    /// 有通知、待批准的请求有变化时告诉我
+    Watch,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -48,6 +55,7 @@ enum Ask {
 enum Answer {
     Ok(Box<Response>),
     Ui(Opening),
+    News(News),
     Error(CommandError),
 }
 
@@ -178,6 +186,12 @@ fn handle(system: &Arc<System>, ui: &Ui, stream: UnixStream) -> io::Result<()> {
             )),
         },
         Ok(Envelope {
+            ask: Ask::Watch, ..
+        }) => {
+            drop(busy);
+            return send_news(system, &stream);
+        }
+        Ok(Envelope {
             ask: Ask::Command(c),
             ..
         }) => match system.execute(*c) {
@@ -185,12 +199,36 @@ fn handle(system: &Arc<System>, ui: &Ui, stream: UnixStream) -> io::Result<()> {
             Err(e) => Answer::Error(e),
         },
     };
-    let mut out = serde_json::to_vec(&answer)?;
-    out.push(b'\n');
-    (&stream).write_all(&out)
+    say(&stream, &answer)
 }
 
-fn ask(data_dir: &Path, home: &Path, ask: Ask) -> io::Result<Answer> {
+fn say(mut stream: &UnixStream, answer: &Answer) -> io::Result<()> {
+    let mut out = serde_json::to_vec(answer)?;
+    out.push(b'\n');
+    stream.write_all(&out)
+}
+
+/// 一直发到对方断开，或系统退出。
+fn send_news(system: &System, stream: &UnixStream) -> io::Result<()> {
+    let notices = system.listen();
+    let mut told: Option<(Vec<i64>, Instant)> = None;
+    while !system.is_closing() {
+        let ids = system.waiting_ids();
+        if told
+            .as_ref()
+            .is_none_or(|(old, at)| *old != ids || at.elapsed() >= STILL_HERE)
+        {
+            say(stream, &Answer::News(News::Waiting(system.waiting())))?;
+            told = Some((ids, Instant::now()));
+        }
+        if let Ok(n) = notices.recv_timeout(Duration::from_millis(300)) {
+            say(stream, &Answer::News(News::Notice(n)))?;
+        }
+    }
+    Ok(())
+}
+
+fn start(data_dir: &Path, home: &Path, ask: Ask) -> io::Result<UnixStream> {
     let mut stream = connect(&socket_path(data_dir))?;
     let mut out = serde_json::to_vec(&Envelope {
         home: home.into(),
@@ -198,6 +236,11 @@ fn ask(data_dir: &Path, home: &Path, ask: Ask) -> io::Result<Answer> {
     })?;
     out.push(b'\n');
     stream.write_all(&out)?;
+    Ok(stream)
+}
+
+fn ask(data_dir: &Path, home: &Path, ask: Ask) -> io::Result<Answer> {
+    let stream = start(data_dir, home, ask)?;
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line)?;
     if !line.ends_with('\n') {
@@ -217,8 +260,26 @@ pub fn send(
     match ask(data_dir, home, Ask::Command(Box::new(command.clone())))? {
         Answer::Ok(r) => Ok(Ok(*r)),
         Answer::Error(e) => Ok(Err(e)),
-        Answer::Ui(_) => Err(io::ErrorKind::InvalidData.into()),
+        Answer::Ui(_) | Answer::News(_) => Err(io::ErrorKind::InvalidData.into()),
     }
+}
+
+/// 听常驻进程的消息，每条交给 `tell`，直到它返回 false 或常驻进程断开。
+pub fn watch(data_dir: &Path, home: &Path, mut tell: impl FnMut(News) -> bool) -> io::Result<()> {
+    let stream = start(data_dir, home, Ask::Watch)?;
+    stream.set_read_timeout(Some(SILENT))?;
+    for line in BufReader::new(stream).lines() {
+        match serde_json::from_str(&line?)? {
+            Answer::News(n) => {
+                if !tell(n) {
+                    break;
+                }
+            }
+            Answer::Error(e) => return Err(io::Error::other(e.message)),
+            _ => return Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+    Ok(())
 }
 
 /// 让常驻进程打开网页界面。
@@ -226,6 +287,6 @@ pub fn send_open_ui(data_dir: &Path, home: &Path) -> io::Result<Opening> {
     match ask(data_dir, home, Ask::OpenUi)? {
         Answer::Ui(o) => Ok(o),
         Answer::Error(e) => Err(io::Error::other(e.message)),
-        Answer::Ok(_) => Err(io::ErrorKind::InvalidData.into()),
+        Answer::Ok(_) | Answer::News(_) => Err(io::ErrorKind::InvalidData.into()),
     }
 }

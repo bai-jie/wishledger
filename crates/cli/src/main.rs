@@ -2,6 +2,7 @@
 
 mod agent;
 mod contents;
+mod desktop;
 mod explain;
 mod fix;
 mod models;
@@ -196,6 +197,9 @@ enum Sub {
     Mcp(agent::McpArgs),
     /// 常驻：按时运行应用，并为其他命令服务
     Serve,
+    /// 桌面版运行它，不是给人用的
+    #[command(name = "__desktop", hide = true)]
+    Desktop,
 }
 
 #[derive(Subcommand)]
@@ -541,6 +545,7 @@ fn run(args: Args) -> Result<(), String> {
     let o = options(&args)?;
     let args = match args.command {
         Sub::Serve => return serve(o, None),
+        Sub::Desktop => return desktop::run(o),
         Sub::Ui { no_open } => return serve(o, Some(no_open)),
         Sub::Agent(a) => return agent::run(o, a),
         Sub::Mcp(a) => return agent::mcp(o, a),
@@ -557,7 +562,12 @@ fn run(args: Args) -> Result<(), String> {
     // 只显示名字里有它的模型
     let mut find = None;
     let command = match args.command {
-        Sub::Serve | Sub::Ui { .. } | Sub::Agent(_) | Sub::Mcp(_) | Sub::Licenses => unreachable!(),
+        Sub::Serve
+        | Sub::Ui { .. }
+        | Sub::Desktop
+        | Sub::Agent(_)
+        | Sub::Mcp(_)
+        | Sub::Licenses => unreachable!(),
         Sub::Wish(a) => return wish::run(&c, a, args.json),
         Sub::Fix(a) => return fix::run(&c, a, args.json),
         Sub::Changes { app, from, to } => Command::VersionChanges { app, from, to },

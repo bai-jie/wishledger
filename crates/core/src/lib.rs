@@ -27,6 +27,7 @@ pub mod model_hints;
 pub mod model_stream;
 pub mod models;
 mod net_error;
+pub mod news;
 pub mod os_sandbox;
 mod partial;
 pub mod process;

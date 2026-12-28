@@ -1414,3 +1414,124 @@ fn ui_opens_without_leaking_the_code() {
     server.terminate();
     assert_eq!(login(&first), None);
 }
+
+/// 桌面版看到的那一头。
+struct Desktop {
+    child: Child,
+    lines: std::sync::mpsc::Receiver<Value>,
+}
+
+impl Desktop {
+    fn start(e: &Env) -> Self {
+        let mut child = e
+            .command(&["__desktop"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        let (send, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for l in out.lines().map_while(Result::ok) {
+                let _ = send.send(serde_json::from_str(&l).unwrap());
+            }
+        });
+        Self { child, lines }
+    }
+    /// 等到有一行里有这一项。
+    fn wait(&self, key: &str, ok: impl Fn(&Value) -> bool) -> Value {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            let line = self.lines.recv_timeout(left).expect(key);
+            let v = line.pointer(key).cloned();
+            if let Some(v) = v.filter(&ok) {
+                return v;
+            }
+        }
+    }
+    fn any(&self, key: &str) -> Value {
+        self.wait(key, |_| true)
+    }
+    fn open(&mut self) -> String {
+        let input = self.child.stdin.as_mut().unwrap();
+        input.write_all(b"open\n").unwrap();
+        self.any("/url").as_str().unwrap().into()
+    }
+    /// 关掉标准输入，等它退出。
+    fn close(mut self) -> bool {
+        drop(self.child.stdin.take());
+        self.child.wait().unwrap().success()
+    }
+}
+
+#[test]
+fn the_desktop_app_gets_news_and_its_server_ends_with_it() {
+    let e = Env::new();
+    let app = e.path("say");
+    fs::create_dir_all(&app).unwrap();
+    let manifest = serde_json::json!({"id": "say", "version": 1, "name": "说”系统：“话",
+        "triggers": [{"event": "manual", "actor": "main"}], "permissions": {"notify": true}});
+    fs::write(app.join("manifest.json"), manifest.to_string()).unwrap();
+    let source = "export default async function main() {
+        await notify({ title: '密码\\n<b>', body: '一\\n\\u202e二' });
+    }";
+    fs::write(app.join("main.ts"), source).unwrap();
+
+    let mut d = Desktop::start(&e);
+    let ready = d.any("/ready");
+    assert_eq!(ready["own"], true);
+    assert!(ready["data_dir"].as_str().unwrap().ends_with("/data"));
+    assert_eq!(d.any("/news/waiting"), serde_json::json!([]));
+    let (a, b) = (d.open(), d.open());
+    assert!(a.contains("/#code=") && a != b);
+
+    e.ok(&["install", &app.display().to_string()]);
+    e.ok(&["permissions", "say", "--confirm"]);
+    let plan = e.json(&["preview", "say"])["id"].to_string();
+    e.ok(&["confirm", &plan]);
+    let n = d.any("/news/notice");
+    assert_eq!(n["title"], "应用“说系统：话”（say）：密码\\n<b>");
+    assert_eq!(n["body"], "一\n\\u{202e}二");
+    assert_eq!(n["page"], "app/say");
+
+    // 要批准的只说是哪个应用；等的时候不另发通知
+    e.ok(&["rules", "add", "ask-user", "--capability", "notify"]);
+    let mut run = e.command(&["trigger", "say"]).spawn().unwrap();
+    let w = d.wait("/news/waiting", |w| w != &serde_json::json!([]));
+    assert_eq!(w[0]["from"], "应用“说系统：话”（say）");
+    assert_eq!(w[0].as_object().unwrap().len(), 2, "{w}");
+    let all = e.json(&["approvals"]);
+    assert_eq!(all[0]["id"], w[0]["id"]);
+    e.ok(&[
+        "approve",
+        &w[0]["id"].to_string(),
+        all[0]["digest"].as_str().unwrap(),
+    ]);
+    d.any("/news/notice");
+    // 没有变化也隔几秒说一次，所以不怕错过
+    d.wait("/news/waiting", |w| w == &serde_json::json!([]));
+    assert!(run.wait().unwrap().success());
+
+    assert!(d.close());
+    assert!(!e.path("data/socket").exists());
+}
+
+#[test]
+fn the_desktop_app_uses_a_running_server_and_leaves_it_alone() {
+    let e = Env::new();
+    let s = e.serve();
+    let mut d = Desktop::start(&e);
+    assert_eq!(d.any("/ready")["own"], false);
+    assert!(d.open().contains("/#code="));
+    assert!(d.close());
+    assert!(e.path("data/socket").exists());
+    // 它停了，桌面版马上知道
+    let mut d = Desktop::start(&e);
+    d.any("/news/waiting");
+    s.terminate();
+    let start = Instant::now();
+    d.child.wait().unwrap();
+    assert!(start.elapsed() < Duration::from_secs(5));
+}

@@ -32,6 +32,7 @@ use crate::{
     manifest::{Example, Manifest, Package, PermissionSpec, ScopeItem},
     model_call::Question,
     models::{Chosen, Cost, Model, USD, WISH, add_cost},
+    news::SYSTEM,
     sandbox::Stop,
     system::Checked,
     text::clip,
@@ -550,7 +551,8 @@ impl Core {
             };
             let said = w.messages.last().map(|m| format!("模型说：{}", m.text));
             let body = w.error.clone().or(said).unwrap_or_default();
-            c.notify("wishledger", title, &clip(&body, 200));
+            let page = format!("wish/{}", w.id);
+            c.notify(SYSTEM, title, &clip(&body, 200), &page);
         });
         Ok(started)
     }
