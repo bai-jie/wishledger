@@ -107,7 +107,8 @@
         "reply": {
           "ok": {
             "content": "周五前交报告",
-            "total_lines": 1
+            "total_lines": 1,
+            "encoding": "utf-8"
           }
         }
       },
@@ -119,7 +120,8 @@
         "reply": {
           "ok": {
             "content": "选了白色的漆",
-            "total_lines": 1
+            "total_lines": 1,
+            "encoding": "gbk"
           }
         }
       },

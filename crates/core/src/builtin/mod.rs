@@ -4,6 +4,7 @@
 pub mod changes;
 pub mod cmd;
 pub mod edit;
+pub mod encoding;
 pub mod event;
 pub mod fs;
 pub mod llm;
@@ -17,7 +18,7 @@ pub mod time;
 
 use std::{
     collections::HashMap,
-    sync::{Mutex, atomic::AtomicU64},
+    sync::{Mutex, OnceLock, atomic::AtomicU64},
     time::Duration,
 };
 
@@ -39,6 +40,12 @@ pub(crate) fn brief(v: &Value) -> String {
 #[derive(Default)]
 pub struct Overlay(pub Mutex<HashMap<(String, String), Value>>);
 
+/// 应用读到的原文件：转成 UTF-8、取出几行之前的。
+pub struct FileRead {
+    pub size: u64,
+    pub sha256: String,
+}
+
 /// 内置 actor 处理一个请求时能用到的东西。
 pub struct Cx<'a> {
     pub core: &'a Core,
@@ -58,6 +65,8 @@ pub struct Cx<'a> {
     pub model_time: Duration,
     /// 这次运行读到的文件内容有多少字节
     pub file_bytes: &'a AtomicU64,
+    /// 应用读了哪个文件，由 `fs.read` 填，记账时用
+    pub read: &'a OnceLock<FileRead>,
     /// 由 agent 发出时有值
     pub session: Option<&'a Session>,
     /// 执行中才知道撤销需要什么时，再记一条“开始”；以最后一条为准

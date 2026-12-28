@@ -52,7 +52,7 @@ declare namespace fs {
     /** 新建的目录 */
     created_dirs: string[];
   }>;
-  /** 读取 UTF-8 文本文件，最大 1 MB。权限：目录。 */
+  /** 读取文本文件，最大 1 MB。权限：目录。 */
   function read(args: {
     /** 文件，绝对路径或以 `~/` 开头 */
     path: string;
@@ -60,11 +60,15 @@ declare namespace fs {
     first_line?: number | null;
     /** 最多读几行；不写时应用读到底，agent 读 2000 行 */
     lines?: number | null;
+    /** 文件的编码。一般不写，自动认；知道是哪种、自动又认不准时才写。`gbk` 含 GB2312、GB18030。只有应用能写 */
+    encoding?: "utf-8" | "utf-16le" | "utf-16be" | "gbk" | "big5" | "shift_jis" | "euc-jp" | "euc-kr" | "windows-1251" | "windows-1252" | null;
   }, options?: RequestOptions): Promise<{
-    /** 内容（账本里只记校验和） */
+    /** 内容，已转成 UTF-8（账本里只记校验和） */
     content: string;
     /** 文件共有几行 */
     total_lines: number;
+    /** 按什么编码读的 */
+    encoding: "utf-8" | "utf-16le" | "utf-16be" | "gbk" | "big5" | "shift_jis" | "euc-jp" | "euc-kr" | "windows-1251" | "windows-1252";
   }>;
 }
 

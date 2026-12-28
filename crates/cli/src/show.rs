@@ -8,6 +8,7 @@ use wishledger_core::{
     approver::{ASK_LLM, Answer, Asked, Outcome, Rule},
     asking::PendingApproval,
     builtin::time::local,
+    capability::TextEncoding,
     command::*,
     examples::ExampleResult,
     llm::LlmUse,
@@ -324,6 +325,15 @@ fn effects(o: &Operation) -> String {
     }
     if let Some(s) = r["stopped"].as_str() {
         let _ = write!(out, "\n        被中止：{}", esc(s));
+    }
+    // 读到的文件内容不记，这里只有大小和校验和
+    if o.capability == "fs.read" {
+        if let Ok(e) = serde_json::from_value::<TextEncoding>(r["encoding"].clone()) {
+            let _ = write!(out, "\n        编码 {}", e.title());
+        }
+        if let Some(s) = r["content"].as_str() {
+            let _ = write!(out, "\n        内容{}", esc(s));
+        }
     }
     for c in r["changes"].as_array().into_iter().flatten().take(50) {
         let kind = match c["change"].as_str() {

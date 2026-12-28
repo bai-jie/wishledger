@@ -223,7 +223,7 @@ fn content(b: Vec<u8>) -> Content {
     }
 }
 
-fn bytes(c: &Content) -> Option<Vec<u8>> {
+pub(super) fn bytes(c: &Content) -> Option<Vec<u8>> {
     match c {
         Content::Text(s) => Some(s.clone().into_bytes()),
         Content::Hex(h) => unhex(h),

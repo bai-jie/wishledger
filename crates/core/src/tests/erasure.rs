@@ -357,6 +357,12 @@ impl World {
         fs::write(dir.join(&hidden), mark("req-secret")).unwrap();
         fs::write(dir.join(format!("{}.pdf", mark("req-listed"))), "x").unwrap();
         fs::write(dir.join("b.txt"), mark("req-content")).unwrap();
+        // 转过编码的也一样不记
+        let old = format!(
+            "{}：今天去银行交了水电费，明天给妈妈打电话。",
+            mark("req-gbk")
+        );
+        fs::write(dir.join("c.txt"), encoding_rs::GBK.encode(&old).0).unwrap();
         let folder = json!({"title": "文件夹", "type": "folder", "required": true});
         let provides = |c: &str| json!({c: {"actor": "main", "description": "测试", "request": {}, "reply": {}}});
         let body = "const { folder } = context.settings;
@@ -735,7 +741,7 @@ fn nothing_is_left_after_deleting_everything() {
         assert!(before.contains_key(place), "没有放进 {place}");
     }
     // 读到的内容从来不记
-    for place in ["req-content", "req-secret"] {
+    for place in ["req-content", "req-gbk", "req-secret"] {
         assert!(!before.contains_key(place), "记下了 {place}");
     }
     let r = w.e.delete(all());

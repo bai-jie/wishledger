@@ -8,6 +8,7 @@ use serde_json::Value;
 use std::{collections::HashMap, sync::OnceLock};
 
 use crate::{
+    builtin::FileRead,
     models::Cost,
     types::{ErrorCode, RequestError, RequestResult},
 };
@@ -101,6 +102,31 @@ pub enum ChangeKind {
     Deleted,
 }
 
+/// 文本文件的编码。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum TextEncoding {
+    #[serde(rename = "utf-8")]
+    Utf8,
+    #[serde(rename = "utf-16le")]
+    Utf16le,
+    #[serde(rename = "utf-16be")]
+    Utf16be,
+    #[serde(rename = "gbk")]
+    Gbk,
+    #[serde(rename = "big5")]
+    Big5,
+    #[serde(rename = "shift_jis")]
+    ShiftJis,
+    #[serde(rename = "euc-jp")]
+    EucJp,
+    #[serde(rename = "euc-kr")]
+    EucKr,
+    #[serde(rename = "windows-1251")]
+    Windows1251,
+    #[serde(rename = "windows-1252")]
+    Windows1252,
+}
+
 types! {
     NoArgs {}
     NoReply {}
@@ -147,12 +173,17 @@ types! {
         /// 最多读几行；不写时应用读到底，agent 读 2000 行
         #[serde(default)]
         lines: Option<u32>,
+        /// 文件的编码。一般不写，自动认；知道是哪种、自动又认不准时才写。`gbk` 含 GB2312、GB18030。只有应用能写
+        #[serde(default)]
+        encoding: Option<TextEncoding>,
     }
     FsReadReply {
-        /// 内容（账本里只记校验和）
+        /// 内容，已转成 UTF-8（账本里只记校验和）
         content: String,
         /// 文件共有几行
         total_lines: u32,
+        /// 按什么编码读的
+        encoding: TextEncoding,
     }
     FsWriteArgs {
         /// 文件；不存在就新建，连同上级目录
@@ -361,11 +392,20 @@ pub struct FsRestoreReply {
 }
 
 /// 读到的文件内容不进账本，只留大小和校验和。
-pub fn shorten_for_ledger(capability: &str, reply: &mut Value) {
+/// `read`：应用读的原文件；应用拿到的可能转过编码、只有几行，要核对得按原文件算。
+pub fn shorten_for_ledger(capability: &str, reply: &mut Value, read: Option<&FileRead>) {
     if capability == "fs.read"
         && let Some(Value::String(s)) = reply.pointer_mut("/ok/content")
     {
-        shorten(s);
+        match read {
+            Some(f) => {
+                *s = format!(
+                    "（原文件 {} 字节，没有记入账本，sha256 {}）",
+                    f.size, f.sha256
+                );
+            }
+            None => shorten(s),
+        }
     }
 }
 
@@ -424,7 +464,7 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
     CapabilitySpec {
         name: "fs.read",
         actor: "fs/main",
-        description: "读取 UTF-8 文本文件，最大 1 MB",
+        description: "读取文本文件，最大 1 MB",
         effect: Effect::ReadOnly,
         undoable: false,
         scope: ScopeKind::Folders,

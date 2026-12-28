@@ -3,7 +3,7 @@
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicU32, AtomicU64},
         mpsc::{Receiver, Sender, channel},
     },
@@ -567,6 +567,7 @@ impl Core {
             cancelled: &|| None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            read: &OnceLock::new(),
             session: None,
             record_data: &|_| Ok(()),
         };
