@@ -101,7 +101,7 @@ pub struct RunDone {
     pub waited: Duration,
 }
 
-fn end_record(id: i64, result: &Result<Value, Stopped>, logs: String) -> NewRecord {
+pub(crate) fn end_record(id: i64, result: &Result<Value, Stopped>, logs: String) -> NewRecord {
     let mut body = match result {
         Ok(v) => json!({"status": RunStatus::Succeeded, "result": v}),
         // 填得不对不算运行失败；`stopped_by` 在删除内容后留下，仍看得出来

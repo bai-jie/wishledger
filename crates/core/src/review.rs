@@ -39,7 +39,7 @@ pub struct PermissionReview {
     pub digest: String,
     /// false：和正在用的版本相同，或已经确认过
     pub needs_confirmation: bool,
-    /// 只有界面的应用才有：标识这份权限连同版本和设置，同意并启用时要带上
+    /// 只有界面的应用才有：标识这份权限连同版本、代码和设置，同意并启用时要带上
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub one_step: Option<String>,
 }
@@ -629,7 +629,14 @@ impl Core {
             version: config.version,
             needs_confirmation: !same && confirmed != Some(digest.as_str()),
             missing_settings: missing,
-            one_step: (a.manifest.one_step()).then(|| hash(&json!([digest, config]))),
+            one_step: match a.manifest.one_step() {
+                true => {
+                    let package = self.package_hash(app, config.version);
+                    let package = package.map_err(|e| e.to_string())?;
+                    Some(hash(&json!([digest, config, package])))
+                }
+                false => None,
+            },
             risks,
             permissions,
             triggers,

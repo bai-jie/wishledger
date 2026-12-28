@@ -464,12 +464,16 @@ impl Core {
 
     /// 一步启用时同意了什么。
     fn agreed(&self, start: &Record) -> String {
-        let agreed = self.store.resolve(start, "/agreed").unwrap_or_default();
+        let out = "你看过权限和打开时的样子，同意并启用了它";
+        let agreed = match self.store.resolve(start, "/agreed") {
+            Ok(v) => v,
+            Err(e) => return format!("{out}。同意了哪些权限：{}", e.message),
+        };
         let lines = |k: &str| {
             let v = agreed[k].as_array().into_iter().flatten();
             v.filter_map(Value::as_str).collect::<Vec<_>>().join("；")
         };
-        let mut out = "你看过权限和打开时的样子，同意并启用了它".to_string();
+        let mut out = out.to_string();
         for (what, k) in [("权限", "permissions"), ("要留意的", "risks")] {
             let v = lines(k);
             if !v.is_empty() {

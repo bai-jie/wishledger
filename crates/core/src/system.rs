@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
 use crate::{
@@ -25,14 +25,14 @@ use crate::{
     capability::{self, FsRestoreReply, ManualEvent, to_value},
     checker, codegen,
     command::*,
-    core::{AppRow, Core, LoadedApp, Pending, SystemOptions, json_column},
+    core::{AppRow, Core, LoadedApp, Pending, SystemOptions, json_column, package_hash},
     examples::{ExampleResult, Tried, run_examples},
-    ledger::{NewRecord, RecordType, field},
+    ledger::{DbResult, NewRecord, RecordType, append, field},
     manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
     review::trigger_text,
-    runs::{RunKind, RunStart},
-    sandbox::{self, Stop, Stopped, StoppedBy},
+    runs::{RunKind, RunStart, end_record},
+    sandbox::{self, Stop},
     secrets::HIDDEN,
     text::clip,
     timeline::{Operation, OperationStatus, RunDetail},
@@ -932,6 +932,10 @@ impl Core {
             Ok((review, pending.config))
         };
         let (_, config) = looked(self)?;
+        let seen_now = Seen {
+            stops,
+            package: self.package_hash(app, config.version)?,
+        };
         let loaded = self.load(app, &config).map_err(invalid)?;
         if self.lacks_model(&loaded.manifest)? {
             return Err(not_ready("它要用模型，请先添加一个模型"));
@@ -945,15 +949,20 @@ impl Core {
         let (review, _) = looked(self)?;
         let mut body = Self::start_body(&loaded, RunKind::Enable);
         body["agreed"] = json!({"permissions": review.permissions, "risks": review.risks});
-        let run_id = self.append(NewRecord::new(RecordType::RunStart, body).parent(parent))?;
-        self.activate(app, &loaded, Some(stops))?;
-        if !(self.load_enabled(app)).is_some_and(|a| a.config == config) {
-            let why = "启用之前它被停用，或又换了版本、改了设置，没有启用";
-            let e = Stopped::new(StoppedBy::Disabled, why);
-            self.end_run(run_id, &Err(e), String::new())?;
-            return Err(err(CommandErrorCode::Stale, format!("{why}，请重新看")));
-        }
-        self.end_run(run_id, &Ok(Value::Null), String::new())?;
+        let start = NewRecord::new(RecordType::RunStart, body).parent(parent);
+        let now = self.now();
+        // 换上和记账是一件事：中途退出，要么都有，要么都没有
+        let run = self.activate(app, &loaded, Some(&seen_now), |tx| {
+            let id = append(tx, now, start)?;
+            append(tx, now, end_record(id, &Ok(Value::Null), String::new()))?;
+            self.fault_point("enabling");
+            Ok(id)
+        })?;
+        self.fault_point("enabled");
+        let run_id = run.ok_or(err(
+            CommandErrorCode::Stale,
+            "启用之前它被停用，或又换了版本、改了设置，没有启用，请重新看",
+        ))?;
         Ok(ExecutionResult {
             run_id,
             done: vec![],
@@ -1077,6 +1086,7 @@ impl Core {
         // 在看应用状态之前记下，执行中途停用就不再继续
         let stops = self.stops(&plan.app);
         let (loaded, enables) = self.ready(&plan.app)?;
+        let package = self.package_hash(&plan.app, plan.config.version)?;
         if loaded.config != plan.config || enables != plan.enables {
             return Err(err(
                 CommandErrorCode::Stale,
@@ -1128,11 +1138,13 @@ impl Core {
         self.end_run(run_id, &Ok(Value::Null), String::new())?;
         self.store
             .tx(|tx| tx.execute("UPDATE plans SET status = 'done' WHERE id = ?1", [id]))?;
-        if enables {
-            self.activate(&plan.app, &loaded, Some(stops))?;
-        }
-        // 执行时又换了版本、改了设置的，新的没有启用
-        result.enabled = (self.load_enabled(&plan.app)).is_some_and(|a| a.config == plan.config);
+        // 执行时又停用、换了版本、改了设置的，新的没有启用
+        result.enabled = if enables {
+            let seen = Seen { stops, package };
+            (self.activate(&plan.app, &loaded, Some(&seen), |_| Ok(()))?).is_some()
+        } else {
+            self.is_enabled(&plan.app)
+        };
         Ok(result)
     }
 
@@ -1158,13 +1170,22 @@ impl Core {
         self.execute_item(run_id, &app, item, stops)
     }
 
-    /// 待启用的配置成为正在用的。`stops`：和记下的不同说明期间被停用过，就不启用。
-    fn activate(&self, app: &str, loaded: &LoadedApp, stops: Option<u64>) -> CommandResult<()> {
-        self.update_app(app, |tx, a| {
-            // 用户看过的：期间停用了，或又换了版本、改了设置，就不启用
-            let same = a.pending.as_ref().map(|p| &p.config) == Some(&loaded.config);
-            if stops.is_some_and(|s| s != self.stops(app) || !same) {
-                return Ok(());
+    /// 待启用的配置成为正在用的，在同一个事务里做 `then`。
+    /// `seen`：和用户看过的不同就不启用，返回 None。
+    fn activate<T>(
+        &self,
+        app: &str,
+        loaded: &LoadedApp,
+        seen: Option<&Seen>,
+        then: impl FnOnce(&Transaction) -> DbResult<T>,
+    ) -> CommandResult<Option<T>> {
+        Ok(self.update_app(app, |tx, a| {
+            if let Some(seen) = seen
+                && (seen.stops != self.stops(app)
+                    || a.pending.as_ref().map(|p| &p.config) != Some(&loaded.config)
+                    || seen.package != package_hash(tx, app, loaded.config.version)?)
+            {
+                return Ok(None);
             }
             let was_running = a.enabled && a.paused.is_none();
             a.active = Some(loaded.config.clone());
@@ -1178,9 +1199,9 @@ impl Core {
                 "INSERT OR IGNORE INTO used_versions(app, version) VALUES(?1, ?2)",
                 params![app, loaded.config.version],
             )?;
-            self.reset_timers(tx, app, &loaded.manifest.triggers, was_running)
-        })?;
-        Ok(())
+            self.reset_timers(tx, app, &loaded.manifest.triggers, was_running)?;
+            then(tx).map(Some)
+        })?)
     }
 
     fn discard(&self, app: &str, version: Option<u32>) -> CommandResult<()> {
@@ -1795,7 +1816,8 @@ impl Core {
         })?;
         if used && !review.needs_confirmation && review.missing_settings.is_empty() && a.enabled {
             let loaded = self.load(app, &config).map_err(invalid)?;
-            return self.activate(app, &loaded, None);
+            self.activate(app, &loaded, None, |_| Ok(()))?;
+            return Ok(());
         }
         self.update_app(app, |_, a| {
             a.pending = Some(Pending {
@@ -1868,6 +1890,14 @@ impl Core {
         }
         Ok(out)
     }
+}
+
+/// 用户看过、同意启用时记下的；之后变了就不启用。
+struct Seen {
+    /// 被停用过几次
+    stops: u64,
+    /// 应用包
+    package: Option<String>,
 }
 
 fn together() -> CommandError {

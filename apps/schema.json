@@ -5320,7 +5320,7 @@
                     "type": "boolean"
                   },
                   "one_step": {
-                    "description": "只有界面的应用才有：标识这份权限连同版本和设置，同意并启用时要带上",
+                    "description": "只有界面的应用才有：标识这份权限连同版本、代码和设置，同意并启用时要带上",
                     "type": [
                       "string",
                       "null"
@@ -5423,7 +5423,7 @@
                 "type": "boolean"
               },
               "one_step": {
-                "description": "只有界面的应用才有：标识这份权限连同版本和设置，同意并启用时要带上",
+                "description": "只有界面的应用才有：标识这份权限连同版本、代码和设置，同意并启用时要带上",
                 "type": [
                   "string",
                   "null"

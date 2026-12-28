@@ -1381,6 +1381,14 @@ fn crash_child() {
             .unwrap();
         *s.core().fault.lock().unwrap() = Some("after_undo");
         let _ = s.execute(Command::UndoRun { run });
+    } else if let Some(point) = ["enabling", "enabled"].into_iter().find(|x| *x == point) {
+        let c = Command::Permissions { app: app.clone() };
+        let Ok(Response::Permissions(r)) = s.execute(c) else {
+            panic!()
+        };
+        let seen = r.one_step.unwrap();
+        *s.core().fault.lock().unwrap() = Some(point);
+        let _ = s.execute(Command::AgreeAndEnable { app, seen });
     } else {
         *s.core().fault.lock().unwrap() = Some(if point == "after_execute" {
             "after_execute"

@@ -258,6 +258,66 @@ fn updates_and_rollbacks_are_seen_too() {
     act_on(&e, "notes", 1, "go", Value::Null, json!({})).unwrap();
 }
 
+/// 换上新版本和记账是一件事：中途退出，要么都有，要么都没有。
+#[test]
+fn a_crash_leaves_no_half_enabled_app() {
+    for (point, on) in [("enabled", true), ("enabling", false)] {
+        let root = tempfile::tempdir().unwrap();
+        let e = Env::with(|o| *o = options(root.path()));
+        e.install(ui_package("notes", json!({"state": true}), NOTES));
+        drop(e);
+        crash(root.path(), point);
+        let e = reopened(root.path());
+        assert_eq!(e.app("notes").active.is_some(), on, "{point}");
+        let t = e.timeline();
+        assert_eq!(t.len(), usize::from(on), "{point}：{t:?}");
+        assert!(t.iter().all(|x| x.error.is_none()), "{point}：{t:?}");
+    }
+}
+
+/// 应用可能换过：版本号、权限都一样，代码不一样，看过的不算。
+#[test]
+fn different_code_with_the_same_version_is_seen_again() {
+    let e = Env::new();
+    e.install(ui_package("notes", json!({"state": true}), NOTES));
+    let old = seen(&e, "notes");
+    assert_eq!(seen(&e, "notes"), old);
+    let forget = |tx: &rusqlite::Transaction| {
+        tx.execute("DELETE FROM apps WHERE app = 'notes'", [])?;
+        tx.execute("DELETE FROM versions WHERE app = 'notes'", [])
+    };
+    e.sys().core().store.tx(forget).unwrap();
+    e.install(ui_package("notes", json!({"state": true}), VIEW));
+    let x = e.agree("notes", &old).unwrap_err();
+    assert_eq!(x.code, CommandErrorCode::Stale);
+    not_enabled(&e, "notes");
+    e.finish_pending("notes");
+    assert!(see(&e, "notes").unwrap().view.text().contains("你好"));
+}
+
+/// 同意了什么是依据：再长也不随大块内容清理；用户自己删除的说明已删除。
+#[test]
+fn what_was_agreed_is_kept() {
+    let e = Env::new();
+    let sites: Vec<_> = (0..50)
+        .map(|i| format!("site-{i}.{0}.{0}.example.com", "a".repeat(60)))
+        .collect();
+    e.install(ui_package("notes", json!({"net.get": sites}), VIEW));
+    let run = e.agree("notes", &seen(&e, "notes")).unwrap().run_id;
+    e.clock.fetch_add(400 * 86_400_000, Ordering::SeqCst);
+    e.sys().core().purge().unwrap();
+    let cause = || match e.run(Command::Run { run }) {
+        Response::Run(d) => d.cause,
+        r => panic!("{r:?}"),
+    };
+    assert!(cause().contains("site-49.aaa"), "{}", cause());
+    e.run(Command::DeleteContents {
+        what: crate::contents::ContentScope::Run(run),
+    });
+    assert!(!cause().contains("site-"), "{}", cause());
+    assert!(cause().contains("已由你删除"), "{}", cause());
+}
+
 /// 自带的样例里只有界面的，和会自己运行的。
 #[test]
 fn samples_take_the_right_way() {

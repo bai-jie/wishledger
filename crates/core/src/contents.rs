@@ -1269,6 +1269,8 @@ pub(crate) fn keeps(kind: &str, b: &Value, llm: bool) -> Vec<&'static str> {
     let also: &[&str] = match kind {
         "decision" => ASKED,
         "reply" if llm => LLM_USED,
+        // 用户同意了什么是依据，不随大块内容清理；用户删除内容时照样删
+        "run_start" => &["/agreed"],
         _ => &[],
     };
     // 这些位置上也可能是随便写的文字；这么长的不会是名字，照内容处理
