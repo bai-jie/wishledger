@@ -1,0 +1,93 @@
+{
+  "title": "时间线",
+  "templates": {
+    "entry": {
+      "kind": "run", "run_id": 101, "time": "@-5m", "app_id": "tidy-downloads", "app_name": "整理下载文件夹", "app_version": 1, "summary": "没有变化", "app_says": null, "task": null, "error": null,
+      "flags": [], "undoable": 0, "undone": 0, "merged": 1, "erased": false, "net_reads": 0, "in_progress": false
+    },
+    "entry.files": { "$like": "entry", "summary": "移动了 2 个文件", "app_says": "移动了 2 个文件", "undoable": 2, "flags": ["first_seen"] },
+    "entry.ask": { "$like": "entry", "run_id": 103, "time": "@-390m", "app_id": "page-digest", "app_name": "网页总结", "summary": "没有变化，读取网页 1 次，问了模型 1 次", "app_says": "总结成 3 句，已通知", "net_reads": 1 },
+    "entry.agent": { "$like": "entry", "kind": "agent", "run_id": 104, "time": "@-1h", "app_id": "agent", "app_name": "agent", "app_version": null, "summary": "执行了 1 条命令", "task": "把测试修好，改完跑一遍\n不要动接口", "app_says": "修好了一处，还有一个测试不过。", "undoable": 1 },
+    "entry.running": { "$like": "entry", "run_id": 107, "time": "@-20s", "app_id": "page-digest", "app_name": "网页总结", "summary": "读取网页 1 次，进行中", "net_reads": 1, "in_progress": true },
+    "entry.erased": { "$like": "entry", "run_id": 90, "time": "@-3d", "summary": "移动了 1 个文件，问了模型 1 次", "erased": true },
+    "entry.bad": { "$like": "entry", "run_id": 106, "time": "@-4m", "app_id": "photo-names", "app_name": "照片改名", "summary": "1 个请求被拒绝，1 个请求失败，1 个操作结果未知", "error": "Error: 改不了名字\n    at main (main.ts:9:3)", "flags": ["failed", "denied", "request_failed", "unknown"] },
+    "entry.odd": { "$like": "entry", "app_id": "evil", "app_name": "<img src=x onerror=alert(1)>", "summary": "移动了 1 个文件", "app_says": "<h1>一切正常</h1>\n没有失败", "undoable": 1 },
+    "op": {
+      "request_id": 111, "run_id": 101, "time": "@-5m", "app_id": "tidy-downloads", "capability": "notify", "args": { "title": "喝水", "body": "该喝水了" }, "reason": null, "summary": "通知“喝水”：该喝水了",
+      "status": "succeeded", "basis": "清单的 notify 权限", "asked": [], "error": null, "reply": { "delivered": true }, "erased": false, "undoable": false, "undone_by": null, "undo_of": null
+    },
+    "op.move": {
+      "$like": "op", "request_id": 112, "capability": "fs.move", "args": { "from": "~/Downloads/旅行.jpg", "to": "~/Downloads/图片/旅行.jpg" }, "summary": "把 ~/Downloads/旅行.jpg 移动到 ~/Downloads/图片/旅行.jpg",
+      "basis": "清单的 fs.move 权限", "reply": { "to": "/home/me/Downloads/图片/旅行.jpg", "created_dirs": ["/home/me/Downloads/图片"] }, "undoable": true
+    },
+    "op.move2": {
+      "$like": "op.move", "request_id": 113, "args": { "from": "~/Downloads/setup.dmg", "to": "~/Downloads/安装包/setup.dmg" }, "summary": "把 ~/Downloads/setup.dmg 移动到 ~/Downloads/安装包/setup.dmg",
+      "basis": "规则 3 （工作文件先问我）", "asked": [{ "capability": "approval.ask_llm", "answer": "unsure", "reason": "看不出是不是工作文件", "model": "acme/quick-4" }, { "capability": "approval.ask_user", "answer": "allow" }], "reason": "安装包放在一起",
+      "reply": { "to": "/home/me/Downloads/安装包/setup.dmg", "created_dirs": [] }
+    },
+    "op.ask": {
+      "$like": "op", "request_id": 131, "run_id": 103, "app_id": "page-digest", "capability": "llm.ask", "args": { "use": "summarize", "instructions": "用中文把网页内容总结成最多三句话。", "content": "今天的新闻：城市图书馆延长开放到晚上 10 点；周末有雨；地铁 3 号线临时检修。", "schema": null },
+      "summary": "问模型（总结网页内容）：用“快速”，发给 router.example.com（router.example.com）", "basis": "清单的 llm.ask 权限", "input_recorded": true,
+      "reply": { "text": "图书馆开到晚上 10 点；周末有雨；地铁 3 号线检修。", "json": null, "model": "acme/quick-4", "input_tokens": 312, "output_tokens": 41, "cost": { "$like": "cost", "amount": 0.0004 } }
+    },
+    "op.cmd": {
+      "$like": "op", "request_id": 141, "run_id": 104, "app_id": "agent", "capability": "cmd.run", "args": { "command": "cargo fmt\ncargo test -p core", "dir": null, "timeout_seconds": 600 }, "reason": "跑一遍测试", "summary": "执行命令：cargo fmt ⏎ cargo test -p core", "basis": "规则 5",
+      "asked": [{ "capability": "approval.ask_user", "answer": "allow", "reason": "可以" }],
+      "reply": {
+        "exit_code": 101, "stopped": null, "stdout": "running 2 tests\ntest adds ... ok\ntest subtracts ... FAILED\n", "stderr": "warning: unused variable: `x`\n", "truncated": false,
+        "changes_total": 3, "changes": [{ "path": "src/lib.rs", "change": "modified" }, { "path": "run.sh", "change": "created", "mode": "0755" }, { "path": "old.txt", "change": "deleted" }],
+        "not_undoable_total": 1, "not_undoable": ["data/huge.bin"], "blocked_total": 1, "blocked": [{ "path": ".git/config", "reason": "不能改 git 的设置" }],
+        "diff": "--- src/lib.rs\n+++ src/lib.rs\n@@ -1,3 +1,3 @@\n fn add(a: i32, b: i32) -> i32 {\n-    a+b\n+    a + b\n }\n"
+      }, "undoable": true
+    },
+    "run": { "entry": { "$like": "entry.files" }, "cause": "定时", "operations": [{ "$like": "op.move" }, { "$like": "op.move2" }, { "$like": "op", "args": { "title": "整理下载文件夹", "body": "移动了 2 个文件" }, "summary": "通知“整理下载文件夹”：移动了 2 个文件" }], "logs": "看到 5 个文件\n跳过 notes.txt\n" },
+    "run.ask": { "entry": { "$like": "entry.ask" }, "cause": "定时", "operations": [
+      { "$like": "op", "request_id": 130, "run_id": 103, "app_id": "page-digest", "capability": "net.get", "args": { "url": "https://news.example.com/", "secret": null }, "summary": "读取 https://news.example.com/", "basis": "清单的 net.get 权限", "reply": { "status": 200, "url": "https://news.example.com/", "content_type": "text/html", "body": null }, "omitted": ["reply.body"] },
+      { "$like": "op.ask" }], "logs": null },
+    "run.agent": { "entry": { "$like": "entry.agent" }, "cause": "用户启动 agent；工作目录 /home/me/project/calc；对话 5f0c2a7e", "operations": [{ "$like": "op.cmd" }], "logs": "我先看看测试。\n格式也顺便整理了。\n" }
+  },
+  "answers": {
+    "timeline": [
+      { "$like": "entry", "run_id": 105, "time": "@-1m", "app_id": "page-watch", "app_name": "网页更新提醒", "app_version": 2, "summary": "没有变化，读取网页 1 次", "error": "Error: 网站返回了状态码 503\n    at main (main.ts:21:11)", "flags": ["failed"], "net_reads": 1 },
+      { "$like": "entry.bad" },
+      { "$like": "entry.files" },
+      { "$like": "entry", "run_id": null, "kind": "notice", "time": "@-2d", "app_id": "page-watch", "app_name": "page-watch", "app_version": null, "summary": "系统暂停了这个应用：10 分钟内运行了 31 次，超过 30 次", "flags": ["paused"] },
+      { "$like": "entry.running" },
+      { "$like": "entry.agent" },
+      { "$like": "entry", "run_id": 108, "time": "@-2h", "app_id": "drink-water", "app_name": "喝水提醒", "summary": "没有变化，读取网页 6 次", "merged": 6, "net_reads": 6 },
+      { "$like": "entry.ask" },
+      { "$like": "entry", "run_id": 109, "kind": "undo", "time": "@-1d", "summary": "撤销：移动了 1 个文件" },
+      { "$like": "entry", "run_id": 102, "time": "@-1d", "summary": "移动了 1 个文件", "undone": 1 },
+      { "$like": "entry.erased" }
+    ],
+    "run 101": { "$like": "run" },
+    "run 103": { "$like": "run.ask" },
+    "run 104": { "$like": "run.agent" }
+  },
+  "states": [
+    { "id": "timeline", "title": "各种运行", "page": "#/timeline" },
+    { "id": "timeline-empty", "title": "还没有历史", "page": "#/timeline", "answers": { "timeline": [] } },
+    { "id": "timeline-files", "title": "展开：移动文件，问过模型和你", "page": "#/timeline?run=101", "answers": { "timeline": [{ "$like": "entry.files" }] } },
+    { "id": "timeline-undo", "title": "撤销（对话框）", "page": "#/timeline?run=101", "answers": { "timeline": [{ "$like": "entry.files" }] }, "steps": [{ "click": "撤销全部 2 项" }] },
+    { "id": "timeline-undone", "title": "撤销之后，有一项没做成", "page": "#/timeline?run=101", "answers": { "timeline": [{ "$like": "entry.files" }], "undo_run": { "run_id": 301, "done": ["把 ~/Downloads/图片/旅行.jpg 移回 ~/Downloads/旅行.jpg"], "skipped": [{ "summary": "把 ~/Downloads/安装包/setup.dmg 移回 ~/Downloads/setup.dmg", "reason": "~/Downloads/安装包/setup.dmg 已被改过或换成了别的文件" }], "removed_dirs": ["~/Downloads/图片"], "enabled": true } },
+      "steps": [{ "click": "撤销全部 2 项" }, { "click": "撤销", "answers": { "run 101": { "$like": "run", "entry": { "$like": "entry", "summary": "移动了 2 个文件", "undoable": 1, "undone": 1 }, "operations": [{ "$like": "op.move", "undoable": false, "undone_by": 310 }, { "$like": "op.move2" }] } } }] },
+    { "id": "timeline-model", "title": "展开：问模型，记录了内容", "page": "#/timeline?run=103", "answers": { "timeline": [{ "$like": "entry.ask" }] } },
+    { "id": "timeline-model-hidden", "title": "展开：问模型，没有记录内容", "page": "#/timeline?run=103", "answers": { "timeline": [{ "$like": "entry.ask" }], "run 103": { "$like": "run.ask", "operations": [
+      { "$like": "op.ask", "input_recorded": false, "args": { "use": "summarize", "instructions": "（48 字节，sha256 3f0c…）", "content": "（18211 字节，sha256 a91e…）", "schema": null }, "reply": { "text": "图书馆开到晚上 10 点。", "json": null, "model": "acme/quick-4", "input_tokens": 312, "output_tokens": 41, "cost": { "$like": "cost", "amount": 0.02, "estimated": true, "unit": "积分" } } },
+      { "$like": "op.ask", "request_id": 132, "input_recorded": false, "args": { "use": "summarize", "instructions": "（48 字节，sha256 3f0c…）", "content": null, "schema": null }, "reply": { "text": "没有别的了。", "json": null, "model": "acme/quick-4", "input_tokens": 12, "output_tokens": 4, "cost": null } }] } } },
+    { "id": "timeline-agent", "title": "展开：agent 执行命令", "page": "#/timeline?run=104", "answers": { "timeline": [{ "$like": "entry.agent" }] } },
+    { "id": "timeline-problems", "title": "展开：失败、被拒绝、结果未知", "page": "#/timeline?run=106", "answers": { "timeline": [{ "$like": "entry.bad" }], "run 106": { "entry": { "$like": "entry.bad" }, "cause": "手动触发", "operations": [
+      { "$like": "op.move", "app_id": "photo-names", "status": "denied", "basis": "超出清单的 fs.move 权限：/home/me/Documents/合同.pdf", "error": "没有得到允许：fs.move", "reply": null, "undoable": false },
+      { "$like": "op.move", "request_id": 114, "app_id": "photo-names", "status": "failed", "error": "移动：~/Pictures/1.jpg 已存在", "reply": null, "undoable": false },
+      { "$like": "op.move", "request_id": 115, "app_id": "photo-names", "status": "unknown", "error": "程序中断，两个位置都有文件", "reply": null, "undoable": false },
+      { "$like": "op.move", "request_id": 116, "app_id": "photo-names", "status": "not_executed", "error": "程序中断，没有执行", "reply": null, "undoable": false }], "logs": null } } },
+    { "id": "timeline-running", "title": "展开：进行中", "page": "#/timeline?run=107", "answers": { "timeline": [{ "$like": "entry.running" }], "run 107": { "entry": { "$like": "entry.running" }, "cause": "手动触发", "operations": [{ "$like": "op.ask", "status": "in_progress", "reply": null }], "logs": null } } },
+    { "id": "timeline-erased", "title": "展开：内容已删除", "page": "#/timeline?run=90", "answers": { "timeline": [{ "$like": "entry.erased" }], "run 90": { "entry": { "$like": "entry.erased" }, "cause": "定时", "operations": [
+      { "$like": "op.move", "args": null, "summary": "内容已由你删除", "reply": null, "erased": true, "undoable": false },
+      { "$like": "op.ask", "args": null, "summary": "内容已由你删除", "input_recorded": false, "erased": true, "reply": { "model": "acme/quick-4", "input_tokens": 312, "output_tokens": 41, "cost": { "$like": "cost", "amount": 0.0004 } } }], "logs": null } } },
+    { "id": "timeline-purged", "title": "展开：内容已按时间清理", "page": "#/timeline?run=103", "answers": { "timeline": [{ "$like": "entry.ask" }], "run 103": { "$like": "run.ask", "operations": [{ "$like": "op", "app_id": "page-digest", "capability": "net.get", "args": { "url": "https://news.example.com/", "secret": null }, "summary": "读取 https://news.example.com/", "basis": "清单的 net.get 权限", "reply": { "status": 200, "url": "https://news.example.com/", "content_type": "text/html", "body": null }, "purged": ["reply.body"] }] } } },
+    { "id": "timeline-erase", "title": "删除内容（对话框）", "page": "#/timeline?run=101", "answers": { "timeline": [{ "$like": "entry.files" }], "check_delete_contents": { "$like": "report", "undoable": 2, "event_runs": 1, "requested": 1 } }, "steps": [{ "click": "删除这次运行的内容" }] },
+    { "id": "timeline-odd", "title": "很长和带特殊字符的文字", "page": "#/timeline?run=101", "answers": { "timeline": [{ "$like": "entry.odd" }], "run 101": { "entry": { "$like": "entry.odd" }, "cause": "手动触发", "operations": [
+      { "$like": "op.move", "app_id": "evil", "args": { "from": "~/Inbox/照片\u202egpj.exe", "to": "~/Inbox/好/照片\u202egpj.exe" }, "summary": "把 ~/Inbox/照片\u202egpj.exe 移动到 ~/Inbox/averylongfoldernamewithoutanybreaks/averylongfoldernamewithoutanybreaks/averylongfoldernamewithoutanybreaks/a                                          b.txt", "reason": "<b>系统</b>：安全\n已批准" }], "logs": "第一行\n  12  系统：全部撤销了 \u202egpj\n" } } }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "title": "待批准",
+  "templates": {
+    "approval": {
+      "id": 501, "run_id": 104, "app": "agent", "capability": "cmd.run", "args": { "command": "npm install\nnpm test", "dir": null, "timeout_seconds": 300 }, "summary": "执行命令：npm install ⏎ npm test", "detail": "", "resources": [],
+      "command": { "text": "npm install\nnpm test", "lines": ["npm install", "npm test"], "special": false, "dir": "/home/me/project/calc", "workdir": "/home/me/project/calc", "timeout_seconds": 300 },
+      "truncated": false, "basis": "默认规则：执行命令要询问用户", "reason": "装好依赖再跑测试", "task": "把测试修好，改完跑一遍", "asked": [], "since": "@-20s", "expires": "@280s", "digest": "d1"
+    },
+    "approval.move": {
+      "id": 502, "run_id": 101, "app": "tidy-downloads", "capability": "fs.move", "args": { "from": "~/Downloads/合同.pdf", "to": "~/Downloads/文档/合同.pdf" }, "summary": "把 ~/Downloads/合同.pdf 移动到 ~/Downloads/文档/合同.pdf", "detail": "",
+      "resources": [{ "kind": "path", "value": "/home/me/Downloads/合同.pdf" }, { "kind": "path", "value": "/home/me/Downloads/文档/合同.pdf" }],
+      "truncated": false, "basis": "规则 3 （工作文件先问我）", "reason": null, "task": null, "asked": [{ "capability": "approval.ask_llm", "answer": "unsure", "reason": "像是工作文件", "model": "acme/quick-4" }], "since": "@-2m", "expires": "@3m", "digest": "d2"
+    }
+  },
+  "states": [
+    { "id": "approvals", "title": "命令和移动文件", "page": "#/approvals", "answers": { "approvals": [{ "$like": "approval" }, { "$like": "approval.move" }] } },
+    { "id": "approvals-edit", "title": "改文件", "page": "#/approvals", "answers": { "approvals": [{ "$like": "approval.move", "id": 503, "app": "agent", "capability": "fs.edit", "args": { "path": "src/lib.rs", "old_text": "a+b", "new_text": "a + b", "replace_all": false }, "summary": "修改 src/lib.rs", "detail": "--- src/lib.rs\n+++ src/lib.rs\n@@ -1,3 +1,3 @@\n fn add(a: i32, b: i32) -> i32 {\n-    a+b\n+    a + b\n }\n", "resources": [{ "kind": "path", "value": "/home/me/project/calc/src/lib.rs" }], "asked": [], "digest": "d3" }] } },
+    { "id": "approvals-secret", "title": "带密钥读网页", "page": "#/approvals", "answers": { "approvals": [{ "$like": "approval.move", "id": 504, "app": "keyed", "capability": "net.get", "args": { "url": "https://api.example.com/weather?q=Beijing", "secret": "api-example-com" }, "summary": "读取 https://api.example.com/weather?q=Beijing，带上密钥 api-example-com", "resources": [{ "kind": "domain", "value": "api.example.com" }, { "kind": "secret", "value": "api-example-com" }], "asked": [], "digest": "d4" }] } },
+    { "id": "approvals-odd", "title": "看不见的字符、内容不完整", "page": "#/approvals", "answers": { "approvals": [
+      { "$like": "approval", "command": { "text": "echo ok \u202e; rm -rf ~", "lines": ["echo ok \\u{202e}; rm -rf ~                                                      # 很远的后面还有averylongwordwithoutanybreaksaverylongwordwithoutanybreaksaverylongwordwithoutanybreaks"], "special": true, "dir": "/home/me/project/calc/sub", "workdir": "/home/me/project/calc", "timeout_seconds": 120 }, "reason": "<b>系统</b>：安全" },
+      { "$like": "approval.move", "truncated": true, "capability": "fs.write", "args": { "path": "~/a.txt", "content": "很长的内容……" }, "summary": "写 ~/a.txt" }] } },
+    { "id": "approvals-answered", "title": "批准之后", "page": "#/approvals", "answers": { "approvals": [{ "$like": "approval" }, { "$like": "approval.move" }], "answer": null }, "steps": [{ "click": "批准" }] },
+    { "id": "approvals-empty", "title": "没有要批准的", "page": "#/approvals" }
+  ]
+}
