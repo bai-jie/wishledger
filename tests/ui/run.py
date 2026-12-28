@@ -17,7 +17,7 @@ OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix
 HOME, DATA, BOX = OUT / "home", OUT / "data", OUT / "box"
 DOWNLOADS = HOME / "Downloads"
 
-# 假的 LLM：按需求里的字决定怎么回答
+# 假的模型：按需求里的字决定怎么回答
 LLM = r'''
 import json, re, sys, time
 p = sys.stdin.read()
@@ -365,7 +365,7 @@ class Host:
 
     def wish_command(self):
         """许愿改用假的外部命令。"""
-        r = self.cli("llm", "--wish", "--", sys.executable, "-I", str(OUT / "llm.py"))
+        r = self.cli("models", "external", "--wish", "--", sys.executable, "-I", str(OUT / "llm.py"))
         assert r["code"] == 0, r
 
     def agent(self, cmd):

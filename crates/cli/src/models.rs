@@ -11,6 +11,7 @@ use clap::Subcommand;
 use serde_json::{Map, Value, json};
 use wishledger_core::{
     command::{Command, ModelTried, Response},
+    llm::{LlmConfig, LlmUse},
     models::{
         self, COMMAND, ConfigInfo, Cost, ListedModel, ModelConfig, ModelParams, ModelsInfo, Price,
         ServiceInfo, USD, Usage,
@@ -153,6 +154,17 @@ pub enum ModelAction {
         #[arg(long)]
         yes: bool,
     },
+    /// 没有用模型配置时，审批（或许愿）改用哪个外部命令：external [--wish] -- 程序 参数 …；不写就只看
+    External {
+        /// 许愿用的，而不是审批时询问用的
+        #[arg(long)]
+        wish: bool,
+        /// 恢复默认（本机的 claude）
+        #[arg(long, conflicts_with = "command")]
+        reset: bool,
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
 }
 
 fn params(p: Params) -> Result<ModelParams, String> {
@@ -285,6 +297,23 @@ impl ModelAction {
                 price: (input.zip(output)).map(|(input, output)| Price { input, output }),
             },
             Self::RemoveService { service } => Command::RemoveModelService { id: service },
+            Self::External {
+                wish,
+                reset,
+                command,
+            } => {
+                let what = match wish {
+                    true => LlmUse::Wish,
+                    false => LlmUse::Approval,
+                };
+                match !reset && command.is_empty() {
+                    true => Command::LlmConfig { what },
+                    false => Command::SetLlmConfig {
+                        what,
+                        config: (!reset).then_some(LlmConfig { command }),
+                    },
+                }
+            }
             Self::List { service, .. } => Command::ListModels { service },
             Self::Add {
                 service,

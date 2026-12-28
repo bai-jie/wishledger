@@ -2,7 +2,7 @@
 
 import { run } from "/api.js";
 import {
-  action, block, button, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, message, named, u,
+  action, block, button, confirm, empty, exact, failure, field, fill, h, inlineOrBlock, list as ul, message, named, u,
 } from "/dom.js";
 import { skipped } from "/apps.js";
 import { deleteContents, ERASED } from "/contents.js";
@@ -153,12 +153,12 @@ function runDetail(d, renew, body, merged = 1) {
     result,
     e.erased && h("p", { class: "erased" }, `${ERASED}。发生过什么、结果和花费的记录还在。`),
     h("dl", { class: "facts" },
-      fact("由什么引起", d.cause === "用户的命令" ? "你的操作" : e.kind === "action" ? [e.action && "你在它的界面里", clicked(e)] : u(d.cause)),
+      fact("由什么引起", d.cause === "用户的命令" ? "你的操作" : e.kind === "action" ? [e.action && "在它的界面里，", clicked(e)] : u(d.cause)),
       e.app_version && !agent && fact("应用版本", e.app_version),
       e.task && fact("你交给它的任务", inlineOrBlock(e.task)),
       e.app_says && fact(agent ? "agent 说" : "应用说", inlineOrBlock(e.app_says)),
       e.input_error && fact(notDone(e), ["它说：", inlineOrBlock(e.input_error)]),
-      e.error && fact("错误", inlineOrBlock(e.error))),
+      e.error && fact("错误", failure(e.error))),
     e.undoable > 0 && h("div", { class: "buttons" },
       action(e.undoable > 1 ? `撤销全部 ${e.undoable} 项` : "撤销", undo({ run: e.run_id }, e.undoable), {}, "正在撤销…")),
     ops.length === 0 ? h("p", { class: "hint" }, "没有发出任何请求。")

@@ -1,4 +1,4 @@
-// 资源：模型服务、模型配置、各用途用哪套，和密钥库。
+// 模型页：模型服务、模型配置、各用途用哪套，和密钥库。
 
 import { ApiError, run } from "/api.js";
 import { action, button, confirm, empty, exact, field, fill, h, message, named, thenGo, toast, u } from "/dom.js";
@@ -35,16 +35,18 @@ async function overview(root) {
     const problems = data.services.filter((s) => s.problem);
     const body = data.services.length === 0
       ? guide(0, serviceForm({ data, done: redraw }))
-      : data.configs.length === 0 ? guide(1, firstConfig(data, redraw)) : [
-        fresh && guide(2, tryFirst(data, redraw)),
+      : data.configs.length === 0 ? guide(1, firstConfig(data, redraw))
+      : fresh && data.configs.some((c) => c.id === fresh) ? guide(2, tryFirst(data, redraw)) : [
         problems.length > 0 && h("div", { class: "risk" }, h("strong", {}, "有模型服务用不了"),
           problems.map((s) => h("p", {}, u(s.title), "：", u(s.problem), " ", h("a", { href: page(`service/${s.id}`) }, "去改")))),
         uses(data, redraw), configs(data, redraw), services(data, redraw)];
-    fill(root, h("h1", {}, "资源"),
-      h("p", { class: "lead" }, summary(data)), body, secrets(data, redraw));
+    fill(root, h("h1", {}, "模型和密钥"),
+      h("p", { class: "lead" }, summary(data)), body,
+      // 还在一步步填时不摆出来，免得和上面要填的密钥弄混
+      (data.configs.length > 0 && !fresh || data.secrets.length > data.services.length) && secrets(data, redraw));
   }
   await draw(true);
-  return { changed: () => draw(), title: "资源" };
+  return { changed: () => draw(), title: "模型", stop: () => { fresh = undefined; } };
 }
 
 function summary(data) {
@@ -185,7 +187,7 @@ function uses(data, redraw) {
   };
   const external = data.uses.some((x) => x.config === COMMAND);
   return h("section", { "aria-labelledby": "uses" }, h("h2", { id: "uses" }, "用在哪里"),
-    h("p", { class: "hint" }, "应用只说它要用模型做什么，用哪套由你选；换了马上生效，不用重新确认应用的权限。"),
+    h("p", { class: "hint" }, "应用只说它要用模型做什么，用哪套由你选；换了马上生效，不用重新确认应用的权限。想用别的模型，先", h("a", { href: page("config") }, "添加一套"), "，再在这里选。"),
     h("ul", { class: "rows" }, data.uses.map(row)),
     external && h("p", { class: "hint" }, "“外部命令”是本机的一个程序，在", h("a", { href: "#/settings" }, "设置"), "里看。"));
 }
@@ -272,19 +274,19 @@ async function removeConfig(data, c, redraw) {
 
 async function configPage(root, id, query) {
   const data = await load();
-  const back = h("a", { class: "back", href: page() }, "资源");
+  const back = h("a", { class: "back", href: page() }, "模型");
   const old = data.configs.find((c) => c.id === id);
   if (id && !old) {
     fill(root, back, empty("没有这套模型配置", h("p", {}, "可能已经删除了。")));
-    return { title: "资源" };
+    return { title: "模型" };
   }
   if (data.services.length === 0) {
     location.hash = page();
-    return { title: "资源" };
+    return { title: "模型" };
   }
   fill(root, back, h("h1", {}, old ? ["修改 ", u(old.title)] : "添加模型配置"),
     configForm({ data, old, use: query.get("use"), done: () => { location.hash = page(); } }));
-  return { title: "资源" };
+  return { title: "模型" };
 }
 
 function input(name, props = {}) {
@@ -393,6 +395,7 @@ function configForm({ data, old, use, first, done }) {
     data.services.length > 1 ? field("模型服务", service)
       : first && h("p", {}, "接口：", u(data.services[0].title), " ",
         h("a", { href: page(`service/${data.services[0].id}`) }, "改接口或密钥")),
+    first && h("p", { class: "hint" }, "许愿要写代码，选一个会写代码的。不确定就选较新、价格不高的，随时能换；一次许愿大约用几万词元。"),
     picker.node, levels,
     field("名称（可以不填）", name, "不填就用模型的名字。"),
     prices.node,
@@ -556,7 +559,7 @@ function services(data, redraw) {
 
 async function servicePage(root, id) {
   const data = await load();
-  const back = h("a", { class: "back", href: page() }, "资源");
+  const back = h("a", { class: "back", href: page() }, "模型");
   const old = data.services.find((s) => s.id === id);
   if (id && !old) {
     fill(root, back, empty("没有这个模型服务", h("p", {}, "可能已经删除了。")));
@@ -564,7 +567,7 @@ async function servicePage(root, id) {
     fill(root, back, h("h1", {}, old ? ["修改 ", u(old.title)] : "添加模型服务"),
       serviceForm({ data, old, done: () => { location.hash = page(); } }));
   }
-  return { title: "资源" };
+  return { title: "模型" };
 }
 
 function serviceForm({ data, old, done }) {
@@ -625,7 +628,7 @@ function serviceForm({ data, old, done }) {
       field("24 小时内最多请求（次）", calls)));
   const limitsBox = old ? null : h("details", {}, h("summary", {}, "花费单位和上限：24 小时内 1 美元、1000 次"), limits);
   return h("form", { onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
-    field("接口地址", url, "兼容 OpenAI 格式的，在服务商的文档里找。本机的模型如 http://localhost:11434/v1。"),
+    field("接口地址", url, "也叫 base URL，在服务商的文档里找，要兼容 OpenAI 格式的。本机的模型如 http://localhost:11434/v1。"),
     key.node,
     field("名称（可以不填）", name, "不填就用网站。"),
     limitsBox ?? limits,
@@ -671,7 +674,7 @@ function keyInput(old, all, site) {
   draw();
   return {
     draw,
-    node: h("div", { class: "field" }, h("span", { class: "label" }, "密钥"), h("div", { class: "secret" }, pick, paste),
+    node: h("div", { class: "field" }, h("span", { class: "label" }, "密钥（API key）"), h("div", { class: "secret" }, pick, paste),
       h("span", { class: "hint" }, "存进这台电脑的密钥库，只会发给这个网站；保存后不再显示。")),
     clear: () => { paste.value = ""; },
     choice() {

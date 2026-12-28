@@ -373,14 +373,10 @@ impl Core {
         let (to, notice) = match model.and_then(|m| Some((m.site(), m.service?))) {
             None => (None, NO_MODEL.into()),
             Some((site, s)) => {
-                let place = match s.is_local() {
-                    true => "，在本机或本地网络；它也可能再转发到别处",
-                    false => "，可能产生费用",
-                };
                 let mut notice = format!(
-                    "它的清单、代码、你问的话，和之前对这个版本的问答，会发给模型服务“{}”（{site}{place}）。\
+                    "它的清单、代码、你问的话，和之前对这个版本的问答，会发给{}。\
                      不会发送：设置里填的值、它读到的数据、运行的历史。",
-                    s.title
+                    s.spoken(&site)
                 );
                 let others: BTreeSet<&str> = (explanations.iter())
                     .filter(|x| x.said.is_some() && x.to != site)

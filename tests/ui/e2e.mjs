@@ -295,7 +295,7 @@ async function flow() {
   await see("api-example-com");
   assert.ok(!(await cli("export", "--contents")).includes(KEY), "账本里不能有密钥");
 
-  step("资源：什么都没有，填接口、选模型、试一句");
+  step("模型：什么都没有，填接口、选模型、试一句");
   await resources();
 
   step("许愿：告知、提问、回答、结果");
@@ -318,7 +318,7 @@ async function flow() {
   await shot("许愿提问");
   await type("textarea[name=reply]", "每小时吧");
   await click("回答");
-  await see("LLM 正在写", 3000);
+  await see("模型正在写", 3000);
   await shot("许愿进行中", { only: ["", "-深色"] });
   await see("去看权限和计划", 40000);
   assert.ok((await text()).includes("\\u{202e}"), "双向控制符要显示出来");
@@ -357,7 +357,7 @@ async function flow() {
   await go("#/wish");
   await type("textarea[name=wish]", "慢慢来");
   await click("许愿", "form");
-  await see("LLM 正在写");
+  await see("模型正在写");
   await click("取消");
   await see("已取消");
   await click("删除这次许愿的内容…");
@@ -507,11 +507,11 @@ async function flow() {
   await shot("设置", { only: ["", "-手机", "-深色"] });
   await page.select("select[name=content-max]", "");
   await see("会一直留着");
-  await click("保存", "#main section:last-child");
+  await click("保存", "#main section:has(select[name=content-days])");
   await until("存下了", async () => (await cli("contents")).includes("永不自动清理，总量不限"));
   await until("重画了", () => page.$("select[name=content-max] option[selected][value='']"));
   await page.select("select[name=content-days]", "7");
-  await click("保存", "#main section:last-child");
+  await click("保存", "#main section:has(select[name=content-days])");
   await until("对话框", () => page.$("dialog[open]"));
   await click("保存并清理", "dialog");
   await until("存下了", async () => (await cli("contents")).includes("7 天后自动清理，总量不限"));
@@ -907,9 +907,9 @@ async function resources() {
   await see("先设置一个模型");
   assert.equal(await page.$("textarea[name=wish]"), null);
   await shot("许愿-没有模型", { only: ["", "-手机"] });
-  await click("去设置");
+  await click("去添加模型");
   await see("先填接口地址和密钥");
-  await shot("资源-第一步", { only: ["", "-手机", "-深色"] });
+  await shot("模型-第一步", { only: ["", "-手机", "-深色"] });
 
   // 密钥不对：能看出原因，改了接着做
   await type("input[name=base_url]", url);
@@ -920,14 +920,14 @@ async function resources() {
   await see("不接受这个密钥");
   await click("改接口或密钥");
   await until("选中现在的密钥", () => page.$eval("select[name=secret]", (e) => e.selectedOptions[0].text.startsWith("现在的密钥")));
-  await shot("资源-改服务", { only: ["", "-手机"] });
+  await shot("模型-改服务", { only: ["", "-手机"] });
   await page.select("select[name=secret]", "paste");
   await type("input[name=key]", KEY);
   await click("保存");
   await see("302 个模型");
   assert.ok(!(await page.content()).includes(KEY));
   assert.equal(JSON.parse(await cli("--json", "secrets")).data.filter((s) => s.title.includes("127.0.0.1")).length, 1, "换密钥不能多存一条");
-  await shot("资源-第二步", { only: ["", "-手机"] });
+  await shot("模型-第二步", { only: ["", "-手机"] });
   await type("input[name=model]", "fake");
   await see("2 个模型");
   // 筛选到一半按回车，不能就这样存下
@@ -938,12 +938,12 @@ async function resources() {
   await see("Fake <b>Quick</b>");
   await page.select("select[name=effort]", "low");
   await type("input[name=title]", "快速");
-  await shot("资源-选好模型", { only: ["", "-手机"] });
+  await shot("模型-选好模型", { only: ["", "-手机"] });
   await click("用这个模型");
   await see("真的问它一句话");
   await click("试一句", ".steps");
   await see("我是 fake/quick，强度 low<b>粗</b>");
-  await shot("资源-第三步", { only: ["", "-手机"] });
+  await shot("模型-第三步", { only: ["", "-手机"] });
   await click("看全部设置");
   await see("没有单独选的都用 快速");
 
@@ -959,7 +959,7 @@ async function resources() {
   await click("单价：", "body", false);
   assert.deepEqual(await page.$$eval("input[name^=price_]", (e) => e.map((x) => x.value)), ["3", "15"]);
   await type("input[name=price_output]", "1500");
-  await shot("资源-更多参数", { only: ["", "-手机"] });
+  await shot("模型-更多参数", { only: ["", "-手机"] });
   await click("保存");
   await see("思考强度：高");
   assert.deepEqual(JSON.parse(await cli("--json", "models")).data.services[0].prices, { "fake/quick": { input: 0.05, output: 0.24 }, "fake/smart": { input: 3, output: 1500 } });
@@ -968,7 +968,7 @@ async function resources() {
   const smart = (await page.$$eval(`${pick("默认")} option`, (o) => o.map((x) => [x.text, x.value]))).find(([t]) => t === "仔细")[1];
   await page.select(pick("写一句总结"), smart);
   await until("换好了", async () => (await uses())["app:asker/write"] === smart);
-  await shot("资源");
+  await shot("模型");
   await go("#/app/asker");
   await see("写一句总结：仔细");
   await shot("应用-用的模型", { only: ["", "-手机"] });
@@ -1000,7 +1000,7 @@ async function resources() {
   assert.equal(await page.$eval("select[name=scope]", (e) => e.value), "app:asker/sort");
   await see("由模型服务决定");
   await page.select("select[name=effort]", "none");
-  await shot("资源-改共用的", { only: ["", "-手机"] });
+  await shot("模型-改共用的", { only: ["", "-手机"] });
   await click("保存");
   await see("快速 · 给想法分类");
   const after = await uses();
@@ -1024,7 +1024,7 @@ async function resources() {
   await see("最多花多少要填数字");
   await type("input[name=daily_cost]", "500");
   await see("管不到别的单位");
-  await shot("资源-花费单位", { only: ["", "-手机", "-深色"] });
+  await shot("模型-花费单位", { only: ["", "-手机", "-深色"] });
   await click("保存");
   await until("提醒", () => page.$("dialog[open]"));
   await click("换单位", "dialog");
@@ -1034,7 +1034,7 @@ async function resources() {
   await page.click(`button[aria-label="用仔细试一句"]`);
   await see("花费不明");
   await see("1 次不知道花费，填单价");
-  await shot("资源-两种单位", { only: ["", "-手机"] });
+  await shot("模型-两种单位", { only: ["", "-手机"] });
   // 单价写错了：展开那一栏，看得到是哪里
   await click("填单价", "body", false);
   await until("预填", () => page.$eval("input[name=price_input]", (e) => e.value === "3"));
@@ -1065,7 +1065,7 @@ async function resources() {
   await see("big-one", 30000);
   await page.select(pick("默认"), "big-one");
   await until("提醒", () => page.$("dialog[open]"));
-  await shot("资源-发到云端", { only: ["", "-手机"] });
+  await shot("模型-发到云端", { only: ["", "-手机"] });
   await click("取消", "dialog");
   await until("没有改", async () => (await page.$eval(pick("默认"), (e) => e.value)) === after.default);
   assert.equal((await uses()).default, after.default);
@@ -1083,7 +1083,7 @@ async function resources() {
   };
   await remove("快速", async () => {
     await page.select("dialog select", smart);
-    await shot("资源-删除", { only: ["", "-手机"] });
+    await shot("模型-删除", { only: ["", "-手机"] });
   });
   assert.equal((await uses()).default, smart);
   await remove("快速 · 给想法分类");
@@ -1091,7 +1091,7 @@ async function resources() {
   await page.click(`button[aria-label="删除cloud.invalid"]`);
   await click("删除", "dialog");
   await unseen("cloud.invalid");
-  await remove("仔细", () => shot("资源-删除最后一套", { only: [""] }));
+  await remove("仔细", () => shot("模型-删除最后一套", { only: [""] }));
   await see("选一个模型");
   await click("改接口或密钥");
   await see("24 小时内最多花");

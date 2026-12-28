@@ -1,7 +1,7 @@
 // 许愿：新建与修改、告知内容会发给谁、进度、回答提问、取消、结果。
 
 import { run } from "/api.js";
-import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, thenGo, toast, u } from "/dom.js";
+import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, named, thenGo, toast, u } from "/dom.js";
 import { example, explain, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size } from "/contents.js";
 import { permission, tag, time, total } from "/words.js";
@@ -59,6 +59,7 @@ function grow(box) {
 }
 
 const examples = [
+  "做个待办清单，能写截止日期，快到期的排在前面",
   "每天早上 9 点提醒我看日历",
   "下载文件夹里的 PDF 移到“文档”",
   "某个网页更新了就通知我",
@@ -91,11 +92,11 @@ async function start(root, { query }) {
   }
   await draw();
   fill(root, h("h1", {}, "许愿"), notice.no_model ? empty("先设置一个模型",
-    h("p", {}, "应用是由模型写的。填好一个模型的接口地址和密钥，就能开始许愿。"),
-    h("a", { class: "button primary", href: "#/resources" }, "去设置")) :
+    h("p", {}, "应用是由模型写的。填好一个模型的接口地址和密钥，试一句能用，就能开始许愿。"),
+    h("a", { class: "button primary", href: "#/resources" }, "去添加模型")) :
     h("form", { class: "wish-form", onsubmit: (e) => e.preventDefault() },
       field("你想要什么？", text, h("span", { id: "wish-hint" },
-        carried ? "这句话是从解释那里带来的，看看是不是你的意思，改好再点“许愿”。" : "写清楚什么时候做、对什么做、做成什么样。不要写密码。")),
+        carried ? "这句话是从解释那里带来的，看看是不是你的意思，改好再点“许愿”。" : "要一个能打开来填和点的小工具，或者让它定时、在你点一下时替你做事，都行。写清楚对什么做、什么时候做、做成什么样。不要写密码。")),
       apps.length > 0 && field("做新的，还是改已有的", target),
       h("div", { class: "buttons" }, action("许愿", async () => {
         if (!text.value.trim()) {
@@ -134,18 +135,20 @@ async function one(root, { id }) {
     if (now === seen) return;
     seen = now;
     const review = w.result && (await run("permissions", { app: w.result.app }).catch(() => null));
+    const made = w.result && (await run("apps")).find((a) => a.app === w.result.app);
     fill(root, h("a", { class: "back", href: "#/wish" }, "许愿"),
       h("h1", {}, w.base ? ["修改 ", u(w.base.app)] : "做一个新应用", " ", tag(statuses[w.status])),
       w.erased && h("p", { class: "erased" }, `${ERASED}。时间、模型、花费和做出了哪个应用还在。`),
       h("ol", { class: "talk" }, w.messages.map((m) => h("li", {},
-        h("span", { class: "who" }, m.by === "user" ? "你" : "LLM"), inlineOrBlock(m.text)))),
+        h("span", { class: "who" }, m.by === "user" ? "你" : "模型"), inlineOrBlock(m.text)))),
       w.status === "working" && [progress, action("取消", async () => {
         await run("cancel_wish", { wish });
         await draw();
       })],
-      w.error && h("div", { class: "risk" }, h("strong", {}, "没有做成"), inlineOrBlock(w.error)),
+      w.error && h("div", { class: "risk" }, h("strong", {}, "没有做成"), inlineOrBlock(w.error),
+        h("p", {}, "再试一次不行的话，可以", h("a", { href: "#/resources" }, "换一个模型"), "。")),
       again(w),
-      w.result && result(w, review),
+      w.result && result(w, review, made),
       calls(w),
       w.status !== "working" && !w.erased && h("p", { class: "erase" }, action("删除这次许愿的内容…", async () => {
         const also = w.result && "做出来的应用不受影响。";
@@ -175,15 +178,15 @@ const last = (w) => w.messages.filter((m) => m.by === "user").at(-1)?.time ?? w.
 function stage(w) {
   const n = w.calls.at(-1)?.problems.length ?? 0;
   if (w.stage === "checking") return "正在检查代码、跑例子。";
-  return n > 0 ? `检查出 ${n} 个问题，LLM 正在改。` : "LLM 正在写。";
+  return n > 0 ? `检查出 ${n} 个问题，模型正在改。` : "模型正在写。";
 }
 
-function result(w, review) {
+function result(w, review, made) {
   const r = w.result;
   const changed = r.example_changes.filter((c) => c.before);
   const current = review?.version === r.version;
   return h("section", { class: "wish-result" },
-    h("h2", {}, "做好了：", u(r.app), ` 版本 ${r.version}`),
+    h("h2", {}, "做好了：", made ? named(made.name, r.app) : u(r.app), ` 版本 ${r.version}`),
     current && review.risks.length > 0 && h("div", { class: "risk" }, h("strong", {}, "注意"), ul(review.risks.map((x) => u(x)))),
     current && review.changes.length > 0 && h("div", { class: "changes" },
       h("strong", {}, "权限和运行时间变了"), ul(review.changes.map(permission))),
@@ -198,7 +201,8 @@ function result(w, review) {
         c.after && [h("p", {}, "现在"), example(c.after)]))),
     h("p", { class: "buttons" }, h("a", { class: "button primary", href: `#/app/${encodeURIComponent(r.app)}` },
       "去看权限和计划")),
-    h("p", { class: "hint" }, "还没有启用。"),
+    h("p", { class: "hint" }, "还没有启用。不是你想要的？",
+      h("a", { href: `#/wish?app=${encodeURIComponent(r.app)}` }, "让模型接着改")),
     !w.erased && h("h3", {}, "它在这些情况下试过"),
     ul(r.examples.map((e) => [u(e.name), e.problems.length ? "：不通过" : ""]), "plain"),
     current && h("p", {}, "看不懂代码？", h("a", { href: explain(r.app) }, "让模型用大白话解释它")),

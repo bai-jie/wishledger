@@ -1,5 +1,5 @@
 {
-  "title": "资源",
+  "title": "模型",
   "templates": {
     "listed": { "id": "acme/quick-4", "name": "Acme Quick 4", "params": ["temperature", "top_p", "seed", "reasoning"], "efforts": ["high", "low", "none"], "price": { "input": 0.05, "output": 0.24 } }
   },
