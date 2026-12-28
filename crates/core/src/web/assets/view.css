@@ -131,7 +131,7 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .app-ui .ui-line button.ui-press.danger { background: none; }
 .app-ui button.ui-more { width: 34px; height: 34px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: var(--fill-2); color: var(--ink); justify-content: center; flex: none; }
 .app-ui .ui-line > button.ui-more { background: none; margin-right: -8px; color: var(--muted); }
-.ui-float { align-self: end; justify-self: end; position: sticky; bottom: calc(var(--below, 0px) + 20px); margin: 0 18px 20px; pointer-events: auto; }
+.ui-float { align-self: end; justify-self: end; position: sticky; bottom: calc(var(--below, 0px) + var(--told, 0px) + 20px); margin: 0 18px 20px; pointer-events: auto; }
 .app-ui button.ui-press.main { min-height: 52px; padding: 0 22px 0 18px; box-shadow: 0 10px 26px -8px #0000006b; }
 .ui-press.main .icon { width: 1.45em; height: 1.45em; }
 .app-ui :is(button, summary, [tabindex]):focus-visible { outline: 2px solid var(--hue); outline-offset: 1px; }
@@ -283,8 +283,8 @@ button.ui-day { cursor: pointer; }
 .ui-layer { display: grid; pointer-events: auto; z-index: 1; min-width: 0; }
 .ui-dim { grid-area: 1 / 1; background: #0000003d; animation: ui-show .2s; }
 .ui-sheet {
-  grid-area: 1 / 1; align-self: end; justify-self: center; position: sticky; bottom: calc(var(--below, 0px) + 8px); width: min(100% - 16px, 480px); max-height: min(72vh, 620px); overflow: auto; overscroll-behavior: contain;
-  margin: 60px 8px 8px; border-radius: calc(var(--round) * 1.2); padding: 14px 16px 18px; display: grid; gap: 14px; align-content: start; background: var(--glass); backdrop-filter: var(--blur); box-shadow: 0 20px 50px -12px #00000066; animation: ui-up .26s cubic-bezier(.2, .9, .3, 1);
+  grid-area: 1 / 1; align-self: end; justify-self: center; position: sticky; bottom: calc(var(--below, 0px) + var(--told, 0px) + 8px); width: min(100% - 16px, 480px); max-height: min(72vh - var(--told, 0px), 620px); overflow: auto; overscroll-behavior: contain;
+  margin: 8px; border-radius: calc(var(--round) * 1.2); padding: 14px 16px 18px; display: grid; gap: 14px; align-content: start; background: var(--glass); backdrop-filter: var(--blur); box-shadow: 0 20px 50px -12px #00000066; animation: ui-up .26s cubic-bezier(.2, .9, .3, 1);
 }
 .app-ui .ui-sheet:focus-visible { outline: none; }
 .ui-sheet-head { display: flex; align-items: center; gap: 12px; }

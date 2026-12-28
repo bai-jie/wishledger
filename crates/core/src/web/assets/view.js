@@ -126,6 +126,9 @@ export async function show(root, { id, reload }) {
   const foot = h("div", {});
   const queue = queueOf(id);
   const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing });
+  // 说结果时，弹出的和悬浮的往上让，不被它盖住
+  const lifting = new ResizeObserver(() => paint.root.style.setProperty("--told", `${result.offsetHeight}px`));
+  lifting.observe(result);
   const unguard = guardDoubleClicks(root, paint.placeOf);
 
   function draw(force) {
@@ -285,6 +288,7 @@ export async function show(root, { id, reload }) {
       stopped = true;
       if (queue.page === page) queue.page = null;
       unguard();
+      lifting.disconnect();
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", visible);
     },
