@@ -7,6 +7,7 @@ on:
     paths: &paths
       - crates/desktop/**
       - crates/core/src/core_dump.rs
+      - crates/cli/src/places.rs
       - .github/workflows/desktop.yml
   pull_request:
     paths: *paths
