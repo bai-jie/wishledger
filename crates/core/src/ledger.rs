@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    contents::{KEEP, LLM_USED, forget_rest, waiting_plans},
+    contents::{KEEP, LLM_USED, forget_rest, keeps, waiting_plans},
     types::{ErrorCode, RequestError, RequestResult},
 };
 
@@ -217,9 +217,7 @@ fn no_update_trigger() -> String {
     let must: Vec<_> = (KEEP.iter())
         .flat_map(|(kind, at)| at.iter().map(move |p| json!([kind, path(p)])))
         .collect();
-    let used: Vec<_> = (LLM_USED.iter())
-        .map(|p| path(&format!("/reply/ok{p}")))
-        .collect();
+    let used: Vec<_> = LLM_USED.iter().map(|p| path(p)).collect();
     let llm = is_llm_request("OLD.request_id");
     format!(
         r#"
@@ -353,33 +351,139 @@ pub fn has_field(table: &str, path: &str) -> String {
     )
 }
 
-/// 超过上限的值拿出来，原处留 null。尽量只拿最里面的那一块，让记录里留下能直接看的部分。
-fn split(v: Value, at: &str, depth: usize, out: &mut Vec<(String, String)>) -> Value {
-    let text = v.to_string();
-    if text.len() <= INLINE_LIMIT && depth > 0 {
+/// `at` 和要留在记录里的位置（`contents::keeps`）的关系：正好是其中一个；在其中一个的上层。
+fn relation(keep: &[&str], at: &str) -> (bool, bool) {
+    let (mut exact, mut above) = (false, false);
+    for k in keep {
+        let (mut want, mut have) = (k.split('/'), at.split('/'));
+        let matches = have
+            .by_ref()
+            .all(|h| want.next().is_some_and(|w| w == "*" || w == h));
+        match want.next() {
+            _ if !matches => {}
+            None => exact = true,
+            Some(_) => above = true,
+        }
+    }
+    (exact, above)
+}
+
+fn escape(key: &str) -> String {
+    key.replace('~', "~0").replace('/', "~1")
+}
+
+/// 一个值里的每一项和它的位置；不是对象、数组就没有。
+fn children<'a>(v: &'a Value, at: &str) -> Vec<(String, &'a Value)> {
+    match v {
+        Value::Object(o) => (o.iter())
+            .map(|(k, v)| (format!("{at}/{}", escape(k)), v))
+            .collect(),
+        Value::Array(a) => (a.iter().enumerate())
+            .map(|(i, v)| (format!("{at}/{i}"), v))
+            .collect(),
+        _ => vec![],
+    }
+}
+
+/// 超过上限的值拿出来，原处留 null。`keep` 里的总是留在记录里：清理、删除内容之后还要看，
+/// 所以它们的上层不会整个拿出来，只拿旁边的内容。
+fn split(
+    v: Value,
+    at: &str,
+    depth: usize,
+    keep: &[&str],
+    out: &mut Vec<(String, String)>,
+) -> Value {
+    let (exact, above) = relation(keep, at);
+    if exact {
         return v;
     }
-    let mut whole = Some(text);
+    if !(depth == 0 || above && (v.is_object() || v.is_array())) {
+        return split_free(v, at, depth, out);
+    }
+    let mut v = match v {
+        Value::Object(o) => (o.into_iter())
+            .map(|(k, v)| {
+                let at = format!("{at}/{}", escape(&k));
+                (k, split(v, &at, depth + 1, keep, out))
+            })
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        Value::Array(a) => (a.into_iter().enumerate())
+            .map(|(i, v)| split(v, &format!("{at}/{i}"), depth + 1, keep, out))
+            .collect(),
+        v => v,
+    };
+    // 每一项都不大，加起来还是大：从最大的内容开始拿
+    while depth > 0 && v.to_string().len() > INLINE_LIMIT {
+        let mut largest = (SMALL, String::new());
+        largest_free(&v, at, keep, &mut largest);
+        let (_, path) = largest;
+        let Some(slot) = v
+            .pointer_mut(&path[at.len().min(path.len())..])
+            .filter(|_| !path.is_empty())
+        else {
+            break;
+        };
+        // 里面已经拿出去的先放回来，一处只拿一次
+        let inside = format!("{path}/");
+        out.retain(|(p, text)| {
+            let back = p.strip_prefix(&path).filter(|_| p.starts_with(&inside));
+            if let Some(slot) = back.and_then(|rest| slot.pointer_mut(rest)) {
+                *slot = serde_json::from_str(text).unwrap_or_default();
+            }
+            back.is_none()
+        });
+        out.push((path, slot.take().to_string()));
+    }
+    v
+}
+
+/// 比这还小的不值得单独存：引用自己也要占地方。
+const SMALL: usize = 100;
+
+fn largest_free(v: &Value, at: &str, keep: &[&str], best: &mut (usize, String)) {
+    for (at, v) in children(v, at) {
+        let (exact, above) = relation(keep, &at);
+        if exact {
+            continue;
+        }
+        if above && (v.is_object() || v.is_array()) {
+            largest_free(v, &at, keep, best);
+            continue;
+        }
+        let size = v.to_string().len();
+        if size > best.0 {
+            *best = (size, at);
+        }
+    }
+}
+
+/// 里面没有必须留的：尽量只拿最里面的那一块，让记录里留下能直接看的部分。
+fn split_free(v: Value, at: &str, depth: usize, out: &mut Vec<(String, String)>) -> Value {
+    let text = v.to_string();
+    if text.len() <= INLINE_LIMIT {
+        return v;
+    }
     if let Value::Object(o) = v
         && depth <= SPLIT_DEPTH
-        && (depth == 0 || (o.len() <= 50 && o.keys().all(|k| k.len() <= 100)))
+        && o.len() <= 50
+        && o.keys().all(|k| k.len() <= 100)
     {
         let before = out.len();
-        let rest: serde_json::Map<String, Value> = o
-            .into_iter()
+        let rest: serde_json::Map<String, Value> = (o.into_iter())
             .map(|(k, v)| {
-                let key = k.replace('~', "~0").replace('/', "~1");
-                let v = split(v, &format!("{at}/{key}"), depth + 1, out);
+                let v = split_free(v, &format!("{at}/{}", escape(&k)), depth + 1, out);
                 (k, v)
             })
             .collect();
         let rest = Value::Object(rest);
-        if depth == 0 || rest.to_string().len() <= INLINE_LIMIT {
+        if rest.to_string().len() <= INLINE_LIMIT {
             return rest;
         }
         out.truncate(before);
     }
-    out.push((at.into(), whole.take().unwrap_or_default()));
+    out.push((at.into(), text));
     Value::Null
 }
 
@@ -410,7 +514,14 @@ pub fn append(tx: &Transaction, time: i64, r: NewRecord) -> DbResult<i64> {
         }
     }
     let free = parts.len();
-    let body = split(body, "", 0, &mut parts).to_string();
+    let llm = match (r.kind, request_id) {
+        (RecordType::Reply, Some(q)) => tx
+            .prepare_cached(&format!("SELECT {}", is_llm_request("?1")))?
+            .query_row([q], |r| r.get(0))?,
+        _ => false,
+    };
+    let keep = keeps(&r.kind.name(), &body, llm);
+    let body = split(body, "", 0, &keep, &mut parts).to_string();
     let mut bytes = body.len();
     let mut refs = BTreeMap::new();
     for (i, (at, text)) in parts.into_iter().enumerate() {

@@ -397,6 +397,24 @@ impl World {
         e.fail(Command::Trigger {
             app: mark("cmd-app") + " 不是名字",
         });
+        // 没启动成功的 agent 会话
+        let agent = AgentSpec {
+            workdir: format!("/{}", mark("agent-workdir")),
+            task: mark("agent-task") + &big("agent-task-big"),
+            conversation: String::new(),
+            allow_commands: false,
+            owner_pid: None,
+        };
+        e.fail(Command::StartAgent { agent });
+        for what in [mark("cmd-what") + " 不是名字", big("cmd-what-big")] {
+            let what = ContentScope::Many {
+                app: Some(what),
+                before: None,
+            };
+            let x = e.fail(Command::CheckDeleteContents { what: what.clone() });
+            assert!(!x.message.contains(MARK), "{x}");
+            e.fail(delete(what));
+        }
         let mut bad = package("cc", 1, json!({}), &actor(""));
         bad.manifest.id = mark("cmd-package") + " 不是名字";
         e.fail(Command::Install {
@@ -552,6 +570,11 @@ fn nothing_is_left_after_deleting_everything() {
         "cmd-secret",
         "cmd-app",
         "cmd-package",
+        "cmd-what",
+        "cmd-what-big",
+        "agent-workdir",
+        "agent-task",
+        "agent-task-big",
     ] {
         assert!(before.contains_key(place), "没有放进 {place}");
     }
@@ -590,9 +613,9 @@ fn nothing_is_left_after_deleting_one_by_one() {
             assert!(x.message.contains("已经删除过"), "{x}");
         }
     }
-    w.assert_only(&["wish-", "cmd-"]);
+    w.assert_only(&["wish-", "cmd-", "agent-"]);
     w.e.delete(ContentScope::Wish(w.wish));
-    w.assert_only(&["cmd-"]);
+    w.assert_only(&["cmd-", "agent-"]);
 
     // 逐个请求
     let w = World::new();
@@ -602,7 +625,7 @@ fn nothing_is_left_after_deleting_one_by_one() {
             assert!(x.message.contains("已经删除过"), "{x}");
         }
     }
-    w.assert_only(&["run-", "wish-", "cmd-"]);
+    w.assert_only(&["run-", "wish-", "cmd-", "agent-"]);
 
     // 逐个应用
     let w = World::new();
@@ -865,4 +888,337 @@ fn recorded_input_does_not_count_towards_the_limits() {
             .count(),
         4
     );
+}
+
+/// 一种记录：内容放在 `at`，`keep` 是清理、删除之后都要在的，和原来一样。
+struct Shape {
+    kind: RecordType,
+    body: Value,
+    at: &'static [&'static str],
+    keep: &'static [&'static str],
+}
+
+fn shapes() -> Vec<Shape> {
+    use RecordType::*;
+    let shape = |kind, body, at, keep| Shape {
+        kind,
+        body,
+        at,
+        keep,
+    };
+    let basis = json!({"kind": "user", "rule_id": 3, "text": "说明".repeat(30)});
+    vec![
+        shape(
+            Event,
+            json!({"type": "aa.done", "source": "aa/main", "depth": 1, "deliver_to": []}),
+            &["/payload"],
+            &["/type", "/source", "/depth", "/deliver_to"],
+        ),
+        shape(
+            RunStart,
+            json!({"app_id": "aa", "app_name": "甲", "app_version": 1, "kind": "run", "depth": 0}),
+            &["/task", "/message"],
+            &["/app_id", "/app_name", "/app_version", "/kind", "/depth"],
+        ),
+        shape(
+            RunEnd,
+            json!({"status": "succeeded"}),
+            &["/logs", "/error", "/says"],
+            &["/status"],
+        ),
+        shape(
+            Request,
+            json!({"app_id": "aa", "app_version": 1, "actor_id": "main", "capability": "fs.move"}),
+            &["/args", "/reason"],
+            &["/app_id", "/app_version", "/actor_id", "/capability"],
+        ),
+        shape(
+            Ask,
+            json!({"capability": "fs.move", "basis": basis}),
+            &["/basis/detail", "/args"],
+            &[
+                "/capability",
+                "/basis/kind",
+                "/basis/rule_id",
+                "/basis/text",
+            ],
+        ),
+        shape(
+            Decision,
+            json!({"allowed": true, "basis": basis, "asked": [
+                {"capability": "llm", "answer": "unsure", "model": "m1"},
+                {"capability": "user", "answer": "allow", "model": null}]}),
+            &["/basis/detail", "/asked/0/reason", "/asked/1/reason"],
+            &[
+                "/allowed",
+                "/basis/kind",
+                "/basis/rule_id",
+                "/basis/text",
+                "/asked/0/capability",
+                "/asked/0/answer",
+                "/asked/0/model",
+                "/asked/1/capability",
+                "/asked/1/answer",
+            ],
+        ),
+        shape(
+            Start,
+            json!({"capability": "fs.move"}),
+            &["/info"],
+            &["/capability"],
+        ),
+        shape(
+            Reply,
+            json!({"preview": false, "reply": {"ok": {}}}),
+            &["/reply/ok/x", "/reply/ok/y", "/undo"],
+            &["/preview"],
+        ),
+        shape(
+            Reply,
+            json!({"preview": false, "reply": {"error": {"code": "failed"}}}),
+            &["/reply/error/message", "/undo"],
+            &["/preview", "/reply/error/code"],
+        ),
+        shape(
+            Reconcile,
+            json!({"status": "done", "note": "核对过", "reply": {"error": {"code": "failed"}}}),
+            &["/reply/error/message", "/undo"],
+            &["/status", "/note", "/reply/error/code"],
+        ),
+        shape(
+            Skip,
+            json!({"app_id": "aa", "reason": "停用了"}),
+            &["/x"],
+            &["/app_id", "/reason"],
+        ),
+        shape(
+            Pause,
+            json!({"app_id": "aa", "reason": "太多次"}),
+            &["/x"],
+            &["/app_id", "/reason"],
+        ),
+        shape(
+            Command,
+            json!({"command": "install", "app": "aa", "version": 2, "package": {"id": "aa", "version": 2},
+                "agent": {"allow_commands": true}, "what": {"many": {"app": "aa", "before": 5}}}),
+            &["/package/files", "/agent/task", "/text"],
+            &[
+                "/command",
+                "/app",
+                "/version",
+                "/package/id",
+                "/package/version",
+                "/agent/allow_commands",
+                "/what/many/app",
+                "/what/many/before",
+            ],
+        ),
+        shape(
+            CommandResult,
+            json!({"status": "failed"}),
+            &["/error"],
+            &["/status"],
+        ),
+        shape(
+            Wish,
+            json!({"wish": 7, "step": "reply", "model": "m1", "cost": {"amount": 0.5, "unit": "USD"}}),
+            &["/output", "/error"],
+            &["/wish", "/step", "/model", "/cost"],
+        ),
+        shape(
+            ContentPurged,
+            json!({"note": "清理了", "count": 1, "bytes": 2}),
+            &["/x"],
+            &["/note", "/count", "/bytes"],
+        ),
+        shape(
+            ContentsDeleted,
+            json!({"what": {"run": 1}, "runs": 1, "requests": 2, "wishes": 0, "records": 3, "bytes": 4, "skipped": 0}),
+            &["/x"],
+            &[
+                "/what",
+                "/runs",
+                "/requests",
+                "/wishes",
+                "/records",
+                "/bytes",
+                "/skipped",
+            ],
+        ),
+        shape(
+            HistoryDeleted,
+            json!({"before": 1, "deleted": 2}),
+            &["/x"],
+            &["/before", "/deleted"],
+        ),
+    ]
+}
+
+/// 在 `at` 放上内容，再往里套 `depth` 层。
+fn put(body: &mut Value, at: &str, content: Value, depth: usize) {
+    let content = (0..depth).fold(content, |v, i| match i % 2 {
+        0 => json!({"a/b~": v, "n": i}),
+        _ => json!([v, i]),
+    });
+    let (up, key) = at.rsplit_once('/').unwrap();
+    let up = body.pointer_mut(up).unwrap();
+    up[key] = content;
+}
+
+/// 内容的大小在分开存的上限附近时，每种记录都一样：放回去和原来相同，清理后该留的还在，
+/// 删除后一点内容也找不到。
+#[test]
+fn every_record_keeps_what_it_must_at_any_size() {
+    let e = Env::new();
+    let store = &e.sys().core().store;
+    let llm = Shape {
+        kind: RecordType::Reply,
+        body: json!({"preview": false, "reply": {"ok": {"model": "m1", "input_tokens": 12,
+            "output_tokens": 34, "cost": {"amount": 0.25, "unit": "USD"}}}}),
+        at: &["/reply/ok/text", "/reply/ok/data", "/undo"],
+        keep: &[
+            "/preview",
+            "/reply/ok/model",
+            "/reply/ok/input_tokens",
+            "/reply/ok/output_tokens",
+            "/reply/ok/cost",
+        ],
+    };
+    let mut shapes = shapes();
+    shapes.push(llm);
+    let last = shapes.len() - 1;
+    let mut want = BTreeMap::new();
+    store
+        .tx(|tx| {
+            let add = |r: NewRecord| crate::ledger::append(tx, T0, r);
+            let run = add(NewRecord::new(RecordType::RunStart, json!({"app_id": "x"})))?;
+            let ask = |c: &str| {
+                let body = json!({"app_id": "x", "capability": c, "args": {}});
+                add(NewRecord::new(RecordType::Request, body).run(run))
+            };
+            let (other, asked) = (ask("net.get")?, ask("llm.ask")?);
+            add(NewRecord::new(RecordType::RunEnd, json!({"status": "succeeded"})).run(run))?;
+            // 一个大小：全部放在一处；分在几处；很多小的加起来
+            for size in (3900..=4200).step_by(20).chain((4041..4100).step_by(4)) {
+                for (i, s) in shapes.iter().enumerate() {
+                    for (way, depth) in [(0, 0), (0, 1), (0, 4), (1, 0), (1, 2), (2, 0)] {
+                        let mut body = s.body.clone();
+                        let text = |n: usize| {
+                            let mut t = MARK.repeat(n / MARK.len());
+                            t += &"x".repeat(n % MARK.len());
+                            t
+                        };
+                        match way {
+                            0 => put(
+                                &mut body,
+                                s.at[(size / 4) % s.at.len()],
+                                json!(text(size)),
+                                depth,
+                            ),
+                            1 => {
+                                for at in s.at {
+                                    put(&mut body, at, json!(text(size / s.at.len())), depth);
+                                }
+                            }
+                            _ => {
+                                let many: Vec<_> = (0..size / 50).map(|_| text(47)).collect();
+                                put(&mut body, s.at[0], json!(many), depth);
+                            }
+                        }
+                        let mut r = NewRecord::new(s.kind, body.clone());
+                        r.request_id = (s.kind == RecordType::Reply).then_some(if i == last {
+                            asked
+                        } else {
+                            other
+                        });
+                        let id = add(r)?;
+                        if s.kind == RecordType::RunStart {
+                            // 没结束的运行不能删
+                            add(NewRecord::new(
+                                RecordType::RunEnd,
+                                json!({"status": "succeeded"}),
+                            )
+                            .run(id))?;
+                        }
+                        want.insert(id, (i, format!("{size} {way} {depth}"), body));
+                    }
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    let all_records = || store.records("id > 0", []).unwrap();
+    let check = |when: &str| {
+        let mut seen = 0;
+        for r in all_records() {
+            let Some((i, how, body)) = want.get(&r.id) else {
+                continue;
+            };
+            seen += 1;
+            let s = &shapes[*i];
+            for at in s.keep {
+                assert_eq!(
+                    r.body.pointer(at),
+                    body.pointer(at),
+                    "{when}：{:?} {how} {at}",
+                    s.kind
+                );
+            }
+        }
+        assert_eq!(seen, want.len());
+    };
+    check("写入后");
+    for r in all_records() {
+        if let Some((i, how, body)) = want.get(&r.id) {
+            assert_eq!(&store.resolve(&r, "").unwrap(), body, "{i} {how}");
+            // 每一块都不超过上限时，加上别的字段可以稍大一点
+            assert!(r.body.to_string().len() < 5000, "{i} {how}：没有分开存");
+            let big = how[..4].parse::<usize>().unwrap() > 4096 && how.contains(" 0 ");
+            assert!(!big || !r.refs.is_empty(), "{i} {how}：没有分开存");
+        }
+    }
+    assert!(store.purge(T0 + 10, 0, i64::MAX).unwrap() > 50);
+    check("清理后");
+    let preview = e.run(Command::CheckDeleteContents { what: all() });
+    let r = e.delete(all());
+    assert_eq!(r.skipped_total, 0, "{r:?}");
+    let Response::ContentsToDelete(p) = preview else {
+        panic!()
+    };
+    assert_eq!(p.skipped_total, 0, "{p:?}");
+    check("删除后");
+    let left: std::collections::BTreeSet<String> = (all_records().iter())
+        .filter(|r| r.body.to_string().contains(MARK))
+        .map(|r| format!("{:?} {:?}", r.kind, want.get(&r.id).map(|w| &w.1)))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+    assert_eq!(e.left(MARK), Vec::<String>::new());
+}
+
+/// 账本不让改的记录说明是哪一条，别的照样删。
+#[test]
+fn one_bad_record_does_not_stop_the_rest() {
+    let w = World::new();
+    let store = &w.e.sys().core().store;
+    let start = &w.e.records(RecordType::RunStart)[0];
+    let sql = format!(
+        "CREATE TRIGGER stuck BEFORE UPDATE ON records WHEN OLD.id = {}
+         BEGIN SELECT RAISE(ABORT, '不行'); END",
+        start.id
+    );
+    store.tx(|tx| tx.execute_batch(&sql)).unwrap();
+    let Response::ContentsToDelete(p) = w.e.run(Command::CheckDeleteContents { what: all() })
+    else {
+        panic!()
+    };
+    let r = w.e.delete(all());
+    for r in [&p, &r] {
+        assert_eq!(r.skipped_total, 1, "{r:?}");
+        assert!(
+            r.skipped[0].summary.contains(&start.id.to_string()),
+            "{r:?}"
+        );
+        assert!(r.records > 50, "{r:?}");
+    }
+    w.assert_only(&[]);
 }
