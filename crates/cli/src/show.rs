@@ -102,7 +102,7 @@ fn list(out: &mut String, title: &str, items: &[String]) {
 }
 
 pub fn permissions(r: &PermissionReview) -> String {
-    let mut out = format!("{} 版本 {}\n", named(&r.name, &r.app), r.version);
+    let mut out = format!("应用 {} 版本 {}\n", named(&r.name, &r.app), r.version);
     list(&mut out, "什么时候运行", &r.triggers);
     list(&mut out, "权限", &r.permissions);
     list(&mut out, "供其他应用请求的能力", &r.provides);
@@ -240,7 +240,15 @@ fn entry(e: &TimelineEntry) -> String {
         let _ = write!(out, "\n        任务：{}", esc(&line));
     }
     if let Some(m) = &e.input_error {
-        let _ = write!(out, "\n        它说填得不对：{}", inline_or_block(m));
+        let _ = write!(
+            out,
+            "\n        {}，它说：{}",
+            match e.did {
+                true => "没有做完",
+                false => "没有做",
+            },
+            inline_or_block(m)
+        );
     }
     if let Some(e) = &e.error {
         let _ = write!(
@@ -500,7 +508,7 @@ fn run_detail(d: &RunDetail) -> String {
 pub fn next_step(a: &AppInfo) -> String {
     let app = &a.app;
     let step = match a.next_step {
-        None => return format!("{}：没有待启用的版本", named(&a.name, app)),
+        None => return format!("应用 {}：没有待启用的版本", named(&a.name, app)),
         Some(NextStep::FillSettings) => {
             format!(
                 "先填必填的设置：wishledger settings {app} 查看，wishledger settings {app} 名字=值 修改"

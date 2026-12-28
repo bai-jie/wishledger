@@ -16,8 +16,9 @@ use crate::{
 };
 
 /// 一个值写成 JSON 最多多少字节。
-pub const MAX_VALUE: usize = 1 << 20;
-const MAX_APP: i64 = 20 << 20;
+const MAX_VALUE: usize = 1 << 20;
+/// 一个应用保存的键和值加起来最多多少字节。
+const MAX_APP: usize = 20 << 20;
 /// `state.list` 一次最多列多少条、多少字节；不写时列多少条。
 const MAX_ITEMS: u32 = 1000;
 const MAX_LIST: usize = 1 << 20;
@@ -57,20 +58,78 @@ fn read(cx: &Cx, app: &str, key: &str) -> RequestResult {
     })
 }
 
+/// 键在不在这一次要列的范围里。
+fn wanted(a: &StateListArgs, k: &str) -> bool {
+    k.starts_with(&a.prefix)
+        && a.after.as_ref().is_none_or(|x| match a.descending {
+            true => k < x.as_str(),
+            false => k > x.as_str(),
+        })
+}
+
+/// 一页的键和值，以及还有时从哪里接着。
+type Page = (Vec<(String, String)>, Option<String>);
+
+/// 从头取到够一次的量。`stored` 已按要列的顺序排好、在范围里；`changed` 里的以它为准，
+/// null 是删掉了。多看一条才知道后面还有没有，所以不会漏掉。
+fn page<E>(
+    a: &StateListArgs,
+    stored: impl Iterator<Item = Result<(String, String), E>>,
+    changed: &BTreeMap<String, Value>,
+) -> Result<Page, E> {
+    let limit = a.limit.unwrap_or(DEFAULT_ITEMS).clamp(1, MAX_ITEMS) as usize;
+    let mut stored = stored
+        .filter(|r| !matches!(r, Ok((k, _)) if changed.contains_key(k)))
+        .peekable();
+    let mut new: Vec<_> = (changed.iter())
+        .filter(|(k, v)| !v.is_null() && wanted(a, k))
+        .collect();
+    if !a.descending {
+        new.reverse();
+    }
+    let (mut out, mut bytes) = (vec![], 0);
+    loop {
+        let from_new = match (stored.peek(), new.last()) {
+            (_, None) => false,
+            (None, _) => true,
+            (Some(Err(_)), _) => false,
+            (Some(Ok((s, _))), Some((n, _))) => (*n < s) != a.descending,
+        };
+        let (key, text) = if from_new {
+            let (k, v) = new.pop().expect("刚看过");
+            (k.clone(), v.to_string())
+        } else {
+            match stored.next() {
+                Some(r) => r?,
+                None => return Ok((out, None)),
+            }
+        };
+        bytes += key.len() + text.len();
+        if out.len() == limit || (!out.is_empty() && bytes > MAX_LIST) {
+            let next = out.last().map(|(k, _): &(String, String)| k.clone());
+            return Ok((out, next));
+        }
+        out.push((key, text));
+    }
+}
+
+fn list_reply((rows, next): Page) -> RequestResult<StateListReply> {
+    let items = rows
+        .into_iter()
+        .map(|(key, text)| {
+            let value = serde_json::from_str(&text).map_err(RequestError::failed)?;
+            Ok(StateItem { key, value })
+        })
+        .collect::<RequestResult<_>>()?;
+    Ok(StateListReply { items, next })
+}
+
 /// 按键的顺序列出，预演里改过的以改过的为准。
 fn list(cx: &Cx, a: &StateListArgs) -> RequestResult<StateListReply> {
-    let limit = a.limit.unwrap_or(DEFAULT_ITEMS).clamp(1, MAX_ITEMS) as usize;
-    let wanted = |k: &str| {
-        k.starts_with(&a.prefix)
-            && a.after.as_ref().is_none_or(|x| match a.descending {
-                true => k < x.as_str(),
-                false => k > x.as_str(),
-            })
-    };
     let mut changed: BTreeMap<String, Value> = BTreeMap::new();
     if let Some(o) = cx.overlay {
         for ((app, k), v) in o.0.lock().unwrap().iter() {
-            if app == cx.app_id && wanted(k) {
+            if app == cx.app_id && wanted(a, k) {
                 changed.insert(k.clone(), v.clone());
             }
         }
@@ -82,92 +141,76 @@ fn list(cx: &Cx, a: &StateListArgs) -> RequestResult<StateListReply> {
         true => ("<", "DESC"),
         false => (">", "ASC"),
     };
-    let take = limit + 1 + changed.len();
-    let (mut rows, complete): (Vec<(String, Option<String>)>, bool) = cx
-        .core
-        .store
-        .tx(|tx| {
-            let mut stmt = tx.prepare_cached(&format!(
-                "SELECT key, value FROM app_data WHERE app = ?1 AND key >= ?2
-                 AND key < CAST(?3 AS TEXT) AND (?4 IS NULL OR key {compare} ?4)
-                 ORDER BY key {order} LIMIT ?5"
-            ))?;
-            let mut rows = stmt.query(params![cx.app_id, a.prefix, end, a.after, take as i64])?;
-            let (mut out, mut bytes) = (vec![], 0);
-            while let Some(r) = rows.next()? {
-                let (k, v): (String, String) = (r.get(0)?, r.get(1)?);
-                if !changed.contains_key(&k) {
-                    bytes += k.len() + v.len();
-                }
-                out.push((k, Some(v)));
-                // 已经够装满一次的，不再往下读
-                if bytes > MAX_LIST {
-                    return Ok((out, false));
-                }
-            }
-            let complete = out.len() < take;
-            Ok((out, complete))
-        })
-        .map_err(RequestError::failed)?;
-    // 没有读完时，更后面的改动不能提前列出来
-    let last = rows.last().map(|r| r.0.clone());
-    rows.retain(|(k, _)| !changed.contains_key(k));
-    for (k, v) in &changed {
-        let reached = last.as_ref().is_some_and(|l| match a.descending {
-            true => k >= l,
-            false => k <= l,
-        });
-        if !v.is_null() && (complete || reached) {
-            rows.push((k.clone(), None));
-        }
-    }
-    rows.sort_by(|x, y| match a.descending {
-        true => y.0.cmp(&x.0),
-        false => x.0.cmp(&y.0),
+    let rows = cx.core.store.tx(|tx| {
+        let mut stmt = tx.prepare_cached(&format!(
+            "SELECT key, value FROM app_data WHERE app = ?1 AND key >= ?2
+             AND key < CAST(?3 AS TEXT) AND (?4 IS NULL OR key {compare} ?4)
+             ORDER BY key {order}"
+        ))?;
+        let stored = stmt.query_map(params![cx.app_id, a.prefix, end, a.after], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+        page(a, stored, &changed)
     });
-    let (mut items, mut bytes, mut next) = (vec![], 0, None);
-    for (key, text) in rows {
-        let text = text.unwrap_or_else(|| changed[&key].to_string());
-        bytes += key.len() + text.len();
-        if items.len() == limit || (!items.is_empty() && bytes > MAX_LIST) {
-            next = items.last().map(|i: &StateItem| i.key.clone());
-            break;
-        }
-        let value = serde_json::from_str(&text).map_err(RequestError::failed)?;
-        items.push(StateItem { key, value });
-    }
-    Ok(StateListReply { items, next })
+    list_reply(rows.map_err(RequestError::failed)?)
 }
 
-/// 在内存里的数据上做同样的事，给界面的例子用。
-pub fn list_in(data: &BTreeMap<String, Value>, a: &StateListArgs) -> StateListReply {
-    let limit = a.limit.unwrap_or(DEFAULT_ITEMS).clamp(1, MAX_ITEMS) as usize;
-    let mut found: Vec<_> = data
-        .iter()
-        .filter(|(k, _)| k.starts_with(&a.prefix))
-        .collect();
-    if a.descending {
-        found.reverse();
+/// 内存里的一份数据，给界面的例子用；上限和真的一样。
+#[derive(Clone, Default)]
+pub struct Memory {
+    data: BTreeMap<String, Value>,
+    bytes: usize,
+}
+
+impl Memory {
+    pub fn new(data: BTreeMap<String, Value>) -> Self {
+        let bytes = data.iter().map(|(k, v)| size(k, v)).sum();
+        Self { data, bytes }
     }
-    let (mut items, mut bytes, mut next) = (vec![], 0, None);
-    for (k, v) in found {
-        if a.after.as_ref().is_some_and(|x| match a.descending {
-            true => k >= x,
-            false => k <= x,
-        }) {
-            continue;
-        }
-        bytes += k.len() + v.to_string().len();
-        if items.len() == limit || (!items.is_empty() && bytes > MAX_LIST) {
-            next = items.last().map(|i: &StateItem| i.key.clone());
-            break;
-        }
-        items.push(StateItem {
-            key: k.clone(),
-            value: v.clone(),
-        });
+
+    pub fn get(&self, key: &str) -> Value {
+        self.data.get(key).cloned().unwrap_or_default()
     }
-    StateListReply { items, next }
+
+    pub fn list(&self, a: &StateListArgs) -> RequestResult<StateListReply> {
+        let none = std::iter::empty::<RequestResult<_>>();
+        list_reply(page(a, none, &self.data)?)
+    }
+
+    pub fn set(&mut self, key: &str, value: Value) -> RequestResult<()> {
+        check_size(&value)?;
+        let old = self.data.get(key).map_or(0, |v| size(key, v));
+        if value.is_null() {
+            self.bytes -= old;
+            self.data.remove(key);
+            return Ok(());
+        }
+        let bytes = self.bytes - old + size(key, &value);
+        if bytes > MAX_APP {
+            return Err(full());
+        }
+        self.bytes = bytes;
+        self.data.insert(key.into(), value);
+        Ok(())
+    }
+}
+
+fn size(key: &str, value: &Value) -> usize {
+    key.len() + value.to_string().len()
+}
+
+fn check_size(value: &Value) -> RequestResult<()> {
+    match value.to_string().len() > MAX_VALUE {
+        true => Err(RequestError::new(
+            ErrorCode::LimitExceeded,
+            "一个值不能超过 1 MB",
+        )),
+        false => Ok(()),
+    }
+}
+
+fn full() -> RequestError {
+    RequestError::new(ErrorCode::LimitExceeded, "应用保存的数据超过 20 MB")
 }
 
 /// 只有当前值等于 `old` 时才改成 `new`。
@@ -178,7 +221,7 @@ fn swap(cx: &Cx, d: &SetData) -> RequestResult<()> {
             format!("数据 {} 之后又被改过", d.key),
         ));
     }
-    let full = cx
+    let over = cx
         .core
         .store
         .tx(|tx| {
@@ -196,7 +239,7 @@ fn swap(cx: &Cx, d: &SetData) -> RequestResult<()> {
                 [&d.app, &d.key],
                 |r| r.get(0),
             )?;
-            if used + (d.key.len() + text.len()) as i64 > MAX_APP {
+            if used as usize + d.key.len() + text.len() > MAX_APP {
                 return Ok(true);
             }
             tx.execute(
@@ -206,11 +249,8 @@ fn swap(cx: &Cx, d: &SetData) -> RequestResult<()> {
             Ok(false)
         })
         .map_err(RequestError::failed)?;
-    if full {
-        return Err(RequestError::new(
-            ErrorCode::LimitExceeded,
-            "应用保存的数据超过 20 MB",
-        ));
+    if over {
+        return Err(full());
     }
     Ok(())
 }
@@ -236,8 +276,7 @@ impl BuiltinActor for StateActor {
             Value::Null => format!("删除数据 {}", a.key),
             v => format!("保存数据 {}：{}", a.key, brief(v)),
         };
-        if a.value.to_string().len() > MAX_VALUE {
-            let e = RequestError::new(ErrorCode::LimitExceeded, "一个值不能超过 1 MB");
+        if let Err(e) = check_size(&a.value) {
             return Preview::failed(summary, e);
         }
         match read(cx, cx.app_id, &a.key) {
@@ -304,6 +343,89 @@ impl BuiltinActor for StateActor {
             Ok(v) if v == d.new => Reconciled::Succeeded(json!({})),
             Ok(v) if v == d.old => Reconciled::NotExecuted,
             _ => Reconciled::Unknown,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Data = BTreeMap<String, Value>;
+
+    fn all(a: &StateListArgs, f: impl Fn(&StateListArgs) -> StateListReply) -> Vec<StateItem> {
+        let (mut a, mut out) = (parse::<StateListArgs>(&to_value(a)).unwrap(), vec![]);
+        for _ in 0..100 {
+            let r = f(&a);
+            out.extend(r.items);
+            match r.next {
+                Some(n) => a.after = Some(n),
+                None => return out,
+            }
+        }
+        panic!("列不完");
+    }
+
+    /// 改动先记在旁边和直接写进去，一页页列出来都一样，一条不漏。
+    #[test]
+    fn paging_never_loses_an_item() {
+        let big = |n: usize| Value::from("大".repeat(n / 3));
+        let stored: Data = [
+            ("a/1", json!(1)),
+            ("a/2", big(MAX_VALUE - 2)),
+            ("a/3", json!(3)),
+            ("a/4", big(600_000)),
+            ("a/5", big(600_000)),
+            ("a/6", json!(6)),
+            ("b", json!(7)),
+        ]
+        .map(|(k, v)| (k.to_string(), v))
+        .into();
+        assert!(size("a/2", &stored["a/2"]) > MAX_LIST, "一条就超过一次的量");
+        let changed: Data = [
+            ("a/0", big(MAX_VALUE - 2)),
+            ("a/1", Value::Null),
+            ("a/3", json!("改")),
+            ("a/35", json!("新")),
+            ("a/6", Value::Null),
+            ("a/7", big(MAX_VALUE - 2)),
+            ("c", json!(8)),
+        ]
+        .map(|(k, v)| (k.to_string(), v))
+        .into();
+        let mut after = Memory::new(stored.clone());
+        for (k, v) in &changed {
+            after.set(k, v.clone()).unwrap();
+        }
+        for prefix in ["", "a/"] {
+            for descending in [false, true] {
+                for limit in [1, 2, 3, 200] {
+                    let a: StateListArgs =
+                        parse(&json!({"prefix": prefix, "descending": descending, "limit": limit}))
+                            .unwrap();
+                    let beside = all(&a, |a| {
+                        let mut rows: Vec<_> = (stored.iter())
+                            .filter(|(k, _)| wanted(a, k))
+                            .map(|(k, v)| RequestResult::Ok((k.clone(), v.to_string())))
+                            .collect();
+                        if a.descending {
+                            rows.reverse();
+                        }
+                        list_reply(page(a, rows.into_iter(), &changed).unwrap()).unwrap()
+                    });
+                    let written = all(&a, |a| after.list(a).unwrap());
+                    let mut want: Vec<_> = (after.data.iter())
+                        .filter(|(k, _)| k.starts_with(prefix))
+                        .collect();
+                    if descending {
+                        want.reverse();
+                    }
+                    for got in [beside, written] {
+                        let got: Vec<_> = got.iter().map(|i| (&i.key, &i.value)).collect();
+                        assert!(got == want, "{prefix} {descending} {limit}");
+                    }
+                }
+            }
         }
     }
 }

@@ -2,23 +2,46 @@
 // 种类固定，见 crates/core/src/ui/view.rs。应用的话都放在框里，或在前面写明是它说的。
 
 import { run } from "/api.js";
-import { action, button, empty, escape, fill, h, message, named, u } from "/dom.js";
+import { action, button, empty, escape, fill, h, message, u } from "/dom.js";
 import { skipped } from "/apps.js";
-import { appStatus, flags, status, tag } from "/words.js";
+import { appStatus, appTitle, flags, notDone, status, tag } from "/words.js";
 
 /** 列表先显示几条；两次自动重画至少隔多久。 */
 const FIRST = 50;
 const GAP = 2000;
+/** 重画后多久之内，要防着点中刚移过来的东西；指针移动多少像素才算移动过。 */
+const SETTLE = 700;
+const STILL = 6;
+/** 这几种错误是还没开始就拒绝了；其余的（断线、出错、找不到结果）不知道做没做。 */
+const REFUSED = ["not_ready", "invalid", "stale"];
+
+/** 每个应用的操作排一队，按点的顺序做。离开这一页后，排着的照样做。 */
+const queues = new Map();
+let unsent = 0;
+window.addEventListener("beforeunload", (e) => {
+  // 关掉或刷新网页，还没发出去的就不会做了，让浏览器问一次
+  if (unsent > 0) e.preventDefault();
+});
+
+/** 用户已经离开那一页时，没做成的在角上说。 */
+function tellLater(...content) {
+  let box = document.getElementById("late");
+  if (!box) {
+    box = h("div", { id: "late", role: "alert" }, h("div", {}), button("知道了", () => box.remove(), { class: "link" }));
+    document.body.append(box);
+  }
+  box.firstChild.append(h("p", {}, content));
+}
 
 /** 只看、不能操作的一份，给预演用。 */
 export const still = (view) => frame(painter({ act: null }).paint(view));
 
-const frame = (content, name = "应用") => h("section", { class: "app-ui", tabindex: "-1", "aria-label": `${name}的界面` },
+const frame = (content, name = "应用的界面") => h("section", { class: "app-ui", tabindex: "-1", "aria-label": name },
   h("p", { class: "app-ui-note" }, "以下内容由这个应用提供"),
   h("div", { class: "app-ui-body" }, content));
 
 /** 把描述变成元素。填了一半的内容、展开的列表记在这里，重画时还在。 */
-function painter({ act }) {
+function painter({ act, change = (f) => f() }) {
   const drafts = new Map();
   const opened = new Set();
   const busy = new Set();
@@ -58,14 +81,14 @@ function painter({ act }) {
     const box = h("ul", { class: "ui-list" }, (all ? v.items : v.items.slice(0, FIRST)).map((i) =>
       h("li", { class: "ui-row" }, each(i.children, `${at}/${i.key}`))));
     if (all) return box;
-    const more = button(`显示其余 ${v.items.length - FIRST} 条`, () => {
+    const more = button(`显示其余 ${v.items.length - FIRST} 条`, () => change(() => {
       opened.add(at);
       const whole = items(v, at);
       wrap.replaceWith(whole);
       const next = whole.children[FIRST];
       next.setAttribute("tabindex", "-1");
       next.focus();
-    }, { class: "link" });
+    }), { class: "link" });
     const wrap = h("div", { class: "ui-column" }, box, spot(`m${at}`, more));
     return wrap;
   }
@@ -133,6 +156,8 @@ function painter({ act }) {
         if (range?.[0] != null) e.setSelectionRange(...range);
       };
     },
+    /** 这个元素（或它里面）是哪个能点的部件。 */
+    keyOf: (e) => [...spots].find(([, s]) => s === e || e.contains(s))?.[0],
     begin(key) {
       busy.add(key);
       if (spots.has(key)) spots.get(key).disabled = true;
@@ -232,6 +257,43 @@ function column(x, w, from, to, r) {
   return `M${x},${from} V${to + d * r} Q${x},${to} ${x + r},${to} H${x + w - r} Q${x + w},${to} ${x + w},${to + d * r} V${from} Z`;
 }
 
+/**
+ * 重画会让别的东西移到指针底下：双击“删除”时，第二下会删掉下一条。所以画完的一小会儿里，
+ * 指针没动过、底下却不再是原来那个，点了不算。`nameOf` 认出能点的东西，重画前后同一个的名字相同。
+ */
+function steady(root, nameOf) {
+  const at = { x: -1, y: -1 };
+  const end = new AbortController();
+  let guard;
+  const active = () => guard && performance.now() < guard.until && near(at);
+  const near = (p) => Math.hypot(p.x - guard.x, p.y - guard.y) <= STILL;
+  const target = (e) => {
+    const t = e?.closest("button, a, summary, .ui-check");
+    return t && root.contains(t) ? nameOf(t) ?? `${t.tagName} ${t.textContent}` : null;
+  };
+  const move = (e) => Object.assign(at, { x: e.clientX, y: e.clientY });
+  for (const name of ["pointermove", "pointerdown"]) {
+    document.addEventListener(name, move, { capture: true, passive: true, signal: end.signal });
+  }
+  root.addEventListener("click", (e) => {
+    // detail 为 0 是键盘按的，焦点不会自己跑到别的按钮上
+    if (e.detail === 0 || !active() || !near({ x: e.clientX, y: e.clientY })) return;
+    const now = target(e.target);
+    if (now === null || now === guard.was) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+  return {
+    /** 做一件会让页面上的东西移动的事。 */
+    change(f) {
+      const was = active() ? guard.was : target(document.elementFromPoint(at.x, at.y));
+      f();
+      guard = { ...at, was, until: performance.now() + SETTLE };
+    },
+    stop: () => end.abort(),
+  };
+}
+
 export async function show(root, { id }) {
   let info = await run("app_view", { app: id });
   let seen;
@@ -240,20 +302,26 @@ export async function show(root, { id }) {
   let timer;
   let stopped = false;
   let composing = false;
-  let chain = Promise.resolve();
+  /** 正显示着的那一份；`info` 可能更新，但还没画出来 */
+  let drawn;
   const result = h("div", { class: "ui-result", role: "status", tabindex: "-1" });
   const head = h("header", { class: "app-head" });
   const body = h("div", {});
   const foot = h("div", {});
-  const paint = painter({ act });
+  const paint = painter({ act, change: (f) => steadily.change(f) });
+  const steadily = steady(root, paint.keyOf);
 
   function draw(force) {
     const now = JSON.stringify(info);
-    if (!force && now === seen) return;
-    const before = seen && JSON.parse(seen);
+    if (force || now !== seen) steadily.change(() => redraw(now));
+  }
+
+  function redraw(now) {
+    const before = seen && drawn;
     seen = now;
+    drawn = info;
     if (before?.enabled !== info.enabled || before?.name !== info.name) {
-      fill(head, h("h1", {}, named(info.name, info.app)),
+      fill(head, h("h1", {}, appTitle(info.name, info.app)),
         h("p", { class: "meta" }, status(appStatus[info.enabled ? "enabled" : "disabled"]),
           h("a", { href: `#/app/${encodeURIComponent(id)}` }, "权限和设置"),
           h("a", { href: `#/timeline?app=${encodeURIComponent(id)}` }, "它做过什么")),
@@ -261,7 +329,12 @@ export async function show(root, { id }) {
     }
     const back = paint.remember();
     const y = window.scrollY;
-    const box = frame(paint.paint(info.view), info.name);
+    let box;
+    try {
+      box = frame(paint.paint(info.view), `应用“${info.name}”的界面`);
+    } catch (e) {
+      return cannot(message(e));
+    }
     if (!info.enabled) box.querySelectorAll("button:not(.link), input, select, textarea").forEach((e) => { e.disabled = true; });
     fill(body, box);
     back(box);
@@ -286,12 +359,16 @@ export async function show(root, { id }) {
       draw(own || was);
     } catch (e) {
       if (stopped || e.code === "offline" || e.code === "logged-out") return;
-      // 出错后不自动反复试
-      broken = true;
-      seen = undefined;
-      fill(body, empty("它的界面现在画不出来", h("div", { class: "error-text" }, u(message(e))),
-        action("再试一次", () => refresh(true))));
+      steadily.change(() => cannot(message(e)));
     }
+  }
+
+  function cannot(why) {
+    // 出错后不自动反复试
+    broken = true;
+    seen = undefined;
+    fill(body, empty("它的界面现在画不出来", h("div", { class: "error-text" }, u(why)),
+      action("再试一次", () => refresh(true))));
   }
 
   function later() {
@@ -302,18 +379,27 @@ export async function show(root, { id }) {
 
   const link = (run_id, text) => h("a", { href: `#/timeline?run=${run_id}` }, text);
   const it = (text) => h("span", {}, "它说：", u(text.split("\n")[0].slice(0, 200)));
-  const tell = (kind, ...content) => fill(result, h("div", { class: `ui-told ${kind}` }, content,
-    button("知道了", () => fill(result), { class: "link" })));
+  const tell = (kind, ...content) => steadily.change(() => fill(result, h("div", { class: `ui-told ${kind}` }, content,
+    button("知道了", () => steadily.change(() => fill(result)), { class: "link" }))));
+  /** 没有正常做完时怎么说。 */
+  const failure = (e) => (e.input_error
+    ? [h("strong", {}, `${notDone(e)}：`), it(e.input_error)]
+    : [h("strong", {}, "出错了："), u(e.error.split("\n")[0].slice(0, 200))]);
+  const unknown = (e) => [h("strong", {}, "不知道有没有做完："), h("span", {}, u(message(e)), "。"),
+    h("a", { href: `#/timeline?app=${encodeURIComponent(id)}` }, "去时间线核对")];
 
   function done(d) {
     const e = d.entry;
-    if (e.input_error) return tell("bad", h("strong", {}, "没有做："), it(e.input_error));
-    if (e.error) return tell("bad", h("strong", {}, "出错了："), u(e.error.split("\n")[0].slice(0, 200)), " ", link(e.run_id, "看详情"));
     const undo = action("撤销", async () => {
       const r = await run("undo_run", { run: e.run_id });
       tell(r.done.length > 0 ? "" : "bad", h("strong", {}, r.done.length > 0 ? "已撤销。" : "没有撤销成。"), skipped(r));
       await refresh(true);
     }, { class: "link" }, "正在撤销…");
+    if (e.input_error || e.error) {
+      return tell("bad", failure(e), " ",
+        e.did && [h("span", {}, "已经做了的：", u(e.summary.replace(/^没有变化，/, ""))), " ", e.undoable > 0 && undo],
+        link(e.run_id, e.did ? "看做了什么" : "看详情"));
+    }
     tell("", h("strong", {}, "✓ 做好了"), " ", e.app_says && [it(e.app_says), " "],
       e.flags.filter((f) => f !== "first_seen").map((f) => tag(flags[f])),
       e.undoable > 0 && undo, link(e.run_id, "看做了什么"));
@@ -324,19 +410,24 @@ export async function show(root, { id }) {
     if (paint.busy(key)) return;
     const back = paint.remember();
     paint.begin(key);
-    const { version } = info;
-    chain = chain.then(async () => {
-      if (stopped) return;
-      const slow = setTimeout(() => fill(result, h("div", { class: "ui-told" }, h("p", {}, "正在处理“", u(label), "”…如果停住了，看看",
-        h("a", { href: "#/approvals" }, "有没有等你批准的请求")))), 700);
+    const { version, name } = drawn;
+    unsent++;
+    const late = (...content) => tellLater("你在应用“", u(name), "”里点的“", u(label), "”：", content);
+    const job = (queues.get(id) ?? Promise.resolve()).then(async () => {
+      unsent--;
+      const slow = setTimeout(() => !stopped && steadily.change(() => fill(result, h("div", { class: "ui-told" }, h("p", {}, "正在处理“", u(label), "”…如果停住了，看看",
+        h("a", { href: "#/approvals" }, "有没有等你批准的请求"))))), 700);
       try {
         const d = await run("app_act", { app: id, version, action: a.name, data: a.data ?? null, values, label });
         clearTimeout(slow);
         if (!d.entry.input_error && !d.entry.error) paint.submitted(key, values);
         if (!stopped) done(d);
+        else if (d.entry.input_error || d.entry.error) late(failure(d.entry), " ", link(d.entry.run_id, "看详情"));
       } catch (e) {
         clearTimeout(slow);
-        if (!stopped) tell("bad", h("strong", {}, "没有做："), u(message(e)));
+        const what = REFUSED.includes(e.code) ? [h("strong", {}, "没有做："), u(message(e))] : unknown(e);
+        if (stopped) late(what);
+        else tell("bad", what);
       } finally {
         paint.end(key);
         if (!stopped) {
@@ -346,6 +437,7 @@ export async function show(root, { id }) {
         }
       }
     });
+    queues.set(id, job);
   }
 
   root.addEventListener("compositionstart", () => { composing = true; });
@@ -355,10 +447,11 @@ export async function show(root, { id }) {
   fill(root, h("a", { class: "back", href: "#/apps" }, "我的应用"), head, result, body, foot);
   draw(true);
   return {
-    title: info.name,
+    title: `应用“${escape(info.name)}”`,
     changed: later,
     stop: () => {
       stopped = true;
+      steadily.stop();
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", visible);
     },

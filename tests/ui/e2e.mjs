@@ -202,6 +202,9 @@ async function flow() {
   step("应用的界面：待办、记账、想冒充系统的");
   await appUi();
 
+  step("应用的界面：先做了再说错、双击、断线、离开、换版本、古怪的字段名");
+  await trickyUi();
+
   step("密钥：粘贴一次，之后只见名字");
   await host.keyed();
   await go("#/app/keyed");
@@ -556,6 +559,143 @@ async function appUi() {
   await shot("界面-画不出来", { only: ["", "-手机"] });
   await go("#/open/todo");
   await see("还有 3 件");
+}
+
+const told = () => page.$eval(".ui-result", (e) => e.innerText.replace(/\s+/g, " ").trim());
+const tells = (t, ms) => until(`结果里有“${t}”`, async () => (await told()).includes(t), ms);
+const items = () => page.$$eval(".app-ui .ui-list li", (all) => all.map((e) => e.innerText.split("\n")[0]));
+
+/** 确认、预演、启用装好的版本；升级时权限没变就不用再确认。 */
+async function enable(p, id) {
+  await p.evaluate((id) => { location.hash = `#/app/${id}`; }, id);
+  const steps = ["同意这些权限", "开始预演", "启用"];
+  for (let i = 0; i < 300; i++) {
+    if ((await text(p)).includes("应用已启用")) return;
+    await p.evaluate((steps) => {
+      const next = [...document.querySelectorAll("#main button")].find((b) => steps.includes(b.innerText.trim()) && !b.disabled);
+      next?.click();
+    }, steps);
+    await sleep(100);
+  }
+  throw new Error(`没有启用：\n${await text(p)}`);
+}
+
+async function trickyUi() {
+  // 字段名和表单自己的方法重名，照样画得出来、交得上去
+  await host.tricky(1);
+  await go("#/app/tricky");
+  assert.match(await page.$eval("h1", (e) => e.innerText), /^应用\s+系统设置\s+tricky$/);
+  await enable(page, "tricky");
+  await click("打开它");
+  await page.waitForSelector(".app-ui input[name=append]");
+  assert.match(await page.$eval("h1", (e) => e.innerText), /^应用\s+系统设置\s+tricky$/);
+  assert.ok((await page.title()).includes("应用“系统设置”"));
+  await shot("界面-应用名", { only: ["", "-手机"] });
+  await click("交", ".app-ui");
+  await tells("都收到了");
+
+  // 先做了再说错：不能说“没有做”，要能撤销
+  await click("只说错", ".app-ui");
+  await tells("没有做： 它说：什么都没存");
+  await click("先存再说错", ".app-ui");
+  await tells("没有做完： 它说：后面的不对 已经做了的：更新数据 1 次");
+  await until("存了的那条", async () => (await items()).join() === "item/x");
+  await shot("界面-做了一半", { only: ["", "-手机"] });
+  await click("撤销", ".ui-result");
+  await see("没有东西");
+  await click("先存再出错", ".app-ui");
+  await tells("半路坏了");
+  assert.match(await told(), /^出错了：.*已经做了的：更新数据 1 次.*撤销/);
+  await click("撤销", ".ui-result");
+  await see("没有东西");
+  await go("#/timeline?app=tricky");
+  await see("没有做完，它说：后面的不对");
+  await see("没有做，它说：什么都没存");
+  assert.match(await cli("timeline", "--app", "tricky"), /没有做完，它说：后面的不对/);
+
+  // 双击：第二下落在移上来的下一条上，不算
+  await go("#/open/tricky");
+  await click("放三件", ".app-ui");
+  await until("三件", async () => (await items()).length === 3);
+  const middle = async (n) => {
+    const b = await (await page.$$(".app-ui .ui-list li button"))[n].boundingBox();
+    return [b.x + b.width / 2, b.y + b.height / 2];
+  };
+  const gone = (n) => page.waitForFunction((n) => document.querySelectorAll(".app-ui .ui-list li").length === n, { polling: "mutation" }, n);
+  await sleep(800);
+  const at = await middle(1);
+  await page.mouse.click(...at);
+  await gone(2);
+  await page.mouse.down();
+  await page.mouse.up();
+  await sleep(1000);
+  assert.deepEqual(await items(), ["item/1", "item/3"], "第二下不能删掉别的");
+  // 底下确实是下一条的“删”：停一会儿再点，同一个位置就算数
+  await page.mouse.down();
+  await page.mouse.up();
+  await gone(1);
+  assert.deepEqual(await items(), ["item/1"]);
+  // 移到别的按钮上，马上就能点
+  await page.mouse.click(...await middle(0));
+  await see("没有东西");
+
+  // 回答丢了：不知道做没做，不能说没有做
+  await page.evaluate(() => {
+    const real = window.fetch;
+    window.fetch = async (url, init) => {
+      const r = await real(url, init);
+      if (!init?.body?.includes("app_act")) return r;
+      window.fetch = real;
+      throw new TypeError("断了");
+    };
+  });
+  await click("先存再说错", ".app-ui");
+  await tells("不知道有没有做完");
+  assert.ok(!(await told()).includes("没有做："));
+  await shot("界面-断线", { only: ["", "-手机"] });
+  await click("去时间线核对", ".ui-result");
+  await see("没有做完，它说：后面的不对");
+
+  // 点完就走：排着的照样做；没做成的在角上说
+  await go("#/open/tricky");
+  const asks = () => page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  assert.equal(await asks(), false);
+  await click("慢", ".app-ui");
+  await click("快", ".app-ui");
+  await click("只说错", ".app-ui");
+  assert.equal(await asks(), true, "关掉网页前要问");
+  await go("#/rules");
+  await until("角上说明", () => page.$("#late"), 20000);
+  const late = (await page.$eval("#late", (e) => e.innerText)).replace(/\s+/g, " ");
+  assert.match(late, /你在应用“ ?系统设置 ?”里点的“ ?只说错 ?”：.*没有做：.*它说：什么都没存/);
+  assert.equal(await asks(), false);
+  await shot("界面-离开后", { only: ["", "-手机"] });
+  await click("知道了", "#late");
+  assert.equal(await page.$("#late"), null);
+  const log = await cli("timeline", "--app", "tricky");
+  assert.ok(log.includes("你点了“慢”"), log);
+  assert.ok(log.includes("你点了“快”"), log);
+
+  // 停在下拉框上时换了版本：画面还是旧的，点下去也按旧的算
+  await go("#/open/tricky");
+  await see("第 1 版");
+  await page.focus(".app-ui select[name=which]");
+  await host.tricky(2);
+  const p2 = await context.newPage();
+  watch(p2);
+  await open(p2);
+  await enable(p2, "tricky");
+  const news = page.waitForResponse((r) => r.request().postData()?.includes("app_view"));
+  await page.bringToFront();
+  await news;
+  await sleep(500);
+  assert.ok((await text()).includes("第 1 版"), "正在选的时候不换画面");
+  await page.click(".app-ui form:last-of-type button");
+  await tells("没有做： 应用已更新");
+  await see("第 2 版");
+  await click("选好了", ".app-ui");
+  await tells("第 2 版收到了");
+  await p2.close();
 }
 
 /** 从没有模型开始，走到添加、换用途、改共用的、删除。 */

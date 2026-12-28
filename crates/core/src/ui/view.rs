@@ -20,6 +20,8 @@ const MAX_ROWS: usize = 500;
 const MAX_COLUMNS: usize = 20;
 const MAX_POINTS: usize = 200;
 const MAX_FIELDS: usize = 30;
+/// 图上的数再大，算坐标时会溢出，画不出来。
+const MAX_NUMBER: f64 = 1e15;
 const MAX_OPTIONS: usize = 200;
 const MAX_TEXT: usize = 20_000;
 /// 按钮、标题等短文字。
@@ -438,6 +440,9 @@ impl Walk {
                 self.parts(points.len())?;
                 for p in &points {
                     line(at, "点的 label", &p.label, 100)?;
+                    if p.value.abs() > MAX_NUMBER {
+                        return Err(format!("{at} 的数太大，画不出来：{}", p.value));
+                    }
                 }
             }
         }

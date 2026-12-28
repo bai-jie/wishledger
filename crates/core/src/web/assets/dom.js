@@ -52,16 +52,21 @@ export function h(tag, props = {}, ...children) {
   return e;
 }
 
+// 表单里的字段名会盖住表单自己的方法（有个字段叫 append，form.append 就成了那个输入框），
+// 字段名又由应用起，所以用原型上的方法。
+const add = Element.prototype.append;
+const clear = Element.prototype.replaceChildren;
+
 export function append(e, children) {
   for (const c of [children].flat(Infinity)) {
     if (c === undefined || c === null || c === false) continue;
-    e.append(c instanceof Node ? c : document.createTextNode(escape(c)));
+    add.call(e, c instanceof Node ? c : document.createTextNode(escape(c)));
   }
   return e;
 }
 
 export function fill(e, ...children) {
-  e.replaceChildren();
+  clear.call(e);
   return append(e, children);
 }
 

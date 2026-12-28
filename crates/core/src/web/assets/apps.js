@@ -5,7 +5,7 @@ import {
   action, block, button, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, message, named, thenGo, u,
 } from "/dom.js";
 import { still } from "/view.js";
-import { appStatus, nextStep, permission, status, tag, time } from "/words.js";
+import { appStatus, appTitle, nextStep, permission, status, tag, time } from "/words.js";
 
 const link = (app) => `#/app/${encodeURIComponent(app)}`;
 const opening = (app) => `#/open/${encodeURIComponent(app)}`;
@@ -100,7 +100,7 @@ export async function one(root, { id }) {
     fill(root,
       h("a", { class: "back", href: "#/apps" }, "我的应用"),
       h("header", { class: "app-head" },
-        h("h1", {}, named(info.name, info.app)),
+        h("h1", {}, appTitle(info.name, info.app)),
         info.description && h("p", {}, u(info.description)),
         h("p", { class: "meta" }, status(appStatus[info.status]),
           info.active && `版本 ${info.active.version}`, ready && when(info))),
@@ -340,8 +340,15 @@ function plan(p, info, redraw) {
 }
 
 /** 第一次打开时的样子，不能点。 */
-const firstLook = (v) => [h("h3", {}, "打开时的样子（启用后才能点）"),
-  v.error ? h("div", { class: "risk" }, u(v.error)) : still(v.view)];
+const firstLook = (v) => {
+  let look;
+  try {
+    look = v.error ? h("div", { class: "risk" }, u(v.error)) : still(v.view);
+  } catch (e) {
+    look = h("div", { class: "risk" }, "它的界面画不出来，启用后也打不开。", message(e));
+  }
+  return [h("h3", {}, "打开时的样子（启用后才能点）"), look];
+};
 
 function executed(r, info, redraw) {
   return h("section", { class: "result", role: "status" },

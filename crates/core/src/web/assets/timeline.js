@@ -5,7 +5,7 @@ import {
   action, block, button, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, message, named, u,
 } from "/dom.js";
 import { skipped } from "/apps.js";
-import { asked, basis, capability, flags, money, operationStatus, status, tag, time } from "/words.js";
+import { asked, basis, capability, flags, money, notDone, operationStatus, status, tag, time } from "/words.js";
 
 const kinds = { plan: "执行计划", undo: "撤销" };
 /** 用户在应用的界面里点了什么；按钮上的字是应用写的。 */
@@ -105,7 +105,7 @@ function entryRow(e, detail) {
       h("span", { class: "entry-summary" }, clicked(e) && [h("b", {}, clicked(e)), "："], kinds[e.kind] && !e.summary.startsWith(kinds[e.kind]) && [h("b", {}, kinds[e.kind]), "："], u(e.summary),
         e.merged > 1 && `（合并了 ${e.merged} 次${e.net_reads > 0 ? `，共读取网页 ${e.net_reads} 次` : ""}）`),
       e.task && h("span", { class: "entry-more" }, "任务：", u(e.task.split("\n")[0].slice(0, 80))),
-      e.input_error && h("span", { class: "entry-more" }, "没有做，它说：", u(e.input_error.slice(0, 200))),
+      e.input_error && h("span", { class: "entry-more" }, `${notDone(e)}，它说：`, u(e.input_error.slice(0, 200))),
       e.error && h("span", { class: "entry-more error-text" }, u(e.error.split("\n")[0].slice(0, 200))),
       says && h("span", { class: "entry-more" }, "应用说：", u(says.split("\n")[0].slice(0, 100)))),
     h("span", { class: "entry-tags" }, e.flags.map((f) => tag(flags[f])),
@@ -147,7 +147,7 @@ function runDetail(d, renew, body) {
       e.app_version && !agent && fact("应用版本", e.app_version),
       e.task && fact("你交给它的任务", inlineOrBlock(e.task)),
       e.app_says && fact(agent ? "agent 说" : "应用说", inlineOrBlock(e.app_says)),
-      e.input_error && fact("没有做", ["它说：", inlineOrBlock(e.input_error)]),
+      e.input_error && fact(notDone(e), ["它说：", inlineOrBlock(e.input_error)]),
       e.error && fact("错误", inlineOrBlock(e.error))),
     e.undoable > 0 && h("div", { class: "buttons" },
       action(e.undoable > 1 ? `撤销全部 ${e.undoable} 项` : "撤销", undo({ run: e.run_id }, e.undoable), {}, "正在撤销…")),

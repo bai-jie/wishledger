@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     capability::{format_problems, to_value},
+    core::Limits,
     helper::Helper,
     manifest::{Example, ExampleRequest, Package},
     runs::Context,
@@ -27,8 +28,8 @@ pub struct ExampleResult {
     pub problems: Vec<String>,
 }
 
-/// 一次检查里全部例子最多跑多久；一个例子的上限另由调用者给。
-const TOTAL_TIME: Duration = Duration::from_secs(60);
+/// 跑一次例子（或例子里的一步）最多多久；全部例子一共的上限在 `Limits` 里。
+const ONE_TIME: Duration = Duration::from_secs(10);
 
 struct Mock<'a> {
     stop: Stop<'a>,
@@ -64,25 +65,32 @@ pub fn run_examples(
     package: &Package,
     code: &str,
     helper: Option<&Helper>,
-    limits: &SandboxLimits,
-    time: Duration,
+    limits: &Limits,
     stop: Stop,
 ) -> Vec<ExampleResult> {
-    let start = Instant::now();
+    let sandbox = SandboxLimits {
+        memory: limits.memory,
+        message_bytes: limits.message_bytes,
+    };
     let walker = Walker {
         package,
         code,
         helper,
-        limits,
-        time,
+        limits: &sandbox,
+        requests: limits.requests,
+        time: limits.run_time.min(ONE_TIME),
+        deadline: Instant::now() + limits.examples_time,
+        total: limits.examples_time,
         stop,
     };
+    let first_open = (package.manifest.ui.as_ref()).and_then(|_| walker.first_open());
     let mut out = vec![];
     for e in &package.examples {
         if stop().is_some() {
             return out;
         }
-        if start.elapsed() < TOTAL_TIME && !e.steps.is_empty() {
+        let time = walker.time_left();
+        if time.is_some() && !e.steps.is_empty() {
             let bad: Vec<_> = (e.steps.iter())
                 .flat_map(|s| bad_formats(&s.requests))
                 .collect();
@@ -97,17 +105,13 @@ pub fn run_examples(
         }
         out.push(ExampleResult {
             name: e.name.clone(),
-            problems: if start.elapsed() < TOTAL_TIME {
-                run_example(package, code, e, helper, limits, time, stop)
-            } else {
-                let s = TOTAL_TIME.as_secs();
-                vec![format!("前面的例子一共跑了超过 {s} 秒，这个没有跑")]
+            problems: match time {
+                Some(time) => run_example(package, code, e, helper, &sandbox, time, stop),
+                None => vec![format!("{}，这个没有跑", walker.too_long())],
             },
         });
     }
-    if package.manifest.ui.is_some() {
-        out.extend(walker.first_open());
-    }
+    out.extend(first_open);
     out
 }
 

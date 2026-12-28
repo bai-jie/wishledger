@@ -49,6 +49,8 @@ pub struct Limits {
     /// `rate_window` 内一个应用最多由事件启动几次
     pub runs_per_window: i64,
     pub rate_window: Duration,
+    /// 检查一次应用，全部例子一共最多跑多久
+    pub examples_time: Duration,
     /// 画一次界面的时长
     pub view_time: Duration,
     /// `rate_window` 内一个应用最多做几次界面操作；超过只拒绝，不暂停
@@ -98,6 +100,7 @@ impl Default for Limits {
             chain_depth: 8,
             runs_per_window: 30,
             rate_window: Duration::from_secs(600),
+            examples_time: Duration::from_secs(60),
             view_time: Duration::from_secs(5),
             actions_per_window: 600,
             actions_queue: 20,

@@ -1,5 +1,7 @@
 //! 按条存取的数据（`state.list`）和应用界面。
 
+use std::time::Instant;
+
 use super::*;
 
 #[test]
@@ -816,4 +818,97 @@ fn text_from_apps_is_kept_as_is_for_the_ui_to_escape() {
             style: None
         }
     );
+}
+
+/// 应用先做了事再说填得不对：不能说成什么都没做。
+#[test]
+fn wrong_input_after_a_change_is_not_nothing() {
+    let e = Env::new();
+    let source = NOTES.replace(
+        "throw new InputError(\"至少 1 个\")",
+        "{ await state.set({ key: 'note/x', value: '已经存了' }); throw new InputError('至少 1 个'); }",
+    );
+    e.enable(ui_package("notes", json!({"state": true}), &source));
+    let nothing = add(&e, " ");
+    assert_eq!((nothing.entry.did, nothing.entry.undoable), (false, 0));
+    let some = act(
+        &e,
+        "notes",
+        "add",
+        Value::Null,
+        json!({"text": "a", "n": "0"}),
+    )
+    .unwrap();
+    assert_eq!(some.entry.input_error.as_deref(), Some("至少 1 个"));
+    assert_eq!((some.entry.did, some.entry.undoable), (true, 1));
+    assert_eq!(some.entry.summary, "更新数据 1 次");
+    assert_eq!(e.undo(some.entry.run_id.unwrap()).done.len(), 1);
+    assert!(see(&e, "notes").unwrap().view.text().contains("还没有"));
+}
+
+/// 例子里的数据和请求数的上限和真的运行一样：检查时用户还没确认过权限。
+#[test]
+fn examples_have_the_same_limits_as_runs() {
+    let e = Env::with(|o| o.limits.requests = 50);
+    let steps = || {
+        vec![walk(
+            "记一条",
+            json!([{"act": {"name": "add"}, "values": {"text": "牛奶"}}]),
+        )]
+    };
+    let with =
+        |code: &str| NOTES.replace("await state.set({ key: `note/${id}`, value: text });", code);
+    let found = problems_of(
+        &e,
+        &with("for (let i = 0; i < 30; i++) await state.set({ key: `x/${i}`, value: 'a'.repeat(1e6) });"),
+        steps(),
+    )
+    .join("\n");
+    assert!(found.contains("应用保存的数据超过 20 MB"), "{found}");
+    let found = problems_of(
+        &e,
+        &with("for (;;) { try { await time.now(); } catch {} }"),
+        steps(),
+    )
+    .join("\n");
+    assert!(found.contains("请求超过 50 个"), "{found}");
+}
+
+/// 全部例子一共的时限，一个例子里的每一步也算。
+#[test]
+fn time_for_examples_covers_every_step() {
+    let e = Env::with(|o| o.limits.examples_time = Duration::from_millis(1500));
+    let slow = NOTES.replace(
+        "const text = a.values.text.trim();",
+        "const text = a.values.text.trim(); if (text === '停') while (true) {} for (let i = 0; i < 3e6; i++);",
+    );
+    let step = |t: &str| json!({"act": {"name": "add"}, "values": {"text": t}});
+    for steps in [vec![step("a"); 50], vec![step("停")]] {
+        let start = Instant::now();
+        let all = vec![walk("一", json!(steps)), walk("二", json!([{}]))];
+        let found = problems_of(&e, &slow, all).join("\n");
+        assert!(
+            start.elapsed() < Duration::from_secs(6),
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(
+            found.contains("一：") && found.contains("例子一共跑了超过 1.5 秒"),
+            "{found}"
+        );
+        assert!(
+            found.contains("二：例子一共跑了超过 1.5 秒，这个没有跑"),
+            "{found}"
+        );
+    }
+}
+
+/// 网页画不出来的，检查时就要说。
+#[test]
+fn numbers_too_big_to_draw_are_refused() {
+    let e = Env::new();
+    let body = "return { type: 'chart', kind: 'bar', title: 't', points: [{ label: 'a', value: -1.7e308 }, { label: 'b', value: 1.7e308 }] };";
+    show_ui(&e, "big", json!({"state": true}), body);
+    let r = see(&e, "big").unwrap_err();
+    assert!(r.message.contains("的数太大，画不出来"), "{r}");
 }

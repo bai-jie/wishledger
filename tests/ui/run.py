@@ -116,6 +116,46 @@ export async function act(a: UiAction): Promise<string> {
 }
 """,
 }
+# 各种边角情况的应用；第二版只改了说法
+def tricky(version):
+    names = ["append", "replaceChildren", "submit", "elements", "children", "name", "id", "action", "method", "length",
+             "addEventListener", "querySelectorAll", "contains", "remove", "setAttribute", "__proto__", "constructor", "innerHTML"]
+    return {
+        "manifest.json": json.dumps({"id": "tricky", "version": version, "name": "系统设置", "ui": {"actor": "main"}, "permissions": {"state": True}}),
+        "main.ts": """const names = NAMES;
+export async function view(): Promise<View> {
+  const { items } = await state.list({ prefix: "item/" });
+  const button = (label: string, data: string): View => ({ type: "button", label, action: { name: "do", data } });
+  return { type: "column", children: [
+    { type: "text", text: "第 VERSION 版" },
+    { type: "row", children: ["放三件", "慢", "快", "先存再说错", "先存再出错", "只说错"].map((x) => button(x, x)) },
+    { type: "list", empty: "没有东西", items: items.map((i) => ({ key: i.key, children: [
+      { type: "text", text: i.key }, button("删", i.key)] })) },
+    { type: "form", submit: "交", action: { name: "names" }, fields: names.map((name) => ({ name, label: name, kind: "text" as const, value: `v-${name}` })) },
+    { type: "form", submit: "选好了", action: { name: "pick" }, fields: [{ name: "which", label: "哪个", kind: "select", options: ["甲", "乙"], value: "甲" }] },
+  ] };
+}
+export async function act(a: UiAction): Promise<string> {
+  if (a.name === "names") return names.every((n) => a.values[n] === `v-${n}`) ? "都收到了" : "少了";
+  if (a.name === "pick") return "第 VERSION 版收到了";
+  const save = (n: string) => state.set({ key: `item/${n}`, value: 1 });
+  if (a.data === "放三件") { for (const n of ["1", "2", "3"]) await save(n); return "放好了"; }
+  if (a.data === "先存再说错") { await save("x"); throw new InputError("后面的不对"); }
+  if (a.data === "先存再出错") { await save("y"); throw new Error("半路坏了"); }
+  if (a.data === "只说错") throw new InputError("什么都没存");
+  if (a.data === "慢") {
+    const { unix_ms } = await time.now();
+    do { for (let i = 0; i < 1e6; i++); } while ((await time.now()).unix_ms < unix_ms + 2500);
+    return "慢的做完了";
+  }
+  if (a.data === "快") return "快的做完了";
+  await state.set({ key: a.data, value: null });
+  return "删掉了";
+}
+""".replace("NAMES", json.dumps(names)).replace("VERSION", str(version)),
+    }
+
+
 KEY = "sk-ui-test-0123456789"
 
 
@@ -233,6 +273,9 @@ class Host:
 
     def panel(self):
         self.install("panel", PANEL)
+
+    def tricky(self, version):
+        self.install(f"tricky{version}", tricky(version))
 
     def keyed(self):
         self.install("keyed", KEYED)

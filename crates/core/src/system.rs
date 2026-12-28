@@ -576,14 +576,7 @@ impl Core {
 
     /// 用应用包里的例子跑一遍代码。
     pub(crate) fn try_examples(&self, p: &Package, code: &str, stop: Stop) -> Vec<ExampleResult> {
-        run_examples(
-            p,
-            code,
-            self.options.helper.as_ref(),
-            &self.sandbox_limits(),
-            self.limits().run_time.min(Duration::from_secs(10)),
-            stop,
-        )
+        run_examples(p, code, self.options.helper.as_ref(), self.limits(), stop)
     }
 
     fn install(&self, p: Package) -> CommandResult<InstallResult> {
@@ -1138,7 +1131,8 @@ impl Core {
         {
             match r.kind {
                 RecordType::RunStart => {
-                    return self.run_detail(r.id)?.ok_or(not_found("没有这次运行"));
+                    let none = || err(CommandErrorCode::Internal, "找不到这次运行的结果");
+                    return self.run_detail(r.id)?.ok_or_else(none);
                 }
                 RecordType::Skip => {
                     let reason = r.body["reason"].as_str().unwrap_or_default();

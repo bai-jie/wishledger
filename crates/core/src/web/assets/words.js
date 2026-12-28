@@ -1,6 +1,6 @@
 // 把核心给的代号换成给人看的说法，以及时间的写法。
 
-import { exact, h, u } from "/dom.js";
+import { exact, h, named, u } from "/dom.js";
 
 const pad = (n) => String(n).padStart(2, "0");
 
@@ -86,6 +86,10 @@ export const argument = {
 export const answers = { allow: "允许", deny: "拒绝", unsure: "拿不准", no_answer: "没有答复" };
 
 export const tag = ([text, kind]) => h("span", { class: `tag ${kind}` }, text);
+/** 应用名由应用自己起，可以叫“系统设置”；当标题时前面由系统标明这是个应用。 */
+export const appTitle = (name, id) => [tag(["应用", "plain"]), " ", named(name, id)];
+/** 应用说填得不对时，它可能已经做了一部分。`e` 是时间线的一行。 */
+export const notDone = (e) => (e.did ? "没有做完" : "没有做");
 export const status = ([text, kind]) => h("span", { class: `status ${kind}` }, text);
 
 /** 核心给的权限写成“代号（说明）：范围”，代号放到后面。 */

@@ -3,7 +3,10 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -15,8 +18,8 @@ use super::{
     view::{Action, Field, FieldKind, Found, FoundKind, UiAction, View, is_date},
 };
 use crate::{
-    builtin::{state, time},
-    capability::{self, StateListArgs, to_value},
+    builtin::{state::Memory, time},
+    capability::{self, to_value},
     examples::ExampleResult,
     helper::Helper,
     manifest::{Example, ExampleRequest, ExampleStep, Package},
@@ -33,19 +36,27 @@ const MAX_TRIES: usize = 30;
 const TRY_TIME: Duration = Duration::from_secs(10);
 
 /// 跑例子所需的东西。
+#[derive(Clone, Copy)]
 pub(crate) struct Walker<'a> {
     pub package: &'a Package,
     pub code: &'a str,
     pub helper: Option<&'a Helper>,
     pub limits: &'a SandboxLimits,
+    /// 一次运行最多发出几个请求
+    pub requests: u32,
+    /// 做一步最多多久
     pub time: Duration,
+    /// 到这时全部要停下
+    pub deadline: Instant,
+    /// 全部例子一共最多多久，写进说明
+    pub total: Duration,
     pub stop: Stop<'a>,
 }
 
 /// 模拟的数据和时间。
 #[derive(Clone)]
 struct World {
-    data: BTreeMap<String, Value>,
+    data: Memory,
     now: DateTime<FixedOffset>,
     /// 取过几次随机数
     random: u64,
@@ -55,7 +66,7 @@ impl World {
     fn new(e: Option<&Example>) -> Self {
         let now = e.and_then(|e| e.now.as_deref()).unwrap_or(NOW);
         Self {
-            data: e.map(|e| e.data.clone()).unwrap_or_default(),
+            data: Memory::new(e.map(|e| e.data.clone()).unwrap_or_default()),
             now: DateTime::parse_from_rfc3339(now).expect("核对过格式"),
             random: 0,
         }
@@ -68,12 +79,20 @@ struct Stage<'a> {
     no_state: bool,
     world: Mutex<World>,
     view: bool,
+    requests: AtomicU32,
+    max_requests: u32,
     left: Mutex<Vec<ExampleRequest>>,
     problems: Mutex<Vec<String>>,
 }
 
 impl Stage<'_> {
     fn answer(&self, capability: &str, args: Value) -> RequestResult {
+        if self.requests.fetch_add(1, Ordering::Relaxed) >= self.max_requests {
+            return Err(RequestError::new(
+                ErrorCode::LimitExceeded,
+                self.too_many_requests(),
+            ));
+        }
         if self.view && !READS.contains(&capability) {
             let e = not_in_view(capability);
             self.problem(e.message.clone());
@@ -88,20 +107,9 @@ impl Stage<'_> {
         let key = || args["key"].as_str().unwrap_or_default();
         Ok(match capability {
             "state.get" => json!({"value": w.data.get(key())}),
-            "state.list" => {
-                let a: StateListArgs = capability::parse(&args)?;
-                to_value(&state::list_in(&w.data, &a))
-            }
+            "state.list" => to_value(&w.data.list(&capability::parse(&args)?)?),
             "state.set" => {
-                let v = args["value"].clone();
-                if v.to_string().len() > state::MAX_VALUE {
-                    let m = "一个值不能超过 1 MB";
-                    return Err(RequestError::new(ErrorCode::LimitExceeded, m));
-                }
-                match v.is_null() {
-                    true => w.data.remove(key()),
-                    false => w.data.insert(key().into(), v),
-                };
+                w.data.set(key(), args["value"].clone())?;
                 json!({})
             }
             "time.now" => to_value(&time::reply(&w.now)),
@@ -129,6 +137,10 @@ impl Stage<'_> {
         })
     }
 
+    fn too_many_requests(&self) -> String {
+        format!("请求超过 {} 个，已中止", self.max_requests)
+    }
+
     fn problem(&self, p: String) {
         self.problems.lock().unwrap().push(clip(&p, 300));
     }
@@ -141,7 +153,9 @@ impl Host for Stage<'_> {
     fn log(&self, _line: &str) {}
     fn cancelled(&self) -> Option<String> {
         let many = self.problems.lock().unwrap().len() >= 20;
+        let requests = self.requests.load(Ordering::Relaxed) > self.max_requests;
         many.then(|| "不符的地方太多".into())
+            .or_else(|| requests.then(|| self.too_many_requests()))
             .or_else(|| (self.stop)())
     }
 }
@@ -156,21 +170,37 @@ struct Acted {
 }
 
 impl Walker<'_> {
+    /// 这一步最多还能跑多久；没有时间了为空。
+    pub fn time_left(&self) -> Option<Duration> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        (!left.is_zero()).then(|| left.min(self.time))
+    }
+
+    pub fn too_long(&self) -> String {
+        format!("例子一共跑了超过 {} 秒", self.total.as_secs_f64())
+    }
+
     fn stage(&self, world: &World, view: bool, left: &[ExampleRequest]) -> Stage<'_> {
         Stage {
             stop: self.stop,
             no_state: !self.package.manifest.permissions.contains_key("state"),
             world: Mutex::new(world.clone()),
             view,
+            requests: AtomicU32::new(0),
+            max_requests: self.requests,
             left: Mutex::new(left.to_vec()),
             problems: Mutex::default(),
         }
     }
 
     fn view(&self, world: &World, context: &Context) -> Result<View, String> {
+        let time = self.time_left().ok_or_else(|| self.too_long())?;
+        let time = time.min(Duration::from_secs(5));
         let s = self.stage(world, true, &[]);
-        let time = self.time.min(Duration::from_secs(5));
         let v = draw(self.helper, self.code, context, &s, time, self.limits);
+        if self.time_left().is_none() {
+            return Err(self.too_long());
+        }
         // 应用可能把错误接住了
         match s.problems.into_inner().unwrap().pop() {
             Some(p) => Err(p),
@@ -185,9 +215,17 @@ impl Walker<'_> {
         a: &UiAction,
         requests: &[ExampleRequest],
     ) -> Acted {
+        let failed = |m: String| Acted {
+            result: Err(Failure::Error(m)),
+            problems: vec![],
+            left: vec![],
+        };
+        let Some(time) = self.time_left() else {
+            return failed(self.too_long());
+        };
         let s = self.stage(world, false, requests);
         let args = vec![to_value(a), to_value(context)];
-        let budget = Budget::new(self.time);
+        let budget = Budget::new(time);
         let result = sandbox::run(
             self.helper,
             self.code,
@@ -197,6 +235,9 @@ impl Walker<'_> {
             &budget,
             self.limits,
         );
+        if self.time_left().is_none() {
+            return failed(self.too_long());
+        }
         *world = s.world.into_inner().unwrap();
         // 不同的操作不在同一刻
         world.now += TimeDelta::seconds(1);
@@ -218,7 +259,7 @@ impl Walker<'_> {
         let e = self.package.examples.iter().find(|e| !e.steps.is_empty());
         let context = self.context(e);
         let mut world = World::new(e);
-        world.data.clear();
+        world.data = Memory::default();
         let p = self.view(&world, &context).err()?;
         Some(ExampleResult {
             name: "自动检查：刚装好、没有数据时打开界面".into(),
@@ -299,7 +340,11 @@ impl Walker<'_> {
     /// 从走完的样子开始，每个操作各在一份数据上试：不能出错，做完界面还画得出来。
     /// 应用说填得不对，或发了例子里没有回复的请求而失败，都不算错。
     fn try_all(&self, view: &View, context: &Context, world: &World) -> Vec<String> {
-        let start = Instant::now();
+        // 自动试的另有时限；到时候就停，不算问题
+        let limited = Self {
+            deadline: self.deadline.min(Instant::now() + TRY_TIME),
+            ..*self
+        };
         let mut seen = HashSet::new();
         let mut tries = vec![];
         for f in view.actions() {
@@ -319,7 +364,7 @@ impl Walker<'_> {
         tries.sort_by_key(|t| t.1 as u8);
         let mut problems = vec![];
         for (f, _, values) in tries.into_iter().take(MAX_TRIES) {
-            if start.elapsed() > TRY_TIME || (self.stop)().is_some() || problems.len() >= 5 {
+            if (self.stop)().is_some() || problems.len() >= 5 {
                 break;
             }
             let shown = clip(&json!(values).to_string(), 300);
@@ -330,7 +375,10 @@ impl Walker<'_> {
                 data: f.action.data.clone(),
                 values,
             };
-            let done = self.act(&mut world, context, &a, &[]);
+            let done = limited.act(&mut world, context, &a, &[]);
+            if limited.time_left().is_none() {
+                break;
+            }
             match done.result {
                 Err(Failure::Error(e)) if done.problems.is_empty() => {
                     problems.push(format!(
@@ -341,7 +389,11 @@ impl Walker<'_> {
                 }
                 _ => {}
             }
-            if let Err(p) = self.view(&world, context) {
+            let drawn = limited.view(&world, context);
+            if limited.time_left().is_none() {
+                break;
+            }
+            if let Err(p) = drawn {
                 problems.push(format!("{at} 之后界面画不出来：{}", clip(&p, 600)));
             }
         }

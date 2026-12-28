@@ -133,7 +133,7 @@ pub fn typescript_for(m: &Manifest) -> String {
 /// 界面的部件。注释也写进去：AI 照着它写界面。
 fn ui_types() -> String {
     let mut out = String::from(
-        "/** 用户填的内容不对时在 act 里抛出，如 throw new InputError(\"金额要大于 0\")：只提示用户，填的内容还在，不算运行失败 */\n\
+        "/** 用户填的内容不对时在 act 里抛出，如 throw new InputError(\"金额要大于 0\")：只提示用户，填的内容还在，不算运行失败。先检查，再开始做：已经做了的不会退回 */\n\
          declare class InputError extends Error {}\n\n",
     );
     for (name, s) in definitions::<UiTypes>() {

@@ -5238,6 +5238,10 @@
                       "null"
                     ]
                   },
+                  "did": {
+                    "description": "至少做成了一件事，或有一件不知道做没做成；只看过东西不算。\n为假时才能说“没有做”",
+                    "type": "boolean"
+                  },
                   "flags": {
                     "type": "array",
                     "items": {
@@ -5310,6 +5314,7 @@
                   "app_id",
                   "app_name",
                   "summary",
+                  "did",
                   "flags",
                   "undoable",
                   "undone",
@@ -6063,6 +6068,10 @@
                     "null"
                   ]
                 },
+                "did": {
+                  "description": "至少做成了一件事，或有一件不知道做没做成；只看过东西不算。\n为假时才能说“没有做”",
+                  "type": "boolean"
+                },
                 "flags": {
                   "type": "array",
                   "items": {
@@ -6135,6 +6144,7 @@
                 "app_id",
                 "app_name",
                 "summary",
+                "did",
                 "flags",
                 "undoable",
                 "undone",
@@ -6259,6 +6269,10 @@
                       "null"
                     ]
                   },
+                  "did": {
+                    "description": "至少做成了一件事，或有一件不知道做没做成；只看过东西不算。\n为假时才能说“没有做”",
+                    "type": "boolean"
+                  },
                   "flags": {
                     "type": "array",
                     "items": {
@@ -6331,6 +6345,7 @@
                   "app_id",
                   "app_name",
                   "summary",
+                  "did",
                   "flags",
                   "undoable",
                   "undone",

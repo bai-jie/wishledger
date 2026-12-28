@@ -68,6 +68,13 @@ pub struct Operation {
 }
 
 impl Operation {
+    /// 做成了会留下影响的事，或不知道做没做成。发出去的也算：收不回来。
+    fn did(&self) -> bool {
+        self.status == OperationStatus::Unknown
+            || self.status == OperationStatus::Succeeded
+                && capability::find(&self.capability).is_none_or(|c| c.effect != Effect::ReadOnly)
+    }
+
     pub fn changes(&self) -> bool {
         self.status == OperationStatus::Succeeded
             && capability::find(&self.capability).is_some_and(|c| c.effect == Effect::Mutating)
@@ -133,6 +140,9 @@ pub struct TimelineEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_error: Option<String>,
     pub error: Option<String>,
+    /// 至少做成了一件事，或有一件不知道做没做成；只看过东西不算。
+    /// 为假时才能说“没有做”
+    pub did: bool,
     pub flags: Vec<Flag>,
     /// 还能撤销的操作数
     pub undoable: usize,
@@ -316,6 +326,7 @@ impl Core {
             error: part("/error")
                 .and_then(|v| text(&v))
                 .map(|e| clip(&e, 4000)),
+            did: ops.iter().any(Operation::did),
             flags,
             undoable: ops.iter().filter(|o| o.undoable).count(),
             undone: ops.iter().filter(|o| o.undone_by.is_some()).count(),
@@ -485,6 +496,7 @@ fn notice(r: &Record) -> TimelineEntry {
         action: None,
         input_error: None,
         error: None,
+        did: false,
         flags: if paused { vec![Flag::Paused] } else { vec![] },
         undoable: 0,
         undone: 0,

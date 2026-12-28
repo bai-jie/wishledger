@@ -79,6 +79,7 @@ async function show(focus = true) {
       return;
     }
     Object.assign(here, page);
+    drawNav();
     fill(main, root);
   } catch (e) {
     if (current !== here) return;
