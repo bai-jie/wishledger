@@ -20,6 +20,12 @@
       ],
       "starts": [], "problems": [], "app_says": "移动了 2 个文件", "error": null, "enables": true, "ui": false
     },
+    "uninstall": {
+      "app": "page-watch", "name": "网页更新提醒", "enabled": true, "triggers": ["每隔 1 小时（错过了补一次）"], "running": 0, "approvals": 0, "plans": 0, "versions": 2,
+      "data": { "items": 2, "bytes": 3480 }, "rules": [], "models": 0, "wishes": [], "explaining": false, "needed_by": [], "digest": "0a1b2c3d4e5f6071",
+      "contents": { "$like": "erased", "runs": 212, "records": 1290, "bytes": 482000 }
+    },
+    "erased": { "runs": 0, "requests": 0, "wishes": 0, "explanations": 0, "records": 0, "bytes": 0, "undoable": 0, "event_runs": 0, "requested": 0, "skipped": [], "skipped_total": 0 },
     "executed": { "run_id": 202, "done": ["把 ~/Downloads/setup.dmg 移动到 ~/Downloads/安装包/setup.dmg", "通知“整理下载文件夹”：移动了 2 个文件"], "skipped": [{ "summary": "把 ~/Downloads/旅行.jpg 移动到 ~/Downloads/图片/旅行.jpg", "reason": "~/Downloads/旅行.jpg 不存在" }], "removed_dirs": [], "enabled": true }
   },
   "states": [
@@ -60,6 +66,15 @@
       "apps": [{ "$like": "app", "app": "evil", "name": "<img src=x onerror=alert(1)>已停用", "description": "</p><script>alert(1)</script>", "triggers": ["手动触发时"], "next_run": null }],
       "permissions": { "$like": "review", "app": "evil", "name": "<img src=x onerror=alert(1)>已停用", "permissions": ["fs.move（移动或重命名文件，不覆盖已有文件，自动新建目标目录）：~/Inbox（即 /home/me/averyveryverylongfoldername/averyveryverylongfoldername/averyveryverylongfoldername/Inbox）", "fs.read（读文件内容）：~/照片\\u{202e}gpj"], "triggers": ["手动触发时"] },
       "settings": [], "versions": [{ "$like": "version", "wish": null }] } },
+    { "id": "app-clear", "title": "清除它保存的数据（对话框）", "page": "#/app/page-watch", "answers": { "apps": [{ "$like": "app.watch" }] }, "steps": [{ "click": "清除它保存的数据…" }] },
+    { "id": "app-uninstall", "title": "卸载（对话框）", "page": "#/app/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "check_uninstall": { "$like": "uninstall" } }, "steps": [{ "click": "卸载…" }] },
+    { "id": "app-uninstall-all", "title": "卸载：什么都有（对话框）", "page": "#/app/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "check_uninstall": {
+      "$like": "uninstall", "running": 1, "approvals": 2, "plans": 1, "models": 1, "wishes": [88, 91], "explaining": true,
+      "rules": [{ "id": 4, "outcome": "allow", "app": "page-watch", "capability": "net.get" }],
+      "needed_by": [{ "app": "price-chart", "name": "价格走势\u202e", "capabilities": ["page-watch.latest"], "events": ["page-watch.changed"] }],
+      "contents": { "$like": "erased", "runs": 212, "wishes": 2, "records": 1290, "bytes": 482000, "undoable": 3, "skipped_total": 1 }
+    } }, "steps": [{ "click": "卸载…" }] },
+    { "id": "app-uninstalled", "title": "已经卸载", "page": "#/app/page-watch", "answers": { "uninstalled_apps": [{ "app": "page-watch", "name": "网页更新提醒", "time": "@-2h" }] } },
     { "id": "app-missing", "title": "没有这个应用", "page": "#/app/nothing" }
   ]
 }

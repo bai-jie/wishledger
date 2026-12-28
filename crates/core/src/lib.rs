@@ -45,6 +45,7 @@ pub mod trial;
 pub mod types;
 mod typescript;
 pub mod ui;
+pub mod uninstall;
 pub mod web;
 pub mod wish;
 

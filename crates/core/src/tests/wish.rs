@@ -918,3 +918,45 @@ fn a_reason_in_the_wrong_place_is_reported() {
         assert_eq!(c.problems.is_empty(), ok, "{body}：{:?}", c.problems);
     }
 }
+
+/// 卸载应用时，正在改它的许愿停下；等着回答的不能再接着，也不算到以后同名的应用头上。
+#[test]
+fn uninstalling_ends_the_wishes_about_an_app() {
+    let f = Fake::new(false);
+    f.says(1, water(GOOD));
+    let made = f.wish("提醒我喝水", None);
+    f.says(2, json!({"outcome": "question", "message": "几点？"}));
+    let waiting = f.wish("改时间", Some("drink-water"));
+    assert_eq!(waiting.status, WishStatus::Question);
+    f.command("sleep 60");
+    f.accept();
+    let working = f.start("改文字", Some("drink-water"));
+    let c = super::uninstall::look(&f.e, "drink-water");
+    assert_eq!(c.wishes, [working]);
+    let start = std::time::Instant::now();
+    super::uninstall::uninstall(&f.e, "drink-water", false);
+    f.e.sys().wait_idle();
+    assert!(start.elapsed() < Duration::from_secs(20));
+    f.no_apps();
+    assert_eq!(f.get(working).status, WishStatus::Cancelled);
+    for w in [made.id, waiting.id, working] {
+        assert!(f.get(w).uninstalled);
+        let c = Command::ReplyWish {
+            wish: w,
+            text: "九点".into(),
+        };
+        assert!(f.e.fail(c).message.contains("已经卸载"));
+    }
+
+    // 模型可以再用这个名字；版本从 1 开始，来自新的许愿
+    f.command(r#"cat "$0/1""#);
+    let again = f.wish("提醒我喝水", None);
+    assert_eq!(again.status, WishStatus::Installed, "{:?}", again.error);
+    let Response::Versions(v) = f.e.run(Command::Versions {
+        app: "drink-water".into(),
+    }) else {
+        panic!()
+    };
+    assert_eq!((v.len(), v[0].version, v[0].wish), (1, 1, Some(again.id)));
+    assert!(!f.get(again.id).uninstalled);
+}

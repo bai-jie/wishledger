@@ -21,6 +21,7 @@ use crate::{
     },
     manifest::is_name,
     models::Cost,
+    uninstall::{STATE_SET, is_cleared},
     wish::{Wish, WishStatus},
 };
 
@@ -295,29 +296,48 @@ impl Core {
             .filter(|c| Some(*c) != by)
             .collect();
         let now = self.now();
-        self.store.tx(|tx| {
-            let picked = match pick(tx, what, now, running)? {
-                Ok(p) => p,
-                Err(e) => return Ok(Err(e)),
-            };
-            let report = remove(tx, &picked, by)?;
-            if report.records == 0 && !matches!(what, ContentScope::Many { .. }) {
-                if let Some(p) = report.skipped.first() {
-                    let m = format!("没有删除：{}：{}", p.summary, p.reason);
-                    return Ok(Err(not_ready(m)));
-                }
-                return Ok(Err(not_ready("它的内容已经删除过了")));
-            }
-            if let Some(by) = by {
-                let body = json!({"what": what, "runs": report.runs, "requests": report.requests,
-                    "wishes": report.wishes, "explanations": report.explanations, "records": report.records, "bytes": report.bytes,
-                    "skipped": report.skipped_total});
-                let r = NewRecord::new(RecordType::ContentsDeleted, body).parent(by);
-                append(tx, now, r)?;
-            }
-            Ok(Ok(report))
-        })?
+        self.store.tx(|tx| erase_in(tx, what, by, now, running))?
     }
+}
+
+/// 在调用者的事务里删除内容。要拿着 `wishes` 和 `commands` 两把锁；`running` 是正在执行的用户命令。
+pub(crate) fn erase_in(
+    tx: &Transaction,
+    what: &ContentScope,
+    by: Option<i64>,
+    now: i64,
+    running: BTreeSet<i64>,
+) -> DbResult<CommandResult<ContentsReport>> {
+    let picked = match pick(tx, what, now, running)? {
+        Ok(p) => p,
+        Err(e) => return Ok(Err(e)),
+    };
+    let report = remove(tx, &picked, by)?;
+    if report.records == 0 && !matches!(what, ContentScope::Many { .. }) {
+        if let Some(p) = report.skipped.first() {
+            let m = format!("没有删除：{}：{}", p.summary, p.reason);
+            return Ok(Err(not_ready(m)));
+        }
+        return Ok(Err(not_ready("它的内容已经删除过了")));
+    }
+    if let Some(by) = by {
+        let body = json!({"what": what, "runs": report.runs, "requests": report.requests,
+            "wishes": report.wishes, "explanations": report.explanations,
+            "records": report.records, "bytes": report.bytes, "skipped": report.skipped_total});
+        let r = NewRecord::new(RecordType::ContentsDeleted, body).parent(by);
+        append(tx, now, r)?;
+    }
+    Ok(Ok(report))
+}
+
+/// 以后装的同名应用要重新打开记录开关。
+pub(crate) fn forget_input_switch(tx: &Transaction, app: &str) -> DbResult<()> {
+    tx.execute(
+        "UPDATE config SET value = (SELECT json_group_array(value) FROM json_each(config.value)
+           WHERE value <> ?2) WHERE key = ?1",
+        [RECORD_INPUT, &input_key(Some(app))],
+    )
+    .map(|_| ())
 }
 
 fn input_key(app: Option<&str>) -> String {
@@ -1247,6 +1267,7 @@ const COMMAND_FIELDS: &[&str] = &[
     "/days",
     "/max_mb",
     "/before",
+    "/contents",
     "/package/version",
     "/agent/allow_commands",
 ];
@@ -1590,7 +1611,9 @@ fn note_undo(tx: &Transaction, r: &Record, all: &mut BTreeMap<i64, Undo>) -> DbR
             let c = r.body["capability"].as_str().unwrap_or_default();
             // 内容已经删了的，本来就不能撤销了
             u.can = !r.erased()
-                && capability::find(c).is_some_and(|c| c.undoable && c.effect == Effect::Mutating);
+                && capability::find(c).is_some_and(|c| c.undoable && c.effect == Effect::Mutating)
+                && !(c == STATE_SET
+                    && is_cleared(tx, r.body["app_id"].as_str().unwrap_or_default(), r.id)?);
             u.is_undo_of = r.body["undo_of"].as_i64();
         }
         RecordType::Start => {

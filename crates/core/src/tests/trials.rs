@@ -13,7 +13,7 @@ use crate::{
     trial::{Trial, TrialInfo},
 };
 
-fn record(app: &str, on: bool) -> Command {
+pub fn record(app: &str, on: bool) -> Command {
     Command::SetRecordInput {
         app: Some(app.into()),
         on,

@@ -88,6 +88,8 @@ async function show(focus = true) {
   } catch (e) {
     if (current !== here) return;
     if (e.code === "logged-out") return loggedOut();
+    // 应用不在了：应用页会说明
+    if (e.code === "not_found" && ["open", "explain"].includes(name)) return location.replace(`#/app/${encodeURIComponent(id)}`);
     fill(main, h("div", { class: "page" }, empty("这一页没有打开",
       h("p", {}, message(e)), button("再试一次", () => show()))));
   } finally {
@@ -141,7 +143,7 @@ async function poll() {
     online(true);
     if (news) {
       const w = await run("wishes", { limit: 10 });
-      wishes = w.filter((x) => x.status === "question").length;
+      wishes = w.filter((x) => x.status === "question" && !x.uninstalled).length;
     }
     if (news || other) drawNav();
     behind ||= (news && !first) || other;

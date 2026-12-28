@@ -17,10 +17,10 @@ use serde_json::{Value, json};
 
 use crate::{
     approver::{ASK_USER, Answer, Asked, Basis, BasisKind, Decision},
-    broker::{Collector, Run, internal},
+    broker::{Askers, Collector, Run, internal},
     builtin::{Cx, Reconciled},
     capability::{self, Effect, to_value},
-    core::{Core, LoadedApp, update_app},
+    core::{Core, LoadedApp, find_app, update_app},
     ledger::{DbResult, NewRecord, Record, RecordType, WAITING_EVENT, append, field},
     sandbox::{self, Budget, Export, SandboxLimits, Stopped, StoppedBy},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
@@ -92,6 +92,7 @@ pub struct RunStart {
     pub preview: Option<Arc<Collector>>,
     /// 决定要运行时的 `Core::stops`
     pub stops: u64,
+    pub askers: Askers,
 }
 
 pub struct RunDone {
@@ -121,6 +122,9 @@ pub(crate) fn end_record(id: i64, result: &Result<Value, Stopped>, logs: String)
 
 /// 记下连续失败几次和最近一次的原因。返回次数。
 fn count_failures(tx: &Transaction, app: &str, run: i64, error: Option<&str>) -> DbResult<u32> {
+    if find_app(tx, app)?.is_none() {
+        return Ok(0);
+    }
     update_app(tx, app, |a| {
         a.failures = if error.is_some() { a.failures + 1 } else { 0 };
         a.last_error = error.map(str::to_string);
@@ -174,6 +178,7 @@ impl Core {
             file_bytes: AtomicU64::new(0),
             events: AtomicU32::new(0),
             stops: r.stops,
+            askers: r.askers,
             logs: Mutex::default(),
             session: None,
             action: r.kind == RunKind::Action,
@@ -257,6 +262,8 @@ impl Core {
             let r = format!("{} {r}", app.id());
             return Err(RequestError::new(ErrorCode::LimitExceeded, r));
         }
+        let mut askers = from.askers.clone();
+        askers.push((from.app.id().into(), from.stops));
         let actor = app.actor_id();
         let stops = self.stops(app.id());
         let _guard = self.locks.acquire(&actor, from.chain).map_err(|_| {
@@ -265,6 +272,11 @@ impl Core {
                 format!("{actor} 正在等待这次请求的一方，继续等会永远等下去（死锁）"),
             )
         })?;
+        // 等的时候可能卸载了
+        if self.app(app.id()).map_err(internal)?.is_none() {
+            let m = format!("应用 {} 已卸载", app.id());
+            return Err(RequestError::failed(m));
+        }
         let done = self
             .run_actor(RunStart {
                 app: app.clone(),
@@ -275,6 +287,7 @@ impl Core {
                 depth,
                 preview: from.preview.clone(),
                 stops,
+                askers,
             })
             .map_err(internal)?;
         // 对方等模型的时间，请求方也不算
@@ -390,8 +403,12 @@ impl Core {
             self.append(NewRecord::new(RecordType::Skip, body).parent(event))?;
             Ok(())
         };
+        let off = || match self.app(app) {
+            Ok(None) => skip("应用已卸载".into()),
+            _ => skip("应用已停用或暂停".into()),
+        };
         let Some(a) = self.load_enabled(app) else {
-            return skip("应用已停用或暂停".into());
+            return off();
         };
         if depth > self.limits().chain_depth {
             let r = format!(
@@ -410,7 +427,7 @@ impl Core {
         // 等待期间可能升级、停用了：用此刻的版本
         let stops = self.stops(app);
         let Some(a) = self.load_enabled(app) else {
-            return skip("应用已停用或暂停".into());
+            return off();
         };
         // 界面操作由用户一下一下点出来，次数和总量在点的时候就检查过，不因此暂停应用
         if let Message::Event {
@@ -432,6 +449,7 @@ impl Core {
                 depth,
                 preview: None,
                 stops,
+                askers: vec![],
             })?;
             return Ok(());
         }
@@ -458,6 +476,7 @@ impl Core {
             depth,
             preview: None,
             stops,
+            askers: vec![],
         })?;
         Ok(())
     }
