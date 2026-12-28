@@ -1,4 +1,7 @@
 //! 崩溃时不留下核心转储：里面可能有密钥和用户的内容。
+//!
+//! 安卓不看 `RLIMIT_CORE`：系统给每个程序装了崩溃处理（bionic 的 debuggerd），由它把寄存器和一段段内存存成
+//! tombstone。`PR_SET_DUMPABLE` 也挡不住，它会自己先改回来。所以把那几个信号还原成默认的：直接结束，什么都不存。
 
 use std::{io, os::unix::process::CommandExt, process::Command, sync::OnceLock};
 
@@ -39,6 +42,37 @@ fn off(l: &libc::rlimit) -> libc::rlim_t {
     }
 }
 
+/// 去掉安卓装的崩溃处理。要在开线程、装自己的信号处理（WASM 引擎会装）之前。
+/// 执行别的程序后系统会重新装，所以每个程序都要自己调用。
+#[cfg(target_os = "android")]
+fn drop_handlers() -> io::Result<()> {
+    // 见 bionic 的 debuggerd_register_handlers
+    const CRASHES: [libc::c_int; 8] = [
+        libc::SIGABRT,
+        libc::SIGBUS,
+        libc::SIGFPE,
+        libc::SIGILL,
+        libc::SIGSEGV,
+        libc::SIGSTKFLT,
+        libc::SIGSYS,
+        libc::SIGTRAP,
+    ];
+    /// 系统要正在运行的程序存一份时用的（BIONIC_SIGNAL_DEBUGGER）。默认的处理是结束，所以不理它。
+    const ASKED: libc::c_int = 35;
+    let all = CRASHES.map(|s| (s, libc::SIG_DFL));
+    for (s, f) in all.into_iter().chain([(ASKED, libc::SIG_IGN)]) {
+        // SAFETY: 换成系统自带的处理，不涉及我们的函数
+        if unsafe { libc::signal(s, f) } == libc::SIG_ERR {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+#[cfg(not(target_os = "android"))]
+fn drop_handlers() -> io::Result<()> {
+    Ok(())
+}
+
 /// 这个进程和它启动的程序都不留，也调不回来。沙箱里用。
 pub(crate) fn forbid() -> Result<(), String> {
     get()
@@ -54,7 +88,8 @@ pub(crate) fn forbid() -> Result<(), String> {
 
 /// 这个进程不留。`main` 一开始就调用。只改软上限，硬上限留着，[`as_user`] 才调得回来。
 pub fn turn_off() -> Result<(), String> {
-    get()
+    drop_handlers()
+        .and_then(|()| get())
         .and_then(|l| {
             set(libc::rlimit {
                 rlim_cur: off(&l),

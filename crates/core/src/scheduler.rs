@@ -121,6 +121,16 @@ impl Core {
         Ok(out)
     }
 
+    /// 全部启用中的应用里最早的下一次定时。
+    pub fn next_timer(&self) -> DbResult<Option<i64>> {
+        let mut out = None;
+        for app in self.enabled_apps()? {
+            let n = self.next_run(app.id(), &app.manifest.triggers)?;
+            out = out.into_iter().chain(n).min();
+        }
+        Ok(out)
+    }
+
     /// 处理到哪个预定时间了。
     fn last_timer(&self, app: &str, t: &Trigger) -> DbResult<Option<i64>> {
         self.store.tx(|tx| {

@@ -115,6 +115,7 @@ pub fn all(
     let fs = fs::FsActor {
         home: core_options.home.clone(),
         data_dir: data_dir_id,
+        access: core_options.file_access.clone(),
     };
     vec![
         Box::new(fs.clone()),

@@ -864,3 +864,51 @@ fn old_encodings_are_converted_for_apps() {
         "{left}"
     );
 }
+
+/// 安卓上没有文件权限时，文件夹看起来是空的：哪一步都不能当成真的空。
+#[test]
+fn without_file_access_nothing_pretends_the_folder_is_empty() {
+    const WHY: &str = "没有文件权限";
+    let allowed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let a = allowed.clone();
+    let e = Env::with(|o| {
+        o.file_access = Arc::new(move || match a.load(Ordering::SeqCst) {
+            true => Ok(()),
+            false => Err(WHY.into()),
+        })
+    });
+    let allow = |yes| allowed.store(yes, Ordering::SeqCst);
+    e.install(reader(
+        "r",
+        json!({}),
+        "return (await fs.list({ dir: folder })).entries.length;",
+    ));
+    // 选文件夹
+    assert_eq!(choose(&e, "r", "~/Downloads").unwrap_err().message, WHY);
+    let list = Command::Folders { folder: None };
+    assert_eq!(e.sys().execute(list).unwrap_err().message, WHY);
+    allow(true);
+    choose(&e, "r", "~/Downloads").unwrap();
+    e.confirm_permissions("r");
+    let plan = e.preview("r");
+    // 执行计划，也就是启用
+    allow(false);
+    let c = Command::ConfirmPlan { plan: plan.id };
+    assert_eq!(e.sys().execute(c).unwrap_err().message, WHY);
+    allow(true);
+    e.confirm(plan.id);
+    assert_eq!(says(&e.trigger("r")), "0");
+    // 运行和预演
+    allow(false);
+    let d = e.trigger("r");
+    assert!(
+        d.entry.error.as_deref().is_some_and(|m| m.contains(WHY)),
+        "{d:?}"
+    );
+    let plan = e.preview("r");
+    assert!(plan.error.is_some_and(|m| m.contains(WHY)));
+    // 停用后再启用
+    e.run(Command::Disable { app: "r".into() });
+    let c = Command::Enable { app: "r".into() };
+    assert_eq!(e.sys().execute(c).unwrap_err().message, WHY);
+}

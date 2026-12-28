@@ -156,6 +156,16 @@ impl System {
         Ok(())
     }
 
+    /// 有没有正在进行的运行和用户命令。刚 `tick` 过还为假，就是到点的都做完了。
+    pub fn is_busy(&self) -> bool {
+        self.core.is_busy()
+    }
+
+    /// 全部应用里最早的下一次定时。不能一直开着的平台（安卓）靠它让系统到点叫醒。
+    pub fn next_timer(&self) -> CommandResult<Option<i64>> {
+        Ok(self.core.next_timer()?)
+    }
+
     /// 最后一条记录的编号；变了说明有新的历史，界面用它决定要不要刷新。
     pub fn last_record(&self) -> CommandResult<i64> {
         Ok(self
@@ -984,6 +994,7 @@ impl Core {
         if self.lacks_model(&loaded.manifest)? {
             return Err(not_ready("它要用模型，请先添加一个模型"));
         }
+        self.check_file_access(&loaded.manifest)?;
         // 画不出来就没有看过
         self.app_view(app, true)?;
         let Ok(_guard) = self.locks.acquire(&loaded.actor_id(), self.new_chain()) else {
@@ -1158,6 +1169,7 @@ impl Core {
             return Err(not_ready("应用已停用，请先启用"));
         }
         self.check_providers(&plan.app, loaded.manifest.provides.keys())?;
+        self.check_file_access(&loaded.manifest)?;
         let chain = self.new_chain();
         let Ok(_guard) = self.locks.acquire(&loaded.actor_id(), chain) else {
             return Err(not_ready("应用正忙"));
@@ -1425,6 +1437,7 @@ impl Core {
 
     /// 用户选来给应用读的文件夹：要存在，而且不在私密位置里，免得到运行时才发现读不到。
     fn check_readable(&self, folder: &str) -> Result<PathBuf, String> {
+        (self.options.file_access)()?;
         let real = expand_home(folder, self.home())
             .canonicalize()
             .map_err(|e| match e.kind() {
@@ -1444,6 +1457,14 @@ impl Core {
         match private_place(&real, self.home()) {
             Some(why) => Err(format!("应用读不到 {folder}：{why}")),
             None => Ok(real),
+        }
+    }
+
+    /// 启用要用文件的应用之前：看不到文件时它会以为文件夹是空的。
+    fn check_file_access(&self, m: &Manifest) -> CommandResult<()> {
+        match m.permissions.keys().any(|c| c.starts_with("fs.")) {
+            true => (self.options.file_access)().map_err(not_ready),
+            false => Ok(()),
         }
     }
 
@@ -1492,6 +1513,7 @@ impl Core {
             return Ok(());
         }
         let loaded = self.load(app, config).map_err(invalid)?;
+        self.check_file_access(&loaded.manifest)?;
         self.check_providers(app, loaded.manifest.provides.keys())?;
         self.update_app(app, |tx, a| {
             a.enabled = true;
@@ -1674,6 +1696,7 @@ impl Core {
         Some(FsActor {
             home: self.options.home.clone(),
             data_dir: (meta.dev(), meta.ino()),
+            access: self.options.file_access.clone(),
         })
     }
 

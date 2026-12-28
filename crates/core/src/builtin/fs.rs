@@ -23,6 +23,7 @@ use crate::{
     capability::{
         EntryType, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, parse, to_value,
     },
+    core::FileAccess,
     manifest::expand_home,
     text::{is_invisible, same_name},
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
@@ -33,6 +34,7 @@ pub struct FsActor {
     pub home: PathBuf,
     /// 数据目录的 (设备, inode)：任何经过它的路径都拒绝
     pub data_dir: (u64, u64),
+    pub access: FileAccess,
 }
 
 /// 认出“还是那个文件，而且没被改过”。不含设备号：btrfs、外接盘、网络盘重新挂载后会变。
@@ -263,6 +265,10 @@ fn data_dir_error() -> RequestError {
 }
 
 impl FsActor {
+    fn check_access(&self) -> RequestResult<()> {
+        (self.access)().map_err(|m| error(ErrorCode::Failed, m))
+    }
+
     /// 只看位置，不看文件在不在：不然从错误就能试出私密位置里有什么。
     fn keep_private(&self, capability: &str, resources: &[Resource]) -> RequestResult<()> {
         let paths: Vec<&Path> = (resources.iter())
@@ -647,6 +653,10 @@ impl BuiltinActor for FsActor {
             "fs.list" => parse(args).map_or_else(bad, |a| self.preview_list(&a)),
             _ => parse(args).map_or_else(bad, |a| self.preview_move(&a)),
         };
+        // 不管看到了什么：没有权限时，有的也会说成没有
+        if let Err(e) = self.check_access() {
+            return Preview::failed(p.summary, e).resources(p.resources);
+        }
         // agent 的范围是用户给的工作目录，另有规定
         if cx.session.is_some() {
             return p;
@@ -664,6 +674,8 @@ impl BuiltinActor for FsActor {
         args: &Value,
         approved: &Preview,
     ) -> RequestResult {
+        // 等批准的时候权限可能收回了
+        self.check_access()?;
         match capability {
             "fs.read" | "fs.write" | "fs.edit" => self.execute_file(cx, capability, args, approved),
             "fs.list" => self
@@ -684,6 +696,7 @@ impl BuiltinActor for FsActor {
     }
 
     fn preview_undo(&self, _cx: &Cx, capability: &str, done: &Value) -> RequestResult<Preview> {
+        self.check_access()?;
         if capability != "fs.move" {
             return self.preview_restore(done);
         }
@@ -759,6 +772,7 @@ mod tests {
         let actor = FsActor {
             home,
             data_dir: stat_id(&s),
+            access: std::sync::Arc::new(|| Ok(())),
         };
         (t, actor)
     }
