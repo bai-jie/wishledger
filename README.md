@@ -66,7 +66,7 @@ wl models add openrouter-ai deepseek/deepseek-v4.1-flash --title 快速 --effort
 wl models limit <模型服务> --unit 人民币 --daily-cost 10   # 花费单位不是美元时；接口只报数字，不报单位
 wl models price <模型服务> <模型> 1 2                 # 对方不报告花费时，用单价（每百万词元：输入、输出）估算
 wl models try <模型配置>                              # 真的问一句
-wl models use app:page-watch <模型配置>               # 给某个应用、用途、许愿（wish）或审批（approval）单独选
+wl models use app:page-watch <模型配置>               # 给某个应用、用途、许愿（wish）、审批（approval）或解释应用（explain）单独选
 wl models                                            # 看用在哪里、花了多少
 ```
 
@@ -79,14 +79,22 @@ wl wishes                                  # 进度和历史；wl wish --cancel 
 wl source tidy-downloads                   # 看清单、源码和例子
 ```
 
+解释：看不懂应用的代码时，让模型用日常的话说明（界面里在应用页点“解释它”，能和代码对照着看）：
+
+```sh
+wl explain tidy-downloads                          # 清单和代码会发给模型；解释过的再看不花钱
+wl explain tidy-downloads "它会删除文件吗？"
+wl explain tidy-downloads "这里在做什么？" --lines 35-51
+```
+
 账本里的内容（界面里在“时间线”、许愿的页面和“设置”）：
 
 ```sh
 wl contents                                      # 保留多久、占了多少
 wl contents keep --days never --max-mb 1024      # 不按时间清理，总量最多 1 GB
-wl contents record on --app page-digest          # 记录这个应用发给模型的完整内容；许愿的用 --wish
+wl contents record on --app page-digest          # 记录这个应用发给模型的完整内容；许愿和解释应用的用 --wish
 wl contents wish <编号>                          # 看一次许愿每次发出去的和模型写的
-wl contents delete --run <编号>                  # 删除内容，留下记录；也可以 --request、--wish，或 --app、--days、--all
+wl contents delete --run <编号>                  # 删除内容，留下记录；也可以 --request、--wish、--explanations，或 --app、--days、--all
 ```
 
 让某类操作先问你或问 LLM：
