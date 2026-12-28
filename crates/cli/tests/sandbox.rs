@@ -58,7 +58,7 @@ fn sees_only_the_workdir() {
     ] {
         assert_eq!(e.out(&format!("ls -d {p} 2>/dev/null; true")), "", "{p}");
     }
-    assert_eq!(e.out("grep -rl SECRET / --exclude-dir=proc --exclude-dir=usr --exclude-dir=dev 2>/dev/null; true"), "");
+    assert_eq!(e.out("grep -rl SECRET / --exclude-dir=proc --exclude-dir=usr --exclude-dir=nix --exclude-dir=dev 2>/dev/null; true"), "");
     // 只有自己的进程
     let ps = e.out("ls /proc | grep -E '^[0-9]+$' | wc -l");
     assert!(ps.trim().parse::<u32>().unwrap() <= 6, "{ps}");

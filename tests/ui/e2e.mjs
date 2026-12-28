@@ -1032,6 +1032,7 @@ async function resources() {
   // 再加一套，给应用的一个用途
   await click("添加模型配置");
   await type("input[name=model]", "fake/smart");
+  await page.waitForSelector("select[name=effort]"); // 模型列表回来后才有
   await page.select("select[name=effort]", "high");
   await type("input[name=title]", "仔细");
   await click("更多参数");

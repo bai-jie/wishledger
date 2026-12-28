@@ -981,7 +981,7 @@ fn who_stopped_a_run_is_not_read_from_the_text() {
         let app = loop {
             let ran = e.records(RecordType::RunStart);
             let mut new = ran.iter().skip(before);
-            if let Some(r) = new.find(|r| r.body["message"]["source"] == "manual/main") {
+            if let Some(r) = new.find(|r| r.body["kind"] == "event") {
                 break r.body["app_id"].as_str().unwrap().to_string();
             }
             std::thread::sleep(Duration::from_millis(20));
