@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""展示页：不启动常驻进程，用示意数据看每个界面的各种状态。
+
+用法：
+  python3 tests/ui/showcase.py [--port 8790]        打开网址看；改了前端或数据，刷新就行
+  python3 tests/ui/showcase.py --shots 输出目录 [状态或组的编号…]
+      给每个状态截图（桌面、手机宽度），各拼成一张 contact-*.png，
+      并列出脚本错误、横向溢出、没有准备的回复；要 Docker，镜像和 run.py 的一样
+
+用的就是真正的前端（crates/core/src/web/assets/），只把 api.js 换成 showcase/api.js。
+示意数据在 showcase/states/，写法见那里的 README.md；和 Rust 的类型由
+`cargo test -p wishledger-core showcase` 核对。
+"""
+
+import argparse, http.server, json, os, pathlib, subprocess, sys, threading
+
+HERE = pathlib.Path(__file__).resolve().parent
+PAGES = HERE / "showcase"
+ASSETS = HERE.parents[1] / "crates/core/src/web/assets"
+IMAGE = os.environ.get("UI_IMAGE", "filestore-ui-check:latest")
+TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json"}
+# 和 http.rs 的相同，只多允许展示页自己把界面嵌进来
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
+       "base-uri 'none'; form-action 'none'; frame-src 'self'; frame-ancestors 'self'; "
+       "require-trusted-types-for 'script'; trusted-types 'none'")
+
+
+def states():
+    """全部示意数据，一组一个文件，按文件名排。"""
+    out = []
+    for p in sorted((PAGES / "states").glob("*.json")):
+        try:
+            out.append({"id": p.stem.split("-", 1)[1], **json.loads(p.read_text())})
+        except (ValueError, IndexError) as e:
+            raise ValueError(f"{p.name}：{e}")
+    return json.dumps(out).encode()
+
+
+def page(path):
+    """返回内容和类型；没有就是 None。"""
+    if path == "/showcase/states.json":
+        return states(), "application/json"
+    if path == "/":
+        html = (ASSETS / "index.html").read_text()
+        before = '<script type="module" src="/main.js">'
+        assert before in html, "index.html 变了，不知道把 page.js 放在哪里"
+        return html.replace(before, '<script src="/showcase/page.js"></script>\n' + before).encode(), "text/html"
+    if path == "/showcase/":
+        path = "/showcase/index.html"
+    folder, name = (PAGES, path[len("/showcase/"):]) if path.startswith("/showcase/") else (ASSETS, path[1:])
+    if path in ("/api.js", "/characters.js"):
+        folder = PAGES
+    file = folder / name
+    if "/" in name or not file.is_file() or file.suffix not in TYPES:
+        return None
+    return file.read_bytes(), TYPES[file.suffix]
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        try:
+            got = page(path)
+        except Exception as e:
+            got, code = (f"展示页出错：{e}".encode(), "text/plain"), 500
+        else:
+            code = 200 if got else 404
+        body, kind = got or ("没有这个文件".encode(), "text/plain")
+        self.send_response(code)
+        self.send_header("Content-Type", f"{kind}; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+def shots(url, out, only):
+    out.mkdir(parents=True, exist_ok=True)
+    name = f"wishledger-showcase-{os.getpid()}"
+    try:
+        return subprocess.run(
+            ["docker", "run", "--rm", "--init", "--name", name, "--network", "host", "-u", f"{os.getuid()}:{os.getgid()}",
+             "-e", "HOME=/tmp", "-e", "TZ=Asia/Shanghai", "-v", f"{PAGES}:/showcase:ro", "-v", f"{out}:/out", "-w", "/out",
+             IMAGE, "node", "/showcase/shots.mjs", url, *only]).returncode
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--port", type=int)
+    p.add_argument("--shots", type=pathlib.Path, metavar="输出目录")
+    p.add_argument("only", nargs="*", help="只截这些状态或组")
+    a = p.parse_args()
+    port = a.port if a.port is not None else 0 if a.shots else 8790
+    try:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    except OSError as e:
+        sys.exit(f"用不了端口 {port}：{e.strerror}。用 --port 换一个")
+    url = f"http://127.0.0.1:{server.server_port}"
+    if a.shots:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        sys.exit(shots(url, a.shots.resolve(), a.only))
+    print(f"展示页：{url}/showcase/  （Ctrl-C 结束）", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+main()

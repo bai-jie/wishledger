@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>wishledger 展示页</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/showcase/shell.css">
+<script type="module" src="/showcase/shell.js"></script>
+</head>
+<body>
+<nav id="list" aria-label="状态"></nav>
+<main>
+<header>
+<strong id="title"></strong>
+<label>宽度 <select id="width"><option value="">占满</option><option value="1200">桌面 1200</option><option value="760">平板 760</option><option value="390">手机 390</option></select></label>
+<label>颜色 <select id="scheme"><option value="light dark">跟系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+<a id="alone" target="_blank" rel="noopener">单独打开</a>
+<button type="button" id="again">重来</button>
+<span id="note" role="status"></span>
+</header>
+<div id="stage"><iframe id="frame" title="界面"></iframe></div>
+</main>
+</body>
+</html>
