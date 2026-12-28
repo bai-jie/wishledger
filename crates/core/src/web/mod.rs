@@ -205,6 +205,11 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Folders { .. }
         | Enable { .. }
         | Disable { .. }
+        | CheckUninstall { .. }
+        | Uninstall { .. }
+        | UninstalledApps {}
+        | AppData { .. }
+        | ClearAppData { .. }
         | Trigger { .. }
         | AppView { .. }
         | AppAct { .. }

@@ -48,6 +48,8 @@ mod stream;
 mod trials;
 /// 按条存取的数据和应用界面。
 mod ui;
+/// 卸载应用，和清除它保存的数据。
+mod uninstall;
 /// 许愿和类型检查。
 mod wish;
 /// 命令写回途中崩溃。
@@ -1356,6 +1358,20 @@ fn crash_child() {
             .unwrap();
         *s.core().fault.lock().unwrap() = Some("after_undo");
         let _ = s.execute(Command::UndoRun { run });
+    } else if let Some(at) = ["uninstalling", "uninstalled"]
+        .into_iter()
+        .find(|p| *p == point)
+    {
+        let c = Command::CheckUninstall { app: app.clone() };
+        let Ok(Response::UninstallCheck(c)) = s.execute(c) else {
+            panic!()
+        };
+        *s.core().fault.lock().unwrap() = Some(at);
+        let _ = s.execute(Command::Uninstall {
+            app,
+            digest: c.digest,
+            contents: true,
+        });
     } else {
         *s.core().fault.lock().unwrap() = Some(if point == "after_execute" {
             "after_execute"

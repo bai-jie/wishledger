@@ -3085,6 +3085,102 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "check_uninstall"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "卸载一个应用会怎样；什么也不改"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "uninstall"
+          },
+          "app": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string",
+            "description": "看到的那份 `UninstallCheck` 的标识；期间变了就不做"
+          },
+          "contents": {
+            "type": "boolean",
+            "description": "运行、许愿、解释的内容也一起删，留下记录",
+            "default": false
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "digest"
+        ],
+        "description": "卸载应用：删掉它的全部版本、设置和保存的数据，不能恢复。做过的事仍在时间线里"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "uninstalled_apps"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "卸载过、现在没有装着的应用，时间线里还有它们做过的事"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "app_data"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "应用保存了多少数据"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "clear_app_data"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "清除应用保存的数据，应用还在；不能恢复"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "trigger"
           },
           "app": {
@@ -5999,6 +6095,568 @@
         "properties": {
           "result": {
             "type": "string",
+            "const": "uninstall_check"
+          },
+          "data": {
+            "description": "卸载之前要给用户看的。",
+            "type": "object",
+            "properties": {
+              "app": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "enabled": {
+                "description": "正在启用",
+                "type": "boolean"
+              },
+              "triggers": {
+                "description": "会停掉的：什么时候运行",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "running": {
+                "description": "会中止几次正在进行的运行",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "approvals": {
+                "description": "会取消几个待批准的请求",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "plans": {
+                "description": "会作废几份等着确认的计划",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "versions": {
+                "description": "会删掉几个版本",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "data": {
+                "description": "应用保存的数据有多少。",
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "bytes": {
+                    "description": "键和值一共多少字节",
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "items",
+                  "bytes"
+                ]
+              },
+              "rules": {
+                "description": "会删掉的规则：只针对它的",
+                "type": "array",
+                "items": {
+                  "description": "规则。没写的条件表示不限。",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "outcome": {
+                      "description": "规则的结果。",
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "allow",
+                            "deny"
+                          ]
+                        },
+                        {
+                          "description": "先请求指定的能力判断：approval.ask_user 或 approval.ask_llm",
+                          "type": "object",
+                          "properties": {
+                            "ask": {
+                              "type": "object",
+                              "properties": {
+                                "capability": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "capability"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "ask"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "app": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "capability": {
+                      "description": "能力，可以写 \"fs.*\"；不写表示全部",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "folders": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "domains": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "commands": {
+                      "description": "只对 cmd.run：命令和其中之一完全相同；允许规则还要求正好在 `folders` 里的目录执行，\n不含子目录",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "note": {
+                      "description": "说明。询问模型时会作为用户的判断标准交给它",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "outcome"
+                  ]
+                }
+              },
+              "models": {
+                "description": "给它的几个用途单独选过模型",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "wishes": {
+                "description": "会取消的：正在改它的许愿",
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              },
+              "explaining": {
+                "description": "正在解释它：花了钱，但看不到结果",
+                "type": "boolean"
+              },
+              "needed_by": {
+                "description": "用到它的别的应用",
+                "type": "array",
+                "items": {
+                  "description": "一个应用用到了要卸载的应用的什么。",
+                  "type": "object",
+                  "properties": {
+                    "app": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "capabilities": {
+                      "description": "请求它实现的能力",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "events": {
+                      "description": "由它发出的事件启动",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "app",
+                    "name",
+                    "capabilities",
+                    "events"
+                  ]
+                }
+              },
+              "contents": {
+                "description": "选了“内容也一起删”时会删掉多少",
+                "type": "object",
+                "properties": {
+                  "runs": {
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "requests": {
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "wishes": {
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "explanations": {
+                    "description": "几次解释",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "records": {
+                    "description": "动了多少条记录",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "bytes": {
+                    "description": "大约多少字节",
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "undoable": {
+                    "description": "其中有几项操作现在还能撤销，删了就不能",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "event_runs": {
+                    "description": "它们发出的事件引起了几次别的运行，没有包括在内",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "requested": {
+                    "description": "其中几次运行是应别的应用的请求做的，对方不在范围里：那边的记录还留着请求的参数和给它的回复",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "skipped_total": {
+                    "description": "没有删的一共几处",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "skipped": {
+                    "description": "没有删的和原因，最多列出一部分",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "summary": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "summary",
+                        "reason"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "runs",
+                  "requests",
+                  "wishes",
+                  "explanations",
+                  "records",
+                  "bytes",
+                  "undoable",
+                  "event_runs",
+                  "requested",
+                  "skipped_total",
+                  "skipped"
+                ]
+              },
+              "digest": {
+                "description": "标识看到的这份，卸载时要带上",
+                "type": "string"
+              }
+            },
+            "required": [
+              "app",
+              "name",
+              "enabled",
+              "triggers",
+              "running",
+              "approvals",
+              "plans",
+              "versions",
+              "data",
+              "rules",
+              "models",
+              "wishes",
+              "explaining",
+              "needed_by",
+              "contents",
+              "digest"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "uninstalled"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "contents": {
+                "description": "一起删掉的内容；没有选就为空",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "runs": {
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "requests": {
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "wishes": {
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "explanations": {
+                    "description": "几次解释",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "records": {
+                    "description": "动了多少条记录",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "bytes": {
+                    "description": "大约多少字节",
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "undoable": {
+                    "description": "其中有几项操作现在还能撤销，删了就不能",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "event_runs": {
+                    "description": "它们发出的事件引起了几次别的运行，没有包括在内",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "requested": {
+                    "description": "其中几次运行是应别的应用的请求做的，对方不在范围里：那边的记录还留着请求的参数和给它的回复",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "skipped_total": {
+                    "description": "没有删的一共几处",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "skipped": {
+                    "description": "没有删的和原因，最多列出一部分",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "summary": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "summary",
+                        "reason"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "runs",
+                  "requests",
+                  "wishes",
+                  "explanations",
+                  "records",
+                  "bytes",
+                  "undoable",
+                  "event_runs",
+                  "requested",
+                  "skipped_total",
+                  "skipped"
+                ]
+              }
+            }
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "uninstalled_apps"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "description": "卸载过、现在没有装着的应用。",
+              "type": "object",
+              "properties": {
+                "app": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "time": {
+                  "description": "什么时候卸载的",
+                  "type": "integer",
+                  "format": "int64"
+                }
+              },
+              "required": [
+                "app",
+                "name",
+                "time"
+              ]
+            }
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "app_data"
+          },
+          "data": {
+            "description": "应用保存的数据有多少。",
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "bytes": {
+                "description": "键和值一共多少字节",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "items",
+              "bytes"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "app_data_cleared"
+          },
+          "data": {
+            "description": "应用保存的数据有多少。",
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "bytes": {
+                "description": "键和值一共多少字节",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "items",
+              "bytes"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ],
+        "description": "清除了多少"
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
             "const": "triggered"
           },
           "data": {
@@ -6167,6 +6825,10 @@
                     "description": "内容已由用户删除",
                     "type": "boolean",
                     "default": false
+                  },
+                  "uninstalled": {
+                    "description": "这个应用后来卸载了；现在就算有同名的，也不是那一个",
+                    "type": "boolean"
                   },
                   "net_reads": {
                     "description": "读取网页的次数，含合并进来的运行",
@@ -6350,6 +7012,10 @@
                     },
                     "undoable": {
                       "description": "可以撤销，且还没撤销",
+                      "type": "boolean"
+                    },
+                    "uninstalled": {
+                      "description": "发出它的应用后来卸载了；现在就算有同名的，也不是那一个",
                       "type": "boolean"
                     },
                     "undone_by": {
@@ -7159,6 +7825,10 @@
                   "type": "boolean",
                   "default": false
                 },
+                "uninstalled": {
+                  "description": "这个应用后来卸载了；现在就算有同名的，也不是那一个",
+                  "type": "boolean"
+                },
                 "net_reads": {
                   "description": "读取网页的次数，含合并进来的运行",
                   "type": "integer",
@@ -7365,6 +8035,10 @@
                     "type": "boolean",
                     "default": false
                   },
+                  "uninstalled": {
+                    "description": "这个应用后来卸载了；现在就算有同名的，也不是那一个",
+                    "type": "boolean"
+                  },
                   "net_reads": {
                     "description": "读取网页的次数，含合并进来的运行",
                     "type": "integer",
@@ -7547,6 +8221,10 @@
                     },
                     "undoable": {
                       "description": "可以撤销，且还没撤销",
+                      "type": "boolean"
+                    },
+                    "uninstalled": {
+                      "description": "发出它的应用后来卸载了；现在就算有同名的，也不是那一个",
                       "type": "boolean"
                     },
                     "undone_by": {
@@ -10818,6 +11496,10 @@
               "erased": {
                 "description": "说过的话、检查结果等内容已由用户删除",
                 "type": "boolean"
+              },
+              "uninstalled": {
+                "description": "它修改或做出来的应用后来卸载了；现在就算有同名的，也不是那一个",
+                "type": "boolean"
               }
             },
             "required": [
@@ -11922,6 +12604,10 @@
                 },
                 "erased": {
                   "description": "说过的话、检查结果等内容已由用户删除",
+                  "type": "boolean"
+                },
+                "uninstalled": {
+                  "description": "它修改或做出来的应用后来卸载了；现在就算有同名的，也不是那一个",
                   "type": "boolean"
                 }
               },

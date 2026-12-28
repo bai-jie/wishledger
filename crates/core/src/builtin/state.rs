@@ -13,6 +13,7 @@ use crate::{
         to_value,
     },
     types::{ErrorCode, Preview, RequestError, RequestResult},
+    uninstall::is_cleared,
 };
 
 /// 一个值写成 JSON 最多多少字节。
@@ -225,6 +226,10 @@ fn swap(cx: &Cx, d: &SetData) -> RequestResult<()> {
         .core
         .store
         .tx(|tx| {
+            // 数据在这之后清除过：不能再写回来
+            if is_cleared(tx, Some(&d.app), cx.request_id)? {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
             if d.new.is_null() {
                 tx.execute(
                     "DELETE FROM app_data WHERE app = ?1 AND key = ?2",
@@ -248,7 +253,12 @@ fn swap(cx: &Cx, d: &SetData) -> RequestResult<()> {
             )?;
             Ok(false)
         })
-        .map_err(RequestError::failed)?;
+        .map_err(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => {
+                RequestError::new(ErrorCode::Changed, "它保存的数据刚刚清除了")
+            }
+            e => RequestError::failed(e),
+        })?;
     if over {
         return Err(full());
     }

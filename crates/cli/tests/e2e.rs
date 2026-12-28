@@ -196,6 +196,50 @@ fn tidy_downloads_through_server() {
     assert!(e.ok(&["apps"]).contains("启用，版本 1"));
 }
 
+/// 不加 --yes 只说明，什么也不做；卸载后移动过的文件仍能撤销，同一个应用可以再装。
+#[test]
+fn uninstall_asks_first() {
+    let e = Env::new();
+    let s = e.serve();
+    tidy_flow(&e);
+    let app = "tidy-downloads";
+    for (args, says) in [
+        (vec!["uninstall", app], "还没有卸载"),
+        (vec!["clear-data", app], "还没有清除"),
+    ] {
+        let o = e.output(&args);
+        assert!(o.status.success());
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(err.contains(says) && err.contains("--yes"), "{err}");
+    }
+    let text = e.ok(&["uninstall", app]);
+    assert!(
+        text.contains("每天 21:00") && text.contains("仍能撤销"),
+        "{text}"
+    );
+    assert!(e.ok(&["apps"]).contains(app));
+    e.ok(&["clear-data", app, "--yes"]);
+    e.ok(&["uninstall", app, "--yes"]);
+    assert!(!e.ok(&["apps"]).contains(app));
+    assert!(e.ok(&["apps", "--uninstalled"]).contains(app));
+    assert!(e.err(&["trigger", app]).contains(app));
+    s.terminate();
+
+    assert!(e.ok(&["timeline"]).contains("应用已卸载"));
+    assert!(e.exists("图片/a.jpg") && !e.exists("a.jpg"));
+    let plan = e.json(&["timeline"]);
+    let run = (plan.as_array().unwrap().iter())
+        .find(|t| t["kind"] == "plan")
+        .unwrap();
+    e.ok(&["undo", &run["run_id"].to_string()]);
+    assert!(e.exists("a.jpg"));
+
+    let text = e.ok(&["install", &sample(app)]);
+    assert!(text.contains("下一步"), "{text}");
+    assert!(e.err(&["preview", app]).contains("还没有确认权限"));
+    assert!(e.ok(&["apps", "--uninstalled"]).contains("没有卸载过应用"));
+}
+
 #[test]
 fn killed_server_does_not_block_later_commands() {
     let e = Env::new();

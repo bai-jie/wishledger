@@ -20,7 +20,7 @@ use crate::{
     broker::{Collector, Run, internal},
     builtin::{Cx, Reconciled},
     capability::{self, Effect, to_value},
-    core::{Core, LoadedApp, update_app},
+    core::{Core, LoadedApp, find_app, update_app},
     ledger::{DbResult, NewRecord, Record, RecordType, WAITING_EVENT, append, field},
     sandbox::{self, Budget, Export, SandboxLimits, Stopped, StoppedBy},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
@@ -119,6 +119,9 @@ fn end_record(id: i64, result: &Result<Value, Stopped>, logs: String) -> NewReco
 
 /// 记下连续失败几次和最近一次的原因。返回次数。
 fn count_failures(tx: &Transaction, app: &str, run: i64, error: Option<&str>) -> DbResult<u32> {
+    if find_app(tx, app)?.is_none() {
+        return Ok(0);
+    }
     update_app(tx, app, |a| {
         a.failures = if error.is_some() { a.failures + 1 } else { 0 };
         a.last_error = error.map(str::to_string);
@@ -263,6 +266,11 @@ impl Core {
                 format!("{actor} 正在等待这次请求的一方，继续等会永远等下去（死锁）"),
             )
         })?;
+        // 等的时候可能卸载了
+        if self.app(app.id()).map_err(internal)?.is_none() {
+            let m = format!("应用 {} 已卸载", app.id());
+            return Err(RequestError::failed(m));
+        }
         let done = self
             .run_actor(RunStart {
                 app: app.clone(),
@@ -388,8 +396,12 @@ impl Core {
             self.append(NewRecord::new(RecordType::Skip, body).parent(event))?;
             Ok(())
         };
+        let off = || match self.app(app) {
+            Ok(None) => skip("应用已卸载".into()),
+            _ => skip("应用已停用或暂停".into()),
+        };
         let Some(a) = self.load_enabled(app) else {
-            return skip("应用已停用或暂停".into());
+            return off();
         };
         if depth > self.limits().chain_depth {
             let r = format!(
@@ -408,7 +420,7 @@ impl Core {
         // 等待期间可能升级、停用了：用此刻的版本
         let stops = self.stops(app);
         let Some(a) = self.load_enabled(app) else {
-            return skip("应用已停用或暂停".into());
+            return off();
         };
         // 界面操作由用户一下一下点出来，次数和总量在点的时候就检查过，不因此暂停应用
         if let Message::Event {

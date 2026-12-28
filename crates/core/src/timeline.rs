@@ -18,6 +18,7 @@ use crate::{
     text::clip,
     types::ErrorCode,
     ui,
+    uninstall::STATE_SET,
     wish::fix::RunFix,
 };
 
@@ -74,6 +75,9 @@ pub struct Operation {
     pub trials: usize,
     /// 可以撤销，且还没撤销
     pub undoable: bool,
+    /// 发出它的应用后来卸载了；现在就算有同名的，也不是那一个
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uninstalled: bool,
     /// 由哪个请求撤销了
     pub undone_by: Option<i64>,
     /// 这是对哪个请求的撤销
@@ -176,6 +180,9 @@ pub struct TimelineEntry {
     /// 内容已由用户删除
     #[serde(default)]
     pub erased: bool,
+    /// 这个应用后来卸载了；现在就算有同名的，也不是那一个
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uninstalled: bool,
     /// 读取网页的次数，含合并进来的运行
     #[serde(default)]
     pub net_reads: usize,
@@ -272,8 +279,12 @@ impl Core {
             }
         }
         let mut ops: Vec<_> = ops.into_values().collect();
+        let removed = self.removed()?;
         for o in &mut ops {
+            let past = removed.get(&o.app_id).copied().unwrap_or_default();
+            o.uninstalled = o.request_id <= past.uninstalled;
             o.undoable = o.changes()
+                && !(o.capability == STATE_SET && o.request_id <= past.cleared)
                 && !o.erased
                 && o.undone_by.is_none()
                 && o.undo_of.is_none()
@@ -380,6 +391,7 @@ impl Core {
             undone: ops.iter().filter(|o| o.undone_by.is_some()).count(),
             merged: 1,
             erased: start.erased(),
+            uninstalled: self.is_gone(body["app_id"].as_str().unwrap_or_default(), start.id)?,
             net_reads: urls.len(),
             urls,
             in_progress: end.is_none(),
@@ -516,6 +528,10 @@ impl Core {
             fixes: self.fixes_of(run)?,
         };
         d.failure = self.failure_of(&start, &d)?;
+        if let Some(f) = d.failure.as_mut().filter(|_| d.entry.uninstalled) {
+            // 只说原因：设置、代码都不在了，没有什么可做的
+            (f.code, f.advice, f.go) = (false, None, None);
+        }
         Ok(Some(d))
     }
 }
@@ -567,6 +583,7 @@ fn notice(r: &Record) -> TimelineEntry {
         undone: 0,
         merged: 1,
         erased: false,
+        uninstalled: false,
         net_reads: 0,
         urls: vec![],
         in_progress: false,
@@ -661,6 +678,7 @@ impl Core {
                     erased,
                     trials: 0,
                     undoable: false,
+                    uninstalled: false,
                     undone_by: None,
                     undo_of: b["undo_of"].as_i64(),
                     code: None,

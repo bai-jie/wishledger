@@ -9,6 +9,7 @@ mod prompt;
 mod proxy;
 mod show;
 mod terminal;
+mod uninstall;
 mod wish;
 
 use std::{
@@ -75,7 +76,11 @@ enum Sub {
     /// 接着做待启用版本的下一步：确认权限、预演、确认计划
     Next { app: String },
     /// 列出应用
-    Apps,
+    Apps {
+        /// 改为列出卸载过的
+        #[arg(long)]
+        uninstalled: bool,
+    },
     /// 查看权限；--confirm 确认
     Permissions {
         app: String,
@@ -94,6 +99,10 @@ enum Sub {
     Enable { app: String },
     /// 停用
     Disable { app: String },
+    /// 卸载应用：先说明会怎样，再确认。做过的事仍在时间线里
+    Uninstall(uninstall::UninstallArgs),
+    /// 清除应用保存的数据，应用还在
+    ClearData(uninstall::ClearArgs),
     /// 手动触发一次
     Trigger { app: String },
     /// 看应用的界面里有什么（JSON）。要操作就用网页界面
@@ -595,7 +604,8 @@ fn run(args: Args) -> Result<(), String> {
             return print(&r, true);
         }
         Sub::Next { app } => return guide(&c, &app),
-        Sub::Apps => Command::Apps {},
+        Sub::Apps { uninstalled: true } => Command::UninstalledApps {},
+        Sub::Apps { .. } => Command::Apps {},
         Sub::Permissions {
             app,
             confirm: false,
@@ -627,6 +637,14 @@ fn run(args: Args) -> Result<(), String> {
         },
         Sub::Enable { app } => Command::Enable { app },
         Sub::Disable { app } => Command::Disable { app },
+        Sub::Uninstall(a) => match uninstall::uninstall(&c, a, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
+        Sub::ClearData(a) => match uninstall::clear(&c, a, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
         Sub::Trigger { app } => Command::Trigger { app },
         Sub::View { app, preview } => Command::AppView { app, preview },
         Sub::Undo { run, request } => match (run, request) {

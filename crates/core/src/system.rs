@@ -25,7 +25,7 @@ use crate::{
     capability::{self, FsRestoreReply, ManualEvent, to_value},
     checker, codegen,
     command::*,
-    core::{AppRow, Core, LoadedApp, Pending, SystemOptions, json_column},
+    core::{AppRow, Core, LoadedApp, Pending, SystemOptions, find_app, json_column, update_app},
     examples::{ExampleResult, Tried, run_examples},
     ledger::{NewRecord, RecordType, field},
     manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
@@ -38,6 +38,7 @@ use crate::{
     timeline::{Operation, OperationStatus, RunDetail},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
     ui::view::UiAction,
+    uninstall::is_gone,
     wish::fix::FixRequest,
 };
 
@@ -266,6 +267,22 @@ impl System {
                 })?;
                 Response::App(c.app_info(c.known(&app)?)?)
             }
+            Command::CheckUninstall { app } => {
+                Response::UninstallCheck(Box::new(c.check_uninstall(&app)?))
+            }
+            Command::Uninstall {
+                app,
+                digest,
+                contents,
+            } => Response::Uninstalled {
+                contents: c.uninstall(&app, &digest, contents, parent)?,
+            },
+            Command::UninstalledApps {} => Response::UninstalledApps(c.uninstalled_apps()?),
+            Command::AppData { app } => {
+                c.known(&app)?;
+                Response::AppData(c.app_data(&app)?)
+            }
+            Command::ClearAppData { app } => Response::AppDataCleared(c.clear_app_data(&app)?),
             Command::Trigger { app } => Response::Triggered(Box::new(c.trigger(&app, parent)?)),
             Command::AppView { app, preview } => {
                 Response::AppView(Box::new(c.app_view(&app, preview)?))
@@ -614,6 +631,9 @@ pub(crate) struct Checked {
 
 impl Core {
     pub(crate) fn known(&self, app: &str) -> CommandResult<AppRow> {
+        if self.is_leaving(app) {
+            return Err(not_ready(format!("正在卸载应用 {app}")));
+        }
         self.app(app)?
             .ok_or_else(|| not_found(format!("没有安装应用 {app}")))
     }
@@ -720,6 +740,10 @@ impl Core {
         }
         let m = &p.manifest;
         let id = m.id.clone();
+        let _one = self.installing.lock().unwrap_or_else(|e| e.into_inner());
+        if self.is_leaving(&id) {
+            return Err(not_ready(format!("正在卸载应用 {id}，等它卸载完再装")));
+        }
         // 每种能力同一时间只由一个应用实现
         self.check_providers(&id, m.provides.keys())?;
         match self.package(&id, m.version)? {
@@ -755,12 +779,15 @@ impl Core {
             version: m.version,
             settings: self.carried(m, old.as_ref())?,
         };
-        self.update_app(&id, |_, a| {
-            a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
-                config,
-                confirmed: None,
-            });
-            Ok(())
+        self.store.tx(|tx| {
+            tx.execute("INSERT OR IGNORE INTO apps(app) VALUES(?1)", [&id])?;
+            update_app(tx, &id, |a| {
+                a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
+                    config,
+                    confirmed: None,
+                });
+                Ok(())
+            })
         })?;
         Ok(InstallResult {
             examples,
@@ -891,6 +918,8 @@ impl Core {
             let Ok(_guard) = self.locks.acquire(&loaded.actor_id(), chain) else {
                 return Err(not_ready("应用正忙"));
             };
+            // 等的时候可能卸载了
+            self.known(app)?;
             let done = self.run_actor(RunStart {
                 app: loaded.clone(),
                 kind: RunKind::Preview,
@@ -926,6 +955,9 @@ impl Core {
         plan.starts.sort();
         plan.starts.dedup();
         plan.id = self.store.tx(|tx| {
+            if find_app(tx, app)?.is_none() || is_gone(tx, app, run_id)? {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
             // 新计划取代旧的
             tx.execute(
                 "DELETE FROM plans WHERE app = ?1 AND status <> 'executing'",
@@ -1445,7 +1477,8 @@ impl Core {
             done: vec![],
             skipped: vec![],
             removed_dirs: vec![],
-            enabled: self.is_enabled(&app),
+            // 现在装着的可能是卸载后重新装的
+            enabled: self.is_enabled(&app) && !self.is_gone(&app, start.id)?,
         };
         for o in ops {
             match self.undo_one(run_id, o) {

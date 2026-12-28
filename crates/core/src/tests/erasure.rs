@@ -706,8 +706,9 @@ impl World {
                 show(Command::WishCalls { wish: w.id });
             }
         }
-        for app in ["aa", "bb", "ss"] {
-            let Response::Explanations(i) = show(Command::Explanations { app: app.into() }) else {
+        let installed = e.sys().core().apps().unwrap();
+        for app in installed.into_iter().map(|a| a.app) {
+            let Response::Explanations(i) = show(Command::Explanations { app }) else {
                 panic!()
             };
             for x in i.explanations {
@@ -1711,4 +1712,29 @@ fn one_bad_record_does_not_stop_the_rest() {
         assert!(r.records > 50, "{r:?}");
     }
     w.assert_only(&[]);
+}
+
+/// 卸载时选了内容也一起删：保存的数据、源码、计划、记录里的，都找不到。
+#[test]
+fn nothing_is_left_after_uninstalling_with_the_contents() {
+    let w = World::new();
+    let e = &w.e;
+    let kept = json!([["state.set", {"key": mark("req-kept"), "value": big("req-kept")}, ""]]);
+    w.todo(json!({"todo": kept}));
+    e.trigger("aa");
+    e.preview("aa");
+    assert!(w.left().contains_key("req-kept"));
+    let Response::AppDataCleared(d) = e.run(Command::ClearAppData { app: "aa".into() }) else {
+        panic!()
+    };
+    assert!(d.items > 0 && d.bytes > 4000);
+    for a in e.sys().core().apps().unwrap() {
+        super::uninstall::uninstall(e, &a.app, true);
+    }
+    // agent 会话不是应用的，卸载不管
+    w.e.delete(ContentScope::Many {
+        app: Some("agent".into()),
+        before: None,
+    });
+    w.assert_only(&["wish-", "cmd-"]);
 }

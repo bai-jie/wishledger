@@ -23,7 +23,7 @@ use crate::{
 /// 记录格式的版本，也是整个数据库的（`user_version`）。改了任何一种存下来的格式就加 1；
 /// 目前没有需要保留的旧数据，所以只认这一版，其他的拒绝打开，不写转换。
 /// TODO：有真用户之前，要改成升级旧数据，见 `README.md` 开头的 TODO。
-pub const FORMAT_VERSION: u32 = 9;
+pub const FORMAT_VERSION: u32 = 10;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -218,6 +218,10 @@ CREATE TABLE IF NOT EXISTS timers(
   app TEXT NOT NULL, timer TEXT NOT NULL, last INTEGER NOT NULL, PRIMARY KEY(app, timer));
 CREATE TABLE IF NOT EXISTS app_data(
   app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(app, key));
+-- 到哪条记录为止属于已经卸载的那个应用、它保存的数据清除到哪条记录（0 是没有过），见 uninstall.rs
+CREATE TABLE IF NOT EXISTS removed(
+  app TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', time INTEGER NOT NULL DEFAULT 0,
+  uninstalled INTEGER NOT NULL DEFAULT 0, cleared INTEGER NOT NULL DEFAULT 0);
 "#;
 
 /// 不许改记录。例外是用户删除内容（有标志时）：只能去掉东西，不能新增键、改值，
@@ -822,6 +826,12 @@ impl Store {
                 )?;
             }
             forget_rest(tx)?;
+            // 卸载前的记录都不在了，也就不用再分清
+            tx.execute(
+                "DELETE FROM removed WHERE uninstalled < (SELECT MIN(id) FROM records)
+                   AND cleared < (SELECT MIN(id) FROM records)",
+                [],
+            )?;
             append(
                 tx,
                 now,

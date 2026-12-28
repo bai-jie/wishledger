@@ -179,7 +179,7 @@ const NO_MODEL: &str = "还没有设置模型：先添加模型服务和模型";
 
 /// 正在解释的应用。
 #[derive(Default)]
-pub struct Running(Mutex<BTreeSet<String>>);
+pub struct Running(pub(crate) Mutex<BTreeSet<String>>);
 
 fn error(code: CommandErrorCode, m: impl Into<String>) -> CommandError {
     CommandError::new(code, m)
@@ -332,7 +332,10 @@ impl Core {
     fn save_explanation(&self, x: &Explanation) -> DbResult<()> {
         self.store.tx(|tx| {
             tx.execute(
-                "INSERT OR REPLACE INTO explanations(id, app, version, body) VALUES(?1, ?2, ?3, ?4)",
+                // 说到一半应用卸载了的，不再存回来
+                "INSERT OR REPLACE INTO explanations(id, app, version, body)
+                 SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS(
+                   SELECT 1 FROM removed WHERE app = ?2 AND uninstalled >= ?1)",
                 params![x.id, x.app, x.version, to_value(x).to_string()],
             )
             .map(|_| ())
