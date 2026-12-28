@@ -44,8 +44,8 @@ const effects = (c) => [
   c.models > 0 && "忘掉给它单独选的模型",
 ].filter(Boolean);
 
-/** `forget`：忘掉页面里留着的它的计划等。 */
-async function uninstall(info, forget) {
+/** `forget`：忘掉页面里留着的它的计划等。`doing`：按钮旁边说正在做什么。 */
+async function uninstall(info, forget, doing) {
   const app = info.app;
   const c = await run("check_uninstall", { app });
   const contents = h("input", { type: "checkbox", name: "with-contents" });
@@ -65,11 +65,12 @@ async function uninstall(info, forget) {
     ok: "卸载", danger: true,
   });
   if (!yes) return;
+  fill(doing, "正在停下它、卸载…");
   await thenGo(async () => {
     const r = await run("uninstall", { app, digest: c.digest, contents: contents.checked });
     forget();
     const left = r.contents?.skipped_total ?? 0;
-    toast(["卸载了。做过的事还在", h("a", { href: timeline(app) }, "时间线"), "里。", left > 0 && `有 ${left} 处内容没能删除。`]);
+    toast(`卸载了。做过的事还在时间线里。${left > 0 ? `有 ${left} 处内容没能删除。` : ""}`);
   }, () => "#/apps");
 }
 
@@ -97,9 +98,13 @@ async function clear(info, forget, redraw) {
 
 /** 应用页最下面。`data`：它保存的数据有多少。 */
 export function leaving(info, data, forget, redraw) {
+  const doing = h("span", {});
   return h("section", { class: "leaving", "aria-labelledby": "leaving" }, h("h2", { id: "leaving" }, "数据和卸载"),
     h("p", {}, data.items > 0 ? `它保存了 ${amount(data)}。` : "它没有保存数据。"),
     h("div", { class: "buttons" },
-      data.items > 0 && action("清除它保存的数据…", () => clear(info, forget, redraw), { class: "danger-outline" }, "正在清除…"),
-      action("卸载…", () => uninstall(info, forget), { class: "danger-outline" }, "正在停下它、卸载…")));
+      data.items > 0 && action("清除它保存的数据…", () => clear(info, forget, redraw), { class: "danger-outline" }, ""),
+      action("卸载…", () => {
+        fill(doing, "正在看会删掉什么…");
+        return uninstall(info, forget, doing);
+      }, { class: "danger-outline" }, doing)));
 }

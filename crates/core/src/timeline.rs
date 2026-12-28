@@ -442,7 +442,11 @@ impl Core {
                 let e = if r.kind == RecordType::RunStart {
                     self.entry(&r, 0)?.0
                 } else {
-                    notice(&r)
+                    let e = notice(&r);
+                    TimelineEntry {
+                        uninstalled: self.is_gone(&e.app_id, r.id)?,
+                        ..e
+                    }
                 };
                 let quiet = is_quiet(&e);
                 // 同一个应用两次有内容的运行之间，没有变化的合成一行

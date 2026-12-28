@@ -10,6 +10,7 @@ use crate::{
     approver::ASK_USER,
     contents::{ContentScope, ContentsReport},
     explain::ExplainAsk,
+    ledger::NewRecord,
     types::ErrorCode,
     uninstall::{AppData, UninstallCheck},
 };
@@ -259,6 +260,26 @@ fn moved_files_can_be_put_back_after_uninstalling() {
     });
     let removed = e.sys().core().removed().unwrap();
     assert!(removed.is_empty(), "{removed:?}");
+}
+
+/// “没有运行”也是时间线里的一行，要分清是卸载前的还是新装的。
+#[test]
+fn skipped_runs_of_the_old_app_are_marked() {
+    let e = Env::new();
+    for last in [false, true] {
+        e.install(keeper(1));
+        let skip = json!({"app_id": "keeper", "reason": "已停用"});
+        let skip = NewRecord::new(RecordType::Skip, skip);
+        e.sys().core().append(skip).unwrap();
+        if !last {
+            uninstall(&e, "keeper", false);
+        }
+    }
+    let marks: Vec<_> = (e.timeline().iter())
+        .filter(|t| t.summary.starts_with("没有运行"))
+        .map(|t| t.uninstalled)
+        .collect();
+    assert_eq!(marks, [false, true]);
 }
 
 #[test]
