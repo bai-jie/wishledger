@@ -611,7 +611,12 @@ impl Core {
         let rules = list_rules(&self.store).map_err(db)?;
         let before = (old.as_ref()).map(|o| o.manifest.items(&o.config.settings));
         let now = new.manifest.items(settings);
-        let lost = mismatches(&choices_of(&rules, app), before.as_deref(), &now);
+        let lost = mismatches(
+            &choices_of(&rules, app),
+            before.as_deref(),
+            &now,
+            self.home(),
+        );
         let secrets = self.secret_specs().map_err(db)?;
         let (mut out, _, provides) = lines(&a, self.home(), &secrets);
         out.extend(later);

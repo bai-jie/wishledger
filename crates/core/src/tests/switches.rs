@@ -17,7 +17,7 @@ use crate::{
     secrets::SecretValue,
     switches::PermissionEntry,
     timeline::Operation,
-    types::ErrorCode,
+    types::{ErrorCode, Reply},
 };
 
 /// 某个版本里的一条；没有就是空的。
@@ -529,6 +529,37 @@ fn undoing_and_agents_are_not_affected() {
         t.join().unwrap();
     });
     assert!(dir.join("g").exists());
+    // 等批准时加了拒绝规则：马上结束，告诉 agent 是哪条规则，不说成是它改的
+    std::thread::scope(|s| {
+        let t = s.spawn(|| e.run(write("h")));
+        wait_pending(&e);
+        let start = std::time::Instant::now();
+        let Response::RuleAdded { rule, .. } = e.run(Command::AddRule {
+            rule: RuleSpec {
+                outcome: Outcome::Deny,
+                app: Some("agent".into()),
+                capability: Some("fs.write".into()),
+                folders: vec![],
+                domains: vec![],
+                commands: vec![],
+                note: "先别写".into(),
+            },
+        }) else {
+            panic!()
+        };
+        let Response::Reply(Reply::Error(r)) = t.join().unwrap() else {
+            panic!()
+        };
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(r.code, ErrorCode::Denied);
+        let want = format!("规则 {}", rule.id);
+        assert!(
+            r.message.contains(&want) && r.message.contains("先别写"),
+            "{r:?}"
+        );
+        assert!(!r.message.contains("你"), "{r:?}");
+    });
+    assert!(!dir.join("h").exists());
 }
 
 fn whole_run(p: &crate::asking::PendingApproval) -> Command {
@@ -1252,6 +1283,86 @@ fn moving_a_tightened_item_is_shown_even_if_the_scope_is_the_same() {
     let x = e.fail(change("mv", "fs.move:@f", Choice::Allow, new.seen));
     assert_eq!(x.code, CommandErrorCode::Stale);
     choose(&e, "mv", "fs.move:@f", Choice::Allow);
+}
+
+/// 设置改成更大的文件夹：原来的地方还归它管，不能说不归了。
+#[test]
+fn a_wider_folder_still_covers_the_old_one() {
+    let e = Env::new();
+    fs::create_dir(e.dl("in")).unwrap();
+    let m = json!({
+        "settings": {"f": {"title": "哪里", "type": "folder", "required": true, "default": "~/Downloads/in"}},
+        "permissions": {"fs.move": [{"setting": "f"}]}
+    });
+    e.enable(package("mv", 1, m, &actor("")));
+    deny(&e, "mv", "fs.move:@f");
+    let told = |folder: &str| {
+        e.run(Command::SetSettings {
+            app: "mv".into(),
+            values: [("f".to_string(), folder.to_string())].into(),
+        });
+        e.permissions("mv").unmatched[0].clone()
+    };
+    let wider = told("~/Downloads");
+    assert!(
+        wider.contains("它管的地方变了") && !wider.contains("不再归它管"),
+        "{wider}"
+    );
+    fs::create_dir(e.dl("in2")).unwrap();
+    // 名字开头一样的不是同一处
+    let other = told("~/Downloads/in2");
+    assert!(other.contains("原来的地方不再归它管"), "{other}");
+}
+
+/// 看过之后换了密钥，或模型的用途改了名：放回“允许”前要重新看。
+#[test]
+fn a_new_key_or_a_renamed_use_must_be_looked_at_again() {
+    let e = Env::new();
+    let key = |title: &str| {
+        let secret = Command::SetSecret {
+            id: None,
+            title: title.into(),
+            send_to: "a.example.com".into(),
+            value: Some(SecretValue("0123456789".into())),
+        };
+        let Response::Secret(k) = e.run(secret) else {
+            panic!()
+        };
+        e.run(Command::SetSettings {
+            app: "web".into(),
+            values: [("key".to_string(), k.id)].into(),
+        });
+    };
+    let stale = |app: &str, k: &str, seen: Option<String>| {
+        assert!(seen.is_some());
+        let x = e.fail(change(app, k, Choice::Allow, seen));
+        assert_eq!(x.code, CommandErrorCode::Stale);
+        choose(&e, app, k, Choice::Allow);
+    };
+    let m = json!({
+        "settings": {"key": {"title": "接口密钥", "type": "secret", "required": true,
+            "send_to": "a.example.com", "send_as": {"header": "X-Key"}}},
+        "permissions": {"net.get": ["a.example.com"]}
+    });
+    e.install(package("web", 1, m, &actor("")));
+    key("一");
+    e.finish_pending("web");
+    deny(&e, "web", "secret:@key");
+    let seen = entry(&e, "web", "secret:@key").seen;
+    key("二");
+    stale("web", "secret:@key", seen);
+
+    let f = Fake::new();
+    f.add(&e);
+    let uses = |version, title: &str| {
+        let m = json!({"llm_uses": {"sort": {"title": title}}, "permissions": {}});
+        package("notes", version, m, &actor(""))
+    };
+    e.enable(uses(1, "分类"));
+    deny(&e, "notes", "llm.ask:sort");
+    let seen = entry(&e, "notes", "llm.ask:sort").seen;
+    e.install(uses(2, "写总结"));
+    stale("notes", "llm.ask:sort", seen);
 }
 
 fn ask_about(e: &Env, capability: &str) {

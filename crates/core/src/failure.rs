@@ -352,7 +352,7 @@ impl Core {
 }
 
 /// 问过，对方同意了，或没等到答复就收紧了：不允许是因为别的原因。
-fn allowed(a: &Asked) -> bool {
+pub(crate) fn allowed(a: &Asked) -> bool {
     a.answer == Answer::Allow || (a.answer == Answer::NoAnswer && a.reason == CLOSED)
 }
 

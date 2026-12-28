@@ -22,7 +22,7 @@ use crate::{
     builtin::{BuiltinActor, Cx, FileRead, Overlay},
     capability::{self, CapabilitySpec, Effect},
     core::{Core, LoadedApp},
-    failure::{ASKER, WITHDRAWN},
+    failure::{self, ASKER, WITHDRAWN},
     ledger::{NewRecord, RecordType, append},
     manifest::Provided,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stopped, StoppedBy},
@@ -528,8 +528,8 @@ impl Core {
             }
             // 用户拒绝时写的话要让 agent 看到
             let why = match decision.asked.last() {
-                Some(a) => a.reason.clone(),
-                None => decision.basis.shown(),
+                Some(a) if !failure::allowed(a) => a.reason.clone(),
+                _ => decision.basis.shown(),
             };
             let why = match (step.session, why) {
                 (Some(_), w) if !w.is_empty() => format!("（{w}）"),
