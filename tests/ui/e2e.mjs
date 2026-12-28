@@ -635,8 +635,11 @@ async function resources() {
 
   // 删除：选代替的；最后一套和模型服务、密钥也删掉
   const remove = async (label, ok) => {
-    await page.click(`button[aria-label="删除${label}"]`);
-    await until("对话框", () => page.$("dialog[open]"));
+    // 上一步做完后页面会重画，按钮可能正好被换掉：没点开就再点
+    await until("对话框", async () => {
+      if (!(await page.$("dialog[open]"))) await page.click(`button[aria-label="删除${label}"]`);
+      return page.$("dialog[open]");
+    });
     if (ok) await ok();
     await click("删除", "dialog");
     await until("删掉了", async () => !(await page.$(`button[aria-label="删除${label}"]`)));
@@ -665,7 +668,7 @@ async function resources() {
   await page.click(`button[aria-label="换掉${secret.title}的值"]`);
   await page.type("dialog input", "sk-other");
   await click("换掉", "dialog");
-  await unseen("值不见了");
+  await until("换好了", () => page.evaluate(() => document.body.innerText.includes("换好了") && !document.querySelector("dialog[open]")));
   await remove(secret.title);
 }
 
