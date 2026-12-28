@@ -717,6 +717,23 @@ fn examples_walk_through_the_ui() {
     }
 }
 
+/// 下拉框里可选的算不算在界面上：`shows` 算；`hides` 不算，点开才看得到。选中的那个两边都算。
+#[test]
+fn choices_are_not_something_left_on_the_screen() {
+    let e = Env::new();
+    let source = view_only(
+        "return { type: 'form', submit: '记下', action: { name: 'add' }, fields: [
+           { name: 'kind', label: '类别', kind: 'select', options: ['吃饭', '购物'], value: '吃饭' }] };",
+    );
+    let example = |step: Value| -> Example {
+        serde_json::from_value(json!({"name": "例", "data": {"on": 1}, "steps": [step]})).unwrap()
+    };
+    let check = |step: Value| problems_of(&e, &source, vec![example(step)]).join("\n");
+    assert_eq!(check(json!({"shows": ["购物"], "hides": ["交通"]})), "");
+    assert_eq!(check(json!({"hides": ["购物"]})), "");
+    assert!(check(json!({"hides": ["吃饭"]})).contains("界面上不应当有“吃饭”"));
+}
+
 /// 例子没有走到的错误，靠自动各试一遍发现。
 #[test]
 fn every_button_is_tried_once() {
