@@ -762,7 +762,7 @@ function kept(store, redraw) {
     return h("div", { class: "resource" },
       h("div", { class: "app-main" },
         h("p", {}, "明文存在数据目录里，只有你的账号能读。"),
-        store.why && h("p", { class: "meta" }, "没有用系统的钥匙串：", u(store.why))),
+        store.why && h("p", { class: "meta" }, h("span", {}, "没有用系统的钥匙串：", u(store.why)))),
       h("div", { class: "buttons" },
         action("改用钥匙串", () => move("keyring", "换好了，主密钥在系统的钥匙串里"), {}, "正在换，可能要你解锁…")));
   }
