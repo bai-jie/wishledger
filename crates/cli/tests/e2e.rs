@@ -288,6 +288,80 @@ fn uninstall_asks_first() {
     assert!(e.ok(&["apps", "--uninstalled"]).contains("没有卸载过应用"));
 }
 
+/// 用假的 systemctl：只记下参数，`fail` 在就失败。
+#[cfg(target_os = "linux")]
+#[test]
+fn autostart_writes_and_removes_its_service() {
+    let e = Env::new();
+    let bin = e.path("bin");
+    fs::create_dir(&bin).unwrap();
+    let fake = format!(
+        "#!/bin/sh\n[ -e '{0}/fail' ] && {{ echo 坏了 >&2; exit 1; }}\necho \"$@\" >> '{0}/log'\n",
+        e.path("").display()
+    );
+    fs::write(bin.join("systemctl"), fake).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+    fs::set_permissions(bin.join("systemctl"), mode).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let mut c = e.command(&["autostart"]);
+        c.args(args).env("PATH", &path);
+        let o = c.env("XDG_CONFIG_HOME", e.path("config")).output().unwrap();
+        let all = [o.stdout, o.stderr].concat();
+        (o.status.success(), String::from_utf8(all).unwrap())
+    };
+    let units = || -> Vec<PathBuf> {
+        let dir = fs::read_dir(e.path("config/systemd/user"));
+        dir.map_or(vec![], |d| d.map(|f| f.unwrap().path()).collect())
+    };
+    let log = || fs::read_to_string(e.path("log")).unwrap_or_default();
+
+    assert!(run(&[]).1.contains("不会自动启动"));
+    assert!(run(&["off"]).1.contains("本来就没有打开"));
+    // 没成功就不留下文件
+    fs::write(e.path("fail"), "").unwrap();
+    let (ok, says) = run(&["on"]);
+    assert!(
+        !ok && says.contains("坏了") && says.contains("没有打开"),
+        "{says}"
+    );
+    assert!(units().is_empty());
+    fs::remove_file(e.path("fail")).unwrap();
+
+    let (ok, says) = run(&["on"]);
+    assert!(ok && says.contains("已经启动"), "{says}");
+    let [unit] = &units()[..] else { panic!() };
+    let name = unit.file_name().unwrap().to_str().unwrap().to_string();
+    assert!(log().ends_with(&format!(
+        "--user daemon-reload\n--user enable --now {name}\n"
+    )));
+    let text = fs::read_to_string(unit).unwrap();
+    let data = format!("--data-dir \"{}\"", e.path("data").display());
+    assert!(text.contains(&data) && text.contains(env!("CARGO_BIN_EXE_wishledger")));
+    assert!(run(&[]).1.contains("登录后自动启动常驻进程，服务是"));
+    // 程序换过位置
+    fs::write(unit, text.replace("ExecStart=\"", "ExecStart=\"/old")).unwrap();
+    assert!(run(&[]).1.contains("可能换过位置"));
+
+    // 已经有常驻进程时不再启动一个
+    let server = e.serve();
+    let (ok, says) = run(&["on"]);
+    assert!(ok && says.contains("没有另外启动"), "{says}");
+    assert!(log().ends_with(&format!("--user enable {name}\n")));
+    assert_eq!(fs::read_to_string(unit).unwrap(), text);
+    drop(server);
+
+    let (ok, says) = run(&["off"]);
+    assert!(ok && says.contains("数据没有动"), "{says}");
+    assert!(log().ends_with(&format!(
+        "--user disable --now {name}\n--user daemon-reload\n"
+    )));
+    assert!(units().is_empty() && e.path("data").is_dir());
+}
+
 #[test]
 fn killed_server_does_not_block_later_commands() {
     let e = Env::new();
