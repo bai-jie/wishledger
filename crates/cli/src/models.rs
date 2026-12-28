@@ -110,7 +110,7 @@ pub enum ModelAction {
         #[arg(long)]
         replace_with: Option<String>,
     },
-    /// 选一个用途用哪套配置：default、wish、approval、app:应用 或 app:应用/用途
+    /// 选一个用途用哪套配置：default、wish、approval、explain、app:应用 或 app:应用/用途
     Use {
         what: String,
         /// 不写则跟着上一级；许愿和审批可以写 command，用外部命令

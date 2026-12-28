@@ -33,6 +33,12 @@ pub enum ContentScope {
     Run(i64),
     /// 一次许愿
     Wish(i64),
+    /// 对一个应用的解释；不写版本是全部
+    Explanations {
+        app: String,
+        #[serde(default)]
+        version: Option<u32>,
+    },
     /// 这个应用的（不写是全部），在这个时间（毫秒时间戳，不写是现在）以前开始的
     Many {
         #[serde(default)]
@@ -48,6 +54,8 @@ pub struct ContentsReport {
     pub runs: usize,
     pub requests: usize,
     pub wishes: usize,
+    /// 几次解释
+    pub explanations: usize,
     /// 动了多少条记录
     pub records: usize,
     /// 大约多少字节
@@ -80,7 +88,7 @@ pub struct StorageInfo {
     pub purged: usize,
 }
 
-/// 许愿时问模型的一次。
+/// 许愿或解释应用时问模型的一次。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct WishCallContent {
     pub time: i64,
@@ -194,12 +202,22 @@ impl Core {
 
     pub fn wish_calls(&self, id: i64) -> CommandResult<Vec<WishCallContent>> {
         self.wish(id)?;
+        self.calls_of(id, "wish")
+    }
+
+    pub fn explanation_calls(&self, id: i64) -> CommandResult<Vec<WishCallContent>> {
+        self.explanation(id)?;
+        self.calls_of(id, "explain")
+    }
+
+    /// `kind`：记录类型的名字。
+    fn calls_of(&self, id: i64, kind: &str) -> CommandResult<Vec<WishCallContent>> {
         let mut room = MAX_WISH_CONTENTS;
         let mut out: Vec<WishCallContent> = vec![];
-        for r in self
-            .store
-            .records("parent_id = ?1 AND type = 'wish' ORDER BY id", [id])?
-        {
+        for r in self.store.records(
+            "parent_id = ?1 AND type = ?2 ORDER BY id",
+            params![id, kind],
+        )? {
             let step = r.body["step"].as_str().unwrap_or_default();
             if step == "send" {
                 out.push(WishCallContent {
@@ -287,7 +305,7 @@ impl Core {
             }
             if let Some(by) = by {
                 let body = json!({"what": what, "runs": report.runs, "requests": report.requests,
-                    "wishes": report.wishes, "records": report.records, "bytes": report.bytes,
+                    "wishes": report.wishes, "explanations": report.explanations, "records": report.records, "bytes": report.bytes,
                     "skipped": report.skipped_total});
                 let r = NewRecord::new(RecordType::ContentsDeleted, body).parent(by);
                 append(tx, now, r)?;
@@ -312,6 +330,7 @@ struct Picked {
     records: BTreeSet<i64>,
     runs: BTreeSet<i64>,
     wishes: Vec<i64>,
+    explanations: Vec<i64>,
     plans: Vec<i64>,
     /// 这些运行里第一次出现的行为，不再记得
     behaviors: BTreeSet<i64>,
@@ -748,6 +767,41 @@ impl Picked {
     }
 }
 
+/// 选出一个应用（不写是全部）、一个版本（不写是全部）在 `before` 以前开始的解释。
+/// 正在说的跳过。返回一共有几次。
+fn pick_explanations(
+    tx: &Transaction,
+    all: &Runs,
+    p: &mut Picked,
+    app: Option<&str>,
+    version: Option<u32>,
+    before: i64,
+) -> DbResult<usize> {
+    let rows: Vec<(i64, String)> = tx
+        .prepare(
+            "SELECT id, app FROM explanations WHERE (?1 IS NULL OR app = ?1)
+               AND (?2 IS NULL OR version = ?2) AND json_extract(body, '$.started') < ?3",
+        )?
+        .query_map(params![app, version, before], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect::<DbResult<_>>()?;
+    for (id, app) in &rows {
+        if all.running.contains(id) {
+            p.skip(format!("对 {app} 的解释"), "还在进行");
+            continue;
+        }
+        p.explanations.push(*id);
+        p.records.extend(ids(
+            tx,
+            "SELECT id FROM records WHERE parent_id = ?1 AND type = 'explain'",
+            *id,
+        )?);
+        p.add_command(tx, all, *id)?;
+    }
+    Ok(rows.len())
+}
+
 fn all_wishes(tx: &Transaction) -> DbResult<Vec<Wish>> {
     tx.prepare("SELECT body FROM wishes ORDER BY id")?
         .query_map([], |r| json_column(&r.get::<_, String>(0)?))?
@@ -819,6 +873,24 @@ fn pick(
             p.plans.extend(all.plans.get(&run).map(|p| p.id));
             emitted.extend(events_of(tx, "q.id", *id)?);
         }
+        ContentScope::Explanations { app, version } => {
+            let n = pick_explanations(tx, &all, &mut p, Some(app), *version, i64::MAX)?;
+            // 没有发出去的，命令里也有问的话
+            let commands: Vec<i64> = tx
+                .prepare(&format!(
+                    "SELECT id FROM records WHERE type = 'command' AND {} = 'explain'
+                       AND {} = ?1 AND (?2 IS NULL OR {} = ?2)",
+                    field("records", "$.command"),
+                    field("records", "$.app"),
+                    int("records", "$.version"),
+                ))?
+                .query_map(params![app, version], |r| r.get(0))?
+                .collect::<DbResult<_>>()?;
+            if n == 0 && commands.is_empty() {
+                return Ok(Err(not_found("没有解释过它")));
+            }
+            p.add_commands(tx, &all, Some(&commands))?;
+        }
         ContentScope::Many { app, before } => {
             let before = before.unwrap_or(i64::MAX);
             pick_many(tx, &all, &mut p, app.as_deref(), before)?;
@@ -886,6 +958,7 @@ fn pick_many(
             p.skip(format!("许愿 {}", w.id), why);
         }
     }
+    pick_explanations(tx, all, p, app, None, before)?;
     // 说某次运行、某次许愿的命令跟着它们走，除非它们已经不在了
     for c in all.commands.iter().filter(|c| c.time < before) {
         let follows = match c.owner {
@@ -922,6 +995,8 @@ fn pick_many(
                         && (all.of_event.get(&id).into_iter().flatten()).all(|r| p.runs.contains(r))
                 }
                 "wish" => !parent.is_some_and(|w| known.contains(&w)),
+                // 正在说的，还会写下回答
+                "explain" => !parent.is_some_and(|c| all.running.contains(&c)),
                 "command_result" => !x.get::<_, bool>(5)?,
                 _ => true,
             },
@@ -1027,6 +1102,12 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
             "/version",
         ],
     ),
+    (
+        "explain",
+        &[
+            "/step", "/app", "/version", "/from", "/to", "/bytes", "/model", "/cost",
+        ],
+    ),
     ("content_purged", &["/note", "/count", "/bytes"]),
     (
         "contents_deleted",
@@ -1035,6 +1116,7 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
             "/runs",
             "/requests",
             "/wishes",
+            "/explanations",
             "/records",
             "/bytes",
             "/skipped",
@@ -1216,8 +1298,14 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
             )?;
         }
     }
+    // 整条去掉：什么时候问过、花了多少，账本里还有
+    report.explanations = p.explanations.len();
+    report.records += p.explanations.len();
     if by.is_none() {
         return Ok(report);
+    }
+    for id in &p.explanations {
+        tx.execute("DELETE FROM explanations WHERE id = ?1", [id])?;
     }
     tx.execute("DELETE FROM flags", [])?;
     for id in &p.plans {

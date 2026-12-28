@@ -53,6 +53,8 @@ pub enum RecordType {
     CommandResult,
     /// 许愿的一步：发给 LLM、它的输出、检查结果、安装、结束
     Wish,
+    /// 解释应用的一步：发给模型、它的回答
+    Explain,
     ContentPurged,
     /// 用户删除了一些记录里的内容，记录还在
     ContentsDeleted,
@@ -192,6 +194,9 @@ CREATE TABLE IF NOT EXISTS plans(
   id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, status TEXT NOT NULL, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS wishes(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS explanations(
+  id INTEGER PRIMARY KEY, app TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS explanations_app ON explanations(app, version);
 CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS model_services(id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS model_configs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
@@ -669,6 +674,11 @@ impl Store {
             tx.execute("DELETE FROM flags", [])?;
             tx.execute(
                 "DELETE FROM wishes WHERE json_extract(body, '$.updated') < ?1
+                   AND json_extract(body, '$.status') <> 'working'",
+                [before],
+            )?;
+            tx.execute(
+                "DELETE FROM explanations WHERE json_extract(body, '$.started') < ?1
                    AND json_extract(body, '$.status') <> 'working'",
                 [before],
             )?;

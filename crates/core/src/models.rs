@@ -24,6 +24,8 @@ use crate::{
 pub const DEFAULT: &str = "default";
 pub const APPROVAL: &str = "approval";
 pub const WISH: &str = "wish";
+/// 解释应用
+pub const EXPLAIN: &str = "explain";
 /// 审批和许愿可以选它：用外部命令（`wishledger llm`），不用模型服务
 pub const COMMAND: &str = "command";
 
@@ -208,7 +210,7 @@ pub struct ConfigInfo {
 /// 一个用途，和它现在用哪套配置。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct UseInfo {
-    /// `default`、`approval`、`wish`、`app:应用` 或 `app:应用/用途`
+    /// `default`、`approval`、`wish`、`explain`、`app:应用` 或 `app:应用/用途`
     pub key: String,
     /// 给人看的说法
     pub title: String,
@@ -565,6 +567,15 @@ impl Core {
         Ok(Chosen::Command(self.llm_config(what)?))
     }
 
+    /// 解释应用用哪套：单独选的 → 默认的；都没有时为 None。
+    pub fn model_for_explaining(&self) -> DbResult<Option<(String, ModelConfig)>> {
+        let uses = self.model_uses()?;
+        let Some(id) = uses.get(EXPLAIN).or(uses.get(DEFAULT)) else {
+            return Ok(None);
+        };
+        Ok(self.model_configs()?.remove(id).map(|c| (id.clone(), c)))
+    }
+
     /// 刚设置了外部命令：之前选的模型配置让位；恢复默认时，之前选的“外部命令”也去掉。
     pub(crate) fn prefer_command(&self, what: LlmUse, set: bool) -> DbResult<()> {
         let key = use_key(what);
@@ -748,7 +759,7 @@ impl Core {
     /// 一个用途用哪套配置；None 表示跟着上一级。
     pub fn set_model_use(&self, key: &str, config: Option<&str>) -> CommandResult<()> {
         let system = [APPROVAL, WISH].contains(&key);
-        if key != DEFAULT && !system {
+        if key != DEFAULT && key != EXPLAIN && !system {
             let known = match key
                 .strip_prefix("app:")
                 .map(|k| k.split_once('/').unwrap_or((k, "")))
@@ -824,6 +835,13 @@ impl Core {
                 }),
             });
         }
+        out.push(UseInfo {
+            key: EXPLAIN.into(),
+            title: "解释应用".into(),
+            app: None,
+            chosen: uses.get(EXPLAIN).cloned(),
+            config: uses.get(EXPLAIN).or(uses.get(DEFAULT)).cloned(),
+        });
         for Declared {
             app,
             name,

@@ -9,13 +9,13 @@ use super::{
     *,
 };
 use crate::{
-    agent::AgentSpec, approver::ASK_USER, contents::ContentScope, ledger::NewRecord,
-    secrets::SecretValue,
+    agent::AgentSpec, approver::ASK_USER, contents::ContentScope, explain::ExplainAsk,
+    ledger::NewRecord, secrets::SecretValue,
 };
 
 const MARK: &str = "zqmark-";
 
-/// 只在这一处出现的文字。开头说明它归谁：`req-`（一个请求）、`run-`、`wish-`、`cmd-`（用户的命令）。
+/// 只在这一处出现的文字。开头说明它归谁：`req-`（一个请求）、`run-`、`wish-`、`explain-`、`cmd-`（用户的命令）。
 fn mark(place: &str) -> String {
     format!("{MARK}{place}-0")
 }
@@ -181,6 +181,7 @@ impl World {
         w.asking();
         w.agent();
         w.wishing(&f);
+        w.explaining(&f);
         w.commands();
         w.e.sys().wait_idle();
         w
@@ -359,6 +360,28 @@ impl World {
         assert!(e.fail(r).message.contains("太长"));
     }
 
+    /// 按格式回答的、没按格式的、失败的，和没有发出去的。
+    fn explaining(&self, f: &Fake) {
+        let ask = |text: String| ExplainAsk::Question { text, lines: None };
+        f.says(
+            &json!({"summary": mark("explain-summary"), "change": mark("explain-change"),
+                "sections": [{"title": "段", "text": big("explain-section-big"), "lines": ["99"]}],
+                "permissions": [{"name": mark("explain-permission"), "text": ""}],
+                "warnings": [mark("explain-warning")]})
+            .to_string(),
+        );
+        f.says(&(mark("explain-plain") + &big("explain-plain-big")));
+        let asked = mark("explain-question") + &"长".repeat(1900);
+        super::explain::explain(&self.e, "aa", ask(asked)).unwrap();
+        super::explain::explain(&self.e, "aa", ExplainAsk::Overview).unwrap();
+        f.raw(400, json!({"error": {"message": mark("explain-error")}}));
+        let x = super::explain::explain(&self.e, "aa", ask(mark("explain-failed"))).unwrap();
+        assert!(x.error.unwrap().contains(MARK));
+        let long = "长".repeat(3000) + &mark("explain-refused");
+        let x = super::explain::explain(&self.e, "aa", ask(long)).unwrap_err();
+        assert!(x.message.contains("太长"), "{x}");
+    }
+
     /// 只留在用户命令里的，和因此出错的说明里的。
     fn commands(&self) {
         let e = &self.e;
@@ -444,6 +467,14 @@ impl World {
         if let Response::Wishes(all) = show(Command::Wishes { limit: 500 }) {
             for w in all {
                 show(Command::WishCalls { wish: w.id });
+            }
+        }
+        for app in ["aa", "bb", "ss"] {
+            let Response::Explanations(i) = show(Command::Explanations { app: app.into() }) else {
+                panic!()
+            };
+            for x in i.explanations {
+                show(Command::ExplanationCall { explanation: x.id });
             }
         }
         show(Command::Apps {});
@@ -546,6 +577,17 @@ fn nothing_is_left_after_deleting_everything() {
         "wish-text-big",
         "wish-reply",
         "wish-late",
+        "explain-question",
+        "explain-summary",
+        "explain-change",
+        "explain-section-big",
+        "explain-permission",
+        "explain-warning",
+        "explain-plain",
+        "explain-plain-big",
+        "explain-error",
+        "explain-failed",
+        "explain-refused",
         "cmd-setting",
         "cmd-rule",
         "cmd-rule-note",
@@ -590,9 +632,17 @@ fn nothing_is_left_after_deleting_one_by_one() {
             assert!(x.message.contains("已经删除过"), "{x}");
         }
     }
-    w.assert_only(&["wish-", "cmd-"]);
+    w.assert_only(&["wish-", "explain-", "cmd-"]);
     w.e.delete(ContentScope::Wish(w.wish));
+    w.assert_only(&["explain-", "cmd-"]);
+    let of = |version| ContentScope::Explanations {
+        app: "aa".into(),
+        version,
+    };
+    assert_eq!(w.e.delete(of(Some(1))).explanations, 3);
     w.assert_only(&["cmd-"]);
+    let x = w.e.fail(delete(of(None)));
+    assert!(x.message.contains("已经删除过"), "{x}");
 
     // 逐个请求
     let w = World::new();
@@ -602,7 +652,7 @@ fn nothing_is_left_after_deleting_one_by_one() {
             assert!(x.message.contains("已经删除过"), "{x}");
         }
     }
-    w.assert_only(&["run-", "wish-", "cmd-"]);
+    w.assert_only(&["run-", "wish-", "explain-", "cmd-"]);
 
     // 逐个应用
     let w = World::new();

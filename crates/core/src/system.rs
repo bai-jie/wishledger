@@ -415,6 +415,18 @@ impl System {
             Command::CancelWish { wish } => Response::Wish(Box::new(c.cancel_wish(wish)?)),
             Command::WishStatus { wish } => Response::Wish(Box::new(c.wish(wish)?)),
             Command::Wishes { limit } => Response::Wishes(c.list_wishes(limit.clamp(1, 500))?),
+            Command::Explanations { app } => {
+                Response::Explanations(Box::new(c.explain_info(&app)?))
+            }
+            Command::Explain {
+                app,
+                version,
+                to,
+                ask,
+            } => Response::Explanation(Box::new(c.explain(parent, &app, version, &to, ask)?)),
+            Command::ExplanationCall { explanation } => {
+                Response::WishCalls(c.explanation_calls(explanation)?)
+            }
             Command::Package { app, version } => {
                 let a = c.known(&app)?;
                 let version = match version {

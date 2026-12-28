@@ -2,7 +2,7 @@
 
 import { run } from "/api.js";
 import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, thenGo, toast, u } from "/dom.js";
-import { example, source } from "/apps.js";
+import { example, explain, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size } from "/contents.js";
 import { permission, tag, time, total } from "/words.js";
 
@@ -30,6 +30,13 @@ async function agree() {
   return yes;
 }
 
+let draft = null;
+/** 把一句话带到修改这个应用的许愿里，由用户看过再发。 */
+export function carry(app, text) {
+  draft = { app, text };
+  location.hash = `#/wish?app=${encodeURIComponent(app)}`;
+}
+
 const examples = [
   "每天早上 9 点提醒我看日历",
   "下载文件夹里的 PDF 移到“文档”",
@@ -39,6 +46,9 @@ const examples = [
 async function start(root, { query }) {
   const [apps, notice] = [await run("apps"), await run("wish_notice")];
   const text = h("textarea", { rows: "4", maxlength: "10000", name: "wish", "aria-describedby": "wish-hint" });
+  const carried = draft?.app === query.get("app") ? draft.text : null;
+  draft = null;
+  if (carried) text.value = carried;
   const target = h("select", { name: "app" },
     h("option", { value: "" }, "做一个新应用"),
     apps.map((a) => h("option", { value: a.app, selected: a.app === query.get("app") }, `修改：${a.name}（${a.app}）`)));
@@ -63,7 +73,7 @@ async function start(root, { query }) {
     h("a", { class: "button primary", href: "#/resources" }, "去设置")) :
     h("form", { class: "wish-form", onsubmit: (e) => e.preventDefault() },
       field("你想要什么？", text, h("span", { id: "wish-hint" },
-        "写清楚什么时候做、对什么做、做成什么样。不要写密码。")),
+        carried ? "这句话是从解释那里带来的，看看是不是你的意思，改好再点“许愿”。" : "写清楚什么时候做、对什么做、做成什么样。不要写密码。")),
       apps.length > 0 && field("做新的，还是改已有的", target),
       h("div", { class: "buttons" }, action("许愿", async () => {
         if (!text.value.trim()) {
@@ -77,7 +87,7 @@ async function start(root, { query }) {
       h("p", { class: "hint" }, "需求会交给 ", u(notice.to), "，可能产生费用；",
         h("a", { href: "#/resources" }, "换一个"), "。做好后不会自己启用：先给你看权限和计划。"),
       h("details", {}, h("summary", {}, "记录"), recordInput(null, notice.records_input,
-        "平时只记大小和模型写的，不记发出去的全文。打开后，在一次许愿的“每次发出去的和模型写的”里能看到。"))),
+        "许愿和解释应用时，平时只记大小和模型写的，不记发出去的全文。打开后，在一次许愿的“每次发出去的和模型写的”、一次解释的“发出去的和模型写的”里能看到。"))),
     recent);
   return { changed: draw, title: "许愿" };
 }
@@ -169,6 +179,7 @@ function result(w, review) {
     h("p", { class: "hint" }, "还没有启用。"),
     !w.erased && h("h3", {}, "它在这些情况下试过"),
     ul(r.examples.map((e) => [u(e.name), e.problems.length ? "：不通过" : ""]), "plain"),
+    current && h("p", {}, "看不懂代码？", h("a", { href: explain(r.app) }, "让模型用大白话解释它")),
     source({ app: r.app }, r.version));
 }
 
@@ -177,21 +188,21 @@ function calls(w) {
   return h("details", {}, h("summary", {}, `写了 ${w.calls.length} 次`, w.costs.length > 0 && ["，共", total(w.costs)]),
     h("ol", { class: "plain" }, w.calls.map((c) => h("li", {}, time(c.time), " ", u(c.model ?? "未知模型"),
       c.problems.length ? [`：检查出 ${c.problems.length} 个问题`, block(c.problems.join("\n"), { max: 20 })] : w.erased ? "" : "：没有问题"))),
-    !w.erased && sent(w));
+    !w.erased && sent("看每次发出去的和模型写的", () => run("wish_calls", { wish: w.id })));
 }
 
 /** 每次发出去的和模型写的；点开才去取。 */
-function sent(w) {
+export function sent(title, read) {
   const box = h("div", {});
   const text = (name, value) => value && h("details", {}, h("summary", {}, name), block(value, { max: 40 }));
   const load = async () => {
-    const all = await run("wish_calls", { wish: w.id });
+    const all = await read();
     fill(box, h("ol", { class: "plain" }, all.map((c) => h("li", {}, time(c.time), " 发给 ", u(c.to), `，${size(c.bytes)}`,
       c.missing ? h("p", { class: "hint" }, "看不到内容：", u(c.missing))
         : !c.input_recorded && h("p", { class: "hint" }, "没有记录发出去的内容。要看的话，在“许愿”页的“记录”里打开，之后的就会记。"),
       text("固定的说明", c.instructions), text("发出去的内容", c.content), text("模型写的", c.output),
       c.error && h("p", { class: "error-text" }, u(c.error))))));
   };
-  fill(box, action("看每次发出去的和模型写的", load, { class: "link" }));
+  fill(box, action(title, load, { class: "link" }));
   return box;
 }

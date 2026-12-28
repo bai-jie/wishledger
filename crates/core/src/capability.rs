@@ -669,6 +669,7 @@ pub const RESERVED: &[&str] = &[
     "secret",
     "llm",
     "wish",
+    "explain",
     "wishledger",
 ];
 

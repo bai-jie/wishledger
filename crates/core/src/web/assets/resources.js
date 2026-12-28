@@ -176,7 +176,7 @@ function uses(data, redraw) {
     },
       x.key !== "default" && h("option", { value: "" }, `${follow}（${title(data, inherited(data, x))}）`),
       data.configs.map((c) => h("option", { value: c.id }, c.title)),
-      system && h("option", { value: COMMAND }, "外部命令"));
+      system && x.key !== "explain" && h("option", { value: COMMAND }, "外部命令"));
     pick.value = x.chosen ?? "";
     const own = data.configs.some((c) => c.id === x.config);
     return h("li", { class: `use ${x.key.includes("/") ? "part" : ""}` },
@@ -204,7 +204,7 @@ const askCloud = (affected, where) => confirm({
     h("p", {}, "现在用的模型在这台电脑或本地网络里。改了之后，",
       affected.length > 0 && ["“", titles(affected), "”"],
       "要处理的内容会", where ? ["发给 ", where, "。"] : "交给外部命令，它通常会发到云端。"),
-    h("p", {}, "可能包括应用读到的网页、文件名和你写的话。")],
+    h("p", {}, "可能包括应用读到的网页、文件名、应用的代码和你写的话。")],
   ok: "可以发出去",
 });
 

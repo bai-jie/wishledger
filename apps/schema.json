@@ -2993,7 +2993,7 @@
           "command",
           "use"
         ],
-        "description": "一个用途（`default`、`approval`、`wish`、`app:应用`、`app:应用/用途`）用哪套配置"
+        "description": "一个用途（`default`、`approval`、`wish`、`explain`、`app:应用`、`app:应用/用途`）用哪套配置"
       },
       {
         "type": "object",
@@ -3438,6 +3438,137 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "explanations"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "一个应用的解释，和开始之前要告诉用户的：会发给谁"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "explain"
+          },
+          "app": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "to": {
+            "type": "string"
+          },
+          "ask": {
+            "oneOf": [
+              {
+                "type": "string",
+                "const": "overview",
+                "description": "整个应用"
+              },
+              {
+                "type": "string",
+                "const": "changes",
+                "description": "和 `ExplainInfo::from` 那个版本比，改了哪里"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "question": {
+                    "type": "object",
+                    "properties": {
+                      "text": {
+                        "type": "string"
+                      },
+                      "lines": {
+                        "description": "问的是这几行",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "file": {
+                            "description": "哪份代码，如 `main`",
+                            "type": "string"
+                          },
+                          "from": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          },
+                          "to": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "file",
+                          "from",
+                          "to"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "text"
+                    ]
+                  }
+                },
+                "required": [
+                  "question"
+                ],
+                "additionalProperties": false
+              }
+            ],
+            "description": "要模型说什么。"
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "version",
+          "to",
+          "ask"
+        ],
+        "description": "让模型解释应用，或回答关于它的问题；等到有结果，会花一点钱。\n`version`、`to` 和看到的相同，不同则报错"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "explanation_call"
+          },
+          "explanation": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "explanation"
+        ],
+        "description": "一次解释里发给模型的内容和它的回答"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "package"
           },
           "app": {
@@ -3626,7 +3757,7 @@
           "command",
           "on"
         ],
-        "description": "记不记发给模型的完整内容。写了 `app` 是这个应用问模型时的，不写是许愿的"
+        "description": "记不记发给模型的完整内容。写了 `app` 是这个应用问模型时的，不写是许愿和解释应用的"
       },
       {
         "type": "object",
@@ -3698,6 +3829,37 @@
                 ],
                 "additionalProperties": false,
                 "description": "一次许愿"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "explanations": {
+                    "type": "object",
+                    "properties": {
+                      "app": {
+                        "type": "string"
+                      },
+                      "version": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "uint32",
+                        "minimum": 0,
+                        "default": null
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "app"
+                    ]
+                  }
+                },
+                "required": [
+                  "explanations"
+                ],
+                "additionalProperties": false,
+                "description": "对一个应用的解释；不写版本是全部"
               },
               {
                 "type": "object",
@@ -3791,6 +3953,37 @@
                 ],
                 "additionalProperties": false,
                 "description": "一次许愿"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "explanations": {
+                    "type": "object",
+                    "properties": {
+                      "app": {
+                        "type": "string"
+                      },
+                      "version": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "uint32",
+                        "minimum": 0,
+                        "default": null
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "app"
+                    ]
+                  }
+                },
+                "required": [
+                  "explanations"
+                ],
+                "additionalProperties": false,
+                "description": "对一个应用的解释；不写版本是全部"
               },
               {
                 "type": "object",
@@ -6200,7 +6393,7 @@
                   "type": "object",
                   "properties": {
                     "key": {
-                      "description": "`default`、`approval`、`wish`、`app:应用` 或 `app:应用/用途`",
+                      "description": "`default`、`approval`、`wish`、`explain`、`app:应用` 或 `app:应用/用途`",
                       "type": "string"
                     },
                     "title": {
@@ -7966,6 +8159,850 @@
         "properties": {
           "result": {
             "type": "string",
+            "const": "explanations"
+          },
+          "data": {
+            "description": "一个应用的解释，和开始之前要告诉用户的。",
+            "type": "object",
+            "properties": {
+              "app": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "description": "解释的是这个版本：待启用的，没有则为正在用的",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "pending": {
+                "description": "它还没有启用",
+                "type": "boolean"
+              },
+              "from": {
+                "description": "可以和哪个版本比较：正在用的，没有则为再上一个",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "to": {
+                "description": "清单和代码会发给谁；开始时要带上，换了要重新看。没有表示还没有设置模型",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "notice": {
+                "description": "给用户看的说明",
+                "type": "string"
+              },
+              "permissions": {
+                "type": "array",
+                "items": {
+                  "description": "系统确认的一个权限：从清单和能力表得出，不靠模型。",
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "undo": {
+                      "description": "做了以后能不能撤销。",
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "yes",
+                            "no"
+                          ]
+                        },
+                        {
+                          "description": "只是看，不改变什么",
+                          "type": "string",
+                          "const": "nothing"
+                        },
+                        {
+                          "description": "由别的应用去做，要看它做了什么",
+                          "type": "string",
+                          "const": "depends"
+                        }
+                      ]
+                    },
+                    "lines": {
+                      "description": "代码里直接写到它的行（按文字找的）",
+                      "type": "array",
+                      "items": {
+                        "description": "代码里的几行，从 1 数起，含两头。",
+                        "type": "object",
+                        "properties": {
+                          "file": {
+                            "description": "哪份代码，如 `main`",
+                            "type": "string"
+                          },
+                          "from": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          },
+                          "to": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "file",
+                          "from",
+                          "to"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "description",
+                    "undo",
+                    "lines"
+                  ]
+                }
+              },
+              "usage": {
+                "description": "这个应用自己最近 24 小时用模型花了多少",
+                "type": "object",
+                "properties": {
+                  "calls": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "costs": {
+                    "description": "每种单位一项，最近用的在前；不含不知道花费的",
+                    "type": "array",
+                    "items": {
+                      "description": "花了多少。不同单位的不能相加，也不换算。",
+                      "type": "object",
+                      "properties": {
+                        "amount": {
+                          "type": "number",
+                          "format": "double"
+                        },
+                        "unit": {
+                          "description": "单位，如 `美元`",
+                          "type": "string"
+                        },
+                        "estimated": {
+                          "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                          "type": "boolean"
+                        },
+                        "partial": {
+                          "description": "只知道一部分，实际不止这些",
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "amount",
+                        "unit",
+                        "estimated"
+                      ]
+                    }
+                  },
+                  "unknown_cost": {
+                    "description": "不知道花费，或只知道一部分的次数：对方没有报告，也没有填单价",
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "failed": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "average_ms": {
+                    "description": "成功的平均用时",
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "calls",
+                  "costs",
+                  "unknown_cost",
+                  "failed",
+                  "average_ms"
+                ]
+              },
+              "explanations": {
+                "description": "这个版本的，旧的在前",
+                "type": "array",
+                "items": {
+                  "description": "问模型的一次。`id` 是那条用户命令在账本里的编号。",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "app": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    },
+                    "ask": {
+                      "description": "要模型说什么。",
+                      "oneOf": [
+                        {
+                          "description": "整个应用",
+                          "type": "string",
+                          "const": "overview"
+                        },
+                        {
+                          "description": "和 `ExplainInfo::from` 那个版本比，改了哪里",
+                          "type": "string",
+                          "const": "changes"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "question": {
+                              "type": "object",
+                              "properties": {
+                                "text": {
+                                  "type": "string"
+                                },
+                                "lines": {
+                                  "description": "问的是这几行",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "file": {
+                                      "description": "哪份代码，如 `main`",
+                                      "type": "string"
+                                    },
+                                    "from": {
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    },
+                                    "to": {
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "file",
+                                    "from",
+                                    "to"
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "text"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "question"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "from": {
+                      "description": "和哪个版本比；只有 `Changes` 有",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint32",
+                      "minimum": 0
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "working",
+                        "done",
+                        "failed"
+                      ]
+                    },
+                    "said": {
+                      "description": "模型说的，全部只供参考。",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "summary": {
+                          "type": "string"
+                        },
+                        "sections": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "type": "string"
+                              },
+                              "text": {
+                                "type": "string"
+                              },
+                              "lines": {
+                                "type": "array",
+                                "items": {
+                                  "description": "代码里的几行，从 1 数起，含两头。",
+                                  "type": "object",
+                                  "properties": {
+                                    "file": {
+                                      "description": "哪份代码，如 `main`",
+                                      "type": "string"
+                                    },
+                                    "from": {
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    },
+                                    "to": {
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "file",
+                                    "from",
+                                    "to"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "title",
+                              "text",
+                              "lines"
+                            ]
+                          }
+                        },
+                        "permissions": {
+                          "type": "array",
+                          "items": {
+                            "description": "模型说一个权限用来做什么。",
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "text": {
+                                "type": "string"
+                              },
+                              "lines": {
+                                "type": "array",
+                                "items": {
+                                  "description": "代码里的几行，从 1 数起，含两头。",
+                                  "type": "object",
+                                  "properties": {
+                                    "file": {
+                                      "description": "哪份代码，如 `main`",
+                                      "type": "string"
+                                    },
+                                    "from": {
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    },
+                                    "to": {
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "file",
+                                    "from",
+                                    "to"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "text",
+                              "lines"
+                            ]
+                          }
+                        },
+                        "change": {
+                          "description": "可以拿去许愿的一句话",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "warnings": {
+                          "description": "代码里想影响解释的文字",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "summary",
+                        "sections",
+                        "permissions",
+                        "warnings"
+                      ]
+                    },
+                    "plain": {
+                      "description": "没有按格式回答时的原话",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "problems": {
+                      "description": "系统核对出的：模型说的和清单、代码对不上",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "to": {
+                      "description": "发给谁",
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "cost": {
+                      "description": "花了多少。不同单位的不能相加，也不换算。",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "amount": {
+                          "type": "number",
+                          "format": "double"
+                        },
+                        "unit": {
+                          "description": "单位，如 `美元`",
+                          "type": "string"
+                        },
+                        "estimated": {
+                          "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                          "type": "boolean"
+                        },
+                        "partial": {
+                          "description": "只知道一部分，实际不止这些",
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "amount",
+                        "unit",
+                        "estimated"
+                      ]
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "started": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "ended": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "app",
+                    "version",
+                    "ask",
+                    "status",
+                    "problems",
+                    "to",
+                    "started"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "app",
+              "name",
+              "version",
+              "pending",
+              "notice",
+              "permissions",
+              "usage",
+              "explanations"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "explanation"
+          },
+          "data": {
+            "description": "问模型的一次。`id` 是那条用户命令在账本里的编号。",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "app": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "ask": {
+                "description": "要模型说什么。",
+                "oneOf": [
+                  {
+                    "description": "整个应用",
+                    "type": "string",
+                    "const": "overview"
+                  },
+                  {
+                    "description": "和 `ExplainInfo::from` 那个版本比，改了哪里",
+                    "type": "string",
+                    "const": "changes"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "question": {
+                        "type": "object",
+                        "properties": {
+                          "text": {
+                            "type": "string"
+                          },
+                          "lines": {
+                            "description": "问的是这几行",
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "file": {
+                                "description": "哪份代码，如 `main`",
+                                "type": "string"
+                              },
+                              "from": {
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              },
+                              "to": {
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "file",
+                              "from",
+                              "to"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "text"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "question"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "from": {
+                "description": "和哪个版本比；只有 `Changes` 有",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "working",
+                  "done",
+                  "failed"
+                ]
+              },
+              "said": {
+                "description": "模型说的，全部只供参考。",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "summary": {
+                    "type": "string"
+                  },
+                  "sections": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string"
+                        },
+                        "lines": {
+                          "type": "array",
+                          "items": {
+                            "description": "代码里的几行，从 1 数起，含两头。",
+                            "type": "object",
+                            "properties": {
+                              "file": {
+                                "description": "哪份代码，如 `main`",
+                                "type": "string"
+                              },
+                              "from": {
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              },
+                              "to": {
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "file",
+                              "from",
+                              "to"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "title",
+                        "text",
+                        "lines"
+                      ]
+                    }
+                  },
+                  "permissions": {
+                    "type": "array",
+                    "items": {
+                      "description": "模型说一个权限用来做什么。",
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string"
+                        },
+                        "lines": {
+                          "type": "array",
+                          "items": {
+                            "description": "代码里的几行，从 1 数起，含两头。",
+                            "type": "object",
+                            "properties": {
+                              "file": {
+                                "description": "哪份代码，如 `main`",
+                                "type": "string"
+                              },
+                              "from": {
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              },
+                              "to": {
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "file",
+                              "from",
+                              "to"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "text",
+                        "lines"
+                      ]
+                    }
+                  },
+                  "change": {
+                    "description": "可以拿去许愿的一句话",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "warnings": {
+                    "description": "代码里想影响解释的文字",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "summary",
+                  "sections",
+                  "permissions",
+                  "warnings"
+                ]
+              },
+              "plain": {
+                "description": "没有按格式回答时的原话",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "problems": {
+                "description": "系统核对出的：模型说的和清单、代码对不上",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "to": {
+                "description": "发给谁",
+                "type": "string"
+              },
+              "model": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cost": {
+                "description": "花了多少。不同单位的不能相加，也不换算。",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "amount": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "unit": {
+                    "description": "单位，如 `美元`",
+                    "type": "string"
+                  },
+                  "estimated": {
+                    "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                    "type": "boolean"
+                  },
+                  "partial": {
+                    "description": "只知道一部分，实际不止这些",
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "amount",
+                  "unit",
+                  "estimated"
+                ]
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "started": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "ended": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              }
+            },
+            "required": [
+              "id",
+              "app",
+              "version",
+              "ask",
+              "status",
+              "problems",
+              "to",
+              "started"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
             "const": "package"
           },
           "data": {
@@ -9544,6 +10581,11 @@
                       "const": "wish"
                     },
                     {
+                      "description": "解释应用的一步：发给模型、它的回答",
+                      "type": "string",
+                      "const": "explain"
+                    },
+                    {
                       "description": "用户删除了一些记录里的内容，记录还在",
                       "type": "string",
                       "const": "contents_deleted"
@@ -9706,7 +10748,7 @@
           "data": {
             "type": "array",
             "items": {
-              "description": "许愿时问模型的一次。",
+              "description": "许愿或解释应用时问模型的一次。",
               "type": "object",
               "properties": {
                 "time": {
@@ -9837,6 +10879,12 @@
                 "format": "uint",
                 "minimum": 0
               },
+              "explanations": {
+                "description": "几次解释",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
               "records": {
                 "description": "动了多少条记录",
                 "type": "integer",
@@ -9897,6 +10945,7 @@
               "runs",
               "requests",
               "wishes",
+              "explanations",
               "records",
               "bytes",
               "undoable",
@@ -9939,6 +10988,12 @@
                 "format": "uint",
                 "minimum": 0
               },
+              "explanations": {
+                "description": "几次解释",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
               "records": {
                 "description": "动了多少条记录",
                 "type": "integer",
@@ -9999,6 +11054,7 @@
               "runs",
               "requests",
               "wishes",
+              "explanations",
               "records",
               "bytes",
               "undoable",
