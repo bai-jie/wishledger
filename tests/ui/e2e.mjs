@@ -199,6 +199,72 @@ async function flow() {
   await click("放弃", "dialog");
   await until("回到列表", () => page.url().endsWith("#/apps"));
 
+  step("笔记总结：点着选文件夹，看清读到的会发给谁");
+  await host.notes();
+  await click("安装", ".samples li:last-child");
+  await see("笔记在哪个文件夹");
+  await type("input[name=folder]", "~/没有这个");
+  await click("保存，下一步");
+  await see("没有这个文件夹");
+  await click("选择…");
+  await until("打不开时从头选", () => find("笔记", "dialog"));
+  assert.ok(await page.$eval("dialog", (e) => e.innerText.includes("没有这个文件夹") && !e.innerText.includes(".ssh")));
+  await click("笔记", "dialog");
+  await until("进到下一层", () => find("家里", "dialog"));
+  await until("名称里的标签照原样显示", () => find("<b>粗", "dialog"));
+  await shot("选文件夹", { only: ["", "-手机", "-深色"] });
+  // 名称末尾的空格不能丢
+  await click("末尾有空格", "dialog");
+  await until("进到末尾有空格的", () => page.$eval("dialog", (e) => e.innerText.includes("里面没有别的文件夹")));
+  await click("选这个文件夹", "dialog");
+  await until("空格还在", () => page.$eval("input[name=folder]", (e) => e.value === "~/笔记/末尾有空格 "));
+  await click("保存，下一步");
+  await see("它能做什么");
+  await click("先改设置");
+  await until("存的也有空格", () => page.$eval("input[name=folder]", (e) => e.value === "~/笔记/末尾有空格 "));
+  await click("选择…");
+  await until("打开的是它", () => page.$eval("dialog", (e) => e.innerText.includes("里面没有别的文件夹")));
+  await click("↑ 上一级", "dialog");
+  await until("回到笔记这一层", () => find("家里", "dialog"));
+  await click("↑ 上一级", "dialog");
+  await click("笔记", "dialog");
+  await until("回到笔记", () => find("家里", "dialog"));
+  await click("选这个文件夹", "dialog");
+  await until("填好了", () => page.$eval("input[name=folder]", (e) => e.value === "~/笔记"));
+  await click("保存设置");
+  await see("读到的文件内容会发给你选的模型服务");
+  await see("隐藏文件和私钥读不到");
+  await shot("读文件的权限", { only: ["", "-手机"] });
+  // 选好的文件夹不在了（像拔掉外接盘）：没动它就不交，别的设置照样能存
+  await host.unplug();
+  await click("先改设置");
+  await type("input[name=days]", "30");
+  await click("保存设置");
+  await until("存好了", async () => JSON.parse(await cli("--json", "settings", "notes-digest")).data.find((s) => s.key === "days").value === "30");
+  await host.unplug(true);
+  // 换成了指向别处的：说明原因，重新选才行
+  await host.move_notes();
+  await go("#/apps");
+  await go("#/app/notes-digest");
+  await see("你选的文件夹换了位置");
+  await shot("文件夹换了位置", { only: ["", "-手机"] });
+  await host.move_notes(true);
+  await go("#/apps");
+  await go("#/app/notes-digest");
+  await see("读到的文件内容会发给你选的模型服务");
+  await click("同意这些权限");
+  await click("开始预演");
+  await see("预演失败");
+  await see("还没有设置模型");
+  await go("#/timeline");
+  await click("读取文件 2 次", ".timeline", false);
+  await see("你同意过它读文件内容");
+  await shot("读文件的时间线", { only: [""] });
+  await go("#/app/notes-digest");
+  await click("放弃这个版本");
+  await click("放弃", "dialog");
+  await until("回到列表", () => page.url().endsWith("#/apps"));
+
   step("密钥：粘贴一次，之后只见名字");
   await host.keyed();
   await go("#/app/keyed");
@@ -650,8 +716,11 @@ async function resources() {
 
   // 删除：选代替的；最后一套和模型服务、密钥也删掉
   const remove = async (label, ok) => {
-    await page.click(`button[aria-label="删除${label}"]`);
-    await until("对话框", () => page.$("dialog[open]"));
+    // 上一步做完后页面会重画，按钮可能正好被换掉：没点开就再点
+    await until("对话框", async () => {
+      if (!(await page.$("dialog[open]"))) await page.click(`button[aria-label="删除${label}"]`);
+      return page.$("dialog[open]");
+    });
     if (ok) await ok();
     await click("删除", "dialog");
     await until("删掉了", async () => !(await page.$(`button[aria-label="删除${label}"]`)));
@@ -680,7 +749,7 @@ async function resources() {
   await page.click(`button[aria-label="换掉${secret.title}的值"]`);
   await page.type("dialog input", "sk-other");
   await click("换掉", "dialog");
-  await unseen("值不见了");
+  await until("换好了", () => page.evaluate(() => document.body.innerText.includes("换好了") && !document.querySelector("dialog[open]")));
   await remove(secret.title);
 }
 

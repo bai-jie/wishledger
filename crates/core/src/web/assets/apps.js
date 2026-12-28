@@ -2,7 +2,7 @@
 
 import { installSample, run } from "/api.js";
 import {
-  action, block, button, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, named, thenGo, u,
+  action, block, button, chooseFolder, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, named, thenGo, u,
 } from "/dom.js";
 import { recordInput } from "/contents.js";
 import { appStatus, nextStep, permission, status, tag, time } from "/words.js";
@@ -170,7 +170,12 @@ function steps(info, review, settings, redraw) {
   const shown = order.map((s, i) => [s, names[i]]).filter(([s]) => s !== "fill_settings" || settings.length);
   const done = order.indexOf(now);
   const body = {
-    fill_settings: () => settingsForm(info, settings, redraw, true),
+    fill_settings: () => [
+      // 不只是没填：选的文件夹换了位置等
+      review.missing_settings.filter((x) => !settings.some((s) => x === `${s.key}（${s.spec.title}）`))
+        .map((x) => h("p", { class: "error-text" }, u(x))),
+      settingsForm(info, settings, redraw, true),
+    ],
     confirm_permissions: () => [
       abilities(review),
       h("div", { class: "buttons" }, action("同意这些权限", async () => {
@@ -250,7 +255,19 @@ function settingsForm(info, settings, redraw, required = false) {
       oninput: changed,
     };
     const input = h("input", props);
-    return [s, { node: input, value: () => input.value }];
+    // 重新选过的，即使是同一个名字也要交：那里可能换了位置。没动过就不交，免得外接盘不在时别的设置也存不了
+    let touched = false;
+    input.addEventListener("input", () => { touched = true; });
+    // 名称末尾可以有空格，不能去掉
+    if (s.spec.type !== "folder") return [s, { node: input, value: () => input.value }];
+    const pick = button("选择…", async () => {
+      const chosen = await chooseFolder(`选择：${s.spec.title}`, input.value.trimStart(), (folder) => run("folders", { folder }));
+      if (chosen === null) return;
+      input.value = chosen;
+      touched = true;
+      changed();
+    }, { "aria-label": `选择${s.spec.title}` });
+    return [s, { node: h("div", { class: "folder" }, input, pick), value: () => input.value.trimStart(), touched: () => touched }];
   });
   const form = h("form", { onsubmit: (e) => e.preventDefault() },
     inputs.map(([s, input]) => field(
@@ -263,7 +280,7 @@ function settingsForm(info, settings, redraw, required = false) {
       const values = {};
       for (const [s, input] of inputs) {
         const value = await input.value();
-        if (value !== (s.value ?? "")) values[s.key] = value;
+        if (value !== (s.value ?? "") || input.touched?.()) values[s.key] = value;
       }
       await run("set_settings", { app: info.app, values });
       form.removeAttribute("data-changed");

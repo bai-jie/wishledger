@@ -876,6 +876,15 @@ pub fn response(r: &Response) -> String {
             },
             "没有设置",
         ),
+        Response::Folders(f) => {
+            let more = if f.more {
+                "\n（太多，没有列全）"
+            } else {
+                ""
+            };
+            let list = lines(&f.folders, |n| esc(n), "里面没有别的文件夹");
+            clean(&format!("{}\n{list}{more}", esc(&f.folder)))
+        }
         Response::Triggered(d) | Response::Run(d) => run_detail(d),
         Response::Timeline(t) => lines(t, entry, "还没有历史"),
         Response::Rules(r) => lines(r, rule, "没有规则"),

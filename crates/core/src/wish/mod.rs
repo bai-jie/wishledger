@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    agent::SYSTEM_DIRS,
+    agent::is_system_dir,
     bounds::check_value,
     capability::{ScopeKind, permission_scope, to_value},
     command::{CommandError, CommandErrorCode, CommandResult},
@@ -1041,9 +1041,7 @@ fn too_wide(folder: &str) -> bool {
         first => {
             let path = format!("/{}", folder.trim_matches('/'));
             first.is_none()
-                || SYSTEM_DIRS
-                    .iter()
-                    .any(|s| path == *s || path.starts_with(&format!("{s}/")))
+                || is_system_dir(std::path::Path::new(&path))
                 || matches!(first, Some("home" | "Users")) && parts.nth(1).is_none_or(private)
                 || path.matches('/').count() < 2
         }
@@ -1068,11 +1066,18 @@ mod tests {
             "~/.config/x",
             "~/Library/Mail",
             "/etc/x",
+            "/run/x",
             "/data",
         ] {
             assert!(too_wide(f), "{f}");
         }
-        for f in ["~/Downloads", "~/a/b", "/home/a/b", "/data/x"] {
+        for f in [
+            "~/Downloads",
+            "~/a/b",
+            "/home/a/b",
+            "/data/x",
+            "/run/media/a/u",
+        ] {
             assert!(!too_wide(f), "{f}");
         }
     }

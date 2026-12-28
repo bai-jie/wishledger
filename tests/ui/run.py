@@ -232,6 +232,24 @@ class Host:
             old(HOME / "Inbox" / f)
         self.install("evil", EVIL)
 
+    def notes(self):
+        for f in ["笔记/周会.md", "笔记/家里/装修.txt", "笔记/<b>粗/x.jpg", "笔记/末尾有空格 /x.jpg", ".ssh/config"]:
+            old(HOME / f)
+
+    def unplug(self, back=False):
+        """像外接盘那样，选好的文件夹不见了；`back`：又回来。"""
+        at = [HOME / "笔记", HOME / "拔掉的笔记"]
+        os.rename(*(reversed(at) if back else at))
+
+    def move_notes(self, back=False):
+        """选好的文件夹换成指向别处的符号链接；`back`：换回来。"""
+        if back:
+            (HOME / "笔记").unlink()
+            return self.unplug(True)
+        self.unplug()
+        (HOME / "别处").mkdir(exist_ok=True)
+        (HOME / "笔记").symlink_to(HOME / "别处")
+
     def keyed(self):
         self.install("keyed", KEYED)
 

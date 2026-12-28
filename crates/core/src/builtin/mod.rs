@@ -15,7 +15,11 @@ pub mod snapshot;
 pub mod state;
 pub mod time;
 
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, atomic::AtomicU64},
+    time::Duration,
+};
 
 use serde_json::Value;
 
@@ -52,6 +56,8 @@ pub struct Cx<'a> {
     pub cancelled: &'a dyn Fn() -> Option<String>,
     /// 这次运行还能等模型多久
     pub model_time: Duration,
+    /// 这次运行读到的文件内容有多少字节
+    pub file_bytes: &'a AtomicU64,
     /// 由 agent 发出时有值
     pub session: Option<&'a Session>,
     /// 执行中才知道撤销需要什么时，再记一条“开始”；以最后一条为准

@@ -1,0 +1,60 @@
+{
+  "title": "读文件",
+  "templates": {
+    "app.notes": {
+      "$like": "app", "app": "notes-digest", "name": "笔记总结", "description": "每周把一个文件夹里最近改过的笔记（.md、.txt）总结成几句话通知你",
+      "active": { "version": 1, "settings": { "days": "7", "folder": "~/笔记" } }, "triggers": ["每隔 7 天（错过了补一次）"], "next_run": "@3d", "asks_models": true
+    },
+    "app.notes.new": { "$like": "app.notes", "status": "not_enabled_yet", "active": null, "pending": { "version": 1, "settings": { "days": "7" } }, "next_run": null, "next_step": "fill_settings" },
+    "setting.notes": { "$like": "setting", "key": "folder", "spec": { "title": "笔记在哪个文件夹", "description": "含子文件夹；只读，不会改动", "type": "folder", "required": true } },
+    "review.notes": {
+      "$like": "review", "app": "notes-digest", "name": "笔记总结",
+      "permissions": ["fs.list（列出目录里的文件）：~/笔记（即 /home/me/笔记）", "fs.read（读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到）：~/笔记（即 /home/me/笔记）", "llm.ask（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：总结笔记内容", "notify（给用户发通知）", "state（读写本应用自己的数据）"],
+      "triggers": ["每隔 7 天（错过了补一次）"], "risks": ["读到的文件内容会发给你选的模型服务；选本机的模型才不离开这台电脑"]
+    },
+    "folders.home": { "folder": "~", "parent": "/home", "folders": ["Documents", "Downloads", "笔记"], "more": false },
+    "op.list": {
+      "$like": "op", "request_id": 171, "run_id": 108, "app_id": "notes-digest", "capability": "fs.list", "args": { "dir": "~/笔记" }, "summary": "列出 ~/笔记", "basis": "清单的 fs.list 权限",
+      "reply": { "entries": [{ "name": "周会.md", "type": "file", "size": 2048, "modified_ms": "@-1d" }, { "name": "家里", "type": "directory", "size": 4096, "modified_ms": "@-3d" }], "skipped": 0, "hidden": 2 }
+    },
+    "op.read": {
+      "$like": "op", "request_id": 172, "run_id": 108, "app_id": "notes-digest", "capability": "fs.read", "args": { "path": "~/笔记/周会.md" }, "reason": "总结最近改过的笔记", "summary": "读取 ~/笔记/周会.md", "basis": "清单的 fs.read 权限",
+      "reply": { "content": "（2048 字节，没有记入账本，sha256 5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef）", "total_lines": 40 }
+    },
+    "entry.notes": { "$like": "entry", "run_id": 108, "app_id": "notes-digest", "app_name": "笔记总结", "summary": "发了 1 条通知，读取文件 1 次，问了模型 1 次", "app_says": "总结了 1 篇笔记，已通知", "flags": ["first_seen"] }
+  },
+  "answers": {
+    "apps": [{ "$like": "app.notes.new" }],
+    "permissions": { "$like": "review.notes" },
+    "settings": [{ "$like": "setting", "key": "days", "spec": { "title": "总结最近几天改过的", "type": "text", "default": "7", "required": true }, "value": "7" }, { "$like": "setting.notes" }],
+    "versions": [{ "$like": "version", "active": false, "pending": true, "wish": null }],
+    "folders": { "$like": "folders.home" },
+    "folders ~/笔记": { "folder": "~/笔记", "parent": "~", "folders": ["<b>粗", "家里", "末尾有空格 "], "more": false }
+  },
+  "states": [
+    { "id": "files-choose", "title": "选文件夹（对话框）", "page": "#/app/notes-digest", "steps": [{ "click": "选择笔记在哪个文件夹" }, { "click": "笔记", "in": "dialog" }] },
+    { "id": "files-choose-failed", "title": "选文件夹：原来填的打不开", "page": "#/app/notes-digest", "answers": { "folders ~/没有这个": { "$error": "invalid", "message": "没有这个文件夹：~/没有这个" } }, "steps": [{ "fill": "folder", "text": "~/没有这个" }, { "click": "选择笔记在哪个文件夹" }] },
+    { "id": "files-permissions", "title": "读文件的权限", "page": "#/app/notes-digest", "answers": {
+      "apps": [{ "$like": "app.notes.new", "pending": { "version": 1, "settings": { "days": "7", "folder": "~/笔记" } }, "next_step": "confirm_permissions" }],
+      "permissions": { "$like": "review.notes", "needs_confirmation": true } } },
+    { "id": "files-passed-on", "title": "内容可能经过它送出去", "page": "#/app/daily-report", "answers": {
+      "apps": [{ "$like": "app.notes.new", "app": "daily-report", "name": "日报", "description": "把笔记和天气拼成日报", "pending": { "version": 1, "settings": {} }, "next_step": "confirm_permissions", "asks_models": false }],
+      "permissions": { "$like": "review", "app": "daily-report", "name": "日报", "permissions": ["notes.get（请求其他应用实现的能力）", "post.send（请求其他应用实现的能力）"], "needs_confirmation": true,
+        "risks": ["它的数据可能经这些应用发到网上：发到网站（post-it）", "别的应用读到的文件内容可能经过它发到网上：笔记总结（notes-digest） 读到的，交给 发到网站（post-it）"] },
+      "settings": [] } },
+    { "id": "files-moved", "title": "启用前文件夹换了位置", "page": "#/app/notes-digest", "answers": {
+      "apps": [{ "$like": "app.notes.new", "pending": { "version": 1, "settings": { "days": "7", "folder": "~/笔记" } } }],
+      "permissions": { "$like": "review.notes", "missing_settings": ["你选的文件夹换了位置，和你确认时不一样，应用用不了；请到它的设置里重新选：~/笔记 现在通到 /home/me/别处"], "needs_confirmation": true },
+      "settings": [{ "$like": "setting.notes", "value": "~/笔记" }] } },
+    { "id": "files-moved-problem", "title": "启用后文件夹换了位置", "page": "#/apps", "answers": {
+      "apps": [{ "$like": "app.notes", "failures": 1, "last_error": "没有得到允许：fs.list" }],
+      "problems": [{ "app": "notes-digest", "text": "你选的文件夹换了位置，和你确认时不一样，应用用不了；请到它的设置里重新选：~/笔记 现在通到 /home/me/别处", "run_id": null }] } },
+    { "id": "files-read", "title": "时间线：读了哪些文件", "page": "#/timeline?run=108", "answers": {
+      "apps": [{ "$like": "app.notes" }], "timeline": [{ "$like": "entry.notes" }],
+      "run 108": { "entry": { "$like": "entry.notes" }, "cause": "定时", "operations": [{ "$like": "op.list" }, { "$like": "op.read" }], "logs": null } } },
+    { "id": "files-denied", "title": "时间线：文件夹换了位置，被拒绝", "page": "#/timeline?run=108", "answers": {
+      "apps": [{ "$like": "app.notes" }], "timeline": [{ "$like": "entry.notes", "summary": "1 个请求被拒绝", "app_says": null, "error": "没有得到允许：fs.list", "flags": ["failed", "denied"] }],
+      "run 108": { "entry": { "$like": "entry.notes", "summary": "1 个请求被拒绝", "app_says": null, "error": "没有得到允许：fs.list", "flags": ["failed", "denied"] }, "cause": "定时", "logs": null,
+        "operations": [{ "$like": "op.list", "status": "denied", "basis": "你选的文件夹换了位置，和你确认时不一样，应用用不了；请到它的设置里重新选：~/笔记 现在通到 /home/me/别处", "error": "没有得到允许：fs.list", "reply": null }] } } }
+  ]
+}

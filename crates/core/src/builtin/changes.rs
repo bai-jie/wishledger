@@ -183,9 +183,11 @@ pub fn sha256(b: &[u8]) -> String {
 }
 
 /// 读到末尾，算出校验和；内容不超过 `keep` 时一并返回。
+/// `more`：读到这个大小时还要不要接着读，不读就没有校验和。文件可能边读边变大。
 fn read_file(
-    f: &mut File,
+    f: &mut impl Read,
     keep: u64,
+    more: &dyn Fn(u64) -> bool,
     stop: &dyn Fn() -> Option<String>,
 ) -> std::io::Result<(u64, String, Option<Vec<u8>>)> {
     let mut h = Sha256::new();
@@ -201,6 +203,9 @@ fn read_file(
             return Err(std::io::Error::other(why));
         }
         size += n as u64;
+        if !more(size) {
+            return Ok((size, String::new(), None));
+        }
         h.update(&buf[..n]);
         if size > keep {
             kept = None;
@@ -587,7 +592,7 @@ impl<'a> Scanner<'a> {
             }
             let mut f = File::open(&upper).map_err(fail)?;
             let (size, sha256, text) =
-                read_file(&mut f, MAX_DIFF_FILE, self.rules.stop).map_err(fail)?;
+                read_file(&mut f, MAX_DIFF_FILE, &|_| true, self.rules.stop).map_err(fail)?;
             let after = Node::File {
                 mode,
                 size,
@@ -1292,6 +1297,17 @@ impl FsActor {
             .map(|n| n.map(|n| n.0))
     }
 
+    /// 同上，但超过 `max` 的不去读（没有内容和校验和），边读边变大也一样。
+    pub fn small_node(
+        &self,
+        path: &Path,
+        max: u64,
+        stop: &dyn Fn() -> Option<String>,
+    ) -> RequestResult<Option<Node>> {
+        self.node_with(path, max, &|size| size <= max, stop)
+            .map(|n| n.map(|n| n.0))
+    }
+
     /// `read`：这个大小的文件要不要读内容，不读就没有校验和。
     fn node_with(
         &self,
@@ -1335,8 +1351,9 @@ impl FsActor {
             },
             FileType::RegularFile => {
                 let mut f = self.open_file(dir, name, path)?;
+                let more = |size| size <= now.size || read(size);
                 let (size, sha256, kept) =
-                    read_file(&mut f, keep, stop).map_err(RequestError::failed)?;
+                    read_file(&mut f, keep, &more, stop).map_err(RequestError::failed)?;
                 Node::File {
                     mode,
                     size,
@@ -1379,4 +1396,22 @@ impl FsActor {
 
 fn lost() -> RequestError {
     RequestError::new(ErrorCode::Unsupported, "旧内容太大，当时没有保存")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reading_stops_when_a_file_keeps_growing_or_nobody_waits() {
+        // 永远读不完，像一个不停变大的文件
+        let mut endless = std::io::repeat(b'x');
+        let max = 1 << 20;
+        let (size, sha256, kept) = read_file(&mut endless, max, &|n| n <= max, &|| None).unwrap();
+        assert!(size > max && size <= max + (64 << 10));
+        assert!(sha256.is_empty() && kept.is_none());
+        let stopped = || Some("应用已停用".to_string());
+        let e = read_file(&mut endless, max, &|_| true, &stopped).unwrap_err();
+        assert!(e.to_string().contains("应用已停用"));
+    }
 }
