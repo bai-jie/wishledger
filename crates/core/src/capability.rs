@@ -374,7 +374,7 @@ fn shorten(s: &mut String) {
     *s = format!("（{} 字节，没有记入账本，sha256 {sum}）", s.len());
 }
 
-/// 发给模型的内容可能是私人的，同样不进账本。
+/// 发给模型的内容可能是私人的，用户没有打开“记录发给模型的完整内容”时不进账本。
 pub fn shorten_args_for_ledger(capability: &str, args: &mut Value) {
     if capability == "llm.ask" {
         for k in ["instructions", "content"] {

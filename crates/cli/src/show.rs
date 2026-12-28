@@ -22,7 +22,7 @@ use wishledger_core::{
 
 pub use wishledger_core::text::escape as esc;
 
-use crate::models;
+use crate::{contents, models};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -224,6 +224,9 @@ fn entry(e: &TimelineEntry) -> String {
     if e.undone > 0 {
         let _ = write!(out, " 已撤销 {}", e.undone);
     }
+    if e.erased {
+        out.push_str(" 内容已由你删除");
+    }
     if let Some(t) = &e.task {
         let line: String = t
             .lines()
@@ -274,6 +277,11 @@ fn operation(o: &Operation) -> String {
         let _ = write!(out, "\n        {}", inline_or_block(e));
     }
     out += &effects(o);
+    out += &question(o);
+    if !o.purged.is_empty() {
+        let what = esc(&o.purged.join("、"));
+        let _ = write!(out, "\n        已自动清理：{what}");
+    }
     if !o.omitted.is_empty() {
         let what = esc(&o.omitted.join("、"));
         let _ = write!(
@@ -377,6 +385,34 @@ fn effects(o: &Operation) -> String {
     }
     if r["truncated"] == true {
         out.push_str("\n        输出太长，超过上限的部分没有保存");
+    }
+    out
+}
+
+/// 问模型时发出去的和它的回答。
+fn question(o: &Operation) -> String {
+    let mut out = String::new();
+    let Some(recorded) = o.input_recorded.filter(|_| !o.erased) else {
+        return out;
+    };
+    if recorded {
+        for (key, what) in [
+            ("instructions", "发出去的说明"),
+            ("content", "发出去的内容"),
+        ] {
+            if let Some(s) = o.args[key].as_str() {
+                let _ = write!(out, "\n        {what}：{}", block(s));
+            }
+        }
+    } else {
+        let _ = write!(
+            out,
+            "\n        没有记录发出去的内容（wishledger contents record on --app {} 打开）",
+            esc(&o.app_id)
+        );
+    }
+    if let Some(s) = o.reply.as_ref().and_then(|r| r["text"].as_str()) {
+        let _ = write!(out, "\n        回答：{}", block(s));
     }
     out
 }
@@ -537,6 +573,9 @@ fn app(a: &AppInfo) -> String {
             esc(e.lines().next().unwrap_or_default())
         );
     }
+    if a.records_input {
+        out.push_str("\n  会记录它发给模型的完整内容");
+    }
     if let Some(p) = &a.pending {
         let _ = write!(out, "\n  待启用：版本 {}。{}", p.version, next_step(a));
     }
@@ -587,7 +626,10 @@ fn wish_status(w: &Wish) -> String {
 
 fn wish_line(w: &Wish) -> String {
     let text = w.messages.first().map_or("", |m| m.text.as_str());
-    let line: String = text.chars().take(60).collect();
+    let line: String = match w.erased {
+        true => "（内容已由你删除）".into(),
+        false => text.chars().take(60).collect(),
+    };
     let status = wish_status(w);
     format!("{:>6}  {}  {status}：{}", w.id, time(w.started), esc(&line))
 }
@@ -595,6 +637,9 @@ fn wish_line(w: &Wish) -> String {
 /// 一次许愿：说过的话、写了几次、结果。
 pub fn wish(w: &Wish) -> String {
     let mut out = format!("许愿 {}：{}", w.id, wish_status(w));
+    if w.erased {
+        out.push_str("\n内容已由你删除");
+    }
     if let Some(b) = &w.base {
         let _ = write!(out, "\n修改 {} 版本 {}", esc(&b.app), b.version);
     }
@@ -618,7 +663,9 @@ pub fn wish(w: &Wish) -> String {
         }
     }
     if let Some(r) = &w.result {
-        let _ = write!(out, "\n{}", examples(&r.examples));
+        if !w.erased {
+            let _ = write!(out, "\n{}", examples(&r.examples));
+        }
         out += &example_changes(&r.example_changes);
         let _ = write!(
             out,
@@ -631,6 +678,7 @@ pub fn wish(w: &Wish) -> String {
         let _ = write!(out, "\n原因：{}", inline_or_block(e));
     }
     let next = match w.status {
+        _ if w.erased => None,
         WishStatus::Question => Some("回答"),
         WishStatus::Failed | WishStatus::Impossible | WishStatus::Cancelled => Some("补充说明再试"),
         _ => None,
@@ -910,6 +958,10 @@ pub fn response(r: &Response) -> String {
             "没有需要留意的事",
         ),
         Response::Records(r) => format!("{} 条记录", r.len()),
+        Response::Storage(s) => contents::storage(s),
+        Response::ContentsToDelete(r) => clean(&contents::report(r, false)),
+        Response::ContentsDeleted(r) => clean(&contents::report(r, true)),
+        Response::WishCalls(c) => lines(c, contents::wish_call, "还没有问过模型"),
         Response::HistoryDeleted { records } => format!("删除了 {records} 条记录"),
         Response::Types { typescript, .. } => typescript.clone(),
     }

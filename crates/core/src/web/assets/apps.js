@@ -4,6 +4,7 @@ import { installSample, run } from "/api.js";
 import {
   action, block, button, chooseFolder, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, named, thenGo, u,
 } from "/dom.js";
+import { recordInput } from "/contents.js";
 import { appStatus, nextStep, permission, status, tag, time } from "/words.js";
 
 const link = (app) => `#/app/${encodeURIComponent(app)}`;
@@ -103,7 +104,7 @@ export async function one(root, { id }) {
       info.failures > 0 && h("div", { class: "risk" },
         h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", inlineOrBlock(info.last_error ?? "")),
       results.has(id) && executed(results.get(id), info, redraw),
-      llmUses(id, models),
+      llmUses(info, models),
       info.pending ? steps(info, review, settings, redraw)
         : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review), settingsForm(info, settings, redraw)],
       versionList(info, versions, redraw),
@@ -114,8 +115,8 @@ export async function one(root, { id }) {
 }
 
 /** 应用用模型做什么，和现在各用哪套。 */
-function llmUses(app, { uses, configs }) {
-  const mine = uses.filter((x) => x.app === app && x.key.includes("/"));
+function llmUses(info, { uses, configs }) {
+  const mine = uses.filter((x) => x.app === info.app && x.key.includes("/"));
   if (mine.length === 0) return null;
   if (configs.length === 0) {
     return h("div", { class: "risk" }, h("strong", {}, "它要用模型，但还没有设置"),
@@ -124,7 +125,10 @@ function llmUses(app, { uses, configs }) {
   const name = (x) => u(configs.find((c) => c.id === x.config)?.title ?? "还没有模型", "name");
   return h("section", { "aria-labelledby": "llm-uses" }, h("h2", { id: "llm-uses" }, "用的模型"),
     ul(mine.map((x) => [u(x.title), "：", name(x), !x.chosen && h("span", { class: "hint" }, "（没有单独选）")]), "plain"),
-    h("p", {}, h("a", { href: "#/resources" }, "换模型或参数")));
+    h("p", {}, h("a", { href: "#/resources" }, "换模型或参数")),
+    recordInput(info.app, info.records_input,
+      ["平时只记大小，不记内容。打开后，在", h("a", { href: `#/timeline?app=${encodeURIComponent(info.app)}` }, "时间线"),
+        "里展开一次运行就能看到它发出去的全文，可能有隐私；会按", h("a", { href: "#/settings" }, "设置"), "里选的时间清理。密钥不会记。"]));
 }
 
 function controls(info, redraw) {

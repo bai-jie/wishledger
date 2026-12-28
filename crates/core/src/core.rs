@@ -1,7 +1,7 @@
 //! 共享状态和基本操作。运行在 runs.rs，请求的经过在 broker.rs，用户命令在 system.rs。
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
@@ -53,8 +53,9 @@ pub struct Limits {
     pub rate_window: Duration,
     /// 连续失败几次后提醒
     pub failures_to_notify: u32,
-    pub content_age: Duration,
-    pub content_bytes: i64,
+    /// 用户没有选过时，内容保留多少天、一共最多多少 MB
+    pub content_days: u32,
+    pub content_mb: u32,
     /// 等用户答复多久，过后拒绝
     pub ask_user_time: Duration,
     /// 等 LLM 答复多久，过后改问用户
@@ -96,8 +97,8 @@ impl Default for Limits {
             runs_per_window: 30,
             rate_window: Duration::from_secs(600),
             failures_to_notify: 3,
-            content_age: Duration::from_secs(30 * 86400),
-            content_bytes: 200 << 20,
+            content_days: 30,
+            content_mb: 200,
             ask_user_time: Duration::from_secs(300),
             ask_llm_time: Duration::from_secs(60),
             model_call_time: Duration::from_secs(180),
@@ -227,6 +228,8 @@ pub struct Core {
     pub(crate) answering: AtomicBool,
     pub(crate) sessions: Sessions,
     pub(crate) wishes: crate::wish::Running,
+    /// 正在执行的用户命令（记录编号）：结果还没写进账本，删除内容时要绕开
+    pub(crate) commands: Mutex<BTreeSet<i64>>,
     /// 改 secrets.json 时一次一个
     pub(crate) secrets: Mutex<()>,
     /// 各模型服务的模型列表，和取来的时间
@@ -293,6 +296,25 @@ pub fn save_app(tx: &Transaction, a: &AppRow) -> DbResult<()> {
     Ok(())
 }
 
+/// 读出、修改、写回一个应用的状态。
+pub fn update_app<T>(
+    tx: &Transaction,
+    id: &str,
+    f: impl FnOnce(&mut AppRow) -> DbResult<T>,
+) -> DbResult<T> {
+    let mut a = tx
+        .prepare_cached(&format!("SELECT {APP_COLUMNS} FROM apps WHERE app = ?1"))?
+        .query_row([id], app_row)
+        .optional()?
+        .unwrap_or(AppRow {
+            app: id.into(),
+            ..Default::default()
+        });
+    let v = f(&mut a)?;
+    save_app(tx, &a)?;
+    Ok(v)
+}
+
 impl Core {
     pub fn new(options: SystemOptions, data_dir_id: (u64, u64)) -> DbResult<Arc<Self>> {
         let store = Store::open(&options.data_dir.join("ledger.db"))?;
@@ -304,6 +326,7 @@ impl Core {
             answering: AtomicBool::new(options.can_answer),
             sessions: Sessions::default(),
             wishes: Default::default(),
+            commands: Mutex::default(),
             secrets: Mutex::new(()),
             model_lists: Mutex::default(),
             options,
@@ -384,19 +407,7 @@ impl Core {
         id: &str,
         f: impl FnOnce(&Transaction, &mut AppRow) -> DbResult<T>,
     ) -> DbResult<T> {
-        self.store.tx(|tx| {
-            let mut a = tx
-                .prepare_cached(&format!("SELECT {APP_COLUMNS} FROM apps WHERE app = ?1"))?
-                .query_row([id], app_row)
-                .optional()?
-                .unwrap_or(AppRow {
-                    app: id.into(),
-                    ..Default::default()
-                });
-            let v = f(tx, &mut a)?;
-            save_app(tx, &a)?;
-            Ok(v)
-        })
+        self.store.tx(|tx| update_app(tx, id, |a| f(tx, a)))
     }
 
     /// 用户的设置，如询问 LLM 用的命令。

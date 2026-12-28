@@ -11,6 +11,7 @@ pub mod capability;
 pub mod checker;
 pub mod codegen;
 pub mod command;
+pub mod contents;
 pub mod core;
 pub mod examples;
 pub mod helper;

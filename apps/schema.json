@@ -3591,6 +3591,282 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "storage"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "内容保留多久、现在占了多少"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_content_retention"
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "max_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "大块内容多少天后自动清理、一共最多多少 MB；不写表示不按它清理。马上按新的清理一次"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_record_input"
+          },
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "command",
+          "on"
+        ],
+        "description": "记不记发给模型的完整内容。写了 `app` 是这个应用问模型时的，不写是许愿的"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "wish_calls"
+          },
+          "wish": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "wish"
+        ],
+        "description": "一次许愿里，每次发给模型的内容和它的回答"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "check_delete_contents"
+          },
+          "what": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "request": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "request"
+                ],
+                "additionalProperties": false,
+                "description": "一个请求，和为它做的事"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "run": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "run"
+                ],
+                "additionalProperties": false,
+                "description": "一次运行，和它的请求引起的其他应用的运行、对它的撤销"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "wish": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "wish"
+                ],
+                "additionalProperties": false,
+                "description": "一次许愿"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "many": {
+                    "type": "object",
+                    "properties": {
+                      "app": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "default": null
+                      },
+                      "before": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "int64",
+                        "default": null
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "many"
+                ],
+                "additionalProperties": false,
+                "description": "这个应用的（不写是全部），在这个时间（毫秒时间戳，不写是现在）以前开始的"
+              }
+            ],
+            "description": "删除哪些内容。"
+          }
+        },
+        "required": [
+          "command",
+          "what"
+        ],
+        "description": "如果删除这些内容，会删掉多少、哪些操作不能再撤销；什么也不改"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "delete_contents"
+          },
+          "what": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "request": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "request"
+                ],
+                "additionalProperties": false,
+                "description": "一个请求，和为它做的事"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "run": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "run"
+                ],
+                "additionalProperties": false,
+                "description": "一次运行，和它的请求引起的其他应用的运行、对它的撤销"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "wish": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "wish"
+                ],
+                "additionalProperties": false,
+                "description": "一次许愿"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "many": {
+                    "type": "object",
+                    "properties": {
+                      "app": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "default": null
+                      },
+                      "before": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "int64",
+                        "default": null
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "many"
+                ],
+                "additionalProperties": false,
+                "description": "这个应用的（不写是全部），在这个时间（毫秒时间戳，不写是现在）以前开始的"
+              }
+            ],
+            "description": "删除哪些内容。"
+          }
+        },
+        "required": [
+          "command",
+          "what"
+        ],
+        "description": "删除内容，但留下“发生过这件事”的记录"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "delete_history"
           },
           "before": {
@@ -3602,7 +3878,7 @@
           "command",
           "before"
         ],
-        "description": "删除某个时间（毫秒时间戳）之前的历史"
+        "description": "删除某个时间（毫秒时间戳）之前的历史，连记录一起"
       },
       {
         "type": "object",
@@ -4635,6 +4911,11 @@
                     "format": "uint",
                     "minimum": 0
                   },
+                  "erased": {
+                    "description": "内容已由用户删除",
+                    "type": "boolean",
+                    "default": false
+                  },
                   "net_reads": {
                     "description": "读取网页的次数，含合并进来的运行",
                     "type": "integer",
@@ -4788,6 +5069,25 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "purged": {
+                      "description": "按你设的时间或总量清理掉了的部分，写法同上",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "input_recorded": {
+                      "description": "问模型时，有没有记录发给它的完整内容；没有记录时 `args` 里只有大小和校验和",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "erased": {
+                      "description": "参数、回复等内容已由用户删除",
+                      "type": "boolean",
+                      "default": false
                     },
                     "undoable": {
                       "description": "可以撤销，且还没撤销",
@@ -4987,6 +5287,11 @@
                   "format": "uint",
                   "minimum": 0
                 },
+                "erased": {
+                  "description": "内容已由用户删除",
+                  "type": "boolean",
+                  "default": false
+                },
                 "net_reads": {
                   "description": "读取网页的次数，含合并进来的运行",
                   "type": "integer",
@@ -5164,6 +5469,11 @@
                     "format": "uint",
                     "minimum": 0
                   },
+                  "erased": {
+                    "description": "内容已由用户删除",
+                    "type": "boolean",
+                    "default": false
+                  },
                   "net_reads": {
                     "description": "读取网页的次数，含合并进来的运行",
                     "type": "integer",
@@ -5317,6 +5627,25 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "purged": {
+                      "description": "按你设的时间或总量清理掉了的部分，写法同上",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "input_recorded": {
+                      "description": "问模型时，有没有记录发给它的完整内容；没有记录时 `args` 里只有大小和校验和",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "erased": {
+                      "description": "参数、回复等内容已由用户删除",
+                      "type": "boolean",
+                      "default": false
                     },
                     "undoable": {
                       "description": "可以撤销，且还没撤销",
@@ -6469,6 +6798,11 @@
               "no_model": {
                 "description": "还不能许愿：没有设置模型，默认的外部命令也没有装",
                 "type": "boolean"
+              },
+              "records_input": {
+                "description": "记录发给模型的完整内容",
+                "type": "boolean",
+                "default": false
               }
             },
             "required": [
@@ -7068,6 +7402,10 @@
               "updated": {
                 "type": "integer",
                 "format": "int64"
+              },
+              "erased": {
+                "description": "说过的话、检查结果等内容已由用户删除",
+                "type": "boolean"
               }
             },
             "required": [
@@ -7077,7 +7415,8 @@
               "calls",
               "costs",
               "started",
-              "updated"
+              "updated",
+              "erased"
             ]
           }
         },
@@ -7672,6 +8011,10 @@
                 "updated": {
                   "type": "integer",
                   "format": "int64"
+                },
+                "erased": {
+                  "description": "说过的话、检查结果等内容已由用户删除",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -7681,7 +8024,8 @@
                 "calls",
                 "costs",
                 "started",
-                "updated"
+                "updated",
+                "erased"
               ]
             }
           }
@@ -8662,6 +9006,16 @@
                     "confirm_plan",
                     null
                   ]
+                },
+                "asks_models": {
+                  "description": "它会问模型（清单里有用途）",
+                  "type": "boolean",
+                  "default": false
+                },
+                "records_input": {
+                  "description": "记录它发给模型的完整内容",
+                  "type": "boolean",
+                  "default": false
                 }
               },
               "required": [
@@ -8810,6 +9164,16 @@
                   "confirm_plan",
                   null
                 ]
+              },
+              "asks_models": {
+                "description": "它会问模型（清单里有用途）",
+                "type": "boolean",
+                "default": false
+              },
+              "records_input": {
+                "description": "记录它发给模型的完整内容",
+                "type": "boolean",
+                "default": false
               }
             },
             "required": [
@@ -9254,6 +9618,11 @@
                       "const": "wish"
                     },
                     {
+                      "description": "用户删除了一些记录里的内容，记录还在",
+                      "type": "string",
+                      "const": "contents_deleted"
+                    },
+                    {
                       "description": "认不出类型的坏记录，只在读取时出现",
                       "type": "string",
                       "const": "unreadable"
@@ -9328,6 +9697,390 @@
                 "body"
               ]
             }
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "storage"
+          },
+          "data": {
+            "description": "内容保留多久、现在占了多少。",
+            "type": "object",
+            "properties": {
+              "days": {
+                "description": "大块内容多少天后自动清理；没有表示不按时间清理",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "max_mb": {
+                "description": "大块内容一共最多多少 MB，超过就清理最旧的；没有表示不限",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "contents": {
+                "description": "现在有几份大块内容，一共多少字节",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "bytes": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "file_bytes": {
+                "description": "整个账本文件多少字节",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "purged": {
+                "description": "刚才因此清理了几份",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "contents",
+              "bytes",
+              "file_bytes",
+              "purged"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "wish_calls"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "description": "许愿时问模型的一次。",
+              "type": "object",
+              "properties": {
+                "time": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "to": {
+                  "description": "发给谁",
+                  "type": "string"
+                },
+                "bytes": {
+                  "description": "发出去多少字节，不含固定的说明",
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "input_recorded": {
+                  "description": "记录了发出去的完整内容；没有记录时下面两项为空",
+                  "type": "boolean"
+                },
+                "instructions": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "content": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "model": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "cost": {
+                  "description": "花了多少。不同单位的不能相加，也不换算。",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "amount": {
+                      "type": "number",
+                      "format": "double"
+                    },
+                    "unit": {
+                      "description": "单位，如 `美元`",
+                      "type": "string"
+                    },
+                    "estimated": {
+                      "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                      "type": "boolean"
+                    },
+                    "partial": {
+                      "description": "只知道一部分，实际不止这些",
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "amount",
+                    "unit",
+                    "estimated"
+                  ]
+                },
+                "output": {
+                  "description": "模型写的",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "missing": {
+                  "description": "为什么有的内容看不到：清理了、删除了、太大",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "time",
+                "to",
+                "bytes",
+                "input_recorded"
+              ]
+            }
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "contents_to_delete"
+          },
+          "data": {
+            "description": "删了（或会删）哪些内容。",
+            "type": "object",
+            "properties": {
+              "runs": {
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "requests": {
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "wishes": {
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "records": {
+                "description": "动了多少条记录",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "bytes": {
+                "description": "大约多少字节",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "undoable": {
+                "description": "其中有几项操作现在还能撤销，删了就不能",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "event_runs": {
+                "description": "它们发出的事件引起了几次别的运行，没有包括在内",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "requested": {
+                "description": "其中几次运行是应别的应用的请求做的，对方不在范围里：那边的记录还留着请求的参数和给它的回复",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "skipped_total": {
+                "description": "没有删的一共几处",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "skipped": {
+                "description": "没有删的和原因，最多列出一部分",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "summary": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "summary",
+                    "reason"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "runs",
+              "requests",
+              "wishes",
+              "records",
+              "bytes",
+              "undoable",
+              "event_runs",
+              "requested",
+              "skipped_total",
+              "skipped"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ],
+        "description": "会删掉的，什么也没有改"
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "contents_deleted"
+          },
+          "data": {
+            "description": "删了（或会删）哪些内容。",
+            "type": "object",
+            "properties": {
+              "runs": {
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "requests": {
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "wishes": {
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "records": {
+                "description": "动了多少条记录",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "bytes": {
+                "description": "大约多少字节",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "undoable": {
+                "description": "其中有几项操作现在还能撤销，删了就不能",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "event_runs": {
+                "description": "它们发出的事件引起了几次别的运行，没有包括在内",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "requested": {
+                "description": "其中几次运行是应别的应用的请求做的，对方不在范围里：那边的记录还留着请求的参数和给它的回复",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "skipped_total": {
+                "description": "没有删的一共几处",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "skipped": {
+                "description": "没有删的和原因，最多列出一部分",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "summary": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "summary",
+                    "reason"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "runs",
+              "requests",
+              "wishes",
+              "records",
+              "bytes",
+              "undoable",
+              "event_runs",
+              "requested",
+              "skipped_total",
+              "skipped"
+            ]
           }
         },
         "required": [
