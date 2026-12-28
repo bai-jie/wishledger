@@ -38,6 +38,8 @@ pub struct Limits {
     pub message_bytes: usize,
     /// 一次运行最多发出几个事件
     pub events: u32,
+    /// 应用一次运行最多读多少字节的文件内容
+    pub file_bytes: u64,
     /// 一个应用最多有几个事件在排队
     pub queue: usize,
     /// 一次运行最多往账本里写多少字节
@@ -73,6 +75,10 @@ pub struct Limits {
     pub wish_cost_usd: f64,
     /// 同时进行几次许愿
     pub wishes: usize,
+    /// 解释应用：等一次回答最多多久，24 小时内最多问几次，同时几个应用
+    pub explain_time: Duration,
+    pub explain_calls: u32,
+    pub explains: usize,
     /// 沙箱里的一条命令
     pub command: os_sandbox::Limits,
     /// 一条命令最多写回多少字节，按文件大小算（稀疏文件也是）
@@ -89,6 +95,7 @@ impl Default for Limits {
             requests: 5000,
             message_bytes: 4 << 20,
             events: 100,
+            file_bytes: 20 << 20,
             queue: 100,
             run_bytes: 20 << 20,
             app_bytes: 100 << 20,
@@ -108,6 +115,9 @@ impl Default for Limits {
             wish_call_time: Duration::from_secs(300),
             wish_cost_usd: 1.0,
             wishes: 2,
+            explain_time: Duration::from_secs(180),
+            explain_calls: 200,
+            explains: 2,
             command: os_sandbox::Limits {
                 time: Duration::from_secs(1800),
                 memory: 2 << 30,
@@ -229,6 +239,7 @@ pub struct Core {
     pub(crate) answering: AtomicBool,
     pub(crate) sessions: Sessions,
     pub(crate) wishes: crate::wish::Running,
+    pub(crate) explaining: crate::explain::Running,
     /// 正在执行的用户命令（记录编号）：结果还没写进账本，删除内容时要绕开
     pub(crate) commands: Mutex<BTreeSet<i64>>,
     /// 正在进行的试问
@@ -331,6 +342,7 @@ impl Core {
             answering: AtomicBool::new(options.can_answer),
             sessions: Sessions::default(),
             wishes: Default::default(),
+            explaining: Default::default(),
             commands: Mutex::default(),
             trials: Mutex::default(),
             adopting: Mutex::default(),

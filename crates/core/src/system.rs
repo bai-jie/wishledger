@@ -4,6 +4,7 @@ use std::{
     collections::BTreeMap,
     fs::File,
     os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -15,16 +16,19 @@ use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
 use crate::{
-    approver::{BasisKind, Decision, Rule, RuleSpec, covers, list_rules},
+    approver::{BasisKind, Decision, Rule, RuleSpec, covers, list_rules, moved_text},
     broker::{Collector, PlanItem},
-    builtin::{Cx, fs::FsActor},
+    builtin::{
+        Cx,
+        fs::{FsActor, private_place},
+    },
     capability::{self, FsRestoreReply, ManualEvent, to_value},
     checker, codegen,
     command::*,
     core::{AppRow, Core, LoadedApp, Pending, SystemOptions, json_column},
     examples::{ExampleResult, run_examples},
     ledger::{NewRecord, RecordType, field},
-    manifest::{Config, Package, SettingKind, check_setting},
+    manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
     review::trigger_text,
     runs::{RunKind, RunStart},
@@ -240,6 +244,7 @@ impl System {
                 c.set_settings(&app, values)?;
                 Response::App(c.app_info(c.known(&app)?)?)
             }
+            Command::Folders { folder } => Response::Folders(c.list_folders(folder.as_deref())?),
             Command::Enable { app } => {
                 c.enable(&app)?;
                 Response::App(c.app_info(c.known(&app)?)?)
@@ -429,6 +434,18 @@ impl System {
             Command::CancelWish { wish } => Response::Wish(Box::new(c.cancel_wish(wish)?)),
             Command::WishStatus { wish } => Response::Wish(Box::new(c.wish(wish)?)),
             Command::Wishes { limit } => Response::Wishes(c.list_wishes(limit.clamp(1, 500))?),
+            Command::Explanations { app } => {
+                Response::Explanations(Box::new(c.explain_info(&app)?))
+            }
+            Command::Explain {
+                app,
+                version,
+                to,
+                ask,
+            } => Response::Explanation(Box::new(c.explain(parent, &app, version, &to, ask)?)),
+            Command::ExplanationCall { explanation } => {
+                Response::WishCalls(c.explanation_calls(explanation)?)
+            }
             Command::Package { app, version } => {
                 let a = c.known(&app)?;
                 let version = match version {
@@ -668,13 +685,13 @@ impl Core {
                 })?;
             }
         }
-        let version = m.version;
+        let old = self.app(&id)?;
+        let old = old.and_then(|a| a.pending.map(|p| p.config).or(a.active));
+        let config = Config {
+            version: m.version,
+            settings: self.carried(m, old.as_ref())?,
+        };
         self.update_app(&id, |_, a| {
-            let old = a.pending.as_ref().map(|p| &p.config).or(a.active.as_ref());
-            let config = Config {
-                version,
-                settings: m.carry_settings(&old.map(|c| c.settings.clone()).unwrap_or_default()),
-            };
             a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
                 config,
                 confirmed: None,
@@ -686,6 +703,32 @@ impl Core {
             unused_permissions: c.unused_permissions,
             review: self.permissions(&id)?.0,
         })
+    }
+
+    /// 换版本时沿用的设置。选定的文件夹要是现在读不了或换了位置，就让用户重选。
+    fn carried(
+        &self,
+        new: &Manifest,
+        old: Option<&Config>,
+    ) -> CommandResult<BTreeMap<String, String>> {
+        let before = match old {
+            Some(c) => self.package(&new.id, c.version)?,
+            None => None,
+        };
+        let mut out = new.carry_settings(
+            (before.as_ref())
+                .zip(old)
+                .map(|((p, _), c)| (&p.manifest, &c.settings)),
+        );
+        for k in new.chosen_folders() {
+            if let Some(v) = out.get(k)
+                && !v.is_empty()
+                && self.choose_folder(v).as_ref() != Ok(v)
+            {
+                out.remove(k);
+            }
+        }
+        Ok(out)
     }
 
     pub(crate) fn check_providers<'a>(
@@ -1033,7 +1076,7 @@ impl Core {
     }
 
     fn try_model(&self, id: &str) -> CommandResult<ModelTried> {
-        let config = (self.model_configs()?.remove(id)).ok_or(not_found("没有这套模型配置"))?;
+        let model = self.model(id)?.ok_or(not_found("没有这套模型配置"))?;
         let q = Question {
             what: "try",
             instructions: "用一句话介绍你自己。",
@@ -1044,7 +1087,7 @@ impl Core {
             timeout: Duration::from_secs(60),
         };
         let r = self
-            .ask_model(id, &config, &q, &|| self.closing_reason())
+            .ask_model(&model, &q, &|| self.closing_reason())
             .map_err(|e| not_ready(e.error.message))?;
         Ok(ModelTried {
             answer: clip(&r.text, 500),
@@ -1084,7 +1127,7 @@ impl Core {
         let (p, _) = self
             .package(app, config.version)?
             .ok_or(not_found("没有这个版本"))?;
-        for (k, v) in values {
+        for (k, mut v) in values {
             let spec = p
                 .manifest
                 .settings
@@ -1094,6 +1137,9 @@ impl Core {
             if spec.kind == SettingKind::Secret && !v.is_empty() {
                 self.check_secret(&v, spec.send_to.as_deref().unwrap_or_default())?
                     .map_err(invalid)?;
+            }
+            if !v.is_empty() && p.manifest.chosen_folders().contains(&k.as_str()) {
+                v = self.choose_folder(&v).map_err(invalid)?;
             }
             if v.is_empty() {
                 config.settings.remove(&k);
@@ -1111,6 +1157,84 @@ impl Core {
             Ok(())
         })?;
         Ok(())
+    }
+
+    /// 用户选定的文件夹要存进设置的样子：实际位置，以后换成符号链接也不跟过去。
+    fn choose_folder(&self, folder: &str) -> Result<String, String> {
+        let real = self.check_readable(folder)?;
+        (self.shown(&real))
+            .filter(|f| valid_folder(f))
+            .ok_or(format!("{folder} 的实际路径里有不能用的字符"))
+    }
+
+    /// 个人文件夹里的写成 `~/…`。`real` 是实际路径，不是有效的 UTF-8 时返回 None。
+    fn shown(&self, real: &Path) -> Option<String> {
+        let home = self.home().canonicalize().unwrap_or(self.home().into());
+        match real.strip_prefix(&home) {
+            Ok(rest) if rest.as_os_str().is_empty() => Some("~".into()),
+            Ok(rest) => Some(format!("~/{}", rest.to_str()?)),
+            Err(_) => real.to_str().map(str::to_string),
+        }
+    }
+
+    /// 用户选来给应用读的文件夹：要存在，而且不在私密位置里，免得到运行时才发现读不到。
+    fn check_readable(&self, folder: &str) -> Result<PathBuf, String> {
+        let real = expand_home(folder, self.home())
+            .canonicalize()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound if folder.ends_with(' ') => {
+                    format!("没有这个文件夹：{folder}（末尾有空格）")
+                }
+                std::io::ErrorKind::NotFound => format!("没有这个文件夹：{folder}"),
+                _ => format!("打不开 {folder}：{e}"),
+            })?;
+        if !real.is_dir() {
+            return Err(format!("{folder} 不是文件夹"));
+        }
+        let data = &self.options.data_dir;
+        if real.starts_with(data.canonicalize().as_ref().unwrap_or(data)) {
+            return Err("这是 wishledger 自己的数据，应用不能读".into());
+        }
+        match private_place(&real, self.home()) {
+            Some(why) => Err(format!("应用读不到 {folder}：{why}")),
+            None => Ok(real),
+        }
+    }
+
+    /// 给用户选文件夹用：一个文件夹里有哪些文件夹。不列私密位置和符号链接。
+    fn list_folders(&self, folder: Option<&str>) -> CommandResult<FolderList> {
+        const MAX: usize = 1000;
+        let folder = folder.unwrap_or("~");
+        if !valid_folder(folder) {
+            return Err(invalid("文件夹要写绝对路径或以 ~/ 开头，且不能含 .."));
+        }
+        let real = self.check_readable(folder).map_err(invalid)?;
+        let home = self.home().canonicalize().unwrap_or(self.home().into());
+        let shown = self.shown(&real).ok_or(invalid("路径不是有效的 UTF-8"))?;
+        let mut folders: Vec<String> = std::fs::read_dir(&real)
+            .map_err(|e| invalid(format!("打不开 {folder}：{e}")))?
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter(|e| private_place(&e.path(), &home).is_none())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| valid_folder(&format!("~/{n}")))
+            .collect();
+        // 系统目录里只有它能选，不经过 /run 就到
+        const DISKS: &str = "/run/media";
+        if real == Path::new("/") && Path::new(DISKS).is_dir() {
+            folders.push(DISKS[1..].into());
+        }
+        folders.sort();
+        let more = folders.len() > MAX;
+        folders.truncate(MAX);
+        Ok(FolderList {
+            parent: (real.ancestors().skip(1))
+                .find(|p| private_place(p, &home).is_none())
+                .and_then(|p| self.shown(p)),
+            folder: shown,
+            folders,
+            more,
+        })
     }
 
     fn enable(&self, app: &str) -> CommandResult<()> {
@@ -1325,6 +1449,7 @@ impl Core {
             approve: &approve,
             cancelled: &|| None,
             model_time: Duration::ZERO,
+            file_bytes: &AtomicU64::new(0),
             session: None,
             record_data: &|_| Ok(()),
         };
@@ -1461,7 +1586,7 @@ impl Core {
             .ok_or(not_found(format!("没有版本 {version}")))?;
         let config = Config {
             version,
-            settings: p.manifest.carry_settings(&active.settings),
+            settings: self.carried(&p.manifest, Some(&active))?,
         };
         if config == active {
             return Err(not_ready("正在用的就是这个版本"));
@@ -1492,6 +1617,19 @@ impl Core {
     fn problems(&self) -> CommandResult<Vec<Problem>> {
         let mut out = vec![];
         for a in self.apps()? {
+            let mut moved = vec![];
+            for c in (a.active.iter()).chain(a.pending.as_ref().map(|p| &p.config)) {
+                if let Some((p, _)) = self.package(&a.app, c.version)? {
+                    moved.extend(p.manifest.moved_folders(&c.settings, self.home()));
+                }
+            }
+            moved.sort();
+            moved.dedup();
+            out.extend(moved.into_iter().map(|(folder, now)| Problem {
+                app: a.app.clone(),
+                text: moved_text(&folder, &now),
+                run_id: None,
+            }));
             if let Some(r) = &a.paused {
                 out.push(Problem {
                     app: a.app.clone(),

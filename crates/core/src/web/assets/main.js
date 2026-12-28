@@ -4,6 +4,7 @@ import { login, run, status } from "/api.js";
 import { button, empty, fill, h, message } from "/dom.js";
 import * as apps from "/apps.js";
 import * as approvals from "/approvals.js";
+import * as explain from "/explain.js";
 import * as resources from "/resources.js";
 import * as rules from "/rules.js";
 import * as settings from "/settings.js";
@@ -13,6 +14,7 @@ import * as wish from "/wish.js";
 const pages = [
   ["apps", "应用", apps.list],
   ["app", null, apps.one],
+  ["explain", null, explain.show],
   ["wish", "许愿", wish.show],
   ["timeline", "时间线", timeline.show],
   ["approvals", "待批准", approvals.show],
@@ -32,7 +34,7 @@ let wishes = 0;
 function drawNav() {
   const n = shared.approvals.length;
   const counts = { approvals: [n, `${n} 个请求等你批准`], wish: [wishes, `${wishes} 个问题等你回答`] };
-  const at = current.name === "app" ? "apps" : current.name;
+  const at = ["app", "explain"].includes(current.name) ? "apps" : current.name;
   const focused = nav.contains(document.activeElement) && document.activeElement.getAttribute("href");
   fill(nav,
     h("p", { class: "brand" }, "wishledger"),
@@ -93,6 +95,8 @@ async function show(focus = true) {
 }
 
 let ended = false;
+/** 有变化而页面还没有跟着重画（取数据出错了）：下次再试。 */
+let behind = false;
 function loggedOut() {
   ended = true;
   current.stop?.();
@@ -134,7 +138,11 @@ async function poll() {
       wishes = w.filter((x) => x.status === "question").length;
     }
     if (news || other) drawNav();
-    if ((news && !first) || other) await current.changed?.(shared);
+    behind ||= (news && !first) || other;
+    if (behind) {
+      await current.changed?.(shared);
+      behind = false;
+    }
   } catch (e) {
     if (e.code === "logged-out") return loggedOut();
     if (e.code === "offline") online(false);

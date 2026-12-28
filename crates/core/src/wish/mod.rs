@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    agent::SYSTEM_DIRS,
+    agent::is_system_dir,
     bounds::check_value,
     capability::{ScopeKind, permission_scope, to_value},
     command::{CommandError, CommandErrorCode, CommandResult},
@@ -30,7 +30,7 @@ use crate::{
     llm::{self, LlmUse},
     manifest::{Example, Manifest, Package, PermissionSpec, ScopeItem},
     model_call::Question,
-    models::{Chosen, Cost, ModelConfig, USD, WISH, add_cost},
+    models::{Chosen, Cost, Model, USD, WISH, add_cost},
     sandbox::Stop,
     system::Checked,
     text::clip,
@@ -230,11 +230,15 @@ enum Next {
 
 impl Core {
     pub fn wish_notice(&self) -> DbResult<WishNotice> {
-        let (to, who, no_model) = match self.model_for_system(LlmUse::Wish)? {
-            Chosen::Config(_, c) => {
-                let s = self.model_service(&c.service)?;
-                let site = s.as_ref().and_then(|s| s.site().ok()).unwrap_or_default();
-                let who = match s {
+        self.wish_notice_for(&self.model_for_system(LlmUse::Wish)?)
+    }
+
+    fn wish_notice_for(&self, chosen: &Chosen) -> DbResult<WishNotice> {
+        let to = chosen.to();
+        let (who, no_model) = match chosen {
+            Chosen::Model(m) => {
+                let site = &to;
+                let who = match &m.service {
                     Some(s) if s.is_local() => {
                         format!(
                             "发给模型服务“{}”（{site}，在本机或本地网络；它也可能再转发到别处）",
@@ -244,16 +248,16 @@ impl Core {
                     Some(s) => format!("发给模型服务“{}”（{site}），可能产生费用", s.title),
                     None => "发给已经不在的模型服务".into(),
                 };
-                (site, who, false)
+                (who, false)
             }
-            Chosen::Command(c) => {
-                let program = c.command.first().cloned().unwrap_or_default();
+            Chosen::Command(_) => {
+                let program = &to;
                 let found = self
-                    .with_llm_place(|p| llm::find_program(&program, &[], p).is_ok())
+                    .with_llm_place(|p| llm::find_program(program, &[], p).is_ok())
                     .unwrap_or(false);
                 let own = self.config::<Value>(LlmUse::Wish.key())?.is_some();
                 let who = format!("交给外部命令 {program}，通常会发到云端的 LLM，可能产生费用");
-                (program, who, !own && !found)
+                (who, !own && !found)
             }
         };
         let accepted: Option<String> = self.config(ACCEPTED)?;
@@ -641,7 +645,7 @@ impl Core {
         let db = |e: rusqlite::Error| format!("账本出错：{e}");
         let chosen = self.model_for_system(LlmUse::Wish).map_err(db)?;
         // 排队等的时候可能换了
-        let notice = self.wish_notice().map_err(db)?;
+        let notice = self.wish_notice_for(&chosen).map_err(db)?;
         if !notice.accepted {
             return Err("许愿用的模型变了，要重新看说明并同意".into());
         }
@@ -665,7 +669,7 @@ impl Core {
         self.record_wish(w.id, "send", send).map_err(db)?;
         let time = self.limits().wish_call_time;
         let config = match chosen {
-            Chosen::Config(id, c) => return self.write_with_model(w, &id, &c, &text, stopped),
+            Chosen::Model(m) => return self.write_with_model(w, &m, &text, stopped),
             Chosen::Command(c) => c,
         };
         let done = self
@@ -718,8 +722,7 @@ impl Core {
     fn write_with_model(
         &self,
         w: &mut Wish,
-        id: &str,
-        config: &ModelConfig,
+        model: &Model,
         text: &str,
         stopped: &dyn Fn() -> Option<String>,
     ) -> Result<llm::Reply, String> {
@@ -734,7 +737,7 @@ impl Core {
             fix: false,
             timeout: self.limits().wish_call_time,
         };
-        let a = match self.ask_model(id, config, &q, stopped) {
+        let a = match self.ask_model(model, &q, stopped) {
             Ok(a) => a,
             Err(e) => {
                 let m = e.error.message;
@@ -1038,9 +1041,7 @@ fn too_wide(folder: &str) -> bool {
         first => {
             let path = format!("/{}", folder.trim_matches('/'));
             first.is_none()
-                || SYSTEM_DIRS
-                    .iter()
-                    .any(|s| path == *s || path.starts_with(&format!("{s}/")))
+                || is_system_dir(std::path::Path::new(&path))
                 || matches!(first, Some("home" | "Users")) && parts.nth(1).is_none_or(private)
                 || path.matches('/').count() < 2
         }
@@ -1065,11 +1066,18 @@ mod tests {
             "~/.config/x",
             "~/Library/Mail",
             "/etc/x",
+            "/run/x",
             "/data",
         ] {
             assert!(too_wide(f), "{f}");
         }
-        for f in ["~/Downloads", "~/a/b", "/home/a/b", "/data/x"] {
+        for f in [
+            "~/Downloads",
+            "~/a/b",
+            "/home/a/b",
+            "/data/x",
+            "/run/media/a/u",
+        ] {
             assert!(!too_wide(f), "{f}");
         }
     }

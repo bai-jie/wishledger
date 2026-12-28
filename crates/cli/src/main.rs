@@ -2,6 +2,7 @@
 
 mod agent;
 mod contents;
+mod explain;
 mod models;
 mod prompt;
 mod proxy;
@@ -164,6 +165,8 @@ enum Sub {
     Wish(wish::WishArgs),
     /// 最近的许愿；写编号则展开一次
     Wishes { wish: Option<i64> },
+    /// 让模型用大白话解释一个应用的代码，或回答关于它的问题
+    Explain(explain::ExplainArgs),
     /// 查看一个应用的清单、源码和例子
     Source { app: String, version: Option<u32> },
     /// 内嵌的第三方程序的许可证
@@ -548,6 +551,7 @@ fn run(args: Args) -> Result<(), String> {
     let command = match args.command {
         Sub::Serve | Sub::Ui { .. } | Sub::Agent(_) | Sub::Mcp(_) | Sub::Licenses => unreachable!(),
         Sub::Wish(a) => return wish::run(&c, a, args.json),
+        Sub::Explain(a) => return explain::run(&c, a, args.json),
         Sub::Wishes { wish: Some(wish) } => Command::WishStatus { wish },
         Sub::Wishes { wish: None } => Command::Wishes { limit: 30 },
         Sub::Source { app, version } => Command::Package { app, version },

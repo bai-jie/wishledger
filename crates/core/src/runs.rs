@@ -142,6 +142,7 @@ impl Core {
             budget: budget.clone(),
             requests: AtomicU32::new(0),
             model_ms: AtomicU64::new(0),
+            file_bytes: AtomicU64::new(0),
             events: AtomicU32::new(0),
             stops: r.stops,
             logs: Mutex::default(),
@@ -420,6 +421,7 @@ impl Core {
     pub fn recover(&self) -> DbResult<()> {
         self.void_asks()?;
         self.interrupt_wishes()?;
+        self.interrupt_explanations()?;
         // 一个请求可能有几条“开始”，以最后一条为准
         let open = self.store.records(
             "type = 'start' AND NOT EXISTS(SELECT 1 FROM records r
@@ -564,6 +566,7 @@ impl Core {
             approve: &approve,
             cancelled: &|| None,
             model_time: Duration::ZERO,
+            file_bytes: &AtomicU64::new(0),
             session: None,
             record_data: &|_| Ok(()),
         };

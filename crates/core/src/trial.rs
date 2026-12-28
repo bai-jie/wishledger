@@ -24,7 +24,7 @@ use crate::{
     core::Core,
     ledger::{DbResult, ERASED, NewRecord, Record, RecordType, append, has_field},
     model_call::{BAD_FORMAT, Question, expected_input},
-    models::{Cost, ModelConfig, ModelParams, ModelService, sane_cost},
+    models::{Cost, Model, ModelConfig, ModelParams, ModelService, sane_cost},
     text::clip,
 };
 
@@ -131,21 +131,6 @@ fn digest(v: Value) -> String {
     hash.iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
-/// 发给谁：换了地址就不是同一个了。
-fn identity(id: &str, s: Option<&ModelService>) -> Value {
-    json!([id, s.map(|s| (&s.title, &s.base_url))])
-}
-
-fn choice_digest(id: &str, c: &ModelConfig, s: &ModelService) -> String {
-    digest(json!([
-        id,
-        c,
-        identity(&c.service, Some(s)),
-        s.unit,
-        s.prices.get(&c.model)
-    ]))
-}
-
 /// 名称之外都一样。
 fn same(a: &ModelConfig, b: &ModelConfig) -> bool {
     (&a.service, &a.model, &a.params) == (&b.service, &b.model, &b.params)
@@ -170,7 +155,7 @@ struct Uses {
     key: Option<String>,
     title: String,
     config: Option<String>,
-    configs: BTreeMap<String, ModelConfig>,
+    models: BTreeMap<String, Model>,
     services: BTreeMap<String, ModelService>,
 }
 
@@ -182,30 +167,28 @@ impl Uses {
             return None;
         }
         let service = self.services.get(&with.service)?;
-        let now = (self.config.as_ref()).and_then(|id| Some((id, self.configs.get(id)?)));
-        let from = now.and_then(|(_, c)| self.services.get(&c.service));
+        let now = self.config.as_ref().and_then(|id| self.models.get(id));
+        let from = now.and_then(|m| m.service.as_ref());
         let target = self.same(t.config.as_deref(), with);
+        let then = Model {
+            id: target.clone().unwrap_or_default(),
+            config: with.clone(),
+            service: Some(service.clone()),
+        };
         Some(Adopt {
-            current: now.is_some_and(|(_, c)| same(c, with)),
+            current: now.is_some_and(|m| same(&m.config, with)),
             saves: target.is_none(),
             to: format!("{}（{}）", service.title, service.base_url),
             leaves_local: from.is_some_and(ModelService::is_local) && !service.is_local(),
-            digest: digest(json!([
-                self.key,
-                now,
-                now.map(|(_, c)| identity(&c.service, from)),
-                with,
-                target,
-                identity(&with.service, Some(service)),
-            ])),
+            digest: digest(json!([self.key, now.map(Model::identity), then.identity()])),
         })
     }
 
     /// 和试过的一样的那套配置，先看当时用的那套。
     fn same(&self, id: Option<&str>, with: &ModelConfig) -> Option<String> {
-        let first = id.and_then(|id| self.configs.get_key_value(id));
-        (first.into_iter().chain(&self.configs))
-            .find(|(_, c)| same(c, with))
+        let first = id.and_then(|id| self.models.get_key_value(id));
+        (first.into_iter().chain(&self.models))
+            .find(|(_, m)| same(&m.config, with))
             .map(|(id, _)| id.clone())
     }
 }
@@ -340,9 +323,8 @@ impl Core {
         };
         let mut choices = vec![];
         if a.args.is_ok() {
-            let services = self.model_services()?;
-            for (config, c) in self.model_configs()? {
-                let Some(s) = services.get(&c.service) else {
+            for (config, m) in self.all_models()? {
+                let (c, Some(s)) = (&m.config, &m.service) else {
                     continue;
                 };
                 let cost = s.prices.get(&c.model).and_then(|p| {
@@ -354,7 +336,7 @@ impl Core {
                         partial: o.output_tokens == 0,
                     })
                 });
-                let digest = choice_digest(&config, &c, s);
+                let digest = digest(m.identity());
                 choices.push(TrialChoice {
                     config,
                     cost,
@@ -392,7 +374,7 @@ impl Core {
             key: x.as_ref().map(|x| x.key.clone()),
             title: x.as_ref().map_or(String::new(), |x| x.title.clone()),
             config: x.and_then(|x| x.config),
-            configs: self.model_configs()?,
+            models: self.all_models()?,
             services: self.model_services()?,
         })
     }
@@ -455,31 +437,33 @@ impl Core {
         };
         let asked = self.asked_request(request)?;
         let args = (asked.args).map_err(|e| error(CommandErrorCode::NotReady, e))?;
-        let mut config = (self.model_configs()?.remove(id))
-            .ok_or(error(CommandErrorCode::NotFound, "没有这套模型配置"))?;
-        let service = (self.model_service(&config.service)?).ok_or(error(
+        // 核对的、发送的、记下来的是同一份：期间改了设置也不会发到别处
+        let mut model =
+            (self.model(id)?).ok_or(error(CommandErrorCode::NotFound, "没有这套模型配置"))?;
+        let service = (model.service.clone()).ok_or(error(
             CommandErrorCode::NotFound,
             "模型配置里的模型服务不在了",
         ))?;
-        if choice_digest(id, &config, &service) != digest {
+        if self::digest(model.identity()) != digest {
             return Err(error(
                 CommandErrorCode::Stale,
                 "这套模型配置或模型服务刚才改过，没有发出去，请重新看过再发",
             ));
         }
-        let changed = params.as_ref().is_some_and(|p| *p != config.params);
+        let changed = (params.as_ref()).is_some_and(|p| *p != model.config.params);
         if let Some(p) = params {
-            config.params = p;
-            Self::check_params(&config, || self.models_to_check(&config.service, &stopped))?;
+            model.config.params = p;
+            let list = || self.models_to_check(&model.config.service, &service, &stopped);
+            Self::check_params(&model.config, list)?;
         }
         let app = asked.request.body["app_id"].as_str().unwrap_or_default();
         let what = format!("trial:{app}/{}", args.r#use);
         let question = question(&what, &args, self.limits().model_call_time);
         let start = Instant::now();
-        let r = self.ask_model(id, &config, &question, &stopped);
+        let r = self.ask_model(&model, &question, &stopped);
         let mut body = json!({
             "config": id,
-            "with": config,
+            "with": model.config,
             "changed": changed,
             "service": service.title,
             "ms": start.elapsed().as_millis() as u64,
@@ -496,7 +480,7 @@ impl Core {
                 body["text"] = json!(clip(&a.text, MAX_TEXT));
             }
             Err(f) => {
-                body["model"] = json!(config.model);
+                body["model"] = json!(model.config.model);
                 body["cost"] = to_value(&f.cost);
                 body["format"] = json!(f.error.message.starts_with(BAD_FORMAT).then_some(false));
                 body["error"] = json!({"code": f.error.code, "message": f.error.message});

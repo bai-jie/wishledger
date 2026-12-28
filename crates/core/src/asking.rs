@@ -160,8 +160,7 @@ impl Core {
     ) -> RequestResult<Decision> {
         let mut asked = vec![];
         if first == ASK_LLM {
-            self.record_ask(a, ASK_LLM, &basis)?;
-            asked.push(self.ask_llm(q, note, a.cancelled)?);
+            asked.push(self.ask_llm(a, q, &basis, note)?);
         }
         if asked
             .last()
@@ -185,8 +184,18 @@ impl Core {
         })
     }
 
-    fn record_ask(&self, a: &Asking, capability: &str, basis: &Basis) -> RequestResult<()> {
-        let body = json!({"capability": capability, "basis": basis});
+    /// `to`：内容发给哪个网站或外部命令；问用户时没有。
+    fn record_ask(
+        &self,
+        a: &Asking,
+        capability: &str,
+        basis: &Basis,
+        to: Option<String>,
+    ) -> RequestResult<()> {
+        let mut body = json!({"capability": capability, "basis": basis});
+        if let Some(to) = to {
+            body["to"] = json!(to);
+        }
         self.append(
             NewRecord::new(RecordType::Ask, body)
                 .run(a.run_id)
@@ -198,17 +207,18 @@ impl Core {
 
     fn ask_llm(
         &self,
+        a: &Asking,
         q: &DecideRequest,
+        basis: &Basis,
         note: &str,
-        cancelled: &dyn Fn() -> Option<String>,
     ) -> RequestResult<Asked> {
+        let cancelled = a.cancelled;
         let chosen = self
             .model_for_system(LlmUse::Approval)
             .map_err(RequestError::failed)?;
+        self.record_ask(a, ASK_LLM, basis, Some(chosen.to()))?;
         let config = match chosen {
-            Chosen::Config(id, c) => {
-                return Ok(llm::ask_model(self, &id, &c, q, note, cancelled));
-            }
+            Chosen::Model(m) => return Ok(llm::ask_model(self, &m, q, note, cancelled)),
             Chosen::Command(c) => c,
         };
         let timeout = self.limits().ask_llm_time;
@@ -245,7 +255,7 @@ impl Core {
         if !self.can_answer() {
             return Ok(no_answer(NOBODY.into()));
         }
-        self.record_ask(a, ASK_USER, basis)?;
+        self.record_ask(a, ASK_USER, basis, None)?;
         let limit = self.limits().ask_user_time;
         let now = self.now();
         let mut p = PendingApproval {

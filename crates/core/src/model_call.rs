@@ -17,7 +17,9 @@ use crate::{
     bounds::{MAX_DEPTH, check_text},
     capability::check_schema,
     core::{Core, ModelList},
-    models::{Cost, DAY, ListedModel, ModelConfig, ModelService, Price, sane_cost, usage_of},
+    models::{
+        Cost, DAY, ListedModel, Model, ModelConfig, ModelService, Price, sane_cost, usage_of,
+    },
     secrets::SecretValue,
     text::clip,
     types::{ErrorCode, RequestError, RequestResult},
@@ -513,17 +515,42 @@ impl Core {
         })
     }
 
+    /// 等过之后再取一次密钥。模型服务已经不是核对过的那个，或取不到密钥，就不能发。
+    fn endpoint_now(&self, m: &Model, s: &ModelService) -> RequestResult<Endpoint> {
+        let no = |why: &str| {
+            let m = format!("等着问模型的时候{why}，没有发出去；请再试一次");
+            fail(ErrorCode::Unavailable, m)
+        };
+        let now = self
+            .model_service(&m.config.service)
+            .map_err(RequestError::failed)?
+            .ok_or_else(|| no("模型服务删掉了"))?;
+        if (&now.base_url, &now.secret) != (&s.base_url, &s.secret) {
+            return Err(no("模型服务的地址或密钥改了"));
+        }
+        self.endpoint(s)
+            .map_err(|e| no(&format!("密钥变了（{}）", e.message)))
+    }
+
+    /// 没有发出去的提问不占次数。
+    fn forget_call(&self, call: i64) -> RequestResult<()> {
+        self.store
+            .tx(|tx| tx.execute("DELETE FROM model_calls WHERE rowid = ?1", [call]))
+            .map_err(RequestError::failed)?;
+        Ok(())
+    }
+
     /// 登记一次提问，占掉一次次数；24 小时内用得太多就不登记，返回原因。
     /// 检查和登记在一个事务里，同时问几次也不会一起越过上限。花费要问完才知道，
     /// 进行中的按估算的算；只是被它们占住的话返回空，等它们有了结果再来。
     fn start_call(
         &self,
-        id: &str,
-        c: &ModelConfig,
+        m: &Model,
         q: &Question,
         s: &ModelService,
         pricing: &Pricing,
     ) -> RequestResult<Option<i64>> {
+        let c = &m.config;
         let now = self.now();
         let r = self.store.tx(|tx| {
             tx.execute("DELETE FROM model_calls WHERE time < ?1", [now - 90 * DAY])?;
@@ -555,7 +582,7 @@ impl Core {
             tx.execute(
                 "INSERT INTO model_calls(time, use, service, config, model, input, output, unit, estimated, partial, ms, failed, running, expected)
                  VALUES(?1, ?2, ?3, ?4, ?5, 0, 0, ?6, 0, 0, 0, 0, 1, ?7)",
-                params![now, q.what, c.service, id, c.model, s.unit, expected],
+                params![now, q.what, c.service, m.id, c.model, s.unit, expected],
             )?;
             Ok(Ok(Some(tx.last_insert_rowid())))
         });
@@ -576,28 +603,25 @@ impl Core {
         Ok(())
     }
 
-    /// 问模型并记下花费。`id`：模型配置的编号。`cancelled` 返回原因时不再等。
+    /// 问模型并记下花费。发给 `m` 里的模型服务，和调用方核对过的是同一份。
+    /// `cancelled` 返回原因时不再等。
     pub fn ask_model(
         &self,
-        id: &str,
-        c: &ModelConfig,
+        m: &Model,
         q: &Question,
         cancelled: &dyn Fn() -> Option<String>,
     ) -> Result<Answered, Failed> {
-        let read = || {
-            self.model_service(&c.service)
-                .map_err(RequestError::failed)?
-                .ok_or(fail(ErrorCode::Unavailable, "模型配置里的模型服务不在了"))
-        };
-        let mut service = read()?;
-        let endpoint = self.endpoint(&service)?;
+        let c = &m.config;
+        let service = (m.service.as_ref())
+            .ok_or(fail(ErrorCode::Unavailable, "模型配置里的模型服务不在了"))?;
+        let mut endpoint = self.endpoint(service)?;
+        let pricing = Pricing::new(service, &c.model);
         let began = Instant::now();
         let queue = self.limits().model_queue_time.min(q.timeout / 2);
         let mut waited = Duration::ZERO;
-        let (call, pricing) = loop {
-            let pricing = Pricing::new(&service, &c.model);
-            if let Some(call) = self.start_call(id, c, q, &service, &pricing)? {
-                break (call, pricing);
+        let call = loop {
+            if let Some(call) = self.start_call(m, q, service, &pricing)? {
+                break call;
             }
             if waited >= queue {
                 let m = format!(
@@ -612,14 +636,14 @@ impl Core {
             }
             std::thread::sleep(Duration::from_millis(50));
             waited = began.elapsed();
-            // 等的时候可能调高了上限；换了地址或密钥的话，不能照原来的发
-            let now = read()?;
-            if (&now.base_url, &now.secret) != (&service.base_url, &service.secret) {
-                let m = "等的时候模型服务改过，没有发出去，请再试一次";
-                return Err(fail(ErrorCode::Unavailable, m).into());
-            }
-            service = now;
         };
+        if !waited.is_zero() {
+            // 等的时候用户可能换了地址、密钥：不发给原来的地址，也不用旧的密钥
+            endpoint = self.endpoint_now(m, service).or_else(|e| {
+                self.forget_call(call)?;
+                Err(e)
+            })?;
+        }
         let start = Instant::now();
         // 停用、取消时马上返回；请求留在那个线程里自己结束
         let (sender, steps) = mpsc::channel();
@@ -721,21 +745,27 @@ impl Core {
 
     /// 模型服务有哪些模型；记住一小时。
     pub fn list_models(&self, id: &str) -> RequestResult<ModelList> {
-        self.models_of(id, false, &|| None)
+        let s = self
+            .model_service(id)
+            .map_err(RequestError::failed)?
+            .ok_or(fail(ErrorCode::NotFound, "没有这个模型服务"))?;
+        self.models_of(id, &s, false, &|| None)
     }
 
     /// 为了核对参数取模型列表：刚刚没取到的不再去取；`cancelled` 返回原因时不再等。
     pub(crate) fn models_to_check(
         &self,
         id: &str,
+        s: &ModelService,
         cancelled: &dyn Fn() -> Option<String>,
     ) -> RequestResult<ModelList> {
-        self.models_of(id, true, cancelled)
+        self.models_of(id, s, true, cancelled)
     }
 
     fn models_of(
         &self,
         id: &str,
+        s: &ModelService,
         remember_failure: bool,
         cancelled: &dyn Fn() -> Option<String>,
     ) -> RequestResult<ModelList> {
@@ -747,11 +777,7 @@ impl Core {
             }
             _ => {}
         }
-        let s = self
-            .model_service(id)
-            .map_err(RequestError::failed)?
-            .ok_or(fail(ErrorCode::NotFound, "没有这个模型服务"))?;
-        let endpoint = self.endpoint(&s)?;
+        let endpoint = self.endpoint(s)?;
         let (sender, done) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = sender.send(fetch_models(&endpoint));
@@ -767,8 +793,12 @@ impl Core {
                 Err(_) => break Err(RequestError::failed("取模型列表时出错")),
             }
         };
-        let mut all = self.model_lists.lock().unwrap();
-        all.insert(id.into(), (now, r.clone()));
+        // 取的时候换了地址的话，不是它的列表
+        let same = self.model_service(id).is_ok_and(|n| n.as_ref() == Some(s));
+        if same {
+            let mut all = self.model_lists.lock().unwrap();
+            all.insert(id.into(), (now, r.clone()));
+        }
         r
     }
 }
@@ -841,7 +871,12 @@ mod tests {
     #[test]
     fn running_calls_count_longer_than_any_wait() {
         let l = crate::core::Limits::default();
-        for t in [l.ask_llm_time, l.model_call_time, l.wish_call_time] {
+        for t in [
+            l.ask_llm_time,
+            l.model_call_time,
+            l.wish_call_time,
+            l.explain_time,
+        ] {
             assert!((t.as_millis() as i64) < RUNNING_AGE);
         }
     }

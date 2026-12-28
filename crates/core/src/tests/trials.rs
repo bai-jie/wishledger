@@ -696,6 +696,69 @@ fn what_changed_after_looking_is_refused() {
     assert_eq!(e.fail(use_it(t)).code, CommandErrorCode::Stale);
 }
 
+/// 核对之后、发送之前（在等模型列表）改了设置：只会发给核对过的那个，或者不发。
+#[test]
+fn changes_between_checking_and_sending_do_not_redirect() {
+    type Change = fn(&Env, &Fake, &str);
+    let changes: [(&str, Change); 3] = [
+        ("改地址", |e, g, id| {
+            save_service(e, Some(id), g.service(), Some(KEY));
+        }),
+        ("改密钥", |e, _, id| {
+            let service = info(e).services.remove(0).service;
+            save_service(e, Some(id), service, Some("sk-new-456"));
+        }),
+        ("删服务", |e, g, id| {
+            let other = save_service(e, None, g.service(), None);
+            let other = save_config(e, None, config(&other, "fast"));
+            let old = (info(e).configs.into_iter())
+                .find(|c| c.config.service == id)
+                .unwrap();
+            e.run(Command::RemoveModelConfig {
+                id: old.id,
+                replace_with: Some(other),
+            });
+            e.run(Command::RemoveModelService { id: id.into() });
+        }),
+    ];
+    for (what, change) in changes {
+        let (f, g, e) = (Fake::new(), Fake::new(), Env::new());
+        let c = f.add(&e);
+        let service = info(&e).services[0].id.clone();
+        let (_, id) = asked_once(&f, &e, "家务");
+        e.clock.fetch_add(2 * 3_600_000, Ordering::SeqCst);
+        f.list_delay.store(1500, Ordering::SeqCst);
+        f.says("购物");
+        g.says("不该问到这里");
+        let lists = || {
+            let all = f.got.lock().unwrap();
+            all.iter().filter(|g| g.path.ends_with("/models")).count()
+        };
+        let before = lists();
+        let params = Some(ModelParams {
+            effort: Some("high".into()),
+            ..Default::default()
+        });
+        let r = std::thread::scope(|s| {
+            let t = s.spawn(|| e.sys().execute(trial_with(&e, id, &c, params)));
+            wait("取列表", || lists() == before + 1);
+            change(&e, &g, &service);
+            t.join().unwrap()
+        });
+        assert!(g.asked().is_empty(), "{what}");
+        let asked = f.asked();
+        match r {
+            Err(x) => assert_eq!(x.code, CommandErrorCode::Stale, "{what} {x}"),
+            Ok(Response::Trial(t)) => assert_eq!(asked.len(), 1 + usize::from(!t.failed), "{what}"),
+            r => panic!("{r:?}"),
+        }
+        if what == "改密钥" {
+            assert_eq!(asked.len(), 2);
+            assert!(asked[1].head.contains("sk-new-456") && !asked[1].head.contains(KEY));
+        }
+    }
+}
+
 /// 从本机换到云端要先说明。
 #[test]
 fn going_from_local_to_the_cloud_is_pointed_out() {

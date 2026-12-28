@@ -8,6 +8,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::{
+    approver::moved_text,
     builtin::fs::resolve_scope,
     capability,
     core::{Core, LoadedApp},
@@ -109,8 +110,13 @@ fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<Str
             let uses: Vec<_> = a.manifest.llm_uses.values().map(|u| &*u.title).collect();
             match k == capability::LLM {
                 true => format!(
-                    "{k}（问模型，内容会发给你选的模型服务）：{}",
+                    "{k}（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：{}",
                     uses.join("、")
+                ),
+                false if k == capability::FILE_CONTENT => format!(
+                    "{k}（{}）{}",
+                    capability::FILE_CONTENT_IS,
+                    scope_text(s, home, secrets)
                 ),
                 false => format!("{k}（{what}）{}", scope_text(s, home, secrets)),
             }
@@ -152,6 +158,14 @@ fn reads_files(a: &LoadedApp) -> bool {
     a.permissions.keys().any(|k| k.starts_with("fs."))
 }
 
+fn reads_content(a: &LoadedApp) -> bool {
+    a.permissions.contains_key(capability::FILE_CONTENT)
+}
+
+fn uses_model(a: &LoadedApp) -> bool {
+    a.permissions.contains_key(capability::LLM)
+}
+
 fn uses_net(a: &LoadedApp) -> bool {
     a.permissions.keys().any(|k| k.starts_with("net."))
 }
@@ -180,72 +194,174 @@ fn sends_to(a: &LoadedApp, b: &LoadedApp) -> bool {
     a.id() != b.id() && (starts(a, b) || requests(b, a))
 }
 
-/// 从 `from` 出发按 `next` 能到的应用（下标），不含自己。
-fn reachable(
-    apps: &[&LoadedApp],
-    from: usize,
-    next: fn(&LoadedApp, &LoadedApp) -> bool,
-) -> Vec<usize> {
-    let mut seen = vec![from];
+type Is = fn(&LoadedApp) -> bool;
+
+/// 谁能到谁：`[a][b]`。先一次算好，应用多时找路才快。
+type Links = Vec<Vec<bool>>;
+
+fn links(apps: &[&LoadedApp], next: fn(&LoadedApp, &LoadedApp) -> bool) -> Links {
+    apps.iter()
+        .map(|a| apps.iter().map(|b| next(a, b)).collect())
+        .collect()
+}
+
+/// 从 `from` 出发能到的应用，每个给出最短的一条路（下标，含两端），不含自己。
+/// `avoid`：不经过这些。
+fn reachable(links: &Links, from: usize, avoid: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
+    let mut seen: Vec<bool> = (0..links.len()).map(avoid).collect();
+    seen[from] = true;
+    let mut paths = vec![vec![from]];
     let mut i = 0;
-    while i < seen.len() {
-        for (j, b) in apps.iter().enumerate() {
-            if !seen.contains(&j) && next(apps[seen[i]], b) {
-                seen.push(j);
+    while i < paths.len() {
+        let at = *paths[i].last().expect("至少有起点");
+        for (j, next) in links[at].iter().enumerate() {
+            if *next && !seen[j] {
+                seen[j] = true;
+                let mut p = paths[i].clone();
+                p.push(j);
+                paths.push(p);
             }
         }
         i += 1;
     }
-    seen.remove(0);
-    seen
+    paths.remove(0);
+    paths
+}
+
+/// 反过来：能到 `to` 的应用，每个给出最短的一条路。
+fn leading(links: &Links, to: usize, avoid: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
+    let back = (0..links.len())
+        .map(|a| links.iter().map(|l| l[a]).collect())
+        .collect();
+    let mut paths = reachable(&back, to, avoid);
+    paths.iter_mut().for_each(|p| p.reverse());
+    paths
 }
 
 fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
     let mut out = vec![];
     if reads_files(app) && uses_net(app) {
-        out.push("既能看到文件又能联网：文件名等信息可能放在网址里发出去".into());
+        let to = match app.permissions.get("net.get") {
+            Some(Scope::Domains(d)) => d.join("、"),
+            _ => String::new(),
+        };
+        out.push(match reads_content(app) {
+            true => format!("既能读文件内容又能联网：读到的内容可能放在网址里发给 {to}"),
+            false => "既能看到文件又能联网：文件名等信息可能放在网址里发出去".into(),
+        });
     }
-    if reads_files(app) && !app.manifest.llm_uses.is_empty() {
-        out.push("既能看到文件又能问模型：文件名等信息可能发给你选的模型服务".into());
+    if reads_files(app) && uses_model(app) {
+        out.push(match reads_content(app) {
+            true => "读到的文件内容会发给你选的模型服务；选本机的模型才不离开这台电脑".into(),
+            false => "既能看到文件又能问模型：文件名等信息可能发给你选的模型服务".into(),
+        });
     }
     let mut all = vec![app];
     all.extend(others);
-    // 一个应用可能有正在用的和待启用的两份
-    let mut add = |text: &str, found: Vec<usize>| {
-        let mut names: Vec<_> = found
-            .into_iter()
-            .map(|i| &all[i].manifest)
-            .filter(|m| m.id != app.id())
-            .map(|m| match m.name == m.id {
-                true => m.id.clone(),
-                false => format!("{}（{}）", m.name, m.id),
-            })
-            .collect();
-        names.sort();
-        names.dedup();
-        if !names.is_empty() {
-            out.push(format!("{text}：{}", names.join("、")));
+    let (sending, starting) = (links(&all, sends_to), links(&all, starts));
+    let name = |i: usize| {
+        let m = &all[i].manifest;
+        match m.name == m.id {
+            true => m.id.clone(),
+            false => format!("{}（{}）", m.name, m.id),
         }
     };
-    let from = |next, has: fn(&LoadedApp) -> bool| {
-        (1..all.len())
-            .filter(|&i| !has(all[i]) && reachable(&all, i, next).contains(&0))
-            .collect::<Vec<_>>()
+    // 每条路在 `end` 那一头的应用，和中间经过哪些。一个应用可能有正在用的和待启用的两份
+    let names = |paths: &[Vec<usize>], end: fn(&[usize]) -> Option<&usize>| {
+        let mut v: Vec<_> = paths
+            .iter()
+            .map(|p| {
+                let via: Vec<_> = p[1..p.len() - 1].iter().map(|i| name(*i)).collect();
+                let one = name(*end(p).expect("至少有两端"));
+                match via.is_empty() {
+                    true => one,
+                    false => format!("{one}（经过 {}）", via.join("、")),
+                }
+            })
+            .collect();
+        v.sort();
+        v.dedup();
+        v.join("、")
     };
-    let to = |next, has: fn(&LoadedApp) -> bool| {
-        let mut v = reachable(&all, 0, next);
-        v.retain(|&i| has(all[i]));
+    // 能到它这里的，和从它能到的
+    let from = |links: &Links, has: &dyn Fn(&LoadedApp) -> bool| {
+        let mut v = leading(links, 0, |_| false);
+        v.retain(|p| has(all[p[0]]));
         v
     };
+    let to = |links: &Links, has: Is| {
+        let mut v = reachable(links, 0, |_| false);
+        v.retain(|p| has(all[p[p.len() - 1]]));
+        v
+    };
+    let first: fn(&[usize]) -> Option<&usize> = <[usize]>::first;
+    let last: fn(&[usize]) -> Option<&usize> = <[usize]>::last;
+    let mut add = |text: &str, names: String| {
+        if !names.is_empty() {
+            out.push(format!("{text}：{names}"));
+        }
+    };
     if uses_net(app) {
-        add("这些应用的数据可能经它发到网上", from(sends_to, uses_net));
+        let v = from(&sending, &|a| !uses_net(a));
+        add("这些应用的数据可能经它发到网上", names(&v, first));
     } else {
-        add("它的数据可能经这些应用发到网上", to(sends_to, uses_net));
+        let v = to(&sending, uses_net);
+        add("它的数据可能经这些应用发到网上", names(&v, last));
+    }
+    // 读到的文件内容也可能经别的应用发给模型
+    if uses_model(app) {
+        let v = from(&sending, &|a| reads_content(a) && !uses_model(a));
+        add(
+            "这些应用读到的文件内容可能经它发给模型服务",
+            names(&v, first),
+        );
+    } else if reads_content(app) {
+        let v = to(&sending, uses_model);
+        add(
+            "它读到的文件内容可能经这些应用发给模型服务",
+            names(&v, last),
+        );
     }
     if moves_files(app) {
-        add("这些应用能让它移动文件", from(starts, moves_files));
+        let v = from(&starting, &|a| !moves_files(a));
+        add("这些应用能让它移动文件", names(&v, first));
     } else {
-        add("它能让这些应用移动文件", to(starts, moves_files));
+        let v = to(&starting, moves_files);
+        add("它能让这些应用移动文件", names(&v, last));
+    }
+    // 自己既不读也不发，但一头接着会读的，一头接着会发的
+    let sinks: [(Is, &str); 2] = [(uses_net, "发到网上"), (uses_model, "发给模型服务")];
+    for (sends, how) in sinks {
+        if sends(app) {
+            continue;
+        }
+        // 不经过它就到得了的，不关它的事。同一个应用的两份算一个
+        let same = |a: usize, b: usize| all[a].id() == all[b].id();
+        let is_source = |i: usize| reads_content(all[i]) && !sends(all[i]);
+        let is_end = |i: usize| sends(all[i]);
+        let others = || 1..all.len();
+        // 避开每个会发的，哪些会读的到得了它；避开每个会读的，它到得了哪些会发的
+        let before: BTreeMap<usize, _> = (others().filter(|j| is_end(*j)))
+            .map(|j| (j, leading(&sending, 0, |x| same(x, j))))
+            .collect();
+        let (mut sources, mut ends) = (vec![], vec![]);
+        for i in others().filter(|i| is_source(*i)) {
+            for end in reachable(&sending, 0, |x| same(x, i)) {
+                let source =
+                    (before.get(&end[end.len() - 1]).into_iter().flatten()).find(|p| p[0] == i);
+                if let Some(p) = source {
+                    sources.push(p.clone());
+                    ends.push(end);
+                }
+            }
+        }
+        if !sources.is_empty() {
+            out.push(format!(
+                "别的应用读到的文件内容可能经过它{how}：{} 读到的，交给 {}",
+                names(&sources, first),
+                names(&ends, last),
+            ));
+        }
     }
     for k in app.permissions.keys().filter(|k| *k != SECRET) {
         let known = capability::permission_scope(k).is_some()
@@ -256,11 +372,12 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
             ));
         }
     }
+    let real_home = home.canonicalize().unwrap_or(home.into());
     for (k, s) in &app.permissions {
         if let Scope::Folders(f) = s
             && let Some(f) = f
                 .iter()
-                .find(|f| home.starts_with(crate::manifest::expand_home(f, home)))
+                .find(|f| real_home.starts_with(resolve_scope(f, home)))
         {
             out.push(format!("{k} 的范围很大：{f} 包含整个个人文件夹"));
         }
@@ -298,6 +415,10 @@ impl Core {
             self.unusable_secrets(&package.manifest, config)
                 .map_err(|e| e.to_string())?,
         );
+        let moved = package
+            .manifest
+            .moved_folders(&config.settings, self.home());
+        missing.extend(moved.iter().map(|(folder, now)| moved_text(folder, now)));
         let secrets = self.secret_specs().map_err(|e| e.to_string())?;
         let permissions = package
             .manifest

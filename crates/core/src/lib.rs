@@ -14,6 +14,7 @@ pub mod command;
 pub mod contents;
 pub mod core;
 pub mod examples;
+pub mod explain;
 pub mod helper;
 pub mod ledger;
 pub mod llm;

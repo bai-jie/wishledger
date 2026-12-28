@@ -19,6 +19,7 @@ use crate::{
     broker::PlanItem,
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
     examples::ExampleResult,
+    explain::{ExplainAsk, ExplainInfo, Explanation},
     ledger::Record,
     llm::{LlmConfig, LlmUse},
     manifest::{Config, Manifest, Package, SettingSpec},
@@ -76,6 +77,11 @@ pub enum Command {
     SetSettings {
         app: String,
         values: BTreeMap<String, String>,
+    },
+    /// 选文件夹用：一个文件夹里有哪些文件夹；不写就从个人文件夹开始
+    Folders {
+        #[serde(default)]
+        folder: Option<String>,
     },
     Enable {
         app: String,
@@ -172,7 +178,7 @@ pub enum Command {
         #[serde(default)]
         replace_with: Option<String>,
     },
-    /// 一个用途（`default`、`approval`、`wish`、`app:应用`、`app:应用/用途`）用哪套配置
+    /// 一个用途（`default`、`approval`、`wish`、`explain`、`app:应用`、`app:应用/用途`）用哪套配置
     SetModelUse {
         #[serde(rename = "use")]
         what: String,
@@ -292,6 +298,22 @@ pub enum Command {
         #[serde(default = "default_limit")]
         limit: usize,
     },
+    /// 一个应用的解释，和开始之前要告诉用户的：会发给谁
+    Explanations {
+        app: String,
+    },
+    /// 让模型解释应用，或回答关于它的问题；等到有结果，会花一点钱。
+    /// `version`、`to` 和看到的相同，不同则报错
+    Explain {
+        app: String,
+        version: u32,
+        to: String,
+        ask: ExplainAsk,
+    },
+    /// 一次解释里发给模型的内容和它的回答
+    ExplanationCall {
+        explanation: i64,
+    },
     /// 一个版本的清单、源码和例子；不写版本则为待启用（没有则为正在用的）
     Package {
         app: String,
@@ -328,7 +350,7 @@ pub enum Command {
         #[serde(default)]
         max_mb: Option<u32>,
     },
-    /// 记不记发给模型的完整内容。写了 `app` 是这个应用问模型时的，不写是许愿的
+    /// 记不记发给模型的完整内容。写了 `app` 是这个应用问模型时的，不写是许愿和解释应用的
     SetRecordInput {
         #[serde(default)]
         app: Option<String>,
@@ -398,6 +420,7 @@ impl Command {
                 | Wish { .. }
                 | ReplyWish { .. }
                 | CancelWish { .. }
+                | Explain { .. }
                 | Rollback { .. }
                 | SetContentRetention { .. }
                 | SetRecordInput { .. }
@@ -460,6 +483,19 @@ pub struct SettingInfo {
     /// 待启用（没有则为正在用的）值
     pub value: Option<String>,
     pub active_value: Option<String>,
+}
+
+/// 选文件夹时看到的一层。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct FolderList {
+    /// 现在在哪里；个人文件夹写成 `~`
+    pub folder: String,
+    /// 上一级；已经是最上面时没有
+    pub parent: Option<String>,
+    /// 里面的文件夹的名称，不含隐藏的和应用读不到的
+    pub folders: Vec<String>,
+    /// 太多，没有列全
+    pub more: bool,
 }
 
 /// 计划：预演得到、等用户确认的操作列表。
@@ -560,6 +596,7 @@ pub enum Response {
     Plan(Plan),
     Executed(ExecutionResult),
     Settings(Vec<SettingInfo>),
+    Folders(FolderList),
     Triggered(Box<RunDetail>),
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),
@@ -583,6 +620,8 @@ pub enum Response {
     WishNotice(WishNotice),
     Wish(Box<Wish>),
     Wishes(Vec<Wish>),
+    Explanations(Box<ExplainInfo>),
+    Explanation(Box<Explanation>),
     Package(Box<Package>),
     LlmConfig {
         #[serde(rename = "use")]

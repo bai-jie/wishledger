@@ -33,7 +33,7 @@ async function load(request) {
 
 async function panel(request) {
   const { info, data } = await load(request);
-  const answers = h("div", { class: "answers" });
+  const answers = h("div", { class: "trial-answers" });
   const cards = new Map();
   const show = (t) => {
     const node = answer(t, { data, info, use, refresh });
@@ -115,7 +115,7 @@ function chooser({ info, data }, answers, show, said, stale) {
     try {
       await Promise.all(asks.map(async (a) => {
         const c = data.configs.find((x) => x.id === a.config);
-        const box = h("section", { class: "answer", "aria-busy": "true" }, h("h4", {}, u(c.title)), h("p", { class: "loading" }, "正在等它回答…"));
+        const box = h("section", { class: "trial-answer", "aria-busy": "true" }, h("h4", {}, u(c.title)), h("p", { class: "loading" }, "正在等它回答…"));
         answers.append(box);
         try {
           box.replaceWith(show(await run("run_trial", { request: info.request, ...a })));
@@ -224,7 +224,7 @@ function answer(t, { data, info, use, refresh }) {
     toast(`“${use}”以后用${a.saves ? "新存的一套" : `“${w.title}”`}`);
     refresh(fresh, t.id);
   };
-  return h("section", { class: "answer", tabindex: "-1" },
+  return h("section", { class: "trial-answer", tabindex: "-1" },
     h("h4", {}, t.original ? "原来的回答" : w ? u(w.title) : "试过的一套", " ", a?.current && tag(["现在用的", "on"])),
     h("p", { class: "meta" }, h("span", {}, time(t.time)), t.model && h("span", {}, u(t.model, "id")), t.service && h("span", {}, "发给 ", u(t.service)),
       said.map((x) => h("span", {}, x)), t.changed && h("span", {}, "临时改了参数")),

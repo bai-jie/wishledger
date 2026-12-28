@@ -123,6 +123,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/words.js" => js(file!("words.js")),
         "/apps.js" => js(file!("apps.js")),
         "/wish.js" => js(file!("wish.js")),
+        "/explain.js" => js(file!("explain.js")),
         "/timeline.js" => js(file!("timeline.js")),
         "/approvals.js" => js(file!("approvals.js")),
         "/rules.js" => js(file!("rules.js")),
@@ -168,6 +169,7 @@ fn samples() -> Vec<Package> {
         sample!("tidy-downloads"),
         sample!("page-watch"),
         sample!("page-digest"),
+        sample!("notes-digest"),
     ]
     .into_iter()
     .filter_map(|(manifest, source, examples)| {
@@ -195,6 +197,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | DiscardPending { .. }
         | Settings { .. }
         | SetSettings { .. }
+        | Folders { .. }
         | Enable { .. }
         | Disable { .. }
         | Trigger { .. }
@@ -231,6 +234,9 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | CancelWish { .. }
         | WishStatus { .. }
         | Wishes { .. }
+        | Explanations { .. }
+        | Explain { .. }
+        | ExplanationCall { .. }
         | Package { .. }
         | Apps {}
         | Versions { .. }
