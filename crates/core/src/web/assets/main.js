@@ -127,7 +127,8 @@ function online(yes) {
       h("strong", {}, "连不上常驻进程。"),
       " 现在看到的可能已经过时。它如果停了，请在终端里运行 wishledger ui 重新打开；暂时断开会自动恢复。"));
   }
-  current.changed?.(shared);
+  // 刚断开时多半取不到数据；恢复后 poll 会再来一次
+  Promise.resolve(current.changed?.(shared)).catch((e) => e.code || console.error(e));
 }
 
 async function poll() {

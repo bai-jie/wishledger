@@ -163,7 +163,7 @@ pub struct Provided {
     pub reply: Value,
 }
 
-/// 例子有两种写法。处理事件或请求的：给定输入和各请求的回复，actor 应该发出哪些请求。
+/// 例子有两种写法。处理事件或请求的：给定输入、时间、保存着的数据和各请求的回复，actor 应该发出哪些请求。
 /// 界面的：写 `steps`，从 `data` 开始像用户那样一步步操作，核对每一步之后界面上有什么。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -174,16 +174,17 @@ pub struct Example {
     /// 交给 actor 的消息；默认是手动触发事件
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<Value>,
-    /// 预期发出的全部请求（不计顺序）和给它的回复。写了 `steps` 时写在每一步里
+    /// 预期发出的请求（不计顺序）和给它的回复。读数据、看时间、取随机数按 `data` 和 `now` 自动回答，
+    /// 不用写。写了 `steps` 时写在每一步里
     #[serde(default)]
     pub requests: Vec<ExampleRequest>,
     /// 预期这次运行以失败结束，错误信息里要包含这段文字
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fails_with: Option<String>,
-    /// 只用于 `steps`：现在几点，如 "2026-01-15T10:00:00+08:00"
+    /// 现在几点，如 "2026-01-15T10:00:00+08:00"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub now: Option<String>,
-    /// 只用于 `steps`：一开始保存着的数据，键 → 值
+    /// 一开始保存着的数据，键 → 值；不写就是什么都没有保存
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub data: BTreeMap<String, Value>,
     /// 在界面上做的事
@@ -299,10 +300,12 @@ impl Package {
     /// 例子的两种写法不能混用。
     fn check_example(&self, e: &Example) -> Result<(), String> {
         let m = &self.manifest;
+        if let Some(n) = &e.now
+            && chrono::DateTime::parse_from_rfc3339(n).is_err()
+        {
+            return Err("now 要写成 \"2026-01-15T10:00:00+08:00\" 这样".into());
+        }
         if e.steps.is_empty() {
-            if e.now.is_some() || !e.data.is_empty() {
-                return Err("now 和 data 只用于写了 steps 的例子".into());
-            }
             if m.triggers.is_empty() && m.provides.is_empty() {
                 return Err("这个应用只有界面，例子要写 steps".into());
             }
@@ -319,11 +322,6 @@ impl Package {
         }
         if e.steps.len() > MAX_STEPS {
             return Err(format!("超过 {MAX_STEPS} 步"));
-        }
-        if let Some(n) = &e.now
-            && chrono::DateTime::parse_from_rfc3339(n).is_err()
-        {
-            return Err("now 要写成 \"2026-01-15T10:00:00+08:00\" 这样".into());
         }
         Ok(())
     }
@@ -403,6 +401,12 @@ pub fn valid_folder(s: &str) -> bool {
 }
 
 impl Manifest {
+    /// 只有界面：不会自己运行，也不供别的应用请求，没有什么可预演的。
+    /// 看过权限和打开时的样子后一步启用，不用分别确认权限、预演、确认计划。
+    pub fn one_step(&self) -> bool {
+        self.ui.is_some() && self.triggers.is_empty() && self.provides.is_empty()
+    }
+
     pub fn actors(&self) -> Vec<String> {
         let mut v: Vec<_> = self
             .triggers

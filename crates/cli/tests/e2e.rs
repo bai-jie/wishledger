@@ -29,6 +29,7 @@ impl Env {
     fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_wishledger"));
         c.env_remove("WISHLEDGER_DATA_DIR")
+            .env_remove("WISHLEDGER_CORE_DUMPS")
             .env_remove("WISHLEDGER_HOME")
             .arg("--home")
             .arg(self.path("home"))
@@ -110,6 +111,53 @@ fn sample(name: &str) -> String {
         .join("../../apps")
         .join(name);
     p.display().to_string()
+}
+
+/// 一个进程的核心转储上限：软的、硬的。
+#[cfg(target_os = "linux")]
+fn core_limits(limits: &str) -> (String, String) {
+    let l = limits.lines().find(|l| l.contains("core")).unwrap();
+    let mut l = l.split_whitespace().skip(4).map(String::from);
+    (l.next().unwrap(), l.next().unwrap())
+}
+
+/// 常驻进程不留核心转储，除非打开开发用的开关；它启动的外部命令用你原来的上限。
+#[cfg(target_os = "linux")]
+#[test]
+fn no_core_dumps_unless_asked() {
+    let of = |pid: &str| core_limits(&fs::read_to_string(format!("/proc/{pid}/limits")).unwrap());
+    let (soft, hard) = of("self");
+    let off = if hard == "0" { "0" } else { "1" };
+
+    let e = Env::new();
+    let server = e.serve();
+    assert_eq!(of(&server.0.id().to_string()), (off.into(), hard.clone()));
+    let script = r#"cat /proc/self/limits > "$0/limits""#;
+    let dir = e.path("").display().to_string();
+    e.ok(&[
+        "models", "external", "--wish", "--", "/bin/sh", "-c", script, &dir,
+    ]);
+    // 它没有回答，许愿不会成功
+    e.err(&["wish", "--agree", "打个招呼"]);
+    let theirs = fs::read_to_string(e.path("limits")).unwrap();
+    assert_eq!(core_limits(&theirs), (soft.clone(), hard.clone()));
+    drop(server);
+
+    let key = wishledger_core::core_dump::KEEP;
+    let log = e.path("log");
+    let mut c = e.command(&["serve"]);
+    c.env(key, "1").stderr(fs::File::create(&log).unwrap());
+    let server = Server(c.spawn().unwrap());
+    let start = Instant::now();
+    while !fs::read_to_string(&log).unwrap().contains("可能有密钥") {
+        assert!(start.elapsed() < Duration::from_secs(10), "没有说明");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(of(&server.0.id().to_string()), (soft, hard));
+    drop(server);
+    // 别的值不算打开
+    let o = e.command(&["apps"]).env(key, "0").output().unwrap();
+    assert!(o.status.success() && !String::from_utf8_lossy(&o.stderr).contains(key));
 }
 
 /// 样例 A 全程：安装 → 确认权限 → 预演 → 确认 → 触发 → 时间线 → 撤销。
@@ -1457,4 +1505,50 @@ fn ui_opens_without_leaking_the_code() {
     assert_eq!(login(&code(&url)).as_deref(), Some("401"));
     server.terminate();
     assert_eq!(login(&first), None);
+}
+
+/// 只有界面的应用：看过权限和界面，明确答应才启用。
+#[test]
+fn apps_with_only_an_interface_are_enabled_in_one_step() {
+    let e = Env::new();
+    let enabled = |e: &Env| !e.json(&["apps"])[0]["active"].is_null();
+    // 不是终端：只说下一步，不当作同意
+    let out = e.ok(&["install", &sample("todo")]);
+    assert!(out.contains("wishledger agree todo"), "{out}");
+    e.ok(&["next", "todo"]);
+    for args in [
+        &["permissions", "todo", "--confirm"][..],
+        &["preview", "todo"],
+    ] {
+        assert!(e.err(args).contains("wishledger next todo"));
+    }
+    assert!(e.err(&["agree", "todo", "0000"]).contains("重新看"));
+    assert!(!enabled(&e));
+    #[cfg(target_os = "linux")]
+    if let Some(mut t) = Tty::start(&e.command(&["next", "todo"])) {
+        t.answer("[y/n]", 1, "n\n");
+        let out = t.finish();
+        assert!(out.contains("没有启用"), "{out}");
+        assert!(!enabled(&e));
+        let mut t = Tty::start(&e.command(&["next", "todo"])).unwrap();
+        t.answer("同意这些权限并启用吗？ [y/n]", 1, "y\n");
+        let out = t.finish();
+        let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("没有 {s}：{out}"));
+        assert!(at("| 要做什么") < at("state（") && at("state（") < at("[y/n]"));
+        assert!(out.contains("已启用"), "{out}");
+        assert!(enabled(&e));
+    }
+}
+
+/// 在脚本里：标识来自看到的权限。
+#[test]
+fn one_step_enabling_works_without_a_terminal() {
+    let e = Env::new();
+    e.ok(&["install", &sample("todo")]);
+    let seen = e.json(&["permissions", "todo"])["one_step"].clone();
+    let seen = seen.as_str().unwrap();
+    let out = e.ok(&["permissions", "todo"]);
+    assert!(out.contains(&format!("wishledger agree todo {seen}")));
+    assert!(e.ok(&["agree", "todo", seen]).contains("已启用"));
+    assert_eq!(e.json(&["apps"])[0]["active"]["version"], 1);
 }

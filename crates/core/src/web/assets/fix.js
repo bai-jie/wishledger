@@ -152,7 +152,7 @@ export async function one(root, { id }) {
         h("p", { class: "hint" }, "没有勾选的不发，只告诉模型有这一项。文件名、网页、模型的回答里可能有私人内容，和问题有关才勾。密钥永远不发。"),
         total),
       h("div", { class: "buttons" }, action("发给模型，开始修", begin, { class: "primary", type: "submit" })),
-      h("p", { class: "hint" }, "可能产生费用。做好后不会自己启用：先给你看改了哪里、权限有没有变，再预演；不满意可以回退。"));
+      h("p", { class: "hint" }, "可能产生费用。做好后不会自己启用：先给你看改了哪里、权限有没有变，再由你启用；不满意可以回退。"));
   }
 
   const full = (text, open = false) => h("details", { open }, h("summary", {}, "看全文"), block(text, { max: 60 }));

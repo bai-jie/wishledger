@@ -29,6 +29,7 @@ use wishledger_core::{
     Command, CommandError, Notification, OpenError, Response, System, SystemOptions,
     approver::{ASK_LLM, ASK_USER, Outcome, RuleSpec},
     command::{AppInfo, CommandErrorCode, NextStep, Plan},
+    core_dump,
     helper::Helper,
     llm::{Place, find_program},
     manifest::Package,
@@ -73,7 +74,7 @@ enum Sub {
     Check { dir: PathBuf },
     /// 安装或升级一个应用目录；在终端里会接着引导完成确认
     Install { dir: PathBuf },
-    /// 接着做待启用版本的下一步：确认权限、预演、确认计划
+    /// 接着做待启用版本的下一步：确认权限、预演、确认计划；只有界面的应用一步启用
     Next { app: String },
     /// 列出应用
     Apps {
@@ -91,6 +92,8 @@ enum Sub {
     Preview { app: String },
     /// 执行看过的计划（首次启用、升级时随后启用）
     Confirm { plan: i64 },
+    /// 同意权限并启用一个只有界面的应用。标识在 permissions 里，保证启用的就是看过的
+    Agree { app: String, seen: String },
     /// 放弃待启用的版本和设置；从没启用过的应用就此卸载，不能恢复
     Discard { app: String },
     /// 查看或修改设置：settings <应用> 名字=值 …
@@ -108,7 +111,7 @@ enum Sub {
     /// 看应用的界面里有什么（JSON）。要操作就用网页界面
     View {
         app: String,
-        /// 看待启用的版本；要先确认过权限
+        /// 看待启用的版本；不是只有界面的应用，要先确认过权限
         #[arg(long)]
         preview: bool,
     },
@@ -384,7 +387,7 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
                 println!("{}", show::next_step(&info));
                 return Ok(());
             }
-            Some(NextStep::FillSettings) => {
+            Some(NextStep::FillSettings | NextStep::AddModel) => {
                 println!("{}", show::next_step(&info));
                 return Ok(());
             }
@@ -398,6 +401,38 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
                     app: app.into(),
                     digest: r.digest,
                 })?;
+            }
+            Some(NextStep::AgreeAndEnable) => {
+                let r = c.permissions(app)?;
+                let seen = r.one_step.clone().ok_or(UNEXPECTED)?;
+                let view = c.run(Command::AppView {
+                    app: app.into(),
+                    preview: true,
+                });
+                let text = match view {
+                    Ok(Response::AppView(v)) => show::look(&v, &r),
+                    Ok(_) => return Err(UNEXPECTED.into()),
+                    Err(e) => {
+                        let e = show::clean(&e);
+                        println!("{}\n\n{e}", show::permissions(&r));
+                        println!("没有启用。以后可以运行 wishledger next {app} 重新看");
+                        return Ok(());
+                    }
+                };
+                let question = match info.active.is_some() && !r.needs_confirmation {
+                    true => "权限和正在用的版本一样。启用吗？",
+                    false => "同意这些权限并启用吗？",
+                };
+                if !terminal::ask_yes(&text, question) {
+                    println!("没有启用。以后可以运行 wishledger next {app} 继续");
+                    return Ok(());
+                }
+                c.run(Command::AgreeAndEnable {
+                    app: app.into(),
+                    seen,
+                })?;
+                println!("{}", show::enabled(app));
+                return Ok(());
             }
             Some(NextStep::Preview | NextStep::ConfirmPlan) => {
                 let p = c.preview(app)?;
@@ -415,6 +450,18 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
                 return Ok(());
             }
         }
+    }
+}
+
+/// 只有界面的应用不分步确认，告诉用户怎么做。
+fn not_together(c: &Client, app: &str) -> Result<(), String> {
+    let info = c.app(app)?;
+    match info.next_step {
+        Some(NextStep::AddModel | NextStep::AgreeAndEnable) => Err(format!(
+            "它只有界面，不用分步确认和预演。{}",
+            show::next_step(&info)
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -482,7 +529,7 @@ fn show_ui(o: &Opening, no_open: bool, used: Result<Vec<PathBuf>, String>) {
             untrusted: &used,
         };
         let (found, path) = find_program(program, &[], &place)?;
-        std::process::Command::new(found)
+        core_dump::as_user(&mut std::process::Command::new(found))
             .env("PATH", path)
             .arg(&o.page)
             .stdin(Stdio::null())
@@ -609,8 +656,22 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Permissions {
             app,
             confirm: false,
-        } => Command::Permissions { app },
+        } => {
+            let r = c.permissions(&app)?;
+            let seen = (r.one_step.clone()).filter(|_| guided).filter(|_| {
+                c.app(&app)
+                    .is_ok_and(|a| a.next_step == Some(NextStep::AgreeAndEnable))
+            });
+            print(&Response::Permissions(r), args.json)?;
+            if let Some(seen) = seen {
+                println!(
+                    "看过打开时的样子（wishledger view {app} --preview）后，同意并启用：wishledger agree {app} {seen}"
+                );
+            }
+            return Ok(());
+        }
         Sub::Permissions { app, confirm: true } => {
+            not_together(&c, &app)?;
             let r = c.permissions(&app)?;
             if guided {
                 println!("{}", show::permissions(&r));
@@ -620,7 +681,21 @@ fn run(args: Args) -> Result<(), String> {
                 digest: r.digest,
             }
         }
-        Sub::Preview { app } => Command::Preview { app },
+        Sub::Preview { app } => {
+            not_together(&c, &app)?;
+            Command::Preview { app }
+        }
+        Sub::Agree { app, seen } => {
+            let r = c.run(Command::AgreeAndEnable {
+                app: app.clone(),
+                seen,
+            })?;
+            if guided {
+                println!("{}", show::enabled(&app));
+                return Ok(());
+            }
+            return print(&r, true);
+        }
         Sub::Confirm { plan } => Command::ConfirmPlan { plan },
         Sub::Discard { app } => Command::DiscardPending { app, version: None },
         Sub::Settings { app, values } if values.is_empty() => Command::Settings { app },
@@ -797,6 +872,12 @@ fn print(r: &Response, json: bool) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    // 每个角色的内存里都可能有密钥或用户的内容
+    let keep = std::env::var_os(core_dump::KEEP).is_some_and(|v| v == "1");
+    if !keep && let Err(e) = core_dump::turn_off() {
+        eprintln!("{e}");
+        return ExitCode::FAILURE;
+    }
     // 沙箱里的帮手角色，不解析其他参数，也不碰数据目录
     let mut raw = std::env::args().skip(1);
     match raw.next().as_deref() {
@@ -804,6 +885,12 @@ fn main() -> ExitCode {
         Some(os_sandbox::HELPER) => os_sandbox::helper_main(),
         Some(agent::BRIDGE) => return agent::bridge(raw.next()),
         _ => {}
+    }
+    if keep {
+        eprintln!(
+            "{}=1：崩溃时会按系统的设置留下核心转储，里面可能有密钥和你的内容，用完记得删",
+            core_dump::KEEP
+        );
     }
     match run(Args::parse()) {
         Ok(()) => ExitCode::SUCCESS,

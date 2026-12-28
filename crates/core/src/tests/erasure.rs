@@ -1347,6 +1347,12 @@ fn shapes() -> Vec<Shape> {
             &["/app_id", "/app_name", "/app_version", "/kind", "/depth"],
         ),
         shape(
+            RunStart,
+            json!({"app_id": "aa", "app_name": "甲", "app_version": 1, "kind": "enable", "depth": 0, "agreed": {}}),
+            &["/agreed/permissions", "/agreed/risks"],
+            &["/app_id", "/app_name", "/app_version", "/kind", "/depth"],
+        ),
+        shape(
             RunEnd,
             json!({"status": "succeeded", "stopped_by": "input"}),
             &["/input_error", "/logs"],
@@ -1662,6 +1668,11 @@ fn every_record_keeps_what_it_must_at_any_size() {
     for r in all_records() {
         if let Some((i, how, body)) = want.get(&r.id) {
             assert_eq!(&store.resolve(&r, "").unwrap(), body, "{i} {how}");
+            // 用户同意了什么，总是留在记录里，不会被清理
+            if body["kind"] == "enable" {
+                assert!(r.refs.is_empty(), "{i} {how}");
+                continue;
+            }
             // 每一块都不超过上限时，加上别的字段可以稍大一点
             assert!(r.body.to_string().len() < 5000, "{i} {how}：没有分开存");
             let big = how[..4].parse::<usize>().unwrap() > 4096 && how.contains(" 0 ");
@@ -1723,7 +1734,17 @@ fn nothing_is_left_after_uninstalling_with_the_contents() {
     w.todo(json!({"todo": kept}));
     e.trigger("aa");
     e.preview("aa");
-    assert!(w.left().contains_key("req-kept"));
+    // 一步启用时同意的权限，记在账本里
+    let view =
+        "export async function view(): Promise<View> { return { type: 'text', text: '空的' }; }
+        export async function act() {}";
+    let site = format!("{}.example.com", mark("run-agreed"));
+    let m = json!({"triggers": [], "ui": {"actor": "main"}, "permissions": {"net.get": [site]}});
+    e.enable(package("oo", 1, m, view));
+    let agreed = e.records(RecordType::RunStart).pop().unwrap().body["agreed"].to_string();
+    assert!(agreed.contains(&site), "{agreed}");
+    let left = w.left();
+    assert!(left.contains_key("req-kept") && left.contains_key("run-agreed"));
     let Response::AppDataCleared(d) = e.run(Command::ClearAppData { app: "aa".into() }) else {
         panic!()
     };
