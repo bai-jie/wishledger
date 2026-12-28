@@ -240,6 +240,9 @@ enum SecretAction {
     /// 换一种存法，已有的也换过去。没有桌面的机器上用 file
     Move {
         to: MoveTo,
+        /// 现在打不开的先加密着留下，不等解锁；以后可以再换一次，或重新填
+        #[arg(long)]
+        leave_locked: bool,
     },
 }
 
@@ -337,6 +340,10 @@ impl Client {
         r.map_err(|e| match e.code {
             CommandErrorCode::CannotDraw => format!(
                 "{}\n让模型修：wishledger wish --app 应用，把上面的错误写进去",
+                e.message
+            ),
+            CommandErrorCode::KeyringUnavailable => format!(
+                "{}\n解锁后再试一次；不用钥匙串的话，先改成存明文：wishledger secrets move file --leave-locked",
                 e.message
             ),
             _ => e.message,
@@ -833,12 +840,13 @@ fn run(args: Args) -> Result<(), String> {
             action: Some(SecretAction::Unlock),
         } => Command::UnlockSecrets {},
         Sub::Secrets {
-            action: Some(SecretAction::Move { to }),
+            action: Some(SecretAction::Move { to, leave_locked }),
         } => Command::MoveSecrets {
             to: match to {
                 MoveTo::Keyring => SecretPlace::Keyring,
                 MoveTo::File => SecretPlace::File,
             },
+            leave_locked,
         },
         Sub::Models { action: None } => Command::Models {},
         Sub::Models {

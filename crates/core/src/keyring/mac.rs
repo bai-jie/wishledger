@@ -19,7 +19,7 @@ pub(super) struct Keychain;
 fn trouble(e: Error) -> Trouble {
     match e.code() {
         CANCELLED | AUTH_FAILED => Trouble::Refused("你没有允许使用钥匙串".into()),
-        NO_INTERACTION => Trouble::Refused("钥匙串锁着，这里又没有桌面，弹不出解锁的窗口".into()),
+        NO_INTERACTION => Trouble::NoDesktop("钥匙串锁着，这里又没有桌面，弹不出解锁的窗口".into()),
         NO_KEYCHAIN => Trouble::Missing("没有登录钥匙串".into()),
         code => Trouble::Failed(format!("钥匙串出错（{code}）")),
     }

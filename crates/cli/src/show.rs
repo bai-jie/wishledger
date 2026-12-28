@@ -1079,6 +1079,9 @@ fn secret(s: &SecretInfo) -> String {
         let all: Vec<_> = s.services.iter().map(|a| esc(a)).collect();
         let _ = write!(out, "；在用它的模型服务：{}", all.join("、"));
     }
+    if let Some(n) = &s.notice {
+        let _ = write!(out, "\n注意：{}", esc(n));
+    }
     out
 }
 
@@ -1102,6 +1105,21 @@ fn secret_store(s: &SecretStore) -> String {
             out,
             "\n现在打不开：{}\n再试一次：wishledger secrets unlock",
             esc(t)
+        );
+    }
+    let ids = |all: &[String]| all.iter().map(|i| esc(i)).collect::<Vec<_>>().join("、");
+    if !s.lost.is_empty() {
+        let _ = write!(
+            out,
+            "\n钥匙串里没有它们的主密钥，或内容对不上：{}\n重新填：wishledger secrets replace <名字>；找回主密钥后再试一次：wishledger secrets unlock",
+            ids(&s.lost)
+        );
+    }
+    if !s.sealed.is_empty() {
+        let _ = write!(
+            out,
+            "\n还加密着，没有换成明文：{}\n解锁后再换一次：wishledger secrets move file",
+            ids(&s.sealed)
         );
     }
     out

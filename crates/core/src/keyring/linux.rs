@@ -1,7 +1,14 @@
 //! Secret Service（`org.freedesktop.secrets`）：KDE 的 KWallet 和 GNOME 的钥匙串都支持。
 //! 主密钥经会话的 D-Bus 明文传：能旁听它的程序本来就能直接问钥匙串要。
 
-use std::{collections::HashMap, future::poll_fn, pin::pin, time::Duration};
+use std::{
+    collections::HashMap,
+    future::poll_fn,
+    pin::pin,
+    sync::{Arc, Mutex, mpsc},
+    task::{Poll, Waker},
+    time::Duration,
+};
 
 use zbus::{
     Connection, OwnedObjectPath, OwnedVariant, Proxy, Variant, block_on, connection::Builder,
@@ -14,6 +21,8 @@ const BUS: &str = "org.freedesktop.secrets";
 const SERVICE: &str = "/org/freedesktop/secrets";
 /// 弹窗之外的每一步，最多等多久。
 const STEP: Duration = Duration::from_secs(8);
+/// 弹窗最多留多久。早就没有人等了，但晚一点解锁也算数。
+const PROMPT: Duration = Duration::from_secs(600);
 
 pub(super) struct SecretService;
 
@@ -52,6 +61,36 @@ fn has_desktop() -> bool {
         .any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()))
 }
 
+/// 定时器：时间到了叫醒正在等的。丢掉它，线程就跟着结束。
+struct Timer {
+    state: Arc<Mutex<(bool, Option<Waker>)>>,
+    _stop: mpsc::Sender<()>,
+}
+
+impl Timer {
+    fn new(after: Duration) -> Self {
+        let state = Arc::new(Mutex::new((false, None::<Waker>)));
+        let (stop, stopped) = mpsc::channel();
+        let s = state.clone();
+        std::thread::spawn(move || {
+            if stopped.recv_timeout(after) == Err(mpsc::RecvTimeoutError::Timeout) {
+                let mut s = s.lock().unwrap();
+                s.0 = true;
+                if let Some(w) = s.1.take() {
+                    w.wake();
+                }
+            }
+        });
+        Self { state, _stop: stop }
+    }
+
+    fn is_up(&self, waker: &Waker) -> bool {
+        let mut s = self.state.lock().unwrap();
+        s.1 = Some(waker.clone());
+        s.0
+    }
+}
+
 struct Session {
     bus: Connection,
     service: Proxy<'static>,
@@ -60,10 +99,12 @@ struct Session {
     collection: OwnedObjectPath,
     /// 能不能弹窗
     can_ask: bool,
+    /// 弹窗最多留多久
+    patience: Duration,
 }
 
 impl Session {
-    async fn open(bus: Builder<'_>, can_ask: bool) -> Result<Self, Trouble> {
+    async fn open(bus: Builder<'_>, can_ask: bool, patience: Duration) -> Result<Self, Trouble> {
         let bus = bus
             .method_timeout(STEP)
             .build()
@@ -91,6 +132,7 @@ impl Session {
             session,
             collection,
             can_ask,
+            patience,
         };
         // 有的实现锁着时搜不到东西，看起来像没有存过，所以先解锁
         let c = s.at(&s.collection, "Collection").await?;
@@ -128,19 +170,44 @@ impl Session {
         let p = self.at(prompt, "Prompt").await?;
         if !self.can_ask {
             let _: zbus::Result<()> = p.call("Dismiss", &()).await;
-            return Err(Trouble::Refused(
+            return Err(Trouble::NoDesktop(
                 "钥匙串锁着，这里又没有桌面，弹不出解锁的窗口".into(),
             ));
         }
         let what = |e| failed("请你解锁", e);
-        // 先听着再弹，免得漏掉答复
+        // 先听着再弹，免得漏掉答复。钥匙串的程序中途没了，就不会有答复
         let done = p.receive_signal("Completed").await.map_err(what)?;
+        let owners = p.receive_owner_changed().await.map_err(what)?;
+        let timer = Timer::new(self.patience);
         let () = p.call("Prompt", &("",)).await.map_err(what)?;
-        let mut done = pin!(done);
-        let answer = poll_fn(|cx| done.as_mut().poll_next(cx)).await;
-        let dismissed = answer
-            .and_then(|m| m.body().deserialize::<(bool, OwnedVariant)>().ok())
-            .is_none_or(|(dismissed, _)| dismissed);
+        let (mut done, mut owners) = (pin!(done), pin!(owners));
+        let mut watching = true;
+        let answer = poll_fn(|cx| {
+            if let Poll::Ready(m) = done.as_mut().poll_next(cx) {
+                return Poll::Ready(m.ok_or("钥匙串的程序中途停了"));
+            }
+            if watching {
+                match owners.as_mut().poll_next(cx) {
+                    Poll::Ready(Some(_)) => return Poll::Ready(Err("钥匙串的程序中途停了")),
+                    Poll::Ready(None) => watching = false,
+                    Poll::Pending => {}
+                }
+            }
+            match timer.is_up(cx.waker()) {
+                true => Poll::Ready(Err("等了很久，没有等到你解锁")),
+                false => Poll::Pending,
+            }
+        })
+        .await;
+        let answer = match answer {
+            Ok(m) => m,
+            Err(why) => {
+                let _: zbus::Result<()> = p.call("Dismiss", &()).await;
+                return Err(Trouble::Failed(why.into()));
+            }
+        };
+        let body = answer.body().deserialize::<(bool, OwnedVariant)>();
+        let dismissed = body.map_or(true, |(dismissed, _)| dismissed);
         if dismissed { Err(locked()) } else { Ok(()) }
     }
 
@@ -218,19 +285,19 @@ fn is_none(p: &OwnedObjectPath) -> bool {
 impl Keyring for SecretService {
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>, Trouble> {
         block_on(async {
-            let s = Session::open(Builder::session(), has_desktop()).await?;
+            let s = Session::open(Builder::session(), has_desktop(), PROMPT).await?;
             s.get(name).await
         })
     }
     fn put(&self, name: &str, value: &[u8]) -> Result<(), Trouble> {
         block_on(async {
-            let s = Session::open(Builder::session(), has_desktop()).await?;
+            let s = Session::open(Builder::session(), has_desktop(), PROMPT).await?;
             s.put(name, value).await
         })
     }
     fn remove(&self, name: &str) -> Result<(), Trouble> {
         block_on(async {
-            let s = Session::open(Builder::session(), has_desktop()).await?;
+            let s = Session::open(Builder::session(), has_desktop(), PROMPT).await?;
             s.remove(name).await
         })
     }
@@ -253,6 +320,11 @@ mod tests {
         locked: bool,
         /// 用户怎么答复弹窗
         refuse: bool,
+        /// 弹窗后不答复
+        silent: bool,
+        /// 弹窗后就断开
+        crashes: bool,
+        crash: Option<mpsc::Sender<()>>,
         prompts: usize,
         item: Option<(HashMap<String, String>, Vec<u8>)>,
     }
@@ -342,6 +414,12 @@ mod tests {
             let refuse = {
                 let mut s = self.0.lock().unwrap();
                 s.prompts += 1;
+                if let Some(c) = &s.crash {
+                    let _ = c.send(());
+                }
+                if s.silent {
+                    return Ok(());
+                }
                 s.locked = s.refuse;
                 s.refuse
             };
@@ -357,10 +435,14 @@ mod tests {
         ) -> zbus::Result<()>;
     }
 
+    const PATIENCE: Duration = Duration::from_millis(300);
+
     /// 连上一个新开的假服务，做一件事。
     fn with<T>(s: &Shared, can_ask: bool, f: impl AsyncFnOnce(Session) -> T) -> Result<T, Trouble> {
         let (a, b) = UnixStream::pair().unwrap();
-        let s = s.clone();
+        let cut = a.try_clone().unwrap();
+        let (shared, s) = (s.clone(), s.clone());
+        let crash = shared.lock().unwrap().crashes;
         let (stop, stopped) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {
             block_on(async {
@@ -383,8 +465,17 @@ mod tests {
                 drop(stop);
             });
         });
+        if crash {
+            let (send, crashed) = mpsc::channel();
+            shared.lock().unwrap().crash = Some(send);
+            std::thread::spawn(move || {
+                if crashed.recv().is_ok() {
+                    let _ = cut.shutdown(std::net::Shutdown::Both);
+                }
+            });
+        }
         let r = block_on(async {
-            let s = Session::open(Builder::unix_stream(b).p2p(), can_ask).await?;
+            let s = Session::open(Builder::unix_stream(b).p2p(), can_ask, PATIENCE).await?;
             Ok(f(s).await)
         });
         let _ = stopped.recv_timeout(Duration::from_secs(5));
@@ -423,9 +514,23 @@ mod tests {
         assert_eq!(get(true), Err(locked()));
         assert_eq!(s.lock().unwrap().prompts, 1);
         // 没有桌面：不弹，也不等
-        assert!(matches!(get(false), Err(Trouble::Refused(m)) if m.contains("没有桌面")));
+        assert!(matches!(get(false), Err(Trouble::NoDesktop(m)) if m.contains("没有桌面")));
         assert_eq!(s.lock().unwrap().prompts, 1);
         lock(false);
         assert_eq!(get(true), Ok(Ok(Some(b"k".to_vec()))));
+    }
+
+    #[test]
+    fn a_prompt_without_an_answer_ends() {
+        for crashes in [false, true] {
+            let s = Shared::default();
+            {
+                let mut s = s.lock().unwrap();
+                (s.locked, s.silent, s.crashes) = (true, true, crashes);
+            }
+            let r = with(&s, true, async |x| x.get("a").await);
+            assert!(matches!(&r, Err(Trouble::Failed(_))), "{r:?}");
+            assert_eq!(s.lock().unwrap().prompts, 1);
+        }
     }
 }

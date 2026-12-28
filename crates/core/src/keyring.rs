@@ -22,6 +22,8 @@ mod mac;
 pub enum Trouble {
     /// 这里没有钥匙串
     Missing(String),
+    /// 锁着，又没有桌面可以弹窗问用户
+    NoDesktop(String),
     /// 锁着，用户没有解锁。用户自己再点之前不再问，免得一直弹窗
     Refused(String),
     /// 这一次没成，过一会儿可以再试
@@ -30,7 +32,7 @@ pub enum Trouble {
 
 impl fmt::Display for Trouble {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let (Self::Missing(m) | Self::Refused(m) | Self::Failed(m)) = self;
+        let (Self::Missing(m) | Self::NoDesktop(m) | Self::Refused(m) | Self::Failed(m)) = self;
         f.write_str(m)
     }
 }
@@ -121,17 +123,30 @@ impl MasterKey {
 }
 
 /// 等钥匙串多久。比网页和命令行等一条命令的时间短，存的时候可能要等两次。
-const WAIT: Duration = Duration::from_secs(25);
+pub(crate) const WAIT: Duration = Duration::from_secs(25);
 /// 没成之后，隔多久才再问：不能让每个请求都等一遍。
 const AGAIN: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct State {
-    /// 取到过的；`None` 是钥匙串里没有
-    known: BTreeMap<String, Option<MasterKey>>,
+    /// 取到过的
+    known: BTreeMap<String, MasterKey>,
+    /// 钥匙串里没有的，和什么时候查的
+    gone: BTreeMap<String, Instant>,
     /// 从什么时候开始问的，还没有答复
     asking: Option<Instant>,
     trouble: Option<(Trouble, Instant)>,
+    /// 系统正在退出，谁也不等了
+    closed: bool,
+}
+
+/// 没等到答复。解锁得晚一点也算数，所以不说“没有解锁”。
+fn no_answer() -> Trouble {
+    Trouble::Failed("钥匙串还没有回应，可能在等你解锁".into())
+}
+
+fn closing() -> Trouble {
+    Trouble::Failed("系统正在退出".into())
 }
 
 /// 向钥匙串要主密钥，并记住要到的。
@@ -142,19 +157,11 @@ pub(crate) struct Keys {
 }
 
 impl Keys {
-    pub(crate) fn new(keyring: Arc<dyn Keyring>) -> Self {
+    pub(crate) fn new(keyring: Arc<dyn Keyring>, wait: Duration) -> Self {
         Self {
             keyring,
             state: Arc::default(),
-            wait: WAIT,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_wait(keyring: Arc<dyn Keyring>, wait: Duration) -> Self {
-        Self {
             wait,
-            ..Self::new(keyring)
         }
     }
 
@@ -168,7 +175,7 @@ impl Keys {
         let mut s = self.lock();
         if user {
             s.trouble = None;
-            s.known.retain(|_, k| k.is_some());
+            s.gone.clear();
             // 上次问的早就该有答复了，不等它
             if s.asking.is_some_and(|t| t.elapsed() >= self.wait) {
                 s.asking = None;
@@ -176,7 +183,14 @@ impl Keys {
         }
         loop {
             if let Some(k) = s.known.get(name) {
-                return Ok(k.clone());
+                return Ok(Some(k.clone()));
+            }
+            if s.closed {
+                return Err(closing());
+            }
+            // 过一会儿再找：可能刚找回来
+            if s.gone.get(name).is_some_and(|t| t.elapsed() < AGAIN) {
+                return Ok(None);
             }
             if let Some((t, at)) = &s.trouble
                 && (matches!(t, Trouble::Refused(_)) || at.elapsed() < AGAIN)
@@ -194,9 +208,7 @@ impl Keys {
             };
             let left = self.wait.saturating_sub(since.elapsed());
             if left.is_zero() {
-                return Err(Trouble::Failed(
-                    "钥匙串还没有回应，可能在等你解锁；解锁后再试一次".into(),
-                ));
+                return Err(no_answer());
             }
             s = self.state.1.wait_timeout(s, left).unwrap().0;
         }
@@ -214,15 +226,23 @@ impl Keys {
                     Some(Err(_)) => Err(Trouble::Failed("钥匙串里存的主密钥不对".into())),
                 });
             let mut s = state.0.lock().unwrap();
-            if s.asking == Some(started) {
+            // 用户又点过一次时，这次已经不是当前的了：晚到的成功算数，失败不算
+            let current = s.asking == Some(started);
+            if current {
                 s.asking = None;
             }
             match r {
-                Ok(k) => {
+                Ok(Some(k)) => {
+                    s.gone.remove(&name);
                     s.known.insert(name, k);
                     s.trouble = None;
                 }
-                Err(t) => s.trouble = Some((t, Instant::now())),
+                Ok(None) if current => {
+                    s.gone.insert(name, Instant::now());
+                    s.trouble = None;
+                }
+                Err(t) if current => s.trouble = Some((t, Instant::now())),
+                _ => {}
             }
             state.1.notify_all();
         });
@@ -245,28 +265,42 @@ impl Keys {
                 let _ = keyring.remove(&n);
             }
         });
-        let late = |_| Trouble::Failed("钥匙串没有回应，或没有等到你解锁".into());
-        done.recv_timeout(self.wait).map_err(late)??;
-        self.lock().known.insert(name.clone(), Some(key.clone()));
+        let until = Instant::now() + self.wait;
+        loop {
+            match done.recv_timeout(Duration::from_millis(100).min(self.wait)) {
+                Ok(r) => break r?,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(no_answer()),
+                Err(_) if self.lock().closed => return Err(closing()),
+                Err(_) if Instant::now() >= until => return Err(no_answer()),
+                Err(_) => {}
+            }
+        }
+        self.lock().known.insert(name.clone(), key.clone());
         Ok((name, key))
     }
 
-    /// 不再用的主密钥。删不掉没有害处：它什么也打不开了。
-    pub(crate) fn forget(&self, name: &str) {
-        self.lock().known.remove(name);
-        let (keyring, name) = (self.keyring.clone(), name.to_string());
-        let (send, done) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = keyring.remove(&name);
-            let _ = send.send(());
-        });
-        // 单独运行的命令做完就退出，等它一下
-        let _ = done.recv_timeout(self.wait.min(Duration::from_secs(5)));
+    /// 已经取到的，不去问钥匙串。`Some(None)`：钥匙串里没有。
+    pub(crate) fn peek(&self, name: &str) -> Option<Option<MasterKey>> {
+        let s = self.lock();
+        match s.known.get(name) {
+            Some(k) => Some(Some(k.clone())),
+            None => s.gone.contains_key(name).then_some(None),
+        }
     }
 
-    /// 上次没要到的原因；没问过、要到了就没有。
+    /// 现在为什么取不到；还在等答复也算。没问过、取到了就没有。
     pub(crate) fn trouble(&self) -> Option<Trouble> {
-        self.lock().trouble.as_ref().map(|(t, _)| t.clone())
+        let s = self.lock();
+        match s.asking {
+            Some(_) => Some(no_answer()),
+            None => s.trouble.as_ref().map(|(t, _)| t.clone()),
+        }
+    }
+
+    /// 系统要退出：叫醒正在等的，之后也不再等。
+    pub(crate) fn close(&self) {
+        self.lock().closed = true;
+        self.state.1.notify_all();
     }
 }
 
@@ -330,10 +364,10 @@ pub(crate) mod tests {
     #[test]
     fn a_refusal_is_not_asked_again_until_the_user_acts() {
         let f = Arc::new(Fake::default());
-        let k = Keys::new(f.clone());
+        let k = Keys::new(f.clone(), WAIT);
         let (name, key) = k.create().unwrap();
         // 重新启动后
-        let k = Keys::new(f.clone());
+        let k = Keys::new(f.clone(), WAIT);
         let no = Trouble::Refused("锁着".into());
         *f.trouble.lock().unwrap() = Some(no.clone());
         let before = f.asked.load(Ordering::SeqCst);
@@ -353,9 +387,9 @@ pub(crate) mod tests {
     #[test]
     fn a_silent_keyring_holds_nobody_up_and_may_answer_late() {
         let f = Arc::new(Fake::default());
-        let (name, _) = Keys::new(f.clone()).create().unwrap();
+        let (name, _) = Keys::new(f.clone(), WAIT).create().unwrap();
         *f.slow.lock().unwrap() = Duration::from_millis(600);
-        let k = Arc::new(Keys::with_wait(f.clone(), Duration::from_millis(100)));
+        let k = Arc::new(Keys::new(f.clone(), Duration::from_millis(100)));
         let before = f.asked.load(Ordering::SeqCst);
         let all: Vec<_> = (0..4)
             .map(|_| {
@@ -373,10 +407,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_old_refusal_does_not_hide_a_new_success() {
+        let f = Arc::new(Fake::default());
+        let (name, _) = Keys::new(f.clone(), WAIT).create().unwrap();
+        let k = Keys::new(f.clone(), Duration::from_millis(100));
+        // 第一次弹窗晾着，最后取消
+        *f.slow.lock().unwrap() = Duration::from_millis(500);
+        assert!(k.get(&name, true).is_err());
+        assert_eq!(k.trouble(), Some(no_answer()), "没等到也要说");
+        *f.slow.lock().unwrap() = Duration::ZERO;
+        assert!(k.get(&name, true).unwrap().is_some());
+        *f.trouble.lock().unwrap() = Some(Trouble::Refused("锁着".into()));
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(k.trouble(), None);
+    }
+
+    #[test]
+    fn closing_wakes_whoever_waits() {
+        let f = Arc::new(Fake::default());
+        *f.slow.lock().unwrap() = Duration::from_secs(3);
+        let k = Arc::new(Keys::new(f, WAIT));
+        let t = Instant::now();
+        let (a, b) = (k.clone(), k.clone());
+        let a = std::thread::spawn(move || a.get("x", false).is_err());
+        let b = std::thread::spawn(move || b.create().is_err());
+        std::thread::sleep(Duration::from_millis(50));
+        k.close();
+        assert!(a.join().unwrap() && b.join().unwrap());
+        assert!(t.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
     fn a_key_nobody_waited_for_is_taken_back() {
         let f = Arc::new(Fake::default());
         *f.slow.lock().unwrap() = Duration::from_millis(100);
-        let k = Keys::with_wait(f.clone(), Duration::from_millis(20));
+        let k = Keys::new(f.clone(), Duration::from_millis(20));
         assert!(k.create().is_err());
         std::thread::sleep(Duration::from_millis(600));
         assert!(f.items.lock().unwrap().is_empty());

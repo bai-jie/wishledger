@@ -20,7 +20,7 @@ use crate::{
     asking::Approvals,
     builtin::{self, BuiltinActor, net::NetPolicy},
     helper::Helper,
-    keyring::{Keyring, Keys, NoKeyring},
+    keyring::{self, Keyring, Keys, NoKeyring},
     ledger::{DbResult, NewRecord, RecordType, Store, append},
     locks::ActorLocks,
     manifest::{Config, Manifest, Package, Permissions, Provided},
@@ -194,6 +194,8 @@ pub struct SystemOptions {
     pub keyring: Arc<dyn Keyring>,
     /// 第一次存密钥时就试着用钥匙串。用户随时可以换
     pub keyring_first: bool,
+    /// 等钥匙串多久
+    pub keyring_wait: Duration,
 }
 
 impl SystemOptions {
@@ -210,6 +212,7 @@ impl SystemOptions {
             check_types: true,
             keyring: Arc::new(NoKeyring),
             keyring_first: false,
+            keyring_wait: keyring::WAIT,
         }
     }
 }
@@ -277,8 +280,10 @@ pub struct Core {
     pub(crate) trials: Mutex<Vec<crate::trial::Running>>,
     /// 换用试过的一套，一次一个
     pub(crate) adopting: Mutex<()>,
-    /// 改 secrets.json 时一次一个
+    /// 改密钥时一次一个。可能要等钥匙串很久，只看的不等它
     pub(crate) secrets: Mutex<()>,
+    /// 读写 secrets.json 的那一下
+    pub(crate) secrets_file: Mutex<()>,
     /// 从钥匙串取到的主密钥
     pub(crate) keys: Keys,
     /// 各模型服务的模型列表，和取来的时间
@@ -399,7 +404,8 @@ impl Core {
             trials: Mutex::default(),
             adopting: Mutex::default(),
             secrets: Mutex::new(()),
-            keys: Keys::new(options.keyring.clone()),
+            secrets_file: Mutex::new(()),
+            keys: Keys::new(options.keyring.clone(), options.keyring_wait),
             model_lists: Mutex::default(),
             options,
             locks: ActorLocks::default(),
@@ -648,6 +654,7 @@ impl Core {
     pub fn close(&self) {
         let _n = self.busy.lock().unwrap();
         self.closing.store(true, Ordering::Relaxed);
+        self.keys.close();
     }
 
     pub fn is_closing(&self) -> bool {
