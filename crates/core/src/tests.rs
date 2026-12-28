@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicI64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
         mpsc,
     },
     time::Duration,
@@ -40,6 +40,8 @@ mod hardening;
 mod models;
 /// 密钥库和带密钥的请求。
 mod secrets;
+/// 试问：换个模型或参数，用同样的输入再问一次。
+mod trials;
 /// 按条存取的数据和应用界面。
 mod ui;
 /// 许愿和类型检查。

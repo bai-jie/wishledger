@@ -154,7 +154,7 @@ function following(data, x) {
 }
 
 /** 模型服务的名称和网站；没起名字时只写一次。 */
-const place = (s) => (s.title === host(s.base_url) ? u(s.title) : [u(s.title), "（", u(host(s.base_url)), "）"]);
+export const place = (s) => (s.title === host(s.base_url) ? u(s.title) : [u(s.title), "（", u(host(s.base_url)), "）"]);
 
 function uses(data, redraw) {
   const row = (x) => {
@@ -198,7 +198,7 @@ async function agreeCloud(data, affected, from, to) {
   return askCloud(affected, to === COMMAND ? null : place(next));
 }
 
-const askCloud = (affected, where) => confirm({
+export const askCloud = (affected, where) => confirm({
   title: "内容会从本机发出去",
   body: [
     h("p", {}, "现在用的模型在这台电脑或本地网络里。改了之后，",
@@ -211,7 +211,7 @@ const askCloud = (affected, where) => confirm({
 // ---------- 模型配置 ----------
 
 const efforts = { none: "不思考", minimal: "最少", low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高" };
-const effort = (e) => (efforts[e] ? `${efforts[e]}（${e}）` : e);
+export const effort = (e) => (efforts[e] ? `${efforts[e]}（${e}）` : e);
 
 function configs(data, redraw) {
   const many = data.services.length > 1;

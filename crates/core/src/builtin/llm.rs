@@ -1,6 +1,6 @@
 //! `llm/main`：替应用问模型。用哪个模型、什么参数由用户决定，应用只说是哪个用途。
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{BuiltinActor, Cx};
 use crate::{
@@ -52,12 +52,9 @@ fn describe(t: &Target, what: &str) -> Preview {
         t.title, config.title, service.title
     );
     let behavior = format!("llm.ask {what} {}", config.service);
-    // 批准的是这些；标题只给人看，改了不算变
-    let asked = json!({"config": t.model.id, "model": config.model, "params": config.params,
-        "service": config.service, "base_url": service.base_url});
     // 用户按域名写的规则也管得到
     let mut p = Preview::ok(summary, behavior, Value::Null).resources(vec![Resource::Domain(site)]);
-    p.data = asked;
+    p.data = t.model.identity();
     p
 }
 

@@ -9,11 +9,12 @@ import { carry, sent } from "/wish.js";
 
 const undoWords = { nothing: "只是看，不改变什么", yes: "能撤销", no: "不能撤销", depends: "能不能撤销，看那个应用做了什么" };
 
-const suggestions = [
+const suggestions = (manifest) => [
   "它会不会删除或改动我的文件？",
   "它会把什么发到网上？",
-  "我想改成每周只运行一次，该怎么说？",
-];
+  manifest.triggers?.length > 0 ? "我想改成每周只运行一次，该怎么说？"
+    : manifest.ui && "我想在它的界面里多显示一点东西，该怎么说？",
+].filter(Boolean);
 
 /** 换了版本要整页重来，写到一半的问题留到重来以后。 */
 let kept = null;
@@ -162,7 +163,7 @@ export async function show(root, { id: app, reload }) {
         if (question.value.trim()) carry(app, question.value.trim());
         else question.focus();
       })),
-    ul(suggestions.map((t) => button(t, () => { question.value = t; question.focus(); }, { class: "link" })), "plain"));
+    ul(suggestions(p.manifest).map((t) => button(t, () => { question.value = t; question.focus(); }, { class: "link" })), "plain"));
 
   async function draw(force) {
     // 正在等结果时不动，做完自己会重画

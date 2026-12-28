@@ -3773,6 +3773,135 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "trial_info"
+          },
+          "request": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "request"
+        ],
+        "description": "一次问模型能不能换个模型试问：会发给谁、大约多少词元和花费，和已经有的回答"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "run_trial"
+          },
+          "request": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "config": {
+            "type": "string"
+          },
+          "params": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "effort": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "思考强度，如 `none`、`low`、`high`；有哪些看模型"
+              },
+              "temperature": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double",
+                "description": "0 到 2：越低越稳定，越高越多变"
+              },
+              "top_p": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double",
+                "description": "0 到 1，一般不用动"
+              },
+              "other": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "其他参数，原样发给模型服务"
+              }
+            },
+            "description": "临时换掉那套配置的参数，不存下来",
+            "default": null
+          },
+          "digest": {
+            "type": "string",
+            "description": "看到的那份配置和模型服务（`TrialChoice` 里的），改过就不发"
+          }
+        },
+        "required": [
+          "command",
+          "request",
+          "config",
+          "digest"
+        ],
+        "description": "试问：用一套配置把当时发出去的原样再问一次，只用来比较；会花钱"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "use_trial"
+          },
+          "trial": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "digest": {
+            "type": "string",
+            "description": "看到的那份（`Trial::adopt` 里的），改过就不换"
+          }
+        },
+        "required": [
+          "command",
+          "trial",
+          "digest"
+        ],
+        "description": "那个用途以后就用试过的这一套；已有一样的配置就用它，没有就另存一套"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "cancel_trials"
+          },
+          "request": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "request"
+        ],
+        "description": "不再等这个请求正在进行的试问"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "approvals"
           }
         },
@@ -6019,6 +6148,12 @@
                       "type": "boolean",
                       "default": false
                     },
+                    "trials": {
+                      "description": "用它的输入试问过几次",
+                      "type": "integer",
+                      "format": "uint",
+                      "minimum": 0
+                    },
                     "undoable": {
                       "description": "可以撤销，且还没撤销",
                       "type": "boolean"
@@ -7079,6 +7214,12 @@
                       "type": "boolean",
                       "default": false
                     },
+                    "trials": {
+                      "description": "用它的输入试问过几次",
+                      "type": "integer",
+                      "format": "uint",
+                      "minimum": 0
+                    },
                     "undoable": {
                       "description": "可以撤销，且还没撤销",
                       "type": "boolean"
@@ -8083,6 +8224,833 @@
               "answer",
               "model",
               "ms"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "trial_info"
+          },
+          "data": {
+            "description": "试问之前要让用户看到的，和已经有的回答。",
+            "type": "object",
+            "properties": {
+              "request": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "run": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "app": {
+                "type": "string"
+              },
+              "use": {
+                "description": "哪个用途；内容删除后没有",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "problem": {
+                "description": "为什么现在不能试问，以及可以怎么做",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "turn_on": {
+                "description": "打开这个应用的记录开关、等它再运行一次，就能试问",
+                "type": "boolean"
+              },
+              "tokens": {
+                "description": "问一遍会发出去大约多少词元",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "choices": {
+                "type": "array",
+                "items": {
+                  "description": "用一套配置再问，大约要花多少；没有单价时没有花费。",
+                  "type": "object",
+                  "properties": {
+                    "config": {
+                      "type": "string"
+                    },
+                    "cost": {
+                      "description": "花了多少。不同单位的不能相加，也不换算。",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "amount": {
+                          "type": "number",
+                          "format": "double"
+                        },
+                        "unit": {
+                          "description": "单位，如 `美元`",
+                          "type": "string"
+                        },
+                        "estimated": {
+                          "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                          "type": "boolean"
+                        },
+                        "partial": {
+                          "description": "只知道一部分，实际不止这些",
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "amount",
+                        "unit",
+                        "estimated"
+                      ]
+                    },
+                    "digest": {
+                      "description": "标识看到的这份配置和模型服务，发送时要带上",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "config",
+                    "digest"
+                  ]
+                }
+              },
+              "original": {
+                "description": "一个回答：原来的，或试问得到的。",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "description": "记录的编号；原来的回答是请求的编号",
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "time": {
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "config": {
+                    "description": "用的哪套模型配置（编号）。原来的回答没有记，内容删除后也没有",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "with": {
+                    "description": "那套配置当时的样子，参数是实际用的；配置以后可能改了或删了",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "title": {
+                        "description": "给人看的名称，如“快速”；空着就用模型的名字",
+                        "type": "string",
+                        "default": ""
+                      },
+                      "service": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "description": "模型在模型服务里的名字",
+                        "type": "string"
+                      },
+                      "params": {
+                        "description": "发给模型的参数。没写的由模型服务决定。",
+                        "type": "object",
+                        "properties": {
+                          "effort": {
+                            "description": "思考强度，如 `none`、`low`、`high`；有哪些看模型",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "temperature": {
+                            "description": "0 到 2：越低越稳定，越高越多变",
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "format": "double"
+                          },
+                          "top_p": {
+                            "description": "0 到 1，一般不用动",
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "format": "double"
+                          },
+                          "other": {
+                            "description": "其他参数，原样发给模型服务",
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        },
+                        "additionalProperties": false,
+                        "default": {}
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "service",
+                      "model"
+                    ]
+                  },
+                  "changed": {
+                    "description": "参数是临时改的，和那套配置不同",
+                    "type": "boolean"
+                  },
+                  "service": {
+                    "description": "发给了哪个模型服务（名称）；原来的回答没有记",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "model": {
+                    "description": "实际回答的模型；没有答成时是要用的那个",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ms": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "input_tokens": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "output_tokens": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "cost": {
+                    "description": "不知道时为空",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "amount": {
+                        "type": "number",
+                        "format": "double"
+                      },
+                      "unit": {
+                        "description": "单位，如 `美元`",
+                        "type": "string"
+                      },
+                      "estimated": {
+                        "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                        "type": "boolean"
+                      },
+                      "partial": {
+                        "description": "只知道一部分，实际不止这些",
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "amount",
+                      "unit",
+                      "estimated"
+                    ]
+                  },
+                  "format": {
+                    "description": "回答符不符合要求的格式；没有要求格式、没有答成时为空",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "text": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "failed": {
+                    "description": "没有答成；原因清理或删除后仍然知道",
+                    "type": "boolean"
+                  },
+                  "error": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "missing": {
+                    "description": "为什么看不到回答：清理了、删除了",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "adopt": {
+                    "description": "能让这个用途以后就用它；没有答成、格式不对、内容删除了的不能",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "current": {
+                        "description": "现在用的就是一样的",
+                        "type": "boolean"
+                      },
+                      "saves": {
+                        "description": "没有一样的模型配置，会另存一套",
+                        "type": "boolean"
+                      },
+                      "to": {
+                        "description": "会发给哪个模型服务：名称（地址）",
+                        "type": "string"
+                      },
+                      "leaves_local": {
+                        "description": "现在内容只留在本机或本地网络，换了会发到云端",
+                        "type": "boolean"
+                      },
+                      "digest": {
+                        "description": "标识看到的这份，换的时候要带上",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "current",
+                      "saves",
+                      "to",
+                      "leaves_local",
+                      "digest"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "time",
+                  "changed",
+                  "ms",
+                  "input_tokens",
+                  "output_tokens",
+                  "failed"
+                ]
+              },
+              "trials": {
+                "description": "以前的试问，旧的在前",
+                "type": "array",
+                "items": {
+                  "description": "一个回答：原来的，或试问得到的。",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "description": "记录的编号；原来的回答是请求的编号",
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "time": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "config": {
+                      "description": "用的哪套模型配置（编号）。原来的回答没有记，内容删除后也没有",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "with": {
+                      "description": "那套配置当时的样子，参数是实际用的；配置以后可能改了或删了",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "title": {
+                          "description": "给人看的名称，如“快速”；空着就用模型的名字",
+                          "type": "string",
+                          "default": ""
+                        },
+                        "service": {
+                          "type": "string"
+                        },
+                        "model": {
+                          "description": "模型在模型服务里的名字",
+                          "type": "string"
+                        },
+                        "params": {
+                          "description": "发给模型的参数。没写的由模型服务决定。",
+                          "type": "object",
+                          "properties": {
+                            "effort": {
+                              "description": "思考强度，如 `none`、`low`、`high`；有哪些看模型",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "temperature": {
+                              "description": "0 到 2：越低越稳定，越高越多变",
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "format": "double"
+                            },
+                            "top_p": {
+                              "description": "0 到 1，一般不用动",
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "format": "double"
+                            },
+                            "other": {
+                              "description": "其他参数，原样发给模型服务",
+                              "type": "object",
+                              "additionalProperties": true
+                            }
+                          },
+                          "additionalProperties": false,
+                          "default": {}
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "service",
+                        "model"
+                      ]
+                    },
+                    "changed": {
+                      "description": "参数是临时改的，和那套配置不同",
+                      "type": "boolean"
+                    },
+                    "service": {
+                      "description": "发给了哪个模型服务（名称）；原来的回答没有记",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "model": {
+                      "description": "实际回答的模型；没有答成时是要用的那个",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "ms": {
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    },
+                    "input_tokens": {
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    },
+                    "output_tokens": {
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    },
+                    "cost": {
+                      "description": "不知道时为空",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "amount": {
+                          "type": "number",
+                          "format": "double"
+                        },
+                        "unit": {
+                          "description": "单位，如 `美元`",
+                          "type": "string"
+                        },
+                        "estimated": {
+                          "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                          "type": "boolean"
+                        },
+                        "partial": {
+                          "description": "只知道一部分，实际不止这些",
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "amount",
+                        "unit",
+                        "estimated"
+                      ]
+                    },
+                    "format": {
+                      "description": "回答符不符合要求的格式；没有要求格式、没有答成时为空",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "text": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "failed": {
+                      "description": "没有答成；原因清理或删除后仍然知道",
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "missing": {
+                      "description": "为什么看不到回答：清理了、删除了",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "adopt": {
+                      "description": "能让这个用途以后就用它；没有答成、格式不对、内容删除了的不能",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "current": {
+                          "description": "现在用的就是一样的",
+                          "type": "boolean"
+                        },
+                        "saves": {
+                          "description": "没有一样的模型配置，会另存一套",
+                          "type": "boolean"
+                        },
+                        "to": {
+                          "description": "会发给哪个模型服务：名称（地址）",
+                          "type": "string"
+                        },
+                        "leaves_local": {
+                          "description": "现在内容只留在本机或本地网络，换了会发到云端",
+                          "type": "boolean"
+                        },
+                        "digest": {
+                          "description": "标识看到的这份，换的时候要带上",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "current",
+                        "saves",
+                        "to",
+                        "leaves_local",
+                        "digest"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "time",
+                    "changed",
+                    "ms",
+                    "input_tokens",
+                    "output_tokens",
+                    "failed"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "request",
+              "run",
+              "app",
+              "turn_on",
+              "tokens",
+              "choices",
+              "original",
+              "trials"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "trial"
+          },
+          "data": {
+            "description": "一个回答：原来的，或试问得到的。",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "记录的编号；原来的回答是请求的编号",
+                "type": "integer",
+                "format": "int64"
+              },
+              "time": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "config": {
+                "description": "用的哪套模型配置（编号）。原来的回答没有记，内容删除后也没有",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "with": {
+                "description": "那套配置当时的样子，参数是实际用的；配置以后可能改了或删了",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "title": {
+                    "description": "给人看的名称，如“快速”；空着就用模型的名字",
+                    "type": "string",
+                    "default": ""
+                  },
+                  "service": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "description": "模型在模型服务里的名字",
+                    "type": "string"
+                  },
+                  "params": {
+                    "description": "发给模型的参数。没写的由模型服务决定。",
+                    "type": "object",
+                    "properties": {
+                      "effort": {
+                        "description": "思考强度，如 `none`、`low`、`high`；有哪些看模型",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "temperature": {
+                        "description": "0 到 2：越低越稳定，越高越多变",
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "format": "double"
+                      },
+                      "top_p": {
+                        "description": "0 到 1，一般不用动",
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "format": "double"
+                      },
+                      "other": {
+                        "description": "其他参数，原样发给模型服务",
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "additionalProperties": false,
+                    "default": {}
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "service",
+                  "model"
+                ]
+              },
+              "changed": {
+                "description": "参数是临时改的，和那套配置不同",
+                "type": "boolean"
+              },
+              "service": {
+                "description": "发给了哪个模型服务（名称）；原来的回答没有记",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "model": {
+                "description": "实际回答的模型；没有答成时是要用的那个",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "ms": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "input_tokens": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "output_tokens": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "cost": {
+                "description": "不知道时为空",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "amount": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "unit": {
+                    "description": "单位，如 `美元`",
+                    "type": "string"
+                  },
+                  "estimated": {
+                    "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                    "type": "boolean"
+                  },
+                  "partial": {
+                    "description": "只知道一部分，实际不止这些",
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "amount",
+                  "unit",
+                  "estimated"
+                ]
+              },
+              "format": {
+                "description": "回答符不符合要求的格式；没有要求格式、没有答成时为空",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "failed": {
+                "description": "没有答成；原因清理或删除后仍然知道",
+                "type": "boolean"
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "missing": {
+                "description": "为什么看不到回答：清理了、删除了",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "adopt": {
+                "description": "能让这个用途以后就用它；没有答成、格式不对、内容删除了的不能",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "current": {
+                    "description": "现在用的就是一样的",
+                    "type": "boolean"
+                  },
+                  "saves": {
+                    "description": "没有一样的模型配置，会另存一套",
+                    "type": "boolean"
+                  },
+                  "to": {
+                    "description": "会发给哪个模型服务：名称（地址）",
+                    "type": "string"
+                  },
+                  "leaves_local": {
+                    "description": "现在内容只留在本机或本地网络，换了会发到云端",
+                    "type": "boolean"
+                  },
+                  "digest": {
+                    "description": "标识看到的这份，换的时候要带上",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "current",
+                  "saves",
+                  "to",
+                  "leaves_local",
+                  "digest"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "time",
+              "changed",
+              "ms",
+              "input_tokens",
+              "output_tokens",
+              "failed"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "trials_cancelled"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "count"
             ]
           }
         },
@@ -12759,6 +13727,11 @@
                       "description": "崩溃后的核对结果",
                       "type": "string",
                       "const": "reconcile"
+                    },
+                    {
+                      "description": "用户拿一次问模型的输入，换模型或参数再问的结果；不属于那次运行做的事",
+                      "type": "string",
+                      "const": "trial"
                     },
                     {
                       "description": "有事件但没有启动运行，及其原因",

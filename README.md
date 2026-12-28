@@ -79,6 +79,8 @@ wl models limit <模型服务> --unit 人民币 --daily-cost 10   # 花费单位
 wl models price <模型服务> <模型> 1 2                 # 对方不报告花费时，用单价（每百万词元：输入、输出）估算
 wl models try <模型配置>                              # 真的问一句
 wl models use app:page-watch <模型配置>               # 给某个应用、用途、许愿（wish）、审批（approval）或解释应用（explain）单独选
+wl models compare <请求编号> <模型配置…>             # 换个模型试试：用同样的输入再问，和原来的回答比较
+wl models adopt <请求编号> <试问编号>                # 以后就用试过的这一套
 wl models                                            # 看用在哪里、花了多少
 ```
 

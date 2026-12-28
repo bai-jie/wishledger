@@ -442,3 +442,35 @@ fn earlier_answers_going_to_a_new_service_are_announced() {
     assert!(sent(&other).contains("它移动一个文件") && f.asked().len() == 1);
     assert_eq!(x.to, other.addr.to_string());
 }
+
+/// 只有界面、没有触发条件的应用：说清什么时候运行，照样能解释和接着问。
+#[test]
+fn an_app_with_its_own_page() {
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    let p: Package = serde_json::from_value(json!({
+        "manifest": serde_json::from_str::<Value>(include_str!("../../../../apps/todo/manifest.json")).unwrap(),
+        "sources": {"main": include_str!("../../../../apps/todo/main.ts")},
+    }))
+    .unwrap();
+    let id = p.manifest.id.clone();
+    e.install(p);
+    let i = info(&e, &id);
+    let names: Vec<_> = i.permissions.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["state"]);
+    assert!(!i.permissions[0].lines.is_empty());
+    f.says(
+        &json!({"summary": "记待办。", "sections": [{"title": "画出来", "text": "列出待办。", "lines": ["1-3"]}],
+            "permissions": [{"name": "state", "text": "记下待办", "lines": ["61"]}]})
+        .to_string(),
+    );
+    let x = explain(&e, &id, ExplainAsk::Overview).unwrap();
+    assert_eq!(x.status, ExplanationStatus::Done);
+    assert!(x.problems.is_empty(), "{:?}", x.problems);
+    let s = sent(&f);
+    assert!(s.contains("有自己的界面") && s.contains("InputError"));
+    assert!(!s.contains("什么时候运行："));
+    f.says(&json!({"summary": "不会。", "sections": []}).to_string());
+    let x = explain(&e, &id, question("它会不会删我的文件？", None)).unwrap();
+    assert_eq!(x.status, ExplanationStatus::Done);
+}
