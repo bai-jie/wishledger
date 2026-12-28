@@ -153,6 +153,9 @@ async function one(root, { id }) {
     const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled, w.stuck]);
     if (drawn === seen) return;
     seen = drawn;
+    // 出错的原因里说过为什么接不下去，就不再说一遍
+    const told = w.stuck && w.error?.includes(w.stuck);
+    const afresh = h("p", {}, h("a", { href: `#/wish${w.base ? `?app=${encodeURIComponent(w.base.app)}` : ""}` }, "重新许愿"));
     // 现在装着同名的，也不是它做的那个
     const here = w.result && !w.uninstalled;
     const review = here && (await run("permissions", { app: w.result.app }).catch(() => null));
@@ -170,9 +173,8 @@ async function one(root, { id }) {
         await draw();
       })],
       w.error && h("div", { class: "risk" }, h("strong", {}, "没有做成"), inlineOrBlock(w.error),
-        !w.stuck && h("p", {}, "再试一次不行的话，可以", h("a", { href: "#/resources" }, "换一个模型"), "。")),
-      w.stuck && h("div", { class: "risk" }, h("strong", {}, "接不下去了"), !w.error?.includes(w.stuck) && h("p", {}, u(w.stuck)),
-        h("p", {}, h("a", { href: `#/wish${w.base ? `?app=${encodeURIComponent(w.base.app)}` : ""}` }, "重新许愿"))),
+        told ? afresh : !w.stuck && h("p", {}, "再试一次不行的话，可以", h("a", { href: "#/resources" }, "换一个模型"), "。")),
+      w.stuck && !told && h("div", { class: "risk" }, h("strong", {}, "接不下去了"), h("p", {}, u(w.stuck)), afresh),
       again(w),
       w.result && result(w, review, made),
       calls(w),
