@@ -11,7 +11,7 @@ use crate::{
 const DAY: i64 = 86_400_000;
 
 /// 会问模型的应用；预演时不问。
-fn asker(id: &str, content: &str) -> Package {
+pub fn asker(id: &str, content: &str) -> Package {
     package(
         id,
         1,

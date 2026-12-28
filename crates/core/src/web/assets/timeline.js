@@ -6,6 +6,7 @@ import {
 } from "/dom.js";
 import { skipped } from "/apps.js";
 import { deleteContents, ERASED } from "/contents.js";
+import { trying } from "/trial.js";
 import { asked, basis, capability, flags, money, operationStatus, status, tag, time } from "/words.js";
 
 const kinds = { plan: "执行计划", undo: "撤销" };
@@ -185,7 +186,7 @@ function operation(o, e, undo, erase) {
         o.app_id !== e.app_id && u(o.app_id, "id")),
       h("p", { class: "erased" }, ERASED),
       h("dl", { class: "facts" }, o.basis && fact("依据", basis(o.basis)),
-        o.asked.map((a) => fact("询问", asked(a))), used(o)));
+        o.asked.map((a) => fact("询问", asked(a))), used(o), o.trials > 0 && fact("换模型试过", `${o.trials} 次`)));
   }
   const command = o.capability === "cmd.run" && typeof o.args?.command === "string" && o.args.command;
   return h("li", {},
@@ -200,6 +201,7 @@ function operation(o, e, undo, erase) {
       r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
       r.stopped && fact("被中止", u(r.stopped))),
     question(o),
+    o.capability === "llm.ask" && o.status !== "in_progress" && trying(o),
     changes(r),
     typeof r.diff === "string" && r.diff && h("details", { open: r.diff.length < 4000 }, h("summary", {}, "改动内容"), block(r.diff, { diff: true, max: 200 })),
     [["stdout", "标准输出"], ["stderr", "标准错误"]].map(([k, name]) => typeof r[k] === "string" && r[k]
@@ -209,7 +211,7 @@ function operation(o, e, undo, erase) {
     o.omitted?.length > 0 && h("p", { class: "hint" }, "太大，没有显示：", parts(o.omitted), "。导出的历史里有。"),
     o.undoable && e.undoable > 1 && action("只撤销这一项", undo({ request: o.request_id }, 1), { class: "link" }, "正在撤销…"),
     !e.in_progress && action("只删除这一项的内容…", erase({ request: o.request_id }, "删除这一项的内容？",
-      "这次运行的日志、应用说的话和别的请求里可能还有同样的内容；要一起删就删除整次运行的。"),
+      `${o.trials > 0 ? "换模型试过的回答也一起删。" : ""}这次运行的日志、应用说的话和别的请求里可能还有同样的内容；要一起删就删除整次运行的。`),
     { class: "link" }, "正在看有哪些内容…"));
 }
 

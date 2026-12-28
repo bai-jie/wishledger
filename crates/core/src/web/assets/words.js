@@ -21,6 +21,11 @@ export const money = (c, mark = "估算") => [
   // 只知道一部分：实际不止这些
   c.partial ? `至少 ${Number(c.amount.toPrecision(2))} ` : c.amount > 0 && c.amount < 0.001 ? "不到 0.001 " : `约 ${Number(c.amount.toFixed(3))} `,
   u(c.unit), c.estimated && `（${mark}）`];
+/** 用来比较的花费：留两位有效数字，便宜的模型也比得出差别。 */
+export const exactMoney = (c) => {
+  const digits = c.amount > 0 ? Math.min(Math.max(1 - Math.floor(Math.log10(c.amount)), 0), 12) : 0;
+  return [c.partial ? "至少 " : c.amount > 0 && "约 ", c.amount.toFixed(digits), " ", u(c.unit), c.estimated && "（估算）"];
+};
 /** 几次的总数，每种单位一项：不同单位不能相加。 */
 export const total = (costs) => costs.map((c, i) => [i > 0 && "、", money(c, "含估算")]);
 

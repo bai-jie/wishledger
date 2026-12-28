@@ -121,6 +121,7 @@ impl System {
         let fail = |e: rusqlite::Error| OpenError::Other(format!("打不开账本：{e}"));
         let core = Core::new(options, id).map_err(fail)?;
         core.recover().map_err(fail)?;
+        core.settle_calls().map_err(fail)?;
         Ok(Self {
             core,
             lock,
@@ -344,6 +345,19 @@ impl System {
                 Response::ModelList(list.to_vec())
             }
             Command::TryModel { config } => Response::ModelTried(c.try_model(&config)?),
+            Command::TrialInfo { request } => Response::TrialInfo(Box::new(c.trial_info(request)?)),
+            Command::RunTrial {
+                request,
+                config,
+                params,
+                digest,
+            } => Response::Trial(Box::new(c.run_trial(request, &config, params, &digest)?)),
+            Command::UseTrial { trial, digest } => {
+                Response::TrialInfo(Box::new(c.use_trial(trial, &digest)?))
+            }
+            Command::CancelTrials { request } => Response::TrialsCancelled {
+                count: c.cancel_trials(request),
+            },
             Command::Secrets {} => Response::Secrets(c.list_secrets()?),
             Command::SetSecret {
                 id,
@@ -1072,14 +1086,13 @@ impl Core {
             fix: true,
             timeout: Duration::from_secs(60),
         };
-        let start = std::time::Instant::now();
         let r = self
             .ask_model(&model, &q, &|| self.closing_reason())
             .map_err(|e| not_ready(e.error.message))?;
         Ok(ModelTried {
             answer: clip(&r.text, 500),
             model: r.model,
-            ms: start.elapsed().as_millis() as u64,
+            ms: r.ms,
             cost: r.cost,
         })
     }

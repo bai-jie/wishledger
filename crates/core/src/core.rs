@@ -24,6 +24,7 @@ use crate::{
     locks::ActorLocks,
     manifest::{Config, Manifest, Package, Permissions, Provided},
     os_sandbox,
+    types::RequestResult,
 };
 
 /// 各种上限。
@@ -62,6 +63,8 @@ pub struct Limits {
     pub ask_llm_time: Duration,
     /// 应用问模型：等一次最多多久
     pub model_call_time: Duration,
+    /// 正在问的占着花费上限时，最多等它们多久；算在这次提问的等待时间里，也不超过它的一半
+    pub model_queue_time: Duration,
     /// 一次运行里等模型一共最多多久；不算在 `run_time` 里
     pub model_run_time: Duration,
     /// 许愿：用户说一次话，最多让 LLM 写几次（第一次加改错）
@@ -106,6 +109,7 @@ impl Default for Limits {
             ask_user_time: Duration::from_secs(300),
             ask_llm_time: Duration::from_secs(60),
             model_call_time: Duration::from_secs(180),
+            model_queue_time: Duration::from_secs(30),
             model_run_time: Duration::from_secs(600),
             wish_calls: 4,
             wish_call_time: Duration::from_secs(300),
@@ -238,10 +242,14 @@ pub struct Core {
     pub(crate) explaining: crate::explain::Running,
     /// 正在执行的用户命令（记录编号）：结果还没写进账本，删除内容时要绕开
     pub(crate) commands: Mutex<BTreeSet<i64>>,
+    /// 正在进行的试问
+    pub(crate) trials: Mutex<Vec<crate::trial::Running>>,
+    /// 换用试过的一套，一次一个
+    pub(crate) adopting: Mutex<()>,
     /// 改 secrets.json 时一次一个
     pub(crate) secrets: Mutex<()>,
     /// 各模型服务的模型列表，和取来的时间
-    pub(crate) model_lists: Mutex<HashMap<String, (i64, ModelList)>>,
+    pub(crate) model_lists: Mutex<HashMap<String, (i64, RequestResult<ModelList>)>>,
     next_chain: AtomicU64,
     /// 正在后台进行的运行数
     pub(crate) busy: Mutex<usize>,
@@ -336,6 +344,8 @@ impl Core {
             wishes: Default::default(),
             explaining: Default::default(),
             commands: Mutex::default(),
+            trials: Mutex::default(),
+            adopting: Mutex::default(),
             secrets: Mutex::new(()),
             model_lists: Mutex::default(),
             options,

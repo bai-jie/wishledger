@@ -23,7 +23,7 @@ use crate::{
 /// 记录格式的版本，也是整个数据库的（`user_version`）。改了任何一种存下来的格式就加 1；
 /// 目前没有需要保留的旧数据，所以只认这一版，其他的拒绝打开，不写转换。
 /// TODO：有真用户之前，要改成升级旧数据，见 `README.md` 开头的 TODO。
-pub const FORMAT_VERSION: u32 = 5;
+pub const FORMAT_VERSION: u32 = 6;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -41,6 +41,8 @@ pub enum RecordType {
     Reply,
     /// 崩溃后的核对结果
     Reconcile,
+    /// 用户拿一次问模型的输入，换模型或参数再问的结果；不属于那次运行做的事
+    Trial,
     RunStart,
     RunEnd,
     /// 有事件但没有启动运行，及其原因
@@ -205,7 +207,9 @@ CREATE TABLE IF NOT EXISTS model_calls(
   time INTEGER NOT NULL, use TEXT NOT NULL, service TEXT NOT NULL, config TEXT NOT NULL, model TEXT NOT NULL,
   input INTEGER NOT NULL, output INTEGER NOT NULL, cost REAL, unit TEXT NOT NULL,
   estimated INTEGER NOT NULL, partial INTEGER NOT NULL,
-  ms INTEGER NOT NULL, failed INTEGER NOT NULL);
+  ms INTEGER NOT NULL, failed INTEGER NOT NULL,
+  -- 正在问，和估算它要花多少
+  running INTEGER NOT NULL DEFAULT 0, expected REAL NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS model_calls_time ON model_calls(time);
 CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_workdirs(path TEXT PRIMARY KEY);
@@ -760,11 +764,13 @@ impl Store {
     }
 
     /// 用户手动删除某个时间之前的历史（“只追加”的例外）。
-    /// 跨越这个时间点的运行整个保留。
+    /// 跨越这个时间点的运行整个保留。试问可以在运行结束很久以后，它跟着那次运行走，
+    /// 不影响从哪里分开。
     pub fn delete_history(&self, now: i64, before: i64, parent: i64) -> DbResult<usize> {
         self.tx(|tx| {
             let cut: Option<i64> = tx.query_row(
-                "SELECT MIN(MIN(COALESCE(run_id, id), id)) FROM records WHERE time >= ?1",
+                "SELECT MIN(MIN(COALESCE(run_id, id), id)) FROM records
+                 WHERE time >= ?1 AND type <> 'trial'",
                 [before],
                 |r| r.get(0),
             )?;
@@ -779,8 +785,13 @@ impl Store {
             let plans = waiting_plans(tx, now)?;
             tx.execute("INSERT INTO flags(name) VALUES('deleting_history')", [])?;
             let n = tx.execute(
-                "DELETE FROM records WHERE id < ?1 AND time < ?2",
+                "DELETE FROM records WHERE id < ?1 AND time < ?2 AND type <> 'trial'",
                 params![cut, before],
+            )?;
+            let n = n + tx.execute(
+                "DELETE FROM records WHERE type = 'trial' AND NOT EXISTS(
+                   SELECT 1 FROM records q WHERE q.id = records.request_id)",
+                [],
             )?;
             tx.execute("DELETE FROM flags", [])?;
             tx.execute(

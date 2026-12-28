@@ -414,6 +414,13 @@ fn question(o: &Operation) -> String {
     if let Some(s) = o.reply.as_ref().and_then(|r| r["text"].as_str()) {
         let _ = write!(out, "\n        回答：{}", block(s));
     }
+    if o.trials > 0 {
+        let _ = write!(
+            out,
+            "\n        换模型试过 {} 次（wishledger models compare {} 查看）",
+            o.trials, o.request_id
+        );
+    }
     out
 }
 
@@ -900,6 +907,9 @@ pub fn response(r: &Response) -> String {
         }),
         Response::ModelList(l) => lines(l, models::listed, "没有符合的模型"),
         Response::ModelTried(t) => clean(&models::tried(t)),
+        Response::TrialInfo(i) => clean(&models::trials(i)),
+        Response::Trial(t) => clean(&models::answer(t, false)),
+        Response::TrialsCancelled { count } => format!("停了 {count} 个"),
         Response::Secrets(s) => lines(s, secret, "密钥库是空的"),
         Response::Secret(s) => secret(s),
         Response::Approvals(a) => lines(a, approval, "没有等你批准的请求"),

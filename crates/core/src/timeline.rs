@@ -64,6 +64,9 @@ pub struct Operation {
     /// 参数、回复等内容已由用户删除
     #[serde(default)]
     pub erased: bool,
+    /// 用它的输入试问过几次
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub trials: usize,
     /// 可以撤销，且还没撤销
     pub undoable: bool,
     /// 由哪个请求撤销了
@@ -159,6 +162,10 @@ pub struct RunDetail {
     /// 含它请求其他应用引起的操作
     pub operations: Vec<Operation>,
     pub logs: Option<String>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -587,6 +594,7 @@ impl Core {
                     input_recorded: (b["capability"] == "llm.ask")
                         .then(|| b["input_recorded"] == true),
                     erased,
+                    trials: 0,
                     undoable: false,
                     undone_by: None,
                     undo_of: b["undo_of"].as_i64(),
@@ -618,6 +626,7 @@ impl Core {
                 o.asked = serde_json::from_value(asked).unwrap_or_default();
             }
             RecordType::Start => o.start = Some(r.id),
+            RecordType::Trial => o.trials += 1,
             RecordType::Reply => {
                 let error = b["reply"].get("error").map(|e| {
                     let m = self.store.resolve(&r, "/reply/error/message");
