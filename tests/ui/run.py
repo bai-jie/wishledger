@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""界面的端到端测试：在临时目录里真的运行常驻进程，用 Docker 里的 Chromium 走一遍。
+"""界面的端到端测试：在临时目录里真的运行常驻进程，用 Docker 里的浏览器走一遍。
 
 用法：cargo build && python3 tests/ui/run.py [输出目录]
 镜像要有 node、chromium 和 /tools/node_modules/puppeteer-core，用 UI_IMAGE 指定。
+UI_BROWSER=webkit 或 firefox 换别的浏览器，要另一个镜像，做法见 browsers.Containerfile。
 输出目录要是空的或不存在；截图在它的 shots/ 里。UI_FAST=1 跳过要等五分钟的过期测试。
 容器只看得到输出目录里的 box/；要在本机做的事（运行命令行、停掉常驻进程等）由这个脚本代做，
 两边经标准输入输出各写一行 JSON。
@@ -12,7 +13,8 @@ import http.server, json, os, pathlib, shutil, signal, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BIN = ROOT / "target/debug/wishledger"
-IMAGE = os.environ.get("UI_IMAGE", "filestore-ui-check:latest")
+BROWSER = os.environ.get("UI_BROWSER") or "chromium"
+IMAGE = os.environ.get("UI_IMAGE") or ("filestore-ui-check:latest" if BROWSER == "chromium" else "wishledger-ui-browsers:latest")
 OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="wishledger-ui-")).resolve()
 HOME, DATA, BOX = OUT / "home", OUT / "data", OUT / "box"
 DOWNLOADS = HOME / "Downloads"
@@ -480,14 +482,15 @@ def main():
     for f in ["旅行.jpg", "setup.dmg", "notes.txt"]:
         old(DOWNLOADS / f)
     (OUT / "llm.py").write_text(LLM)
-    shutil.copy(ROOT / "tests/ui/e2e.mjs", BOX)
+    for f in ["e2e.mjs", "browsers.mjs"]:
+        shutil.copy(ROOT / "tests/ui" / f, BOX)
     host = Host()
     name = f"wishledger-ui-{os.getpid()}"
     try:
         host.serve()
         box = subprocess.Popen(
             ["docker", "run", "--rm", "-i", "--init", "--name", name, "--network", "host", "-u", f"{os.getuid()}:{os.getgid()}",
-             "-e", "HOME=/tmp", "-e", f"UI_FAST={os.environ.get('UI_FAST', '')}",
+             "-e", "HOME=/tmp", "-e", f"UI_FAST={os.environ.get('UI_FAST', '')}", "-e", f"UI_BROWSER={BROWSER}",
              "-v", f"{BOX}:/box", "-w", "/box", IMAGE, "node", "/box/e2e.mjs"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         for line in box.stdout:

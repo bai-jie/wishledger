@@ -91,9 +91,9 @@ export async function one(root, { id }) {
       return;
     }
     // 正在填设置或等结果时不重画
-    const busy = root.querySelector("button:disabled:not([data-arming]), form[data-changed]");
+    const busy = () => root.querySelector("button:disabled:not([data-arming]), form[data-changed]");
     const now = JSON.stringify(info);
-    if (force !== true && (now === seen || busy)) return;
+    if (force !== true && (now === seen || busy())) return;
     seen = now;
     const [review, settings, versions, secrets, models] = [
       await run("permissions", { app: id }),
@@ -102,11 +102,16 @@ export async function one(root, { id }) {
       await run("secrets"),
       await run("models"),
     ];
+    const look = info.next_step === "agree_and_enable" && await drawn(id);
+    // 取数据、画界面时可能开始填了
+    if (force !== true && busy()) {
+      seen = undefined;
+      return;
+    }
     // 设置里能选的密钥
     for (const s of settings) {
       if (s.spec.type === "secret") s.choices = secrets.filter((x) => x.send_to === s.spec.send_to);
     }
-    const look = info.next_step === "agree_and_enable" && await drawn(id);
     const redraw = () => draw(true);
     const ready = info.status !== "not_enabled_yet";
     fill(root,

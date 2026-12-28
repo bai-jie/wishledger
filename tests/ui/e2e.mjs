@@ -1,10 +1,9 @@
 // 在容器里运行，由 run.py 启动。每一步都像用户那样点和输入。
 import assert from "node:assert/strict";
 import http from "node:http";
-import { createRequire } from "node:module";
 import readline from "node:readline";
+import { NAME, launch } from "./browsers.mjs";
 
-const puppeteer = createRequire("/tools/")("puppeteer-core");
 const FAST = !!process.env.UI_FAST;
 const KEY = "sk-ui-test-0123456789";
 
@@ -25,19 +24,21 @@ const cli = async (...args) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const browser = await puppeteer.launch({ executablePath: "/usr/bin/chromium", timeout: 120_000, args: ["--no-sandbox", "--disable-gpu"] });
+const browser = await launch();
 const context = await browser.createBrowserContext();
 const page = await context.newPage();
 await page.setViewport({ width: 1200, height: 860 });
 
 const errors = [];
 let expectErrors = true; // 前两步故意不登录
+// 只在 WebKit 上有、没有影响的：图表按新的宽度重画后下一帧再通知；Playwright 截图时加样式、碰 SharedArrayBuffer
+const HARMLESS = NAME === "webkit" ? /ResizeObserver loop completed|Refused to apply a stylesheet|SharedArrayBuffer is unavailable/ : /^$/;
 function watch(p) {
-  p.on("pageerror", (e) => errors.push(`页面出错：${e.message}`));
+  p.on("pageerror", (e) => { if (!HARMLESS.test(e.message)) errors.push(`页面出错：${e.message}\n${e.stack}`); });
   p.on("dialog", (d) => { errors.push(`弹窗：${d.message()}`); d.dismiss(); });
   p.on("console", (m) => {
     // 连不上时浏览器自己会报
-    if (["error", "warn"].includes(m.type()) && !(expectErrors && /Failed to load resource/.test(m.text()))) errors.push(`控制台：${m.text()}`);
+    if (!HARMLESS.test(m.text()) && ["error", "warn"].includes(m.type()) && !(expectErrors && /Failed to load resource/.test(m.text()))) errors.push(`控制台：${m.text()}`);
   });
   p.on("request", (r) => {
     if (!/^(http:\/\/127\.0\.0\.1:|blob:|data:|about:)/.test(r.url())) errors.push(`请求了外部地址：${r.url()}`);
@@ -195,6 +196,33 @@ async function fixing() {
   await until("提醒先写", async () => (await page.evaluate(() => document.body.innerText)).includes("先写下哪里不对"));
 }
 
+/** 有变化、正在取数据时用户开始填设置：取完了也不能重画，不然填的就没了。 */
+async function typingWhileFetching() {
+  await page.evaluate(() => {
+    const real = window.fetch;
+    const open = new Promise((ok) => { window.letGo = ok; });
+    window.fetch = async (path, o) => {
+      const r = await real(path, o);
+      if (o?.body?.includes('"permissions"')) {
+        window.asking = true;
+        await open;
+      }
+      if (o?.body?.includes('"models"') && window.asking) window.fetched = true;
+      return r;
+    };
+    window.putBack = () => { window.fetch = real; };
+  });
+  await cli("settings", "notes-digest", "days=14");
+  await until("正在取数据", () => page.evaluate(() => window.asking));
+  await click("先改设置");
+  await type("input[name=days]", "5");
+  await page.evaluate(() => window.letGo());
+  await until("取完了", () => page.evaluate(() => window.fetched));
+  await sleep(300);
+  assert.equal(await page.$eval("input[name=days]", (e) => e.checkVisibility() && e.value), "5", "取完数据不能把正在填的冲掉");
+  await page.evaluate(() => window.putBack());
+}
+
 async function flow() {
   step("没有口令打不开");
   const url = await host.url();
@@ -221,6 +249,8 @@ async function flow() {
 
   step("恶意网页：同一台电脑的另一个端口");
   await evilSite(origin);
+  step("就算混进了脚本：发不出去，也写不进页面");
+  await lockedDown(origin);
 
   step("样例 A：安装 → 权限 → 预演 → 启用");
   await click("安装", ".samples li:first-child");
@@ -265,8 +295,9 @@ async function flow() {
   await go("#/apps");
   await click("安装", ".samples");
   await see("保存，下一步");
+  await page.$eval("input[name=url]", (e) => { e.dataset.before = "yes"; });
   await click("保存，下一步");
-  await sleep(500);
+  await until("存完重画了", () => page.$("input[name=url]:not([data-before])"));
   await type("input[name=url]", "http://example.com/");
   await click("保存，下一步");
   await see("https");
@@ -324,11 +355,17 @@ async function flow() {
   await shot("读文件的权限", { only: ["", "-手机"] });
   // 选好的文件夹不在了（像拔掉外接盘）：没动它就不交，别的设置照样能存
   await host.unplug();
-  await click("先改设置");
-  await type("input[name=days]", "30");
+  // 刚存过，页面可能正好重画，展开的又收起来；填了字以后就不会再重画
+  await until("填好天数", async () => {
+    const shown = () => page.$eval("input[name=days]", (e) => e.checkVisibility() && e.value).catch(() => false);
+    if (!(await shown())) await click("先改设置");
+    await type("input[name=days]", "30");
+    return (await shown()) === "30";
+  });
   await click("保存设置");
   await until("存好了", async () => JSON.parse(await cli("--json", "settings", "notes-digest")).data.find((s) => s.key === "days").value === "30");
   await host.unplug(true);
+  await typingWhileFetching();
   // 换成了指向别处的：说明原因，重新选才行
   await host.move_notes();
   await go("#/apps");
@@ -574,6 +611,7 @@ async function flow() {
 
   step("断开：常驻进程退出，重新打开");
   await host.agents_leave();
+  await go("#/wish"); // 这一页有变化时要重新取数据
   await host.terminate();
   await until("断开提示", () => page.$("#offline"), 20000);
   await host.serve();
@@ -910,8 +948,9 @@ async function trickyUi() {
   const p2 = await context.newPage();
   watch(p2);
   await open(p2);
-  await enable(p2, "tricky");
+  // Chromium 在后台时不取，回到前面才取；Playwright 的页面一直算在前面，马上就取
   const news = page.waitForResponse((r) => r.request().postData()?.includes("app_view"));
+  await enable(p2, "tricky");
   await page.bringToFront();
   await news;
   await sleep(500);
@@ -1102,7 +1141,7 @@ async function resources() {
   await page.click(`a[aria-label="改给想法分类用的模型和参数"]`);
   await see("改了会一起变");
   assert.equal(await page.$eval("select[name=scope]", (e) => e.value), "app:asker/sort");
-  await see("由模型服务决定");
+  await until("现在没有指定", () => page.$eval("select[name=effort]", (e) => e.textContent.includes("由模型服务决定")));
   await page.select("select[name=effort]", "none");
   await shot("模型-改共用的", { only: ["", "-手机"] });
   await click("保存");
@@ -1479,7 +1518,9 @@ async function oddThinking() {
     any.done();
     return out;
   });
-  assert.ok(r.spaces.ms < 700 && r.repeated.ms < 700 && r.long.ms < 700, `太慢：${JSON.stringify(r)}`);
+  // WebKit 画带标记的长串空格特别慢，见 status.md
+  const limit = NAME === "webkit" ? 20_000 : 700;
+  assert.ok(r.spaces.ms < limit && r.repeated.ms < limit && r.long.ms < limit, `太慢：${JSON.stringify(r)}`);
   assert.deepEqual([r.spaces.same, r.spaces.marked], [true, 1], JSON.stringify(r));
   assert.deepEqual([r.repeated.same, r.repeated.kept], [true, true], JSON.stringify(r));
   assert.deepEqual([r.long.bad, r.long.lost], [0, 0], JSON.stringify(r));
@@ -1721,7 +1762,7 @@ async function changedWhileReading() {
   page.off("request", intercept);
   await page.setRequestInterception(false);
   // 只会有故意弄坏的那些
-  for (const e of errors.splice(before)) assert.match(e, /Failed to load resource|界面出错|JSHandle@error/);
+  for (const e of errors.splice(before)) assert.match(e, /Failed to load resource|界面出错|JSHandle@error|控制台：Error$/);
   await cli("models", "remove", config);
   await cli("models", "remove-service", service);
 }
@@ -1780,6 +1821,48 @@ async function evilSite(origin) {
   const stolen = await fetch(`${origin}/api/command`, { method: "POST", body: '{"command":"apps"}', headers: { "Content-Type": "application/json", Origin: origin, Cookie: cookie ?? "" } });
   assert.equal(stolen.status, 401);
   console.log(`          另一个端口${cookie ? "收到了 cookie" : "没有收到 cookie"}，没有令牌仍被拒绝`);
+  await p.close();
+  server.close();
+}
+
+/** 页面自己的限制（http.rs 的 CSP）在每种浏览器上都要真的起作用。 */
+async function lockedDown(origin) {
+  let received = 0;
+  const server = http.createServer((q, r) => {
+    received++;
+    r.setHeader("Access-Control-Allow-Origin", "*").end("x");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const p = await context.newPage(); // 故意违反，会有很多报错，不用 watch
+  await p.goto(`${origin}/`);
+  await p.waitForSelector("#main *");
+  const outside = `http://127.0.0.1:${server.address().port}/x`;
+  const allowed = await p.evaluate(async (outside) => {
+    const make = (tag, props) => Object.assign(document.createElement(tag), props);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const ways = {
+      请求: () => fetch(outside),
+      图片: () => new Promise((ok, no) => document.body.append(make("img", { src: outside, onerror: no, onload: ok }))),
+      连接: () => new Promise((ok, no) => Object.assign(new WebSocket(outside.replace("http", "ws")), { onopen: ok, onerror: no })),
+      写标签: () => { document.createElement("div").innerHTML = "<b>x</b>"; },
+      执行文字: () => (0, eval)("1"),
+      内联脚本: async () => { document.head.append(make("script", { textContent: "window.ran = 1" })); if (!window.ran) throw new Error(); },
+      内联样式: async () => { document.head.append(make("style", { textContent: "body { opacity: .5 }" })); if (getComputedStyle(document.body).opacity !== "0.5") throw new Error(); },
+    };
+    const out = [];
+    for (const [name, f] of Object.entries(ways)) {
+      try { await Promise.race([f(), wait(3000).then(() => { throw new Error(); })]); out.push(name); } catch { /* 拦住了 */ }
+    }
+    // 这些拦没拦住要看对方有没有收到；有的浏览器会抛错
+    const form = make("form", { action: outside, method: "post", target: "elsewhere" });
+    document.body.append(form, make("iframe", { name: "elsewhere" }));
+    for (const f of [() => navigator.sendBeacon(outside, "x"), () => document.body.append(make("iframe", { src: outside })), () => form.submit()]) {
+      try { f(); } catch { /* 拦住了 */ }
+    }
+    await wait(1000);
+    return out;
+  }, outside);
+  assert.deepEqual([allowed, received], [[], 0]);
   await p.close();
   server.close();
 }
