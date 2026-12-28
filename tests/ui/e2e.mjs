@@ -678,6 +678,30 @@ async function resources() {
   await remove(secret.title);
 }
 
+/** 换个模型试试：同样的输入，两套一起问，看中的一步换上。 */
+async function trying() {
+  const first = ".operations li:first-child";
+  await click("换个模型试试", first);
+  await see("只作比较");
+  await page.waitForSelector("select[name=trial-config]");
+  await click("再加一套", first);
+  await until("两套", async () => (await page.$$("select[name=trial-config]")).length === 2);
+  await click("临时改参数", `${first} .trial-choice:last-child`, false);
+  await until("思考强度的选择", () => page.$(`${first} .trial-choice:last-child select[name=trial-effort]`));
+  await page.select(`${first} .trial-choice:last-child select[name=trial-effort]`, "none");
+  await shot("时间线-换个模型试试", { only: ["", "-手机"] });
+  await click("发出去试试", first);
+  await see("强度 none");
+  await see("都有结果了");
+  assert.equal((await page.$$(`${first} .answer`)).length, 3);
+  await shot("时间线-比较回答", { only: ["", "-手机", "-深色"] });
+  const use = async () => JSON.parse(await cli("--json", "models")).data.uses.find((x) => x.key === "app:asker/sort").config;
+  const before = await use();
+  await click("以后就用它", `${first} .answer:nth-child(2)`);
+  await until("换上了", async () => (await use()) !== before);
+  await cli("models", "use", "app:asker/sort");
+}
+
 /** 默认不记发给模型的；打开后看得到，再删掉。 */
 async function modelInput() {
   await go("#/app/asker");
@@ -693,6 +717,7 @@ async function modelInput() {
   await see("发给模型的内容");
   await see("买牛奶");
   await shot("时间线-问模型");
+  await trying();
   await click("只删除这一项的内容…", ".operations li:first-child");
   await until("对话框", () => page.$("dialog[open]"));
   assert.ok((await page.$eval("dialog", (e) => e.innerText)).includes("会删除 1 个请求"));

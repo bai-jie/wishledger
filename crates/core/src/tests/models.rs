@@ -753,7 +753,7 @@ fn cost(amount: f64, unit: &str, estimated: bool) -> Cost {
     }
 }
 
-fn set_price(service: &str, model: &str, price: Option<(f64, f64)>) -> Command {
+pub fn set_price(service: &str, model: &str, price: Option<(f64, f64)>) -> Command {
     Command::SetModelPrice {
         service: service.into(),
         model: model.into(),

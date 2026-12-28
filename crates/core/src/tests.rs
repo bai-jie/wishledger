@@ -36,6 +36,8 @@ mod hardening;
 mod models;
 /// 密钥库和带密钥的请求。
 mod secrets;
+/// 试问：换个模型或参数，用同样的输入再问一次。
+mod trials;
 /// 许愿和类型检查。
 mod wish;
 /// 命令写回途中崩溃。

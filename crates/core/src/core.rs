@@ -227,6 +227,8 @@ pub struct Core {
     pub(crate) wishes: crate::wish::Running,
     /// 正在执行的用户命令（记录编号）：结果还没写进账本，删除内容时要绕开
     pub(crate) commands: Mutex<BTreeSet<i64>>,
+    /// 正在进行的试问
+    pub(crate) trials: Mutex<Vec<crate::trial::Running>>,
     /// 改 secrets.json 时一次一个
     pub(crate) secrets: Mutex<()>,
     /// 各模型服务的模型列表，和取来的时间
@@ -324,6 +326,7 @@ impl Core {
             sessions: Sessions::default(),
             wishes: Default::default(),
             commands: Mutex::default(),
+            trials: Mutex::default(),
             secrets: Mutex::new(()),
             model_lists: Mutex::default(),
             options,

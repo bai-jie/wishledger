@@ -247,6 +247,19 @@ impl World {
             assert_eq!((o.capability.as_str(), o.status), (*c, *status), "{o:?}");
         }
         assert_eq!(d.operations.len(), all.len() + 1);
+        // 试问：回答和出错信息里也有内容
+        let asked = (d.operations.iter()).find(|o| o.capability == "llm.ask");
+        f.says(&mark("req-trial"));
+        f.says(&big("req-trial-big"));
+        f.raw(500, json!({"error": {"message": mark("req-trial-error")}}));
+        let config = super::models::info(&self.e).configs[0].id.clone();
+        for _ in 0..3 {
+            self.e.run(Command::RunTrial {
+                request: asked.unwrap().request_id,
+                config: config.clone(),
+                params: None,
+            });
+        }
         // 撤销，再撤销一次：出错信息里有路径
         let moved = d
             .operations
@@ -350,7 +363,7 @@ impl World {
             text: mark("wish-reply"),
         });
         e.sys().wait_idle();
-        assert_eq!(f.asked().len(), 4);
+        assert_eq!(f.asked().len(), 7);
         // 已经结束的不能再答复：命令里的话也算
         let r = Command::ReplyWish {
             wish: w.id,
@@ -438,7 +451,14 @@ impl World {
                 panic!()
             };
             for run in t.iter().filter_map(|t| t.run_id) {
-                show(Command::Run { run });
+                let Response::Run(d) = show(Command::Run { run }) else {
+                    panic!()
+                };
+                for o in d.operations.iter().filter(|o| o.trials > 0) {
+                    show(Command::TrialInfo {
+                        request: o.request_id,
+                    });
+                }
             }
         }
         if let Response::Wishes(all) = show(Command::Wishes { limit: 500 }) {
@@ -516,6 +536,9 @@ fn nothing_is_left_after_deleting_everything() {
         "req-page-big",
         "req-answer",
         "req-answer-big",
+        "req-trial",
+        "req-trial-big",
+        "req-trial-error",
         "req-plan",
         "req-plan-big",
         "req-asked",

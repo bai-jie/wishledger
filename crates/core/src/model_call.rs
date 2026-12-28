@@ -78,6 +78,9 @@ pub struct Answered {
     pub conversation: Option<String>,
 }
 
+/// 按格式回答不了时，出错信息的开头。
+pub const BAD_FORMAT: &str = "模型没有按要求的格式回答";
+
 const MAX_BODY: u64 = 16 << 20;
 const MAX_LISTED: usize = 3000;
 const LIST_TIME: Duration = Duration::from_secs(15);
@@ -395,7 +398,7 @@ fn converse(
             },
         };
         if fixed {
-            let m = format!("模型没有按要求的格式回答：{problem}");
+            let m = format!("{BAD_FORMAT}：{problem}");
             return Err(fail(ErrorCode::Failed, m));
         }
         fixed = true;

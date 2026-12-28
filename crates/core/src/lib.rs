@@ -33,6 +33,7 @@ pub mod server;
 pub mod system;
 pub mod text;
 pub mod timeline;
+pub mod trial;
 pub mod types;
 mod typescript;
 pub mod web;

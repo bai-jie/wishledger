@@ -339,6 +339,15 @@ impl System {
                 Response::ModelList(list.to_vec())
             }
             Command::TryModel { config } => Response::ModelTried(c.try_model(&config)?),
+            Command::TrialInfo { request } => Response::TrialInfo(Box::new(c.trial_info(request)?)),
+            Command::RunTrial {
+                request,
+                config,
+                params,
+            } => Response::Trial(Box::new(c.run_trial(request, &config, params)?)),
+            Command::CancelTrials { request } => Response::TrialsCancelled {
+                count: c.cancel_trials(request),
+            },
             Command::Secrets {} => Response::Secrets(c.list_secrets()?),
             Command::SetSecret {
                 id,

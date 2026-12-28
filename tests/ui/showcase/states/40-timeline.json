@@ -41,6 +41,23 @@
       }, "undoable": true
     },
     "run": { "entry": { "$like": "entry.files" }, "cause": "定时", "operations": [{ "$like": "op.move" }, { "$like": "op.move2" }, { "$like": "op", "args": { "title": "整理下载文件夹", "body": "移动了 2 个文件" }, "summary": "通知“整理下载文件夹”：移动了 2 个文件" }], "logs": "看到 5 个文件\n跳过 notes.txt\n" },
+    "trial": {
+      "id": 401, "time": "@-2m", "config": "careful", "with": { "title": "仔细", "service": "router-example-com", "model": "acme/deep-4", "params": { "effort": "high", "temperature": 0.2, "other": { "seed": 7 } } },
+      "changed": false, "service": "router.example.com", "model": "acme/deep-4", "ms": 8420, "input_tokens": 312, "output_tokens": 236, "cost": { "$like": "cost", "amount": 0.0045 },
+      "format": null, "text": "- 城市图书馆延长开放到晚上 10 点\n- 周末有雨，出门带伞\n- 地铁 3 号线临时检修", "error": null, "missing": null
+    },
+    "trial.asked": {
+      "$like": "trial", "id": 131, "time": "@-390m", "config": null, "with": null, "service": null, "model": "acme/quick-4", "ms": 1920, "output_tokens": 41,
+      "cost": { "$like": "cost", "amount": 0.0004 }, "text": "图书馆开到晚上 10 点；周末有雨；地铁 3 号线检修。"
+    },
+    "trial.info": {
+      "request": 131, "run": 103, "app": "page-digest", "use": "summarize", "problem": null, "turn_on": false, "tokens": 312,
+      "choices": [
+        { "config": "quick", "cost": { "$like": "cost", "amount": 0.0004, "estimated": true } },
+        { "config": "careful", "cost": { "$like": "cost", "amount": 0.0016, "estimated": true } }
+      ],
+      "original": { "$like": "trial.asked" }, "trials": []
+    },
     "run.ask": { "entry": { "$like": "entry.ask" }, "cause": "定时", "operations": [
       { "$like": "op", "request_id": 130, "run_id": 103, "app_id": "page-digest", "capability": "net.get", "args": { "url": "https://news.example.com/", "secret": null }, "summary": "读取 https://news.example.com/", "basis": "清单的 net.get 权限", "reply": { "status": 200, "url": "https://news.example.com/", "content_type": "text/html", "body": null }, "omitted": ["reply.body"] },
       { "$like": "op.ask" }], "logs": null },
@@ -75,6 +92,17 @@
     { "id": "timeline-model-hidden", "title": "展开：问模型，没有记录内容", "page": "#/timeline?run=103", "answers": { "timeline": [{ "$like": "entry.ask" }], "run 103": { "$like": "run.ask", "operations": [
       { "$like": "op.ask", "input_recorded": false, "args": { "use": "summarize", "instructions": "（48 字节，sha256 3f0c…）", "content": "（18211 字节，sha256 a91e…）", "schema": null }, "reply": { "text": "图书馆开到晚上 10 点。", "json": null, "model": "acme/quick-4", "input_tokens": 312, "output_tokens": 41, "cost": { "$like": "cost", "amount": 0.02, "estimated": true, "unit": "积分" } } },
       { "$like": "op.ask", "request_id": 132, "input_recorded": false, "args": { "use": "summarize", "instructions": "（48 字节，sha256 3f0c…）", "content": null, "schema": null }, "reply": { "text": "没有别的了。", "json": null, "model": "acme/quick-4", "input_tokens": 12, "output_tokens": 4, "cost": null } }] } } },
+    { "id": "trial", "title": "换个模型试试：选模型配置", "page": "#/timeline?run=103", "answers": { "timeline": [{ "$like": "entry.ask" }], "trial_info": { "$like": "trial.info" } }, "steps": [{ "click": "换个模型试试" }] },
+    { "id": "trial-params", "title": "换个模型试试：两套，临时改参数，没有单价", "page": "#/timeline?run=103", "answers": { "timeline": [{ "$like": "entry.ask" }], "trial_info": { "$like": "trial.info", "choices": [{ "config": "quick", "cost": null }, { "config": "careful", "cost": { "$like": "cost", "amount": 0.0009, "estimated": true, "partial": true } }] }, "list_models": [{ "$like": "listed" }, { "$like": "listed", "id": "acme/deep-4" }] },
+      "steps": [{ "click": "换个模型试试" }, { "click": "再加一套" }, { "click": "临时改参数" }] },
+    { "id": "trial-waiting", "title": "换个模型试试：先到的先显示", "page": "#/timeline?run=103", "answers": { "timeline": [{ "$like": "entry.ask" }], "trial_info": { "$like": "trial.info" }, "run_trial careful": { "$like": "trial" }, "run_trial quick": "$pending" },
+      "steps": [{ "click": "换个模型试试" }, { "click": "再加一套" }, { "click": "发出去试试" }] },
+    { "id": "trial-compare", "title": "换个模型试试：并排比较", "page": "#/timeline?run=103", "answers": { "timeline": [{ "$like": "entry.ask" }], "run 103": { "$like": "run.ask", "operations": [{ "$like": "op.ask", "trials": 3 }] }, "trial_info": { "$like": "trial.info", "original": { "$like": "trial.asked", "format": true, "text": "{\"kind\": \"新闻\"}" }, "trials": [
+      { "$like": "trial", "format": true, "text": "{\"kind\": \"本地新闻\"}" },
+      { "$like": "trial", "id": 402, "config": "quick", "changed": true, "with": { "title": "快速", "service": "router-example-com", "model": "acme/quick-4", "params": { "effort": "low" } }, "model": "acme/quick-4", "ms": 2210, "output_tokens": 95, "cost": null, "format": false, "text": null, "error": "模型的回答不符合要求的格式：缺少 kind" },
+      { "$like": "trial", "id": 403, "config": "gone", "with": { "title": "旧的\u202e一套", "service": "gone", "model": "old/model-1", "params": {} }, "service": "以前的服务", "model": "old/model-1", "ms": 60000, "input_tokens": 0, "output_tokens": 0, "cost": null, "text": null, "error": "模型服务没有回答：<b>超时</b>" }] } },
+      "steps": [{ "click": "换个模型试试" }] },
+    { "id": "trial-no-input", "title": "换个模型试试：没有记录输入", "page": "#/timeline?run=103", "answers": { "timeline": [{ "$like": "entry.ask" }], "run 103": { "$like": "run.ask", "operations": [{ "$like": "op.ask", "input_recorded": false }] }, "trial_info": { "$like": "trial.info", "choices": [], "turn_on": true, "problem": "那时没有记录发给模型的内容，没有同样的输入可以再问。在应用页打开“记录发给模型的完整内容”，等它再运行一次，就能用新的那次来试" } }, "steps": [{ "click": "换个模型试试" }] },
     { "id": "timeline-agent", "title": "展开：agent 执行命令", "page": "#/timeline?run=104", "answers": { "timeline": [{ "$like": "entry.agent" }] } },
     { "id": "timeline-problems", "title": "展开：失败、被拒绝、结果未知", "page": "#/timeline?run=106", "answers": { "timeline": [{ "$like": "entry.bad" }], "run 106": { "entry": { "$like": "entry.bad" }, "cause": "手动触发", "operations": [
       { "$like": "op.move", "app_id": "photo-names", "status": "denied", "basis": "超出清单的 fs.move 权限：/home/me/Documents/合同.pdf", "error": "没有得到允许：fs.move", "reply": null, "undoable": false },

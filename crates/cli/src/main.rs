@@ -721,6 +721,17 @@ fn run(args: Args) -> Result<(), String> {
             action: Some(SecretAction::Remove { id }),
         } => Command::RemoveSecret { id },
         Sub::Models { action: None } => Command::Models {},
+        Sub::Models {
+            action:
+                Some(models::ModelAction::Compare {
+                    request,
+                    configs,
+                    params,
+                    yes,
+                }),
+        } if !configs.is_empty() => {
+            return models::compare(&c, request, configs, params, yes, args.json);
+        }
         Sub::Models { action: Some(a) } => {
             find = a.find().map(str::to_lowercase);
             a.command(&c)?

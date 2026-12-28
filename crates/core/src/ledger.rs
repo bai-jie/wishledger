@@ -41,6 +41,8 @@ pub enum RecordType {
     Reply,
     /// 崩溃后的核对结果
     Reconcile,
+    /// 用户拿一次问模型的输入，换模型或参数再问的结果；不属于那次运行做的事
+    Trial,
     RunStart,
     RunEnd,
     /// 有事件但没有启动运行，及其原因

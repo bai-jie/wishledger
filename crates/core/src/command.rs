@@ -22,10 +22,13 @@ use crate::{
     ledger::Record,
     llm::{LlmConfig, LlmUse},
     manifest::{Config, Manifest, Package, SettingSpec},
-    models::{Cost, ListedModel, ModelConfig, ModelService, ModelsInfo, Price, ServiceInfo},
+    models::{
+        Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
+    },
     review::PermissionReview,
     secrets::{SecretInfo, SecretValue},
     timeline::{RunDetail, TimelineEntry},
+    trial::{Trial, TrialInfo},
     types::Reply,
     wish::{Wish, WishNotice},
 };
@@ -184,6 +187,22 @@ pub enum Command {
     /// 用一套配置真的问一句，看能不能用；会花一点钱
     TryModel {
         config: String,
+    },
+    /// 一次问模型能不能换个模型试问：会发给谁、大约多少词元和花费，和已经有的回答
+    TrialInfo {
+        request: i64,
+    },
+    /// 试问：用一套配置把当时发出去的原样再问一次，只用来比较；会花钱
+    RunTrial {
+        request: i64,
+        config: String,
+        /// 临时换掉那套配置的参数，不存下来
+        #[serde(default)]
+        params: Option<ModelParams>,
+    },
+    /// 不再等这个请求正在进行的试问
+    CancelTrials {
+        request: i64,
     },
     /// 待批准：正在等用户答复的请求
     Approvals {},
@@ -361,6 +380,7 @@ impl Command {
                 | RemoveModelConfig { .. }
                 | SetModelUse { .. }
                 | TryModel { .. }
+                | RunTrial { .. }
                 | RemoveSecret { .. }
                 | Answer { .. }
                 | SetLlmConfig { .. }
@@ -544,6 +564,11 @@ pub enum Response {
     },
     ModelList(Vec<ListedModel>),
     ModelTried(ModelTried),
+    TrialInfo(Box<TrialInfo>),
+    Trial(Box<Trial>),
+    TrialsCancelled {
+        count: usize,
+    },
     Secrets(Vec<SecretInfo>),
     Secret(SecretInfo),
     WishNotice(WishNotice),

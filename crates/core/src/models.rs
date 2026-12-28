@@ -680,6 +680,21 @@ impl Core {
         }
     }
 
+    /// 参数合不合格；没能按模型列表核对时，返回要告诉用户的话。
+    pub(crate) fn check_params(&self, c: &ModelConfig) -> CommandResult<Option<&'static str>> {
+        c.params.check().map_err(invalid)?;
+        Ok(match self.list_models(&c.service) {
+            Ok(list) => match list.iter().find(|m| m.id == c.model) {
+                Some(m) => {
+                    c.params.check_with(m).map_err(invalid)?;
+                    None
+                }
+                None => Some("模型服务的列表里没有这个模型，名字和参数没有核对过"),
+            },
+            Err(_) => Some("模型服务没有给出模型列表，名字和参数没有核对过"),
+        })
+    }
+
     /// 新建或修改一套模型配置；修改对所有用它的用途都生效。返回它的编号，和没能核对的说明。
     pub fn set_model_config(
         &self,
@@ -694,17 +709,7 @@ impl Core {
         if !self.model_services()?.contains_key(&config.service) {
             return Err(not_found("没有这个模型服务"));
         }
-        config.params.check().map_err(invalid)?;
-        let notice = match self.list_models(&config.service) {
-            Ok(list) => match list.iter().find(|m| m.id == config.model) {
-                Some(m) => {
-                    config.params.check_with(m).map_err(invalid)?;
-                    None
-                }
-                None => Some("模型服务的列表里没有这个模型，名字和参数没有核对过"),
-            },
-            Err(_) => Some("模型服务没有给出模型列表，名字和参数没有核对过"),
-        };
+        let notice = self.check_params(&config)?;
         let all = self.model_configs()?;
         let id = match id {
             Some(id) if all.contains_key(&id) => id,

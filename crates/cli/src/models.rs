@@ -1,9 +1,9 @@
 //! `wishledger models`：模型服务、模型配置，和各用途用哪套。
 
-use std::fmt::Write;
+use std::{fmt::Write, io::IsTerminal};
 
 use clap::Subcommand;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use wishledger_core::{
     command::{Command, ModelTried, Response},
     models::{
@@ -11,9 +11,14 @@ use wishledger_core::{
         ServiceInfo, USD, Usage,
     },
     secrets::SecretValue,
+    trial::{Trial, TrialInfo},
 };
 
-use crate::{Client, show::esc, terminal};
+use crate::{
+    Client,
+    show::{self, block, esc},
+    terminal,
+};
 
 #[derive(clap::Args)]
 pub struct Params {
@@ -118,6 +123,20 @@ pub enum ModelAction {
     },
     /// 真的问一句，看能不能用；会花一点钱
     Try { config: String },
+    /// 试问：拿一次问模型时记下的同样的输入，换一到三套模型配置再问，和原来的回答比较。
+    /// 只作比较，不重做应用后面的操作。不写模型配置就只看：原来的、以前试过的、有哪些可以选
+    Compare {
+        /// 请求编号，用 run <运行编号> 看
+        request: i64,
+        #[arg(num_args = 0..=3)]
+        configs: Vec<String>,
+        /// 临时改参数，那几套配置本身不变；没写的照配置
+        #[command(flatten)]
+        params: Params,
+        /// 不再询问，直接发出去
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 fn params(p: Params) -> Result<ModelParams, String> {
@@ -296,6 +315,7 @@ impl ModelAction {
             },
             Self::Use { what, config } => Command::SetModelUse { what, config },
             Self::Try { config } => Command::TryModel { config },
+            Self::Compare { request, .. } => Command::TrialInfo { request },
         })
     }
 
@@ -456,4 +476,182 @@ pub fn tried(t: &ModelTried) -> String {
         esc(&t.model),
         esc(&t.answer)
     )
+}
+
+/// 试问：先说明发给谁、大约多少，同意了才发；各套同时问，先答完的先显示。
+pub fn compare(
+    c: &Client,
+    request: i64,
+    configs: Vec<String>,
+    changes: Params,
+    yes: bool,
+    json: bool,
+) -> Result<(), String> {
+    let i = match c.run(Command::TrialInfo { request })? {
+        Response::TrialInfo(i) => i,
+        _ => return Err(crate::UNEXPECTED.into()),
+    };
+    if let Some(p) = &i.problem {
+        return Err(p.clone());
+    }
+    let all = info(c)?;
+    let changes = params(changes)?;
+    let changed = changes != ModelParams::default();
+    let mut asks = vec![];
+    let mut text = format!(
+        "用请求 {request} 记下的同样的输入（约 {} 个词元）再问，只作比较：不重做应用后面的操作。发给：",
+        i.tokens
+    );
+    for id in configs {
+        let x =
+            (all.configs.iter().find(|x| x.id == id)).ok_or(format!("没有这套模型配置：{id}"))?;
+        let service = all.services.iter().find(|s| s.id == x.config.service);
+        let _ = write!(
+            text,
+            "\n  {}：{}，模型 {}；",
+            esc(&x.config.title),
+            service.map_or(String::new(), |s| format!(
+                "{}（{}）",
+                esc(&s.service.title),
+                esc(&s.service.base_url)
+            )),
+            esc(&x.config.model)
+        );
+        text += &match i.choices.iter().find(|y| y.config == id) {
+            Some(y) if y.cost.is_some() => cost(y.cost.as_ref().unwrap(), "估算"),
+            _ => "没有填单价，不知道要花多少".into(),
+        };
+        let mut p = x.config.params.clone();
+        p.effort = changes.effort.clone().or(p.effort);
+        p.temperature = changes.temperature.or(p.temperature);
+        p.top_p = changes.top_p.or(p.top_p);
+        p.other.extend(changes.other.clone());
+        asks.push((id, x.config.title.clone(), changed.then_some(p)));
+    }
+    text += "\n花费算进各个模型服务每天的上限。";
+    if !yes {
+        if !std::io::stdin().is_terminal() {
+            return Err(format!("{text}\n没有发出去：加上 --yes 才发"));
+        }
+        if !terminal::ask_yes(&show::clean(&text), "发出去吗？") {
+            println!("没有发出去");
+            return Ok(());
+        }
+    }
+    if !json {
+        println!("{}", show::clean(&answer(&i.original, true)));
+    }
+    let (send, answers) = std::sync::mpsc::channel();
+    let (mut done, mut failed) = (vec![], None);
+    std::thread::scope(|s| {
+        for (config, title, params) in asks {
+            let send = send.clone();
+            s.spawn(move || {
+                let r = c.run(Command::RunTrial {
+                    request,
+                    config,
+                    params,
+                });
+                let _ = send.send((title, r));
+            });
+        }
+        drop(send);
+        // 一个失败不影响别的
+        for (title, r) in answers {
+            match r {
+                Ok(Response::Trial(t)) if json => done.push(json!(t)),
+                Ok(Response::Trial(t)) => println!("{}", show::clean(&answer(&t, false))),
+                Ok(_) => failed = Some(crate::UNEXPECTED.to_string()),
+                Err(e) => failed = Some(format!("{title}：{e}")),
+            }
+        }
+    });
+    if json {
+        let text = serde_json::to_string_pretty(&done).map_err(|e| e.to_string())?;
+        println!("{}", show::json_text(&text));
+    }
+    failed.map_or(Ok(()), Err)
+}
+
+/// 试问前后都能看的：原来的回答、以前试过的、有哪些可以选。
+pub fn trials(i: &TrialInfo) -> String {
+    let mut out = answer(&i.original, true);
+    for t in &i.trials {
+        let _ = write!(out, "\n{}", answer(t, false));
+    }
+    if let Some(p) = &i.problem {
+        let _ = write!(out, "\n现在不能试问：{}", esc(p));
+        if i.turn_on {
+            let app = esc(&i.app);
+            let _ = write!(out, "\n打开：wishledger contents record on --app {app}");
+        }
+        return out;
+    }
+    let _ = write!(
+        out,
+        "\n可以用同样的输入（约 {} 个词元）再问：wishledger models compare {} <模型配置…>",
+        i.tokens, i.request
+    );
+    for c in &i.choices {
+        let cost = (c.cost.as_ref()).map_or("没有填单价".into(), |c| cost(c, "估算"));
+        let _ = write!(out, "\n  {}  {cost}", esc(&c.config));
+    }
+    if let Some(what) = &i.what {
+        let _ = write!(
+            out,
+            "\n以后就用某一套：wishledger models use app:{}/{} <模型配置>",
+            esc(&i.app),
+            esc(what)
+        );
+    }
+    out
+}
+
+pub fn answer(t: &Trial, original: bool) -> String {
+    let mut out = match (&t.with, original) {
+        (_, true) => "原来的回答".into(),
+        (Some(w), _) => {
+            let mut s = format!("试问 {}：{}", t.id, esc(&w.title));
+            if let Some(e) = &w.params.effort {
+                let _ = write!(s, "，思考强度 {}", esc(e));
+            }
+            if let Some(n) = w.params.temperature {
+                let _ = write!(s, "，temperature {n}");
+            }
+            if t.changed {
+                s += "（临时改了参数）";
+            }
+            s
+        }
+        _ => format!("试问 {}", t.id),
+    };
+    if let Some(m) = &t.model {
+        let _ = write!(out, "，{}", esc(m));
+    }
+    if let Some(s) = &t.service {
+        let _ = write!(out, "，发给 {}", esc(s));
+    }
+    let money = (t.cost.as_ref()).map_or("花费不明".into(), |c| cost(c, "估算"));
+    let _ = write!(
+        out,
+        "；{:.1} 秒，输入 {}、输出 {} 个词元，{money}",
+        t.ms as f64 / 1000.0,
+        t.input_tokens,
+        t.output_tokens
+    );
+    match t.format {
+        Some(true) => out += "，符合要求的格式",
+        Some(false) => out += "，不符合要求的格式",
+        None => {}
+    }
+    if let Some(e) = &t.error {
+        let _ = write!(out, "\n  没有答成：{}", esc(e));
+    }
+    if let Some(s) = &t.text {
+        out += &block(s);
+    }
+    if let Some(m) = &t.missing {
+        let _ = write!(out, "\n  {}", esc(m));
+    }
+    out
 }

@@ -144,7 +144,7 @@ function inherited(data, x) {
 }
 
 /** 改了这个用途，还有哪些会跟着变；它自己在最前。 */
-function following(data, x) {
+export function following(data, x) {
   const inherits = (y) => {
     if (y.chosen || y.config !== x.config || y.key === x.key) return false;
     const app = y.key.split("/")[0];
@@ -154,7 +154,7 @@ function following(data, x) {
 }
 
 /** 模型服务的名称和网站；没起名字时只写一次。 */
-const place = (s) => (s.title === host(s.base_url) ? u(s.title) : [u(s.title), "（", u(host(s.base_url)), "）"]);
+export const place = (s) => (s.title === host(s.base_url) ? u(s.title) : [u(s.title), "（", u(host(s.base_url)), "）"]);
 
 function uses(data, redraw) {
   const row = (x) => {
@@ -165,7 +165,7 @@ function uses(data, redraw) {
       onchange: async () => {
         const config = pick.value || null;
         try {
-          if (await agreeCloud(data, following(data, x), x.config, config ?? inherited(data, x))) {
+          if (await agreeCloud(data, following(data, x), x.config, serviceOf(data, config ?? inherited(data, x)))) {
             await run("set_model_use", { use: x.key, config });
           }
         } catch (e) {
@@ -190,11 +190,14 @@ function uses(data, redraw) {
     external && h("p", { class: "hint" }, "“外部命令”是本机的一个程序，在", h("a", { href: "#/settings" }, "设置"), "里看。"));
 }
 
-/** 以前内容只留在本机，改了会发到云端：先问一次。 */
-async function agreeCloud(data, affected, from, to) {
-  const service = (id) => data.services.find((s) => s.id === data.configs.find((c) => c.id === id)?.service);
-  const next = service(to);
-  if (!service(from)?.local || (to !== COMMAND && (!next || next.local))) return true;
+/** 一套模型配置用的模型服务的编号；外部命令不变。 */
+const serviceOf = (data, id) => (id === COMMAND ? COMMAND : data.configs.find((c) => c.id === id)?.service);
+
+/** 以前内容只留在本机，改了会发到云端：先问一次。`from` 是模型配置，`to` 是模型服务或外部命令。 */
+export async function agreeCloud(data, affected, from, to) {
+  const find = (id) => data.services.find((s) => s.id === id);
+  const next = find(to);
+  if (!find(serviceOf(data, from))?.local || (to !== COMMAND && (!next || next.local))) return true;
   return askCloud(affected, to === COMMAND ? null : place(next));
 }
 
@@ -211,7 +214,7 @@ const askCloud = (affected, where) => confirm({
 // ---------- 模型配置 ----------
 
 const efforts = { none: "不思考", minimal: "最少", low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高" };
-const effort = (e) => (efforts[e] ? `${efforts[e]}（${e}）` : e);
+export const effort = (e) => (efforts[e] ? `${efforts[e]}（${e}）` : e);
 
 function configs(data, redraw) {
   const many = data.services.length > 1;
@@ -264,7 +267,7 @@ async function removeConfig(data, c, redraw) {
   });
   if (!yes) return;
   const next = direct && others.length ? to.value : null;
-  if (next && !(await agreeCloud(data, used, c.id, next))) return;
+  if (next && !(await agreeCloud(data, used, c.id, serviceOf(data, next)))) return;
   await run("remove_model_config", { id: c.id, replace_with: next });
   tried.delete(c.id);
   await redraw();

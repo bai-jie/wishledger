@@ -239,6 +239,15 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .model-list > li:last-child { border-bottom: 0; }
 .model-list button { width: 100%; border: 0; border-radius: 0; background: none; justify-content: space-between; gap: 4px 16px; flex-wrap: wrap; white-space: normal; text-align: left; }
 .price { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* 试问：换个模型，和原来的回答并排 */
+.trial-open, .trial:not([hidden]), .trial-form, .trial-choices { display: grid; gap: 10px; }
+.trial-form { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+.trial-choice { display: grid; grid-template-columns: minmax(0, 420px) auto; gap: 6px 12px; align-items: end; justify-content: start; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.trial-choice > :is(p, details) { grid-column: 1 / -1; }
+.answers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; align-items: start; }
+.answer { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.answer h4 { margin: 0; font-size: 14px; }
+.trial-form > :empty { display: none; }
 .says { border-left: 3px solid var(--accent); padding-left: 12px; }
 
 /* 对话框和提示 */
@@ -276,6 +285,8 @@ dialog .buttons { justify-content: flex-end; }
   .version { display: flex; flex-wrap: wrap; gap: 4px 12px; }
   .facts { grid-template-columns: 1fr; gap: 0; }
   .facts dd { margin-bottom: 6px; }
+  .answer .facts { grid-template-columns: max-content minmax(0, 1fr); gap: 3px 14px; }
+  .answer .facts dd { margin-bottom: 0; }
   .verbatim li { grid-template-columns: 32px minmax(0, 1fr); }
   .verbatim li::before { padding-right: 8px; }
   .card > header, .card-body, .card-foot { padding-inline: 14px; }
