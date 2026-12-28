@@ -157,6 +157,9 @@ pub struct Wish {
     /// 它修改或做出来的应用后来卸载了；现在就算有同名的，也不是那一个
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uninstalled: bool,
+    /// 不能再回答、不能接着做的原因，如应用换了版本。读的时候算出来，不存
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<String>,
 }
 
 impl Wish {
@@ -346,8 +349,24 @@ impl Core {
     }
 
     pub fn wish(&self, id: i64) -> CommandResult<Wish> {
-        self.find_wish(id)?
-            .ok_or_else(|| error(CommandErrorCode::NotFound, "没有这次许愿"))
+        let mut w = self
+            .find_wish(id)?
+            .ok_or_else(|| error(CommandErrorCode::NotFound, "没有这次许愿"))?;
+        w.stuck = self.stuck(&w);
+        Ok(w)
+    }
+
+    /// 停下来的许愿为什么接不下去：发给模型也用不上，先说清楚，不白花钱。
+    fn stuck(&self, w: &Wish) -> Option<String> {
+        let done = matches!(w.status, WishStatus::Working | WishStatus::Installed);
+        if done || w.erased || w.uninstalled {
+            return None;
+        }
+        let said = w.messages.iter().filter(|m| m.by == Speaker::User).count();
+        if said >= MAX_MESSAGES {
+            return Some("这次许愿说得太多了，请重新许愿".into());
+        }
+        w.too_many().or_else(|| self.same_base(w).err())
     }
 
     fn find_wish(&self, id: i64) -> DbResult<Option<Wish>> {
@@ -360,11 +379,15 @@ impl Core {
     }
 
     pub fn list_wishes(&self, limit: usize) -> DbResult<Vec<Wish>> {
-        self.store.tx(|tx| {
+        let mut all: Vec<Wish> = self.store.tx(|tx| {
             tx.prepare("SELECT body FROM wishes ORDER BY id DESC LIMIT ?1")?
                 .query_map([limit as i64], |r| json_column(&r.get::<_, String>(0)?))?
                 .collect()
-        })
+        })?;
+        for w in &mut all {
+            w.stuck = self.stuck(w);
+        }
+        Ok(all)
     }
 
     /// 哪次许愿生成了这个版本。
@@ -384,6 +407,7 @@ impl Core {
     fn save_wish(&self, w: &mut Wish) -> DbResult<()> {
         self.progress.wish(w);
         w.updated = self.now();
+        w.stuck = None;
         self.store.tx(|tx| {
             tx.execute(
                 "INSERT OR REPLACE INTO wishes(id, body) VALUES(?1, ?2)",
@@ -437,6 +461,7 @@ impl Core {
             updated: now,
             erased: false,
             uninstalled: false,
+            stuck: None,
         }
     }
 
@@ -463,7 +488,7 @@ impl Core {
             }
             _ => {}
         }
-        if let Some(why) = w.too_many() {
+        if let Some(why) = w.stuck {
             return Err(not_ready(why));
         }
         self.go_on(&mut running, w, text)
@@ -478,10 +503,6 @@ impl Core {
     ) -> CommandResult<Wish> {
         if text.chars().count() > MAX_TEXT {
             return Err(invalid(format!("太长了，最多 {MAX_TEXT} 个字")));
-        }
-        let said = w.messages.iter().filter(|m| m.by == Speaker::User).count();
-        if said >= MAX_MESSAGES {
-            return Err(not_ready("这次许愿说得太多了，请重新许愿"));
         }
         let notice = self.wish_notice()?;
         if notice.no_model {
@@ -699,6 +720,8 @@ impl Core {
             if let Some(why) = w.too_many() {
                 return Err(wrong(why + &last_problems(&feedback)));
             }
+            // 换了版本的话，写出来也装不上
+            self.same_base(w)?;
             w.stage = Some(WishStage::Writing);
             self.save_wish(w).map_err(db)?;
             let r = match self.write_once(w, base.as_ref(), feedback.as_ref(), &stopped) {
@@ -924,7 +947,7 @@ impl Core {
         })
     }
 
-    /// 看过的版本在生成期间没有变。
+    /// 看过的版本到现在没有变。
     fn same_base(&self, w: &Wish) -> Result<(), String> {
         let Some(b) = &w.base else { return Ok(()) };
         let now = self
@@ -932,7 +955,7 @@ impl Core {
             .and_then(|a| self.target(&a))
             .map_err(|e| e.message)?;
         if now.0.version != b.version {
-            return Err("这期间应用换了版本，请对现在的版本重新许愿".into());
+            return Err("许愿之后应用换了版本，请对现在的版本重新许愿".into());
         }
         Ok(())
     }

@@ -961,3 +961,59 @@ fn uninstalling_ends_the_wishes_about_an_app() {
     assert_eq!((v.len(), v[0].version, v[0].wish), (1, 1, Some(again.id)));
     assert!(!f.get(again.id).uninstalled);
 }
+
+/// 停下来的许愿，应用换了版本就接不下去：马上说清楚，不再发给模型。
+#[test]
+fn a_wish_about_an_old_version_is_not_continued() {
+    let f = Fake::new(false);
+    f.says(1, water(GOOD));
+    f.wish("提醒我喝水", None);
+    f.says(2, json!({"outcome": "question", "message": "几点？"}));
+    let waiting = f.wish("改时间", Some("drink-water"));
+    assert_eq!((waiting.status, waiting.stuck), (WishStatus::Question, None));
+    f.says(3, water(GOOD));
+    let other = f.wish("改文字", Some("drink-water"));
+    assert_eq!(other.result.unwrap().version, 2);
+
+    let c = Command::ReplyWish {
+        wish: waiting.id,
+        text: "九点".into(),
+    };
+    let e = f.e.fail(c);
+    assert_eq!(e.code, CommandErrorCode::NotReady);
+    assert!(e.message.contains("换了版本"), "{e}");
+    assert_eq!(f.calls(), 3);
+    let w = f.get(waiting.id);
+    assert_eq!((w.status, w.stuck), (WishStatus::Question, Some(e.message)));
+}
+
+/// 写到一半换了版本：不再接着写。
+#[test]
+fn a_changed_version_stops_the_next_call() {
+    let f = Fake::new(false);
+    f.says(1, water(GOOD));
+    f.wish("提醒我喝水", None);
+    // 第二次许愿写错一次；写的时候装上别的版本
+    f.says(2, water("await notify({ title: '喝水', body: '错' });"));
+    f.command(
+        r#"cd "$0"; n=$(($(cat n) + 1)); echo $n > n; cat > prompt$n
+        while [ ! -e go ]; do sleep 0.02; done; cat $n"#,
+    );
+    let id = f.start("改文字", Some("drink-water"));
+    while f.calls() < 2 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let Response::Package(mut p) = f.e.run(Command::Package {
+        app: "drink-water".into(),
+        version: Some(1),
+    }) else {
+        panic!()
+    };
+    p.manifest.version = 2;
+    f.e.install(*p);
+    fs::write(f.dir.join("go"), "").unwrap();
+    f.e.sys().wait_idle();
+    let w = f.get(id);
+    assert_eq!((w.status, f.calls()), (WishStatus::Failed, 2), "{w:?}");
+    assert!(w.error.unwrap().contains("换了版本"));
+}

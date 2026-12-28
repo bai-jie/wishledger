@@ -185,7 +185,7 @@ export async function one(root, { id }) {
 export function fixOf(w) {
   if (!w.fix) return null;
   return [h("p", {}, "在修 ", h("a", { href: runLink(w.fix.run) }, `运行 ${w.fix.run}`)),
-    w.status === "question" && !w.erased && !w.uninstalled && h("p", { class: "hint" }, "如果它要看没有带上的内容，",
+    w.status === "question" && !w.erased && !w.uninstalled && !w.stuck && h("p", { class: "hint" }, "如果它要看没有带上的内容，",
       h("a", { href: link(w.fix.run) }, "回到那次运行勾选"), "，重新开始；如果是别的问题，在下面回答。")];
 }
 

@@ -17,8 +17,11 @@ const statuses = {
   installed: ["做好了", "on"],
 };
 
-/** 应用卸载后接不下去了，不再说在等你回答。 */
-const states = (w) => [w.uninstalled && tag(["应用已卸载", "off"]), !(w.uninstalled && w.status === "question") && [" ", tag(statuses[w.status])]];
+/** 接不下去的，不再说在等你回答。 */
+const states = (w) => {
+  const why = w.uninstalled ? "应用已卸载" : w.stuck && w.status === "question" ? "接不下去了" : null;
+  return [why && tag([why, "off"]), !(why && w.status === "question") && [" ", tag(statuses[w.status])]];
+};
 
 export const show = (root, page) => (page.id ? one(root, page) : start(root, page));
 
@@ -147,7 +150,7 @@ async function one(root, { id }) {
       unfollow?.();
       unfollow = undefined;
     }
-    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled]);
+    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled, w.stuck]);
     if (drawn === seen) return;
     seen = drawn;
     // 现在装着同名的，也不是它做的那个
@@ -167,7 +170,9 @@ async function one(root, { id }) {
         await draw();
       })],
       w.error && h("div", { class: "risk" }, h("strong", {}, "没有做成"), inlineOrBlock(w.error),
-        h("p", {}, "再试一次不行的话，可以", h("a", { href: "#/resources" }, "换一个模型"), "。")),
+        !w.stuck && h("p", {}, "再试一次不行的话，可以", h("a", { href: "#/resources" }, "换一个模型"), "。")),
+      w.stuck && h("div", { class: "risk" }, h("strong", {}, "接不下去了"), h("p", {}, u(w.stuck)),
+        h("p", {}, h("a", { href: `#/wish${w.base ? `?app=${encodeURIComponent(w.base.app)}` : ""}` }, "重新许愿"))),
       again(w),
       w.result && result(w, review, made),
       calls(w),
@@ -180,7 +185,7 @@ async function one(root, { id }) {
   function again(w) {
     const text = { question: ["你的回答", "回答"], failed: ["补充说明（可以不填）", "再试一次"],
       impossible: ["换个说法，或补充说明", "再试一次"], cancelled: ["补充说明（可以不填）", "接着做"] }[w.status];
-    if (!text || w.erased || w.uninstalled) return null;
+    if (!text || w.erased || w.uninstalled || w.stuck) return null;
     return h("form", { onsubmit: (e) => e.preventDefault() }, field(text[0], reply),
       h("div", { class: "buttons" }, action(text[1], async () => {
         if (!(await agree())) return;

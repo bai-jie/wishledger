@@ -894,8 +894,11 @@ pub fn wish(w: &Wish) -> String {
     if let Some(e) = &w.error {
         let _ = write!(out, "\n原因：{}", inline_or_block(e));
     }
+    if let Some(why) = &w.stuck {
+        let _ = write!(out, "\n接不下去了：{}", esc(why));
+    }
     let next = match w.status {
-        _ if w.erased || w.uninstalled => None,
+        _ if w.erased || w.uninstalled || w.stuck.is_some() => None,
         WishStatus::Question => Some("回答"),
         WishStatus::Failed | WishStatus::Impossible | WishStatus::Cancelled => Some("补充说明再试"),
         _ => None,
@@ -903,7 +906,7 @@ pub fn wish(w: &Wish) -> String {
     if let Some(n) = next {
         let _ = write!(out, "\n{n}：wishledger wish --reply {} \"…\"", w.id);
     }
-    if let (WishStatus::Question, false, Some(f)) = (w.status, w.erased || w.uninstalled, &w.fix) {
+    if let (WishStatus::Question, false, Some(f)) = (w.status, w.erased || w.uninstalled || w.stuck.is_some(), &w.fix) {
         let _ = write!(
             out,
             "\n它要看没有带上的内容时，重新开始，用 --with 带上：wishledger fix {0} --show 看有哪些",
