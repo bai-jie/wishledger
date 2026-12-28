@@ -24,8 +24,8 @@ use crate::{
     wish::{Wish, WishStage, WishStatus},
 };
 
-/// 看以前多少次的用时。
-const RECENT: i64 = 20;
+/// 看前几次的用时。
+const RECENT: i64 = 5;
 /// 写出的词元数比这少的，多半是问了个问题或说做不到，不能当写应用的参考；0 是对方没有报告。
 const SHORT: i64 = 1000;
 const MAX_MESSAGE: usize = 4000;
@@ -84,8 +84,10 @@ pub struct WishProgress {
     /// 前几次没有写对的；现在是下一次，在改上一次的问题
     pub before: Vec<Attempt>,
     pub steps: Vec<Step>,
-    /// 这个模型以前许愿时写一次，多半用多少到多少毫秒；写过的太少则为空
-    pub usual_ms: Option<(u64, u64)>,
+    /// 这个模型前几次许愿时写一次，最快和最慢各用了多少毫秒；写过的太少则为空
+    pub recent_ms: Option<(u64, u64)>,
+    /// 现在这一次写得已经比那几次都久；检查用的时间不算
+    pub slower: bool,
     /// 模型写的说明，可能还没写完；还没有检查
     pub message: Option<String>,
     /// 思考的最后一段；要了才给
@@ -131,7 +133,7 @@ struct Round {
     /// 没有表示用外部命令，或还没有准备好
     live: Option<Arc<Live>>,
     external: bool,
-    usual_ms: Option<(u64, u64)>,
+    recent_ms: Option<(u64, u64)>,
     types: Option<Instant>,
     examples: Option<Instant>,
     prove: Option<Instant>,
@@ -149,7 +151,7 @@ impl Round {
             began: Instant::now(),
             live: None,
             external: false,
-            usual_ms: None,
+            recent_ms: None,
             types: None,
             examples: None,
             prove: None,
@@ -250,17 +252,17 @@ impl Drop for ExplainGuard<'_> {
 impl Core {
     /// 许愿要用这个模型写一次了。
     pub(crate) fn wish_live(&self, id: i64, m: &Model) -> DbResult<Arc<Live>> {
-        let usual = self.usual_ms(m)?;
+        let recent = self.recent_ms(m)?;
         let live = Arc::new(Live::default());
         if let Some(t) = lock(&self.progress.wishes).get_mut(&id) {
             t.round.live = Some(live.clone());
-            t.round.usual_ms = usual;
+            t.round.recent_ms = recent;
         }
         Ok(live)
     }
 
-    /// 这个模型以前许愿时写一次多久。
-    fn usual_ms(&self, m: &Model) -> DbResult<Option<(u64, u64)>> {
+    /// 这个模型前几次许愿时写一次多久。
+    fn recent_ms(&self, m: &Model) -> DbResult<Option<(u64, u64)>> {
         let all: Vec<u64> = self.store.tx(|tx| {
             tx.prepare_cached(
                 "SELECT ms FROM model_calls WHERE use = ?1 AND service = ?2 AND model = ?3
@@ -272,7 +274,7 @@ impl Core {
             )?
             .collect()
         })?;
-        Ok(usual(all))
+        Ok(range(&all))
     }
 
     /// 没有在进行则为空。`thinking`：也要思考的内容。
@@ -285,11 +287,13 @@ impl Core {
             let m = v["message"].as_str()?.trim();
             (!m.is_empty()).then(|| clip(m, MAX_MESSAGE))
         });
+        let steps = steps(&t.round, now);
         Some(WishProgress {
             ms: ms(t.began, now),
             before: t.before,
-            steps: steps(&t.round, now),
-            usual_ms: t.round.usual_ms,
+            slower: slower(&steps, t.round.recent_ms),
+            steps,
+            recent_ms: t.round.recent_ms,
             message,
             thinking: live
                 .filter(|_| thinking)
@@ -316,13 +320,21 @@ impl Core {
     }
 }
 
-/// 多半在多少到多少之间：去掉最快和最慢的各五分之一。同一个模型，简单的和难的需求能差几倍，
-/// 只说一个数会很不准；不到 3 次就不说。
-fn usual(mut all: Vec<u64>) -> Option<(u64, u64)> {
-    all.sort_unstable();
-    let last = all.len().checked_sub(1).filter(|n| *n >= 2)?;
-    let skip = last.div_ceil(5).min(last / 3);
-    Some((all[skip], all[last - skip]))
+/// 最快和最慢的。只说发生过的，不推测这次要多久：同一个模型，简单的和难的需求能差几倍。
+/// 不到 3 次就不说。
+fn range(all: &[u64]) -> Option<(u64, u64)> {
+    let all = Some(all).filter(|a| a.len() >= 3)?;
+    Some((*all.iter().min()?, *all.iter().max()?))
+}
+
+/// 从发出去到写完，已经比前几次都久。
+fn slower(steps: &[Step], recent: Option<(u64, u64)>) -> bool {
+    use StepKind::*;
+    let writing = (steps.iter())
+        .filter(|s| !matches!(s.kind, Queued | Types | TryExamples | Prove))
+        .map(|s| s.ms)
+        .sum::<u64>();
+    recent.is_some_and(|(_, most)| writing > most)
 }
 
 fn steps(r: &Round, now: Instant) -> Vec<Step> {
@@ -371,15 +383,35 @@ fn steps(r: &Round, now: Instant) -> Vec<Step> {
 
 #[cfg(test)]
 mod tests {
-    use super::usual;
+    use super::*;
 
     #[test]
-    fn the_usual_time_leaves_out_odd_ones() {
-        assert_eq!(usual(vec![]), None);
-        assert_eq!(usual(vec![30, 120]), None, "太少，说不准");
-        assert_eq!(usual(vec![120, 30, 60]), Some((30, 120)));
-        assert_eq!(usual(vec![60, 1, 70, 900, 80, 90]), Some((60, 90)));
-        let many = (1..=20).rev().collect();
-        assert_eq!(usual(many), Some((5, 16)));
+    fn only_what_happened_is_told() {
+        assert_eq!(range(&[]), None);
+        assert_eq!(range(&[30, 120]), None, "太少，说不准");
+        assert_eq!(range(&[33, 35, 34, 34]), Some((33, 35)));
+        // 特别久的那次也是真的用过
+        assert_eq!(range(&[60, 900, 70]), Some((60, 900)));
+    }
+
+    #[test]
+    fn only_writing_counts_as_slower() {
+        let step = |kind, ms| Step {
+            kind,
+            ms,
+            size: None,
+        };
+        let recent = Some((33_000, 35_000));
+        let mut all = vec![
+            step(StepKind::Queued, 30_000),
+            step(StepKind::Waiting, 1000),
+            step(StepKind::Thinking, 34_000),
+        ];
+        assert!(!slower(&all, recent));
+        all.push(step(StepKind::Types, 9000));
+        assert!(!slower(&all, recent), "等着和检查的时间不算");
+        all.insert(3, step(StepKind::Code, 1));
+        assert!(slower(&all, recent));
+        assert!(!slower(&all, None));
     }
 }

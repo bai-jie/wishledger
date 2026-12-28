@@ -13,7 +13,7 @@ const statuses = {
   question: ["等你回答", "warn"],
   impossible: ["做不到", "bad"],
   failed: ["没有成功", "bad"],
-  cancelled: ["已取消", "off"],
+  cancelled: ["你取消了", "off"],
   installed: ["做好了", "on"],
 };
 

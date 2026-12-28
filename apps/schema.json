@@ -12079,8 +12079,8 @@
                   ]
                 }
               },
-              "usual_ms": {
-                "description": "这个模型以前许愿时写一次，多半用多少到多少毫秒；写过的太少则为空",
+              "recent_ms": {
+                "description": "这个模型前几次许愿时写一次，最快和最慢各用了多少毫秒；写过的太少则为空",
                 "type": [
                   "array",
                   "null"
@@ -12100,6 +12100,10 @@
                 "minItems": 2,
                 "maxItems": 2
               },
+              "slower": {
+                "description": "现在这一次写得已经比那几次都久；检查用的时间不算",
+                "type": "boolean"
+              },
               "message": {
                 "description": "模型写的说明，可能还没写完；还没有检查",
                 "type": [
@@ -12118,7 +12122,8 @@
             "required": [
               "ms",
               "before",
-              "steps"
+              "steps",
+              "slower"
             ]
           }
         },

@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
@@ -1003,6 +1003,12 @@ fn fake_model() -> (String, Arc<AtomicU64>, Arc<AtomicUsize>) {
     (url, delay, asked)
 }
 
+fn press_ctrl_c(child: &Child) {
+    let pid = child.id().to_string();
+    let killed = Command::new("kill").args(["-INT", &pid]).status();
+    assert!(killed.unwrap().success());
+}
+
 /// 命令行的试问：看、问、换用；等的时候按 Ctrl-C 是取消，不管有没有常驻进程。
 fn compare_flow(server: bool) {
     let e = Env::new();
@@ -1063,9 +1069,7 @@ fn compare_flow(server: bool) {
         assert!(start.elapsed() < Duration::from_secs(15), "没有发出去");
         std::thread::sleep(Duration::from_millis(20));
     }
-    let pid = child.id().to_string();
-    let killed = Command::new("kill").args(["-INT", &pid]).status();
-    assert!(killed.unwrap().success());
+    press_ctrl_c(&child);
     let o = child.wait_with_output().unwrap();
     assert!(start.elapsed() < Duration::from_secs(20));
     let (out, err) = (
@@ -1073,6 +1077,7 @@ fn compare_flow(server: bool) {
         String::from_utf8(o.stderr).unwrap(),
     );
     assert!(out.contains("你取消了这次试问"), "{out}{err}");
+    assert!(!out.contains("没有答成"), "{out}");
     assert!(err.contains("可能照样收费"), "{err}");
     let i = e.json(&["models", "compare", &request]);
     assert_eq!(i["trials"][1]["failed"], true);
@@ -1287,6 +1292,56 @@ fn wishes_through_server() {
     assert!(e.ok(&["versions", "hello"]).contains("由许愿"));
     assert!(e.err(&["preview", "hello"]).contains("还没有确认权限"));
     assert!(e.ok(&["licenses"]).contains("Apache License"));
+}
+
+/// 等的时候按 Ctrl-C：说是你取消的，不说没有做成。
+fn cancel_flow(server: bool) {
+    let e = Env::new();
+    let _server = server.then(|| e.serve());
+    let command = [
+        "models",
+        "external",
+        "--wish",
+        "--",
+        "/bin/sh",
+        "-c",
+        "exec sleep 60",
+    ];
+    e.ok(&command);
+    let start = Instant::now();
+    let mut child = e
+        .command(&["wish", "--agree", "打个招呼"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut err = BufReader::new(child.stderr.take().unwrap()).lines();
+    // 开始等了才按
+    let mut said = String::new();
+    while !said.contains("模型正在写") {
+        said += &err
+            .next()
+            .unwrap_or_else(|| panic!("没有开始写：{said}"))
+            .unwrap();
+    }
+    press_ctrl_c(&child);
+    let rest: Vec<_> = err.map(|l| l.unwrap()).collect();
+    let o = child.wait_with_output().unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(!o.status.success() && start.elapsed() < Duration::from_secs(30));
+    assert!(out.contains("：你取消了\n"), "{out}");
+    assert_eq!(rest, ["你取消了这次许愿"]);
+    assert!(!out.contains("没有做成"), "{out}");
+}
+
+#[test]
+fn a_wish_you_cancel_says_so_in_process() {
+    cancel_flow(false);
+}
+
+#[test]
+fn a_wish_you_cancel_says_so_through_server() {
+    cancel_flow(true);
 }
 
 /// 打开界面：口令不出现在进程参数和常驻进程的输出里；网址能用；进程退出后作废。

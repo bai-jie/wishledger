@@ -41,14 +41,8 @@ export const spent = (ms) => {
   const s = Math.floor(ms / 1000);
   return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
 };
-/** 大约多久，如“40 秒”“2 分半”。 */
-const roughly = (ms) => {
-  if (ms < 85_000) return `${Math.max(10, Math.round(ms / 10_000) * 10)} 秒`;
-  const half = Math.round(ms / 30_000);
-  return `${Math.floor(half / 2)} 分${half % 2 ? "半" : "钟"}`;
-};
-/** 多半要多久，如“40 秒到 2 分钟”。 */
-const between = (range) => [...new Set(range.map(roughly))].join("到 ");
+/** 最快到最慢，如“40 秒到 2 分 5 秒”。 */
+const between = (range) => [...new Set(range.map(spent))].join("到 ");
 /** 数字太细没有意义，也免得一直跳。 */
 const about = (n) => (n < 100 ? n : Math.floor(n / 100) * 100);
 
@@ -84,18 +78,51 @@ const steps = {
 
 const nameOf = (s) => (s.kind === "queued" && s.ms > 2000 ? "还没有发出去，在等别的提问答完" : steps[s.kind][0]);
 
-/** `text` 是 `have` 去掉开头一些、又往后写了一些：返回去掉了多少；接不上则为 -1。 */
-function dropped(have, text) {
+/**
+ * `text` 是 `have` 去掉开头一些、又往后写了一些：返回去掉了多少；接不上则为 -1。
+ * 找 `have` 的末尾和 `text` 的开头相同的最长一段（KMP）：不论内容怎么重复，比对次数都只随长度增长。
+ */
+export function dropped(have, text) {
   if (text.startsWith(have)) return 0;
-  const start = text.slice(0, 20);
-  let i = have.indexOf(start, 1);
-  while (i >= 0 && !text.startsWith(have.slice(i))) i = have.indexOf(start, i + 1);
-  return i;
+  const back = new Int32Array(text.length);
+  for (let i = 1, n = 0; i < text.length; i++) {
+    while (n > 0 && text[i] !== text[n]) n = back[n - 1];
+    if (text[i] === text[n]) n++;
+    back[i] = n;
+  }
+  let n = 0;
+  for (let i = 0; i < have.length; i++) {
+    while (n > 0 && have[i] !== text[n]) n = back[n - 1];
+    if (have[i] === text[n]) n++;
+  }
+  // 只碰巧有几个字相同的，是另一段
+  return n < 20 ? -1 : have.length - n;
+}
+
+/** 去掉末尾的空格。不用正则：中间有很长一串空格时会很慢。 */
+export function withoutEnd(s) {
+  let n = s.length;
+  while (s[n - 1] === " ") n--;
+  return s.slice(0, n);
+}
+
+/** 去掉元素开头的几个字；后面选中的字还在。 */
+function cutStart(e, length) {
+  const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+  let node = walk.nextNode();
+  while (node && node.data.length < length) {
+    length -= node.data.length;
+    node = walk.nextNode();
+  }
+  const r = document.createRange();
+  r.selectNodeContents(e);
+  if (node) r.setEnd(node, length);
+  r.deleteContents();
 }
 
 /**
  * 越写越长的多行文字：只往后加，不重画，选中的字和焦点都还在；原来就在底部才跟着滚。
- * 常驻进程只留最后一段，去掉了的行这里也去掉。
+ * 常驻进程只留最后一段，去掉了的这里也去掉，不管有没有换行。
  */
 function growing(root) {
   let box;
@@ -105,7 +132,7 @@ function growing(root) {
   let line = "";
 
   /** 没写完时，末尾的空格先不画：后面接着写的话，它就不在行末了。 */
-  const drawn = (s, whole) => (whole ? s : s.replace(/ +$/, ""));
+  const drawn = (s, whole) => (whole ? s : withoutEnd(s));
 
   function add(piece, whole) {
     const was = drawn(line, false);
@@ -116,9 +143,13 @@ function growing(root) {
       append(box, li);
     }
     const more = now.slice(was.length);
-    // 接在一起才看得出是一长串空格的，整行重画
-    if (/^ {4}| $/.test(more)) fill(li.firstChild, withSpaces(escape(now)));
-    else if (more) append(li.firstChild, withSpaces(escape(more)));
+    if (/^[+-]?$/.test(was)) {
+      if (li) fill(li.firstChild, withSpaces(escape(now)));
+    } else if (more) {
+      // 前面垫一个字再去掉：接在字后面的一长串空格不是缩进，要标出来
+      const [start, ...rest] = withSpaces(`.${escape(more)}`);
+      append(li.firstChild, [start.slice(1), ...rest]);
+    }
     if (whole) [li, line] = [undefined, ""];
   }
 
@@ -132,14 +163,24 @@ function growing(root) {
       root(box);
     } else {
       bottom = box.scrollHeight - box.scrollTop - box.clientHeight < 8;
-      const lines = have.slice(0, from).split("\n").length - 1;
-      if (lines > 0) {
+      if (from > 0) {
         const height = box.scrollHeight;
         const top = box.scrollTop;
-        for (const x of [...box.children].slice(0, lines)) x.remove();
+        const gone = have.slice(0, from).split("\n");
+        const part = gone.pop();
+        for (const x of [...box.children].slice(0, gone.length)) x.remove();
+        have = have.slice(from);
+        // 剩下的第一行也要去掉开头；它可能就是没写完的那行
+        if (part && box.firstChild) cutStart(box.firstChild.firstChild, escape(part).length);
+        if (!have.includes("\n")) {
+          line = have;
+          if (!drawn(line, false)) {
+            li?.remove();
+            li = undefined;
+          }
+        }
         box.scrollTop = top - (height - box.scrollHeight);
       }
-      have = have.slice(from);
     }
     const all = text.slice(have.length).split("\n");
     all.forEach((x, i) => add(x, i < all.length - 1));
@@ -191,10 +232,11 @@ export function wishNow() {
         ...p.steps.filter((s) => s === last || s.kind !== "waiting" || s.ms > 3000)
           .map((s) => ({ key: s.kind + nameOf(s), name: nameOf(s), size: s.size === null ? "" : steps[s.kind][1]?.(s.size) ?? "", ms: s.ms })),
       ]);
-      const usual = !p.usual_ms ? "一般要几分钟。"
-        : p.steps.reduce((sum, s) => sum + s.ms, 0) > p.usual_ms[1] * 1.2 ? "比平时久一些，还在做。"
-        : `这个模型以前写一次多半要 ${between(p.usual_ms)}，没写对会再写。`;
-      set(total, `一共 ${spent(p.ms)}。${usual}可以离开这一页。`);
+      // 和命令行说的一样（`show.rs` 的 `recent_time`）
+      const recent = !p.recent_ms ? "一般要几分钟。"
+        : p.slower ? "这次写得比前几次都久，还在做。"
+        : `这个模型前几次每次写了 ${between(p.recent_ms)}；需求复杂、没写对要再写时会更久。`;
+      set(total, `一共 ${spent(p.ms)}。${recent}可以离开这一页。`);
       if (p.message !== shown.message) {
         shown.message = p.message;
         fill(said, p.message && [h("p", { class: "hint" }, "模型说（还没有做完，也没有检查）："), inlineOrBlock(p.message)]);

@@ -419,6 +419,9 @@ class Host:
         threading.Thread(target=self.models.serve_forever, daemon=True).start()
         return f"http://127.0.0.1:{self.models.server_port}/v1"
 
+    def slow_model_waits(self):
+        Model.slow.clear()
+
     def slow_model_answers(self):
         Model.slow.set()
 

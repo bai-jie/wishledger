@@ -684,7 +684,7 @@ fn wish_status(w: &Wish) -> String {
         WishStatus::Question => "等你回答".into(),
         WishStatus::Impossible => "模型说做不到".into(),
         WishStatus::Failed => "没有成功".into(),
-        WishStatus::Cancelled => "已取消".into(),
+        WishStatus::Cancelled => "你取消了".into(),
         WishStatus::Installed => match &w.result {
             Some(r) => format!("做好了：{} 版本 {}", esc(&r.app), r.version),
             None => "做好了".into(),
@@ -696,16 +696,25 @@ fn wish_status(w: &Wish) -> String {
 #[derive(Default)]
 pub struct WishSteps {
     shown: Option<(usize, Option<StepKind>)>,
-    /// 说过参考时间了
+    /// 说过前几次用了多久
     told: bool,
+    /// 说过第几次写比前几次都久
+    slower: Option<usize>,
 }
 
 impl WishSteps {
     /// 比上次多出来的几行。
     pub fn lines(&mut self, p: &WishProgress) -> Vec<String> {
-        // 开始时还没有算出来
-        let mut lines: Vec<_> = usual_time(p).filter(|_| !self.told).into_iter().collect();
-        self.told |= !lines.is_empty();
+        let mut lines = vec![];
+        if p.slower {
+            if self.slower.replace(p.before.len()) != Some(p.before.len()) {
+                lines.push("这次写得比前几次都久，还在做".into());
+            }
+        } else if let (false, Some(t)) = (self.told, recent_time(p)) {
+            // 开始时还没有算出来
+            lines.push(t);
+            self.told = true;
+        }
         let now = (p.before.len(), p.steps.last().map(|s| s.kind));
         if self.shown != Some(now) {
             lines.extend(wish_step(p, self.shown.map(|(n, _)| n)));
@@ -715,17 +724,20 @@ impl WishSteps {
     }
 }
 
-fn usual_time(p: &WishProgress) -> Option<String> {
-    let (from, to) = p.usual_ms?;
-    let about = |ms: u64| match ms / 1000 {
-        s @ 0..90 => format!("{} 秒", s.max(1)),
-        s => format!("{} 分钟", (s + 30) / 60),
+/// 和网页上说的一样（`progress.js`）。
+fn recent_time(p: &WishProgress) -> Option<String> {
+    let spent = |ms: u64| match ms / 1000 {
+        s @ 0..60 => format!("{s} 秒"),
+        s => format!("{} 分 {} 秒", s / 60, s % 60),
     };
-    let (from, to) = (about(from), about(to));
-    Some(match from == to {
-        true => format!("这个模型以前写一次多半要 {from}"),
-        false => format!("这个模型以前写一次多半要 {from}到 {to}"),
-    })
+    let (from, to) = p.recent_ms.map(|(a, b)| (spent(a), spent(b)))?;
+    let time = match from == to {
+        true => from,
+        false => format!("{from}到 {to}"),
+    };
+    Some(format!(
+        "这个模型前几次每次写了 {time}；需求复杂、没写对要再写时会更久"
+    ))
 }
 
 /// 许愿换到新的一步时显示的几行。`before`：上次显示时写完了几次，第一次为空。
@@ -1241,24 +1253,35 @@ mod tests {
     }
 
     #[test]
-    fn the_usual_time_is_told_once_when_it_is_known() {
-        let at = |kind: &str, usual: Option<(u64, u64)>| -> WishProgress {
-            serde_json::from_value(serde_json::json!({
-                "ms": 1, "before": [], "usual_ms": usual, "message": null, "thinking": null,
-                "steps": [{"kind": kind, "ms": 1, "size": null}]
+    fn how_long_it_took_before_is_told_once() {
+        let at = |kind: &str, recent: Option<(u64, u64)>, slower: bool, before: usize| {
+            let before =
+                vec![serde_json::json!({"ms": 1, "problems": 2, "unproven": false}); before];
+            serde_json::from_value::<WishProgress>(serde_json::json!({
+                "ms": 1, "before": before, "recent_ms": recent, "slower": slower, "message": null,
+                "thinking": null, "steps": [{"kind": kind, "ms": 1, "size": null}]
             }))
             .unwrap()
         };
-        let usual = Some((40_000, 120_000));
-        let told = "这个模型以前写一次多半要 40 秒到 2 分钟";
+        let recent = Some((33_900, 125_000));
+        let told = "这个模型前几次每次写了 33 秒到 2 分 5 秒；需求复杂、没写对要再写时会更久";
+        let longer = "这次写得比前几次都久，还在做";
         let mut s = WishSteps::default();
-        assert!(s.lines(&at("queued", None)).is_empty());
+        assert!(s.lines(&at("queued", None, false, 0)).is_empty());
         // 还是那一步，刚算出来
-        assert_eq!(s.lines(&at("queued", usual)), [told]);
-        assert!(s.lines(&at("queued", usual)).is_empty());
-        assert_eq!(s.lines(&at("thinking", usual)), ["模型在想怎么做…"]);
+        assert_eq!(s.lines(&at("queued", recent, false, 0)), [told]);
+        assert!(s.lines(&at("queued", recent, false, 0)).is_empty());
+        let thinking = "模型在想怎么做…";
+        assert_eq!(s.lines(&at("thinking", recent, false, 0)), [thinking]);
+        // 超过了：说一次，每次写重新算
+        assert_eq!(s.lines(&at("thinking", recent, true, 0)), [longer]);
+        assert!(s.lines(&at("thinking", recent, true, 0)).is_empty());
+        let again = s.lines(&at("thinking", recent, false, 1));
+        assert!(again.iter().all(|l| l != told && l != longer), "{again:?}");
+        assert_eq!(s.lines(&at("thinking", recent, true, 1)), [longer]);
+        // 中途来看，已经超过了：不再给那个范围
         let mut s = WishSteps::default();
-        assert_eq!(s.lines(&at("thinking", usual)), [told, "模型在想怎么做…"]);
+        assert_eq!(s.lines(&at("code", recent, true, 0)), [longer, "在写代码…"]);
     }
 
     #[test]

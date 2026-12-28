@@ -37,7 +37,7 @@ export function lastFailure(f, id, app) {
 const title = (failed, f) => !failed ? "有请求没有做成" : f.code ? "多半是代码的错" : "多半不是代码的错";
 
 const outcomes = {
-  working: "正在修", question: "等你回答", impossible: "模型说改代码修不了", failed: "没有修成", cancelled: "取消了",
+  working: "正在修", question: "等你回答", impossible: "模型说改代码修不了", failed: "没有修成", cancelled: "你取消了",
 };
 const tried = (fixes) => ul(fixes.map((f) => [h("a", { href: `#/wish/${f.wish}` }, `许愿 ${f.wish}`), "：",
   outcomes[f.status] ?? `做出了版本 ${f.version}`]), "plain");

@@ -256,6 +256,47 @@ fn empty_usage_is_estimated() {
     assert_eq!(ask(&e, &c).unwrap().1, Some(Cost::usd(0.5)));
 }
 
+/// 只在开头报告过用量，那时还没有开始写：后来写的按字数估算，不能当成不要钱。
+#[test]
+fn usage_told_only_at_the_start_is_not_the_whole() {
+    let told = |usage: Value| {
+        let start = json!({"choices": [{"delta": {"content": ""}}], "usage": usage});
+        vec![
+            event(start),
+            say("好的"),
+            ends("stop"),
+            Part::Send("data: [DONE]\n\n".into()),
+        ]
+    };
+    let started = json!({"prompt_tokens": 7, "completion_tokens": 0});
+    let zero = json!({"prompt_tokens": 7, "completion_tokens": 0, "cost": 0});
+    for usage in [&started, &zero] {
+        let (f, e, c) = with(20_000, 20_000);
+        priced(&e);
+        f.streams(told(usage.clone()));
+        let cost = ask(&e, &c).unwrap().1.expect("估算出来");
+        assert!(cost.estimated && !cost.partial, "{usage}：{cost:?}");
+        assert_eq!(total(&e), (2.0, false, 0), "{usage}");
+    }
+    // 真的不要钱：单价是 0，或对方写完后说花费是 0，或没有单价可以核对
+    let (f, e, c) = with(20_000, 20_000);
+    let free = |cost: Option<Cost>| cost.is_some_and(|c| c.amount == 0.0 && !c.partial);
+    f.streams(told(zero.clone()));
+    assert!(free(ask(&e, &c).unwrap().1));
+    f.streams(told(started.clone()));
+    assert_eq!(ask(&e, &c).unwrap().1, None);
+    priced(&e);
+    let done = json!({"prompt_tokens": 7, "completion_tokens": 2, "cost": 0});
+    f.streams(told(done));
+    let cost = ask(&e, &c).unwrap().1;
+    assert!(cost.as_ref().is_some_and(|c| !c.estimated) && free(cost));
+    let id = info(&e).services[0].id.clone();
+    e.run(set_price(&id, "fast", Some((0.0, 0.0))));
+    f.streams(told(started));
+    assert!(free(ask(&e, &c).unwrap().1));
+    assert_eq!(total(&e).0, 0.0);
+}
+
 /// 写到一半断开：花费至少是已经收到的那些，不论是对方断的、不再等还是取消。
 #[test]
 fn broken_answers_cost_at_least_what_arrived() {
@@ -604,7 +645,7 @@ fn a_wish_shows_what_it_is_doing() {
             .size
             == Some(4)
     });
-    assert_eq!((p.message, p.usual_ms, p.before.len()), (None, None, 0));
+    assert_eq!((p.message, p.recent_ms, p.before.len()), (None, None, 0));
     // 以前写过 3 次；这一次只报告了 10 个词元，不算
     for ms in [1000, 2000, 900_000] {
         let sql = "INSERT INTO model_calls(time, use, service, config, model, input, output, unit, estimated, partial, ms, failed)
@@ -659,7 +700,8 @@ fn a_wish_shows_what_it_is_doing() {
     assert_eq!((p.before[0].problems, p.before[0].unproven), (1, false));
     assert!(p.before[0].ms >= 5000 && p.ms >= p.before[0].ms, "{p:?}");
     wait("参考时间", || {
-        (e.wish_progress(id, false)).is_some_and(|p| p.usual_ms == Some((1000, 900_000)))
+        (e.wish_progress(id, false))
+            .is_some_and(|p| p.recent_ms == Some((1000, 900_000)) && !p.slower)
     });
     e.sys().wait_idle();
     let w = e.wished(id);

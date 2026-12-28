@@ -773,8 +773,9 @@ pub fn answer(t: &Trial, original: bool) -> String {
         out += "，现在用的";
     }
     match &t.error {
+        // 说明里写了是没有答成，还是你取消了
         Some(e) => {
-            let _ = write!(out, "\n  没有答成：{}", esc(e));
+            let _ = write!(out, "\n  {}", esc(e));
         }
         None if t.failed => out += "\n  没有答成",
         None => {}

@@ -108,7 +108,9 @@ function chooser({ info, data }, answers, show, said, stale) {
   const send = action("发出去试试", async () => {
     const asks = rows.map((r) => ({ config: r.config().id, params: r.params(), digest: r.digest() }));
     fill(notice);
+    let cancelled = false;
     const stop = action("不等了", async () => {
+      cancelled = true;
       await run("cancel_trials", { request: info.request });
     }, {}, "正在停下…");
     fill(waiting, stop, h("span", { class: "hint" }, "已经发出去的，对方可能照样收费。"));
@@ -144,7 +146,7 @@ function chooser({ info, data }, answers, show, said, stale) {
       fill(waiting);
     }
     if (changedSince) await stale();
-    else fill(notice, h("p", { class: "hint" }, "都有结果了。"));
+    else fill(notice, h("p", { class: "hint" }, cancelled ? "你取消了，没有答完的不再等。" : "都有结果了。"));
   }, { class: "primary" }, "正在等回答，可以先看先到的…");
 
   return h("section", { class: "trial-form", "aria-label": "换个模型试试" },

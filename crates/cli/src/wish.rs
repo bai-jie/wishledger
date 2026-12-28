@@ -153,6 +153,7 @@ pub fn follow(c: &Client, mut w: Wish, no_wait: bool, json: bool) -> Result<(), 
                 w = wish(c.run(Command::ReplyWish { wish: w.id, text })?)?;
             }
             (WishStatus::Question, _) => return Ok(()),
+            (WishStatus::Cancelled, _) => return Err("你取消了这次许愿".into()),
             _ => return Err("没有做成".into()),
         }
     }

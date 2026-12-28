@@ -439,7 +439,8 @@ async function flow() {
   await click("许愿", "form");
   await see("模型正在写");
   await click("取消");
-  await see("已取消");
+  await see("你取消了");
+  await unseen("没有做成");
   await click("删除这次许愿的内容…");
   await click("删除内容", "dialog");
   await see("内容已由你删除");
@@ -1251,6 +1252,14 @@ async function trying() {
   await see("都有结果了");
   assert.equal((await page.$$(`${first} .trial-answer`)).length, 3);
   await shot("时间线-比较回答", { only: ["", "-手机", "-深色"] });
+  // 不等了：说是你取消的
+  await host.slow_model_waits();
+  await click("发出去试试", first);
+  await click("不等了", first);
+  await see("你取消了这次试问");
+  await see("你取消了，没有答完的不再等");
+  await unseen("都有结果了");
+  await host.slow_model_answers();
   // 临时改过参数的：另存一套，换来换去也只存一次
   for (const [n, configs] of [[3, count + 1], [2, count + 1], [3, count + 1]]) {
     await click("以后就用它", answered(n));
@@ -1327,9 +1336,145 @@ async function watching() {
   await see("写代码");
   assert.ok((await line()) > before, "刷新后接着显示");
   await click("取消");
-  await see("已取消");
+  await see("你取消了");
+  await unseen("没有做成");
   assert.equal(await page.$(".wish-now"), null);
   assert.ok(await host.model_hung_up(), "和模型服务的连接断开了");
+  await oddThinking();
+  await howLong();
+}
+
+/** 只说前几次用了多久，不说这次要多久；已经更久了就不再给那个范围。 */
+async function howLong() {
+  const said = await page.evaluate(async () => {
+    const { wishNow } = await import("/progress.js");
+    const now = wishNow();
+    return [[null, false], [[33900, 35000], false], [[33000, 33900], false], [[33900, 125000], false], [[33900, 35000], true]].map(([recent_ms, slower]) => {
+      now.update({ ms: 88000, before: [], steps: [{ kind: "thinking", ms: 88000, size: 1 }], recent_ms, slower, message: null, thinking: null });
+      return now.node.querySelector(":scope > p.hint").textContent;
+    });
+  });
+  const recent = (time) => `这个模型前几次每次写了 ${time}；需求复杂、没写对要再写时会更久。`;
+  assert.deepEqual(said, ["一般要几分钟。", recent("33 秒到 35 秒"), recent("33 秒"), recent("33 秒到 2 分 5 秒"), "这次写得比前几次都久，还在做。"]
+    .map((x) => `一共 1 分 28 秒。${x}可以离开这一页。`));
+}
+
+/**
+ * 思考里有很长的空格、重复的字、一直不换行：不能卡住页面，也不能越积越多。
+ * 直接喂给前端，照常驻进程的做法只留最后一段。
+ */
+async function oddThinking() {
+  // 耗时在 node 里量：Chromium 对有的正则另有处理，量不出慢；别的浏览器不一定有
+  const source = await page.evaluate(async () => (await fetch("/progress.js")).text());
+  const { dropped, withoutEnd } = await import(`data:text/javascript,${encodeURIComponent(source.replace(/^import .*$/gm, ""))}`);
+  const quick = (what, want, f) => {
+    const start = performance.now();
+    assert.equal(f(), want, what);
+    const ms = performance.now() - start;
+    assert.ok(ms < 700, `${what}：${ms} 毫秒`);
+  };
+  const wide = `想${" ".repeat(48000)}`;
+  quick("中间有长串空格", `${wide}好`, () => withoutEnd(`${wide}好`));
+  quick("末尾有长串空格", "想", () => withoutEnd(wide));
+  const same = (n) => "啊".repeat(n);
+  quick("重复的字，接得上", 20000, () => dropped(`${same(40000)}嗯`, `${same(20000)}嗯，再想`));
+  quick("重复的字，接不上", -1, () => dropped(`${same(48000)}嗯`, `${same(24000)}哦`));
+  quick("只碰巧有几个字相同", -1, () => dropped("第一次想的，后来没写对", "没写对，再想一遍"));
+  const r = await page.evaluate(async () => {
+    const { wishNow } = await import("/progress.js");
+    const progress = (thinking) => ({ ms: 1, before: [], steps: [{ kind: "thinking", ms: 1, size: 1 }], recent_ms: null, slower: false, message: null, thinking });
+    const make = () => {
+      const now = wishNow();
+      document.querySelector("#main").append(now.node);
+      now.node.querySelector("details").open = true;
+      const box = () => now.node.querySelector(".verbatim");
+      return { box, done: () => now.node.remove(), slowest: 0, say(t) {
+        const start = performance.now();
+        now.update(progress(t));
+        this.slowest = Math.max(this.slowest, performance.now() - start);
+      } };
+    };
+    const rows = (box) => [...box.children].map((e) => e.firstChild.textContent);
+    // 该是什么样：每行转义，没写完的最后一行不画末尾的空格
+    const wanted = (t) => {
+      const all = t.replaceAll("\u202e", "\\u{202e}").split("\n");
+      let last = all.pop();
+      while (last.endsWith(" ")) last = last.slice(0, -1);
+      return last ? [...all, last] : all;
+    };
+    const same = (box, t) => JSON.stringify(rows(box)) === JSON.stringify(wanted(t));
+    const out = {};
+
+    const spaces = make();
+    const wide = `想${" ".repeat(48000)}`;
+    for (const t of [wide, `${wide}好`, `${wide}好${" ".repeat(300)}`]) spaces.say(t);
+    out.spaces = { ms: spaces.slowest, same: same(spaces.box(), `${wide}好`), marked: spaces.box().querySelectorAll(".spaces").length };
+    spaces.done();
+
+    const repeated = make();
+    repeated.say(`${"啊".repeat(40000)}嗯`);
+    const first = repeated.box();
+    repeated.say(`${"啊".repeat(20000)}嗯，再想`);
+    out.repeated = { ms: repeated.slowest, same: same(repeated.box(), `${"啊".repeat(20000)}嗯，再想`), kept: first === repeated.box() };
+    repeated.done();
+
+    // 一直不换行
+    const long = make();
+    let [text, n] = ["", 0];
+    const grow = (count) => {
+      for (let i = 0; i < count; i++) text += `第 ${n++} 步\u202e<b>     ，`;
+      if (text.length > 48000) text = text.slice(-24000);
+      long.say(text);
+    };
+    grow(1200);
+    const line = long.box();
+    out.long = { bad: 0, most: 0, moved: 0, lost: 0 };
+    for (let round = 0; round < 12; round++) {
+      // 选中靠后的几个字，翻到那里
+      line.focus();
+      const want = `第 ${n - 100} 步`;
+      const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walk.nextNode()) && !node.data.includes(want));
+      const at = node.data.indexOf(want);
+      getSelection().setBaseAndExtent(node, at, node, at + want.length);
+      const top = () => getSelection().getRangeAt(0).getBoundingClientRect().top - line.getBoundingClientRect().top;
+      line.scrollTop += top() - 100;
+      const place = top();
+      for (let i = 0; i < 2; i++) grow(500);
+      if (long.box() !== line || !same(line, text)) out.long.bad++;
+      if (String(getSelection()) !== want || document.activeElement !== line) out.long.lost++;
+      else out.long.moved = Math.max(out.long.moved, Math.abs(top() - place));
+      out.long.most = Math.max(out.long.most, line.textContent.length);
+    }
+    out.long.ms = long.slowest;
+    long.done();
+
+    // 随便切、随便去掉开头，画出来的都和现在的文字一样
+    const any = make();
+    let seed = 7;
+    const next = (k) => (seed = (seed * 48271) % 2147483647) % k;
+    const parts = [" ", "    ", "\n", "字", "\u202e", "+", "-", "a b", "😀", "  \n"];
+    let t = "从这里开始想，先写上二十个字，免得接不上。";
+    any.say(t);
+    out.any = [];
+    for (let i = 0; i < 1500; i++) {
+      for (let k = next(6) + 1; k > 0; k--) t += parts[next(parts.length)] + (next(3) ? "" : i);
+      if (t.length > 900) t = [...t].slice(-300 - next(200)).join("");
+      any.say(t);
+      if (!same(any.box(), t)) out.any.push(i);
+    }
+    any.done();
+    return out;
+  });
+  assert.ok(r.spaces.ms < 700 && r.repeated.ms < 700 && r.long.ms < 700, `太慢：${JSON.stringify(r)}`);
+  assert.deepEqual([r.spaces.same, r.spaces.marked], [true, 1], JSON.stringify(r));
+  assert.deepEqual([r.repeated.same, r.repeated.kept], [true, true], JSON.stringify(r));
+  assert.deepEqual([r.long.bad, r.long.lost], [0, 0], JSON.stringify(r));
+  // 去掉的不是整行时，后面的字会重新折行，最多差一行
+  assert.ok(r.long.moved < 24, JSON.stringify(r));
+  assert.ok(r.long.most < 100000, JSON.stringify(r));
+  assert.deepEqual(r.any, []);
 }
 
 /** 思考的内容只往后加：选中的字、焦点、往上翻到的地方都还在；原来就在底部才跟着滚。 */

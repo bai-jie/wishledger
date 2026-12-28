@@ -146,17 +146,24 @@ impl Pricing {
         let whole = whole || got.settled;
         let tokens = |k: &str| usage.and_then(|u| u[k].as_u64()).unwrap_or(0);
         let (mut input, mut output) = (tokens("prompt_tokens"), tokens("completion_tokens"));
+        // 收到了字却说一个词元也没有写：是还没开始写时报告的，后来的没有算
+        let early = output == 0 && got.words.chars > 0;
         // 写到一半时报告的 0，多半是还没有算
-        let reported = (usage.and_then(|u| u["cost"].as_f64()).and_then(sane_cost))
-            .filter(|c| whole || *c > 0.0);
-        if usage.is_none() || !whole {
+        let told = usage.and_then(|u| u["cost"].as_f64()).and_then(sane_cost);
+        let reported = told.filter(|c| whole && !early || *c > 0.0);
+        if early || !whole {
             // 什么也没有收到时，对方收不收费说不准
             if reported.is_none() && got.words.chars == 0 {
                 return None;
             }
-            (input, output) = (input.max(got.input), output.max(got.words.tokens()));
+            if input == 0 {
+                input = got.input;
+            }
+            output = output.max(got.words.tokens());
         }
-        let c = self.cost(reported, input, output)?;
+        let c = self.cost(reported, input, output);
+        // 没有单价可以核对，只好信对方说的
+        let c = c.or_else(|| self.cost(told.filter(|_| whole), 0, 0))?;
         // 单价是 0 的，写多少都不要钱
         let free = c.estimated && c.amount == 0.0;
         Some(Cost {

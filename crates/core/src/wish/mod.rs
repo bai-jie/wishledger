@@ -620,7 +620,7 @@ impl Core {
             .compare_exchange(RUNNING, INSTALLING, Ordering::Relaxed, Ordering::Relaxed)
             .is_err()
         {
-            return Err("已取消".into());
+            return Err("你取消了这次许愿".into());
         }
         self.same_base(w)?;
         let m = &ready.package.manifest;
@@ -653,7 +653,7 @@ impl Core {
         let db = |e: rusqlite::Error| format!("账本出错：{e}");
         let stopped = || {
             if flag.load(Ordering::Relaxed) == CANCELLED {
-                Some("已取消".to_string())
+                Some("你取消了这次许愿".to_string())
             } else {
                 self.closing_reason()
             }
