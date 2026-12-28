@@ -261,7 +261,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | DeleteHistory { .. } => Ok(()),
         SetLlmConfig { what, config } => match config {
             Some(c) if !is_default_but_model(*what, c) => Err(invalid(
-                "界面里只能换默认命令的模型和花费上限；换成别的程序要在终端里用 wishledger llm",
+                "界面里只能换默认命令的模型和花费上限；换成别的程序要在终端里用 wishledger models external",
             )),
             _ => Ok(()),
         },

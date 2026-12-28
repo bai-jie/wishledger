@@ -29,7 +29,7 @@ use wishledger_core::{
     approver::{ASK_LLM, ASK_USER, Outcome, RuleSpec},
     command::{AppInfo, CommandErrorCode, NextStep, Plan},
     helper::Helper,
-    llm::{LlmConfig, LlmUse, Place, find_program},
+    llm::{Place, find_program},
     manifest::Package,
     os_sandbox,
     review::PermissionReview,
@@ -43,7 +43,8 @@ use wishledger_core::{
 #[command(
     name = "wishledger",
     version,
-    about = "看清应用能做什么、做过什么、哪些能撤销"
+    about = "用一句话做出自己的小应用，看清它能做什么、做过什么、哪些能撤销。\n第一次用：运行 wishledger ui，在浏览器里跟着做",
+    arg_required_else_help = true
 )]
 struct Args {
     /// 数据目录（账本、应用、设置）
@@ -61,6 +62,12 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Sub {
+    /// 在浏览器里打开界面。没有常驻进程时自己就是常驻进程，窗口要一直开着
+    Ui {
+        /// 只显示网址，不打开浏览器。网址只能用一次，两分钟内有效；拿到它就能批准一切
+        #[arg(long)]
+        no_open: bool,
+    },
     /// 检查一个应用目录（清单、语法、例子），不安装
     Check { dir: PathBuf },
     /// 安装或升级一个应用目录；在终端里会接着引导完成确认
@@ -171,7 +178,7 @@ enum Sub {
         #[arg(default_value = "")]
         note: String,
     },
-    /// 许愿：用一句话描述需求，由 LLM 写出应用；做好后仍要你确认权限和计划才会启用
+    /// 许愿：用一句话描述需求，由模型写出应用；做好后仍要你确认权限和计划才会启用
     Wish(wish::WishArgs),
     /// 让模型修一次失败或结果不对的运行：先说为什么失败、会发什么，同意才开始；做好后仍要确认才启用
     Fix(fix::FixArgs),
@@ -183,29 +190,12 @@ enum Sub {
     Source { app: String, version: Option<u32> },
     /// 内嵌的第三方程序的许可证
     Licenses,
-    /// 查看或设置询问 LLM 用的外部命令：llm -- 程序 参数 …
-    Llm {
-        /// 许愿用的命令，而不是审批时询问用的
-        #[arg(long)]
-        wish: bool,
-        /// 恢复默认（本机的 claude）
-        #[arg(long, conflicts_with = "command")]
-        reset: bool,
-        #[arg(last = true)]
-        command: Vec<String>,
-    },
     /// 让 claude 在一个工作目录里干活：只能用经过审批和记账的工具
     Agent(agent::AgentArgs),
     /// 在标准输入输出上提供 MCP server，给别的 agent 用；权限只有这个工作目录
     Mcp(agent::McpArgs),
     /// 常驻：按时运行应用，并为其他命令服务
     Serve,
-    /// 在浏览器里打开界面。没有常驻进程时自己就是常驻进程，窗口要一直开着
-    Ui {
-        /// 只显示网址，不打开浏览器。网址只能用一次，两分钟内有效；拿到它就能批准一切
-        #[arg(long)]
-        no_open: bool,
-    },
 }
 
 #[derive(Subcommand)]
@@ -231,7 +221,7 @@ enum SecretAction {
 enum RuleAction {
     /// 添加规则。没写的条件表示不限；允许规则不能扩大清单的权限
     Add {
-        #[arg(value_parser = ["allow", "deny", "ask-user", "ask-llm"])]
+        #[arg(value_parser = ["allow", "deny", "ask-user", "ask-model"])]
         outcome: String,
         #[arg(long)]
         app: Option<String>,
@@ -245,7 +235,7 @@ enum RuleAction {
         /// 只对 cmd.run：命令和它完全相同
         #[arg(long)]
         command: Vec<String>,
-        /// 说明；询问 LLM 时也是判断标准
+        /// 说明；询问模型时也是判断标准
         #[arg(long, default_value = "")]
         note: String,
     },
@@ -591,22 +581,6 @@ fn run(args: Args) -> Result<(), String> {
             allow: false,
             note,
         },
-        Sub::Llm {
-            reset,
-            command,
-            wish,
-        } => {
-            let what = match wish {
-                true => LlmUse::Wish,
-                false => LlmUse::Approval,
-            };
-            if !reset && command.is_empty() {
-                Command::LlmConfig { what }
-            } else {
-                let config = (!reset).then_some(LlmConfig { command });
-                Command::SetLlmConfig { what, config }
-            }
-        }
         Sub::Check { dir } => Command::Check {
             package: read_package(&dir)?,
         },
@@ -696,7 +670,7 @@ fn run(args: Args) -> Result<(), String> {
                 outcome: match outcome.as_str() {
                     "allow" => Outcome::Allow,
                     "ask-user" => ask(ASK_USER),
-                    "ask-llm" => ask(ASK_LLM),
+                    "ask-model" => ask(ASK_LLM),
                     _ => Outcome::Deny,
                 },
                 app,

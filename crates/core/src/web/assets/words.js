@@ -115,10 +115,11 @@ export function basis(text) {
   const [, rule, rest] = /^规则 (\d+) ?(.*)$/s.exec(text) ?? [];
   if (rule) return ["你加的", h("a", { href: "#/rules" }, `规则 ${rule}`), rest && [rest.startsWith("（") ? "" : "：", u(rest)]];
   const name = /^清单的 (\S+) 权限$/.exec(text)?.[1];
+  if (name === "state") return "你同意过它读写自己的数据";
   return name && capabilities[name] ? `你同意过它${capabilities[name]}` : u(text);
 }
 
-/** 询问过谁和答复。LLM 的话要标明是解读。 */
+/** 询问过谁和答复。模型的话要标明是解读。 */
 export function asked(a) {
   const why = a.reason ? ["：", u(a.reason)] : [];
   return a.capability === "approval.ask_llm"

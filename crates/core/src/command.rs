@@ -2,7 +2,7 @@
 //! 扩展：在 `Command` 和 `Response` 各加一项，再在 system.rs 的 `perform` 里处理。
 //!
 //! 约定：**这里返回的都是原始数据，由界面在显示时转义。** 名称、摘要、错误信息、日志等
-//! 都可能带有应用、文件名、网页、agent、LLM 给的内容。每个字段单独转义
+//! 都可能带有应用、文件名、网页、agent、模型给的内容。每个字段单独转义
 //! （`text::escape`，网页界面还要转义 HTML），一个字段只占一行；多行内容逐行加前缀，
 //! 让人一眼看出不是系统说的。通知（`Notification`）同样如此。
 
@@ -254,7 +254,7 @@ pub enum Command {
         #[serde(default)]
         note: String,
     },
-    /// 审批和许愿不用模型配置时，使用 LLM 的外部命令是什么
+    /// 审批和许愿不用模型配置时，使用模型的外部命令是什么
     LlmConfig {
         #[serde(default, rename = "use")]
         what: LlmUse,

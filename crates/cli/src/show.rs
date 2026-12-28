@@ -156,6 +156,7 @@ pub fn plan(p: &Plan) -> String {
     match &p.error {
         Some(e) => {
             let _ = writeln!(out, "预演失败，不能确认：{}", inline_or_block(e));
+            let _ = writeln!(out, "看原因，让模型修：wishledger fix {}", p.run_id);
         }
         None => {
             let then = if p.enables { "并启用" } else { "" };
@@ -316,7 +317,7 @@ fn operation(o: &Operation) -> String {
     out
 }
 
-/// 询问过谁和答复。LLM 的话要标明是解读。
+/// 询问过谁和答复。模型的话要标明是解读。
 pub fn asked(a: &Asked) -> String {
     let answer = match a.answer {
         Answer::Allow => "允许",
@@ -331,7 +332,7 @@ pub fn asked(a: &Asked) -> String {
     };
     if a.capability == ASK_LLM {
         let model = esc(a.model.as_deref().unwrap_or("未知模型"));
-        format!("询问 LLM（{model}，只是解读，可能有误）：{answer}{why}")
+        format!("询问模型（{model}，只是解读，可能有误）：{answer}{why}")
     } else {
         format!("询问用户：{answer}{why}")
     }
@@ -667,10 +668,10 @@ fn wish_status(w: &Wish) -> String {
     match w.status {
         WishStatus::Working => match w.stage {
             Some(WishStage::Checking) => "正在检查".into(),
-            _ => "LLM 正在写".into(),
+            _ => "模型正在写".into(),
         },
         WishStatus::Question => "等你回答".into(),
-        WishStatus::Impossible => "LLM 说做不到".into(),
+        WishStatus::Impossible => "模型说做不到".into(),
         WishStatus::Failed => "没有成功".into(),
         WishStatus::Cancelled => "已取消".into(),
         WishStatus::Installed => match &w.result {
@@ -705,7 +706,7 @@ pub fn wish(w: &Wish) -> String {
     for m in &w.messages {
         let who = match m.by {
             Speaker::User => "你",
-            Speaker::Llm => "LLM",
+            Speaker::Llm => "模型",
         };
         let _ = write!(out, "\n{who}说：{}", inline_or_block(&m.text));
     }
@@ -906,7 +907,7 @@ fn rule(r: &Rule) -> String {
     let outcome = match &s.outcome {
         Outcome::Allow => "允许".to_string(),
         Outcome::Deny => "拒绝".into(),
-        Outcome::Ask { capability } if capability == ASK_LLM => "询问 LLM".into(),
+        Outcome::Ask { capability } if capability == ASK_LLM => "询问模型".into(),
         Outcome::Ask { .. } => "询问用户".into(),
     };
     let mut out = format!("{:>4}  {outcome}", r.id);
@@ -1070,7 +1071,7 @@ pub fn response(r: &Response) -> String {
         } => clean(&format!(
             "{}用的命令{}：\n  {}",
             match what {
-                LlmUse::Approval => "审批时询问 LLM ",
+                LlmUse::Approval => "审批时询问模型",
                 LlmUse::Wish => "许愿",
             },
             if *is_default { "（默认）" } else { "" },

@@ -23,7 +23,7 @@ const pages = [
   ["timeline", "时间线", timeline.show],
   ["approvals", "待批准", approvals.show],
   ["rules", "规则", rules.show],
-  ["resources", "资源", resources.show],
+  ["resources", "模型", resources.show],
   ["settings", "设置", settings.show],
 ];
 

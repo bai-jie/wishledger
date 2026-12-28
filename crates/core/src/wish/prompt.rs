@@ -1,4 +1,4 @@
-//! 许愿时给 LLM 的提示词，和它的输出格式。
+//! 许愿时给模型的提示词，和它的输出格式。
 
 use std::fmt::Write;
 
@@ -60,7 +60,7 @@ pub enum Outcome {
     Impossible,
 }
 
-/// LLM 的输出，还没有检查。
+/// 模型的输出，还没有检查。
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Output {
@@ -77,7 +77,7 @@ pub struct Output {
     /// 只在修一次失败的运行时用
     #[serde(default)]
     pub no_example_reason: Option<String>,
-    /// 自己写的 LLM 命令可以带上
+    /// 自己写的 外部命令可以带上
     #[serde(default)]
     #[allow(dead_code)]
     pub model: Option<String>,
@@ -172,6 +172,7 @@ await net.get({ url: "https://api.github.com/user/issues", secret: context.setti
   {"act": {"name": "add"}, "values": {"amount": "23.5"}, "shows": ["¥23.50"]},
   {"act": {"name": "add"}, "values": {"amount": "0"}, "input_error": "金额"}]}
 ```
+- 每一步只能做用户真做得到的。`act` 必须是上一步之后界面上还有的：删掉的那条就没有按钮了；刚加的那条键里有随机数，写不出来，要点的那条先放进 `data`。`values` 必须填得进去：数字框填不了 `abc`，日期框填不了 `2026-02-30`，下拉框只能填列出的。
 - 数据尽量少，写之前在心里把代码走一遍。
 "#;
 

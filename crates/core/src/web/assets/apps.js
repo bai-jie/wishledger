@@ -2,10 +2,10 @@
 
 import { installSample, run } from "/api.js";
 import {
-  action, block, button, chooseFolder, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, message, named, thenGo, u,
+  action, block, button, chooseFolder, confirm, empty, exact, failure, field, fill, h, list as ul, message, named, thenGo, u,
 } from "/dom.js";
 import { recordInput } from "/contents.js";
-import { cannotDraw, lastFailure } from "/fix.js";
+import { cannotDraw, failedRun, lastFailure } from "/fix.js";
 import { still } from "/view.js";
 import { appStatus, appTitle, nextStep, permission, status, tag, time } from "/words.js";
 
@@ -28,9 +28,14 @@ export async function list(root, { shared, reload }) {
           h("a", { href: link(p.app) }, u(p.app)), "：", u(p.text), " ",
           lastFailure(p.failure, p.run_id, p.app),
         ]))),
-      apps.length === 0 && empty("还没有应用",
-        h("p", {}, "用一句话说出你想要什么，让 LLM 写出来；或者先装一个样例看看怎么用。"),
-        h("a", { class: "button primary", href: "#/wish" }, "去许愿")),
+      apps.length === 0 && ((await run("wish_notice")).no_model
+        ? empty("还没有应用",
+          h("p", {}, "用一句话说出你想要什么，模型就把它写成应用。先添加一个模型：要一个模型服务的接口地址和密钥。"),
+          h("p", {}, "没有的话，也可以先装下面的样例看看怎么用。"),
+          h("a", { class: "button primary", href: "#/resources" }, "添加模型"))
+        : empty("还没有应用",
+          h("p", {}, "用一句话说出你想要什么，让模型写出来；或者先装一个样例看看怎么用。"),
+          h("a", { class: "button primary", href: "#/wish" }, "去许愿"))),
       apps.length > 0 && h("ul", { class: "rows apps" }, apps.map((a) => h("li", {}, row(a)))),
       samples.length > 0 && h("section", { class: "samples", "aria-labelledby": "samples" },
         h("h2", { id: "samples" }, "样例"),
@@ -110,7 +115,7 @@ export async function one(root, { id }) {
       ready && h("div", { class: "buttons" }, controls(info, redraw)),
       info.paused_reason && h("div", { class: "risk" }, h("strong", {}, "系统暂停了它："), u(info.paused_reason)),
       info.failures > 0 && h("div", { class: "risk" },
-        h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", inlineOrBlock(info.last_error ?? ""),
+        h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", failure(info.last_error ?? ""),
         h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
       results.has(id) && executed(results.get(id), info, redraw),
       llmUses(info, models),
@@ -180,6 +185,8 @@ function steps(info, review, settings, redraw) {
   // 计划只在刚预演后看得到，刷新过页面就要重新预演
   const p = plans.get(info.app);
   const now = at === "confirm_plan" && !p ? "preview" : at;
+  // 上面已经有“让模型修”，不再放一个差不多的
+  const broken = !!p?.error || !!views.get(info.app)?.its;
   const names = ["设置", "权限", "预演", "计划"];
   const shown = order.map((s, i) => [s, names[i]]).filter(([s]) => s !== "fill_settings" || settings.length);
   const done = order.indexOf(now);
@@ -199,13 +206,13 @@ function steps(info, review, settings, redraw) {
       settings.length > 0 && h("details", {}, h("summary", {}, "先改设置"), settingsForm(info, settings, redraw)),
     ],
     preview: () => [
-      h("p", {}, "预演只看它打算做什么：移动文件、发通知等都不会真的做。",
+      h("p", {}, info.ui && "先看一眼它的界面，启用后才能点。", "预演只看它打算做什么：移动文件、发通知等都不会真的做。",
         review.permissions.some((x) => x.startsWith("net.get")) && "网页会真的去读。",
         review.permissions.some((x) => x.startsWith("llm.ask")) && "模型会真的去问，可能花一点钱。"),
       p?.error && at === "preview" && plan(p, info, redraw),
       h("div", { class: "buttons" }, action(p ? "重新预演" : "开始预演",
         () => preview(info.app, redraw), { class: "primary" }, waiting())),
-      h("details", {}, h("summary", {}, "权限和设置"), abilities(review), settingsForm(info, settings, redraw)),
+      h("details", { open: !!p?.error && settings.length > 0 }, h("summary", {}, "权限和设置"), abilities(review), settingsForm(info, settings, redraw)),
     ],
     confirm_plan: () => [
       plan(p, info, redraw),
@@ -236,7 +243,8 @@ function steps(info, review, settings, redraw) {
       return h("li", { class: i < done ? "done" : i === done ? "now" : undefined, "aria-current": i === done ? "step" : undefined }, name);
     })),
     body(),
-    h("p", { class: "discard" }, action("放弃这个版本", discard, { class: "link" })));
+    h("p", { class: "discard" }, !broken && ["不是你想要的？", h("a", { href: `#/wish?app=${encodeURIComponent(info.app)}` }, "让模型接着改"), "，或 "],
+      action("放弃这个版本", discard, { class: "link" })));
 }
 
 function abilities(r) {
@@ -349,7 +357,7 @@ function plan(p, info, redraw) {
   const go = p.enables ? (n ? `执行这 ${n} 项并启用` : "启用") : `执行这 ${n} 项`;
   return h("section", { class: "plan", "aria-labelledby": "plan" },
     h("h3", { id: "plan" }, p.error ? "预演失败" : n ? `它打算做 ${n} 件事` : "现在没有要做的事"),
-    p.error && h("div", { class: "risk" }, inlineOrBlock(p.error)),
+    p.error && h("div", { class: "risk" }, failure(p.error), h("p", {}, failedRun({ ...p, kind: "preview" }))),
     n > 0 && h("ol", { class: "plain items" }, p.items.map((i) => h("li", {},
       i.app_id !== p.app && [u(i.app_id, "id"), " "], exact(i.preview.summary), " ",
       !i.undoable && tag(["不能撤销", "warn"])))),
@@ -378,11 +386,11 @@ const firstLook = (app, v) => {
 
 function executed(r, info, redraw) {
   return h("section", { class: "result", role: "status" },
-    h("h2", {}, r.enabled ? "做完了，应用已启用" : "做完了，但应用没有启用"),
+    h("h2", {}, r.enabled ? (r.done.length ? "做完了，应用已启用" : "应用已启用") : "做完了，但应用没有启用"),
     r.done.length > 0 && ul(r.done.map((x) => exact(x)), "plain"),
     skipped(r),
     r.enabled && info.ui && h("div", { class: "buttons" }, h("a", { class: "button primary", href: opening(info.app) }, "打开它")),
-    h("p", {}, h("a", { href: `#/timeline?run=${r.run_id}` }, "在时间线里看，或撤销"), " ",
+    h("p", {}, r.done.length > 0 && [h("a", { href: `#/timeline?run=${r.run_id}` }, "在时间线里看，或撤销"), " "],
       button("知道了", () => { results.delete(info.app); redraw(); }, { class: "link" })));
 }
 

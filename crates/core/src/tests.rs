@@ -1665,7 +1665,7 @@ fn can_answer(o: &mut SystemOptions) {
     o.limits.run_time = Duration::from_secs(2);
 }
 
-/// 用一段 shell 代替 LLM。
+/// 用一段 shell 代替模型。
 fn fake_llm(e: &Env, script: &str) {
     e.run(Command::SetLlmConfig {
         what: Default::default(),
@@ -1754,7 +1754,7 @@ fn unanswered_requests_are_denied() {
 fn deny_and_permission_come_before_asking() {
     use crate::approver::{ASK_LLM, ASK_USER, Answer};
     let e = Env::with(can_answer);
-    // LLM 说允许也没用
+    // 模型说允许也没用
     fake_llm(
         &e,
         r#"echo '{"answer":"allow","reason":"好"}'; echo x >> called"#,
@@ -1786,7 +1786,7 @@ fn deny_and_permission_come_before_asking() {
     );
     assert_eq!(d.operations.last().unwrap().status, OperationStatus::Denied);
     assert!(!e.options.data_dir.join("empty/called").exists());
-    // 同时要求问用户和 LLM：问用户。等待期间加了拒绝规则：拒绝
+    // 同时要求问用户和模型：问用户。等待期间加了拒绝规则：拒绝
     ask_rule(&e, ASK_USER, "");
     std::thread::scope(|s| {
         let t = s.spawn(|| e.trigger("mv"));

@@ -52,7 +52,7 @@ pub struct Operation {
     pub status: OperationStatus,
     /// 决定的依据
     pub basis: Option<String>,
-    /// 询问过谁、对方的答复；LLM 的理由是解读，不是事实
+    /// 询问过谁、对方的答复；模型的理由是解读，不是事实
     #[serde(default)]
     pub asked: Vec<Asked>,
     pub error: Option<String>,

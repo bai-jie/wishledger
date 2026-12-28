@@ -1,4 +1,4 @@
-//! 审批时询问 LLM（`approval/llm`），和使用 LLM 的外部命令；许愿在 `wish/`，模型服务在 `model_call.rs`。
+//! 审批时询问模型（`approval/llm`），和使用模型的外部命令；许愿在 `wish/`，模型服务在 `model_call.rs`。
 //! 询问时请求内容是不可信数据；任何不合格的情况都算“没有答复”。
 
 use std::{
@@ -23,7 +23,7 @@ use crate::{
     text::clip,
 };
 
-/// 使用 LLM 的外部命令。提示词从标准输入给它；它要在标准输出给一个 JSON，
+/// 使用模型的外部命令。提示词从标准输入给它；它要在标准输出给一个 JSON，
 /// 也认 `claude -p --output-format json` 的格式。
 /// - 询问：`{"answer": "allow" | "deny" | "unsure", "reason": "…", "model": "…"}`
 /// - 许愿：格式写在提示词里，另外可以带 `model`、`cost_usd`、`session_id`
@@ -33,7 +33,7 @@ pub struct LlmConfig {
     pub command: Vec<String>,
 }
 
-/// LLM 用在哪里；各用各的命令。
+/// 模型用在哪里；各用各的命令。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LlmUse {
@@ -128,7 +128,7 @@ impl LlmConfig {
     }
 }
 
-/// 提示词；内容太长时返回 None，宁可去问用户也不让 LLM 只看一部分。
+/// 提示词；内容太长时返回 None，宁可去问用户也不让模型只看一部分。
 pub fn prompt(q: &DecideRequest, note: &str, nonce: &str) -> Option<String> {
     // JSON 里的 < 都转义，内容就造不出结束标签
     let data = json!({
@@ -333,7 +333,7 @@ pub fn ask(
     cancelled: &dyn Fn() -> Option<String>,
 ) -> Asked {
     let r = (|| -> Result<Output, String> {
-        let prompt = prompt(q, note, &nonce()?).ok_or("内容太长，没有交给 LLM")?;
+        let prompt = prompt(q, note, &nonce()?).ok_or("内容太长，没有交给模型")?;
         let (code, out, err) = call(config, place, timeout, prompt, 1 << 20, cancelled)?;
         parse(&out).map_err(|e| match code {
             Some(0) => e,
@@ -353,7 +353,7 @@ pub fn ask_model(
     cancelled: &dyn Fn() -> Option<String>,
 ) -> Asked {
     asked((|| {
-        let prompt = prompt(q, note, &nonce()?).ok_or("内容太长，没有交给 LLM")?;
+        let prompt = prompt(q, note, &nonce()?).ok_or("内容太长，没有交给模型")?;
         let question = Question {
             what: APPROVAL,
             instructions: SYSTEM,

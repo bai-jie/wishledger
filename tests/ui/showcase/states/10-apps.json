@@ -15,6 +15,7 @@
         { "app": "tidy-downloads", "text": "核对不出是否已执行：把 ~/Downloads/旅行.jpg 移动到 ~/Downloads/图片/旅行.jpg", "run_id": 101 }
       ] } },
     { "id": "apps-empty", "title": "还没有应用", "page": "#/apps", "answers": { "apps": [] } },
+    { "id": "apps-first", "title": "第一次打开，还没有模型", "page": "#/apps", "answers": { "apps": [], "wish_notice": { "text": "", "to": "claude", "accepted": false, "no_model": true, "records_input": false } } },
     { "id": "apps-odd", "title": "很长和带特殊字符的文字", "page": "#/apps", "answers": {
       "apps": [
         { "$like": "app", "app": "evil", "name": "<img src=x onerror=alert(1)>已停用", "description": "</p><script>alert(1)</script>\u202e限权\n第二行" },
