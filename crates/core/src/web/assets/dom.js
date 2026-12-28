@@ -1,5 +1,5 @@
 // 建页面元素。所有文字都只用文本节点，并且默认转义：界面上任何字段都可能来自应用、
-// 文件名、网页、LLM 或 agent（约定见 crates/core/src/command.rs 开头）。
+// 文件名、网页、模型或 agent（约定见 crates/core/src/command.rs 开头）。
 
 import { deceptive, invisible } from "/characters.js";
 
@@ -122,6 +122,12 @@ export function verbatim(lines, diff = false) {
 export const inlineOrBlock = (text) => {
   const lines = String(text).trimEnd().split("\n");
   return lines.length > 1 ? h("div", { class: "prose" }, lines.map((l) => h("p", {}, l))) : u(lines[0]);
+};
+
+/** 应用出错的说明：后面跟着的调用栈是给开发者看的，收起来。 */
+export const failure = (text) => {
+  const [, what, stack] = /^([^]*?)\n+(\s*at [^]*)$/.exec(String(text)) ?? [null, text];
+  return stack ? h("div", {}, inlineOrBlock(what), h("details", {}, h("summary", {}, "出错的位置"), block(stack, { max: 20 }))) : inlineOrBlock(what);
 };
 
 export function button(text, onclick, props = {}) {

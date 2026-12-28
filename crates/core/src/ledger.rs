@@ -34,7 +34,7 @@ const SPLIT_DEPTH: usize = 3;
 pub enum RecordType {
     Event,
     Request,
-    /// 开始询问 LLM 或用户
+    /// 开始询问模型或用户
     Ask,
     Decision,
     Start,
@@ -53,7 +53,7 @@ pub enum RecordType {
     Command,
     /// 用户的操作成功还是失败
     CommandResult,
-    /// 许愿的一步：发给 LLM、它的输出、检查结果、安装、结束
+    /// 许愿的一步：发给模型、它的输出、检查结果、安装、结束
     Wish,
     /// 解释应用的一步：发给模型、它的回答
     Explain,

@@ -1,7 +1,7 @@
-//! 许愿：用户描述需求，LLM 生成清单、代码和例子；检查不通过就把问题交给 LLM 改，次数和费用有上限；
+//! 许愿：用户描述需求，模型生成清单、代码和例子；检查不通过就把问题交给模型改，次数和费用有上限；
 //! 通过后安装为待启用版本。确认权限、预演、确认计划仍然都要用户自己来，这里一步也不代做。
 //!
-//! LLM 的输出完全不可信：只当数据解析，和手写的应用走同样的检查，另加几条更严的（`review_output`）。
+//! 模型的输出完全不可信：只当数据解析，和手写的应用走同样的检查，另加几条更严的（`review_output`）。
 //! 在后台线程里进行，状态存在 `wishes` 表，每一步记进账本（记录类型 `wish`）。
 
 pub(crate) mod prompt;
@@ -39,15 +39,15 @@ use crate::{
 use prompt::{Feedback, Outcome, Output};
 
 const MAX_TEXT: usize = 10_000;
-/// LLM 一次最多写几个例子。
+/// 模型一次最多写几个例子。
 const MAX_EXAMPLES: usize = 20;
 /// 一次许愿里用户最多说几次话。
 const MAX_MESSAGES: usize = 20;
-/// LLM 命令的标准输出最多多少字节。
+/// 外部命令的标准输出最多多少字节。
 const MAX_OUTPUT: usize = 2 << 20;
-/// 交还给 LLM 的问题最多多少字。
+/// 交还给模型的问题最多多少字。
 const MAX_FEEDBACK: usize = 20_000;
-/// 交还给 LLM 的它自己的输出最多多少字；提示词一共最多多少字节。
+/// 交还给模型的它自己的输出最多多少字；提示词一共最多多少字节。
 const MAX_RETURNED: usize = 150_000;
 const MAX_PROMPT: usize = 600_000;
 
@@ -56,9 +56,9 @@ const MAX_PROMPT: usize = 600_000;
 pub enum WishStatus {
     /// 正在进行，看 `stage`
     Working,
-    /// LLM 有问题要问用户，用 `ReplyWish` 回答
+    /// 模型有问题要问用户，用 `ReplyWish` 回答
     Question,
-    /// LLM 说做不到，原因在最后一条 `messages`
+    /// 模型说做不到，原因在最后一条 `messages`
     Impossible,
     /// 出错，或一直没有通过检查；原因在 `error`
     Failed,
@@ -70,7 +70,7 @@ pub enum WishStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WishStage {
-    /// 等 LLM 写
+    /// 等模型写
     Writing,
     /// 检查类型、跑例子
     Checking,
@@ -90,7 +90,7 @@ pub struct Message {
     pub time: i64,
 }
 
-/// LLM 写了一次，和检查结果。
+/// 模型写了一次，和检查结果。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct WishCall {
     pub time: i64,
@@ -134,7 +134,7 @@ pub struct Wish {
     pub stage: Option<WishStage>,
     /// 要修改的应用和它原来的版本；没有表示新做一个
     pub base: Option<WishBase>,
-    /// 用户和 LLM 说过的话。LLM 的话只供参考，不是事实
+    /// 用户和模型说过的话。模型的话只供参考，不是事实
     pub messages: Vec<Message>,
     pub calls: Vec<WishCall>,
     /// 总花费，每种单位一项。外部命令不知道花了多少时（超时、取消、没有报告）按命令里写的单次上限算
@@ -239,13 +239,7 @@ impl Core {
             Chosen::Model(m) => {
                 let site = &to;
                 let who = match &m.service {
-                    Some(s) if s.is_local() => {
-                        format!(
-                            "发给模型服务“{}”（{site}，在本机或本地网络；它也可能再转发到别处）",
-                            s.title
-                        )
-                    }
-                    Some(s) => format!("发给模型服务“{}”（{site}），可能产生费用", s.title),
+                    Some(s) => format!("发给{}", s.spoken(site)),
                     None => "发给已经不在的模型服务".into(),
                 };
                 (who, false)
@@ -256,7 +250,7 @@ impl Core {
                     .with_llm_place(|p| llm::find_program(program, &[], p).is_ok())
                     .unwrap_or(false);
                 let own = self.config::<Value>(LlmUse::Wish.key())?.is_some();
-                let who = format!("交给外部命令 {program}，通常会发到云端的 LLM，可能产生费用");
+                let who = format!("交给外部命令 {program}，通常会发到云端的模型，可能产生费用");
                 (who, !own && !found)
             }
         };
@@ -477,7 +471,7 @@ impl Core {
                 WishStatus::Failed => "许愿没有成功",
                 _ => return,
             };
-            let said = w.messages.last().map(|m| format!("LLM 说：{}", m.text));
+            let said = w.messages.last().map(|m| format!("模型说：{}", m.text));
             let body = w.error.clone().or(said).unwrap_or_default();
             c.notify("wishledger", title, &clip(&body, 200));
         });
@@ -621,7 +615,7 @@ impl Core {
         }
         let last = last_problems(&feedback);
         Err(format!(
-            "LLM 写了 {} 次都没有通过检查{last}",
+            "模型写了 {} 次都没有通过检查{last}",
             limits.wish_calls
         ))
     }
@@ -634,7 +628,7 @@ impl Core {
         }
     }
 
-    /// 让 LLM 写一次。命令本身失败（没登录、超时等）时直接结束，不再重试。
+    /// 让模型写一次。命令本身失败（没登录、超时等）时直接结束，不再重试。
     fn write_once(
         &self,
         w: &mut Wish,
@@ -651,7 +645,7 @@ impl Core {
         }
         let text = prompt::prompt(&w.messages, base, feedback, &llm::nonce()?);
         if text.len() > MAX_PROMPT {
-            return Err("应用太大，不能交给 LLM 修改".into());
+            return Err("应用太大，不能交给模型修改".into());
         }
         let mut send = json!({
             "to": notice.to,
@@ -685,7 +679,7 @@ impl Core {
                 self.record_wish(w.id, "reply", json!({"error": e, "counted": cost}))
                     .map_err(db)?;
                 w.spend(cost);
-                return Err(format!("LLM 命令：{e}"));
+                return Err(format!("外部命令：{e}"));
             }
         };
         let r = llm::unwrap(&out);
@@ -713,7 +707,7 @@ impl Core {
                 Err(e) if reported => e.clone(),
                 _ => clip(err.lines().next().unwrap_or("没有说明原因"), 300),
             };
-            return Err(format!("LLM 命令失败：{why}"));
+            return Err(format!("外部命令失败：{why}"));
         }
         Ok(r)
     }

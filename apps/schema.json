@@ -3354,7 +3354,7 @@
               },
               "note": {
                 "type": "string",
-                "description": "说明。询问 LLM 时会作为用户的判断标准交给它"
+                "description": "说明。询问模型时会作为用户的判断标准交给它"
               }
             },
             "required": [
@@ -4001,14 +4001,14 @@
                 "description": "许愿：生成和修改应用"
               }
             ],
-            "description": "LLM 用在哪里；各用各的命令。",
+            "description": "模型用在哪里；各用各的命令。",
             "default": "approval"
           }
         },
         "required": [
           "command"
         ],
-        "description": "审批和许愿不用模型配置时，使用 LLM 的外部命令是什么"
+        "description": "审批和许愿不用模型配置时，使用模型的外部命令是什么"
       },
       {
         "type": "object",
@@ -4031,7 +4031,7 @@
                 "description": "许愿：生成和修改应用"
               }
             ],
-            "description": "LLM 用在哪里；各用各的命令。",
+            "description": "模型用在哪里；各用各的命令。",
             "default": "approval"
           },
           "config": {
@@ -4051,7 +4051,7 @@
             "required": [
               "command"
             ],
-            "description": "使用 LLM 的外部命令。提示词从标准输入给它；它要在标准输出给一个 JSON，\n也认 `claude -p --output-format json` 的格式。\n- 询问：`{\"answer\": \"allow\" | \"deny\" | \"unsure\", \"reason\": \"…\", \"model\": \"…\"}`\n- 许愿：格式写在提示词里，另外可以带 `model`、`cost_usd`、`session_id`"
+            "description": "使用模型的外部命令。提示词从标准输入给它；它要在标准输出给一个 JSON，\n也认 `claude -p --output-format json` 的格式。\n- 询问：`{\"answer\": \"allow\" | \"deny\" | \"unsure\", \"reason\": \"…\", \"model\": \"…\"}`\n- 许愿：格式写在提示词里，另外可以带 `model`、`cost_usd`、`session_id`"
           }
         },
         "required": [
@@ -6109,10 +6109,10 @@
                       ]
                     },
                     "asked": {
-                      "description": "询问过谁、对方的答复；LLM 的理由是解读，不是事实",
+                      "description": "询问过谁、对方的答复；模型的理由是解读，不是事实",
                       "type": "array",
                       "items": {
-                        "description": "询问过谁、对方的答复。LLM 的理由是解读，不是事实。",
+                        "description": "询问过谁、对方的答复。模型的理由是解读，不是事实。",
                         "type": "object",
                         "properties": {
                           "capability": {
@@ -6139,7 +6139,7 @@
                             "type": "string"
                           },
                           "model": {
-                            "description": "只有 LLM 有",
+                            "description": "只有模型有",
                             "type": [
                               "string",
                               "null"
@@ -7175,10 +7175,10 @@
                       ]
                     },
                     "asked": {
-                      "description": "询问过谁、对方的答复；LLM 的理由是解读，不是事实",
+                      "description": "询问过谁、对方的答复；模型的理由是解读，不是事实",
                       "type": "array",
                       "items": {
-                        "description": "询问过谁、对方的答复。LLM 的理由是解读，不是事实。",
+                        "description": "询问过谁、对方的答复。模型的理由是解读，不是事实。",
                         "type": "object",
                         "properties": {
                           "capability": {
@@ -7205,7 +7205,7 @@
                             "type": "string"
                           },
                           "model": {
-                            "description": "只有 LLM 有",
+                            "description": "只有模型有",
                             "type": [
                               "string",
                               "null"
@@ -7491,10 +7491,10 @@
                   ]
                 },
                 "asked": {
-                  "description": "问过的 LLM 的答复，是解读不是事实",
+                  "description": "问过的模型的答复，是解读不是事实",
                   "type": "array",
                   "items": {
-                    "description": "询问过谁、对方的答复。LLM 的理由是解读，不是事实。",
+                    "description": "询问过谁、对方的答复。模型的理由是解读，不是事实。",
                     "type": "object",
                     "properties": {
                       "capability": {
@@ -7521,7 +7521,7 @@
                         "type": "string"
                       },
                       "model": {
-                        "description": "只有 LLM 有",
+                        "description": "只有模型有",
                         "type": [
                           "string",
                           "null"
@@ -9285,12 +9285,12 @@
                     "const": "working"
                   },
                   {
-                    "description": "LLM 有问题要问用户，用 `ReplyWish` 回答",
+                    "description": "模型有问题要问用户，用 `ReplyWish` 回答",
                     "type": "string",
                     "const": "question"
                   },
                   {
-                    "description": "LLM 说做不到，原因在最后一条 `messages`",
+                    "description": "模型说做不到，原因在最后一条 `messages`",
                     "type": "string",
                     "const": "impossible"
                   },
@@ -9312,7 +9312,7 @@
                   {
                     "oneOf": [
                       {
-                        "description": "等 LLM 写",
+                        "description": "等模型写",
                         "type": "string",
                         "const": "writing"
                       },
@@ -9350,7 +9350,7 @@
                 ]
               },
               "messages": {
-                "description": "用户和 LLM 说过的话。LLM 的话只供参考，不是事实",
+                "description": "用户和模型说过的话。模型的话只供参考，不是事实",
                 "type": "array",
                 "items": {
                   "type": "object",
@@ -9380,7 +9380,7 @@
               "calls": {
                 "type": "array",
                 "items": {
-                  "description": "LLM 写了一次，和检查结果。",
+                  "description": "模型写了一次，和检查结果。",
                   "type": "object",
                   "properties": {
                     "time": {
@@ -10234,12 +10234,12 @@
                       "const": "working"
                     },
                     {
-                      "description": "LLM 有问题要问用户，用 `ReplyWish` 回答",
+                      "description": "模型有问题要问用户，用 `ReplyWish` 回答",
                       "type": "string",
                       "const": "question"
                     },
                     {
-                      "description": "LLM 说做不到，原因在最后一条 `messages`",
+                      "description": "模型说做不到，原因在最后一条 `messages`",
                       "type": "string",
                       "const": "impossible"
                     },
@@ -10261,7 +10261,7 @@
                     {
                       "oneOf": [
                         {
-                          "description": "等 LLM 写",
+                          "description": "等模型写",
                           "type": "string",
                           "const": "writing"
                         },
@@ -10299,7 +10299,7 @@
                   ]
                 },
                 "messages": {
-                  "description": "用户和 LLM 说过的话。LLM 的话只供参考，不是事实",
+                  "description": "用户和模型说过的话。模型的话只供参考，不是事实",
                   "type": "array",
                   "items": {
                     "type": "object",
@@ -10329,7 +10329,7 @@
                 "calls": {
                   "type": "array",
                   "items": {
-                    "description": "LLM 写了一次，和检查结果。",
+                    "description": "模型写了一次，和检查结果。",
                     "type": "object",
                     "properties": {
                       "time": {
@@ -12623,7 +12623,7 @@
             "type": "object",
             "properties": {
               "use": {
-                "description": "LLM 用在哪里；各用各的命令。",
+                "description": "模型用在哪里；各用各的命令。",
                 "oneOf": [
                   {
                     "description": "审批时询问",
@@ -12638,7 +12638,7 @@
                 ]
               },
               "config": {
-                "description": "使用 LLM 的外部命令。提示词从标准输入给它；它要在标准输出给一个 JSON，\n也认 `claude -p --output-format json` 的格式。\n- 询问：`{\"answer\": \"allow\" | \"deny\" | \"unsure\", \"reason\": \"…\", \"model\": \"…\"}`\n- 许愿：格式写在提示词里，另外可以带 `model`、`cost_usd`、`session_id`",
+                "description": "使用模型的外部命令。提示词从标准输入给它；它要在标准输出给一个 JSON，\n也认 `claude -p --output-format json` 的格式。\n- 询问：`{\"answer\": \"allow\" | \"deny\" | \"unsure\", \"reason\": \"…\", \"model\": \"…\"}`\n- 许愿：格式写在提示词里，另外可以带 `model`、`cost_usd`、`session_id`",
                 "type": "object",
                 "properties": {
                   "command": {
@@ -12895,7 +12895,7 @@
                   }
                 },
                 "note": {
-                  "description": "说明。询问 LLM 时会作为用户的判断标准交给它",
+                  "description": "说明。询问模型时会作为用户的判断标准交给它",
                   "type": "string"
                 }
               },
@@ -12995,7 +12995,7 @@
                     }
                   },
                   "note": {
-                    "description": "说明。询问 LLM 时会作为用户的判断标准交给它",
+                    "description": "说明。询问模型时会作为用户的判断标准交给它",
                     "type": "string"
                   }
                 },
@@ -13757,7 +13757,7 @@
                       ]
                     },
                     {
-                      "description": "开始询问 LLM 或用户",
+                      "description": "开始询问模型或用户",
                       "type": "string",
                       "const": "ask"
                     },
@@ -13792,7 +13792,7 @@
                       "const": "command_result"
                     },
                     {
-                      "description": "许愿的一步：发给 LLM、它的输出、检查结果、安装、结束",
+                      "description": "许愿的一步：发给模型、它的输出、检查结果、安装、结束",
                       "type": "string",
                       "const": "wish"
                     },

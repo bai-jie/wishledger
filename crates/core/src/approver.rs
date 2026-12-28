@@ -47,7 +47,7 @@ pub struct RuleSpec {
     /// 不含子目录
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<String>,
-    /// 说明。询问 LLM 时会作为用户的判断标准交给它
+    /// 说明。询问模型时会作为用户的判断标准交给它
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
 }
@@ -192,14 +192,14 @@ pub enum Answer {
     NoAnswer,
 }
 
-/// 询问过谁、对方的答复。LLM 的理由是解读，不是事实。
+/// 询问过谁、对方的答复。模型的理由是解读，不是事实。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Asked {
     pub capability: String,
     pub answer: Answer,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reason: String,
-    /// 只有 LLM 有
+    /// 只有模型有
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 }
@@ -396,7 +396,7 @@ impl Approver<'_> {
             }
     }
 
-    /// 先看权限，再看用户的规则：拒绝 > 询问用户 > 询问 LLM > 允许。
+    /// 先看权限，再看用户的规则：拒绝 > 询问用户 > 询问模型 > 允许。
     /// 允许规则不能扩大清单的权限。
     pub fn check(&self, q: &DecideRequest) -> DbResult<Verdict> {
         let base = self.check_permission(q);

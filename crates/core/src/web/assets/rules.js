@@ -1,4 +1,4 @@
-// 规则：哪些请求允许、拒绝，或先问用户、问 LLM。
+// 规则：哪些请求允许、拒绝，或先问用户、问模型。
 
 import { run } from "/api.js";
 import { action, confirm, empty, exact, field, fill, h, toast, u } from "/dom.js";
@@ -7,7 +7,7 @@ import { capabilities, tag } from "/words.js";
 const outcomes = {
   deny: ["拒绝", "bad", "deny"],
   user: ["先问我", "warn", { ask: { capability: "approval.ask_user" } }],
-  llm: ["先问 LLM", "new", { ask: { capability: "approval.ask_llm" } }],
+  llm: ["先问模型", "new", { ask: { capability: "approval.ask_llm" } }],
   allow: ["允许", "on", "allow"],
 };
 const kind = (o) => (typeof o === "string" ? o : o.ask.capability === "approval.ask_llm" ? "llm" : "user");
@@ -79,7 +79,7 @@ export async function show(root) {
         field("只在这些文件夹里（可以不填）", folder, "用逗号隔开几个。写绝对路径或以 ~/ 开头。"),
         field("只对这些网站（可以不填）", domain, "用逗号隔开几个。"),
         field("就", outcome),
-        field("说明（可以不填）", note, "选“先问 LLM”时，它会照这里写的标准判断，例如“只允许和工作有关的”。"),
+        field("说明（可以不填）", note, "选“先问模型”时，它会照这里写的标准判断，例如“只允许和工作有关的”。"),
         h("div", { class: "buttons" }, action("添加规则", add, { class: "primary", type: "submit" })))));
   return { title: "规则", changed: draw };
 }

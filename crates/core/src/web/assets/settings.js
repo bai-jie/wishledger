@@ -1,4 +1,4 @@
-// 设置：外部命令，内容保留多久，导出和删除。
+// 设置：内容保留多久，导出和删除，外部命令。
 
 import { run } from "/api.js";
 import { deleting, keeping } from "/contents.js";
@@ -11,12 +11,11 @@ export async function show(root) {
     const c = configs.find((x) => x.id === config);
     return h("p", {}, c ? ["现在没有用到：用的是模型配置 ", u(c.title, "name"), "。"] : "现在用的就是它。");
   };
-  fill(root, h("h1", {}, "设置"),
+  fill(root, h("h1", {}, "设置"), await history(),
     h("section", {}, h("h2", {}, "外部命令"),
-      h("p", { class: "lead" }, "许愿和“先问 LLM”的规则没有用模型配置时，才在本机执行这个程序，默认是你自己登录过的 claude，内容会发到云端。用哪个模型在",
-        h("a", { href: "#/resources" }, "资源"), "里选。"),
-      await llm("wish", "许愿时用的", now), await llm("approval", "帮你审批时用的", now)),
-    await history());
+      h("p", { class: "lead" }, "许愿和“先问模型”的规则没有用模型配置时，才在本机执行这个程序，默认是你自己登录过的 claude，内容会发到云端。用哪个模型在",
+        h("a", { href: "#/resources" }, "模型"), "页里选。"),
+      await llm("wish", "许愿时用的", now), await llm("approval", "帮你审批时用的", now)));
   return { title: "设置" };
 }
 
@@ -50,7 +49,7 @@ async function llm(use, title, now) {
         field("模型", m), field("每次最多花（美元）", b),
         h("div", { class: "buttons" }, action("保存", save, { type: "submit" }),
           !c.is_default && action("恢复默认", reset, { class: "link" })))
-        : [h("p", { class: "hint" }, "这是你在终端里设置的程序，也要在终端里改（wishledger llm）。"),
+        : [h("p", { class: "hint" }, "这是你在终端里设置的程序，也要在终端里改（wishledger models external）。"),
           action("恢复默认", reset)],
       h("details", {}, h("summary", {}, "完整的命令"), verbatim(command.map(escape))));
   }

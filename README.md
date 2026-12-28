@@ -49,7 +49,7 @@ wl view todo                     # 命令行里只能看界面的内容（JSON�
 wl serve                         # 常驻：定时只在它运行时生效；通知打印在这里
 ```
 
-在界面的“资源”页填一个模型的接口地址和密钥，就能许愿，应用也能用模型。
+在界面的“模型”页填一个模型的接口地址和密钥，就能许愿，应用也能用模型。
 
 应用能读文件内容，但只能读你给它选的文件夹。总结笔记的样例（要先设置模型）：
 
@@ -84,7 +84,7 @@ wl models adopt <请求编号> <试问编号>                # 以后就用试�
 wl models                                            # 看用在哪里、花了多少
 ```
 
-许愿：用一句话让 LLM 写应用（没有设置模型时用本机已登录的 `claude`；用 DeepSeek 的便宜模型试过，每次不到 1 美分）：
+许愿：用一句话让模型写应用（没有设置模型时用本机已登录的 `claude`；用 DeepSeek 的便宜模型试过，每次不到 1 美分）：
 
 ```sh
 wl wish "每天早上 9 点提醒我看日历"        # 需求会发给模型；做好后引导你确认，不会自己启用
@@ -112,11 +112,11 @@ wl contents wish <编号>                          # 看一次许愿每次发出
 wl contents delete --run <编号>                  # 删除内容，留下记录；也可以 --request、--wish、--explanations，或 --app、--days、--all
 ```
 
-让某类操作先问你或问 LLM：
+让某类操作先问你或问模型：
 
 ```sh
 wl rules add ask-user --capability fs.move
-wl rules add ask-llm --capability notify --note "只允许和工作有关的"   # 请求内容会发到云端
+wl rules add ask-model --capability notify --note "只允许和工作有关的"   # 请求内容会发到云端
 wl approvals                     # 等你批准的请求
 ```
 

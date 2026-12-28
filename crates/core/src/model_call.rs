@@ -20,6 +20,7 @@ use crate::{
     models::{
         Cost, DAY, ListedModel, Model, ModelConfig, ModelService, Price, sane_cost, usage_of,
     },
+    net_error,
     secrets::SecretValue,
     text::clip,
     types::{ErrorCode, RequestError, RequestResult},
@@ -205,13 +206,17 @@ impl Endpoint {
                 r.send(b.to_string())
             }
         };
+        let late = || {
+            let m = format!("模型服务超过 {}没有答完", spoken(time));
+            fail(ErrorCode::Timeout, m)
+        };
         let hide = |t: &str| self.key.as_ref().map_or(t.to_string(), |k| k.hide(t));
         let failed = |e: ureq::Error| match e {
-            ureq::Error::Timeout(_) => fail(
-                ErrorCode::Timeout,
-                format!("模型服务超过 {} 秒没有答完", time.as_secs()),
+            ureq::Error::Timeout(_) => late(),
+            e => fail(
+                ErrorCode::Network,
+                hide(&format!("连不上模型服务：{}", net_error::explain(&e))),
             ),
-            e => fail(ErrorCode::Network, hide(&format!("连不上模型服务：{e}"))),
         };
         let mut res: Response<ureq::Body> = sent.map_err(failed)?;
         let status = res.status().as_u16();
@@ -220,12 +225,9 @@ impl Endpoint {
             .as_reader()
             .take(MAX_BODY + 1)
             .read_to_end(&mut bytes)
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::TimedOut => fail(
-                    ErrorCode::Timeout,
-                    format!("模型服务超过 {} 秒没有答完", time.as_secs()),
-                ),
-                _ => fail(
+            .map_err(|e| match net_error::timed_out(&e) {
+                true => late(),
+                false => fail(
                     ErrorCode::Network,
                     hide(&format!("读不完模型服务的回答：{e}")),
                 ),
@@ -234,6 +236,15 @@ impl Endpoint {
             return Err(fail(ErrorCode::LimitExceeded, "模型服务的回答太大"));
         }
         Ok((status, hide(&String::from_utf8_lossy(&bytes))))
+    }
+}
+
+/// “90 秒”“10 分钟”。
+fn spoken(time: Duration) -> String {
+    // 用掉一点时间后剩下的，照原来的整数说
+    match time.as_secs_f64().ceil() as u64 {
+        s if s >= 120 => format!("{} 分钟", s.div_ceil(60)),
+        s => format!("{s} 秒"),
     }
 }
 
@@ -444,7 +455,7 @@ fn converse(
     loop {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            let m = format!("模型服务超过 {} 秒没有答完", q.timeout.as_secs());
+            let m = format!("模型服务超过 {}没有答完", spoken(q.timeout));
             return Err(fail(ErrorCode::Timeout, m));
         }
         if !go() {
@@ -859,6 +870,26 @@ mod tests {
         for t in ["好的：{\"a\":1}", "", "```json\n{"] {
             assert_eq!(extract(t), None, "{t}");
         }
+    }
+
+    /// 开了头就不再说话的，也要说成超时，不能露出库里的英文。
+    #[test]
+    fn stalled_answers_are_timeouts() {
+        use std::io::Write;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let head = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{";
+            s.write_all(head).unwrap();
+            std::thread::sleep(Duration::from_secs(5));
+        });
+        let e = Endpoint { base, key: None };
+        let e = e.send("/models", None, Duration::from_millis(300));
+        let e = e.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Timeout, "{e:?}");
+        assert_eq!(e.message, "模型服务超过 1 秒没有答完");
+        assert_eq!(spoken(Duration::from_millis(599_700)), "10 分钟");
     }
 
     #[test]
