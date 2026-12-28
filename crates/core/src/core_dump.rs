@@ -8,10 +8,6 @@ pub const KEEP: &str = "WISHLEDGER_CORE_DUMPS";
 /// 启动时的上限，给用户自己的程序用。
 static ORIGINAL: OnceLock<libc::rlimit> = OnceLock::new();
 
-/// Linux 上不能用 0：系统把转储交给程序处理时（如 systemd-coredump），0 照样会启动它，
-/// 把命令行、环境变量记进系统日志；内核只在正好是 1 时跳过。
-const OFF: libc::rlim_t = if cfg!(target_os = "linux") { 1 } else { 0 };
-
 fn get() -> io::Result<libc::rlimit> {
     let mut l = libc::rlimit {
         rlim_cur: 0,
@@ -32,9 +28,15 @@ fn set(l: libc::rlimit) -> io::Result<()> {
     }
 }
 
+/// Linux 上不能用 0：系统把转储交给程序处理时（如 systemd-coredump），0 照样会启动它，
+/// 把命令行、环境变量记进系统日志；内核只在正好是 1 时跳过。
 /// 启动我们的环境可能已经把硬上限设成 0，那时调不高，就用 0。
 fn off(l: &libc::rlimit) -> libc::rlim_t {
-    OFF.min(l.rlim_max)
+    if cfg!(target_os = "linux") && l.rlim_max > 0 {
+        1
+    } else {
+        0
+    }
 }
 
 /// 这个进程和它启动的程序都不留，也调不回来。沙箱里用。
