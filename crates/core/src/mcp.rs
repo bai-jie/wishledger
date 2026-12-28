@@ -32,6 +32,12 @@ fn tools() -> Vec<Value> {
         .filter_map(|c| capability::find(c))
         .map(|c| {
             let mut schema = (c.request)();
+            if c.name == "fs.read"
+                && let Some(p) = schema["properties"].as_object_mut()
+            {
+                // 只有应用能用
+                p.remove("encoding");
+            }
             schema["properties"]["reason"] = json!({
                 "type": "string",
                 "description": "为什么要做这个操作，用户审批时会看到"
@@ -42,6 +48,7 @@ fn tools() -> Vec<Value> {
                     "{}。只能用在工作目录里，路径可以写相对路径。{}",
                     c.description,
                     match c.name {
+                        "fs.read" => "只能读 UTF-8 的。",
                         "cmd.run" => "要等用户批准；改动在命令结束后才写回，.git 的配置和钩子等位置不写回。每次都是新的环境，后台进程不会保留。",
                         "fs.write" | "fs.edit" => "不能改 .git 和编辑器、agent 的配置。",
                         _ => "",

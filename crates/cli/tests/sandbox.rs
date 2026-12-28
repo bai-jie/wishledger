@@ -346,6 +346,18 @@ fn records_real_effects_and_undoes_them() {
     ));
     let v = ok(e.request("fs.read", json!({"path": "n/m/w.txt"})));
     assert_eq!(v["content"], "a B a");
+    // agent 不转编码：它改完会写成 UTF-8
+    // “今天去银行交了水电费”
+    let gbk = b"\xbd\xf1\xcc\xec\xc8\xa5\xd2\xf8\xd0\xd0\xbd\xbb\xc1\xcb\xcb\xae\xb5\xe7\xb7\xd1";
+    fs::write(e.proj("old.txt"), gbk).unwrap();
+    let m = e.denied("fs.read", json!({"path": "old.txt"}));
+    assert!(m.contains("不是 UTF-8 文本文件"), "{m}");
+    e.denied("fs.read", json!({"path": "old.txt", "encoding": "gbk"}));
+    e.denied(
+        "fs.write",
+        json!({"path": "old.txt", "content": "x", "encoding": "gbk"}),
+    );
+    assert_eq!(fs::read(e.proj("old.txt")).unwrap(), gbk);
     // 结束之前不能撤销；之后能追溯到任务和对话
     let c = Command::UndoRun { run: e.run };
     assert!(

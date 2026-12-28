@@ -48,6 +48,12 @@ export const capabilities = {
 };
 export const capability = (c) => capabilities[c] ?? c;
 
+const encodings = {
+  "utf-8": "UTF-8", "utf-16le": "UTF-16LE", "utf-16be": "UTF-16BE", "gbk": "GBK", "big5": "Big5", "shift_jis": "Shift_JIS",
+  "euc-jp": "EUC-JP", "euc-kr": "EUC-KR", "windows-1251": "Windows-1251", "windows-1252": "Windows-1252",
+};
+export const encoding = (e) => encodings[e] ?? u(e);
+
 export const flags = {
   failed: ["失败", "bad"],
   denied: ["被拒绝", "bad"],

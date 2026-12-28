@@ -70,11 +70,18 @@ async function find(t, root = "body", exact = true) {
   return null;
 }
 async function click(t, root, exact) {
-  const h = await until(`按钮“${t}”`, async () => {
+  // 页面正好重画时，找到的可能已经不在页面上：重新找。还在的点不了就是真的点不了
+  await until(`按钮“${t}”`, async () => {
     const h = await find(t, root, exact);
-    return h && !(await h.evaluate((e) => e.disabled)) && h;
+    if (!h || await h.evaluate((e) => e.disabled)) return false;
+    try {
+      await h.click();
+      return true;
+    } catch (e) {
+      if (await h.evaluate((e) => e.isConnected)) throw e;
+      return false;
+    }
   });
-  await h.click();
 }
 const go = async (hash) => { await page.evaluate((h) => { location.hash = h; }, hash); await sleep(300); };
 const type = async (sel, t) => {
