@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+use crate::bounds::check_text;
+
 /// 嵌套再深就不看了。
 const MAX_DEPTH: usize = 64;
 /// 最外层最多记几个字段。
@@ -131,6 +133,7 @@ impl Scanner {
 }
 
 /// 把写到一半的 JSON 对象补完整：没写完的文字到此为止，没写完的字段名、数字去掉。
+/// 值太多的不要：写完了也通不过检查，而边写边看每次都要重新解析。
 pub fn complete(text: &str) -> Option<Value> {
     let text = &text[text.find('{')?..];
     let mut open: Vec<u8> = vec![];
@@ -195,6 +198,7 @@ pub fn complete(text: &str) -> Option<Value> {
     for b in open.iter().rev() {
         out.push(if *b == b'{' { '}' } else { ']' });
     }
+    check_text(&out, MAX_DEPTH).ok()?;
     serde_json::from_str(&out).ok()
 }
 
@@ -295,5 +299,9 @@ mod tests {
         assert_eq!(complete(r#"{"a": "\ud83d"#), Some(json!({"a": ""})));
         assert_eq!(complete(r#"{"a": "x\\"#), Some(json!({"a": "x\\"})));
         assert_eq!(complete(&"{\"a\":".repeat(1000)), None);
+        // 很小的值很多：不变成占内存的对象
+        let many = |n: usize| complete(&format!("{{\"a\": [{}", "0,".repeat(n)));
+        assert!(many(1000).is_some());
+        assert!(many(crate::bounds::MAX_VALUES + 1).is_none());
     }
 }

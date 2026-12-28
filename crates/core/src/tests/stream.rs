@@ -161,6 +161,198 @@ fn costs_stay_right_without_usage() {
     assert!(cost.estimated && cost.amount == 4.0, "{cost:?}");
 }
 
+/// 说为什么停下，不带用量。
+fn ends(why: &str) -> Part {
+    event(json!({"choices": [{"delta": {}, "finish_reason": why}]}))
+}
+
+/// 答完了才能用：停在半路的不能当成完整的回答，不论是不是边出边发。
+#[test]
+fn only_finished_answers_count() {
+    let (f, e, c) = with(20_000, 20_000);
+    for why in ["stop", "end_turn", "STOP", "eos_token", "stop_sequence"] {
+        let mut all = vec![say("好")];
+        all.extend(finish(why, 0.01));
+        f.streams(all);
+        assert_eq!(ask(&e, &c).unwrap().0, "好", "{why}");
+        f.raw(200, reply("好", why));
+        assert_eq!(ask(&e, &c).unwrap().0, "好", "{why}");
+    }
+    for (why, want) in [
+        ("insufficient_system_resource", "资源不足"),
+        ("length", "没有写完"),
+        ("max_tokens", "没有写完"),
+        ("content_filter", "审查"),
+        ("奇怪的原因", "奇怪的原因"),
+    ] {
+        let mut all = vec![say("写到一")];
+        all.extend(finish(why, 0.01));
+        f.streams(all);
+        let m = ask(&e, &c).unwrap_err();
+        assert!(m.contains(want), "{why}：{m}");
+        f.raw(200, reply("写到一", why));
+        let m = ask(&e, &c).unwrap_err();
+        assert!(m.contains(want), "{why}：{m}");
+    }
+    // 只说发完了，没有说答完了
+    f.streams(vec![say("写到"), Part::Send("data: [DONE]\n\n".into())]);
+    let m = ask(&e, &c).unwrap_err();
+    assert!(m.contains("没有说答完了"), "{m}");
+    // 一次给全的收到了整个 JSON，没有写原因也算完整
+    let mut whole = reply("好", "stop");
+    whole["choices"][0]["finish_reason"] = Value::Null;
+    f.raw(200, whole);
+    assert_eq!(ask(&e, &c).unwrap().0, "好");
+}
+
+/// 每个字 1 美元，发出去的不要钱。
+fn priced(e: &Env) {
+    let s = info(e).services[0].service.clone();
+    let id = info(e).services[0].id.clone();
+    let s = crate::models::ModelService {
+        daily_cost: 1000.0,
+        ..s
+    };
+    super::models::save_service(e, Some(&id), s, None);
+    e.run(set_price(&id, "fast", Some((0.0, 1_000_000.0))));
+}
+
+/// 到现在一共花了多少，和有几次不知道全部花费。
+fn total(e: &Env) -> (f64, bool, u32) {
+    let u = info(e).services[0].usage.clone();
+    let c = u.costs.first();
+    (
+        c.map_or(0.0, |c| c.amount),
+        c.is_some_and(|c| c.partial),
+        u.unknown_cost,
+    )
+}
+
+#[test]
+fn empty_usage_is_estimated() {
+    let zero = json!({"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cost": 0});
+    for usage in [json!({}), zero, json!({"prompt_tokens": 0})] {
+        let (f, e, c) = with(20_000, 20_000);
+        priced(&e);
+        f.streams(vec![
+            say("好的"),
+            ends("stop"),
+            event(json!({"choices": [], "usage": usage})),
+            Part::Send("data: [DONE]\n\n".into()),
+        ]);
+        let cost = ask(&e, &c).unwrap().1.expect("估算出来");
+        assert!(cost.estimated && !cost.partial, "{usage}：{cost:?}");
+        assert_eq!(total(&e), (2.0, false, 0), "算进每天的上限");
+    }
+    // 先给过用量，最后又给了个空的：用前面的
+    let (f, e, c) = with(20_000, 20_000);
+    let used = json!({"choices": [{"delta": {"content": "好"}}], "usage": {"cost": 0.5}});
+    f.streams(vec![
+        event(used),
+        ends("stop"),
+        event(json!({"choices": [], "usage": {}})),
+        Part::Send("data: [DONE]\n\n".into()),
+    ]);
+    assert_eq!(ask(&e, &c).unwrap().1, Some(Cost::usd(0.5)));
+}
+
+/// 写到一半断开：花费至少是已经收到的那些，不论是对方断的、不再等还是取消。
+#[test]
+fn broken_answers_cost_at_least_what_arrived() {
+    let (f, e, c) = with(600, 600);
+    priced(&e);
+    f.streams(vec![think("想"), say("写到")]);
+    assert!(ask(&e, &c).is_err());
+    assert_eq!(total(&e), (3.0, true, 1));
+    // 停在那里
+    f.streams(vec![say("写到"), Part::Hold]);
+    assert!(ask(&e, &c).unwrap_err().contains("写到一半"));
+    assert_eq!(total(&e), (5.0, true, 2));
+    // 什么也没有收到：不知道
+    f.streams(vec![Part::Hold]);
+    assert!(ask(&e, &c).is_err());
+    assert_eq!(total(&e), (5.0, true, 3));
+
+    let (f, e, _) = with(20_000, 20_000);
+    priced(&e);
+    f.streams(vec![think("想想"), Part::Hold]);
+    let id = e.wish("跟我打招呼");
+    wait("开始想", || {
+        (e.wish_progress(id, false)).is_some_and(|p| p.steps.last().unwrap().size == Some(2))
+    });
+    e.run(Command::CancelWish { wish: id });
+    e.sys().wait_idle();
+    assert_eq!(total(&e), (2.0, true, 1));
+}
+
+/// 每次都报告到现在为止的花费，写到一半断开：只知道一部分。
+#[test]
+fn a_running_total_is_not_the_whole_cost() {
+    let counting = || {
+        event(json!({"choices": [{"delta": {"content": "甲"}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0.25}}))
+    };
+    for rest in [
+        vec![],
+        vec![Part::Hold],
+        vec![event(json!({"error": "忙"}))],
+    ] {
+        let (f, e, c) = with(600, 600);
+        let mut all = vec![counting()];
+        all.extend(rest);
+        f.streams(all);
+        assert!(ask(&e, &c).is_err());
+        assert_eq!(total(&e), (0.25, true, 1));
+    }
+}
+
+/// 已经说答完了，后面的花费只收到一半：回答照用，花费算不完整。
+#[test]
+fn a_torn_usage_does_not_lose_the_answer() {
+    let torn = || Part::Send("data: {\"choices\": [], \"usage\": {\"prom".into());
+    for (price, known) in [(false, None), (true, Some(2.0))] {
+        for end in ["", "\n\n"] {
+            let (f, e, c) = with(20_000, 20_000);
+            if price {
+                priced(&e);
+            }
+            f.streams(vec![
+                say("好的"),
+                ends("stop"),
+                torn(),
+                Part::Send(format!("{end}: \n")),
+            ]);
+            let (text, cost) = ask(&e, &c).unwrap();
+            assert_eq!(text, "好的");
+            assert_eq!(cost.as_ref().map(|c| c.amount), known);
+            assert!(cost.is_none_or(|c| c.partial && c.estimated));
+        }
+    }
+    let (f, e, c) = with(20_000, 20_000);
+    let used = json!({"choices": [{"delta": {"content": "好"}}], "usage": {"cost": 0.5}});
+    f.streams(vec![event(used), ends("stop"), torn()]);
+    let (_, cost) = ask(&e, &c).unwrap();
+    assert!(cost.is_some_and(|c| c.partial && c.amount == 0.5));
+}
+
+#[test]
+fn blank_lines_do_not_outlast_the_total_time() {
+    let e = Env::with(|o| o.limits.explain_time = Duration::from_millis(1500));
+    let f = Fake::new();
+    f.add(&e);
+    e.install(package("m", 1, json!({}), &actor("")));
+    f.streams(vec![
+        Part::Send("\n".repeat(1 << 20)),
+        say("字"),
+        Part::Hold,
+    ]);
+    let start = std::time::Instant::now();
+    let x = explain(&e, "m", ExplainAsk::Overview).unwrap();
+    assert!(x.error.as_ref().unwrap().contains("没有答完"), "{x:?}");
+    assert!(start.elapsed() < Duration::from_secs(5));
+    wait("断开连接", || f.hung_up.load(Ordering::SeqCst) == 1);
+}
+
 #[test]
 fn broken_streams_are_explained() {
     let (f, e, c) = with(20_000, 20_000);

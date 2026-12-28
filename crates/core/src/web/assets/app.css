@@ -196,7 +196,7 @@ details > section, details > div { padding-left: 0; }
 .now-last { color: var(--accent); }
 .now-time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
 .now-said:empty { display: none; }
-.now-thought .verbatim { max-height: 240px; overflow-y: auto; }
+.now-thought .verbatim { max-height: 240px; overflow-y: auto; overflow-anchor: none; }
 
 /* 时间线 */
 .filters { display: flex; gap: 16px; flex-wrap: wrap; }

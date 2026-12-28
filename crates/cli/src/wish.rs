@@ -161,7 +161,7 @@ pub fn follow(c: &Client, mut w: Wish, no_wait: bool, json: bool) -> Result<(), 
 /// 等到不再进行；其间显示进度。
 fn wait(c: &Client, mut w: Wish, quiet: bool, stop: &AtomicBool) -> Result<Wish, String> {
     let id = w.id;
-    let mut shown = None;
+    let mut shown = show::WishSteps::default();
     let mut cancelled = false;
     loop {
         if stop.load(Ordering::Relaxed) && !cancelled {
@@ -179,12 +179,8 @@ fn wait(c: &Client, mut w: Wish, quiet: bool, stop: &AtomicBool) -> Result<Wish,
             thinking: false,
         };
         if let (false, Response::WishProgress(Some(p))) = (quiet, c.run(progress)?) {
-            let now = (p.before.len(), p.steps.last().map(|s| s.kind));
-            if shown != Some(now) {
-                for l in show::wish_step(&p, shown.map(|(n, _)| n)) {
-                    eprintln!("{l}");
-                }
-                shown = Some(now);
+            for l in shown.lines(&p) {
+                eprintln!("{l}");
             }
         }
         std::thread::sleep(Duration::from_millis(300));

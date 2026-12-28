@@ -1,7 +1,7 @@
 // 进度：许愿、解释、试问正做到哪一步。每秒问一次，只改变了的地方，不重画整页。
 // 模型写到一半的话和别处一样转义。
 
-import { block, fill, h, inlineOrBlock } from "/dom.js";
+import { append, escape, fill, h, inlineOrBlock, verbatim, withSpaces } from "/dom.js";
 
 /**
  * 每秒取一次；页面看不见时不取，回来马上取。返回停下的函数。
@@ -84,6 +84,71 @@ const steps = {
 
 const nameOf = (s) => (s.kind === "queued" && s.ms > 2000 ? "还没有发出去，在等别的提问答完" : steps[s.kind][0]);
 
+/** `text` 是 `have` 去掉开头一些、又往后写了一些：返回去掉了多少；接不上则为 -1。 */
+function dropped(have, text) {
+  if (text.startsWith(have)) return 0;
+  const start = text.slice(0, 20);
+  let i = have.indexOf(start, 1);
+  while (i >= 0 && !text.startsWith(have.slice(i))) i = have.indexOf(start, i + 1);
+  return i;
+}
+
+/**
+ * 越写越长的多行文字：只往后加，不重画，选中的字和焦点都还在；原来就在底部才跟着滚。
+ * 常驻进程只留最后一段，去掉了的行这里也去掉。
+ */
+function growing(root) {
+  let box;
+  let have = "";
+  /** 没写完的最后一行：元素（空行还没有）和到现在的字。 */
+  let li;
+  let line = "";
+
+  /** 没写完时，末尾的空格先不画：后面接着写的话，它就不在行末了。 */
+  const drawn = (s, whole) => (whole ? s : s.replace(/ +$/, ""));
+
+  function add(piece, whole) {
+    const was = drawn(line, false);
+    line += piece;
+    const now = drawn(line, whole);
+    if (!li && (now || whole)) {
+      li = h("li", {}, h("span"));
+      append(box, li);
+    }
+    const more = now.slice(was.length);
+    // 接在一起才看得出是一长串空格的，整行重画
+    if (/^ {4}| $/.test(more)) fill(li.firstChild, withSpaces(escape(now)));
+    else if (more) append(li.firstChild, withSpaces(escape(more)));
+    if (whole) [li, line] = [undefined, ""];
+  }
+
+  return (text) => {
+    if (text === have) return;
+    const from = box ? dropped(have, text) : -1;
+    let bottom = true;
+    if (from < 0) {
+      [have, li, line] = ["", undefined, ""];
+      box = verbatim([]);
+      root(box);
+    } else {
+      bottom = box.scrollHeight - box.scrollTop - box.clientHeight < 8;
+      const lines = have.slice(0, from).split("\n").length - 1;
+      if (lines > 0) {
+        const height = box.scrollHeight;
+        const top = box.scrollTop;
+        for (const x of [...box.children].slice(0, lines)) x.remove();
+        box.scrollTop = top - (height - box.scrollHeight);
+      }
+      have = have.slice(from);
+    }
+    const all = text.slice(have.length).split("\n");
+    all.forEach((x, i) => add(x, i < all.length - 1));
+    have = text;
+    box.setAttribute("aria-label", `内容，共 ${box.children.length} 行`);
+    if (bottom) box.scrollTop = box.scrollHeight;
+  };
+}
+
 /** 许愿正在做的：每一步用了多久，模型的说明，想看的话还有它在想什么。 */
 export function wishNow() {
   const list = h("ol", { class: "now-steps" });
@@ -91,6 +156,7 @@ export function wishNow() {
   const total = h("p", { class: "hint" });
   const said = h("div", { class: "now-said" });
   const thought = h("div", { class: "now-thought" });
+  const think = growing((box) => fill(thought, h("p", { class: "hint" }, "只是它的草稿，做完就不留了。"), box));
   const thinking = h("details", { hidden: true }, h("summary", {}, "看它在想什么"), thought);
   let rows = [];
   let shown = {};
@@ -134,12 +200,7 @@ export function wishNow() {
         fill(said, p.message && [h("p", { class: "hint" }, "模型说（还没有做完，也没有检查）："), inlineOrBlock(p.message)]);
       }
       thinking.hidden = !p.steps.some((s) => s.kind === "thinking");
-      if (p.thinking && p.thinking !== shown.thinking) {
-        shown.thinking = p.thinking;
-        fill(thought, h("p", { class: "hint" }, "只是它的草稿，做完就不留了。"), block(p.thinking));
-        const box = thought.lastElementChild;
-        box.scrollTop = box.scrollHeight;
-      }
+      if (p.thinking) think(p.thinking);
     },
   };
 }

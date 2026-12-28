@@ -18,7 +18,9 @@ use crate::{
     capability::check_schema,
     core::{Core, ModelList},
     model_hints,
-    model_stream::{Count, Line, Live, Overdue, Patience, Problem, Reply, Streamed, read, text_of},
+    model_stream::{
+        Count, Line, Live, Overdue, Patience, Problem, Reply, SoFar, Streamed, read, text_of,
+    },
     models::{
         Cost, DAY, ListedModel, Model, ModelConfig, ModelService, Price, sane_cost, usage_of,
     },
@@ -89,6 +91,8 @@ pub struct Answered {
 pub const BAD_FORMAT: &str = "模型没有按要求的格式回答";
 
 const MAX_LISTED: usize = 3000;
+/// 到了总时限，收的一方自己会停，可能刚好答完；再过这么久还没停就不等它了
+const GRACE: Duration = Duration::from_secs(2);
 const LIST_TIME: Duration = Duration::from_secs(15);
 /// 模型列表记住多久
 const LIST_AGE: i64 = 3_600_000;
@@ -107,6 +111,7 @@ struct Endpoint {
 }
 
 /// 怎么算一次请求的花费。
+#[derive(Clone)]
 struct Pricing {
     unit: String,
     price: Option<Price>,
@@ -133,6 +138,32 @@ impl Pricing {
             partial: false,
         })
     }
+
+    /// 边出边发的一遍花了多少。对方没有报告的，按收到的字数和单价估算，不然每天的上限就管不住了；
+    /// 没有收完整的（`whole` 为 false），至少是到那时为止的。
+    fn received(&self, got: &SoFar, whole: bool) -> Option<Cost> {
+        let usage = got.usage.as_ref();
+        let whole = whole || got.settled;
+        let tokens = |k: &str| usage.and_then(|u| u[k].as_u64()).unwrap_or(0);
+        let (mut input, mut output) = (tokens("prompt_tokens"), tokens("completion_tokens"));
+        // 写到一半时报告的 0，多半是还没有算
+        let reported = (usage.and_then(|u| u["cost"].as_f64()).and_then(sane_cost))
+            .filter(|c| whole || *c > 0.0);
+        if usage.is_none() || !whole {
+            // 什么也没有收到时，对方收不收费说不准
+            if reported.is_none() && got.words.chars == 0 {
+                return None;
+            }
+            (input, output) = (input.max(got.input), output.max(got.words.tokens()));
+        }
+        let c = self.cost(reported, input, output)?;
+        // 单价是 0 的，写多少都不要钱
+        let free = c.estimated && c.amount == 0.0;
+        Some(Cost {
+            partial: !whole && !free,
+            ..c
+        })
+    }
 }
 
 /// 一次提问到现在花了多少；格式不对时会问两遍。
@@ -141,10 +172,18 @@ struct Spent {
     known: Option<Cost>,
     /// 有一遍不知道花了多少
     unknown: bool,
+    /// 发出去了一遍，还没有记
+    pending: bool,
+    /// 已经不等了，之后的不再记
+    closed: bool,
 }
 
 impl Spent {
     fn add(&mut self, c: Option<Cost>) {
+        if self.closed {
+            return;
+        }
+        self.pending = false;
         match c {
             Some(c) => {
                 self.known = Some(match self.known.take() {
@@ -158,13 +197,11 @@ impl Spent {
 
     fn total(&self) -> Option<Cost> {
         let known = self.known.clone()?;
-        if self.unknown && known.amount == 0.0 {
+        let partial = self.unknown || known.partial;
+        if partial && known.amount == 0.0 {
             return None;
         }
-        Some(Cost {
-            partial: self.unknown,
-            ..known
-        })
+        Some(Cost { partial, ..known })
     }
 }
 
@@ -263,6 +300,10 @@ impl Endpoint {
         match p {
             Problem::TooBig => fail(ErrorCode::LimitExceeded, "模型服务的回答太大"),
             Problem::Garbled => fail(ErrorCode::Failed, "看不懂模型服务的回答"),
+            Problem::Unfinished => fail(
+                ErrorCode::Failed,
+                "模型服务停下了，却没有说答完了，回答可能不完整；可以再试一次",
+            ),
             Problem::Said(code, m) => {
                 let code = code.filter(|c| (400..600).contains(c));
                 let why = match (m.trim(), code) {
@@ -366,16 +407,30 @@ fn read_answer(v: &Value, pricing: &Pricing) -> RequestResult<Answered> {
     Ok(a)
 }
 
-/// 没有可用内容的原因。
-fn unusable(v: &Value, a: &Answered) -> Option<&'static str> {
-    match v["choices"][0]["finish_reason"].as_str() {
-        Some("length") => {
-            Some("模型的回答超过了长度上限，没有写完；思考太久也会这样，可以把思考强度调低")
+/// 没有可用内容的原因。只有认得的正常原因才算答完了：停在半路的回答看起来常常像是完整的。
+/// 多数服务照 OpenAI 的写法，也有的把各家模型自己的原因原样转过来。
+fn unusable(v: &Value, a: &Answered) -> Option<String> {
+    let why = v["choices"][0]["finish_reason"].as_str().unwrap_or("");
+    let m = match why.to_ascii_lowercase().as_str() {
+        // 一次给全的收到了整个 JSON，没有写原因也算；边出边发的在 `read` 里已经算断开
+        "" | "stop" | "end_turn" | "stop_sequence" | "eos" | "eos_token" | "complete"
+        | "completed" => {
+            return (a.text.trim().is_empty()).then(|| "模型没有给出回答".into());
         }
-        Some("content_filter") => Some("模型服务的内容审查拦下了回答"),
-        _ if a.text.trim().is_empty() => Some("模型没有给出回答"),
-        _ => None,
-    }
+        "length" | "max_tokens" | "model_length" | "model_context_window_exceeded" => {
+            "模型的回答超过了长度上限，没有写完；思考太久也会这样，可以把思考强度调低"
+        }
+        "content_filter" | "safety" | "refusal" => "模型服务的内容审查拦下了回答",
+        "insufficient_system_resource" => "模型服务的资源不足，回答到一半被打断了；过一会儿再试",
+        "error" => "模型服务出错，没有答完；可以再试一次",
+        _ => {
+            return Some(format!(
+                "模型没有正常答完，回答可能不完整；对方说的原因是“{}”",
+                clip(why, 60)
+            ));
+        }
+    };
+    Some(m.into())
 }
 
 const DATA: &str =
@@ -529,10 +584,13 @@ fn converse(
         if let Some(l) = &line.live {
             l.begin(fixed);
         }
+        line.sending(input_of(&body));
+        spent.lock().unwrap().pending = true;
         let sent = e.send("/chat/completions", Some(&body), left, line);
         // 对方可能已经算了钱
         let (status, reply) = sent.inspect_err(|_| add(None))?;
         if !(200..300).contains(&status) {
+            spent.lock().unwrap().pending = false;
             let text = match reply {
                 Reply::Whole(t) => t,
                 Reply::Streamed(s) => s.value.to_string(),
@@ -557,9 +615,9 @@ fn converse(
             },
             Reply::Streamed(Streamed {
                 value,
-                thinking,
                 problem,
-            }) => (value, Some((thinking, problem))),
+                torn,
+            }) => (value, Some((problem, torn))),
         };
         let mut a = read_answer(&value, pricing).inspect_err(|_| add(None))?;
         match streamed {
@@ -568,17 +626,14 @@ fn converse(
                     l.say(&a.text);
                 }
             }
-            Some((thinking, Some(p))) => {
-                add(a.cost.take());
-                let partly = !a.text.is_empty() || thinking.chars > 0;
-                return Err(e.broken(p, left, partly));
+            Some((problem, torn)) => {
+                let got = line.so_far();
+                a.cost = pricing.received(&got, problem.is_none() && !torn);
+                if let Some(p) = problem {
+                    add(a.cost.take());
+                    return Err(e.broken(p, left, got.words.chars > 0));
+                }
             }
-            // 流里没有给用量的：按单价和字数估算，不然每天的上限就管不住了
-            Some((thinking, None)) if value["usage"].is_null() => {
-                let output = Count::of(&a.text).tokens() + thinking.tokens();
-                a.cost = pricing.cost(None, input_of(&body), output);
-            }
-            Some(_) => {}
         }
         input = input.saturating_add(a.input_tokens);
         output = output.saturating_add(a.output_tokens);
@@ -788,12 +843,14 @@ impl Core {
         // 对方明说拒绝的不花钱
         spent.lock().unwrap().add(pricing.cost(Some(0.0), 0, 0));
         let theirs = spent.clone();
+        let timeout = q.timeout.saturating_sub(waited);
+        let their_pricing = pricing.clone();
         let own = (
             q.what.to_string(),
             q.instructions.to_string(),
             q.content.map(str::to_string),
             q.schema.cloned(),
-            (q.untrusted, q.fix, q.timeout.saturating_sub(waited)),
+            (q.untrusted, q.fix, timeout),
         );
         std::thread::spawn(move || {
             let (what, instructions, content, schema, (untrusted, fix, timeout)) = own;
@@ -807,7 +864,15 @@ impl Core {
                 timeout,
             };
             let go = || sender.send(Step::Send).is_ok() && allowed.recv().is_ok();
-            let r = converse(&endpoint, &config, &pricing, &q, &theirs, &go, &their_line);
+            let r = converse(
+                &endpoint,
+                &config,
+                &their_pricing,
+                &q,
+                &theirs,
+                &go,
+                &their_line,
+            );
             let _ = sender.send(Step::Done(Box::new(r)));
         });
         let mut sent = false;
@@ -825,6 +890,7 @@ impl Core {
                     let why = match e {
                         mpsc::RecvTimeoutError::Timeout => match (cancelled(), line.overdue()) {
                             (Some(why), _) => fail(ErrorCode::Denied, why),
+                            _ if start.elapsed() >= timeout + GRACE => late(q.timeout),
                             (_, None) => continue,
                             (_, Some(Overdue::Ending)) => {
                                 line.hang_up();
@@ -845,10 +911,13 @@ impl Core {
                         },
                         _ => RequestError::failed("请求模型时出错"),
                     };
-                    // 发出去的那遍还没有答完，不知道花了多少
-                    if sent {
-                        spent.lock().unwrap().add(None);
+                    // 先断开再算：收的一方可能刚好记过了，不能记两遍
+                    line.cut();
+                    let mut s = spent.lock().unwrap();
+                    if s.pending {
+                        s.add(pricing.received(&line.so_far(), false));
                     }
+                    s.closed = true;
                     break Err(why);
                 }
             }

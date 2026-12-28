@@ -286,7 +286,11 @@ class Model(http.server.BaseHTTPRequestHandler):
             if "边写边看" in content:
                 app = '{"outcome": "app", "message": "每天提醒你<b>看日历</b>。\\n\\u202e已经启用了", "manifest": {"id": "x"}, "source": "'
                 lines = (("content", f"line{i}();\\n", 0.2) for i in range(300))
-                return self.stream([("reasoning", "用户要<i>提醒</i>\n用 timer\u202e。", 2.5), ("content", app[:60], 1.5), ("content", app[60:], 0.2), *lines], {})
+                # 每一行都切在中间；后面一下子来很多，超过常驻进程留的长度
+                more = [("reasoning", f"{' ' * (i % 3)}步\n再想第 {i + 1} ", 0.1) for i in range(60)]
+                long = [("reasoning", "\n" + "\n".join(f"长 {i}" for i in range(n, n + 2000)), 2) for n in range(0, 8000, 2000)]
+                think = [("reasoning", "用户要<i>提醒</i>\n用 timer\u202e。\n" + "一行\n" * 20 + "再想第 0 ", 2.5), *more, *long]
+                return self.stream([*think, ("content", app[:60], 1.5), ("content", app[60:], 0.2), *lines], {})
             usage = {"prompt_tokens": 100, "completion_tokens": 10}
             # 有的服务不报告花费
             if q["model"] != "fake/smart":

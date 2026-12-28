@@ -692,22 +692,45 @@ fn wish_status(w: &Wish) -> String {
     }
 }
 
-/// 许愿换到新的一步时显示的几行。`before`：上次显示时写完了几次，第一次为空。
-pub fn wish_step(p: &WishProgress, before: Option<usize>) -> Vec<String> {
-    let mut out = vec![];
-    if before.is_none()
-        && let Some((from, to)) = p.usual_ms
-    {
-        let about = |ms: u64| match ms / 1000 {
-            s @ 0..90 => format!("{} 秒", s.max(1)),
-            s => format!("{} 分钟", (s + 30) / 60),
-        };
-        let (from, to) = (about(from), about(to));
-        out.push(match from == to {
-            true => format!("这个模型以前写一次多半要 {from}"),
-            false => format!("这个模型以前写一次多半要 {from}到 {to}"),
-        });
+/// 等许愿时，已经显示到哪里了。
+#[derive(Default)]
+pub struct WishSteps {
+    shown: Option<(usize, Option<StepKind>)>,
+    /// 说过参考时间了
+    told: bool,
+}
+
+impl WishSteps {
+    /// 比上次多出来的几行。
+    pub fn lines(&mut self, p: &WishProgress) -> Vec<String> {
+        // 开始时还没有算出来
+        let mut lines: Vec<_> = usual_time(p).filter(|_| !self.told).into_iter().collect();
+        self.told |= !lines.is_empty();
+        let now = (p.before.len(), p.steps.last().map(|s| s.kind));
+        if self.shown != Some(now) {
+            lines.extend(wish_step(p, self.shown.map(|(n, _)| n)));
+            self.shown = Some(now);
+        }
+        lines
     }
+}
+
+fn usual_time(p: &WishProgress) -> Option<String> {
+    let (from, to) = p.usual_ms?;
+    let about = |ms: u64| match ms / 1000 {
+        s @ 0..90 => format!("{} 秒", s.max(1)),
+        s => format!("{} 分钟", (s + 30) / 60),
+    };
+    let (from, to) = (about(from), about(to));
+    Some(match from == to {
+        true => format!("这个模型以前写一次多半要 {from}"),
+        false => format!("这个模型以前写一次多半要 {from}到 {to}"),
+    })
+}
+
+/// 许愿换到新的一步时显示的几行。`before`：上次显示时写完了几次，第一次为空。
+fn wish_step(p: &WishProgress, before: Option<usize>) -> Vec<String> {
+    let mut out = vec![];
     if let Some(a) = p.before.last().filter(|_| before != Some(p.before.len())) {
         let n = a.problems;
         let next = p.before.len() + 1;
@@ -1037,9 +1060,9 @@ pub fn response(r: &Response) -> String {
         )),
         Response::Wish(w) => wish(w),
         // 只给界面用，命令行在等许愿时自己显示
-        Response::WishProgress(p) => p
-            .as_ref()
-            .map_or("没有在进行".into(), |p| wish_step(p, None).join("\n")),
+        Response::WishProgress(p) => p.as_ref().map_or("没有在进行".into(), |p| {
+            WishSteps::default().lines(p).join("\n")
+        }),
         Response::ExplainProgress(p) => p.as_ref().map_or("没有在进行".into(), |p| {
             format!("已写约 {} 字", p.answer.chars)
         }),
@@ -1215,6 +1238,27 @@ mod tests {
         let text = json_text(&serde_json::to_string_pretty(&v).unwrap());
         assert!(!text.contains(['\u{202e}', '\u{2028}', '\u{9b}', '\u{e0001}']));
         assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), v);
+    }
+
+    #[test]
+    fn the_usual_time_is_told_once_when_it_is_known() {
+        let at = |kind: &str, usual: Option<(u64, u64)>| -> WishProgress {
+            serde_json::from_value(serde_json::json!({
+                "ms": 1, "before": [], "usual_ms": usual, "message": null, "thinking": null,
+                "steps": [{"kind": kind, "ms": 1, "size": null}]
+            }))
+            .unwrap()
+        };
+        let usual = Some((40_000, 120_000));
+        let told = "这个模型以前写一次多半要 40 秒到 2 分钟";
+        let mut s = WishSteps::default();
+        assert!(s.lines(&at("queued", None)).is_empty());
+        // 还是那一步，刚算出来
+        assert_eq!(s.lines(&at("queued", usual)), [told]);
+        assert!(s.lines(&at("queued", usual)).is_empty());
+        assert_eq!(s.lines(&at("thinking", usual)), ["模型在想怎么做…"]);
+        let mut s = WishSteps::default();
+        assert_eq!(s.lines(&at("thinking", usual)), [told, "模型在想怎么做…"]);
     }
 
     #[test]

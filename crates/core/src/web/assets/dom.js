@@ -78,7 +78,7 @@ export const named = (name, id) =>
   name && name !== id ? [u(name, "name"), " ", u(id, "id")] : u(id, "name");
 
 /** 夹在中间的一长串空格会把后面的字挤远，标出来；平常的缩进不标。 */
-function withSpaces(line) {
+export function withSpaces(line) {
   let before = "";
   return line.split(/( {4,}| +$)/).map((part, i) => {
     const indent = /^[+-]?$/.test(before) && part.length < 24;

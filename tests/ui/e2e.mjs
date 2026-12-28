@@ -1116,13 +1116,14 @@ async function resources() {
   await click("换单位", "dialog");
   await see("上限 500 <b>积分</b>");
   await page.click(`button[aria-label="用快速试一句"]`);
-  await see("0.012 <b>积分</b>、约");
+  // 取消的那次许愿只知道一部分花费
+  await see("0.012 <b>积分</b>、至少");
   await page.click(`button[aria-label="用仔细试一句"]`);
   await see("花费不明");
   await see("1 次不知道花费，填单价");
   await shot("模型-两种单位", { only: ["", "-手机"] });
   // 单价写错了：展开那一栏，看得到是哪里
-  // 取消的那次许愿也不知道花费，所以“快速”也有这个链接；这里要“仔细”的，在最后
+  // 取消的那次许愿不知道全部花费，所以“快速”也有这个链接；这里要“仔细”的，在最后
   await page.evaluate(() => [...document.querySelectorAll("#main a")].filter((a) => a.innerText === "填单价").at(-1).click());
   await until("预填", () => page.$eval("input[name=price_input]", (e) => e.value === "3"));
   await page.$eval("input[name=price_input]", (e) => { e.value = "9999999"; });
@@ -1304,6 +1305,7 @@ async function watching() {
   await see("用户要<i>提醒</i>");
   await see("用 timer\\u{202e}。");
   await shot("许愿-正在想", { only: ["", "-手机"] });
+  await thinkingGrows();
   // 说明一出来就先显示，这时代码还没有开始写
   await see("模型说（还没有做完，也没有检查）");
   await see("写代码");
@@ -1323,6 +1325,55 @@ async function watching() {
   await see("已取消");
   assert.equal(await page.$(".wish-now"), null);
   assert.ok(await host.model_hung_up(), "和模型服务的连接断开了");
+}
+
+/** 思考的内容只往后加：选中的字、焦点、往上翻到的地方都还在；原来就在底部才跟着滚。 */
+async function thinkingGrows() {
+  const box = ".now-thought .verbatim";
+  const lines = () => page.$$eval(`${box} li`, (all) => all.map((e) => e.innerText.trimEnd()));
+  const step = (all) => Number(/^再想第 (\d+)/.exec(all.at(-1))?.[1] ?? 0);
+  await page.$eval(box, (e) => {
+    e.focus();
+    e.scrollTop = 30;
+    getSelection().selectAllChildren(e.children[2]);
+  });
+  const state = () => page.$eval(box, (e) => ({
+    focused: document.activeElement === e, top: e.scrollTop, selected: String(getSelection()).trim(),
+    bottom: e.scrollHeight - e.scrollTop - e.clientHeight,
+  }));
+  let from = step(await lines());
+  await until("又想了一些", async () => step(await lines()) > from + 10);
+  const now = await state();
+  assert.deepEqual([now.focused, now.top, now.selected], [true, 30, "一行"]);
+  // 切成几段送来的行要接得上，不重不漏
+  const all = await lines();
+  assert.deepEqual(all.slice(0, 3), ["用户要<i>提醒</i>", "用 timer\\u{202e}。", "一行"]);
+  assert.deepEqual(all.slice(22, -1), all.slice(22, -1).map((_, i) => `再想第 ${i} ${" ".repeat(i % 3)}步`));
+  // 在底部时跟着滚
+  await page.$eval(box, (e) => { e.scrollTop = e.scrollHeight; });
+  from = step(await lines());
+  await until("又想了一些", async () => step(await lines()) > from + 5);
+  assert.ok((await state()).bottom < 9, "跟着滚到底");
+  // 太长时去掉最前面的，留下的仍然接得上，看着的地方不动
+  await until("想了很多", async () => (await lines()).at(-1) === "长 3999");
+  await page.$eval(box, (e) => {
+    e.scrollTop = e.children[e.children.length - 50].offsetTop - e.offsetTop;
+    getSelection().selectAllChildren(e.children[e.children.length - 50]);
+    e.dataset.kept = "yes";
+  });
+  const seen = () => page.$eval(box, (e) => {
+    const at = getSelection().anchorNode;
+    const li = at && (at.nodeType === 1 ? at : at.parentElement).closest("li");
+    return li && Math.round(li.getBoundingClientRect().top - e.getBoundingClientRect().top);
+  });
+  const place = await seen();
+  await until("想完了", async () => (await lines()).at(-1) === "长 7999", 20000);
+  const rest = await lines();
+  assert.ok(rest.length < 8000, "前面的去掉了");
+  const first = Number(/\d+/.exec(rest[1])[0]);
+  assert.deepEqual(rest.slice(1), rest.slice(1).map((_, i) => `长 ${first + i}`));
+  assert.equal(await page.$eval(box, (e) => e.dataset.kept), "yes", "还是同一块");
+  assert.ok(Math.abs((await seen()) - place) < 2, "看着的地方不动");
 }
 
 /** 解释、对照代码、接着问、带到许愿里、删除。 */

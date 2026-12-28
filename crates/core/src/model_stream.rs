@@ -60,6 +60,28 @@ struct LineState {
     stage: Stage,
     /// 上次有动静的时候
     last: Instant,
+    got: SoFar,
+}
+
+/// 这一遍到现在收到了多少，用来算花费：中途断开的也要算。
+#[derive(Debug, Clone, Default)]
+pub struct SoFar {
+    /// 发出去的大约多少词元
+    pub input: u64,
+    /// 思考和回答
+    pub words: Count,
+    /// 对方报告的用量；空的不算报告过
+    pub usage: Option<Value>,
+    /// 上面的是最后的用量，不是写到那时为止的
+    pub settled: bool,
+}
+
+/// 什么也没有说的用量：没有词元数，也没有花费。
+fn is_blank(usage: &Value) -> bool {
+    let none = |k: &str| usage[k].as_f64().unwrap_or(0.0) == 0.0;
+    ["prompt_tokens", "completion_tokens", "cost"]
+        .into_iter()
+        .all(none)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -91,12 +113,29 @@ impl Line {
                 cut: false,
                 stage: Stage::Idle,
                 last: Instant::now(),
+                got: SoFar::default(),
             }),
         }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, LineState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// 要发一遍了，大约 `input` 个词元。
+    pub fn sending(&self, input: u64) {
+        self.lock().got = SoFar {
+            input,
+            ..Default::default()
+        };
+    }
+
+    pub fn so_far(&self) -> SoFar {
+        self.lock().got.clone()
+    }
+
+    fn is_cut(&self) -> bool {
+        self.lock().cut
     }
 
     /// 开始用一个连接；已经不要了就返回 false。
@@ -360,9 +399,10 @@ pub enum Reply {
 /// 边出边收到的，拼成了一次给全的样子。
 pub struct Streamed {
     pub value: Value,
-    pub thinking: Count,
     /// 没有收完整的原因
     pub problem: Option<Problem>,
+    /// 回答是完整的，但说答完了之后的没有收全，可能少了用量
+    pub torn: bool,
 }
 
 pub enum Problem {
@@ -370,6 +410,8 @@ pub enum Problem {
     Said(Option<u16>, String),
     TooBig,
     Garbled,
+    /// 对方说发完了，却没有说答完了
+    Unfinished,
     /// 连接断了，或超时
     Broken(Option<io::Error>),
 }
@@ -379,10 +421,10 @@ struct Answer {
     id: Option<String>,
     model: Option<String>,
     text: String,
-    thinking: Count,
     bytes: usize,
+    /// 为什么停下；有了才算说过答完了，是不是正常答完由用的一方看
     finish: Option<String>,
-    usage: Option<Value>,
+    /// 对方说发完了，后面不会再有
     done: bool,
 }
 
@@ -397,16 +439,25 @@ pub fn read(
     let mut held: Vec<u8> = vec![];
     // 先看是不是流：对方可能不支持，照样一次给全；也可能没有写明类型
     let mut ended = false;
+    let mut total = 0;
     while !ended && !(streaming && is_stream(&held) == Some(true)) {
         let n = read_some(r, &mut chunk).map_err(|e| Problem::Broken(Some(e)))?;
+        if line.is_cut() {
+            return Err(Problem::Broken(None));
+        }
         line.heard(Stage::Waiting);
         held.extend(&chunk[..n]);
+        total += n;
         ended = n == 0;
-        if held.len() > MAX_BODY {
+        if total > MAX_BODY {
             return Err(Problem::TooBig);
         }
+        // 开头的空行不留着，免得每次都从头看一遍
+        if streaming && held.iter().all(u8::is_ascii_whitespace) {
+            held.clear();
+        }
     }
-    if streaming && held.iter().all(u8::is_ascii_whitespace) {
+    if streaming && held.is_empty() {
         return Err(Problem::Broken(None));
     }
     if !streaming || is_stream(&held) != Some(true) {
@@ -420,14 +471,20 @@ pub fn read(
         line,
     };
     let mut problem = None;
-    let mut total = held.len();
+    let mut torn = false;
     // 前面这么多字节里没有换行
     let mut searched = 0;
     loop {
+        // 处理过的先留着，看完这一批再一起删
+        let mut from = 0;
         while let Some(n) = held[searched..].iter().position(|b| *b == b'\n') {
-            let l: Vec<u8> = held.drain(..=searched + n).collect();
-            searched = 0;
-            problem = s.line(String::from_utf8_lossy(&l).trim_end()).err();
+            let l = &held[from..searched + n];
+            from = searched + n + 1;
+            searched = from;
+            problem = match line.is_cut() {
+                true => Some(Problem::Broken(None)),
+                false => s.line(String::from_utf8_lossy(l).trim_end()).err(),
+            };
             if problem.is_some() || s.a.done {
                 break;
             }
@@ -435,6 +492,7 @@ pub fn read(
         if problem.is_some() || s.a.done {
             break;
         }
+        held.drain(..from);
         searched = held.len();
         if held.len() > MAX_EVENT || total > MAX_BYTES {
             problem = Some(Problem::TooBig);
@@ -444,7 +502,7 @@ pub fn read(
             // 最后一行可能没有换行
             let l = String::from_utf8_lossy(&held).into_owned();
             problem = (s.line(l.trim_end())).and_then(|()| s.line("")).err();
-            if problem.is_none() && !s.a.complete() {
+            if problem.is_none() && s.a.finish.is_none() && !s.a.done {
                 problem = Some(Problem::Broken(None));
             }
             break;
@@ -457,7 +515,10 @@ pub fn read(
                 ended = n == 0;
             }
             // 已经答完的，断了也不要紧
-            Err(_) if s.a.complete() => break,
+            Err(_) if s.a.finish.is_some() => {
+                torn = true;
+                break;
+            }
             Err(e) => {
                 problem = Some(Problem::Broken(Some(e)));
                 break;
@@ -465,6 +526,11 @@ pub fn read(
         }
     }
     s.flush();
+    match (&problem, &s.a.finish) {
+        (Some(Problem::Garbled), Some(_)) => (problem, torn) = (None, true),
+        (None, None) => problem = Some(Problem::Unfinished),
+        _ => {}
+    }
     let hide = |t: String| key.map_or(t.clone(), |k| k.hide(&t));
     if let Some(Problem::Said(_, m)) = &mut problem {
         *m = hide(std::mem::take(m));
@@ -474,11 +540,11 @@ pub fn read(
         value: json!({
             "id": a.id.map(hide),
             "model": a.model.map(hide),
-            "choices": [{"message": {"content": a.text}, "finish_reason": a.finish}],
-            "usage": a.usage,
+            "choices": [{"message": {"content": a.text}, "finish_reason": a.finish.map(hide)}],
+            "usage": line.so_far().usage,
         }),
-        thinking: a.thinking,
         problem,
+        torn,
     }))
 }
 
@@ -550,6 +616,7 @@ impl Stream<'_> {
         }
         if data.trim() == "[DONE]" {
             self.a.done = true;
+            self.settle();
             return Ok(());
         }
         let v: Option<Value> = (check_text(data, MAX_DEPTH + 8).ok())
@@ -570,10 +637,16 @@ impl Stream<'_> {
         self.a.id = self.a.id.take().or_else(|| word(&v["id"]));
         self.a.model = self.a.model.take().or_else(|| word(&v["model"]));
         // 多数在最后才给，也有的每次都给到现在为止的
-        if v["usage"].is_object() {
-            self.a.usage = Some(v["usage"].take());
+        let usage = v["usage"].take();
+        let used = usage.is_object() && !is_blank(&usage);
+        if used {
+            self.line.lock().got.usage = Some(usage);
         }
         if !v["error"].is_null() {
+            // 和错误一起给的就是最后的
+            if used {
+                self.settle();
+            }
             let e = &v["error"];
             let m = e["message"].as_str().or(e.as_str()).unwrap_or_default();
             let code = &e["code"];
@@ -582,7 +655,12 @@ impl Stream<'_> {
             return Err(Problem::Said(code, m.into()));
         }
         let all = v["choices"].as_array().into_iter().flatten();
-        let Some(c) = (all.into_iter()).find(|c| c["index"].as_u64().unwrap_or(0) == 0) else {
+        let c = (all.into_iter()).find(|c| c["index"].as_u64().unwrap_or(0) == 0);
+        let why = c.and_then(|c| word(&c["finish_reason"]));
+        if used && (why.is_some() || self.a.finish.is_some()) {
+            self.settle();
+        }
+        let Some(c) = c else {
             return Ok(());
         };
         let d = &c["delta"];
@@ -611,14 +689,18 @@ impl Stream<'_> {
         if self.a.bytes > MAX_TEXT {
             return Err(Problem::TooBig);
         }
+        {
+            let mut l = self.line.lock();
+            l.got.words.add(&thought);
+            l.got.words.add(&text);
+        }
         if !thought.is_empty() {
-            self.a.thinking.add(&thought);
             let thought = self.hide.1.push(&thought);
             self.think(&thought);
         }
         let text = self.hide.0.push(&text);
         self.say(&text);
-        if let Some(why) = word(&c["finish_reason"]) {
+        if let Some(why) = why {
             if why == "error" {
                 return Err(Problem::Said(None, String::new()));
             }
@@ -626,6 +708,12 @@ impl Stream<'_> {
             self.line.heard(Stage::Ending);
         }
         Ok(())
+    }
+
+    /// 收到的用量是最后的了。
+    fn settle(&self) {
+        let mut l = self.line.lock();
+        l.got.settled = l.got.usage.is_some();
     }
 
     fn think(&self, s: &str) {
@@ -649,13 +737,6 @@ impl Stream<'_> {
     }
 }
 
-impl Answer {
-    /// 对方说过答完了：之后断开也不要紧。
-    fn complete(&self) -> bool {
-        self.done || self.finish.is_some()
-    }
-}
-
 /// 内容可能是文字，也可能分成几部分。
 pub fn text_of(content: &Value) -> Option<String> {
     match content {
@@ -667,5 +748,69 @@ pub fn text_of(content: &Value) -> Option<String> {
                 .collect::<String>(),
         ),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line() -> Line {
+        let long = Duration::from_secs(600);
+        let patience = Patience {
+            first: long,
+            quiet: long,
+        };
+        Line::new(patience, None)
+    }
+
+    #[test]
+    fn many_blank_lines_are_cheap() {
+        let end = r#"data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}"#;
+        for blank in ["\n", "\r\n", " \n"] {
+            let text = blank.repeat(1 << 20) + end + "\n\n";
+            let start = Instant::now();
+            let r = read(&mut text.as_bytes(), true, None, &line());
+            let Ok(Reply::Streamed(s)) = r else { panic!() };
+            assert!(s.problem.is_none());
+            assert_eq!(s.value["choices"][0]["message"]["content"], "好");
+            assert!(start.elapsed() < Duration::from_secs(4), "{blank:?}");
+        }
+    }
+
+    /// 一直有东西可读，但没有内容。
+    struct Endless(&'static [u8]);
+
+    impl Read for Endless {
+        fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+            // 比真的上限慢得多才会读完
+            std::thread::sleep(Duration::from_millis(1));
+            let n = b.len() / self.0.len() * self.0.len();
+            b[..n].copy_from_slice(&self.0.repeat(n / self.0.len()));
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn cutting_stops_reading_at_once() {
+        for text in [": \n", "\n\n\n\n", "data:\n"] {
+            let l = line();
+            std::thread::scope(|s| {
+                let reading = s.spawn(|| read(&mut Endless(text.as_bytes()), true, None, &l));
+                std::thread::sleep(Duration::from_millis(100));
+                l.cut();
+                let start = Instant::now();
+                let r = reading.join().unwrap();
+                assert!(start.elapsed() < Duration::from_millis(500), "{text:?}");
+                assert!(matches!(
+                    r,
+                    Err(Problem::Broken(_))
+                        | Ok(Reply::Streamed(Streamed {
+                            problem: Some(Problem::Broken(_)),
+                            ..
+                        }))
+                ));
+            });
+        }
     }
 }
