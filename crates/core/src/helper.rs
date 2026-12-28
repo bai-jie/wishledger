@@ -33,7 +33,7 @@ impl Helper {
     /// 正在运行的这个程序。
     pub fn current() -> io::Result<Self> {
         let path = std::env::current_exe()?;
-        if cfg!(target_os = "linux") {
+        if cfg!(any(target_os = "linux", target_os = "android")) {
             // 打开的是内核正在执行的那个文件，不按名字找
             let file = File::open("/proc/self/exe")?;
             let id = Some(id(&file.metadata()?));

@@ -32,7 +32,7 @@ fn set(l: libc::rlimit) -> io::Result<()> {
 /// 把命令行、环境变量记进系统日志；内核只在正好是 1 时跳过。
 /// 启动我们的环境可能已经把硬上限设成 0，那时调不高，就用 0。
 fn off(l: &libc::rlimit) -> libc::rlim_t {
-    if cfg!(target_os = "linux") && l.rlim_max > 0 {
+    if cfg!(any(target_os = "linux", target_os = "android")) && l.rlim_max > 0 {
         1
     } else {
         0

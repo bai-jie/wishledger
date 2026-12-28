@@ -67,7 +67,7 @@ pub fn socket_path(data_dir: &Path) -> PathBuf {
 /// 返回的目录在用完路径之前要留着。
 fn short(path: &Path) -> io::Result<(Option<std::fs::File>, PathBuf)> {
     use std::os::fd::AsRawFd;
-    if !cfg!(target_os = "linux") || path.as_os_str().len() < 100 {
+    if !cfg!(any(target_os = "linux", target_os = "android")) || path.as_os_str().len() < 100 {
         return Ok((None, path.into()));
     }
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
