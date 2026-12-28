@@ -59,6 +59,13 @@ impl ActorLocks {
             actor: actor.into(),
         })
     }
+
+    /// 有几个在等它。
+    #[cfg(test)]
+    pub fn waiting(&self, actor: &str) -> usize {
+        let s = self.state.lock().unwrap();
+        s.queue.get(actor).map_or(0, |q| q.len())
+    }
 }
 
 impl Drop for Guard<'_> {

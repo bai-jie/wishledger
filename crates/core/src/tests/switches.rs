@@ -17,6 +17,7 @@ use crate::{
     secrets::SecretValue,
     switches::PermissionEntry,
     timeline::Operation,
+    types::ErrorCode,
 };
 
 /// 某个版本里的一条；没有就是空的。
@@ -321,6 +322,75 @@ fn another_app_does_not_get_around_it() {
     let d = e.trigger("aa");
     assert!(matches!(d.failure.unwrap().go, Some(Place::Run(_))));
     assert!(e.dl("a").exists());
+}
+
+/// 请求排在 bb 换版本的后面：轮到时按新版本做，不照旧的权限；能力变了就不做。
+#[test]
+fn a_request_that_waited_uses_the_version_of_now() {
+    let bb = |version, reply: Value| {
+        let m = json!({
+            "settings": {"folder": {"title": "文件夹", "type": "folder", "required": true,
+                "default": "~/Downloads"}},
+            "provides": {"bb.move": {"actor": "main", "description": "移走",
+                "request": {"type": "object"}, "reply": reply}},
+            "triggers": [], "permissions": {"fs.move": [{"setting": "folder"}]}});
+        let code = "await fs.move({ from: '~/Downloads/a', to: '~/Downloads/b' }); return null;";
+        package("bb", version, m, &actor(code))
+    };
+    for (preview, new_version) in [(false, false), (true, false), (false, true), (true, true)] {
+        let e = Env::new();
+        fs::create_dir(e.dl("in")).unwrap();
+        e.enable(bb(1, json!(true)));
+        let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+            "permissions": {"bb.move": true}});
+        let code = "try { await request('bb.move', {}); return 'ok'; }
+            catch (e) { return (e as RequestError).code; }";
+        e.enable(package("aa", 1, m, &actor(code)));
+        e.file("a", "x");
+        if new_version {
+            e.install(bb(2, json!({"type": "null"})));
+        } else {
+            e.run(Command::SetSettings {
+                app: "bb".into(),
+                values: [("folder".to_string(), "~/Downloads/in".to_string())].into(),
+            });
+        }
+        let core = e.sys().core();
+        let queued = |n| {
+            let start = std::time::Instant::now();
+            while core.locks.waiting("bb/main") < n {
+                assert!(start.elapsed() < Duration::from_secs(20));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        std::thread::scope(|s| {
+            let busy = core.locks.acquire("bb/main", core.new_chain()).ok();
+            s.spawn(|| e.finish_pending("bb"));
+            queued(1);
+            let t = s.spawn(|| match preview {
+                true => {
+                    let plan = e.preview("aa");
+                    assert!(plan.items.is_empty(), "{plan:?}");
+                    detail(&e, plan.run_id)
+                }
+                false => e.trigger("aa"),
+            });
+            queued(2);
+            drop(busy);
+            let d = t.join().unwrap();
+            let asked = d.operations.iter().find(|o| o.capability == "bb.move");
+            let code = asked.unwrap().code;
+            if new_version {
+                assert_eq!(code, Some(ErrorCode::Changed), "{d:?}");
+                assert!(d.operations.iter().all(|o| o.app_id == "aa"), "{d:?}");
+            } else {
+                assert_eq!(code, Some(ErrorCode::Failed), "{d:?}");
+                let moved = d.operations.iter().find(|o| o.app_id == "bb").unwrap();
+                assert_eq!(moved.code, Some(ErrorCode::Denied), "{d:?}");
+            }
+        });
+        assert!(e.dl("a").exists() && !e.dl("b").exists());
+    }
 }
 
 /// 计划里 aa→bb→cc 的那一项：中间的 bb 停用、换了版本、收紧或卸载了，也不能做。
