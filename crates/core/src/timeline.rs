@@ -68,11 +68,14 @@ pub struct Operation {
 }
 
 impl Operation {
-    /// 做成了会留下影响的事，或不知道做没做成。发出去的也算：收不回来。
+    /// 做成了会留下影响的事，或不知道做没做成。对外的请求只要开始发了就算，后来出错也收不回来。
+    /// 请求别的应用不算：那个应用做的事另有记录。
     fn did(&self) -> bool {
-        self.status == OperationStatus::Unknown
-            || self.status == OperationStatus::Succeeded
-                && capability::find(&self.capability).is_none_or(|c| c.effect != Effect::ReadOnly)
+        match capability::find(&self.capability).map(|c| c.effect) {
+            _ if self.status == OperationStatus::Unknown => true,
+            Some(Effect::Outbound) => self.start.is_some(),
+            _ => self.changes(),
+        }
     }
 
     pub fn changes(&self) -> bool {
@@ -140,7 +143,7 @@ pub struct TimelineEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_error: Option<String>,
     pub error: Option<String>,
-    /// 至少做成了一件事，或有一件不知道做没做成；只看过东西不算。
+    /// 至少做成了一件事、对外发出过请求，或有一件不知道做没做成；只看过东西不算。
     /// 为假时才能说“没有做”
     pub did: bool,
     pub flags: Vec<Flag>,
