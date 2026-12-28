@@ -10,7 +10,7 @@ use crate::{
     capability::{self, to_value},
     manifest::Package,
     review::trigger_text,
-    text::{clip, is_invisible},
+    text::{clip, is_deceptive, is_invisible},
     wish::prompt::fence,
 };
 
@@ -316,25 +316,41 @@ pub fn parse(text: &str, p: &Package) -> Option<(Said, usize)> {
     (!empty).then_some((said, bad))
 }
 
-/// 会放进用户输入框里的话：只有一行，没有看不见的字符，不会太长。
+/// 看上去是空白、但不算空白的字：能把后面的话顶到看不见的地方。
+const BLANK: [char; 5] = ['\u{115f}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{ffa0}'];
+
+/// 会放进用户输入框里的话：只有一行，去掉会误导人的和看上去是空白的字符，不会太长。
+/// 表情、波斯文等要用的连接符和变体选择符留下，但只留跟在看得见的字后面的一个，藏不了一串。
 fn one_line(s: &str) -> String {
-    let s: String = (s.chars())
-        .map(|c| {
-            if c.is_whitespace() || c.is_control() {
-                ' '
-            } else {
-                c
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while let Some(&c) = chars.get(i) {
+        i += 1;
+        let last = out.chars().next_back();
+        if c.is_whitespace() || c.is_control() {
+            if last.is_some_and(|l| l != ' ') {
+                out.push(' ');
             }
-        })
-        .filter(|c| !is_invisible(*c))
-        .collect();
-    clip(
-        &s.split(' ')
-            .filter(|w| !w.is_empty())
-            .collect::<Vec<_>>()
-            .join(" "),
-        MAX_CHANGE,
-    )
+            continue;
+        }
+        let alone =
+            last.is_none_or(|l| l == ' ' || is_invisible(l) && (l, c) != ('\u{fe0f}', '\u{200d}'));
+        if is_deceptive(c) || BLANK.contains(&c) || is_invisible(c) && alone {
+            continue;
+        }
+        out.push(c);
+        // 英格兰等地的旗：黑旗后面跟着看不见的地区代号，以 U+E007F 结束
+        if c == '\u{1f3f4}' {
+            let code = |c: &&char| ('\u{e0020}'..='\u{e007e}').contains(*c);
+            let n = chars[i..].iter().take_while(code).count();
+            if (1..=6).contains(&n) && chars.get(i + n) == Some(&'\u{e007f}') {
+                out.extend(&chars[i..=i + n]);
+                i += n + 1;
+            }
+        }
+    }
+    clip(out.trim_end(), MAX_CHANGE)
 }
 
 /// `12`、`"12"`、`"12-18"`、`"main:12-18"`、`"main.ts:12-18"`；不在代码里的返回 None。
@@ -407,6 +423,23 @@ mod tests {
         assert_eq!(change(hidden).unwrap(), "改成 每天 8 点 运行 [2J 好");
         assert_eq!(change(&"长".repeat(5000)).unwrap().chars().count(), 301);
         assert_eq!(change("\u{200b}\n"), None);
+        for good in [
+            "\u{1f469}\u{200d}\u{1f4bb}",
+            "\u{2764}\u{fe0f}",
+            "\u{2764}\u{fe0f}\u{200d}\u{1f525}",
+            "1\u{fe0f}\u{20e3}",
+            "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+            "می\u{200c}خواهم",
+        ] {
+            let text = format!("标题里加 {good} 再发");
+            assert_eq!(change(&text).unwrap(), text);
+        }
+        // 别处的地区代号、一串看不见的字符：能藏话，去掉
+        let tags =
+            "好\u{e0067}\u{e0062}\u{e007f}了\u{fe0f}\u{fe01}\u{fe02}\u{200d}\u{200d} \u{200c}吧";
+        assert_eq!(change(tags).unwrap(), "好了\u{fe0f}\u{200d} 吧");
+        let long = format!("\u{1f3f4}{}\u{e007f}", "\u{e0061}".repeat(7));
+        assert_eq!(change(&long).unwrap(), "\u{1f3f4}");
         for t in ["", "就是一句话", "{}", "{\"summary\": 1}", "}{"] {
             assert!(parse(t, &p).is_none(), "{t}");
         }

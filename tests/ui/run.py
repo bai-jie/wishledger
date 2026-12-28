@@ -256,6 +256,11 @@ class Host:
     def asker(self):
         self.install("asker", ASKER)
 
+    def asker_next(self):
+        """新版本，还没有启用。"""
+        m = json.loads(ASKER["manifest.json"])
+        self.install("asker-next", {"manifest.json": json.dumps({**m, "version": 2}), "main.ts": "// 第二版\n" + ASKER["main.ts"]})
+
     def model_service(self):
         """启动假的模型服务，返回接口地址。"""
         self.models = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)

@@ -1020,12 +1020,12 @@ fn a_question_goes_to_the_service_that_was_checked() {
     assert!(other.asked().is_empty(), "{r:?}");
 }
 
-/// 等批准的时候换了地址：批准的是发给原来那个，新的不发。
+/// 等批准的时候换了地址、模型或参数：批准的是原来那个，不发。只改标题不算。
 #[test]
 fn approval_to_ask_a_model_does_not_carry_over_to_another() {
     let (f, other) = (Fake::new(), Fake::new());
     let e = Env::with(|o| o.can_answer = true);
-    f.add(&e);
+    let id = f.add(&e);
     e.enable(app("notes", ASK));
     e.run(Command::AddRule {
         rule: RuleSpec {
@@ -1041,16 +1041,52 @@ fn approval_to_ask_a_model_does_not_carry_over_to_another() {
         },
     });
     let service = info(&e).services[0].id.clone();
-    std::thread::scope(|s| {
-        let t = s.spawn(|| e.trigger("notes"));
-        let p = wait_pending(&e);
-        assert!(p.summary.contains(&f.addr.to_string()), "{}", p.summary);
-        save_service(&e, Some(&service), other.service(), Some(KEY));
-        e.run(answer(&p, true));
-        let error = t.join().unwrap().entry.error.unwrap();
-        assert!(error.contains("和批准的不同"), "{error}");
+    let titled = |s: ModelService, t: &str| ModelService {
+        title: t.into(),
+        ..s
+    };
+    let set = |change: &dyn Fn(&mut ModelConfig)| {
+        let mut c = info(&e).configs[0].config.clone();
+        change(&mut c);
+        save_config(&e, Some(&id), c);
+    };
+    // 等批准时做 `change`，再批准；返回这次运行的错误
+    let during = |change: &dyn Fn()| {
+        std::thread::scope(|s| {
+            let t = s.spawn(|| e.trigger("notes"));
+            let p = wait_pending(&e);
+            assert!(p.summary.contains(&f.addr.to_string()), "{}", p.summary);
+            change();
+            e.run(answer(&p, true));
+            t.join().unwrap().entry.error
+        })
+    };
+    f.says("好");
+    let same = during(&|| {
+        set(&|c| c.title = "换个名字".into());
+        save_service(&e, Some(&service), titled(f.service(), "也换个名字"), None);
     });
-    assert!(f.asked().is_empty() && other.asked().is_empty());
+    assert_eq!(same, None);
+    assert_eq!(f.asked().len(), 1);
+    let changes: [&dyn Fn(); 3] = [
+        // 标题不变，看不出来
+        &|| set(&|c| c.model = "acme/slow".into()),
+        &|| set(&|c| c.params.effort = Some("high".into())),
+        &|| {
+            drop(save_service(
+                &e,
+                Some(&service),
+                titled(other.service(), "也换个名字"),
+                Some(KEY),
+            ))
+        },
+    ];
+    for change in changes {
+        let error = during(change).unwrap();
+        assert!(error.contains("和批准的不同"), "{error}");
+    }
+    assert_eq!(f.asked().len(), 1);
+    assert!(other.asked().is_empty());
 }
 
 /// 让模型审批时，账本里写着内容发给了谁。

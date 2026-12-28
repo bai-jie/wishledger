@@ -7,6 +7,7 @@ use wishledger_core::{
     explain::{
         ExplainAsk, ExplainInfo, Explanation, ExplanationStatus, LineRange, PermissionFact, Undo,
     },
+    review::PermissionReview,
 };
 
 use crate::{
@@ -64,7 +65,11 @@ pub fn run(c: &Client, args: ExplainArgs, json: bool) -> Result<(), String> {
         (None, false) => ExplainAsk::Overview,
     };
     if !json {
-        println!("{}", facts(&info));
+        let app = args.app.clone();
+        let Response::Permissions(review) = c.run(Command::Permissions { app })? else {
+            return Err(UNEXPECTED.into());
+        };
+        println!("{}", facts(&info, &review));
     }
     // 解释过就不再花钱
     let old = (info.explanations.iter().rev())
@@ -113,9 +118,9 @@ pub fn run(c: &Client, args: ExplainArgs, json: bool) -> Result<(), String> {
 }
 
 /// 系统确认的，和模型说的分开。
-fn facts(i: &ExplainInfo) -> String {
+fn facts(i: &ExplainInfo, r: &PermissionReview) -> String {
     let mut out = format!(
-        "{} 版本 {}{}\n系统确认的（从清单得出）：",
+        "{} 版本 {}{}\n系统确认的（从清单和设置得出）：",
         show::named(&i.name, &i.app),
         i.version,
         if i.pending { "，还没有启用" } else { "" }
@@ -124,24 +129,39 @@ fn facts(i: &ExplainInfo) -> String {
         out.push_str("\n  没有申请任何权限");
     }
     for p in &i.permissions {
-        let _ = write!(out, "\n  {}", fact(p));
+        let _ = write!(out, "\n  {}", fact(p, r));
+    }
+    for t in &r.triggers {
+        let _ = write!(out, "\n  运行：{}", esc(t));
+    }
+    for t in &r.risks {
+        let _ = write!(out, "\n  注意：{}", esc(t));
+    }
+    for t in &r.missing_settings {
+        let _ = write!(out, "\n  还不能用，先填好设置：{}", esc(t));
     }
     let _ = write!(
         out,
-        "\n  范围、什么时候运行：wishledger permissions {app}；做过什么：wishledger timeline --app {app}",
-        app = esc(&i.app)
+        "\n  做过什么：wishledger timeline --app {}",
+        esc(&i.app)
     );
     clean(&out)
 }
 
-fn fact(p: &PermissionFact) -> String {
+/// 能用在哪里，看确认权限时的那一行；还没有选的不在那里。
+fn fact(p: &PermissionFact, r: &PermissionReview) -> String {
     let undo = match p.undo {
         Undo::Nothing => "只是看",
         Undo::Yes => "能撤销",
         Undo::No => "不能撤销",
         Undo::Depends => "能不能撤销看那个应用",
     };
-    format!("{}（{}）：{undo}", esc(&p.name), esc(&p.description))
+    let start = format!("{}（", p.name);
+    let line = r.permissions.iter().find(|l| l.starts_with(&start));
+    match line {
+        Some(l) => format!("{}。{undo}", esc(l)),
+        None => format!("{}（{}）。{undo}", esc(&p.name), esc(&p.description)),
+    }
 }
 
 fn at(lines: &[LineRange]) -> String {

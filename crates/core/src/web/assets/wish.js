@@ -17,10 +17,13 @@ const statuses = {
 
 export const show = (root, page) => (page.id ? one(root, page) : start(root, page));
 
-/** 还没同意过就先说明内容会发给谁。返回是否可以继续。 */
-async function agree() {
+/**
+ * 还没同意过就先说明内容会发给谁。返回是否可以继续。
+ * `shown`：页面上写的是发给谁；打开以后换过，就算以前同意过新的也再问一次。
+ */
+async function agree(shown) {
   const n = await run("wish_notice");
-  if (n.accepted) return true;
+  if (n.accepted && (shown === undefined || n.to === shown)) return true;
   const yes = await confirm({
     title: "你写的内容会发给模型",
     body: [h("p", {}, u(n.text)), h("p", { class: "hint" }, "同意后不再问；换了模型服务会重新问。")],
@@ -100,7 +103,7 @@ async function start(root, { query }) {
           toast("先写下你想要什么");
           return;
         }
-        if (!(await agree())) return;
+        if (!(await agree(notice.to))) return;
         await thenGo(() => run("wish", { text: text.value, app: target.value || null }), (w) => `#/wish/${w.id}`);
       }, { class: "primary", type: "submit" })),
       h("p", { class: "hint" }, "需求会交给 ", u(notice.to), "，可能产生费用；",

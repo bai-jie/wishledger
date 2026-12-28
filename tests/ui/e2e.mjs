@@ -867,6 +867,8 @@ async function explaining() {
   await see("每天晚上 9 点，把下载文件夹");
   assert.equal((await explanations()).id, before.id);
 
+  await changedWhileReading();
+
   // 带到许愿里，不自动发
   await click("带到许愿里");
   await until("填好了", () => page.$eval("textarea[name=wish]", (e) => e.value.startsWith("改成每周日晚上 9 点运行一次 ，其余照旧") && !e.value.includes("\n") && e.value.length <= 301));
@@ -898,6 +900,76 @@ async function explaining() {
   const earlier = await facts();
   await cli("trigger", "asker");
   await until("又运行了，跟着变", async () => (await facts()) !== earlier);
+  // 换了版本：代码一起换，写到一半的问题还在
+  await type("textarea[name=question]", "写到一半");
+  await host.asker_next();
+  await see("版本 2");
+  await until("代码也是新的", () => page.$eval(".explain-code", (e) => e.innerText.includes("第二版")));
+  assert.equal(await page.$eval("textarea[name=question]", (e) => e.value), "写到一半");
+  await cli("discard", "asker");
+}
+
+/** 换了模型服务，而页面只取到一半、或取不到：屏幕写着发给谁，就只会要求发给谁。 */
+async function changedWhileReading() {
+  const notice = () => page.$eval(".says-model .hint", (e) => e.innerText);
+  const question = () => page.$eval("textarea[name=question]", (e) => e.value);
+  const [here, port] = /127\.0\.0\.1:(\d+)/.exec(await notice());
+  const there = `localhost:${port}`;
+  const models = async () => JSON.parse(await cli("--json", "models")).data;
+  await cli("models", "add-service", `http://${there}/v1`, "--title", "另一个", "--no-key");
+  const service = (await models()).services.find((s) => s.title === "另一个").id;
+  await cli("models", "add", service, "fake/quick", "--title", "另一套");
+  const config = (await models()).configs.find((c) => c.title === "另一套").id;
+
+  let slow;
+  let broken;
+  const waiting = [];
+  const asked = [];
+  const intercept = async (r) => {
+    const { command, to } = r.url().endsWith("/api/command") ? JSON.parse(r.postData()) : {};
+    if (command === "explain") asked.push(to);
+    if (command && command === broken) return r.respond({ status: 500, body: "" });
+    if (command && command === slow) await new Promise((ok) => waiting.push(ok));
+    return r.continue();
+  };
+  const before = errors.length;
+  await page.setRequestInterception(true);
+  page.on("request", intercept);
+
+  await type("textarea[name=question]", "它会把什么发到网上？");
+  slow = "permissions";
+  await cli("models", "use", "explain", config);
+  await until("取到一半", () => waiting.length > 0);
+  assert.ok((await notice()).includes(here));
+  await click("问", ".ask");
+  await until("问了", () => asked.length === 1);
+  assert.equal(asked[0], here);
+  await sleep(500);
+  assert.ok((await notice()).includes(here), "没有取全，不换");
+  slow = null;
+  waiting.splice(0).forEach((ok) => ok());
+  await until("换成现在的，重新看", async () => (await notice()).includes(there));
+  assert.equal(await question(), "它会把什么发到网上？");
+
+  broken = "timeline";
+  await cli("models", "use", "explain");
+  await sleep(3000);
+  assert.ok((await notice()).includes(there), "取不到，不换");
+  await click("问", ".ask");
+  await until("又问了", () => asked.length === 2);
+  assert.equal(asked[1], there);
+  await sleep(500);
+  assert.ok((await notice()).includes(there));
+  broken = null;
+  await until("好了以后自己补上", async () => (await notice()).includes(here));
+  assert.equal(await question(), "它会把什么发到网上？");
+
+  page.off("request", intercept);
+  await page.setRequestInterception(false);
+  // 只会有故意弄坏的那些
+  for (const e of errors.splice(before)) assert.match(e, /Failed to load resource|界面出错|JSHandle@error/);
+  await cli("models", "remove", config);
+  await cli("models", "remove-service", service);
 }
 
 async function keyboard(t) {

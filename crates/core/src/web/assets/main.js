@@ -95,6 +95,8 @@ async function show(focus = true) {
 }
 
 let ended = false;
+/** 有变化而页面还没有跟着重画（取数据出错了）：下次再试。 */
+let behind = false;
 function loggedOut() {
   ended = true;
   current.stop?.();
@@ -136,7 +138,11 @@ async function poll() {
       wishes = w.filter((x) => x.status === "question").length;
     }
     if (news || other) drawNav();
-    if ((news && !first) || other) await current.changed?.(shared);
+    behind ||= (news && !first) || other;
+    if (behind) {
+      await current.changed?.(shared);
+      behind = false;
+    }
   } catch (e) {
     if (e.code === "logged-out") return loggedOut();
     if (e.code === "offline") online(false);

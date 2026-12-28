@@ -2,7 +2,7 @@
 // 模型的话只在这里显示，不出现在确认权限和批准的地方。
 
 import { run } from "/api.js";
-import { action, block, button, empty, exact, field, fill, h, inlineOrBlock, list as ul, named, toast, u } from "/dom.js";
+import { action, block, button, empty, exact, field, fill, h, inlineOrBlock, list as ul, message, named, toast, u } from "/dom.js";
 import { deleteContents } from "/contents.js";
 import { permission, tag, time, total } from "/words.js";
 import { carry, sent } from "/wish.js";
@@ -15,25 +15,31 @@ const suggestions = [
   "我想改成每周只运行一次，该怎么说？",
 ];
 
+/** 换了版本要整页重来，写到一半的问题留到重来以后。 */
+let kept = null;
+
+/** 全部取到才返回：中间出错或变了，屏幕上的仍是原来完整的一份。 */
+const load = async (app) => ({
+  info: await run("explanations", { app }),
+  review: await run("permissions", { app }),
+  recent: await run("timeline", { app, limit: 3, attention_first: false }),
+});
+
 export async function show(root, { id: app, reload }) {
-  let info = await run("explanations", { app });
+  // 屏幕上画的就是这一份；发出去的 `to` 和版本也取自它，对不上时由核心拒绝
+  let { info, review, recent } = await load(app);
   const p = await run("package", { app, version: info.version });
-  let review;
-  let recent;
-  const refresh = async () => {
-    info = await run("explanations", { app });
-    review = await run("permissions", { app });
-    recent = await run("timeline", { app, limit: 3, attention_first: false });
-  };
-  await refresh();
   const facts = h("section", { class: "facts-known", "aria-labelledby": "facts-title" });
   const version = h("p", { class: "meta" });
   const code = codePane(p.sources, () => drawPicked());
   const says = h("section", { class: "says-model", "aria-labelledby": "says-title" });
   const talk = h("div", { class: "answers" });
   const question = h("textarea", { rows: "2", maxlength: "2000", name: "question" });
+  if (kept?.app === app) question.value = kept.text;
+  kept = null;
   const about = h("p", { class: "hint", role: "status" });
   let seen = [];
+  let turn = 0;
 
   const lines = (ranges) => ranges.map((r) => code.name(r)).join("、");
   /** 点了标出对应的代码。 */
@@ -61,9 +67,18 @@ export async function show(root, { id: app, reload }) {
     byline(x), answer(x)];
   const kind = (x) => (typeof x.ask === "string" ? x.ask : "question");
 
+  /** 返回有没有发出去：看过之后换了模型服务或版本就没有，换成现在的给用户重新看。 */
   async function ask(what) {
-    await run("explain", { app, version: info.version, to: info.to, ask: what });
+    try {
+      await run("explain", { app, version: info.version, to: info.to, ask: what });
+    } catch (e) {
+      if (e.code !== "stale") throw e;
+      toast(message(e));
+      await draw(true);
+      return false;
+    }
     await draw(true);
+    return true;
   }
 
   function byline(x) {
@@ -130,7 +145,7 @@ export async function show(root, { id: app, reload }) {
       toast("先写下你想问什么");
       return;
     }
-    await ask({ question: { text: question.value, lines: code.picked() } });
+    if (!(await ask({ question: { text: question.value, lines: code.picked() } }))) return;
     question.value = "";
     code.pick(null);
     talk.lastElementChild?.scrollIntoView({ block: "nearest" });
@@ -150,13 +165,18 @@ export async function show(root, { id: app, reload }) {
     ul(suggestions.map((t) => button(t, () => { question.value = t; question.focus(); }, { class: "link" })), "plain"));
 
   async function draw(force) {
-    if (force !== true) {
-      if (root.querySelector("button:disabled")) return;
-      await refresh();
-      if (info.version !== p.manifest.version) return reload();
-    } else {
-      await refresh();
+    // 正在等结果时不动，做完自己会重画
+    const busy = () => force !== true && root.querySelector("button:disabled");
+    if (busy()) return;
+    const mine = ++turn;
+    const now = await load(app);
+    if (mine !== turn || busy()) return;
+    if (now.info.version !== p.manifest.version) {
+      kept = { app, text: question.value };
+      reload();
+      return;
     }
+    ({ info, review, recent } = now);
     drawChanged();
   }
 
@@ -191,6 +211,7 @@ function drawFacts(box, app, info, review, recent, see) {
   fill(box,
     h("h2", { id: "facts-title" }, "系统确认的 ", tag(["从清单、设置和账本得出", "on"])),
     review.risks.length > 0 && h("div", { class: "risk" }, h("strong", {}, "注意"), ul(review.risks.map((x) => u(x)))),
+    review.missing_settings.length > 0 && h("div", { class: "risk" }, h("strong", {}, "还不能用，先填好设置"), ul(review.missing_settings.map((x) => u(x)))),
     h("h3", {}, "允许它做的"),
     review.permissions.length + more.length === 0 ? h("p", {}, "没有申请任何权限。")
       : ul([...review.permissions.map((line) => [permission(line), known(line) && about(known(line))]),
