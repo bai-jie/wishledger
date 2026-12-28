@@ -15,7 +15,7 @@ export const onPhone = () => location.hostname === "wishledger.invalid";
 
 let port;
 const asked = new Map();
-/** 页面装好以后 app 给一个通道；重新给时换成新的，旧的上面还没回答的照样收。 */
+/** 在等了才向 app 要通道，免得给早了收不到。 */
 const connected = new Promise((done) => {
   if (!onPhone()) return;
   window.addEventListener("message", (e) => {
@@ -29,6 +29,7 @@ const connected = new Promise((done) => {
     };
     done();
   });
+  fetch("/channel", { cache: "no-store" }).catch(() => {});
 });
 let last = 0;
 
@@ -74,7 +75,7 @@ async function post(path, body, timeout = 60_000) {
       if (r.ok) return await r.json();
     }
   } catch {
-    throw new ApiError("offline", "连不上常驻进程，不知道操作有没有完成。恢复后先看时间线");
+    throw new ApiError("offline", `${onPhone() ? "wishledger 刚才停了" : "连不上常驻进程"}，不知道操作有没有完成。恢复后先看时间线`);
   }
   if (r.status === 401) throw new ApiError("logged-out", "登录已失效");
   throw new ApiError("internal", `界面出错（${r.status}）`);
@@ -126,7 +127,10 @@ export async function run(command, args = {}) {
   return r.data;
 }
 
-/** 问安卓版的外壳：`status` 手机上打开了哪些、`ask` 去系统里打开、`keep` 保持运行、`save` 存成文件。 */
+/**
+ * 问安卓版的外壳：`status` 手机上打开了哪些、`ask` 去系统里打开、`keep` 保持运行、
+ * `restart` 重新启动核心；`save` 选一个文件，再用 `write` 一段段写，最后 `end`。
+ */
 export const shell = (what, args = {}) => post(`/shell/${what}`, args, 600_000);
 
 export async function installSample(sample) {

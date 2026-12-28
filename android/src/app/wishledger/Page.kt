@@ -1,9 +1,9 @@
 package app.wishledger
 
 import android.annotation.SuppressLint
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -28,9 +28,10 @@ class Page(
     private val titled: (String) -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
+    /** 拆页面发来的话：导出时一段可能很大，不耽误主线程。 */
+    private val reader = HandlerThread("page").apply { start() }
     private var port: WebMessagePort? = null
-    /** 装的是一页新的，还没有给它通道。 */
-    private var fresh = false
+    private var closed = false
     /** 装的时候核心没有在运行。 */
     @Volatile private var failed = false
 
@@ -53,14 +54,6 @@ class Page(
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, r: WebResourceRequest) = !ours(r.url)
             override fun shouldInterceptRequest(view: WebView, r: WebResourceRequest) = file(r)
-            override fun onPageStarted(view: WebView, url: String?, icon: Bitmap?) {
-                fresh = true
-            }
-            // 模块都运行过了，已经在等通道
-            override fun onPageFinished(view: WebView, url: String?) {
-                if (fresh && url != null && ours(Uri.parse(url))) connect()
-                fresh = false
-            }
             override fun onRenderProcessGone(view: WebView, d: RenderProcessGoneDetail): Boolean {
                 // 系统收回了内存，或它崩溃了：这个 WebView 不能再用
                 (view.context as? MainActivity)?.recreate()
@@ -84,13 +77,18 @@ class Page(
     /** 在 WebView 的线程上，可以等。 */
     private fun file(r: WebResourceRequest): WebResourceResponse {
         if (!ours(r.url) || r.method != "GET") return answer(404, "text/plain", emptyMap(), "")
+        // 页面已经在等了，由它来要；别的来源的页面到不了这里
+        if (r.url.path == "/channel") {
+            main.post(::connect)
+            return answer(200, "text/plain", emptyMap(), "")
+        }
         val got = CompletableFuture<Reply?>()
         Core.page(r.url.path ?: "/") { got.complete(it) }
         // 核心刚启动时要先打开账本
         val reply = runCatching { got.get(60, TimeUnit.SECONDS) }.getOrNull()
         if (reply != null) return answer(reply.status, reply.kind, reply.headers, reply.body)
         failed = true
-        return answer(503, "text/plain", emptyMap(), "wishledger 没有在运行。\n\n${Core.failure ?: "正在重新启动…"}")
+        return answer(503, "text/plain", emptyMap(), "wishledger 没有在运行。\n\n" + (Core.failure?.let { "$it\n\n回到桌面再打开，会再试一次。" } ?: "正在重新启动…"))
     }
 
     private fun answer(status: Int, kind: String, headers: Map<String, String>, body: String) = WebResourceResponse(
@@ -99,16 +97,18 @@ class Page(
     )
 
     private fun connect() {
+        if (closed) return
         port?.close()
         val (ours, theirs) = web.createWebMessageChannel()
         // 不留着会被回收，通道就断了
         port = ours
         ours.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
             override fun onMessage(port: WebMessagePort, m: WebMessage) = asked(port, JSONObject(m.data))
-        }, main)
+        }, Handler(reader.looper))
         web.postWebMessage(WebMessage("wishledger", arrayOf(theirs)), Uri.parse(ORIGIN))
     }
 
+    /** 在 `reader` 上。 */
     private fun asked(port: WebMessagePort, q: JSONObject) {
         val id = q.getLong("id")
         val path = q.getString("path")
@@ -119,14 +119,17 @@ class Page(
             main.post { quietly { port.postMessage(WebMessage(text)) } }
         }
         if (path.startsWith("/shell/")) {
-            shell(path.removePrefix("/shell/"), JSONObject(body)) { reply(200, it.toString()) }
+            val args = JSONObject(body)
+            main.post { if (!closed) shell(path.removePrefix("/shell/"), args) { reply(200, it.toString()) } }
         } else {
             Core.call(path, body) { reply(it?.status ?: 503, it?.body ?: "{}") }
         }
     }
 
     fun close() {
+        closed = true
         port?.close()
+        reader.quitSafely()
         web.destroy()
     }
 

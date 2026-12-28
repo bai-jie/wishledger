@@ -8,6 +8,21 @@ set -euo pipefail
 root=$(dirname "$(dirname "$(realpath "$0")")")
 libs=()
 for a in "$@"; do libs+=("${a%%=*}=$(realpath "${a#*=}")"); done
+
+# 有的手机一页内存 16 KB，64 位程序的各段没有按它对齐就运行不了
+number() { od -An -v -tu"$3" -j"$2" -N"$3" "$1" | tr -d ' '; }
+for l in "${libs[@]}"; do
+  f=${l#*=}
+  [ "$(od -An -tx1 -N5 "$f" | tr -d ' ')" = 7f454c4602 ] || { echo "$f 不是 64 位的程序" >&2; exit 1; }
+  start=$(number "$f" 32 8) size=$(number "$f" 54 2) count=$(number "$f" 56 2)
+  for ((i = 0; i < count; i++)); do
+    at=$((start + i * size))
+    if [ "$(number "$f" $at 4)" = 1 ] && [ $(($(number "$f" $((at + 48)) 8) % 16384)) != 0 ]; then
+      echo "$f 没有按 16 KB 对齐，换 r28 以上的 NDK 编译" >&2
+      exit 1
+    fi
+  done
+done
 cd "$root/android"
 tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 platform=$(printf '%s\n' "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -1)

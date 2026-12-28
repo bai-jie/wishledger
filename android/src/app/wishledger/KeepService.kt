@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
@@ -13,6 +14,8 @@ class KeepService : Service() {
     private lateinit var lock: PowerManager.WakeLock
     /** 只停到这一次为止：停的时候又有新的要它启动，就接着开。 */
     private var last = 0
+    /** 通知上写的是核心停了。 */
+    private var broken = false
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -27,7 +30,13 @@ class KeepService : Service() {
         last = id
         val keep = Choices.keep(this)
         try {
-            startForeground(2, Notes.running(this, keep), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            // 这一种是 Android 14 才有的，以前的照清单里写的
+            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
+            }
+            startForeground(Notes.RUNNING_ID, Notes.running(this, keep, broken), type)
         } catch (e: IllegalStateException) {
             // 系统自己重新启动它时也可能不许；已经设的闹钟还会叫醒
             Log.w("wishledger", "不能开着前台服务", e)
@@ -46,7 +55,10 @@ class KeepService : Service() {
     private fun changed() {
         val done = Core.state?.done() == true || Core.failure != null
         awake(!done)
-        if (done && !Choices.keep(this)) stopSelf(last)
+        if (done && !Choices.keep(this)) return stopSelf(last)
+        if (broken == (Core.failure != null)) return
+        broken = !broken
+        Notes.update(this, Notes.running(this, Choices.keep(this), broken))
     }
 
     override fun onDestroy() {

@@ -6,6 +6,8 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+  <!-- 不让别的 app 盖住界面，骗用户点批准 -->
+  <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS"/>
   <!-- 到点叫醒、保持运行 -->
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <uses-permission android:name="android.permission.WAKE_LOCK"/>
@@ -14,9 +16,10 @@
 
   <!-- extractNativeLibs：核心是可执行文件，系统只许运行装在这里的 -->
   <application android:name=".App" android:label="wishledger" android:icon="@mipmap/icon" android:theme="@style/App"
-      android:extractNativeLibs="true" android:allowBackup="false" android:usesCleartextTraffic="false">
+      android:extractNativeLibs="true" android:allowBackup="false" android:dataExtractionRules="@xml/nothing"
+      android:usesCleartextTraffic="false">
     <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
-        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|fontScale|uiMode"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density"
         android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>

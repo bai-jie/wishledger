@@ -1,6 +1,6 @@
 // 设置：内容保留多久，导出和删除，外部命令。
 
-import { onPhone, run, shell } from "/api.js";
+import { ApiError, onPhone, run, shell } from "/api.js";
 import { deleting, keeping } from "/contents.js";
 import { action, confirm, escape, exact, field, fill, h, toast, u, verbatim } from "/dom.js";
 import * as phone from "/phone.js";
@@ -65,6 +65,13 @@ async function history() {
   const contents = h("input", { type: "checkbox", name: "contents" });
   const progress = h("p", { class: "hint", role: "status" });
   const save = async () => {
+    const name = `wishledger-历史-${new Date().toISOString().slice(0, 10)}.jsonl`;
+    const direct = onPhone();
+    // 手机上先选好文件，读一段写一段
+    if (direct && !(await shell("save", { name })).saved) return fill(progress, "没有导出。");
+    const saved = async (what, args) => {
+      if (!(await shell(what, args)).saved) throw new ApiError("internal", "写不进你选的文件，没有导出");
+    };
     const parts = [];
     let [after, n] = [0, 0];
     try {
@@ -72,20 +79,21 @@ async function history() {
         // 带大块内容时一次少取一些
         const records = await run("records", { after, limit: contents.checked ? 20 : 500, contents: contents.checked });
         if (records.length === 0) break;
-        for (const r of records) parts.push(JSON.stringify(r), "\n");
+        const lines = records.map((r) => `${JSON.stringify(r)}\n`);
+        if (direct) await saved("write", { text: lines.join("") });
+        else parts.push(...lines);
         after = records.at(-1).id;
         n += records.length;
         fill(progress, `已读取 ${n} 条…`);
       }
+      if (direct) await saved("end", { ok: true });
     } catch (e) {
       fill(progress);
+      // 不留下半份
+      if (direct) await shell("end", { ok: false }).catch(() => {});
       throw e;
     }
-    const name = `wishledger-历史-${new Date().toISOString().slice(0, 10)}.jsonl`;
-    if (onPhone()) {
-      const { saved } = await shell("save", { name, text: parts.join("") });
-      if (!saved) return fill(progress, "没有导出。");
-    } else {
+    if (!direct) {
       const url = URL.createObjectURL(new Blob(parts, { type: "application/x-ndjson" }));
       h("a", { href: url, download: name }).click();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);

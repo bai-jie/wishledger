@@ -413,4 +413,4 @@ dialog .buttons { justify-content: flex-end; }
 .material:last-child { border-bottom: 0; }
 .material-what { display: block; overflow-wrap: anywhere; }
 .phone-steps li + li, .phone-keep { margin-top: 12px; }
-.phone-steps .buttons { margin-top: 6px; }
+.phone-steps .buttons, #offline .buttons { margin-top: 6px; }

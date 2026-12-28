@@ -22,6 +22,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(old: Bundle?) {
         super.onCreate(old)
+        // 别的 app 能打开待批准那一页，再盖住说明只露出“批准”
+        window.setHideOverlayWindows(true)
         web = WebView(this)
         val box = FrameLayout(this)
         box.addView(web)
@@ -104,12 +106,13 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         Core.release(this)
         page.close()
+        shell.close()
         super.onDestroy()
     }
 
     @Deprecated("没有 androidx 就用它")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
-        if (code == Shell.SAVE) shell.saved(data?.data?.takeIf { result == RESULT_OK })
+        if (code == Shell.SAVE) shell.picked(data?.data?.takeIf { result == RESULT_OK })
     }
 
     override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) =

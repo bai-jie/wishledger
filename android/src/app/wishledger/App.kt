@@ -4,12 +4,16 @@ import android.app.ActivityManager
 import android.app.Application
 import android.app.ApplicationExitInfo
 import android.content.Context
+import android.os.Build
+import kotlin.math.abs
 
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Notes.setUp(this)
         Core.setUp(this)
+        // 上次被系统结束时留下的，那些请求已经作废
+        Notes.closeWaiting(this)
         noticeStopped()
     }
 
@@ -21,9 +25,14 @@ class App : Application() {
         if (last.timestamp <= Choices.seenExit(this)) return
         Choices.setSeenExit(this, last.timestamp)
         if (last.reason != ApplicationExitInfo.REASON_USER_REQUESTED || !Choices.keep(this)) return
+        if (updated(last.timestamp)) return
         Choices.setKeep(this, on = false, stopped = true)
         Notes.own(this, "stopped", "不再保持运行了", "你在系统里停掉了 wishledger，以后到点才由系统叫醒。想让它一直开着，到设置里重新打开。", "settings")
     }
+
+    /** Android 13 把更新 app 时的结束也说成用户要的。 */
+    private fun updated(exit: Long) = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+        abs(packageManager.getPackageInfo(packageName, 0).lastUpdateTime - exit) < 60_000
 }
 
 /** 用户的选择，和要记住的几样。账本在核心那边，这里没有内容。 */
@@ -42,4 +51,8 @@ object Choices {
     /** 下一次定时；手机重启后闹钟没了，照它重新设。 */
     fun next(c: Context): Long? = all(c).getLong("next", 0).takeIf { it > 0 }
     fun setNext(c: Context, time: Long?) = all(c).edit().putLong("next", time ?: 0).apply()
+
+    /** 核心连着几次没能说出下一次。 */
+    fun fails(c: Context) = all(c).getInt("fails", 0)
+    fun setFails(c: Context, n: Int) = all(c).edit().putInt("fails", n).apply()
 }

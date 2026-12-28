@@ -1,7 +1,7 @@
 // 安卓版才有的：文件权限、在后台按时运行要用户打开的几样。外壳那一头在 android/ 里。
 
 import { onPhone, shell } from "/api.js";
-import { action, fill, h, message, toast } from "/dom.js";
+import { action, exact, fill, h, message, toast } from "/dom.js";
 
 /** 这些厂家在系统设置里另有自启动、后台限制，应用问不到，也不能替用户打开。 */
 const STRICT = /xiaomi|redmi|poco|huawei|honor|oppo|realme|oneplus|vivo|iqoo|meizu|samsung/i;
@@ -60,6 +60,27 @@ async function live(draw) {
     redraw().catch((e) => e.code || console.error(e));
   };
   document.addEventListener("visibilitychange", back);
+  return box;
+}
+
+/** 断线提示：核心停了。外壳正在重新启动它，或不再试了，那时写原因。 */
+export function down() {
+  const box = h("div", {});
+  let shown;
+  const look = async () => {
+    const { failure } = await shell("status");
+    if (failure === shown) return;
+    shown = failure;
+    fill(box, h("strong", {}, "wishledger 停了。"), " 现在看到的可能已经过时。", failure === null ? "正在重新启动…" : [
+      "它重新启动了几次都不行，过一会儿会再试。原因：", exact(failure),
+      h("div", { class: "buttons" }, action("重新启动", async () => { await shell("restart"); await look(); }))]);
+  };
+  const again = async () => {
+    await look().catch((e) => e.code || console.error(e));
+    // 恢复了，提示就去掉了
+    setTimeout(() => box.isConnected && again(), 1000);
+  };
+  again();
   return box;
 }
 

@@ -15,6 +15,7 @@ object Notes {
     private const val APPS = "apps"
     private const val RUNNING = "running"
     private const val ID = 1
+    const val RUNNING_ID = 2
 
     private fun manager(c: Context) = c.getSystemService(NotificationManager::class.java)
 
@@ -54,7 +55,7 @@ object Notes {
 
     /** app 自己要说的。 */
     fun own(c: Context, key: String, title: String, body: String, page: String) =
-        manager(c).notify(key, ID, build(c, APPS, key, title, body, page).build())
+        manager(c).notify(key, ID, build(c, APPS, key, title, body, page).setOnlyAlertOnce(true).build())
 
     fun close(c: Context, key: String) = manager(c).cancel(key, ID)
 
@@ -63,9 +64,16 @@ object Notes {
         .filter { it.tag?.startsWith(WAITING) == true }.forEach { manager(c).cancel(it.tag, it.id) }
 
     /** 前台服务的那一条。 */
-    fun running(c: Context, keep: Boolean): Notification {
-        val body = if (keep) "应用会按时运行。要停，到设置里关掉“保持运行”。" else "做完手头的就停。"
-        return build(c, RUNNING, "running", "wishledger 正在运行", body, if (keep) "settings" else null)
+    fun running(c: Context, keep: Boolean, broken: Boolean): Notification {
+        val title = if (broken) "wishledger 停了" else "wishledger 正在运行"
+        val body = when {
+            broken -> Core.STOPPED
+            keep -> "应用会按时运行。要停，到设置里关掉“保持运行”。"
+            else -> "做完手头的就停。"
+        }
+        return build(c, RUNNING, "running", title, body, if (broken) "apps" else if (keep) "settings" else null)
             .setOngoing(true).setAutoCancel(false).build()
     }
+
+    fun update(c: Context, running: Notification) = manager(c).notify(RUNNING_ID, running)
 }

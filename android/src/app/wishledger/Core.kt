@@ -46,6 +46,7 @@ object Core {
     /** 十分钟里自己停了几次就不再重新启动。 */
     private const val RETRIES = 3
     private const val WINDOW = 600_000L
+    const val STOPPED = "应用现在不能定时运行，过一会儿会再试。点这里看原因。"
 
     private class Running(val process: Process, val input: Writer) {
         /** 排着队写，管道满了也不耽误别的线程。 */
@@ -81,12 +82,16 @@ object Core {
         main.removeCallbacks(rest)
         needed += who
         listeners[who] = changed
-        // 又有人来用：再给它机会
+        restart()
+    }
+
+    /** 没有在运行就启动。又有人来用，或用户要它重新启动：再给它机会。 */
+    fun restart() {
         if (failure != null) {
             failure = null
             stops.clear()
         }
-        if (running == null) start()
+        if (running == null && needed.isNotEmpty()) start()
     }
 
     /** `linger`：别的都不需要了，也再开一会儿。 */
@@ -99,12 +104,13 @@ object Core {
         if (needed.isEmpty()) running?.let {
             it.told = true
             // 关闭标准输入：它做完手头的就退出
-            it.writer.execute { quietly { it.input.close() } }
+            // 它可能刚好自己停了，不再收新的
+            quietly { it.writer.execute { quietly { it.input.close() } } }
         }
     }
 
     private fun start() {
-        val dir = File(context.filesDir, "data")
+        val dir = File(context.noBackupFilesDir, "data")
         val home = Environment.getExternalStorageDirectory().path
         val program = context.applicationInfo.nativeLibraryDir + "/libwishledger.so"
         val b = ProcessBuilder(program, "--data-dir", dir.path, "--home", home, "__android")
@@ -167,7 +173,8 @@ object Core {
 
     private fun fail(why: String) {
         failure = why
-        Notes.own(context, "failed", "wishledger 停了", "应用现在不会定时运行。点这里看原因。", "apps")
+        Alarms.later(context)
+        Notes.own(context, "failed", "wishledger 停了", STOPPED, "apps")
         changed()
     }
 
@@ -239,6 +246,12 @@ object Core {
     private fun now() = JSONObject().put(
         "now", JSONObject().put("files", Environment.isExternalStorageManager()).put("looking", looking),
     )
+
+    /** 改了时间或时区：以前说的下一次不算了，让它重新说。 */
+    fun recheck() {
+        state = null
+        tellNow()
+    }
 
     /** 用户可能刚给了或收回了文件权限，或换了页。`looking`：正看着待批准那一页。 */
     fun tellNow(looking: Boolean = this.looking) {
