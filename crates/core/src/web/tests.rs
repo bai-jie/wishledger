@@ -125,6 +125,7 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/approvals.js",
         "/rules.js",
         "/settings.js",
+        "/uninstall.js",
         "/characters.js",
     ]
     .map(|p| (p, ()))

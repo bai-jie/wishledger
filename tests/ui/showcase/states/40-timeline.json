@@ -120,6 +120,11 @@
     { "id": "timeline-erased", "title": "展开：内容已删除", "page": "#/timeline?run=90", "answers": { "timeline": [{ "$like": "entry.erased" }], "run 90": { "entry": { "$like": "entry.erased" }, "cause": "定时", "operations": [
       { "$like": "op.move", "args": null, "summary": "内容已由你删除", "reply": null, "erased": true, "undoable": false },
       { "$like": "op.ask", "args": null, "summary": "内容已由你删除", "input_recorded": false, "erased": true, "reply": { "model": "acme/quick-4", "input_tokens": 312, "output_tokens": 41, "cost": { "$like": "cost", "amount": 0.0004 } } }], "logs": null } } },
+    { "id": "timeline-uninstalled", "title": "展开：应用已卸载", "page": "#/timeline?app=photo-names&run=106", "answers": {
+      "uninstalled_apps": [{ "app": "photo-names", "name": "照片改名", "time": "@-1m" }],
+      "timeline": [{ "$like": "entry.bad", "uninstalled": true, "undoable": 1 }],
+      "run 106": { "entry": { "$like": "entry.bad", "uninstalled": true, "undoable": 1 }, "cause": "定时", "logs": null, "failure": { "code": false, "reason": "代码自己报了错。" },
+        "operations": [{ "$like": "op.move", "run_id": 106, "app_id": "photo-names", "uninstalled": true }, { "$like": "op.ask", "run_id": 106, "app_id": "photo-names", "uninstalled": true, "input_recorded": false, "args": { "use": "name" } }] } } },
     { "id": "timeline-purged", "title": "展开：内容已按时间清理", "page": "#/timeline?run=103", "answers": { "timeline": [{ "$like": "entry.ask" }], "run 103": { "$like": "run.ask", "operations": [{ "$like": "op", "app_id": "page-digest", "capability": "net.get", "args": { "url": "https://news.example.com/", "secret": null }, "summary": "读取 https://news.example.com/", "basis": "清单的 net.get 权限", "reply": { "status": 200, "url": "https://news.example.com/", "content_type": "text/html", "body": null }, "purged": ["reply.body"] }] } } },
     { "id": "timeline-erase", "title": "删除内容（对话框）", "page": "#/timeline?run=101", "answers": { "timeline": [{ "$like": "entry.files" }], "check_delete_contents": { "$like": "report", "undoable": 2, "event_runs": 1, "requested": 1 } }, "steps": [{ "click": "删除这次运行的内容" }] },
     { "id": "timeline-odd", "title": "很长和带特殊字符的文字", "page": "#/timeline?run=101", "answers": { "timeline": [{ "$like": "entry.odd" }], "run 101": { "entry": { "$like": "entry.odd" }, "cause": "手动触发", "operations": [

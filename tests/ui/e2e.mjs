@@ -265,8 +265,10 @@ async function flow() {
   await go("#/apps");
   await click("安装", ".samples");
   await see("保存，下一步");
+  // 没填就保存，页面会重画；机器忙时不止半秒，等旧的表单换掉再填
+  await page.$eval("input[name=url]", (e) => { e.id = "old"; });
   await click("保存，下一步");
-  await sleep(500);
+  await until("重画了", () => page.evaluate(() => !document.getElementById("old") && !!document.querySelector("input[name=url]")));
   await type("input[name=url]", "http://example.com/");
   await click("保存，下一步");
   await see("https");
@@ -611,6 +613,9 @@ async function flow() {
   await see("内容已删除");
   await shot("时间线-内容已删除", { only: ["", "-手机"] });
 
+  step("清除保存的数据、卸载、再装");
+  await leaving();
+
   step("删除历史要再确认");
   await go("#/settings");
   await page.waitForSelector("select[name=days]");
@@ -645,6 +650,60 @@ async function sample(id, name, picture) {
   await click("打开它");
   await until("打开了", () => page.url().endsWith(`#/open/${id}`));
   await page.waitForSelector(".app-ui");
+}
+
+async function leaving() {
+  const open = async (button) => {
+    await click(button);
+    await until("对话框", () => page.$("dialog[open]"));
+    return page.$eval("dialog[open]", (e) => e.innerText);
+  };
+  await go("#/app/todo");
+  assert.ok((await open("清除它保存的数据…")).includes("不能恢复"));
+  await shot("清除数据", { only: ["", "-手机"] });
+  await click("清除数据", "dialog");
+  await see("它没有保存数据");
+  await go("#/open/todo");
+  await see("没有要做的事");
+
+  // 看过先不卸载；卸载之后，指向它的页面都说明它不在了
+  await go("#/app/expense");
+  assert.match(await open("卸载…"), /删掉它保存的 \d+ 条数据/);
+  await shot("卸载", { only: ["", "-手机", "-深色"] });
+  await click("取消", "dialog");
+  await see("数据和卸载");
+  await open("卸载…");
+  await click("卸载", "dialog");
+  await until("回到列表", () => page.url().endsWith("#/apps"));
+  await until("可以再装", () => page.$('button[aria-label="安装记账"]'));
+  for (const old of ["open", "explain", "app"]) {
+    await go(`#/${old}/expense`);
+    await see("已经卸载");
+  }
+  await shot("已经卸载", { only: ["", "-手机"] });
+  await click("它做过什么");
+  await see("你点了“记一笔”");
+  await see("应用已卸载");
+  assert.equal(await page.$eval("select[name=app]", (e) => e.selectedOptions[0].textContent), "记账（expense），已卸载");
+  await shot("时间线-应用已卸载", { only: ["", "-手机"] });
+  await sample("expense", "记账");
+  await see("这个月还没有记账");
+
+  // 让模型修过的，内容也一起删：许愿和失败的运行不再指向它
+  const read = async (...args) => JSON.parse(await cli("--json", ...args)).data;
+  const failed = (await read("timeline", "--app", "songs")).find((e) => e.kind === "run").run_id;
+  const wish = (await read("wishes")).find((w) => w.result?.app === "songs").id;
+  await go("#/app/songs");
+  await open("卸载…");
+  await page.click("dialog input[name=with-contents]");
+  await click("卸载", "dialog");
+  await until("回到列表", () => page.url().endsWith("#/apps"));
+  await go(`#/wish/${wish}`);
+  await see("这个应用后来卸载了");
+  await see("内容已由你删除");
+  assert.equal(await page.$('#main a[href="#/app/songs"]'), null);
+  await go(`#/fix/${failed}`);
+  await see("不能修这次运行");
 }
 
 const lines = () => page.$$eval(".app-ui .ui-list li", (all) => all.map((e) => e.innerText));

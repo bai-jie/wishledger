@@ -8,6 +8,7 @@ import { skipped } from "/apps.js";
 import { deleteContents, ERASED } from "/contents.js";
 import { fixing } from "/fix.js";
 import { trying } from "/trial.js";
+import { goneOptions } from "/uninstall.js";
 import {
   asked, basis, capability, encoding, flags, money, notDone, operationStatus, status, tag, time,
 } from "/words.js";
@@ -25,13 +26,15 @@ export async function show(root, { query }) {
   const rows = h("div", {});
   const news = h("div", { role: "status" });
 
-  const apps = await run("apps");
+  const [apps, gone] = [await run("apps"), await run("uninstalled_apps")];
   const names = new Map(apps.map((a) => [a.app, a.name]));
-  if (app && !names.has(app)) names.set(app, app);
+  if (app && app !== "agent" && !names.has(app) && !gone.some((a) => a.app === app)) names.set(app, app);
   const filter = h("select", { name: "app", onchange: () => { app = filter.value || null; limit = 30; refresh(); } },
     h("option", { value: "" }, "全部应用"),
     [...names].map(([id, name]) => h("option", { value: id, selected: id === app }, name === id ? id : `${name}（${id}）`)),
-    h("option", { value: "agent", selected: app === "agent" }, "agent 会话"));
+    goneOptions(gone),
+    h("option", { value: "agent" }, "agent 会话"));
+  filter.value = app ?? "";
   const order = h("select", { name: "order", onchange: () => { sort = order.value === "attention"; refresh(); } },
     h("option", { value: "attention" }, "需要留意的在前"), h("option", { value: "time" }, "按时间"));
 
@@ -117,7 +120,8 @@ function entryRow(e, detail) {
       e.in_progress && tag(["进行中", "new"]),
       e.undone > 0 && tag([e.undoable > 0 ? `已撤销 ${e.undone}` : "已撤销", "off"]),
       e.undoable > 0 && tag([`可撤销 ${e.undoable}`, "plain"]),
-      e.erased && tag(["内容已删除", "off"])),
+      e.erased && tag(["内容已删除", "off"]),
+      e.uninstalled && tag(["应用已卸载", "off"])),
   ];
   const head = e.run_id
     ? h("button", { type: "button", class: "entry-head", "aria-expanded": "false", "aria-controls": id, onclick: open }, inside(e))
@@ -251,8 +255,8 @@ function question(o) {
   return h("div", {}, h("dl", { class: "facts" }, used(o)),
     o.input_recorded
       ? [text("发给模型的要求", o.args?.instructions, false), text("发给模型的内容", o.args?.content, answer.length < 1000)]
-      : o.input_recorded === false && h("p", { class: "hint" }, "没有记录发给模型的内容。要看的话，在",
-        h("a", { href: `#/app/${encodeURIComponent(o.app_id)}` }, "应用页"), "打开“记录发给模型的完整内容”，之后的就会记。"),
+      : o.input_recorded === false && h("p", { class: "hint" }, "没有记录发给模型的内容。", !o.uninstalled && ["要看的话，在",
+        h("a", { href: `#/app/${encodeURIComponent(o.app_id)}` }, "应用页"), "打开“记录发给模型的完整内容”，之后的就会记。"]),
     text("模型的回答", answer, answer.length < 2000));
 }
 

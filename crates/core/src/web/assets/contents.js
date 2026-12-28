@@ -2,6 +2,7 @@
 
 import { run } from "/api.js";
 import { action, confirm, field, fill, h, list as ul, message, toast, u } from "/dom.js";
+import { goneOptions } from "/uninstall.js";
 
 /** 字节数。 */
 export const size = (n) => n < 1024 ? `${n} 字节`
@@ -114,9 +115,10 @@ export async function keeping() {
 
 /** 设置页：批量删除内容。 */
 export async function deleting(ages) {
-  const apps = await run("apps");
+  const [apps, gone] = [await run("apps"), await run("uninstalled_apps")];
   const app = h("select", { name: "erase-app" }, h("option", { value: "" }, "全部应用、许愿和 agent"),
     apps.map((a) => h("option", { value: a.app }, a.name === a.app ? a.app : `${a.name}（${a.app}）`)),
+    goneOptions(gone),
     h("option", { value: "agent" }, "agent 会话"));
   const days = h("select", { name: "erase-days" }, ages.map(([d, t]) => h("option", { value: d }, t)));
   const outcome = h("div", { role: "status" });
