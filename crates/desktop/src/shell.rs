@@ -13,6 +13,7 @@ use std::{
 use tauri::{AppHandle, Manager, Url, WebviewWindow};
 
 use crate::{
+    autostart::{Autostart, Entry},
     notices::{Do, Key, Notices},
     pages::{self, LOST, NO_ADDRESS, Place, State},
     server::{Asks, Line, News, Next, Notice, Restarts, Said, Server},
@@ -40,6 +41,8 @@ pub enum Event {
     Title(String),
     Loaded(Url),
     Saved(Option<PathBuf>),
+    /// 用户打开或关掉登录后自动启动
+    Autostart(bool),
 }
 
 pub type Tell = Arc<dyn Fn(Event) + Send + Sync>;
@@ -96,6 +99,9 @@ pub struct Shell {
     pub no_tray_since: Option<Instant>,
     /// 用户知道它现在停着
     pub told_stopped: bool,
+    pub autostart: Option<Entry>,
+    /// 启动时没有打开窗口，之后也还没有打开过
+    pub hidden: bool,
 }
 
 pub enum Status {
@@ -156,6 +162,9 @@ fn on_tray(s: &Status, waiting: usize, no_address: bool) -> (String, &'static st
 
 impl Shell {
     pub fn run(mut self, events: Receiver<Event>) {
+        if self.hidden && self.tray.is_none() && !HAS_DOCK {
+            self.no_tray_since = Some(Instant::now());
+        }
         self.start();
         loop {
             let wait = if self.asks.waiting() { 1 } else { 5 };
@@ -170,7 +179,10 @@ impl Shell {
             }
             // 窗口藏着，托盘又没有了：不能让人找不到
             if self.no_tray_since.is_some_and(|t| t.elapsed() > TRAY_GONE) && !self.visible() {
-                self.open(None, None);
+                match self.hidden {
+                    true => self.show_minimized(),
+                    false => self.open(None, None),
+                }
             }
         }
         self.quit();
@@ -247,6 +259,7 @@ impl Shell {
                 };
                 self.tell_user("saved", title, &body);
             }
+            Event::Autostart(on) => self.set_autostart(on),
         }
     }
 
@@ -401,7 +414,23 @@ impl Shell {
         }
     }
 
+    fn show_minimized(&mut self) {
+        self.hidden = false;
+        if let Some(w) = self.window() {
+            let _ = (self.app).run_on_main_thread(move || sys::show_minimized(&w));
+        }
+    }
+
+    fn set_autostart(&mut self, on: bool) {
+        let Some(a) = &self.autostart else { return };
+        if let Err(e) = a.set(on) {
+            self.tell_user("autostart", "没有设好登录后自动启动", &e);
+        }
+        self.draw_tray();
+    }
+
     fn open(&mut self, page: Option<String>, token: Option<String>) {
+        self.hidden = false;
         let now = self.place.open(page);
         self.go(now);
         // 刚才自动重新登录没有成功
@@ -421,7 +450,8 @@ impl Shell {
             self.say_in_tray();
         } else if running {
             let tell = self.tell.clone();
-            let _ = (self.app).run_on_main_thread(move || sys::ask_to_close(&w, tell));
+            let autostart = (self.autostart.as_ref()).map(|a| a.state() != Autostart::Off);
+            let _ = (self.app).run_on_main_thread(move || sys::ask_to_close(&w, tell, autostart));
         } else {
             // 没有要接着运行的：常驻进程停着、还没启动好，或者在别处
             (self.tell)(Event::Quit);
@@ -471,6 +501,7 @@ impl Shell {
                 waiting: self.waiting,
                 status,
                 quit: quit.into(),
+                autostart: self.autostart.as_ref().map(Entry::state),
             },
         );
     }

@@ -1,6 +1,7 @@
 //! 命令行界面：把参数变成 `Command`，再把 `Response` 显示出来。
 
 mod agent;
+mod autostart;
 mod contents;
 mod desktop;
 mod explain;
@@ -210,6 +211,8 @@ enum Sub {
     Mcp(agent::McpArgs),
     /// 常驻：按时运行应用，并为其他命令服务
     Serve,
+    /// 登录后自动启动常驻进程（systemd 用户服务）；不写 on 或 off 就看现在开着没有。桌面版在托盘菜单里设
+    Autostart { switch: Option<autostart::Switch> },
     /// 桌面版运行它，不是给人用的
     #[command(name = "__desktop", hide = true)]
     Desktop,
@@ -584,6 +587,7 @@ fn run(args: Args) -> Result<(), String> {
     let o = options(&args)?;
     let args = match args.command {
         Sub::Serve => return serve(o, None),
+        Sub::Autostart { switch } => return autostart::run(o, switch),
         Sub::Desktop => return desktop::run(o),
         Sub::Ui { no_open } => return serve(o, Some(no_open)),
         Sub::Agent(a) => return agent::run(o, a),
@@ -604,6 +608,7 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Serve
         | Sub::Ui { .. }
         | Sub::Desktop
+        | Sub::Autostart { .. }
         | Sub::Agent(_)
         | Sub::Mcp(_)
         | Sub::Licenses => unreachable!(),

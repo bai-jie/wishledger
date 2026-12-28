@@ -13,12 +13,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// 数据目录的短名字。FNV-1a：不同版本的程序算出来也一样。
-pub fn key(which: &str) -> String {
-    let hash = which.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+/// 数据目录的编号。FNV-1a：不同版本的程序算出来也一样。
+pub fn number(which: &str) -> u64 {
+    which.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
-    });
-    format!("{hash:016x}")
+    })
+}
+
+pub fn key(which: &str) -> String {
+    format!("{:016x}", number(which))
 }
 
 pub enum Once {
@@ -28,13 +31,14 @@ pub enum Once {
     Already,
 }
 
-/// `dir` 只给自己用。`open`：有人再开一个时调用，正在退出就返回 `false`，对方会等我们退完。
-/// `wait`：最多等先开的那个多久。
+/// `dir` 只给自己用。`open`：有人再开一个时调用，参数是要不要到前面；正在退出就返回 `false`，
+/// 对方会等我们退完。`hidden`：不要窗口的，已经开着时不打扰。`wait`：最多等先开的那个多久。
 pub fn once(
     dir: &Path,
     name: &str,
     wait: Duration,
-    open: impl Fn() -> bool + Send + Sync + 'static,
+    hidden: bool,
+    open: impl Fn(bool) -> bool + Send + Sync + 'static,
 ) -> Result<Once, String> {
     let bad = |e: io::Error| format!("{}：{e}", dir.display());
     DirBuilder::new()
@@ -66,7 +70,7 @@ pub fn once(
             Err(TryLockError::WouldBlock) => {}
             Err(TryLockError::Error(e)) => return Err(bad(e)),
         }
-        match ask(&socket) {
+        match ask(&socket, hidden) {
             Ok(true) => return Ok(Once::Already),
             _ if Instant::now() > until => return Err("已经开着的那个没有反应".into()),
             // 它正在退出，或者刚启动、还没开始听
@@ -76,8 +80,10 @@ pub fn once(
 }
 
 const OK: &[u8] = b"ok";
+const OPEN: u8 = b'o';
+const HIDDEN: u8 = b'h';
 
-fn listen(l: UnixListener, open: Arc<impl Fn() -> bool + Send + Sync + 'static>) {
+fn listen(l: UnixListener, open: Arc<impl Fn(bool) -> bool + Send + Sync + 'static>) {
     std::thread::spawn(move || {
         for c in l.incoming() {
             let Ok(mut c) = c else {
@@ -89,7 +95,7 @@ fn listen(l: UnixListener, open: Arc<impl Fn() -> bool + Send + Sync + 'static>)
             std::thread::spawn(move || {
                 let _ = c.set_read_timeout(Some(Duration::from_secs(2)));
                 let mut said = [0];
-                if c.read_exact(&mut said).is_ok() && open() {
+                if c.read_exact(&mut said).is_ok() && open(said[0] == OPEN) {
                     let _ = c.write_all(OK);
                 }
             });
@@ -97,10 +103,10 @@ fn listen(l: UnixListener, open: Arc<impl Fn() -> bool + Send + Sync + 'static>)
     });
 }
 
-fn ask(socket: &Path) -> io::Result<bool> {
+fn ask(socket: &Path, hidden: bool) -> io::Result<bool> {
     let mut c = UnixStream::connect(socket)?;
     c.set_read_timeout(Some(Duration::from_secs(5)))?;
-    c.write_all(b"o")?;
+    c.write_all(&[if hidden { HIDDEN } else { OPEN }])?;
     let mut answer = vec![];
     c.read_to_end(&mut answer)?;
     Ok(answer == OK)
@@ -122,28 +128,32 @@ mod tests {
         let (send, opened) = channel();
         let quitting = Arc::new(AtomicBool::new(false));
         let quits = quitting.clone();
-        let first = once(&dir, "x", wait, move || {
+        let first = once(&dir, "x", wait, false, move |show| {
             let stays = !quits.load(Ordering::Relaxed);
-            stays && send.send(()).is_ok()
+            stays && (!show || send.send(()).is_ok())
         });
         let Ok(Once::First(first)) = first else {
             panic!("应该是第一个");
         };
         for _ in 0..2 {
-            let again = once(&dir, "x", wait, || panic!()).unwrap();
+            let again = once(&dir, "x", wait, false, |_| panic!()).unwrap();
             assert!(matches!(again, Once::Already));
             opened.recv_timeout(wait).unwrap();
         }
         // 别的数据目录不受影响
         assert!(matches!(
-            once(&dir, "y", wait, || true).unwrap(),
+            once(&dir, "y", wait, false, |_| true).unwrap(),
             Once::First(_)
         ));
+        // 登录时自动启动的，不打扰已经开着的
+        let again = once(&dir, "x", wait, true, |_| panic!()).unwrap();
+        assert!(matches!(again, Once::Already));
+        assert!(opened.try_recv().is_err());
         // 正在退出时不答应，等它退完自己开
         quitting.store(true, Ordering::Relaxed);
-        assert!(once(&dir, "x", Duration::ZERO, || true).is_err());
+        assert!(once(&dir, "x", Duration::ZERO, false, |_| true).is_err());
         std::thread::scope(|s| {
-            let next = s.spawn(|| once(&dir, "x", wait, || true));
+            let next = s.spawn(|| once(&dir, "x", wait, false, |_| true));
             std::thread::sleep(Duration::from_millis(500));
             assert!(!next.is_finished());
             drop(first);

@@ -34,11 +34,12 @@ use objc2_user_notifications::{
 use tauri::{
     App, AppHandle, Manager, RunEvent, WebviewWindow, Wry,
     image::Image,
-    menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu},
+    menu::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{TrayIcon, TrayIconBuilder},
 };
 
 use crate::{
+    autostart::Autostart,
     notices::{Do, Key},
     once::{self, Once},
     shell::{Event, Tell},
@@ -70,13 +71,19 @@ pub enum Instance {
 const WAIT: Duration = Duration::from_secs(40);
 
 /// `which`：是哪个数据目录。从访达打开时，系统本来就只开一个；这里管的是从终端打开的。
-pub fn instance(which: &str, tell: Tell, quitting: Arc<AtomicBool>) -> Result<Instance, String> {
+/// `hidden`：不要窗口的，已经开着时不打扰。
+pub fn instance(
+    which: &str,
+    tell: Tell,
+    quitting: Arc<AtomicBool>,
+    hidden: bool,
+) -> Result<Instance, String> {
     let home = std::env::home_dir().ok_or("不知道个人文件夹在哪")?;
     let dir = home.join("Library/Application Support/wishledger-desktop");
     let key = once::key(which);
-    let open = move || {
+    let open = move |show| {
         let stays = !quitting.load(Ordering::Relaxed);
-        if stays {
+        if stays && show {
             tell(Event::Open {
                 page: None,
                 token: None,
@@ -84,7 +91,7 @@ pub fn instance(which: &str, tell: Tell, quitting: Arc<AtomicBool>) -> Result<In
         }
         stays
     };
-    Ok(match once::once(&dir, &key, WAIT, open)? {
+    Ok(match once::once(&dir, &key, WAIT, hidden, open)? {
         Once::First(_lock) => Instance::First(Hold { _lock, key }),
         Once::Already => Instance::Already,
     })
@@ -95,6 +102,11 @@ pub fn instance(which: &str, tell: Tell, quitting: Arc<AtomicBool>) -> Result<In
 static TELL: OnceLock<Tell> = OnceLock::new();
 /// 系统在等我们退出（注销、关机、Dock 里的“退出”），退完要告诉它。
 static ASKED_TO_QUIT: AtomicBool = AtomicBool::new(false);
+
+/// 登录后自动启动、没有窗口时，不把别的程序挤到后面。
+pub fn builder(hidden: bool) -> tauri::Builder<Wry> {
+    tauri::Builder::default().activate_ignoring_other_apps(!hidden)
+}
 
 /// 开窗口之前在主线程调用。
 pub fn prepare(app: &App, tell: &Tell) -> Result<(), String> {
@@ -213,6 +225,7 @@ pub fn on_run_event(e: &RunEvent, tell: &Tell) {
 const QUIT: &str = "quit";
 const OPEN: &str = "open";
 const WAITING: &str = "waiting";
+const AUTOSTART: &str = "autostart";
 
 /// 屏幕顶上的菜单。复制、粘贴这些快捷键要靠它才有用。
 fn menu(app: &App) -> tauri::Result<()> {
@@ -280,15 +293,20 @@ pub struct Shows {
     pub status: String,
     /// “退出”后面补一句会怎样
     pub quit: String,
+    /// 登录后自动启动；没有的是设不了
+    pub autostart: Option<Autostart>,
 }
 
 pub struct TrayHandle {
     icon: TrayIcon,
     status: MenuItem<Wry>,
     quit: MenuItem<Wry>,
+    autostart: CheckMenuItem<Wry>,
+    /// 登录后自动启动现在开着没有
+    on: Arc<AtomicBool>,
 }
 
-pub fn tray(app: &App, _: Tell) -> Result<TrayHandle, String> {
+pub fn tray(app: &App, tell: Tell) -> Result<TrayHandle, String> {
     let icon = app.default_window_icon().ok_or("没有图标")?;
     let (width, height) = (icon.width(), icon.height());
     let icon = Image::new_owned(cut_out(icon.rgba()), width, height);
@@ -298,12 +316,30 @@ pub fn tray(app: &App, _: Tell) -> Result<TrayHandle, String> {
         let quit = item(QUIT, "退出", true)?;
         let open = item(OPEN, "打开", true)?;
         let line = PredefinedMenuItem::separator(app)?;
+        let text = "登录后自动启动";
+        let autostart = CheckMenuItem::with_id(app, AUTOSTART, text, false, false, None::<&str>)?;
         let icon = TrayIconBuilder::with_id("wishledger")
-            .menu(&Menu::with_items(app, &[&status, &open, &line, &quit])?)
+            .menu(&Menu::with_items(
+                app,
+                &[&status, &open, &line, &autostart, &quit],
+            )?)
             .icon_templated(icon)
             .tooltip("wishledger")
             .build(app)?;
-        tauri::Result::Ok(TrayHandle { icon, status, quit })
+        let on = Arc::new(AtomicBool::new(false));
+        let now = on.clone();
+        app.on_menu_event(move |_, e| {
+            if e.id().as_ref() == AUTOSTART {
+                tell(Event::Autostart(!now.load(Ordering::Relaxed)));
+            }
+        });
+        tauri::Result::Ok(TrayHandle {
+            icon,
+            status,
+            quit,
+            autostart,
+            on,
+        })
     };
     make().map_err(|e| e.to_string())
 }
@@ -322,6 +358,16 @@ fn cut_out(rgba: &[u8]) -> Vec<u8> {
 }
 
 pub fn update(t: &TrayHandle, s: Shows) {
+    let on = s.autostart.as_ref().is_some_and(|a| *a != Autostart::Off);
+    t.on.store(on, Ordering::Relaxed);
+    let label = match &s.autostart {
+        // 菜单里单个 & 是快捷键
+        Some(Autostart::Other(p)) => format!(
+            "登录后自动启动（启动的是 {}）",
+            p.display().to_string().replace('&', "&&")
+        ),
+        _ => "登录后自动启动".into(),
+    };
     let title = (s.waiting > 0).then(|| s.waiting.to_string());
     let all = [
         t.icon.set_title(title),
@@ -329,6 +375,10 @@ pub fn update(t: &TrayHandle, s: Shows) {
         t.status.set_text(&s.status),
         t.status.set_enabled(s.waiting > 0),
         t.quit.set_text(format!("退出{}", s.quit)),
+        t.autostart.set_text(label),
+        t.autostart.set_enabled(s.autostart.is_some()),
+        // 点的时候它自己先变了，没设成的要变回来
+        t.autostart.set_checked(on),
     ];
     for e in all.into_iter().filter_map(Result::err) {
         eprintln!("菜单栏的图标没有更新：{e}");
@@ -678,8 +728,12 @@ pub fn present(w: &WebviewWindow, _: Option<&str>) {
 }
 
 /// 有 Dock，总找得到，不用问。
-pub fn ask_to_close(w: &WebviewWindow, _: Tell) {
+pub fn ask_to_close(w: &WebviewWindow, _: Tell, _: Option<bool>) {
     hide(w);
+}
+
+pub fn show_minimized(w: &WebviewWindow) {
+    let _ = w.minimize();
 }
 
 pub fn downloads() -> Option<PathBuf> {
