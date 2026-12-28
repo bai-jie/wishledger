@@ -11,6 +11,8 @@ import android.util.Log
 /** 前台服务：用户打开了“保持运行”就一直开着，否则做完手头的就停。 */
 class KeepService : Service() {
     private lateinit var lock: PowerManager.WakeLock
+    /** 只停到这一次为止：停的时候又有新的要它启动，就接着开。 */
+    private var last = 0
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -22,13 +24,14 @@ class KeepService : Service() {
     }
 
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
+        last = id
         val keep = Choices.keep(this)
         try {
             startForeground(2, Notes.running(this, keep), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } catch (e: IllegalStateException) {
             // 系统自己重新启动它时也可能不许；已经设的闹钟还会叫醒
             Log.w("wishledger", "不能开着前台服务", e)
-            stopSelf()
+            stopSelf(id)
             return START_NOT_STICKY
         }
         // 核心还没有说现在怎样，先不让手机睡着
@@ -43,7 +46,7 @@ class KeepService : Service() {
     private fun changed() {
         val done = Core.state?.done() == true || Core.failure != null
         awake(!done)
-        if (done && !Choices.keep(this)) stopSelf()
+        if (done && !Choices.keep(this)) stopSelf(last)
     }
 
     override fun onDestroy() {
