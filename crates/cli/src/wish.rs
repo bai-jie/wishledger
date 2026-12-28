@@ -35,7 +35,7 @@ pub struct WishArgs {
     no_wait: bool,
 }
 
-fn wish(r: Response) -> Result<Wish, String> {
+pub fn wish(r: Response) -> Result<Wish, String> {
     match r {
         Response::Wish(w) => Ok(*w),
         _ => Err(UNEXPECTED.into()),
@@ -43,7 +43,7 @@ fn wish(r: Response) -> Result<Wish, String> {
 }
 
 /// 第一次许愿前说明内容会发给谁；没同意返回 false。
-fn agree(c: &Client, args: &WishArgs) -> Result<bool, String> {
+pub fn agree(c: &Client, agreed: bool) -> Result<bool, String> {
     let Response::WishNotice(n) = c.run(Command::WishNotice {})? else {
         return Err(UNEXPECTED.into());
     };
@@ -56,7 +56,7 @@ fn agree(c: &Client, args: &WishArgs) -> Result<bool, String> {
     if n.accepted {
         return Ok(true);
     }
-    if !args.agree {
+    if !agreed {
         if !std::io::stdin().is_terminal() {
             return Err(format!(
                 "{}\n同意的话加上 --agree 再运行一次",
@@ -75,7 +75,7 @@ pub fn run(c: &Client, args: WishArgs, json: bool) -> Result<(), String> {
     if let Some(id) = args.cancel {
         return print(&c.run(Command::CancelWish { wish: id })?, json);
     }
-    if !agree(c, &args)? {
+    if !agree(c, args.agree)? {
         return Ok(());
     }
     let text = args.text.unwrap_or_default();
@@ -86,8 +86,12 @@ pub fn run(c: &Client, args: WishArgs, json: bool) -> Result<(), String> {
             app: args.app,
         },
     };
-    let mut w = wish(c.run(command)?)?;
-    if args.no_wait {
+    follow(c, wish(c.run(command)?)?, args.no_wait, json)
+}
+
+/// 等它做完，回答提问，再引导确认。
+pub fn follow(c: &Client, mut w: Wish, no_wait: bool, json: bool) -> Result<(), String> {
+    if no_wait {
         return print(&Response::Wish(Box::new(w)), json);
     }
     static STOP: AtomicBool = AtomicBool::new(false);

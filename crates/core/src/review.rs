@@ -8,11 +8,11 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    approver::moved_text,
+    approver::{domain_matches, moved_text},
     builtin::fs::resolve_scope,
     capability,
     core::{Core, LoadedApp},
-    manifest::{Config, IfMissed, SECRET, Scope, Trigger},
+    manifest::{Config, IfMissed, Package, SECRET, Scope, Trigger},
     secrets::SecretSpec,
 };
 
@@ -397,6 +397,46 @@ impl Core {
             })
             .filter_map(|(app, c)| self.load_with(app, c, true).ok())
             .collect()
+    }
+
+    /// 新版本比旧版本多要的权限；只收窄的不算。
+    pub(crate) fn wider(
+        &self,
+        old: &Package,
+        new: &Package,
+        settings: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>, String> {
+        let of = |p: &Package| p.manifest.effective_permissions(settings, true);
+        let (before, mut more) = (of(old)?, of(new)?);
+        more.retain(|k, s| match (s, before.get(k)) {
+            (_, None) => true,
+            (Scope::Folders(new), Some(Scope::Folders(old))) => {
+                let real = |f: &str| resolve_scope(f, self.home());
+                new.retain(|n| !old.iter().any(|o| real(n).starts_with(real(o))));
+                !new.is_empty()
+            }
+            (Scope::Domains(new), Some(Scope::Domains(old))) => {
+                new.retain(|n| !old.iter().any(|o| o == n || domain_matches(o, n)));
+                !new.is_empty()
+            }
+            (Scope::Events(new), Some(Scope::Events(old)))
+            | (Scope::Secrets(new), Some(Scope::Secrets(old))) => {
+                new.retain(|n| !old.contains(n));
+                !new.is_empty()
+            }
+            (new, Some(old)) => new != old,
+        });
+        let secrets = self.secret_specs().map_err(|e| e.to_string())?;
+        let a = LoadedApp {
+            manifest: new.manifest.clone(),
+            config: Config {
+                version: new.manifest.version,
+                settings: settings.clone(),
+            },
+            permissions: more,
+            code: String::new(),
+        };
+        Ok(lines(&a, self.home(), &secrets).0)
     }
 
     pub fn review(

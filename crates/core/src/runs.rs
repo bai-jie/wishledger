@@ -58,6 +58,9 @@ pub enum RunKind {
     Agent,
 }
 
+/// 中断的运行的错误信息。
+pub(crate) const INTERRUPTED: &str = "系统中途退出，这次运行没有做完";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RunStatus {
@@ -105,10 +108,11 @@ fn end_record(id: i64, result: &Result<Value, String>, logs: String) -> NewRecor
 }
 
 /// 记下连续失败几次和最近一次的原因。返回次数。
-fn count_failures(tx: &Transaction, app: &str, error: Option<&str>) -> DbResult<u32> {
+fn count_failures(tx: &Transaction, app: &str, run: i64, error: Option<&str>) -> DbResult<u32> {
     update_app(tx, app, |a| {
         a.failures = if error.is_some() { a.failures + 1 } else { 0 };
         a.last_error = error.map(str::to_string);
+        a.last_failed_run = error.map(|_| run);
         Ok(a.failures)
     })
 }
@@ -168,12 +172,12 @@ impl Core {
         let failures = self.store.tx(|tx| {
             append(tx, now, end_record(id, &result, logs))?;
             match counts {
-                true => count_failures(tx, r.app.id(), error.map(String::as_str)).map(Some),
+                true => count_failures(tx, r.app.id(), id, error.map(String::as_str)).map(Some),
                 false => Ok(None),
             }
         })?;
         if let (Some(n), Some(e)) = (failures, error) {
-            self.warn_failures(r.app.id(), n, e);
+            self.warn_failures(r.app.id(), id, n, e);
         }
         Ok(RunDone {
             id,
@@ -409,11 +413,17 @@ impl Core {
     }
 
     /// 连续失败要提醒：第 3、6、12、24… 次。
-    fn warn_failures(&self, app: &str, n: u32, error: &str) {
+    fn warn_failures(&self, app: &str, run: i64, n: u32, error: &str) {
         let first = self.limits().failures_to_notify;
         if n.is_multiple_of(first) && (n / first).is_power_of_two() {
             let line = error.lines().next().unwrap_or_default();
-            self.notify("wishledger", &format!("{app} 连续失败 {n} 次"), line);
+            let next = match self.failure_of_run(run) {
+                Ok(Some(f)) if f.code => format!("\n可以让模型修：在时间线里打开运行 {run}"),
+                Ok(Some(f)) => format!("\n{}{}", f.reason, f.advice.unwrap_or_default()),
+                _ => String::new(),
+            };
+            let title = format!("{app} 连续失败 {n} 次");
+            self.notify("wishledger", &title, &format!("{line}{next}"));
         }
     }
 
@@ -445,7 +455,7 @@ impl Core {
             [],
         )?;
         for r in runs {
-            let body = json!({"status": RunStatus::Interrupted, "error": "系统中途退出，这次运行没有做完"});
+            let body = json!({"status": RunStatus::Interrupted, "error": INTERRUPTED});
             self.append(
                 NewRecord::new(RecordType::RunEnd, body)
                     .run(r.id)

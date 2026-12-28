@@ -2,6 +2,7 @@
 
 mod agent;
 mod contents;
+mod fix;
 mod models;
 mod prompt;
 mod proxy;
@@ -128,6 +129,8 @@ enum Sub {
     },
     /// 版本列表
     Versions { app: String },
+    /// 两个版本的清单和代码差在哪里
+    Changes { app: String, from: u32, to: u32 },
     /// 回退到旧版本
     Rollback { app: String, version: u32 },
     /// 导出账本（每行一条 JSON 记录）
@@ -162,6 +165,8 @@ enum Sub {
     },
     /// 许愿：用一句话描述需求，由 LLM 写出应用；做好后仍要你确认权限和计划才会启用
     Wish(wish::WishArgs),
+    /// 让模型修一次失败或结果不对的运行：先说为什么失败、会发什么，同意才开始；做好后仍要确认才启用
+    Fix(fix::FixArgs),
     /// 最近的许愿；写编号则展开一次
     Wishes { wish: Option<i64> },
     /// 查看一个应用的清单、源码和例子
@@ -548,6 +553,8 @@ fn run(args: Args) -> Result<(), String> {
     let command = match args.command {
         Sub::Serve | Sub::Ui { .. } | Sub::Agent(_) | Sub::Mcp(_) | Sub::Licenses => unreachable!(),
         Sub::Wish(a) => return wish::run(&c, a, args.json),
+        Sub::Fix(a) => return fix::run(&c, a, args.json),
+        Sub::Changes { app, from, to } => Command::VersionChanges { app, from, to },
         Sub::Wishes { wish: Some(wish) } => Command::WishStatus { wish },
         Sub::Wishes { wish: None } => Command::Wishes { limit: 30 },
         Sub::Source { app, version } => Command::Package { app, version },

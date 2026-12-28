@@ -122,6 +122,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/dom.js" => js(file!("dom.js")),
         "/words.js" => js(file!("words.js")),
         "/apps.js" => js(file!("apps.js")),
+        "/fix.js" => js(file!("fix.js")),
         "/wish.js" => js(file!("wish.js")),
         "/timeline.js" => js(file!("timeline.js")),
         "/approvals.js" => js(file!("approvals.js")),
@@ -226,6 +227,9 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Wish { .. }
         | ReplyWish { .. }
         | CancelWish { .. }
+        | CheckFix { .. }
+        | Fix { .. }
+        | VersionChanges { .. }
         | WishStatus { .. }
         | Wishes { .. }
         | Package { .. }

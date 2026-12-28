@@ -37,6 +37,7 @@ use crate::{
     text::clip,
     timeline::{Operation, OperationStatus},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
+    wish::fix::FixRequest,
 };
 
 /// 整个系统。持有数据目录的写锁，丢弃时释放。
@@ -418,6 +419,28 @@ impl System {
                 Response::Wish(Box::new(c.reply_wish(wish, text)?))
             }
             Command::CancelWish { wish } => Response::Wish(Box::new(c.cancel_wish(wish)?)),
+            Command::CheckFix { run } => Response::FixCheck(Box::new(c.check_fix(run)?)),
+            Command::Fix {
+                run,
+                text,
+                with,
+                to,
+                digest,
+                anyway,
+            } => {
+                let q = FixRequest {
+                    run,
+                    text,
+                    with,
+                    to,
+                    digest,
+                    anyway,
+                };
+                Response::Wish(Box::new(c.start_fix(parent, q)?))
+            }
+            Command::VersionChanges { app, from, to } => Response::VersionChanges {
+                diff: c.version_changes(&app, from, to)?,
+            },
             Command::WishStatus { wish } => Response::Wish(Box::new(c.wish(wish)?)),
             Command::Wishes { limit } => Response::Wishes(c.list_wishes(limit.clamp(1, 500))?),
             Command::Package { app, version } => {
@@ -985,6 +1008,7 @@ impl Core {
             a.paused = None;
             a.failures = 0;
             a.last_error = None;
+            a.last_failed_run = None;
             tx.execute(
                 "INSERT OR IGNORE INTO used_versions(app, version) VALUES(?1, ?2)",
                 params![app, loaded.config.version],
@@ -1519,6 +1543,11 @@ impl Core {
             pending: a.pending.map(|p| p.config),
             failures: a.failures,
             last_error: a.last_error,
+            last_failure: match a.last_failed_run {
+                Some(run) if a.failures > 0 => self.failure_of_run(run)?,
+                _ => None,
+            },
+            last_failed_run: a.last_failed_run,
             next_step,
             asks_models,
             records_input: self.records_input(Some(&a.app))?,
@@ -1604,12 +1633,14 @@ impl Core {
                 app: a.app.clone(),
                 text: moved_text(&folder, &now),
                 run_id: None,
+                failure: None,
             }));
             if let Some(r) = &a.paused {
                 out.push(Problem {
                     app: a.app.clone(),
                     text: format!("已暂停：{r}"),
                     run_id: None,
+                    failure: None,
                 });
             }
             if a.failures > 0 {
@@ -1618,7 +1649,11 @@ impl Core {
                 out.push(Problem {
                     app: a.app.clone(),
                     text: format!("连续失败 {} 次，最近一次：{e}", a.failures),
-                    run_id: None,
+                    run_id: a.last_failed_run,
+                    failure: match a.last_failed_run {
+                        Some(run) => self.failure_of_run(run)?,
+                        None => None,
+                    },
                 });
             }
         }
@@ -1637,6 +1672,7 @@ impl Core {
                         app: o.app_id,
                         text: format!("核对不出是否已执行：{}", o.summary),
                         run_id: Some(run),
+                        failure: None,
                     });
                 }
             }

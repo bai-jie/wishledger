@@ -4,6 +4,7 @@
 //! LLM 的输出完全不可信：只当数据解析，和手写的应用走同样的检查，另加几条更严的（`review_output`）。
 //! 在后台线程里进行，状态存在 `wishes` 表，每一步记进账本（记录类型 `wish`）。
 
+pub mod fix;
 pub(crate) mod prompt;
 
 use std::{
@@ -36,6 +37,7 @@ use crate::{
     text::clip,
 };
 
+use fix::{FixResult, WishFix};
 use prompt::{Feedback, Outcome, Output};
 
 const MAX_TEXT: usize = 10_000;
@@ -123,6 +125,9 @@ pub struct WishResult {
     pub examples: Vec<ExampleResult>,
     /// 改了或去掉了旧例子的排在前面，要单独给用户看
     pub example_changes: Vec<ExampleChange>,
+    /// 修一次失败的运行时：怎样证明修好了，权限有没有变大
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<FixResult>,
 }
 
 /// 一次许愿。`id` 是那条用户命令在账本里的编号。
@@ -134,6 +139,9 @@ pub struct Wish {
     pub stage: Option<WishStage>,
     /// 要修改的应用和它原来的版本；没有表示新做一个
     pub base: Option<WishBase>,
+    /// 修的是哪次运行；没有表示不是在修
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<WishFix>,
     /// 用户和 LLM 说过的话。LLM 的话只供参考，不是事实
     pub messages: Vec<Message>,
     pub calls: Vec<WishCall>,
@@ -176,7 +184,12 @@ impl Wish {
             result: self.result.map(|r| WishResult {
                 examples: vec![],
                 example_changes: vec![],
+                fix: None,
                 ..r
+            }),
+            fix: self.fix.map(|f| WishFix {
+                digest: String::new(),
+                ..f
             }),
             error: None,
             erased: true,
@@ -197,6 +210,9 @@ pub struct WishNotice {
     /// 记录发给模型的完整内容
     #[serde(default)]
     pub records_input: bool,
+    /// 怎样交给它，如“发给模型服务……”
+    #[serde(skip)]
+    pub who: String,
 }
 
 const RUNNING: u8 = 0;
@@ -224,8 +240,17 @@ fn not_ready(m: impl Into<String>) -> CommandError {
 /// 一次写和检查之后怎样。
 enum Next {
     Say(WishStatus, String),
-    Ready(Box<(Package, Checked, Vec<ExampleChange>, String)>),
+    Ready(Box<Ready>),
     Fix(Feedback),
+}
+
+/// 通过了检查，可以安装。
+struct Ready {
+    package: Package,
+    checked: Checked,
+    example_changes: Vec<ExampleChange>,
+    fix: Option<FixResult>,
+    message: String,
 }
 
 impl Core {
@@ -261,8 +286,10 @@ impl Core {
             text: format!(
                 "许愿时，你写的需求会{who}；\
                  修改应用时还会发送它的清单、源码和例子。\
-                 不会发送：设置里填的值、文件、历史记录、其他应用。需求里请不要写密码等隐私。"
+                 不会发送：设置里填的值、文件、历史记录、其他应用；只有让它修一次运行时，\
+                 才会带上那次运行里的东西，每次都先列给你看。需求里请不要写密码等隐私。"
             ),
+            who,
             accepted: accepted.as_ref() == Some(&to),
             to,
             no_model,
@@ -345,12 +372,21 @@ impl Core {
                 Some(WishBase { app, version })
             }
         };
+        let w = self.new_wish(id, base);
+        if text.trim().is_empty() {
+            return Err(invalid("要写明想要什么"));
+        }
+        self.go_on(&mut self.wishes.0.lock().unwrap(), w, text)
+    }
+
+    fn new_wish(&self, id: i64, base: Option<WishBase>) -> Wish {
         let now = self.now();
-        let w = Wish {
+        Wish {
             id,
             status: WishStatus::Working,
             stage: None,
             base,
+            fix: None,
             messages: vec![],
             calls: vec![],
             costs: vec![],
@@ -359,11 +395,7 @@ impl Core {
             started: now,
             updated: now,
             erased: false,
-        };
-        if text.trim().is_empty() {
-            return Err(invalid("要写明想要什么"));
         }
-        self.go_on(&mut self.wishes.0.lock().unwrap(), w, text)
     }
 
     pub fn reply_wish(&self, id: i64, text: String) -> CommandResult<Wish> {
@@ -382,6 +414,12 @@ impl Core {
                 return Err(invalid("回答不能为空"));
             }
             _ => {}
+        }
+        if w.fix.is_some() && w.calls.len() >= fix::MAX_CALLS {
+            return Err(not_ready(format!(
+                "为这次失败已经写了 {} 次还没有修好，不再接着花钱。可以回退到以前能用的版本，或对这个应用重新许愿，换个说法讲清楚要什么",
+                w.calls.len()
+            )));
         }
         self.go_on(&mut running, w, text)
     }
@@ -581,7 +619,13 @@ impl Core {
                     return Ok(());
                 }
                 Next::Ready(ready) => {
-                    let (package, checked, example_changes, text) = *ready;
+                    let Ready {
+                        package,
+                        checked,
+                        example_changes,
+                        fix,
+                        message,
+                    } = *ready;
                     if flag
                         .compare_exchange(RUNNING, INSTALLING, Ordering::Relaxed, Ordering::Relaxed)
                         .is_err()
@@ -595,12 +639,13 @@ impl Core {
                         .map_err(|e| e.message)?;
                     let body = json!({"app": app, "version": version});
                     self.record_wish(w.id, "installed", body).map_err(db)?;
-                    w.messages.push(self.llm_says(text));
+                    w.messages.push(self.llm_says(message));
                     w.result = Some(WishResult {
                         app,
                         version,
                         examples: r.examples,
                         example_changes,
+                        fix,
                     });
                     w.status = WishStatus::Installed;
                     return Ok(());
@@ -645,7 +690,14 @@ impl Core {
         if !notice.accepted {
             return Err("许愿用的模型变了，要重新看说明并同意".into());
         }
-        let text = prompt::prompt(&w.messages, base, feedback, &llm::nonce()?);
+        let failure = self.fix_material(w, &notice.to)?;
+        let text = prompt::prompt(
+            &w.messages,
+            base,
+            failure.as_deref(),
+            feedback,
+            &llm::nonce()?,
+        );
         if text.len() > MAX_PROMPT {
             return Err("应用太大，不能交给 LLM 修改".into());
         }
@@ -655,6 +707,10 @@ impl Core {
             "sent_app": w.base,
             "fixing": feedback.is_some(),
         });
+        if let Some(f) = &w.fix {
+            send["run"] = json!(f.run);
+            send["with"] = json!(f.with);
+        }
         if notice.records_input {
             let own = matches!(&chosen, Chosen::Command(c) if !c.command.iter().any(|a| a == prompt::SYSTEM));
             if !own {
@@ -666,7 +722,16 @@ impl Core {
         let time = self.limits().wish_call_time;
         let config = match chosen {
             Chosen::Config(id, c) => return self.write_with_model(w, &id, &c, &text, stopped),
-            Chosen::Command(c) => c,
+            Chosen::Command(mut c) => {
+                // 默认命令把格式写在参数里
+                if w.fix.is_some() {
+                    let usual = prompt::output_schema(false).to_string();
+                    for a in c.command.iter_mut().filter(|a| **a == usual) {
+                        *a = prompt::output_schema(true).to_string();
+                    }
+                }
+                c
+            }
         };
         let done = self
             .with_llm_place(|p| llm::call(&config, p, time, text, MAX_OUTPUT, stopped))
@@ -729,7 +794,7 @@ impl Core {
             instructions: prompt::SYSTEM,
             content: Some(text),
             untrusted: false,
-            schema: Some(&prompt::output_schema()),
+            schema: Some(&prompt::output_schema(w.fix.is_some())),
             // 格式不对也当成没有通过检查，连同其他问题一起交还
             fix: false,
             timeout: self.limits().wish_call_time,
@@ -819,6 +884,7 @@ impl Core {
             None => 1,
             Some(b) => self.latest_version(&b.app).map_err(|e| e.to_string())? + 1,
         };
+        let no_example = o.no_example_reason.clone();
         let (package, changes) = match package(o, version, base) {
             Ok(p) => p,
             Err(e) => return Ok(fix(e)),
@@ -859,8 +925,24 @@ impl Core {
         if !problems.is_empty() {
             return Ok(fix(problems));
         }
-        let changes = self.run_old_examples(&package, &checked.code, changes, stop);
-        Ok(Next::Ready(Box::new((package, checked, changes, message))))
+        let fixed = match (&w.fix, base) {
+            (Some(_), Some(base)) => {
+                let reason = no_example.as_deref();
+                match self.check_fixed(w, base, &package, &changes, reason, stop)? {
+                    Ok(f) => Some(f),
+                    Err(problem) => return Ok(fix(vec![problem])),
+                }
+            }
+            _ => None,
+        };
+        let example_changes = self.run_old_examples(&package, &checked.code, changes, stop);
+        Ok(Next::Ready(Box::new(Ready {
+            package,
+            checked,
+            example_changes,
+            fix: fixed,
+            message,
+        })))
     }
 
     /// 改了和去掉的旧例子也用新代码跑一遍，让用户看到差别。

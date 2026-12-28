@@ -5,6 +5,7 @@ import {
   action, block, button, chooseFolder, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, named, thenGo, u,
 } from "/dom.js";
 import { recordInput } from "/contents.js";
+import { lastFailure } from "/fix.js";
 import { appStatus, nextStep, permission, status, tag, time } from "/words.js";
 
 const link = (app) => `#/app/${encodeURIComponent(app)}`;
@@ -22,7 +23,7 @@ export async function list(root, { shared, reload }) {
         h("h2", { id: "problems" }, "需要留意"),
         ul(problems.map((p) => [
           h("a", { href: link(p.app) }, u(p.app)), "：", u(p.text), " ",
-          p.run_id && h("a", { href: `#/timeline?run=${p.run_id}` }, "看这次运行"),
+          lastFailure(p.failure, p.run_id, p.app),
         ]))),
       apps.length === 0 && empty("还没有应用",
         h("p", {}, "用一句话说出你想要什么，让 LLM 写出来；或者先装一个样例看看怎么用。"),
@@ -102,7 +103,8 @@ export async function one(root, { id }) {
       ready && h("div", { class: "buttons" }, controls(info, redraw)),
       info.paused_reason && h("div", { class: "risk" }, h("strong", {}, "系统暂停了它："), u(info.paused_reason)),
       info.failures > 0 && h("div", { class: "risk" },
-        h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", inlineOrBlock(info.last_error ?? "")),
+        h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", inlineOrBlock(info.last_error ?? ""),
+        h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
       results.has(id) && executed(results.get(id), info, redraw),
       llmUses(info, models),
       info.pending ? steps(info, review, settings, redraw)

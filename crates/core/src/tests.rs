@@ -32,6 +32,8 @@ mod contents;
 mod erasure;
 /// 应用读取用户选定的文件夹。
 mod files;
+/// 让模型修一次失败的运行。
+mod fix;
 /// 外部审查发现的问题的回归测试。
 mod hardening;
 /// 模型服务、模型配置和 `llm.ask`。

@@ -153,6 +153,8 @@ struct World {
     site: Site,
     /// 做了 `steps` 的那次运行
     run: i64,
+    /// 失败的那次
+    failed: i64,
     wish: i64,
 }
 
@@ -172,6 +174,7 @@ impl World {
             e,
             site,
             run: 0,
+            failed: 0,
             wish: 0,
         };
         w.page("/page", &(mark("req-page") + &big("req-page-big")));
@@ -182,6 +185,7 @@ impl World {
         w.agent();
         w.reading();
         w.wishing(&f);
+        w.fixing(&f);
         w.commands();
         w.e.sys().wait_idle();
         w
@@ -263,9 +267,11 @@ impl World {
     }
 
     /// “最近一次失败”是同一句话。
-    fn failing(&self) {
+    fn failing(&mut self) {
         self.todo(json!({"todo": [], "error": mark("run-error") + &big("run-error-big")}));
-        assert!(self.e.trigger("aa").entry.error.unwrap().contains(MARK));
+        let d = self.e.trigger("aa");
+        assert!(d.entry.error.unwrap().contains(MARK));
+        self.failed = d.entry.run_id.unwrap();
         assert!(self.e.app("aa").last_error.unwrap().contains(MARK));
     }
 
@@ -437,6 +443,26 @@ impl World {
             text: "再试".repeat(6000) + &mark("wish-late"),
         };
         assert!(e.fail(r).message.contains("太长"));
+    }
+
+    /// 让模型修失败的那次：带上能带的全部材料，说一句话。
+    fn fixing(&self, f: &Fake) {
+        let run = self.failed;
+        let Response::FixCheck(c) = self.e.run(Command::CheckFix { run }) else {
+            panic!()
+        };
+        f.says(&json!({"outcome": "question", "message": mark("run-fix-question")}).to_string());
+        self.e.run(Command::Fix {
+            run,
+            text: mark("run-fix-text"),
+            with: c.parts.iter().map(|p| p.id.clone()).collect(),
+            to: c.to,
+            digest: c.digest,
+            anyway: false,
+        });
+        self.e.sys().wait_idle();
+        let sent = f.asked().last().unwrap().body.to_string();
+        assert!(sent.contains(&mark("run-error")) && sent.contains(&mark("run-fix-text")));
     }
 
     /// 只留在用户命令里的，和因此出错的说明里的。
@@ -644,6 +670,8 @@ fn nothing_is_left_after_deleting_everything() {
         "run-agent-says",
         "run-agent-log",
         "run-agent-log-big",
+        "run-fix-question",
+        "run-fix-text",
         "wish-question",
         "wish-impossible",
         "wish-text",
@@ -1115,9 +1143,10 @@ fn shapes() -> Vec<Shape> {
         ),
         shape(
             Wish,
-            json!({"wish": 7, "step": "reply", "model": "m1", "cost": {"amount": 0.5, "unit": "USD"}}),
-            &["/output", "/error"],
-            &["/wish", "/step", "/model", "/cost"],
+            json!({"wish": 7, "step": "reply", "model": "m1", "cost": {"amount": 0.5, "unit": "USD"},
+                "run": 5, "with": ["error", "op:6"]}),
+            &["/output", "/error", "/content"],
+            &["/wish", "/step", "/model", "/cost", "/run", "/with"],
         ),
         shape(
             ContentPurged,

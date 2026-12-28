@@ -8,12 +8,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    approver::{Asked, Basis},
+    approver::{Asked, Basis, BasisKind},
     capability::{self, Effect},
     core::Core,
+    failure::Failure,
     ledger::{DbResult, ERASED, Record, RecordType, field, has_field},
     runs::{RunKind, RunStatus},
     text::clip,
+    types::ErrorCode,
+    wish::fix::RunFix,
 };
 
 #[derive(
@@ -70,6 +73,11 @@ pub struct Operation {
     pub undone_by: Option<i64>,
     /// 这是对哪个请求的撤销
     pub undo_of: Option<i64>,
+    /// 失败时的错误代号
+    #[serde(skip)]
+    pub code: Option<ErrorCode>,
+    #[serde(skip)]
+    pub basis_kind: Option<BasisKind>,
     /// “开始”记录的编号，撤销所需的信息在里面
     #[serde(skip)]
     pub start: Option<i64>,
@@ -159,6 +167,12 @@ pub struct RunDetail {
     /// 含它请求其他应用引起的操作
     pub operations: Vec<Operation>,
     pub logs: Option<String>,
+    /// 失败、有请求被拒绝或失败时，为什么
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<Failure>,
+    /// 为它让模型修过的许愿
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixes: Vec<RunFix>,
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -442,12 +456,16 @@ impl Core {
             .pop()
             .and_then(|e| self.store.resolve(&e, "/logs").ok())
             .and_then(|l| text(&l));
-        Ok(Some(RunDetail {
+        let mut d = RunDetail {
             entry,
             cause,
             operations,
             logs,
-        }))
+            failure: None,
+            fixes: self.fixes_of(run)?,
+        };
+        d.failure = self.failure_of(&start, &d)?;
+        Ok(Some(d))
     }
 }
 
@@ -590,6 +608,8 @@ impl Core {
                     undoable: false,
                     undone_by: None,
                     undo_of: b["undo_of"].as_i64(),
+                    code: None,
+                    basis_kind: None,
                     start: None,
                 },
             );
@@ -614,6 +634,7 @@ impl Core {
                     o.summary = s;
                 }
                 o.basis = Basis::shown_of(&b["basis"]);
+                o.basis_kind = serde_json::from_value(b["basis"]["kind"].clone()).ok();
                 let asked = self.store.resolve(&r, "/asked").unwrap_or_default();
                 o.asked = serde_json::from_value(asked).unwrap_or_default();
             }
@@ -625,6 +646,8 @@ impl Core {
                 });
                 o.status = match error {
                     Some((denied, m)) => {
+                        let code = b["reply"]["error"]["code"].clone();
+                        o.code = serde_json::from_value(code).ok();
                         o.error = Some(m.unwrap_or_default());
                         if denied {
                             OperationStatus::Denied

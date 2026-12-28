@@ -10,6 +10,7 @@ use wishledger_core::{
     builtin::time::local,
     command::*,
     examples::ExampleResult,
+    failure::Failure,
     llm::LlmUse,
     manifest::{Example, Package},
     review::PermissionReview,
@@ -17,12 +18,12 @@ use wishledger_core::{
     text::{exact, is_deceptive},
     timeline::{EntryKind, Flag, Operation, OperationStatus, RunDetail, TimelineEntry},
     types::Resource,
-    wish::{ExampleChange, Speaker, Wish, WishStage, WishStatus},
+    wish::{ExampleChange, Speaker, Wish, WishStage, WishStatus, fix::FixResult},
 };
 
 pub use wishledger_core::text::escape as esc;
 
-use crate::{contents, models};
+use crate::{contents, fix, models};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -63,8 +64,15 @@ fn inline_or_block(s: &str) -> String {
     if s.contains('\n') { block(s) } else { esc(s) }
 }
 
+/// 能不能原样放进让用户复制的命令。
+pub fn plain(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('-')
+        && (id.chars()).all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
 /// 名称由应用自己写，编号才认得准，所以两个都显示。
-fn named(name: &str, id: &str) -> String {
+pub fn named(name: &str, id: &str) -> String {
     if name == id {
         esc(id)
     } else {
@@ -522,6 +530,16 @@ fn run_detail(d: &RunDetail) -> String {
             block(l)
         );
     }
+    if let Some(f) = &d.failure {
+        let (app, run) = (d.entry.app_id.as_str(), d.entry.run_id);
+        let _ = write!(out, "\n{}", fix::failure(f, app));
+        if let (true, Some(run)) = (f.code, run) {
+            let _ = write!(out, "\n让模型修：wishledger fix {run}");
+        }
+    }
+    if !d.fixes.is_empty() {
+        let _ = write!(out, "\n{}", fix::fixes(&d.fixes));
+    }
     clean(out.trim_end())
 }
 
@@ -573,6 +591,9 @@ fn app(a: &AppInfo) -> String {
             esc(e.lines().next().unwrap_or_default())
         );
     }
+    if let (Some(f), Some(run)) = (&a.last_failure, a.last_failed_run) {
+        let _ = write!(out, "\n  {}", failed(f, &a.app, run).replace('\n', "\n  "));
+    }
     if a.records_input {
         out.push_str("\n  会记录它发给模型的完整内容");
     }
@@ -580,6 +601,15 @@ fn app(a: &AppInfo) -> String {
         let _ = write!(out, "\n  待启用：版本 {}。{}", p.version, next_step(a));
     }
     clean(&out)
+}
+
+/// 最近一次失败：原因，和接下来能做什么。
+fn failed(f: &Failure, app: &str, run: i64) -> String {
+    let next = match f.code {
+        true => format!("让模型修：wishledger fix {run}"),
+        false => format!("那次运行：wishledger run {run}"),
+    };
+    format!("{}\n{next}", fix::failure(f, app))
 }
 
 fn examples(v: &[ExampleResult]) -> String {
@@ -643,6 +673,9 @@ pub fn wish(w: &Wish) -> String {
     if let Some(b) = &w.base {
         let _ = write!(out, "\n修改 {} 版本 {}", esc(&b.app), b.version);
     }
+    if let Some(f) = &w.fix {
+        let _ = write!(out, "\n修它的运行 {0}：wishledger run {0}", f.run);
+    }
     for m in &w.messages {
         let who = match m.by {
             Speaker::User => "你",
@@ -667,6 +700,13 @@ pub fn wish(w: &Wish) -> String {
             let _ = write!(out, "\n{}", examples(&r.examples));
         }
         out += &example_changes(&r.example_changes);
+        if let Some(f) = &r.fix {
+            out += &fixed(f);
+        }
+        if let Some(b) = w.base.as_ref().filter(|b| plain(&b.app)) {
+            let (app, from, to) = (&b.app, b.version, r.version);
+            let _ = write!(out, "\n看改了哪里：wishledger changes {app} {from} {to}");
+        }
         let _ = write!(
             out,
             "\n看清单、源码和例子：wishledger source {} {}",
@@ -686,7 +726,41 @@ pub fn wish(w: &Wish) -> String {
     if let Some(n) = next {
         let _ = write!(out, "\n{n}：wishledger wish --reply {} \"…\"", w.id);
     }
+    if let (WishStatus::Question, false, Some(f)) = (w.status, w.erased, &w.fix) {
+        let _ = write!(
+            out,
+            "\n它要看没有带上的内容时，重新开始，用 --with 带上：wishledger fix {0} --show 看有哪些",
+            f.run
+        );
+    }
     clean(&out)
+}
+
+/// 凭什么说修好了，权限有没有变大。
+fn fixed(f: &FixResult) -> String {
+    let mut out = String::new();
+    for e in &f.proof {
+        let _ = write!(
+            out,
+            "\n修好的证明：例子“{}”，原来的代码跑不过，新代码通过。原来的代码：",
+            esc(&e.name)
+        );
+        out += &e.problems.iter().map(|p| block(p)).collect::<String>();
+    }
+    if let Some(r) = &f.no_example_reason {
+        let _ = write!(
+            out,
+            "\n注意，没有例子能证明修好了，要自己看看。模型说的原因：{}",
+            inline_or_block(r)
+        );
+    }
+    if f.wider.is_empty() {
+        out.push_str("\n没有多要权限");
+    } else {
+        out.push_str("\n注意，比原来多要这些权限：");
+        out += &f.wider.iter().map(|p| block(p)).collect::<String>();
+    }
+    out
 }
 
 fn example_changes(changes: &[ExampleChange]) -> String {
@@ -825,6 +899,9 @@ pub fn response(r: &Response) -> String {
             }
         )),
         Response::Wish(w) => wish(w),
+        Response::FixCheck(c) => fix::check(c, &[], true),
+        Response::VersionChanges { diff } if diff.is_empty() => "清单和代码一样".into(),
+        Response::VersionChanges { diff } => clean(&format!("改动：{}", block(diff))),
         Response::Wishes(w) => lines(w, wish_line, "还没有许过愿"),
         Response::Package(p) => package(p),
         Response::Installed(i) => {
@@ -953,7 +1030,13 @@ pub fn response(r: &Response) -> String {
             p,
             |p| {
                 let run = p.run_id.map_or(String::new(), |r| format!("（运行 {r}）"));
-                format!("{}：{}{run}", esc(&p.app), esc(&p.text))
+                let next = match (&p.failure, p.run_id) {
+                    (Some(f), Some(r)) => {
+                        format!("\n  {}", failed(f, &p.app, r).replace('\n', "\n  "))
+                    }
+                    _ => String::new(),
+                };
+                format!("{}：{}{run}{next}", esc(&p.app), esc(&p.text))
             },
             "没有需要留意的事",
         ),

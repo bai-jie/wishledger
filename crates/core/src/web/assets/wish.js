@@ -4,6 +4,7 @@ import { run } from "/api.js";
 import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, thenGo, toast, u } from "/dom.js";
 import { example, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size } from "/contents.js";
+import { changesFrom, fixOf, fixResult } from "/fix.js";
 import { permission, tag, time, total } from "/words.js";
 
 const statuses = {
@@ -18,7 +19,7 @@ const statuses = {
 export const show = (root, page) => (page.id ? one(root, page) : start(root, page));
 
 /** 还没同意过就先说明内容会发给谁。返回是否可以继续。 */
-async function agree() {
+export async function agree() {
   const n = await run("wish_notice");
   if (n.accepted) return true;
   const yes = await confirm({
@@ -104,6 +105,7 @@ async function one(root, { id }) {
     const review = w.result && (await run("permissions", { app: w.result.app }).catch(() => null));
     fill(root, h("a", { class: "back", href: "#/wish" }, "许愿"),
       h("h1", {}, w.base ? ["修改 ", u(w.base.app)] : "做一个新应用", " ", tag(statuses[w.status])),
+      fixOf(w),
       w.erased && h("p", { class: "erased" }, `${ERASED}。时间、模型、花费和做出了哪个应用还在。`),
       h("ol", { class: "talk" }, w.messages.map((m) => h("li", {},
         h("span", { class: "who" }, m.by === "user" ? "你" : "LLM"), inlineOrBlock(m.text)))),
@@ -152,6 +154,7 @@ function result(w, review) {
   const current = review?.version === r.version;
   return h("section", { class: "wish-result" },
     h("h2", {}, "做好了：", u(r.app), ` 版本 ${r.version}`),
+    fixResult(r),
     current && review.risks.length > 0 && h("div", { class: "risk" }, h("strong", {}, "注意"), ul(review.risks.map((x) => u(x)))),
     current && review.changes.length > 0 && h("div", { class: "changes" },
       h("strong", {}, "权限和运行时间变了"), ul(review.changes.map(permission))),
@@ -164,6 +167,7 @@ function result(w, review) {
           : h("p", {}, "旧例子其实仍然通过。")),
         h("p", {}, "原来"), example(c.before),
         c.after && [h("p", {}, "现在"), example(c.after)]))),
+    !w.erased && changesFrom(w),
     h("p", { class: "buttons" }, h("a", { class: "button primary", href: `#/app/${encodeURIComponent(r.app)}` },
       "去看权限和计划")),
     h("p", { class: "hint" }, "还没有启用。"),

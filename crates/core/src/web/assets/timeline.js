@@ -6,6 +6,7 @@ import {
 } from "/dom.js";
 import { skipped } from "/apps.js";
 import { deleteContents, ERASED } from "/contents.js";
+import { fixing } from "/fix.js";
 import { asked, basis, capability, flags, money, operationStatus, status, tag, time } from "/words.js";
 
 const kinds = { plan: "执行计划", undo: "撤销" };
@@ -154,6 +155,7 @@ function runDetail(d, renew, body, merged = 1) {
       e.task && fact("你交给它的任务", inlineOrBlock(e.task)),
       e.app_says && fact(agent ? "agent 说" : "应用说", inlineOrBlock(e.app_says)),
       e.error && fact("错误", inlineOrBlock(e.error))),
+    fixing(d),
     e.undoable > 0 && h("div", { class: "buttons" },
       action(e.undoable > 1 ? `撤销全部 ${e.undoable} 项` : "撤销", undo({ run: e.run_id }, e.undoable), {}, "正在撤销…")),
     ops.length === 0 ? h("p", { class: "hint" }, "没有发出任何请求。")
