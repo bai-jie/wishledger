@@ -1647,7 +1647,8 @@ fn answer(p: &crate::asking::PendingApproval, allow: bool) -> Command {
 fn can_answer(o: &mut SystemOptions) {
     o.can_answer = true;
     // 等待审批比运行时限长也没关系
-    o.limits.run_time = Duration::from_millis(400);
+    // 太短的话，机器忙时启动沙箱就会超时
+    o.limits.run_time = Duration::from_secs(2);
 }
 
 /// 用一段 shell 代替 LLM。
@@ -1672,7 +1673,8 @@ fn ask_user_waits_without_blocking_others() {
         std::thread::scope(|s| {
             let t = s.spawn(|| e.trigger("mv"));
             let p = wait_pending(&e);
-            std::thread::sleep(Duration::from_millis(600));
+            // 比一次运行的上限长：等用户答复的时间不算在内
+            std::thread::sleep(Duration::from_millis(2200));
             // 其他应用照常运行
             assert_eq!(says(&e.trigger("other")), "ok");
             assert_eq!(p.reason.as_deref(), Some("听我的"));

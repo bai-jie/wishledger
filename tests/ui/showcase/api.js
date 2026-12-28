@@ -1,0 +1,108 @@
+// 代替前端的 api.js：不连常驻进程，用示意数据回答；页面打开后照 `steps` 点到要看的样子。
+
+import { find, load, resolve } from "/showcase/data.js";
+
+const { problems, now } = window.showcase;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export class ApiError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+let shown;
+let answers = {};
+let asking = 0;
+let forever = false;
+const ready = (async () => {
+  const id = new URLSearchParams(location.search).get("state");
+  shown = find(await load(), id);
+  if (!shown) throw new Error(`没有状态 ${id}`);
+  answers = shown.answers;
+})();
+ready.then(steps).catch((e) => problems.push(e.message)).finally(() => { window.showcase.done = true; });
+
+async function answer(command, args = {}) {
+  await ready;
+  // 先找写明了参数的，如 "run 101"
+  const values = Object.values(args).filter((v) => ["string", "number"].includes(typeof v));
+  const key = values.map((v) => `${command} ${v}`).find((k) => k in answers) ?? command;
+  if (!(key in answers)) {
+    problems.push(`没有准备这个命令的回复：${command} ${JSON.stringify(args)}`);
+    throw new ApiError("internal", `展示页没有准备这个命令的回复：${command}`);
+  }
+  const v = resolve(answers[key], shown.templates, now);
+  if (v === "$pending") {
+    forever = true;
+    await new Promise(() => {});
+  }
+  if (v?.$error) throw new ApiError(v.$error, v.message);
+  return v;
+}
+
+const tracked = (f) => async (...args) => {
+  asking += 1;
+  try {
+    return await f(...args);
+  } finally {
+    asking -= 1;
+  }
+};
+
+export const login = async () => {};
+export const run = tracked(answer);
+export const status = async () => ({
+  approvals: await answer("approvals"), last_record: await answer("last_record"), samples: await answer("samples"),
+});
+export const installSample = (sample) => run("install_sample", { sample });
+
+/** 等到没有在问的，页面也画完了。 */
+async function settled() {
+  for (let quiet = 0; quiet < 3;) {
+    await sleep(40);
+    quiet = asking === 0 || forever ? quiet + 1 : 0;
+  }
+  // “正在读取…”过一会儿才出现
+  if (forever) await sleep(500);
+}
+
+const visible = (e) => e.getClientRects().length > 0;
+function button(text, where) {
+  const top = where ? document.querySelector(where) ?? document
+    : [...document.querySelectorAll("dialog[open]")].at(-1) ?? document;
+  const all = [...top.querySelectorAll("button, a, summary, input[type=checkbox]")].filter(visible);
+  const names = (e) => [e.getAttribute("aria-label"), e.textContent.trim(), e.closest("label")?.textContent.trim()].filter(Boolean);
+  return all.find((e) => names(e).includes(text)) ?? all.find((e) => names(e).some((n) => n.includes(text)));
+}
+
+async function until(what, f) {
+  for (let i = 0; i < 60; i++) {
+    const found = f();
+    if (found) return found;
+    await sleep(50);
+  }
+  throw new Error(`这一步没有做成：${what}`);
+}
+
+async function steps() {
+  await settled();
+  for (const s of shown.state.steps ?? []) {
+    if (s.answers) answers = { ...answers, ...s.answers };
+    if (s.click) {
+      const b = await until(`点“${s.click}”`, () => {
+        const e = button(s.click, s.in);
+        return e && !e.disabled && e;
+      });
+      b.click();
+    }
+    if (s.fill) {
+      const e = await until(`填 ${s.fill}`, () => [...document.querySelectorAll(`[name="${s.fill}"]`)].find(visible));
+      e.value = s.text;
+      e.dispatchEvent(new Event("input", { bubbles: true }));
+      e.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    await settled();
+  }
+}
