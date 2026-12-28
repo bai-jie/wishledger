@@ -449,6 +449,7 @@ impl World {
             "permissions": {"net.get": ["a.example.com"]}}),
             &actor(""),
         ));
+        e.finish_pending("nn");
         let m = json!({"permissions": {"rr.get": true, "nn.send": true}});
         let r = e.install(package("mm", 1, m, &actor(""))).review;
         assert!(r.risks.iter().any(|x| x.contains("可能经过它")), "{r:?}");

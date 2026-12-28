@@ -498,6 +498,16 @@ impl Manifest {
         self.ui.is_some() && self.triggers.is_empty() && self.provides.is_empty()
     }
 
+    /// 只算数据的应用：别的应用交给它的内容，它送不出去，也留不下。由清单判断，不能自称。
+    pub fn is_pure(&self) -> bool {
+        !self.provides.is_empty()
+            && self.permissions.is_empty()
+            && self.triggers.is_empty()
+            && self.ui.is_none()
+            && self.settings.is_empty()
+            && self.llm_uses.is_empty()
+    }
+
     /// 要有约定的名字：实现的，和要请求的不是内置的能力。
     pub fn needs(&self) -> impl Iterator<Item = &String> {
         let asked = self.permissions.keys().filter(|k| is_versioned(k));

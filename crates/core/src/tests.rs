@@ -46,6 +46,8 @@ mod hardening;
 mod models;
 /// 只有界面的应用一步启用。
 mod one_step;
+
+mod providers;
 /// 密钥库和带密钥的请求。
 mod secrets;
 /// 边出边收模型的回答，和进度。
@@ -397,6 +399,29 @@ fn ask_for(p: &mut Package, capability: &str) {
 
 fn actor(body: &str) -> String {
     format!("export default async function main(message: Message, context: Context) {{ {body} }}")
+}
+
+/// 选用 `app` 来做 `capability`。
+fn select(e: &Env, capability: &str, app: &str) {
+    let Response::Providers(all) = e.run(Command::Providers {}) else {
+        panic!()
+    };
+    let of = |s: &&crate::providers::Selection| {
+        s.capability == capability && s.candidates.iter().any(|c| c.app == app)
+    };
+    let sha256 = all.iter().find(of).unwrap().sha256.clone();
+    let c = Command::CheckProvider {
+        sha256: sha256.clone(),
+        app: app.into(),
+    };
+    let Response::ProviderCheck(p) = e.run(c) else {
+        panic!()
+    };
+    e.run(Command::ChooseProvider {
+        sha256,
+        app: app.into(),
+        seen: p.seen,
+    });
 }
 
 /// 直接运行一段代码，返回结果。
@@ -912,15 +937,13 @@ fn risks_are_pointed_out() {
         r.review.risks
     );
     assert!(r.review.risks.iter().any(|r| r.contains("整个个人文件夹")));
-    // 同一种能力只能由一个应用实现
-    let copy = package("web2", 1, json!({"provides": provides}), &actor(""));
-    assert!(
-        e.fail(Command::Install {
-            package: copy.into()
-        })
-        .message
-        .contains("已由应用 web 实现")
-    );
+    // 别的应用也能实现同一种能力；还没有选过时，哪个都可能
+    e.install(package(
+        "web2",
+        1,
+        json!({"provides": provides}),
+        &actor(""),
+    ));
 }
 
 // ---------- 应用之间 ----------
@@ -998,7 +1021,7 @@ fn apps_can_request_each_other() {
             .entry
             .error
             .unwrap()
-            .contains("没有启用中的应用实现")
+            .contains("选用的“counter”已停用")
     );
 }
 
@@ -1012,18 +1035,20 @@ fn deadlock_fails_the_later_request() {
                try {{ return await request("{to}", {{ n: 1 }}); }} catch (e) {{ return {{ n: 1, code: (e as RequestError).code }}; }}"#
         )
     };
-    e.enable(provider(
-        "aa",
-        "aa.go",
-        json!({"state": true, "bb.go": true}),
-        &forward("bb.go"),
-    ));
-    e.enable(provider(
-        "bb",
-        "bb.go",
-        json!({"state": true, "aa.go": true}),
-        &forward("aa.go"),
-    ));
+    // 互相请求的，总要有一个先启用：都装好了就行
+    for (id, to) in [("aa", "bb"), ("bb", "aa")] {
+        let (mine, other) = (format!("{id}.go"), format!("{to}.go"));
+        let mut m = json!({"state": true});
+        m[&other] = json!(true);
+        let mut p = provider(id, &mine, m, &forward(&other));
+        // 请求的那份和对方实现的是同一份
+        let theirs = provider(to, &other, json!({}), "");
+        p.contracts.extend(theirs.contracts);
+        e.install(p);
+    }
+    e.finish_pending("aa");
+    e.finish_pending("bb");
+    select(&e, "bb.go@1", "bb");
     let d = e.trigger("aa");
     assert!(says(&d).contains("deadlock"), "{d:?}");
     assert_eq!(d.entry.error, None);

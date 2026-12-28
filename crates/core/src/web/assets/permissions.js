@@ -2,7 +2,7 @@
 // 收紧马上生效，不再问一次；放回“允许”先说清楚会放开什么。
 
 import { run } from "/api.js";
-import { block, button, confirm, exact, fill, h, list as ul, message, toast, u } from "/dom.js";
+import { action, block, button, confirm, exact, fill, h, list as ul, message, toast, u } from "/dom.js";
 import { choices, permission, tag } from "/words.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -38,7 +38,7 @@ export async function openAgain(app, of) {
 
 /** 每一条权限和它的三档。`changed` 收到改过以后的权限。 */
 function entries(r, changed) {
-  if (r.items.length === 0) return h("p", {}, "没有申请任何权限。");
+  if (r.items.length === 0) return h("p", {}, r.pure ? "没有任何权限：拿不到你的文件，不能联网，也留不下内容。" : "没有申请任何权限。");
   let before;
   return h("ul", { class: "rows permissions" }, r.items.map((e) => {
     const first = before !== e.of.permission;
@@ -91,6 +91,42 @@ export const risks = (r) => [
     r.left?.length > 0 && [h("p", {}, "收紧以后还会："), ul(r.left.map((x) => u(x)))]),
 ];
 
+/** 改由另一个应用来做：先说清楚会影响谁、多出什么“注意”。返回换了没有。 */
+async function choose(n, by) {
+  const c = await run("check_provider", { sha256: n.sha256, app: by.app });
+  const yes = await confirm({
+    title: `由“${c.to.name}”来做？`,
+    body: [
+      h("p", {}, u(c.title), " ", u(c.capability, "id")),
+      h("p", {}, "交给它的内容它都看得到。", u(c.to.powers), "。", c.from && ["现在是“", u(c.from), "”。"]),
+      c.affected.length > 0 && [h("p", {}, "这些应用以后都交给它："), ul(c.affected.map((x) => u(x)), "plain dots")],
+      c.risks.length > 0 && h("div", { class: "risk" }, h("strong", {}, "注意，会新增"), ul(c.risks.map((x) => u(x)))),
+    ],
+    ok: "选用它",
+  });
+  if (yes) await run("choose_provider", { sha256: n.sha256, app: by.app, seen: c.seen });
+  return yes;
+}
+
+/** 它要请求的能力，各由哪个应用来做；缺的写明差什么。 */
+function providers(r, redraw) {
+  if (!r.needs?.length) return null;
+  const link = (x) => h("a", { href: `#/app/${encodeURIComponent(x.app)}` }, u(x.name));
+  return [h("h3", {}, "由别的应用来做的"),
+    h("ul", { class: "rows providers" }, r.needs.map((n) => {
+      const others = n.candidates.filter((x) => x.app !== n.by?.app || n.state !== "ready");
+      return h("li", {},
+        h("p", {}, u(n.title), " ", u(n.capability, "id"), n.by && ["：由“", link(n.by), "”来做"],
+          n.will_choose && h("span", { class: "hint" }, "（你同意以后就选用它）")),
+        n.by && h("p", { class: "hint" }, u(n.by.powers)),
+        n.denied ? h("p", { class: "hint" }, "你不允许它请求，所以不需要。") : n.problem && h("p", { class: "error-text" }, u(n.problem)),
+        others.length > 0 && h("ul", { class: "plain" }, others.map((x) => h("li", {},
+          link(x), h("span", { class: "hint" }, "：", u(x.powers), x.waiting && ["；现在用不了：", u(x.waiting)]), " ",
+          x.waiting ? h("a", { class: "button", href: `#/app/${encodeURIComponent(x.app)}` }, "去看看")
+            : action(n.by ? "换成它" : "选用它", async () => { if (await choose(n, x)) await redraw(); }, { "aria-label": `选用${x.name}` })))));
+    }))];
+}
+
 /** 收紧了哪些，一行一条。 */
 export const tightened = (r) => r.items.filter((e) => e.choice !== "allow").map((e) => [named(e), " ", tag(choices[e.choice])]);
 
@@ -113,6 +149,7 @@ export function abilities(r, info, redraw) {
   const section = h("section", { class: "abilities" },
     h("h2", {}, "它能做什么"),
     risks(r),
+    providers(r, redraw),
     r.unmatched?.length > 0 && h("div", { class: "risk" },
       h("strong", {}, "你以前收紧过，这个版本里对不上了，请重新选"), ul(r.unmatched.map((x) => u(x)))),
     r.changes.length > 0 && h("div", { class: "changes" },

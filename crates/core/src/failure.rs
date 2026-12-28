@@ -42,6 +42,9 @@ pub enum Place {
     Run(i64),
 }
 
+/// 请求了清单没写的、别的应用实现的能力。
+pub(crate) const NOT_IN_MANIFEST: &str = "清单里没有写它";
+
 fn code(reason: impl Into<String>) -> Failure {
     Failure {
         code: true,
@@ -256,10 +259,18 @@ impl Core {
                         "要看的是那个应用的那次运行，改这个应用没有用。",
                         Some(Place::Run(run)),
                     ),
+                    None if error.contains(NOT_IN_MANIFEST) => {
+                        code(format!("它请求 {}，但清单里没有写。", o.capability))
+                    }
+                    None if o.code == Some(ErrorCode::Denied) => other(
+                        format!("你不允许它请求 {}。", o.capability),
+                        "想让它做，就到权限那里改回来。",
+                        Some(Place::Permissions(o.app_id.clone())),
+                    ),
                     None => other(
-                        "它要请求的能力，现在没有启用中的应用提供。",
-                        "先安装、启用提供它的应用。",
-                        None,
+                        "它要请求的能力，现在没有应用来做。",
+                        "到它的权限那里，选用一个能做的应用；没有就先装一个。",
+                        Some(Place::Permissions(o.app_id.clone())),
                     ),
                 }
             }

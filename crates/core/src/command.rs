@@ -29,6 +29,7 @@ use crate::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
     },
     progress::{ExplainProgress, TrialProgress, WishProgress},
+    providers::{ProviderCheck, Selection},
     review::PermissionReview,
     secrets::{SecretInfo, SecretValue},
     timeline::{RunDetail, TimelineEntry},
@@ -77,6 +78,21 @@ pub enum Command {
     /// 按名字找约定的全文：wishledger 定的，和装着的应用带着的
     FindContracts {
         name: String,
+    },
+    /// 别的应用实现的能力，各由谁来做
+    Providers {},
+    /// 一份约定改由另一个应用来做会怎样；什么也不改
+    CheckProvider {
+        /// 约定的校验和
+        sha256: String,
+        app: String,
+    },
+    /// 选用：以后请求这份约定的都交给它
+    ChooseProvider {
+        sha256: String,
+        app: String,
+        /// 看到的那份 `ProviderCheck` 的标识；期间变了就不做
+        seen: String,
     },
     /// 确认看过的权限
     ConfirmPermissions {
@@ -517,6 +533,7 @@ impl Command {
             self,
             Install { .. }
                 | SetPermission { .. }
+                | ChooseProvider { .. }
                 | ConfirmPermissions { .. }
                 | Preview { .. }
                 | ConfirmPlan { .. }
@@ -597,6 +614,9 @@ pub struct AppInfo {
     pub last_failed_run: Option<i64>,
     /// 用户接下来该做什么；没有则为空
     pub next_step: Option<NextStep>,
+    /// 选用了它来做、正在用着它的应用和能力：停用它，这些就做不成
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relied_on_by: Vec<String>,
     /// 它会问模型（清单里有用途）
     #[serde(default)]
     pub asks_models: bool,
@@ -610,6 +630,8 @@ pub struct AppInfo {
 #[serde(rename_all = "snake_case")]
 pub enum NextStep {
     FillSettings,
+    /// 它要请求的能力还没有应用来做：选用一个，或先启用、安装
+    ChooseProvider,
     ConfirmPermissions,
     Preview,
     ConfirmPlan,
@@ -756,6 +778,8 @@ pub enum Response {
     Permissions(PermissionReview),
     Contract(Box<Contract>),
     FoundContracts(Vec<FoundContract>),
+    Providers(Vec<Selection>),
+    ProviderCheck(Box<ProviderCheck>),
     Plan(Plan),
     Executed(ExecutionResult),
     Settings(Vec<SettingInfo>),

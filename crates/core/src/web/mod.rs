@@ -209,6 +209,9 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         Permissions { .. }
         | SetPermission { .. }
         | Contract { .. }
+        | Providers {}
+        | CheckProvider { .. }
+        | ChooseProvider { .. }
         | ConfirmPermissions { .. }
         | Preview { .. }
         | ConfirmPlan { .. }

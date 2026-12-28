@@ -12,6 +12,7 @@ use crate::{
     command::{CommandError, CommandErrorCode, CommandResult},
     contract_file::{Agreed, ContractExample, ContractFile, Contracts, is_versioned},
     core::{Core, LoadedApp},
+    providers::NeedState,
 };
 
 /// 一种能力的约定，给用户看的样子。
@@ -403,7 +404,12 @@ impl Core {
             Some(a) if a.implements(&c.sha256).is_some() => {
                 Some((a.manifest.name.clone(), a.powers()))
             }
-            _ => (self.provider(&c.sha256).ok().flatten())
+            // 还没有确认权限的，写确认以后会交给谁
+            Some(a) => (self.needs(a, true).unwrap_or_default().into_iter())
+                .find(|n| n.sha256 == c.sha256 && n.state == NeedState::Ready)
+                .and_then(|n| n.by)
+                .map(|by| (by.name, by.powers)),
+            None => (self.provider(&c.sha256).ok().flatten())
                 .map(|p| (p.manifest.name.clone(), p.powers())),
         };
         let own_name = app.map(|a| a.manifest.name.clone()).unwrap_or_default();
@@ -428,7 +434,7 @@ impl Core {
             own: !c.ours,
             handled_by: match by {
                 Some((name, powers)) => format!("{name}：{powers}"),
-                None => "现在没有应用实现它".into(),
+                None => "现在没有选用的应用来做".into(),
             },
             request: shown(&f.request, c.ours),
             reply: shown(&f.reply, c.ours),

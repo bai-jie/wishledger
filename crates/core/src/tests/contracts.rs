@@ -7,7 +7,7 @@ use crate::{
 };
 
 /// “把一句话变成大写”。
-fn upper(change: Value) -> ContractFile {
+pub(super) fn upper(change: Value) -> ContractFile {
     let mut v = json!({
         "id": "text.upper@1", "title": "变成大写", "notes": ["只管英文字母"],
         "request": {"type": "object", "additionalProperties": false, "required": ["text"], "properties": {
@@ -23,7 +23,7 @@ fn upper(change: Value) -> ContractFile {
 }
 
 /// 当作 wishledger 定的。
-fn catalog(all: &[ContractFile]) -> Arc<Catalog> {
+pub(super) fn catalog(all: &[ContractFile]) -> Arc<Catalog> {
     let texts: Vec<_> = (all.iter())
         .map(|f| (f.id.clone(), f.canonical()))
         .collect();
@@ -44,21 +44,21 @@ fn catalog(all: &[ContractFile]) -> Arc<Catalog> {
     Arc::new(Catalog::new(&list, &files).unwrap())
 }
 
-const UPPER: &str = "if (message.kind !== 'request') return; const { text } = message.args as any; return { text: text.toUpperCase() };";
+pub(super) const UPPER: &str = "if (message.kind !== 'request') return; const { text } = message.args as any; return { text: text.toUpperCase() };";
 
-fn with(mut p: Package, all: &[&ContractFile]) -> Package {
+pub(super) fn with(mut p: Package, all: &[&ContractFile]) -> Package {
     p.contracts = all.iter().map(|c| (c.id.clone(), (*c).clone())).collect();
     p
 }
 
 /// 实现它的应用。
-fn maker(id: &str, version: u32, c: &ContractFile, body: &str) -> Package {
+pub(super) fn maker(id: &str, version: u32, c: &ContractFile, body: &str) -> Package {
     let m = json!({"triggers": [], "provides": {&c.id: {"actor": "main"}}});
     with(package(id, version, m, &actor(body)), &[c])
 }
 
 /// 请求它的应用。
-fn user(id: &str, version: u32, c: &ContractFile) -> Package {
+pub(super) fn user(id: &str, version: u32, c: &ContractFile) -> Package {
     let body = format!(
         "try {{ return (await request('{}', {{ text: 'hi' }})).text; }} catch (e) {{ return (e as RequestError).code + '：' + (e as RequestError).message; }}",
         c.id
@@ -107,12 +107,12 @@ fn apps_are_paired_by_content_not_by_name() {
         "{:?}",
         r.risks
     );
-    e.finish_pending("other");
-    assert!(says(&e.trigger("other")).contains("没有启用中的应用实现"));
+    assert_eq!(e.app("other").next_step, Some(NextStep::ChooseProvider));
     e.enable(user("same", 1, &c));
     assert_eq!(says(&e.trigger("same")), "HI");
     // 同名不同内容的可以并存，各找各的
     e.enable(maker("maker2", 1, &other, UPPER));
+    e.finish_pending("other");
     assert_eq!(says(&e.trigger("other")), "HI");
     // 规则按名字管，都管得到
     e.run(Command::AddRule {
@@ -160,11 +160,15 @@ fn who_set_a_contract_is_decided_by_its_checksum() {
     assert_eq!(r.items[0].contracts, ["text.upper@1"]);
 
     let good = contract(&e, Some("good"), "text.upper@1");
-    assert!(!good.own && good.set_by == "wishledger" && good.handled_by == "maker：没有任何权限");
+    assert!(
+        !good.own
+            && good.set_by == "wishledger"
+            && good.handled_by.starts_with("maker：没有任何权限")
+    );
     assert_eq!(good.request[0].title.as_deref(), Some("原文"));
     assert!(good.remarks[0].contains("1 个例子核对过"));
     let fake = contract(&e, Some("fake"), "text.upper@1");
-    assert!(fake.own && fake.handled_by.contains("没有应用实现"));
+    assert!(fake.own && fake.handled_by.contains("没有选用的应用来做"));
     assert!(fake.remarks[0].contains("只是同名"));
     // 不写应用，看 wishledger 定的
     assert_eq!(contract(&e, None, "text.upper@1").sha256, good.sha256);
@@ -233,6 +237,7 @@ fn replies_are_checked_with_the_examples_in_the_contract() {
 fn a_changed_contract_is_listed_item_by_item() {
     let e = Env::new();
     let c = upper(json!({}));
+    e.enable(maker("maker", 1, &c, UPPER));
     e.enable(user("a", 1, &c));
     let mut request = to_value(&c.request);
     request["properties"]["lang"] =
@@ -429,15 +434,17 @@ fn unrecorded_fields_never_reach_the_ledger() {
     let e = Env::with(move |o| o.contracts = ours);
     // base64 的“zqfile-contract”
     let file = "enFmaWxlLWNvbnRyYWN0";
-    let body = "if (message.kind !== 'request') return; const a = message.args as any; if (a.note === 'bad') return { txt: 'zqreply-wrong' }; return { text: 'zqreply-' + a.file };";
+    let body = "if (message.kind !== 'request') return; const a = message.args as any; if (a.note === 'bad') return { txt: 'zq' + 'reply-wrong' }; return { text: 'zq' + 'reply-' + a.file };";
     e.enable(maker("maker", 1, &c, body));
     e.enable(maker("own-maker", 1, &own, body));
     let ask = |app: &str, c: &ContractFile| {
         let body = format!(
             "if (!(await state.get({{key: 'on'}})).value) {{ await state.set({{key: 'on', value: true}}); return; }}
-             const r = await request('{0}', {{ file: '{file}', note: 'zqnote' }});
+             // 分开写：源码也在数据目录里
+             const file = 'enFmaWxl' + 'LWNvbnRyYWN0';
+             const r = await request('{0}', {{ file, note: 'zqnote' }});
              let n = 0;
-             for (const a of [{{ file: '{file}', note: 'bad' }}, {{ file: '{file}', other: 'zqother' }}]) {{
+             for (const a of [{{ file, note: 'bad' }}, {{ file, other: 'zq' + 'other' }}]) {{
                try {{ await request('{0}', a as any); }} catch {{ n++; }}
              }}
              return r.text.length + ' ' + n;",
@@ -510,7 +517,7 @@ fn what_is_handed_over_is_shown_before_approval() {
     assert!(!to_value(&p).to_string().contains("AAECAAEC"));
     assert_eq!(
         p.contract.unwrap().handled_by.as_deref(),
-        Some("maker：没有任何权限")
+        Some("maker：没有任何权限：拿不到你的文件，不能联网，也留不下内容")
     );
     // 解开是文字的，当文字显示
     let p = ask(

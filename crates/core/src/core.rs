@@ -27,6 +27,7 @@ use crate::{
     manifest::{Config, Manifest, Package, Permissions},
     news::SYSTEM,
     os_sandbox,
+    providers::Selections,
     types::RequestResult,
 };
 
@@ -216,7 +217,7 @@ impl SystemOptions {
 }
 
 /// 一次运行所用的应用版本。升级不影响正在进行的运行。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LoadedApp {
     pub manifest: Manifest,
     pub config: Config,
@@ -225,6 +226,8 @@ pub struct LoadedApp {
     pub code: String,
     /// 清单里写的、不是内置能力的那些的约定
     pub contracts: Contracts,
+    /// 每份约定选用了谁来做：算谁能把内容交给谁时用
+    pub(crate) selected: Arc<Selections>,
 }
 
 impl LoadedApp {
@@ -244,6 +247,9 @@ impl LoadedApp {
             .collect();
         all.dedup();
         match all.is_empty() {
+            true if self.manifest.is_pure() => {
+                "没有任何权限：拿不到你的文件，不能联网，也留不下内容".into()
+            }
             true => "没有任何权限".into(),
             false => format!("它的权限有 {}", all.join("、")),
         }
@@ -507,7 +513,7 @@ impl Core {
     }
 
     /// 能运行：启用中，没有暂停，也不是正在卸载。
-    fn runs(&self, a: &AppRow) -> bool {
+    pub(crate) fn runs(&self, a: &AppRow) -> bool {
         a.enabled && a.paused.is_none() && !self.is_leaving(&a.app)
     }
 
@@ -589,6 +595,7 @@ impl Core {
         Ok(Arc::new(LoadedApp {
             permissions,
             contracts: self.options.contracts.all(&package.contracts),
+            selected: Arc::new(self.selections().map_err(|e| e.to_string())?),
             manifest: package.manifest,
             config: config.clone(),
             code,
@@ -615,12 +622,6 @@ impl Core {
             .filter(|a| self.runs(a))
             .filter_map(|a| self.load(&a.app, a.active.as_ref()?).ok())
             .collect())
-    }
-
-    /// 哪个启用中的应用实现了这份约定。
-    pub fn provider(&self, sha256: &str) -> DbResult<Option<Arc<LoadedApp>>> {
-        let all = self.enabled_apps()?;
-        Ok(all.into_iter().find(|a| a.implements(sha256).is_some()))
     }
 
     /// 被停用、暂停过几次。

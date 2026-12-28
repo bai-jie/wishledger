@@ -25,7 +25,6 @@ use crate::{
     capability::{self, FsRestoreReply, ManualEvent, to_value},
     checker, codegen,
     command::*,
-    contract_file::Agreed,
     core::{
         AppRow, Core, LoadedApp, Pending, SystemOptions, find_app, json_column, package_hash,
         update_app,
@@ -35,6 +34,7 @@ use crate::{
     manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
     news::{Notice, Waiting},
+    providers::{Need, forget_dropped, remember},
     review::trigger_text,
     runs::{RunKind, RunStart, end_record},
     sandbox::{self, Stop},
@@ -274,6 +274,14 @@ impl System {
             Command::FindContracts { name } => Response::FoundContracts(c.find_contracts(&name)?),
             Command::Contract { capability, app } => {
                 Response::Contract(Box::new(c.contract(&capability, app.as_deref())?))
+            }
+            Command::Providers {} => Response::Providers(c.list_providers()?),
+            Command::CheckProvider { sha256, app } => {
+                Response::ProviderCheck(Box::new(c.check_provider(&sha256, &app)?))
+            }
+            Command::ChooseProvider { sha256, app, seen } => {
+                c.choose_provider(&sha256, &app, &seen)?;
+                Response::Done
             }
             Command::ConfirmPermissions { app, digest } => {
                 c.confirm_permissions(&app, &digest)?;
@@ -788,10 +796,6 @@ impl Core {
         if self.is_leaving(&id) {
             return Err(not_ready(format!("正在卸载应用 {id}，等它卸载完再装")));
         }
-        // 每种能力同一时间只由一个应用实现
-        let contracts = self.options.contracts.all(&p.contracts);
-        let provided = m.provides.keys().filter_map(|k| contracts.get(k).cloned());
-        self.check_providers(&id, provided)?;
         match self.package(&id, m.version)? {
             Some((old, _)) if old == p => {}
             Some(_) => {
@@ -868,27 +872,6 @@ impl Core {
         Ok(out)
     }
 
-    /// 还不能选用由谁实现，所以同一份约定只能由一个应用实现。
-    pub(crate) fn check_providers(
-        &self,
-        app: &str,
-        provided: impl IntoIterator<Item = Arc<Agreed>>,
-    ) -> CommandResult<()> {
-        let provided: Vec<_> = provided.into_iter().collect();
-        for a in self.apps()?.iter().filter(|a| a.app != app) {
-            let Some(o) = a.active.as_ref().and_then(|c| self.load(&a.app, c).ok()) else {
-                continue;
-            };
-            if let Some(c) = provided.iter().find(|c| o.implements(&c.sha256).is_some()) {
-                return Err(invalid(format!(
-                    "能力 {} 已由应用 {} 实现",
-                    c.file.id, o.manifest.name
-                )));
-            }
-        }
-        Ok(())
-    }
-
     /// 待启用的配置，没有则为正在用的。
     pub(crate) fn target(&self, a: &AppRow) -> CommandResult<(Config, bool)> {
         match (&a.pending, &a.active) {
@@ -916,15 +899,19 @@ impl Core {
         if a.pending.is_some() && review.one_step.is_some() {
             return Err(together());
         }
+        if let Some(m) = lacking(&review.needs) {
+            return Err(not_ready(m));
+        }
         if review.digest != digest {
             return Err(err(
                 CommandErrorCode::Stale,
                 "权限和你看到的不一样了，请重新查看",
             ));
         }
-        self.update_app(app, |_, a| {
+        self.update_app(app, |tx, a| {
             if let Some(p) = &mut a.pending {
                 p.confirmed = Some(digest.into());
+                remember(tx, &review.needs)?;
             }
             Ok(())
         })?;
@@ -936,6 +923,9 @@ impl Core {
         let (review, a) = self.permissions(app)?;
         if !review.missing_settings.is_empty() {
             return Err(missing(&review.missing_settings));
+        }
+        if let Some(m) = lacking(&review.needs) {
+            return Err(not_ready(m));
         }
         if review.needs_confirmation {
             return Err(not_ready(
@@ -991,6 +981,9 @@ impl Core {
             if !review.missing_settings.is_empty() {
                 return Err(missing(&review.missing_settings));
             }
+            if let Some(m) = lacking(&review.needs) {
+                return Err(not_ready(m));
+            }
             if now != seen {
                 return Err(err(
                     CommandErrorCode::Stale,
@@ -1027,6 +1020,7 @@ impl Core {
         let run = self.activate(app, &loaded, Some(&seen_now), |tx| {
             let id = append(tx, now, start)?;
             append(tx, now, end_record(id, &Ok(Value::Null), String::new()))?;
+            remember(tx, &review.needs)?;
             self.fault_point("enabling");
             Ok(id)
         })?;
@@ -1049,7 +1043,6 @@ impl Core {
             return Err(together());
         }
         let (loaded, enables) = self.ready(app)?;
-        self.check_providers(app, loaded.provided())?;
         if let Some(r) = self.wrote_too_much(app)? {
             return Err(not_ready(r));
         }
@@ -1187,7 +1180,6 @@ impl Core {
         if !enables && !self.is_enabled(&plan.app) {
             return Err(not_ready("应用已停用，请先启用"));
         }
-        self.check_providers(&plan.app, loaded.provided())?;
         let chain = self.new_chain();
         let Ok(_guard) = self.locks.acquire(&loaded.actor_id(), chain) else {
             return Err(not_ready("应用正忙"));
@@ -1299,6 +1291,7 @@ impl Core {
                 "INSERT OR IGNORE INTO used_versions(app, version) VALUES(?1, ?2)",
                 params![app, loaded.config.version],
             )?;
+            forget_dropped(tx, loaded)?;
             self.reset_timers(tx, app, &loaded.manifest.triggers, was_running)?;
             then(tx).map(Some)
         })?)
@@ -1530,7 +1523,9 @@ impl Core {
             return Ok(());
         }
         let loaded = self.load(app, config).map_err(invalid)?;
-        self.check_providers(app, loaded.provided())?;
+        if let Some(m) = lacking(&self.needs(&loaded, false)?) {
+            return Err(not_ready(m));
+        }
         self.update_app(app, |tx, a| {
             a.enabled = true;
             a.paused = None;
@@ -1830,6 +1825,8 @@ impl Core {
                 let one_step = manifest(Some(&p.config)).filter(|_| r.one_step.is_some());
                 Some(if !r.missing_settings.is_empty() {
                     NextStep::FillSettings
+                } else if lacking(&r.needs).is_some() {
+                    NextStep::ChooseProvider
                 } else if let Some(m) = one_step {
                     match self.lacks_model(&m)? {
                         true => NextStep::AddModel,
@@ -1870,6 +1867,7 @@ impl Core {
             },
             last_failed_run: a.last_failed_run,
             next_step,
+            relied_on_by: self.relying_on(&a.app, &self.selections()?, None)?,
             asks_models,
             records_input: self.records_input(Some(&a.app))?,
             app: a.app,
@@ -1925,7 +1923,11 @@ impl Core {
                 |r| r.get(0),
             )
         })?;
-        if used && !review.needs_confirmation && review.missing_settings.is_empty() && a.enabled {
+        let settled = !review.needs_confirmation
+            && review.missing_settings.is_empty()
+            && lacking(&review.needs).is_none()
+            && !review.needs.iter().any(|n| n.will_choose);
+        if used && settled && a.enabled {
             let loaded = self.load(app, &config).map_err(invalid)?;
             self.activate(app, &loaded, None, |_| Ok(()))?;
             return Ok(());
@@ -1961,6 +1963,17 @@ impl Core {
                 out.push(Problem {
                     app: a.app.clone(),
                     text: format!("已暂停：{r}"),
+                    run_id: None,
+                    failure: None,
+                });
+            }
+            if self.runs(&a)
+                && let Some(loaded) = self.load_enabled(&a.app)
+                && let Some(text) = lacking(&self.needs(&loaded, false)?)
+            {
+                out.push(Problem {
+                    app: a.app.clone(),
+                    text,
                     run_id: None,
                     failure: None,
                 });
@@ -2013,6 +2026,12 @@ struct Seen {
 
 fn together() -> CommandError {
     not_ready("这个应用只有界面，不用分步确认和预演：权限和打开时的样子一起看，看过后一步启用")
+}
+
+/// 要请求的能力还差什么。
+fn lacking(needs: &[Need]) -> Option<String> {
+    let all: Vec<_> = needs.iter().filter_map(|n| n.problem.clone()).collect();
+    (!all.is_empty()).then(|| all.join("；"))
 }
 
 fn missing(settings: &[String]) -> CommandError {

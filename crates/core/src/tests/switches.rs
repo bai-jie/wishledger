@@ -759,7 +759,7 @@ fn a_new_rule_asks_again_within_the_run() {
 fn risks_ignore_switches_but_say_what_is_closed() {
     let e = Env::new();
     let m = json!({"permissions": {"fs.list": ["~/Downloads"], "net.get": ["a.example.com"], "aa.keep": true}});
-    e.enable(package("web", 1, m, &actor("")));
+    let web = package("web", 1, m, &actor(""));
     let provides = json!({"aa.keep": {"actor": "main", "description": "测试",
         "request": {}, "reply": {}}});
     e.enable(package(
@@ -768,6 +768,7 @@ fn risks_ignore_switches_but_say_what_is_closed() {
         json!({"provides": provides, "triggers": [], "permissions": {"state": true}}),
         &actor("return null"),
     ));
+    e.enable(web);
     let (web, aa) = (e.permissions("web"), e.permissions("aa"));
     assert!(web.closed.is_empty() && !aa.risks.is_empty());
     deny(&e, "web", "net.get:a.example.com");

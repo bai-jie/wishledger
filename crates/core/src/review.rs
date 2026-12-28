@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    sync::Arc,
 };
 
 use schemars::JsonSchema;
@@ -19,6 +20,7 @@ use crate::{
     manifest::{
         Config, IfMissed, ItemNow, Package, PermissionSpec, SECRET, Scope, ScopeItem, Trigger,
     },
+    providers::Need,
     secrets::SecretSpec,
     switches::{ClosedRisk, Look, PermissionEntry, choices_of, lost, with_choices},
 };
@@ -40,6 +42,12 @@ pub struct PermissionReview {
     pub unmatched: Vec<String>,
     /// 什么时候运行
     pub triggers: Vec<String>,
+    /// 要请求的、别的应用实现的能力，各由谁来做
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<Need>,
+    /// 只算数据：没有任何权限，也留不下内容
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pure: bool,
     /// 实现哪些能力供其他应用请求
     pub provides: Vec<String>,
     /// 和正在用的版本相比的变化
@@ -139,10 +147,13 @@ pub(crate) fn said_about(a: &LoadedApp, others: &[&LoadedApp], key: &str) -> Str
     let Some(c) = a.contracts.get(key) else {
         return about(key).into();
     };
-    let by = others.iter().find(|o| o.implements(&c.sha256).is_some());
+    let can = |o: &&&LoadedApp| o.implements(&c.sha256).is_some();
+    let chosen = a.selected.get(&c.sha256);
+    let by = chosen.and_then(|s| others.iter().filter(can).find(|o| o.id() == s));
     let name = by.map_or(&a.manifest.name, |b| &b.manifest.name);
     let to = match by {
         Some(b) => format!("交给“{}”，{}", b.manifest.name, b.powers()),
+        None if others.iter().any(|o| can(&o)) => "还没有选用由谁来做".into(),
         None => "现在没有应用实现".into(),
     };
     format!("{}；{}，{to}", c.title(), c.by(name))
@@ -213,6 +224,9 @@ fn digest(a: &LoadedApp, risks: &[String]) -> String {
         "provides": a.manifest.provides,
         "contracts": (a.contracts.iter()).map(|(k, c)| (k, &c.sha256)).collect::<BTreeMap<_, _>>(),
         "risks": risks,
+        "providers": (a.permissions.keys())
+            .filter_map(|k| Some((k, a.selected.get(&a.contracts.get(k)?.sha256)?)))
+            .collect::<BTreeMap<_, _>>(),
     });
     if !a.manifest.llm_uses.is_empty() {
         v["llm_uses"] = json!(a.manifest.llm_uses);
@@ -251,24 +265,28 @@ fn moves_files(a: &LoadedApp) -> bool {
     a.permissions.contains_key("fs.move")
 }
 
-/// a 能请求 b 实现的能力。
+/// a 能请求 b 实现的能力。选用了别的应用来做的不算；还没有选的，谁都可能。
 fn requests(a: &LoadedApp, b: &LoadedApp) -> bool {
     (a.permissions.keys())
         .filter_map(|k| a.contracts.get(k))
+        .filter(|c| a.selected.get(&c.sha256).is_none_or(|s| s == b.id()))
         .any(|c| b.implements(&c.sha256).is_some())
 }
 
 /// a 能让 b 运行，并决定交给它什么内容：请求 b，或发出 b 订阅的事件。
 fn starts(a: &LoadedApp, b: &LoadedApp) -> bool {
     a.id() != b.id()
+        && !b.manifest.is_pure()
         && (requests(a, b)
             || matches!(a.permissions.get("event.emit"), Some(Scope::Events(e))
                 if b.manifest.triggers.iter().any(|t| e.contains(&t.event))))
 }
 
 /// a 能把数据交给 b。请求是双向的：参数交给对方，回复交回来。
+/// 只算数据的应用不算：它每次都从头开始，这次收到的，下次交不给别人。
 pub(crate) fn sends_to(a: &LoadedApp, b: &LoadedApp) -> bool {
-    a.id() != b.id() && (starts(a, b) || requests(b, a))
+    let pure = a.manifest.is_pure() || b.manifest.is_pure();
+    a.id() != b.id() && !pure && (starts(a, b) || requests(b, a))
 }
 
 type Is = fn(&LoadedApp) -> bool;
@@ -517,7 +535,7 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
             false => format!("（{}实现的是另一份同名的，不能用）", other.join("、")),
         };
         out.push(Risk::new(format!(
-            "{k} 现在没有应用实现{other}；以后由谁实现，数据就会交给谁"
+            "{k} 现在没有应用实现{other}；以后由谁来做，启用前会写明"
         )));
     }
     let real_home = home.canonicalize().unwrap_or(home.into());
@@ -543,7 +561,7 @@ pub(crate) struct Looked {
 
 impl Core {
     /// 其他应用正在用的和待启用的版本（含停用的：随时可能再启用）。
-    fn other_apps(&self, app: &str) -> Vec<std::sync::Arc<LoadedApp>> {
+    fn other_apps(&self, app: &str) -> Vec<Arc<LoadedApp>> {
         self.apps()
             .unwrap_or_default()
             .iter()
@@ -581,7 +599,10 @@ impl Core {
             config,
             code: String::new(),
             contracts: self.options.contracts.all(&new.contracts),
+            selected: Default::default(),
         };
+        let needs = self.needs(&a, true).map_err(db)?;
+        a.selected = self.selections_with(&needs).map_err(db)?;
         let others = self.other_apps(app);
         let others: Vec<&LoadedApp> = others.iter().map(|a| &**a).collect();
         let mut ways = risks(&a, &others, self.home());
@@ -674,7 +695,8 @@ impl Core {
         let permissions = package
             .manifest
             .effective_permissions(&config.settings, true)?;
-        let a = LoadedApp {
+        let mut a = LoadedApp {
+            selected: Default::default(),
             contracts: self.options.contracts.all(&package.contracts),
             manifest: package.manifest,
             config: config.clone(),
@@ -685,14 +707,31 @@ impl Core {
             .app(app)
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
+        let db = |e: rusqlite::Error| e.to_string();
+        let needs = self.needs(&a, row.active.as_ref() != Some(config));
+        let needs = needs.map_err(db)?;
+        // 当作已经选用了看：确认以后要和看到的一样
+        a.selected = self.selections_with(&needs).map_err(db)?;
+        let as_seen = |x: Arc<LoadedApp>| LoadedApp {
+            selected: a.selected.clone(),
+            ..Arc::unwrap_or_clone(x)
+        };
         let active = row.active.as_ref().and_then(|c| self.load(app, c).ok());
-        let others = self.other_apps(app);
-        let others: Vec<&LoadedApp> = others.iter().map(|a| &**a).collect();
+        let active = active.map(as_seen);
+        let others: Vec<_> = self.other_apps(app).into_iter().map(as_seen).collect();
+        let others: Vec<&LoadedApp> = others.iter().collect();
         let text_of = |v: &[Risk]| -> Vec<String> { v.iter().map(|r| r.text.clone()).collect() };
         let rules = list_rules(&self.store).map_err(|e| e.to_string())?;
         let choices = choices_of(&rules, app);
         let all_risks = risks(&a, &others, self.home());
-        let risks = text_of(&all_risks);
+        let mut risks = text_of(&all_risks);
+        let relying = self.relying_on(app, &a.selected, Some(&a)).map_err(db)?;
+        if !relying.is_empty() {
+            risks.push(format!(
+                "这个版本不再实现，但正在用它的：{}；启用后它们就做不成，要另选一个应用来做",
+                relying.join("、")
+            ));
+        }
         let base = digest(&a, &risks);
         let items = a.manifest.items(&config.settings);
         let digest = with_choices(&base, &items, &choices);
@@ -703,12 +742,13 @@ impl Core {
         });
         let waiting =
             (row.pending.as_ref()).and_then(|p| self.load_with(app, &p.config, true).ok());
+        let waiting = waiting.map(as_seen);
         let look = Look {
             core: self,
             app: &a,
             others: &others,
-            active: active.as_deref(),
-            pending: waiting.as_deref(),
+            active: active.as_ref(),
+            pending: waiting.as_ref(),
             rules: &rules,
             secrets: &secrets,
         };
@@ -733,6 +773,8 @@ impl Core {
             changes.extend(contract_changes(&old.contracts, &a.contracts));
         }
         let review = PermissionReview {
+            pure: a.manifest.is_pure(),
+            needs,
             items: entries,
             unmatched,
             closed,

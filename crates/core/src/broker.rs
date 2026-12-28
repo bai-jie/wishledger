@@ -26,7 +26,7 @@ use crate::{
     contract_file::{Agreed, is_versioned},
     contract_value::for_ledger,
     core::{Core, LoadedApp},
-    failure::{ASKER, WITHDRAWN},
+    failure::{ASKER, NOT_IN_MANIFEST, WITHDRAWN},
     ledger::{NewRecord, RecordType, append},
     runs::ForRequest,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stopped, StoppedBy},
@@ -404,7 +404,7 @@ impl Core {
         }
         let contract = from.contracts.get(name);
         if contract.is_none() && is_versioned(name) {
-            let m = format!("没有得到允许：{name}，清单里没有写它");
+            let m = format!("没有得到允许：{name}，{NOT_IN_MANIFEST}");
             return Err(RequestError::new(ErrorCode::Denied, m));
         }
         if let Some(c) = contract
@@ -412,10 +412,18 @@ impl Core {
         {
             return Ok(Handler::App(app, c.clone()));
         }
-        Err(RequestError::new(
-            ErrorCode::Unavailable,
-            format!("没有启用中的应用实现 {name}"),
-        ))
+        if let Some(c) = contract {
+            let needs = self.needs(from, false).map_err(internal)?;
+            if needs.iter().any(|n| n.sha256 == c.sha256 && n.denied) {
+                let m = format!("没有得到允许：{name}，你在它的权限里选了“不允许”");
+                return Err(RequestError::new(ErrorCode::Denied, m));
+            }
+        }
+        let m = match contract {
+            Some(c) => (self.why_no_provider(name, &c.sha256)).map_err(internal)?,
+            None => format!("没有 {name} 这种能力"),
+        };
+        Err(RequestError::new(ErrorCode::Unavailable, m))
     }
 
     fn preview(&self, step: &Step, handler: &Handler, c: Option<&Collector>) -> Preview {

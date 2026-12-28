@@ -36,6 +36,7 @@ pub mod os_sandbox;
 mod partial;
 pub mod process;
 pub mod progress;
+pub mod providers;
 pub mod review;
 pub mod runs;
 pub mod sandbox;

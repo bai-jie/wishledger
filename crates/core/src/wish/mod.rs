@@ -987,10 +987,6 @@ impl Core {
             problems.push(format!("应用 ID {id} 已经用过了，换一个"));
         }
         let contracts = self.options.contracts.all(&package.contracts);
-        let provided = (package.manifest.provides.keys()).filter_map(|k| contracts.get(k).cloned());
-        if let Err(e) = self.check_providers(id, provided) {
-            problems.push(e.message);
-        }
         for name in package
             .manifest
             .needs()

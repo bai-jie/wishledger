@@ -3126,6 +3126,70 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "providers"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "别的应用实现的能力，各由谁来做"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "check_provider"
+          },
+          "sha256": {
+            "type": "string",
+            "description": "约定的校验和"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "sha256",
+          "app"
+        ],
+        "description": "一份约定改由另一个应用来做会怎样；什么也不改"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "choose_provider"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "app": {
+            "type": "string"
+          },
+          "seen": {
+            "type": "string",
+            "description": "看到的那份 `ProviderCheck` 的标识；期间变了就不做"
+          }
+        },
+        "required": [
+          "command",
+          "sha256",
+          "app",
+          "seen"
+        ],
+        "description": "选用：以后请求这份约定的都交给它"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "confirm_permissions"
           },
           "app": {
@@ -5818,6 +5882,149 @@
                       "type": "string"
                     }
                   },
+                  "needs": {
+                    "description": "要请求的、别的应用实现的能力，各由谁来做",
+                    "type": "array",
+                    "items": {
+                      "description": "应用要请求的一种别的应用实现的能力，和由谁来做。",
+                      "type": "object",
+                      "properties": {
+                        "capability": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "description": "它是做什么的；应用自己定的写明是它自己说的",
+                          "type": "string"
+                        },
+                        "sha256": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "oneOf": [
+                            {
+                              "description": "有 `by` 来做",
+                              "type": "string",
+                              "const": "ready"
+                            },
+                            {
+                              "description": "有能做的，要用户选一个",
+                              "type": "string",
+                              "const": "choose"
+                            },
+                            {
+                              "description": "装着能做的，但没有启用",
+                              "type": "string",
+                              "const": "enable"
+                            },
+                            {
+                              "description": "没有装能做的",
+                              "type": "string",
+                              "const": "missing"
+                            }
+                          ]
+                        },
+                        "by": {
+                          "description": "选用的；停用着的也写",
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "app": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "powers": {
+                              "description": "它有什么权限，一句话",
+                              "type": "string"
+                            },
+                            "harmless": {
+                              "description": "一项权限也没有",
+                              "type": "boolean"
+                            },
+                            "waiting": {
+                              "description": "现在还不能选用的原因，如“已停用”",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "app",
+                            "name",
+                            "powers",
+                            "harmless"
+                          ]
+                        },
+                        "will_choose": {
+                          "description": "还没有选过，确认权限时就选用 `by`",
+                          "type": "boolean"
+                        },
+                        "denied": {
+                          "description": "用户不允许它请求，缺实现也不要紧",
+                          "type": "boolean"
+                        },
+                        "candidates": {
+                          "description": "装着的、能做它的应用",
+                          "type": "array",
+                          "items": {
+                            "description": "实现一种能力的应用。",
+                            "type": "object",
+                            "properties": {
+                              "app": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "powers": {
+                                "description": "它有什么权限，一句话",
+                                "type": "string"
+                              },
+                              "harmless": {
+                                "description": "一项权限也没有",
+                                "type": "boolean"
+                              },
+                              "waiting": {
+                                "description": "现在还不能选用的原因，如“已停用”",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "app",
+                              "name",
+                              "powers",
+                              "harmless"
+                            ]
+                          }
+                        },
+                        "problem": {
+                          "description": "还差什么；不差就没有",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "capability",
+                        "title",
+                        "sha256",
+                        "state",
+                        "candidates"
+                      ]
+                    }
+                  },
+                  "pure": {
+                    "description": "只算数据：没有任何权限，也留不下内容",
+                    "type": "boolean"
+                  },
                   "provides": {
                     "description": "实现哪些能力供其他应用请求",
                     "type": "array",
@@ -6149,6 +6356,149 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "needs": {
+                "description": "要请求的、别的应用实现的能力，各由谁来做",
+                "type": "array",
+                "items": {
+                  "description": "应用要请求的一种别的应用实现的能力，和由谁来做。",
+                  "type": "object",
+                  "properties": {
+                    "capability": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "description": "它是做什么的；应用自己定的写明是它自己说的",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "oneOf": [
+                        {
+                          "description": "有 `by` 来做",
+                          "type": "string",
+                          "const": "ready"
+                        },
+                        {
+                          "description": "有能做的，要用户选一个",
+                          "type": "string",
+                          "const": "choose"
+                        },
+                        {
+                          "description": "装着能做的，但没有启用",
+                          "type": "string",
+                          "const": "enable"
+                        },
+                        {
+                          "description": "没有装能做的",
+                          "type": "string",
+                          "const": "missing"
+                        }
+                      ]
+                    },
+                    "by": {
+                      "description": "选用的；停用着的也写",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "app": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "powers": {
+                          "description": "它有什么权限，一句话",
+                          "type": "string"
+                        },
+                        "harmless": {
+                          "description": "一项权限也没有",
+                          "type": "boolean"
+                        },
+                        "waiting": {
+                          "description": "现在还不能选用的原因，如“已停用”",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "app",
+                        "name",
+                        "powers",
+                        "harmless"
+                      ]
+                    },
+                    "will_choose": {
+                      "description": "还没有选过，确认权限时就选用 `by`",
+                      "type": "boolean"
+                    },
+                    "denied": {
+                      "description": "用户不允许它请求，缺实现也不要紧",
+                      "type": "boolean"
+                    },
+                    "candidates": {
+                      "description": "装着的、能做它的应用",
+                      "type": "array",
+                      "items": {
+                        "description": "实现一种能力的应用。",
+                        "type": "object",
+                        "properties": {
+                          "app": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "powers": {
+                            "description": "它有什么权限，一句话",
+                            "type": "string"
+                          },
+                          "harmless": {
+                            "description": "一项权限也没有",
+                            "type": "boolean"
+                          },
+                          "waiting": {
+                            "description": "现在还不能选用的原因，如“已停用”",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "app",
+                          "name",
+                          "powers",
+                          "harmless"
+                        ]
+                      }
+                    },
+                    "problem": {
+                      "description": "还差什么；不差就没有",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "capability",
+                    "title",
+                    "sha256",
+                    "state",
+                    "candidates"
+                  ]
+                }
+              },
+              "pure": {
+                "description": "只算数据：没有任何权限，也留不下内容",
+                "type": "boolean"
               },
               "provides": {
                 "description": "实现哪些能力供其他应用请求",
@@ -6528,6 +6878,194 @@
                 "file"
               ]
             }
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "providers"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "description": "一份约定：谁能做、选用了谁、谁在用。",
+              "type": "object",
+              "properties": {
+                "capability": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "ours": {
+                  "description": "wishledger 定的",
+                  "type": "boolean"
+                },
+                "candidates": {
+                  "type": "array",
+                  "items": {
+                    "description": "实现一种能力的应用。",
+                    "type": "object",
+                    "properties": {
+                      "app": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "powers": {
+                        "description": "它有什么权限，一句话",
+                        "type": "string"
+                      },
+                      "harmless": {
+                        "description": "一项权限也没有",
+                        "type": "boolean"
+                      },
+                      "waiting": {
+                        "description": "现在还不能选用的原因，如“已停用”",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "app",
+                      "name",
+                      "powers",
+                      "harmless"
+                    ]
+                  }
+                },
+                "chosen": {
+                  "description": "选用的应用",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "used_by": {
+                  "description": "会请求它的应用",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "capability",
+                "title",
+                "sha256",
+                "ours",
+                "candidates",
+                "used_by"
+              ]
+            }
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "provider_check"
+          },
+          "data": {
+            "description": "换成另一个实现会怎样。",
+            "type": "object",
+            "properties": {
+              "capability": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "from": {
+                "description": "现在选用的",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "description": "实现一种能力的应用。",
+                "type": "object",
+                "properties": {
+                  "app": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "powers": {
+                    "description": "它有什么权限，一句话",
+                    "type": "string"
+                  },
+                  "harmless": {
+                    "description": "一项权限也没有",
+                    "type": "boolean"
+                  },
+                  "waiting": {
+                    "description": "现在还不能选用的原因，如“已停用”",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "app",
+                  "name",
+                  "powers",
+                  "harmless"
+                ]
+              },
+              "affected": {
+                "description": "以后都交给它的应用",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "risks": {
+                "description": "新增的“注意”",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "seen": {
+                "description": "标识看到的这份，选用时要带上",
+                "type": "string"
+              }
+            },
+            "required": [
+              "capability",
+              "title",
+              "sha256",
+              "to",
+              "affected",
+              "risks",
+              "seen"
+            ]
           }
         },
         "required": [
@@ -9670,6 +10208,70 @@
                 "args": true,
                 "summary": {
                   "type": "string"
+                },
+                "fields": {
+                  "description": "别的应用实现的能力：照约定逐项列出这一次交出的。有它时 `args` 里的二进制内容换成了一句话",
+                  "type": "array",
+                  "items": {
+                    "description": "待批准的请求这一次实际交出的一项，和约定里的意思。",
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "description": "约定里的短名字；约定里没有写这一项就没有",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "meaning": {
+                        "description": "约定里写的意思",
+                        "type": "string"
+                      },
+                      "text": {
+                        "description": "内容；看不了的二进制内容没有",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "decoded": {
+                        "description": "原来是二进制的写法，解开后是文字，`text` 是解开后的",
+                        "type": "boolean"
+                      },
+                      "binary": {
+                        "description": "看不了的二进制内容。原文不给界面。",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "bytes": {
+                            "type": "integer",
+                            "format": "uint64",
+                            "minimum": 0
+                          },
+                          "sha256": {
+                            "type": "string"
+                          },
+                          "what": {
+                            "description": "是什么：由系统查，不听应用说",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "bytes",
+                          "sha256",
+                          "what"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ]
+                  }
                 },
                 "detail": {
                   "description": "细节，如文件改动",
@@ -16933,6 +17535,11 @@
                           ]
                         },
                         {
+                          "description": "它要请求的能力还没有应用来做：选用一个，或先启用、安装",
+                          "type": "string",
+                          "const": "choose_provider"
+                        },
+                        {
                           "description": "只有界面的应用：它要用模型，但还没有模型可用",
                           "type": "string",
                           "const": "add_model"
@@ -16948,6 +17555,13 @@
                       "type": "null"
                     }
                   ]
+                },
+                "relied_on_by": {
+                  "description": "选用了它来做、正在用着它的应用和能力：停用它，这些就做不成",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 },
                 "asks_models": {
                   "description": "它会问模型（清单里有用途）",
@@ -17203,6 +17817,11 @@
                         ]
                       },
                       {
+                        "description": "它要请求的能力还没有应用来做：选用一个，或先启用、安装",
+                        "type": "string",
+                        "const": "choose_provider"
+                      },
+                      {
                         "description": "只有界面的应用：它要用模型，但还没有模型可用",
                         "type": "string",
                         "const": "add_model"
@@ -17218,6 +17837,13 @@
                     "type": "null"
                   }
                 ]
+              },
+              "relied_on_by": {
+                "description": "选用了它来做、正在用着它的应用和能力：停用它，这些就做不成",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               },
               "asks_models": {
                 "description": "它会问模型（清单里有用途）",

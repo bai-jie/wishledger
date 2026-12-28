@@ -176,6 +176,12 @@ function controls(info, redraw) {
     on && info.triggers.length > 0 && action("运行一次", () => trigger(app), { class: info.ui ? undefined : "primary" }, waiting()),
     on && info.triggers.length > 0 && !info.pending && action("先看看会做什么", () => preview(app, redraw), {}, waiting()),
     on ? action("停用", async () => {
+      const using = info.relied_on_by ?? [];
+      if (using.length > 0 && !await confirm({
+        title: `停用“${info.name}”？`,
+        body: [h("p", {}, "这些应用正在用它，停用后它们的请求会失败，不会自动换成别的应用："), ul(using.map((x) => u(x)), "plain dots")],
+        ok: "停用",
+      })) return;
       await run("disable", { app });
       await redraw();
     }, { title: "马上中止正在进行的运行；已经做完的不会退回" })
@@ -207,15 +213,17 @@ async function preview(app, redraw) {
 /** 待启用版本的各个步骤：设置 → 权限 → 预演 → 计划。只展开当前这一步。 */
 function steps(info, review, settings, redraw) {
   const at = info.next_step;
-  const names = { fill_settings: "设置", confirm_permissions: "权限", preview: "预演", confirm_plan: "计划" };
+  const names = { fill_settings: "设置", choose_provider: "由谁来做", confirm_permissions: "权限", preview: "预演", confirm_plan: "计划" };
   // 计划只在刚预演后看得到，刷新过页面就要重新预演
   const p = plans.get(info.app);
   const now = at === "confirm_plan" && !p ? "preview" : at;
   // 上面已经有“让模型修”，不再放一个差不多的
   const broken = !!p?.error || !!views.get(info.app)?.its;
   if (!settings.length) delete names.fill_settings;
+  if (!review.needs?.length) delete names.choose_provider;
   const body = {
     fill_settings: () => fillSettings(info, review, settings, redraw),
+    choose_provider: () => lacking(review, info, settings, redraw),
     confirm_permissions: () => [
       abilities(review, info, redraw),
       h("div", { class: "buttons" }, action("同意这些权限", async () => {
@@ -241,6 +249,13 @@ function steps(info, review, settings, redraw) {
   return pending(info, names, now, body(), broken, redraw);
 }
 
+/** 要请求的能力还没有应用来做：解决了才能往下走。 */
+const lacking = (review, info, settings, redraw) => [
+  h("p", {}, "它要用别的应用来做一部分事，但还差一样。解决了才能启用。"),
+  abilities(review, info, redraw),
+  settings.length > 0 && h("details", {}, h("summary", {}, "先改设置"), settingsForm(info, settings, redraw)),
+];
+
 const fillSettings = (info, review, settings, redraw) => [
   // 不只是没填：选的文件夹换了位置等
   review.missing_settings.filter((x) => !settings.some((s) => x === `${s.key}（${s.spec.title}）`))
@@ -251,9 +266,10 @@ const fillSettings = (info, review, settings, redraw) => [
 /** 只有界面的应用：设置 → 模型 → 权限和打开时的样子在一页里看，一步启用。 */
 function together(info, review, settings, look, needsModel, redraw) {
   const { app, next_step: at } = info;
-  const names = { fill_settings: "设置", add_model: "模型", agree_and_enable: "看一眼并启用" };
+  const names = { fill_settings: "设置", choose_provider: "由谁来做", add_model: "模型", agree_and_enable: "看一眼并启用" };
   if (!settings.length) delete names.fill_settings;
   if (!needsModel) delete names.add_model;
+  if (!review.needs?.length) delete names.choose_provider;
   const [picture, can] = look ? firstLook(app, look) : [];
   // 更新，而且权限没变
   const same = info.active && !review.needs_confirmation;
@@ -274,6 +290,7 @@ function together(info, review, settings, look, needsModel, redraw) {
   };
   const body = {
     fill_settings: () => fillSettings(info, review, settings, redraw),
+    choose_provider: () => lacking(review, info, settings, redraw),
     add_model: () => [
       h("p", {}, "它要用模型，但还没有模型可用。添加好后回到这里，看过权限和界面再启用。"),
       h("div", { class: "buttons" }, h("a", { class: "button primary", href: "#/resources" }, "添加模型")),

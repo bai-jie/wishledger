@@ -194,6 +194,7 @@ fn without(a: &LoadedApp, denied: &BTreeSet<PermissionItem>, home: &std::path::P
         permissions,
         code: String::new(),
         contracts: a.contracts.clone(),
+        selected: a.selected.clone(),
     }
 }
 

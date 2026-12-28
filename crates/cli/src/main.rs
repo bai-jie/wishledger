@@ -10,6 +10,7 @@ mod models;
 mod permissions;
 mod places;
 mod prompt;
+mod providers;
 mod proxy;
 mod show;
 mod terminal;
@@ -118,6 +119,11 @@ enum Sub {
     Settings { app: String, values: Vec<String> },
     /// 启用（也用来恢复被暂停的应用）
     Enable { app: String },
+    /// 别的应用实现的能力由谁来做：看，或选用另一个
+    Providers {
+        #[command(subcommand)]
+        action: Option<providers::ProviderAction>,
+    },
     /// 停用
     Disable { app: String },
     /// 卸载应用：先说明会怎样，再确认。做过的事仍在时间线里
@@ -399,7 +405,7 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
                 println!("{}", show::next_step(&info));
                 return Ok(());
             }
-            Some(NextStep::FillSettings | NextStep::AddModel) => {
+            Some(NextStep::FillSettings | NextStep::AddModel | NextStep::ChooseProvider) => {
                 println!("{}", show::next_step(&info));
                 return Ok(());
             }
@@ -762,7 +768,15 @@ fn run(args: Args) -> Result<(), String> {
                 .collect::<Result<_, _>>()?,
         },
         Sub::Enable { app } => Command::Enable { app },
-        Sub::Disable { app } => Command::Disable { app },
+        Sub::Disable { app } => match providers::disable(&c, app, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
+        Sub::Providers { action: None } => Command::Providers {},
+        Sub::Providers { action: Some(a) } => match providers::choose(&c, a, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
         Sub::Uninstall(a) => match uninstall::uninstall(&c, a, args.json)? {
             Some(c) => c,
             None => return Ok(()),

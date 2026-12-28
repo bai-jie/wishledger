@@ -26,7 +26,7 @@ use wishledger_core::{
 
 pub use wishledger_core::text::escape as esc;
 
-use crate::{contents, explain, fix, models, permissions, uninstall};
+use crate::{contents, explain, fix, models, permissions, providers, uninstall};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -116,6 +116,10 @@ pub fn review(r: &PermissionReview) -> String {
     let mut out = format!("应用 {} 版本 {}\n", named(&r.name, &r.app), r.version);
     list(&mut out, "什么时候运行", &r.triggers);
     out += &permissions::entries(&r.app, &r.items);
+    if r.pure {
+        out += "没有任何权限：拿不到你的文件，不能联网，也留不下内容\n";
+    }
+    list(&mut out, "由谁来做", &providers::needs(&r.needs));
     list(&mut out, "以前选的对不上了", &r.unmatched);
     list(&mut out, "供其他应用请求的能力", &r.provides);
     list(&mut out, "和正在用的版本相比", &r.changes);
@@ -689,6 +693,9 @@ pub fn next_step(a: &AppInfo) -> String {
                 "先填必填的设置：wishledger settings {app} 查看，wishledger settings {app} 名字=值 修改"
             )
         }
+        Some(NextStep::ChooseProvider) => format!(
+            "它要用的能力还没有应用来做：看 wishledger permissions {app} 里的“由谁来做”；选好后 wishledger next {app}"
+        ),
         Some(NextStep::ConfirmPermissions) => {
             format!("看过权限后确认：wishledger permissions {app} --confirm")
         }
@@ -738,6 +745,13 @@ fn app(a: &AppInfo) -> String {
     }
     if let (Some(f), Some(run)) = (&a.last_failure, a.last_failed_run) {
         let _ = write!(out, "\n  {}", failed(f, &a.app, run).replace('\n', "\n  "));
+    }
+    if !a.relied_on_by.is_empty() {
+        let _ = write!(
+            out,
+            "\n  这些应用在用它：{}",
+            esc(&a.relied_on_by.join("、"))
+        );
     }
     if a.records_input {
         out.push_str("\n  会记录它发给模型的完整内容");
@@ -1245,6 +1259,8 @@ pub fn response(r: &Response) -> String {
             |f| format!("{}  {}", esc(&f.sha256), esc(&f.file.title)),
             "没有找到",
         ),
+        Response::Providers(all) => providers::list(all),
+        Response::ProviderCheck(p) => providers::check(p),
         Response::Plan(p) => plan(p),
         Response::Executed(e) => executed(e),
         Response::Settings(s) => lines(

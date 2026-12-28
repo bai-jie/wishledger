@@ -25,6 +25,8 @@ fn result_of(command: &str) -> Option<&'static str> {
         "install_sample" => "installed",
         "permissions" | "set_permission" => "permissions",
         "contract" => "contract",
+        "providers" => "providers",
+        "check_provider" => "provider_check",
         "settings" => "settings",
         "versions" => "versions",
         "folders" => "folders",
@@ -73,6 +75,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "delete_history" => "history_deleted",
         "records" => "records",
         "discard_pending"
+        | "choose_provider"
         | "remove_rule"
         | "answer"
         | "set_llm_config"

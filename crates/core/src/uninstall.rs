@@ -188,6 +188,7 @@ fn remove(tx: &Transaction, app: &str, name: &str, rules: &[Rule], now: i64) -> 
         "app_data",
         "seen_behaviors",
         "explanations",
+        "selected",
     ] {
         tx.execute(&format!("DELETE FROM {table} WHERE app = ?1"), [app])?;
     }
@@ -315,10 +316,11 @@ impl Core {
     }
 
     /// 请求它实现的能力、由它发出的事件启动的别的应用。
-    fn needed_by(&self, app: &str, versions: &[Package]) -> CommandResult<Vec<NeededBy>> {
-        let provides: BTreeSet<String> = (versions.iter())
-            .flat_map(|p| (p.manifest.provides.keys()).filter_map(|k| p.contracts.get(k)))
-            .map(|c| c.sha256())
+    fn needed_by(&self, app: &str) -> CommandResult<Vec<NeededBy>> {
+        // 选用了它来做的
+        let provides: BTreeSet<String> = (self.selections()?.into_iter())
+            .filter(|(_, a)| a == app)
+            .map(|(sha256, _)| sha256)
             .collect();
         let mut emits: BTreeSet<String> = BTreeSet::new();
         let configs = |a: &crate::core::AppRow| {
@@ -402,7 +404,7 @@ impl Core {
         };
         let enabled = self.is_enabled(app);
         let rules = rules_for(list_rules(&self.store)?, app);
-        let needed_by = self.needed_by(app, &versions)?;
+        let needed_by = self.needed_by(app)?;
         let seen: Vec<_> = versions.iter().map(|p| p.manifest.version).collect();
         // 会一直变的（数据、运行）不算，不然永远对不上
         let digest = json!([app, active, pending, seen, rules, needed_by]);
