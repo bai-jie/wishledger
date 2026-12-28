@@ -3,7 +3,10 @@
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        mpsc::{Sender, channel},
+    },
     time::{Duration, Instant},
 };
 
@@ -64,6 +67,7 @@ pub fn instance(which: &str, tell: Tell) -> Result<Instance, String> {
         let made = Builder::session()
             .serve_at(PATH, Service(tell.clone()))
             .name(name.as_str())
+            .method_timeout(Duration::from_secs(30))
             // 默认会把名字从先开的那个手里抢过来
             .allow_name_replacements(false)
             .replace_existing_names(false)
@@ -117,14 +121,34 @@ const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 /// 弹出来的：桌面给的编号、是哪一条、点了去哪一页。
 type Shown = Arc<Mutex<HashMap<u32, (Key, String)>>>;
 
-pub struct Notifier {
+/// 在自己的线程里发：通知服务可能很久才答复，或者根本没有，不能让窗口等它。
+pub fn notifier(c: Connection, tell: Tell) -> Sender<Do> {
+    let (send, todo) = channel();
+    std::thread::spawn(move || {
+        let mut n = None;
+        for d in todo {
+            let sent = match &n {
+                Some(_) => Ok(()),
+                // 上次没连上的再试一次
+                None => Notifier::new(&c, tell.clone()).map(|new| n = Some(new)),
+            };
+            let sent = sent.and_then(|()| n.as_ref().map_or(Ok(()), |n| n.act(d)));
+            if let Err(e) = sent {
+                eprintln!("通知没有发出去：{e}");
+            }
+        }
+    });
+    send
+}
+
+struct Notifier {
     proxy: Proxy<'static>,
     shown: Shown,
     markup: bool,
 }
 
 impl Notifier {
-    pub fn new(c: &Connection, tell: Tell) -> zbus::Result<Self> {
+    fn new(c: &Connection, tell: Tell) -> zbus::Result<Self> {
         let path = "/org/freedesktop/Notifications";
         let (proxy, can, mut signals) = block_on(async {
             let p = Proxy::new_owned(c.clone(), NOTIFICATIONS, path, NOTIFICATIONS).await?;
@@ -188,7 +212,7 @@ impl Notifier {
         all.iter().find(|(_, (k, _))| k == key).map(|(id, _)| *id)
     }
 
-    pub fn act(&self, d: Do) -> zbus::Result<()> {
+    fn act(&self, d: Do) -> zbus::Result<()> {
         match d {
             Do::Close(key) => match self.id(&key) {
                 Some(id) => block_on(self.proxy.call("CloseNotification", &(id,))),
@@ -353,24 +377,28 @@ pub fn fix_resolution() {
     }
 }
 
-/// 带到前面。Wayland 上没有 `token` 时桌面可能只让任务栏闪一下。
+/// 带到前面。
 pub fn present(w: &gtk::ApplicationWindow, token: Option<&str>) {
-    if let Some(token) = token {
-        // X11 上从这里读
-        w.set_startup_id(token);
-        let display = WidgetExt::display(w);
-        if display.type_().name() == "GdkWaylandDisplay"
-            && let Ok(token) = std::ffi::CString::new(token)
-        {
-            let d: *mut gtk::gdk::ffi::GdkDisplay = display.to_glib_none().0;
-            // SAFETY: 刚核对过是 Wayland 的；它会把字符串复制一份
-            unsafe {
-                gdk_wayland_sys::gdk_wayland_display_set_startup_notification_id(
-                    d.cast(),
-                    token.as_ptr(),
-                );
+    let display = WidgetExt::display(w);
+    let wayland = display.type_().name() == "GdkWaylandDisplay";
+    match token {
+        Some(token) => {
+            // X11 上从这里读
+            w.set_startup_id(token);
+            if wayland && let Ok(token) = std::ffi::CString::new(token) {
+                let d: *mut gtk::gdk::ffi::GdkDisplay = display.to_glib_none().0;
+                // SAFETY: 刚核对过是 Wayland 的；它会把字符串复制一份
+                unsafe {
+                    gdk_wayland_sys::gdk_wayland_display_set_startup_notification_id(
+                        d.cast(),
+                        token.as_ptr(),
+                    );
+                }
             }
         }
+        // Wayland 上没有 token（如从终端启动）时，桌面不让最小化的窗口回来：重新开一次这个窗口
+        None if wayland && !w.is_active() => w.hide(),
+        None => {}
     }
     w.show();
     w.deiconify();

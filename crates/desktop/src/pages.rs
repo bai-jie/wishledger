@@ -27,6 +27,10 @@ pub fn check(url: &Url, origin: Option<&str>) -> Go {
             _ => Go::No,
         };
     }
+    // 下载也先当作去一个新网址
+    if may_save(url, origin) {
+        return Go::Yes;
+    }
     let same = origin.is_some_and(|o| url.origin().ascii_serialization() == o);
     match same && url.scheme() == "http" && url.path() == "/" && url.query().is_none() {
         true => Go::Yes,
@@ -132,6 +136,8 @@ mod tests {
         let go = |u: &str| check(&u.parse().unwrap(), Some(O));
         assert_eq!(go("http://127.0.0.1:4000/#/apps"), Go::Yes);
         assert_eq!(go("http://127.0.0.1:4000/#code=ab/approvals/1"), Go::Yes);
+        assert_eq!(go("blob:http://127.0.0.1:4000/1-2"), Go::Yes);
+        assert_eq!(go("blob:https://example.com/1-2"), Go::No);
         assert_eq!(go(OWN), Go::Yes);
         assert_eq!(go("desktop://localhost/retry"), Go::Retry);
         assert_eq!(go("desktop://localhost/quit"), Go::Quit);

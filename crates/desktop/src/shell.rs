@@ -5,7 +5,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, RecvTimeoutError},
+        mpsc::{Receiver, RecvTimeoutError, Sender},
     },
     time::{Duration, Instant},
 };
@@ -13,7 +13,7 @@ use std::{
 use tauri::{AppHandle, Manager, Url, WebviewWindow};
 
 use crate::{
-    linux::{self, Notifier, Shows, Tray},
+    linux::{self, Shows, Tray},
     notices::{Do, Key, Notices},
     pages::{self, State},
     server::{Line, News, Notice, Restarts, Said, Server},
@@ -73,7 +73,7 @@ pub struct Shell {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub tray: Option<ksni::blocking::Handle<Tray>>,
-    pub notifier: Option<Notifier>,
+    pub notifier: Sender<Do>,
     pub server: Option<Server>,
     pub status: Status,
     pub notices: Notices,
@@ -354,11 +354,7 @@ impl Shell {
     }
 
     fn act(&self, d: Do) {
-        if let Some(n) = &self.notifier
-            && let Err(e) = n.act(d)
-        {
-            eprintln!("通知没有发出去：{e}");
-        }
+        let _ = self.notifier.send(d);
     }
 
     fn draw_tray(&self) {

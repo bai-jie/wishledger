@@ -84,7 +84,6 @@ fn run(a: Args) -> Result<(), String> {
     window(&app, &shared, &tell).map_err(|e| format!("打不开窗口：{e}"))?;
     let icon = app.default_window_icon().ok_or("没有图标")?;
     let tray = linux::tray(tell.clone(), icon);
-    let notifier = linux::Notifier::new(&bus, tell.clone());
     let shell = Shell {
         app: app.handle().clone(),
         shared: shared.clone(),
@@ -92,7 +91,7 @@ fn run(a: Args) -> Result<(), String> {
         program,
         args,
         tray: tray.map_err(|e| eprintln!("没有托盘：{e}")).ok(),
-        notifier: notifier.map_err(|e| eprintln!("发不了通知：{e}")).ok(),
+        notifier: linux::notifier(bus, tell.clone()),
         server: None,
         status: Status::Starting,
         notices: Default::default(),
