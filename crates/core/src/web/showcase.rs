@@ -29,7 +29,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "folders" => "folders",
         "package" => "package",
         "preview" => "plan",
-        "confirm_plan" | "undo_run" | "undo_request" => "executed",
+        "confirm_plan" | "agree_and_enable" | "undo_run" | "undo_request" => "executed",
         "app_view" => "app_view",
         "trigger" | "app_act" => "triggered",
         "timeline" => "timeline",

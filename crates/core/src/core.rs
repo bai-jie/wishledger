@@ -361,6 +361,14 @@ pub fn update_app<T>(
     Ok(v)
 }
 
+pub fn package_hash(tx: &Transaction, app: &str, version: u32) -> DbResult<Option<String>> {
+    let parts: Option<(String, String)> = tx
+        .prepare_cached("SELECT package, code FROM versions WHERE app = ?1 AND version = ?2")?
+        .query_row(params![app, version], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    Ok(parts.map(|p| crate::builtin::changes::sha256(json!(p).to_string().as_bytes())))
+}
+
 impl Core {
     pub fn new(options: SystemOptions, data_dir_id: (u64, u64)) -> DbResult<Arc<Self>> {
         let store = Store::open(&options.data_dir.join("ledger.db"))?;
@@ -502,6 +510,11 @@ impl Core {
             )
             .optional()
         })
+    }
+
+    /// 安装着的这个版本的标识。应用可能换过：ID 和版本号相同，内容不一定相同。
+    pub fn package_hash(&self, app: &str, version: u32) -> DbResult<Option<String>> {
+        self.store.tx(|tx| package_hash(tx, app, version))
     }
 
     pub fn load(&self, app: &str, config: &Config) -> Result<Arc<LoadedApp>, String> {

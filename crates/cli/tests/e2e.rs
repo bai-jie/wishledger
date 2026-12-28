@@ -1583,3 +1583,49 @@ fn the_desktop_app_uses_a_running_server_and_leaves_it_alone() {
     d.child.wait().unwrap();
     assert!(start.elapsed() < Duration::from_secs(5));
 }
+
+/// 只有界面的应用：看过权限和界面，明确答应才启用。
+#[test]
+fn apps_with_only_an_interface_are_enabled_in_one_step() {
+    let e = Env::new();
+    let enabled = |e: &Env| !e.json(&["apps"])[0]["active"].is_null();
+    // 不是终端：只说下一步，不当作同意
+    let out = e.ok(&["install", &sample("todo")]);
+    assert!(out.contains("wishledger agree todo"), "{out}");
+    e.ok(&["next", "todo"]);
+    for args in [
+        &["permissions", "todo", "--confirm"][..],
+        &["preview", "todo"],
+    ] {
+        assert!(e.err(args).contains("wishledger next todo"));
+    }
+    assert!(e.err(&["agree", "todo", "0000"]).contains("重新看"));
+    assert!(!enabled(&e));
+    #[cfg(target_os = "linux")]
+    if let Some(mut t) = Tty::start(&e.command(&["next", "todo"])) {
+        t.answer("[y/n]", 1, "n\n");
+        let out = t.finish();
+        assert!(out.contains("没有启用"), "{out}");
+        assert!(!enabled(&e));
+        let mut t = Tty::start(&e.command(&["next", "todo"])).unwrap();
+        t.answer("同意这些权限并启用吗？ [y/n]", 1, "y\n");
+        let out = t.finish();
+        let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("没有 {s}：{out}"));
+        assert!(at("| 要做什么") < at("state（") && at("state（") < at("[y/n]"));
+        assert!(out.contains("已启用"), "{out}");
+        assert!(enabled(&e));
+    }
+}
+
+/// 在脚本里：标识来自看到的权限。
+#[test]
+fn one_step_enabling_works_without_a_terminal() {
+    let e = Env::new();
+    e.ok(&["install", &sample("todo")]);
+    let seen = e.json(&["permissions", "todo"])["one_step"].clone();
+    let seen = seen.as_str().unwrap();
+    let out = e.ok(&["permissions", "todo"]);
+    assert!(out.contains(&format!("wishledger agree todo {seen}")));
+    assert!(e.ok(&["agree", "todo", seen]).contains("已启用"));
+    assert_eq!(e.json(&["apps"])[0]["active"]["version"], 1);
+}

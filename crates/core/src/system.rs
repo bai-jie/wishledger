@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
 use crate::{
@@ -25,14 +25,14 @@ use crate::{
     capability::{self, FsRestoreReply, ManualEvent, to_value},
     checker, codegen,
     command::*,
-    core::{AppRow, Core, LoadedApp, Pending, SystemOptions, json_column},
+    core::{AppRow, Core, LoadedApp, Pending, SystemOptions, json_column, package_hash},
     examples::{ExampleResult, Tried, run_examples},
-    ledger::{NewRecord, RecordType, field},
+    ledger::{DbResult, NewRecord, RecordType, append, field},
     manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
     news::{Notice, Waiting},
     review::trigger_text,
-    runs::{RunKind, RunStart},
+    runs::{RunKind, RunStart, end_record},
     sandbox::{self, Stop},
     secrets::HIDDEN,
     text::clip,
@@ -257,6 +257,9 @@ impl System {
             }
             Command::Preview { app } => Response::Plan(c.preview_app(&app, parent)?),
             Command::ConfirmPlan { plan } => Response::Executed(c.confirm_plan(plan, parent)?),
+            Command::AgreeAndEnable { app, seen } => {
+                Response::Executed(c.agree_and_enable(&app, &seen, parent)?)
+            }
             Command::DiscardPending { app, version } => {
                 c.discard(&app, version)?;
                 Response::Done
@@ -852,9 +855,12 @@ impl Core {
     }
 
     fn confirm_permissions(&self, app: &str, digest: &str) -> CommandResult<()> {
-        let (review, _) = self.permissions(app)?;
+        let (review, a) = self.permissions(app)?;
         if !review.missing_settings.is_empty() {
             return Err(missing(&review.missing_settings));
+        }
+        if a.pending.is_some() && review.one_step.is_some() {
+            return Err(together());
         }
         if review.digest != digest {
             return Err(err(
@@ -886,7 +892,104 @@ impl Core {
         Ok((self.load(app, &config).map_err(invalid)?, pending))
     }
 
+    /// 启用前看界面用的配置。只有界面的应用，权限和界面一起看，不用先确认。
+    pub(crate) fn to_look_at(&self, app: &str) -> CommandResult<Arc<LoadedApp>> {
+        let (review, a) = self.permissions(app)?;
+        if review.one_step.is_none() {
+            return Ok(self.ready(app)?.0);
+        }
+        if !review.missing_settings.is_empty() {
+            return Err(missing(&review.missing_settings));
+        }
+        let (config, _) = self.target(&a)?;
+        self.load(app, &config).map_err(invalid)
+    }
+
+    /// 它要用模型，但有的用途没有模型可用。
+    fn lacks_model(&self, m: &Manifest) -> CommandResult<bool> {
+        for what in m.llm_uses.keys() {
+            if (self.model_for_app(&m.id, what)?).is_none_or(|x| x.service.is_none()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 只有界面的应用：用户看过权限和打开时的样子，一步启用。
+    fn agree_and_enable(
+        &self,
+        app: &str,
+        seen: &str,
+        parent: i64,
+    ) -> CommandResult<ExecutionResult> {
+        // 在看应用状态之前记下，中途停用就不启用
+        let stops = self.stops(app);
+        let looked = |c: &Self| {
+            let (review, a) = c.permissions(app)?;
+            let Some(pending) = a.pending else {
+                return Err(not_ready("没有待启用的版本"));
+            };
+            let Some(now) = &review.one_step else {
+                return Err(not_ready(
+                    "它会自己运行，或供别的应用请求，要先确认权限、预演，再确认计划",
+                ));
+            };
+            if !review.missing_settings.is_empty() {
+                return Err(missing(&review.missing_settings));
+            }
+            if now != seen {
+                return Err(err(
+                    CommandErrorCode::Stale,
+                    "版本、设置或权限和你看到的不一样了，没有启用，请重新看",
+                ));
+            }
+            Ok((review, pending.config))
+        };
+        let (_, config) = looked(self)?;
+        let seen_now = Seen {
+            stops,
+            package: self.package_hash(app, config.version)?,
+        };
+        let loaded = self.load(app, &config).map_err(invalid)?;
+        if self.lacks_model(&loaded.manifest)? {
+            return Err(not_ready("它要用模型，请先添加一个模型"));
+        }
+        // 画不出来就没有看过
+        self.app_view(app, true)?;
+        let Ok(_guard) = self.locks.acquire(&loaded.actor_id(), self.new_chain()) else {
+            return Err(not_ready("应用正忙"));
+        };
+        // 画界面、等它忙完要一会儿，期间可能又变了
+        let (review, _) = looked(self)?;
+        let mut body = Self::start_body(&loaded, RunKind::Enable);
+        body["agreed"] = json!({"permissions": review.permissions, "risks": review.risks});
+        let start = NewRecord::new(RecordType::RunStart, body).parent(parent);
+        let now = self.now();
+        // 换上和记账是一件事：中途退出，要么都有，要么都没有
+        let run = self.activate(app, &loaded, Some(&seen_now), |tx| {
+            let id = append(tx, now, start)?;
+            append(tx, now, end_record(id, &Ok(Value::Null), String::new()))?;
+            self.fault_point("enabling");
+            Ok(id)
+        })?;
+        self.fault_point("enabled");
+        let run_id = run.ok_or(err(
+            CommandErrorCode::Stale,
+            "启用之前它被停用，或又换了版本、改了设置，没有启用，请重新看",
+        ))?;
+        Ok(ExecutionResult {
+            run_id,
+            done: vec![],
+            skipped: vec![],
+            removed_dirs: vec![],
+            enabled: true,
+        })
+    }
+
     fn preview_app(&self, app: &str, parent: i64) -> CommandResult<Plan> {
+        if self.permissions(app)?.0.one_step.is_some() && self.known(app)?.pending.is_some() {
+            return Err(together());
+        }
         let (loaded, enables) = self.ready(app)?;
         self.check_providers(app, loaded.manifest.provides.keys())?;
         if let Some(r) = self.wrote_too_much(app)? {
@@ -997,6 +1100,7 @@ impl Core {
         // 在看应用状态之前记下，执行中途停用就不再继续
         let stops = self.stops(&plan.app);
         let (loaded, enables) = self.ready(&plan.app)?;
+        let package = self.package_hash(&plan.app, plan.config.version)?;
         if loaded.config != plan.config || enables != plan.enables {
             return Err(err(
                 CommandErrorCode::Stale,
@@ -1048,10 +1152,13 @@ impl Core {
         self.end_run(run_id, &Ok(Value::Null), String::new())?;
         self.store
             .tx(|tx| tx.execute("UPDATE plans SET status = 'done' WHERE id = ?1", [id]))?;
-        if enables {
-            self.activate(&plan.app, &loaded, Some(stops))?;
-        }
-        result.enabled = self.is_enabled(&plan.app);
+        // 执行时又停用、换了版本、改了设置的，新的没有启用
+        result.enabled = if enables {
+            let seen = Seen { stops, package };
+            (self.activate(&plan.app, &loaded, Some(&seen), |_| Ok(()))?).is_some()
+        } else {
+            self.is_enabled(&plan.app)
+        };
         Ok(result)
     }
 
@@ -1077,11 +1184,22 @@ impl Core {
         self.execute_item(run_id, &app, item, stops)
     }
 
-    /// 待启用的配置成为正在用的。`stops`：和记下的不同说明期间被停用过，就不启用。
-    fn activate(&self, app: &str, loaded: &LoadedApp, stops: Option<u64>) -> CommandResult<()> {
-        self.update_app(app, |tx, a| {
-            if stops.is_some_and(|s| s != self.stops(app)) {
-                return Ok(());
+    /// 待启用的配置成为正在用的，在同一个事务里做 `then`。
+    /// `seen`：和用户看过的不同就不启用，返回 None。
+    fn activate<T>(
+        &self,
+        app: &str,
+        loaded: &LoadedApp,
+        seen: Option<&Seen>,
+        then: impl FnOnce(&Transaction) -> DbResult<T>,
+    ) -> CommandResult<Option<T>> {
+        Ok(self.update_app(app, |tx, a| {
+            if let Some(seen) = seen
+                && (seen.stops != self.stops(app)
+                    || a.pending.as_ref().map(|p| &p.config) != Some(&loaded.config)
+                    || seen.package != package_hash(tx, app, loaded.config.version)?)
+            {
+                return Ok(None);
             }
             let was_running = a.enabled && a.paused.is_none();
             a.active = Some(loaded.config.clone());
@@ -1095,9 +1213,9 @@ impl Core {
                 "INSERT OR IGNORE INTO used_versions(app, version) VALUES(?1, ?2)",
                 params![app, loaded.config.version],
             )?;
-            self.reset_timers(tx, app, &loaded.manifest.triggers, was_running)
-        })?;
-        Ok(())
+            self.reset_timers(tx, app, &loaded.manifest.triggers, was_running)?;
+            then(tx).map(Some)
+        })?)
     }
 
     fn discard(&self, app: &str, version: Option<u32>) -> CommandResult<()> {
@@ -1320,7 +1438,7 @@ impl Core {
     fn enable(&self, app: &str) -> CommandResult<()> {
         let a = self.known(app)?;
         let Some(config) = &a.active else {
-            return Err(not_ready("还没有启用过：先确认权限、预演，再确认计划"));
+            return Err(not_ready("还没有启用过：先走完启用前的步骤"));
         };
         if a.enabled && a.paused.is_none() {
             return Ok(());
@@ -1612,8 +1730,14 @@ impl Core {
                 let planned = planned
                     .and_then(|t| serde_json::from_str::<Plan>(&t).ok())
                     .is_some_and(|x| x.config == p.config);
+                let one_step = manifest(Some(&p.config)).filter(|_| r.one_step.is_some());
                 Some(if !r.missing_settings.is_empty() {
                     NextStep::FillSettings
+                } else if let Some(m) = one_step {
+                    match self.lacks_model(&m)? {
+                        true => NextStep::AddModel,
+                        false => NextStep::AgreeAndEnable,
+                    }
                 } else if r.needs_confirmation {
                     NextStep::ConfirmPermissions
                 } else if planned {
@@ -1706,7 +1830,8 @@ impl Core {
         })?;
         if used && !review.needs_confirmation && review.missing_settings.is_empty() && a.enabled {
             let loaded = self.load(app, &config).map_err(invalid)?;
-            return self.activate(app, &loaded, None);
+            self.activate(app, &loaded, None, |_| Ok(()))?;
+            return Ok(());
         }
         self.update_app(app, |_, a| {
             a.pending = Some(Pending {
@@ -1779,6 +1904,18 @@ impl Core {
         }
         Ok(out)
     }
+}
+
+/// 用户看过、同意启用时记下的；之后变了就不启用。
+struct Seen {
+    /// 被停用过几次
+    stops: u64,
+    /// 应用包
+    package: Option<String>,
+}
+
+fn together() -> CommandError {
+    not_ready("这个应用只有界面，不用分步确认和预演：权限和打开时的样子一起看，看过后一步启用")
 }
 
 fn missing(settings: &[String]) -> CommandError {

@@ -208,7 +208,7 @@ function result(w, review, made) {
         c.after && [h("p", {}, "现在"), example(c.after)]))),
     !w.erased && changesFrom(w),
     h("p", { class: "buttons" }, h("a", { class: "button primary", href: `#/app/${encodeURIComponent(r.app)}` },
-      "去看权限和计划")),
+      current && review.one_step ? "去看权限和界面" : "去看权限和计划")),
     h("p", { class: "hint" }, "还没有启用。不是你想要的？",
       h("a", { href: `#/wish?app=${encodeURIComponent(r.app)}` }, "让模型接着改")),
     !w.erased && h("h3", {}, "它在这些情况下试过"),

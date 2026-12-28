@@ -7,6 +7,7 @@
 4. `docs/design.md`：第一版设计草稿（用户尚未逐条确认）
 5. `docs/capabilities.md`：具体的 actor、能力和事件类型
 6. `docs/status.md`：还没实现的部分；`docs/decisions.md`：代用户做的决定
+7. 做能力的约定、按需装的应用、权限开关时：`docs/capability-contracts.md`（设计，还没实现；用户同意先按它试试）
 
 ## 现状（2026-12-27）
 

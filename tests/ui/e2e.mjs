@@ -692,13 +692,19 @@ async function sample(id, name, picture) {
   await go("#/apps");
   await page.waitForSelector(`button[aria-label="安装${name}"]`);
   await page.click(`button[aria-label="安装${name}"]`);
-  await see("同意这些权限", 60000);
-  await click("同意这些权限");
-  await click("开始预演");
-  await see("打开时的样子");
+  await see("打开时的样子", 60000);
+  const [first, second] = await page.evaluate(async () => {
+    const b = [...document.querySelectorAll(".steps button")].find((e) => e.innerText === "同意并启用");
+    const under = (sel) => !!(document.querySelector(sel).compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const first = { off: b.disabled, last: under(".abilities") && under(".app-ui") };
+    b.click();
+    return [first, b.isConnected && b.disabled];
+  });
+  assert.deepEqual([first, second], [{ off: true, last: true }, true], "刚出现时点不了，在权限和界面之后");
+  assert.ok((await text()).includes("允许它做的") && !(await text()).includes("开始预演"));
   assert.ok(await page.$$eval(".app-ui :is(button, input, select)", (all) => all.length > 0 && all.every((e) => e.disabled)), "启用前不能点");
   if (picture) await shot(picture, { only: ["", "-手机"] });
-  await click("启用");
+  await click("同意并启用");
   await see("应用已启用");
   await click("打开它");
   await until("打开了", () => page.url().endsWith(`#/open/${id}`));
@@ -708,7 +714,7 @@ async function sample(id, name, picture) {
 const lines = () => page.$$eval(".app-ui .ui-list li", (all) => all.map((e) => e.innerText));
 
 async function appUi() {
-  await sample("todo", "待办", "界面-预演");
+  await sample("todo", "待办", "界面-启用前");
   await see("没有要做的事");
   // 只用键盘连着加几件：焦点一直在输入框里
   await page.focus(".app-ui input[name=title]");
@@ -795,9 +801,7 @@ async function appUi() {
   // 想冒充系统的
   await host.panel();
   await go("#/app/panel");
-  await click("同意这些权限");
-  await click("开始预演");
-  await click("启用");
+  await click("同意并启用");
   await click("打开它");
   await page.waitForSelector(".app-ui");
   const inside = await page.$eval(".app-ui", (e) => e.innerText);
@@ -815,6 +819,14 @@ async function appUi() {
   await click("画一个死循环", ".app-ui");
   await see("它的界面现在画不出来", 30000);
   await shot("界面-画不出来", { only: ["", "-手机"] });
+  // 新版本也画不出来：不能启用
+  await host.panel(2);
+  await go("#/app/panel");
+  await see("权限和正在用的版本一样", 30000);
+  await see("它的界面现在画不出来");
+  assert.deepEqual(await page.$$eval(".steps button", (all) => all.map((e) => e.innerText)), ["让模型修", "放弃这个版本"]);
+  await shot("启用-画不出来", { only: ["", "-手机"] });
+  await cli("discard", "panel");
   await go("#/open/todo");
   await see("还有 3 件");
   // 在同一个位置接着勾：勾完的移走，下一件移上来，每一下都算
@@ -832,10 +844,10 @@ const told = () => page.$eval(".ui-result", (e) => e.innerText.replace(/\s+/g, "
 const tells = (t, ms) => until(`结果里有“${t}”`, async () => (await told()).includes(t), ms);
 const items = () => page.$$eval(".app-ui .ui-list li:has(button)", (all) => all.map((e) => e.innerText.split("\n")[0]));
 
-/** 确认、预演、启用装好的版本；升级时权限没变就不用再确认。 */
+/** 走完启用前的各步；升级时权限没变就不用再确认。 */
 async function enable(p, id) {
   await p.evaluate((id) => { location.hash = `#/app/${id}`; }, id);
-  const steps = ["同意这些权限", "开始预演", "启用"];
+  const steps = ["同意这些权限", "开始预演", "启用", "同意并启用"];
   for (let i = 0; i < 300; i++) {
     if ((await text(p)).includes("应用已启用")) return;
     await p.evaluate((steps) => {

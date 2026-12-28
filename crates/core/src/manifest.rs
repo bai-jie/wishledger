@@ -401,6 +401,12 @@ pub fn valid_folder(s: &str) -> bool {
 }
 
 impl Manifest {
+    /// 只有界面：不会自己运行，也不供别的应用请求，没有什么可预演的。
+    /// 看过权限和打开时的样子后一步启用，不用分别确认权限、预演、确认计划。
+    pub fn one_step(&self) -> bool {
+        self.ui.is_some() && self.triggers.is_empty() && self.provides.is_empty()
+    }
+
     pub fn actors(&self) -> Vec<String> {
         let mut v: Vec<_> = self
             .triggers

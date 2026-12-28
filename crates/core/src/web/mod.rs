@@ -199,6 +199,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | ConfirmPermissions { .. }
         | Preview { .. }
         | ConfirmPlan { .. }
+        | AgreeAndEnable { .. }
         | DiscardPending { .. }
         | Settings { .. }
         | SetSettings { .. }

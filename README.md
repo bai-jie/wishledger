@@ -53,7 +53,7 @@ wl settings page-watch url=https://example.com/ "from=Example Domain"
 wl next page-watch               # 接着确认、预演、启用
 wl trigger page-watch            # 手动触发一次
 
-wl install apps/todo             # 有自己的界面的应用：启用后在网页界面的“应用”里打开
+wl install apps/todo             # 只有界面的应用：看过权限和界面，一步启用；之后在网页界面里打开
 wl view todo                     # 命令行里只能看界面的内容（JSON）
 
 wl serve                         # 常驻：定时只在它运行时生效；通知打印在这里

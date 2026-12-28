@@ -1346,6 +1346,12 @@ fn shapes() -> Vec<Shape> {
             &["/app_id", "/app_name", "/app_version", "/kind", "/depth"],
         ),
         shape(
+            RunStart,
+            json!({"app_id": "aa", "app_name": "甲", "app_version": 1, "kind": "enable", "depth": 0, "agreed": {}}),
+            &["/agreed/permissions", "/agreed/risks"],
+            &["/app_id", "/app_name", "/app_version", "/kind", "/depth"],
+        ),
+        shape(
             RunEnd,
             json!({"status": "succeeded", "stopped_by": "input"}),
             &["/input_error", "/logs"],
@@ -1661,6 +1667,11 @@ fn every_record_keeps_what_it_must_at_any_size() {
     for r in all_records() {
         if let Some((i, how, body)) = want.get(&r.id) {
             assert_eq!(&store.resolve(&r, "").unwrap(), body, "{i} {how}");
+            // 用户同意了什么，总是留在记录里，不会被清理
+            if body["kind"] == "enable" {
+                assert!(r.refs.is_empty(), "{i} {how}");
+                continue;
+            }
             // 每一块都不超过上限时，加上别的字段可以稍大一点
             assert!(r.body.to_string().len() < 5000, "{i} {how}：没有分开存");
             let big = how[..4].parse::<usize>().unwrap() > 4096 && how.contains(" 0 ");
