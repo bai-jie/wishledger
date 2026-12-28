@@ -453,6 +453,7 @@ async function flow() {
 
   step("规则：移动文件先问我");
   await go("#/rules");
+  await page.waitForSelector("select[name=capability]");
   await page.select("select[name=capability]", "fs.move");
   await page.select("select[name=outcome]", "user");
   await click("添加规则", "form");
@@ -611,6 +612,7 @@ async function flow() {
 
   step("删除历史要再确认");
   await go("#/settings");
+  await page.waitForSelector("select[name=days]");
   await page.select("select[name=days]", "0");
   await click("删除…");
   await until("对话框", () => page.$("dialog[open]"));
@@ -787,14 +789,15 @@ async function enable(p, id) {
 }
 
 async function trickyUi() {
+  const titled = () => until("标题写明是应用", async () => /^应用\s+系统设置\s+tricky$/.test(await page.$eval("h1", (e) => e.innerText)));
   // 字段名和表单自己的方法重名，照样画得出来、交得上去
   await host.tricky(1);
   await go("#/app/tricky");
-  assert.match(await page.$eval("h1", (e) => e.innerText), /^应用\s+系统设置\s+tricky$/);
+  await titled();
   await enable(page, "tricky");
   await click("打开它");
   await page.waitForSelector(".app-ui input[name=append]");
-  assert.match(await page.$eval("h1", (e) => e.innerText), /^应用\s+系统设置\s+tricky$/);
+  await titled();
   assert.ok((await page.title()).includes("应用“系统设置”"));
   await shot("界面-应用名", { only: ["", "-手机"] });
   await click("交", ".app-ui");
@@ -1082,6 +1085,7 @@ async function resources() {
 
   // 共用的：只给一个用途改；再改全部
   await go("#/resources");
+  await page.waitForSelector(`a[aria-label="改给想法分类用的模型和参数"]`);
   await page.click(`a[aria-label="改给想法分类用的模型和参数"]`);
   await see("改了会一起变");
   assert.equal(await page.$eval("select[name=scope]", (e) => e.value), "app:asker/sort");
@@ -1476,6 +1480,7 @@ async function explaining() {
   await shot("解释-带到许愿", { only: ["", "-手机"] });
   assert.equal(JSON.parse(await cli("--json", "wishes")).data.length, 0);
   await go("#/wish");
+  await page.waitForSelector("textarea[name=wish]");
   assert.equal(await page.$eval("textarea[name=wish]", (e) => e.value), "");
 
   await go("#/explain/tidy-downloads");
