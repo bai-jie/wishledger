@@ -902,6 +902,53 @@ fn programs_in_the_workdir_are_not_trusted() {
     }
 }
 
+/// 内容：保留时间，只删内容时先说明、不加 `--yes` 不删，没写范围不当成全部。
+#[test]
+fn contents_are_kept_and_deleted_as_told() {
+    let e = Env::new();
+    e.old_file("机密照片.jpg");
+    e.ok(&["install", &sample("tidy-downloads")]);
+    e.ok(&["permissions", "tidy-downloads", "--confirm"]);
+    let plan = e.json(&["preview", "tidy-downloads"])["id"].to_string();
+    e.ok(&["confirm", &plan]);
+    let left = |e: &Env| e.ok(&["export", "--contents"]).contains("机密照片");
+    assert!(left(&e));
+    for wrong in [
+        &["contents", "delete"][..],
+        &["contents", "delete", "--yes"],
+        &["contents", "delete", "--run", "1", "--all"],
+    ] {
+        e.err(wrong);
+    }
+    let all = [
+        "contents",
+        "delete",
+        "--app",
+        "tidy-downloads",
+        "--days",
+        "0",
+    ];
+    let out = e.ok(&all);
+    assert!(
+        out.contains("会删除") && out.contains("1 项操作现在还能撤销"),
+        "{out}"
+    );
+    assert!(left(&e), "没有确认就不能删");
+    let out = e.ok(&[&all[..], &["--yes"]].concat());
+    assert!(out.contains("删除了 2 次运行"), "{out}");
+    assert!(!left(&e));
+    assert!(e.ok(&["timeline"]).contains("内容已由你删除"));
+
+    let out = e.ok(&["contents", "keep", "--days", "never"]);
+    assert!(out.contains("总量超过 200 MB 时仍会清理"), "{out}");
+    let out = e.ok(&["contents", "keep", "--max-mb", "unlimited"]);
+    assert!(out.contains("永不自动清理，总量不限"), "{out}");
+    let out = e.ok(&["contents", "record", "on", "--app", "tidy-downloads"]);
+    assert!(out.contains("好了"), "{out}");
+    assert!(e.ok(&["apps"]).contains("会记录它发给模型的完整内容"));
+    e.err(&["contents", "record", "on"]);
+}
+
 /// 自己就在工作目录里（用刚编译的 wishledger 开发本项目时正是这样）：agent 能换掉它，
 /// 用户下次运行就在沙箱外执行 agent 的程序，所以拒绝并说明怎么做。
 #[cfg(target_os = "linux")]

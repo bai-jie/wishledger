@@ -157,7 +157,29 @@ pub struct Basis {
     pub kind: BasisKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule_id: Option<i64>,
+    /// 哪条规则（连同用户写的说明）或哪种原因。删除内容后仍然留着，不能带具体的路径、网址等
     pub text: String,
+    /// 具体是什么，如超出范围的路径；删除内容时去掉
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl Basis {
+    /// 给人看的一句话。
+    pub fn shown(&self) -> String {
+        match &self.detail {
+            Some(d) => format!("{}：{d}", self.text),
+            None => self.text.clone(),
+        }
+    }
+
+    /// 账本里的依据给人看的样子。用户写的说明很长时另外存放，清理或删除后只剩规则编号。
+    pub fn shown_of(v: &Value) -> Option<String> {
+        if let Ok(b) = serde_json::from_value::<Self>(v.clone()) {
+            return Some(b.shown());
+        }
+        v["rule_id"].as_i64().map(|id| format!("规则 {id}"))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -216,9 +238,14 @@ impl Decision {
                 kind,
                 rule_id,
                 text: text.into(),
+                detail: None,
             },
             asked: vec![],
         }
+    }
+    fn detail(mut self, detail: &str) -> Self {
+        self.basis.detail = Some(detail.into());
+        self
     }
 }
 
@@ -295,7 +322,7 @@ impl Approver<'_> {
         if let Some(Resource::Secret(id)) =
             (secrets.iter()).find(|r| secret_scope.is_none_or(|s| !self.in_scope(s, r)))
         {
-            return deny(format!("设置里没有选密钥 {id}"));
+            return deny("设置里没有选这个密钥".into()).detail(id);
         }
         let Some(scope) = q.permissions.get(key) else {
             return deny(format!("清单里没有 {key} 权限"));
@@ -307,7 +334,7 @@ impl Approver<'_> {
         match resources.iter().find(|r| !self.in_scope(scope, r)) {
             Some(
                 Resource::Path(r) | Resource::Domain(r) | Resource::Event(r) | Resource::Secret(r),
-            ) => deny(format!("{r} 超出清单的 {key} 权限")),
+            ) => deny(format!("超出清单的 {key} 权限")).detail(r),
             None if resources.is_empty() => deny("不清楚涉及什么资源".into()),
             None => allow(format!("清单的 {key} 权限")),
         }
@@ -353,6 +380,7 @@ impl Approver<'_> {
             text: format!("规则 {} {}", rule.id, rule.spec.note)
                 .trim_end()
                 .into(),
+            detail: None,
         };
         let mut ask: Option<Verdict> = None;
         let mut allow = None;
@@ -418,6 +446,7 @@ impl Approver<'_> {
                     kind: BasisKind::Default,
                     rule_id: None,
                     text: "默认规则：执行命令要询问用户".into(),
+                    detail: None,
                 },
                 note: String::new(),
             },

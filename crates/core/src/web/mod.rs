@@ -124,6 +124,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/timeline.js" => js(file!("timeline.js")),
         "/approvals.js" => js(file!("approvals.js")),
         "/rules.js" => js(file!("rules.js")),
+        "/contents.js" => js(file!("contents.js")),
         "/resources.js" => js(file!("resources.js")),
         "/settings.js" => js(file!("settings.js")),
         "/characters.js" => js(&CHARACTERS),
@@ -229,6 +230,12 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Rollback { .. }
         | Problems {}
         | Records { .. }
+        | Storage {}
+        | SetContentRetention { .. }
+        | SetRecordInput { .. }
+        | WishCalls { .. }
+        | CheckDeleteContents { .. }
+        | DeleteContents { .. }
         | DeleteHistory { .. } => Ok(()),
         SetLlmConfig { what, config } => match config {
             Some(c) if !is_default_but_model(*what, c) => Err(invalid(

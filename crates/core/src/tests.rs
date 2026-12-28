@@ -26,6 +26,10 @@ use crate::{
     timeline::{EntryKind, Flag, OperationStatus, RunDetail},
 };
 
+/// 记录发给模型的内容、内容保留多久、删除内容。
+mod contents;
+/// 删除内容之后，哪里都找不到原文。
+mod erasure;
 /// 外部审查发现的问题的回归测试。
 mod hardening;
 /// 模型服务、模型配置和 `llm.ask`。

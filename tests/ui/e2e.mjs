@@ -228,6 +228,9 @@ async function flow() {
   step("许愿：告知、提问、回答、结果");
   await host.wish_command();
   await go("#/wish");
+  await click("记录");
+  await page.click("input[name=record-input]");
+  await see("打开了，从下一次开始记");
   await type("textarea[name=wish]", "提醒我喝水\n<b>粗体</b>");
   await shot("许愿");
   await click("许愿", "form");
@@ -249,6 +252,12 @@ async function flow() {
   await click("看代码、清单和例子");
   await see("await notify");
   await shot("许愿结果");
+  await click("写了 2 次", undefined, false);
+  await click("看每次发出去的和模型写的");
+  await click("发出去的内容", "ol li:first-child");
+  await shot("许愿-发出去的", { only: ["", "-手机"] });
+  await click("全部显示", "ol li:first-child", false);
+  await see("用户：提醒我喝水");
   await click("去看权限和计划");
   await click("同意这些权限");
   await click("开始预演");
@@ -278,7 +287,13 @@ async function flow() {
   await see("LLM 正在写");
   await click("取消");
   await see("已取消");
+  await click("删除这次许愿的内容…");
+  await click("删除内容", "dialog");
+  await see("内容已由你删除");
+  await unseen("慢慢来");
+  assert.equal(await page.$("textarea[name=reply]"), null);
   await go("#/wish");
+  await see("内容已由你删除");
   await shot("许愿列表", { only: ["", "-手机"] });
 
   step("规则：移动文件先问我");
@@ -411,6 +426,34 @@ async function flow() {
   expectErrors = false;
   await shot("我的应用");
 
+  step("内容保留多久、批量删除内容");
+  await go("#/settings");
+  await see("单独存放");
+  await page.select("select[name=content-days]", "");
+  await see("仍会从最旧的开始清理");
+  await shot("设置", { only: ["", "-手机", "-深色"] });
+  await page.select("select[name=content-max]", "");
+  await see("会一直留着");
+  await click("保存", "#main section:last-child");
+  await until("存下了", async () => (await cli("contents")).includes("永不自动清理，总量不限"));
+  await until("重画了", () => page.$("select[name=content-max] option[selected][value='']"));
+  await page.select("select[name=content-days]", "7");
+  await click("保存", "#main section:last-child");
+  await until("对话框", () => page.$("dialog[open]"));
+  await click("保存并清理", "dialog");
+  await until("存下了", async () => (await cli("contents")).includes("7 天后自动清理，总量不限"));
+  await page.select("select[name=erase-app]", "evil");
+  await page.select("select[name=erase-days]", "0");
+  await click("删除内容…");
+  await until("对话框", () => page.$("dialog[open]"));
+  await shot("批量删除内容", { only: ["", "-手机"] });
+  if (await page.$("dialog input[type=checkbox]")) await page.click("dialog input[type=checkbox]");
+  await click("删除内容", "dialog");
+  await see("的内容，约");
+  await go("#/timeline?app=evil");
+  await see("内容已删除");
+  await shot("时间线-内容已删除", { only: ["", "-手机"] });
+
   step("删除历史要再确认");
   await go("#/settings");
   await page.select("select[name=days]", "0");
@@ -519,6 +562,8 @@ async function resources() {
   await see("约 0.012 美元");
   const all = await cli("export", "--contents");
   assert.ok(!all.includes(KEY) && !all.includes("sk-wrong"), "账本里不能有密钥");
+
+  await modelInput();
 
   // 共用的：只给一个用途改；再改全部
   await go("#/resources");
@@ -631,6 +676,39 @@ async function resources() {
   await click("换掉", "dialog");
   await unseen("值不见了");
   await remove(secret.title);
+}
+
+/** 默认不记发给模型的；打开后看得到，再删掉。 */
+async function modelInput() {
+  await go("#/app/asker");
+  await click("运行一次");
+  await see("没有记录发给模型的内容");
+  await see("我是 fake/quick，强度 low");
+  await go("#/app/asker");
+  await see("平时只记大小，不记内容");
+  await page.click("input[name=record-input]");
+  await see("打开了，从下一次开始记");
+  await shot("应用-记录输入", { only: ["", "-手机"] });
+  await click("运行一次");
+  await see("发给模型的内容");
+  await see("买牛奶");
+  await shot("时间线-问模型");
+  await click("只删除这一项的内容…", ".operations li:first-child");
+  await until("对话框", () => page.$("dialog[open]"));
+  assert.ok((await page.$eval("dialog", (e) => e.innerText)).includes("会删除 1 个请求"));
+  await shot("删除一项的内容", { only: ["", "-手机"] });
+  await click("删除内容", "dialog");
+  await see("内容已由你删除");
+  await see("买牛奶"); // 另一个请求的还在
+  await click("删除这次运行的内容…");
+  await click("删除内容", "dialog");
+  await see("发生过什么、结果和花费的记录还在");
+  await unseen("买牛奶");
+  await see("美元");
+  await shot("内容已删除", { only: ["", "-手机", "-深色"] });
+  const run = new URLSearchParams(page.url().split("?")[1]).get("run");
+  const records = (await cli("export", "--contents")).trim().split("\n").filter((l) => JSON.parse(l).run_id === Number(run));
+  assert.ok(records.length > 3 && !records.join().includes("买牛奶"));
 }
 
 async function keyboard(t) {

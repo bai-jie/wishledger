@@ -199,7 +199,8 @@ impl System {
             }
             _ => {}
         }
-        let id = c.append(NewRecord::new(RecordType::Command, body))?;
+        let running = RunningCommand::start(c, body)?;
+        let id = running.id;
         let r = self.perform(command, id);
         let body = match &r {
             Ok(_) => json!({"status": "succeeded"}),
@@ -457,14 +458,57 @@ impl System {
                 }
                 Response::Records(v)
             }
-            Command::DeleteHistory { before } => Response::HistoryDeleted {
-                records: c.store.delete_history(c.now(), before, parent)?,
-            },
+            Command::Storage {} => Response::Storage(c.storage()?),
+            Command::SetContentRetention { days, max_mb } => {
+                Response::Storage(c.set_retention(days, max_mb)?)
+            }
+            Command::SetRecordInput { app, on } => {
+                if let Some(a) = &app {
+                    c.known(a)?;
+                }
+                c.set_records_input(app.as_deref(), on)?;
+                Response::Done
+            }
+            Command::WishCalls { wish } => Response::WishCalls(c.wish_calls(wish)?),
+            Command::CheckDeleteContents { what } => {
+                Response::ContentsToDelete(c.check_delete_contents(&what)?)
+            }
+            Command::DeleteContents { what } => {
+                Response::ContentsDeleted(c.delete_contents(&what, parent)?)
+            }
+            Command::DeleteHistory { before } => {
+                let records = c.store.delete_history(c.now(), before, parent)?;
+                c.store.checkpoint()?;
+                Response::HistoryDeleted { records }
+            }
             Command::Types {} => Response::Types {
                 typescript: codegen::typescript(),
                 json_schema: codegen::json_schema(),
             },
         })
+    }
+}
+
+/// 一条正在执行的用户命令：从写下记录，到写下结果。
+struct RunningCommand<'a> {
+    core: &'a Core,
+    id: i64,
+}
+
+impl<'a> RunningCommand<'a> {
+    fn start(core: &'a Core, body: Value) -> CommandResult<Self> {
+        // 拿着锁写记录：删除内容时不会看到一条还没登记的
+        let mut all = core.commands.lock().unwrap_or_else(|e| e.into_inner());
+        let id = core.append(NewRecord::new(RecordType::Command, body))?;
+        all.insert(id);
+        Ok(Self { core, id })
+    }
+}
+
+impl Drop for RunningCommand<'_> {
+    fn drop(&mut self) {
+        let mut all = self.core.commands.lock().unwrap_or_else(|e| e.into_inner());
+        all.remove(&self.id);
     }
 }
 
@@ -936,6 +980,8 @@ impl Core {
         if a.active.is_none() {
             self.store
                 .tx(|tx| tx.execute("DELETE FROM apps WHERE app = ?1", [app]))?;
+            // 以后装的同名应用要重新打开
+            self.set_records_input(Some(app), false)?;
         } else {
             self.update_app(app, |_, a| {
                 a.pending = None;
@@ -1308,6 +1354,7 @@ impl Core {
         let (name, description) =
             manifest(config).map_or((a.app.clone(), String::new()), |m| (m.name, m.description));
         let triggers = manifest(a.active.as_ref().or(config)).map_or(vec![], |m| m.triggers);
+        let asks_models = manifest(config).is_some_and(|m| !m.llm_uses.is_empty());
         let next_run = match a.enabled && a.paused.is_none() {
             true => self.next_run(&a.app, &triggers)?,
             false => None,
@@ -1360,6 +1407,8 @@ impl Core {
             failures: a.failures,
             last_error: a.last_error,
             next_step,
+            asks_models,
+            records_input: self.records_input(Some(&a.app))?,
             app: a.app,
         })
     }

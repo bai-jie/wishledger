@@ -5,6 +5,7 @@ import {
   action, block, button, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, message, named, u,
 } from "/dom.js";
 import { skipped } from "/apps.js";
+import { deleteContents, ERASED } from "/contents.js";
 import { asked, basis, capability, flags, money, operationStatus, status, tag, time } from "/words.js";
 
 const kinds = { plan: "执行计划", undo: "撤销" };
@@ -90,7 +91,7 @@ function entryRow(e, detail) {
     if (!show || body.hasChildNodes()) return;
     fill(body, h("p", { class: "loading" }, "正在读取…"));
     try {
-      fill(body, runDetail(detail ?? await run("run", { run: e.run_id }), renew, body));
+      fill(body, runDetail(detail ?? await run("run", { run: e.run_id }), renew, body, e.merged));
     } catch (err) {
       fill(body, h("p", { class: "error-text" }, message(err)));
     }
@@ -108,7 +109,8 @@ function entryRow(e, detail) {
     h("span", { class: "entry-tags" }, e.flags.map((f) => tag(flags[f])),
       e.in_progress && tag(["进行中", "new"]),
       e.undone > 0 && tag([e.undoable > 0 ? `已撤销 ${e.undone}` : "已撤销", "off"]),
-      e.undoable > 0 && tag([`可撤销 ${e.undoable}`, "plain"])),
+      e.undoable > 0 && tag([`可撤销 ${e.undoable}`, "plain"]),
+      e.erased && tag(["内容已删除", "off"])),
   ];
   const head = e.run_id
     ? h("button", { type: "button", class: "entry-head", "aria-expanded": "false", "aria-controls": id, onclick: open }, inside(e))
@@ -119,8 +121,8 @@ function entryRow(e, detail) {
   return row;
 }
 
-/** `renew`：撤销之后更新这一行的标记。 */
-function runDetail(d, renew, body) {
+/** `renew`：撤销或删除内容之后更新这一行的标记。`merged`：这一行合并了几次运行。 */
+function runDetail(d, renew, body, merged = 1) {
   const { entry: e, operations: ops } = d;
   const agent = e.kind === "agent";
   const result = h("div", {});
@@ -137,8 +139,15 @@ function runDetail(d, renew, body) {
     renew(fresh.entry);
     fill(body, undone(r, e), runDetail(fresh, renew, body));
   };
+  const erase = (what, title, also) => async () => {
+    if (!(await deleteContents(what, title, also))) return;
+    const fresh = await run("run", { run: e.run_id });
+    renew(fresh.entry);
+    fill(body, runDetail(fresh, renew, body));
+  };
   return h("div", {},
     result,
+    e.erased && h("p", { class: "erased" }, `${ERASED}。发生过什么、结果和花费的记录还在。`),
     h("dl", { class: "facts" },
       fact("由什么引起", d.cause === "用户的命令" ? "你的操作" : u(d.cause)),
       e.app_version && !agent && fact("应用版本", e.app_version),
@@ -148,8 +157,12 @@ function runDetail(d, renew, body) {
     e.undoable > 0 && h("div", { class: "buttons" },
       action(e.undoable > 1 ? `撤销全部 ${e.undoable} 项` : "撤销", undo({ run: e.run_id }, e.undoable), {}, "正在撤销…")),
     ops.length === 0 ? h("p", { class: "hint" }, "没有发出任何请求。")
-      : h("ol", { class: "operations" }, ops.map((o) => operation(o, e, undo))),
-    d.logs && h("details", {}, h("summary", {}, agent ? "agent 说过的话" : "应用的日志"), block(d.logs, { max: 200 })));
+      : h("ol", { class: "operations" }, ops.map((o) => operation(o, e, undo, erase))),
+    d.logs && h("details", {}, h("summary", {}, agent ? "agent 说过的话" : "应用的日志"), block(d.logs, { max: 200 })),
+    !e.erased && !e.in_progress && h("p", { class: "erase" }, action("删除这次运行的内容…",
+      erase({ run: e.run_id }, "删除这次运行的内容？", merged > 1
+        && `这一行合并了 ${merged} 次没有变化的运行，这里只删最近一次的；其余的在“设置”里按应用和时间删。`),
+      { class: "link" }, "正在看有哪些内容…")));
 }
 
 const fact = (name, value) => [h("dt", {}, name), h("dd", {}, value)];
@@ -163,9 +176,17 @@ function undone(r, e) {
       action("停用它", async () => { await run("disable", { app: e.app_id }); }, {}, "正在停用…")));
 }
 
-function operation(o, e, undo) {
+function operation(o, e, undo, erase) {
   const r = o.reply ?? {};
   const state = o.undone_by ? ["已撤销", "off"] : operationStatus[o.status];
+  if (o.erased) {
+    return h("li", {},
+      h("div", { class: "operation-head" }, status(state), h("strong", {}, capability(o.capability)),
+        o.app_id !== e.app_id && u(o.app_id, "id")),
+      h("p", { class: "erased" }, ERASED),
+      h("dl", { class: "facts" }, o.basis && fact("依据", basis(o.basis)),
+        o.asked.map((a) => fact("询问", asked(a))), used(o)));
+  }
   const command = o.capability === "cmd.run" && typeof o.args?.command === "string" && o.args.command;
   return h("li", {},
     h("div", { class: "operation-head" }, status(state), h("strong", {}, capability(o.capability)),
@@ -176,16 +197,41 @@ function operation(o, e, undo) {
       o.basis && fact("依据", basis(o.basis)),
       o.asked.map((a) => fact("询问", asked(a))),
       o.reason && fact("它说的原因", u(o.reason)),
-      o.capability === "llm.ask" && o.reply && fact("花费", r.cost ? money(r.cost) : "不知道"),
       r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
       r.stopped && fact("被中止", u(r.stopped))),
+    question(o),
     changes(r),
     typeof r.diff === "string" && r.diff && h("details", { open: r.diff.length < 4000 }, h("summary", {}, "改动内容"), block(r.diff, { diff: true, max: 200 })),
     [["stdout", "标准输出"], ["stderr", "标准错误"]].map(([k, name]) => typeof r[k] === "string" && r[k]
       && h("details", { open: r[k].length < 1000 }, h("summary", {}, name), block(r[k], { max: 200 }))),
     r.truncated === true && h("p", { class: "hint" }, "输出太长，超过上限的部分没有保存。"),
+    o.purged?.length > 0 && h("p", { class: "hint" }, "内容已按“设置”里选的保留时间清理：", u(o.purged.join("、")), "。"),
     o.omitted?.length > 0 && h("p", { class: "hint" }, "太大，没有显示：", u(o.omitted.join("、")), "。导出的历史里有。"),
-    o.undoable && e.undoable > 1 && action("只撤销这一项", undo({ request: o.request_id }, 1), { class: "link" }, "正在撤销…"));
+    o.undoable && e.undoable > 1 && action("只撤销这一项", undo({ request: o.request_id }, 1), { class: "link" }, "正在撤销…"),
+    !e.in_progress && action("只删除这一项的内容…", erase({ request: o.request_id }, "删除这一项的内容？",
+      "这次运行的日志、应用说的话和别的请求里可能还有同样的内容；要一起删就删除整次运行的。"),
+    { class: "link" }, "正在看有哪些内容…"));
+}
+
+/** 用的模型、词元数和花费。 */
+function used(o) {
+  const r = o.capability === "llm.ask" && o.reply;
+  return r && r.model && [fact("模型", [u(r.model), `，输入 ${r.input_tokens}、输出 ${r.output_tokens} 个词元`]),
+    fact("花费", r.cost ? money(r.cost) : "不知道")];
+}
+
+/** 问模型：发出去的和它的回答。 */
+function question(o) {
+  if (o.capability !== "llm.ask") return null;
+  const text = (name, value, open) => typeof value === "string" && value
+    && h("details", { open }, h("summary", {}, name), block(value, { max: 200 }));
+  const answer = o.reply?.text ?? (o.reply?.json ? JSON.stringify(o.reply.json, null, 2) : "");
+  return h("div", {}, h("dl", { class: "facts" }, used(o)),
+    o.input_recorded
+      ? [text("发给模型的要求", o.args?.instructions, false), text("发给模型的内容", o.args?.content, answer.length < 1000)]
+      : o.input_recorded === false && h("p", { class: "hint" }, "没有记录发给模型的内容。要看的话，在",
+        h("a", { href: `#/app/${encodeURIComponent(o.app_id)}` }, "应用页"), "打开“记录发给模型的完整内容”，之后的就会记。"),
+    text("模型的回答", answer, answer.length < 2000));
 }
 
 function changes(r) {

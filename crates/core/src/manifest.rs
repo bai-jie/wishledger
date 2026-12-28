@@ -269,7 +269,7 @@ pub const SECRET: &str = "secret";
 
 pub type Permissions = BTreeMap<String, Scope>;
 
-fn is_name(s: &str) -> bool {
+pub(crate) fn is_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 64
         && s.starts_with(|c: char| c.is_ascii_lowercase())

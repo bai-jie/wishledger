@@ -1,15 +1,24 @@
 //! 账本和其他持久化数据（SQLite）。记录只追加；大块内容放在 `contents` 表，可以单独清理。
+//! 例外只有用户的两种操作：删除历史（整条记录），和删除内容（`contents.rs`，记录还在，
+//! `body` 里只剩不是内容的部分和 `erased` 标记）。都要先插标志，触发器才放行。
 //! 记录的 `refs` 列记着 `body` 的哪个位置（JSON Pointer）被拿出去了，那里留 null；
 //! 引用不放在 `body` 里，所以应用的数据写成什么样都不会被当成引用。
 
-use std::{collections::BTreeMap, path::Path, sync::Mutex};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::Path,
+    sync::Mutex,
+};
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::types::{ErrorCode, RequestError, RequestResult};
+use crate::{
+    contents::{KEEP, LLM_USED, forget_rest, keeps, waiting_plans},
+    types::{ErrorCode, RequestError, RequestResult},
+};
 
 /// 记录格式的版本，也是整个数据库的（`user_version`）。改了任何一种存下来的格式就加 1；
 /// 目前没有需要保留的旧数据，所以只认这一版，其他的拒绝打开，不写转换。
@@ -45,6 +54,8 @@ pub enum RecordType {
     /// 许愿的一步：发给 LLM、它的输出、检查结果、安装、结束
     Wish,
     ContentPurged,
+    /// 用户删除了一些记录里的内容，记录还在
+    ContentsDeleted,
     HistoryDeleted,
     /// 认不出类型的坏记录，只在读取时出现
     Unreadable,
@@ -83,6 +94,17 @@ pub struct Record {
     pub damaged: Option<String>,
 }
 
+/// 内容被用户删除之后，界面和错误信息里的说法。
+pub const ERASED: &str = "内容已由你删除";
+
+impl Record {
+    /// 内容已由用户删除：`body` 里有 `erased`，写着那条用户命令的编号和删了多少字节。
+    /// `body` 的第一层都是系统写的，应用的数据不会在那里。
+    pub fn erased(&self) -> bool {
+        self.body.get("erased").is_some()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ContentRef {
     pub hash: String,
@@ -97,6 +119,9 @@ pub struct NewRecord {
     pub parent_id: Option<i64>,
     pub request_id: Option<i64>,
     pub body: Value,
+    /// 多小都与记录分开存的位置（JSON Pointer），这样会按时清理。
+    /// 它们是因为用户打开了记录开关才多记的，不算进运行和应用的写入量上限
+    pub apart: &'static [&'static str],
 }
 
 impl NewRecord {
@@ -107,7 +132,12 @@ impl NewRecord {
             parent_id: None,
             request_id: None,
             body,
+            apart: &[],
         }
+    }
+    pub fn apart(mut self, at: &'static [&'static str]) -> Self {
+        self.apart = at;
+        self
     }
     pub fn run(mut self, id: i64) -> Self {
         self.run_id = Some(id);
@@ -143,8 +173,6 @@ CREATE INDEX IF NOT EXISTS records_parent ON records(parent_id);
 CREATE INDEX IF NOT EXISTS records_request ON records(request_id);
 CREATE INDEX IF NOT EXISTS records_type ON records(type, id);
 CREATE TABLE IF NOT EXISTS flags(name TEXT PRIMARY KEY);
-CREATE TRIGGER IF NOT EXISTS records_no_update BEFORE UPDATE ON records
-  BEGIN SELECT RAISE(ABORT, '账本只追加，不能修改'); END;
 CREATE TRIGGER IF NOT EXISTS records_no_delete BEFORE DELETE ON records
   WHEN NOT EXISTS(SELECT 1 FROM flags WHERE name = 'deleting_history')
   BEGIN SELECT RAISE(ABORT, '账本只追加，不能删除'); END;
@@ -182,12 +210,94 @@ CREATE TABLE IF NOT EXISTS app_data(
   app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(app, key));
 "#;
 
+/// 不许改记录。例外是用户删除内容（有标志时）：只能去掉东西，不能新增键、改值，
+/// 必须留下的字段（`KEEP`）也要和原来一样；多出的只有 `erased`。
+fn no_update_trigger() -> String {
+    let path = |p: &str| format!("${}", p.replace('/', "."));
+    let must: Vec<_> = (KEEP.iter())
+        .flat_map(|(kind, at)| at.iter().map(move |p| json!([kind, path(p)])))
+        .collect();
+    let used: Vec<_> = LLM_USED.iter().map(|p| path(p)).collect();
+    let llm = is_llm_request("OLD.request_id");
+    format!(
+        r#"
+CREATE TRIGGER IF NOT EXISTS records_no_update BEFORE UPDATE ON records
+  WHEN NOT (EXISTS(SELECT 1 FROM flags WHERE name = 'deleting_contents')
+    AND NEW.id = OLD.id AND NEW.time = OLD.time AND NEW.type = OLD.type
+    AND NEW.format_version = OLD.format_version AND NEW.run_id IS OLD.run_id
+    AND NEW.parent_id IS OLD.parent_id AND NEW.request_id IS OLD.request_id
+    AND NEW.refs IS NULL AND json_valid(NEW.body)
+    AND json_type(NEW.body, '$.erased.by') IS 'integer'
+    AND json_type(NEW.body, '$.erased.bytes') IS 'integer'
+    AND NOT EXISTS(SELECT 1 FROM json_tree(NEW.body) n
+      WHERE n.fullkey NOT IN ('$', '$.erased', '$.erased.by', '$.erased.bytes') AND NOT EXISTS(
+        SELECT 1 FROM json_tree(CASE WHEN json_valid(OLD.body) THEN OLD.body ELSE '{{}}' END) o
+        WHERE o.fullkey = n.fullkey
+          AND (n.type = 'null' OR o.type = n.type AND o.atom IS n.atom)))
+    AND CASE WHEN json_valid(OLD.body) THEN
+      json_type(OLD.body, '$.erased') IS NULL
+      AND NOT EXISTS(SELECT 1 FROM json_each('{must}') k
+        WHERE json_extract(k.value, '$[0]') = OLD.type
+          AND json_extract(OLD.body, json_extract(k.value, '$[1]'))
+            IS NOT json_extract(NEW.body, json_extract(k.value, '$[1]')))
+      AND (OLD.type <> 'request' OR json_type(OLD.body, '$.bad_args') IS NOT NULL
+        OR json_extract(OLD.body, '$.capability') IS json_extract(NEW.body, '$.capability'))
+      AND (json_type(OLD.body, '$.reply.ok') IS NULL) = (json_type(NEW.body, '$.reply.ok') IS NULL)
+      AND (OLD.type <> 'reply' OR NOT {llm} OR NOT EXISTS(SELECT 1 FROM json_each('{used}') k
+        WHERE json_extract(OLD.body, k.value) IS NOT json_extract(NEW.body, k.value)))
+      ELSE 1 END)
+  BEGIN SELECT RAISE(ABORT, '账本只追加，不能修改'); END;"#,
+        must = json!(must),
+        used = json!(used),
+    )
+}
+
+/// SQL 条件：编号为 `id` 的请求是不是问模型的。
+pub(crate) fn is_llm_request(id: &str) -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM records q WHERE q.id = {id} AND q.type = 'request' AND {} = 'llm.ask')",
+        field("q", "$.capability")
+    )
+}
+
+/// SQL 条件：这条 `records` 是还有应用没处理的事件。
+pub(crate) const WAITING_EVENT: &str = "type = 'event' AND CASE WHEN json_valid(body)
+    THEN json_array_length(body, '$.deliver_to') ELSE 1 END > (
+    SELECT COUNT(*) FROM records c WHERE c.parent_id = records.id
+    AND c.type IN ('run_start', 'skip'))";
+
+/// 还用得着、不能清理的内容（哈希）：没结束的运行和引起它们的事件、
+/// 正在被撤销的运行、还没处理的事件里的。
+fn in_use(tx: &Transaction) -> DbResult<HashSet<String>> {
+    let sql = format!(
+        "WITH RECURSIVE open(id, parent, undoing) AS (
+           SELECT s.id, s.parent_id, {} FROM records s WHERE s.type = 'run_start' AND NOT EXISTS(
+             SELECT 1 FROM records e WHERE e.run_id = s.id AND e.type = 'run_end')),
+         used(id) AS (
+           SELECT id FROM open UNION SELECT undoing FROM open WHERE undoing IS NOT NULL UNION
+           SELECT s.id FROM used JOIN records q ON q.run_id = used.id AND q.type = 'request'
+             JOIN records s ON s.parent_id = q.id AND s.type = 'run_start')
+         SELECT refs FROM records WHERE refs IS NOT NULL AND (
+           run_id IN (SELECT id FROM used) OR id IN (SELECT parent FROM open) OR {WAITING_EVENT})",
+        field("s", "$.undo_of_run")
+    );
+    let mut out = HashSet::new();
+    let mut stmt = tx.prepare_cached(&sql)?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let refs: BTreeMap<String, ContentRef> =
+            serde_json::from_str(&r.get::<_, String>(0)?).unwrap_or_default();
+        out.extend(refs.into_values().map(|c| c.hash));
+    }
+    Ok(out)
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
 }
 
 /// 坏的记录也返回，只是没有内容：一条坏记录不能让整个历史看不了。
-fn from_row(r: &Row) -> DbResult<Record> {
+pub(crate) fn from_row(r: &Row) -> DbResult<Record> {
     let kind: String = r.get(2)?;
     let format_version = r.get(3)?;
     let parse = || -> Result<(RecordType, Value, BTreeMap<String, ContentRef>), String> {
@@ -226,7 +336,8 @@ fn from_row(r: &Row) -> DbResult<Record> {
     })
 }
 
-const COLUMNS: &str = "id, time, type, format_version, run_id, parent_id, request_id, body, refs";
+pub(crate) const COLUMNS: &str =
+    "id, time, type, format_version, run_id, parent_id, request_id, body, refs";
 
 /// SQL 里取记录 `table` 的 `body` 中的一项；坏记录得到 NULL，不会让查询失败。
 pub fn field(table: &str, path: &str) -> String {
@@ -240,33 +351,139 @@ pub fn has_field(table: &str, path: &str) -> String {
     )
 }
 
-/// 超过上限的值拿出来，原处留 null。尽量只拿最里面的那一块，让记录里留下能直接看的部分。
-fn split(v: Value, at: &str, depth: usize, out: &mut Vec<(String, String)>) -> Value {
-    let text = v.to_string();
-    if text.len() <= INLINE_LIMIT && depth > 0 {
+/// `at` 和要留在记录里的位置（`contents::keeps`）的关系：正好是其中一个；在其中一个的上层。
+fn relation(keep: &[&str], at: &str) -> (bool, bool) {
+    let (mut exact, mut above) = (false, false);
+    for k in keep {
+        let (mut want, mut have) = (k.split('/'), at.split('/'));
+        let matches = have
+            .by_ref()
+            .all(|h| want.next().is_some_and(|w| w == "*" || w == h));
+        match want.next() {
+            _ if !matches => {}
+            None => exact = true,
+            Some(_) => above = true,
+        }
+    }
+    (exact, above)
+}
+
+fn escape(key: &str) -> String {
+    key.replace('~', "~0").replace('/', "~1")
+}
+
+/// 一个值里的每一项和它的位置；不是对象、数组就没有。
+fn children<'a>(v: &'a Value, at: &str) -> Vec<(String, &'a Value)> {
+    match v {
+        Value::Object(o) => (o.iter())
+            .map(|(k, v)| (format!("{at}/{}", escape(k)), v))
+            .collect(),
+        Value::Array(a) => (a.iter().enumerate())
+            .map(|(i, v)| (format!("{at}/{i}"), v))
+            .collect(),
+        _ => vec![],
+    }
+}
+
+/// 超过上限的值拿出来，原处留 null。`keep` 里的总是留在记录里：清理、删除内容之后还要看，
+/// 所以它们的上层不会整个拿出来，只拿旁边的内容。
+fn split(
+    v: Value,
+    at: &str,
+    depth: usize,
+    keep: &[&str],
+    out: &mut Vec<(String, String)>,
+) -> Value {
+    let (exact, above) = relation(keep, at);
+    if exact {
         return v;
     }
-    let mut whole = Some(text);
+    if !(depth == 0 || above && (v.is_object() || v.is_array())) {
+        return split_free(v, at, depth, out);
+    }
+    let mut v = match v {
+        Value::Object(o) => (o.into_iter())
+            .map(|(k, v)| {
+                let at = format!("{at}/{}", escape(&k));
+                (k, split(v, &at, depth + 1, keep, out))
+            })
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        Value::Array(a) => (a.into_iter().enumerate())
+            .map(|(i, v)| split(v, &format!("{at}/{i}"), depth + 1, keep, out))
+            .collect(),
+        v => v,
+    };
+    // 每一项都不大，加起来还是大：从最大的内容开始拿
+    while depth > 0 && v.to_string().len() > INLINE_LIMIT {
+        let mut largest = (SMALL, String::new());
+        largest_free(&v, at, keep, &mut largest);
+        let (_, path) = largest;
+        let Some(slot) = v
+            .pointer_mut(&path[at.len().min(path.len())..])
+            .filter(|_| !path.is_empty())
+        else {
+            break;
+        };
+        // 里面已经拿出去的先放回来，一处只拿一次
+        let inside = format!("{path}/");
+        out.retain(|(p, text)| {
+            let back = p.strip_prefix(&path).filter(|_| p.starts_with(&inside));
+            if let Some(slot) = back.and_then(|rest| slot.pointer_mut(rest)) {
+                *slot = serde_json::from_str(text).unwrap_or_default();
+            }
+            back.is_none()
+        });
+        out.push((path, slot.take().to_string()));
+    }
+    v
+}
+
+/// 比这还小的不值得单独存：引用自己也要占地方。
+const SMALL: usize = 100;
+
+fn largest_free(v: &Value, at: &str, keep: &[&str], best: &mut (usize, String)) {
+    for (at, v) in children(v, at) {
+        let (exact, above) = relation(keep, &at);
+        if exact {
+            continue;
+        }
+        if above && (v.is_object() || v.is_array()) {
+            largest_free(v, &at, keep, best);
+            continue;
+        }
+        let size = v.to_string().len();
+        if size > best.0 {
+            *best = (size, at);
+        }
+    }
+}
+
+/// 里面没有必须留的：尽量只拿最里面的那一块，让记录里留下能直接看的部分。
+fn split_free(v: Value, at: &str, depth: usize, out: &mut Vec<(String, String)>) -> Value {
+    let text = v.to_string();
+    if text.len() <= INLINE_LIMIT {
+        return v;
+    }
     if let Value::Object(o) = v
         && depth <= SPLIT_DEPTH
-        && (depth == 0 || (o.len() <= 50 && o.keys().all(|k| k.len() <= 100)))
+        && o.len() <= 50
+        && o.keys().all(|k| k.len() <= 100)
     {
         let before = out.len();
-        let rest: serde_json::Map<String, Value> = o
-            .into_iter()
+        let rest: serde_json::Map<String, Value> = (o.into_iter())
             .map(|(k, v)| {
-                let key = k.replace('~', "~0").replace('/', "~1");
-                let v = split(v, &format!("{at}/{key}"), depth + 1, out);
+                let v = split_free(v, &format!("{at}/{}", escape(&k)), depth + 1, out);
                 (k, v)
             })
             .collect();
         let rest = Value::Object(rest);
-        if depth == 0 || rest.to_string().len() <= INLINE_LIMIT {
+        if rest.to_string().len() <= INLINE_LIMIT {
             return rest;
         }
         out.truncate(before);
     }
-    out.push((at.into(), whole.take().unwrap_or_default()));
+    out.push((at.into(), text));
     Value::Null
 }
 
@@ -290,10 +507,24 @@ pub fn append(tx: &Transaction, time: i64, r: NewRecord) -> DbResult<i64> {
     let app = (r.kind == RecordType::RunStart)
         .then(|| r.body["app_id"].as_str().unwrap_or_default().to_string());
     let mut parts = vec![];
-    let body = split(r.body, "", 0, &mut parts).to_string();
+    let mut body = r.body;
+    for at in r.apart {
+        if let Some(v) = body.pointer_mut(at).filter(|v| !v.is_null()) {
+            parts.push((at.to_string(), v.take().to_string()));
+        }
+    }
+    let free = parts.len();
+    let llm = match (r.kind, request_id) {
+        (RecordType::Reply, Some(q)) => tx
+            .prepare_cached(&format!("SELECT {}", is_llm_request("?1")))?
+            .query_row([q], |r| r.get(0))?,
+        _ => false,
+    };
+    let keep = keeps(&r.kind.name(), &body, llm);
+    let body = split(body, "", 0, &keep, &mut parts).to_string();
     let mut bytes = body.len();
     let mut refs = BTreeMap::new();
-    for (at, text) in parts {
+    for (i, (at, text)) in parts.into_iter().enumerate() {
         let hash = crate::builtin::changes::sha256(text.as_bytes());
         let size = text.len() as u64;
         let known = tx
@@ -304,7 +535,9 @@ pub fn append(tx: &Transaction, time: i64, r: NewRecord) -> DbResult<i64> {
                 "INSERT INTO contents(hash, time, size, data) VALUES(?1, ?2, ?3, ?4)",
             )?
             .execute(params![hash, time, size as i64, text])?;
-            bytes += text.len();
+            if i >= free {
+                bytes += text.len();
+            }
         }
         refs.insert(at, ContentRef { hash, size });
     }
@@ -345,6 +578,8 @@ impl Store {
         // “开始”记录必须先落盘再执行
         conn.pragma_update(None, "synchronous", "FULL")?;
         conn.pragma_update(None, "fullfsync", "ON")?;
+        // 删掉的内容用 0 盖住，不留在文件里
+        conn.pragma_update(None, "secure_delete", "ON")?;
         let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         let used: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'records')",
@@ -361,6 +596,7 @@ impl Store {
         }
         conn.execute_batch("BEGIN IMMEDIATE")?;
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(&no_update_trigger())?;
         conn.execute_batch("COMMIT")?;
         conn.pragma_update(None, "user_version", FORMAT_VERSION)?;
         conn.execute("DELETE FROM flags", [])?;
@@ -395,12 +631,16 @@ impl Store {
         Ok(self.records("id = ?1", [id])?.pop())
     }
 
-    /// `body` 里 `at`（JSON Pointer，空表示全部）那一项的完整内容；已清理的报错。
+    /// `body` 里 `at`（JSON Pointer，空表示全部）那一项的完整内容；已清理或删除的报错。
     pub fn resolve(&self, r: &Record, at: &str) -> RequestResult {
         if let Some(e) = &r.damaged {
             return Err(RequestError::failed(format!("记录已损坏：{e}")));
         }
-        let mut v = r.body.pointer(at).cloned().unwrap_or_default();
+        let v = r.body.pointer(at).cloned();
+        if v.is_none() && r.erased() {
+            return Err(RequestError::new(ErrorCode::NotFound, ERASED));
+        }
+        let mut v = v.unwrap_or_default();
         for (p, c) in &r.refs {
             let Some(rest) = p
                 .strip_prefix(at)
@@ -443,7 +683,7 @@ impl Store {
         })
     }
 
-    /// 清理过期或超出总量的内容，并记账。返回清理的数量。
+    /// 清理过期或超出总量的内容，并记账。返回清理的数量。进行中的运行用到的留着。
     pub fn purge(&self, now: i64, max_age_ms: i64, max_bytes: i64) -> DbResult<usize> {
         self.tx(|tx| {
             let mut stmt =
@@ -456,26 +696,61 @@ impl Store {
                 "DELETE FROM run_bytes WHERE time < ?1",
                 [now - 7 * 86_400_000],
             )?;
-            let mut total = 0;
-            let mut gone = vec![];
+            let used = in_use(tx)?;
+            // 只累计留下来的：一份放不下，不连累比它旧但放得下的
+            let mut total: i64 = (rows.iter())
+                .filter(|(hash, ..)| used.contains(hash))
+                .map(|(.., size)| size)
+                .sum();
+            let (mut gone, mut bytes) = (0, 0);
             for (hash, time, size) in rows {
-                total += size;
-                if time < now - max_age_ms || total > max_bytes {
+                if used.contains(&hash) {
+                    continue;
+                }
+                if time < now.saturating_sub(max_age_ms) || total.saturating_add(size) > max_bytes {
                     tx.execute("DELETE FROM contents WHERE hash = ?1", [&hash])?;
-                    gone.push(hash);
+                    gone += 1;
+                    bytes += size;
+                } else {
+                    total += size;
                 }
             }
-            if !gone.is_empty() {
+            if gone > 0 {
+                // 不记哈希：短的内容可以靠猜核对出来
                 append(
                     tx,
                     now,
                     NewRecord::new(
                         RecordType::ContentPurged,
-                        json!({"note": "内容已清理，用到它们的操作不能再撤销", "hashes": gone}),
+                        json!({"note": "内容已清理，用到它们的操作不能再撤销",
+                            "count": gone, "bytes": bytes}),
                     ),
                 )?;
             }
-            Ok(gone.len())
+            Ok(gone)
+        })
+    }
+
+    /// 把 WAL 里的写回数据库并清空它：删掉的内容在里面还有旧的一份。
+    pub fn checkpoint(&self) -> DbResult<()> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+        if busy != 0 {
+            eprintln!("账本正忙，刚删除的内容稍后才会从磁盘上抹掉");
+        }
+        Ok(())
+    }
+
+    /// 分开存的内容：几份、多少字节；以及整个账本文件的大小。
+    pub fn size(&self) -> DbResult<(u64, u64, u64)> {
+        self.tx(|tx| {
+            tx.query_row(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0),
+                   (SELECT page_count FROM pragma_page_count) * (SELECT page_size FROM pragma_page_size)
+                 FROM contents",
+                [],
+                |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64, r.get::<_, i64>(2)? as u64)),
+            )
         })
     }
 
@@ -496,6 +771,7 @@ impl Store {
                 |r| r.get(0),
             )?;
             let cut = cut.unwrap_or(i64::MAX).min(open.unwrap_or(i64::MAX));
+            let plans = waiting_plans(tx, now)?;
             tx.execute("INSERT INTO flags(name) VALUES('deleting_history')", [])?;
             let n = tx.execute(
                 "DELETE FROM records WHERE id < ?1 AND time < ?2",
@@ -512,6 +788,15 @@ impl Store {
                    SELECT 1 FROM records WHERE instr(refs, contents.hash) > 0)",
                 [],
             )?;
+            // 等着确认的计划留着，其他的跟着它的预演走
+            for (_, p) in plans.iter().filter(|(_, p)| !p.waiting) {
+                tx.execute(
+                    "DELETE FROM plans WHERE id = ?1 AND NOT EXISTS(
+                       SELECT 1 FROM records WHERE id = json_extract(plans.body, '$.run_id'))",
+                    [p.id],
+                )?;
+            }
+            forget_rest(tx)?;
             append(
                 tx,
                 now,
