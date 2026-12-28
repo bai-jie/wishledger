@@ -5,7 +5,7 @@
   --text: var(--look-text, 15px);
   --small: calc(var(--text) * .85); --tiny: calc(var(--text) * .77); --title: calc(var(--text) * 1.04); --number: calc(var(--text) * 1.47); --largest: calc(var(--text) * 2.4);
   --round: var(--look-round, 20px); --round-small: calc(var(--round) * .65);
-  --gap: var(--look-gap, 14px); --row: var(--look-row, 54px); --hour: calc(var(--row) * 1.12);
+  --gap: var(--look-gap, 14px); --row: var(--look-row, calc(var(--text) * 3.6)); --hour: calc(var(--row) * 1.12);
   --card: var(--look-card, var(--surface));
   --card-shadow: var(--look-shadow, 0 0 0 .5px color-mix(in srgb, var(--ink) 9%, transparent), 0 1px 2px #00000008, 0 8px 22px -10px #00000014);
   --fill: color-mix(in srgb, var(--ink) 5%, transparent); --fill-2: color-mix(in srgb, var(--ink) 9%, transparent); --hair: color-mix(in srgb, var(--ink) 9%, transparent);
@@ -39,7 +39,7 @@
 .ui-row > .ui-text:first-child { flex: 1 1 auto; }
 .ui-row > :is(.ui-card, .ui-column, .ui-stat) { flex: 1 1 200px; align-self: stretch; }
 .ui-row > :is(.ui-form, .ui-chart, .ui-table, .ui-group, .ui-calendar) { flex: 1 1 280px; }
-.ui-grid { display: grid; gap: calc(var(--gap) * .8); grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); }
+.ui-grid { display: grid; gap: calc(var(--gap) * .8); grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--text) * 9.3)), 1fr)); }
 .ui-grid.wide { grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: var(--gap); align-items: start; }
 
 /* 卡片：靠底色和很淡的影子分块 */
@@ -112,7 +112,7 @@ button.ui-fold { all: unset; box-sizing: border-box; display: flex; align-items:
 .ui-hit, button.ui-hit { all: unset; box-sizing: border-box; flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: var(--row); padding: 7px 0; }
 button.ui-hit { cursor: pointer; }
 button.ui-hit:disabled { cursor: default; opacity: .6; }
-.ui-hit .says, .ui-row.head .says { flex: 1; min-width: 0; display: grid; gap: 1px; line-height: 1.35; }
+.ui-hit .names, .ui-row.head .names { flex: 1; min-width: 0; display: grid; gap: 1px; line-height: 1.35; }
 .ui-hit .s, .ui-row.head .s { font-size: var(--small); color: var(--muted); }
 .ui-hit .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
 .ui-hit .ui-mini { width: 58px; height: 26px; flex: none; }
@@ -177,7 +177,7 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .ui-chips { display: flex; flex-wrap: wrap; gap: 7px; }
 .ui-chips label { position: relative; cursor: pointer; }
 .app-ui .ui-chips input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
-.ui-chips span { display: block; background: var(--fill-2); }
+.ui-chips span { display: block; background: var(--fill-2); color: var(--ink); }
 .ui-chips input:checked + span { background: var(--ink); color: var(--bg); }
 .ui-chips input:focus-visible + span { outline: 2px solid var(--hue); outline-offset: 2px; }
 .ui-stepper { display: flex; align-items: center; gap: 8px; }
@@ -222,7 +222,7 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .ui-plot .far { visibility: hidden; }
 .ui-plot .on .far { visibility: visible; }
 .ui-plot .area { fill: transparent; }
-.ui-chart summary { cursor: pointer; width: fit-content; }
+.app-ui .ui-chart summary { cursor: pointer; width: fit-content; color: var(--muted); font-weight: 400; }
 .ui-share { display: grid; grid-template-columns: minmax(96px, 128px) minmax(0, 1fr); gap: 18px; align-items: center; }
 .ui-share svg { width: 100%; }
 .ui-share .slice { fill: none; stroke: var(--hue); stroke-width: 13; }
@@ -261,7 +261,7 @@ button.ui-day { cursor: pointer; }
 .ui-schedule .entry::before { content: ""; position: absolute; left: 5px; top: 7px; bottom: 7px; width: 3px; border-radius: 3px; background: var(--hue); }
 .ui-schedule .entry b { font-weight: 550; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ui-schedule .entry small { font-size: calc(var(--text) * .8); display: block; }
-.ui-schedule .now { position: absolute; top: calc(var(--from) * var(--hour)); left: 2.9em; right: 0; height: 2px; background: var(--bad); z-index: 1; }
+.ui-schedule .now { position: absolute; top: calc(var(--from) * var(--hour)); left: 2.9em; right: 0; height: 1.5px; background: var(--bad); opacity: .7; z-index: 1; }
 .ui-schedule .now::before { content: ""; position: absolute; left: -4px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: inherit; }
 
 /* 走动的时间 */
@@ -269,8 +269,9 @@ button.ui-day { cursor: pointer; }
 .ui-timer strong { display: block; font-size: calc(var(--text) * 2.9); font-weight: 550; letter-spacing: -.035em; line-height: 1.1; }
 .ui-timer span { color: var(--muted); }
 .ui-timer.ring { position: relative; width: min(100%, 252px); margin: 10px auto; aspect-ratio: 1; display: grid; place-items: center; padding: 0; }
-.ui-timer.ring > div { padding: 0 34px; }
-.ui-timer.ring strong { font-size: calc(var(--text) * 3.4); }
+.ui-timer.ring > div { padding: 0 22px; }
+.ui-timer.ring strong { font-size: min(var(--text) * 3.4, 15cqi); white-space: nowrap; }
+.app-ui .ui-timer.words strong { white-space: normal; }
 .ui-timer svg { position: absolute; inset: 0; fill: none; stroke-width: 10; stroke-linecap: round; overflow: visible; }
 .ui-timer .track { stroke: var(--fill-2); }
 .ui-timer .run { stroke: var(--hue); transition: stroke-dashoffset 1s linear; }
@@ -280,7 +281,7 @@ button.ui-day { cursor: pointer; }
 
 /* 弹出：在框里面，盖不住系统的外框 */
 .ui-layer { display: grid; pointer-events: auto; z-index: 1; min-width: 0; }
-.ui-dim { grid-area: 1 / 1; background: #00000052; animation: ui-show .2s; }
+.ui-dim { grid-area: 1 / 1; background: #0000003d; animation: ui-show .2s; }
 .ui-sheet {
   grid-area: 1 / 1; align-self: end; justify-self: center; position: sticky; bottom: calc(var(--below, 0px) + 8px); width: min(100% - 16px, 480px); max-height: min(72vh, 620px); overflow: auto; overscroll-behavior: contain;
   margin: 60px 8px 8px; border-radius: calc(var(--round) * 1.2); padding: 14px 16px 18px; display: grid; gap: 14px; align-content: start; background: var(--glass); backdrop-filter: var(--blur); box-shadow: 0 20px 50px -12px #00000066; animation: ui-up .26s cubic-bezier(.2, .9, .3, 1);

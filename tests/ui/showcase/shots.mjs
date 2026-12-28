@@ -2,8 +2,16 @@
 import fs from "node:fs";
 import { NAME, launch } from "/ui/browsers.mjs";
 
-const [base, ...only] = process.argv.slice(2);
+const [base, ...words] = process.argv.slice(2);
+/** 不是编号，是换个样子截：深色，不要动和透明，大字 */
+const LOOKS = ["dark", "simple", "large"];
+const look = new Set(words.filter((w) => LOOKS.includes(w)));
+const only = words.filter((w) => !LOOKS.includes(w));
 const SIZES = { desktop: { width: 1200, height: 860 }, phone: { width: 390, height: 844 } };
+const FEATURES = [
+  look.has("dark") && { name: "prefers-color-scheme", value: "dark" },
+  look.has("simple") && { name: "prefers-reduced-motion", value: "reduce" },
+].filter(Boolean);
 const PAGES = 4;
 
 const groups = await (await fetch(`${base}/showcase/states.json`)).json();
@@ -42,15 +50,25 @@ async function worker() {
     const say = (t) => problems.push(`${s.id}（${size}）：${t}`);
     try {
       await page.setViewport(viewport);
+      if (FEATURES.length) await page.emulateMediaFeatures(FEATURES);
       await page.goto(`${base}/?state=${encodeURIComponent(s.id)}${s.page}`, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(() => window.showcase?.done, { polling: 30, timeout: 15_000 });
       (await page.evaluate(() => window.showcase.problems)).forEach(say);
+      await page.evaluate((simple, large) => {
+        if (simple) document.documentElement.dataset.effects = "simple";
+        if (large) document.documentElement.style.setProperty("--look-text", "20px");
+      }, look.has("simple"), look.has("large"));
       (await page.evaluate(overflow)).forEach((t) => say(`横向溢出：${t}`));
-      // 要整页时把窗口拉高，固定在底部的导航才不会盖在中间；有对话框时只看得到这一屏
-      if (!(await page.$("dialog[open]"))) {
+      // 要整页时把窗口拉高，固定在底部的导航才不会盖在中间；有对话框、应用弹出东西时只看得到这一屏
+      if (!(await page.$("dialog[open], .ui-layer"))) {
         const height = await page.evaluate(() => document.documentElement.scrollHeight);
         if (height > viewport.height) await page.setViewport({ ...viewport, height: Math.min(height, 8000) });
       }
+      // 动画截最后的样子；一直在转的停不到最后，不管它
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
+        for (const a of document.getAnimations()) try { a.finish(); } catch { /* 没有最后 */ }
+        done();
+      }))));
       await page.screenshot({ path: `/out/${size}-${s.id}.png` });
     } catch (e) {
       say(e.message);

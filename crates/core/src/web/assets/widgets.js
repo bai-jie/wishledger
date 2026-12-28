@@ -504,12 +504,12 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
       i.tags?.length > 0 && h("span", { class: "tags" }, i.tags.map(pill))];
     const main = i.title !== undefined && [
       i.icon && tile({ icon: i.icon, color: i.color ?? info.color }),
-      h("span", { class: "says" }, says),
+      h("span", { class: "names" }, says),
       i.mini?.kind === "trend" && i.mini.values.length > 1 && mini(i.mini),
       (i.value || i.value_note) && h("span", { class: "v" }, i.value && note(h("b", {}, i.value), { pulse: true }), i.value_note && h("small", {}, i.value_note))];
     const detail = i.detail?.length > 0;
     const key = local("item");
-    if (detail) lift(key, i.title ?? "更多", () => [i.title !== undefined && h("div", { class: "ui-row head" }, i.icon && tile({ icon: i.icon, color: i.color ?? info.color }), h("span", { class: "says" }, i.subtitle && h("span", { class: "s" }, i.subtitle)), i.value && h("span", { class: "v" }, h("b", {}, i.value))), each(i.detail, `${at}/detail`)]);
+    if (detail) lift(key, i.title ?? "更多", () => [i.title !== undefined && h("div", { class: "ui-row head" }, i.icon && tile({ icon: i.icon, color: i.color ?? info.color }), h("span", { class: "names" }, i.subtitle && h("span", { class: "s" }, i.subtitle)), i.value && h("span", { class: "v" }, h("b", {}, i.value))), each(i.detail, `${at}/detail`)]);
     const act_ = i.action && `b${keyOf(i.action)}`;
     let hit = main && h("div", { class: "ui-hit" }, main);
     if (main && detail) hit = note(el("button", { type: "button", class: "ui-hit", "aria-haspopup": "dialog", onclick: () => open(key) }, main), { spot: key });
