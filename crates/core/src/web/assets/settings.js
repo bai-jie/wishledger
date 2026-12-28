@@ -94,7 +94,7 @@ async function history() {
     const text = days.selectedOptions[0].textContent;
     const before = Date.now() - Number(days.value) * 86_400_000;
     const yes = await confirm({
-      title: `永久删除${text}以前的历史？`.replace("现在（全部）以前的历史", "全部历史"),
+      title: days.value === "0" ? "永久删除全部历史？" : `永久删除${text.replace(/前$/, "以前")}的历史？`,
       body: [h("p", {}, "删除之后："), h("ul", {},
         h("li", {}, "不能恢复，也不能再查到这段时间应用做过什么；"),
         h("li", {}, "那时做过的操作不能再撤销；"),
