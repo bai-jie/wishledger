@@ -19,6 +19,29 @@
     --add: #1c3627; --del: #40241f;
   }
 }
+/* 应用的颜色，名字同 ui/look.rs（有测试）。
+   --hue：图标和图表的线，浅色时也能当白字的底；--hue-soft：图标的浅底；--hue-ink：浅底和卡片上的字，够 4.5:1 */
+.hue-red { --own: #d23c4f; --own-ink: #a3283a; }
+.hue-orange { --own: #c2551a; --own-ink: #99400f; }
+.hue-amber { --own: #946800; --own-ink: #735000; }
+.hue-green { --own: #3a823c; --own-ink: #2a662c; }
+.hue-teal { --own: #0d8066; --own-ink: #0a634f; }
+.hue-blue { --own: #2f6ad9; --own-ink: #2353b0; }
+.hue-indigo { --own: #5a5fd6; --own-ink: #4347b3; }
+.hue-purple { --own: #7c55d6; --own-ink: #6340b8; }
+.hue-pink { --own: #c43d85; --own-ink: #9c2b67; }
+.hue-brown { --own: #8c6040; --own-ink: #6e4a30; }
+.hue-gray { --own: #656d74; --own-ink: #4c545a; }
+[class*="hue-"] {
+  --hue: light-dark(var(--own), color-mix(in srgb, var(--own) 60%, #fff));
+  --hue-soft: light-dark(color-mix(in srgb, var(--own) 12%, #fff), color-mix(in srgb, var(--own) 26%, #17181b));
+  --hue-ink: light-dark(var(--own-ink), color-mix(in srgb, var(--own) 45%, #fff));
+}
+.icon { width: 1.35em; height: 1.35em; flex: none; fill: currentColor; }
+.tile { display: inline-grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; background: var(--hue-soft); color: var(--hue); }
+.tile .icon { width: 56%; height: 56%; }
+.tile.small { width: 26px; height: 26px; border-radius: 8px; }
+.tile.big { width: 52px; height: 52px; border-radius: 16px; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
@@ -277,50 +300,6 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .says { border-left: 3px solid var(--accent); padding-left: 12px; }
 
 /* 应用界面：框里是应用的内容，框外是系统的 */
-.app-ui { border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); }
-.app-ui:focus { outline: none; }
-.app-ui-note { font-size: 12px; color: var(--muted); padding: 6px 20px; border-bottom: 1px solid var(--line); }
-.app-ui-body { padding: 20px; overflow-wrap: anywhere; contain: paint; }
-.ui-column, .ui-card { display: grid; gap: 14px; min-width: 0; }
-.ui-column > *, .ui-card > * { min-width: 0; }
-.ui-card { border: 1px solid var(--line); border-radius: 6px; padding: 16px; align-content: start; }
-.ui-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
-.ui-row > * { min-width: 0; }
-.ui-row > .ui-card, .ui-row > .ui-column { flex: 1 1 220px; align-self: stretch; align-content: start; }
-.ui-row > .ui-form, .ui-row > .ui-chart, .ui-row > .ui-table, .ui-row > .ui-list { flex: 1 1 280px; }
-.ui-text p { min-height: 1.65em; unicode-bidi: isolate; white-space: pre-wrap; }
-.ui-text.title { font-size: 16px; font-weight: 650; }
-.ui-text.strong { font-weight: 650; }
-.ui-text.hint { font-size: 13px; }
-.ui-list { list-style: none; padding: 0; border-top: 1px solid var(--line); }
-.ui-list > li { padding: 10px 0; border-bottom: 1px solid var(--line); }
-.ui-list > li > :first-child { flex: 1 1 0; min-width: min(100%, 8em); }
-.ui-list button { min-height: 30px; padding: 4px 12px; font-size: 13px; }
-.ui-list button.danger { background: none; color: var(--bad); border-color: var(--line-strong); }
-.ui-list button.danger:hover:not(:disabled) { background: var(--bad-soft); filter: none; }
-.ui-empty { color: var(--muted); }
-.ui-check input { width: 18px; height: 18px; flex: none; align-self: center; accent-color: var(--accent); }
-.ui-button button { white-space: normal; }
-.ui-form { max-width: 560px; }
-.ui-table { overflow-x: auto; }
-.ui-table table { border-collapse: collapse; min-width: 50%; font-size: 14px; }
-.ui-table th, .ui-table td { text-align: left; padding: 7px 16px 7px 0; border-bottom: 1px solid var(--line); min-width: 4em; }
-.ui-table th { color: var(--muted); font-weight: 500; font-size: 13px; }
-.ui-table .number { font-variant-numeric: tabular-nums; }
-.ui-chart { margin: 0; display: grid; gap: 4px; }
-.ui-chart figcaption { font-weight: 650; }
-.ui-readout { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
-.ui-plot { min-height: 220px; overflow: hidden; }
-.ui-plot svg { display: block; }
-.ui-plot text { fill: var(--muted); font-size: 12px; }
-.ui-plot .grid { stroke: var(--line); }
-.ui-plot .base { stroke: var(--line-strong); }
-.ui-plot .stroke { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
-.ui-plot .mark { fill: var(--accent); }
-.ui-plot .dot { stroke: var(--surface); stroke-width: 2; }
-.ui-plot .far { visibility: hidden; }
-.ui-plot .mark.on { visibility: visible; stroke: var(--ink); stroke-width: 1.5; }
-.ui-plot .area { fill: transparent; }
 .ui-result:empty { display: none; }
 .ui-result { position: sticky; bottom: 8px; z-index: 2; margin-top: 12px; }
 .ui-told { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 6px; padding: 9px 14px; overflow-wrap: anywhere; }
@@ -381,10 +360,6 @@ dialog .buttons { justify-content: flex-end; }
   button, .button { min-height: 40px; }
   input:not([type=checkbox]), textarea, select { font-size: 16px; }
   .steps, .result { padding: 16px; }
-  .app-ui-body { padding: 14px; }
-  .app-ui-note { padding-inline: 14px; }
-  .ui-list button { min-height: 40px; }
-  .ui-check { min-height: 40px; align-items: center; }
   .stepper { gap: 18px; }
   .entry-head { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; }
   .entry-head .entry { grid-column: 1 / -1; grid-row: 2; }

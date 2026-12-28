@@ -3,6 +3,8 @@
   "version": 1,
   "name": "记账",
   "description": "随手记下花了多少钱，看这个月花在哪里",
+  "icon": "wallet",
+  "color": "orange",
   "ui": { "actor": "main" },
   "permissions": {
     "state": true

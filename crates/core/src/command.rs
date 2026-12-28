@@ -34,7 +34,10 @@ use crate::{
     timeline::{RunDetail, TimelineEntry},
     trial::{Trial, TrialInfo},
     types::Reply,
-    ui::view::{Glance, View},
+    ui::{
+        look::{Color, Icon},
+        view::{Glance, View},
+    },
     uninstall::{AppData, UninstallCheck, UninstalledApp},
     wish::{Wish, WishNotice, fix::FixCheck},
 };
@@ -577,6 +580,9 @@ pub struct AppInfo {
     pub app: String,
     pub name: String,
     pub description: String,
+    /// 清单里选的，没有选就是按 ID 配的
+    pub icon: Icon,
+    pub color: Color,
     pub status: AppStatus,
     pub paused_reason: Option<String>,
     pub active: Option<Config>,
@@ -725,6 +731,8 @@ pub struct AppView {
     pub app: String,
     pub name: String,
     pub version: u32,
+    pub icon: Icon,
+    pub color: Color,
     /// 现在能不能操作
     pub enabled: bool,
     pub view: View,

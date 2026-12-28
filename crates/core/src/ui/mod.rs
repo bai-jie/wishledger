@@ -245,7 +245,10 @@ impl Core {
             let m = format!("界面画不出来：{}", clip(&e.reason, 2000));
             CommandError::new(code, m)
         })?;
+        let (icon, color) = loaded.manifest.look();
         Ok(AppView {
+            icon,
+            color,
             app: app.into(),
             name: loaded.manifest.name.clone(),
             version: loaded.config.version,
