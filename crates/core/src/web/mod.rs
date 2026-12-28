@@ -8,12 +8,16 @@
 //! - 核对 Host（防 DNS rebinding）和 Origin，只接受 JSON 的 POST（防 CSRF）。
 //! - Linux 上直接拒绝其他用户的连接。
 //! - 登录只在内存里，进程退出就作废：之后别的程序占用同一个端口，骗到的也没有用。
+//!
+//! 安卓版不监听端口（`Web::inside`）：app 自己转交页面的请求，别的程序够不着，所以没有登录。
+//! 能用哪些命令、页面能做什么，规定是同一份。
 
 mod http;
 #[cfg(test)]
 mod showcase;
 
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     io::{self, Write},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
@@ -135,6 +139,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/uninstall.js" => js(file!("uninstall.js")),
         "/resources.js" => js(file!("resources.js")),
         "/settings.js" => js(file!("settings.js")),
+        "/phone.js" => js(file!("phone.js")),
         "/characters.js" => js(&CHARACTERS),
         _ => return None,
     })
@@ -179,10 +184,15 @@ fn samples() -> Vec<Package> {
     ]
     .into_iter()
     .filter_map(|(manifest, source, examples)| {
+        // 安卓的下载文件夹叫 Download
+        let here = |s: &str| match cfg!(target_os = "android") {
+            true => s.replace("/Downloads", "/Download"),
+            false => s.into(),
+        };
         Some(Package {
-            manifest: serde_json::from_str(manifest).ok()?,
+            manifest: serde_json::from_str(&here(manifest)).ok()?,
             sources: [("main".to_string(), source.to_string())].into(),
-            examples: serde_json::from_str(examples).ok()?,
+            examples: serde_json::from_str(&here(examples)).ok()?,
         })
     })
     .collect()
@@ -340,8 +350,8 @@ struct Job {
     job: u64,
 }
 
-fn body<T: DeserializeOwned>(r: &Request) -> CommandResult<T> {
-    serde_json::from_slice(&r.body).map_err(|e| invalid(format!("看不懂的命令：{e}")))
+fn body<T: DeserializeOwned>(body: &[u8]) -> CommandResult<T> {
+    serde_json::from_slice(body).map_err(|e| invalid(format!("看不懂的命令：{e}")))
 }
 
 /// 连接的另一头是不是别的用户的程序。查不到时当作不是，还有登录把关。
@@ -376,20 +386,55 @@ fn is_other_user(_: SocketAddr, _: SocketAddr) -> bool {
     false
 }
 
+/// 页面要的一个文件，不含秘密。
+pub struct Page {
+    pub kind: &'static str,
+    pub body: &'static [u8],
+    /// 要一起给的头：CSP 等
+    pub headers: Vec<(&'static str, &'static str)>,
+}
+
+pub fn page(path: &str) -> Option<Page> {
+    let (kind, body) = asset(path)?;
+    Some(Page {
+        kind,
+        body,
+        headers: http::security().collect(),
+    })
+}
+
 impl Web {
-    /// 开始监听。端口由系统分配。
-    pub fn start(system: Arc<System>) -> io::Result<Arc<Self>> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        let web = Arc::new(Self {
+    fn new(system: Arc<System>, address: SocketAddr) -> Arc<Self> {
+        Arc::new(Self {
             system,
-            address: listener.local_addr()?,
+            address,
             codes: Mutex::default(),
             sessions: Mutex::default(),
             jobs: Mutex::default(),
             changed: Condvar::new(),
             next_job: AtomicU64::new(1),
             connections: AtomicUsize::new(0),
-        });
+        })
+    }
+
+    /// 不监听：由同一个 app 里的外壳转交，见 [`Web::call`]。
+    pub fn inside(system: Arc<System>) -> Arc<Self> {
+        Self::new(system, (Ipv4Addr::UNSPECIFIED, 0).into())
+    }
+
+    /// 外壳转交的一个请求，返回状态和 JSON。调用的人要保证它来自我们自己的页面。
+    pub fn call(self: &Arc<Self>, path: &str, body: &[u8]) -> (u16, Cow<'static, [u8]>) {
+        let r = match body.len() > http::MAX_BODY {
+            true => Reply::text(413, "内容太大"),
+            false => self.api(path, body),
+        };
+        (r.status, r.body)
+    }
+
+    /// 开始监听。端口由系统分配。
+    pub fn start(system: Arc<System>) -> io::Result<Arc<Self>> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let web = Self::new(system, listener.local_addr()?);
         let w = web.clone();
         std::thread::spawn(move || {
             for s in listener.incoming() {
@@ -495,12 +540,17 @@ impl Web {
         if !self.logged_in(r) {
             return Reply::text(401, "没有登录，或登录已失效");
         }
-        match r.path.as_str() {
+        self.api(&r.path, &r.body)
+    }
+
+    /// 已经知道是谁发来的了。
+    fn api(self: &Arc<Self>, path: &str, content: &[u8]) -> Reply {
+        match path {
             "/api/status" => match self.status() {
                 Ok(v) => reply(v.to_string().into_bytes()),
                 Err(e) => error(e),
             },
-            "/api/command" => match body::<Command>(r).and_then(|c| {
+            "/api/command" => match body::<Command>(content).and_then(|c| {
                 check_allowed(&c)?;
                 Ok(c)
             }) {
@@ -514,14 +564,14 @@ impl Web {
                         .find(|p| p.manifest.id == s.sample)
                         .ok_or(invalid("没有这个样例"))
                 };
-                match body(r).and_then(find) {
+                match body(content).and_then(find) {
                     Ok(p) => self.run(Command::Install {
                         package: Box::new(p),
                     }),
                     Err(e) => error(e),
                 }
             }
-            "/api/job" => match body::<Job>(r) {
+            "/api/job" => match body::<Job>(content) {
                 Ok(j) => self.job(j.job, Duration::from_millis(300)),
                 Err(e) => error(e),
             },
@@ -536,7 +586,7 @@ impl Web {
 
     fn login(&self, r: &Request) -> Reply {
         let now = Instant::now();
-        let ok = body::<Login>(r).is_ok_and(|l| {
+        let ok = body::<Login>(&r.body).is_ok_and(|l| {
             let h = hash(&l.code);
             let mut codes = lock(&self.codes);
             codes.retain(|(_, t)| now.duration_since(*t) < CODE_TIME);

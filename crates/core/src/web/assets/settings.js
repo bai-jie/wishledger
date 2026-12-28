@@ -1,8 +1,9 @@
 // 设置：内容保留多久，导出和删除，外部命令。
 
-import { run } from "/api.js";
+import { onPhone, run, shell } from "/api.js";
 import { deleting, keeping } from "/contents.js";
 import { action, confirm, escape, exact, field, fill, h, toast, u, verbatim } from "/dom.js";
+import * as phone from "/phone.js";
 
 export async function show(root) {
   const { uses, configs } = await run("models");
@@ -11,8 +12,9 @@ export async function show(root) {
     const c = configs.find((x) => x.id === config);
     return h("p", {}, c ? ["现在没有用到：用的是模型配置 ", u(c.title, "name"), "。"] : "现在用的就是它。");
   };
-  fill(root, h("h1", {}, "设置"), await history(),
-    h("section", {}, h("h2", {}, "外部命令"),
+  fill(root, h("h1", {}, "设置"), await phone.section(), await history(),
+    // 手机上没有别的程序可以执行
+    !onPhone() && h("section", {}, h("h2", {}, "外部命令"),
       h("p", { class: "lead" }, "许愿和“先问模型”的规则没有用模型配置时，才在本机执行这个程序，默认是你自己登录过的 claude，内容会发到云端。用哪个模型在",
         h("a", { href: "#/resources" }, "模型"), "页里选。"),
       await llm("wish", "许愿时用的", now), await llm("approval", "帮你审批时用的", now)));
@@ -79,10 +81,15 @@ async function history() {
       fill(progress);
       throw e;
     }
-    const url = URL.createObjectURL(new Blob(parts, { type: "application/x-ndjson" }));
-    const a = h("a", { href: url, download: `wishledger-历史-${new Date().toISOString().slice(0, 10)}.jsonl` });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    const name = `wishledger-历史-${new Date().toISOString().slice(0, 10)}.jsonl`;
+    if (onPhone()) {
+      const { saved } = await shell("save", { name, text: parts.join("") });
+      if (!saved) return fill(progress, "没有导出。");
+    } else {
+      const url = URL.createObjectURL(new Blob(parts, { type: "application/x-ndjson" }));
+      h("a", { href: url, download: name }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
     fill(progress, `导出了 ${n} 条记录。文件里可能有隐私，注意保管。`);
   };
 

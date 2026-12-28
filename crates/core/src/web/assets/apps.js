@@ -5,6 +5,7 @@ import {
   action, block, button, chooseFolder, confirm, empty, exact, failure, field, fill, h, list as ul, message, named, thenGo, u,
 } from "/dom.js";
 import { recordInput } from "/contents.js";
+import { needs } from "/phone.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
 import { leaving, missing } from "/uninstall.js";
 import { ARM_MS } from "/approvals.js";
@@ -108,6 +109,7 @@ export async function one(root, { id }) {
       await run("models"),
     ];
     const look = info.next_step === "agree_and_enable" && await drawn(id);
+    const phone = await needs(info, review);
     // 取数据、画界面时可能开始填了
     if (force !== true && busy()) {
       seen = undefined;
@@ -131,6 +133,7 @@ export async function one(root, { id }) {
       info.failures > 0 && h("div", { class: "risk" },
         h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", failure(info.last_error ?? ""),
         h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
+      phone,
       results.has(id) && executed(results.get(id), info, redraw),
       info.next_step !== "add_model" && llmUses(info, models),
       info.pending ? (review.one_step ? together(info, review, settings, look, asks(info, models).length > 0, redraw)

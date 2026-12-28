@@ -51,6 +51,9 @@ const tracked = (f) => async (...args) => {
   }
 };
 
+/** 准备了 `phone_status` 的状态，就是在安卓版里看。 */
+export const onPhone = () => "phone_status" in answers;
+export const shell = tracked((what, args) => answer(`phone_${what}`, args));
 export const login = async () => {};
 export const run = tracked(answer);
 export const status = async () => ({

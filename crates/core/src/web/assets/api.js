@@ -1,4 +1,4 @@
-// 和常驻进程通信，浏览器里和桌面版里一样。
+// 和常驻进程通信，浏览器里和桌面版里一样；安卓版不开端口，经 app 给的消息通道。
 
 const KEY = "wishledger-token";
 
@@ -10,21 +10,69 @@ export class ApiError extends Error {
   }
 }
 
+/** 在安卓版里。这个地址不存在，只有 app 自己的 WebView 打得开（android/ 里的 Page.kt）。 */
+export const onPhone = () => location.hostname === "wishledger.invalid";
+
+let port;
+const asked = new Map();
+/** 页面装好以后 app 给一个通道；重新给时换成新的，旧的上面还没回答的照样收。 */
+const connected = new Promise((done) => {
+  if (!onPhone()) return;
+  window.addEventListener("message", (e) => {
+    // 只有 app 会发：没有别的网页拿得到这个窗口
+    if (e.data !== "wishledger" || e.ports.length !== 1) return;
+    [port] = e.ports;
+    port.onmessage = ({ data }) => {
+      const answer = JSON.parse(data);
+      asked.get(answer.id)?.(answer);
+      asked.delete(answer.id);
+    };
+    done();
+  });
+});
+let last = 0;
+
+/** 经通道问一句。回答里 `status` 和 HTTP 的一样，`body` 是 JSON 文字。 */
+async function ask(path, body, timeout) {
+  last += 1;
+  const id = last;
+  let timer;
+  const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error("没有回答")), timeout); });
+  const answer = connected.then(() => new Promise((done) => {
+    asked.set(id, done);
+    port.postMessage(JSON.stringify({ id, path, body: JSON.stringify(body) }));
+  }));
+  try {
+    const r = await Promise.race([answer, late]);
+    // 外壳说核心没有在运行
+    if (r.status === 503) throw new Error("没有在运行");
+    return { ok: r.status === 200, status: r.status, json: () => JSON.parse(r.body) };
+  } finally {
+    clearTimeout(timer);
+    asked.delete(id);
+  }
+}
+
 async function post(path, body, timeout = 60_000) {
   let r;
   try {
-    r = await fetch(path, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Wishledger-Token": localStorage.getItem(KEY) ?? "",
-      },
-      body: JSON.stringify(body),
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(timeout),
-    });
-    if (r.ok) return await r.json();
+    if (onPhone()) {
+      r = await ask(path, body, timeout);
+      if (r.ok) return r.json();
+    } else {
+      r = await fetch(path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Wishledger-Token": localStorage.getItem(KEY) ?? "",
+        },
+        body: JSON.stringify(body),
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(timeout),
+      });
+      if (r.ok) return await r.json();
+    }
   } catch {
     throw new ApiError("offline", "连不上常驻进程，不知道操作有没有完成。恢复后先看时间线");
   }
@@ -77,6 +125,9 @@ export async function run(command, args = {}) {
   const r = await finish(await post("/api/command", { command, ...args }));
   return r.data;
 }
+
+/** 问安卓版的外壳：`status` 手机上打开了哪些、`ask` 去系统里打开、`keep` 保持运行、`save` 存成文件。 */
+export const shell = (what, args = {}) => post(`/shell/${what}`, args, 600_000);
 
 export async function installSample(sample) {
   return (await finish(await post("/api/sample", { sample }))).data;

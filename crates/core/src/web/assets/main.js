@@ -1,6 +1,6 @@
 // 导航：登录、每两秒问一次状态、按网址显示页面。
 
-import { login, run, status } from "/api.js";
+import { login, onPhone, run, status } from "/api.js";
 import { button, empty, fill, h, message } from "/dom.js";
 import * as apps from "/apps.js";
 import * as approvals from "/approvals.js";
@@ -128,7 +128,8 @@ function online(yes) {
   if (!yes) {
     document.body.append(h("div", { id: "offline", role: "alert" },
       h("strong", {}, "连不上常驻进程。"),
-      " 现在看到的可能已经过时。它如果停了，请在终端里运行 wishledger ui 重新打开（桌面版不用）；暂时断开会自动恢复。"));
+      " 现在看到的可能已经过时。", onPhone() ? "它停了的话会自动重新启动。"
+        : "它如果停了，请在终端里运行 wishledger ui 重新打开（桌面版不用）；暂时断开会自动恢复。"));
   }
   // 刚断开时多半取不到数据；恢复后 poll 会再来一次
   Promise.resolve(current.changed?.(shared)).catch((e) => e.code || console.error(e));
