@@ -196,6 +196,33 @@ async function fixing() {
   await until("提醒先写", async () => (await page.evaluate(() => document.body.innerText)).includes("先写下哪里不对"));
 }
 
+/** 有变化、正在取数据时用户开始填设置：取完了也不能重画，不然填的就没了。 */
+async function typingWhileFetching() {
+  await page.evaluate(() => {
+    const real = window.fetch;
+    const open = new Promise((ok) => { window.letGo = ok; });
+    window.fetch = async (path, o) => {
+      const r = await real(path, o);
+      if (o?.body?.includes('"permissions"')) {
+        window.asking = true;
+        await open;
+      }
+      if (o?.body?.includes('"models"') && window.asking) window.fetched = true;
+      return r;
+    };
+    window.putBack = () => { window.fetch = real; };
+  });
+  await cli("settings", "notes-digest", "days=14");
+  await until("正在取数据", () => page.evaluate(() => window.asking));
+  await click("先改设置");
+  await type("input[name=days]", "5");
+  await page.evaluate(() => window.letGo());
+  await until("取完了", () => page.evaluate(() => window.fetched));
+  await sleep(300);
+  assert.equal(await page.$eval("input[name=days]", (e) => e.checkVisibility() && e.value), "5", "取完数据不能把正在填的冲掉");
+  await page.evaluate(() => window.putBack());
+}
+
 async function flow() {
   step("没有口令打不开");
   const url = await host.url();
@@ -338,6 +365,7 @@ async function flow() {
   await click("保存设置");
   await until("存好了", async () => JSON.parse(await cli("--json", "settings", "notes-digest")).data.find((s) => s.key === "days").value === "30");
   await host.unplug(true);
+  await typingWhileFetching();
   // 换成了指向别处的：说明原因，重新选才行
   await host.move_notes();
   await go("#/apps");
