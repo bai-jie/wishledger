@@ -150,6 +150,7 @@ impl System {
     /// 常驻进程每秒调用一次：发出到期的定时事件，每小时清理一次过期内容。
     pub fn tick(&self) -> CommandResult<()> {
         self.core.tick()?;
+        self.core.settle_look()?;
         self.core.end_orphan_agents()?;
         let hour = (self.core.now() / 3_600_000) as u64;
         if self.last_purge.swap(hour, Ordering::Relaxed) != hour {
@@ -164,6 +165,11 @@ impl System {
             .core
             .store
             .tx(|tx| tx.query_row("SELECT COALESCE(MAX(id), 0) FROM records", [], |r| r.get(0)))?)
+    }
+
+    /// 现在用的外观。每个页面打开时都要，不必经过用户命令。
+    pub fn look_now(&self) -> CommandResult<crate::looks::LookNow> {
+        Ok(self.core.look_now()?)
     }
 
     /// 等后台的运行都结束。退出前要调用。
@@ -636,6 +642,33 @@ impl System {
                 c.store.checkpoint()?;
                 Response::HistoryDeleted { records }
             }
+            Command::Look {} => Response::Look(Box::new(c.look_info()?)),
+            Command::PreviewLook { look } => {
+                Response::LookPreview(Box::new(c.preview_look(*look)?))
+            }
+            Command::WishLook { text, to, from } => Response::LookWish(Box::new(c.wish_look(
+                parent,
+                text,
+                &to,
+                from.map(|l| *l),
+            )?)),
+            Command::CancelLookWish {} => {
+                c.cancel_look_wish();
+                Response::Done
+            }
+            Command::UseLook { look, saved } => {
+                Response::Look(Box::new(c.use_look(parent, *look, saved)?))
+            }
+            Command::KeepLook { id } => Response::Look(Box::new(c.end_look_trying(id, true)?)),
+            Command::BackLook { id } => Response::Look(Box::new(c.end_look_trying(id, false)?)),
+            Command::ResetLook {} => {
+                c.reset_look()?;
+                Response::Look(Box::new(c.look_info()?))
+            }
+            Command::PinApps { pinned } => Response::LookNow(Box::new(c.pin_apps(pinned)?)),
+            Command::SetAppLook { app, look } => {
+                Response::LookNow(Box::new(c.set_app_look(&app, look)?))
+            }
             Command::Types {} => Response::Types {
                 typescript: codegen::typescript(),
                 json_schema: codegen::json_schema(),
@@ -813,7 +846,7 @@ impl Core {
                     )
                 })?;
                 if let Some(l) = latest.filter(|l| *l > m.version) {
-                    return Err(invalid(format!("已有更新的版本 {l}；要用旧版本请回退")));
+                    return Err(invalid(format!("已有更新的版本 {l}；要用旧版本请换回")));
                 }
                 self.store.tx(|tx| {
                     tx.execute(

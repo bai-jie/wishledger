@@ -189,6 +189,7 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
         "app_data",
         "seen_behaviors",
         "explanations",
+        "app_looks",
     ] {
         tx.execute(&format!("DELETE FROM {table} WHERE app = ?1"), [app])?;
     }
@@ -201,6 +202,7 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
         [format!("app:{app}")],
     )?;
     forget_input_switch(tx, app)?;
+    crate::looks::forget_app(tx, app)?;
     tx.execute(
         "UPDATE wishes SET body = json_set(body, '$.uninstalled', json('true'))
          WHERE json_extract(body, '$.base.app') = ?1 OR json_extract(body, '$.result.app') = ?1",

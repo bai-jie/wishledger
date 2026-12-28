@@ -19,6 +19,7 @@ use crate::{
         COLUMNS, ContentRef, DbResult, ERASED, NewRecord, Record, RecordType, WAITING_EVENT,
         append, field, from_row, has_field,
     },
+    looks,
     manifest::is_name,
     models::Cost,
     uninstall::{STATE_SET, is_cleared},
@@ -41,6 +42,8 @@ pub enum ContentScope {
         #[serde(default)]
         version: Option<u32>,
     },
+    /// 为换外观说的一句话；得到的外观还在
+    Look(i64),
     /// 这个应用的（不写是全部），在这个时间（毫秒时间戳，不写是现在）以前开始的
     Many {
         #[serde(default)]
@@ -58,6 +61,9 @@ pub struct ContentsReport {
     pub wishes: usize,
     /// 几次解释
     pub explanations: usize,
+    /// 几次为换外观说的话
+    #[serde(default)]
+    pub looks: usize,
     /// 动了多少条记录
     pub records: usize,
     /// 大约多少字节
@@ -322,7 +328,7 @@ pub(crate) fn erase_in(
     }
     if let Some(by) = by {
         let body = json!({"what": what, "runs": report.runs, "requests": report.requests,
-            "wishes": report.wishes, "explanations": report.explanations,
+            "wishes": report.wishes, "explanations": report.explanations, "looks": report.looks,
             "records": report.records, "bytes": report.bytes, "skipped": report.skipped_total});
         let r = NewRecord::new(RecordType::ContentsDeleted, body).parent(by);
         append(tx, now, r)?;
@@ -356,6 +362,7 @@ struct Picked {
     runs: BTreeSet<i64>,
     wishes: Vec<i64>,
     explanations: Vec<i64>,
+    looks: Vec<i64>,
     plans: Vec<i64>,
     /// 这些运行里第一次出现的行为，不再记得
     behaviors: BTreeSet<i64>,
@@ -697,6 +704,9 @@ pub(crate) fn waiting_plans(tx: &Transaction, now: i64) -> DbResult<BTreeMap<i64
     Ok(out)
 }
 
+/// 为换外观许愿时发出去的和收到的。
+const LOOK_STEPS: &str = "SELECT id FROM records WHERE parent_id = ?1 AND type = 'look'";
+
 fn ids(tx: &Transaction, sql: &str, id: i64) -> DbResult<Vec<i64>> {
     tx.prepare_cached(sql)?
         .query_map([id], |r| r.get(0))?
@@ -984,6 +994,18 @@ fn pick(
             }
             p.add_commands(tx, &all, Some(&commands))?;
         }
+        ContentScope::Look(id) => {
+            if all.running.contains(id) {
+                return Ok(Err(not_ready("还在进行，不能删除内容")));
+            }
+            let steps = ids(tx, LOOK_STEPS, *id)?;
+            if steps.is_empty() && !looks::exists(tx, *id)? {
+                return Ok(Err(not_found("没有这份外观")));
+            }
+            p.records.extend(steps);
+            p.add_command(tx, &all, *id)?;
+            p.looks.push(*id);
+        }
         ContentScope::Many { app, before } => {
             if app.as_deref().is_some_and(|a| !is_name(a)) {
                 return Ok(Err(bad_name()));
@@ -1055,6 +1077,14 @@ fn pick_many(
         }
     }
     pick_explanations(tx, all, p, app, None, before)?;
+    // 不是对哪个应用说的
+    if app.is_none() {
+        for s in looks::all_saved(tx)? {
+            if s.time < before && !all.running.contains(&s.id) {
+                p.looks.push(s.id);
+            }
+        }
+    }
     // 说某次运行、某次许愿的命令跟着它们走，除非它们已经不在了
     for c in all.commands.iter().filter(|c| c.time < before) {
         let follows = match c.owner {
@@ -1098,7 +1128,7 @@ fn pick_many(
                 "event" => done(id),
                 "wish" => !parent.is_some_and(|w| known.contains(&w)),
                 // 正在说的，还会写下回答
-                "explain" => !parent.is_some_and(|c| all.running.contains(&c)),
+                "explain" | "look" => !parent.is_some_and(|c| all.running.contains(&c)),
                 "command_result" => !x.get::<_, bool>(5)?,
                 _ => true,
             },
@@ -1226,6 +1256,10 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
             "/step", "/app", "/version", "/from", "/to", "/bytes", "/model", "/cost",
         ],
     ),
+    (
+        "look",
+        &["/step", "/id", "/to", "/bytes", "/model", "/cost"],
+    ),
     ("content_purged", &["/note", "/count", "/bytes"]),
     (
         "contents_deleted",
@@ -1235,6 +1269,7 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
             "/requests",
             "/wishes",
             "/explanations",
+            "/looks",
             "/records",
             "/bytes",
             "/skipped",
@@ -1279,6 +1314,7 @@ const WHAT: &[&str] = &[
     "/what/request",
     "/what/run",
     "/what/wish",
+    "/what/look",
     "/what/explanations/app",
     "/what/explanations/version",
     "/what/many/app",
@@ -1414,6 +1450,7 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
     tx.execute_batch("SAVEPOINT erasing")?;
     tx.execute("INSERT INTO flags(name) VALUES('deleting_contents')", [])?;
     let mut explained: BTreeSet<i64> = p.explanations.iter().copied().collect();
+    let mut looked = BTreeSet::new();
     let asked = format!(
         "SELECT {} FROM records q WHERE q.id = ?1 AND q.type = 'request'",
         field("q", "$.capability")
@@ -1464,6 +1501,7 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
             RecordType::RunStart => report.runs += 1,
             RecordType::Request => report.requests += 1,
             RecordType::Explain => explained.extend(r.parent_id),
+            RecordType::Look => looked.extend(r.parent_id),
             _ => {}
         }
         report.records += 1;
@@ -1502,6 +1540,14 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
             )?;
         }
     }
+    for id in &p.looks {
+        if let Some(bytes) = looks::erase(tx, *id, by.is_some())? {
+            looked.insert(*id);
+            report.records += 1;
+            report.bytes += bytes;
+        }
+    }
+    report.looks = looked.len();
     // 整条去掉：什么时候问过、花了多少，账本里还有
     report.explanations = explained.len();
     report.records += p.explanations.len();

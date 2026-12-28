@@ -280,7 +280,17 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | WishCalls { .. }
         | CheckDeleteContents { .. }
         | DeleteContents { .. }
-        | DeleteHistory { .. } => Ok(()),
+        | DeleteHistory { .. }
+        | Look {}
+        | PreviewLook { .. }
+        | WishLook { .. }
+        | CancelLookWish {}
+        | UseLook { .. }
+        | KeepLook { .. }
+        | BackLook { .. }
+        | ResetLook {}
+        | SetAppLook { .. }
+        | PinApps { .. } => Ok(()),
         SetLlmConfig { what, config } => match config {
             Some(c) if !is_default_but_model(*what, c) => Err(invalid(
                 "界面里只能换默认命令的模型和花费上限；换成别的程序要在终端里用 wishledger models external",
@@ -620,6 +630,7 @@ impl Web {
             "approvals": approvals,
             "last_record": self.system.last_record()?,
             "samples": samples,
+            "look": self.system.look_now()?,
         }))
     }
 

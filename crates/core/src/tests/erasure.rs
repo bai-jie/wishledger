@@ -167,6 +167,8 @@ struct World {
     /// 失败的那次
     failed: i64,
     wish: i64,
+    /// 为换外观许的愿：做成的、失败的
+    looks: Vec<i64>,
 }
 
 impl World {
@@ -187,6 +189,7 @@ impl World {
             run: 0,
             failed: 0,
             wish: 0,
+            looks: vec![],
         };
         w.page("/page", &(mark("req-page") + &big("req-page-big")));
         w.apps();
@@ -199,6 +202,7 @@ impl World {
         w.wishing(&f);
         w.fixing(&f);
         w.explaining(&f);
+        w.looking(&f);
         w.commands();
         w.e.sys().wait_idle();
         w
@@ -601,6 +605,34 @@ impl World {
         assert!(x.message.contains("太长"), "{x}");
     }
 
+    /// 用一句话换外观：做成并换上的、失败的，和没有发出去的。
+    fn looking(&mut self, f: &Fake) {
+        let e = &self.e;
+        let to = e.look().wish.to.unwrap();
+        let wish = |text: String| {
+            let (to, from) = (to.clone(), None);
+            match e.sys().execute(Command::WishLook { text, to, from }) {
+                Ok(Response::LookWish(w)) => Ok(*w),
+                Ok(r) => panic!("{r:?}"),
+                Err(x) => Err(x),
+            }
+        };
+        let answer = json!({"change": {"font_size": 18, "mode": mark("look-value")},
+            "message": mark("look-said"), "cannot": mark("look-cannot")});
+        f.says(&answer.to_string());
+        let done = wish(mark("look-text")).unwrap();
+        let look = Box::new(done.look.unwrap());
+        let saved = Some(done.id);
+        e.run(Command::UseLook { look, saved });
+        e.run(Command::KeepLook { id: done.id });
+        f.raw(400, json!({"error": {"message": mark("look-error")}}));
+        let failed = wish(mark("look-failed")).unwrap();
+        assert!(failed.error.unwrap().contains(MARK));
+        let x = wish("长".repeat(3000) + &mark("cmd-look")).unwrap_err();
+        assert!(x.message.contains("太长"), "{x}");
+        self.looks = vec![done.id, failed.id];
+    }
+
     /// 只留在用户命令里的，和因此出错的说明里的。
     fn commands(&self) {
         let e = &self.e;
@@ -736,6 +768,7 @@ impl World {
                 show(Command::ExplanationCall { explanation: x.id });
             }
         }
+        show(Command::Look {});
         show(Command::Apps {});
         show(Command::Problems {});
         let mut out = BTreeMap::new();
@@ -882,6 +915,13 @@ fn nothing_is_left_after_deleting_everything() {
         "explain-error",
         "explain-failed",
         "explain-refused",
+        "look-text",
+        "look-value",
+        "look-said",
+        "look-cannot",
+        "look-error",
+        "look-failed",
+        "cmd-look",
         "cmd-setting",
         "cmd-rule",
         "cmd-rule-note",
@@ -963,6 +1003,17 @@ fn nothing_is_left_after_deleting_one_by_one() {
             assert!(x.message.contains("已经删除过"), "{x}");
         }
     }
+    w.assert_only(&["wish-", "explain-", "look-", "cmd-", "agent-"]);
+    for id in &w.looks {
+        assert_eq!(w.e.delete(ContentScope::Look(*id)).looks, 1);
+        let x = w.e.fail(delete(ContentScope::Look(*id)));
+        assert!(x.message.contains("已经删除过"), "{x}");
+    }
+    let look = w.e.look();
+    assert_eq!(look.now.look.font_size, 18, "外观是设置，还在");
+    assert!(look.saved[0].erased && look.saved[0].text.is_none());
+    let x = w.e.fail(delete(ContentScope::Look(1)));
+    assert_eq!(x.code, CommandErrorCode::NotFound);
     w.assert_only(&["wish-", "explain-", "cmd-", "agent-"]);
     w.e.delete(ContentScope::Wish(w.wish));
     w.assert_only(&["explain-", "cmd-", "agent-"]);
@@ -983,7 +1034,7 @@ fn nothing_is_left_after_deleting_one_by_one() {
             assert!(x.message.contains("已经删除过"), "{x}");
         }
     }
-    w.assert_only(&["run-", "wish-", "explain-", "cmd-", "agent-"]);
+    w.assert_only(&["run-", "wish-", "explain-", "look-", "cmd-", "agent-"]);
 
     // 逐个应用
     let w = World::new();
@@ -993,7 +1044,7 @@ fn nothing_is_left_after_deleting_one_by_one() {
             before: None,
         });
     }
-    w.assert_only(&["wish-", "cmd-"]);
+    w.assert_only(&["wish-", "look-", "cmd-"]);
     let left = w.left();
     assert!(
         !left.contains_key("cmd-setting"),
@@ -1009,6 +1060,7 @@ fn nothing_is_left_after_deleting_history() {
     w.e.run(Command::DeleteHistory { before: T0 + 500 });
     assert!(w.runs().is_empty());
     w.assert_only(&[]);
+    assert_eq!(w.e.look().now.look.font_size, 18, "外观是设置，还在");
 }
 
 /// `explanations` 表里没有了、账本里还有的：模型的回答一样要找得到、删得掉。
@@ -1526,6 +1578,19 @@ fn shapes() -> Vec<Shape> {
             &["/step", "/app", "/version", "/model", "/cost"],
         ),
         shape(
+            Command,
+            json!({"command": "delete_contents", "what": {"look": 7}}),
+            &["/x"],
+            &["/command", "/what/look"],
+        ),
+        shape(
+            Look,
+            json!({"step": "reply", "to": "router.example.com", "bytes": 9, "model": "m1",
+                "cost": {"amount": 0.5, "unit": "USD"}}),
+            &["/output", "/error", "/content", "/instructions"],
+            &["/step", "/to", "/bytes", "/model", "/cost"],
+        ),
+        shape(
             CommandResult,
             json!({"status": "failed"}),
             &["/error"],
@@ -1546,7 +1611,7 @@ fn shapes() -> Vec<Shape> {
         ),
         shape(
             ContentsDeleted,
-            json!({"what": {"run": 1}, "runs": 1, "requests": 2, "wishes": 0, "explanations": 1, "records": 3, "bytes": 4, "skipped": 0}),
+            json!({"what": {"run": 1}, "runs": 1, "requests": 2, "wishes": 0, "explanations": 1, "looks": 1, "records": 3, "bytes": 4, "skipped": 0}),
             &["/x"],
             &[
                 "/what",
@@ -1554,6 +1619,7 @@ fn shapes() -> Vec<Shape> {
                 "/requests",
                 "/wishes",
                 "/explanations",
+                "/looks",
                 "/records",
                 "/bytes",
                 "/skipped",
@@ -1780,5 +1846,5 @@ fn nothing_is_left_after_uninstalling_with_the_contents() {
         app: Some("agent".into()),
         before: None,
     });
-    w.assert_only(&["wish-", "cmd-"]);
+    w.assert_only(&["wish-", "look-", "cmd-"]);
 }

@@ -72,6 +72,10 @@ fn result_of(command: &str) -> Option<&'static str> {
         "delete_contents" => "contents_deleted",
         "delete_history" => "history_deleted",
         "records" => "records",
+        "look" | "use_look" | "keep_look" | "back_look" | "reset_look" => "look",
+        "preview_look" => "look_preview",
+        "wish_look" => "look_wish",
+        "set_app_look" | "pin_apps" => "look_now",
         "discard_pending"
         | "remove_rule"
         | "answer"
@@ -82,7 +86,8 @@ fn result_of(command: &str) -> Option<&'static str> {
         | "remove_model_config"
         | "set_model_use"
         | "set_model_price"
-        | "set_record_input" => "done",
+        | "set_record_input"
+        | "cancel_look_wish" => "done",
         _ => return None,
     })
 }

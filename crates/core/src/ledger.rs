@@ -24,7 +24,7 @@ use crate::{
 /// 目前没有需要保留的旧数据，所以只认这一版，其他的拒绝打开，不写转换。
 /// TODO：有真用户之前，要改成升级旧数据，见 `README.md` 开头的 TODO。
 /// 12：规则的 `switch`（权限开关），计划里每一项的 `askers`。
-pub const FORMAT_VERSION: u32 = 12;
+pub const FORMAT_VERSION: u32 = 13;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -58,6 +58,8 @@ pub enum RecordType {
     Wish,
     /// 解释应用的一步：发给模型、它的回答
     Explain,
+    /// 改外观的一步：发给模型、它的回答、试用到时间自动换回去
+    Look,
     ContentPurged,
     /// 用户删除了一些记录里的内容，记录还在
     ContentsDeleted,
@@ -200,6 +202,8 @@ CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT
 CREATE TABLE IF NOT EXISTS wishes(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS explanations(
   id INTEGER PRIMARY KEY, app TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS looks(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS app_looks(app TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS explanations_app ON explanations(app, version);
 CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS model_services(id TEXT PRIMARY KEY, body TEXT NOT NULL);
@@ -813,6 +817,8 @@ impl Store {
                      WHERE type = 'explain' AND parent_id = explanations.id)",
                 [before],
             )?;
+            // 外观是设置，留着；说过的话跟着历史走
+            crate::looks::forget_texts(tx, before)?;
             tx.execute(
                 "DELETE FROM contents WHERE NOT EXISTS(
                    SELECT 1 FROM records WHERE instr(refs, contents.hash) > 0)",

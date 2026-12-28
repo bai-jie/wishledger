@@ -5,6 +5,7 @@ mod contents;
 mod desktop;
 mod explain;
 mod fix;
+mod looks;
 mod models;
 mod permissions;
 mod places;
@@ -175,7 +176,7 @@ enum Sub {
     Versions { app: String },
     /// 两个版本的清单和代码差在哪里
     Changes { app: String, from: u32, to: u32 },
-    /// 回退到旧版本
+    /// 换回旧版本
     Rollback { app: String, version: u32 },
     /// 导出账本（每行一条 JSON 记录）
     Export {
@@ -221,6 +222,11 @@ enum Sub {
     Wishes { wish: Option<i64> },
     /// 让模型用大白话解释一个应用的代码，或回答关于它的问题
     Explain(explain::ExplainArgs),
+    /// 外观：wishledger 自己的界面长什么样。看、换、恢复
+    Look {
+        #[command(subcommand)]
+        action: Option<looks::LookAction>,
+    },
     /// 查看一个应用的清单、源码和例子
     Source { app: String, version: Option<u32> },
     /// 内嵌的第三方程序的许可证
@@ -634,6 +640,7 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Wish(a) => return wish::run(&c, a, args.json),
         Sub::Fix(a) => return fix::run(&c, a, args.json),
         Sub::Changes { app, from, to } => Command::VersionChanges { app, from, to },
+        Sub::Look { action } => return looks::run(&c, action, args.json),
         Sub::Explain(a) => return explain::run(&c, a, args.json),
         Sub::Wishes { wish: Some(wish) } => Command::WishStatus { wish },
         Sub::Wishes { wish: None } => Command::Wishes { limit: 30 },

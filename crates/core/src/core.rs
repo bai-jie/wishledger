@@ -262,6 +262,7 @@ pub struct Core {
     pub(crate) sessions: Sessions,
     pub(crate) wishes: crate::wish::Running,
     pub(crate) explaining: crate::explain::Running,
+    pub(crate) look_wishing: crate::looks::wish::Wishing,
     /// 正在执行的用户命令（记录编号）：结果还没写进账本，删除内容时要绕开
     pub(crate) commands: Mutex<BTreeSet<i64>>,
     /// 许愿、解释正做到哪一步
@@ -385,6 +386,7 @@ impl Core {
             sessions: Sessions::default(),
             wishes: Default::default(),
             explaining: Default::default(),
+            look_wishing: Default::default(),
             commands: Mutex::default(),
             progress: Default::default(),
             trials: Mutex::default(),

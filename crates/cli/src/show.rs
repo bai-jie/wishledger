@@ -26,7 +26,7 @@ use wishledger_core::{
 
 pub use wishledger_core::text::escape as esc;
 
-use crate::{contents, explain, fix, models, permissions, uninstall};
+use crate::{contents, explain, fix, looks, models, permissions, uninstall};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -99,7 +99,7 @@ pub fn json_text(json: &str) -> String {
     out
 }
 
-fn time(ms: i64) -> String {
+pub fn time(ms: i64) -> String {
     local(ms).format("%m-%d %H:%M").to_string()
 }
 
@@ -1327,6 +1327,10 @@ pub fn response(r: &Response) -> String {
         Response::ContentsDeleted(r) => clean(&contents::report(r, true)),
         Response::WishCalls(c) => lines(c, contents::wish_call, "还没有问过模型"),
         Response::HistoryDeleted { records } => format!("删除了 {records} 条记录"),
+        Response::Look(i) => looks::look(i),
+        Response::LookNow(_) => "换好了".into(),
+        Response::LookWish(w) => looks::wished(w),
+        Response::LookPreview(p) => clean(&p.changes.join("\n")),
         Response::Types { typescript, .. } => typescript.clone(),
     }
 }

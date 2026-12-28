@@ -124,7 +124,7 @@
       ]
     },
     "secret": { "id": "router-example-com", "title": "router.example.com 的密钥", "send_to": "router.example.com", "used_by": [], "services": ["router.example.com"], "missing": false },
-    "report": { "runs": 1, "requests": 5, "wishes": 0, "explanations": 0, "records": 14, "bytes": 18432, "undoable": 0, "event_runs": 0, "requested": 0, "skipped_total": 0, "skipped": [] }
+    "report": { "runs": 1, "requests": 5, "wishes": 0, "explanations": 0, "looks": 0, "records": 14, "bytes": 18432, "undoable": 0, "event_runs": 0, "requested": 0, "skipped_total": 0, "skipped": [] }
   },
   "answers": {
     "last_record": 900,
