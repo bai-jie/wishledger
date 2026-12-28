@@ -2,6 +2,7 @@
 //! 不懂具体资源，也不懂规则。
 
 use std::{
+    collections::BTreeSet,
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicU32, AtomicU64, Ordering},
@@ -165,6 +166,8 @@ struct Step<'a> {
     model_time: Duration,
     /// 这次运行读到的文件内容有多少字节
     file_bytes: &'a AtomicU64,
+    /// 得到允许时，哪些规则要求过询问；还没有决定时为空
+    asked_by: OnceLock<BTreeSet<i64>>,
     /// 应用读了哪个文件，`fs.read` 执行后才有
     read: OnceLock<FileRead>,
 }
@@ -272,6 +275,7 @@ impl Core {
             model_time: (self.limits().model_run_time)
                 .saturating_sub(Duration::from_millis(run.model_ms.load(Ordering::Relaxed))),
             file_bytes: &run.file_bytes,
+            asked_by: OnceLock::new(),
             read: OnceLock::new(),
         };
         let result = match handler {
@@ -434,11 +438,20 @@ impl Core {
         }
     }
 
-    /// 已经允许、还没做完的请求，现在是不是不允许了。查不了也算不允许。
+    /// 已经允许、还没做完的请求，现在是不是不允许了，或多了一条要问的规则。查不了也算不允许。
     fn withdrawn(&self, step: &Step, preview: &Preview) -> Option<String> {
         let now = self.approver().check(&self.question(step, preview));
         match now {
             Ok(Verdict::Final(d)) if !d.allowed => {
+                Some(format!("没有得到允许：{}，{WITHDRAWN}", step.capability))
+            }
+            // 问过、批准了的不用再问；后来才要求问的，这一次没有问过
+            Ok(Verdict::Ask(now))
+                if step
+                    .asked_by
+                    .get()
+                    .is_none_or(|old| !now.rules.is_subset(old)) =>
+            {
                 Some(format!("没有得到允许：{}，{WITHDRAWN}", step.capability))
             }
             Ok(_) => None,
@@ -450,55 +463,66 @@ impl Core {
     fn decide(&self, step: &Step, preview: &Preview, asks: Asks) -> RequestResult<()> {
         let q = self.question(step, preview);
         let mut pointless = false;
+        let mut rules = BTreeSet::new();
         let decision = match self.approver().check(&q).map_err(internal)? {
             Verdict::Final(d) => d,
-            Verdict::Ask(need) => match asks {
-                // 现在执行一定会失败，不用为它打扰用户；失败原因由 broker 返回
-                _ if matches!(preview.outcome, Reply::Error(_)) => {
-                    pointless = true;
-                    Decision {
-                        allowed: false,
+            Verdict::Ask(need) => {
+                rules.clone_from(&need.rules);
+                match asks {
+                    // 现在执行一定会失败，不用为它打扰用户；失败原因由 broker 返回
+                    _ if matches!(preview.outcome, Reply::Error(_)) => {
+                        pointless = true;
+                        Decision {
+                            allowed: false,
+                            basis: Basis {
+                                text: format!(
+                                    "{}（现在执行一定会失败，没有询问）",
+                                    need.basis.text
+                                ),
+                                ..need.basis
+                            },
+                            asked: vec![],
+                        }
+                    }
+                    Asks::Later => Decision {
+                        allowed: true,
                         basis: Basis {
-                            text: format!("{}（现在执行一定会失败，没有询问）", need.basis.text),
+                            text: format!("{}（只预演，没有询问）", need.basis.text),
                             ..need.basis
                         },
                         asked: vec![],
+                    },
+                    Asks::Confirmed => Decision {
+                        allowed: true,
+                        basis: need.basis,
+                        asked: vec![Asked {
+                            capability: ASK_USER.into(),
+                            answer: Answer::Allow,
+                            reason: "用户确认了计划".into(),
+                            model: None,
+                        }],
+                    },
+                    Asks::Ask => {
+                        let cancelled = || self.stopped(step);
+                        let a = Asking {
+                            run_id: step.run_id,
+                            request_id: step.request_id,
+                            reason: step.reason,
+                            askers: step.askers,
+                            in_run: step.asked,
+                            cancelled: &cancelled,
+                        };
+                        let (d, now) = self.ask(&a, &q, need)?;
+                        rules = now;
+                        d
                     }
                 }
-                Asks::Later => Decision {
-                    allowed: true,
-                    basis: Basis {
-                        text: format!("{}（只预演，没有询问）", need.basis.text),
-                        ..need.basis
-                    },
-                    asked: vec![],
-                },
-                Asks::Confirmed => Decision {
-                    allowed: true,
-                    basis: need.basis,
-                    asked: vec![Asked {
-                        capability: ASK_USER.into(),
-                        answer: Answer::Allow,
-                        reason: "用户确认了计划".into(),
-                        model: None,
-                    }],
-                },
-                Asks::Ask => {
-                    let cancelled = || self.stopped(step);
-                    let a = Asking {
-                        run_id: step.run_id,
-                        request_id: step.request_id,
-                        reason: step.reason,
-                        askers: step.askers,
-                        in_run: step.asked,
-                        cancelled: &cancelled,
-                    };
-                    self.ask(&a, &q, need)?
-                }
-            },
+            }
         };
         self.record_decision(step.run_id, step.request_id, &decision, preview)?;
         if decision.allowed {
+            // 执行中遇到新的资源时还会再查，那时的不算
+            step.asked_by.get_or_init(|| rules);
             Ok(())
         } else {
             if let (true, Reply::Error(e)) = (pointless, &preview.outcome) {
@@ -726,6 +750,7 @@ impl Core {
             asked: None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            asked_by: OnceLock::new(),
             read: OnceLock::new(),
         };
         // 记下请求之后再看：在这之后才清除的，写数据时会发现
