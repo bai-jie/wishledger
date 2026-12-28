@@ -23,7 +23,8 @@ use crate::{
     core::{Core, find_app, json_column},
     ledger::{DbResult, field},
     manifest::{Package, Scope},
-    review::trigger_text,
+    review::trigger_texts,
+    watching::forget_watches,
 };
 
 pub(crate) const STATE_SET: &str = "state.set";
@@ -180,11 +181,13 @@ fn remove(tx: &Transaction, app: &str, name: &str, rules: &[Rule], now: i64) -> 
     for id in plans_with(tx, app)? {
         tx.execute("DELETE FROM plans WHERE id = ?1", [id])?;
     }
+    forget_watches(tx, app)?;
     for table in [
         "apps",
         "versions",
         "used_versions",
         "timers",
+        "placed_files",
         "app_data",
         "seen_behaviors",
         "explanations",
@@ -396,6 +399,8 @@ impl Core {
                 .map(|p| &p.manifest)
         };
         let enabled = self.is_enabled(app);
+        let settings =
+            (self.app(app)?.and_then(|a| a.active)).map_or_else(BTreeMap::new, |c| c.settings);
         let rules = rules_for(list_rules(&self.store)?, app);
         let needed_by = self.needed_by(app, &versions)?;
         let seen: Vec<_> = versions.iter().map(|p| p.manifest.version).collect();
@@ -411,7 +416,7 @@ impl Core {
             name: manifest(pending.or(active)).map_or(app.into(), |m| m.name.clone()),
             enabled,
             triggers: match manifest(active).filter(|_| enabled) {
-                Some(m) => m.triggers.iter().map(trigger_text).collect(),
+                Some(m) => trigger_texts(m, Some(&settings)),
                 None => vec![],
             },
             running: self.running(app)?,

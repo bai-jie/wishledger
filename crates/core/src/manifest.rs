@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::{
     bounds::check_value,
     builtin::fs::moved_to,
-    capability::{self, ScopeKind},
+    capability::{self, FS_ADDED, ScopeKind},
     secrets::{self, SendAs},
     text::is_deceptive,
     types::Reply,
@@ -106,7 +106,12 @@ pub enum SettingKind {
     Folder,
     /// 密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身
     Secret,
+    /// 开关：开着是 "on"，关着是空的
+    Switch,
 }
+
+/// 开关开着时的值。
+pub const ON: &str = "on";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -120,7 +125,27 @@ pub struct Trigger {
     pub every: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub if_missed: Option<IfMissed>,
+    /// 只用于 fs.added：看哪个文件夹（不含子文件夹），如 {"setting": "folder"}；要和 fs.list 权限里的一项相同
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<ScopeItem>,
+    /// 只用于 fs.added：一个 "type": "switch" 的设置，开着才因新文件运行；不写就是一直开着
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_if: Option<String>,
     pub actor: String,
+}
+
+impl Trigger {
+    /// 因新文件运行的：现在看哪个文件夹（设置里写的样子）。用户关着、还没填的返回 None。
+    pub fn watches(&self, settings: &BTreeMap<String, String>) -> Option<String> {
+        let get = |k: &String| settings.get(k).filter(|v| !v.is_empty());
+        if self.event != FS_ADDED || self.only_if.as_ref().is_some_and(|k| get(k).is_none()) {
+            return None;
+        }
+        match self.folder.as_ref()? {
+            ScopeItem::Literal(f) => Some(f.clone()),
+            ScopeItem::Setting { setting } => get(setting).cloned(),
+        }
+    }
 }
 
 /// 错过定时事件后怎么办。
@@ -485,6 +510,11 @@ impl Manifest {
             check_label("llm_uses 的 title", &u.title, 40)?;
         }
         for t in &self.triggers {
+            if t.event == FS_ADDED {
+                self.check_watch(t)?;
+            } else if t.folder.is_some() || t.only_if.is_some() {
+                return Err(format!("{} 事件不能写 folder 和 only_if", t.event));
+            }
             if t.event == "timer" {
                 match (&t.daily, &t.every) {
                     (Some(d), None) if parse_daily(d).is_some() => {}
@@ -501,9 +531,6 @@ impl Manifest {
                 }
                 if t.event != "manual" && !is_dotted(&t.event) {
                     return Err(format!("不认识的事件类型 {:?}", t.event));
-                }
-                if t.event == "fs.added" {
-                    return Err("事件 fs.added 还没有实现".into());
                 }
                 if t.event == "ui.action" {
                     return Err("不能订阅 ui.action；清单里写 ui，由 act 处理".into());
@@ -578,6 +605,25 @@ impl Manifest {
         // 用默认设置试算一次，尽早发现写错的范围
         self.effective_permissions(&self.default_settings(), true)?;
         Ok(())
+    }
+
+    /// 知道有哪些新文件，和列出这个文件夹看到的一样，所以要有 `fs.list` 的同一项权限。
+    fn check_watch(&self, t: &Trigger) -> Result<(), String> {
+        let folder = (t.folder.as_ref())
+            .ok_or("fs.added 要写 folder：看哪个文件夹，如 {\"setting\": \"folder\"}")?;
+        let may = self.permissions.get("fs.list");
+        if !matches!(may, Some(PermissionSpec::Scope(items)) if items.contains(folder)) {
+            return Err("fs.added 的 folder 要和 fs.list 权限里的一项相同".into());
+        }
+        let switch = |k: &String| {
+            (self.settings.get(k)).is_some_and(|s| s.kind == SettingKind::Switch && !s.required)
+        };
+        match &t.only_if {
+            Some(k) if !switch(k) => Err(format!(
+                "only_if 写的 {k} 要是一个 \"type\": \"switch\" 的设置，而且不是 required"
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// 范围只能由用户选：引用必填、没有默认值的文件夹设置。
@@ -765,6 +811,8 @@ pub fn check_setting(key: &str, spec: &SettingSpec, value: &str) -> Result<(), S
     }
     match spec.kind {
         SettingKind::Text => Ok(()),
+        SettingKind::Switch if value == ON => Ok(()),
+        SettingKind::Switch => Err(format!("设置 {key} 是开关，要写 {ON}，或留空表示关着")),
         SettingKind::Secret => secrets::check_id(value).map_err(|e| format!("设置 {key}：{e}")),
         SettingKind::Folder if valid_folder(value) => Ok(()),
         SettingKind::Folder => Err(format!(

@@ -559,6 +559,9 @@ pub struct AppInfo {
     pub ui: bool,
     /// 下一次定时（毫秒时间戳）；没有启用或没有定时则为空
     pub next_run: Option<i64>,
+    /// 要看有没有新文件，但看不了文件夹的原因
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_problem: Option<String>,
     /// 连续失败次数
     pub failures: u32,
     pub last_error: Option<String>,

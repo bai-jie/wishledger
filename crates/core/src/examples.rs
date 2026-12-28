@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    capability::{format_problems, to_value},
+    capability::{event_problem, format_problems, to_value},
     core::Limits,
     helper::Helper,
     manifest::{Example, ExampleRequest, Package},
@@ -180,6 +180,14 @@ fn run_example(
     });
     if let Err(e) = serde_json::from_value::<Message>(message.clone()) {
         return (vec![format!("例子里的 message 不符合格式：{e}")], None);
+    }
+    if message["kind"] == "event"
+        && let Some(p) = event_problem(
+            message["type"].as_str().unwrap_or_default(),
+            &message["payload"],
+        )
+    {
+        return (vec![format!("例子里的 message：{p}")], None);
     }
     // 格式不对时先不跑：一次说全，也免得引出一串“多出的请求”
     let bad = bad_formats(&e.requests);

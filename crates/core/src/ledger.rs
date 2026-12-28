@@ -23,8 +23,8 @@ use crate::{
 /// 记录格式的版本，也是整个数据库的（`user_version`）。改了任何一种存下来的格式就加 1；
 /// 目前没有需要保留的旧数据，所以只认这一版，其他的拒绝打开，不写转换。
 /// TODO：有真用户之前，要改成升级旧数据，见 `README.md` 开头的 TODO。
-/// 11：`removed` 表（卸载、清除数据到账本的哪里），许愿的 `uninstalled`。
-pub const FORMAT_VERSION: u32 = 11;
+/// 12：清单里 trigger 的 `folder`、`only_if`，设置的类型 `switch`。
+pub const FORMAT_VERSION: u32 = 12;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -217,6 +217,18 @@ CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_workdirs(path TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS timers(
   app TEXT NOT NULL, timer TEXT NOT NULL, last INTEGER NOT NULL, PRIMARY KEY(app, timer));
+-- 因新文件运行的应用在看哪些文件夹（实际位置），和已经见过的文件，见 watching.rs
+CREATE TABLE IF NOT EXISTS watches(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, folder TEXT NOT NULL, dir INTEGER NOT NULL,
+  UNIQUE(app, folder));
+CREATE TABLE IF NOT EXISTS watched_files(
+  watch INTEGER NOT NULL, name TEXT NOT NULL, ino INTEGER NOT NULL, mtime INTEGER NOT NULL,
+  PRIMARY KEY(watch, name)) WITHOUT ROWID;
+-- 应用和撤销移动到哪里的哪个文件：看到它时知道不是外面来的。app 为空是撤销
+CREATE TABLE IF NOT EXISTS placed_files(
+  folder TEXT NOT NULL, ino INTEGER NOT NULL, mtime INTEGER NOT NULL, app TEXT NOT NULL,
+  request INTEGER NOT NULL, depth INTEGER NOT NULL, time INTEGER NOT NULL,
+  PRIMARY KEY(folder, ino)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS app_data(
   app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(app, key));
 -- 到哪条记录为止属于已经卸载的那个应用、它保存的数据清除到哪条记录（0 是没有过），见 uninstall.rs

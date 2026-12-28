@@ -51,6 +51,9 @@
     { "id": "app-done", "title": "启用：做完了", "page": "#/app/tidy-downloads", "answers": { "apps": [{ "$like": "app.new", "next_step": "confirm_plan" }], "preview": { "$like": "plan" }, "confirm_plan": { "$like": "executed" } }, "steps": [{ "click": "开始预演" }, { "answers": { "apps": [{ "$like": "app.tidy" }] }, "click": "执行这 3 项并启用" }] },
     { "id": "app-discard", "title": "放弃这个版本（对话框）", "page": "#/app/tidy-downloads", "answers": { "apps": [{ "$like": "app.new" }] }, "steps": [{ "click": "放弃这个版本" }] },
     { "id": "app-enabled", "title": "启用中", "page": "#/app/tidy-downloads" },
+    { "id": "app-watching", "title": "有新文件就整理，但看不了文件夹", "page": "#/app/tidy-downloads", "answers": {
+      "apps": [{ "$like": "app.tidy", "triggers": ["每天 21:00（错过了补一次）", "“~/Downloads”里出现新文件时（停止变化 10 秒后，一起处理）"], "watch_problem": "~/Downloads 不存在" }],
+      "settings tidy-downloads": [{ "$like": "setting.folder" }, { "$like": "setting.auto", "value": "on", "active_value": "on" }] } },
     { "id": "app-models", "title": "启用中，用到模型", "page": "#/app/page-digest" },
     { "id": "app-no-model", "title": "要用模型但还没有设置", "page": "#/app/page-digest", "answers": { "models": { "$like": "no-models" } } },
     { "id": "app-update", "title": "有新版本", "page": "#/app/drink-water", "answers": {

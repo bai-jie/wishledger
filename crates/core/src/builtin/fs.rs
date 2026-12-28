@@ -23,6 +23,7 @@ use crate::{
     capability::{
         EntryType, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, parse, to_value,
     },
+    core::SystemOptions,
     manifest::expand_home,
     text::{is_invisible, same_name},
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
@@ -37,10 +38,19 @@ pub struct FsActor {
 
 /// 认出“还是那个文件，而且没被改过”。不含设备号：btrfs、外接盘、网络盘重新挂载后会变。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Fingerprint {
-    ino: u64,
-    size: u64,
-    mtime_ns: i64,
+pub(crate) struct Fingerprint {
+    pub ino: u64,
+    pub size: u64,
+    pub mtime_ns: i64,
+}
+
+/// 一个目录里能列出的东西。
+pub(crate) struct Listing {
+    /// 列出之前目录的样子：再有变化就和它不同
+    pub dir: Fingerprint,
+    pub items: Vec<(FsEntry, Fingerprint)>,
+    skipped: u32,
+    hidden: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -263,6 +273,24 @@ fn data_dir_error() -> RequestError {
 }
 
 impl FsActor {
+    pub fn new(options: &SystemOptions, data_dir: (u64, u64)) -> Self {
+        Self {
+            home: options.home.clone(),
+            data_dir,
+        }
+    }
+
+    /// 应用能列出的文件夹，和它现在的样子；和请求 `fs.list` 的检查一样。
+    pub(crate) fn watchable(&self, place: &str) -> RequestResult<(Resource, Fingerprint)> {
+        let p = self.preview_list(&FsListArgs { dir: place.into() });
+        self.keep_private("fs.list", &p.resources)?;
+        p.outcome.into_result()?;
+        let real = p.data.as_str().unwrap_or_default();
+        let path = Path::new(real);
+        let dir = self.check_dir(&self.open_dir(path)?, path)?;
+        Ok((Resource::Path(real.into()), fingerprint(&dir)))
+    }
+
     /// 只看位置，不看文件在不在：不然从错误就能试出私密位置里有什么。
     fn keep_private(&self, capability: &str, resources: &[Resource]) -> RequestResult<()> {
         let paths: Vec<&Path> = (resources.iter())
@@ -353,12 +381,22 @@ impl FsActor {
         }
     }
 
-    /// `all`：隐藏的和私密的也列出来。应用碰不到它们，列出来只会让它白白失败。
     fn list(&self, real: &str, all: bool) -> RequestResult<FsListReply> {
+        let l = self.listing(real, all)?;
+        Ok(FsListReply {
+            entries: l.items.into_iter().map(|(e, _)| e).collect(),
+            skipped: l.skipped,
+            hidden: l.hidden,
+        })
+    }
+
+    /// `all`：隐藏的和私密的也列出来。应用碰不到它们，列出来只会让它白白失败。
+    pub(crate) fn listing(&self, real: &str, all: bool) -> RequestResult<Listing> {
         let path = Path::new(real);
         let home = self.home.canonicalize().unwrap_or(self.home.clone());
         let fail = |e| io_error("列出", path, e);
         let walk = self.open_dir(path)?;
+        let dir = fingerprint(&self.check_dir(&walk, path)?);
         let fd = rustix::fs::openat(
             &walk,
             ".",
@@ -366,7 +404,7 @@ impl FsActor {
             Mode::empty(),
         )
         .map_err(fail)?;
-        let mut entries = vec![];
+        let mut items: Vec<(FsEntry, Fingerprint)> = vec![];
         let (mut skipped, mut hidden) = (0, 0);
         for item in Dir::read_from(&fd).map_err(fail)? {
             let item = item.map_err(fail)?;
@@ -383,7 +421,7 @@ impl FsActor {
                 hidden += 1;
                 continue;
             }
-            if entries.len() >= 20_000 {
+            if items.len() >= 20_000 {
                 return Err(error(ErrorCode::LimitExceeded, "目录里超过 20000 项"));
             }
             let s = match rustix::fs::statat(&fd, name, AtFlags::SYMLINK_NOFOLLOW) {
@@ -396,7 +434,7 @@ impl FsActor {
                 hidden += 1;
                 continue;
             }
-            entries.push(FsEntry {
+            let entry = FsEntry {
                 name: utf8.into(),
                 r#type: match file_type(&s) {
                     FileType::RegularFile => EntryType::File,
@@ -406,11 +444,13 @@ impl FsActor {
                 },
                 size: fingerprint(&s).size,
                 modified_ms: mtime_ns(&s).div_euclid(1_000_000),
-            });
+            };
+            items.push((entry, fingerprint(&s)));
         }
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(FsListReply {
-            entries,
+        items.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+        Ok(Listing {
+            dir,
+            items,
             skipped,
             hidden,
         })
@@ -563,6 +603,26 @@ impl FsActor {
         Ok(created)
     }
 
+    /// 先记下要把哪个文件放到哪里，再移动：看着那个文件夹的应用由此知道它是谁放的。
+    fn placing<T>(
+        &self,
+        cx: &Cx,
+        by: &str,
+        d: &MoveData,
+        f: impl FnOnce() -> RequestResult<T>,
+    ) -> RequestResult<T> {
+        let (folder, _) = split(Path::new(&d.to))?;
+        let folder = text(folder)?;
+        cx.core
+            .note_placed(&folder, &d.file, by, cx.request_id, cx.depth)
+            .map_err(RequestError::failed)?;
+        let r = f();
+        if r.is_err() {
+            let _ = cx.core.forget_placed(&folder, &d.file);
+        }
+        r
+    }
+
     fn open_or_create(
         &self,
         dir: &Path,
@@ -674,7 +734,7 @@ impl BuiltinActor for FsActor {
                 .map(|r| to_value(&r)),
             _ => {
                 let d = move_data(&approved.data)?;
-                let created_dirs = self.do_move(&d, true)?;
+                let created_dirs = self.placing(cx, cx.app_id, &d, || self.do_move(&d, true))?;
                 Ok(to_value(&FsMoveReply {
                     to: d.to,
                     created_dirs,
@@ -712,7 +772,8 @@ impl BuiltinActor for FsActor {
             return self.execute_restore(cx.request_id, undo);
         }
         let d = move_data(&undo.data)?;
-        self.do_move(&d, false)?;
+        // 撤销放回来的，对谁都不算新文件
+        self.placing(cx, "", &d, || self.do_move(&d, false))?;
         Ok(to_value(&FsMoveReply {
             to: d.to,
             created_dirs: vec![],

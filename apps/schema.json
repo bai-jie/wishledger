@@ -1056,6 +1056,61 @@
         "actual_ms",
         "missed"
       ]
+    },
+    "fs.added": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "folder": {
+          "type": "string",
+          "description": "哪个文件夹：实际位置"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "description": "实际位置，含文件名",
+                "type": "string"
+              },
+              "size": {
+                "description": "字节数",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "modified_ms": {
+                "description": "最后修改时间（毫秒时间戳）",
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "path",
+              "size",
+              "modified_ms"
+            ]
+          },
+          "description": "新出现的普通文件，一次最多 200 个，按名称排。看过后可能又被移走"
+        },
+        "remaining": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "还有几个没列出来，会在下一批里"
+        }
+      },
+      "required": [
+        "folder",
+        "files",
+        "remaining"
+      ]
     }
   },
   "manifest": {
@@ -1108,6 +1163,11 @@
                   "type": "string",
                   "const": "secret",
                   "description": "密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身"
+                },
+                {
+                  "type": "string",
+                  "const": "switch",
+                  "description": "开关：开着是 \"on\"，关着是空的"
                 }
               ],
               "default": "text"
@@ -1222,6 +1282,40 @@
                 {
                   "type": "null"
                 }
+              ]
+            },
+            "folder": {
+              "description": "只用于 fs.added：看哪个文件夹（不含子文件夹），如 {\"setting\": \"folder\"}；要和 fs.list 权限里的一项相同",
+              "anyOf": [
+                {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "description": "引用一个设置的值",
+                      "type": "object",
+                      "properties": {
+                        "setting": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "setting"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "only_if": {
+              "description": "只用于 fs.added：一个 \"type\": \"switch\" 的设置，开着才因新文件运行；不写就是一直开着",
+              "type": [
+                "string",
+                "null"
               ]
             },
             "actor": {
@@ -1705,6 +1799,11 @@
                               "type": "string",
                               "const": "secret",
                               "description": "密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身"
+                            },
+                            {
+                              "type": "string",
+                              "const": "switch",
+                              "description": "开关：开着是 \"on\"，关着是空的"
                             }
                           ],
                           "default": "text"
@@ -1819,6 +1918,40 @@
                             {
                               "type": "null"
                             }
+                          ]
+                        },
+                        "folder": {
+                          "description": "只用于 fs.added：看哪个文件夹（不含子文件夹），如 {\"setting\": \"folder\"}；要和 fs.list 权限里的一项相同",
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "description": "引用一个设置的值",
+                                  "type": "object",
+                                  "properties": {
+                                    "setting": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "setting"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "only_if": {
+                          "description": "只用于 fs.added：一个 \"type\": \"switch\" 的设置，开着才因新文件运行；不写就是一直开着",
+                          "type": [
+                            "string",
+                            "null"
                           ]
                         },
                         "actor": {
@@ -2322,6 +2455,11 @@
                               "type": "string",
                               "const": "secret",
                               "description": "密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身"
+                            },
+                            {
+                              "type": "string",
+                              "const": "switch",
+                              "description": "开关：开着是 \"on\"，关着是空的"
                             }
                           ],
                           "default": "text"
@@ -2436,6 +2574,40 @@
                             {
                               "type": "null"
                             }
+                          ]
+                        },
+                        "folder": {
+                          "description": "只用于 fs.added：看哪个文件夹（不含子文件夹），如 {\"setting\": \"folder\"}；要和 fs.list 权限里的一项相同",
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "description": "引用一个设置的值",
+                                  "type": "object",
+                                  "properties": {
+                                    "setting": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "setting"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "only_if": {
+                          "description": "只用于 fs.added：一个 \"type\": \"switch\" 的设置，开着才因新文件运行；不写就是一直开着",
+                          "type": [
+                            "string",
+                            "null"
                           ]
                         },
                         "actor": {
@@ -5984,6 +6156,11 @@
                           "description": "密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身",
                           "type": "string",
                           "const": "secret"
+                        },
+                        {
+                          "description": "开关：开着是 \"on\"，关着是空的",
+                          "type": "string",
+                          "const": "switch"
                         }
                       ],
                       "default": "text"
@@ -14404,6 +14581,11 @@
                               "description": "密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身",
                               "type": "string",
                               "const": "secret"
+                            },
+                            {
+                              "description": "开关：开着是 \"on\"，关着是空的",
+                              "type": "string",
+                              "const": "switch"
                             }
                           ],
                           "default": "text"
@@ -14518,6 +14700,40 @@
                             {
                               "type": "null"
                             }
+                          ]
+                        },
+                        "folder": {
+                          "description": "只用于 fs.added：看哪个文件夹（不含子文件夹），如 {\"setting\": \"folder\"}；要和 fs.list 权限里的一项相同",
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "description": "引用一个设置的值",
+                                  "type": "object",
+                                  "properties": {
+                                    "setting": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "setting"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "only_if": {
+                          "description": "只用于 fs.added：一个 \"type\": \"switch\" 的设置，开着才因新文件运行；不写就是一直开着",
+                          "type": [
+                            "string",
+                            "null"
                           ]
                         },
                         "actor": {
@@ -15479,6 +15695,13 @@
                   ],
                   "format": "int64"
                 },
+                "watch_problem": {
+                  "description": "要看有没有新文件，但看不了文件夹的原因",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "failures": {
                   "description": "连续失败次数",
                   "type": "integer",
@@ -15736,6 +15959,13 @@
                 ],
                 "format": "int64"
               },
+              "watch_problem": {
+                "description": "要看有没有新文件，但看不了文件夹的原因",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "failures": {
                 "description": "连续失败次数",
                 "type": "integer",
@@ -15969,6 +16199,11 @@
                                 "description": "密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身",
                                 "type": "string",
                                 "const": "secret"
+                              },
+                              {
+                                "description": "开关：开着是 \"on\"，关着是空的",
+                                "type": "string",
+                                "const": "switch"
                               }
                             ],
                             "default": "text"
@@ -16083,6 +16318,40 @@
                               {
                                 "type": "null"
                               }
+                            ]
+                          },
+                          "folder": {
+                            "description": "只用于 fs.added：看哪个文件夹（不含子文件夹），如 {\"setting\": \"folder\"}；要和 fs.list 权限里的一项相同",
+                            "anyOf": [
+                              {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "description": "引用一个设置的值",
+                                    "type": "object",
+                                    "properties": {
+                                      "setting": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "setting"
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "only_if": {
+                            "description": "只用于 fs.added：一个 \"type\": \"switch\" 的设置，开着才因新文件运行；不写就是一直开着",
+                            "type": [
+                              "string",
+                              "null"
                             ]
                           },
                           "actor": {

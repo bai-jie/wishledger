@@ -9,7 +9,7 @@ use crate::{
     bounds::{MAX_DEPTH, check_text},
     capability::{self, to_value},
     manifest::Package,
-    review::trigger_text,
+    review::trigger_texts,
     text::{clip, is_deceptive, is_invisible},
     wish::prompt::fence,
 };
@@ -121,8 +121,8 @@ pub fn prompt(
 ) -> String {
     let mut out = String::from(BASICS);
     out += "\n## 系统确认的事实\n\n";
-    for t in &p.manifest.triggers {
-        let _ = writeln!(out, "- 什么时候运行：{}", trigger_text(t));
+    for t in trigger_texts(&p.manifest, None) {
+        let _ = writeln!(out, "- 什么时候运行：{t}");
     }
     if p.manifest.ui.is_some() {
         out += "- 有自己的界面：用户打开时由 `view` 描述样子，只能看它自己存的数据；用户在里面点按钮、勾选、提交表单时，才由 `act` 做事\n\

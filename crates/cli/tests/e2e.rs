@@ -244,6 +244,32 @@ fn tidy_downloads_through_server() {
     assert!(e.ok(&["apps"]).contains("启用，版本 1"));
 }
 
+/// 打开“有新文件就整理”后，下载完就移走；没开常驻进程时下载的，开了就补上。
+#[test]
+fn new_files_are_tidied_by_the_server() {
+    let e = Env::new();
+    let app = "tidy-downloads";
+    e.ok(&["install", &sample(app)]);
+    e.ok(&["settings", app, "auto=on"]);
+    assert!(e.ok(&["settings", app]).contains("开着"));
+    e.ok(&["permissions", app, "--confirm"]);
+    let plan = e.json(&["preview", app]);
+    e.ok(&["confirm", &plan["id"].to_string()]);
+    let wait = |name: &str| {
+        let start = Instant::now();
+        while !e.exists(name) {
+            assert!(start.elapsed() < Duration::from_secs(40), "没有移动 {name}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    e.old_file("a.jpg");
+    let s = e.serve();
+    fs::write(e.path("home/Downloads/b.jpg"), "x").unwrap();
+    wait("图片/a.jpg");
+    wait("图片/b.jpg");
+    s.terminate();
+}
+
 /// 不加 --yes 只说明，什么也不做；卸载后移动过的文件仍能撤销，同一个应用可以再装。
 #[test]
 fn uninstall_asks_first() {

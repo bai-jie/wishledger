@@ -13,9 +13,11 @@ use sha2::{Digest, Sha256};
 use crate::{
     approver::{domain_matches, moved_text},
     builtin::fs::resolve_scope,
-    capability,
+    capability::{self, FS_ADDED},
     core::{Core, LoadedApp},
-    manifest::{Config, IfMissed, Package, PermissionSpec, SECRET, Scope, ScopeItem, Trigger},
+    manifest::{
+        Config, IfMissed, Manifest, Package, PermissionSpec, SECRET, Scope, ScopeItem, Trigger,
+    },
     secrets::SecretSpec,
 };
 
@@ -78,7 +80,42 @@ fn scope_text(s: &Scope, home: &Path, secrets: &Secrets) -> String {
     }
 }
 
-pub(crate) fn trigger_text(t: &Trigger) -> String {
+/// 什么时候运行。`settings` 不给时，不说现在开没开、看哪里。
+pub(crate) fn trigger_texts(
+    m: &Manifest,
+    settings: Option<&BTreeMap<String, String>>,
+) -> Vec<String> {
+    let one = |t: &Trigger| match t.event == FS_ADDED {
+        true => added_text(t, m, settings),
+        false => trigger_text(t),
+    };
+    m.triggers.iter().map(one).collect()
+}
+
+fn added_text(t: &Trigger, m: &Manifest, settings: Option<&BTreeMap<String, String>>) -> String {
+    const HOW: &str = "里出现新文件时（停止变化 10 秒后，一起处理）";
+    let title = |k: &String| m.settings.get(k).map_or(k.clone(), |s| s.title.clone());
+    if let Some(f) = settings.and_then(|s| t.watches(s)) {
+        return format!("“{f}”{HOW}");
+    }
+    let off = |s: &BTreeMap<_, String>, k| s.get(k).is_none_or(String::is_empty);
+    let switch = match &t.only_if {
+        Some(k) if settings.is_some_and(|s| off(s, k)) => {
+            return format!("出现新文件时不运行：设置“{}”关着", title(k));
+        }
+        Some(k) => format!("设置“{}”开着，", title(k)),
+        None => String::new(),
+    };
+    match &t.folder {
+        Some(ScopeItem::Setting { setting }) => {
+            format!("{switch}设置“{}”选的文件夹{HOW}", title(setting))
+        }
+        Some(ScopeItem::Literal(f)) => format!("{switch}“{f}”{HOW}"),
+        None => format!("{switch}文件夹{HOW}"),
+    }
+}
+
+fn trigger_text(t: &Trigger) -> String {
     // "30m" → "30 分钟"
     let every = |e: &str| {
         let (n, unit) = e.split_at(e.len().saturating_sub(1));
@@ -136,7 +173,7 @@ fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<Str
         .iter()
         .map(|(k, p)| format!("{k}：{}", p.description))
         .collect();
-    let mut triggers: Vec<_> = a.manifest.triggers.iter().map(trigger_text).collect();
+    let mut triggers: Vec<_> = trigger_texts(&a.manifest, Some(&a.config.settings));
     triggers.extend(a.manifest.ui.iter().map(|_| HAS_UI.into()));
     (permissions, triggers, provides)
 }
@@ -177,6 +214,12 @@ fn digest(a: &LoadedApp, risks: &[String]) -> String {
     }
     if a.manifest.ui.is_some() {
         v["ui"] = json!(true);
+    }
+    // 看哪个文件夹、开没开着，由设置决定
+    let watched = |t: &Trigger| t.watches(&a.config.settings);
+    let watches: Vec<_> = a.manifest.triggers.iter().filter_map(watched).collect();
+    if !watches.is_empty() {
+        v["watches"] = json!(watches);
     }
     hash(&v)
 }

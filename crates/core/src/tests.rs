@@ -53,6 +53,8 @@ mod trials;
 mod ui;
 /// 卸载应用，和清除它保存的数据。
 mod uninstall;
+/// 文件夹里出现新文件时运行。
+mod watching;
 /// 许愿和类型检查。
 mod wish;
 /// 命令写回途中崩溃。

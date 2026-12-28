@@ -47,6 +47,7 @@ pub mod types;
 mod typescript;
 pub mod ui;
 pub mod uninstall;
+mod watching;
 pub mod web;
 pub mod wish;
 
