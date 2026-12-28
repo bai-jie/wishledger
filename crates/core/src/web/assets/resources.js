@@ -2,6 +2,7 @@
 
 import { ApiError, run } from "/api.js";
 import { action, button, confirm, empty, exact, field, fill, h, message, named, thenGo, toast, u } from "/dom.js";
+import { kept, storing } from "/secret.js";
 import { money, tag, total } from "/words.js";
 
 const COMMAND = "command";
@@ -24,8 +25,17 @@ export function show(root, p) {
 
 async function overview(root) {
   let seen;
+  let timer;
+  let gone = false;
+  // 用户可能过一会儿才在系统的窗口里解锁，那不会留下新的记录，要自己来看
+  const watch = (store) => {
+    clearTimeout(timer);
+    if (store.trouble && !gone) timer = setTimeout(() => draw().catch(() => watch(store)), 3000);
+  };
   async function draw(force) {
     const data = await load();
+    if (gone) return;
+    watch(data.store);
     const now = JSON.stringify(data);
     // 正在填或等结果时不重画
     const busy = root.querySelector("button:disabled, form[data-changed]") || root.querySelector("select:focus, input:focus");
@@ -46,7 +56,11 @@ async function overview(root) {
       (data.configs.length > 0 && !fresh || data.secrets.length > data.services.length) && secrets(data, redraw));
   }
   await draw(true);
-  return { changed: () => draw(), title: "模型", stop: () => { fresh = undefined; } };
+  return { changed: () => draw(), title: "模型", stop: () => {
+    gone = true;
+    clearTimeout(timer);
+    fresh = undefined;
+  } };
 }
 
 function summary(data) {
@@ -616,12 +630,11 @@ function serviceForm({ data, old, done }) {
     }))) return;
     // 名称还是原来的网站时，跟着新的地址变
     const same = old && name.value.trim() === host(old.base_url);
-    await run("set_model_service", {
+    await storing("set_model_service", {
       id: old?.id ?? null, key: chosen.key, change_unit: change,
       service: { title: same ? "" : name.value.trim(), base_url: url.value.trim(), secret: chosen.secret, unit: unit.value.trim(), daily_cost, daily_calls },
-    });
+    }, "保存了");
     key.clear();
-    toast("保存了");
     await done();
   };
   const limits = h("div", { class: "more" },
@@ -710,8 +723,7 @@ function secrets(data, redraw) {
         value.value = "";
         if (!yes) return;
         if (!pasted) throw invalid("没有填新的值，没有改");
-        await run("set_secret", { id: s.id, title: s.title, send_to: s.send_to, value: pasted });
-        toast("换好了");
+        await storing("set_secret", { id: s.id, title: s.title, send_to: s.send_to, value: pasted }, "换好了");
         await redraw();
       }, { "aria-label": `换掉${s.title}的值` }),
       action("删除", async () => {
@@ -735,7 +747,7 @@ function secrets(data, redraw) {
     if (!value.value.trim()) throw invalid("还没有粘贴密钥");
     // 常有人贴来整个网址
     const to = host(site.value) || site.value.trim();
-    await run("set_secret", { title: name.value.trim() || `${to} 的密钥`, send_to: to, value: value.value.trim() });
+    await storing("set_secret", { title: name.value.trim() || `${to} 的密钥`, send_to: to, value: value.value.trim() });
     value.value = "";
     await redraw();
   };
@@ -748,45 +760,6 @@ function secrets(data, redraw) {
         h("p", { class: "hint" }, "模型和应用要用的密钥，在填接口或应用的设置时就会存进来，通常不用先加。"),
         field("只发给哪个网站", site), field("密钥", value), field("名称（可以不填）", name),
         h("div", { class: "buttons" }, action("添加", add, { type: "submit" })))));
-}
-
-/** 密钥的值现在存在哪里，为什么没用钥匙串，和怎么换。 */
-function kept(store, redraw) {
-  if (!store.place) return null;
-  const move = async (to, done) => {
-    await run("move_secrets", { to });
-    toast(done);
-    await redraw();
-  };
-  if (store.place === "file") {
-    return h("div", { class: "resource" },
-      h("div", { class: "app-main" },
-        h("p", {}, "明文存在数据目录里，只有你的账号能读。"),
-        store.why && h("p", { class: "meta" }, h("span", {}, "没有用系统的钥匙串：", u(store.why)))),
-      h("div", { class: "buttons" },
-        action("改用钥匙串", () => move("keyring", "换好了，主密钥在系统的钥匙串里"), {}, "正在换，可能要你解锁…")));
-  }
-  return [
-    store.trouble && h("div", { class: "risk" }, h("strong", {}, "密钥现在打不开"), h("p", {}, u(store.trouble)),
-      h("p", {}, "要用密钥的应用和模型会失败，直到你解锁。"),
-      action("解锁", async () => {
-        const now = await run("unlock_secrets");
-        if (!now.trouble) toast("打开了");
-        await redraw();
-      }, {}, "正在等你解锁…")),
-    h("div", { class: "resource" },
-      h("div", { class: "app-main" }, h("p", {}, "加密后存在数据目录里，打开它们的主密钥在系统的钥匙串里。")),
-      h("div", { class: "buttons" },
-        action("改成存明文", async () => {
-          const yes = await confirm({
-            title: "把密钥改成明文存放？",
-            body: [h("p", {}, "改了之后，拿到这台电脑的硬盘或备份的人就能看到密钥。"),
-              h("p", {}, "只有这台机器没有桌面、弹不出解锁的窗口时才需要这样。")],
-            ok: "改成存明文", danger: true,
-          });
-          if (yes) await move("file", "换好了，现在是明文");
-        }, { class: "link" }))),
-  ];
 }
 
 function usedBy(s) {

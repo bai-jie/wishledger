@@ -118,6 +118,7 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/main.js",
         "/api.js",
         "/dom.js",
+        "/secret.js",
         "/words.js",
         "/apps.js",
         "/wish.js",
