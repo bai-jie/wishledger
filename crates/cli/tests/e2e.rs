@@ -2,8 +2,14 @@
 
 use std::{
     fs,
+    io::{Read, Write},
+    net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
     time::{Duration, Instant, SystemTime},
 };
 
@@ -949,6 +955,141 @@ fn contents_are_kept_and_deleted_as_told() {
     e.err(&["contents", "record", "on"]);
 }
 
+/// 假的模型服务：每次先等一会儿再回答。返回地址、等多少毫秒、收到几次提问。
+fn fake_model() -> (String, Arc<AtomicU64>, Arc<AtomicUsize>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", l.local_addr().unwrap());
+    let (delay, asked) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (d, n) = (delay.clone(), asked.clone());
+    std::thread::spawn(move || {
+        for c in l.incoming() {
+            let (mut c, d, n) = (c.unwrap(), d.clone(), n.clone());
+            std::thread::spawn(move || {
+                let (mut all, mut buf) = (vec![], [0; 4096]);
+                let head = loop {
+                    let got = c.read(&mut buf).unwrap_or(0);
+                    all.extend(&buf[..got]);
+                    let text = String::from_utf8_lossy(&all).to_lowercase();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                        if got == 0 {
+                            return;
+                        }
+                        continue;
+                    };
+                    let len = head.split("content-length: ").nth(1);
+                    let len = len.and_then(|l| l.split("\r\n").next()?.parse().ok());
+                    if got == 0 || body.len() >= len.unwrap_or(0) {
+                        break head.to_string();
+                    }
+                };
+                let body = if head.starts_with("get") {
+                    serde_json::json!({"data": [{"id": "m"}]})
+                } else {
+                    n.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(d.load(Ordering::SeqCst)));
+                    serde_json::json!({"model": "m", "choices": [{"message": {"content": "家务"}}],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 2, "cost": 0.001}})
+                }
+                .to_string();
+                let _ = write!(
+                    c,
+                    "HTTP/1.1 200 X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            });
+        }
+    });
+    (url, delay, asked)
+}
+
+/// 命令行的试问：看、问、换用；等的时候按 Ctrl-C 是取消，不管有没有常驻进程。
+fn compare_flow(server: bool) {
+    let e = Env::new();
+    let (url, delay, asked) = fake_model();
+    e.ok(&["models", "add-service", &url, "--no-key"]);
+    let service = e.json(&["models"])["services"][0]["id"].to_string();
+    let service = service.trim_matches('"');
+    e.ok(&["models", "add", service, "m", "--title", "one"]);
+    enable(
+        &e,
+        "notes",
+        serde_json::json!({"llm_uses": {"sort": {"title": "分类"}}}),
+        "return (await llm.ask({ use: 'sort', instructions: '分类', content: '买牛奶' })).text;",
+    );
+    e.ok(&["contents", "record", "on", "--app", "notes"]);
+    e.ok(&["trigger", "notes"]);
+    let run = e.json(&["timeline", "--by-time"])[0]["run_id"].to_string();
+    let request = e.json(&["run", &run])["operations"][0]["request_id"].to_string();
+    let serve = server.then(|| e.serve());
+
+    let n = asked.load(Ordering::SeqCst);
+    let said = e.err(&["models", "compare", &request, "one"]);
+    assert!(said.contains("没有发出去") && said.contains(&url), "{said}");
+    assert_eq!(asked.load(Ordering::SeqCst), n);
+    let hot = [
+        "models",
+        "compare",
+        &request,
+        "one",
+        "--temperature",
+        "1.5",
+        "--yes",
+    ];
+    let said = e.ok(&hot);
+    assert!(
+        said.contains("临时改了参数") && said.contains("约 0.0010 美元"),
+        "{said}"
+    );
+    let trial = e.json(&["models", "compare", &request])["trials"][0]["id"].to_string();
+    e.err(&["models", "adopt", &request, "999999"]);
+    let said = e.ok(&["models", "adopt", &request, &trial]);
+    assert!(said.contains("现在用的"), "{said}");
+    let configs = |e: &Env| e.json(&["models"])["configs"].as_array().unwrap().len();
+    assert_eq!(configs(&e), 2);
+    e.ok(&["models", "adopt", &request, &trial]);
+    assert_eq!(configs(&e), 2);
+
+    delay.store(30_000, Ordering::SeqCst);
+    let n = asked.load(Ordering::SeqCst);
+    let start = Instant::now();
+    let child = e
+        .command(&["models", "compare", &request, "one", "--yes"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    while asked.load(Ordering::SeqCst) == n {
+        assert!(start.elapsed() < Duration::from_secs(15), "没有发出去");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let pid = child.id().to_string();
+    let killed = Command::new("kill").args(["-INT", &pid]).status();
+    assert!(killed.unwrap().success());
+    let o = child.wait_with_output().unwrap();
+    assert!(start.elapsed() < Duration::from_secs(20));
+    let (out, err) = (
+        String::from_utf8(o.stdout).unwrap(),
+        String::from_utf8(o.stderr).unwrap(),
+    );
+    assert!(out.contains("你取消了这次试问"), "{out}{err}");
+    assert!(err.contains("可能照样收费"), "{err}");
+    let i = e.json(&["models", "compare", &request]);
+    assert_eq!(i["trials"][1]["failed"], true);
+    if let Some(s) = serve {
+        s.terminate();
+    }
+}
+
+#[test]
+fn comparing_models_in_process() {
+    compare_flow(false);
+}
+
+#[test]
+fn comparing_models_through_server() {
+    compare_flow(true);
+}
+
 /// 自己就在工作目录里（用刚编译的 wishledger 开发本项目时正是这样）：agent 能换掉它，
 /// 用户下次运行就在沙箱外执行 agent 的程序，所以拒绝并说明怎么做。
 #[cfg(target_os = "linux")]
@@ -1107,7 +1248,20 @@ fn wishes_through_server() {
     let dir = e.path("").display().to_string();
     e.ok(&["llm", "--wish", "--", "/bin/sh", "-c", script, &dir]);
     assert!(e.err(&["wish", "打个招呼"]).contains("云端"));
-    let text = e.ok(&["wish", "--agree", "打个招呼"]);
+    // 不写在命令里的从标准输入读，不经过 shell
+    let said = "打个招呼 $(id) `id`";
+    let mut c = e.command(&["--json", "wish", "--agree"]);
+    let mut c = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = c.stdin.take().unwrap();
+    std::io::Write::write_all(&mut stdin, said.as_bytes()).unwrap();
+    drop(stdin);
+    assert!(c.wait_with_output().unwrap().status.success());
+    assert_eq!(e.json(&["wishes"])[0]["messages"][0]["text"], said);
+    let text = e.ok(&["wish", "打个招呼"]);
     assert!(
         text.contains("怎么打？") && text.contains("--reply"),
         "{text}"

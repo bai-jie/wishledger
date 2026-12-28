@@ -432,6 +432,8 @@ fn samples_are_valid() {
             "tidy-downloads",
             "page-watch",
             "page-digest",
+            "expense",
+            "todo",
             "notes-digest"
         ]
     );

@@ -31,7 +31,7 @@ use crate::{
     llm::{self, LlmUse},
     manifest::{Example, Manifest, Package, PermissionSpec, ScopeItem},
     model_call::Question,
-    models::{Chosen, Cost, ModelConfig, USD, WISH, add_cost},
+    models::{Chosen, Cost, Model, USD, WISH, add_cost},
     sandbox::Stop,
     system::Checked,
     text::clip,
@@ -290,11 +290,15 @@ struct Ready {
 
 impl Core {
     pub fn wish_notice(&self) -> DbResult<WishNotice> {
-        let (to, who, no_model) = match self.model_for_system(LlmUse::Wish)? {
-            Chosen::Config(_, c) => {
-                let s = self.model_service(&c.service)?;
-                let site = s.as_ref().and_then(|s| s.site().ok()).unwrap_or_default();
-                let who = match s {
+        self.wish_notice_for(&self.model_for_system(LlmUse::Wish)?)
+    }
+
+    fn wish_notice_for(&self, chosen: &Chosen) -> DbResult<WishNotice> {
+        let to = chosen.to();
+        let (who, no_model) = match chosen {
+            Chosen::Model(m) => {
+                let site = &to;
+                let who = match &m.service {
                     Some(s) if s.is_local() => {
                         format!(
                             "发给模型服务“{}”（{site}，在本机或本地网络；它也可能再转发到别处）",
@@ -304,16 +308,16 @@ impl Core {
                     Some(s) => format!("发给模型服务“{}”（{site}），可能产生费用", s.title),
                     None => "发给已经不在的模型服务".into(),
                 };
-                (site, who, false)
+                (who, false)
             }
-            Chosen::Command(c) => {
-                let program = c.command.first().cloned().unwrap_or_default();
+            Chosen::Command(_) => {
+                let program = &to;
                 let found = self
-                    .with_llm_place(|p| llm::find_program(&program, &[], p).is_ok())
+                    .with_llm_place(|p| llm::find_program(program, &[], p).is_ok())
                     .unwrap_or(false);
                 let own = self.config::<Value>(LlmUse::Wish.key())?.is_some();
                 let who = format!("交给外部命令 {program}，通常会发到云端的 LLM，可能产生费用");
-                (program, who, !own && !found)
+                (who, !own && !found)
             }
         };
         let accepted: Option<String> = self.config(ACCEPTED)?;
@@ -761,7 +765,7 @@ impl Core {
         let db = |e: rusqlite::Error| format!("账本出错：{e}");
         let chosen = self.model_for_system(LlmUse::Wish).map_err(db)?;
         // 排队等的时候可能换了
-        let notice = self.wish_notice().map_err(db)?;
+        let notice = self.wish_notice_for(&chosen).map_err(db)?;
         if !notice.accepted {
             return Err("许愿用的模型变了，要重新看说明并同意".into());
         }
@@ -796,7 +800,7 @@ impl Core {
         self.record_wish(w.id, "send", send).map_err(db)?;
         let time = self.limits().wish_call_time;
         let config = match chosen {
-            Chosen::Config(id, c) => return self.write_with_model(w, &id, &c, &text, stopped),
+            Chosen::Model(m) => return self.write_with_model(w, &m, &text, stopped),
             Chosen::Command(mut c) => {
                 // 默认命令把格式写在参数里
                 if w.fix.is_some() {
@@ -858,8 +862,7 @@ impl Core {
     fn write_with_model(
         &self,
         w: &mut Wish,
-        id: &str,
-        config: &ModelConfig,
+        model: &Model,
         text: &str,
         stopped: &dyn Fn() -> Option<String>,
     ) -> Result<llm::Reply, Quit> {
@@ -874,7 +877,7 @@ impl Core {
             fix: false,
             timeout: self.limits().wish_call_time,
         };
-        let a = match self.ask_model(id, config, &q, stopped) {
+        let a = match self.ask_model(model, &q, stopped) {
             Ok(a) => a,
             Err(e) => {
                 let m = e.error.message;
@@ -973,6 +976,7 @@ impl Core {
         if let Err(e) = self.check_providers(id, package.manifest.provides.keys()) {
             problems.push(e.message);
         }
+        problems.extend(self.unfit(&package.manifest)?);
         let checked = match self.check(&package, stop) {
             Ok(c) => c,
             Err(e) => {
@@ -1026,6 +1030,43 @@ impl Core {
         })
     }
 
+    /// 装上之后沿用用户现在的设置，代入新权限不合格的地方。用户填的值不能交给模型。
+    fn unfit(&self, new: &Manifest) -> Result<Vec<String>, String> {
+        let old = self.app(&new.id).map_err(|e| e.to_string())?;
+        let old = old.and_then(|a| a.pending.map(|p| p.config).or(a.active));
+        let settings = (self.carried(new, old.as_ref())).map_err(|e| e.message)?;
+        if new.effective_permissions(&settings, true).is_ok() {
+            return Ok(vec![]);
+        }
+        let defaults = new.default_settings();
+        let mut out = vec![];
+        for (k, spec) in &new.permissions {
+            let PermissionSpec::Scope(items) = spec else {
+                continue;
+            };
+            for i in items {
+                let one = Manifest {
+                    permissions: [(k.clone(), PermissionSpec::Scope(vec![i.clone()]))].into(),
+                    ..new.clone()
+                };
+                let Err(e) = one.effective_permissions(&settings, true) else {
+                    continue;
+                };
+                out.push(match i {
+                    ScopeItem::Setting { setting } if settings.get(setting) != defaults.get(setting) => format!(
+                        "权限 {k} 的范围引用了设置 {setting}，但用户现在填的值不能当这种范围（值不给你看）。\
+                         换一个新名字的设置，让用户重新填；或不要用它当范围"
+                    ),
+                    _ => e,
+                });
+            }
+        }
+        if out.is_empty() {
+            out.push("代入用户现在的设置后，权限不合格".into());
+        }
+        Ok(out)
+    }
+
     /// 改了和去掉的旧例子也用新代码跑一遍，让用户看到差别。
     fn run_old_examples(
         &self,
@@ -1038,9 +1079,12 @@ impl Core {
             examples: changes.iter().filter_map(|c| c.before.clone()).collect(),
             ..p.clone()
         };
-        let mut results = self.try_examples(&old, code, stop).into_iter();
+        // 界面的例子可能多出自动检查的结果，所以按名字找
+        let results = self.try_examples(&old, code, stop);
         for c in changes.iter_mut().filter(|c| c.before.is_some()) {
-            c.old_result = results.next().map(|t| t.result);
+            c.old_result = (results.iter())
+                .find(|t| t.result.name == c.name)
+                .map(|t| t.result.clone());
         }
         changes
     }
@@ -1167,8 +1211,12 @@ fn review_output(p: &Package, base: Option<&Package>) -> Vec<String> {
     if p.examples.len() < need {
         out.push(format!("至少要有 {need} 个例子"));
     }
-    if p.examples.iter().all(|e| e.requests.is_empty()) {
-        out.push("至少要有一个例子会发出请求".into());
+    let acts = |e: &Example| e.steps.iter().any(|s| s.act.is_some());
+    if p.examples.iter().all(|e| e.requests.is_empty() && !acts(e)) {
+        out.push("至少要有一个例子会发出请求，或在界面上做一次操作".into());
+    }
+    if m.ui.is_some() && !p.examples.iter().any(acts) {
+        out.push("有界面的应用，至少要有一个例子写 steps，在界面上做一次操作".into());
     }
     for (key, spec) in &m.permissions {
         let (Some(ScopeKind::Folders), PermissionSpec::Scope(items)) =

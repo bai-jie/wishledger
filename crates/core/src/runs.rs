@@ -22,8 +22,9 @@ use crate::{
     capability::{self, Effect, to_value},
     core::{Core, LoadedApp, update_app},
     ledger::{DbResult, NewRecord, Record, RecordType, WAITING_EVENT, append, field},
-    sandbox::{self, Budget, SandboxLimits, StoppedBy},
+    sandbox::{self, Budget, Export, SandboxLimits, Stopped, StoppedBy},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
+    ui,
 };
 
 /// 已发出的事件。
@@ -56,6 +57,8 @@ pub enum RunKind {
     Undo,
     /// 用户启动的 agent 会话，由外部的 agent 发出请求
     Agent,
+    /// 用户在应用的界面里点了按钮、勾选或提交了表单
+    Action,
 }
 
 /// 中断的运行的错误信息。
@@ -91,23 +94,22 @@ pub struct RunStart {
 
 pub struct RunDone {
     pub id: i64,
-    pub result: Result<Value, String>,
+    pub result: Result<Value, Stopped>,
     /// 其中等待审批和模型的时间
     pub waited: Duration,
 }
 
-fn end_record(
-    id: i64,
-    result: &Result<Value, String>,
-    by: Option<StoppedBy>,
-    logs: String,
-) -> NewRecord {
+fn end_record(id: i64, result: &Result<Value, Stopped>, logs: String) -> NewRecord {
     let mut body = match result {
         Ok(v) => json!({"status": RunStatus::Succeeded, "result": v}),
-        Err(e) => json!({"status": RunStatus::Failed, "error": e}),
+        // 填得不对不算运行失败；`stopped_by` 在删除内容后留下，仍看得出来
+        Err(e) if e.by == StoppedBy::Input => {
+            json!({"status": RunStatus::Succeeded, "input_error": e.reason})
+        }
+        Err(e) => json!({"status": RunStatus::Failed, "error": e.reason}),
     };
-    if let Some(by) = by {
-        body["stopped_by"] = json!(by);
+    if let Err(e) = result {
+        body["stopped_by"] = json!(e.by);
     }
     if !logs.is_empty() {
         body["logs"] = json!(logs);
@@ -139,7 +141,20 @@ impl Core {
     /// 运行一次 actor。调用者已拿到这个 actor 的锁。
     pub fn run_actor(&self, r: RunStart) -> DbResult<RunDone> {
         let mut body = Self::start_body(&r.app, r.kind);
-        body["message"] = to_value(&r.message);
+        let message = to_value(&r.message);
+        // 填的内容在事件的记录里，不再记一遍
+        let export = match r.kind {
+            RunKind::Action => {
+                let p = &message["payload"];
+                body["action"] = json!({"name": p["action"], "label": p["label"]});
+                let a = json!({"name": p["action"], "data": p["data"], "values": p["values"]});
+                Some(a)
+            }
+            _ => {
+                body["message"] = message.clone();
+                None
+            }
+        };
         body["depth"] = json!(r.depth);
         body["settings"] = json!(r.app.config.settings);
         let id = self.append(NewRecord::new(RecordType::RunStart, body).parent(r.parent))?;
@@ -159,30 +174,44 @@ impl Core {
             stops: r.stops,
             logs: Mutex::default(),
             session: None,
+            action: r.kind == RunKind::Action,
         });
-        let result = sandbox::run(
+        let context = to_value(&Context {
+            settings: r.app.config.settings.clone(),
+        });
+        let (export, input) = match export {
+            Some(a) => (Export::Act, a),
+            None => (Export::Default, message),
+        };
+        let mut result = sandbox::run(
             self.options.helper.as_ref(),
             &r.app.code,
-            &to_value(&r.message),
-            &to_value(&Context {
-                settings: r.app.config.settings.clone(),
-            }),
+            export,
+            vec![input, context],
             &*run,
             &budget,
             &self.sandbox_limits(),
         );
-        let by = result.as_ref().err().map(|e| e.by);
-        let result = result.map_err(|e| e.reason);
+        // 没有用户在填东西，说不上填错
+        if let (Export::Default, Err(e)) = (export, &mut result)
+            && e.by == StoppedBy::Input
+        {
+            *e = Stopped::new(StoppedBy::App, format!("InputError：{}", e.reason));
+        }
         let logs = std::mem::take(&mut *run.logs.lock().unwrap());
         // 运行中被停用而中止的不算失败
         let counts =
             r.kind == RunKind::Event && (result.is_ok() || self.stops(r.app.id()) == r.stops);
-        let (error, now) = (result.as_ref().err(), self.now());
+        let error = match &result {
+            Err(e) if e.by != StoppedBy::Input => Some(e.reason.as_str()),
+            _ => None,
+        };
+        let now = self.now();
         // 在一个事务里：中间若正好删除内容，“最近一次失败”会把它写回来
         let failures = self.store.tx(|tx| {
-            append(tx, now, end_record(id, &result, by, logs))?;
+            append(tx, now, end_record(id, &result, logs))?;
             match counts {
-                true => count_failures(tx, r.app.id(), id, error.map(String::as_str)).map(Some),
+                true => count_failures(tx, r.app.id(), id, error).map(Some),
                 false => Ok(None),
             }
         })?;
@@ -203,8 +232,8 @@ impl Core {
         }
     }
 
-    pub fn end_run(&self, id: i64, result: &Result<Value, String>, logs: String) -> DbResult<()> {
-        self.append(end_record(id, result, None, logs)).map(|_| ())
+    pub fn end_run(&self, id: i64, result: &Result<Value, Stopped>, logs: String) -> DbResult<()> {
+        self.append(end_record(id, result, logs)).map(|_| ())
     }
 
     /// 处理别的应用发来的请求：在请求方的线程里等结果。
@@ -249,7 +278,7 @@ impl Core {
         // 对方等模型的时间，请求方也不算
         from.budget.add_wait(done.waited);
         done.result.map_err(|e| {
-            let first = e.lines().next().unwrap_or_default().to_string();
+            let first = e.reason.lines().next().unwrap_or_default().to_string();
             RequestError::failed(format!("{} 处理失败：{first}", app.manifest.name))
         })
     }
@@ -381,10 +410,31 @@ impl Core {
         let Some(a) = self.load_enabled(app) else {
             return skip("应用已停用或暂停".into());
         };
+        // 界面操作由用户一下一下点出来，次数和总量在点的时候就检查过，不因此暂停应用
+        if let Message::Event {
+            event_type,
+            payload,
+            ..
+        } = &message
+            && event_type == ui::ACTION
+        {
+            if payload["version"] != json!(a.config.version) {
+                return skip("应用已更新，和你看到的界面不是同一个版本".into());
+            }
+            self.run_actor(RunStart {
+                app: a,
+                kind: RunKind::Action,
+                message,
+                parent: event,
+                chain,
+                depth,
+                preview: None,
+                stops,
+            })?;
+            return Ok(());
+        }
         let window = self.limits().rate_window;
-        let since = self.now() - window.as_millis() as i64;
-        let recent = self.recent_runs(app, since)?;
-        if recent >= self.limits().runs_per_window {
+        if self.recent_runs(app, RunKind::Event)? >= self.limits().runs_per_window {
             let r = format!(
                 "{} 分钟内运行超过 {} 次，可能在循环触发",
                 window.as_secs() / 60,
@@ -410,15 +460,17 @@ impl Core {
         Ok(())
     }
 
-    fn recent_runs(&self, app: &str, since: i64) -> DbResult<i64> {
+    /// `rate_window` 内这个应用这样运行过几次。
+    pub(crate) fn recent_runs(&self, app: &str, kind: RunKind) -> DbResult<i64> {
+        let since = self.now() - self.limits().rate_window.as_millis() as i64;
+        let kind = to_value(&kind);
         self.store.tx(|tx| {
             tx.prepare_cached(&format!(
-                "SELECT COUNT(*) FROM records WHERE type = 'run_start' AND time >= ?1
-                 AND {} = ?2 AND {} = 'event'",
-                field("records", "$.app_id"),
-                field("records", "$.kind"),
+                "SELECT COUNT(*) FROM run_bytes b JOIN records r ON r.id = b.run_id
+                 WHERE b.app = ?1 AND b.time >= ?2 AND {} = ?3",
+                field("r", "$.kind"),
             ))?
-            .query_row(rusqlite::params![since, app], |r| r.get(0))
+            .query_row(rusqlite::params![app, since, kind.as_str()], |r| r.get(0))
         })
     }
 
@@ -441,6 +493,7 @@ impl Core {
     pub fn recover(&self) -> DbResult<()> {
         self.void_asks()?;
         self.interrupt_wishes()?;
+        self.interrupt_explanations()?;
         // 一个请求可能有几条“开始”，以最后一条为准
         let open = self.store.records(
             "type = 'start' AND NOT EXISTS(SELECT 1 FROM records r
@@ -514,6 +567,10 @@ impl Core {
                     && !handled.iter().any(|h| h == app)
                 {
                     match &event {
+                        // 用户早就不在等了，补做反而意外
+                        Ok(e) if e.event_type == ui::ACTION => {
+                            skip(app, "这是在界面里点的，需要的话再点一次")?;
+                        }
                         Ok(e) => drop(self.deliver(app.into(), e, r.id, depth)),
                         Err(e) => drop(skip(app, &e.message)?),
                     }

@@ -11,12 +11,14 @@ use serde_json::{Value, json};
 
 use crate::{
     capability::{format_problems, to_value},
+    core::Limits,
     helper::Helper,
     manifest::{Example, ExampleRequest, Package},
     runs::Context,
-    sandbox::{self, Budget, Host, SandboxLimits, Stop, Stopped},
+    sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
     text::clip,
     types::{ErrorCode, Message, Reply, RequestError},
+    ui::walk::Walker,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -33,8 +35,18 @@ pub struct Tried {
     pub stopped: Option<Stopped>,
 }
 
-/// 一次检查里全部例子最多跑多久；一个例子的上限另由调用者给。
-const TOTAL_TIME: Duration = Duration::from_secs(60);
+impl Tried {
+    pub(crate) fn new(name: impl Into<String>, problems: Vec<String>) -> Self {
+        let name = name.into();
+        Self {
+            result: ExampleResult { name, problems },
+            stopped: None,
+        }
+    }
+}
+
+/// 跑一次例子（或例子里的一步）最多多久；全部例子一共的上限在 `Limits` 里。
+const ONE_TIME: Duration = Duration::from_secs(10);
 
 struct Mock<'a> {
     stop: Stop<'a>,
@@ -58,10 +70,11 @@ impl Host for Mock<'_> {
         Reply::Error(RequestError::new(ErrorCode::Unavailable, p))
     }
     fn log(&self, _line: &str) {}
-    fn cancelled(&self) -> Option<String> {
+    fn cancelled(&self) -> Option<Stopped> {
         let many = self.problems.lock().unwrap().len() >= 20;
-        many.then(|| "不符的地方太多".into())
-            .or_else(|| (self.stop)())
+        let why = many.then(|| "不符的地方太多".into());
+        let why = why.or_else(|| (self.stop)())?;
+        Some(Stopped::new(StoppedBy::System, why))
     }
 }
 
@@ -70,29 +83,67 @@ pub fn run_examples(
     package: &Package,
     code: &str,
     helper: Option<&Helper>,
-    limits: &SandboxLimits,
-    time: Duration,
+    limits: &Limits,
     stop: Stop,
 ) -> Vec<Tried> {
-    let start = Instant::now();
-    package
-        .examples
-        .iter()
-        .take_while(|_| stop().is_none())
-        .map(|e| {
-            let (problems, stopped) = if start.elapsed() < TOTAL_TIME {
-                run_example(package, code, e, helper, limits, time, stop)
-            } else {
-                let s = TOTAL_TIME.as_secs();
-                let p = format!("前面的例子一共跑了超过 {s} 秒，这个没有跑");
-                (vec![p], None)
-            };
-            let name = e.name.clone();
-            Tried {
-                result: ExampleResult { name, problems },
-                stopped,
+    let sandbox = SandboxLimits {
+        memory: limits.memory,
+        message_bytes: limits.message_bytes,
+    };
+    let walker = Walker {
+        package,
+        code,
+        helper,
+        limits: &sandbox,
+        requests: limits.requests,
+        time: limits.run_time.min(ONE_TIME),
+        deadline: Instant::now() + limits.examples_time,
+        total: limits.examples_time,
+        stop,
+    };
+    let first_open = (package.manifest.ui.as_ref()).and_then(|_| walker.first_open());
+    let mut out = vec![];
+    for e in &package.examples {
+        if stop().is_some() {
+            return out;
+        }
+        let time = walker.time_left();
+        if time.is_some() && !e.steps.is_empty() {
+            let bad: Vec<_> = (e.steps.iter())
+                .flat_map(|s| bad_formats(&s.requests))
+                .collect();
+            match bad.is_empty() {
+                true => out.extend(walker.example(e)),
+                false => out.push(Tried::new(&e.name, bad)),
             }
+            continue;
+        }
+        let (problems, stopped) = match time {
+            Some(time) => run_example(package, code, e, helper, &sandbox, time, stop),
+            None => (vec![format!("{}，这个没有跑", walker.too_long())], None),
+        };
+        out.push(Tried {
+            stopped,
+            ..Tried::new(&e.name, problems)
+        });
+    }
+    out.extend(first_open);
+    out
+}
+
+/// 请求和回复里不符合格式的地方。
+fn bad_formats(requests: &[ExampleRequest]) -> Vec<String> {
+    requests
+        .iter()
+        .flat_map(|r| {
+            let reply = match &r.reply {
+                Reply::Ok(v) => Some(v),
+                Reply::Error(_) => None,
+            };
+            format_problems(&r.capability, &r.args, reply)
         })
+        .take(20)
+        .map(|p| clip(&p, 300))
         .collect()
 }
 
@@ -119,19 +170,7 @@ fn run_example(
         return (vec![format!("例子里的 message 不符合格式：{e}")], None);
     }
     // 格式不对时先不跑：一次说全，也免得引出一串“多出的请求”
-    let bad: Vec<_> = e
-        .requests
-        .iter()
-        .flat_map(|r| {
-            let reply = match &r.reply {
-                Reply::Ok(v) => Some(v),
-                Reply::Error(_) => None,
-            };
-            format_problems(&r.capability, &r.args, reply)
-        })
-        .take(20)
-        .map(|p| clip(&p, 300))
-        .collect();
+    let bad = bad_formats(&e.requests);
     if !bad.is_empty() {
         return (bad, None);
     }
@@ -143,8 +182,8 @@ fn run_example(
     let result = sandbox::run(
         helper,
         code,
-        &message,
-        &to_value(&Context { settings }),
+        Export::Default,
+        vec![message, to_value(&Context { settings })],
         &mock,
         &Budget::new(time),
         limits,

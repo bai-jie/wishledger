@@ -4,7 +4,7 @@
     "app": {
       "app": "drink-water", "name": "喝水提醒", "description": "定时提醒喝水", "status": "enabled", "paused_reason": null,
       "active": { "version": 1, "settings": {} }, "pending": null, "triggers": ["每隔 1 小时（错过了补一次）"], "next_run": "@25m",
-      "failures": 0, "last_error": null, "next_step": null, "asks_models": false, "records_input": false
+      "failures": 0, "last_error": null, "next_step": null, "asks_models": false, "ui": false, "records_input": false
     },
     "app.tidy": {
       "$like": "app", "app": "tidy-downloads", "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动",
@@ -19,6 +19,9 @@
       "$like": "app", "app": "page-watch", "name": "网页更新提醒", "description": "定期读一个网页，关心的那部分文字变了就通知",
       "active": { "version": 2, "settings": { "url": "https://shop.example.com/item/42" } }
     },
+    "app.expense": {
+      "$like": "app", "app": "expense", "name": "记账", "description": "记下每一笔花费，看这个月花在哪里", "triggers": [], "next_run": null, "ui": true
+    },
     "review": {
       "app": "drink-water", "name": "喝水提醒", "version": 1, "missing_settings": [], "permissions": ["notify（给用户发通知）"],
       "triggers": ["每隔 1 小时（错过了补一次）"], "provides": [], "changes": [], "risks": [], "digest": "7c8be49fdf59339b", "needs_confirmation": false
@@ -30,7 +33,7 @@
     },
     "review.digest": {
       "$like": "review", "app": "page-digest", "name": "网页总结",
-      "permissions": ["net.get（读取网页（GET））：news.example.com", "llm.ask（问模型；用哪个模型由用户决定）：总结网页内容", "state（读写本应用自己的数据）", "notify（给用户发通知）"],
+      "permissions": ["net.get（读取网页（GET））：news.example.com", "llm.ask（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：总结网页内容", "state（读写本应用自己的数据）", "notify（给用户发通知）"],
       "triggers": ["每天 08:00（错过了补一次）"]
     },
     "setting": { "key": "quiet", "spec": { "title": "填了就不提醒", "type": "text", "required": false }, "value": null, "active_value": null },
@@ -74,21 +77,22 @@
     "use.default": { "key": "default", "title": "默认", "app": null, "chosen": "quick", "config": "quick" },
     "use.wish": { "key": "wish", "title": "许愿", "app": null, "chosen": "careful", "config": "careful" },
     "use.approval": { "key": "approval", "title": "帮你审批", "app": null, "chosen": null, "config": "quick" },
+    "use.explain": { "key": "explain", "title": "解释应用", "app": null, "chosen": null, "config": "quick" },
     "use.digest": { "key": "app:page-digest", "title": "网页总结", "app": "page-digest", "chosen": null, "config": "quick" },
     "use.digest.sum": { "key": "app:page-digest/summarize", "title": "总结网页内容", "app": "page-digest", "chosen": null, "config": "quick" },
     "models": {
       "services": [{ "$like": "service" }], "configs": [{ "$like": "config" }, { "$like": "config.careful" }],
-      "uses": [{ "$like": "use.default" }, { "$like": "use.wish" }, { "$like": "use.approval" }, { "$like": "use.digest" }, { "$like": "use.digest.sum" }]
+      "uses": [{ "$like": "use.default" }, { "$like": "use.wish" }, { "$like": "use.approval" }, { "$like": "use.explain" }, { "$like": "use.digest" }, { "$like": "use.digest.sum" }]
     },
     "no-models": {
       "services": [], "configs": [],
       "uses": [
         { "$like": "use.default", "chosen": null, "config": null }, { "$like": "use.wish", "chosen": null, "config": "command" },
-        { "$like": "use.approval", "chosen": null, "config": "command" }, { "$like": "use.digest", "config": null }, { "$like": "use.digest.sum", "config": null }
+        { "$like": "use.approval", "chosen": null, "config": "command" }, { "$like": "use.explain", "config": null }, { "$like": "use.digest", "config": null }, { "$like": "use.digest.sum", "config": null }
       ]
     },
     "secret": { "id": "router-example-com", "title": "router.example.com 的密钥", "send_to": "router.example.com", "used_by": [], "services": ["router.example.com"], "missing": false },
-    "report": { "runs": 1, "requests": 5, "wishes": 0, "records": 14, "bytes": 18432, "undoable": 0, "event_runs": 0, "requested": 0, "skipped_total": 0, "skipped": [] }
+    "report": { "runs": 1, "requests": 5, "wishes": 0, "explanations": 0, "records": 14, "bytes": 18432, "undoable": 0, "event_runs": 0, "requested": 0, "skipped_total": 0, "skipped": [] }
   },
   "answers": {
     "last_record": 900,

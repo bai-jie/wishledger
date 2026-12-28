@@ -154,7 +154,7 @@ function following(data, x) {
 }
 
 /** 模型服务的名称和网站；没起名字时只写一次。 */
-const place = (s) => (s.title === host(s.base_url) ? u(s.title) : [u(s.title), "（", u(host(s.base_url)), "）"]);
+export const place = (s) => (s.title === host(s.base_url) ? u(s.title) : [u(s.title), "（", u(host(s.base_url)), "）"]);
 
 function uses(data, redraw) {
   const row = (x) => {
@@ -176,7 +176,7 @@ function uses(data, redraw) {
     },
       x.key !== "default" && h("option", { value: "" }, `${follow}（${title(data, inherited(data, x))}）`),
       data.configs.map((c) => h("option", { value: c.id }, c.title)),
-      system && h("option", { value: COMMAND }, "外部命令"));
+      system && x.key !== "explain" && h("option", { value: COMMAND }, "外部命令"));
     pick.value = x.chosen ?? "";
     const own = data.configs.some((c) => c.id === x.config);
     return h("li", { class: `use ${x.key.includes("/") ? "part" : ""}` },
@@ -198,20 +198,20 @@ async function agreeCloud(data, affected, from, to) {
   return askCloud(affected, to === COMMAND ? null : place(next));
 }
 
-const askCloud = (affected, where) => confirm({
+export const askCloud = (affected, where) => confirm({
   title: "内容会从本机发出去",
   body: [
     h("p", {}, "现在用的模型在这台电脑或本地网络里。改了之后，",
       affected.length > 0 && ["“", titles(affected), "”"],
       "要处理的内容会", where ? ["发给 ", where, "。"] : "交给外部命令，它通常会发到云端。"),
-    h("p", {}, "可能包括应用读到的网页、文件名和你写的话。")],
+    h("p", {}, "可能包括应用读到的网页、文件名、应用的代码和你写的话。")],
   ok: "可以发出去",
 });
 
 // ---------- 模型配置 ----------
 
 const efforts = { none: "不思考", minimal: "最少", low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高" };
-const effort = (e) => (efforts[e] ? `${efforts[e]}（${e}）` : e);
+export const effort = (e) => (efforts[e] ? `${efforts[e]}（${e}）` : e);
 
 function configs(data, redraw) {
   const many = data.services.length > 1;

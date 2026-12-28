@@ -7,11 +7,13 @@ use serde_json::{Value, json};
 
 use crate::{
     capability::{
-        CAPABILITIES, EVENTS, Effect, OTHER_CAPABILITIES, ScopeKind, for_apps, schema_of,
+        CAPABILITIES, EVENTS, Effect, OTHER_CAPABILITIES, ScopeKind, definitions, for_apps,
+        schema_of,
     },
     command::{Command, Response},
     manifest::{Example, Manifest},
     types::{ErrorCode, Message},
+    ui::view::UiTypes,
 };
 
 /// JSON Schema → TypeScript 类型。只处理我们自己用到的写法。
@@ -20,6 +22,9 @@ fn ts(s: &Value, indent: usize) -> String {
     let Some(o) = s.as_object() else {
         return "JsonValue".into();
     };
+    if let Some(r) = o.get("$ref").and_then(Value::as_str) {
+        return r.rsplit('/').next().unwrap_or_default().into();
+    }
     if let Some(c) = o.get("const") {
         return c.to_string();
     }
@@ -100,7 +105,7 @@ fn scope_text(s: ScopeKind) -> &'static str {
 
 /// 应用代码能用的全部东西。
 pub fn typescript() -> String {
-    declarations(&ts(&schema_of::<crate::runs::Context>(), 0))
+    declarations(&ts(&schema_of::<crate::runs::Context>(), 0), true)
 }
 
 /// 给一个应用的声明：设置的名字按它的清单写死。
@@ -121,11 +126,34 @@ pub fn typescript_for(m: &Manifest) -> String {
         true => "never".into(),
         false => uses.join(" | "),
     };
-    declarations(&format!("{{\n  settings: {{\n{settings}  }};\n}}"))
-        .replace("    use: string;", &format!("    use: {uses};"))
+    let context = format!("{{\n  settings: {{\n{settings}  }};\n}}");
+    declarations(&context, m.ui.is_some()).replace("    use: string;", &format!("    use: {uses};"))
 }
 
-fn declarations(context: &str) -> String {
+/// 界面的部件。注释也写进去：AI 照着它写界面。
+fn ui_types() -> String {
+    let mut out = String::from(
+        "/** 用户填的内容不对时在 act 里抛出，如 throw new InputError(\"金额要大于 0\")：只提示用户，填的内容还在，不算运行失败。先检查，再开始做：已经做了的不会退回 */\n\
+         declare class InputError extends Error {}\n\n",
+    );
+    for (name, s) in definitions::<UiTypes>() {
+        if let Some(d) = s["description"].as_str() {
+            let _ = writeln!(out, "/** {} */", d.replace('\n', " "));
+        }
+        let _ = writeln!(out, "type {name} = {};\n", ts(&s, 0));
+    }
+    out.push_str(
+        "/** 写法：export async function view(context: Context): Promise<View> { ... }。描述现在的界面，打开和每次变化后都会调用。\n \
+         * 只能用 state.get、state.list、time.now */\n\
+         type ViewFunction = (context: Context) => Promise<View>;\n\n\
+         /** 写法：export async function act(a: UiAction, context: Context): Promise<string | void> { ... }。处理用户的一次操作，\n \
+         * 可以返回一句话告诉用户做了什么；之后会重新调用 view */\n\
+         type ActFunction = (a: UiAction, context: Context) => Promise<string | void>;\n\n",
+    );
+    out
+}
+
+fn declarations(context: &str, ui: bool) -> String {
     let mut out = String::from(
         "// 由 wishledger 生成，不要手改。应用的 actor 只能用这里声明的东西和标准 JavaScript 语法；\n\
          // 没有文件、网络、时钟（Date.now、new Date()）、随机数（Math.random）、定时器和模块加载。\n\
@@ -213,6 +241,9 @@ fn declarations(context: &str) -> String {
         out,
         "/** actor 的第二个参数 */\ntype Context = {context};\n",
     );
+    if ui {
+        out.push_str(&ui_types());
+    }
     out.push_str(
         "/** 写法：export default async function (message: Message, context: Context) { ... }\n \
          * 处理事件时可以返回一句话，说明做了什么。 */\n\
@@ -220,6 +251,7 @@ fn declarations(context: &str) -> String {
     );
     // 格式由应用自己写，用时要断言成对应的类型；从 JsonValue 不能直接断言
     out.replace("    json?: JsonValue;", "    json?: unknown;")
+        .replace("\n  data: JsonValue;", "\n  data: any;")
 }
 
 pub fn json_schema() -> Value {

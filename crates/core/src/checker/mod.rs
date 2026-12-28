@@ -40,6 +40,8 @@ const TIME: Duration = Duration::from_secs(10);
 pub(crate) struct CheckJob {
     source: String,
     declarations: String,
+    /// 用到 main.ts 导出的函数的代码：类型不对就报错
+    entry: String,
     /// 能力 → 权限名；不需要权限的为 null
     permissions: BTreeMap<String, Option<String>>,
 }
@@ -65,6 +67,19 @@ pub struct TypeCheck {
     pub unclear_permissions: Vec<String>,
 }
 
+/// 清单要求导出什么，就用一下什么。
+fn entry(m: &Manifest) -> String {
+    let mut out = String::new();
+    if !m.triggers.is_empty() || !m.provides.is_empty() {
+        out += "import main from \"./main\";\nconst actor: Actor = main;\nvoid actor;\n";
+    }
+    if m.ui.is_some() {
+        out += "import { view, act } from \"./main\";\n\
+                const ui: [ViewFunction, ActFunction] = [view, act];\nvoid ui;\n";
+    }
+    out
+}
+
 /// 检查一个 actor 的源码。`Err` 表示检查本身没有做成。
 pub fn check(
     helper: Option<&Helper>,
@@ -75,6 +90,7 @@ pub fn check(
     let job = CheckJob {
         source: source.into(),
         declarations: codegen::typescript_for(manifest),
+        entry: entry(manifest),
         permissions: for_apps()
             .map(|c| {
                 // 不用写进清单的能力（时间、随机数）
@@ -141,6 +157,7 @@ mod tests {
         let job = CheckJob {
             source: format!("export default [{}];", "1,".repeat(4 << 20)),
             declarations: String::new(),
+            entry: String::new(),
             permissions: BTreeMap::new(),
         };
         let limits = SandboxLimits {

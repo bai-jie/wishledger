@@ -1,6 +1,11 @@
 //! 让模型修一次失败的运行。模型和网站都是假的。
 
-use super::{contents::delete, models::Fake, *};
+use super::{
+    contents::delete,
+    models::Fake,
+    ui::{NOTES, act, see, show_ui, ui_package},
+    *,
+};
 use crate::{
     approver::ASK_USER,
     contents::ContentScope,
@@ -989,4 +994,243 @@ fn who_stopped_a_run_is_not_read_from_the_text() {
     assert!(!f.code && f.reason.contains("你停用了它"), "{f:?}");
     let end = e.records(RecordType::RunEnd).pop().unwrap();
     assert_eq!(end.body["stopped_by"], "disabled");
+}
+
+// ---------- 应用界面 ----------
+
+fn notes_answer(source: &str, steps: Value) -> String {
+    json!({"outcome": "app", "message": "改好了",
+        "manifest": {"id": "notes", "name": "笔记", "ui": {"actor": "main"}, "triggers": [],
+            "permissions": {"state": true}},
+        "source": source, "examples": [{"name": "走一遍", "steps": steps}]})
+    .to_string()
+}
+
+/// 界面里的操作出错：填的内容要勾选才发，用走一遍的例子证明。
+#[test]
+fn a_failed_action_is_fixed_and_proven_by_walking() {
+    let w = World::new();
+    w.e.enable(ui_package("notes", json!({"state": true}), NOTES));
+    let d = act(
+        &w.e,
+        "notes",
+        "add",
+        Value::Null,
+        json!({"text": "坏", "n": "7"}),
+    )
+    .unwrap();
+    assert!(d.failure.as_ref().unwrap().code, "{d:?}");
+    let run = d.entry.run_id.unwrap();
+    let c = w.check(run);
+    assert!(c.failed && c.blocked.is_none());
+    assert!(c.always.contains("用户在它的界面里的操作") && !c.always.contains("按钮add"));
+    let p = c.parts.iter().find(|p| p.id == "action").unwrap();
+    assert!(!p.chosen && p.text.contains("坏") && p.text.contains("按钮add"));
+
+    let good = NOTES.replace(
+        "if (a.values.text === \"坏\") throw new Error(\"出了错\");",
+        "",
+    );
+    let add = |text: &str| json!([{"act": {"name": "add"}, "values": {"text": text, "n": "1"}, "shows": [text]}]);
+    // 第一次的例子旧代码也走得通
+    w.f.says(&notes_answer(&good, add("牛奶")));
+    w.f.says(&notes_answer(&good, add("坏")));
+    let done = w.fix(run, "", &["error"]);
+    assert_eq!(done.status, WishStatus::Installed, "{done:?}");
+    assert!(done.calls[0].problems[0].contains("“走一遍”：通过了"));
+    let f = done.result.unwrap().fix.unwrap();
+    assert!(f.failed && f.proof.len() == 1, "{f:?}");
+    assert!(f.proof[0].problems[0].contains("出了错"));
+    let sent = fenced(&w.sent(0));
+    let left = sent.split("【用户没有带上的】").nth(1).unwrap();
+    assert!(left.contains("用户在界面里点的和填的"));
+    assert!(!sent.contains("\"values\"") && !sent.contains("按钮add"));
+}
+
+/// 填得不对不算失败：不说是代码的错，要写明哪里不对才能修。
+#[test]
+fn a_wrong_input_is_not_a_failure() {
+    let w = World::new();
+    w.e.enable(ui_package("notes", json!({"state": true}), NOTES));
+    let d = act(
+        &w.e,
+        "notes",
+        "add",
+        Value::Null,
+        json!({"text": " ", "n": "1"}),
+    )
+    .unwrap();
+    assert!(
+        d.entry.input_error.is_some() && d.failure.is_none(),
+        "{d:?}"
+    );
+    let c = w.check(d.entry.run_id.unwrap());
+    assert!(!c.failed && c.always.contains("应用说用户填得不对，没有做"));
+    assert!(
+        c.parts
+            .iter()
+            .any(|p| p.id == "says" && p.text == "写点什么")
+    );
+    assert!(w.e.fail(start(&c, "", &[])).message.contains("哪里不对"));
+}
+
+/// 系统自动试按钮发现的问题，不是模型给的例子，不能拿来证明。
+#[test]
+fn automatic_tries_prove_nothing() {
+    let w = World::new();
+    let old = NOTES.replace("new InputError(\"至少 1 个\")", "new Error(\"至少 1 个\")");
+    w.e.enable(ui_package("notes", json!({"state": true}), &old));
+    let d = act(
+        &w.e,
+        "notes",
+        "add",
+        Value::Null,
+        json!({"text": "奶", "n": "1"}),
+    )
+    .unwrap();
+    let steps =
+        json!([{"act": {"name": "add"}, "values": {"text": "茶", "n": "1"}, "shows": ["茶"]}]);
+    for _ in 0..2 {
+        w.f.says(&notes_answer(NOTES, steps.clone()));
+    }
+    let done = w.fix(d.entry.run_id.unwrap(), "填 0 个时不要说出错", &[]);
+    assert_eq!(done.calls.len(), 2, "{done:?}");
+    assert!(done.result.unwrap().fix.unwrap().proof.is_empty());
+}
+
+/// 界面画不出来没有运行记录；认得出是应用的错，界面才能带到许愿里。
+#[test]
+fn a_view_that_cannot_be_drawn_is_told_apart() {
+    let e = Env::new();
+    show_ui(
+        &e,
+        "bad",
+        json!({"state": true}),
+        "throw new Error('坏了');",
+    );
+    let x = see(&e, "bad").unwrap_err();
+    assert_eq!(x.code, CommandErrorCode::CannotDraw);
+    assert!(x.message.contains("坏了"));
+    show_ui(&e, "slow", json!({"state": true}), "for (;;) {}");
+    assert_eq!(
+        see(&e, "slow").unwrap_err().code,
+        CommandErrorCode::CannotDraw
+    );
+    e.install(ui_package("new", json!({"state": true}), NOTES));
+    assert_eq!(see(&e, "new").unwrap_err().code, CommandErrorCode::NotReady);
+}
+
+// ---------- 不算修好的，和提醒 ----------
+
+/// 只把错误说清楚了：不算修好，另外说明；之后还是那样失败，接着数。
+#[test]
+fn explaining_the_error_is_not_a_fix() {
+    let w = World::new();
+    let run = w.broken();
+    let body = "const r = await net.get({ url: 'http://a.example.com/price' });
+         const now = JSON.parse(r.body).now;
+         if (!now) throw new Error('网站换了写法，读不出价格');
+         await notify({ title: '价格', body: String(now.price) });";
+    let mut e = example("换了写法", "{\"current\":{\"price\":9}}", 9);
+    e["requests"].as_array_mut().unwrap().pop();
+    e["fails_with"] = json!("读不出价格");
+    let mut a = answer_with("x", json!([e]));
+    a["source"] = json!(actor(body));
+    for _ in 0..2 {
+        w.f.says(&a.to_string());
+    }
+    let done = w.fix(run, "", &["error"]);
+    assert_eq!(done.status, WishStatus::Installed, "{done:?}");
+    assert!(done.calls[0].problems[0].contains("新代码仍会失败"));
+    let f = done.result.unwrap().fix.unwrap();
+    assert!(f.proof.is_empty() && f.explained.len() == 1, "{f:?}");
+    w.page(OLD);
+    w.e.finish_pending("price");
+    // 换了说法照样失败，算同一个失败：那次加上这两次，满 3 次
+    for _ in 0..2 {
+        let run = w.broken();
+        assert_eq!(w.check(run).blocked, None);
+        let no = json!({"outcome": "impossible", "message": "不会"});
+        w.f.says(&no.to_string());
+        w.fix(run, "", &["error"]);
+    }
+    let c = w.check(w.broken());
+    assert!(c.blocked.as_deref().unwrap().contains("3 次"), "{c:?}");
+}
+
+/// 连续修了 5 次，每次开始前提醒一句，但不拦；用“修改它”改过就重新数。
+#[test]
+fn many_fixes_in_a_row_are_pointed_out() {
+    let w = World::new();
+    let run = w.e.trigger("price").entry.run_id.unwrap();
+    for i in 0..5 {
+        assert_eq!(w.check(run).reminder, None);
+        let no = json!({"outcome": "impossible", "message": "不会"});
+        w.f.says(&no.to_string());
+        w.fix(run, &format!("第 {i} 种不对"), &[]);
+    }
+    let c = w.check(run);
+    assert!(c.reminder.unwrap().contains("5 次") && c.blocked.is_none());
+    w.f.says(&fixed().to_string());
+    w.e.run(Command::Wish {
+        text: "两种写法都要认".into(),
+        app: Some("price".into()),
+    });
+    w.e.sys().wait_idle();
+    assert_eq!(w.check(run).reminder, None);
+}
+
+/// 沿用的设置代入新权限不合格：退回给模型改，算一次写；不把用户填的值告诉它。
+#[test]
+fn settings_that_do_not_fit_go_back_to_the_model() {
+    for fix in [true, false] {
+        let w = World::new();
+        let site = json!({"site": {"title": "网站", "type": "text", "default": "a.example.com"}});
+        let with = |net: Value, body: &str| {
+            let m = json!({"id": "two", "name": "两处", "settings": site,
+                "triggers": [{"event": "manual", "actor": "main"}],
+                "permissions": {"net.get": net, "notify": true}});
+            (m, actor(body))
+        };
+        let get = "await net.get({ url: 'http://a.example.com/price' });";
+        let (m, code) = with(
+            json!(["a.example.com"]),
+            &format!("const r = {get} if (r.body.includes('current')) throw new Error('坏');"),
+        );
+        w.e.enable(package("two", 1, m, &code));
+        w.e.run(Command::SetSettings {
+            app: "two".into(),
+            values: [("site".to_string(), "我家 不是域名".to_string())].into(),
+        });
+        w.e.finish_pending("two");
+        w.page(NEW);
+        let run = w.e.trigger("two").entry.run_id.unwrap();
+        let answer = |net: Value| {
+            let (m, source) = with(net, get);
+            let e = json!({"name": "读", "requests": [example("x", NEW, 7)["requests"][0]]});
+            let more = json!({"name": "再读", "requests": e["requests"]});
+            json!({"outcome": "app", "message": "好", "manifest": m, "source": source,
+                "examples": [e, more]})
+            .to_string()
+        };
+        w.f.says(&answer(json!([{"setting": "site"}])));
+        w.f.says(&answer(json!(["a.example.com"])));
+        let done = if fix {
+            w.fix(run, "", &["error"])
+        } else {
+            let c = Command::Wish {
+                text: "不要报错".into(),
+                app: Some("two".into()),
+            };
+            let Response::Wish(x) = w.e.run(c) else {
+                panic!()
+            };
+            w.e.sys().wait_idle();
+            w.wish(x.id)
+        };
+        assert_eq!(done.status, WishStatus::Installed, "{done:?}");
+        assert_eq!(done.calls.len(), 2);
+        assert!(done.calls[0].problems[0].contains("设置 site"), "{done:?}");
+        assert!(!w.sent(1).contains("我家"));
+    }
 }

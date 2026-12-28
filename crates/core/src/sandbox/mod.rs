@@ -64,6 +64,8 @@ const POLL: Duration = Duration::from_millis(50);
 pub enum StoppedBy {
     /// 应用自己抛出的错
     App,
+    /// 应用说用户填得不对（`InputError`），只有界面操作里算数；不算失败
+    Input,
     /// 用的时间、内存、请求数等超过上限
     Limit,
     /// 应用被停用
@@ -93,7 +95,7 @@ pub trait Host: Send + Sync {
     fn request(&self, capability: &str, args: Value, reason: Option<String>) -> Reply;
     fn log(&self, line: &str);
     /// 要马上停下的原因，如应用被停用。会频繁调用。
-    fn cancelled(&self) -> Option<String> {
+    fn cancelled(&self) -> Option<Stopped> {
         None
     }
 }
@@ -160,8 +162,8 @@ struct Job {
 enum Work {
     Run {
         code: String,
-        message: Value,
-        context: Value,
+        export: String,
+        args: Vec<Value>,
     },
     StripTypes {
         name: String,
@@ -183,8 +185,31 @@ enum FromChild {
     Done(Value),
     /// 应用抛出的错
     Failed(String),
+    /// 应用抛出了 `InputError`
+    InputError(String),
     /// 不是应用抛出的：沙箱建不起来，或引擎崩溃
     Stopped(Stopped),
+}
+
+/// 应用导出的函数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Export {
+    /// 处理事件和请求
+    Default,
+    /// 画界面
+    View,
+    /// 处理一次界面操作
+    Act,
+}
+
+impl Export {
+    fn name(self) -> &'static str {
+        match self {
+            Export::Default => "default",
+            Export::View => "view",
+            Export::Act => "act",
+        }
+    }
 }
 
 /// 离开时一定杀掉子进程。
@@ -228,20 +253,20 @@ fn again(e: &std::io::Error) -> bool {
     )
 }
 
-/// 运行一个 actor：调用默认导出的函数，返回它的返回值。
+/// 运行一个 actor：调用一个导出的函数，返回它的返回值。`args` 的最后一个是 `Context`。
 pub fn run(
     helper: Option<&Helper>,
     js: &str,
-    message: &Value,
-    context: &Value,
+    export: Export,
+    args: Vec<Value>,
     host: &dyn Host,
     budget: &Budget,
     limits: &SandboxLimits,
 ) -> Result<Value, Stopped> {
     let work = Work::Run {
         code: js.into(),
-        message: message.clone(),
-        context: context.clone(),
+        export: export.name().into(),
+        args,
     };
     exchange(helper, work, host, budget, limits)
 }
@@ -256,8 +281,8 @@ impl Host for Nothing<'_> {
         Reply::Error(RequestError::failed("不能发请求"))
     }
     fn log(&self, _: &str) {}
-    fn cancelled(&self) -> Option<String> {
-        (self.0)()
+    fn cancelled(&self) -> Option<Stopped> {
+        Some(Stopped::new(StoppedBy::System, (self.0)()?))
     }
 }
 
@@ -306,10 +331,7 @@ fn exchange(
     let ours = |e: String| Stopped::new(StoppedBy::System, e);
     let theirs = |e: String| Stopped::new(StoppedBy::App, e);
     let helper = helper.ok_or_else(|| ours("找不到沙箱的帮手程序，不能运行应用".into()))?;
-    let stop = || {
-        let disabled = || Some(Stopped::new(StoppedBy::Disabled, host.cancelled()?));
-        budget.stopped().or_else(disabled)
-    };
+    let stop = || budget.stopped().or_else(|| host.cancelled());
     let (mut child, socket) = spawn(helper).map_err(ours)?;
     let mut socket = Lines {
         socket,
@@ -365,6 +387,10 @@ fn exchange(
                 return stop().map_or(Ok(v), Err);
             }
             FromChild::Failed(e) => return Err(stop().unwrap_or_else(|| theirs(clip(&e, 4000)))),
+            FromChild::InputError(e) => {
+                let wrong = Stopped::new(StoppedBy::Input, clip(&e, 1000));
+                return Err(stop().unwrap_or(wrong));
+            }
             FromChild::Stopped(s) => {
                 let s = Stopped::new(s.by, clip(&s.reason, 4000));
                 return Err(stop().unwrap_or(s));

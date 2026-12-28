@@ -7,9 +7,12 @@ import {
 import { skipped } from "/apps.js";
 import { deleteContents, ERASED } from "/contents.js";
 import { fixing } from "/fix.js";
-import { asked, basis, capability, flags, money, operationStatus, status, tag, time } from "/words.js";
+import { trying } from "/trial.js";
+import { asked, basis, capability, flags, money, notDone, operationStatus, status, tag, time } from "/words.js";
 
 const kinds = { plan: "执行计划", undo: "撤销" };
+/** 用户在应用的界面里点了什么；按钮上的字是应用写的。 */
+const clicked = (e) => e.kind === "action" && (e.action ? ["你点了“", u(e.action), "”"] : "你在它的界面里的操作");
 const MAX = 500;
 
 export async function show(root, { query }) {
@@ -97,14 +100,15 @@ function entryRow(e, detail) {
       fill(body, h("p", { class: "error-text" }, message(err)));
     }
   };
-  const inside = (e, says = !e.error && e.app_says) => [
+  const inside = (e, says = !e.error && !e.input_error && e.app_says) => [
     time(e.time),
     h("span", { class: "entry" },
       h("span", { class: "entry-app" }, named(e.app_name, e.app_id),
         e.requested_by && ["（应 ", u(e.requested_by), " 的请求）"]),
-      h("span", { class: "entry-summary" }, kinds[e.kind] && !e.summary.startsWith(kinds[e.kind]) && [h("b", {}, kinds[e.kind]), "："], u(e.summary),
+      h("span", { class: "entry-summary" }, clicked(e) && [h("b", {}, clicked(e)), "："], kinds[e.kind] && !e.summary.startsWith(kinds[e.kind]) && [h("b", {}, kinds[e.kind]), "："], u(e.summary),
         e.merged > 1 && `（合并了 ${e.merged} 次${e.net_reads > 0 ? `，共读取网页 ${e.net_reads} 次` : ""}）`),
       e.task && h("span", { class: "entry-more" }, "任务：", u(e.task.split("\n")[0].slice(0, 80))),
+      e.input_error && h("span", { class: "entry-more" }, `${notDone(e)}，它说：`, u(e.input_error.slice(0, 200))),
       e.error && h("span", { class: "entry-more error-text" }, u(e.error.split("\n")[0].slice(0, 200))),
       says && h("span", { class: "entry-more" }, e.kind === "agent" ? "agent 说：" : "应用说：", u(says.split("\n")[0].slice(0, 100)))),
     h("span", { class: "entry-tags" }, e.flags.map((f) => tag(flags[f])),
@@ -150,10 +154,11 @@ function runDetail(d, renew, body, merged = 1) {
     result,
     e.erased && h("p", { class: "erased" }, `${ERASED}。发生过什么、结果和花费的记录还在。`),
     h("dl", { class: "facts" },
-      fact("由什么引起", d.cause === "用户的命令" ? "你的操作" : u(d.cause)),
+      fact("由什么引起", d.cause === "用户的命令" ? "你的操作" : e.kind === "action" ? [e.action && "你在它的界面里", clicked(e)] : u(d.cause)),
       e.app_version && !agent && fact("应用版本", e.app_version),
       e.task && fact("你交给它的任务", inlineOrBlock(e.task)),
       e.app_says && fact(agent ? "agent 说" : "应用说", inlineOrBlock(e.app_says)),
+      e.input_error && fact(notDone(e), ["它说：", inlineOrBlock(e.input_error)]),
       e.error && fact("错误", inlineOrBlock(e.error))),
     fixing(d),
     e.undoable > 0 && h("div", { class: "buttons" },
@@ -187,7 +192,7 @@ function operation(o, e, undo, erase) {
         o.app_id !== e.app_id && u(o.app_id, "id")),
       h("p", { class: "erased" }, ERASED),
       h("dl", { class: "facts" }, o.basis && fact("依据", basis(o.basis)),
-        o.asked.map((a) => fact("询问", asked(a))), used(o)));
+        o.asked.map((a) => fact("询问", asked(a))), used(o), o.trials > 0 && fact("换模型试过", `${o.trials} 次`)));
   }
   const command = o.capability === "cmd.run" && typeof o.args?.command === "string" && o.args.command;
   return h("li", {},
@@ -202,6 +207,7 @@ function operation(o, e, undo, erase) {
       r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
       r.stopped && fact("被中止", u(r.stopped))),
     question(o),
+    o.capability === "llm.ask" && o.status !== "in_progress" && trying(o),
     changes(r),
     typeof r.diff === "string" && r.diff && h("details", { open: r.diff.length < 4000 }, h("summary", {}, "改动内容"), block(r.diff, { diff: true, max: 200 })),
     [["stdout", "标准输出"], ["stderr", "标准错误"]].map(([k, name]) => typeof r[k] === "string" && r[k]
@@ -211,7 +217,9 @@ function operation(o, e, undo, erase) {
     o.omitted?.length > 0 && h("p", { class: "hint" }, "太大，没有显示：", parts(o.omitted), "。导出的历史里有。"),
     o.undoable && e.undoable > 1 && action("只撤销这一项", undo({ request: o.request_id }, 1), { class: "link" }, "正在撤销…"),
     !e.in_progress && action("只删除这一项的内容…", erase({ request: o.request_id }, "删除这一项的内容？",
-      "这次运行的日志、应用说的话和别的请求里可能还有同样的内容；要一起删就删除整次运行的。"),
+      [o.trials > 0 && "换模型试过的回答也一起删。", e.kind === "action"
+        ? "你在界面里填的和点的是哪一项不会删，这次运行的日志、应用说的话和别的请求里可能也还有同样的内容；要一起删就删除整次运行的。"
+        : "这次运行的日志、应用说的话和别的请求里可能还有同样的内容；要一起删就删除整次运行的。"]),
     { class: "link" }, "正在看有哪些内容…"));
 }
 

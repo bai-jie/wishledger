@@ -10,7 +10,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{ExampleChange, MAX_TEXT, Wish, WishBase, WishStatus, error, invalid, not_ready};
+use super::{
+    ExampleChange, MAX_TEXT, Wish, WishBase, WishResult, WishStatus, error, invalid, not_ready,
+};
 use crate::{
     builtin::changes::{diff, sha256},
     command::{CommandErrorCode, CommandResult},
@@ -28,6 +30,8 @@ use crate::{
 
 /// 同样的失败修几次还不好就停下。
 const MAX_TRIES: usize = 3;
+/// 同一个应用连续修了几次后，每次开始前提醒一句。
+const REMIND_AFTER: usize = 5;
 /// 一次修，模型一共最多写几次（含用户补充说明后接着来的）。
 pub(super) const MAX_CALLS: usize = 12;
 /// 一份材料、勾选的全部材料最多多少字节。
@@ -60,6 +64,8 @@ pub struct FixResult {
     /// 能证明的新例子，和旧代码跑它时不对的地方。失败了的：旧代码以同样的错误失败；
     /// 结果不对的：旧代码通不过。新代码都通过。为空表示没能证明
     pub proof: Vec<ExampleResult>,
+    /// 新代码遇到这些例子仍会失败，只是会说明原因：不算修好
+    pub explained: Vec<ExampleResult>,
     /// 模型说为什么没法写成例子
     pub no_example_reason: Option<String>,
     /// 比正在用的版本多要的：权限、供别人请求的能力、把内容送出去的路
@@ -99,6 +105,8 @@ pub struct FixCheck {
     pub run: i64,
     pub app: String,
     pub app_name: String,
+    /// 连续修了很多次时提醒一句，不拦
+    pub reminder: Option<String>,
     /// 会发送这个版本的清单、代码和例子
     pub version: u32,
     /// 那次运行失败了；做完了的要由用户说明哪里不对
@@ -243,46 +251,55 @@ pub(super) fn unchanged(old: &Package, new: &Package) -> bool {
     new.sources == old.sources && manifest == old.manifest
 }
 
-/// 错误里的主要文字：第一行去掉引号里的、网址和数字，这些是当时的数据。
-fn main_text(s: &str) -> Vec<char> {
-    let mut out = vec![];
+/// 错误的主要文字：第一行去掉网址、路径、数字和空白，这些是当时的数据。
+/// `names`：引号里的也算进去；不算时一起去掉。
+fn main_text(s: &str, names: bool) -> Vec<char> {
+    const QUOTES: [(char, char); 6] = [
+        ('“', '”'),
+        ('‘', '’'),
+        ('「', '」'),
+        ('"', '"'),
+        ('\'', '\''),
+        ('`', '`'),
+    ];
+    let ends = |c: char| c.is_whitespace() || "，。；：、（）()“”‘’「」\"'`".contains(c);
+    let in_path = |c: char| c.is_ascii_alphanumeric() || "._~-".contains(c);
+    let mut out: Vec<char> = vec![];
     let mut left = s.lines().next().unwrap_or_default();
     while let Some(c) = left.chars().next() {
-        let quote = [
-            ('“', '”'),
-            ('‘', '’'),
-            ('「', '」'),
-            ('"', '"'),
-            ('\'', '\''),
-            ('`', '`'),
-        ];
-        let end = quote.iter().find(|q| q.0 == c).and_then(|q| {
-            let rest = &left[c.len_utf8()..];
-            Some(c.len_utf8() + rest.find(q.1)? + q.1.len_utf8())
-        });
-        let url = ["https://", "http://"]
-            .iter()
-            .any(|p| left.starts_with(p))
-            .then(|| {
-                (left.find(|c: char| c.is_whitespace() || !c.is_ascii())).unwrap_or(left.len())
-            });
-        match end.or(url) {
-            Some(n) => left = &left[n..],
-            None => {
-                if !c.is_ascii_digit() && !c.is_whitespace() {
-                    out.push(c);
-                }
-                left = &left[c.len_utf8()..];
+        let rest = &left[c.len_utf8()..];
+        let quoted = QUOTES.iter().find(|q| !names && q.0 == c);
+        if let Some(n) = quoted.and_then(|q| Some(rest.find(q.1)? + q.1.len_utf8())) {
+            left = &rest[n..];
+        } else if left.starts_with("https://") || left.starts_with("http://") {
+            let end = left.find(|c: char| c.is_whitespace() || !c.is_ascii());
+            left = &left[end.unwrap_or(left.len())..];
+        } else if c == '/' {
+            // 连同前面已经放进去的那一段，如 ~、notes
+            let keep = out.iter().rposition(|c| !in_path(*c)).map_or(0, |i| i + 1);
+            out.truncate(keep);
+            left = &left[left.find(ends).unwrap_or(left.len())..];
+        } else if c.is_ascii_digit() {
+            let more = |(i, c): (usize, char)| {
+                let next = rest[i + c.len_utf8()..].chars().next();
+                let inside = ".,:".contains(c) && next.is_some_and(|n| n.is_ascii_digit());
+                (!c.is_ascii_digit() && !inside).then_some(i)
+            };
+            left = &rest[rest.char_indices().find_map(more).unwrap_or(rest.len())..];
+        } else {
+            if !c.is_whitespace() {
+                out.push(c);
             }
+            left = rest;
         }
     }
     out
 }
 
-/// 主要文字一样；夹着的数据不同的，至少一头有一半一样。
-fn same_text(a: &[char], b: &[char]) -> bool {
+/// 一样，或夹着的数据不同、但至少一头有一半一样。
+fn alike(a: &[char], b: &[char]) -> bool {
     if a == b {
-        return !a.is_empty();
+        return true;
     }
     let short = a.len().min(b.len());
     let same = |x: &mut dyn Iterator<Item = (&char, &char)>| x.take_while(|(p, q)| p == q).count();
@@ -291,45 +308,71 @@ fn same_text(a: &[char], b: &[char]) -> bool {
     head + tail >= 4 && (head + tail) * 2 >= short
 }
 
-/// 代码里的哪一处抛出的。
-fn places(s: &str) -> Vec<&str> {
-    let own = |l: &&str| l.starts_with("at ") && l.contains("(actor:");
-    s.lines().skip(1).map(str::trim).filter(own).collect()
+/// 应用的代码里哪个函数的哪一行抛出的：栈里最上面的那一处。
+fn place(s: &str) -> Option<(&str, &str)> {
+    let mut own = (s.lines().skip(1)).filter_map(|l| {
+        let (name, at) = l.trim().strip_prefix("at ")?.split_once(" (actor:")?;
+        Some((name, at.split(':').next()?))
+    });
+    own.next()
 }
 
-/// 解析 JSON 的错，后面的文字随数据变。
-fn parsing(s: &str) -> bool {
-    s.lines()
-        .nth(1)
-        .is_some_and(|l| l.trim() == "at parse (native)")
+/// 错误的种类。
+#[derive(PartialEq)]
+enum Kind {
+    /// JS 引擎报的
+    Engine,
+    /// 解析 JSON 不成，文字随数据变
+    Parse,
+    /// 请求没有做成，原样抛出
+    Request,
+    /// 应用自己写的
+    Own,
 }
 
-/// 是不是同样的失败：同样是谁停下的，主要文字一样；行号、数据可以不同。
-/// `same_code`：两次跑的是同样的代码，文字不完全一样的还要是同一处抛出的。
-fn same_failure(a: &Stopped, b: &Stopped, same_code: bool) -> bool {
-    if a.by != b.by {
-        return false;
+fn kind(s: &str) -> Kind {
+    let first = s.lines().nth(1).unwrap_or_default().trim();
+    if first == "at parse (native)" {
+        Kind::Parse
+    } else if engine_error(s) {
+        Kind::Engine
+    } else if first.starts_with("at RequestError (eval_script") {
+        Kind::Request
+    } else {
+        Kind::Own
     }
+}
+
+/// 不同版本的代码是不是同样的失败：位置会变，所以只比谁停下的、错误种类和主要文字，
+/// 引号里的名字也算。
+fn same_failure(a: &Stopped, b: &Stopped) -> bool {
     let (x, y) = (&a.reason, &b.reason);
-    let same_place = !same_code || (!places(x).is_empty() && places(x) == places(y));
-    if parsing(x) && parsing(y) {
-        return same_place;
-    }
-    // 引擎报的，引号里是代码写的名字，不是数据
-    if engine_error(x) || engine_error(y) {
-        let first = |s: &str| -> String {
-            let first = s.lines().next().unwrap_or_default();
-            first.chars().filter(|c| !c.is_ascii_digit()).collect()
-        };
-        return first(x) == first(y);
-    }
-    let (p, q) = (main_text(x), main_text(y));
-    let nothing = p.is_empty() && q.is_empty();
-    (p == q && !nothing) || (same_place && (nothing || same_text(&p, &q)))
+    a.by == b.by
+        && kind(x) == kind(y)
+        && (kind(x) == Kind::Parse || main_text(x, true) == main_text(y, true))
+}
+
+/// 同一份代码的两次运行是不是同样的失败：要是同一处抛出的，文字只有数据不同。
+/// 没有写明是哪一处的（如超过上限），比法和不同版本的一样。
+fn same_here(a: &Stopped, b: &Stopped) -> bool {
+    let (x, y) = (&a.reason, &b.reason);
+    let (Some(p), Some(q)) = (place(x), place(y)) else {
+        return place(x) == place(y) && same_failure(a, b);
+    };
+    a.by == b.by
+        && p == q
+        && kind(x) == kind(y)
+        && match kind(x) {
+            Kind::Parse => true,
+            // 引号里是代码写的名字，不是数据
+            Kind::Engine => main_text(x, true) == main_text(y, true),
+            _ => alike(&main_text(x, false), &main_text(y, false)),
+        }
 }
 
 /// 请模型重写例子。出错信息没有带上的，不说原来是什么错误。
-fn unproven(failed: bool, knows: bool, tried: &[Tried]) -> String {
+/// `explained`：新代码仍会失败的例子。
+fn unproven(failed: bool, knows: bool, tried: &[Tried], explained: &[ExampleResult]) -> String {
     let want = match (failed, knows) {
         (true, true) => "同样的情况，旧代码要以材料里那样的错误失败，新代码通过",
         (true, false) => "同样的情况，旧代码要以那次运行同样的错误失败，新代码通过",
@@ -342,6 +385,11 @@ fn unproven(failed: bool, knows: bool, tried: &[Tried]) -> String {
     for t in tried.iter().take(5) {
         let how = match (&t.stopped, t.result.problems.first()) {
             (_, None) => "通过了".into(),
+            _ if explained.iter().any(|e| e.name == t.result.name) => {
+                "重现了，但它写着 fails_with：新代码仍会失败，只是换了说法，不算修好。\
+                 能处理就处理好；确实处理不了、本来就该失败的，在 no_example_reason 里说明"
+                    .into()
+            }
             (Some(s), _) => format!("失败了，但不是同样的错误：{}", clip(&s.reason, 500)),
             (None, Some(p)) => format!("没有失败，只是请求不同：{}", clip(p, 500)),
         };
@@ -400,27 +448,69 @@ impl Core {
     }
 
     /// 同样的失败已经修过几次还没好，不管是对哪次运行修的：这个版本上的，
-    /// 和修出了这个版本、但照样失败的。
+    /// 和修出了这个版本、但照样失败的。只把错误说清楚了的，换了说法也算照样失败。
     fn tried(&self, app: &str, mut version: u32, now: &Stopped) -> DbResult<usize> {
-        let mut same = vec![];
+        let mut all = vec![];
         for w in self.tries(app)? {
             let (Some(f), Some(b)) = (&w.fix, &w.base) else {
                 continue;
             };
-            let before = self.run_stopped(f.run)?;
-            if before.is_some_and(|s| same_failure(&s, now, false)) {
-                same.push((b.version, w.result.map(|r| r.version)));
+            if let Some(before) = self.run_stopped(f.run)? {
+                all.push((b.version, before, w.result));
             }
         }
+        let mut now = vec![now.clone()];
         let mut n = 0;
         loop {
-            n += same.iter().filter(|(from, _)| *from == version).count();
-            let made = |(from, to): &&(u32, Option<u32>)| *to == Some(version) && *from < version;
-            match same.iter().find(made) {
-                Some((from, _)) => version = *from,
-                None => return Ok(n),
+            let same = |s: &Stopped| now.iter().any(|x| same_failure(s, x));
+            n += (all.iter())
+                .filter(|(from, before, _)| *from == version && same(before))
+                .count();
+            let made = all.iter().find(|(from, _, r)| {
+                *from < version && r.as_ref().is_some_and(|r| r.version == version)
+            });
+            let Some((from, before, Some(r))) = made else {
+                return Ok(n);
+            };
+            if !same(before) {
+                if !self.only_explained(app, r, &now)? {
+                    return Ok(n);
+                }
+                now.push(before.clone());
             }
+            version = *from;
         }
+    }
+
+    /// 那次修只把错误说清楚了，而现在的失败就是它写的那种。
+    fn only_explained(&self, app: &str, r: &WishResult, now: &[Stopped]) -> DbResult<bool> {
+        let Some(f) = r.fix.as_ref().filter(|f| f.proof.is_empty()) else {
+            return Ok(false);
+        };
+        let package = self.package(app, r.version)?;
+        let examples = package.map(|(p, _)| p.examples).unwrap_or_default();
+        Ok(examples
+            .iter()
+            .filter(|e| f.explained.iter().any(|x| x.name == e.name))
+            .filter_map(|e| e.fails_with.as_deref())
+            .any(|want| now.iter().any(|s| s.reason.contains(want))))
+    }
+
+    /// 上一次许愿改过它之后，连续修了几次。
+    fn fixed_in_a_row(&self, app: &str) -> DbResult<usize> {
+        let all: Vec<Wish> = self.store.tx(|tx| {
+            tx.prepare(
+                "SELECT body FROM wishes WHERE json_extract(body, '$.base.app') = ?1
+                 ORDER BY id DESC",
+            )?
+            .query_map([app], |r| crate::core::json_column(&r.get::<_, String>(0)?))?
+            .collect()
+        })?;
+        Ok(all
+            .iter()
+            .take_while(|w| w.fix.is_some() || w.status != WishStatus::Installed)
+            .filter(|w| w.fix.as_ref().is_some_and(|f| f.tried))
+            .count())
     }
 
     /// 结果不对的：同样的要求没有做成过几次。做成了的不算，用户可能又想要别的。
@@ -433,27 +523,20 @@ impl Core {
         Ok(self.tries(app)?.iter().filter(|w| same(w)).count())
     }
 
-    /// 哪个模型：和它不同就要重新给用户看。
-    fn model_identity(&self, chosen: &Chosen) -> DbResult<String> {
-        Ok(short_hash(&match chosen {
-            Chosen::Config(id, c) => {
-                let service = self.model_service(&c.service)?;
-                json!({"config": id, "model": c.model, "params": c.params,
-                    "service": c.service, "base_url": service.map(|s| s.base_url)})
-            }
-            Chosen::Command(c) => json!(c.command),
-        }))
-    }
-
     /// 修之前给用户看的。什么也不改，也不问模型。
     pub fn check_fix(&self, run: i64) -> CommandResult<FixCheck> {
+        self.look(run).map(|(c, _)| c)
+    }
+
+    /// 另外返回会发给的模型的标识。
+    fn look(&self, run: i64) -> CommandResult<(FixCheck, String)> {
         let none = || error(CommandErrorCode::NotFound, "没有这次运行，可能历史已经删除");
         let start = self.store.record(run)?;
         let start = (start.filter(|r| r.kind == RecordType::RunStart)).ok_or_else(none)?;
         let d = self.run_detail(run)?.ok_or_else(none)?;
         if !matches!(
             d.entry.kind,
-            EntryKind::Run | EntryKind::Preview | EntryKind::Plan
+            EntryKind::Run | EntryKind::Preview | EntryKind::Plan | EntryKind::Action
         ) {
             return Err(not_ready("只有应用的运行能让模型修，agent 会话和撤销不行"));
         }
@@ -462,13 +545,22 @@ impl Core {
         let (package, _) = (self.package(&app, version)?)
             .ok_or_else(|| error(CommandErrorCode::NotFound, "这次运行用的版本不在了"))?;
         let now = self.target(&self.known(&app)?)?.0.version;
-        let notice = self.wish_notice()?;
-        let model = self.model_identity(&self.model_for_system(LlmUse::Wish)?)?;
+        // 说明和核对用的是同一份，中间换了也对得上
+        let chosen = self.model_for_system(LlmUse::Wish)?;
+        let notice = self.wish_notice_for(&chosen)?;
+        let model = short_hash(&chosen.identity());
         let stopped = self.run_stopped(run)?;
         let tried = match &stopped {
             Some(s) => self.tried(&app, version, s)?,
             None => 0,
         };
+        let row = self.fixed_in_a_row(&app)?;
+        let reminder = (row >= REMIND_AFTER).then(|| {
+            format!(
+                "这个应用已经连续修了 {row} 次。一直修不好的话，回退到以前能用的版本，\
+                 或用“修改它”换个说法讲清楚要什么，可能更省钱"
+            )
+        });
         let (always, parts, more) = self.material(&start, &d, &package)?;
         let working = d.fixes.iter().find(|f| f.status == WishStatus::Working);
         let blocked = if d.entry.in_progress {
@@ -481,7 +573,7 @@ impl Core {
             Some(format!("正在修，见许愿 {}", f.wish))
         } else if now != version {
             Some(format!(
-                "这次运行用的是版本 {version}，现在是版本 {now}。先用现在的版本运行或预演一次，还不对再修那一次"
+                "这次运行用的是版本 {version}，现在是版本 {now}。先用现在的版本再做一次或预演一次，还不对再修那一次"
             ))
         } else if tried >= MAX_TRIES {
             Some(too_often("失败"))
@@ -491,11 +583,12 @@ impl Core {
             None
         };
         let digest = short_hash(&json!([app, version, notice.to, model, always, parts]));
-        Ok(FixCheck {
+        let c = FixCheck {
             run,
             app,
             app_name: d.entry.app_name,
             version,
+            reminder,
             failed: d.entry.error.is_some(),
             failure: d.failure,
             blocked,
@@ -506,7 +599,8 @@ impl Core {
             more,
             digest,
             fixes: d.fixes,
-        })
+        };
+        Ok((c, model))
     }
 
     /// 一定会发的、可以选的，和没有列出来的操作数。
@@ -527,10 +621,15 @@ impl Core {
             "应用 {} 版本 {}\n由什么引起：{}\n结果：{}",
             e.app_id,
             e.app_version.unwrap_or_default(),
-            d.cause,
-            match &e.error {
-                Some(_) => "失败",
-                None => "做完了",
+            match e.kind {
+                EntryKind::Action => "用户在它的界面里的操作",
+                _ => &d.cause,
+            },
+            match (&e.error, &e.input_error) {
+                (Some(_), _) => "失败",
+                (_, Some(_)) if e.did => "应用说用户填得不对，没有做完",
+                (_, Some(_)) => "应用说用户填得不对，没有做",
+                _ => "做完了",
             }
         );
         if let Some(f) = &d.failure {
@@ -591,6 +690,23 @@ impl Core {
                 add("says", "应用返回的内容", None, pretty(&v), false);
             }
             _ => {}
+        }
+        if let Some(s) = &e.input_error {
+            add("says", "应用说哪里填得不对", None, s.clone(), false);
+        }
+        if matches!(e.kind, EntryKind::Action) {
+            let event = start.parent_id.map(|p| self.store.record(p)).transpose()?;
+            let payload = event
+                .flatten()
+                .and_then(|r| self.store.resolve(&r, "/payload").ok());
+            if let Some(p) = payload {
+                let label = p["label"].as_str().unwrap_or_default();
+                let label = Some(format!("点了“{label}”"));
+                let p = json!({"name": p["action"], "label": p["label"], "data": p["data"],
+                    "values": p["values"]});
+                let name = "用户在界面里点的和填的";
+                add("action", name, label.as_deref(), pretty(&p), false);
+            }
         }
         let mut settings = self.store.resolve(start, "/settings").unwrap_or_default();
         if let Some(s) = settings.as_object_mut().filter(|s| !s.is_empty()) {
@@ -671,7 +787,7 @@ impl Core {
     /// 用户看过说明之后开始修。
     pub fn start_fix(&self, id: i64, q: FixRequest) -> CommandResult<Wish> {
         let mut running = self.wishes.0.lock().unwrap();
-        let c = self.check_fix(q.run)?;
+        let (c, model) = self.look(q.run)?;
         if let Some(why) = c.blocked {
             return Err(not_ready(why));
         }
@@ -732,8 +848,8 @@ impl Core {
             to: c.to,
             with,
             digest: short_hash(&json!(material)),
-            // `digest` 相同，所以就是用户看过的那个
-            model: self.model_identity(&self.model_for_system(LlmUse::Wish)?)?,
+            // `digest` 里有它，核对过，所以就是用户看过的那个
+            model,
             tried: false,
         });
         let text = match text.is_empty() {
@@ -748,7 +864,7 @@ impl Core {
         let Some(f) = &w.fix else { return Ok(None) };
         let again = "请回到那次运行，重新看过再开始";
         let db = |e: rusqlite::Error| format!("账本出错：{e}");
-        if f.model != self.model_identity(chosen).map_err(db)? {
+        if f.model != short_hash(&chosen.identity()) {
             return Err(format!(
                 "看过之后换了模型或模型服务，没有把那次运行的内容发给它；{again}"
             ));
@@ -789,24 +905,31 @@ impl Core {
         let code = (self.package(&old.manifest.id, old.manifest.version)).map_err(db)?;
         let (_, code) = code.ok_or("要修改的版本不在了")?;
         let before = self.run_stopped(f.run).map_err(db)?;
-        let tried = self.try_examples(&old, &code, stop);
-        let proves = |t: &Tried| {
+        let mut tried = self.try_examples(&old, &code, stop);
+        // 自动检查的不算，那不是模型给的例子
+        tried.retain(|t| old.examples.iter().any(|e| e.name == t.result.name));
+        let shows = |t: &Tried| {
             !t.result.problems.is_empty()
                 && match (&before, &t.stopped) {
                     // 别的地方不对，说明不了这次的失败修好了
-                    (Some(b), Some(s)) => same_failure(b, s, true),
+                    (Some(b), Some(s)) => same_here(b, s),
                     (Some(_), None) => false,
                     (None, _) => true,
                 }
         };
         let reason = reason.map(str::trim).filter(|r| !r.is_empty());
-        let proven = tried.iter().any(proves);
-        let problem = (!proven && reason.is_none()).then(|| {
-            unproven(
-                before.is_some(),
-                f.with.iter().any(|w| w == "error"),
-                &tried,
-            )
+        // 预期失败的例子通过了，只说明新代码也会失败
+        let fails = |t: &Tried| {
+            let mut e = old.examples.iter().filter(|e| e.name == t.result.name);
+            e.any(|e| e.fails_with.is_some())
+        };
+        let (explained, proof): (Vec<_>, Vec<_>) =
+            tried.iter().filter(|t| shows(t)).partition(|t| fails(t));
+        let results = |v: Vec<&Tried>| v.into_iter().map(|t| t.result.clone()).collect::<Vec<_>>();
+        let (explained, proof) = (results(explained), results(proof));
+        let problem = (proof.is_empty() && reason.is_none()).then(|| {
+            let knows = f.with.iter().any(|w| w == "error");
+            unproven(before.is_some(), knows, &tried, &explained)
         });
         let target = (self.known(&base.manifest.id)).and_then(|a| self.target(&a));
         let (config, _) = target.map_err(|e| e.message)?;
@@ -815,9 +938,8 @@ impl Core {
         let r = FixResult {
             failed: before.is_some(),
             no_example_reason: reason.map(|r| clip(r, 1000)),
-            proof: (tried.into_iter().filter(proves))
-                .map(|t| t.result)
-                .collect(),
+            proof,
+            explained,
             wider,
             wider_than,
         };
@@ -854,11 +976,14 @@ impl Core {
 mod tests {
     use super::*;
 
+    fn app(s: &str) -> Stopped {
+        Stopped::new(StoppedBy::App, s)
+    }
+
     #[test]
-    fn same_failures_differ_only_in_data() {
-        let app = |s: &str| Stopped::new(StoppedBy::App, s);
-        let same = |a: &str, b: &str| same_failure(&app(a), &app(b), true);
-        let at = "\n    at main (actor:7:77)";
+    fn the_same_place_and_text_is_the_same_failure() {
+        let same = |a: &str, b: &str| same_here(&app(a), &app(b));
+        let at = "\n    at main (actor:7:77)\n    at <anonymous> (actor:9:1)";
         for (a, b) in [
             ("看不懂“房租”的金额：1,234.50", "看不懂“打车”的金额：约 30"),
             (
@@ -867,13 +992,16 @@ mod tests {
             ),
             ("第 3 行不对", "第 12 行不对"),
             ("3", "17"),
+            // 很长和很短的路径
+            (
+                "打不开：/home/me/文档/2026/很长很长的一个文件夹/账本.csv 没有",
+                "打不开：~/a 没有",
+            ),
         ] {
             assert!(same(&format!("{a}{at}"), &format!("{b}{at}")), "{a} / {b}");
         }
         for (a, b) in [
-            ("网页里找不到标题", "网页里找不到价格表"),
-            ("价格不对：太高了", "数量不对：太低了"),
-            ("网站返回了 503", "看不懂日期"),
+            ("网页里找不到标题", "看不懂日期"),
             // 引擎报的，引号里是代码写的名字
             (
                 "cannot read property 'trim' of undefined",
@@ -884,33 +1012,46 @@ mod tests {
                 "x is not a function",
             ),
         ] {
-            let elsewhere = "\n    at main (actor:9:1)";
-            let b = format!("{b}{elsewhere}");
-            assert!(!same(&format!("{a}{at}"), &b), "{a} / {b}");
+            assert!(!same(&format!("{a}{at}"), &format!("{b}{at}")), "{a} / {b}");
         }
-        // 主要文字一样就行，行号不用一样；数据夹在里面的，要是同一处
-        assert!(same(
-            "找不到标题\n at main (actor:1:1)",
-            "找不到标题\n at main (actor:2:2)"
-        ));
-        let (a, b) = (
-            "看不懂金额：甲\n at f (actor:1:1)",
-            "看不懂金额：乙\n at g (actor:2:2)",
-        );
-        assert!(!same(a, b) && same_failure(&app(a), &app(b), false));
-        // 谁停下的不同就不同
-        let limit = Stopped::new(StoppedBy::Limit, "运行超过 5 秒，已中止");
-        assert!(!same_failure(&limit, &app("运行超过 5 秒，已中止"), true));
-        assert!(same_failure(
-            &limit,
-            &Stopped::new(StoppedBy::Limit, "运行超过 10 秒，已中止"),
-            true
-        ));
+        // 文字一样，但不是同一处抛出的；同一行里的不同列算同一处
+        let from = |p: &str| format!("找不到标题\n    at {p})");
+        assert!(!same(&from("main (actor:1:1"), &from("main (actor:2:1")));
+        assert!(!same(&from("a (actor:1:1"), &from("b (actor:1:1")));
+        assert!(same(&from("a (actor:1:1"), &from("a (actor:1:9")));
+        assert!(!same(&from("a (actor:1:1"), "找不到标题"));
+        // 种类不同：请求的错误原样抛出，和应用自己写的
+        let request = format!("没有这个文件\n    at RequestError (eval_script:6:28){at}");
+        assert!(!same(&request, &format!("没有这个文件{at}")));
         // 解析 JSON 的错随数据变
         let parse = "\n    at parse (native)\n    at main (actor:3:9)";
         assert!(same(
             &format!("unexpected token: '坏'{parse}"),
             &format!("unexpected end of input{parse}")
         ));
+        // 没有写是哪一处的，引号里的名字也要相同
+        assert!(same("超过 5 秒", "超过 10 秒"));
+        assert!(!same("找不到“标题”", "找不到“价格”"));
+        // 谁停下的不同就不同
+        let limit = |s: &str| Stopped::new(StoppedBy::Limit, s);
+        assert!(!same_here(&limit("超过 5 秒"), &app("超过 5 秒")));
+        assert!(same_here(&limit("超过 5 秒"), &limit("超过 10 秒")));
+    }
+
+    #[test]
+    fn failures_of_different_versions_are_told_apart_by_names() {
+        let same = |a: &str, b: &str| {
+            same_failure(
+                &app(&format!("{a}\n    at main (actor:1:1)")),
+                &app(&format!("{b}\n    at read (actor:8:2)")),
+            )
+        };
+        assert!(same("找不到“标题”", "找不到“标题”"));
+        assert!(!same("找不到“标题”", "找不到“价格”"));
+        assert!(same(
+            "第 3 行：/a/b.csv 不对",
+            "第 1,200 行：~/很长/c.csv 不对"
+        ));
+        assert!(!same("找不到标题", "找不到价格"));
     }
 }

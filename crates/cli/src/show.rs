@@ -12,7 +12,7 @@ use wishledger_core::{
     examples::ExampleResult,
     failure::Failure,
     llm::LlmUse,
-    manifest::{Example, Package},
+    manifest::{Example, ExampleRequest, Package},
     review::PermissionReview,
     secrets::SecretInfo,
     text::{exact, is_deceptive},
@@ -23,7 +23,7 @@ use wishledger_core::{
 
 pub use wishledger_core::text::escape as esc;
 
-use crate::{contents, fix, models};
+use crate::{contents, explain, fix, models};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -59,7 +59,7 @@ pub fn fold(text: &str, width: usize) -> String {
 }
 
 /// 只有一行就接在后面，否则另起几行。
-fn inline_or_block(s: &str) -> String {
+pub fn inline_or_block(s: &str) -> String {
     let s = s.trim_end();
     if s.contains('\n') { block(s) } else { esc(s) }
 }
@@ -110,7 +110,7 @@ fn list(out: &mut String, title: &str, items: &[String]) {
 }
 
 pub fn permissions(r: &PermissionReview) -> String {
-    let mut out = format!("{} 版本 {}\n", named(&r.name, &r.app), r.version);
+    let mut out = format!("应用 {} 版本 {}\n", named(&r.name, &r.app), r.version);
     list(&mut out, "什么时候运行", &r.triggers);
     list(&mut out, "权限", &r.permissions);
     list(&mut out, "供其他应用请求的能力", &r.provides);
@@ -205,6 +205,11 @@ fn entry(e: &TimelineEntry) -> String {
         EntryKind::Plan => "[执行计划] ",
         EntryKind::Undo => "[撤销] ",
         EntryKind::Agent => "[agent] ",
+        EntryKind::Action => "[界面操作] ",
+    };
+    let kind = match &e.action {
+        Some(a) => format!("{kind}你点了“{}”，", esc(a)),
+        None => kind.into(),
     };
     let mut out = format!(
         "{id:>6}  {}  {}：{kind}{}",
@@ -244,6 +249,17 @@ fn entry(e: &TimelineEntry) -> String {
             .take(80)
             .collect();
         let _ = write!(out, "\n        任务：{}", esc(&line));
+    }
+    if let Some(m) = &e.input_error {
+        let _ = write!(
+            out,
+            "\n        {}，它说：{}",
+            match e.did {
+                true => "没有做完",
+                false => "没有做",
+            },
+            inline_or_block(m)
+        );
     }
     if let Some(e) = &e.error {
         let _ = write!(
@@ -422,6 +438,13 @@ fn question(o: &Operation) -> String {
     if let Some(s) = o.reply.as_ref().and_then(|r| r["text"].as_str()) {
         let _ = write!(out, "\n        回答：{}", block(s));
     }
+    if o.trials > 0 {
+        let _ = write!(
+            out,
+            "\n        换模型试过 {} 次（wishledger models compare {} 查看）",
+            o.trials, o.request_id
+        );
+    }
     out
 }
 
@@ -549,7 +572,7 @@ fn run_detail(d: &RunDetail) -> String {
 pub fn next_step(a: &AppInfo) -> String {
     let app = &a.app;
     let step = match a.next_step {
-        None => return format!("{}：没有待启用的版本", named(&a.name, app)),
+        None => return format!("应用 {}：没有待启用的版本", named(&a.name, app)),
         Some(NextStep::FillSettings) => {
             format!(
                 "先填必填的设置：wishledger settings {app} 查看，wishledger settings {app} 名字=值 修改"
@@ -751,7 +774,15 @@ fn fixed(f: &FixResult) -> String {
         let _ = write!(out, "\n例子“{name}”：{how}，新代码通过。原来的代码：");
         out += &e.problems.iter().map(|p| block(p)).collect::<String>();
     }
-    if f.proof.is_empty() {
+    for e in &f.explained {
+        let name = esc(&e.name);
+        let _ = write!(
+            out,
+            "\n注意，遇到例子“{name}”的情况仍会失败，只是会说明原因，不算修好。原来的代码："
+        );
+        out += &e.problems.iter().map(|p| block(p)).collect::<String>();
+    }
+    if f.proof.is_empty() && f.explained.is_empty() {
         out.push_str("\n注意，通过了检查，没能证明修好了这次的问题，要自己看看");
     }
     if let Some(r) = &f.no_example_reason {
@@ -811,9 +842,43 @@ fn example(e: &Example) -> String {
     if let Some(m) = &e.message {
         let _ = writeln!(out, "收到 {m}");
     }
-    for r in &e.requests {
-        let reply = serde_json::to_string(&r.reply).unwrap_or_default();
-        let _ = writeln!(out, "{} {} → {reply}", r.capability, r.args);
+    if let Some(n) = &e.now {
+        let _ = writeln!(out, "时间 {}", esc(n));
+    }
+    for (k, v) in &e.data {
+        let _ = writeln!(out, "已有数据 {} = {v}", esc(k));
+    }
+    let requests = |out: &mut String, all: &[ExampleRequest]| {
+        for r in all {
+            let reply = serde_json::to_string(&r.reply).unwrap_or_default();
+            let _ = writeln!(out, "{} {} → {reply}", r.capability, r.args);
+        }
+    };
+    requests(&mut out, &e.requests);
+    for (i, s) in e.steps.iter().enumerate() {
+        let _ = write!(out, "第 {} 步：", i + 1);
+        match &s.act {
+            Some(a) => {
+                let _ = write!(out, "操作 {}", esc(&a.name));
+                if !a.data.is_null() {
+                    let _ = write!(out, " {}", a.data);
+                }
+                for (k, v) in &s.values {
+                    let _ = write!(out, "，{} 填 {v:?}", esc(k));
+                }
+            }
+            None => out.push_str("看界面"),
+        }
+        out.push('\n');
+        requests(&mut out, &s.requests);
+        for (what, all) in [("有", &s.shows), ("没有", &s.hides)] {
+            for t in all {
+                let _ = writeln!(out, "  界面上{what}“{}”", esc(t));
+            }
+        }
+        if let Some(m) = &s.input_error {
+            let _ = writeln!(out, "  应用说填得不对：{}", esc(m));
+        }
     }
     if let Some(f) = &e.fails_with {
         let _ = writeln!(out, "应当失败：{}", esc(f));
@@ -914,6 +979,9 @@ pub fn response(r: &Response) -> String {
         Response::VersionChanges { diff } if diff.is_empty() => "清单和代码一样".into(),
         Response::VersionChanges { diff } => clean(&format!("改动：{}", block(diff))),
         Response::Wishes(w) => lines(w, wish_line, "还没有许过愿"),
+        // 只有 --json 会用到：文字由 explain.rs 自己写
+        Response::Explanations(i) => format!("{} 次解释", i.explanations.len()),
+        Response::Explanation(x) => explain::explanation(x),
         Response::Package(p) => package(p),
         Response::Installed(i) => {
             let same = if i.review.needs_confirmation {
@@ -946,7 +1014,7 @@ pub fn response(r: &Response) -> String {
                 if let Some(site) = &s.spec.send_to {
                     let _ = write!(
                         out,
-                        "\n  填密钥库里的名字；没有就先运行 wishledger secrets add {}",
+                        "\n  填密钥库里的名字；没有就先运行 wishledger secrets add <网站>，网站是：{}",
                         esc(site)
                     );
                 }
@@ -971,6 +1039,10 @@ pub fn response(r: &Response) -> String {
             clean(&format!("{}\n{list}{more}", esc(&f.folder)))
         }
         Response::Triggered(d) | Response::Run(d) => run_detail(d),
+        // 给写应用的人看的；危险字符由 json_text 写成 \u
+        Response::AppView(v) => {
+            json_text(&serde_json::to_string_pretty(&v.view).unwrap_or_default())
+        }
         Response::Timeline(t) => lines(t, entry, "还没有历史"),
         Response::Rules(r) => lines(r, rule, "没有规则"),
         Response::RuleAdded { rule: r, notice } => clean(&match notice {
@@ -985,6 +1057,9 @@ pub fn response(r: &Response) -> String {
         }),
         Response::ModelList(l) => lines(l, models::listed, "没有符合的模型"),
         Response::ModelTried(t) => clean(&models::tried(t)),
+        Response::TrialInfo(i) => clean(&models::trials(i)),
+        Response::Trial(t) => clean(&models::answer(t, false)),
+        Response::TrialsCancelled { count } => format!("停了 {count} 个"),
         Response::Secrets(s) => lines(s, secret, "密钥库是空的"),
         Response::Secret(s) => secret(s),
         Response::Approvals(a) => lines(a, approval, "没有等你批准的请求"),

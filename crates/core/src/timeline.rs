@@ -17,6 +17,7 @@ use crate::{
     sandbox::StoppedBy,
     text::clip,
     types::ErrorCode,
+    ui,
     wish::fix::RunFix,
 };
 
@@ -68,6 +69,9 @@ pub struct Operation {
     /// 参数、回复等内容已由用户删除
     #[serde(default)]
     pub erased: bool,
+    /// 用它的输入试问过几次
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub trials: usize,
     /// 可以撤销，且还没撤销
     pub undoable: bool,
     /// 由哪个请求撤销了
@@ -85,6 +89,16 @@ pub struct Operation {
 }
 
 impl Operation {
+    /// 做成了会留下影响的事，或不知道做没做成。对外的请求只要开始发了就算，后来出错也收不回来。
+    /// 请求别的应用不算：那个应用做的事另有记录。
+    fn did(&self) -> bool {
+        match capability::find(&self.capability).map(|c| c.effect) {
+            _ if self.status == OperationStatus::Unknown => true,
+            Some(Effect::Outbound) => self.start.is_some(),
+            _ => self.changes(),
+        }
+    }
+
     pub fn changes(&self) -> bool {
         self.status == OperationStatus::Succeeded
             && capability::find(&self.capability).is_some_and(|c| c.effect == Effect::Mutating)
@@ -117,6 +131,8 @@ pub enum EntryKind {
     Plan,
     Undo,
     Agent,
+    /// 用户在应用的界面里做的一次操作
+    Action,
     /// 没有启动运行的事：错过定时、暂停等
     Notice,
 }
@@ -141,7 +157,16 @@ pub struct TimelineEntry {
     /// 用户交给 agent 的任务
     #[serde(default)]
     pub task: Option<String>,
+    /// 用户在界面里点了什么：按钮上的字。内容已删除时没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// 应用说用户填得不对；不算失败
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_error: Option<String>,
     pub error: Option<String>,
+    /// 至少做成了一件事、对外发出过请求，或有一件不知道做没做成；只看过东西不算。
+    /// 为假时才能说“没有做”
+    pub did: bool,
     pub flags: Vec<Flag>,
     /// 还能撤销的操作数
     pub undoable: usize,
@@ -177,6 +202,10 @@ pub struct RunDetail {
     /// 为它让模型修过的许愿
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixes: Vec<RunFix>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -309,6 +338,7 @@ impl Core {
                 RunKind::Plan => EntryKind::Plan,
                 RunKind::Undo => EntryKind::Undo,
                 RunKind::Agent => EntryKind::Agent,
+                RunKind::Action => EntryKind::Action,
             },
             run_id: Some(start.id),
             time: start.time,
@@ -329,9 +359,22 @@ impl Core {
                 .resolve(start, "/task")
                 .ok()
                 .and_then(|t| text(&t)),
+            action: (self.store.resolve(start, "/action/label").ok())
+                .and_then(|l| text(&l))
+                .filter(|l| !l.is_empty()),
+            input_error: match end
+                .as_ref()
+                .is_some_and(|e| e.body["stopped_by"] == "input")
+            {
+                true => part("/input_error")
+                    .and_then(|v| text(&v))
+                    .or_else(|| Some(format!("（{ERASED}）"))),
+                false => None,
+            },
             error: part("/error")
                 .and_then(|v| text(&v))
                 .map(|e| clip(&e, 4000)),
+            did: ops.iter().any(Operation::did),
             flags,
             undoable: ops.iter().filter(|o| o.undoable).count(),
             undone: ops.iter().filter(|o| o.undone_by.is_some()).count(),
@@ -436,6 +479,7 @@ impl Core {
                         n => format!("定时（之前错过 {n} 次，补这一次）"),
                     },
                     "manual" => "手动触发".into(),
+                    ui::ACTION => "你在它的界面里的操作".into(),
                     t => format!(
                         "事件 {t}（来自 {}）",
                         p.body["source"].as_str().unwrap_or("?")
@@ -514,7 +558,10 @@ fn notice(r: &Record) -> TimelineEntry {
         },
         app_says: None,
         task: None,
+        action: None,
+        input_error: None,
         error: None,
+        did: false,
         flags: if paused { vec![Flag::Paused] } else { vec![] },
         undoable: 0,
         undone: 0,
@@ -612,6 +659,7 @@ impl Core {
                     input_recorded: (b["capability"] == "llm.ask")
                         .then(|| b["input_recorded"] == true),
                     erased,
+                    trials: 0,
                     undoable: false,
                     undone_by: None,
                     undo_of: b["undo_of"].as_i64(),
@@ -646,6 +694,7 @@ impl Core {
                 o.asked = serde_json::from_value(asked).unwrap_or_default();
             }
             RecordType::Start => o.start = Some(r.id),
+            RecordType::Trial => o.trials += 1,
             RecordType::Reply => {
                 let error = b["reply"].get("error").map(|e| {
                     let m = self.store.resolve(&r, "/reply/error/message");

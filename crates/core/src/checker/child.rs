@@ -136,11 +136,7 @@ pub(super) fn check(job: &CheckJob) -> Result<Output, String> {
     let files = Files(HashMap::from([
         ("/main.ts", job.source.clone()),
         ("/wishledger.d.ts", job.declarations.clone()),
-        // 默认导出要能当 actor 用
-        (
-            "/entry.ts",
-            "import main from \"./main\";\nconst actor: Actor = main;\nvoid actor;\n".into(),
-        ),
+        ("/entry.ts", job.entry.clone()),
     ]));
     let roots = ["/main.ts", "/wishledger.d.ts", "/entry.ts"];
     let config = tsrs_tsoptions::new_parsed_command_line(
@@ -340,7 +336,7 @@ impl Walk<'_> {
             }
             None => self
                 .problems
-                .push((-1, format!("默认导出不能当 actor： {text}"))),
+                .push((-1, format!("导出的函数不能当 actor：{text}"))),
         }
     }
     fn report(&mut self, node: P<Node>, message: &str) {

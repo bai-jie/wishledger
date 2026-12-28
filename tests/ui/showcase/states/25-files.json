@@ -9,7 +9,7 @@
     "setting.notes": { "$like": "setting", "key": "folder", "spec": { "title": "笔记在哪个文件夹", "description": "含子文件夹；只读，不会改动", "type": "folder", "required": true } },
     "review.notes": {
       "$like": "review", "app": "notes-digest", "name": "笔记总结",
-      "permissions": ["fs.list（列出目录里的文件）：~/笔记（即 /home/me/笔记）", "fs.read（读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到）：~/笔记（即 /home/me/笔记）", "llm.ask（问模型，内容会发给你选的模型服务）：总结笔记内容", "notify（给用户发通知）", "state（读写本应用自己的数据）"],
+      "permissions": ["fs.list（列出目录里的文件）：~/笔记（即 /home/me/笔记）", "fs.read（读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到）：~/笔记（即 /home/me/笔记）", "llm.ask（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：总结笔记内容", "notify（给用户发通知）", "state（读写本应用自己的数据）"],
       "triggers": ["每隔 7 天（错过了补一次）"], "risks": ["读到的文件内容会发给你选的模型服务；选本机的模型才不离开这台电脑"]
     },
     "folders.home": { "folder": "~", "parent": "/home", "folders": ["Documents", "Downloads", "笔记"], "more": false },

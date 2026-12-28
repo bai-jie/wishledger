@@ -1,7 +1,7 @@
 //! `wishledger wish`：开始许愿，等它做完，再引导确认。
 
 use std::{
-    io::IsTerminal,
+    io::{IsTerminal, Read},
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -15,8 +15,7 @@ use crate::{Client, UNEXPECTED, guide, print, show, terminal};
 
 #[derive(clap::Args)]
 pub struct WishArgs {
-    /// 想要什么；和 --app 一起用时是想怎么改
-    #[arg(required_unless_present_any = ["cancel", "reply"])]
+    /// 想要什么；和 --app 一起用时是想怎么改。不写就运行后再填，或从标准输入读
     text: Option<String>,
     /// 修改这个已有的应用
     #[arg(long, conflicts_with_all = ["reply", "cancel"])]
@@ -71,6 +70,24 @@ pub fn agree(c: &Client, agreed: bool) -> Result<bool, String> {
     Ok(true)
 }
 
+/// 没有写在命令里的需求：贴在这里的文字不经过 shell。
+fn ask_text(change: bool) -> Result<Option<String>, String> {
+    let mut stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        let question = if change {
+            "想怎么改："
+        } else {
+            "想要什么："
+        };
+        return Ok(terminal::ask("", question, &|| false));
+    }
+    let mut text = String::new();
+    (stdin.by_ref().take(1 << 20))
+        .read_to_string(&mut text)
+        .map_err(|e| format!("读不了标准输入：{e}"))?;
+    Ok(Some(text.trim().into()))
+}
+
 pub fn run(c: &Client, args: WishArgs, json: bool) -> Result<(), String> {
     if let Some(id) = args.cancel {
         return print(&c.run(Command::CancelWish { wish: id })?, json);
@@ -78,7 +95,14 @@ pub fn run(c: &Client, args: WishArgs, json: bool) -> Result<(), String> {
     if !agree(c, args.agree)? {
         return Ok(());
     }
-    let text = args.text.unwrap_or_default();
+    let text = match args.text {
+        Some(t) => t,
+        None if args.reply.is_some() => String::new(),
+        None => match ask_text(args.app.is_some())? {
+            Some(t) => t,
+            None => return Ok(()),
+        },
+    };
     let command = match args.reply {
         Some(wish) => Command::ReplyWish { wish, text },
         None => Command::Wish {

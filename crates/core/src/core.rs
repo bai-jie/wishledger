@@ -24,6 +24,7 @@ use crate::{
     locks::ActorLocks,
     manifest::{Config, Manifest, Package, Permissions, Provided},
     os_sandbox,
+    types::RequestResult,
 };
 
 /// 各种上限。
@@ -51,6 +52,14 @@ pub struct Limits {
     /// `rate_window` 内一个应用最多由事件启动几次
     pub runs_per_window: i64,
     pub rate_window: Duration,
+    /// 检查一次应用，全部例子一共最多跑多久
+    pub examples_time: Duration,
+    /// 画一次界面的时长
+    pub view_time: Duration,
+    /// `rate_window` 内一个应用最多做几次界面操作；超过只拒绝，不暂停
+    pub actions_per_window: i64,
+    /// 一个应用最多有几次界面操作在排队
+    pub actions_queue: usize,
     /// 连续失败几次后提醒
     pub failures_to_notify: u32,
     /// 用户没有选过时，内容保留多少天、一共最多多少 MB
@@ -62,6 +71,8 @@ pub struct Limits {
     pub ask_llm_time: Duration,
     /// 应用问模型：等一次最多多久
     pub model_call_time: Duration,
+    /// 正在问的占着花费上限时，最多等它们多久；算在这次提问的等待时间里，也不超过它的一半
+    pub model_queue_time: Duration,
     /// 一次运行里等模型一共最多多久；不算在 `run_time` 里
     pub model_run_time: Duration,
     /// 许愿：用户说一次话，最多让 LLM 写几次（第一次加改错）
@@ -72,6 +83,10 @@ pub struct Limits {
     pub wish_cost_usd: f64,
     /// 同时进行几次许愿
     pub wishes: usize,
+    /// 解释应用：等一次回答最多多久，24 小时内最多问几次，同时几个应用
+    pub explain_time: Duration,
+    pub explain_calls: u32,
+    pub explains: usize,
     /// 沙箱里的一条命令
     pub command: os_sandbox::Limits,
     /// 一条命令最多写回多少字节，按文件大小算（稀疏文件也是）
@@ -96,17 +111,25 @@ impl Default for Limits {
             chain_depth: 8,
             runs_per_window: 30,
             rate_window: Duration::from_secs(600),
+            examples_time: Duration::from_secs(60),
+            view_time: Duration::from_secs(5),
+            actions_per_window: 600,
+            actions_queue: 20,
             failures_to_notify: 3,
             content_days: 30,
             content_mb: 200,
             ask_user_time: Duration::from_secs(300),
             ask_llm_time: Duration::from_secs(60),
             model_call_time: Duration::from_secs(180),
+            model_queue_time: Duration::from_secs(30),
             model_run_time: Duration::from_secs(600),
             wish_calls: 4,
             wish_call_time: Duration::from_secs(300),
             wish_cost_usd: 1.0,
             wishes: 2,
+            explain_time: Duration::from_secs(180),
+            explain_calls: 200,
+            explains: 2,
             command: os_sandbox::Limits {
                 time: Duration::from_secs(1800),
                 memory: 2 << 30,
@@ -230,12 +253,17 @@ pub struct Core {
     pub(crate) answering: AtomicBool,
     pub(crate) sessions: Sessions,
     pub(crate) wishes: crate::wish::Running,
+    pub(crate) explaining: crate::explain::Running,
     /// 正在执行的用户命令（记录编号）：结果还没写进账本，删除内容时要绕开
     pub(crate) commands: Mutex<BTreeSet<i64>>,
+    /// 正在进行的试问
+    pub(crate) trials: Mutex<Vec<crate::trial::Running>>,
+    /// 换用试过的一套，一次一个
+    pub(crate) adopting: Mutex<()>,
     /// 改 secrets.json 时一次一个
     pub(crate) secrets: Mutex<()>,
     /// 各模型服务的模型列表，和取来的时间
-    pub(crate) model_lists: Mutex<HashMap<String, (i64, ModelList)>>,
+    pub(crate) model_lists: Mutex<HashMap<String, (i64, RequestResult<ModelList>)>>,
     next_chain: AtomicU64,
     /// 正在后台进行的运行数
     pub(crate) busy: Mutex<usize>,
@@ -244,6 +272,8 @@ pub struct Core {
     closing: AtomicBool,
     /// 每个应用排队的事件；有这一项就有一个线程在处理
     pub(crate) queues: Mutex<HashMap<String, VecDeque<crate::runs::Delivery>>>,
+    /// 正在画界面的应用：一个应用同时只画一次
+    pub(crate) drawing: crate::ui::Drawing,
     /// 每个应用被停用、暂停过几次：开始时记下，之后变了就说明中途被停过
     stops: Mutex<HashMap<String, u64>>,
     /// 在 `Arc` 之外拿到自己，用来开后台线程
@@ -332,7 +362,10 @@ impl Core {
             answering: AtomicBool::new(options.can_answer),
             sessions: Sessions::default(),
             wishes: Default::default(),
+            explaining: Default::default(),
             commands: Mutex::default(),
+            trials: Mutex::default(),
+            adopting: Mutex::default(),
             secrets: Mutex::new(()),
             model_lists: Mutex::default(),
             options,
@@ -342,6 +375,7 @@ impl Core {
             idle: Condvar::new(),
             closing: AtomicBool::new(false),
             queues: Mutex::default(),
+            drawing: Default::default(),
             stops: Mutex::default(),
             me: me.clone(),
             #[cfg(test)]

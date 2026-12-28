@@ -1,6 +1,6 @@
 // 把核心给的代号换成给人看的说法，以及时间的写法。
 
-import { exact, h, u } from "/dom.js";
+import { exact, h, named, u } from "/dom.js";
 
 const pad = (n) => String(n).padStart(2, "0");
 
@@ -21,6 +21,11 @@ export const money = (c, mark = "估算") => [
   // 只知道一部分：实际不止这些
   c.partial ? `至少 ${Number(c.amount.toPrecision(2))} ` : c.amount > 0 && c.amount < 0.001 ? "不到 0.001 " : `约 ${Number(c.amount.toFixed(3))} `,
   u(c.unit), c.estimated && `（${mark}）`];
+/** 用来比较的花费：留两位有效数字，便宜的模型也比得出差别。 */
+export const exactMoney = (c) => {
+  const digits = c.amount > 0 ? Math.min(Math.max(1 - Math.floor(Math.log10(c.amount)), 0), 12) : 0;
+  return [c.partial ? "至少 " : c.amount > 0 && "约 ", c.amount.toFixed(digits), " ", u(c.unit), c.estimated && "（估算）"];
+};
 /** 几次的总数，每种单位一项：不同单位不能相加。 */
 export const total = (costs) => costs.map((c, i) => [i > 0 && "、", money(c, "含估算")]);
 
@@ -36,6 +41,7 @@ export const capabilities = {
   "notify": "发通知",
   "event.emit": "发出事件",
   "state.get": "读自己保存的数据",
+  "state.list": "列出自己保存的数据",
   "state.set": "保存自己的数据",
   "time.now": "看时间",
   "random.bytes": "取随机数",
@@ -85,6 +91,10 @@ export const argument = {
 export const answers = { allow: "允许", deny: "拒绝", unsure: "拿不准", no_answer: "没有答复" };
 
 export const tag = ([text, kind]) => h("span", { class: `tag ${kind}` }, text);
+/** 应用名由应用自己起，可以叫“系统设置”；当标题时前面由系统标明这是个应用。 */
+export const appTitle = (name, id) => [tag(["应用", "plain"]), " ", named(name, id)];
+/** 应用说填得不对时，它可能已经做了一部分。`e` 是时间线的一行。 */
+export const notDone = (e) => (e.did ? "没有做完" : "没有做");
 export const status = ([text, kind]) => h("span", { class: `status ${kind}` }, text);
 
 /** 核心给的权限写成“代号（说明）：范围”，代号放到后面。 */

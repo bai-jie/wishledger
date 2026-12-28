@@ -2,6 +2,7 @@
 
 mod agent;
 mod contents;
+mod explain;
 mod fix;
 mod models;
 mod prompt;
@@ -26,7 +27,7 @@ use clap::{Parser, Subcommand};
 use wishledger_core::{
     Command, CommandError, Notification, OpenError, Response, System, SystemOptions,
     approver::{ASK_LLM, ASK_USER, Outcome, RuleSpec},
-    command::{AppInfo, NextStep, Plan},
+    command::{AppInfo, CommandErrorCode, NextStep, Plan},
     helper::Helper,
     llm::{LlmConfig, LlmUse, Place, find_program},
     manifest::Package,
@@ -88,6 +89,13 @@ enum Sub {
     Disable { app: String },
     /// 手动触发一次
     Trigger { app: String },
+    /// 看应用的界面里有什么（JSON）。要操作就用网页界面
+    View {
+        app: String,
+        /// 看待启用的版本；要先确认过权限
+        #[arg(long)]
+        preview: bool,
+    },
     /// 撤销一次运行，或用 --request 只撤销一个操作
     Undo {
         #[arg(required_unless_present = "request")]
@@ -169,6 +177,8 @@ enum Sub {
     Fix(fix::FixArgs),
     /// 最近的许愿；写编号则展开一次
     Wishes { wish: Option<i64> },
+    /// 让模型用大白话解释一个应用的代码，或回答关于它的问题
+    Explain(explain::ExplainArgs),
     /// 查看一个应用的清单、源码和例子
     Source { app: String, version: Option<u32> },
     /// 内嵌的第三方程序的许可证
@@ -314,7 +324,13 @@ impl Client {
             Self::Remote(o) => server::send(&o.data_dir, &o.home, &c)
                 .map_err(|e| format!("和常驻进程通信失败：{e}"))?,
         };
-        r.map_err(|e| e.message)
+        r.map_err(|e| match e.code {
+            CommandErrorCode::CannotDraw => format!(
+                "{}\n让模型修：wishledger wish --app 应用，把上面的错误写进去",
+                e.message
+            ),
+            _ => e.message,
+        })
     }
 
     /// 执行可能要等审批的命令：在终端里，同时逐个询问待批准的请求。
@@ -555,6 +571,7 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Wish(a) => return wish::run(&c, a, args.json),
         Sub::Fix(a) => return fix::run(&c, a, args.json),
         Sub::Changes { app, from, to } => Command::VersionChanges { app, from, to },
+        Sub::Explain(a) => return explain::run(&c, a, args.json),
         Sub::Wishes { wish: Some(wish) } => Command::WishStatus { wish },
         Sub::Wishes { wish: None } => Command::Wishes { limit: 30 },
         Sub::Source { app, version } => Command::Package { app, version },
@@ -637,6 +654,7 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Enable { app } => Command::Enable { app },
         Sub::Disable { app } => Command::Disable { app },
         Sub::Trigger { app } => Command::Trigger { app },
+        Sub::View { app, preview } => Command::AppView { app, preview },
         Sub::Undo { run, request } => match (run, request) {
             (_, Some(request)) => Command::UndoRequest { request },
             (Some(run), None) => Command::UndoRun { run },
@@ -728,6 +746,17 @@ fn run(args: Args) -> Result<(), String> {
             action: Some(SecretAction::Remove { id }),
         } => Command::RemoveSecret { id },
         Sub::Models { action: None } => Command::Models {},
+        Sub::Models {
+            action:
+                Some(models::ModelAction::Compare {
+                    request,
+                    configs,
+                    params,
+                    yes,
+                }),
+        } if !configs.is_empty() => {
+            return models::compare(&c, request, configs, params, yes, args.json);
+        }
         Sub::Models { action: Some(a) } => {
             find = a.find().map(str::to_lowercase);
             a.command(&c)?

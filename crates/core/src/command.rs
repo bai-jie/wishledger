@@ -19,15 +19,20 @@ use crate::{
     broker::PlanItem,
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
     examples::ExampleResult,
+    explain::{ExplainAsk, ExplainInfo, Explanation},
     failure::Failure,
     ledger::Record,
     llm::{LlmConfig, LlmUse},
     manifest::{Config, Manifest, Package, SettingSpec},
-    models::{Cost, ListedModel, ModelConfig, ModelService, ModelsInfo, Price, ServiceInfo},
+    models::{
+        Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
+    },
     review::PermissionReview,
     secrets::{SecretInfo, SecretValue},
     timeline::{RunDetail, TimelineEntry},
+    trial::{Trial, TrialInfo},
     types::Reply,
+    ui::view::View,
     wish::{Wish, WishNotice, fix::FixCheck},
 };
 
@@ -89,6 +94,29 @@ pub enum Command {
     /// 手动触发，等运行结束
     Trigger {
         app: String,
+    },
+    /// 画出应用的界面。只读，不记账
+    AppView {
+        app: String,
+        /// 看待启用的版本（权限要确认过）；默认看正在用的
+        #[serde(default)]
+        preview: bool,
+    },
+    /// 在应用的界面里做一次操作，等运行结束。不等于批准：应用发出的请求照常送审
+    AppAct {
+        app: String,
+        /// 看到的界面是哪个版本画的；已经换了就报错
+        version: u32,
+        /// 操作名
+        action: String,
+        #[serde(default)]
+        data: Value,
+        /// 表单里填的
+        #[serde(default)]
+        values: BTreeMap<String, String>,
+        /// 按钮上的字，写进时间线
+        #[serde(default)]
+        label: String,
     },
     /// 撤销一次运行里所有可撤销的操作
     UndoRun {
@@ -175,7 +203,7 @@ pub enum Command {
         #[serde(default)]
         replace_with: Option<String>,
     },
-    /// 一个用途（`default`、`approval`、`wish`、`app:应用`、`app:应用/用途`）用哪套配置
+    /// 一个用途（`default`、`approval`、`wish`、`explain`、`app:应用`、`app:应用/用途`）用哪套配置
     SetModelUse {
         #[serde(rename = "use")]
         what: String,
@@ -190,6 +218,30 @@ pub enum Command {
     /// 用一套配置真的问一句，看能不能用；会花一点钱
     TryModel {
         config: String,
+    },
+    /// 一次问模型能不能换个模型试问：会发给谁、大约多少词元和花费，和已经有的回答
+    TrialInfo {
+        request: i64,
+    },
+    /// 试问：用一套配置把当时发出去的原样再问一次，只用来比较；会花钱
+    RunTrial {
+        request: i64,
+        config: String,
+        /// 临时换掉那套配置的参数，不存下来
+        #[serde(default)]
+        params: Option<ModelParams>,
+        /// 看到的那份配置和模型服务（`TrialChoice` 里的），改过就不发
+        digest: String,
+    },
+    /// 那个用途以后就用试过的这一套；已有一样的配置就用它，没有就另存一套
+    UseTrial {
+        trial: i64,
+        /// 看到的那份（`Trial::adopt` 里的），改过就不换
+        digest: String,
+    },
+    /// 不再等这个请求正在进行的试问
+    CancelTrials {
+        request: i64,
     },
     /// 待批准：正在等用户答复的请求
     Approvals {},
@@ -299,6 +351,22 @@ pub enum Command {
         #[serde(default = "default_limit")]
         limit: usize,
     },
+    /// 一个应用的解释，和开始之前要告诉用户的：会发给谁
+    Explanations {
+        app: String,
+    },
+    /// 让模型解释应用，或回答关于它的问题；等到有结果，会花一点钱。
+    /// `version`、`to` 和看到的相同，不同则报错
+    Explain {
+        app: String,
+        version: u32,
+        to: String,
+        ask: ExplainAsk,
+    },
+    /// 一次解释里发给模型的内容和它的回答
+    ExplanationCall {
+        explanation: i64,
+    },
     /// 一个版本的清单、源码和例子；不写版本则为待启用（没有则为正在用的）
     Package {
         app: String,
@@ -335,7 +403,7 @@ pub enum Command {
         #[serde(default)]
         max_mb: Option<u32>,
     },
-    /// 记不记发给模型的完整内容。写了 `app` 是这个应用问模型时的，不写是许愿的
+    /// 记不记发给模型的完整内容。写了 `app` 是这个应用问模型时的，不写是许愿和解释应用的
     SetRecordInput {
         #[serde(default)]
         app: Option<String>,
@@ -383,6 +451,7 @@ impl Command {
                 | Enable { .. }
                 | Disable { .. }
                 | Trigger { .. }
+                | AppAct { .. }
                 | UndoRun { .. }
                 | UndoRequest { .. }
                 | AddRule { .. }
@@ -395,6 +464,8 @@ impl Command {
                 | RemoveModelConfig { .. }
                 | SetModelUse { .. }
                 | TryModel { .. }
+                | RunTrial { .. }
+                | UseTrial { .. }
                 | RemoveSecret { .. }
                 | Answer { .. }
                 | SetLlmConfig { .. }
@@ -404,6 +475,7 @@ impl Command {
                 | ReplyWish { .. }
                 | CancelWish { .. }
                 | Fix { .. }
+                | Explain { .. }
                 | Rollback { .. }
                 | SetContentRetention { .. }
                 | SetRecordInput { .. }
@@ -434,6 +506,8 @@ pub struct AppInfo {
     pub pending: Option<Config>,
     /// 什么时候运行：正在用的（没有则为待启用的）版本
     pub triggers: Vec<String>,
+    /// 有自己的界面：同一个版本
+    pub ui: bool,
     /// 下一次定时（毫秒时间戳）；没有启用或没有定时则为空
     pub next_run: Option<i64>,
     /// 连续失败次数
@@ -506,6 +580,8 @@ pub struct Plan {
     pub error: Option<String>,
     /// 确认后会启用这个版本
     pub enables: bool,
+    /// 有自己的界面，可以先看一眼
+    pub ui: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -556,6 +632,19 @@ pub struct VersionInfo {
     pub manifest: Manifest,
 }
 
+/// 应用的界面，和画它外框所需的信息。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AppView {
+    pub app: String,
+    pub name: String,
+    pub version: u32,
+    /// 现在能不能操作
+    pub enabled: bool,
+    pub view: View,
+    /// 在界面里填的内容可能会发给谁
+    pub sends_to: Vec<String>,
+}
+
 /// 试问一句的结果。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ModelTried {
@@ -589,6 +678,7 @@ pub enum Response {
     Settings(Vec<SettingInfo>),
     Folders(FolderList),
     Triggered(Box<RunDetail>),
+    AppView(Box<AppView>),
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),
     Approvals(Vec<PendingApproval>),
@@ -601,6 +691,11 @@ pub enum Response {
     },
     ModelList(Vec<ListedModel>),
     ModelTried(ModelTried),
+    TrialInfo(Box<TrialInfo>),
+    Trial(Box<Trial>),
+    TrialsCancelled {
+        count: usize,
+    },
     Secrets(Vec<SecretInfo>),
     Secret(SecretInfo),
     WishNotice(WishNotice),
@@ -611,6 +706,8 @@ pub enum Response {
         /// 统一格式的差异；没有不同则为空
         diff: String,
     },
+    Explanations(Box<ExplainInfo>),
+    Explanation(Box<Explanation>),
     Package(Box<Package>),
     LlmConfig {
         #[serde(rename = "use")]
@@ -657,6 +754,8 @@ pub enum CommandErrorCode {
     NotReady,
     /// 看过之后又变了，要重新看
     Stale,
+    /// 应用的代码画不出它的界面
+    CannotDraw,
     Internal,
 }
 

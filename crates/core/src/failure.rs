@@ -64,7 +64,7 @@ const OURS: &str = "再运行一次；还是这样，就是 wishledger 自己的
 /// 不是应用自己抛出的错。
 fn stopped(by: StoppedBy) -> Option<Failure> {
     Some(match by {
-        StoppedBy::App => return None,
+        StoppedBy::App | StoppedBy::Input => return None,
         StoppedBy::Exit => other("运行到一半时系统退出了。", "再运行一次就行。", None),
         StoppedBy::Disabled => other(
             "运行到一半时你停用了它。",
@@ -103,7 +103,11 @@ impl Core {
         let e: &TimelineEntry = &d.entry;
         let ours = matches!(
             e.kind,
-            EntryKind::Run | EntryKind::Preview | EntryKind::Plan | EntryKind::Undo
+            EntryKind::Run
+                | EntryKind::Preview
+                | EntryKind::Plan
+                | EntryKind::Undo
+                | EntryKind::Action
         );
         if e.erased || e.in_progress || !ours {
             return Ok(None);

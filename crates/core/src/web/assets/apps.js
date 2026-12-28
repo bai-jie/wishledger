@@ -2,13 +2,16 @@
 
 import { installSample, run } from "/api.js";
 import {
-  action, block, button, chooseFolder, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, named, thenGo, u,
+  action, block, button, chooseFolder, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, message, named, thenGo, u,
 } from "/dom.js";
 import { recordInput } from "/contents.js";
-import { lastFailure } from "/fix.js";
-import { appStatus, nextStep, permission, status, tag, time } from "/words.js";
+import { cannotDraw, lastFailure } from "/fix.js";
+import { still } from "/view.js";
+import { appStatus, appTitle, nextStep, permission, status, tag, time } from "/words.js";
 
+export const explain = (app) => `#/explain/${encodeURIComponent(app)}`;
 const link = (app) => `#/app/${encodeURIComponent(app)}`;
+const opening = (app) => `#/open/${encodeURIComponent(app)}`;
 
 export async function list(root, { shared, reload }) {
   let seen;
@@ -45,6 +48,8 @@ export async function list(root, { shared, reload }) {
     a.next_step
       ? h("a", { class: "button primary", href: link(a.app) },
         a.active ? "新版本：" : "继续：", nextStep[a.next_step])
+      : a.ui && a.active
+        ? h("a", { class: "button primary", href: opening(a.app), "aria-label": `打开${a.name}` }, "打开")
       : a.status === "enabled"
         ? action("运行一次", () => trigger(a.app), { "aria-label": `运行一次${a.name}` }, waiting())
         : h("a", { class: "button", href: link(a.app) }, "查看"));
@@ -53,7 +58,7 @@ export async function list(root, { shared, reload }) {
 }
 
 const when = (a) => h("span", {},
-  a.triggers.length ? a.triggers.map((t) => t.replace(/（.*）$/, "")).join("、") : "没有定时",
+  a.triggers.length ? a.triggers.map((t) => t.replace(/（.*）$/, "")).join("、") : a.ui ? "打开就能用" : "没有定时",
   a.next_run ? ["，下次 ", time(a.next_run)] : null);
 
 const waiting = () => h("span", {}, "正在运行…如果停住了，看看",
@@ -64,6 +69,8 @@ const trigger = (app) => thenGo(() => run("trigger", { app }),
 
 /** 刚预演出的计划和执行结果；只在这个页面里留着，刷新后重新预演。 */
 const plans = new Map();
+/** 预演时画出的界面；画不出来时是原因 */
+const views = new Map();
 const results = new Map();
 
 export async function one(root, { id }) {
@@ -96,7 +103,7 @@ export async function one(root, { id }) {
     fill(root,
       h("a", { class: "back", href: "#/apps" }, "我的应用"),
       h("header", { class: "app-head" },
-        h("h1", {}, named(info.name, info.app)),
+        h("h1", {}, appTitle(info.name, info.app)),
         info.description && h("p", {}, u(info.description)),
         h("p", { class: "meta" }, status(appStatus[info.status]),
           info.active && `版本 ${info.active.version}`, ready && when(info))),
@@ -110,6 +117,7 @@ export async function one(root, { id }) {
       info.pending ? steps(info, review, settings, redraw)
         : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review), settingsForm(info, settings, redraw)],
       versionList(info, versions, redraw),
+      info.pending && h("p", {}, "看不懂代码？", h("a", { href: explain(id) }, "让模型用大白话解释它")),
       source(info));
   }
   await draw(true);
@@ -137,8 +145,9 @@ function controls(info, redraw) {
   const app = info.app;
   const on = info.status === "enabled";
   return [
-    on && action("运行一次", () => trigger(app), { class: "primary" }, waiting()),
-    on && !info.pending && action("先看看会做什么", () => preview(app, redraw), {}, waiting()),
+    info.ui && info.active && h("a", { class: "button primary", href: opening(app) }, "打开"),
+    on && info.triggers.length > 0 && action("运行一次", () => trigger(app), { class: info.ui ? undefined : "primary" }, waiting()),
+    on && info.triggers.length > 0 && !info.pending && action("先看看会做什么", () => preview(app, redraw), {}, waiting()),
     on ? action("停用", async () => {
       await run("disable", { app });
       await redraw();
@@ -149,12 +158,18 @@ function controls(info, redraw) {
       }, { class: "primary" }),
     h("a", { class: "button", href: `#/wish?app=${encodeURIComponent(app)}` }, "修改它"),
     h("a", { class: "button", href: `#/timeline?app=${encodeURIComponent(app)}` }, "它做过什么"),
+    h("a", { class: "button", href: explain(app) }, "解释它"),
   ];
 }
 
 async function preview(app, redraw) {
   results.delete(app);
-  plans.set(app, await run("preview", { app }));
+  const p = await run("preview", { app });
+  views.delete(app);
+  if (p.ui && p.enables && !p.error) {
+    views.set(app, await run("app_view", { app, preview: true }).catch((e) => ({ error: message(e), its: e.code === "cannot_draw" })));
+  }
+  plans.set(app, p);
   await redraw();
 }
 
@@ -342,6 +357,7 @@ function plan(p, info, redraw) {
       h("strong", {}, "还会启动这些应用，它们会做什么没有预演："), u(p.starts.join("、"))),
     p.problems.length > 0 && [h("h3", {}, "预演中失败或被拒绝的"), ul(p.problems.map((x) => u(x)), "plain")],
     p.app_says && h("p", { class: "says" }, "应用说：", u(p.app_says)),
+    views.has(p.app) && p.enables && firstLook(p.app, views.get(p.app)),
     !p.error && [
       h("p", { class: "hint" }, n ? "还没有执行。同意后只做上面列出的；期间变过的会跳过并告诉你。" : ""),
       h("div", { class: "buttons" },
@@ -349,11 +365,23 @@ function plan(p, info, redraw) {
         action("重新预演", () => preview(info.app, redraw), {}, waiting()))]);
 }
 
+/** 第一次打开时的样子，不能点。 */
+const firstLook = (app, v) => {
+  let look;
+  try {
+    look = v.its ? cannotDraw(app, v.error) : v.error ? h("div", { class: "risk" }, u(v.error)) : still(v.view);
+  } catch (e) {
+    look = cannotDraw(app, message(e));
+  }
+  return [h("h3", {}, "打开时的样子（启用后才能点）"), look];
+};
+
 function executed(r, info, redraw) {
   return h("section", { class: "result", role: "status" },
     h("h2", {}, r.enabled ? "做完了，应用已启用" : "做完了，但应用没有启用"),
     r.done.length > 0 && ul(r.done.map((x) => exact(x)), "plain"),
     skipped(r),
+    r.enabled && info.ui && h("div", { class: "buttons" }, h("a", { class: "button primary", href: opening(info.app) }, "打开它")),
     h("p", {}, h("a", { href: `#/timeline?run=${r.run_id}` }, "在时间线里看，或撤销"), " ",
       button("知道了", () => { results.delete(info.app); redraw(); }, { class: "link" })));
 }
@@ -407,12 +435,26 @@ export function source({ app }, version) {
   }, h("summary", {}, "看代码、清单和例子"), body);
 }
 
-/** 一个例子的内容：设置、事件、会发出的请求。 */
+/** 界面例子的一步。 */
+const step = (s, i, requests) => [
+  `第 ${i + 1} 步：${s.act ? `操作 ${s.act.name}${s.act.data == null ? "" : ` ${JSON.stringify(s.act.data)}`}` : "看界面"}${
+    Object.entries(s.values ?? {}).map(([k, v]) => `，${k} 填 ${JSON.stringify(v)}`).join("")}`,
+  ...requests(s.requests ?? []),
+  ...(s.shows ?? []).map((t) => `  界面上有“${t}”`),
+  ...(s.hides ?? []).map((t) => `  界面上没有“${t}”`),
+  ...(s.input_error ? [`  应用说填得不对：${s.input_error}`] : []),
+];
+
+/** 一个例子的内容：设置、事件、会发出的请求，或在界面上的各步。 */
 export function example(e) {
+  const requests = (all) => all.map((r) => `${r.capability} ${JSON.stringify(r.args)} → ${JSON.stringify(r.reply)}`);
   const lines = [
     ...Object.entries(e.settings ?? {}).map(([k, v]) => `设置 ${k} = ${v}`),
     ...(e.message ? [`收到 ${JSON.stringify(e.message)}`] : []),
-    ...e.requests.map((r) => `${r.capability} ${JSON.stringify(r.args)} → ${JSON.stringify(r.reply)}`),
+    ...(e.now ? [`时间 ${e.now}`] : []),
+    ...Object.entries(e.data ?? {}).map(([k, v]) => `已有数据 ${k} = ${JSON.stringify(v)}`),
+    ...requests(e.requests ?? []),
+    ...(e.steps ?? []).flatMap((s, i) => step(s, i, requests)),
     ...(e.fails_with ? [`应当失败：${e.fails_with}`] : []),
   ];
   return block(lines.join("\n") || "不发出请求");

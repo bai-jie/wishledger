@@ -13,17 +13,20 @@ use serde_json::{Map, Value, json};
 use crate::{
     capability::to_value,
     command::{CommandError, CommandErrorCode, CommandResult},
-    core::{Core, json_column},
+    core::{Core, ModelList, json_column},
     ledger::DbResult,
     llm::{LlmConfig, LlmUse},
     secrets::{SecretValue, site_of},
     text::is_deceptive,
+    types::RequestResult,
 };
 
 /// 审批、许愿的用途名，和都没选时用的。
 pub const DEFAULT: &str = "default";
 pub const APPROVAL: &str = "approval";
 pub const WISH: &str = "wish";
+/// 解释应用
+pub const EXPLAIN: &str = "explain";
 /// 审批和许愿可以选它：用外部命令（`wishledger llm`），不用模型服务
 pub const COMMAND: &str = "command";
 
@@ -208,7 +211,7 @@ pub struct ConfigInfo {
 /// 一个用途，和它现在用哪套配置。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct UseInfo {
-    /// `default`、`approval`、`wish`、`app:应用` 或 `app:应用/用途`
+    /// `default`、`approval`、`wish`、`explain`、`app:应用` 或 `app:应用/用途`
     pub key: String,
     /// 给人看的说法
     pub title: String,
@@ -434,12 +437,56 @@ fn use_key(what: LlmUse) -> &'static str {
     }
 }
 
+/// 选定的一套模型，和它的模型服务，同一时刻取出来的。告诉用户发给谁、核对、发送和
+/// 记账都用这一份，中间不再按编号去读：设置改了也不会发到用户没看过的地方。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Model {
+    /// 模型配置的编号
+    pub id: String,
+    pub config: ModelConfig,
+    /// 没有表示模型服务不在了
+    pub service: Option<ModelService>,
+}
+
+impl Model {
+    /// 会发给哪个网站；模型服务不在了是空的。
+    pub fn site(&self) -> String {
+        let s = self.service.as_ref();
+        s.and_then(|s| s.site().ok()).unwrap_or_default()
+    }
+
+    /// 用户看过、批准过的是这些；变了就不是同一个。标题、单价只给人看，改了不算变。
+    pub fn identity(&self) -> Value {
+        json!({"config": self.id, "model": self.config.model, "params": self.config.params,
+            "service": self.config.service,
+            "base_url": self.service.as_ref().map(|s| &s.base_url)})
+    }
+}
+
 /// 某个用途该用什么。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Chosen {
-    Config(String, Box<ModelConfig>),
+    Model(Box<Model>),
     /// 外部命令；只有审批和许愿会得到它
     Command(LlmConfig),
+}
+
+impl Chosen {
+    /// 见 `Model::identity`。
+    pub fn identity(&self) -> Value {
+        match self {
+            Self::Model(m) => m.identity(),
+            Self::Command(c) => json!(c.command),
+        }
+    }
+
+    /// 会交给谁：网站，或外部命令的程序。
+    pub fn to(&self) -> String {
+        match self {
+            Self::Model(m) => m.site(),
+            Self::Command(c) => c.command.first().cloned().unwrap_or_default(),
+        }
+    }
 }
 
 /// 由名称或模型名得出编号，如 `deepseek-flash`；中文名称就用后备的。
@@ -501,15 +548,63 @@ fn read_service(tx: &Transaction, id: &str) -> DbResult<Option<ModelService>> {
     .optional()
 }
 
+fn model(tx: &Transaction, id: &str) -> DbResult<Option<Model>> {
+    let Some(config) = rows::<ModelConfig>(tx, "model_configs")?.remove(id) else {
+        return Ok(None);
+    };
+    Ok(Some(Model {
+        id: id.into(),
+        service: rows(tx, "model_services")?.remove(&config.service),
+        config,
+    }))
+}
+
+fn rows<T: serde::de::DeserializeOwned>(tx: &Transaction, name: &str) -> DbResult<Table<T>> {
+    tx.prepare_cached(&format!("SELECT id, body FROM {name}"))?
+        .query_map([], |r| {
+            let body: String = r.get(1)?;
+            Ok((r.get(0)?, json_column(&body)?))
+        })?
+        .collect()
+}
+
 impl Core {
     fn table<T: serde::de::DeserializeOwned>(&self, name: &str) -> DbResult<Table<T>> {
+        self.store.tx(|tx| rows(tx, name))
+    }
+
+    /// 按顺序看这些用途，第一个选过的用哪套；`pick` 可以说不用模型配置。
+    fn chosen(&self, keys: &[&str], pick: impl Fn(&str) -> bool) -> DbResult<Option<Model>> {
         self.store.tx(|tx| {
-            tx.prepare_cached(&format!("SELECT id, body FROM {name}"))?
-                .query_map([], |r| {
-                    let body: String = r.get(1)?;
-                    Ok((r.get(0)?, json_column(&body)?))
-                })?
-                .collect()
+            let uses: Table<String> = rows(tx, "model_uses")?;
+            let Some(id) = keys.iter().find_map(|k| uses.get(*k)).filter(|id| pick(id)) else {
+                return Ok(None);
+            };
+            model(tx, id)
+        })
+    }
+
+    /// 按编号取一套。
+    pub fn model(&self, id: &str) -> DbResult<Option<Model>> {
+        self.store.tx(|tx| model(tx, id))
+    }
+
+    /// 全部模型配置，连同各自的模型服务。
+    pub fn all_models(&self) -> DbResult<BTreeMap<String, Model>> {
+        self.store.tx(|tx| {
+            let services: Table<ModelService> = rows(tx, "model_services")?;
+            Ok(rows::<ModelConfig>(tx, "model_configs")?
+                .into_iter()
+                .map(|(id, config)| {
+                    let service = services.get(&config.service).cloned();
+                    let m = Model {
+                        id: id.clone(),
+                        config,
+                        service,
+                    };
+                    (id, m)
+                })
+                .collect())
         })
     }
 
@@ -534,35 +629,25 @@ impl Core {
     }
 
     /// 应用的一个用途用哪套配置；没有设置任何模型时为 None。
-    pub fn model_for_app(&self, app: &str, what: &str) -> DbResult<Option<(String, ModelConfig)>> {
-        let uses = self.model_uses()?;
-        let keys = [
-            format!("app:{app}/{what}"),
-            format!("app:{app}"),
-            DEFAULT.into(),
-        ];
-        let Some(id) = keys.iter().find_map(|k| uses.get(k)) else {
-            return Ok(None);
-        };
-        Ok(self.model_configs()?.remove(id).map(|c| (id.clone(), c)))
+    pub fn model_for_app(&self, app: &str, what: &str) -> DbResult<Option<Model>> {
+        let (own, all) = (format!("app:{app}/{what}"), format!("app:{app}"));
+        self.chosen(&[&own, &all, DEFAULT], |_| true)
     }
 
     /// 审批或许愿用什么：自己选的 → 自己设过的外部命令 → 默认的模型配置 → 默认的外部命令。
     pub fn model_for_system(&self, what: LlmUse) -> DbResult<Chosen> {
         let key = use_key(what);
-        let uses = self.model_uses()?;
         let own_command = self.config::<Value>(what.key())?.is_some();
-        let id = match uses.get(key) {
-            Some(id) => Some(id),
-            None if own_command => None,
-            None => uses.get(DEFAULT),
-        };
-        if let Some(id) = id.filter(|id| *id != COMMAND)
-            && let Some(c) = self.model_configs()?.remove(id)
-        {
-            return Ok(Chosen::Config(id.clone(), Box::new(c)));
-        }
-        Ok(Chosen::Command(self.llm_config(what)?))
+        let keys: &[&str] = if own_command { &[key] } else { &[key, DEFAULT] };
+        Ok(match self.chosen(keys, |id| id != COMMAND)? {
+            Some(m) => Chosen::Model(Box::new(m)),
+            None => Chosen::Command(self.llm_config(what)?),
+        })
+    }
+
+    /// 解释应用用哪套：单独选的 → 默认的；都没有时为 None。
+    pub fn model_for_explaining(&self) -> DbResult<Option<Model>> {
+        self.chosen(&[EXPLAIN, DEFAULT], |_| true)
     }
 
     /// 刚设置了外部命令：之前选的模型配置让位；恢复默认时，之前选的“外部命令”也去掉。
@@ -680,6 +765,24 @@ impl Core {
         }
     }
 
+    /// 参数合不合格；没能按模型列表核对时，返回要告诉用户的话。
+    pub(crate) fn check_params(
+        c: &ModelConfig,
+        list: impl FnOnce() -> RequestResult<ModelList>,
+    ) -> CommandResult<Option<&'static str>> {
+        c.params.check().map_err(invalid)?;
+        Ok(match list() {
+            Ok(list) => match list.iter().find(|m| m.id == c.model) {
+                Some(m) => {
+                    c.params.check_with(m).map_err(invalid)?;
+                    None
+                }
+                None => Some("模型服务的列表里没有这个模型，名字和参数没有核对过"),
+            },
+            Err(_) => Some("模型服务没有给出模型列表，名字和参数没有核对过"),
+        })
+    }
+
     /// 新建或修改一套模型配置；修改对所有用它的用途都生效。返回它的编号，和没能核对的说明。
     pub fn set_model_config(
         &self,
@@ -694,17 +797,7 @@ impl Core {
         if !self.model_services()?.contains_key(&config.service) {
             return Err(not_found("没有这个模型服务"));
         }
-        config.params.check().map_err(invalid)?;
-        let notice = match self.list_models(&config.service) {
-            Ok(list) => match list.iter().find(|m| m.id == config.model) {
-                Some(m) => {
-                    config.params.check_with(m).map_err(invalid)?;
-                    None
-                }
-                None => Some("模型服务的列表里没有这个模型，名字和参数没有核对过"),
-            },
-            Err(_) => Some("模型服务没有给出模型列表，名字和参数没有核对过"),
-        };
+        let notice = Self::check_params(&config, || self.list_models(&config.service))?;
         let all = self.model_configs()?;
         let id = match id {
             Some(id) if all.contains_key(&id) => id,
@@ -717,6 +810,26 @@ impl Core {
             self.put("model_uses", DEFAULT, &id)?;
         }
         Ok((id, notice.map(Into::into)))
+    }
+
+    /// 一个用途改用试过的一套：已有一样的就用那套，没有就另存。返回它的编号。
+    pub(crate) fn use_tried(
+        &self,
+        key: &str,
+        same: Option<String>,
+        config: ModelConfig,
+    ) -> CommandResult<String> {
+        let id = match same {
+            Some(id) => id,
+            None => {
+                let all = self.model_configs()?;
+                let id = new_id(&config.title, &config.model, |id| all.contains_key(id));
+                self.put("model_configs", &id, &config)?;
+                id
+            }
+        };
+        self.set_model_use(key, Some(&id))?;
+        Ok(id)
     }
 
     /// 删除一套配置；还有用途选了它时要写 `replace_with`。
@@ -748,7 +861,7 @@ impl Core {
     /// 一个用途用哪套配置；None 表示跟着上一级。
     pub fn set_model_use(&self, key: &str, config: Option<&str>) -> CommandResult<()> {
         let system = [APPROVAL, WISH].contains(&key);
-        if key != DEFAULT && !system {
+        if key != DEFAULT && key != EXPLAIN && !system {
             let known = match key
                 .strip_prefix("app:")
                 .map(|k| k.split_once('/').unwrap_or((k, "")))
@@ -819,11 +932,18 @@ impl Core {
                 app: None,
                 chosen: uses.get(key).cloned(),
                 config: Some(match self.model_for_system(what)? {
-                    Chosen::Config(id, _) => id,
+                    Chosen::Model(m) => m.id,
                     Chosen::Command(_) => COMMAND.into(),
                 }),
             });
         }
+        out.push(UseInfo {
+            key: EXPLAIN.into(),
+            title: "解释应用".into(),
+            app: None,
+            chosen: uses.get(EXPLAIN).cloned(),
+            config: uses.get(EXPLAIN).or(uses.get(DEFAULT)).cloned(),
+        });
         for Declared {
             app,
             name,
@@ -892,41 +1012,45 @@ impl Core {
     /// `by`：`service` 或 `config`。
     pub(crate) fn model_usage(&self, by: &'static str, id: &str) -> DbResult<Usage> {
         let since = self.now() - DAY;
-        self.store.tx(|tx| {
-            let costs = tx
-                .prepare_cached(&format!(
-                    "SELECT unit, SUM(cost), MAX(estimated), MAX(partial) FROM model_calls
-                     WHERE {by} = ?1 AND time > ?2 AND cost IS NOT NULL
-                     GROUP BY unit ORDER BY MAX(time) DESC"
-                ))?
-                .query_map(params![id, since], |r| {
-                    Ok(Cost {
-                        unit: r.get(0)?,
-                        amount: r.get(1)?,
-                        estimated: r.get(2)?,
-                        partial: r.get(3)?,
-                    })
-                })?
-                .collect::<DbResult<_>>()?;
-            tx.query_row(
-                &format!(
-                    "SELECT COUNT(*), COALESCE(SUM(cost IS NULL OR partial), 0), COALESCE(SUM(failed), 0),
-                       COALESCE(AVG(CASE WHEN failed THEN NULL ELSE ms END), 0)
-                     FROM model_calls WHERE {by} = ?1 AND time > ?2"
-                ),
-                params![id, since],
-                |r| {
-                    Ok(Usage {
-                        calls: r.get(0)?,
-                        costs,
-                        unknown_cost: r.get(1)?,
-                        failed: r.get(2)?,
-                        average_ms: r.get::<_, f64>(3)? as u64,
-                    })
-                },
-            )
-        })
+        self.store.tx(|tx| usage_of(tx, by, id, since))
     }
+}
+
+/// 正在问的算次数，花费还不知道。
+pub(crate) fn usage_of(tx: &Transaction, by: &str, id: &str, since: i64) -> DbResult<Usage> {
+    let costs = tx
+        .prepare_cached(&format!(
+            "SELECT unit, SUM(cost), MAX(estimated), MAX(partial) FROM model_calls
+             WHERE {by} = ?1 AND time > ?2 AND cost IS NOT NULL
+             GROUP BY unit ORDER BY MAX(time) DESC"
+        ))?
+        .query_map(params![id, since], |r| {
+            Ok(Cost {
+                unit: r.get(0)?,
+                amount: r.get(1)?,
+                estimated: r.get(2)?,
+                partial: r.get(3)?,
+            })
+        })?
+        .collect::<DbResult<_>>()?;
+    tx.query_row(
+        &format!(
+            "SELECT COUNT(*), COALESCE(SUM(NOT running AND (cost IS NULL OR partial)), 0),
+               COALESCE(SUM(failed), 0),
+               COALESCE(AVG(CASE WHEN failed OR running THEN NULL ELSE ms END), 0)
+             FROM model_calls WHERE {by} = ?1 AND time > ?2"
+        ),
+        params![id, since],
+        |r| {
+            Ok(Usage {
+                calls: r.get(0)?,
+                costs,
+                unknown_cost: r.get(1)?,
+                failed: r.get(2)?,
+                average_ms: r.get::<_, f64>(3)? as u64,
+            })
+        },
+    )
 }
 
 #[cfg(test)]

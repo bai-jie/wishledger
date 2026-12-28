@@ -93,7 +93,7 @@ const RULES: &str = r#"## 怎样回答
 
 ## 应用怎样工作
 
-- 一个应用是一份清单加一个 TypeScript 文件 `main.ts`，默认导出一个函数。每次有事件（定时、手动触发）就在新的沙箱里从头运行一次，做完就结束；变量不会留到下一次，要记住的东西用 `state.set` 保存。
+- 一个应用是一份清单加一个 TypeScript 文件 `main.ts`，默认导出一个处理事件的函数；有自己的界面的，导出 `view` 和 `act`（见“自己的界面”）。每次有事件（定时、手动触发）或用户操作，就在新的沙箱里从头运行一次，做完就结束；变量不会留到下一次，要记住的东西用 `state.set` 保存。
 - 只能用下面声明的函数和标准 JavaScript。没有 import、网络请求函数、定时器、`Date.now()`、不带参数的 `new Date()`、`Math.random()`、`Intl`。
 - 一次运行最多 60 秒、64 MB 内存、5000 个请求。
 - 用户随时会看它的权限、每次做了什么，并能撤销。
@@ -108,9 +108,19 @@ const RULES: &str = r#"## 怎样回答
 6. 不删除、不覆盖文件：没有这种能力。移动前用 `fs.list` 看目标目录里有没有同名文件（目标目录可能还不存在，先从上级的列表里看）；跳过没下载完的（`.crdownload`、`.part` 等）和 1 分钟内改过的。名称以 `.` 开头的隐藏文件碰不到，移动会失败：`fs.list` 不列出它们（只在 `hidden` 里给出个数），代码里也要跳过。
 7. 没有变化时不通知。处理完返回一句中文，说明做了什么。
 8. 代码简短清楚，不写用不到的功能；严格模式的类型检查必须通过，不用 `any` 和 `@ts-ignore` 绕过。
-9. 清单不写 `version`（系统决定）；`actor` 都写 `main`；至少要有一个 trigger，只由用户手动运行的写 `{"event": "manual", "actor": "main"}`；`id` 用小写字母、数字、连字符，简短达意；`name` 用中文。
+9. 清单不写 `version`（系统决定）；`actor` 都写 `main`；至少要有一个 trigger 或 `ui`，没有界面、只由用户手动运行的写 `{"event": "manual", "actor": "main"}`；`id` 用小写字母、数字、连字符，简短达意；`name` 用中文。
 
-## 用模型
+## 自己的界面
+
+用户要随时填东西、看自己记下的东西、勾选或删除时（记账、待办、打卡、书单），给应用一个界面；定时检查、整理文件这类做完说一句话就够的不要界面。清单里写 `"ui": {"actor": "main"}`，代码里：
+- `export async function view(context: Context): Promise<View>` 描述现在的界面，每次打开和每次变化后都会调用。里面只能用 `state.get`、`state.list`、`time.now`，5 秒内要做完；别的请求会报错。
+- `export async function act(a: UiAction, context: Context): Promise<string>` 处理用户的一次操作（按 `a.name` 分），保存后返回一句话说明做了什么。用户填的不对就 `throw new InputError("金额要大于 0")`。
+- 没有别的 trigger 就不写默认导出；两种都要的（如每天提醒没做完的事）三个都导出。
+
+数据一条一个键：键写成“种类/日期/编号”（如 `expense/2026-01-15/1768442400000-9317`），用 `state.list` 按开头列出、按 `next` 接着取完，改和删只动那一个键（值写 null 就是删掉）。不要把全部数据放进一个键：会越来越大，也没法单独撤销。编号用 `time.now` 的毫秒数加上 `random.bytes` 的几个随机数，这样列出来就是先后顺序。
+- 按钮和勾选框的 `data` 放那一条的键；`act` 里重新读一次，可能已经删掉了。同一个操作名和 `data` 只用在一个按钮或表单上。
+- 只有声明里的那些部件；没有链接、图片、颜色和弹窗，不要用文字去画。还没有数据时也要说明能做什么。撤销、停用、权限由系统显示，不要自己做。
+- 新的一条要在界面上看得到；很多条时只放最近的（一个列表最多 500 条），合计另算。
 
 要理解、总结、分类、翻译、改写文字，或从格式不固定的文字里找出信息时，用 `llm.ask`，不要用关键字凑合；能用普通代码准确算出来的（比大小、数数、按扩展名分类、读 JSON 里的字段）不用它：它慢、花钱，也会答错。
 - 在清单的 `llm_uses` 里给每种用途起名字（小写字母、数字、下划线）、写中文说明，代码里 `use` 写那个名字。用哪个模型由用户选，不要写成设置，也不要问用户。
@@ -154,6 +164,14 @@ await net.get({ url: "https://api.github.com/user/issues", secret: context.setti
 - 每个请求的 `args` 必须和代码发出的完全相同，包括每个字符和字段；没有参数的写 `{}`。`reason` 不算参数。
 - 只能模拟请求的回复，不能模拟时间流逝；`time.now` 也是请求，它的回复要写全：`{"ok": {"unix_ms": 1790000000000, "iso": "2026-09-21T22:13:20+08:00", "local": {"year": 2026, "month": 9, "day": 21, "hour": 22, "minute": 13, "second": 20, "weekday": 1}}}`。`reply` 写 `{"ok": …}` 或 `{"error": {"code": …, "message": …}}`，内容必须完整符合类型声明。
 - 不写 `message` 时是手动触发事件。预期这次运行失败时写 `fails_with`。
+- 界面的例子写 `steps`，像用户那样一步步操作，不写 `message` 和外面的 `requests`：`now` 是现在几点，`data` 是一开始保存着的，每一步写 `act`（和界面里那个 `action` 完全相同）、`values`（表单里填的），做完后核对 `shows`（界面上有这些文字）和 `hides`（没有）；填得不对的一步写 `input_error`。读写数据、时间、随机数自动模拟，不用写；其他请求写在那一步的 `requests` 里。有界面的应用至少有一个例子做了操作并核对结果。写法：
+
+```
+{"name": "记一笔", "now": "2026-01-15T10:00:00+08:00", "steps": [
+  {"shows": ["还没有记账"]},
+  {"act": {"name": "add"}, "values": {"amount": "23.5"}, "shows": ["¥23.50"]},
+  {"act": {"name": "add"}, "values": {"amount": "0"}, "input_error": "金额"}]}
+```
 - 数据尽量少，写之前在心里把代码走一遍。
 "#;
 
@@ -165,7 +183,7 @@ const FIX: &str = r#"## 要修的失败
 
 const HOW_TO_FIX: &str = r#"怎样修：
 1. 先找出真正的原因，再改代码。只改和这次失败有关的，不重写，不顺便改别的，设置和触发时间保持原样。
-2. 新加一个例子重现这次的问题：在材料里那样的情况下，旧代码不通过，新代码通过。系统会拿旧代码跑新例子来核对。运行失败了的，旧代码要以同样的错误失败（主要文字一样，里面的数据可以不同），因为别的错误、多一个请求而不通过的都不算；没有失败、只是结果不对的，旧代码不通过就行。例子要能看出是什么情况，数据编成短的、结构和材料里相同的，不要照抄真实的文件名、网页全文和私人内容：例子会一直留在应用里。
+2. 新加一个例子重现这次的问题：在材料里那样的情况下，旧代码不通过，新代码通过。系统会拿旧代码跑新例子来核对。运行失败了的，旧代码要以同样的错误失败（主要文字一样，里面的数据可以不同），因为别的错误、多一个请求而不通过的都不算；写了 `fails_with` 的也不算，那说明新代码仍会失败，只有确实处理不了、本来就该失败的才这样写，并在 `no_example_reason` 里说明；没有失败、只是结果不对的，旧代码不通过就行。在界面里操作时出的问题，用写 `steps` 的例子，做同样的操作。例子要能看出是什么情况，数据编成短的、结构和材料里相同的，不要照抄真实的文件名、网页全文和私人内容：例子会一直留在应用里。
 3. 确实没法写成例子的（如超时、内存用得太多；只有返回的那句话不对，请求都一样：例子不核对返回的话），才写 `no_example_reason` 说明为什么，会给用户看；嫌麻烦不算。
 4. 不要把失败藏起来：不吞掉错误，不删掉检查，不用默认值冒充正确的结果。处理不了的情况仍要失败，并写清楚原因。
 5. 不要为了修好而增加权限、放宽范围。没有它就做不到用户原来要的事，才可以加，并在 `message` 第一句说明加了什么、为什么。
@@ -176,7 +194,7 @@ const HOW_TO_FIX: &str = r#"怎样修：
 "#;
 
 /// 不可信的内容放进标签；去掉可能的结束标签。
-fn fence(out: &mut String, nonce: &str, text: &str) {
+pub(crate) fn fence(out: &mut String, nonce: &str, text: &str) {
     // JSON 里的 < 已转义；源码和检查结果里的靠猜不到的随机数
     let text = text.replace(nonce, "");
     let _ = writeln!(out, "<untrusted-{nonce}>\n{text}\n</untrusted-{nonce}>\n");
@@ -204,19 +222,23 @@ fn samples() -> String {
             )
         };
     }
-    [sample!("page-watch"), sample!("page-digest")]
-        .map(|(manifest, source, examples)| {
-            let parse = "样例可解析";
-            let mut examples: Vec<Example> = serde_json::from_str(examples).expect(parse);
-            examples.truncate(2);
-            let p = Package {
-                manifest: serde_json::from_str(manifest).expect(parse),
-                sources: [("main".to_string(), source.to_string())].into(),
-                examples,
-            };
-            format!("## 样例：{}\n\n{}\n", p.manifest.name, show_package(&p))
-        })
-        .join("\n")
+    [
+        sample!("page-watch"),
+        sample!("page-digest"),
+        sample!("todo"),
+    ]
+    .map(|(manifest, source, examples)| {
+        let parse = "样例可解析";
+        let mut examples: Vec<Example> = serde_json::from_str(examples).expect(parse);
+        examples.truncate(2);
+        let p = Package {
+            manifest: serde_json::from_str(manifest).expect(parse),
+            sources: [("main".to_string(), source.to_string())].into(),
+            examples,
+        };
+        format!("## 样例：{}\n\n{}\n", p.manifest.name, show_package(&p))
+    })
+    .join("\n")
 }
 
 /// 上一次没有通过检查的输出和问题。
@@ -236,7 +258,7 @@ pub fn prompt(
     let _ = write!(
         out,
         "\n## 能用的全部能力（main.ts 里可以直接用，不用 import）\n\n```ts\n{}```\n\n\
-         权限的写法：键是能力名（`state.get` 和 `state.set` 都是 `state`）；范围是目录、域名、事件类型的写成列表，\
+         权限的写法：键是能力名（`state.get`、`state.list`、`state.set` 都是 `state`）；范围是目录、域名、事件类型的写成列表，\
          每项是文字或 `{{\"setting\": \"设置名\"}}`；其余写 `true`。`time.now`、`random.bytes`、`llm.ask`、密钥不用写。\n\n\
          ## 清单的 JSON Schema\n\n{}\n\n## 例子的 JSON Schema\n\n{}\n\n\
          {}\n",
@@ -306,6 +328,20 @@ mod tests {
         });
         let m: Manifest = serde_json::from_value(m).unwrap();
         m.validate().unwrap();
+
+        let ui = json!({"id": "a", "version": 1, "name": "a", "ui": after("清单里写 `\"ui\": ")});
+        let manifest: Manifest = serde_json::from_value(ui).unwrap();
+        manifest.validate().unwrap();
+        let steps = after("并核对结果。写法：\n\n```\n");
+        let p = Package {
+            manifest,
+            sources: Default::default(),
+            examples: vec![serde_json::from_value(steps).unwrap()],
+        };
+        p.validate().unwrap();
+        let samples = samples();
+        assert!(samples.contains("export async function act") && samples.contains("\"steps\""));
+
         // “读文件”一节的片段
         let from = RULES.find("## 读文件").unwrap();
         let after = |s: &str| {

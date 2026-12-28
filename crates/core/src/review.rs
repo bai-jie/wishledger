@@ -98,6 +98,8 @@ pub(crate) fn trigger_text(t: &Trigger) -> String {
     }
 }
 
+const HAS_UI: &str = "打开它的界面时；在里面点按钮、勾选、提交表单时，填的内容会交给它";
+
 fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<String>, Vec<String>) {
     let permissions = a
         .permissions
@@ -113,11 +115,12 @@ fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<Str
             let uses: Vec<_> = a.manifest.llm_uses.values().map(|u| &*u.title).collect();
             match k == capability::LLM {
                 true => format!(
-                    "{k}（问模型，内容会发给你选的模型服务）：{}",
+                    "{k}（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：{}",
                     uses.join("、")
                 ),
                 false if k == capability::FILE_CONTENT => format!(
-                    "{k}（读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到）{}",
+                    "{k}（{}）{}",
+                    capability::FILE_CONTENT_IS,
                     scope_text(s, home, secrets)
                 ),
                 false => format!("{k}（{what}）{}", scope_text(s, home, secrets)),
@@ -130,11 +133,9 @@ fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<Str
         .iter()
         .map(|(k, p)| format!("{k}：{}", p.description))
         .collect();
-    (
-        permissions,
-        a.manifest.triggers.iter().map(trigger_text).collect(),
-        provides,
-    )
+    let mut triggers: Vec<_> = a.manifest.triggers.iter().map(trigger_text).collect();
+    triggers.extend(a.manifest.ui.iter().map(|_| HAS_UI.into()));
+    (permissions, triggers, provides)
 }
 
 /// 一项权限比原来多出来的范围；只留下多的。没有多的返回 false。
@@ -170,6 +171,9 @@ fn digest(a: &LoadedApp, risks: &[String]) -> String {
     });
     if !a.manifest.llm_uses.is_empty() {
         v["llm_uses"] = json!(a.manifest.llm_uses);
+    }
+    if a.manifest.ui.is_some() {
+        v["ui"] = json!(true);
     }
     Sha256::digest(v.to_string().as_bytes())
         .iter()
@@ -214,7 +218,7 @@ fn starts(a: &LoadedApp, b: &LoadedApp) -> bool {
 }
 
 /// a 能把数据交给 b。请求是双向的：参数交给对方，回复交回来。
-fn sends_to(a: &LoadedApp, b: &LoadedApp) -> bool {
+pub(crate) fn sends_to(a: &LoadedApp, b: &LoadedApp) -> bool {
     a.id() != b.id() && (starts(a, b) || requests(b, a))
 }
 
@@ -307,6 +311,31 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<Risk> {
             true => "读到的文件内容会发给你选的模型服务；选本机的模型才不离开这台电脑",
             false => "既能看到文件又能问模型：文件名等信息可能发给你选的模型服务",
         }));
+    }
+    if app.manifest.ui.is_some() {
+        let mut ways = vec![];
+        if uses_net(app) {
+            ways.push("联网");
+        }
+        if !app.manifest.llm_uses.is_empty() {
+            ways.push("问模型");
+        }
+        if app.permissions.contains_key("event.emit") {
+            ways.push("发出事件");
+        }
+        if (app.permissions.keys())
+            .any(|k| k != SECRET && capability::permission_scope(k).is_none())
+        {
+            ways.push("请求别的应用");
+        }
+        if !ways.is_empty() {
+            let text = format!(
+                "你在它的界面里填的内容可能会被发出去：它能{}",
+                ways.join("、")
+            );
+            let ways = ways.into_iter().map(String::from);
+            out.push(Risk::with(text, "填的内容", ways));
+        }
     }
     let mut all = vec![app];
     all.extend(others);

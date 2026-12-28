@@ -16,6 +16,7 @@ use crate::{
     secrets::{self, SendAs},
     text::is_deceptive,
     types::Reply,
+    ui::view::Action,
 };
 
 /// 给人看的文字：限长，不含会伪造显示的字符。
@@ -46,6 +47,9 @@ pub struct Manifest {
     pub settings: BTreeMap<String, SettingSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub triggers: Vec<Trigger>,
+    /// 有自己的界面：actor 要导出 `view` 和 `act`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui: Option<UiSpec>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub permissions: BTreeMap<String, PermissionSpec>,
     /// 用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型
@@ -54,6 +58,13 @@ pub struct Manifest {
     /// 实现的能力
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub provides: BTreeMap<String, Provided>,
+}
+
+/// 应用的界面。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiSpec {
+    pub actor: String,
 }
 
 /// 用模型做的一种事。
@@ -152,8 +163,9 @@ pub struct Provided {
     pub reply: Value,
 }
 
-/// 例子：给定输入和各请求的回复，actor 应该发出哪些请求。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// 例子有两种写法。处理事件或请求的：给定输入和各请求的回复，actor 应该发出哪些请求。
+/// 界面的：写 `steps`，从 `data` 开始像用户那样一步步操作，核对每一步之后界面上有什么。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Example {
     pub name: String,
@@ -162,11 +174,45 @@ pub struct Example {
     /// 交给 actor 的消息；默认是手动触发事件
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<Value>,
-    /// 预期发出的全部请求（不计顺序）和给它的回复
+    /// 预期发出的全部请求（不计顺序）和给它的回复。写了 `steps` 时写在每一步里
+    #[serde(default)]
     pub requests: Vec<ExampleRequest>,
     /// 预期这次运行以失败结束，错误信息里要包含这段文字
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fails_with: Option<String>,
+    /// 只用于 `steps`：现在几点，如 "2026-01-15T10:00:00+08:00"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<String>,
+    /// 只用于 `steps`：一开始保存着的数据，键 → 值
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub data: BTreeMap<String, Value>,
+    /// 在界面上做的事
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<ExampleStep>,
+}
+
+/// 界面上的一步。读写数据、时间、随机数自动模拟，不用写。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExampleStep {
+    /// 点哪个按钮、勾选框或提交哪个表单：和界面里写的 `action` 相同。不写就只看界面
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act: Option<Action>,
+    /// 表单里填的；没写的字段用原来的值。勾选框不用写
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, String>,
+    /// 这一步发出的其他请求（不含读写数据、时间和随机数）和给它的回复
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requests: Vec<ExampleRequest>,
+    /// 做完之后界面上有这些文字
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shows: Vec<String>,
+    /// 做完之后界面上没有这些文字
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hides: Vec<String>,
+    /// 预期应用说填得不对（`InputError`），说明里要包含这段文字
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -221,6 +267,8 @@ impl Package {
 /// 整个应用包写成 JSON 最大多少字节，最多几个例子。
 const MAX_PACKAGE: usize = 4 << 20;
 const MAX_EXAMPLES: usize = 100;
+/// 一个例子最多几步。
+const MAX_STEPS: usize = 50;
 
 impl Package {
     /// 清单、例子和总大小；不看代码。
@@ -231,16 +279,51 @@ impl Package {
         }
         for e in &self.examples {
             check_label("例子的名字", &e.name, 100)?;
-            let data = e.requests.iter().flat_map(|r| match &r.reply {
+            self.check_example(e)
+                .map_err(|m| format!("例子“{}”：{m}", e.name))?;
+            let requests = (e.requests.iter()).chain(e.steps.iter().flat_map(|s| &s.requests));
+            let data = requests.flat_map(|r| match &r.reply {
                 Reply::Ok(v) => vec![&r.args, v],
                 Reply::Error(_) => vec![&r.args],
             });
-            for v in data.chain(&e.message) {
+            for v in data.chain(&e.message).chain(e.data.values()) {
                 check_value(v).map_err(|m| format!("例子“{}”：{m}", e.name))?;
             }
         }
         if capability::to_value(self).to_string().len() > MAX_PACKAGE {
             return Err(format!("应用包超过 {} MB", MAX_PACKAGE >> 20));
+        }
+        Ok(())
+    }
+
+    /// 例子的两种写法不能混用。
+    fn check_example(&self, e: &Example) -> Result<(), String> {
+        let m = &self.manifest;
+        if e.steps.is_empty() {
+            if e.now.is_some() || !e.data.is_empty() {
+                return Err("now 和 data 只用于写了 steps 的例子".into());
+            }
+            if m.triggers.is_empty() && m.provides.is_empty() {
+                return Err("这个应用只有界面，例子要写 steps".into());
+            }
+            return Ok(());
+        }
+        if m.ui.is_none() {
+            return Err("清单里没有写 ui，不能写 steps".into());
+        }
+        if e.message.is_some() || e.fails_with.is_some() || !e.requests.is_empty() {
+            return Err(
+                "写了 steps 就不能写 message、requests、fails_with；请求写在各步的 requests 里"
+                    .into(),
+            );
+        }
+        if e.steps.len() > MAX_STEPS {
+            return Err(format!("超过 {MAX_STEPS} 步"));
+        }
+        if let Some(n) = &e.now
+            && chrono::DateTime::parse_from_rfc3339(n).is_err()
+        {
+            return Err("now 要写成 \"2026-01-15T10:00:00+08:00\" 这样".into());
         }
         Ok(())
     }
@@ -305,7 +388,10 @@ pub fn parse_every(s: &str) -> Option<i64> {
 
 pub fn valid_domain(s: &str) -> bool {
     let host = s.strip_prefix("*.").unwrap_or(s);
+    // 网址标准还允许 `$`、`(`、`;` 之类，正常的域名用不到，混进命令或说明里却有害
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
     host.contains('.')
+        && host.chars().all(plain)
         && url::Host::parse(host).is_ok_and(|h| matches!(h, url::Host::Domain(d) if d == host))
 }
 
@@ -323,6 +409,7 @@ impl Manifest {
             .iter()
             .map(|t| t.actor.clone())
             .chain(self.provides.values().map(|p| p.actor.clone()))
+            .chain(self.ui.iter().map(|u| u.actor.clone()))
             .collect();
         v.sort();
         v.dedup();
@@ -344,7 +431,7 @@ impl Manifest {
         check_label("说明", &self.description, 500)?;
         let actors = self.actors();
         if actors.len() != 1 {
-            return Err("第一版一个应用只能有一个 actor，且要有 trigger 或实现的能力".into());
+            return Err("第一版一个应用只能有一个 actor，且要有 trigger、ui 或实现的能力".into());
         }
         for (key, s) in &self.settings {
             if !is_name(&key.replace('_', "-")) {
@@ -413,6 +500,9 @@ impl Manifest {
                 }
                 if t.event == "fs.added" {
                     return Err("事件 fs.added 还没有实现".into());
+                }
+                if t.event == "ui.action" {
+                    return Err("不能订阅 ui.action；清单里写 ui，由 act 处理".into());
                 }
             }
         }

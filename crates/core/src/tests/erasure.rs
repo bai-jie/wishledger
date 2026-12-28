@@ -9,13 +9,13 @@ use super::{
     *,
 };
 use crate::{
-    agent::AgentSpec, approver::ASK_USER, contents::ContentScope, ledger::NewRecord,
-    secrets::SecretValue,
+    agent::AgentSpec, approver::ASK_USER, contents::ContentScope, explain::ExplainAsk,
+    ledger::NewRecord, secrets::SecretValue,
 };
 
 const MARK: &str = "zqmark-";
 
-/// 只在这一处出现的文字。开头说明它归谁：`req-`（一个请求）、`run-`、`wish-`、`cmd-`（用户的命令）。
+/// 只在这一处出现的文字。开头说明它归谁：`req-`（一个请求）、`run-`、`wish-`、`explain-`、`cmd-`（用户的命令）。
 fn mark(place: &str) -> String {
     format!("{MARK}{place}-0")
 }
@@ -88,6 +88,12 @@ fn steps() -> Vec<(&'static str, Value, String, OperationStatus)> {
         (
             "state.set",
             json!({"key": "k", "value": ""}),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "state.list",
+            json!({"prefix": mark("req-prefix")}),
             String::new(),
             Succeeded,
         ),
@@ -184,8 +190,10 @@ impl World {
         w.asking();
         w.agent();
         w.reading();
+        w.clicking();
         w.wishing(&f);
         w.fixing(&f);
+        w.explaining(&f);
         w.commands();
         w.e.sys().wait_idle();
         w
@@ -252,6 +260,16 @@ impl World {
             assert_eq!((o.capability.as_str(), o.status), (*c, *status), "{o:?}");
         }
         assert_eq!(d.operations.len(), all.len() + 1);
+        // 试问：回答和出错信息里也有内容
+        let asked = (d.operations.iter()).find(|o| o.capability == "llm.ask");
+        f.says(&mark("req-trial"));
+        f.says(&big("req-trial-big"));
+        f.raw(500, json!({"error": {"message": mark("req-trial-error")}}));
+        let config = super::models::info(&self.e).configs[0].id.clone();
+        for _ in 0..3 {
+            let id = asked.unwrap().request_id;
+            self.e.run(super::trials::trial(&self.e, id, &config));
+        }
         // 撤销，再撤销一次：出错信息里有路径
         let moved = d
             .operations
@@ -417,6 +435,64 @@ impl World {
         assert!(e.left("可能经过它").is_empty());
     }
 
+    /// 在应用界面里操作：做成、填错、出错、版本不对，和换了版本就没有处理的。
+    fn clicking(&self) {
+        let e = &self.e;
+        let source = "
+            export async function view(): Promise<View> { return { type: 'text', text: '空的' }; }
+            export async function act(a: UiAction): Promise<string> {
+              const { key, how, says } = a.data;
+              await state.set({ key, value: a.values });
+              await state.get({ key });
+              await state.list({ prefix: key });
+              await state.set({ key, value: null });
+              console.log(JSON.stringify(a));
+              if (how === 'wrong') throw new InputError(says);
+              if (how === 'error') throw new Error(says);
+              return says;
+            }";
+        let m = json!({"triggers": [], "ui": {"actor": "main"}, "permissions": {"state": true}});
+        e.enable(package("uu", 1, m, source));
+        for how in ["ok", "wrong", "error", "refused"] {
+            let m = |what: &str| mark(&format!("run-act-{how}-{what}"));
+            // 比分开存的上限大，比 data 的上限小
+            let long = m("long").repeat(200);
+            let c = Command::AppAct {
+                app: "uu".into(),
+                version: if how == "refused" { 9 } else { 1 },
+                action: m("name"),
+                data: json!({"how": how, "key": m("key"), "says": m("says") + &long}),
+                values: [
+                    (m("field"), m("value")),
+                    ("x".into(), big(&format!("run-act-{how}-big"))),
+                ]
+                .into(),
+                label: m("label"),
+            };
+            if how == "refused" {
+                assert!(!e.fail(c).message.contains(MARK));
+                continue;
+            }
+            let Response::Triggered(d) = e.run(c) else {
+                panic!()
+            };
+            assert_eq!(d.operations.len(), 4);
+            assert_eq!(d.entry.input_error.is_some(), how == "wrong");
+            assert_eq!(d.entry.error.is_some(), how == "error");
+        }
+        let payload =
+            json!({"app": "uu", "action": "a", "values": {"x": mark("cmd-skipped-click")}});
+        let event = json!({"type": "ui.action", "source": "ui/main", "target": "uu", "depth": 0,
+            "deliver_to": ["uu"], "payload": payload});
+        let core = e.sys().core();
+        let id = core
+            .append(NewRecord::new(RecordType::Event, event))
+            .unwrap();
+        let skip = json!({"app_id": "uu", "reason": "应用已更新"});
+        core.append(NewRecord::new(RecordType::Skip, skip).parent(id))
+            .unwrap();
+    }
+
     fn wishing(&mut self, f: &Fake) {
         let e = &self.e;
         let Response::WishNotice(n) = e.run(Command::WishNotice {}) else {
@@ -436,7 +512,7 @@ impl World {
             text: mark("wish-reply"),
         });
         e.sys().wait_idle();
-        assert_eq!(f.asked().len(), 4);
+        assert_eq!(f.asked().len(), 7);
         // 已经结束的不能再答复：命令里的话也算
         let r = Command::ReplyWish {
             wish: w.id,
@@ -445,24 +521,63 @@ impl World {
         assert!(e.fail(r).message.contains("太长"));
     }
 
-    /// 让模型修失败的那次：带上能带的全部材料，说一句话。
+    /// 让模型修失败的那次，和界面里出错的那次操作：带上能带的全部材料，说一句话。
     fn fixing(&self, f: &Fake) {
-        let run = self.failed;
-        let Response::FixCheck(c) = self.e.run(Command::CheckFix { run }) else {
-            panic!()
-        };
-        f.says(&json!({"outcome": "question", "message": mark("run-fix-question")}).to_string());
-        self.e.run(Command::Fix {
-            run,
-            text: mark("run-fix-text"),
-            with: c.parts.iter().map(|p| p.id.clone()).collect(),
-            to: c.to,
-            digest: c.digest,
-            anyway: false,
+        let act = (self.runs().into_iter()).find(|r| {
+            let e = self.e.detail(*r).entry;
+            matches!(e.kind, EntryKind::Action) && e.error.is_some()
         });
-        self.e.sys().wait_idle();
-        let sent = f.asked().last().unwrap().body.to_string();
-        assert!(sent.contains(&mark("run-error")) && sent.contains(&mark("run-fix-text")));
+        let runs = [
+            (self.failed, "run-fix", &["run-error"][..]),
+            (
+                act.unwrap(),
+                "run-act-fix",
+                &["run-act-error-value", "run-act-error-label"],
+            ),
+        ];
+        for (run, name, sends) in runs {
+            let [question, text] = ["question", "text"].map(|x| mark(&format!("{name}-{x}")));
+            let Response::FixCheck(c) = self.e.run(Command::CheckFix { run }) else {
+                panic!()
+            };
+            f.says(&json!({"outcome": "question", "message": question}).to_string());
+            self.e.run(Command::Fix {
+                run,
+                text: text.clone(),
+                with: c.parts.iter().map(|p| p.id.clone()).collect(),
+                to: c.to,
+                digest: c.digest,
+                anyway: false,
+            });
+            self.e.sys().wait_idle();
+            let sent = f.asked().last().unwrap().body.to_string();
+            assert!(sent.contains(&text));
+            for x in sends {
+                assert!(sent.contains(&mark(x)), "{x}");
+            }
+        }
+    }
+
+    /// 按格式回答的、没按格式的、失败的，和没有发出去的。
+    fn explaining(&self, f: &Fake) {
+        let ask = |text: String| ExplainAsk::Question { text, lines: None };
+        f.says(
+            &json!({"summary": mark("explain-summary"), "change": mark("explain-change"),
+                "sections": [{"title": "段", "text": big("explain-section-big"), "lines": ["99"]}],
+                "permissions": [{"name": mark("explain-permission"), "text": ""}],
+                "warnings": [mark("explain-warning")]})
+            .to_string(),
+        );
+        f.says(&(mark("explain-plain") + &big("explain-plain-big")));
+        let asked = mark("explain-question") + &"长".repeat(1900);
+        super::explain::explain(&self.e, "aa", ask(asked)).unwrap();
+        super::explain::explain(&self.e, "aa", ExplainAsk::Overview).unwrap();
+        f.raw(400, json!({"error": {"message": mark("explain-error")}}));
+        let x = super::explain::explain(&self.e, "aa", ask(mark("explain-failed"))).unwrap();
+        assert!(x.error.unwrap().contains(MARK));
+        let long = "长".repeat(3000) + &mark("explain-refused");
+        let x = super::explain::explain(&self.e, "aa", ask(long)).unwrap_err();
+        assert!(x.message.contains("太长"), "{x}");
     }
 
     /// 只留在用户命令里的，和因此出错的说明里的。
@@ -512,11 +627,19 @@ impl World {
             owner_pid: None,
         };
         e.fail(Command::StartAgent { agent });
-        for what in [mark("cmd-what") + " 不是名字", big("cmd-what-big")] {
-            let what = ContentScope::Many {
-                app: Some(what),
+        let scopes = |app: String| {
+            let of = ContentScope::Explanations {
+                app: app.clone(),
+                version: None,
+            };
+            let many = ContentScope::Many {
+                app: Some(app),
                 before: None,
             };
+            [of, many]
+        };
+        let bad_names = [mark("cmd-what") + " 不是名字", big("cmd-what-big")];
+        for what in bad_names.into_iter().flat_map(scopes) {
             let x = e.fail(Command::CheckDeleteContents { what: what.clone() });
             assert!(!x.message.contains(MARK), "{x}");
             e.fail(delete(what));
@@ -562,12 +685,27 @@ impl World {
                 panic!()
             };
             for run in t.iter().filter_map(|t| t.run_id) {
-                show(Command::Run { run });
+                let Response::Run(d) = show(Command::Run { run }) else {
+                    panic!()
+                };
+                for o in d.operations.iter().filter(|o| o.trials > 0) {
+                    show(Command::TrialInfo {
+                        request: o.request_id,
+                    });
+                }
             }
         }
         if let Response::Wishes(all) = show(Command::Wishes { limit: 500 }) {
             for w in all {
                 show(Command::WishCalls { wish: w.id });
+            }
+        }
+        for app in ["aa", "bb", "ss"] {
+            let Response::Explanations(i) = show(Command::Explanations { app: app.into() }) else {
+                panic!()
+            };
+            for x in i.explanations {
+                show(Command::ExplanationCall { explanation: x.id });
             }
         }
         show(Command::Apps {});
@@ -628,6 +766,7 @@ fn nothing_is_left_after_deleting_everything() {
         "req-folder",
         "req-state",
         "req-state-big",
+        "req-prefix",
         "req-event-type",
         "req-other",
         "req-other-big",
@@ -640,6 +779,9 @@ fn nothing_is_left_after_deleting_everything() {
         "req-page-big",
         "req-answer",
         "req-answer-big",
+        "req-trial",
+        "req-trial-big",
+        "req-trial-error",
         "req-plan",
         "req-plan-big",
         "req-asked",
@@ -664,6 +806,27 @@ fn nothing_is_left_after_deleting_everything() {
         "run-says-big",
         "run-error",
         "run-error-big",
+        "run-act-ok-name",
+        "run-act-ok-key",
+        "run-act-ok-says",
+        "run-act-ok-long",
+        "run-act-ok-field",
+        "run-act-ok-value",
+        "run-act-ok-big",
+        "run-act-ok-label",
+        "run-act-wrong-name",
+        "run-act-wrong-says",
+        "run-act-wrong-long",
+        "run-act-wrong-value",
+        "run-act-wrong-label",
+        "run-act-error-name",
+        "run-act-error-says",
+        "run-act-error-long",
+        "run-act-error-value",
+        "run-act-error-label",
+        "run-act-fix-question",
+        "run-act-fix-text",
+        "cmd-skipped-click",
         "run-task",
         "run-task-big",
         "run-conversation",
@@ -678,6 +841,17 @@ fn nothing_is_left_after_deleting_everything() {
         "wish-text-big",
         "wish-reply",
         "wish-late",
+        "explain-question",
+        "explain-summary",
+        "explain-change",
+        "explain-section-big",
+        "explain-permission",
+        "explain-warning",
+        "explain-plain",
+        "explain-plain-big",
+        "explain-error",
+        "explain-failed",
+        "explain-refused",
         "cmd-setting",
         "cmd-rule",
         "cmd-rule-note",
@@ -696,6 +870,8 @@ fn nothing_is_left_after_deleting_everything() {
     for place in ["req-content", "req-secret"] {
         assert!(!before.contains_key(place), "记下了 {place}");
     }
+    // 还没开始就拒绝的，填的内容不记
+    assert!(!before.keys().any(|k| k.starts_with("run-act-refused")));
     let r = w.e.delete(all());
     assert_eq!((r.skipped_total, r.requested), (0, 0), "{r:?}");
     w.assert_only(&[]);
@@ -717,6 +893,28 @@ fn nothing_is_left_after_deleting_everything() {
         .filter_map(|o| o.basis)
         .find(|b| b.contains("换了位置"));
     assert!(moved.unwrap().ends_with("重新选"));
+    let list = |d: &RunDetail| {
+        let list = d.operations.iter().find(|o| o.capability == "state.list");
+        list.unwrap().reply.clone().unwrap()
+    };
+    assert_eq!(list(&d), json!({"count": 0, "bytes": 2}));
+    let clicks: Vec<_> = (w.runs().into_iter())
+        .map(|r| w.e.detail(r))
+        .filter(|d| matches!(d.entry.kind, EntryKind::Action))
+        .collect();
+    assert_eq!(clicks.len(), 3);
+    for d in &clicks {
+        assert_eq!(
+            (list(d)["count"].as_i64(), &d.entry.action),
+            (Some(1), &None)
+        );
+    }
+    // 看得出哪次是填错
+    let wrong: Vec<_> = clicks
+        .iter()
+        .map(|d| d.entry.input_error.as_deref())
+        .collect();
+    assert_eq!(wrong, [None, Some("（内容已由你删除）"), None]);
     assert_eq!(w.e.delete(all()).records, 0);
     assert!(
         w.e.fail(delete(ContentScope::Run(w.run)))
@@ -735,9 +933,17 @@ fn nothing_is_left_after_deleting_one_by_one() {
             assert!(x.message.contains("已经删除过"), "{x}");
         }
     }
-    w.assert_only(&["wish-", "cmd-", "agent-"]);
+    w.assert_only(&["wish-", "explain-", "cmd-", "agent-"]);
     w.e.delete(ContentScope::Wish(w.wish));
+    w.assert_only(&["explain-", "cmd-", "agent-"]);
+    let of = |version| ContentScope::Explanations {
+        app: "aa".into(),
+        version,
+    };
+    assert_eq!(w.e.delete(of(Some(1))).explanations, 3);
     w.assert_only(&["cmd-", "agent-"]);
+    let x = w.e.fail(delete(of(None)));
+    assert!(x.message.contains("已经删除过"), "{x}");
 
     // 逐个请求
     let w = World::new();
@@ -747,11 +953,11 @@ fn nothing_is_left_after_deleting_one_by_one() {
             assert!(x.message.contains("已经删除过"), "{x}");
         }
     }
-    w.assert_only(&["run-", "wish-", "cmd-", "agent-"]);
+    w.assert_only(&["run-", "wish-", "explain-", "cmd-", "agent-"]);
 
     // 逐个应用
     let w = World::new();
-    for app in ["ss", "bb", "aa", "rr", "agent"] {
+    for app in ["ss", "bb", "aa", "rr", "uu", "agent"] {
         w.e.delete(ContentScope::Many {
             app: Some(app.into()),
             before: None,
@@ -763,6 +969,7 @@ fn nothing_is_left_after_deleting_one_by_one() {
         !left.contains_key("cmd-setting"),
         "命令里写了应用的也算它的"
     );
+    assert!(!left.contains_key("cmd-skipped-click"));
 }
 
 #[test]
@@ -772,6 +979,77 @@ fn nothing_is_left_after_deleting_history() {
     w.e.run(Command::DeleteHistory { before: T0 + 500 });
     assert!(w.runs().is_empty());
     w.assert_only(&[]);
+}
+
+/// `explanations` 表里没有了、账本里还有的：模型的回答一样要找得到、删得掉。
+#[test]
+fn answers_left_only_in_the_ledger_are_deleted_too() {
+    use super::explain::{explain, info};
+    let of = |version| ContentScope::Explanations {
+        app: "aa".into(),
+        version,
+    };
+    let by_app = ContentScope::Many {
+        app: Some("aa".into()),
+        before: None,
+    };
+    let answers = |e: &Env| e.records(RecordType::Explain).len();
+    for scope in [of(Some(1)), of(None), by_app] {
+        let (f, e) = (Fake::new(), Env::new());
+        f.add(&e);
+        e.install(package("aa", 1, json!({}), &actor("")));
+        e.install(package("bb", 1, json!({}), &actor("")));
+        for (app, text) in [("aa", "short"), ("aa", "long"), ("bb", "other")] {
+            let text = match text {
+                "long" => big("explain-long"),
+                t => mark(&format!("explain-{t}")),
+            };
+            f.says(&json!({"summary": text}).to_string());
+            explain(&e, app, ExplainAsk::Overview).unwrap();
+        }
+        let store = &e.sys().core().store;
+        let drop_rows = "DELETE FROM explanations WHERE app = 'aa'";
+        store.tx(|tx| tx.execute(drop_rows, [])).unwrap();
+        assert!(!e.left("explain-short").is_empty());
+        let r = e.delete(scope.clone());
+        assert_eq!(r.explanations, 2, "{scope:?} {r:?}");
+        assert!(e.left("explain-short").is_empty() && e.left("explain-long").is_empty());
+        assert!(!e.left("explain-other").is_empty());
+        // 再删一次，不会又数一遍
+        if let Ok(Response::ContentsDeleted(r)) = e.sys().execute(delete(scope)) {
+            assert_eq!(r.explanations, 0);
+        }
+    }
+
+    // 删历史时，因为还有没结束的运行，账本里没有删的，界面上也还在
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    e.install(package("aa", 1, json!({}), &actor("")));
+    let start = NewRecord::new(RecordType::RunStart, json!({"app_id": "x"}));
+    e.sys().core().store.append(T0, start).unwrap();
+    f.says(&json!({"summary": mark("explain-kept")}).to_string());
+    explain(&e, "aa", ExplainAsk::Overview).unwrap();
+    e.clock.fetch_add(1000, Ordering::SeqCst);
+    e.run(Command::DeleteHistory { before: T0 + 500 });
+    assert_eq!((answers(&e), info(&e, "aa").explanations.len()), (2, 1));
+    assert_eq!(e.delete(of(None)).explanations, 1);
+    assert!(e.left("explain-kept").is_empty());
+
+    // 命令已经删了、回答还在的
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    e.install(package("aa", 1, json!({}), &actor("")));
+    f.says(&json!({"summary": mark("explain-late")}).to_string());
+    let x = explain(&e, "aa", ExplainAsk::Overview).unwrap();
+    let store = &e.sys().core().store;
+    (store.tx(|tx| {
+        tx.execute("INSERT INTO flags(name) VALUES('deleting_history')", [])?;
+        tx.execute("DELETE FROM records WHERE id = ?1", [x.id])?;
+        tx.execute("DELETE FROM flags", [])
+    }))
+    .unwrap();
+    e.delete(of(Some(1)));
+    assert!(e.left("explain-late").is_empty());
 }
 
 /// `aa` 请求 `bb` 移动文件。
@@ -1049,6 +1327,25 @@ fn shapes() -> Vec<Shape> {
             &["/status", "/stopped_by"],
         ),
         shape(
+            Event,
+            json!({"type": "ui.action", "source": "ui/main", "target": "aa", "depth": 0,
+                "deliver_to": [], "payload": {"app": "aa", "version": 1}}),
+            &["/payload/values", "/payload/data", "/payload/label"],
+            &["/type", "/source", "/target", "/depth", "/deliver_to"],
+        ),
+        shape(
+            RunStart,
+            json!({"app_id": "aa", "app_name": "甲", "app_version": 1, "kind": "action", "depth": 0, "action": {}}),
+            &["/action/name", "/action/label"],
+            &["/app_id", "/app_name", "/app_version", "/kind", "/depth"],
+        ),
+        shape(
+            RunEnd,
+            json!({"status": "succeeded", "stopped_by": "input"}),
+            &["/input_error", "/logs"],
+            &["/status", "/stopped_by"],
+        ),
+        shape(
             Request,
             json!({"app_id": "aa", "app_version": 1, "actor_id": "main", "capability": "fs.move"}),
             &["/args", "/reason"],
@@ -1056,10 +1353,11 @@ fn shapes() -> Vec<Shape> {
         ),
         shape(
             Ask,
-            json!({"capability": "fs.move", "basis": basis}),
+            json!({"capability": "fs.move", "to": "router.example.com", "basis": basis}),
             &["/basis/detail", "/args"],
             &[
                 "/capability",
+                "/to",
                 "/basis/kind",
                 "/basis/rule_id",
                 "/basis/text",
@@ -1107,6 +1405,31 @@ fn shapes() -> Vec<Shape> {
             &["/reply/error/message", "/undo"],
             &["/status", "/note", "/reply/error/code"],
         ),
+        // 试问答成的
+        shape(
+            Trial,
+            json!({"config": "quick", "changed": true, "service": "路由", "ms": 5, "model": "m1",
+                "input_tokens": 12, "output_tokens": 34, "cost": {"amount": 0.25, "unit": "USD"},
+                "format": true, "with": {}}),
+            &["/text", "/with/title", "/x"],
+            &[
+                "/service",
+                "/ms",
+                "/model",
+                "/input_tokens",
+                "/output_tokens",
+                "/cost",
+                "/format",
+            ],
+        ),
+        // 没有答成的
+        shape(
+            Trial,
+            json!({"config": "quick", "changed": false, "service": "路由", "ms": 5, "model": "m1",
+                "cost": null, "format": false, "error": {"code": "failed"}, "with": {}}),
+            &["/error/message", "/with/params"],
+            &["/service", "/ms", "/model", "/format", "/error/code"],
+        ),
         shape(
             Skip,
             json!({"app_id": "aa", "reason": "停用了"}),
@@ -1136,6 +1459,37 @@ fn shapes() -> Vec<Shape> {
             ],
         ),
         shape(
+            Command,
+            json!({"command": "explain", "app": "aa", "version": 2, "ask": {}}),
+            &["/ask/question", "/to"],
+            &["/command", "/app", "/version"],
+        ),
+        shape(
+            Command,
+            json!({"command": "delete_contents", "what": {"explanations": {"app": "aa", "version": 2}}}),
+            &["/x"],
+            &[
+                "/command",
+                "/what/explanations/app",
+                "/what/explanations/version",
+            ],
+        ),
+        // 发给模型的：以前的问答在 content 里
+        shape(
+            Explain,
+            json!({"step": "send", "app": "aa", "version": 2, "from": 1, "to": "router.example.com",
+                "bytes": 9000}),
+            &["/content", "/instructions"],
+            &["/step", "/app", "/version", "/from", "/to", "/bytes"],
+        ),
+        shape(
+            Explain,
+            json!({"step": "reply", "app": "aa", "version": 2, "model": "m1",
+                "cost": {"amount": 0.5, "unit": "USD"}}),
+            &["/output", "/error"],
+            &["/step", "/app", "/version", "/model", "/cost"],
+        ),
+        shape(
             CommandResult,
             json!({"status": "failed"}),
             &["/error"],
@@ -1156,13 +1510,14 @@ fn shapes() -> Vec<Shape> {
         ),
         shape(
             ContentsDeleted,
-            json!({"what": {"run": 1}, "runs": 1, "requests": 2, "wishes": 0, "records": 3, "bytes": 4, "skipped": 0}),
+            json!({"what": {"run": 1}, "runs": 1, "requests": 2, "wishes": 0, "explanations": 1, "records": 3, "bytes": 4, "skipped": 0}),
             &["/x"],
             &[
                 "/what",
                 "/runs",
                 "/requests",
                 "/wishes",
+                "/explanations",
                 "/records",
                 "/bytes",
                 "/skipped",
@@ -1207,8 +1562,14 @@ fn every_record_keeps_what_it_must_at_any_size() {
             "/reply/ok/cost",
         ],
     };
+    let list = Shape {
+        kind: RecordType::Reply,
+        body: json!({"preview": false, "reply": {"ok": {"count": 3, "bytes": 45}}}),
+        at: &["/undo"],
+        keep: &["/preview", "/reply/ok/count", "/reply/ok/bytes"],
+    };
     let mut shapes = shapes();
-    shapes.push(llm);
+    shapes.extend([llm, list]);
     let last = shapes.len() - 1;
     let mut want = BTreeMap::new();
     store
@@ -1219,7 +1580,7 @@ fn every_record_keeps_what_it_must_at_any_size() {
                 let body = json!({"app_id": "x", "capability": c, "args": {}});
                 add(NewRecord::new(RecordType::Request, body).run(run))
             };
-            let (other, asked) = (ask("net.get")?, ask("llm.ask")?);
+            let (other, asked, listed) = (ask("net.get")?, ask("llm.ask")?, ask("state.list")?);
             add(NewRecord::new(RecordType::RunEnd, json!({"status": "succeeded"})).run(run))?;
             // 一个大小：全部放在一处；分在几处；很多小的加起来
             for size in (3900..=4200).step_by(20).chain((4041..4100).step_by(4)) {
@@ -1249,10 +1610,10 @@ fn every_record_keeps_what_it_must_at_any_size() {
                             }
                         }
                         let mut r = NewRecord::new(s.kind, body.clone());
-                        r.request_id = (s.kind == RecordType::Reply).then_some(if i == last {
-                            asked
-                        } else {
-                            other
+                        r.request_id = (s.kind == RecordType::Reply).then_some(match last - i {
+                            0 => listed,
+                            1 => asked,
+                            _ => other,
                         });
                         let id = add(r)?;
                         if s.kind == RecordType::RunStart {

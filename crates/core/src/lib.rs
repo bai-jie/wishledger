@@ -14,6 +14,7 @@ pub mod command;
 pub mod contents;
 pub mod core;
 pub mod examples;
+pub mod explain;
 pub mod failure;
 pub mod helper;
 pub mod ledger;
@@ -34,8 +35,10 @@ pub mod server;
 pub mod system;
 pub mod text;
 pub mod timeline;
+pub mod trial;
 pub mod types;
 mod typescript;
+pub mod ui;
 pub mod web;
 pub mod wish;
 

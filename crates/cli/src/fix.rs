@@ -137,7 +137,10 @@ pub fn run(c: &Client, args: FixArgs, json: bool) -> Result<(), String> {
             "这次运行没有失败；要写明哪里不对，如 wishledger fix 运行 \"价格应该按分算\"".into(),
         );
     }
-    let text = check(f, &with, false);
+    let mut text = check(f, &with, false);
+    if let Some(r) = &f.reminder {
+        text = format!("提醒：{r}\n{text}");
+    }
     if !args.agree {
         if !std::io::stdin().is_terminal() {
             return Err(format!("{text}\n同意发送的话加上 --agree 再运行一次"));

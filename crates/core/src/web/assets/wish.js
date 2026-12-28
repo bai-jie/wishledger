@@ -2,7 +2,7 @@
 
 import { run } from "/api.js";
 import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, thenGo, toast, u } from "/dom.js";
-import { example, source } from "/apps.js";
+import { example, explain, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size } from "/contents.js";
 import { changesFrom, fixOf, fixResult } from "/fix.js";
 import { permission, tag, time, total } from "/words.js";
@@ -18,10 +18,13 @@ const statuses = {
 
 export const show = (root, page) => (page.id ? one(root, page) : start(root, page));
 
-/** 还没同意过就先说明内容会发给谁。返回是否可以继续。 */
-export async function agree() {
+/**
+ * 还没同意过就先说明内容会发给谁。返回是否可以继续。
+ * `shown`：页面上写的是发给谁；打开以后换过，就算以前同意过新的也再问一次。
+ */
+export async function agree(shown) {
   const n = await run("wish_notice");
-  if (n.accepted) return true;
+  if (n.accepted && (shown === undefined || n.to === shown)) return true;
   const yes = await confirm({
     title: "你写的内容会发给模型",
     body: [h("p", {}, u(n.text)), h("p", { class: "hint" }, "同意后不再问；换了模型服务会重新问。")],
@@ -29,6 +32,31 @@ export async function agree() {
   });
   if (yes) await run("accept_wish_notice", { to: n.to });
   return yes;
+}
+
+let draft = null;
+/** 把一句话带到修改这个应用的许愿里，由用户看过再发。 */
+export function carry(app, text) {
+  draft = { app, text };
+  location.hash = `#/wish?app=${encodeURIComponent(app)}`;
+}
+
+/** 输入框跟着内容变高：长的话不用滚动也看得全。 */
+function grow(box) {
+  const fit = () => {
+    if (box.style.height) return;
+    while (box.scrollHeight > box.clientHeight && box.rows < 100) box.rows += 1;
+  };
+  box.addEventListener("input", fit);
+  // 放进页面后、宽度变了（如手机横过来）再算；用户自己拖过高度就不管
+  const least = box.rows;
+  let width = 0;
+  new ResizeObserver(() => {
+    if (box.clientWidth === width) return;
+    width = box.clientWidth;
+    box.rows = least;
+    fit();
+  }).observe(box);
 }
 
 const examples = [
@@ -40,6 +68,10 @@ const examples = [
 async function start(root, { query }) {
   const [apps, notice] = [await run("apps"), await run("wish_notice")];
   const text = h("textarea", { rows: "4", maxlength: "10000", name: "wish", "aria-describedby": "wish-hint" });
+  const carried = draft?.app === query.get("app") ? draft.text : null;
+  draft = null;
+  if (carried) text.value = carried;
+  grow(text);
   const target = h("select", { name: "app" },
     h("option", { value: "" }, "做一个新应用"),
     apps.map((a) => h("option", { value: a.app, selected: a.app === query.get("app") }, `修改：${a.name}（${a.app}）`)));
@@ -64,7 +96,7 @@ async function start(root, { query }) {
     h("a", { class: "button primary", href: "#/resources" }, "去设置")) :
     h("form", { class: "wish-form", onsubmit: (e) => e.preventDefault() },
       field("你想要什么？", text, h("span", { id: "wish-hint" },
-        "写清楚什么时候做、对什么做、做成什么样。不要写密码。")),
+        carried ? "这句话是替你带过来的，看看是不是你的意思，改好再点“许愿”。" : "写清楚什么时候做、对什么做、做成什么样。不要写密码。")),
       apps.length > 0 && field("做新的，还是改已有的", target),
       h("div", { class: "buttons" }, action("许愿", async () => {
         if (!text.value.trim()) {
@@ -72,13 +104,13 @@ async function start(root, { query }) {
           toast("先写下你想要什么");
           return;
         }
-        if (!(await agree())) return;
+        if (!(await agree(notice.to))) return;
         await thenGo(() => run("wish", { text: text.value, app: target.value || null }), (w) => `#/wish/${w.id}`);
       }, { class: "primary", type: "submit" })),
       h("p", { class: "hint" }, "需求会交给 ", u(notice.to), "，可能产生费用；",
         h("a", { href: "#/resources" }, "换一个"), "。做好后不会自己启用：先给你看权限和计划。"),
       h("details", {}, h("summary", {}, "记录"), recordInput(null, notice.records_input,
-        "平时只记大小和模型写的，不记发出去的全文。打开后，在一次许愿的“每次发出去的和模型写的”里能看到。"))),
+        "许愿和解释应用时，平时只记大小和模型写的，不记发出去的全文。打开后，在一次许愿的“每次发出去的和模型写的”、一次解释的“发出去的和模型写的”里能看到。"))),
     recent);
   return { changed: draw, title: "许愿" };
 }
@@ -173,6 +205,7 @@ function result(w, review) {
     h("p", { class: "hint" }, "还没有启用。"),
     !w.erased && h("h3", {}, "它在这些情况下试过"),
     ul(r.examples.map((e) => [u(e.name), e.problems.length ? "：不通过" : ""]), "plain"),
+    current && h("p", {}, "看不懂代码？", h("a", { href: explain(r.app) }, "让模型用大白话解释它")),
     source({ app: r.app }, r.version));
 }
 
@@ -181,21 +214,21 @@ function calls(w) {
   return h("details", {}, h("summary", {}, `写了 ${w.calls.length} 次`, w.costs.length > 0 && ["，共", total(w.costs)]),
     h("ol", { class: "plain" }, w.calls.map((c) => h("li", {}, time(c.time), " ", u(c.model ?? "未知模型"),
       c.problems.length ? [`：检查出 ${c.problems.length} 个问题`, block(c.problems.join("\n"), { max: 20 })] : w.erased ? "" : "：没有问题"))),
-    !w.erased && sent(w));
+    !w.erased && sent("看每次发出去的和模型写的", () => run("wish_calls", { wish: w.id })));
 }
 
 /** 每次发出去的和模型写的；点开才去取。 */
-function sent(w) {
+export function sent(title, read) {
   const box = h("div", {});
   const text = (name, value) => value && h("details", {}, h("summary", {}, name), block(value, { max: 40 }));
   const load = async () => {
-    const all = await run("wish_calls", { wish: w.id });
+    const all = await read();
     fill(box, h("ol", { class: "plain" }, all.map((c) => h("li", {}, time(c.time), " 发给 ", u(c.to), `，${size(c.bytes)}`,
       c.missing ? h("p", { class: "hint" }, "看不到内容：", u(c.missing))
         : !c.input_recorded && h("p", { class: "hint" }, "没有记录发出去的内容。要看的话，在“许愿”页的“记录”里打开，之后的就会记。"),
       text("固定的说明", c.instructions), text("发出去的内容", c.content), text("模型写的", c.output),
       c.error && h("p", { class: "error-text" }, u(c.error))))));
   };
-  fill(box, action("看每次发出去的和模型写的", load, { class: "link" }));
+  fill(box, action(title, load, { class: "link" }));
   return box;
 }

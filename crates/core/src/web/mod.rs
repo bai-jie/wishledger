@@ -123,11 +123,14 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/words.js" => js(file!("words.js")),
         "/apps.js" => js(file!("apps.js")),
         "/fix.js" => js(file!("fix.js")),
+        "/view.js" => js(file!("view.js")),
         "/wish.js" => js(file!("wish.js")),
+        "/explain.js" => js(file!("explain.js")),
         "/timeline.js" => js(file!("timeline.js")),
         "/approvals.js" => js(file!("approvals.js")),
         "/rules.js" => js(file!("rules.js")),
         "/contents.js" => js(file!("contents.js")),
+        "/trial.js" => js(file!("trial.js")),
         "/resources.js" => js(file!("resources.js")),
         "/settings.js" => js(file!("settings.js")),
         "/characters.js" => js(&CHARACTERS),
@@ -168,6 +171,8 @@ fn samples() -> Vec<Package> {
         sample!("tidy-downloads"),
         sample!("page-watch"),
         sample!("page-digest"),
+        sample!("expense"),
+        sample!("todo"),
         sample!("notes-digest"),
     ]
     .into_iter()
@@ -200,6 +205,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Enable { .. }
         | Disable { .. }
         | Trigger { .. }
+        | AppView { .. }
+        | AppAct { .. }
         | UndoRun { .. }
         | UndoRequest { .. }
         | Timeline { .. }
@@ -219,6 +226,10 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | SetModelUse { .. }
         | ListModels { .. }
         | TryModel { .. }
+        | TrialInfo { .. }
+        | RunTrial { .. }
+        | UseTrial { .. }
+        | CancelTrials { .. }
         | Approvals {}
         | Answer { .. }
         | LlmConfig { .. }
@@ -232,6 +243,9 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | VersionChanges { .. }
         | WishStatus { .. }
         | Wishes { .. }
+        | Explanations { .. }
+        | Explain { .. }
+        | ExplanationCall { .. }
         | Package { .. }
         | Apps {}
         | Versions { .. }

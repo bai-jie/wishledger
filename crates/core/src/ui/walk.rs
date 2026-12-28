@@ -1,0 +1,526 @@
+//! 界面的例子：从给定的数据开始，像用户那样一步步操作，核对每一步之后界面上有什么；
+//! 走完再把每个按钮和表单各试一遍。应用的数据、时间、随机数在内存里模拟，不碰真实资源。
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use chrono::{DateTime, FixedOffset, TimeDelta};
+use serde_json::{Value, json};
+
+use super::{
+    READS, draw, not_in_view,
+    view::{Action, Field, FieldKind, Found, FoundKind, UiAction, View, is_date},
+};
+use crate::{
+    builtin::{state::Memory, time},
+    capability::{self, to_value},
+    examples::Tried,
+    helper::Helper,
+    manifest::{Example, ExampleRequest, ExampleStep, Package},
+    runs::Context,
+    sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
+    text::clip,
+    types::{ErrorCode, Reply, RequestError, RequestResult},
+};
+
+/// 例子里没写 `now` 时的时间。
+const NOW: &str = "2026-01-15T10:00:00+08:00";
+/// 自动试的上限。
+const MAX_TRIES: usize = 30;
+const TRY_TIME: Duration = Duration::from_secs(10);
+
+/// 跑例子所需的东西。
+#[derive(Clone, Copy)]
+pub(crate) struct Walker<'a> {
+    pub package: &'a Package,
+    pub code: &'a str,
+    pub helper: Option<&'a Helper>,
+    pub limits: &'a SandboxLimits,
+    /// 一次运行最多发出几个请求
+    pub requests: u32,
+    /// 做一步最多多久
+    pub time: Duration,
+    /// 到这时全部要停下
+    pub deadline: Instant,
+    /// 全部例子一共最多多久，写进说明
+    pub total: Duration,
+    pub stop: Stop<'a>,
+}
+
+/// 模拟的数据和时间。
+#[derive(Clone)]
+struct World {
+    data: Memory,
+    now: DateTime<FixedOffset>,
+    /// 取过几次随机数
+    random: u64,
+}
+
+impl World {
+    fn new(e: Option<&Example>) -> Self {
+        let now = e.and_then(|e| e.now.as_deref()).unwrap_or(NOW);
+        Self {
+            data: Memory::new(e.map(|e| e.data.clone()).unwrap_or_default()),
+            now: DateTime::parse_from_rfc3339(now).expect("核对过格式"),
+            random: 0,
+        }
+    }
+}
+
+struct Stage<'a> {
+    stop: Stop<'a>,
+    /// 没有权限 state
+    no_state: bool,
+    world: Mutex<World>,
+    view: bool,
+    requests: AtomicU32,
+    max_requests: u32,
+    left: Mutex<Vec<ExampleRequest>>,
+    problems: Mutex<Vec<String>>,
+}
+
+impl Stage<'_> {
+    fn answer(&self, capability: &str, args: Value) -> RequestResult {
+        if self.requests.fetch_add(1, Ordering::Relaxed) >= self.max_requests {
+            return Err(RequestError::new(
+                ErrorCode::LimitExceeded,
+                self.too_many_requests(),
+            ));
+        }
+        if self.view && !READS.contains(&capability) {
+            let e = not_in_view(capability);
+            self.problem(e.message.clone());
+            return Err(e);
+        }
+        capability::check_request(capability, &args)?;
+        let mut w = self.world.lock().unwrap();
+        if capability.starts_with("state.") && self.no_state {
+            let m = format!("没有得到允许：{capability}（清单里没有写权限 state）");
+            return Err(RequestError::new(ErrorCode::Denied, m));
+        }
+        let key = || args["key"].as_str().unwrap_or_default();
+        Ok(match capability {
+            "state.get" => json!({"value": w.data.get(key())}),
+            "state.list" => to_value(&w.data.list(&capability::parse(&args)?)?),
+            "state.set" => {
+                w.data.set(key(), args["value"].clone())?;
+                json!({})
+            }
+            "time.now" => to_value(&time::reply(&w.now)),
+            "random.bytes" => {
+                let n = args["length"].as_u64().unwrap_or_default();
+                // 每次不同，但每回跑例子都一样
+                w.random += 1;
+                let x = w.random.wrapping_mul(0x9E37_79B9_7F4A_7C15).to_le_bytes();
+                let bytes: Vec<u8> = (0..n as usize)
+                    .map(|i| x[i % 8].wrapping_add((i / 8) as u8))
+                    .collect();
+                json!({"bytes": bytes})
+            }
+            _ => {
+                let mut left = self.left.lock().unwrap();
+                let found =
+                    (left.iter()).position(|r| r.capability == capability && r.args == args);
+                if let Some(i) = found {
+                    return left.remove(i).reply.into_result();
+                }
+                let p = format!("多出的请求：{capability} {args}");
+                self.problem(p.clone());
+                return Err(RequestError::new(ErrorCode::Unavailable, p));
+            }
+        })
+    }
+
+    fn too_many_requests(&self) -> String {
+        format!("请求超过 {} 个，已中止", self.max_requests)
+    }
+
+    fn problem(&self, p: String) {
+        self.problems.lock().unwrap().push(clip(&p, 300));
+    }
+}
+
+impl Host for Stage<'_> {
+    fn request(&self, capability: &str, args: Value, _reason: Option<String>) -> Reply {
+        self.answer(capability, args).into()
+    }
+    fn log(&self, _line: &str) {}
+    fn cancelled(&self) -> Option<Stopped> {
+        let many = self.problems.lock().unwrap().len() >= 20;
+        if !many && self.requests.load(Ordering::Relaxed) > self.max_requests {
+            return Some(Stopped::new(StoppedBy::Limit, self.too_many_requests()));
+        }
+        let why = many.then(|| "不符的地方太多".into());
+        let why = why.or_else(|| (self.stop)())?;
+        Some(Stopped::new(StoppedBy::System, why))
+    }
+}
+
+/// 做一次操作的结果。
+struct Acted {
+    result: Result<Value, Stopped>,
+    /// 多出的请求
+    problems: Vec<String>,
+    /// 没有发出的请求
+    left: Vec<ExampleRequest>,
+}
+
+impl Walker<'_> {
+    /// 这一步最多还能跑多久；没有时间了为空。
+    pub fn time_left(&self) -> Option<Duration> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        (!left.is_zero()).then(|| left.min(self.time))
+    }
+
+    pub fn too_long(&self) -> String {
+        format!("例子一共跑了超过 {} 秒", self.total.as_secs_f64())
+    }
+
+    fn stage(&self, world: &World, view: bool, left: &[ExampleRequest]) -> Stage<'_> {
+        Stage {
+            stop: self.stop,
+            no_state: !self.package.manifest.permissions.contains_key("state"),
+            world: Mutex::new(world.clone()),
+            view,
+            requests: AtomicU32::new(0),
+            max_requests: self.requests,
+            left: Mutex::new(left.to_vec()),
+            problems: Mutex::default(),
+        }
+    }
+
+    fn view(&self, world: &World, context: &Context) -> Result<View, String> {
+        let time = self.time_left().ok_or_else(|| self.too_long())?;
+        let time = time.min(Duration::from_secs(5));
+        let s = self.stage(world, true, &[]);
+        let v = draw(self.helper, self.code, context, &s, time, self.limits);
+        if self.time_left().is_none() {
+            return Err(self.too_long());
+        }
+        // 应用可能把错误接住了
+        match s.problems.into_inner().unwrap().pop() {
+            Some(p) => Err(p),
+            None => v.map_err(|e| e.reason),
+        }
+    }
+
+    fn act(
+        &self,
+        world: &mut World,
+        context: &Context,
+        a: &UiAction,
+        requests: &[ExampleRequest],
+    ) -> Acted {
+        let failed = |m: String| Acted {
+            result: Err(Stopped::new(StoppedBy::System, m)),
+            problems: vec![],
+            left: vec![],
+        };
+        let Some(time) = self.time_left() else {
+            return failed(self.too_long());
+        };
+        let s = self.stage(world, false, requests);
+        let args = vec![to_value(a), to_value(context)];
+        let budget = Budget::new(time);
+        let result = sandbox::run(
+            self.helper,
+            self.code,
+            Export::Act,
+            args,
+            &s,
+            &budget,
+            self.limits,
+        );
+        if self.time_left().is_none() {
+            return failed(self.too_long());
+        }
+        *world = s.world.into_inner().unwrap();
+        // 不同的操作不在同一刻
+        world.now += TimeDelta::seconds(1);
+        Acted {
+            result,
+            problems: s.problems.into_inner().unwrap(),
+            left: s.left.into_inner().unwrap(),
+        }
+    }
+
+    fn context(&self, e: Option<&Example>) -> Context {
+        let mut settings = self.package.manifest.default_settings();
+        settings.extend(e.map(|e| e.settings.clone()).unwrap_or_default());
+        Context { settings }
+    }
+
+    /// 刚装好、什么数据都没有时，界面要画得出来。没有问题时返回空。
+    pub fn first_open(&self) -> Option<Tried> {
+        let e = self.package.examples.iter().find(|e| !e.steps.is_empty());
+        let context = self.context(e);
+        let mut world = World::new(e);
+        world.data = Memory::default();
+        let p = self.view(&world, &context).err()?;
+        let name = "自动检查：刚装好、没有数据时打开界面";
+        Some(Tried::new(name, vec![clip(&p, 1000)]))
+    }
+
+    /// 走一遍例子。没有问题时再自动试一遍，有问题才多一项结果。
+    pub fn example(&self, e: &Example) -> Vec<Tried> {
+        let context = self.context(Some(e));
+        let mut world = World::new(Some(e));
+        let mut stopped = None;
+        let view = match self.steps(e, &context, &mut world, &mut stopped) {
+            Ok(view) => view,
+            Err(problems) => {
+                let tried = Tried::new(&e.name, problems);
+                return vec![Tried { stopped, ..tried }];
+            }
+        };
+        let mut out = vec![Tried::new(&e.name, vec![])];
+        let problems = self.try_all(&view, &context, &world);
+        if !problems.is_empty() {
+            let name = format!("自动检查：接着“{}”，把每个按钮和表单各试一遍", e.name);
+            out.push(Tried::new(name, problems));
+        }
+        out
+    }
+
+    /// `stopped`：没有走通时，如果是那一步的操作没有做完，原因原样放在这里。
+    fn steps(
+        &self,
+        e: &Example,
+        context: &Context,
+        world: &mut World,
+        stopped: &mut Option<Stopped>,
+    ) -> Result<View, Vec<String>> {
+        let draw = |world: &World, at: &str| {
+            self.view(world, context)
+                .map_err(|p| vec![format!("{at}界面画不出来：{}", clip(&p, 1000))])
+        };
+        let mut view = draw(world, "一开始，")?;
+        for (i, s) in e.steps.iter().enumerate() {
+            let at = format!("第 {} 步：", i + 1);
+            let mut problems = vec![];
+            if let Some(act) = &s.act {
+                let a = pick(&view, act, &s.values).map_err(|p| vec![format!("{at}{p}")])?;
+                let done = self.act(world, context, &a, &s.requests);
+                *stopped = done.result.as_ref().err().cloned();
+                problems = check_act(s, done);
+                if problems.is_empty() {
+                    *stopped = None;
+                }
+                if problems.is_empty() {
+                    view = draw(world, &format!("{at}做完之后，"))?;
+                }
+            } else if !s.values.is_empty() || !s.requests.is_empty() || s.input_error.is_some() {
+                problems.push("没有写 act，不能写 values、requests、input_error".into());
+            }
+            if problems.is_empty() {
+                let text = view.text();
+                let found = |want: &str| text.contains(want);
+                for t in s.shows.iter().filter(|t| !found(t)) {
+                    problems.push(format!("界面上应当有“{t}”，但没有"));
+                }
+                for t in s.hides.iter().filter(|t| found(t)) {
+                    problems.push(format!("界面上不应当有“{t}”，但还有"));
+                }
+                if !problems.is_empty() {
+                    problems.push(format!(
+                        "这时界面上的文字：{}",
+                        clip(&text.replace('\n', " / "), 600)
+                    ));
+                }
+            }
+            if !problems.is_empty() {
+                return Err((problems.into_iter()).map(|p| format!("{at}{p}")).collect());
+            }
+        }
+        Ok(view)
+    }
+
+    /// 从走完的样子开始，每个操作各在一份数据上试：不能出错，做完界面还画得出来。
+    /// 应用说填得不对，或发了例子里没有回复的请求而失败，都不算错。
+    fn try_all(&self, view: &View, context: &Context, world: &World) -> Vec<String> {
+        // 自动试的另有时限；到时候就停，不算问题
+        let limited = Self {
+            deadline: self.deadline.min(Instant::now() + TRY_TIME),
+            ..*self
+        };
+        let mut seen = HashSet::new();
+        let mut tries = vec![];
+        for f in view.actions() {
+            if !seen.insert(format!("{} {}", f.action.name, f.action.data)) {
+                continue;
+            }
+            match f.kind {
+                FoundKind::Form(fields) => {
+                    for sample in [Sample::Good, Sample::Empty, Sample::Odd] {
+                        tries.push((f.clone(), sample, fill(fields, sample, world)));
+                    }
+                }
+                _ => tries.push((f.clone(), Sample::Good, values_of(&f))),
+            }
+        }
+        // 先让每个操作都试到一次
+        tries.sort_by_key(|t| t.1 as u8);
+        let mut problems = vec![];
+        for (f, _, values) in tries.into_iter().take(MAX_TRIES) {
+            if (self.stop)().is_some() || problems.len() >= 5 {
+                break;
+            }
+            let shown = clip(&json!(values).to_string(), 300);
+            let at = format!("点“{}”（{}，填 {shown}）", f.label, f.action.name);
+            let mut world = world.clone();
+            let a = UiAction {
+                name: f.action.name.clone(),
+                data: f.action.data.clone(),
+                values,
+            };
+            let done = limited.act(&mut world, context, &a, &[]);
+            if limited.time_left().is_none() {
+                break;
+            }
+            match done.result {
+                Err(e) if e.by != StoppedBy::Input && done.problems.is_empty() => {
+                    problems.push(format!(
+                        "{at} 出错：{}；填得不对时要抛出 InputError",
+                        clip(&e.reason, 600)
+                    ));
+                    continue;
+                }
+                _ => {}
+            }
+            let drawn = limited.view(&world, context);
+            if limited.time_left().is_none() {
+                break;
+            }
+            if let Err(p) = drawn {
+                problems.push(format!("{at} 之后界面画不出来：{}", clip(&p, 600)));
+            }
+        }
+        problems
+    }
+}
+
+fn check_act(s: &ExampleStep, done: Acted) -> Vec<String> {
+    let mut problems = done.problems;
+    match (done.result, &s.input_error) {
+        (Ok(_), None) => {}
+        (Ok(_), Some(want)) => {
+            problems.push(format!("应当说填得不对（{want}），但成功了"));
+        }
+        (Err(e), want) if e.by == StoppedBy::Input => match want {
+            Some(want) if e.reason.contains(want.as_str()) => {}
+            _ => problems.push(format!("应用说填得不对：{}", e.reason)),
+        },
+        // 已经说过的不再说一遍
+        (Err(e), _) if (problems.iter()).any(|p| e.reason.starts_with(p.as_str())) => {}
+        (Err(e), _) => problems.push(format!("操作失败：{}", e.reason)),
+    }
+    for r in done.left {
+        let p = format!("没有发出请求：{} {}", r.capability, r.args);
+        problems.push(clip(&p, 300));
+    }
+    problems
+}
+
+/// 在当时的界面里找到要做的操作，补齐没写的字段。
+fn pick(view: &View, act: &Action, values: &BTreeMap<String, String>) -> Result<UiAction, String> {
+    let all = view.actions();
+    let name = |a: &Action| match a.data.is_null() {
+        true => a.name.clone(),
+        false => format!("{} {}", a.name, a.data),
+    };
+    let Some(f) = all.iter().find(|f| f.action == act) else {
+        let mut have: Vec<_> = all.iter().map(|f| name(f.action)).collect();
+        have.dedup();
+        return Err(format!(
+            "界面上没有操作 {}；有的是：{}",
+            name(act),
+            clip(&have.join("、"), 500)
+        ));
+    };
+    let mut filled = values_of(f);
+    match f.kind {
+        FoundKind::Form(fields) => {
+            for (k, v) in values {
+                let field = (fields.iter().find(|x| x.name == *k))
+                    .ok_or(format!("这个表单里没有字段 {k}"))?;
+                check_value(field, v)?;
+                filled.insert(k.clone(), v.clone());
+            }
+            if let Some(x) = (fields.iter()).find(|x| x.required && filled[&x.name].is_empty()) {
+                return Err(format!("必填的字段 {} 没有填，提交不了", x.name));
+            }
+        }
+        _ if !values.is_empty() && *values != filled => {
+            return Err(format!("{} 不是表单，不用写 values", name(act)));
+        }
+        _ => {}
+    }
+    Ok(UiAction {
+        name: act.name.clone(),
+        data: act.data.clone(),
+        values: filled,
+    })
+}
+
+/// 用户什么都不改时交出去的内容。
+fn values_of(f: &Found) -> BTreeMap<String, String> {
+    match f.kind {
+        FoundKind::Button => BTreeMap::new(),
+        FoundKind::Checkbox { checked } => {
+            BTreeMap::from([("checked".into(), (!checked).to_string())])
+        }
+        FoundKind::Form(fields) => fields
+            .iter()
+            .map(|x| (x.name.clone(), x.value.clone().unwrap_or_default()))
+            .collect(),
+    }
+}
+
+/// 网页上填不出来的值，例子里也不能写。
+fn check_value(f: &Field, v: &str) -> Result<(), String> {
+    let ok = v.is_empty()
+        || match f.kind {
+            FieldKind::Number => v.parse::<f64>().is_ok(),
+            FieldKind::Date => is_date(v),
+            FieldKind::Select => f.options.iter().flatten().any(|o| o == v),
+            FieldKind::Text => !v.contains('\n'),
+            FieldKind::Multiline => true,
+        };
+    match ok {
+        true => Ok(()),
+        false => Err(format!("字段 {} 填不了 {v:?}", f.name)),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Sample {
+    Good,
+    Odd,
+    Empty,
+}
+
+fn fill(fields: &[Field], how: Sample, world: &World) -> BTreeMap<String, String> {
+    let one = |f: &Field| -> String {
+        let filled = f.value.clone().filter(|v| !v.is_empty());
+        let first = f.options.iter().flatten().next();
+        match (how, f.kind) {
+            (Sample::Good, _) if filled.is_some() => filled.unwrap_or_default(),
+            (Sample::Empty, _) if !f.required => String::new(),
+            (_, FieldKind::Select) => first.cloned().unwrap_or_default(),
+            (Sample::Odd, FieldKind::Number) => "-1e300".into(),
+            (Sample::Odd, FieldKind::Date) => "0001-02-03".into(),
+            (Sample::Odd, _) => format!("<b>'\"\\{{}}\u{1F600}\u{202E}{}", "很长".repeat(500)),
+            (Sample::Empty, FieldKind::Text | FieldKind::Multiline) => " ".into(),
+            (_, FieldKind::Number) => "1".into(),
+            (_, FieldKind::Date) => world.now.format("%Y-%m-%d").to_string(),
+            (_, FieldKind::Text | FieldKind::Multiline) => "测试".into(),
+        }
+    };
+    fields.iter().map(|f| (f.name.clone(), one(f))).collect()
+}
