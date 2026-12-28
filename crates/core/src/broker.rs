@@ -68,6 +68,8 @@ pub struct Run {
     pub requests: AtomicU32,
     /// 等模型用了多久
     pub model_ms: AtomicU64,
+    /// 等别的应用做完手头的事用了多久
+    pub lock_ms: AtomicU64,
     /// 读到的文件内容有多少字节
     pub file_bytes: AtomicU64,
     /// 已发出的事件数

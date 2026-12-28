@@ -4,10 +4,10 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicU32, AtomicU64},
+        atomic::{AtomicU32, AtomicU64, Ordering::Relaxed},
         mpsc::{Receiver, Sender, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rusqlite::Transaction;
@@ -23,8 +23,9 @@ use crate::{
     capability::{self, Effect, to_value},
     core::{Core, LoadedApp, find_app, update_app},
     ledger::{DbResult, NewRecord, Record, RecordType, WAITING_EVENT, append, field},
+    locks::{Guard, Refused},
     news::SYSTEM,
-    sandbox::{self, Budget, Export, SandboxLimits, Stopped, StoppedBy},
+    sandbox::{self, Budget, Export, Host, SandboxLimits, Stopped, StoppedBy},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
     ui,
 };
@@ -183,6 +184,7 @@ fn is_action(m: &Message) -> bool {
             budget: budget.clone(),
             requests: AtomicU32::new(0),
             model_ms: AtomicU64::new(0),
+            lock_ms: AtomicU64::new(0),
             file_bytes: AtomicU64::new(0),
             events: AtomicU32::new(0),
             stops: r.stops,
@@ -252,6 +254,48 @@ fn is_action(m: &Message) -> bool {
         self.append(end_record(id, result, logs)).map(|_| ())
     }
 
+    /// 等 `app` 做完手头的。等的时间不算请求方的（它可能在等你答复），另有上限；
+    /// 请求方停用了、系统要退出时不再等。
+    fn wait_for(&self, from: &Run, app: &LoadedApp) -> RequestResult<Guard<'_>> {
+        let limit = self.limits().lock_time;
+        let left = limit.saturating_sub(Duration::from_millis(from.lock_ms.load(Relaxed)));
+        let start = Instant::now();
+        let name = &app.manifest.name;
+        let stop = || {
+            (from.cancelled().map(|s| s.reason))
+                .or_else(|| self.closing_reason())
+                .or_else(|| {
+                    let ended = from.session.as_ref().is_some_and(|s| s.ended());
+                    ended.then(|| "agent 会话已结束".into())
+                })
+        };
+        let late = || {
+            let m = format!(
+                "等应用“{name}”做完手头的事，一共等了 {} 秒",
+                limit.as_secs()
+            );
+            (start.elapsed() >= left).then_some(m)
+        };
+        let actor = app.actor_id();
+        let r = (self.locks).acquire_unless(&actor, from.chain, &|| stop().or_else(late));
+        let waited = start.elapsed();
+        from.budget.add_wait(waited);
+        from.lock_ms.fetch_add(waited.as_millis() as u64, Relaxed);
+        r.map_err(|e| match e {
+            Refused::Deadlock => RequestError::new(
+                ErrorCode::Deadlock,
+                format!("{actor} 正在等待这次请求的一方，继续等会永远等下去（死锁）"),
+            ),
+            Refused::Stopped(why) => {
+                let code = match stop() {
+                    Some(_) => ErrorCode::Denied,
+                    None => ErrorCode::Timeout,
+                };
+                RequestError::new(code, why)
+            }
+        })
+    }
+
     /// 处理别的应用发来的请求：在请求方的线程里等结果。
     pub(crate) fn run_for_request(
         &self,
@@ -283,14 +327,8 @@ fn is_action(m: &Message) -> bool {
                 stops: from.stops,
             });
         }
-        let actor = app.actor_id();
         let stops = self.stops(app.id());
-        let _guard = self.locks.acquire(&actor, from.chain).map_err(|_| {
-            RequestError::new(
-                ErrorCode::Deadlock,
-                format!("{actor} 正在等待这次请求的一方，继续等会永远等下去（死锁）"),
-            )
-        })?;
+        let _guard = self.wait_for(from, &app)?;
         // 等的时候可能卸载了
         if self.app(app.id()).map_err(internal)?.is_none() {
             let m = format!("应用 {} 已卸载", app.id());

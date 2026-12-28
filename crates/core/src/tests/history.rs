@@ -181,6 +181,79 @@ fn deleting_history_keeps_contents_still_used() {
     );
 }
 
+// ---------- 等别的应用、撤销 ----------
+
+#[test]
+fn waiting_for_another_app_is_not_counted_as_running() {
+    use crate::approver::ASK_USER;
+    let e = Env::with(can_answer);
+    // 触发时等你批准，这期间占着自己
+    let mut b = provider(
+        "b",
+        "b.get",
+        json!({"fs.move": ["~/Downloads"]}),
+        "if (message.kind === 'request') return { n: 7 };
+         if ((message as any).source === 'manual/main')
+           await fs.move({ from: '~/Downloads/a', to: '~/Downloads/b' });",
+    );
+    b.manifest.triggers =
+        serde_json::from_value(json!([{"event": "timer", "every": "1h", "actor": "main"}]))
+            .unwrap();
+    e.enable(b);
+    e.enable(asks("b.get"));
+    ask_rule(&e, ASK_USER, "");
+    e.file("a", "a");
+    // 等的比一次运行的上限长也没关系
+    std::thread::scope(|s| {
+        let busy = s.spawn(|| e.trigger("b"));
+        let p = wait_pending(&e);
+        let user = s.spawn(|| e.trigger("user"));
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(!user.is_finished());
+        e.run(answer(&p, false));
+        busy.join().unwrap();
+        assert_eq!(says(&user.join().unwrap()), "7");
+    });
+    // 停用了就不再等，对方也不会再做它的请求
+    let done = runs_of(&e, "b", "request").len();
+    std::thread::scope(|s| {
+        let busy = s.spawn(|| e.trigger("b"));
+        let p = wait_pending(&e);
+        let asked = e.records(RecordType::Request).len();
+        let user = s.spawn(|| e.trigger("user"));
+        while e.records(RecordType::Request).len() == asked {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        let start = Instant::now();
+        e.run(Command::Disable { app: "user".into() });
+        assert!(user.join().unwrap().entry.error.unwrap().contains("停用"));
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            start.elapsed()
+        );
+        e.run(answer(&p, false));
+        busy.join().unwrap();
+    });
+    assert_eq!(runs_of(&e, "b", "request").len(), done);
+}
+
+#[test]
+fn waiting_for_another_app_has_its_own_limit() {
+    let e = Env::with(|o| o.limits.lock_time = Duration::from_millis(300));
+    e.enable(counter());
+    e.enable(asks("counter.add"));
+    let core = e.sys().core();
+    let held = core.locks.acquire("counter/main", core.new_chain()).ok();
+    let d = e.trigger("user");
+    let error = d.entry.error.unwrap();
+    assert!(error.contains("等应用“counter”做完手头的事"), "{error}");
+    assert!(d.failure.unwrap().reason.contains("一直在忙"));
+    drop(held);
+    assert_eq!(e.trigger("user").entry.error, None);
+}
+
 // ---------- 退出和中断 ----------
 
 #[test]

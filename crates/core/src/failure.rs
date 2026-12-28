@@ -64,6 +64,8 @@ fn other(reason: impl Into<String>, advice: impl Into<String>, go: Option<Place>
 pub(crate) const ASKER: &str = "请求它的应用 ";
 /// 请求已经允许、还没做完时又收紧了：给应用的错误信息里这样写。
 pub(crate) const WITHDRAWN: &str = "做到一半时不再允许";
+/// 系统退出时，没有做完的说的原因。
+pub(crate) const CLOSING: &str = "系统正在退出";
 const AGAIN: &str = "过一会儿再运行一次。";
 const OURS: &str = "再运行一次；还是这样，就是 wishledger 自己的问题，改应用没有用。";
 
@@ -239,6 +241,9 @@ impl Core {
                 None,
             ));
         }
+        if error == CLOSING {
+            return Ok(other("运行到一半时系统退出了。", "再运行一次就行。", None));
+        }
         if o.status == OperationStatus::Denied {
             return Ok(denied(what, o, error));
         }
@@ -255,6 +260,11 @@ impl Core {
                         "它请求的另一个应用没有做成。",
                         "要看的是那个应用的那次运行，改这个应用没有用。",
                         Some(Place::Run(run)),
+                    ),
+                    None if o.code == Some(ErrorCode::Timeout) => other(
+                        "它请求的另一个应用一直在忙，没有等到。",
+                        "先看看那个应用在做什么，是不是在等你批准；做完了再运行一次。",
+                        None,
                     ),
                     None => other(
                         "它要请求的能力，现在没有启用中的应用提供。",
