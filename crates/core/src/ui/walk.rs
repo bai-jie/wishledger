@@ -53,9 +53,9 @@ pub(crate) struct Walker<'a> {
     pub stop: Stop<'a>,
 }
 
-/// 模拟的数据和时间。
+/// 模拟的数据、时间和随机数。
 #[derive(Clone)]
-struct World {
+pub(crate) struct World {
     data: Memory,
     now: DateTime<FixedOffset>,
     /// 取过几次随机数
@@ -63,13 +63,94 @@ struct World {
 }
 
 impl World {
-    fn new(e: Option<&Example>) -> Self {
+    pub fn new(e: Option<&Example>) -> Self {
         let now = e.and_then(|e| e.now.as_deref()).unwrap_or(NOW);
         Self {
             data: Memory::new(e.map(|e| e.data.clone()).unwrap_or_default()),
             now: DateTime::parse_from_rfc3339(now).expect("核对过格式"),
             random: 0,
         }
+    }
+
+    /// 不写 `steps` 的例子。列出了读数据、看时间的回复的，没有列的也照着来，免得前后不一。
+    pub fn of_requests(e: &Example) -> Self {
+        let mut w = Self::new(Some(e));
+        let mut known = |key: &Value, value: &Value| {
+            if let Some(key) = key.as_str()
+                && w.data.get(key).is_null()
+            {
+                // 太大的本来就存不下
+                let _ = w.data.set(key, value.clone());
+            }
+        };
+        for r in e.requests.iter() {
+            let Reply::Ok(v) = &r.reply else { continue };
+            match r.capability.as_str() {
+                "state.get" => known(&r.args["key"], &v["value"]),
+                "state.list" => {
+                    for i in v["items"].as_array().into_iter().flatten() {
+                        known(&i["key"], &i["value"]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let told = (e.requests.iter()).find_map(|r| match &r.reply {
+            Reply::Ok(v) if r.capability == "time.now" => {
+                DateTime::parse_from_rfc3339(v["iso"].as_str()?).ok()
+            }
+            _ => None,
+        });
+        if let (None, Some(t)) = (&e.now, told) {
+            w.now = t;
+        }
+        w
+    }
+
+    /// 保存数据，只改内存里的。
+    pub fn set(&mut self, args: &Value) -> RequestResult {
+        let key = args["key"].as_str().unwrap_or_default();
+        self.data.set(key, args["value"].clone())?;
+        Ok(json!({}))
+    }
+
+    /// 读数据、看时间、取随机数的回复；别的能力为空。
+    pub fn read(&mut self, capability: &str, args: &Value) -> Option<RequestResult> {
+        if !READS.contains(&capability) && capability != "random.bytes" {
+            return None;
+        }
+        if let Err(e) = capability::check_request(capability, args) {
+            return Some(Err(e));
+        }
+        Some(Ok(match capability {
+            "state.get" => {
+                json!({"value": self.data.get(args["key"].as_str().unwrap_or_default())})
+            }
+            "state.list" => {
+                let page = capability::parse(args).and_then(|a| self.data.list(&a));
+                return Some(page.map(|p| to_value(&p)));
+            }
+            "time.now" => {
+                let mut t = time::reply(&self.now);
+                // 和例子里 `now` 的写法一样，不带 .000，免得照它写的文字对不上
+                t.iso = self.now.to_rfc3339();
+                to_value(&t)
+            }
+            "random.bytes" => {
+                let n = args["length"].as_u64().unwrap_or_default();
+                // 每次不同，但每回跑例子都一样
+                self.random += 1;
+                let x = self
+                    .random
+                    .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    .to_le_bytes();
+                let bytes: Vec<u8> = (0..n as usize)
+                    .map(|i| x[i % 8].wrapping_add((i / 8) as u8))
+                    .collect();
+                json!({"bytes": bytes})
+            }
+            _ => return None,
+        }))
     }
 }
 
@@ -104,37 +185,20 @@ impl Stage<'_> {
             let m = format!("没有得到允许：{capability}（清单里没有写权限 state）");
             return Err(RequestError::new(ErrorCode::Denied, m));
         }
-        let key = || args["key"].as_str().unwrap_or_default();
-        Ok(match capability {
-            "state.get" => json!({"value": w.data.get(key())}),
-            "state.list" => to_value(&w.data.list(&capability::parse(&args)?)?),
-            "state.set" => {
-                w.data.set(key(), args["value"].clone())?;
-                json!({})
-            }
-            "time.now" => to_value(&time::reply(&w.now)),
-            "random.bytes" => {
-                let n = args["length"].as_u64().unwrap_or_default();
-                // 每次不同，但每回跑例子都一样
-                w.random += 1;
-                let x = w.random.wrapping_mul(0x9E37_79B9_7F4A_7C15).to_le_bytes();
-                let bytes: Vec<u8> = (0..n as usize)
-                    .map(|i| x[i % 8].wrapping_add((i / 8) as u8))
-                    .collect();
-                json!({"bytes": bytes})
-            }
-            _ => {
-                let mut left = self.left.lock().unwrap();
-                let found =
-                    (left.iter()).position(|r| r.capability == capability && r.args == args);
-                if let Some(i) = found {
-                    return left.remove(i).reply.into_result();
-                }
-                let p = format!("多出的请求：{capability} {args}");
-                self.problem(p.clone());
-                return Err(RequestError::new(ErrorCode::Unavailable, p));
-            }
-        })
+        if capability == "state.set" {
+            return w.set(&args);
+        }
+        if let Some(r) = w.read(capability, &args) {
+            return r;
+        }
+        let mut left = self.left.lock().unwrap();
+        let found = (left.iter()).position(|r| r.capability == capability && r.args == args);
+        if let Some(i) = found {
+            return left.remove(i).reply.into_result();
+        }
+        let p = format!("多出的请求：{capability} {args}");
+        self.problem(p.clone());
+        Err(RequestError::new(ErrorCode::Unavailable, p))
     }
 
     fn too_many_requests(&self) -> String {
@@ -328,11 +392,12 @@ impl Walker<'_> {
             }
             if problems.is_empty() {
                 let text = view.text();
-                let found = |want: &str| text.contains(want);
-                for t in s.shows.iter().filter(|t| !found(t)) {
+                for t in s.shows.iter().filter(|t| !text.contains(*t)) {
                     problems.push(format!("界面上应当有“{t}”，但没有"));
                 }
-                for t in s.hides.iter().filter(|t| found(t)) {
+                // 如记账时可选的类别：没有这一类的账，它也在下拉框里
+                let shown = view.text_without_options();
+                for t in s.hides.iter().filter(|t| shown.contains(*t)) {
                     problems.push(format!("界面上不应当有“{t}”，但还有"));
                 }
                 if !problems.is_empty() {

@@ -4,26 +4,8 @@
     "settings": {
       "folder": "~/笔记"
     },
+    "now": "2026-09-21T22:13:20+08:00",
     "requests": [
-      {
-        "capability": "time.now",
-        "args": {},
-        "reply": {
-          "ok": {
-            "unix_ms": 1790000000000,
-            "iso": "2026-09-21T22:13:20+08:00",
-            "local": {
-              "year": 2026,
-              "month": 9,
-              "day": 21,
-              "hour": 22,
-              "minute": 13,
-              "second": 20,
-              "weekday": 1
-            }
-          }
-        }
-      },
       {
         "capability": "fs.list",
         "args": {
@@ -85,17 +67,6 @@
             ],
             "skipped": 0,
             "hidden": 0
-          }
-        }
-      },
-      {
-        "capability": "state.get",
-        "args": {
-          "key": "last"
-        },
-        "reply": {
-          "ok": {
-            "value": null
           }
         }
       },
@@ -185,26 +156,20 @@
     "settings": {
       "folder": "~/笔记"
     },
-    "requests": [
-      {
-        "capability": "time.now",
-        "args": {},
-        "reply": {
-          "ok": {
-            "unix_ms": 1790000000000,
-            "iso": "2026-09-21T22:13:20+08:00",
-            "local": {
-              "year": 2026,
-              "month": 9,
-              "day": 21,
-              "hour": 22,
-              "minute": 13,
-              "second": 20,
-              "weekday": 1
-            }
-          }
+    "now": "2026-09-21T22:13:20+08:00",
+    "data": {
+      "last": [
+        {
+          "path": "~/笔记/周会.md",
+          "modified": 1789996400000
+        },
+        {
+          "path": "~/笔记/家里/装修.txt",
+          "modified": 1789992800000
         }
-      },
+      ]
+    },
+    "requests": [
       {
         "capability": "fs.list",
         "args": {
@@ -268,26 +233,6 @@
             "hidden": 0
           }
         }
-      },
-      {
-        "capability": "state.get",
-        "args": {
-          "key": "last"
-        },
-        "reply": {
-          "ok": {
-            "value": [
-              {
-                "path": "~/笔记/周会.md",
-                "modified": 1789996400000
-              },
-              {
-                "path": "~/笔记/家里/装修.txt",
-                "modified": 1789992800000
-              }
-            ]
-          }
-        }
       }
     ]
   },
@@ -296,26 +241,8 @@
     "settings": {
       "folder": "~/笔记"
     },
+    "now": "2026-09-21T22:13:20+08:00",
     "requests": [
-      {
-        "capability": "time.now",
-        "args": {},
-        "reply": {
-          "ok": {
-            "unix_ms": 1790000000000,
-            "iso": "2026-09-21T22:13:20+08:00",
-            "local": {
-              "year": 2026,
-              "month": 9,
-              "day": 21,
-              "hour": 22,
-              "minute": 13,
-              "second": 20,
-              "weekday": 1
-            }
-          }
-        }
-      },
       {
         "capability": "fs.list",
         "args": {
@@ -344,26 +271,8 @@
       "folder": "~/笔记"
     },
     "fails_with": "1 篇笔记都读不了",
+    "now": "2026-09-21T22:13:20+08:00",
     "requests": [
-      {
-        "capability": "time.now",
-        "args": {},
-        "reply": {
-          "ok": {
-            "unix_ms": 1790000000000,
-            "iso": "2026-09-21T22:13:20+08:00",
-            "local": {
-              "year": 2026,
-              "month": 9,
-              "day": 21,
-              "hour": 22,
-              "minute": 13,
-              "second": 20,
-              "weekday": 1
-            }
-          }
-        }
-      },
       {
         "capability": "fs.list",
         "args": {
@@ -381,17 +290,6 @@
             ],
             "skipped": 0,
             "hidden": 0
-          }
-        }
-      },
-      {
-        "capability": "state.get",
-        "args": {
-          "key": "last"
-        },
-        "reply": {
-          "ok": {
-            "value": null
           }
         }
       },

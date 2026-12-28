@@ -627,6 +627,26 @@ fn type_errors_and_lost_promises_are_found() {
 }
 
 /// 用 `interface` 声明的数据不能存进 `state`，报错要说改成 `type`；别的错误不能乱说。
+/// 分页取数据时常这样写，原文看不出怎么改；照说明写上类型就能通过。
+#[test]
+fn types_that_depend_on_themselves_are_explained() {
+    let e = Env::with(|o| o.check_types = true);
+    let check = |kind: &str| {
+        let body = "let after: string | null = null;
+for (;;) {
+  const r = after ? await state.list({ prefix: 'a/', after }) : await state.list({ prefix: 'a/' });
+  if (!r.next) break;
+  after = r.next;
+}";
+        let body = body.replace("const r", &format!("const r{kind}"));
+        problems(&e, json!({"state": true}), &body).0.join("\n")
+    };
+    let found = check("");
+    let want = "Awaited<ReturnType<typeof state.list>>";
+    assert!(found.contains("TS7022") && found.contains(want), "{found}");
+    assert_eq!(check(&format!(": {want}")), "");
+}
+
 #[test]
 fn interfaces_kept_in_state_are_explained() {
     let e = Env::with(|o| o.check_types = true);
