@@ -288,6 +288,62 @@ fn uninstall_asks_first() {
     assert!(e.ok(&["apps", "--uninstalled"]).contains("没有卸载过应用"));
 }
 
+/// 导出、卸载、装回来：设置和数据都在，密钥、权限要重新来。看数据和删几条也都能在终端里做。
+#[test]
+fn an_exported_app_can_be_installed_again() {
+    let e = Env::new();
+    let dir = e.path("counter");
+    fs::create_dir(&dir).unwrap();
+    let manifest = r#"{"id": "counter", "version": 2, "name": "数数",
+        "settings": {"step": {"title": "一次加几", "default": "1"}},
+        "triggers": [{"event": "manual", "actor": "main"}], "permissions": {"state": true}}"#;
+    fs::write(dir.join("manifest.json"), manifest).unwrap();
+    let code = "export default async function main(message: Message, context: Context) {
+        const n = Number((await state.get({ key: 'n' })).value ?? 0) + Number(context.settings.step);
+        await state.set({ key: 'n', value: n }); await state.set({ key: '备注', value: '一\\n二' });
+        return `数到 ${n}`; }";
+    fs::write(dir.join("main.ts"), code).unwrap();
+    let enable = || {
+        e.ok(&["permissions", "counter", "--confirm"]);
+        let plan = e.json(&["preview", "counter"]);
+        e.ok(&["confirm", &plan["id"].to_string()]);
+        plan
+    };
+    e.ok(&["install", dir.to_str().unwrap()]);
+    e.ok(&["settings", "counter", "step=5"]);
+    enable();
+    let text = e.ok(&["data", "list", "counter"]);
+    assert!(text.contains("2 条数据") && text.contains("备注"), "{text}");
+    let text = e.ok(&["data", "show", "counter", "备注"]);
+    assert!(text.contains("| 一") && text.contains("| 二"), "{text}");
+
+    let file = e.path("数数.json");
+    let file = file.to_str().unwrap();
+    let text = e.ok(&["export-app", "counter", file]);
+    assert!(text.contains("2 条数据") && text.contains("隐私"), "{text}");
+    assert!(e.err(&["export-app", "counter", file]).contains("不能新建"));
+    let saved = fs::read_to_string(file).unwrap();
+    assert!(saved.contains("\n    \"n\": 5"), "{saved}");
+    assert!(e.err(&["install", file]).contains("已经装着"));
+    e.ok(&["uninstall", "counter", "--yes"]);
+
+    let text = e.ok(&["install", file]);
+    assert!(text.contains("2 条数据") && text.contains("启用时才放回"), "{text}");
+    // 不要其中一条
+    let o = e.output(&["data", "remove", "counter", "备注"]);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("还没有删除"));
+    e.ok(&["data", "remove", "counter", "备注", "--yes"]);
+    assert_eq!(e.json(&["data", "list", "counter"])["all"]["items"], 1);
+    let plan = enable();
+    assert_eq!(plan["app_says"], "数到 10");
+    assert!(e.ok(&["timeline"]).contains("放回了应用文件里的 1 条数据"));
+    assert!(e.ok(&["trigger", "counter"]).contains("数到 15"));
+
+    fs::write(e.path("bad.json"), &saved[..saved.len() / 2]).unwrap();
+    let bad = e.path("bad.json");
+    assert!(e.err(&["install", bad.to_str().unwrap()]).contains("不完整"));
+}
+
 #[test]
 fn killed_server_does_not_block_later_commands() {
     let e = Env::new();

@@ -1752,6 +1752,30 @@ fn nothing_is_left_after_uninstalling_with_the_contents() {
     for a in e.sys().core().apps().unwrap() {
         super::uninstall::uninstall(e, &a.app, true);
     }
+    // 装应用文件带来的，启用过和没有启用就放弃的，都一样
+    for enabled in [true, false] {
+        let mut m = json!({"id": "ff", "version": 1, "name": "ff", "ui": {"actor": "main"}});
+        m["permissions"] = json!({"state": true});
+        m["settings"] = json!({"s": {"title": "设置"}});
+        let file = json!({"wishledger_app": 1, "exported_at": "2026-01-01T00:00:00Z",
+            "about": [mark("file-about")], "manifest": m, "code": {"main": [view]},
+            "settings": {"s": mark("file-setting")},
+            "data": {mark("file-key"): big("file-data"), mark("file-removed"): mark("file-value")}});
+        e.run(Command::ImportApp { file });
+        let left = w.left();
+        assert!(left.contains_key("file-data") && !left.contains_key("file-about"));
+        if enabled {
+            e.finish_pending("ff");
+        }
+        let c = Command::RemoveAppData {
+            app: "ff".into(),
+            keys: vec![mark("file-removed")],
+        };
+        e.run(c);
+        let left = w.left();
+        assert!(!left.contains_key("file-removed") && !left.contains_key("file-value"));
+        super::uninstall::uninstall(e, "ff", true);
+    }
     // agent 会话不是应用的，卸载不管
     w.e.delete(ContentScope::Many {
         app: Some("agent".into()),

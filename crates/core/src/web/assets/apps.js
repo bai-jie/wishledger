@@ -6,6 +6,7 @@ import {
 } from "/dom.js";
 import { recordInput } from "/contents.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
+import { arrival, importing } from "/saved.js";
 import { leaving, missing } from "/uninstall.js";
 import { ARM_MS } from "/approvals.js";
 import { still } from "/view.js";
@@ -17,6 +18,8 @@ const opening = (app) => `#/open/${encodeURIComponent(app)}`;
 
 export async function list(root, { shared, reload }) {
   let seen;
+  // 选好的文件，重画之后还在
+  const file = importing();
   async function draw() {
     const [apps, problems] = [await run("apps"), await run("problems")];
     const now = JSON.stringify([apps, problems]);
@@ -45,7 +48,7 @@ export async function list(root, { shared, reload }) {
         h("p", { class: "hint" }, "安装后不会马上运行：先给你看权限和它打算做什么，你同意才启用。"),
         h("ul", { class: "rows" }, samples.map((s) => h("li", {}, h("div", { class: "app-row" },
           h("div", { class: "app-main" }, h("strong", {}, s.name), h("p", {}, s.description)),
-          action("安装", () => thenGo(() => installSample(s.id), () => link(s.id)), { "aria-label": `安装${s.name}` }, "正在检查代码、跑例子，要几秒…")))))));
+          action("安装", () => thenGo(() => installSample(s.id), () => link(s.id)), { "aria-label": `安装${s.name}` }, "正在检查代码、跑例子，要几秒…")))))), file);
   }
   const row = (a) => h("div", { class: "app-row" },
     h("div", { class: "app-main" },
@@ -96,7 +99,8 @@ export async function one(root, { id }) {
     // 正在填设置或等结果时不重画
     const busy = () => root.querySelector("button:disabled:not([data-arming]), form[data-changed]");
     if (force !== true && busy()) return;
-    const data = info.active && await run("app_data", { app: id });
+    const data = await run("app_data", { app: id });
+    info.arrival = () => arrival(info, data);
     const now = JSON.stringify([info, data]);
     if (force !== true && (now === seen || busy())) return;
     seen = now;
@@ -139,7 +143,7 @@ export async function one(root, { id }) {
       versionList(info, versions, redraw),
       info.pending && h("p", {}, "看不懂代码？", h("a", { href: explain(id) }, "让模型用大白话解释它")),
       source(info),
-      data && leaving(info, data, () => forget(id), redraw));
+      info.active && leaving(info, data, () => forget(id), redraw));
   }
   await draw(true);
   return { changed: () => draw(), title: "应用", stop: () => { results.delete(id); outdated.delete(id); } };
@@ -334,6 +338,7 @@ function pending(info, names, now, body, broken, redraw) {
     order.length > 1 && h("ol", { class: "stepper" }, order.map((s, i) => h("li", {
       class: i < done ? "done" : i === done ? "now" : undefined, "aria-current": i === done ? "step" : undefined,
     }, names[s]))),
+    info.arrival(),
     body,
     h("p", { class: "discard" }, !broken && ["不是你想要的？", h("a", { href: `#/wish?app=${encodeURIComponent(info.app)}` }, "让模型接着改"), "，或 "],
       action("放弃这个版本", discard, { class: "link" })));

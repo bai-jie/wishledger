@@ -238,6 +238,13 @@ export async function thenGo(f, where) {
   if (location.hash === at) location.hash = to;
 }
 
+/** 让浏览器存成文件。 */
+export function download(name, parts, type) {
+  const url = URL.createObjectURL(new Blob(parts, { type }));
+  h("a", { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 let timer;
 /** 页面底部的简短提示。 */
 export function toast(text) {

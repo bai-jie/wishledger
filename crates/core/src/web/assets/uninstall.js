@@ -2,6 +2,7 @@
 
 import { run } from "/api.js";
 import { action, confirm, empty, fill, h, list as ul, named, thenGo, toast, u } from "/dom.js";
+import { dataPage, exporting } from "/saved.js";
 import { size } from "/contents.js";
 import { time } from "/words.js";
 
@@ -18,12 +19,12 @@ export async function missing(root, id) {
   fill(root, h("a", { class: "back", href: "#/apps" }, "我的应用"), was
     ? empty(["应用 ", named(was.name, id), " 已经卸载"],
       h("p", {}, time(was.time), " 卸载的。做过的事还在时间线里，移动过的文件也仍能在那里撤销。"),
-      h("p", {}, "再装它就是一个新应用：设置、权限和数据都从头来，只有最近 24 小时的用量（写进记录的、问模型的）接着算。"),
+      h("p", {}, "再装它就是一个新应用：设置、权限和数据都从头来（装导出的应用文件会带上设置和数据），只有最近 24 小时的用量（写进记录的、问模型的）接着算。"),
       h("div", { class: "buttons" }, h("a", { class: "button", href: timeline(id) }, "它做过什么")))
     : empty("没有这个应用", h("p", {}, "可能还没安装。")));
 }
 
-const amount = (d) => `${d.items} 条数据，约 ${size(d.bytes)}`;
+export const amount = (d) => `${d.items} 条数据，约 ${size(d.bytes)}`;
 
 const needed = (n) => [named(n.name, n.app), "：", [
   n.capabilities.length > 0 && ["会请求它的 ", u(n.capabilities.join("、"))],
@@ -49,6 +50,7 @@ async function uninstall(info, forget, doing) {
   const app = info.app;
   const c = await run("check_uninstall", { app });
   const contents = h("input", { type: "checkbox", name: "with-contents" });
+  const file = exporting(app);
   const yes = await confirm({
     title: `卸载“${c.name}”？`,
     body: [
@@ -60,7 +62,8 @@ async function uninstall(info, forget, doing) {
         h("p", { class: "hint" }, "做事时的参数、回复、日志、许愿时说过的话，也包括它保存过的数据。只留下什么时候做了哪种事。",
           c.contents.undoable > 0 && h("strong", {}, `有 ${c.contents.undoable} 项操作现在还能撤销，删了就不能了。`),
           c.contents.skipped_total > 0 && `有 ${c.contents.skipped_total} 处现在不能删，会留着。`)),
-      h("p", {}, h("strong", {}, "不能恢复。"), "只是暂时不用的话，停用就行。"),
+      h("p", {}, h("strong", {}, "不能恢复。"), "只是暂时不用的话，停用就行；以后可能还要的话，先导出，就能装回来。"),
+      h("div", { class: "buttons" }, file.button), file.said,
     ],
     ok: "卸载", danger: true,
   });
@@ -74,7 +77,7 @@ async function uninstall(info, forget, doing) {
   }, () => "#/apps");
 }
 
-async function clear(info, forget, redraw) {
+export async function clear(info, forget, redraw) {
   const app = info.app;
   const d = await run("app_data", { app });
   if (d.items > 0) {
@@ -99,12 +102,13 @@ async function clear(info, forget, redraw) {
 /** 应用页最下面。`data`：它保存的数据有多少。 */
 export function leaving(info, data, forget, redraw) {
   const doing = h("span", {});
+  const file = exporting(info.app);
   return h("section", { class: "leaving", "aria-labelledby": "leaving" }, h("h2", { id: "leaving" }, "数据和卸载"),
-    h("p", {}, data.items > 0 ? `它保存了 ${amount(data)}。` : "它没有保存数据。"),
-    h("div", { class: "buttons" },
+    h("p", {}, data.items > 0 ? [`它保存了 ${amount(data)}。`, h("a", { href: dataPage(info.app) }, "看看有哪些")] : "它没有保存数据。"),
+    h("div", { class: "buttons" }, file.button,
       data.items > 0 && action("清除它保存的数据…", () => clear(info, forget, redraw), { class: "danger-outline" }, ""),
       action("卸载…", () => {
         fill(doing, "正在看会删掉什么…");
         return uninstall(info, forget, doing);
-      }, { class: "danger-outline" }, doing)));
+      }, { class: "danger-outline" }, doing)), file.said);
 }

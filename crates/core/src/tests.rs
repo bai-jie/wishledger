@@ -27,6 +27,8 @@ use crate::{
     timeline::{EntryKind, Flag, OperationStatus, RunDetail},
 };
 
+/// 导出应用、装应用文件，看和删它保存的数据。
+mod app_file;
 /// 记录发给模型的内容、内容保留多久、删除内容。
 mod contents;
 /// 删除内容之后，哪里都找不到原文。

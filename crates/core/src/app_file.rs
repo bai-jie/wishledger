@@ -106,7 +106,7 @@ impl AppFile {
         }
     }
 
-    /// 写进文件的样子：前面缩进好，数据一条一行。网页里的写法在 `data.js`。
+    /// 写进文件的样子：前面缩进好，数据一条一行。网页里的写法在 `saved.js`。
     pub fn to_text(&self) -> String {
         let mut head = to_value(self);
         head.as_object_mut().map(|o| o.shift_remove("data"));
