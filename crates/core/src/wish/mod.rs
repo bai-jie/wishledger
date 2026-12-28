@@ -32,6 +32,7 @@ use crate::{
     manifest::{Example, Manifest, Package, PermissionSpec, ScopeItem},
     model_call::Question,
     models::{Chosen, Cost, Model, USD, WISH, add_cost},
+    news::SYSTEM,
     sandbox::Stop,
     system::Checked,
     text::clip,
@@ -153,6 +154,9 @@ pub struct Wish {
     pub updated: i64,
     /// 说过的话、检查结果等内容已由用户删除
     pub erased: bool,
+    /// 它修改或做出来的应用后来卸载了；现在就算有同名的，也不是那一个
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uninstalled: bool,
 }
 
 impl Wish {
@@ -368,7 +372,8 @@ impl Core {
         self.store.tx(|tx| {
             tx.query_row(
                 "SELECT id FROM wishes WHERE json_extract(body, '$.result.app') = ?1
-                   AND json_extract(body, '$.result.version') = ?2",
+                   AND json_extract(body, '$.result.version') = ?2
+                   AND json_extract(body, '$.uninstalled') IS NULL",
                 params![app, version],
                 |r| r.get(0),
             )
@@ -399,6 +404,8 @@ impl Core {
     }
 
     pub fn start_wish(&self, id: i64, text: String, app: Option<String>) -> CommandResult<Wish> {
+        // 从看应用在不在，到存下这次许愿，中间不能卸载它
+        let mut running = self.wishes.0.lock().unwrap();
         let base = match app {
             None => None,
             Some(app) => {
@@ -410,7 +417,7 @@ impl Core {
         if text.trim().is_empty() {
             return Err(invalid("要写明想要什么"));
         }
-        self.go_on(&mut self.wishes.0.lock().unwrap(), w, text)
+        self.go_on(&mut running, w, text)
     }
 
     fn new_wish(&self, id: i64, base: Option<WishBase>) -> Wish {
@@ -429,6 +436,7 @@ impl Core {
             started: now,
             updated: now,
             erased: false,
+            uninstalled: false,
         }
     }
 
@@ -436,6 +444,12 @@ impl Core {
         // 拿着锁，两个答复不会都算数
         let mut running = self.wishes.0.lock().unwrap();
         let w = self.wish(id)?;
+        if w.uninstalled {
+            return Err(not_ready("那个应用已经卸载，接不下去了，请重新许愿"));
+        }
+        if let Some(b) = &w.base {
+            self.known(&b.app)?;
+        }
         if w.erased {
             return Err(not_ready("它的内容已由你删除，接不下去了，请重新许愿"));
         }
@@ -550,7 +564,8 @@ impl Core {
             };
             let said = w.messages.last().map(|m| format!("模型说：{}", m.text));
             let body = w.error.clone().or(said).unwrap_or_default();
-            c.notify("wishledger", title, &clip(&body, 200));
+            let page = format!("wish/{}", w.id);
+            c.notify(SYSTEM, title, &clip(&body, 200), &page);
         });
         Ok(started)
     }

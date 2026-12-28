@@ -1,4 +1,4 @@
-// 外壳：登录、导航、每两秒问一次状态、按网址显示页面。
+// 导航：登录、每两秒问一次状态、按网址显示页面。
 
 import { login, run, status } from "/api.js";
 import { button, empty, fill, h, message } from "/dom.js";
@@ -88,6 +88,8 @@ async function show(focus = true) {
   } catch (e) {
     if (current !== here) return;
     if (e.code === "logged-out") return loggedOut();
+    // 应用不在了：应用页会说明
+    if (e.code === "not_found" && ["open", "explain"].includes(name)) return location.replace(`#/app/${encodeURIComponent(id)}`);
     fill(main, h("div", { class: "page" }, empty("这一页没有打开",
       h("p", {}, message(e)), button("再试一次", () => show()))));
   } finally {
@@ -95,13 +97,15 @@ async function show(focus = true) {
   }
   if (focus) {
     window.scrollTo(0, 0);
-    main.focus({ preventScroll: true });
+    if (!here.focus?.()) main.focus({ preventScroll: true });
   }
 }
 
 let ended = false;
 /** 有变化而页面还没有跟着重画（取数据出错了）：下次再试。 */
 let behind = false;
+/** 数过等你回答的许愿了。 */
+let counted = false;
 function loggedOut() {
   ended = true;
   current.stop?.();
@@ -111,7 +115,8 @@ function loggedOut() {
   document.getElementById("offline")?.remove();
   fill(main, h("div", { class: "page" }, empty("请重新打开界面",
     h("p", {}, "为了安全，每次启动常驻进程后都要重新打开一次；链接也只能用一次。"),
-    h("p", {}, "在终端里运行："), h("pre", { class: "command" }, "wishledger ui"))));
+    h("p", {}, "在终端里运行："), h("pre", { class: "command" }, "wishledger ui"),
+    h("p", {}, "桌面版会自动重新打开；没有的话，点一下托盘里的图标。"))));
 }
 
 function online(yes) {
@@ -123,7 +128,7 @@ function online(yes) {
   if (!yes) {
     document.body.append(h("div", { id: "offline", role: "alert" },
       h("strong", {}, "连不上常驻进程。"),
-      " 现在看到的可能已经过时。它如果停了，请在终端里运行 wishledger ui 重新打开；暂时断开会自动恢复。"));
+      " 现在看到的可能已经过时。它如果停了，请在终端里运行 wishledger ui 重新打开（桌面版不用）；暂时断开会自动恢复。"));
   }
   // 刚断开时多半取不到数据；恢复后 poll 会再来一次
   Promise.resolve(current.changed?.(shared)).catch((e) => e.code || console.error(e));
@@ -133,18 +138,18 @@ async function poll() {
   if (ended) return;
   try {
     const s = await status();
-    const first = shared.last_record === 0;
     const news = s.last_record !== shared.last_record || !shared.online;
     const asked = JSON.stringify(s.approvals.map((a) => a.digest));
     const other = asked !== JSON.stringify(shared.approvals.map((a) => a.digest));
     Object.assign(shared, s);
+    behind ||= news || other;
     online(true);
-    if (news) {
+    if (news || !counted) {
       const w = await run("wishes", { limit: 10 });
-      wishes = w.filter((x) => x.status === "question").length;
+      wishes = w.filter((x) => x.status === "question" && !x.uninstalled).length;
     }
-    if (news || other) drawNav();
-    behind ||= (news && !first) || other;
+    if (news || other || !counted) drawNav();
+    counted = true;
     if (behind) {
       await current.changed?.(shared);
       behind = false;
@@ -158,10 +163,12 @@ async function poll() {
 }
 
 async function start() {
+  let ready = false;
   window.addEventListener("hashchange", () => {
     // 又用新的链接打开了同一个标签页
     if (location.hash.startsWith("#code=")) location.reload();
-    else if (!ended) show();
+    // 还没登录完时只换了网址，登录完就显示那一页
+    else if (ready && !ended) show();
   });
   try {
     await login();
@@ -170,8 +177,8 @@ async function start() {
     if (e.code === "logged-out") return loggedOut();
     online(false);
   }
+  ready = true;
   await show();
-  shared.last_record = 0;
   poll();
 }
 

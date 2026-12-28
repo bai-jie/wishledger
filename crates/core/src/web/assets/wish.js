@@ -17,6 +17,9 @@ const statuses = {
   installed: ["做好了", "on"],
 };
 
+/** 应用卸载后接不下去了，不再说在等你回答。 */
+const states = (w) => [w.uninstalled && tag(["应用已卸载", "off"]), !(w.uninstalled && w.status === "question") && [" ", tag(statuses[w.status])]];
+
 export const show = (root, page) => (page.id ? one(root, page) : start(root, page));
 
 /**
@@ -90,7 +93,7 @@ async function start(root, { query }) {
       : h("ul", { class: "rows wishes" }, wishes.map((w) => h("li", {}, h("a", { href: `#/wish/${w.id}` },
         time(w.started),
         h("span", { class: "wish-text" }, w.erased ? ERASED : u((w.messages[0]?.text ?? "").slice(0, 100))),
-        tag(statuses[w.status]))))));
+        h("span", { class: "entry-tags" }, states(w)))))));
   }
   await draw();
   fill(root, h("h1", {}, "许愿"), notice.no_model ? empty("先设置一个模型",
@@ -144,14 +147,18 @@ async function one(root, { id }) {
       unfollow?.();
       unfollow = undefined;
     }
-    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased]);
+    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled]);
     if (drawn === seen) return;
     seen = drawn;
-    const review = w.result && (await run("permissions", { app: w.result.app }).catch(() => null));
-    const made = w.result && (await run("apps")).find((a) => a.app === w.result.app);
+    // 现在装着同名的，也不是它做的那个
+    const here = w.result && !w.uninstalled;
+    const review = here && (await run("permissions", { app: w.result.app }).catch(() => null));
+    const made = here && (await run("apps")).find((a) => a.app === w.result.app);
     fill(root, h("a", { class: "back", href: "#/wish" }, "许愿"),
-      h("h1", {}, w.base ? ["修改 ", u(w.base.app)] : "做一个新应用", " ", tag(statuses[w.status])),
+      h("h1", {}, w.base ? ["修改 ", u(w.base.app)] : "做一个新应用", " ", states(w)),
       fixOf(w),
+      w.uninstalled && h("p", { class: "erased" }, "这个应用后来卸载了", !["installed", "working"].includes(w.status) && "，接不下去了；还想要的话重新许愿", "。",
+        h("a", { href: `#/timeline?app=${encodeURIComponent((w.result ?? w.base).app)}` }, "看它做过什么")),
       w.erased && h("p", { class: "erased" }, `${ERASED}。时间、模型、花费和做出了哪个应用还在。`),
       h("ol", { class: "talk" }, w.messages.map((m) => h("li", {},
         h("span", { class: "who" }, m.by === "user" ? "你" : "模型"), inlineOrBlock(m.text)))),
@@ -165,7 +172,7 @@ async function one(root, { id }) {
       w.result && result(w, review, made),
       calls(w),
       w.status !== "working" && !w.erased && h("p", { class: "erase" }, action("删除这次许愿的内容…", async () => {
-        const also = w.result && "做出来的应用不受影响。";
+        const also = here && "做出来的应用不受影响。";
         if (await deleteContents({ wish }, "删除这次许愿的内容？", also)) await draw();
       }, { class: "link" }, "正在看有哪些内容…")));
   }
@@ -173,7 +180,7 @@ async function one(root, { id }) {
   function again(w) {
     const text = { question: ["你的回答", "回答"], failed: ["补充说明（可以不填）", "再试一次"],
       impossible: ["换个说法，或补充说明", "再试一次"], cancelled: ["补充说明（可以不填）", "接着做"] }[w.status];
-    if (!text || w.erased) return null;
+    if (!text || w.erased || w.uninstalled) return null;
     return h("form", { onsubmit: (e) => e.preventDefault() }, field(text[0], reply),
       h("div", { class: "buttons" }, action(text[1], async () => {
         if (!(await agree())) return;
@@ -206,15 +213,15 @@ function result(w, review, made) {
           : h("p", {}, "旧例子其实仍然通过。")),
         h("p", {}, "原来"), example(c.before),
         c.after && [h("p", {}, "现在"), example(c.after)]))),
-    !w.erased && changesFrom(w),
-    h("p", { class: "buttons" }, h("a", { class: "button primary", href: `#/app/${encodeURIComponent(r.app)}` },
+    !w.erased && !w.uninstalled && changesFrom(w),
+    !w.uninstalled && [h("p", { class: "buttons" }, h("a", { class: "button primary", href: `#/app/${encodeURIComponent(r.app)}` },
       current && review.one_step ? "去看权限和界面" : "去看权限和计划")),
     h("p", { class: "hint" }, "还没有启用。不是你想要的？",
-      h("a", { href: `#/wish?app=${encodeURIComponent(r.app)}` }, "让模型接着改")),
+      h("a", { href: `#/wish?app=${encodeURIComponent(r.app)}` }, "让模型接着改"))],
     !w.erased && h("h3", {}, "它在这些情况下试过"),
     ul(r.examples.map((e) => [u(e.name), e.problems.length ? "：不通过" : ""]), "plain"),
     current && h("p", {}, "看不懂代码？", h("a", { href: explain(r.app) }, "让模型用大白话解释它")),
-    source({ app: r.app }, r.version));
+    !w.uninstalled && source({ app: r.app }, r.version));
 }
 
 function calls(w) {

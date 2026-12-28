@@ -46,7 +46,7 @@ const tried = (fixes) => ul(fixes.map((f) => [h("a", { href: `#/wish/${f.wish}` 
 const kinds = ["run", "preview", "plan", "action"];
 
 /** 别的页面上提到一次失败的运行时，去看原因和修。没有失败（包括应用说填得不对）的没有。 */
-export const failedRun = (e) => e.error && !e.erased && kinds.includes(e.kind)
+export const failedRun = (e) => e.error && !e.erased && !e.uninstalled && kinds.includes(e.kind)
   && h("a", { href: link(e.run_id) }, "为什么失败，让模型修");
 
 /**
@@ -64,10 +64,10 @@ export function cannotDraw(app, why, again) {
 export function fixing(d) {
   const { entry: e, failure: f, fixes = [] } = d;
   if (e.erased || e.in_progress) return null;
-  const can = kinds.includes(e.kind);
+  const can = kinds.includes(e.kind) && !e.uninstalled;
   const failed = !!e.error;
   return [
-    f && h("div", { class: "why" }, h("strong", {}, title(failed, f)), why(f, e.app_id),
+    f && h("div", { class: "why" }, h("strong", {}, e.uninstalled ? "为什么没有做成" : title(failed, f)), why(f, e.app_id),
       can && failed && h("p", {}, f.code ? h("a", { class: "button", href: link(e.run_id) }, "让模型修")
         : h("a", { href: link(e.run_id) }, "还是想让模型改代码"))),
     !failed && can && h("p", {}, h("a", { href: link(e.run_id) }, "结果不对？告诉模型哪里不对")),
@@ -184,7 +184,7 @@ export async function one(root, { id }) {
 export function fixOf(w) {
   if (!w.fix) return null;
   return [h("p", {}, "在修 ", h("a", { href: runLink(w.fix.run) }, `运行 ${w.fix.run}`)),
-    w.status === "question" && !w.erased && h("p", { class: "hint" }, "如果它要看没有带上的内容，",
+    w.status === "question" && !w.erased && !w.uninstalled && h("p", { class: "hint" }, "如果它要看没有带上的内容，",
       h("a", { href: link(w.fix.run) }, "回到那次运行勾选"), "，重新开始；如果是别的问题，在下面回答。")];
 }
 

@@ -274,7 +274,9 @@ impl Core {
         let app = request.body["app_id"].as_str().unwrap_or_default();
         let on = self.records_input(Some(app))?;
         // 打开开关对以后的都有用，不管这次是没有记、清理了还是删除了
+        let gone = self.is_gone(app, id)?;
         let next = match on {
+            _ if gone => "那个应用已经卸载了",
             true => "记录开关开着：等它再运行一次，就能用新的那次来试",
             false => "在应用页打开“记录发给模型的完整内容”，等它再运行一次，就能用新的那次来试",
         };
@@ -300,10 +302,10 @@ impl Core {
                 )),
             }
         };
-        let gone =
+        let lost =
             request.erased() || !recorded || request.refs.keys().any(|k| k.starts_with("/args"));
         Ok(Asked {
-            turn_on: args.is_err() && reply.is_some() && sent && gone && !on,
+            turn_on: args.is_err() && reply.is_some() && sent && lost && !on && !gone,
             request,
             args,
             original,
@@ -372,7 +374,10 @@ impl Core {
     /// 那次提问的用途现在用哪套。
     fn uses_of(&self, request: &Record) -> CommandResult<Uses> {
         let b = &request.body;
-        let key = (b["app_id"].as_str().zip(b["args"]["use"].as_str()))
+        let app = b["app_id"].as_str().unwrap_or_default();
+        // 卸载后重新装的，不算是那个用途
+        let known = !self.is_gone(app, request.id)?;
+        let key = (known.then_some(app).zip(b["args"]["use"].as_str()))
             .map(|(app, what)| format!("app:{app}/{what}"));
         let x = (self.models_info()?.uses.into_iter()).find(|x| Some(&x.key) == key.as_ref());
         Ok(Uses {

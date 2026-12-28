@@ -106,7 +106,7 @@ fn js(body: &'static str) -> (&'static str, &'static [u8]) {
     ("text/javascript; charset=utf-8", body.as_bytes())
 }
 
-/// 前端资源，全部内嵌。以后的外壳用同一套，只要换掉 `api.js` 里发命令的办法。
+/// 前端资源，全部内嵌。
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     macro_rules! file {
         ($name:literal) => {
@@ -132,6 +132,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/rules.js" => js(file!("rules.js")),
         "/contents.js" => js(file!("contents.js")),
         "/trial.js" => js(file!("trial.js")),
+        "/uninstall.js" => js(file!("uninstall.js")),
         "/resources.js" => js(file!("resources.js")),
         "/settings.js" => js(file!("settings.js")),
         "/characters.js" => js(&CHARACTERS),
@@ -206,6 +207,11 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Folders { .. }
         | Enable { .. }
         | Disable { .. }
+        | CheckUninstall { .. }
+        | Uninstall { .. }
+        | UninstalledApps {}
+        | AppData { .. }
+        | ClearAppData { .. }
         | Trigger { .. }
         | AppView { .. }
         | AppAct { .. }

@@ -25,11 +25,15 @@ use crate::{
     capability::{self, FsRestoreReply, ManualEvent, to_value},
     checker, codegen,
     command::*,
-    core::{AppRow, Core, LoadedApp, Pending, SystemOptions, json_column, package_hash},
+    core::{
+        AppRow, Core, LoadedApp, Pending, SystemOptions, find_app, json_column, package_hash,
+        update_app,
+    },
     examples::{ExampleResult, Tried, run_examples},
     ledger::{DbResult, NewRecord, RecordType, append, field},
     manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
+    news::{Notice, Waiting},
     review::trigger_text,
     runs::{RunKind, RunStart, end_record},
     sandbox::{self, Stop},
@@ -38,6 +42,7 @@ use crate::{
     timeline::{Operation, OperationStatus, RunDetail},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
     ui::view::UiAction,
+    uninstall::{STATE_SET, is_cleared, is_gone},
     wish::fix::FixRequest,
 };
 
@@ -175,6 +180,19 @@ impl System {
         self.core.begin()
     }
 
+    pub(crate) fn listen(&self) -> std::sync::mpsc::Receiver<Notice> {
+        self.core.listeners.add()
+    }
+    pub(crate) fn waiting(&self) -> Vec<Waiting> {
+        self.core.waiting()
+    }
+    pub(crate) fn waiting_ids(&self) -> Vec<i64> {
+        self.core.waiting_ids()
+    }
+    pub(crate) fn is_closing(&self) -> bool {
+        self.core.is_closing()
+    }
+
     /// 准备退出：不再接受命令，待批准的请求作废，agent 会话中止，再等其他运行和命令结束。
     pub fn shut_down(&self) {
         self.core.close();
@@ -247,7 +265,7 @@ impl System {
                 Response::Executed(c.agree_and_enable(&app, &seen, parent)?)
             }
             Command::DiscardPending { app, version } => {
-                c.discard(&app, version)?;
+                c.discard(&app, version, parent)?;
                 Response::Done
             }
             Command::Settings { app } => Response::Settings(c.settings(&app)?),
@@ -269,6 +287,22 @@ impl System {
                 })?;
                 Response::App(c.app_info(c.known(&app)?)?)
             }
+            Command::CheckUninstall { app } => {
+                Response::UninstallCheck(Box::new(c.check_uninstall(&app)?))
+            }
+            Command::Uninstall {
+                app,
+                digest,
+                contents,
+            } => Response::Uninstalled {
+                contents: c.uninstall(&app, &digest, contents, parent)?,
+            },
+            Command::UninstalledApps {} => Response::UninstalledApps(c.uninstalled_apps()?),
+            Command::AppData { app } => {
+                c.known(&app)?;
+                Response::AppData(c.app_data(&app)?)
+            }
+            Command::ClearAppData { app } => Response::AppDataCleared(c.clear_app_data(&app)?),
             Command::Trigger { app } => Response::Triggered(Box::new(c.trigger(&app, parent)?)),
             Command::AppView { app, preview } => {
                 Response::AppView(Box::new(c.app_view(&app, preview)?))
@@ -617,6 +651,9 @@ pub(crate) struct Checked {
 
 impl Core {
     pub(crate) fn known(&self, app: &str) -> CommandResult<AppRow> {
+        if self.is_leaving(app) {
+            return Err(not_ready(format!("正在卸载应用 {app}")));
+        }
         self.app(app)?
             .ok_or_else(|| not_found(format!("没有安装应用 {app}")))
     }
@@ -723,6 +760,10 @@ impl Core {
         }
         let m = &p.manifest;
         let id = m.id.clone();
+        let _one = self.installing.lock().unwrap_or_else(|e| e.into_inner());
+        if self.is_leaving(&id) {
+            return Err(not_ready(format!("正在卸载应用 {id}，等它卸载完再装")));
+        }
         // 每种能力同一时间只由一个应用实现
         self.check_providers(&id, m.provides.keys())?;
         match self.package(&id, m.version)? {
@@ -758,12 +799,15 @@ impl Core {
             version: m.version,
             settings: self.carried(m, old.as_ref())?,
         };
-        self.update_app(&id, |_, a| {
-            a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
-                config,
-                confirmed: None,
-            });
-            Ok(())
+        self.store.tx(|tx| {
+            tx.execute("INSERT OR IGNORE INTO apps(app) VALUES(?1)", [&id])?;
+            update_app(tx, &id, |a| {
+                a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
+                    config,
+                    confirmed: None,
+                });
+                Ok(())
+            })
         })?;
         Ok(InstallResult {
             examples,
@@ -994,6 +1038,8 @@ impl Core {
             let Ok(_guard) = self.locks.acquire(&loaded.actor_id(), chain) else {
                 return Err(not_ready("应用正忙"));
             };
+            // 等的时候可能卸载了
+            self.known(app)?;
             let done = self.run_actor(RunStart {
                 app: loaded.clone(),
                 kind: RunKind::Preview,
@@ -1003,6 +1049,7 @@ impl Core {
                 depth: 0,
                 preview: Some(collector.clone()),
                 stops,
+                askers: vec![],
             })?;
             (done.id, done.result.map_err(|e| e.reason))
         };
@@ -1028,7 +1075,17 @@ impl Core {
         }
         plan.starts.sort();
         plan.starts.dedup();
-        plan.id = self.store.tx(|tx| {
+        let id = self.store.tx(|tx| {
+            if find_app(tx, app)?.is_none() || is_gone(tx, app, run_id)? {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            // 预演途中，别的应用可能卸载了又装上，数据也可能清除了
+            let others = plan.items.iter().map(|i| &i.app_id);
+            for other in others.chain(&plan.starts).chain([&plan.app]) {
+                if is_cleared(tx, other, run_id)? {
+                    return Ok(Err(other.clone()));
+                }
+            }
             // 新计划取代旧的
             tx.execute(
                 "DELETE FROM plans WHERE app = ?1 AND status <> 'executing'",
@@ -1046,7 +1103,11 @@ impl Core {
                     to_value(&plan).to_string()
                 ],
             )?;
-            Ok(tx.last_insert_rowid())
+            Ok(Ok(tx.last_insert_rowid()))
+        })?;
+        plan.id = id.map_err(|other| {
+            let m = format!("预演的时候，应用 {other} 卸载了或清除了数据，请重新预演");
+            err(CommandErrorCode::Stale, m)
         })?;
         Ok(plan)
     }
@@ -1123,7 +1184,7 @@ impl Core {
         };
         for item in &plan.items {
             let r = if self.stops(&plan.app) == stops {
-                self.execute_plan_item(run_id, &loaded, item, stops)
+                self.execute_plan_item((run_id, plan.run_id), &loaded, item, stops)
             } else {
                 Err(RequestError::new(ErrorCode::Denied, "执行中途应用被停用"))
             };
@@ -1150,14 +1211,15 @@ impl Core {
 
     fn execute_plan_item(
         &self,
-        run_id: i64,
+        runs: (i64, i64),
         main: &LoadedApp,
         item: &PlanItem,
         stops: u64,
     ) -> RequestResult {
         if item.app_id == main.id() {
-            return self.execute_item(run_id, main, item, stops);
+            return self.execute_item(runs, main, item, stops, &[]);
         }
+        let askers = [(main.id().to_string(), stops)];
         let stops = self.stops(&item.app_id);
         // 预演时由别的应用代做的部分，用它自己的权限
         let app = self
@@ -1167,7 +1229,7 @@ impl Core {
                 ErrorCode::Changed,
                 format!("应用 {} 已停用或换了版本", item.app_id),
             ))?;
-        self.execute_item(run_id, &app, item, stops)
+        self.execute_item(runs, &app, item, stops, &askers)
     }
 
     /// 待启用的配置成为正在用的，在同一个事务里做 `then`。
@@ -1204,7 +1266,10 @@ impl Core {
         })?)
     }
 
-    fn discard(&self, app: &str, version: Option<u32>) -> CommandResult<()> {
+    /// 从没启用过的应用，放弃就是卸载：留下什么都会让以后装的同名应用沿用。
+    fn discard(&self, app: &str, version: Option<u32>, by: i64) -> CommandResult<()> {
+        // 先记下，之后又装了新版本就对不上
+        let digest = self.uninstall_digest(app)?;
         let a = self.known(app)?;
         let Some(pending) = &a.pending else {
             return Err(not_ready("没有待启用的版本"));
@@ -1219,16 +1284,13 @@ impl Core {
             ));
         }
         if a.active.is_none() {
-            self.store
-                .tx(|tx| tx.execute("DELETE FROM apps WHERE app = ?1", [app]))?;
-            // 以后装的同名应用要重新打开
-            self.set_records_input(Some(app), false)?;
-        } else {
-            self.update_app(app, |_, a| {
-                a.pending = None;
-                Ok(())
-            })?;
+            self.uninstall(app, &digest, false, by)?;
+            return Ok(());
         }
+        self.update_app(app, |_, a| {
+            a.pending = None;
+            Ok(())
+        })?;
         self.store.tx(|tx| {
             tx.execute(
                 "DELETE FROM plans WHERE app = ?1 AND status <> 'executing'",
@@ -1563,7 +1625,8 @@ impl Core {
             done: vec![],
             skipped: vec![],
             removed_dirs: vec![],
-            enabled: self.is_enabled(&app),
+            // 现在装着的可能是卸载后重新装的
+            enabled: self.is_enabled(&app) && !self.is_gone(&app, start.id)?,
         };
         for o in ops {
             match self.undo_one(run_id, o) {
@@ -1614,7 +1677,7 @@ impl Core {
         })
     }
 
-    fn undo_one(&self, run_id: i64, o: &Operation) -> RequestResult<(String, Value)> {
+    pub(crate) fn undo_one(&self, run_id: i64, o: &Operation) -> RequestResult<(String, Value)> {
         let spec = capability::find(&o.capability).ok_or(RequestError::failed("没有这种能力"))?;
         let actor = self
             .builtin(spec.actor)
@@ -1638,6 +1701,12 @@ impl Core {
                     .parent(o.request_id),
             )
             .map_err(RequestError::failed)?;
+        // 记下请求之后再看：在这之后才清除的，写数据时会发现
+        let cleared = o.capability == STATE_SET
+            && self
+                .store
+                .tx(|tx| is_cleared(tx, &o.app_id, o.request_id))
+                .map_err(RequestError::failed)?;
         let approve = |_: Vec<_>| Ok(());
         let cx = Cx {
             core: self,
@@ -1658,6 +1727,10 @@ impl Core {
             .store
             .record(o.start.unwrap_or_default())
             .map_err(RequestError::failed)
+            .and_then(|r| match cleared {
+                true => Err(RequestError::failed("它保存的数据已经清除，不能再撤销")),
+                false => Ok(r),
+            })
             .and_then(|r| r.ok_or(RequestError::failed("没有“开始”记录")))
             .and_then(|r| self.store.resolve(&r, "/data"))
             .map_err(|e| {

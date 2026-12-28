@@ -2,13 +2,16 @@
 
 mod agent;
 mod contents;
+mod desktop;
 mod explain;
 mod fix;
 mod models;
+mod places;
 mod prompt;
 mod proxy;
 mod show;
 mod terminal;
+mod uninstall;
 mod wish;
 
 use std::{
@@ -76,7 +79,11 @@ enum Sub {
     /// 接着做待启用版本的下一步：确认权限、预演、确认计划；只有界面的应用一步启用
     Next { app: String },
     /// 列出应用
-    Apps,
+    Apps {
+        /// 改为列出卸载过的
+        #[arg(long)]
+        uninstalled: bool,
+    },
     /// 查看权限；--confirm 确认
     Permissions {
         app: String,
@@ -89,7 +96,7 @@ enum Sub {
     Confirm { plan: i64 },
     /// 同意权限并启用一个只有界面的应用。标识在 permissions 里，保证启用的就是看过的
     Agree { app: String, seen: String },
-    /// 放弃待启用的版本和设置
+    /// 放弃待启用的版本和设置；从没启用过的应用就此卸载，不能恢复
     Discard { app: String },
     /// 查看或修改设置：settings <应用> 名字=值 …
     Settings { app: String, values: Vec<String> },
@@ -97,6 +104,10 @@ enum Sub {
     Enable { app: String },
     /// 停用
     Disable { app: String },
+    /// 卸载应用：先说明会怎样，再确认。做过的事仍在时间线里
+    Uninstall(uninstall::UninstallArgs),
+    /// 清除应用保存的数据，应用还在
+    ClearData(uninstall::ClearArgs),
     /// 手动触发一次
     Trigger { app: String },
     /// 看应用的界面里有什么（JSON）。要操作就用网页界面
@@ -199,6 +210,9 @@ enum Sub {
     Mcp(agent::McpArgs),
     /// 常驻：按时运行应用，并为其他命令服务
     Serve,
+    /// 桌面版运行它，不是给人用的
+    #[command(name = "__desktop", hide = true)]
+    Desktop,
 }
 
 #[derive(Subcommand)]
@@ -247,14 +261,6 @@ enum RuleAction {
     },
 }
 
-fn default_data_dir(home: &std::path::Path) -> PathBuf {
-    if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/wishledger")
-    } else {
-        home.join(".local/share/wishledger")
-    }
-}
-
 fn print_notification(n: &Notification) -> bool {
     let line = format!(
         "[通知] {}：{}：{}",
@@ -266,17 +272,7 @@ fn print_notification(n: &Notification) -> bool {
 }
 
 fn options(args: &Args) -> Result<SystemOptions, String> {
-    let home = match &args.home {
-        Some(h) => std::path::absolute(h).map_err(|e| e.to_string())?,
-        None => std::env::home_dir().ok_or("不知道个人文件夹在哪，请用 --home 指定")?,
-    };
-    if !home.is_dir() {
-        return Err(format!("home {} 不是目录", home.display()));
-    }
-    let data = match &args.data_dir {
-        Some(d) => std::path::absolute(d).map_err(|e| e.to_string())?,
-        None => default_data_dir(&home),
-    };
+    let (data, home) = places::places(args.data_dir.as_deref(), args.home.as_deref())?;
     let mut o = SystemOptions::new(data, home);
     o.notifier = Arc::new(print_notification);
     o.can_answer = std::io::stdin().is_terminal();
@@ -588,6 +584,7 @@ fn run(args: Args) -> Result<(), String> {
     let o = options(&args)?;
     let args = match args.command {
         Sub::Serve => return serve(o, None),
+        Sub::Desktop => return desktop::run(o),
         Sub::Ui { no_open } => return serve(o, Some(no_open)),
         Sub::Agent(a) => return agent::run(o, a),
         Sub::Mcp(a) => return agent::mcp(o, a),
@@ -604,7 +601,12 @@ fn run(args: Args) -> Result<(), String> {
     // 只显示名字里有它的模型
     let mut find = None;
     let command = match args.command {
-        Sub::Serve | Sub::Ui { .. } | Sub::Agent(_) | Sub::Mcp(_) | Sub::Licenses => unreachable!(),
+        Sub::Serve
+        | Sub::Ui { .. }
+        | Sub::Desktop
+        | Sub::Agent(_)
+        | Sub::Mcp(_)
+        | Sub::Licenses => unreachable!(),
         Sub::Wish(a) => return wish::run(&c, a, args.json),
         Sub::Fix(a) => return fix::run(&c, a, args.json),
         Sub::Changes { app, from, to } => Command::VersionChanges { app, from, to },
@@ -642,7 +644,8 @@ fn run(args: Args) -> Result<(), String> {
             return print(&r, true);
         }
         Sub::Next { app } => return guide(&c, &app),
-        Sub::Apps => Command::Apps {},
+        Sub::Apps { uninstalled: true } => Command::UninstalledApps {},
+        Sub::Apps { .. } => Command::Apps {},
         Sub::Permissions {
             app,
             confirm: false,
@@ -702,6 +705,14 @@ fn run(args: Args) -> Result<(), String> {
         },
         Sub::Enable { app } => Command::Enable { app },
         Sub::Disable { app } => Command::Disable { app },
+        Sub::Uninstall(a) => match uninstall::uninstall(&c, a, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
+        Sub::ClearData(a) => match uninstall::clear(&c, a, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
         Sub::Trigger { app } => Command::Trigger { app },
         Sub::View { app, preview } => Command::AppView { app, preview },
         Sub::Undo { run, request } => match (run, request) {

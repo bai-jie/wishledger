@@ -171,6 +171,8 @@ pub struct ExplainInfo {
     pub permissions: Vec<PermissionFact>,
     /// 这个应用自己最近 24 小时用模型花了多少
     pub usage: Usage,
+    /// 这段时间里卸载过又装上：也算了卸载之前的
+    pub usage_from_before: bool,
     /// 这个版本的，旧的在前
     pub explanations: Vec<Explanation>,
 }
@@ -179,7 +181,7 @@ const NO_MODEL: &str = "还没有设置模型：先添加模型服务和模型";
 
 /// 正在解释的应用。
 #[derive(Default)]
-pub struct Running(Mutex<BTreeSet<String>>);
+pub struct Running(pub(crate) Mutex<BTreeSet<String>>);
 
 fn error(code: CommandErrorCode, m: impl Into<String>) -> CommandError {
     CommandError::new(code, m)
@@ -332,7 +334,10 @@ impl Core {
     fn save_explanation(&self, x: &Explanation) -> DbResult<()> {
         self.store.tx(|tx| {
             tx.execute(
-                "INSERT OR REPLACE INTO explanations(id, app, version, body) VALUES(?1, ?2, ?3, ?4)",
+                // 说到一半应用卸载了的，不再存回来
+                "INSERT OR REPLACE INTO explanations(id, app, version, body)
+                 SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS(
+                   SELECT 1 FROM removed WHERE app = ?2 AND uninstalled >= ?1)",
                 params![x.id, x.app, x.version, to_value(x).to_string()],
             )
             .map(|_| ())
@@ -405,6 +410,7 @@ impl Core {
                 "substr(use, 1, instr(use || '/', '/') - 1)",
                 &format!("app:{app}"),
             )?,
+            usage_from_before: self.uninstalled_since(app, self.now() - DAY)?,
             explanations,
         })
     }

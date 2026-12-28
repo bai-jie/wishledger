@@ -25,7 +25,7 @@ use wishledger_core::{
 
 pub use wishledger_core::text::escape as esc;
 
-use crate::{contents, explain, fix, models};
+use crate::{contents, explain, fix, models, uninstall};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -266,6 +266,9 @@ fn entry(e: &TimelineEntry) -> String {
     }
     if e.erased {
         out.push_str(" 内容已由你删除");
+    }
+    if e.uninstalled {
+        out.push_str(" 应用已卸载");
     }
     if let Some(t) = &e.task {
         let line: String = t
@@ -816,6 +819,9 @@ pub fn wish(w: &Wish) -> String {
     if w.erased {
         out.push_str("\n内容已由你删除");
     }
+    if w.uninstalled {
+        out.push_str("\n那个应用后来卸载了");
+    }
     if let Some(b) = &w.base {
         let _ = write!(out, "\n修改 {} 版本 {}", esc(&b.app), b.version);
     }
@@ -849,22 +855,25 @@ pub fn wish(w: &Wish) -> String {
         if let Some(f) = &r.fix {
             out += &fixed(f);
         }
-        if let Some(b) = w.base.as_ref().filter(|b| plain(&b.app)) {
+        let base = w.base.as_ref().filter(|b| plain(&b.app) && !w.uninstalled);
+        if let Some(b) = base {
             let (app, from, to) = (&b.app, b.version, r.version);
             let _ = write!(out, "\n看改了哪里：wishledger changes {app} {from} {to}");
         }
-        let _ = write!(
-            out,
-            "\n看清单、源码和例子：wishledger source {} {}",
-            esc(&r.app),
-            r.version
-        );
+        if !w.uninstalled {
+            let _ = write!(
+                out,
+                "\n看清单、源码和例子：wishledger source {} {}",
+                esc(&r.app),
+                r.version
+            );
+        }
     }
     if let Some(e) = &w.error {
         let _ = write!(out, "\n原因：{}", inline_or_block(e));
     }
     let next = match w.status {
-        _ if w.erased => None,
+        _ if w.erased || w.uninstalled => None,
         WishStatus::Question => Some("回答"),
         WishStatus::Failed | WishStatus::Impossible | WishStatus::Cancelled => Some("补充说明再试"),
         _ => None,
@@ -872,7 +881,7 @@ pub fn wish(w: &Wish) -> String {
     if let Some(n) = next {
         let _ = write!(out, "\n{n}：wishledger wish --reply {} \"…\"", w.id);
     }
-    if let (WishStatus::Question, false, Some(f)) = (w.status, w.erased, &w.fix) {
+    if let (WishStatus::Question, false, Some(f)) = (w.status, w.erased || w.uninstalled, &w.fix) {
         let _ = write!(
             out,
             "\n它要看没有带上的内容时，重新开始，用 --with 带上：wishledger fix {0} --show 看有哪些",
@@ -1029,7 +1038,7 @@ fn package(p: &Package) -> String {
     clean(&out)
 }
 
-fn rule(r: &Rule) -> String {
+pub fn rule(r: &Rule) -> String {
     let s = &r.spec;
     let outcome = match &s.outcome {
         Outcome::Allow => "允许".to_string(),
@@ -1083,6 +1092,23 @@ fn lines<T>(items: &[T], f: impl Fn(&T) -> String, empty: &str) -> String {
 pub fn response(r: &Response) -> String {
     match r {
         Response::Done => "好了".into(),
+        Response::UninstallCheck(c) => uninstall::check(c),
+        Response::Uninstalled { contents: None } => {
+            "卸载了。做过的事还在时间线里：wishledger timeline --app 应用".into()
+        }
+        Response::Uninstalled { contents: Some(r) } => {
+            clean(&format!("卸载了。{}", contents::report(r, true)))
+        }
+        Response::UninstalledApps(all) => lines(
+            all,
+            |a| format!("{}  {}", time(a.time), named(&a.name, &a.app)),
+            "没有卸载过应用",
+        ),
+        Response::AppData(d) => uninstall::data(d),
+        Response::AppDataCleared(d) => match d.items {
+            0 => "它没有保存数据".into(),
+            n => format!("清除了 {n} 条数据，{}", contents::size(d.bytes)),
+        },
         Response::Checked(c) => {
             let mut out = String::new();
             for p in &c.problems {

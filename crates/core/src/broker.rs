@@ -26,6 +26,7 @@ use crate::{
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stopped, StoppedBy},
     text::clip,
     types::{ErrorCode, Message, Preview, Reply, RequestError, RequestResult, Resource},
+    uninstall::is_cleared,
 };
 
 /// 计划里的一项：预演时得到允许、确认后要执行的请求。
@@ -69,12 +70,17 @@ pub struct Run {
     pub events: AtomicU32,
     /// 开始时的 `Core::stops`；变了说明应用被停用过
     pub stops: u64,
+    pub askers: Askers,
     pub logs: Mutex<String>,
     /// 由 agent 发出请求时有值
     pub session: Option<Arc<Session>>,
     /// 是一次界面操作
     pub action: bool,
 }
+
+/// 一层层请求出这次运行的应用，和它们那次运行开始时的 `Core::stops`。
+/// 其中一个停用或卸载了，这次运行也就不用做了。
+pub type Askers = Vec<(String, u64)>;
 
 /// 谁来处理。
 enum Handler<'a> {
@@ -114,8 +120,11 @@ impl Host for Run {
     }
 
     fn cancelled(&self) -> Option<Stopped> {
-        (self.core.stops(self.app.id()) != self.stops)
-            .then(|| Stopped::new(StoppedBy::Disabled, "应用已停用，运行中止"))
+        if self.core.stops(self.app.id()) != self.stops {
+            return Some(Stopped::new(StoppedBy::Disabled, "应用已停用，运行中止"));
+        }
+        (self.core.asker_stopped(&self.askers))
+            .map(|why| Stopped::new(StoppedBy::Disabled, format!("{why}，运行中止")))
     }
 }
 
@@ -134,6 +143,7 @@ struct Step<'a> {
     any_state: bool,
     /// 开始时的 `Core::stops`
     stops: u64,
+    askers: &'a [(String, u64)],
     /// 还能等模型多久
     model_time: Duration,
     /// 这次运行读到的文件内容有多少字节
@@ -240,6 +250,7 @@ impl Core {
             action: run.action,
             any_state: run.preview.is_some(),
             stops: run.stops,
+            askers: &run.askers,
             model_time: (self.limits().model_run_time)
                 .saturating_sub(Duration::from_millis(run.model_ms.load(Ordering::Relaxed))),
             file_bytes: &run.file_bytes,
@@ -445,6 +456,7 @@ impl Core {
                         run_id: step.run_id,
                         request_id: step.request_id,
                         reason: step.reason,
+                        askers: step.askers,
                         cancelled: &cancelled,
                     };
                     self.ask(&a, &q, capability, basis, &note)?
@@ -474,8 +486,18 @@ impl Core {
         }
     }
 
+    /// 请求出这次运行的应用里，有没有停用或卸载了的。
+    fn asker_stopped(&self, askers: &[(String, u64)]) -> Option<String> {
+        (askers.iter())
+            .find(|(app, stops)| self.stops(app) != *stops)
+            .map(|(app, _)| format!("请求它的应用 {app} 已停用"))
+    }
+
     /// 请求方已经停用或结束：不再允许新的操作，也不必再等答复。
     fn stopped(&self, step: &Step) -> Option<String> {
+        if let Some(why) = self.asker_stopped(step.askers) {
+            return Some(why);
+        }
         match step.session {
             Some(s) => s.ended().then(|| "agent 会话已结束".into()),
             None if self.stops(step.app.id()) != step.stops => Some("应用已停用".into()),
@@ -620,13 +642,14 @@ impl Core {
             .map_err(internal)
     }
 
-    /// 执行计划里的一项：先比对现状，再送审、执行。
+    /// 执行计划里的一项：先比对现状，再送审、执行。`preview_run`：预演的那次运行。
     pub(crate) fn execute_item(
         &self,
-        run_id: i64,
+        (run_id, preview_run): (i64, i64),
         app: &LoadedApp,
         item: &PlanItem,
         stops: u64,
+        askers: &[(String, u64)],
     ) -> RequestResult {
         let mut body = json!({
             "app_id": item.app_id,
@@ -657,10 +680,18 @@ impl Core {
             action: false,
             any_state: true,
             stops,
+            askers,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
             read: OnceLock::new(),
         };
+        // 记下请求之后再看：在这之后才清除的，写数据时会发现
+        let gone = self.store.tx(|tx| is_cleared(tx, app.id(), preview_run));
+        if gone.map_err(internal)? {
+            let m = format!("预演之后，应用 {} 卸载过或清除了数据，已跳过", app.id());
+            let e = RequestError::new(ErrorCode::Changed, m);
+            return self.finish(&step, Err(e), None);
+        }
         let handler = match self.find_handler(&item.capability) {
             Ok(h) => h,
             Err(e) => return self.finish(&step, Err(e), None),

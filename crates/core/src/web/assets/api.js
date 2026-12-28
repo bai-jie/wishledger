@@ -1,5 +1,4 @@
-// 和常驻进程通信。换成别的外壳（如 Tauri）时只需要改这个文件：
-// 提供 login、status、run、installSample 四个函数。
+// 和常驻进程通信，浏览器里和桌面版里一样。
 
 const KEY = "wishledger-token";
 
@@ -33,11 +32,11 @@ async function post(path, body, timeout = 60_000) {
   throw new ApiError("internal", `界面出错（${r.status}）`);
 }
 
-/** 用网址里的一次性口令登录。口令马上从地址栏和历史里去掉。 */
+/** 用网址里的一次性口令登录。口令马上从地址栏和历史里去掉。后面可以接着写登录后去哪一页（桌面版用）。 */
 export async function login() {
-  const code = /^#code=([0-9a-f]+)$/.exec(location.hash)?.[1];
+  const [, code, page] = /^#code=([0-9a-f]+)(\/.*)?$/.exec(location.hash) ?? [];
   if (!code) return;
-  history.replaceState(null, "", "/#/apps");
+  history.replaceState(null, "", `/#${page ?? "/apps"}`);
   const { token } = await post("/api/login", { code });
   localStorage.setItem(KEY, token);
 }

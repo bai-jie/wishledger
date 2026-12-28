@@ -62,6 +62,9 @@ pub struct PendingApproval {
     pub expires: i64,
     /// 标识看到的这份内容，答复时要带上
     pub digest: String,
+    /// 由哪些应用一层层请求出来的
+    #[serde(skip)]
+    pub askers: Vec<String>,
 }
 
 /// 让用户逐字核对的命令，和实际执行的完全一致。
@@ -137,6 +140,7 @@ pub(crate) struct Asking<'a> {
     pub run_id: i64,
     pub request_id: i64,
     pub reason: Option<&'a str>,
+    pub askers: &'a [(String, u64)],
     /// 不必再等的原因：应用停用、agent 结束
     pub cancelled: &'a dyn Fn() -> Option<String>,
 }
@@ -278,6 +282,7 @@ impl Core {
             since: now,
             expires: now + limit.as_millis() as i64,
             digest: String::new(),
+            askers: a.askers.iter().map(|(app, _)| app.clone()).collect(),
         };
         p.digest = digest(&p);
         let title = format!("等你批准（{} 秒内）", limit.as_secs());
@@ -288,7 +293,8 @@ impl Core {
         let mut s = self.approvals.state.lock().unwrap();
         s.pending.insert(a.request_id, (p, None));
         drop(s);
-        self.notify(&q.app_id, &title, &body);
+        // 桌面版自己看待批准列表，通知里不带内容
+        self.notify_here(&q.app_id, &title, &body);
         let until = Instant::now() + limit;
         let mut s = self.approvals.state.lock().unwrap();
         loop {
@@ -328,6 +334,13 @@ impl Core {
             .filter(|(_, answer)| answer.is_none())
             .map(|(p, _)| p.clone())
             .collect()
+    }
+
+    /// 正在等的请求的编号。
+    pub(crate) fn waiting_ids(&self) -> Vec<i64> {
+        let s = self.approvals.state.lock().unwrap();
+        let waiting = s.pending.iter().filter(|(_, (_, answer))| answer.is_none());
+        waiting.map(|(id, _)| *id).collect()
     }
 
     /// 用户的答复。必须对应看过的那份请求，而且只能答复一次。

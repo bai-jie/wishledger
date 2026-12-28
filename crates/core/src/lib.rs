@@ -28,6 +28,7 @@ pub mod model_hints;
 pub mod model_stream;
 pub mod models;
 mod net_error;
+pub mod news;
 pub mod os_sandbox;
 mod partial;
 pub mod process;
@@ -45,6 +46,7 @@ pub mod trial;
 pub mod types;
 mod typescript;
 pub mod ui;
+pub mod uninstall;
 pub mod web;
 pub mod wish;
 
