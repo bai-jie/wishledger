@@ -32,6 +32,8 @@ mod hardening;
 mod models;
 /// 密钥库和带密钥的请求。
 mod secrets;
+/// 按条存取的数据和应用界面。
+mod ui;
 /// 许愿和类型检查。
 mod wish;
 /// 命令写回途中崩溃。

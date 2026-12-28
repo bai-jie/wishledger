@@ -4,7 +4,7 @@
 
 use schemars::{JsonSchema, generate::SchemaSettings};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{collections::HashMap, sync::OnceLock};
 
 use crate::{
@@ -324,8 +324,37 @@ types! {
         /// 值，没有时为 null
         value: Value,
     }
-    StateSetArgs {
+    StateListArgs {
+        /// 只列以它开头的键，如 `todo/`；空的列出全部
+        #[serde(default)]
+        #[schemars(length(max = 200))]
+        prefix: String,
+        /// 从这个键之后接着列：写上次回复里的 `next`
+        #[serde(default)]
+        #[schemars(length(max = 200))]
+        after: Option<String>,
+        /// 最多列几条，默认 200
+        #[serde(default)]
+        #[schemars(range(min = 1, max = 1000))]
+        limit: Option<u32>,
+        /// 倒过来列。键以日期开头时，就是新的在前
+        #[serde(default)]
+        descending: bool,
+    }
+    StateItem {
         /// 键
+        key: String,
+        /// 值
+        value: Value,
+    }
+    StateListReply {
+        /// 按键的顺序排好；一次最多 1 MB
+        items: Vec<StateItem>,
+        /// 后面还有时，是最后一条的键；没有了为 null
+        next: Option<String>,
+    }
+    StateSetArgs {
+        /// 键；很多条同类的数据一条一个键，如 `todo/12`
         #[schemars(length(min = 1, max = 200))]
         key: String,
         /// 值，任意 JSON；null 表示删除
@@ -358,8 +387,15 @@ pub struct FsRestoreReply {
     pub skipped: Vec<PathProblem>,
 }
 
-/// 读到的文件内容不进账本，只留大小和校验和。
+/// 读到的文件内容不进账本，只留大小和校验和；成批读出的应用数据只留条数和大小：
+/// 写入时已经记过，每看一次再存一份会很快写满。
 pub fn shorten_for_ledger(capability: &str, reply: &mut Value) {
+    if capability == "state.list"
+        && let Some(v) = reply.get_mut("ok")
+    {
+        let count = v["items"].as_array().map_or(0, Vec::len);
+        *v = json!({"count": count, "bytes": v["items"].to_string().len()});
+    }
     if capability == "fs.read"
         && let Some(Value::String(s)) = reply.pointer_mut("/ok/content")
     {
@@ -556,6 +592,19 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "2",
         request: schema::<StateGetArgs>,
         reply: schema::<StateGetReply>,
+    },
+    CapabilitySpec {
+        name: "state.list",
+        actor: "state/main",
+        description: "按键的开头列出本应用保存的数据",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::OwnData,
+        permission: "state",
+        done: "列出数据 {n} 次",
+        milestone: "2",
+        request: schema::<StateListArgs>,
+        reply: schema::<StateListReply>,
     },
     CapabilitySpec {
         name: "state.set",

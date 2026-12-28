@@ -36,6 +36,7 @@ export const capabilities = {
   "notify": "发通知",
   "event.emit": "发出事件",
   "state.get": "读自己保存的数据",
+  "state.list": "列出自己保存的数据",
   "state.set": "保存自己的数据",
   "time.now": "看时间",
   "random.bytes": "取随机数",
