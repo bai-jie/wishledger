@@ -159,12 +159,12 @@ await net.get({ url: "https://api.github.com/user/issues", secret: context.setti
 
 ## 例子
 
-例子用来自动检查代码，也给用户看应用会怎么做：给定设置和事件，列出应用**会发出的全部请求**（不计顺序）和给它的回复。
+例子用来自动检查代码，也给用户看应用会怎么做：给定设置、时间、保存着的数据和事件，列出应用会发出的请求（不计顺序）和给它的回复。
 - 新应用至少 2 个，最多 20 个；`examples` 是 JSON 数组。用数据具体、能看懂的名字：一个平常情况，一个“没有事要做”或出错的情况。
-- 每个请求的 `args` 必须和代码发出的完全相同，包括每个字符和字段；没有参数的写 `{}`。`reason` 不算参数。
-- 只能模拟请求的回复，不能模拟时间流逝；`time.now` 也是请求，它的回复要写全：`{"ok": {"unix_ms": 1790000000000, "iso": "2026-09-21T22:13:20+08:00", "local": {"year": 2026, "month": 9, "day": 21, "hour": 22, "minute": 13, "second": 20, "weekday": 1}}}`。`reply` 写 `{"ok": …}` 或 `{"error": {"code": …, "message": …}}`，内容必须完整符合类型声明。
+- `now` 是现在几点，如 `"2026-01-15T10:00:00+08:00"`；`data` 是一开始保存着的（键 → 值），不写就是什么都没有保存。`time.now`、`state.get`、`state.list`、`random.bytes` 照它们自动回答，不要列；其他请求一个不漏地列在 `requests` 里，包括 `state.set`。
+- 每个请求的 `args` 必须和代码发出的完全相同，包括每个字符和字段。`reason` 不算参数。`reply` 写 `{"ok": …}` 或 `{"error": {"code": …, "message": …}}`，内容必须完整符合类型声明。
 - 不写 `message` 时是手动触发事件。预期这次运行失败时写 `fails_with`。
-- 界面的例子写 `steps`，像用户那样一步步操作，不写 `message` 和外面的 `requests`：`now` 是现在几点，`data` 是一开始保存着的，每一步写 `act`（和界面里那个 `action` 完全相同）、`values`（表单里填的），做完后核对 `shows`（界面上有这些文字）和 `hides`（没有）；填得不对的一步写 `input_error`。读写数据、时间、随机数自动模拟，不用写；其他请求写在那一步的 `requests` 里。有界面的应用至少有一个例子做了操作并核对结果。写法：
+- 界面的例子写 `steps`，像用户那样一步步操作，不写 `message` 和外面的 `requests`：每一步写 `act`（和界面里那个 `action` 完全相同）、`values`（表单里填的），做完后核对 `shows`（界面上有这些文字）和 `hides`（没有）；填得不对的一步写 `input_error`。`state.set` 也自动模拟，不要列；其他请求写在那一步的 `requests` 里。有界面的应用至少有一个例子做了操作并核对结果。写法：
 
 ```
 {"name": "记一笔", "now": "2026-01-15T10:00:00+08:00", "steps": [
@@ -306,7 +306,6 @@ pub fn prompt(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capability::format_problems;
 
     /// 提示词里手写的片段要和实际的格式一致。
     #[test]
@@ -316,11 +315,6 @@ mod tests {
             let mut v = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
             v.next().unwrap().unwrap()
         };
-        let time = after("它的回复要写全：`");
-        assert_eq!(
-            format_problems("time.now", &json!({}), Some(&time["ok"])),
-            Vec::<String>::new()
-        );
         let m = json!({
             "id": "a", "version": 1, "name": "a",
             "triggers": [after("只由用户手动运行的写 `")],

@@ -21,6 +21,9 @@ use super::{CheckJob, Output};
 
 const MAX_PROBLEMS: usize = 30;
 const FORGOT: &str = "这里是一个 Promise，漏写了 await";
+/// 原文没有说怎么改
+const CIRCULAR: &str = "\n常见于循环里用到上一次的结果；给它写上类型，\
+    如 const r: Awaited<ReturnType<typeof state.list>> = …";
 /// 能用的标准库声明。没有 DOM、Intl 等沙箱里没有的东西。
 const LIBS: &[&str] = &[
     "es5",
@@ -452,6 +455,7 @@ impl Walk<'_> {
         // 2801：把 Promise 当条件用。原文没有说怎么改
         let text = match d.code() {
             2801 => FORGOT.into(),
+            7022 => format!("{}（TS7022）{CIRCULAR}", message(d)),
             code => format!("{}（TS{code}）{}", message(d), hint.unwrap_or_default()),
         };
         match pos {

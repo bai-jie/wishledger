@@ -600,7 +600,7 @@ fn exec(spec: &Spec, input: &OwnedFd) -> Result<()> {
         libc::umask(0o022);
     }
     io(spec.cwd.display(), std::env::set_current_dir(&spec.cwd))?;
-    rlimit(libc::RLIMIT_CORE, 0)?;
+    crate::core_dump::forbid()?;
     rlimit(libc::RLIMIT_FSIZE, spec.limits.file_size)?;
     rlimit(libc::RLIMIT_NOFILE, 4096)?;
     // 在自己的 user namespace 里计数，不受外面的进程影响

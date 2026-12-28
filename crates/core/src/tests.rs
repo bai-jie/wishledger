@@ -388,7 +388,8 @@ fn syntax_errors_and_bad_examples_block_install() {
         .message
         .contains("语法错误")
     );
-    let mut p = package("x", 1, json!({}), &actor("await time.now();"));
+    let notify = "await notify({ title: 'a', body: 'b' });";
+    let mut p = package("x", 1, json!({}), &actor(notify));
     p.examples = vec![Example {
         name: "例".into(),
         ..Default::default()
@@ -398,6 +399,83 @@ fn syntax_errors_and_bad_examples_block_install() {
             .message
             .contains("多出的请求")
     );
+}
+
+/// 例子里读数据、看时间、取随机数按 `data` 和 `now` 自动回答；列出来的照列的回答。
+#[test]
+fn examples_answer_reads_by_themselves() {
+    let e = Env::new();
+    let source = actor(
+        r#"
+        const { local, iso } = await time.now();
+        const { value } = await state.get({ key: "last" });
+        const { items } = await state.list({ prefix: "seen/" });
+        const { bytes } = await random.bytes({ length: 2 });
+        const body = `${iso} ${local.hour} ${value} ${items.map((i) => i.key)} ${bytes.length}`;
+        await notify({ title: "t", body });
+        await state.set({ key: "last", value: body });
+        const again = (await state.get({ key: "last" })).value;
+        const later = (await time.now()).iso;
+        if (again !== body || later !== iso) throw new Error("前后不一");
+        "#,
+    );
+    let problems = |v: Value| {
+        let mut p = package(
+            "x",
+            1,
+            json!({"permissions": {"state": true, "notify": true}}),
+            &source,
+        );
+        p.examples = vec![serde_json::from_value(v).unwrap()];
+        match e.run(Command::Check { package: p.into() }) {
+            Response::Checked(mut c) => c.examples.remove(0).problems.join("\n"),
+            r => panic!("{r:?}"),
+        }
+    };
+    let effects = |body: &str| {
+        json!([
+            {"capability": "notify", "args": {"title": "t", "body": body},
+                "reply": {"ok": {"delivered": true}}},
+            {"capability": "state.set", "args": {"key": "last", "value": body}, "reply": {"ok": {}}},
+        ])
+    };
+    let now = "2026-01-15T09:30:00+08:00";
+    let data = json!({"last": "旧", "seen/1": 1, "other": 2});
+    let body = format!("{now} 9 旧 seen/1 2");
+    let good = json!({"name": "a", "now": now, "data": data, "requests": effects(&body)});
+    assert_eq!(problems(good.clone()), "");
+
+    // 会改变什么的请求仍要一个不漏
+    let mut missing = good.clone();
+    missing["requests"].as_array_mut().unwrap().pop();
+    assert!(problems(missing).contains("多出的请求：state.set"));
+
+    // 列出来的照列的回答，没列的第二次也一样；列了却没有发出的仍要说
+    let mut listed = good.clone();
+    let (list, get) = ("state.list", "state.get");
+    listed["requests"] = effects(&format!("{now} 9 新 seen/1 2"));
+    let more = listed["requests"].as_array_mut().unwrap();
+    more.push(
+        json!({"capability": get, "args": {"key": "last"}, "reply": {"ok": {"value": "新"}}}),
+    );
+    assert_eq!(problems(listed.clone()), "");
+    let more = listed["requests"].as_array_mut().unwrap();
+    more.push(json!({"capability": list, "args": {"prefix": "x/"}, "reply": {"ok": {"items": [], "next": null}}}));
+    assert!(problems(listed).contains("没有发出请求：state.list"));
+    let time = json!({"unix_ms": 1768440600000_i64, "iso": now, "local": {"year": 2026, "month": 1,
+        "day": 15, "hour": 9, "minute": 30, "second": 0, "weekday": 4}});
+    let mut only_listed = good.clone();
+    only_listed["now"] = Value::Null;
+    let more = only_listed["requests"].as_array_mut().unwrap();
+    more.push(json!({"capability": "time.now", "args": {}, "reply": {"ok": time}}));
+    assert_eq!(problems(only_listed), "");
+
+    let mut bad = good;
+    bad["now"] = json!("昨天");
+    let mut p = package("x", 1, json!({}), &source);
+    p.examples = vec![serde_json::from_value(bad).unwrap()];
+    let r = e.fail(Command::Check { package: p.into() });
+    assert!(r.message.contains("now 要写成"), "{r}");
 }
 
 #[test]
@@ -1332,6 +1410,8 @@ fn crash_child() {
     let Ok(spec) = std::env::var(CHILD) else {
         return;
     };
+    // 故意的崩溃，不要在系统里留下转储和记录
+    crate::core_dump::forbid().unwrap();
     let (root, point) = spec.split_once('|').unwrap();
     let mut o = options(Path::new(root));
     o.can_answer = true;
@@ -1392,6 +1472,20 @@ fn crash_setup(p: Package) -> tempfile::TempDir {
 fn reopened(root: &Path) -> Env {
     let r = root.to_path_buf();
     Env::with(|o| *o = options(&r))
+}
+
+/// 启动我们的环境不许有核心转储时，照样能用。上限改了调不回来，所以在子进程里试。
+#[test]
+fn works_where_core_dumps_are_forbidden() {
+    let out = std::process::Command::new("sh")
+        .args(["-c", "ulimit -c 0; exec \"$0\" \"$@\""])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--exact", "tests::sandbox_has_no_ambient_capabilities"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("1 passed"), "{text}");
 }
 
 #[test]

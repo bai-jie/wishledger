@@ -1,6 +1,7 @@
 [
   {
     "name": "图片和安装包各归各位，其他不动",
+    "now": "1970-01-01T00:16:40+00:00",
     "requests": [
       {
         "capability": "fs.list",
@@ -11,11 +12,6 @@
           { "name": "notes.txt", "type": "file", "size": 1, "modified_ms": 1000 },
           { "name": "link.png", "type": "symlink", "size": 1, "modified_ms": 1000 }
         ] } }
-      },
-      {
-        "capability": "time.now",
-        "args": {},
-        "reply": { "ok": { "unix_ms": 1000000, "iso": "1970-01-01T00:16:40.000Z", "local": { "year": 1970, "month": 1, "day": 1, "hour": 0, "minute": 16, "second": 40, "weekday": 4 } } }
       },
       {
         "capability": "fs.move",
@@ -36,6 +32,7 @@
   },
   {
     "name": "没下载完的、刚改过的、有同名文件的都不动",
+    "now": "1970-01-01T00:16:40+00:00",
     "requests": [
       {
         "capability": "fs.list",
@@ -48,11 +45,6 @@
           { "name": "same.png", "type": "file", "size": 1, "modified_ms": 1000 },
           { "name": "图片", "type": "directory", "size": 1, "modified_ms": 1000 }
         ] } }
-      },
-      {
-        "capability": "time.now",
-        "args": {},
-        "reply": { "ok": { "unix_ms": 1000000, "iso": "1970-01-01T00:16:40.000Z", "local": { "year": 1970, "month": 1, "day": 1, "hour": 0, "minute": 16, "second": 40, "weekday": 4 } } }
       },
       {
         "capability": "fs.list",
