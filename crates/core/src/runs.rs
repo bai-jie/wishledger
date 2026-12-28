@@ -4,10 +4,10 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicU32, AtomicU64},
+        atomic::{AtomicU32, AtomicU64, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rusqlite::Transaction;
@@ -21,6 +21,8 @@ use crate::{
     broker::{Asker, Askers, Collector, Run, internal},
     builtin::{Cx, Reconciled},
     capability::{self, Effect, to_value},
+    contract_file::Agreed,
+    contract_value::for_ledger,
     core::{Core, LoadedApp, find_app, update_app},
     ledger::{DbResult, NewRecord, Record, RecordType, WAITING_EVENT, append, field},
     news::SYSTEM,
@@ -96,13 +98,25 @@ pub struct RunStart {
     pub stops: u64,
     pub askers: Askers,
     pub asked: Arc<AskedInRun>,
+    /// 应别的应用的请求运行时：请求的是哪份约定
+    pub contract: Option<Arc<Agreed>>,
+}
+
+/// 应 `Run` 的一个请求，让别的应用运行。
+pub(crate) struct ForRequest {
+    pub app: Arc<LoadedApp>,
+    pub contract: Arc<Agreed>,
+    pub message: Message,
+    pub request_id: i64,
+    /// 请求方这次运行还能等别的应用多久
+    pub left: Duration,
 }
 
 pub struct RunDone {
     pub id: i64,
     pub result: Result<Value, Stopped>,
-    /// 其中等待审批和模型的时间
-    pub waited: Duration,
+    /// 其中等待审批和模型的时间，含经别的应用的
+    pub idle: Duration,
 }
 
 pub(crate) fn end_record(id: i64, result: &Result<Value, Stopped>, logs: String) -> NewRecord {
@@ -161,6 +175,9 @@ impl Core {
             }
             _ => {
                 body["message"] = message.clone();
+                if let Some(c) = &r.contract {
+                    body["message"]["args"] = for_ledger(c, false, &message["args"]);
+                }
                 None
             }
         };
@@ -178,6 +195,8 @@ impl Core {
             budget: budget.clone(),
             requests: AtomicU32::new(0),
             model_ms: AtomicU64::new(0),
+            app_ms: AtomicU64::new(0),
+            idle_ms: AtomicU64::new(0),
             file_bytes: AtomicU64::new(0),
             events: AtomicU32::new(0),
             stops: r.stops,
@@ -217,10 +236,14 @@ impl Core {
             Err(e) if e.by != StoppedBy::Input => Some(e.reason.as_str()),
             _ => None,
         };
+        let recorded = match (&r.contract, &result) {
+            (Some(c), Ok(v)) => Ok(for_ledger(c, true, v)),
+            _ => result.clone(),
+        };
         let now = self.now();
         // 在一个事务里：中间若正好删除内容，“最近一次失败”会把它写回来
         let failures = self.store.tx(|tx| {
-            append(tx, now, end_record(id, &result, logs))?;
+            append(tx, now, end_record(id, &recorded, logs))?;
             match counts {
                 true => count_failures(tx, r.app.id(), id, error).map(Some),
                 false => Ok(None),
@@ -232,7 +255,7 @@ impl Core {
         Ok(RunDone {
             id,
             result,
-            waited: budget.waited(),
+            idle: Duration::from_millis(run.idle_ms.load(Ordering::Relaxed)),
         })
     }
 
@@ -251,11 +274,11 @@ impl Core {
     pub(crate) fn run_for_request(
         &self,
         from: &Run,
-        app: Arc<LoadedApp>,
-        message: Message,
-        request_id: i64,
+        r: ForRequest,
         withdrawn: &dyn Fn() -> Option<String>,
     ) -> RequestResult {
+        let started = Instant::now();
+        let (app, message) = (r.app, r.message);
         let depth = from.depth + 1;
         if depth > self.limits().chain_depth {
             return Err(RequestError::new(
@@ -267,6 +290,10 @@ impl Core {
             let r = format!("{} {r}", app.id());
             return Err(RequestError::new(ErrorCode::LimitExceeded, r));
         }
+        let count = |d: Duration| {
+            from.budget.add_wait(d);
+            (from.app_ms).fetch_add(d.as_millis() as u64, Ordering::Relaxed);
+        };
         let mut askers = from.askers.clone();
         if let Message::Request { capability, .. } = &message {
             askers.push(Asker {
@@ -293,12 +320,21 @@ impl Core {
         if let Some(why) = withdrawn() {
             return Err(RequestError::new(ErrorCode::Denied, why));
         }
+        // 等它的时间不算请求方的，所以另设上限；等它做完别的事也算
+        let waited = started.elapsed();
+        if waited >= r.left {
+            count(waited);
+            let s = self.limits().app_run_time.as_secs();
+            let m = format!("这次运行等别的应用已经超过 {s} 秒");
+            return Err(RequestError::new(ErrorCode::LimitExceeded, m));
+        }
         let done = self
             .run_actor(RunStart {
                 app: app.clone(),
                 kind: RunKind::Request,
                 message,
-                parent: request_id,
+                parent: r.request_id,
+                contract: Some(r.contract),
                 chain: from.chain,
                 depth,
                 preview: from.preview.clone(),
@@ -307,8 +343,9 @@ impl Core {
                 asked: from.asked.clone(),
             })
             .map_err(internal)?;
-        // 对方等模型的时间，请求方也不算
-        from.budget.add_wait(done.waited);
+        // 对方等用户和模型的时间，两边都不算
+        from.idle(done.idle);
+        count(started.elapsed().saturating_sub(done.idle));
         done.result.map_err(|e| {
             let first = e.reason.lines().next().unwrap_or_default().to_string();
             RequestError::failed(format!("{} 处理失败：{first}", app.manifest.name))
@@ -458,6 +495,7 @@ impl Core {
                 return skip("应用已更新，和你看到的界面不是同一个版本".into());
             }
             self.run_actor(RunStart {
+                contract: None,
                 app: a,
                 kind: RunKind::Action,
                 message,
@@ -486,6 +524,7 @@ impl Core {
             return self.pause(app, &r, event);
         }
         self.run_actor(RunStart {
+            contract: None,
             app: a,
             kind: RunKind::Event,
             message,

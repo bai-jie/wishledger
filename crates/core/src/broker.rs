@@ -24,9 +24,11 @@ use crate::{
     builtin::{BuiltinActor, Cx, FileRead, Overlay},
     capability::{self, CapabilitySpec, Effect},
     contract_file::{Agreed, is_versioned},
+    contract_value::for_ledger,
     core::{Core, LoadedApp},
     failure::{ASKER, WITHDRAWN},
     ledger::{NewRecord, RecordType, append},
+    runs::ForRequest,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stopped, StoppedBy},
     text::clip,
     types::{ErrorCode, Message, Preview, Reply, RequestError, RequestResult, Resource},
@@ -71,6 +73,10 @@ pub struct Run {
     pub requests: AtomicU32,
     /// 等模型用了多久
     pub model_ms: AtomicU64,
+    /// 等别的应用用了多久，不含它们等用户和模型的
+    pub app_ms: AtomicU64,
+    /// 等用户和模型用了多久，含经别的应用的
+    pub idle_ms: AtomicU64,
     /// 读到的文件内容有多少字节
     pub file_bytes: AtomicU64,
     /// 已发出的事件数
@@ -107,6 +113,14 @@ enum Handler<'a> {
 
 pub fn internal(e: impl std::fmt::Display) -> RequestError {
     RequestError::failed(format!("账本出错：{e}"))
+}
+
+impl Run {
+    /// 等了用户或模型：不算它自己的时间。
+    pub fn idle(&self, d: Duration) {
+        self.budget.add_wait(d);
+        (self.idle_ms).fetch_add(d.as_millis() as u64, Ordering::Relaxed);
+    }
 }
 
 impl Host for Run {
@@ -230,7 +244,10 @@ impl Core {
         });
         match &handler {
             Ok(_) => {
-                body["args"] = args.clone();
+                body["args"] = match contract {
+                    Some(c) => for_ledger(c, false, &args),
+                    None => args.clone(),
+                };
                 if capability == "llm.ask" {
                     let on = self.records_input(Some(run.app.id())).map_err(internal)?;
                     if on {
@@ -240,7 +257,14 @@ impl Core {
                     }
                 }
             }
-            Err(_) => body["bad_args"] = json!(clip(&args.to_string(), 500)),
+            Err(_) => {
+                // 有不记账的字段时，格式不对也只记大小和校验和
+                let args = contract.map_or(args.clone(), |c| for_ledger(c, false, &args));
+                body["bad_args"] = match args {
+                    Value::String(s) => json!(clip(&s, 500)),
+                    v => json!(clip(&v.to_string(), 500)),
+                };
+            }
         }
         if let Some(c) = contract {
             body["contract"] = json!({"title": c.file.title, "sha256": c.sha256, "ours": c.ours});
@@ -315,7 +339,7 @@ impl Core {
             && matches!(handler, Handler::Builtin(s, _) if s.effect == Effect::Mutating);
         let asks = if only_preview { Asks::Later } else { Asks::Ask };
         let decision = self.decide(step, &preview, asks);
-        run.budget.add_wait(waiting.elapsed());
+        run.idle(waiting.elapsed());
         if let Err(e) = decision.and_then(|_| {
             // 运行中被停用：不再允许新的操作
             match self.stopped(step) {
@@ -357,7 +381,7 @@ impl Core {
                 let r = self.execute(step, *actor, &preview, collector);
                 if step.capability == "llm.ask" {
                     let ms = start.elapsed();
-                    run.budget.add_wait(ms);
+                    run.idle(ms);
                     run.model_ms
                         .fetch_add(ms.as_millis() as u64, Ordering::Relaxed);
                 }
@@ -456,6 +480,7 @@ impl Core {
             workdir: step.session.map(|s| s.workdir.clone()),
             items: (step.app.manifest).items(&step.app.config.settings),
             askers: step.askers.iter().map(|a| a.by.clone()).collect(),
+            agreed: step.app.contracts.get(step.capability).cloned(),
             contract: (step.app.contracts.get(step.capability)).map(|c| RequestedContract {
                 title: Some(c.file.title.clone()),
                 ours: c.ours,
@@ -661,7 +686,7 @@ impl Core {
         run: &Run,
         step: &Step,
         app: Arc<LoadedApp>,
-        contract: &Agreed,
+        contract: &Arc<Agreed>,
         preview: &Preview,
     ) -> RequestResult {
         let message = Message::Request {
@@ -670,7 +695,16 @@ impl Core {
             from: run.app.id().into(),
         };
         let withdrawn = || self.withdrawn(step, preview);
-        let reply = self.run_for_request(run, app, message, step.request_id, &withdrawn)?;
+        let limit = self.limits().app_run_time;
+        let left = limit.saturating_sub(Duration::from_millis(run.app_ms.load(Ordering::Relaxed)));
+        let r = ForRequest {
+            app,
+            contract: contract.clone(),
+            message,
+            request_id: step.request_id,
+            left,
+        };
+        let reply = self.run_for_request(run, r, &withdrawn)?;
         check(&contract.file.reply, &reply, "回复")?;
         if reply.to_string().len() > self.limits().message_bytes {
             return Err(RequestError::new(ErrorCode::LimitExceeded, "回复太大"));
@@ -692,6 +726,12 @@ impl Core {
         done: Option<&Preview>,
     ) -> RequestResult<()> {
         body["reply"] = capability::to_value(&Reply::from(r.clone()));
+        if let (Some(c), Some(ok)) = (
+            step.app.contracts.get(step.capability),
+            body["reply"].get_mut("ok"),
+        ) {
+            *ok = for_ledger(c, true, ok);
+        }
         let read = step.read.get();
         capability::shorten_for_ledger(step.capability, step.action, &mut body["reply"], read);
         let now = self.now();

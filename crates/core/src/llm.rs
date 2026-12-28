@@ -134,7 +134,10 @@ pub fn prompt(q: &DecideRequest, note: &str, nonce: &str) -> Option<String> {
     let data = json!({
         "app": q.app_id,
         "capability": q.capability,
-        "args": q.args,
+        "args": q.shown().map_or_else(|| q.args.clone(), |s| match s.fields.iter().any(|f| f.decoded) {
+            true => json!(s.fields),
+            false => s.args,
+        }),
         "summary": q.preview.summary,
         "resources": q.preview.resources,
         "detail": q.preview.detail,

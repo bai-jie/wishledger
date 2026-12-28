@@ -16,7 +16,8 @@ use serde_json::Value;
 use crate::{
     builtin::fs::{chosen_place, moved_to, resolve_scope},
     capability::{self, ScopeKind},
-    contract_file::is_versioned,
+    contract_file::{Agreed, is_versioned},
+    contract_value::{self, Shown},
     failure::ASKER,
     ledger::{DbResult, Store},
     manifest::{
@@ -205,6 +206,17 @@ pub struct DecideRequest {
     /// 请求别的应用实现的能力时，约定说的，和交给谁
     #[serde(skip)]
     pub contract: Option<RequestedContract>,
+    /// 约定的全文，用来说明每一项参数
+    #[serde(skip)]
+    pub agreed: Option<std::sync::Arc<Agreed>>,
+}
+
+impl DecideRequest {
+    /// 照约定列出交出的内容；内置能力没有。
+    pub(crate) fn shown(&self) -> Option<Shown> {
+        let c = self.agreed.as_ref()?;
+        Some(contract_value::shown(c, &self.args))
+    }
 }
 
 /// 请求的是别的应用实现的能力时，按请求那时的约定：它是什么、谁定的、交给了谁。

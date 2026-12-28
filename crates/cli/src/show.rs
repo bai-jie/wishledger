@@ -541,12 +541,38 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
         for r in places {
             let _ = write!(out, "\n        {r}");
         }
-        if p.detail.is_empty() {
+        for f in &p.fields {
+            let name = match &f.title {
+                Some(t) => format!("{}（{}）", esc(t), esc(&f.name)),
+                None => format!("{}（约定里没有写这一项）", esc(&f.name)),
+            };
+            let _ = match (&f.binary, &f.text) {
+                (Some(b), _) => write!(
+                    out,
+                    "\n        {name}：{} 字节的二进制内容，校验和 {}。{}",
+                    b.bytes,
+                    esc(&b.sha256),
+                    esc(&b.what)
+                ),
+                (_, Some(t)) if f.decoded => {
+                    write!(out, "\n        {name}，解开后是文字，{}", text(t))
+                }
+                (_, t) => write!(
+                    out,
+                    "\n        {name}，{}",
+                    text(t.as_deref().unwrap_or(""))
+                ),
+            };
+            if !f.meaning.is_empty() {
+                let _ = write!(out, "\n          约定里的意思：{}", esc(&f.meaning));
+            }
+        }
+        if p.detail.is_empty() && p.fields.is_empty() {
             for (k, v) in p.args.as_object().into_iter().flatten() {
                 let v = v.as_str().map_or_else(|| v.to_string(), str::to_string);
                 let _ = write!(out, "\n        {}，{}", esc(k), text(&v));
             }
-        } else {
+        } else if !p.detail.is_empty() {
             let detail = p.detail.trim_end_matches('\n');
             let _ = write!(out, "\n        改动，{}", text(detail));
         }

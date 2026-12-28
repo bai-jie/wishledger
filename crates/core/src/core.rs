@@ -82,6 +82,8 @@ pub struct Limits {
     pub model_queue_time: Duration,
     /// 一次运行里等模型一共最多多久；不算在 `run_time` 里
     pub model_run_time: Duration,
+    /// 一次运行一共等别的应用多久，不含它们等用户和模型的
+    pub app_run_time: Duration,
     /// 许愿：用户说一次话，最多让模型写几次（第一次加改错）
     pub wish_calls: u32,
     /// 等模型写一次最多多久
@@ -132,6 +134,7 @@ impl Default for Limits {
             model_quiet_time: Duration::from_secs(90),
             model_queue_time: Duration::from_secs(30),
             model_run_time: Duration::from_secs(600),
+            app_run_time: Duration::from_secs(600),
             wish_calls: 4,
             wish_call_time: Duration::from_secs(600),
             wish_cost_usd: 1.0,

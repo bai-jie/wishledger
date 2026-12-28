@@ -153,6 +153,7 @@ function card(p, name, rearm) {
       h("p", { class: "ask-summary" }, exact(p.summary)),
       facts(p.resources.map((r) => [r.kind === "secret" ? "带上密钥" : "实际位置", exact(r.value)])),
       p.detail ? [h("h3", {}, "改动"), diff(p.detail)]
+        : p.fields?.length > 0 ? [h("h3", {}, "交出去的全部内容"), p.fields.map(handed)]
         : [h("h3", {}, "请求的全部内容"), Object.entries(p.args ?? {}).map(([k, v]) =>
           h("div", { class: "argument" }, h("span", { class: "label" }, argument[k] ?? u(k)), shown(exactLines(typeof v === "string" ? v : JSON.stringify(v)))))],
     ],
@@ -199,6 +200,16 @@ function card(p, name, rearm) {
       return true;
     },
   };
+}
+
+/** 照约定列出的一项：它的意思，和这一次实际交出的内容。 */
+function handed(f) {
+  const b = f.binary;
+  return h("div", { class: "argument" },
+    h("span", { class: "label" }, f.title ? [u(f.title), " "] : null, u(f.name, "id")),
+    b ? h("p", {}, `${b.bytes.toLocaleString("zh-CN")} 字节的二进制内容，校验和 `, u(b.sha256, "id"), "。", u(b.what), "。")
+      : [f.decoded && h("p", { class: "hint" }, "它交出的是二进制的写法，解开后是下面的文字。"), shown(exactLines(f.text))],
+    h("p", { class: "hint" }, f.title ? ["约定里的意思：", u(f.meaning)] : "约定里没有写这一项。"));
 }
 
 function diff(text) {

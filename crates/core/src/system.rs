@@ -1069,6 +1069,7 @@ impl Core {
             // 等的时候可能卸载了
             self.known(app)?;
             let done = self.run_actor(RunStart {
+                contract: None,
                 app: loaded.clone(),
                 kind: RunKind::Preview,
                 message: self.preview_message(&loaded),

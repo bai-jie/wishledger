@@ -384,3 +384,168 @@ fn a_folder_without_the_contract_says_how_to_get_it() {
     p2.fill(&catalog(std::slice::from_ref(&c)));
     assert_eq!(p2.contracts["text.upper@1"], c);
 }
+
+/// 把内容交给别人处理的能力：`file` 是二进制的，`note` 是文字，`text` 是拿回来的。
+fn secret_text(id: &str) -> ContractFile {
+    let field = |t: &str, more: Value| {
+        let mut v = json!({"type": "string", "title": t, "description": format!("{t}的内容")});
+        for (k, x) in more.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    };
+    serde_json::from_value(json!({
+        "id": id, "title": "读出文字",
+        "request": {"type": "object", "additionalProperties": false, "properties": {
+            "file": field("文件", json!({"contentEncoding": "base64", "unrecorded": true})),
+            "note": field("备注", json!({}))}},
+        "reply": {"type": "object", "additionalProperties": false, "required": ["text"], "properties": {
+            "text": field("文字", json!({"unrecorded": true}))}},
+    }))
+    .unwrap()
+}
+
+/// 数据目录里的全部文件，包括数据库的日志。
+fn on_disk(e: &Env) -> Vec<u8> {
+    let mut out = vec![];
+    for f in fs::read_dir(&e.options.data_dir).unwrap() {
+        let p = f.unwrap().path();
+        if p.is_file() {
+            out.extend(fs::read(p).unwrap());
+        }
+    }
+    out
+}
+
+fn has(all: &[u8], text: &str) -> bool {
+    all.windows(text.len()).any(|w| w == text.as_bytes())
+}
+
+#[test]
+fn unrecorded_fields_never_reach_the_ledger() {
+    let c = secret_text("doc.text@1");
+    let own = secret_text("own.text@1");
+    let ours = catalog(std::slice::from_ref(&c));
+    let e = Env::with(move |o| o.contracts = ours);
+    // base64 的“zqfile-contract”
+    let file = "enFmaWxlLWNvbnRyYWN0";
+    let body = "if (message.kind !== 'request') return; const a = message.args as any; if (a.note === 'bad') return { txt: 'zqreply-wrong' }; return { text: 'zqreply-' + a.file };";
+    e.enable(maker("maker", 1, &c, body));
+    e.enable(maker("own-maker", 1, &own, body));
+    let ask = |app: &str, c: &ContractFile| {
+        let body = format!(
+            "if (!(await state.get({{key: 'on'}})).value) {{ await state.set({{key: 'on', value: true}}); return; }}
+             const r = await request('{0}', {{ file: '{file}', note: 'zqnote' }});
+             let n = 0;
+             for (const a of [{{ file: '{file}', note: 'bad' }}, {{ file: '{file}', other: 'zqother' }}]) {{
+               try {{ await request('{0}', a as any); }} catch {{ n++; }}
+             }}
+             return r.text.length + ' ' + n;",
+            c.id
+        );
+        let m = json!({"permissions": {&c.id: true, "state": true}});
+        e.enable(with(package(app, 1, m, &actor(&body)), &[c]));
+        e.trigger(app)
+    };
+    let d = ask("user", &c);
+    assert_eq!(says(&d), "28 2");
+    let sum = crate::builtin::changes::sha256(b"zqfile-contract");
+    let want = format!("（15 字节，没有记入账本，sha256 {sum}）");
+    let asked: Vec<_> = (d.operations.iter())
+        .filter(|o| o.capability == "doc.text@1")
+        .collect();
+    assert_eq!(asked[0].args["file"], want);
+    assert_eq!(asked[0].args["note"], "zqnote");
+    let all = on_disk(&e);
+    assert!(has(&all, "zqnote") && has(&all, &sum));
+    for text in [file, "zqfile-", "zqreply-", "zqother"] {
+        assert!(!has(&all, text), "{text}");
+    }
+    // 自带的约定标了也照样记
+    ask("own-user", &own);
+    assert!(has(&on_disk(&e), "zqreply-enFm"));
+    let c = contract(&e, Some("own-user"), "own.text@1");
+    let how = c.request[0].unrecorded.as_ref().unwrap();
+    assert!(how.contains("照样原样记"));
+}
+
+#[test]
+fn what_is_handed_over_is_shown_before_approval() {
+    use crate::approver::Choice;
+    let c = secret_text("doc.text@1");
+    let e = Env::with(can_answer);
+    e.enable(maker(
+        "maker",
+        1,
+        &c,
+        "if (message.kind !== 'request') return; return { text: 'ok' };",
+    ));
+    let ask = |app: &str, file: &str, note: &str| {
+        let body = format!(
+            "if (!(await state.get({{key: 'on'}})).value) {{ await state.set({{key: 'on', value: true}}); return; }}
+             await request('doc.text@1', {{ file: {file}, note: {note} }});"
+        );
+        let m = json!({"permissions": {"doc.text@1": true, "state": true}});
+        e.enable(with(package(app, 1, m, &actor(&body)), &[&c]));
+        e.run(Command::SetPermission {
+            app: app.into(),
+            of: "doc.text@1".into(),
+            choice: Choice::Ask,
+            seen: None,
+        });
+        std::thread::scope(|s| {
+            let run = s.spawn(|| e.trigger(app));
+            let p = wait_pending(&e);
+            e.run(answer(&p, false));
+            run.join().unwrap();
+            p
+        })
+    };
+    // 很大的二进制内容写明大小和校验和，照样可以批准，原文不给界面
+    let p = ask("big", "'AAEC'.repeat(50000)", "'x'");
+    assert!(!p.truncated);
+    assert_eq!(p.fields[0].binary.as_ref().unwrap().bytes, 150_000);
+    assert_eq!(p.fields[0].title.as_deref(), Some("文件"));
+    assert_eq!(p.fields[1].text.as_deref(), Some("x"));
+    assert!(!to_value(&p).to_string().contains("AAECAAEC"));
+    assert_eq!(
+        p.contract.unwrap().handled_by.as_deref(),
+        Some("maker：没有任何权限")
+    );
+    // 解开是文字的，当文字显示
+    let p = ask(
+        "hidden",
+        "'5L2g5aW977yM6L+Z6YeM6JeP5LqG5LiA5q616K+d44CC'",
+        "'x'",
+    );
+    assert_eq!(p.fields[0].text.as_deref(), Some("你好，这里藏了一段话。"));
+    // 文字太长只能拒绝
+    assert!(ask("long", "'AAEC'", "'字'.repeat(40000)").truncated);
+}
+
+#[test]
+fn time_spent_in_another_app_is_not_charged() {
+    let busy = "if (message.kind !== 'request') return; const end = 60; let n = 0; for (let i = 0; i < end; i++) { for (let j = 0; j < 100000; j++) n += j; await time.now(); } return { text: 'ok' };";
+    let c = secret_text("doc.text@1");
+    let env = |app_run_time| {
+        let e = Env::with(move |o| {
+            o.limits.run_time = Duration::from_secs(20);
+            o.limits.app_run_time = app_run_time;
+        });
+        e.enable(maker("maker", 1, &c, busy));
+        let body = "if (!(await state.get({key: 'on'})).value) { await state.set({key: 'on', value: true}); return; }
+            try { for (let i = 0; i < 2; i++) await request('doc.text@1', {}); return 'ok'; } catch (e) { return (e as RequestError).code + '：' + (e as RequestError).message; }";
+        let m = json!({"permissions": {"doc.text@1": true, "state": true}});
+        e.enable(with(package("user", 1, m, &actor(body)), &[&c]));
+        e
+    };
+    let d = env(Duration::from_secs(600)).trigger("user");
+    assert_eq!(says(&d), "ok");
+    // 另设的上限到了，就不再请求
+    let d = env(Duration::from_millis(1)).trigger("user");
+    assert!(
+        says(&d).starts_with("limit_exceeded：这次运行等别的应用已经超过"),
+        "{}",
+        says(&d)
+    );
+}

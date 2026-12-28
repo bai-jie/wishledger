@@ -2153,6 +2153,7 @@ fn prompt_fences_untrusted_data() {
         items: vec![],
         askers: vec![],
         contract: None,
+        agreed: None,
     };
     let p = crate::llm::prompt(&q, "标准", "abc").unwrap();
     assert_eq!(p.matches("</untrusted-abc>").count(), 1);
