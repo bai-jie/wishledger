@@ -459,6 +459,33 @@ fn interrupted_wishes_are_marked() {
     assert_eq!(f.get(w.id).status, WishStatus::Failed);
 }
 
+/// 刚装上就断电：重开后是做好了，不说没有做完、让用户再花一次钱。
+#[test]
+fn a_crash_right_after_installing_keeps_the_result() {
+    let root = tempfile::tempdir().unwrap();
+    let mut f = Fake::with(|o| *o = options(root.path()));
+    f.says(1, water(GOOD));
+    f.e.system = None;
+    super::crash(root.path(), "wish_installed");
+
+    let e = super::reopened(root.path());
+    let Response::Wishes(all) = e.run(Command::Wishes { limit: 10 }) else {
+        panic!()
+    };
+    let [w] = &all[..] else { panic!("{all:?}") };
+    assert_eq!((w.status, w.stage), (WishStatus::Installed, None), "{w:?}");
+    let r = w.result.as_ref().unwrap();
+    assert_eq!((r.app.as_str(), r.version), ("drink-water", 1));
+    assert_eq!(w.messages.last().unwrap().text, "每小时提醒你喝水");
+    assert_eq!(e.app("drink-water").pending.unwrap().version, 1);
+    // 账本里也写着做完了，而且只写了一次
+    let steps = (e.sys().core().store).records("type = 'wish' ORDER BY id", []);
+    let steps: Vec<_> = (steps.unwrap().iter())
+        .map(|r| r.body["step"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(steps, ["send", "reply", "installed", "end"]);
+}
+
 #[test]
 fn changing_an_app_shows_what_is_different() {
     let f = Fake::new(true);

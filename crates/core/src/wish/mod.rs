@@ -15,7 +15,7 @@ use std::{
     },
 };
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -27,7 +27,7 @@ use crate::{
     command::{CommandError, CommandErrorCode, CommandResult},
     core::{Core, json_column},
     examples::ExampleResult,
-    ledger::{DbResult, NewRecord, RecordType},
+    ledger::{DbResult, NewRecord, RecordType, append},
     llm::{self, LlmUse},
     manifest::{Example, Manifest, Package, PermissionSpec, ScopeItem},
     model_call::Question,
@@ -427,23 +427,11 @@ impl Core {
         self.progress.wish(w);
         w.updated = self.now();
         w.stuck = None;
-        self.store.tx(|tx| {
-            tx.execute(
-                "INSERT OR REPLACE INTO wishes(id, body) VALUES(?1, ?2)",
-                params![w.id, to_value(w).to_string()],
-            )
-            .map(|_| ())
-        })
+        self.store.tx(|tx| put(tx, w))
     }
 
-    fn record_wish(&self, id: i64, step: &str, mut body: Value) -> DbResult<()> {
-        body["wish"] = json!(id);
-        body["step"] = json!(step);
-        // 发给模型的内容再短也分开存，到时一起清理
-        let r = NewRecord::new(RecordType::Wish, body)
-            .parent(id)
-            .apart(&["/instructions", "/content"]);
-        self.append(r).map(|_| ())
+    fn record_wish(&self, id: i64, step: &str, body: Value) -> DbResult<()> {
+        self.append(record(id, step, body)).map(|_| ())
     }
 
     pub fn start_wish(&self, id: i64, text: String, app: Option<String>) -> CommandResult<Wish> {
@@ -568,7 +556,7 @@ impl Core {
             }
             let done = Done(c, w.id, &flag);
             let tried = match c.work(&mut w, &flag) {
-                Ok(()) => matches!(w.status, WishStatus::Installed | WishStatus::Impossible),
+                Ok(()) => w.status == WishStatus::Impossible,
                 Err(e) => {
                     w.status = WishStatus::Failed;
                     w.error = Some(e.reason);
@@ -585,12 +573,17 @@ impl Core {
                 f.tried = true;
             }
             w.stage = None;
-            let end = json!({"status": w.status, "error": w.error});
-            let saved = c
-                .record_wish(w.id, "end", end)
-                .and_then(|_| c.save_wish(&mut w));
-            if let Err(e) = saved {
-                eprintln!("账本出错：{e}");
+            if w.status == WishStatus::Installed {
+                // 装上的时候一起存好了；再存一次可能盖掉别人刚改的，如应用卸载了
+                c.progress.wish(&w);
+            } else {
+                let end = json!({"status": w.status, "error": w.error});
+                let saved = c
+                    .record_wish(w.id, "end", end)
+                    .and_then(|_| c.save_wish(&mut w));
+                if let Err(e) = saved {
+                    eprintln!("账本出错：{e}");
+                }
             }
             running.remove(&w.id);
             drop(running);
@@ -680,21 +673,32 @@ impl Core {
         self.same_base(w)?;
         let m = &ready.package.manifest;
         let (app, version) = (m.id.clone(), m.version);
-        let r = self
-            .install_checked(ready.package, ready.checked)
-            .map_err(|e| e.message)?;
-        let body = json!({"app": app, "version": version});
-        self.record_wish(w.id, "installed", body)
-            .map_err(|e| format!("账本出错：{e}"))?;
-        w.messages.push(self.llm_says(ready.message));
-        w.result = Some(WishResult {
+        let installed = json!({"app": app, "version": version});
+        let mut done = w.clone();
+        done.messages.push(self.llm_says(ready.message));
+        done.result = Some(WishResult {
             app,
             version,
-            examples: r.examples,
+            examples: ready.checked.examples.clone(),
             example_changes: ready.example_changes,
             fix: ready.fix,
         });
-        w.status = WishStatus::Installed;
+        (done.status, done.stage) = (WishStatus::Installed, None);
+        if let Some(f) = &mut done.fix {
+            f.tried = true;
+        }
+        done.updated = self.now();
+        // 和装上一起存：这时系统中途退出，也不会说没有做完、让用户再花一次钱
+        self.install_checked(ready.package, ready.checked, |tx| {
+            let end = json!({"status": done.status, "error": done.error});
+            for (step, body) in [("installed", installed), ("end", end)] {
+                append(tx, done.updated, record(done.id, step, body))?;
+            }
+            put(tx, &done)
+        })
+        .map_err(|e| e.message)?;
+        self.fault_point("wish_installed");
+        *w = done;
         Ok(())
     }
 
@@ -1173,6 +1177,24 @@ fn reply_body(call: &WishCall, counted: &Option<Cost>) -> Value {
     body.as_object_mut().map(|b| b.shift_remove("problems"));
     body["counted"] = json!(counted);
     body
+}
+
+fn put(tx: &Transaction, w: &Wish) -> DbResult<()> {
+    tx.execute(
+        "INSERT OR REPLACE INTO wishes(id, body) VALUES(?1, ?2)",
+        params![w.id, to_value(w).to_string()],
+    )
+    .map(|_| ())
+}
+
+/// 许愿 `id` 的一步。
+fn record(id: i64, step: &str, mut body: Value) -> NewRecord {
+    body["wish"] = json!(id);
+    body["step"] = json!(step);
+    // 发给模型的内容再短也分开存，到时一起清理
+    NewRecord::new(RecordType::Wish, body)
+        .parent(id)
+        .apart(&["/instructions", "/content"])
 }
 
 fn last_problems(f: &Option<Feedback>) -> String {
