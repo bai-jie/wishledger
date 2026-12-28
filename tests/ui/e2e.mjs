@@ -124,6 +124,11 @@ async function open(p = page) {
 
 async function fixing() {
   step("让模型修：看原因、选材料、看改了哪里、启用");
+  // 画不出来的界面没有运行，错误带到许愿里
+  await go("#/open/panel");
+  await see("它的界面现在画不出来", 30000);
+  await click("让模型修");
+  await until("错误带到许愿里，看过再发", () => page.$eval("textarea[name=wish]", (e) => e.value.includes("画不出来")).catch(() => false));
   await host.songs();
   await go("#/app/songs");
   await click("同意这些权限");
@@ -749,10 +754,6 @@ async function appUi() {
   await click("画一个死循环", ".app-ui");
   await see("它的界面现在画不出来", 30000);
   await shot("界面-画不出来", { only: ["", "-手机"] });
-  await click("让模型修");
-  await until("错误带到许愿里，看过再发", () => page.$eval("textarea[name=wish]", (e) => e.value.includes("画不出来")).catch(() => false));
-  await go("#/open/panel");
-  await see("它的界面现在画不出来", 30000);
   await go("#/open/todo");
   await see("还有 3 件");
   // 在同一个位置接着勾：勾完的移走，下一件移上来，每一下都算
