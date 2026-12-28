@@ -63,7 +63,7 @@ async function uninstall(info, forget, doing) {
           c.contents.undoable > 0 && h("strong", {}, `有 ${c.contents.undoable} 项操作现在还能撤销，删了就不能了。`),
           c.contents.skipped_total > 0 && `有 ${c.contents.skipped_total} 处现在不能删，会留着。`)),
       h("p", {}, h("strong", {}, "不能恢复。"), "只是暂时不用的话，停用就行；以后可能还要的话，先导出，就能装回来。"),
-      h("div", { class: "buttons" }, file.button), file.said,
+      h("div", {}, file.button), file.said,
     ],
     ok: "卸载", danger: true,
   });

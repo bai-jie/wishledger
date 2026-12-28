@@ -100,6 +100,7 @@ export async function one(root, { id }) {
     const busy = () => root.querySelector("button:disabled:not([data-arming]), form[data-changed]");
     if (force !== true && busy()) return;
     const data = await run("app_data", { app: id });
+    info.brought = data.exported_at != null;
     info.arrival = () => arrival(info, data);
     const now = JSON.stringify([info, data]);
     if (force !== true && (now === seen || busy())) return;
@@ -322,7 +323,7 @@ function pending(info, names, now, body, broken, redraw) {
       title: "放弃待启用的版本？",
       body: h("p", {}, info.active
         ? "正在用的版本不受影响。放弃的版本仍留在版本列表里。"
-        : "它从没启用过，放弃就是卸载：代码、设置和只针对它的规则都会删掉，不能恢复；正在改它的许愿也会取消。"),
+        : `它从没启用过，放弃就是卸载：代码、设置${info.brought ? "、应用文件带来的数据" : ""}和只针对它的规则都会删掉，不能恢复；正在改它的许愿也会取消。`),
       ok: "放弃", danger: !info.active,
     });
     if (!yes) return;
