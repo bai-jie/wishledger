@@ -21,7 +21,7 @@ use crate::{
     failure::{Failure, engine_error},
     ledger::{DbResult, ERASED, Record, RecordType},
     llm::LlmUse,
-    manifest::{Manifest, Package, SettingKind},
+    manifest::{Example, Manifest, Package, SettingKind},
     models::Chosen,
     sandbox::{Stop, Stopped, StoppedBy},
     text::clip,
@@ -66,6 +66,8 @@ pub struct FixResult {
     pub proof: Vec<ExampleResult>,
     /// 新代码遇到这些例子仍会失败，只是会说明原因：不算修好
     pub explained: Vec<ExampleResult>,
+    /// 旧代码在界面操作里出错，新代码说是填得不对：没有处理，也不算修好
+    pub refused: Vec<ExampleResult>,
     /// 模型说为什么没法写成例子
     pub no_example_reason: Option<String>,
     /// 比正在用的版本多要的：权限、供别人请求的能力、把内容送出去的路
@@ -371,9 +373,10 @@ fn same_here(a: &Stopped, b: &Stopped) -> bool {
 }
 
 /// 请模型重写例子。出错信息没有带上的，不说原来是什么错误。
-/// `explained`：新代码仍会失败的例子。
-fn unproven(failed: bool, knows: bool, tried: &[Tried], explained: &[ExampleResult]) -> String {
-    let want = match (failed, knows) {
+/// `r`：其中有新代码仍会失败、或说填得不对的例子。
+fn unproven(knows: bool, tried: &[Tried], r: &FixResult) -> String {
+    let among = |all: &[ExampleResult], t: &Tried| all.iter().any(|e| e.name == t.result.name);
+    let want = match (r.failed, knows) {
         (true, true) => "同样的情况，旧代码要以材料里那样的错误失败，新代码通过",
         (true, false) => "同样的情况，旧代码要以那次运行同样的错误失败，新代码通过",
         (false, _) => "同样的情况，旧代码不通过，新代码通过",
@@ -385,9 +388,14 @@ fn unproven(failed: bool, knows: bool, tried: &[Tried], explained: &[ExampleResu
     for t in tried.iter().take(5) {
         let how = match (&t.stopped, t.result.problems.first()) {
             (_, None) => "通过了".into(),
-            _ if explained.iter().any(|e| e.name == t.result.name) => {
+            _ if among(&r.explained, t) => {
                 "重现了，但它写着 fails_with：新代码仍会失败，只是换了说法，不算修好。\
                  能处理就处理好；确实处理不了、本来就该失败的，在 no_example_reason 里说明"
+                    .into()
+            }
+            _ if among(&r.refused, t) => {
+                "重现了，但那一步写着 input_error：新代码只是说填得不对，没有处理，不算修好。\
+                 本来就该能用的就处理好；确实不该这样填的，在 no_example_reason 里说明"
                     .into()
             }
             (Some(s), _) => format!("失败了，但不是同样的错误：{}", clip(&s.reason, 500)),
@@ -422,19 +430,23 @@ impl Core {
         })
     }
 
-    /// 一次运行没有做完的原因；做完了，或内容已经不在的为空。
+    /// 一次运行没有做完的原因，应用说填得不对的也算；做完了，或内容已经不在的为空。
     fn run_stopped(&self, run: i64) -> DbResult<Option<Stopped>> {
         let end = self
             .store
             .records("run_id = ?1 AND type = 'run_end' LIMIT 1", [run])?
             .pop();
-        let error = |r: &Record| self.store.resolve(r, "/error").ok();
         Ok(end.and_then(|r| {
-            let Some(Value::String(reason)) = error(&r) else {
-                return None;
-            };
             let by = serde_json::from_value(r.body["stopped_by"].clone());
-            Some(Stopped::new(by.unwrap_or(StoppedBy::App), reason))
+            let by = by.unwrap_or(StoppedBy::App);
+            let field = match by {
+                StoppedBy::Input => "/input_error",
+                _ => "/error",
+            };
+            match self.store.resolve(&r, field).ok()? {
+                Value::String(reason) => Some(Stopped::new(by, reason)),
+                _ => None,
+            }
         }))
     }
 
@@ -448,7 +460,8 @@ impl Core {
     }
 
     /// 同样的失败已经修过几次还没好，不管是对哪次运行修的：这个版本上的，
-    /// 和修出了这个版本、但照样失败的。只把错误说清楚了的，换了说法也算照样失败。
+    /// 和修出了这个版本、但照样失败的。只把错误说清楚了、改说填得不对的，换了说法也算照样失败。
+    /// 应用说填得不对的，不是由失败改成的就不数：那本来就不是失败。
     fn tried(&self, app: &str, mut version: u32, now: &Stopped) -> DbResult<usize> {
         let mut all = vec![];
         for w in self.tries(app)? {
@@ -459,6 +472,8 @@ impl Core {
                 all.push((b.version, before, w.result));
             }
         }
+        // 只有应用说填得不对，还没有追到真的失败
+        let mut only_input = now.by == StoppedBy::Input;
         let mut now = vec![now.clone()];
         let mut n = 0;
         loop {
@@ -469,31 +484,38 @@ impl Core {
             let made = all.iter().find(|(from, _, r)| {
                 *from < version && r.as_ref().is_some_and(|r| r.version == version)
             });
+            let so_far = if only_input { 0 } else { n };
             let Some((from, before, Some(r))) = made else {
-                return Ok(n);
+                return Ok(so_far);
             };
             if !same(before) {
                 if !self.only_explained(app, r, &now)? {
-                    return Ok(n);
+                    return Ok(so_far);
                 }
+                only_input &= before.by == StoppedBy::Input;
                 now.push(before.clone());
             }
             version = *from;
         }
     }
 
-    /// 那次修只把错误说清楚了，而现在的失败就是它写的那种。
+    /// 那次修只把错误说清楚了，或改说填得不对，而现在就是它写的那种。
     fn only_explained(&self, app: &str, r: &WishResult, now: &[Stopped]) -> DbResult<bool> {
         let Some(f) = r.fix.as_ref().filter(|f| f.proof.is_empty()) else {
             return Ok(false);
         };
         let package = self.package(app, r.version)?;
         let examples = package.map(|(p, _)| p.examples).unwrap_or_default();
-        Ok(examples
-            .iter()
-            .filter(|e| f.explained.iter().any(|x| x.name == e.name))
-            .filter_map(|e| e.fails_with.as_deref())
-            .any(|want| now.iter().any(|s| s.reason.contains(want))))
+        let says = |input: bool, want: &str| {
+            (now.iter()).any(|s| (s.by == StoppedBy::Input) == input && s.reason.contains(want))
+        };
+        let among = |all: &[ExampleResult], e: &Example| all.iter().any(|x| x.name == e.name);
+        Ok(examples.iter().any(|e| {
+            (among(&f.explained, e) && e.fails_with.iter().any(|want| says(false, want)))
+                || (among(&f.refused, e)
+                    && (e.steps.iter().filter_map(|s| s.input_error.as_ref()))
+                        .any(|want| says(true, want)))
+        }))
     }
 
     /// 上一次许愿改过它之后，连续修了几次。
@@ -576,7 +598,11 @@ impl Core {
                 "这次运行用的是版本 {version}，现在是版本 {now}。先用现在的版本再做一次或预演一次，还不对再修那一次"
             ))
         } else if tried >= MAX_TRIES {
-            Some(too_often("失败"))
+            Some(too_often(if d.entry.error.is_some() {
+                "失败"
+            } else {
+                "问题"
+            }))
         } else if notice.no_model {
             Some("还没有设置模型：先添加模型服务和模型".into())
         } else {
@@ -904,7 +930,8 @@ impl Core {
         };
         let code = (self.package(&old.manifest.id, old.manifest.version)).map_err(db)?;
         let (_, code) = code.ok_or("要修改的版本不在了")?;
-        let before = self.run_stopped(f.run).map_err(db)?;
+        // 应用说填得不对的不是失败，只是结果不对
+        let before = (self.run_stopped(f.run).map_err(db)?).filter(|s| s.by != StoppedBy::Input);
         let mut tried = self.try_examples(&old, &code, stop);
         // 自动检查的不算，那不是模型给的例子
         tried.retain(|t| old.examples.iter().any(|e| e.name == t.result.name));
@@ -923,14 +950,15 @@ impl Core {
             let mut e = old.examples.iter().filter(|e| e.name == t.result.name);
             e.any(|e| e.fails_with.is_some())
         };
-        let (explained, proof): (Vec<_>, Vec<_>) =
-            tried.iter().filter(|t| shows(t)).partition(|t| fails(t));
+        // 旧代码出错的那一步，例子说应当是填得不对：新代码只是换成不让这样填。
+        // 旧代码本来就说填得不对的，是在改那句话
+        let refuses = |t: &Tried| {
+            t.wants_input && (t.stopped.as_ref()).is_some_and(|s| s.by != StoppedBy::Input)
+        };
+        let shown = tried.iter().filter(|t| shows(t));
+        let (explained, rest): (Vec<_>, Vec<_>) = shown.partition(|t| fails(t));
+        let (refused, proof): (Vec<_>, Vec<_>) = rest.into_iter().partition(|t| refuses(t));
         let results = |v: Vec<&Tried>| v.into_iter().map(|t| t.result.clone()).collect::<Vec<_>>();
-        let (explained, proof) = (results(explained), results(proof));
-        let problem = (proof.is_empty() && reason.is_none()).then(|| {
-            let knows = f.with.iter().any(|w| w == "error");
-            unproven(before.is_some(), knows, &tried, &explained)
-        });
         let target = (self.known(&base.manifest.id)).and_then(|a| self.target(&a));
         let (config, _) = target.map_err(|e| e.message)?;
         let settings = self.carried(&new.manifest, Some(&config));
@@ -938,11 +966,16 @@ impl Core {
         let r = FixResult {
             failed: before.is_some(),
             no_example_reason: reason.map(|r| clip(r, 1000)),
-            proof,
-            explained,
+            proof: results(proof),
+            explained: results(explained),
+            refused: results(refused),
             wider,
             wider_than,
         };
+        let problem = (r.proof.is_empty() && reason.is_none()).then(|| {
+            let knows = f.with.iter().any(|w| w == "error");
+            unproven(knows, &tried, &r)
+        });
         Ok((r, problem))
     }
 

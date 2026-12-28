@@ -252,7 +252,8 @@ fn is_key_file(path: &Path) -> bool {
     let end = name.rsplit_once('.').map_or("", |(_, e)| e);
     ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].contains(&name.as_str())
         || [
-            "pem", "key", "ppk", "p12", "pfx", "jks", "keystore", "kdbx", "keychain", "gpg", "asc",
+            "pem", "der", "key", "ppk", "p12", "pfx", "jks", "keystore", "kdbx", "keychain", "gpg",
+            "asc",
         ]
         .contains(&end)
 }

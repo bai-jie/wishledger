@@ -8,7 +8,9 @@ import { skipped } from "/apps.js";
 import { deleteContents, ERASED } from "/contents.js";
 import { fixing } from "/fix.js";
 import { trying } from "/trial.js";
-import { asked, basis, capability, flags, money, notDone, operationStatus, status, tag, time } from "/words.js";
+import {
+  asked, basis, capability, encoding, flags, money, notDone, operationStatus, status, tag, time,
+} from "/words.js";
 
 const kinds = { plan: "执行计划", undo: "撤销" };
 /** 用户在应用的界面里点了什么；按钮上的字是应用写的。 */
@@ -205,7 +207,8 @@ function operation(o, e, undo, erase) {
       o.asked.map((a) => fact("询问", asked(a))),
       o.reason && fact("它说的原因", u(o.reason)),
       r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
-      r.stopped && fact("被中止", u(r.stopped))),
+      r.stopped && fact("被中止", u(r.stopped)),
+      o.capability === "fs.read" && read(r)),
     question(o),
     o.capability === "llm.ask" && o.status !== "in_progress" && trying(o),
     changes(r),
@@ -228,6 +231,9 @@ const PARTS = {
   "reply.stdout": "标准输出", "reply.stderr": "标准错误", "reply.text": "模型的回答", "args.instructions": "发给模型的要求",
 };
 const parts = (names) => u(names.map((n) => PARTS[n] ?? (n === "args.content" ? "发出去的内容" : n)).join("、"));
+
+/** 读到的文件：内容不记，只有编码、大小和校验和。 */
+const read = (r) => [r.encoding && fact("编码", encoding(r.encoding)), r.content && fact("内容", u(r.content))];
 
 /** 用的模型、词元数和花费。 */
 function used(o) {

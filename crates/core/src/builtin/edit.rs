@@ -9,15 +9,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    Cx, Reconciled,
-    changes::{Change, Content, Node, Source, Writer, diff, protected, sha256},
+    Cx, FileRead, Reconciled,
+    changes::{Change, Content, Node, Source, Writer, bytes, diff, protected, sha256},
+    encoding,
     fs::{FsActor, absolute, aimed, resolve, text},
     repository,
 };
 use crate::{
     capability::{
-        FsEditArgs, FsReadArgs, FsReadReply, FsRestoreReply, FsWriteArgs, FsWriteReply, parse,
-        to_value,
+        FsEditArgs, FsReadArgs, FsReadReply, FsRestoreReply, FsWriteArgs, FsWriteReply,
+        TextEncoding, parse, to_value,
     },
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
@@ -38,6 +39,14 @@ struct WriteData {
 
 fn error(code: ErrorCode, m: impl Into<String>) -> RequestError {
     RequestError::new(code, m)
+}
+
+fn too_much(cx: &Cx) -> RequestError {
+    let max = cx.core.limits().file_bytes >> 20;
+    error(
+        ErrorCode::LimitExceeded,
+        format!("这次运行读到的文件内容超过 {max} MB"),
+    )
 }
 
 fn write_data(v: &Value) -> RequestResult<WriteData> {
@@ -255,22 +264,40 @@ impl FsActor {
     fn read(&self, cx: &Cx, args: &Value, real: &str) -> RequestResult {
         let a: FsReadArgs = parse(args)?;
         let node = self.small_node(Path::new(real), MAX_FILE, cx.cancelled)?;
-        let content = match node {
+        let (size, sum, raw) = match node {
             Some(Node::File {
-                content: Some(Content::Text(t)),
+                size,
+                sha256,
+                content: Some(c),
                 ..
-            }) if !t.contains('\0') => t,
-            Some(Node::File {
-                content: Some(_), ..
-            }) => {
-                return Err(error(ErrorCode::Unsupported, "不是 UTF-8 文本文件"));
-            }
+            }) => (size, sha256, c),
             Some(Node::File { .. }) => {
                 return Err(error(ErrorCode::LimitExceeded, "文件超过 1 MB"));
             }
             Some(_) => return Err(error(ErrorCode::Unsupported, "不是普通文件")),
             None => return Err(error(ErrorCode::NotFound, "文件不存在")),
         };
+        // agent 会接着改文件，写回去的是 UTF-8，所以只让它读 UTF-8 的
+        let (content, encoding) = if cx.session.is_some() {
+            if a.encoding.is_some() {
+                return Err(error(ErrorCode::Unsupported, "只有应用能写明编码"));
+            }
+            match raw {
+                Content::Text(t) if !t.contains('\0') => (t, TextEncoding::Utf8),
+                _ => return Err(error(ErrorCode::Unsupported, "不是 UTF-8 文本文件")),
+            }
+        } else {
+            // 已经超过就不必再认编码
+            if cx.file_bytes.load(Ordering::Relaxed) > cx.core.limits().file_bytes {
+                return Err(too_much(cx));
+            }
+            let raw = bytes(&raw).ok_or(RequestError::failed("读到的内容不完整"))?;
+            encoding::decode(&raw, a.encoding).inspect_err(|_| {
+                // 认不出也花了时间，一样计入
+                cx.file_bytes.fetch_add(size, Ordering::Relaxed);
+            })?
+        };
+        let whole = content.len() as u64;
         let total = content.lines().count();
         let from = a.first_line.unwrap_or(1).max(1) as usize;
         // 应用不会想到要接着读，悄悄少给会让它得出错的结果
@@ -286,18 +313,22 @@ impl FsActor {
                 .collect()
         };
         if cx.session.is_none() {
-            let max = cx.core.limits().file_bytes;
-            let new = content.len() as u64;
-            if cx.file_bytes.fetch_add(new, Ordering::Relaxed) + new > max {
-                return Err(error(
-                    ErrorCode::LimitExceeded,
-                    format!("这次运行读到的文件内容超过 {} MB", max >> 20),
-                ));
+            // 按原文件算；只要其中几行时按比例
+            let new = (size * content.len() as u64).div_ceil(whole.max(1));
+            let new = if content.len() as u64 == whole {
+                size
+            } else {
+                new
+            };
+            if cx.file_bytes.fetch_add(new, Ordering::Relaxed) + new > cx.core.limits().file_bytes {
+                return Err(too_much(cx));
             }
+            let _ = cx.read.set(FileRead { size, sha256: sum });
         }
         Ok(to_value(&FsReadReply {
             content,
             total_lines: total as u32,
+            encoding,
         }))
     }
 

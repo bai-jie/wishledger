@@ -132,7 +132,7 @@
       }
     },
     "fs.read": {
-      "description": "读取 UTF-8 文本文件，最大 1 MB",
+      "description": "读取文本文件，最大 1 MB",
       "actor": "fs/main",
       "permission": "fs.read",
       "scope": "目录",
@@ -164,6 +164,27 @@
             "minimum": 0,
             "description": "最多读几行；不写时应用读到底，agent 读 2000 行",
             "default": null
+          },
+          "encoding": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "utf-8",
+              "utf-16le",
+              "utf-16be",
+              "gbk",
+              "big5",
+              "shift_jis",
+              "euc-jp",
+              "euc-kr",
+              "windows-1251",
+              "windows-1252",
+              null
+            ],
+            "description": "文件的编码。一般不写，自动认；知道是哪种、自动又认不准时才写。`gbk` 含 GB2312、GB18030。只有应用能写",
+            "default": null
           }
         },
         "required": [
@@ -176,18 +197,35 @@
         "properties": {
           "content": {
             "type": "string",
-            "description": "内容（账本里只记校验和）"
+            "description": "内容，已转成 UTF-8（账本里只记校验和）"
           },
           "total_lines": {
             "type": "integer",
             "format": "uint32",
             "minimum": 0,
             "description": "文件共有几行"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf-8",
+              "utf-16le",
+              "utf-16be",
+              "gbk",
+              "big5",
+              "shift_jis",
+              "euc-jp",
+              "euc-kr",
+              "windows-1251",
+              "windows-1252"
+            ],
+            "description": "按什么编码读的"
           }
         },
         "required": [
           "content",
-          "total_lines"
+          "total_lines",
+          "encoding"
         ]
       }
     },
@@ -10580,6 +10618,29 @@
                           ]
                         }
                       },
+                      "refused": {
+                        "description": "旧代码在界面操作里出错，新代码说是填得不对：没有处理，也不算修好",
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "problems": {
+                              "description": "为空表示通过",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "problems"
+                          ]
+                        }
+                      },
                       "no_example_reason": {
                         "description": "模型说为什么没法写成例子",
                         "type": [
@@ -10608,6 +10669,7 @@
                       "failed",
                       "proof",
                       "explained",
+                      "refused",
                       "wider"
                     ]
                   }
@@ -11661,6 +11723,29 @@
                             ]
                           }
                         },
+                        "refused": {
+                          "description": "旧代码在界面操作里出错，新代码说是填得不对：没有处理，也不算修好",
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "problems": {
+                                "description": "为空表示通过",
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "problems"
+                            ]
+                          }
+                        },
                         "no_example_reason": {
                           "description": "模型说为什么没法写成例子",
                           "type": [
@@ -11689,6 +11774,7 @@
                         "failed",
                         "proof",
                         "explained",
+                        "refused",
                         "wider"
                       ]
                     }

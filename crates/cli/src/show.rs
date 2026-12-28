@@ -8,6 +8,7 @@ use wishledger_core::{
     approver::{ASK_LLM, Answer, Asked, Outcome, Rule},
     asking::PendingApproval,
     builtin::time::local,
+    capability::TextEncoding,
     command::*,
     examples::ExampleResult,
     failure::Failure,
@@ -349,6 +350,15 @@ fn effects(o: &Operation) -> String {
     }
     if let Some(s) = r["stopped"].as_str() {
         let _ = write!(out, "\n        被中止：{}", esc(s));
+    }
+    // 读到的文件内容不记，这里只有大小和校验和
+    if o.capability == "fs.read" {
+        if let Ok(e) = serde_json::from_value::<TextEncoding>(r["encoding"].clone()) {
+            let _ = write!(out, "\n        编码 {}", e.title());
+        }
+        if let Some(s) = r["content"].as_str() {
+            let _ = write!(out, "\n        内容{}", esc(s));
+        }
     }
     for c in r["changes"].as_array().into_iter().flatten().take(50) {
         let kind = match c["change"].as_str() {
@@ -783,7 +793,15 @@ fn fixed(f: &FixResult) -> String {
         );
         out += &e.problems.iter().map(|p| block(p)).collect::<String>();
     }
-    if f.proof.is_empty() && f.explained.is_empty() {
+    for e in &f.refused {
+        let name = esc(&e.name);
+        let _ = write!(
+            out,
+            "\n注意，遇到例子“{name}”的情况，现在会说填得不对，不算修好；本来就该能填的话，还要再改。原来的代码："
+        );
+        out += &e.problems.iter().map(|p| block(p)).collect::<String>();
+    }
+    if f.proof.is_empty() && f.explained.is_empty() && f.refused.is_empty() {
         out.push_str("\n注意，通过了检查，没能证明修好了这次的问题，要自己看看");
     }
     if let Some(r) = &f.no_example_reason {

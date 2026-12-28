@@ -353,6 +353,7 @@ fn mcp_flow(e: &Env, server: bool) {
     use serde_json::json;
     let mut m = Mcp::start(e, &["--allow-commands"]);
     let r = m.ask("tools/list", json!({}));
+    assert!(!r.to_string().contains("encoding"), "{r}");
     let mut names: Vec<_> = r["result"]["tools"]
         .as_array()
         .unwrap()

@@ -271,12 +271,18 @@ impl Walker<'_> {
     pub fn example(&self, e: &Example) -> Vec<Tried> {
         let context = self.context(Some(e));
         let mut world = World::new(Some(e));
-        let mut stopped = None;
-        let view = match self.steps(e, &context, &mut world, &mut stopped) {
+        let mut at = None;
+        let view = match self.steps(e, &context, &mut world, &mut at) {
             Ok(view) => view,
             Err(problems) => {
                 let tried = Tried::new(&e.name, problems);
-                return vec![Tried { stopped, ..tried }];
+                let (stopped, wants_input) = at.unzip();
+                let wants_input = wants_input.unwrap_or(false);
+                return vec![Tried {
+                    stopped,
+                    wants_input,
+                    ..tried
+                }];
             }
         };
         let mut out = vec![Tried::new(&e.name, vec![])];
@@ -288,13 +294,14 @@ impl Walker<'_> {
         out
     }
 
-    /// `stopped`：没有走通时，如果是那一步的操作没有做完，原因原样放在这里。
+    /// `stopped`：没有走通时，如果是那一步的操作没有做完，原因原样放在这里，
+    /// 另外说例子是不是写着那一步应当填得不对。
     fn steps(
         &self,
         e: &Example,
         context: &Context,
         world: &mut World,
-        stopped: &mut Option<Stopped>,
+        stopped: &mut Option<(Stopped, bool)>,
     ) -> Result<View, Vec<String>> {
         let draw = |world: &World, at: &str| {
             self.view(world, context)
@@ -307,7 +314,8 @@ impl Walker<'_> {
             if let Some(act) = &s.act {
                 let a = pick(&view, act, &s.values).map_err(|p| vec![format!("{at}{p}")])?;
                 let done = self.act(world, context, &a, &s.requests);
-                *stopped = done.result.as_ref().err().cloned();
+                let end = done.result.as_ref().err().cloned();
+                *stopped = end.map(|e| (e, s.input_error.is_some()));
                 problems = check_act(s, done);
                 if problems.is_empty() {
                     *stopped = None;

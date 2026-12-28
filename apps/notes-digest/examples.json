@@ -107,7 +107,8 @@
         "reply": {
           "ok": {
             "content": "周五前交报告",
-            "total_lines": 1
+            "total_lines": 1,
+            "encoding": "utf-8"
           }
         }
       },
@@ -119,7 +120,8 @@
         "reply": {
           "ok": {
             "content": "选了白色的漆",
-            "total_lines": 1
+            "total_lines": 1,
+            "encoding": "gbk"
           }
         }
       },
@@ -401,7 +403,7 @@
         "reply": {
           "error": {
             "code": "unsupported",
-            "message": "不是 UTF-8 文本文件"
+            "message": "不是 UTF-8 文本文件，也认不准是哪种编码；是文本的话，另存为 UTF-8 就能读"
           }
         }
       }

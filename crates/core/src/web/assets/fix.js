@@ -200,7 +200,11 @@ export function fixResult(r) {
       h("strong", {}, f.proof.length > 0 ? "这些情况仍会失败，只是会说明原因" : "现在仍会失败，只是会说明原因"),
       h("p", {}, "可能是它处理不了，或本来就该失败。再遇到例子里的情况，它还是做不成。"),
       f.explained.map((p) => h("details", {}, h("summary", {}, u(p.name)), h("p", {}, "旧代码跑它时："), block(p.problems.join("\n"), { max: 20 })))),
-    f.proof.length === 0 && f.explained.length > 0 ? null : f.proof.length > 0
+    f.refused.length > 0 && h("div", { class: "risk" },
+      h("strong", {}, f.proof.length > 0 ? "这些情况现在会说填得不对" : "现在会说填得不对"),
+      h("p", {}, "以前是出错。真的填错了就没有问题；本来就该能填的话，不算修好，还要再改。"),
+      f.refused.map((p) => h("details", {}, h("summary", {}, u(p.name)), h("p", {}, "旧代码跑它时："), block(p.problems.join("\n"), { max: 20 })))),
+    f.proof.length === 0 && f.explained.length + f.refused.length > 0 ? null : f.proof.length > 0
       ? h("div", { class: "changes" }, h("strong", {}, "怎样知道修好了"),
         h("p", {}, f.failed ? "这些新例子重现了失败：旧代码以同样的错误失败，新代码通过。"
           : "这些新例子旧代码通不过，新代码通过。是不是你要的样子，看看例子。", "真实的情况还要看预演。"),

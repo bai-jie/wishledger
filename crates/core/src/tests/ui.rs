@@ -161,9 +161,21 @@ pub(super) fn act(
     data: Value,
     values: Value,
 ) -> CommandResult<RunDetail> {
+    act_on(e, app, 1, action, data, values)
+}
+
+/// 看到的是 `version` 画的界面。
+pub(super) fn act_on(
+    e: &Env,
+    app: &str,
+    version: u32,
+    action: &str,
+    data: Value,
+    values: Value,
+) -> CommandResult<RunDetail> {
     let c = Command::AppAct {
         app: app.into(),
-        version: 1,
+        version,
         action: action.into(),
         data,
         values: serde_json::from_value(values).unwrap(),

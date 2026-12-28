@@ -10,7 +10,7 @@ pub(crate) mod walk;
 use std::{
     collections::HashSet,
     sync::{
-        Condvar, Mutex,
+        Condvar, Mutex, OnceLock,
         atomic::{AtomicU32, AtomicU64, Ordering},
     },
     time::Duration,
@@ -143,6 +143,7 @@ impl Reader<'_> {
             cancelled: &|| None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            read: &OnceLock::new(),
             session: None,
             record_data: &|_| Ok(()),
         };

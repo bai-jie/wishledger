@@ -3,7 +3,7 @@
 use super::{
     contents::delete,
     models::Fake,
-    ui::{NOTES, act, see, show_ui, ui_package},
+    ui::{NOTES, act, act_on, see, show_ui, ui_package},
     *,
 };
 use crate::{
@@ -1156,6 +1156,72 @@ fn explaining_the_error_is_not_a_fix() {
     }
     let c = w.check(w.broken());
     assert!(c.blocked.as_deref().unwrap().contains("3 次"), "{c:?}");
+}
+
+/// 旧代码出错，新代码只是说填得不对：不算修好，另外说明，之后接着数。
+#[test]
+fn refusing_the_input_is_not_a_fix() {
+    let crash = "throw new Error(\"出了错\")";
+    let bad = |w: &World, version| {
+        let values = json!({"text": "坏", "n": "1"});
+        act_on(&w.e, "notes", version, "add", Value::Null, values)
+            .unwrap()
+            .entry
+    };
+    let step = |text: &str| json!({"act": {"name": "add"}, "values": {"text": text, "n": "1"}});
+    let w = World::new();
+    w.e.enable(ui_package("notes", json!({"state": true}), NOTES));
+    let run = bad(&w, 1).run_id.unwrap();
+    let refusing = NOTES.replace(crash, "throw new InputError(\"不能写这个\")");
+    let mut refused = step("坏");
+    refused["input_error"] = json!("不能写这个");
+    for _ in 0..2 {
+        w.f.says(&notes_answer(&refusing, json!([refused])));
+    }
+    let done = w.fix(run, "", &["error"]);
+    assert_eq!(done.status, WishStatus::Installed, "{done:?}");
+    assert!(
+        done.calls[0].problems[0].contains("只是说填得不对"),
+        "{done:?}"
+    );
+    let f = done.result.unwrap().fix.unwrap();
+    assert!(f.proof.is_empty() && f.explained.is_empty(), "{f:?}");
+    assert!(f.refused[0].problems[0].contains("出了错"), "{f:?}");
+    w.e.finish_pending("notes");
+    // 换成说填得不对，算同一个问题：那次加上这两次，满 3 次
+    for i in 0..2 {
+        let e = bad(&w, 2);
+        assert!(e.input_error.is_some() && e.error.is_none(), "{e:?}");
+        let run = e.run_id.unwrap();
+        assert_eq!(w.check(run).blocked, None);
+        let no = json!({"outcome": "impossible", "message": "不会"});
+        w.f.says(&no.to_string());
+        w.fix(run, &format!("应该能写，第 {i} 次说"), &[]);
+    }
+    let c = w.check(bad(&w, 2).run_id.unwrap());
+    assert!(c.blocked.as_deref().unwrap().contains("3 次"), "{c:?}");
+    // 本来就说填得不对的，不是失败，修过几次也不拦
+    for i in 0..4 {
+        let values = json!({"text": " ", "n": "1"});
+        let d = act_on(&w.e, "notes", 2, "add", Value::Null, values).unwrap();
+        let run = d.entry.run_id.unwrap();
+        assert_eq!(w.check(run).blocked, None, "{i}");
+        let no = json!({"outcome": "impossible", "message": "不会"});
+        w.f.says(&no.to_string());
+        w.fix(run, &format!("空的也要能记，第 {i} 次说"), &[]);
+    }
+
+    // 填得不对的是另一步，出错的那一步处理好了：算修好
+    let w = World::new();
+    w.e.enable(ui_package("notes", json!({"state": true}), NOTES));
+    let run = bad(&w, 1).run_id.unwrap();
+    let good = NOTES.replace(crash, "{}");
+    let mut empty = step(" ");
+    empty["input_error"] = json!("写点什么");
+    w.f.says(&notes_answer(&good, json!([step("坏"), empty])));
+    let done = w.fix(run, "", &["error"]);
+    let f = done.result.unwrap().fix.unwrap();
+    assert!(f.proof.len() == 1 && f.refused.is_empty(), "{f:?}");
 }
 
 /// 连续修了 5 次，每次开始前提醒一句，但不拦；用“修改它”改过就重新数。

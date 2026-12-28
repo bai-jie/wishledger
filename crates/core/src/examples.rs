@@ -33,6 +33,8 @@ pub struct Tried {
     pub result: ExampleResult,
     /// 代码没有做完的原因，原样；例子本来就预期失败时也有
     pub stopped: Option<Stopped>,
+    /// 停在界面操作的那一步，而例子说那一步应当是填得不对
+    pub wants_input: bool,
 }
 
 impl Tried {
@@ -41,6 +43,7 @@ impl Tried {
         Self {
             result: ExampleResult { name, problems },
             stopped: None,
+            wants_input: false,
         }
     }
 }

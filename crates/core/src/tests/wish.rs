@@ -487,7 +487,7 @@ fn a_change_cannot_choose_the_folder_to_read() {
     let example = |name: &str, content: &str| {
         json!({"name": name, "settings": {"folder": "~/笔记"}, "requests": [
             {"capability": "fs.read", "args": {"path": "~/笔记/a.txt"},
-             "reply": {"ok": {"content": content, "total_lines": 1}}}]})
+             "reply": {"ok": {"content": content, "total_lines": 1, "encoding": "utf-8"}}}]})
     };
     f.says(1, json!({
         "outcome": "app", "message": "读内容",
