@@ -23,7 +23,7 @@ use crate::{
 /// 记录格式的版本，也是整个数据库的（`user_version`）。改了任何一种存下来的格式就加 1；
 /// 目前没有需要保留的旧数据，所以只认这一版，其他的拒绝打开，不写转换。
 /// TODO：有真用户之前，要改成升级旧数据，见 `README.md` 开头的 TODO。
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -53,6 +53,8 @@ pub enum RecordType {
     CommandResult,
     /// 许愿的一步：发给 LLM、它的输出、检查结果、安装、结束
     Wish,
+    /// 解释应用的一步：发给模型、它的回答
+    Explain,
     ContentPurged,
     /// 用户删除了一些记录里的内容，记录还在
     ContentsDeleted,
@@ -192,6 +194,9 @@ CREATE TABLE IF NOT EXISTS plans(
   id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, status TEXT NOT NULL, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS wishes(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS explanations(
+  id INTEGER PRIMARY KEY, app TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS explanations_app ON explanations(app, version);
 CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS model_services(id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS model_configs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
@@ -781,6 +786,14 @@ impl Store {
             tx.execute(
                 "DELETE FROM wishes WHERE json_extract(body, '$.updated') < ?1
                    AND json_extract(body, '$.status') <> 'working'",
+                [before],
+            )?;
+            tx.execute(
+                // 账本里还留着它的回答时也留着，否则界面上看不到、也删不到
+                "DELETE FROM explanations WHERE json_extract(body, '$.ended') < ?1
+                   AND json_extract(body, '$.status') <> 'working'
+                   AND NOT EXISTS(SELECT 1 FROM records
+                     WHERE type = 'explain' AND parent_id = explanations.id)",
                 [before],
             )?;
             tx.execute(

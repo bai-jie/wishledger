@@ -339,6 +339,10 @@ fn bad_secrets_and_manifests_are_rejected() {
             "一个域名",
         ),
         (
+            json!({"title": "x", "type": "secret", "send_to": "$(id).example.com", "send_as": q}),
+            "一个域名",
+        ),
+        (
             json!({"title": "x", "type": "secret", "send_to": "a.example.com", "send_as": {"header": "Host"}}),
             "不能用来放密钥",
         ),

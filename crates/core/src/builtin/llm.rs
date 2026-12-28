@@ -1,12 +1,12 @@
 //! `llm/main`：替应用问模型。用哪个模型、什么参数由用户决定，应用只说是哪个用途。
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{BuiltinActor, Cx};
 use crate::{
     capability::{LlmAskArgs, LlmAskReply, parse, to_value},
     model_call::Question,
-    models::ModelConfig,
+    models::Model,
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
 
@@ -15,8 +15,7 @@ pub struct LlmActor;
 struct Target {
     /// 用途的说明
     title: String,
-    id: String,
-    config: ModelConfig,
+    model: Model,
 }
 
 fn find(cx: &Cx, what: &str) -> RequestResult<Target> {
@@ -30,7 +29,7 @@ fn find(cx: &Cx, what: &str) -> RequestResult<Target> {
             ));
         }
     };
-    let (id, config) = cx
+    let model = cx
         .core
         .model_for_app(cx.app_id, what)
         .map_err(RequestError::failed)?
@@ -38,7 +37,28 @@ fn find(cx: &Cx, what: &str) -> RequestResult<Target> {
             ErrorCode::Unavailable,
             "还没有设置模型：先添加模型服务和模型",
         ))?;
-    Ok(Target { title, id, config })
+    Ok(Target { title, model })
+}
+
+/// 会发给谁。
+fn describe(t: &Target, what: &str) -> Preview {
+    let Some(service) = &t.model.service else {
+        let e = RequestError::new(ErrorCode::Unavailable, "模型配置里的模型服务不在了");
+        return Preview::failed(format!("问模型（{}）", t.title), e);
+    };
+    let (site, config) = (t.model.site(), &t.model.config);
+    let summary = format!(
+        "问模型（{}）：用“{}”，发给 {}（{site}）",
+        t.title, config.title, service.title
+    );
+    let behavior = format!("llm.ask {what} {}", config.service);
+    // 批准的是这些；标题只给人看，改了不算变
+    let asked = json!({"config": t.model.id, "model": config.model, "params": config.params,
+        "service": config.service, "base_url": service.base_url});
+    // 用户按域名写的规则也管得到
+    let mut p = Preview::ok(summary, behavior, Value::Null).resources(vec![Resource::Domain(site)]);
+    p.data = asked;
+    p
 }
 
 impl BuiltinActor for LlmActor {
@@ -51,30 +71,20 @@ impl BuiltinActor for LlmActor {
             Ok(a) => a,
             Err(e) => return Preview::failed("问模型", e),
         };
-        let t = match find(cx, &a.r#use) {
-            Ok(t) => t,
-            Err(e) => return Preview::failed(format!("问模型（{}）", a.r#use), e),
-        };
-        let service = match cx.core.model_service(&t.config.service) {
-            Ok(Some(s)) => s,
-            _ => {
-                let e = RequestError::new(ErrorCode::Unavailable, "模型配置里的模型服务不在了");
-                return Preview::failed(format!("问模型（{}）", t.title), e);
-            }
-        };
-        let site = service.site().unwrap_or_default();
-        let summary = format!(
-            "问模型（{}）：用“{}”，发给 {}（{site}）",
-            t.title, t.config.title, service.title
-        );
-        let behavior = format!("llm.ask {} {}", a.r#use, t.config.service);
-        // 用户按域名写的规则也管得到
-        Preview::ok(summary, behavior, Value::Null).resources(vec![Resource::Domain(site)])
+        match find(cx, &a.r#use) {
+            Ok(t) => describe(&t, &a.r#use),
+            Err(e) => Preview::failed(format!("问模型（{}）", a.r#use), e),
+        }
     }
 
-    fn execute(&self, cx: &Cx, _c: &str, args: &Value, _approved: &Preview) -> RequestResult {
+    fn execute(&self, cx: &Cx, _c: &str, args: &Value, approved: &Preview) -> RequestResult {
         let a: LlmAskArgs = parse(args)?;
         let t = find(cx, &a.r#use)?;
+        // 等批准的时候可能换了模型、参数或地址：批准的是原来那个
+        if describe(&t, &a.r#use).data != approved.data {
+            let m = "用的模型或模型服务刚刚变了，和批准的不同，没有发送";
+            return Err(RequestError::new(ErrorCode::Changed, m));
+        }
         let left = cx.core.limits().model_call_time.min(cx.model_time);
         if left.is_zero() {
             let s = cx.core.limits().model_run_time.as_secs();
@@ -93,7 +103,7 @@ impl BuiltinActor for LlmActor {
             fix: true,
             timeout: left,
         };
-        let r = cx.core.ask_model(&t.id, &t.config, &q, cx.cancelled)?;
+        let r = cx.core.ask_model(&t.model, &q, cx.cancelled)?;
         Ok(to_value(&LlmAskReply {
             text: r.text,
             json: r.json,

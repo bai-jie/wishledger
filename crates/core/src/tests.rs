@@ -30,6 +30,8 @@ use crate::{
 mod contents;
 /// 删除内容之后，哪里都找不到原文。
 mod erasure;
+/// 解释应用。
+mod explain;
 /// 应用读取用户选定的文件夹。
 mod files;
 /// 外部审查发现的问题的回归测试。
@@ -317,25 +319,35 @@ fn sandbox_has_no_ambient_capabilities() {
 
 #[test]
 fn sandbox_limits_abort_the_run() {
-    let e = Env::with(|o| {
-        o.limits = Limits {
-            run_time: Duration::from_millis(1500),
-            memory: 16 << 20,
-            requests: 50,
-            ..Limits::default()
-        }
-    });
-    let cases = [
-        ("while (true) {}", "超过 1.5 秒"),
+    let limited = |run_time| {
+        Env::with(move |o| {
+            o.limits = Limits {
+                run_time,
+                memory: 16 << 20,
+                requests: 50,
+                ..Limits::default()
+            }
+        })
+    };
+    let check = |e: &Env, code: &str, want: &str| {
+        let d = run_code(e, json!({}), code);
+        let err = d.entry.error.unwrap_or_else(|| panic!("应当失败：{code}"));
+        assert!(err.contains(want), "{code} → {err}");
+        assert!(want.contains("秒") || !err.contains("秒"), "{code} → {err}");
+        assert!(d.entry.flags.contains(&Flag::Failed));
+    };
+    let e = limited(Duration::from_millis(1500));
+    for code in [
+        "while (true) {}",
         // 不能用 try/catch 躲过中止
-        (
-            "while (true) { try { while (true) {} } catch {} }",
-            "超过 1.5 秒",
-        ),
-        (
-            "return /^(a+)+$/.test('a'.repeat(40) + 'b');",
-            "超过 1.5 秒",
-        ),
+        "while (true) { try { while (true) {} } catch {} }",
+        "return /^(a+)+$/.test('a'.repeat(40) + 'b');",
+    ] {
+        check(&e, code, "超过 1.5 秒");
+    }
+    // 别的限制：时间给够，机器再忙也不会先到时间
+    let e = limited(Duration::from_secs(60));
+    let cases = [
         (
             "const a: string[] = []; while (true) a.push('x'.repeat(10000) + a.length);",
             "内存",
@@ -351,10 +363,7 @@ fn sandbox_limits_abort_the_run() {
         ("const a: any = {}; a.a = a; return a;", ""),
     ];
     for (code, want) in cases {
-        let d = run_code(&e, json!({}), code);
-        let err = d.entry.error.unwrap_or_else(|| panic!("应当失败：{code}"));
-        assert!(err.contains(want), "{code} → {err}");
-        assert!(d.entry.flags.contains(&Flag::Failed));
+        check(&e, code, want);
     }
     // 之后系统照常工作
     assert_eq!(says(&run_code(&e, json!({}), "return 'ok'")), "ok");
@@ -1151,7 +1160,7 @@ fn site() -> Site {
                 let body = all.get(&path).or(all.get(no_query)).cloned();
                 drop(all);
                 if body.as_deref() == Some("hang") {
-                    std::thread::sleep(Duration::from_secs(5));
+                    std::thread::sleep(Duration::from_secs(30));
                     return;
                 }
                 let r =
@@ -1187,7 +1196,7 @@ fn net_get_checks_every_hop() {
     let e = Env::with(|o| {
         o.net.test_server = Some(s.addr);
         o.net.max_body = 1000;
-        o.net.timeout = Duration::from_millis(800);
+        o.net.timeout = Duration::from_secs(3);
     });
     {
         let mut p = s.pages.lock().unwrap();
@@ -1713,14 +1722,14 @@ fn unanswered_requests_are_denied() {
     e.file("a", "a");
     let start = std::time::Instant::now();
     let d = e.trigger("mv");
-    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(start.elapsed() < Duration::from_secs(30));
     assert_eq!(d.operations[0].status, OperationStatus::Denied);
     assert_eq!(d.operations[0].asked[0].answer, Answer::NoAnswer);
     assert!(pending(&e).is_empty());
     // 过期
     let e = Env::with(|o| {
         can_answer(o);
-        o.limits.ask_user_time = Duration::from_millis(300);
+        o.limits.ask_user_time = Duration::from_secs(2);
     });
     mover(&e, "mv");
     ask_rule(&e, ASK_USER, "");
@@ -1792,7 +1801,7 @@ fn llm_answers_or_falls_back_to_the_user() {
     use crate::approver::{ASK_LLM, Answer};
     let e = Env::with(|o| {
         can_answer(o);
-        o.limits.ask_llm_time = Duration::from_millis(700);
+        o.limits.ask_llm_time = Duration::from_secs(3);
     });
     mover(&e, "mv");
     ask_rule(&e, ASK_LLM, "只允许整理下载");

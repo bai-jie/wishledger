@@ -17,7 +17,7 @@ use crate::{
     bounds::{MAX_DEPTH, check_text},
     capability::check_schema,
     core::{Core, ModelList},
-    models::{Cost, DAY, ListedModel, ModelConfig, ModelService, Price, sane_cost},
+    models::{Cost, DAY, ListedModel, Model, ModelConfig, ModelService, Price, sane_cost},
     secrets::SecretValue,
     text::clip,
     types::{ErrorCode, RequestError, RequestResult},
@@ -440,21 +440,20 @@ impl Core {
         Err(fail(ErrorCode::LimitExceeded, m))
     }
 
-    /// 问模型并记下花费。`id`：模型配置的编号。`cancelled` 返回原因时不再等。
+    /// 问模型并记下花费。发给 `m` 里的模型服务，和调用方核对过的是同一份。
+    /// `cancelled` 返回原因时不再等。
     pub fn ask_model(
         &self,
-        id: &str,
-        c: &ModelConfig,
+        m: &Model,
         q: &Question,
         cancelled: &dyn Fn() -> Option<String>,
     ) -> Result<Answered, Failed> {
-        let service = self
-            .model_service(&c.service)
-            .map_err(RequestError::failed)?
+        let c = &m.config;
+        let service = (m.service.as_ref())
             .ok_or(fail(ErrorCode::Unavailable, "模型配置里的模型服务不在了"))?;
-        self.spent_too_much(&c.service, &service)?;
-        let endpoint = self.endpoint(&service)?;
-        let pricing = Pricing::new(&service, &c.model);
+        self.spent_too_much(&c.service, service)?;
+        let endpoint = self.endpoint(service)?;
+        let pricing = Pricing::new(service, &c.model);
         let start = Instant::now();
         // 停用、取消时马上返回；请求留在那个线程里自己结束
         let (sender, done) = mpsc::channel();
@@ -515,7 +514,7 @@ impl Core {
                         now,
                         q.what,
                         c.service,
-                        id,
+                        m.id,
                         c.model,
                         i64::try_from(input).unwrap_or(i64::MAX),
                         i64::try_from(output).unwrap_or(i64::MAX),

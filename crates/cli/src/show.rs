@@ -22,7 +22,7 @@ use wishledger_core::{
 
 pub use wishledger_core::text::escape as esc;
 
-use crate::{contents, models};
+use crate::{contents, explain, models};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -58,13 +58,13 @@ pub fn fold(text: &str, width: usize) -> String {
 }
 
 /// 只有一行就接在后面，否则另起几行。
-fn inline_or_block(s: &str) -> String {
+pub fn inline_or_block(s: &str) -> String {
     let s = s.trim_end();
     if s.contains('\n') { block(s) } else { esc(s) }
 }
 
 /// 名称由应用自己写，编号才认得准，所以两个都显示。
-fn named(name: &str, id: &str) -> String {
+pub fn named(name: &str, id: &str) -> String {
     if name == id {
         esc(id)
     } else {
@@ -826,6 +826,9 @@ pub fn response(r: &Response) -> String {
         )),
         Response::Wish(w) => wish(w),
         Response::Wishes(w) => lines(w, wish_line, "还没有许过愿"),
+        // 只有 --json 会用到：文字由 explain.rs 自己写
+        Response::Explanations(i) => format!("{} 次解释", i.explanations.len()),
+        Response::Explanation(x) => explain::explanation(x),
         Response::Package(p) => package(p),
         Response::Installed(i) => {
             let same = if i.review.needs_confirmation {
@@ -858,7 +861,7 @@ pub fn response(r: &Response) -> String {
                 if let Some(site) = &s.spec.send_to {
                     let _ = write!(
                         out,
-                        "\n  填密钥库里的名字；没有就先运行 wishledger secrets add {}",
+                        "\n  填密钥库里的名字；没有就先运行 wishledger secrets add <网站>，网站是：{}",
                         esc(site)
                     );
                 }
