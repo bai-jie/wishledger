@@ -23,6 +23,7 @@ use crate::{
     ledger::{DbResult, NewRecord, RecordType, Store, append},
     locks::ActorLocks,
     manifest::{Config, Manifest, Package, Permissions, Provided},
+    news::SYSTEM,
     os_sandbox,
     types::RequestResult,
 };
@@ -257,6 +258,7 @@ pub struct Core {
     pub locks: ActorLocks,
     pub(crate) approvals: Approvals,
     pub(crate) answering: AtomicBool,
+    pub(crate) listeners: crate::news::Listeners,
     pub(crate) sessions: Sessions,
     pub(crate) wishes: crate::wish::Running,
     pub(crate) explaining: crate::explain::Running,
@@ -379,6 +381,7 @@ impl Core {
             builtins,
             approvals: Approvals::default(),
             answering: AtomicBool::new(options.can_answer),
+            listeners: Default::default(),
             sessions: Sessions::default(),
             wishes: Default::default(),
             explaining: Default::default(),
@@ -425,7 +428,14 @@ impl Core {
         self.next_chain.fetch_add(1, Ordering::Relaxed)
     }
 
-    pub fn notify(&self, app: &str, title: &str, body: &str) -> bool {
+    /// `page`：系统自己发的，点了打开网页界面的哪一页。
+    pub fn notify(&self, app: &str, title: &str, body: &str, page: &str) -> bool {
+        // 两边都要给
+        self.news_of_notice(app, title, body, page) | self.notify_here(app, title, body)
+    }
+
+    /// 只在常驻进程所在的地方通知，不推给桌面版。
+    pub(crate) fn notify_here(&self, app: &str, title: &str, body: &str) -> bool {
         (self.options.notifier)(&Notification {
             app: app.into(),
             title: title.into(),
@@ -610,7 +620,8 @@ impl Core {
             _ => Ok(false),
         })?;
         if newly {
-            self.notify("wishledger", &format!("{app} 已暂停"), reason);
+            let page = format!("app/{app}");
+            self.notify(SYSTEM, &format!("{app} 已暂停"), reason, &page);
         }
         Ok(())
     }

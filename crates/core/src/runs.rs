@@ -22,6 +22,7 @@ use crate::{
     capability::{self, Effect, to_value},
     core::{Core, LoadedApp, find_app, update_app},
     ledger::{DbResult, NewRecord, Record, RecordType, WAITING_EVENT, append, field},
+    news::SYSTEM,
     sandbox::{self, Budget, Export, SandboxLimits, Stopped, StoppedBy},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
     ui,
@@ -393,7 +394,7 @@ impl Core {
 
     fn report(&self, r: DbResult<()>) {
         if let Err(e) = r {
-            self.notify("wishledger", "账本出错", &e.to_string());
+            self.notify(SYSTEM, "账本出错", &e.to_string(), "timeline");
         }
     }
 
@@ -506,7 +507,8 @@ impl Core {
                 _ => String::new(),
             };
             let title = format!("{app} 连续失败 {n} 次");
-            self.notify("wishledger", &title, &format!("{line}{next}"));
+            let page = format!("timeline?run={run}");
+            self.notify(SYSTEM, &title, &format!("{line}{next}"), &page);
         }
     }
 

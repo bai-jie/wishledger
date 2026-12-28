@@ -3,18 +3,28 @@
 // - 每张卡片固定对应一份请求，答复带着它的标识。新来的加在最后；处理完、过期的留在原位，
 //   下面的不会移上来。卡片出现、列表变化、切回这个标签页之后，按钮有一小段时间点不了。
 
-import { run } from "/api.js";
+import { run, status } from "/api.js";
 import { button, empty, exact, exactLines, field, fill, h, inlineOrBlock, message, named, u, verbatim } from "/dom.js";
 import { appTitle, argument, asked, basis, capability, time } from "/words.js";
 
 /** 要用户同意的按钮，出现后多久才点得了。 */
 export const ARM_MS = 1000;
 
-export async function show(root, { shared }) {
+/** `id`：系统通知点开的那一个，直接移到它那里。 */
+export async function show(root, { id, shared }) {
+  const here = (p) => String(p.id) === id;
+  // 通知弹出后马上点开时，手里的列表还是旧的
+  if (id !== undefined && !shared.approvals.some(here)) {
+    const now = await status().catch(() => null);
+    if (now) shared.approvals = now.approvals;
+  }
   const names = new Map((await run("apps")).map((a) => [a.app, a.name]));
   const cards = new Map();
   const box = h("div", { class: "cards" });
   const none = h("div", {});
+  let lost = id !== undefined && !shared.approvals.some(here);
+  const warning = h("div", { role: "status" },
+    lost && h("p", { class: "warning" }, "你要看的那个请求已经答复过、过期或作废了。"));
   let armed;
   let online = shared.online;
 
@@ -46,6 +56,19 @@ export async function show(root, { shared }) {
       h("a", { href: "#/rules" }, "看规则")));
     if (moved || online !== shared.online) rearm();
     online = shared.online;
+    // 说过没有了，后来又出现：移过去
+    if (lost && shared.approvals.some(here)) {
+      lost = false;
+      fill(warning);
+      focus();
+    }
+  }
+
+  function focus() {
+    const e = document.getElementById(`ask-${id}`)?.closest(".card");
+    e?.scrollIntoView();
+    e?.focus({ preventScroll: true });
+    return !!e;
   }
 
   const visible = () => rearm();
@@ -53,11 +76,13 @@ export async function show(root, { shared }) {
   window.addEventListener("focus", visible);
   const clock = setInterval(() => cards.forEach((c) => c.tick()), 1000);
   fill(root, h("h1", {}, "待批准"),
-    h("p", { class: "hint" }, "看清楚再决定。没有答复的到时间就算拒绝。"), none, box);
+    h("p", { class: "hint" }, "看清楚再决定。没有答复的到时间就算拒绝。"),
+    warning, none, box);
   changed();
   return {
     title: "待批准",
     changed,
+    focus,
     stop: () => {
       clearInterval(clock);
       clearTimeout(armed);
@@ -137,7 +162,7 @@ function card(p, name, rearm) {
     p.truncated && h("p", { class: "warning" }, "内容太长，上面显示的不完整，所以不能批准，只能拒绝。"),
     field("拒绝的理由（可以不填，会告诉对方）", note),
     h("div", { class: "buttons decide" }, buttons));
-  const element = h("article", { class: "card", "aria-labelledby": title },
+  const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": title },
     h("header", {}, h("h2", { id: title }, p.app === "agent" ? named(name, p.app) : appTitle(name, p.app), " 想要", u(capability(p.capability))),
       h("span", { class: "meta" }, time(p.since), left)),
     body, foot, outcome);
