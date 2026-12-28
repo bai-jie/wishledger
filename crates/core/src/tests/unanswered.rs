@@ -212,6 +212,14 @@ fn the_same_request_is_kept_once() {
         t.join().unwrap();
     });
     assert!(list(&e).is_empty());
+    // 等的时候改成了不允许：是你不让做，不算没等到
+    std::thread::scope(|s| {
+        let t = s.spawn(|| e.trigger("mv"));
+        wait_pending(&e);
+        choose(&e, "mv", "fs.move:~/Downloads", Choice::Deny);
+        t.join().unwrap();
+    });
+    assert!(list(&e).is_empty());
 }
 
 /// 一次运行只存第一个；重新运行时后面的照常问。没有人能答复时也一样。

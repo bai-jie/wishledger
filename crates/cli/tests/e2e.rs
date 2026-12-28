@@ -376,7 +376,8 @@ fn a_permission_can_be_tightened() {
     };
     let text = e.ok(&["approvals"]);
     assert!(
-        text.contains("--whole-run") && text.contains("contracts show fs.move"),
+        text.contains("--whole-run")
+            && text.contains("contracts show fs.move --app tidy-downloads"),
         "{text}"
     );
     e.ok(&[

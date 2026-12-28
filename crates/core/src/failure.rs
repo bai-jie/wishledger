@@ -66,6 +66,8 @@ fn other(reason: impl Into<String>, advice: impl Into<String>, go: Option<Place>
 pub(crate) const ASKER: &str = "请求它的应用 ";
 /// 请求已经允许、还没做完时又收紧了：给应用的错误信息里这样写。
 pub(crate) const WITHDRAWN: &str = "做到一半时不再允许";
+/// 正在等用户答复时又收紧了，不再等：答复的理由里这样写。
+pub(crate) const CLOSED: &str = "等你答复时改成了不允许";
 const AGAIN: &str = "过一会儿再运行一次。";
 const OURS: &str = "再运行一次；还是这样，就是 wishledger 自己的问题，改应用没有用。";
 
@@ -365,9 +367,9 @@ impl Core {
     }
 }
 
-/// 问过，对方同意了：那就是后来又因为别的原因不允许。
+/// 问过，对方同意了，或没等到答复就收紧了：不允许是因为别的原因。
 fn allowed(a: &Asked) -> bool {
-    a.answer == Answer::Allow
+    a.answer == Answer::Allow || (a.answer == Answer::NoAnswer && a.reason == CLOSED)
 }
 
 fn denied(what: &str, o: &Operation, error: &str) -> Failure {
@@ -375,7 +377,7 @@ fn denied(what: &str, o: &Operation, error: &str) -> Failure {
     if error.contains(WITHDRAWN) {
         return other(
             format!("它正要“{what}”时，你收紧了它的权限或规则，没有做完。"),
-            "想让它做，就改回来，再运行一次。",
+            "想让它做，就再运行一次；设成了“不允许”的，要先改回来。",
             Some(Place::Permissions(o.app_id.clone())),
         );
     }

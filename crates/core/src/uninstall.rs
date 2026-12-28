@@ -17,7 +17,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    approver::{Rule, list_rules},
+    approver::{Rule, list_rules, rules_in},
     broker::PlanItem,
     command::{CommandError, CommandErrorCode, CommandResult, Plan},
     contents::{ContentScope, ContentsReport, erase_in, forget_input_switch},
@@ -178,7 +178,7 @@ fn rules_for(all: Vec<Rule>, app: &str) -> Vec<Rule> {
 }
 
 /// 删掉应用除账本以外的一切，记下账本到了哪里。
-fn remove(tx: &Transaction, app: &str, name: &str, rules: &[Rule], now: i64) -> DbResult<()> {
+pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbResult<()> {
     for id in plans_with(tx, app)? {
         tx.execute("DELETE FROM plans WHERE id = ?1", [id])?;
     }
@@ -193,7 +193,8 @@ fn remove(tx: &Transaction, app: &str, name: &str, rules: &[Rule], now: i64) -> 
     ] {
         tx.execute(&format!("DELETE FROM {table} WHERE app = ?1"), [app])?;
     }
-    for r in rules {
+    // 看过之后才收紧的也要删，不能留给以后装的同名应用
+    for r in rules_for(rules_in(tx)?, app) {
         tx.execute("DELETE FROM rules WHERE id = ?1", [r.id])?;
     }
     tx.execute(
@@ -467,7 +468,7 @@ impl Core {
             if by.is_none() {
                 tx.execute_batch("SAVEPOINT uninstalling")?;
             }
-            remove(tx, &c.app, &c.name, &c.rules, now)?;
+            remove(tx, &c.app, &c.name, now)?;
             let r = match contents {
                 true => erase_in(tx, &what, by, now, running)?.map(Some),
                 false => Ok(None),
