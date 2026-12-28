@@ -551,6 +551,8 @@ fn samples_pass_their_examples() {
         "page-digest",
         "expense",
         "todo",
+        "habits",
+        "focus",
         "notes-digest",
     ] {
         let r = e.install(sample(s));

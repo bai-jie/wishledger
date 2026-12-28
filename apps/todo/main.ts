@@ -20,14 +20,23 @@ export async function view(): Promise<View> {
     items: items.filter((i) => i.value.done === done).slice(0, 500).map((i) => ({
       key: i.key,
       children: [
-        { type: "checkbox", label: i.value.title, checked: i.value.done, action: { name: "check", data: i.key } },
+        { type: "checkbox", style: "task", label: i.value.title, checked: i.value.done, action: { name: "check", data: i.key } },
+      ],
+      detail: [
+        { type: "text", text: i.value.title },
         { type: "button", label: "删除", style: "danger", action: { name: "remove", data: i.key } },
       ],
     })),
   });
   const finished = items.filter((i) => i.value.done).length;
+  const left = items.filter((i) => !i.value.done);
   return {
     type: "column",
+    glance: {
+      label: "还有",
+      value: `${left.length} 件`,
+      todos: left.slice(0, 3).map((i) => ({ text: i.value.title })),
+    },
     children: [
       {
         type: "form",
@@ -35,12 +44,13 @@ export async function view(): Promise<View> {
         action: { name: "add" },
         fields: [{ name: "title", label: "要做什么", kind: "text", required: true }],
       },
-      { type: "text", style: "title", text: `还有 ${items.length - finished} 件` },
+      { type: "text", style: "title", text: `还有 ${left.length} 件` },
       list(false, "没有要做的事"),
       ...(finished > 0
         ? [{
             type: "card" as const,
             title: `做完的 ${finished} 件`,
+            collapsed: left.length > 5,
             children: [
               list(true, ""),
               { type: "button" as const, label: "清掉做完的", action: { name: "clear" } },

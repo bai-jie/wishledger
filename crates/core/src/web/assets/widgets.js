@@ -1,0 +1,784 @@
+// 应用界面里的部件：把描述（crates/core/src/ui/view.rs）变成元素。种类固定，应用只能选。
+//
+// 重画时先照描述做一棵新的，再和旧的逐个对上（morph）：对得上的留旧元素，只改不同的地方，
+// 所以焦点、滚动位置、填了一半的都不丢。处理函数因此不能引用自己建的元素，要用 event.currentTarget。
+
+import { escape, fill, h } from "/dom.js";
+import { appIcon, hue, icon, tile } from "/icons.js";
+
+/** 列表先显示几条。 */
+const FIRST = 50;
+/** 单选项不多、都短时，摊开成一排。 */
+const CHIPS = 6;
+const CHIP_TEXT = 26;
+/** 环形图最多分几块，其余并成“其他”。 */
+const SLICES = 6;
+const SLICE_COLORS = ["orange", "blue", "purple", "teal", "pink", "amber", "green"];
+
+const short = (s, n) => ([...s].length > n ? `${[...s].slice(0, n - 1).join("")}…` : s);
+const number = (n) => n.toLocaleString("zh-CN", { maximumFractionDigits: 6 });
+const pad = (n) => String(n).padStart(2, "0");
+/** 用户不想要动态效果。 */
+export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.effects === "simple";
+
+// ---------- 元素和重画 ----------
+
+/** 元素 → { on 处理函数, key 是哪个部件, same 内容相同就不用重画, spot 焦点的名字, place 防双击用, start 放进页面后做 } */
+const notes = new WeakMap();
+const noteOf = (e) => notes.get(e) ?? {};
+const note = (e, more) => {
+  notes.set(e, { ...notes.get(e), ...more });
+  return e;
+};
+const forward = (event) => noteOf(event.currentTarget).on?.[event.type]?.(event);
+
+/** 和 `h` 一样，但处理函数可以在重画时换掉。 */
+function el(tag, props = {}, ...children) {
+  const plain = {};
+  const on = {};
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (typeof v === "function") on[k.slice(2)] = v;
+    else plain[k] = v;
+  }
+  const e = h(tag, plain, children);
+  if (Object.keys(on).length > 0) listen(e, on);
+  return e;
+}
+function listen(e, on) {
+  note(e, { on });
+  for (const type of Object.keys(on)) e.addEventListener(type, forward);
+}
+
+const alike = (a, b) => a.nodeName === b.nodeName && (a.nodeType !== 1
+  || (noteOf(a).key === noteOf(b).key && a.classList[0] === b.classList[0] && a.type === b.type));
+
+/** 让 `old` 变得和 `now` 一样，尽量留着旧的元素。 */
+function morph(old, now) {
+  if (old.nodeType !== 1) {
+    if (old.data !== now.data) old.data = now.data;
+    return;
+  }
+  const [was, is] = [noteOf(old), noteOf(now)];
+  if (is.same !== undefined && is.same === was.same) return;
+  if (is.same !== undefined) {
+    // 图：整个换掉，不重放出现时的动画
+    old.replaceWith(note(now, { calm: true }));
+    return;
+  }
+  notes.set(old, { ...is, seen: was.seen });
+  if (is.on) listen(old, is.on);
+  for (const { name } of [...old.attributes]) {
+    if (!now.hasAttribute(name) && name !== "open" && name !== "style") old.removeAttribute(name);
+  }
+  for (const { name, value } of now.attributes) {
+    if (name !== "open" && name !== "style" && old.getAttribute(name) !== value) old.setAttribute(name, value);
+  }
+  // 不能用 style 属性（CSP），经 CSSOM 可以
+  if (old.style.cssText !== now.style.cssText) old.style.cssText = now.style.cssText;
+  const changed = is.pulse && old.textContent !== now.textContent;
+  morphChildren(old, now);
+  if (changed && !calm()) old.animate([{ opacity: 0.2, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 260, easing: "ease-out" });
+  if (now.matches("input, select, textarea")) {
+    if (old.checked !== now.checked) old.checked = now.checked;
+    if (old.value !== now.value) old.value = now.value;
+  }
+}
+
+function morphChildren(old, now) {
+  const rest = [...old.childNodes];
+  const pairs = [...now.childNodes].map((n) => {
+    const i = rest.findIndex((o) => alike(o, n));
+    return [n, i < 0 ? null : rest.splice(i, 1)[0]];
+  });
+  // 先去掉不要的，留下的就不用挪；挪动会丢焦点
+  rest.forEach((o) => o.remove());
+  let at = old.firstChild;
+  for (const [n, o] of pairs) {
+    if (!o) {
+      if (n.nodeType === 1 && n.matches(".ui-item")) n.classList.add("fresh");
+      at ? at.before(n) : Element.prototype.append.call(old, n);
+    } else {
+      if (o === at) at = at.nextSibling;
+      else at.before(o);
+      morph(o, n);
+    }
+  }
+}
+
+const inputs = "button, input, select, textarea, summary, [tabindex]";
+const find = (root, key) => [...root.querySelectorAll(inputs)].find((e) => noteOf(e).spot === key);
+
+// ---------- 小的部分 ----------
+
+const svg = (tag, props, ...children) => {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(props)) if (v !== undefined) e.setAttribute(k, v);
+  for (const c of children.filter(Boolean)) e.append(typeof c === "string" ? document.createTextNode(escape(c)) : c);
+  return e;
+};
+const styled = (e, props) => {
+  for (const [k, v] of Object.entries(props)) e.style.setProperty(k, v);
+  return e;
+};
+const glyph = (name, color) => name && tile({ icon: name, color }, "small");
+
+const progress = (value, label) => value !== undefined && h("div", {
+  class: "ui-progress", role: "progressbar", "aria-label": label, "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(value * 100)),
+}, styled(h("i"), { transform: `scaleX(${value})` }));
+
+/** 金额的小数部分写小一点。 */
+function figure(value) {
+  const [, whole, part, unit] = /^([^]*\d)(\.\d+)(\D*)$/.exec(value) ?? [];
+  return whole ? [whole, h("small", {}, part), unit] : value;
+}
+
+/** 不带说明的小图。首页的卡片也用。 */
+export function mini({ kind, values }) {
+  if (kind === "days") {
+    return h("div", { class: "ui-cells", "aria-hidden": "true" }, values.map((v) => styled(h("i"), { "--p": `${Math.round(v * 100)}%` })));
+  }
+  const [low, high] = [Math.min(...values), Math.max(...values)];
+  const at = values.map((v, i) => `${values.length > 1 ? (i / (values.length - 1)) * 100 : 50},${27 - ((v - low) / (high - low || 1)) * 24}`);
+  return svg("svg", { class: "ui-mini", viewBox: "0 0 100 30", preserveAspectRatio: "none", "aria-hidden": "true" },
+    svg("polygon", { class: "under", points: `0,30 ${at.join(" ")} 100,30` }),
+    svg("polyline", { points: at.join(" "), pathLength: 1 }));
+}
+
+const text = (s, style) => h("div", { class: `ui-text ${style ?? ""}`, role: style === "title" ? "heading" : undefined, "aria-level": style === "title" ? "3" : undefined },
+  s.split("\n").map((l) => h("p", {}, l)));
+
+const table = (columns, rows) => h("div", { class: "ui-table", tabindex: "0", role: "region", "aria-label": "表格" }, h("table", {},
+  h("thead", {}, h("tr", {}, columns.map((c) => h("th", { scope: "col" }, c)))),
+  h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", { class: /^[-+−¥$€]?[\d,. ]+%?$/.test(c) ? "number" : undefined }, c)))))));
+
+// ---------- 图 ----------
+
+/** 刻度：1、2、5 乘以 10 的几次方。 */
+function ticks(low, high) {
+  const span = high - low || 1;
+  if (!Number.isFinite(span)) return [low, high];
+  const raw = span / 3;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((x) => x * power).find((x) => x >= raw) ?? raw;
+  const out = [];
+  for (let i = Math.floor(low / step); i <= Math.ceil(high / step) && out.length < 12; i++) out.push(i * step);
+  return out;
+}
+
+const valuesOf = (p) => [p.value].flat();
+let gradients = 0;
+
+function chart(v) {
+  const e = v.kind === "share" ? share(v) : plot(v);
+  return note(e, { same: JSON.stringify(v) });
+}
+
+function shell(v, readout, picture, columns, rows) {
+  return h("figure", { class: `ui-chart ${v.kind}` }, h("figcaption", {}, v.title),
+    v.points.length === 0 ? h("p", { class: "ui-empty" }, "还没有数据") : [readout, picture,
+      h("details", {}, h("summary", {}, "看数字"), table(columns, rows))]);
+}
+
+/** 各占多少：一圈细环，旁边写清楚。 */
+function share(v) {
+  const all = v.points.map((p) => ({ label: p.label, value: valuesOf(p)[0] })).filter((p) => p.value > 0);
+  all.sort((a, b) => b.value - a.value);
+  const shown = all.length > SLICES ? all.slice(0, SLICES - 1) : all;
+  const others = all.slice(shown.length).reduce((n, p) => n + p.value, 0);
+  if (others > 0) shown.push({ label: "其他", value: others, color: "gray" });
+  const total = shown.reduce((n, p) => n + p.value, 0);
+  let from = 0;
+  const ring = svg("svg", { viewBox: "0 0 120 120", "aria-hidden": "true" });
+  const legend = shown.map((p, i) => {
+    const part = p.value / total;
+    const color = hue(p.color ?? SLICE_COLORS[i % SLICE_COLORS.length]);
+    const gap = shown.length > 1 ? Math.min(0.012, part / 3) : 0;
+    ring.append(svg("circle", {
+      class: `slice ${color}`, cx: 60, cy: 60, r: 50, pathLength: 1, transform: "rotate(-90 60 60)",
+      "stroke-dasharray": `${part - gap} 1`, "stroke-dashoffset": -from,
+    }));
+    from += part;
+    return h("li", { class: color }, h("i"), h("span", {}, p.label), h("b", {}, number(p.value)), h("small", {}, `${Math.round(part * 100)}%`));
+  });
+  return shell(v, null, h("div", { class: "ui-share" }, total > 0 && ring, h("ul", {}, legend)),
+    ["", "数值"], v.points.map((p) => [p.label, number(valuesOf(p)[0])]));
+}
+
+/** 柱状图、折线图、高低图。每个点都能指着看，数字另有一张表。 */
+function plot(v) {
+  const { kind, points, band } = v;
+  const names = v.series ?? [];
+  const groups = Math.max(1, names.length);
+  const box = h("div", { class: "ui-plot" });
+  const say = (p) => (names.length > 0 ? `${p.label}：${names.map((n, i) => `${n} ${number(valuesOf(p)[i])}`).join("，")}` : `${p.label}：${number(valuesOf(p)[0])}`);
+  // 按时间排的，最要紧的多半是最后一个
+  const still = points.length > 0 ? say(points.at(-1)) : "";
+  const read = h("p", { class: "ui-readout" }, still);
+  const legend = names.length > 1 && kind !== "range" && h("ul", { class: "ui-legend" }, names.map((n, i) => h("li", { class: `s${i}` }, h("i"), n)));
+  const draw = (width, first) => {
+    const numbers = [...points.flatMap(valuesOf), ...(band ?? [])];
+    const grounded = kind === "bar" ? [0] : [];
+    let marks = ticks(Math.min(...numbers, ...grounded), Math.max(...numbers, ...grounded));
+    if (marks.length < 2) marks = [marks[0], marks[0] + 1];
+    const [low, high] = [marks[0], marks.at(-1)];
+    const says = marks.map((t) => new Intl.NumberFormat("zh-CN", { notation: "compact", maximumSignificantDigits: 4 }).format(t));
+    const right = Math.min(80, Math.max(...says.map((n) => n.length)) * 7 + 8);
+    const [height, bottom, head] = [168, 144, 8];
+    const room = width - right;
+    const slot = room / points.length;
+    const x = (i) => slot * (i + 0.5);
+    const y = (n) => bottom - ((n - low) / (high - low || 1)) * (bottom - head);
+    const root = svg("svg", { class: first ? "first" : "", viewBox: `0 0 ${width} ${height}`, width, height, role: "img", "aria-label": `${escape(v.title)}，共 ${points.length} 项` });
+    marks.forEach((t, i) => root.append(
+      svg("line", { x1: 0, x2: room, y1: y(t), y2: y(t), class: "grid" }),
+      svg("text", { x: width, y: y(t) + 4, "text-anchor": "end" }, says[i])));
+    if (band) root.append(svg("rect", { class: band[0] === band[1] ? "band at" : "band", x: 0, width: room, y: y(band[1]), height: Math.max(1, y(band[0]) - y(band[1])) }));
+    if (kind === "line") {
+      const path = (g) => points.map((p, i) => `${x(i)},${y(valuesOf(p)[g])}`).join(" ");
+      const id = `ui-fade-${++gradients}`;
+      root.append(svg("defs", {}, svg("linearGradient", { id, x1: 0, x2: 0, y1: 0, y2: 1 }, svg("stop", { offset: 0, class: "from" }), svg("stop", { offset: 1, class: "to" }))));
+      root.append(svg("polygon", { class: "under", fill: `url(#${id})`, points: `${x(0)},${bottom} ${path(0)} ${x(points.length - 1)},${bottom}` }));
+      for (let g = groups - 1; g >= 0; g--) root.append(svg("polyline", { class: `stroke s${g}`, points: path(g), pathLength: g === 0 ? 1 : undefined }));
+    }
+    const fit = Math.max(1, Math.ceil(points.length / Math.max(1, Math.floor(room / 58))));
+    const thick = Math.max(1, Math.min(kind === "range" ? 9 : 26, (slot * 0.62) / (kind === "bar" ? groups : 1)));
+    points.forEach((p, i) => {
+      const n = valuesOf(p);
+      const group = svg("g", { class: i === points.length - 1 ? "point last" : "point" });
+      if (kind === "bar") {
+        n.forEach((one, g) => {
+          const size = Math.abs(y(0) - y(one));
+          group.append(svg("path", { class: `mark s${g}`, d: column(x(i) - (thick * groups) / 2 + thick * g, Math.max(1, thick - (groups > 1 ? 1.5 : 0)), y(0), y(one), Math.min(5, thick / 2, size)) }));
+        });
+      } else if (kind === "range") {
+        group.append(svg("rect", { class: "mark", x: x(i) - thick / 2, width: thick, y: y(n[1]) - thick / 2, height: y(n[0]) - y(n[1]) + thick, rx: thick / 2 }));
+      } else {
+        const last = i === points.length - 1;
+        group.append(svg("circle", { class: last ? "mark dot" : "mark dot far", cx: x(i), cy: y(n[0]), r: 4 }));
+      }
+      const area = svg("rect", { class: "area", x: slot * i, y: 0, width: slot, height: bottom });
+      const on = (yes) => () => {
+        group.classList.toggle("on", yes);
+        fill(read, yes ? say(p) : still);
+      };
+      area.addEventListener("pointerenter", on(true));
+      area.addEventListener("pointerleave", on(false));
+      root.append(group, area);
+      if ((points.length - 1 - i) % fit === 0) root.append(svg("text", { x: x(i), y: 162, "text-anchor": "middle" }, short(p.label, Math.max(3, Math.floor((slot * fit) / 12)))));
+    });
+    box.replaceChildren(root);
+  };
+  // 放进页面才知道多宽
+  note(box, { start: (first) => {
+    let last = 0;
+    new ResizeObserver(([e]) => {
+      const width = Math.floor(e.contentRect.width);
+      if (width === last || width < 80) return;
+      draw(width, first && last === 0);
+      last = width;
+    }).observe(box);
+  } });
+  return shell(v, h("div", { class: "ui-read" }, read, legend), box, ["", ...(names.length > 0 ? names : ["数值"])], points.map((p) => [p.label, ...valuesOf(p).map(number)]));
+}
+
+/** 从基线长出来的柱子，只有末端是圆角。 */
+function column(x, w, from, to, r) {
+  const d = to < from ? 1 : -1;
+  return `M${x},${from} V${to + d * r} Q${x},${to} ${x + r},${to} H${x + w - r} Q${x + w},${to} ${x + w},${to + d * r} V${from} Z`;
+}
+
+// ---------- 自己走动的时间 ----------
+
+/** 圆环一圈多长：半径 104。 */
+const ROUND = 2 * Math.PI * 104;
+const clock = (ms) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const [d, hour, m] = [Math.floor(s / 86400), Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60];
+  const rest = `${pad(m)}:${pad(s % 60)}`;
+  if (d > 0) return `${d} 天 ${pad(hour)}:${rest}`;
+  return hour > 0 ? `${hour}:${rest}` : rest;
+};
+
+function timer(v) {
+  const ring = v.from !== undefined && v.to !== undefined;
+  const e = h("div", { class: ring ? "ui-timer ring" : "ui-timer", role: "timer" },
+    ring && svg("svg", { viewBox: "0 0 220 220", "aria-hidden": "true" },
+      svg("circle", { class: "track", cx: 110, cy: 110, r: 104 }),
+      svg("circle", { class: "run", cx: 110, cy: 110, r: 104, transform: "rotate(-90 110 110)", "stroke-dasharray": ROUND })),
+    h("div", {}, h("strong", {}, ""), v.label && h("span", {}, v.label)));
+  return note(e, { same: JSON.stringify(v), timer: v });
+}
+
+function tick(e) {
+  const { timer: v, now: line } = noteOf(e);
+  if (line) {
+    e.hidden = line() === null;
+    e.style.setProperty("--from", line() ?? "0");
+  }
+  if (!v) return;
+  const now = v.paused_at ?? Date.now();
+  const over = v.to !== undefined && now >= v.to;
+  // 倒计时往上取整，开始时看到的是整数
+  const says = v.to !== undefined ? clock(v.to - now + 999) : clock(now - v.from);
+  const big = e.querySelector("strong");
+  const text = over && v.done ? v.done : over ? "00:00" : says;
+  if (big.textContent !== escape(text)) fill(big, text);
+  e.classList.toggle("over", over);
+  e.classList.toggle("words", over && !!v.done);
+  e.classList.toggle("paused", v.paused_at !== undefined);
+  const run = e.querySelector(".run");
+  if (run) run.style.strokeDashoffset = `${ROUND * Math.min(1, Math.max(0, (now - v.from) / (v.to - v.from)))}`;
+}
+
+let ticking;
+/** 页面上有会走的时间就每秒更新，没有了就停。 */
+function keepTicking() {
+  if (ticking) return;
+  ticking = setInterval(() => {
+    const all = document.querySelectorAll(".ui-timer, .ui-schedule .now");
+    if (all.length === 0) {
+      clearInterval(ticking);
+      ticking = undefined;
+    }
+    all.forEach(tick);
+  }, 1000);
+}
+
+// ---------- 日历 ----------
+
+const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
+const dateOf = (s) => new Date(`${s}T12:00:00`);
+const nameOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const later = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12);
+const monday = (d) => later(d, -((d.getDay() + 6) % 7));
+
+// ---------- 一块界面 ----------
+
+/**
+ * 应用的框：上面写明是应用提供的，部件、悬浮按钮和弹出的内容都在框里面。
+ * `act(action, values, label, key)` 做一次操作，没有就是只看；`enabled()` 现在能不能操作；
+ * `busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
+ */
+export function board({ act, enabled = () => !!act, busy = new Map() }) {
+  const drafts = new Map();
+  const opened = new Set();
+  const tabs = new Map();
+  const folds = new Map();
+  /** 弹出了哪一个；画的时候找到它，内容放在 `sheet` */
+  let up = null;
+  let sheet = null;
+  let sheetForms = new Set();
+  let inSheet = false;
+  let floating = null;
+  /** 正在画的部件在哪些列表的哪一条里 */
+  let within = [];
+  let info = null;
+  let first = true;
+
+  const body = h("div", { class: "app-ui-body" });
+  const over = h("div", { class: "app-ui-over" });
+  const root = h("section", { class: "app-ui", tabindex: "-1" },
+    h("p", { class: "app-ui-note" }, "以下内容由这个应用提供"), body, over);
+  root.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && up && !e.isComposing) close();
+  });
+
+  // 名字里带上在哪一条，同样的部件不会认错
+  const keyOf = (a) => JSON.stringify([a.name, a.data ?? null]);
+  const local = (...what) => JSON.stringify([within, ...what]);
+  const place = (e, at, action, label, danger = false) =>
+    note(e, { place: { items: JSON.stringify(within), name: action.name, label, at, danger } });
+  const off = (key) => !act || !enabled() || busy.has(key);
+  const each = (views, at) => views.map((v, i) => one(v, `${at}.${i}`));
+  const inside = (key, f) => {
+    const outer = within;
+    within = [...outer, key];
+    try {
+      return f();
+    } finally {
+      within = outer;
+    }
+  };
+
+  function one(v, at) {
+    const e = widget(v, at);
+    const { key } = noteOf(e);
+    return note(e, { key: key ?? v.type });
+  }
+
+  function widget(v, at) {
+    switch (v.type) {
+      case "column": return h("div", { class: "ui-column" }, each(v.children, at));
+      case "row": return h("div", { class: "ui-row" }, each(v.children, at));
+      case "grid": return h("div", { class: v.children.every((c) => ["stat", "button", "popup", "text", "checkbox"].includes(c.type)) ? "ui-grid" : "ui-grid wide" }, each(v.children, at));
+      case "card": return card(v, at);
+      case "tabs": return pages(v, at);
+      case "text": return text(v.text, v.style);
+      case "stat": return stat(v);
+      case "list": return items(v, at);
+      case "button": return press(v, at);
+      case "popup": return popup(v, at);
+      case "checkbox": return checkbox(v, at);
+      case "form": return form(v, at);
+      case "table": return note(table(v.columns, v.rows), { same: JSON.stringify(v) });
+      case "chart": return chart(v);
+      case "calendar": return calendar(v, at);
+      case "schedule": return schedule(v, at);
+      case "timer": return timer(v);
+      default: return h("p", { class: "error-text" }, "不认识的部件，请刷新页面");
+    }
+  }
+
+  const pill = (t) => h("span", { class: `ui-tag ${t.tone ?? ""}` }, t.text);
+
+  function stat(v) {
+    const main = v.style === "main";
+    return h("div", { class: `ui-stat ${main ? "main" : ""}` }, h("span", { class: "name" }, !main && glyph(v.icon, info.color), v.label),
+      h("div", { class: "figure" }, note(h("strong", {}, figure(v.value)), { pulse: true }), v.tag && pill(v.tag)),
+      v.note && h("span", { class: "more" }, v.note),
+      v.mini?.values.length > 1 && mini(v.mini), progress(v.progress, v.label));
+  }
+
+  function card(v, at) {
+    const title = v.title && h("span", { class: "ui-title", role: v.collapsed === undefined ? "heading" : undefined, "aria-level": v.collapsed === undefined ? "3" : undefined }, glyph(v.icon, info.color), v.title);
+    if (v.collapsed === undefined) return h("div", { class: "ui-card" }, title, each(v.children, at));
+    const key = local("card", v.title);
+    const shown = folds.get(key) ?? !v.collapsed;
+    return note(h("div", { class: "ui-card folds" },
+      note(el("button", { type: "button", class: "ui-fold", "aria-expanded": String(shown), onclick: () => { folds.set(key, !shown); again(); } }, title, icon("next")), { spot: key }),
+      shown && each(v.children, at)), { key });
+  }
+
+  function pages(v, at) {
+    const key = local("tabs", v.tabs.map((t) => t.label));
+    const now = Math.max(0, v.tabs.findIndex((t) => t.label === tabs.get(key)));
+    const go = (i, focus) => {
+      tabs.set(key, v.tabs[i].label);
+      again();
+      if (focus) find(root, `${key}${i}`)?.focus();
+    };
+    const move = (e) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (step) go((now + step + v.tabs.length) % v.tabs.length, true);
+    };
+    return note(h("div", { class: "ui-tabs" },
+      el("div", { class: "ui-pills", role: "tablist", onkeydown: move }, v.tabs.map((t, i) =>
+        note(el("button", { type: "button", role: "tab", "aria-selected": String(i === now), tabindex: i === now ? "0" : "-1", onclick: () => go(i) }, t.label), { spot: `${key}${i}`, key: t.label }))),
+      note(h("div", { class: "ui-column", role: "tabpanel", "aria-label": v.tabs[now].label }, each(v.tabs[now].children, `${at}/${now}`)), { key: v.tabs[now].label })), { key });
+  }
+
+  /** 按钮里的图标和字；最常做的事悬浮着，没有图标就是加号。 */
+  const face = (v) => [v.icon ? appIcon(v.icon) : v.style === "main" && icon("plus"), h("span", {}, v.label)];
+
+  function press(v, at) {
+    const key = `b${keyOf(v.action)}`;
+    const e = note(place(el("button", { type: "button", class: `ui-press ${v.style ?? ""}`, disabled: off(key), onclick: () => act(v.action, {}, v.label, key) }, face(v)),
+      at, v.action, v.label, v.style === "danger"), { spot: key, key: `${key}${v.label}` });
+    return floats(v, e);
+  }
+
+  function popup(v, at) {
+    const key = local("popup", v.label);
+    lift(key, v.label, () => each(v.children, at));
+    const e = note(el("button", { type: "button", class: `ui-press ${v.style ?? ""}`, "aria-haspopup": "dialog", onclick: () => open(key) }, face(v)), { spot: key, key });
+    return floats(v, e);
+  }
+
+  /** 最常做的事挪到右下角悬浮着，不留在原来的地方。 */
+  function floats(v, e) {
+    if (v.style !== "main") return e;
+    floating = e;
+    return h("span", { hidden: true });
+  }
+
+  /** 画到了弹出着的那一个。 */
+  function lift(key, title, content) {
+    if (up !== key || sheet) return;
+    inSheet = true;
+    sheet = { title, content: content() };
+    inSheet = false;
+  }
+
+  function row(i, at) {
+    const says = [i.title && h("span", { class: "t" }, i.title), i.subtitle && h("span", { class: "s" }, i.subtitle),
+      i.tags?.length > 0 && h("span", { class: "tags" }, i.tags.map(pill))];
+    const main = i.title !== undefined && [
+      i.icon && tile({ icon: i.icon, color: i.color ?? info.color }),
+      h("span", { class: "says" }, says),
+      i.mini?.kind === "trend" && i.mini.values.length > 1 && mini(i.mini),
+      (i.value || i.value_note) && h("span", { class: "v" }, i.value && note(h("b", {}, i.value), { pulse: true }), i.value_note && h("small", {}, i.value_note))];
+    const detail = i.detail?.length > 0;
+    const key = local("item");
+    if (detail) lift(key, i.title ?? "更多", () => [i.title !== undefined && h("div", { class: "ui-row head" }, i.icon && tile({ icon: i.icon, color: i.color ?? info.color }), h("span", { class: "says" }, i.subtitle && h("span", { class: "s" }, i.subtitle)), i.value && h("span", { class: "v" }, h("b", {}, i.value))), each(i.detail, `${at}/detail`)]);
+    const act_ = i.action && `b${keyOf(i.action)}`;
+    let hit = main && h("div", { class: "ui-hit" }, main);
+    if (main && detail) hit = note(el("button", { type: "button", class: "ui-hit", "aria-haspopup": "dialog", onclick: () => open(key) }, main), { spot: key });
+    if (main && act_) hit = note(place(el("button", { type: "button", class: "ui-hit", disabled: off(act_), onclick: () => act(i.action, {}, i.title, act_) }, main), at, i.action, i.title), { spot: act_ });
+    return h("li", { class: "ui-item" }, h("div", { class: main ? "ui-line titled" : "ui-line" }, hit, each(i.children ?? [], at),
+      !main && detail && note(el("button", { type: "button", class: "ui-more", "aria-label": "更多", "aria-haspopup": "dialog", onclick: () => open(key) }, icon("more")), { spot: key })),
+    progress(i.progress, i.title ?? ""), i.mini?.kind === "days" && mini(i.mini));
+  }
+
+  function items(v, at) {
+    const head = (v.title || v.note) && h("div", { class: "ui-head" }, h("span", {}, v.title), v.note && h("span", {}, v.note));
+    if (v.items.length === 0) return h("div", { class: "ui-group" }, head, h("p", { class: "ui-empty" }, v.empty));
+    const key = local("list", at);
+    const all = opened.has(key) || v.items.length <= FIRST;
+    return h("div", { class: "ui-group" }, head,
+      h("ul", { class: "ui-list" }, (all ? v.items : v.items.slice(0, FIRST)).map((i) => inside(i.key, () => note(row(i, `${at}/`), { key: i.key })))),
+      !all && note(el("button", { type: "button", class: "link", onclick: (e) => {
+        const list = e.currentTarget.previousElementSibling;
+        opened.add(key);
+        again();
+        const next = list.children[FIRST];
+        next?.setAttribute("tabindex", "-1");
+        next?.focus();
+      } }, `显示其余 ${v.items.length - FIRST} 条`), { spot: key }));
+  }
+
+  function checkbox(v, at) {
+    const key = `b${keyOf(v.action)}`;
+    const box = note(el("input", {
+      type: "checkbox", role: v.style === "switch" ? "switch" : undefined, disabled: off(key),
+      // 正在做的先照用户点的画
+      checked: busy.has(key) ? !v.checked : v.checked,
+      onchange: (e) => act(v.action, { checked: String(e.currentTarget.checked) }, v.label, key),
+    }), { spot: key });
+    return note(place(h("label", { class: `ui-check ${v.style ?? ""}` }, box, h("span", {}, v.label)), at, v.action, v.label), { key: `${key}` });
+  }
+
+  // ---------- 表单 ----------
+
+  function form(v, at) {
+    const key = `f${keyOf(v.action)}`;
+    if (inSheet) sheetForms.add(key);
+    const typed = drafts.get(key) ?? drafts.set(key, new Map()).get(key);
+    const valueOf = (f) => {
+      const kept = typed.get(f.name);
+      // 填了一半时，选的那项没有了
+      const gone = kept !== undefined && f.options && !kept.split("\n").every((x) => x === "" || f.options.includes(x));
+      return (gone ? undefined : kept) ?? (f.value || (f.kind === "toggle" ? "false" : ""));
+    };
+    const submit = (event) => {
+      event.preventDefault();
+      if (off(key)) return;
+      act(v.action, Object.fromEntries(v.fields.map((f) => [f.name, valueOf(f)])), v.submit, key);
+    };
+    const quick = v.fields.length === 1 && v.fields[0].kind === "text" && !inSheet;
+    return note(el("form", { class: quick ? "ui-form quick" : "ui-form", onsubmit: submit },
+      v.fields.map((f) => field(f, `${key}/${f.name}`, valueOf(f), (x, draw) => {
+        typed.set(f.name, x);
+        if (draw) again();
+      }, quick)),
+      note(place(h("button", { type: "submit", class: "ui-press primary", disabled: off(key) }, h("span", {}, v.submit)), at, v.action, v.submit), { spot: key })), { key });
+  }
+
+  function field(f, spot, value, set, quick) {
+    const label = h("span", { class: "label" }, f.label, f.required && !quick && h("span", { class: "required" }, "（必填）"));
+    const hint = f.hint && h("span", { class: "hint" }, f.hint);
+    const props = { name: f.name, required: f.required, autocomplete: "off", disabled: !act || !enabled() };
+    const keep = (e) => set(e.currentTarget.value);
+    const wrap = (control, cls = "") => note(h("label", { class: `ui-field ${cls}` }, label, control, hint), { key: f.name });
+    const flat = f.options && f.options.length <= CHIPS && f.options.join("").length <= CHIP_TEXT;
+    if (f.kind === "toggle") {
+      return wrap(note(el("input", { ...props, required: false, type: "checkbox", role: "switch", checked: value === "true", onchange: (e) => set(String(e.currentTarget.checked)) }), { spot }), "toggle");
+    }
+    if (f.kind === "multi" || (f.kind === "select" && flat && f.required)) {
+      const multi = f.kind === "multi";
+      const chosen = value.split("\n");
+      const pick = (o) => (e) => set(multi ? f.options.filter((x) => (x === o ? e.currentTarget.checked : chosen.includes(x))).join("\n") : o, true);
+      return note(h("fieldset", { class: "ui-field" }, h("legend", {}, label), h("div", { class: "ui-chips" }, f.options.map((o) =>
+        note(h("label", {}, note(el("input", { ...props, type: multi ? "checkbox" : "radio", required: multi ? false : f.required, value: o, checked: chosen.includes(o), onchange: pick(o) }), { spot: `${spot}/${o}` }), h("span", {}, o)), { key: o }))), hint), { key: f.name });
+    }
+    if (f.kind === "select") {
+      const input = el("select", { ...props, onchange: keep },
+        (!f.required || !f.value) && h("option", { value: "" }, f.required ? "请选择" : "（不选）"),
+        f.options.map((o) => note(h("option", { value: o }, o), { key: o })));
+      input.value = value;
+      return wrap(note(input, { spot }));
+    }
+    if (f.kind === "multiline") return wrap(note(el("textarea", { ...props, rows: "3", value, oninput: keep }), { spot }));
+    const input = note(el("input", {
+      ...props, type: f.kind, step: f.kind === "number" ? "any" : undefined, min: f.min, max: f.max, value, oninput: keep,
+      placeholder: quick ? f.label : undefined, inputmode: f.kind === "number" ? "decimal" : undefined,
+    }), { spot });
+    if (f.kind !== "number" || f.min === undefined || f.max === undefined) return wrap(input);
+    const step = (by) => () => set(String(Math.min(f.max, Math.max(f.min, (Number(value) || (value === "" ? f.min - by : 0)) + by))), true);
+    const by = (n, name, says) => note(el("button", { type: "button", class: "ui-more", disabled: props.disabled, "aria-label": `${f.label}${says}`, onclick: step(n) }, name), { spot: `${spot}${n}` });
+    return wrap(h("span", { class: "ui-stepper" }, by(-1, "−", "减一"), input, by(1, "＋", "加一")));
+  }
+
+  // ---------- 日历 ----------
+
+  function calendar(v, at) {
+    const known = new Map(v.days.map((d) => [d.date, d]));
+    const today = nameOf(new Date());
+    const start = monday(dateOf(v.week ?? `${v.month}-01`));
+    const count = v.week ? 7 : Math.ceil(((dateOf(`${v.month}-01`) - start) / 86400000 + new Date(...v.month.split("-").map(Number), 0).getDate()) / 7) * 7;
+    const cells = Array.from({ length: count }, (_, i) => {
+      const date = later(start, i);
+      const name = nameOf(date);
+      if (!v.week && !name.startsWith(v.month)) return note(h("span", { class: "out" }), { key: name });
+      const d = known.get(name) ?? {};
+      const says = [h("b", {}, String(date.getDate())), d.text && h("small", {}, d.text)];
+      const cls = ["ui-day", d.level && `l${d.level}`, d.selected && "on", name === today && "today"].filter(Boolean).join(" ");
+      const props = { class: cls, "aria-label": `${date.getMonth() + 1} 月 ${date.getDate()} 日${name === today ? "，今天" : ""}${d.text ? `，${escape(d.text)}` : ""}${d.level ? `，深浅 ${d.level}` : ""}`, "aria-current": d.selected ? "date" : undefined };
+      return inside(name, () => {
+        if (d.detail?.length > 0) {
+          const key = local("day");
+          lift(key, `${date.getMonth() + 1} 月 ${date.getDate()} 日`, () => each(d.detail, `${at}/${name}`));
+          return note(el("button", { ...props, type: "button", "aria-haspopup": "dialog", onclick: () => open(key) }, says), { spot: key, key: name });
+        }
+        if (d.action) {
+          const key = `b${keyOf(d.action)}`;
+          return note(place(el("button", { ...props, type: "button", disabled: off(key), onclick: () => act(d.action, {}, name, key) }, says), `${at}/day`, d.action, name), { spot: key, key: name });
+        }
+        return note(h("span", props, says), { key: name });
+      });
+    });
+    const [year, month] = (v.month ?? "").split("-").map(Number);
+    return h("div", { class: v.week ? "ui-calendar week" : "ui-calendar" }, v.month && h("span", { class: "ui-title" }, `${year} 年 ${month} 月`),
+      h("div", { class: "days" }, WEEK.map((w) => h("span", { class: "w", "aria-hidden": "true" }, w)), cells));
+  }
+
+  /** 一天的时间轴：同时的几件并排。单位是小时的几分之几，多高由样子定（--hour）。 */
+  function schedule(v, at) {
+    if (v.entries.length === 0) return h("p", { class: "ui-empty" }, v.empty);
+    const minute = (s) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
+    const all = v.entries.map((e) => ({ e, from: minute(e.start), to: Math.max(minute(e.end ?? e.start), minute(e.start) + 40) }))
+      .sort((a, b) => a.from - b.from || b.to - a.to);
+    const begin = Math.floor(all[0].from / 60);
+    const end = Math.max(begin + 2, Math.ceil(Math.max(...all.map((x) => x.to)) / 60));
+    const hours = (m) => String((m - begin * 60) / 60);
+    // 一起重叠的算一组，组里各占一列
+    let group = [];
+    let until = -1;
+    const share = () => group.forEach((x) => { x.columns = Math.max(...group.map((g) => g.column)) + 1; });
+    for (const x of all) {
+      if (x.from >= until) {
+        share();
+        group = [];
+      }
+      const taken = new Set(group.filter((g) => g.to > x.from).map((g) => g.column));
+      x.column = [...Array(all.length).keys()].find((c) => !taken.has(c));
+      group.push(x);
+      until = Math.max(until, x.to);
+    }
+    share();
+    const lines = Array.from({ length: end - begin + 1 }, (_, i) => styled(h("span", { class: "hour", "aria-hidden": "true" }, `${begin + i}:00`), { "--from": String(i) }));
+    const now = v.date === nameOf(new Date()) && note(h("i", { class: "now", "aria-hidden": "true" }), { now: () => {
+      const d = new Date();
+      const at = d.getHours() * 60 + d.getMinutes();
+      return at < begin * 60 || at > end * 60 ? null : hours(at);
+    } });
+    return styled(h("div", { class: "ui-schedule" }, lines, all.map(({ e, from, to, column, columns }) => inside(e.key, () => {
+      const when = `${e.start}${e.end ? ` 到 ${e.end}` : ""}${e.note ? `，${e.note}` : ""}`;
+      const says = [h("b", {}, e.title), h("small", {}, when)];
+      const props = { class: `entry ${hue(e.color ?? info.color)}` };
+      const put = (x) => styled(x, { "--from": hours(from), "--long": String((to - from) / 60), "--column": String(column), "--columns": String(columns) });
+      if (e.detail?.length > 0) {
+        const key = local("entry");
+        lift(key, e.title, () => [text(when, "hint"), each(e.detail, `${at}/detail`)]);
+        return note(put(el("button", { ...props, type: "button", "aria-haspopup": "dialog", onclick: () => open(key) }, says)), { spot: key, key: e.key });
+      }
+      if (e.action) {
+        const key = `b${keyOf(e.action)}`;
+        return note(place(put(el("button", { ...props, type: "button", disabled: off(key), onclick: () => act(e.action, {}, e.title, key) }, says)), at, e.action, e.title), { spot: key, key: e.key });
+      }
+      return note(put(h("div", props, says)), { key: e.key });
+    })), now), { "--hours": String(end - begin) });
+  }
+
+  // ---------- 弹出 ----------
+
+  function open(key) {
+    up = key;
+    again();
+    const box = over.querySelector(".ui-sheet");
+    // 手机上自动进输入框会马上弹出键盘，挡住别的字段
+    const field = matchMedia("(pointer: fine)").matches && box?.querySelector(".ui-field input:not([type=radio], [type=checkbox]), .ui-field textarea");
+    (field || box)?.focus({ preventScroll: true });
+    box?.scrollIntoView({ block: "nearest" });
+  }
+
+  function close() {
+    const key = up;
+    up = null;
+    again();
+    find(root, key)?.focus({ preventScroll: true });
+  }
+
+  function paintSheet() {
+    if (!sheet) return null;
+    return h("div", { class: "ui-layer" }, el("div", { class: "ui-dim", onclick: close }),
+      note(h("div", { class: "ui-sheet", role: "dialog", tabindex: "-1", "aria-label": sheet.title }, h("div", { class: "ui-sheet-head" },
+        h("div", {}, h("small", {}, "应用“", h("bdi", {}, info.name ?? ""), "”"), h("strong", {}, sheet.title)),
+        note(el("button", { type: "button", class: "ui-more", "aria-label": "关闭", onclick: close }, icon("close")), { spot: "close" })),
+      h("div", { class: "ui-column" }, sheet.content)), { key: up }));
+  }
+
+  function again() {
+    sheet = null;
+    floating = null;
+    sheetForms = new Set();
+    const now = h("div", {}, one(info.view, "0"));
+    // 弹出它的那一条没有了
+    if (!sheet) up = null;
+    const layers = h("div", {}, floating && h("div", { class: "ui-float" }, floating), paintSheet());
+    if (first) {
+      fill(body, ...now.childNodes);
+      fill(over, ...layers.childNodes);
+    } else {
+      morphChildren(body, now);
+      morphChildren(over, layers);
+    }
+    body.inert = !!sheet;
+    root.classList.toggle("floats", !!floating);
+    root.classList.toggle("up", !!sheet);
+    root.querySelectorAll(".ui-plot").forEach((e) => {
+      const { start, started } = noteOf(e);
+      if (!start || started) return;
+      note(e, { started: true });
+      start(first && !calm());
+    });
+    const moving = root.querySelectorAll(".ui-timer, .ui-schedule .now");
+    moving.forEach(tick);
+    if (moving.length > 0) keepTicking();
+    first = false;
+  }
+
+  return {
+    root,
+    draw(next) {
+      info = next;
+      root.className = `app-ui ${next.color ? hue(next.color) : ""}`;
+      root.setAttribute("aria-label", next.name ? `应用“${escape(next.name)}”的界面` : "应用的界面");
+      again();
+    },
+    /** 换成别的内容（如画不出来的说明），以后从头画。 */
+    reset() {
+      first = true;
+    },
+    /** 焦点在哪，重画后放回去。 */
+    remember() {
+      const key = noteOf(document.activeElement ?? document.body).spot;
+      return () => {
+        if (!key || document.activeElement !== document.body) return;
+        const e = find(root, key);
+        (e && !e.disabled ? e : root).focus({ preventScroll: true });
+      };
+    },
+    /** 能点的元素是哪一条里的哪个部件。 */
+    placeOf: (e) => noteOf(e).place,
+    disable(key) {
+      const e = find(root, key);
+      if (e) e.disabled = true;
+    },
+    /** 做成了：交上去的内容不再保留，其间又改过的留着；弹出来填的关上。 */
+    submitted(key, values) {
+      const typed = drafts.get(key);
+      for (const [k, v] of Object.entries(values)) if (typed?.get(k) === v) typed.delete(k);
+      if (sheetForms.has(key) && !(typed?.size > 0)) up = null;
+    },
+  };
+}

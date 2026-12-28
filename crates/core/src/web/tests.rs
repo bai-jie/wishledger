@@ -115,6 +115,9 @@ fn pages_carry_security_headers_and_no_secrets() {
     for (path, ()) in [
         "/",
         "/app.css",
+        "/view.css",
+        "/view.js",
+        "/widgets.js",
         "/main.js",
         "/api.js",
         "/dom.js",
@@ -437,6 +440,8 @@ fn samples_are_valid() {
             "page-digest",
             "expense",
             "todo",
+            "habits",
+            "focus",
             "notes-digest"
         ]
     );

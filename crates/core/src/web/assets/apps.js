@@ -457,7 +457,7 @@ const firstLook = (app, v) => {
   let look;
   let can = !v.error;
   try {
-    look = v.its ? cannotDraw(app, v.error) : v.error ? h("div", { class: "risk" }, u(v.error)) : still(v.view);
+    look = v.its ? cannotDraw(app, v.error) : v.error ? h("div", { class: "risk" }, u(v.error)) : still(v);
   } catch (e) {
     look = cannotDraw(app, message(e));
     can = false;
