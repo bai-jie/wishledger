@@ -18,11 +18,11 @@ pub fn local(ms: i64) -> DateTime<Local> {
         .unwrap_or_else(Local::now)
 }
 
-/// `time.now` 的回复。
+/// `time.now` 的回复；例子里模拟的也是它，两边一样。要毫秒有 `unix_ms`。
 pub fn reply<Tz: TimeZone<Offset: std::fmt::Display>>(t: &DateTime<Tz>) -> TimeNowReply {
     TimeNowReply {
         unix_ms: t.timestamp_millis(),
-        iso: t.to_rfc3339_opts(SecondsFormat::Millis, false),
+        iso: t.to_rfc3339_opts(SecondsFormat::Secs, false),
         local: LocalTime {
             year: t.year(),
             month: t.month(),
