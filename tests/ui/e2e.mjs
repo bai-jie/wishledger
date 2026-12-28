@@ -301,6 +301,17 @@ async function flow() {
   await see("已停用");
   await keyboard("启用");
   await see("启用中");
+  // 停用不该被没保存的设置拦住，也不该把它冲掉
+  await type("input[name=folder]", "~/Desktop");
+  await click("停用");
+  await see("已停用");
+  assert.equal(await page.$eval("input[name=folder]", (e) => e.value), "~/Desktop");
+  await click("启用");
+  await see("设置改了还没保存");
+  await go("#/apps");
+  await go("#/app/tidy-downloads");
+  await click("启用");
+  await see("启用中");
 
   step("样例 B：设置");
   await go("#/apps");
@@ -317,6 +328,16 @@ async function flow() {
   await page.keyboard.press("Enter");
   await see("同意这些权限");
   assert.ok((await text()).includes("example.com"));
+  // 改了还没保存就点别的：先提醒，不拿旧的设置去做，填的也还在
+  await click("先改设置");
+  await type("input[name=url]", "https://example.com/new");
+  await click("同意这些权限");
+  await see("设置改了还没保存");
+  assert.equal(await page.$eval("input[name=url]", (e) => e.checkVisibility() && e.value), "https://example.com/new");
+  await click("保存设置");
+  await until("存好了", async () => JSON.parse(await cli("--json", "settings", "page-watch")).data.find((s) => s.key === "url").value === "https://example.com/new");
+  await click("同意这些权限");
+  await see("开始预演");
   await click("放弃这个版本");
   await click("放弃", "dialog");
   await until("回到列表", () => page.url().endsWith("#/apps"));
