@@ -19,7 +19,7 @@ const short = (s, n) => ([...s].length > n ? `${[...s].slice(0, n - 1).join("")}
 const number = (n) => n.toLocaleString("zh-CN", { maximumFractionDigits: 6 });
 const pad = (n) => String(n).padStart(2, "0");
 /** 用户不想要动态效果。 */
-export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.effects === "simple";
+export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.effects === "off";
 
 // ---------- 元素和重画 ----------
 
@@ -736,7 +736,6 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
     }
     body.inert = !!sheet;
     root.classList.toggle("floats", !!floating);
-    root.classList.toggle("up", !!sheet);
     // 大块的够多，宽屏上才分成两栏
     root.classList.toggle("wide", info.view.type === "column" && info.view.children.filter((v) => BLOCKS.includes(v.type)).length >= 3);
     root.querySelectorAll(".ui-plot").forEach((e) => {

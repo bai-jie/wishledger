@@ -1,16 +1,13 @@
 /* 应用界面里的部件（widgets.js）。应用只说有什么、哪个最要紧、是好是坏、属于哪一类（.hue-*），
-   长什么样都在这里：开头的变量是用户选的样子能换的，下面的规则只用变量，不写死大小和颜色。
+   长什么样都在这里：开头几个从 app.css 的变量算出来，用户换了样子就跟着变；下面的规则只用变量，不写死大小和颜色。
    应用的颜色只用在小图标、图、勾选、进度和背景光上；字和按钮用中性色。 */
 .app-ui {
-  --text: var(--look-text, 15px);
+  --text: var(--font);
   --small: calc(var(--text) * .85); --tiny: calc(var(--text) * .77); --title: calc(var(--text) * 1.04); --number: calc(var(--text) * 1.47); --largest: calc(var(--text) * 2.4);
-  --round: var(--look-round, 20px); --round-small: calc(var(--round) * .65);
-  --gap: var(--look-gap, 14px); --row: var(--look-row, calc(var(--text) * 3.6)); --hour: calc(var(--row) * 1.12);
-  --card: var(--look-card, var(--surface));
-  --card-shadow: var(--look-shadow, 0 0 0 .5px color-mix(in srgb, var(--ink) 9%, transparent), 0 1px 2px #00000008, 0 8px 22px -10px #00000014);
+  --round: var(--radius); --round-small: calc(var(--round) * .65);
+  --row: calc(var(--text) * 3.6); --hour: calc(var(--row) * 1.12);
   --fill: color-mix(in srgb, var(--ink) 5%, transparent); --fill-2: color-mix(in srgb, var(--ink) 9%, transparent); --hair: color-mix(in srgb, var(--ink) 9%, transparent);
-  --glass: var(--look-glass, color-mix(in srgb, var(--surface) 80%, transparent)); --blur: var(--look-blur, blur(26px) saturate(170%));
-  --shine: var(--look-shine, 1); --lit: light-dark(transparent, color-mix(in srgb, var(--hue) 55%, transparent));
+  --pane: color-mix(in srgb, var(--surface) 80%, transparent); --blur: blur(26px) saturate(170%); --lit: light-dark(transparent, color-mix(in srgb, var(--hue) 55%, transparent));
   --good: light-dark(#176b41, #7fd8a6); --good-soft: light-dark(#e0f3e8, #16382a);
   position: relative; display: grid; isolation: isolate; border-radius: calc(var(--round) * 1.4); overflow: clip;
   background: var(--bg); box-shadow: 0 0 0 1px var(--hair); font-size: var(--text); line-height: 1.45;
@@ -18,12 +15,8 @@
 }
 .app-ui:not([class*="hue-"]) { --hue: var(--accent); --hue-soft: var(--accent-soft); --hue-ink: var(--accent); }
 .app-ui:focus { outline: none; }
-/* 应用自己颜色的背景光，很淡 */
-.app-ui::before {
-  content: ""; position: absolute; inset: 0 0 auto; height: 340px; z-index: -1; pointer-events: none; opacity: var(--shine);
-  background: radial-gradient(60% 220px at 8% 0, color-mix(in srgb, var(--hue) 18%, transparent), transparent),
-    radial-gradient(55% 240px at 96% 12%, color-mix(in srgb, var(--hue) 9%, transparent), transparent);
-}
+/* 背后有应用自己颜色的光（effects.css）时让它透过来；启用前看的那一份没有光，是实底 */
+:root:not([data-effects="off"]) [data-lit] .app-ui { background: none; }
 .app-ui-note { font-size: var(--tiny); color: var(--muted); text-align: center; padding: 9px 18px 0; }
 .app-ui-body, .app-ui-over { grid-column: 1; grid-row: 2; min-width: 0; }
 .app-ui-body { padding: 14px 18px 22px; overflow-wrap: anywhere; }
@@ -44,7 +37,7 @@
 
 /* 卡片：靠底色和很淡的影子分块 */
 .ui-card, .ui-stat:not(.main), .ui-list, .ui-chart, .ui-calendar:not(.week), .ui-form, .ui-table {
-  background: var(--card); border-radius: var(--round); box-shadow: var(--card-shadow);
+  background: color-mix(in srgb, var(--surface) var(--solid, 100%), transparent); border-radius: var(--round); box-shadow: var(--shine, 0 0), var(--shadow);
 }
 .ui-card { display: grid; gap: 12px; padding: 15px 16px; align-content: start; }
 /* 卡片里和弹出的里面不再套卡片 */
@@ -284,7 +277,7 @@ button.ui-day { cursor: pointer; }
 .ui-dim { grid-area: 1 / 1; background: #0000003d; animation: ui-show .2s; }
 .ui-sheet {
   grid-area: 1 / 1; align-self: end; justify-self: center; position: sticky; bottom: calc(var(--below, 0px) + var(--told, 0px) + 8px); width: min(100% - 16px, 480px); max-height: min(72vh - var(--told, 0px), 620px); overflow: auto; overscroll-behavior: contain;
-  margin: 8px; border-radius: calc(var(--round) * 1.2); padding: 14px 16px 18px; display: grid; gap: 14px; align-content: start; background: var(--glass); backdrop-filter: var(--blur); box-shadow: 0 20px 50px -12px #00000066; animation: ui-up .26s cubic-bezier(.2, .9, .3, 1);
+  margin: 8px; border-radius: calc(var(--round) * 1.2); padding: 14px 16px 18px; display: grid; gap: 14px; align-content: start; background: var(--pane); backdrop-filter: var(--blur); box-shadow: 0 20px 50px -12px #00000066; animation: ui-up .26s cubic-bezier(.2, .9, .3, 1);
 }
 .app-ui .ui-sheet:focus-visible { outline: none; }
 .ui-sheet-head { display: flex; align-items: center; gap: 12px; }
@@ -302,17 +295,17 @@ button.ui-day { cursor: pointer; }
 .ui-plot .stroke.s0, .ui-mini polyline, .ui-timer .run { filter: drop-shadow(0 0 5px var(--lit)); }
 
 /* 用户不要动、不要透明，或选了简单的样子 */
-@media (prefers-reduced-transparency: reduce) { .app-ui { --glass: var(--surface); --blur: none; } }
+@media (prefers-reduced-transparency: reduce) { .app-ui { --pane: var(--surface); --blur: none; --solid: 100%; } }
 @media (prefers-reduced-motion: reduce) { .app-ui, .app-ui *, .app-ui *::after { animation: none !important; transition: none !important; } }
-:root[data-effects="simple"] .app-ui { --glass: var(--surface); --blur: none; --shine: 0; --lit: transparent; }
-:root[data-effects="simple"] .app-ui :is(*, *::after) { animation: none !important; transition: none !important; filter: none !important; }
+:root[data-effects="off"] .app-ui { --pane: var(--surface); --blur: none; --lit: transparent; }
+:root[data-effects="off"] .app-ui :is(*, *::after) { animation: none !important; transition: none !important; filter: none !important; }
 
 @container (min-width: 700px) {
   .app-ui-body { padding: 18px 26px 28px; }
   .ui-sheet { margin-bottom: 40px; }
 }
 /* 宽屏：从上到下分到两栏，一块不拆开；最要紧的数和说明它的图在一起 */
-.page:has(> div > .app-ui.wide) { max-width: 1160px; }
+.page-open:not(:has(.app-ui.wide)) { max-width: 780px; }
 @container (min-width: 860px) {
   .wide .app-ui-body > .ui-column { display: block; columns: 2; column-gap: calc(var(--gap) * 2); }
   .wide .app-ui-body > .ui-column > * { break-inside: avoid; margin-bottom: var(--gap); }
@@ -320,7 +313,8 @@ button.ui-day { cursor: pointer; }
   .wide .app-ui-body > .ui-column > :is(.ui-stat.main, .ui-text.title, .ui-text.strong) { break-after: avoid; }
 }
 @media (max-width: 760px) {
-  .app-ui { --below: calc(60px + env(safe-area-inset-bottom)); margin-inline: -8px; }
+  .app-ui { --below: env(safe-area-inset-bottom); margin-inline: -8px; }
+  body:not([data-page="open"]) .app-ui { --below: calc(80px + env(safe-area-inset-bottom)); }
   .app-ui-body { padding: 12px 14px 20px; }
   /* 手机上只留图标，字念给读屏 */
   .app-ui button.ui-press.main { width: 56px; height: 56px; padding: 0; border-radius: 50%; }

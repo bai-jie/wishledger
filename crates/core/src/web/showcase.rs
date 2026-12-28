@@ -21,6 +21,7 @@ const NOW: i64 = 1_798_353_000_000;
 fn result_of(command: &str) -> Option<&'static str> {
     Some(match command {
         "apps" => "apps",
+        "home" | "set_home" | "opened" => "home",
         "confirm_permissions" | "set_settings" | "enable" | "disable" | "rollback" => "app",
         "install_sample" => "installed",
         "permissions" | "set_permission" => "permissions",

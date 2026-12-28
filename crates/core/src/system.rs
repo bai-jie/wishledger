@@ -608,6 +608,9 @@ impl System {
                 }
                 Response::Records(v)
             }
+            Command::Home {} => Response::Home(c.home_page()?),
+            Command::SetHome { change } => Response::Home(c.set_home(change)?),
+            Command::Opened { app } => Response::Home(c.note_opened(&app)?),
             Command::Storage {} => Response::Storage(c.storage()?),
             Command::SetContentRetention { days, max_mb } => {
                 Response::Storage(c.set_retention(days, max_mb)?)

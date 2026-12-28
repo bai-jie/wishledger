@@ -26,7 +26,7 @@ async function post(path, body, timeout = 60_000) {
     });
     if (r.ok) return await r.json();
   } catch {
-    throw new ApiError("offline", "连不上常驻进程，不知道操作有没有完成。恢复后先看时间线");
+    throw new ApiError("offline", "连不上后台，不知道操作有没有完成。恢复后先看“动态”");
   }
   if (r.status === 401) throw new ApiError("logged-out", "登录已失效");
   throw new ApiError("internal", `界面出错（${r.status}）`);

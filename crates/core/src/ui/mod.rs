@@ -250,6 +250,8 @@ impl Core {
             icon,
             color,
             app: app.into(),
+            icon,
+            color,
             name: loaded.manifest.name.clone(),
             version: loaded.config.version,
             enabled: !preview && row.enabled && row.paused.is_none(),

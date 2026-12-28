@@ -55,8 +55,8 @@ async function worker() {
       await page.waitForFunction(() => window.showcase?.done, { polling: 30, timeout: 15_000 });
       (await page.evaluate(() => window.showcase.problems)).forEach(say);
       await page.evaluate((simple, large) => {
-        if (simple) document.documentElement.dataset.effects = "simple";
-        if (large) document.documentElement.style.setProperty("--look-text", "20px");
+        if (simple) document.documentElement.dataset.effects = "off";
+        if (large) document.documentElement.style.setProperty("--font", "1.25rem");
       }, look.has("simple"), look.has("large"));
       (await page.evaluate(overflow)).forEach((t) => say(`横向溢出：${t}`));
       // 要整页时把窗口拉高，固定在底部的导航才不会盖在中间；有对话框、应用弹出东西时只看得到这一屏

@@ -110,6 +110,10 @@ export function permission(line) {
   ];
 }
 
+/** 一行说完一次运行：应用自己说了什么就引它的话（加引号，不当成事实），没说就写记录里的事实。 */
+export const saidOrDid = (e, max = 120) => (e.app_says && !e.error && !e.input_error
+  ? ["“", u(e.app_says.split("\n")[0].slice(0, max)), "”"] : u(e.summary.split("\n")[0].slice(0, max)));
+
 /** 决定的依据。清单的权限是用户同意过的，照这样说。 */
 export function basis(text) {
   const [, rule, rest] = /^规则 (\d+) ?(.*)$/s.exec(text) ?? [];
