@@ -837,7 +837,8 @@ async function trickyUi() {
 async function doubleClicks() {
   const row = ".app-ui .ui-list li:has(button)";
   const count = (n) => page.waitForFunction((row, n) => document.querySelectorAll(row).length === n, { polling: "mutation" }, row, n);
-  const kept = () => page.$$eval(row, (all) => all.map((e) => e.innerText.split("\n")[0]));
+  // 找和读在一步里做完：分两步的话，中间重画了就会读到已经不在页面上的
+  const kept = () => page.evaluate((row) => [...document.querySelectorAll(row)].map((e) => e.innerText.split("\n")[0]), row);
   const three = async () => {
     await click("放三件", ".app-ui");
     await count(3);
@@ -1046,7 +1047,8 @@ async function resources() {
   await see("1 次不知道花费，填单价");
   await shot("模型-两种单位", { only: ["", "-手机"] });
   // 单价写错了：展开那一栏，看得到是哪里
-  await click("填单价", "body", false);
+  // 取消的那次许愿也不知道花费，所以“快速”也有这个链接；这里要“仔细”的，在最后
+  await page.evaluate(() => [...document.querySelectorAll("#main a")].filter((a) => a.innerText === "填单价").at(-1).click());
   await until("预填", () => page.$eval("input[name=price_input]", (e) => e.value === "3"));
   await page.$eval("input[name=price_input]", (e) => { e.value = "9999999"; });
   await click("保存");
@@ -1300,6 +1302,7 @@ async function explaining() {
   assert.equal(await page.$eval("textarea[name=question]", (e) => e.value), "这几行在做什么？");
   await shot("解释-选中代码", { only: ["", "-手机"] });
   await page.keyboard.press("Enter");
+  // 还没说完就能看到；这时接着选别的行、写下一个问题，说完了不能丢
   await see("这几行在写哪种文件");
   // 鼠标点第一行再点最后一行
   await page.click(".explain-code li:nth-child(6)");

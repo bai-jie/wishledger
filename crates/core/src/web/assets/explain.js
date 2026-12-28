@@ -159,9 +159,11 @@ export async function show(root, { id: app, reload }) {
       toast("先写下你想问什么");
       return;
     }
-    if (!(await ask({ question: { text: question.value, lines: code.picked() } }))) return;
-    question.value = "";
-    code.pick(null);
+    const asked = { text: question.value, lines: code.picked() };
+    if (!(await ask({ question: asked }))) return;
+    // 边说边显示，没说完时可能已经在写下一个问题、选别的行了：只清掉问过的
+    if (question.value === asked.text) question.value = "";
+    if (JSON.stringify(code.picked()) === JSON.stringify(asked.lines)) code.pick(null);
     talk.lastElementChild?.scrollIntoView({ block: "nearest" });
   }, { class: "primary", type: "submit" }, "正在问模型…");
   code.onask = () => {
