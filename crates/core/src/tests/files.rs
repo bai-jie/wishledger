@@ -161,6 +161,7 @@ fn private_places_stay_unreadable_inside_the_folder() {
         "id_ed25519",
         "证书.PEM",
         "密码.kdbx",
+        "私钥.der",
     ] {
         e.file(f, "特征私密");
     }
@@ -171,7 +172,7 @@ fn private_places_stay_unreadable_inside_the_folder() {
         "r",
         "~/Downloads",
         "const out = [];
-         for (const p of ['.env', '.ssh/config', '项目/.git/config', 'id_ed25519', '证书.PEM', '密码.kdbx', '看起来普通.txt', 'wl-data/secrets.json'])
+         for (const p of ['.env', '.ssh/config', '项目/.git/config', 'id_ed25519', '证书.PEM', '密码.kdbx', '私钥.der', '看起来普通.txt', 'wl-data/secrets.json'])
            out.push((await tried(() => fs.read({ path: folder + '/' + p }))).split('：')[0]);
          for (const p of ['.ssh', '项目/.git', 'wl-data'])
            out.push((await tried(() => fs.list({ dir: folder + '/' + p }))).split('：')[0]);
@@ -182,7 +183,7 @@ fn private_places_stay_unreadable_inside_the_folder() {
          out.push((await fs.move({ from: folder + '/证书.PEM', to: folder + '/证书/证书.PEM' })).created_dirs.length);
          return out.join();",
     );
-    assert_eq!(says(&d), format!("{}1", "denied,".repeat(15)));
+    assert_eq!(says(&d), format!("{}1", "denied,".repeat(16)));
     let why = &d.operations.iter().find(|o| o.capability == "fs.read");
     let why = why.unwrap().error.clone().unwrap();
     assert!(why.contains("以 . 开头"), "{why}");
@@ -208,8 +209,8 @@ fn reading_has_limits_and_clear_errors() {
     let lines: Vec<_> = says(&d).lines().collect();
     for (i, want) in [
         "limit_exceeded：文件超过 1 MB",
-        "unsupported：不是 UTF-8 文本文件",
-        "unsupported：不是 UTF-8 文本文件",
+        "unsupported：不是 UTF-8 文本文件，也认不准是哪种编码",
+        "unsupported：不是文本文件",
         "unsupported：不是普通文件",
         "not_found：",
         "{\"content\"",
@@ -790,4 +791,76 @@ fn many_connected_apps_are_reviewed_quickly() {
     let risks = r.risks.join("\n");
     assert!(risks.contains("可能经过它发到网上") && risks.contains("可能经过它发给模型服务"));
     assert!(took < Duration::from_secs(1), "{took:?}");
+}
+
+/// 认不出的文件也占一次运行能读的量：认编码一样花时间。
+#[test]
+fn unreadable_files_count_towards_the_limit() {
+    let e = Env::with(|o| o.limits.file_bytes = 250);
+    fs::write(e.dl("乱.txt"), [0xFF; 100]).unwrap();
+    e.file("好.txt", "好");
+    let d = read_in(
+        &e,
+        "r",
+        "~/Downloads",
+        "const out = [];
+         for (const [p, encoding] of [['乱'], ['乱', 'gbk'], ['好'], ['乱'], ['好'], ['乱']])
+           out.push((await tried(() => fs.read({ path: `${folder}/${p}.txt`, encoding: encoding as any }))).split('：')[0].slice(0, 14));
+         return out.join();",
+    );
+    assert_eq!(
+        says(&d),
+        "unsupported,unsupported,{\"content\":\"好\",unsupported,limit_exceeded,limit_exceeded"
+    );
+}
+
+/// 旧编码的文件：自动认出来转成 UTF-8；账本里记原文件的大小和校验和。
+#[test]
+fn old_encodings_are_converted_for_apps() {
+    use crate::builtin::changes::sha256;
+    const TEXT: &str = "第一行：今天去银行交了水电费。\n第二行：明天记得给妈妈打电话。\n";
+    // 读一遍半：按原文件大小算不超过，按转换后的算会超过
+    let e = Env::with(|o| o.limits.file_bytes = 100);
+    let (gbk, _, lost) = encoding_rs::GBK.encode(TEXT);
+    assert!(!lost && gbk.len() * 3 / 2 < 95 && TEXT.len() * 3 / 2 > 100);
+    fs::write(e.dl("旧.csv"), &gbk).unwrap();
+    fs::write(e.dl("短.txt"), b"\xc4\xe3\xba\xc3").unwrap();
+    let d = read_in(
+        &e,
+        "r",
+        "~/Downloads",
+        "const a = await fs.read({ path: folder + '/旧.csv' });
+         const b = await fs.read({ path: folder + '/旧.csv', first_line: 2, lines: 1 });
+         const c = await fs.read({ path: folder + '/短.txt', encoding: 'gbk' });
+         const wrong = await tried(() => fs.read({ path: folder + '/旧.csv', encoding: 'utf-8' }));
+         return [a.content, a.encoding, b.content, b.total_lines, c.content, wrong].join('|');",
+    );
+    assert_eq!(
+        says(&d),
+        format!(
+            "{TEXT}|gbk|第二行：明天记得给妈妈打电话。\n|2|你好|unsupported：不是 UTF-8 编码的文本"
+        )
+    );
+    let reads = |i: usize| {
+        let o = d.operations.iter().filter(|o| o.capability == "fs.read");
+        o.clone().nth(i).unwrap().reply.clone().unwrap()
+    };
+    let note = format!(
+        "（原文件 {} 字节，没有记入账本，sha256 {}）",
+        gbk.len(),
+        sha256(&gbk)
+    );
+    for i in [0, 1] {
+        assert_eq!(reads(i)["content"], note);
+        assert_eq!(reads(i)["encoding"], "gbk");
+    }
+    assert_eq!(fs::read(e.dl("旧.csv")).unwrap(), *gbk);
+    // 编码、大小和校验和也是内容，跟着删
+    e.delete(super::contents::all());
+    let d = e.detail(d.entry.run_id.unwrap());
+    let left = serde_json::to_string(&d.operations).unwrap();
+    assert!(
+        !left.contains(&sha256(&gbk)) && !left.contains("gbk"),
+        "{left}"
+    );
 }

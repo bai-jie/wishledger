@@ -3,7 +3,7 @@
 
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicU32, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -18,7 +18,7 @@ use crate::{
     approver::{ASK_USER, Answer, Asked, Basis, DecideRequest, Decision, Verdict},
     asking::Asking,
     bounds,
-    builtin::{BuiltinActor, Cx, Overlay},
+    builtin::{BuiltinActor, Cx, FileRead, Overlay},
     capability::{self, CapabilitySpec, Effect},
     core::{Core, LoadedApp},
     ledger::{NewRecord, RecordType, append},
@@ -137,6 +137,8 @@ struct Step<'a> {
     model_time: Duration,
     /// 这次运行读到的文件内容有多少字节
     file_bytes: &'a AtomicU64,
+    /// 应用读了哪个文件，`fs.read` 执行后才有
+    read: OnceLock<FileRead>,
 }
 
 /// 规则要求询问时怎么办。
@@ -240,6 +242,7 @@ impl Core {
             model_time: (self.limits().model_run_time)
                 .saturating_sub(Duration::from_millis(run.model_ms.load(Ordering::Relaxed))),
             file_bytes: &run.file_bytes,
+            read: OnceLock::new(),
         };
         let result = match handler {
             Ok(h) => self.process(run, &step, h),
@@ -374,6 +377,7 @@ impl Core {
             cancelled,
             model_time: step.model_time,
             file_bytes: step.file_bytes,
+            read: &step.read,
             session: step.session,
             record_data,
         }
@@ -589,7 +593,8 @@ impl Core {
         done: Option<&Preview>,
     ) -> RequestResult<()> {
         body["reply"] = capability::to_value(&Reply::from(r.clone()));
-        capability::shorten_for_ledger(step.capability, step.action, &mut body["reply"]);
+        let read = step.read.get();
+        capability::shorten_for_ledger(step.capability, step.action, &mut body["reply"], read);
         let now = self.now();
         self.store
             .tx(|tx| {
@@ -652,6 +657,7 @@ impl Core {
             stops,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            read: OnceLock::new(),
         };
         let handler = match self.find_handler(&item.capability) {
             Ok(h) => h,

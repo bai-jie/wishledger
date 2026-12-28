@@ -43,12 +43,12 @@ export default async function main(_message: Message, context: Context) {
       text += part;
       used++;
     } catch (e) {
-      // 不是文本，或太大：跳过这一篇
+      // 不是文本、认不准编码，或太大：跳过这一篇
       if (!(e instanceof RequestError && ["unsupported", "limit_exceeded"].includes(e.code))) throw e;
       unreadable++;
     }
   }
-  if (used === 0) throw new Error(`${unreadable} 篇笔记都读不了：要是 1 MB 以内的 UTF-8 文本`);
+  if (used === 0) throw new Error(`${unreadable} 篇笔记都读不了：要是 1 MB 以内的文本，认不准编码的先另存为 UTF-8`);
 
   // 固定的要求写在 instructions，笔记只放进 content
   const answer = await llm.ask({

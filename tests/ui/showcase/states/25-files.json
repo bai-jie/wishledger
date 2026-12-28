@@ -19,8 +19,11 @@
     },
     "op.read": {
       "$like": "op", "request_id": 172, "run_id": 108, "app_id": "notes-digest", "capability": "fs.read", "args": { "path": "~/笔记/周会.md" }, "reason": "总结最近改过的笔记", "summary": "读取 ~/笔记/周会.md", "basis": "清单的 fs.read 权限",
-      "reply": { "content": "（2048 字节，没有记入账本，sha256 5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef）", "total_lines": 40 }
+      "reply": { "content": "（原文件 2048 字节，没有记入账本，sha256 5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef）", "total_lines": 40, "encoding": "utf-8" }
     },
+    "op.read.gbk": { "$like": "op.read", "request_id": 173, "args": { "path": "~/笔记/旧笔记.txt" }, "summary": "读取 ~/笔记/旧笔记.txt", "reply": { "content": "（原文件 1530 字节，没有记入账本，sha256 0c5cc4d6ab1bd4be16c1b1f1a3fd6f1c61a29bd1fd2d42a5a4d1c5f0e2b8a9d7）", "total_lines": 28, "encoding": "gbk" } },
+    "op.read.unsure": { "$like": "op.read", "request_id": 174, "args": { "path": "~/笔记/短.txt" }, "summary": "读取 ~/笔记/短.txt", "status": "failed", "error": "不是 UTF-8 文本文件，也认不准是哪种编码；是文本的话，另存为 UTF-8 就能读", "reply": null },
+    "entry.encodings": { "$like": "entry.notes", "app_says": "总结了 1 篇笔记，已通知；1 篇读不了", "flags": ["request_failed"] },
     "entry.notes": { "$like": "entry", "run_id": 108, "app_id": "notes-digest", "app_name": "笔记总结", "summary": "发了 1 条通知，读取文件 1 次，问了模型 1 次", "app_says": "总结了 1 篇笔记，已通知", "flags": ["first_seen"] }
   },
   "answers": {
@@ -52,6 +55,9 @@
     { "id": "files-read", "title": "时间线：读了哪些文件", "page": "#/timeline?run=108", "answers": {
       "apps": [{ "$like": "app.notes" }], "timeline": [{ "$like": "entry.notes" }],
       "run 108": { "entry": { "$like": "entry.notes" }, "cause": "定时", "operations": [{ "$like": "op.list" }, { "$like": "op.read" }], "logs": null } } },
+    { "id": "files-encodings", "title": "时间线：旧编码的文件，和认不准的", "page": "#/timeline?run=108", "answers": {
+      "apps": [{ "$like": "app.notes" }], "timeline": [{ "$like": "entry.encodings" }],
+      "run 108": { "entry": { "$like": "entry.encodings" }, "cause": "定时", "operations": [{ "$like": "op.list" }, { "$like": "op.read.gbk" }, { "$like": "op.read.unsure" }], "logs": null } } },
     { "id": "files-denied", "title": "时间线：文件夹换了位置，被拒绝", "page": "#/timeline?run=108", "answers": {
       "apps": [{ "$like": "app.notes" }], "timeline": [{ "$like": "entry.notes", "summary": "1 个请求被拒绝", "app_says": null, "error": "没有得到允许：fs.list", "flags": ["failed", "denied"] }],
       "run 108": { "entry": { "$like": "entry.notes", "summary": "1 个请求被拒绝", "app_says": null, "error": "没有得到允许：fs.list", "flags": ["failed", "denied"] }, "cause": "定时", "logs": null,
