@@ -608,6 +608,16 @@ fn what_it_asked_others_to_do_is_stopped_too() {
             };
             assert!(start.elapsed() < Duration::from_secs(15), "一直等到了超时");
             assert!(d.entry.error.unwrap().contains("停用"));
+            // 停用的是 aa，不能说成停用了 bb
+            let asked = d.operations.iter().find(|o| o.app_id == "bb").unwrap();
+            let failure = detail(&e, asked.run_id).failure.unwrap();
+            let said = format!("{}{}", failure.reason, failure.advice.unwrap());
+            assert!(
+                said.contains("请求它的应用 aa") && said.contains("启用 aa"),
+                "{said}"
+            );
+            let failure = d.failure.unwrap();
+            assert!(failure.reason.contains("你停用了它"), "{failure:?}");
         });
         assert!(e.sys().core().pending_approvals().is_empty());
         assert!(e.dl("a").exists());

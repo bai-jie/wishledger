@@ -34,6 +34,14 @@ pub struct ClearArgs {
     yes: bool,
 }
 
+#[derive(clap::Args)]
+pub struct DiscardArgs {
+    app: String,
+    /// 从没启用过的应用就此卸载，不再询问
+    #[arg(long)]
+    yes: bool,
+}
+
 const LATER: &str = "确定的话加上 --yes 再运行一次";
 
 /// 要直接执行的命令；用户没有同意就返回 None。
@@ -69,6 +77,27 @@ pub fn uninstall(c: &Client, a: UninstallArgs, json: bool) -> Result<Option<Comm
         return Ok(None);
     }
     let yes = terminal::ask_yes(&text, "卸载它吗？不能恢复。");
+    Ok(yes.then_some(command))
+}
+
+/// 从没启用过的，放弃就是卸载，同样先说明再问。
+pub fn discard(c: &Client, a: DiscardArgs, json: bool) -> Result<Option<Command>, String> {
+    let info = c.app(&a.app)?;
+    let command = Command::DiscardPending {
+        app: a.app.clone(),
+        version: info.pending.as_ref().map(|p| p.version),
+    };
+    if a.yes || info.active.is_some() || info.pending.is_none() {
+        return Ok(Some(command));
+    }
+    let check = c.run(Command::CheckUninstall { app: a.app })?;
+    if json || !std::io::stdin().is_terminal() {
+        print(&check, json)?;
+        eprintln!("它从没启用过，放弃就是卸载。还没有放弃。{LATER}");
+        return Ok(None);
+    }
+    let text = format!("它从没启用过，放弃就是卸载。\n{}", show::response(&check));
+    let yes = terminal::ask_yes(&text, "放弃并卸载它吗？不能恢复。");
     Ok(yes.then_some(command))
 }
 

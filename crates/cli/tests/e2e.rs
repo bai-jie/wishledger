@@ -288,6 +288,32 @@ fn uninstall_asks_first() {
     assert!(e.ok(&["apps", "--uninstalled"]).contains("没有卸载过应用"));
 }
 
+/// 从没启用过的，放弃就是卸载：先说明，同意才做。启用过的只放弃新版本，不用问。
+#[test]
+fn discard_asks_first_when_it_uninstalls() {
+    let e = Env::new();
+    let app = "tidy-downloads";
+    e.ok(&["install", &sample(app)]);
+    let o = e.output(&["discard", app]);
+    assert!(o.status.success());
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr),
+    );
+    assert!(out.contains("卸载") && err.contains("还没有放弃") && err.contains("--yes"));
+    assert!(e.ok(&["apps"]).contains(app));
+    assert!(e.json(&["discard", app])["digest"].is_string());
+    e.ok(&["discard", app, "--yes"]);
+    assert!(!e.ok(&["apps"]).contains(app));
+    assert!(e.err(&["discard", app]).contains(app));
+
+    tidy_flow(&e);
+    e.ok(&["settings", app, "folder=~/Downloads/图片"]);
+    e.ok(&["discard", app]);
+    assert!(e.ok(&["apps"]).contains("启用"));
+    assert!(e.err(&["discard", app]).contains("没有待启用的版本"));
+}
+
 #[test]
 fn killed_server_does_not_block_later_commands() {
     let e = Env::new();

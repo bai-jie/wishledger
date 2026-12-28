@@ -58,19 +58,34 @@ fn other(reason: impl Into<String>, advice: impl Into<String>, go: Option<Place>
     }
 }
 
+/// 停用的是请求它的应用时，错误信息里这样写，后面是应用的编号。
+pub(crate) const ASKER: &str = "请求它的应用 ";
 const AGAIN: &str = "过一会儿再运行一次。";
 const OURS: &str = "再运行一次；还是这样，就是 wishledger 自己的问题，改应用没有用。";
 
-/// 不是应用自己抛出的错。
-fn stopped(by: StoppedBy) -> Option<Failure> {
-    Some(match by {
-        StoppedBy::App | StoppedBy::Input => return None,
-        StoppedBy::Exit => other("运行到一半时系统退出了。", "再运行一次就行。", None),
-        StoppedBy::Disabled => other(
+/// 应用停用了，运行中止。停用的可能是请求它的那个应用，看系统写的错误信息。
+fn disabled(error: &str) -> Failure {
+    let asker = error.split_once(ASKER).and_then(|(_, r)| r.split_once(' '));
+    match asker {
+        Some((app, _)) => other(
+            format!("运行到一半时，请求它的应用 {app} 停用或卸载了。"),
+            format!("想让它做完，就启用 {app}，再运行一次 {app}。"),
+            None,
+        ),
+        None => other(
             "运行到一半时你停用了它。",
             "想让它做完，就重新启用，再运行一次。",
             None,
         ),
+    }
+}
+
+/// 不是应用自己抛出的错。
+fn stopped(by: StoppedBy, error: &str) -> Option<Failure> {
+    Some(match by {
+        StoppedBy::App | StoppedBy::Input => return None,
+        StoppedBy::Exit => other("运行到一半时系统退出了。", "再运行一次就行。", None),
+        StoppedBy::Disabled => disabled(error),
         StoppedBy::System => other("系统自己出了问题，不是应用的错。", OURS, None),
         StoppedBy::Limit => {
             code("它用的时间、内存或请求数超过了上限，多半是代码做得太多，或者停不下来。")
@@ -127,7 +142,7 @@ impl Core {
             let f = last.map(|o| self.failed_request(start, o)).transpose()?;
             return Ok(f.filter(|f| !f.code));
         };
-        if let Some(f) = d.stopped_by.and_then(stopped) {
+        if let Some(f) = d.stopped_by.and_then(|by| stopped(by, error)) {
             return Ok(Some(f));
         }
         // 执行计划和撤销不运行代码
@@ -328,11 +343,7 @@ fn denied(what: &str, o: &Operation, error: &str) -> Failure {
             "想让它做，就改规则；不想让它做，就停用它，或用“修改它”说清楚不要做什么。",
             Some(Place::Rules),
         ),
-        _ if error.contains("应用已停用") => other(
-            "运行到一半时你停用了它。",
-            "想让它做完，就重新启用，再运行一次。",
-            None,
-        ),
+        _ if error.contains("应用已停用") || error.contains(ASKER) => disabled(error),
         _ if o.basis.as_deref().is_some_and(|b| b.contains("换了位置")) => other(
             "设置里选的文件夹换了位置，和你确认时不一样。",
             "在设置里重新选。",

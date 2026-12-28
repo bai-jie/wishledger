@@ -21,6 +21,7 @@ use crate::{
     builtin::{BuiltinActor, Cx, FileRead, Overlay},
     capability::{self, CapabilitySpec, Effect},
     core::{Core, LoadedApp},
+    failure::ASKER,
     ledger::{NewRecord, RecordType, append},
     manifest::Provided,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stopped, StoppedBy},
@@ -490,7 +491,7 @@ impl Core {
     fn asker_stopped(&self, askers: &[(String, u64)]) -> Option<String> {
         (askers.iter())
             .find(|(app, stops)| self.stops(app) != *stops)
-            .map(|(app, _)| format!("请求它的应用 {app} 已停用"))
+            .map(|(app, _)| format!("{ASKER}{app} 已停用"))
     }
 
     /// 请求方已经停用或结束：不再允许新的操作，也不必再等答复。

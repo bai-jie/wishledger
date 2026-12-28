@@ -95,7 +95,7 @@ enum Sub {
     /// 同意权限并启用一个只有界面的应用。标识在 permissions 里，保证启用的就是看过的
     Agree { app: String, seen: String },
     /// 放弃待启用的版本和设置；从没启用过的应用就此卸载，不能恢复
-    Discard { app: String },
+    Discard(uninstall::DiscardArgs),
     /// 查看或修改设置：settings <应用> 名字=值 …
     Settings { app: String, values: Vec<String> },
     /// 启用（也用来恢复被暂停的应用）
@@ -697,7 +697,10 @@ fn run(args: Args) -> Result<(), String> {
             return print(&r, true);
         }
         Sub::Confirm { plan } => Command::ConfirmPlan { plan },
-        Sub::Discard { app } => Command::DiscardPending { app, version: None },
+        Sub::Discard(a) => match uninstall::discard(&c, a, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
         Sub::Settings { app, values } if values.is_empty() => Command::Settings { app },
         Sub::Settings { app, values } => Command::SetSettings {
             app,

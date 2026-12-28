@@ -322,7 +322,7 @@ function pending(info, names, now, body, broken, redraw) {
       ok: "放弃", danger: !info.active,
     });
     if (!yes) return;
-    plans.delete(info.app);
+    forget(info.app);
     if (!info.active) return thenGo(() => run("discard_pending", seen), () => "#/apps");
     await run("discard_pending", seen);
     await redraw();
