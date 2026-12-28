@@ -1,0 +1,24 @@
+[
+  {
+    "name": "读一份有表格的合同",
+    "message": {
+      "kind": "request",
+      "capability": "docx.text",
+      "args": {
+        "file": "UEsDBBQAAAAIAAAAIVxhey9DiQAAAPIAAAALAAAAX3JlbHMvLnJlbHONzzsOAiEQBuCrEA6ws1pYGKCy2dZ4AQLDIy6PDBj19lJYrMbCcuaffH9GnHHVPZbcQqyNPdKam+Sh93oEaCZg0m0qFfNIXKGk+xjJQ9Xmqj3Cfp4PQFuDK7E12WIlp8XuOLs8K/5jF+eiwVMxt4S5/6j4uhiyJo9d8nshC/a9ngbLQQn4eFG9AFBLAwQUAAAACAAAACFc/hA/hvcAAACUAQAAEQAAAHdvcmQvZG9jdW1lbnQueG1ss7GvyM1RKEstKs7Mz7NVMtQzUFJIzUvOT8nMS7dVCg1x07VQUiguScxLSczJz0u1VapMLVayt7Mpt0rJTy7NTc0rUQAakFdsVW6rlFFSUmClr1+cnJGam1isl1+QmgeUS8svyk0sAXKL0vXL84tSCoryk1OLi4Hm5+boGxkYmOnnJmbmKYGMTMpPqQTRBSCiCESU2D3r2P90Y/fz5fNfbG18OqHj6YQeG32QOIgsApNg1SVJOWAKoisZw5Q5HUAjXrZPxKJZH6YBU5uxgYGBwtPWZty69CF26sNdgKwdaOWzOfOf7Gh4unPL44Ym7KZAPK2PCFA7AFBLAQIUAxQAAAAIAAAAIVxhey9DiQAAAPIAAAALAAAAAAAAAAAAAACAAQAAAABfcmVscy8ucmVsc1BLAQIUAxQAAAAIAAAAIVz+ED+G9wAAAJQBAAARAAAAAAAAAAAAAACAAbIAAAB3b3JkL2RvY3VtZW50LnhtbFBLBQYAAAAAAgACAHgAAADYAQAAAAA="
+      },
+      "from": "contract-notes"
+    }
+  },
+  {
+    "name": "不是 Word 文件时说明原因，不算出错",
+    "message": {
+      "kind": "request",
+      "capability": "docx.text",
+      "args": {
+        "file": "6L+Z5Y+q5piv5LiA5q615paH5a2X"
+      },
+      "from": "contract-notes"
+    }
+  }
+]

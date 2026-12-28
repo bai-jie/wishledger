@@ -175,6 +175,7 @@ fn samples() -> Vec<Package> {
         sample!("page-digest"),
         sample!("expense"),
         sample!("todo"),
+        sample!("docx-reader"),
         sample!("notes-digest"),
     ]
     .into_iter()
