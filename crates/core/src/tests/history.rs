@@ -180,3 +180,33 @@ fn deleting_history_keeps_contents_still_used() {
         json!("乙".repeat(3000))
     );
 }
+
+// ---------- 退出和中断 ----------
+
+#[test]
+fn deleting_all_history_keeps_events_not_handled_yet() {
+    let mut e = Env::new();
+    e.enable(package("x", 1, json!({}), &actor("")));
+    e.trigger("x");
+    let core = e.sys().core();
+    let held = core.locks.acquire("x/main", core.new_chain()).ok();
+    let mut events = vec![];
+    for n in 0..2 {
+        let p = core.publish(manual("x", json!({"n": n})), None, 0).unwrap();
+        events.push(p.id);
+    }
+    e.run(Command::DeleteHistory { before: T0 + 1 });
+    // 以前的删了
+    assert!(e.records(RecordType::RunStart).is_empty());
+    // 没有处理就退出了
+    core.close();
+    drop(held);
+    e.sys().wait_idle();
+    assert!(e.records(RecordType::RunStart).is_empty());
+    e.restart();
+    e.sys().wait_idle();
+    let done: Vec<_> = (runs_of(&e, "x", "event").iter())
+        .map(|r| r.parent_id.unwrap())
+        .collect();
+    assert_eq!(done, events);
+}

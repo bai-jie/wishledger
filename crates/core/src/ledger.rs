@@ -857,7 +857,14 @@ impl Store {
                 [],
                 |r| r.get(0),
             )?;
-            let cut = cut.unwrap_or(i64::MAX).min(open.unwrap_or(i64::MAX));
+            // 还没处理的事件也是：删了，重启后就不会补上
+            let waiting: Option<i64> = tx.query_row(
+                &format!("SELECT MIN(id) FROM records WHERE {WAITING_EVENT}"),
+                [],
+                |r| r.get(0),
+            )?;
+            let cut = [cut, open, waiting].into_iter().flatten().min();
+            let cut = cut.unwrap_or(i64::MAX);
             let plans = waiting_plans(tx, now)?;
             tx.execute("INSERT INTO flags(name) VALUES('deleting_history')", [])?;
             let n = tx.execute(
