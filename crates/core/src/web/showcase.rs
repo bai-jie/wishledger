@@ -26,6 +26,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "permissions" => "permissions",
         "settings" => "settings",
         "versions" => "versions",
+        "folders" => "folders",
         "package" => "package",
         "preview" => "plan",
         "confirm_plan" | "undo_run" | "undo_request" => "executed",
