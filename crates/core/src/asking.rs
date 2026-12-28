@@ -450,27 +450,27 @@ impl Core {
         // 桌面版自己看待批准列表，通知里不带内容
         self.notify_here(&q.app_id, &title, &body);
         let end = self.wait_for_answer(a, Instant::now() + limit);
-        let kept = |r: crate::ledger::DbResult<()>| match event {
-            Some(_) => r.map_err(RequestError::failed),
-            None => Ok(()),
-        };
+        // 没有另外存过的（agent 的），下面几处什么也不做
         match end {
             End::Answered(answer, whole_run) => {
                 if whole_run && let Some(r) = a.in_run {
                     r.allow(q, &touched, &need.rules);
                 }
-                kept(self.settled(a.request_id, true))?;
+                self.settled(a.request_id, true)
+                    .map_err(RequestError::failed)?;
                 Ok(answer)
             }
             End::Missed(why) => {
                 if let Some(r) = a.in_run {
                     r.missed.store(true, Ordering::Relaxed);
                 }
-                kept(self.missed(a.request_id, &why))?;
+                self.missed(a.request_id, &why)
+                    .map_err(RequestError::failed)?;
                 Ok(no_answer(why))
             }
             End::Cancelled(why) => {
-                kept(self.settled(a.request_id, false))?;
+                self.settled(a.request_id, false)
+                    .map_err(RequestError::failed)?;
                 Ok(no_answer(why))
             }
         }

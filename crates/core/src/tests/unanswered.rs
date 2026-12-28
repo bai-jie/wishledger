@@ -132,7 +132,8 @@ fn a_late_answer_runs_the_app_once_more() {
 /// 重新运行时变了的，照常问。
 #[test]
 fn only_the_very_same_request_is_let_through() {
-    let changes: [(&str, &dyn Fn(&Env)); 4] = [
+    type Change = (&'static str, &'static dyn Fn(&Env));
+    let changes: [Change; 4] = [
         ("什么都没变", &|_| ()),
         ("文件变了", &|e| {
             fs::write(e.dl("a"), "换了内容，长短也不同").unwrap()
