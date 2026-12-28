@@ -103,6 +103,10 @@ fn hash(s: &str) -> Hash {
     Sha256::digest(s.as_bytes()).into()
 }
 
+fn css(body: &'static str) -> (&'static str, &'static [u8]) {
+    ("text/css; charset=utf-8", body.as_bytes())
+}
+
 fn js(body: &'static str) -> (&'static str, &'static [u8]) {
     ("text/javascript; charset=utf-8", body.as_bytes())
 }
@@ -116,11 +120,20 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     }
     Some(match path {
         "/" => ("text/html; charset=utf-8", file!("index.html").as_bytes()),
-        "/app.css" => ("text/css; charset=utf-8", file!("app.css").as_bytes()),
+        "/app.css" => css(file!("app.css")),
+        "/shell.css" => css(file!("shell.css")),
+        "/effects.css" => css(file!("effects.css")),
         "/icon.svg" => ("image/svg+xml", file!("icon.svg").as_bytes()),
         "/main.js" => js(file!("main.js")),
         "/api.js" => js(file!("api.js")),
         "/dom.js" => js(file!("dom.js")),
+        "/home.js" => js(file!("home.js")),
+        "/me.js" => js(file!("me.js")),
+        "/look.js" => js(file!("look.js")),
+        "/nav.js" => js(file!("nav.js")),
+        "/samples.js" => js(file!("samples.js")),
+        "/appbar.js" => js(file!("appbar.js")),
+        "/effects.js" => js(file!("effects.js")),
         "/icons.js" => js(file!("icons.js")),
         "/words.js" => js(file!("words.js")),
         "/apps.js" => js(file!("apps.js")),
@@ -275,6 +288,9 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Rollback { .. }
         | Problems {}
         | Records { .. }
+        | Home {}
+        | SetHome { .. }
+        | Opened { .. }
         | Storage {}
         | SetContentRetention { .. }
         | SetRecordInput { .. }
@@ -610,6 +626,9 @@ impl Web {
         let Response::Approvals(approvals) = approvals else {
             return Err(invalid("内部错误"));
         };
+        let Response::Home(home) = self.system.execute(Command::Home {})? else {
+            return Err(invalid("内部错误"));
+        };
         let samples: Vec<_> = samples()
             .into_iter()
             .map(|p| {
@@ -622,6 +641,7 @@ impl Web {
             "approvals": approvals,
             "last_record": self.system.last_record()?,
             "samples": samples,
+            "home": home,
         }))
     }
 

@@ -22,6 +22,7 @@ use crate::{
     examples::ExampleResult,
     explain::{ExplainAsk, ExplainInfo, Explanation},
     failure::Failure,
+    home::{Home, HomeChange},
     ledger::Record,
     llm::{LlmConfig, LlmUse},
     manifest::{Config, Manifest, Package, PermissionItem, SettingSpec},
@@ -466,6 +467,16 @@ pub enum Command {
         #[serde(default)]
         contents: bool,
     },
+    /// 首页怎么摆、外观
+    Home {},
+    /// 不写的不变。只影响界面，不记账
+    SetHome {
+        change: HomeChange,
+    },
+    /// 用户打开了一个应用：常用的排在前面。不记账
+    Opened {
+        app: String,
+    },
     /// 内容保留多久、现在占了多少
     Storage {},
     /// 大块内容多少天后自动清理、一共最多多少 MB；不写表示不按它清理。马上按新的清理一次
@@ -720,6 +731,8 @@ pub struct VersionInfo {
 pub struct AppView {
     pub app: String,
     pub name: String,
+    pub icon: Icon,
+    pub color: Color,
     pub version: u32,
     /// 现在能不能操作
     pub enabled: bool,
@@ -826,6 +839,7 @@ pub enum Response {
     Versions(Vec<VersionInfo>),
     Problems(Vec<Problem>),
     Records(Vec<Record>),
+    Home(Home),
     Storage(StorageInfo),
     WishCalls(Vec<WishCallContent>),
     /// 会删掉的，什么也没有改

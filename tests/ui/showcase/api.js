@@ -54,7 +54,7 @@ const tracked = (f) => async (...args) => {
 export const login = async () => {};
 export const run = tracked(answer);
 export const status = async () => ({
-  approvals: await answer("approvals"), last_record: await answer("last_record"), samples: await answer("samples"),
+  approvals: await answer("approvals"), last_record: await answer("last_record"), samples: await answer("samples"), home: await answer("home"),
 });
 export const installSample = (sample) => run("install_sample", { sample });
 

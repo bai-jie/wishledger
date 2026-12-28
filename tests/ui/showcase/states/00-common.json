@@ -7,20 +7,20 @@
       "failures": 0, "last_error": null, "next_step": null, "asks_models": false, "ui": false, "records_input": false
     },
     "app.tidy": {
-      "$like": "app", "app": "tidy-downloads", "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动",
+      "$like": "app", "app": "tidy-downloads", "icon": "download", "color": "blue", "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动",
       "active": { "version": 1, "settings": { "folder": "~/Downloads" } }, "triggers": ["每天 21:00（错过了补一次）"], "next_run": "@390m"
     },
     "app.digest": {
-      "$like": "app", "app": "page-digest", "name": "网页总结", "description": "每天早上把一个网页的内容总结成几句话通知你",
+      "$like": "app", "app": "page-digest", "icon": "news", "color": "indigo", "name": "网页总结", "description": "每天早上把一个网页的内容总结成几句话通知你",
       "active": { "version": 1, "settings": { "url": "https://news.example.com/" } }, "triggers": ["每天 08:00（错过了补一次）"], "next_run": "@1050m",
       "asks_models": true
     },
     "app.watch": {
-      "$like": "app", "app": "page-watch", "name": "网页更新提醒", "description": "定期读一个网页，关心的那部分文字变了就通知",
+      "$like": "app", "app": "page-watch", "icon": "globe", "color": "teal", "name": "网页更新提醒", "description": "定期读一个网页，关心的那部分文字变了就通知",
       "active": { "version": 2, "settings": { "url": "https://shop.example.com/item/42" } }
     },
     "app.expense": {
-      "$like": "app", "app": "expense", "name": "记账", "description": "记下每一笔花费，看这个月花在哪里", "triggers": [], "next_run": null, "ui": true
+      "$like": "app", "app": "expense", "icon": "wallet", "color": "orange", "name": "记账", "description": "记下每一笔花费，看这个月花在哪里", "triggers": [], "next_run": null, "ui": true
     },
     "review": {
       "app": "drink-water", "name": "喝水提醒", "version": 1, "missing_settings": [], "permissions": ["notify（给用户发通知）"], "items": [{"$like": "perm.notify"}],
@@ -130,11 +130,14 @@
     "last_record": 900,
     "approvals": [],
     "samples": [
-      { "id": "tidy-downloads", "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动" },
-      { "id": "page-watch", "name": "网页更新提醒", "description": "定期读一个网页，关心的那部分文字变了就通知" },
-      { "id": "page-digest", "name": "网页总结", "description": "每天早上把一个网页的内容总结成几句话通知你" }
+      { "id": "tidy-downloads", "icon": "download", "color": "blue", "ui": false, "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动" },
+      { "id": "page-watch", "icon": "globe", "color": "teal", "ui": false, "name": "网页更新提醒", "description": "定期读一个网页，关心的那部分文字变了就通知" },
+      { "id": "page-digest", "icon": "news", "color": "indigo", "ui": false, "name": "网页总结", "description": "每天早上把一个网页的内容总结成几句话通知你" }
     ],
     "apps": [{ "$like": "app" }, { "$like": "app.tidy" }, { "$like": "app.digest" }],
+    "home": { "pinned": [], "used": ["drink-water", "tidy-downloads"], "theme": "system", "effects": "light", "layout": "cards" },
+    "opened": { "pinned": [], "used": [], "theme": "system", "effects": "light", "layout": "cards" },
+    "set_home": { "pinned": [], "used": [], "theme": "system", "effects": "light", "layout": "cards" },
     "problems": [],
     "uninstalled_apps": [],
     "app_data": { "items": 0, "bytes": 0 },
@@ -154,6 +157,7 @@
     "secrets": [{ "$like": "secret" }],
     "rules": [],
     "wishes": [],
+    "timeline": [],
     "wish_notice": { "text": "许愿时，你写的需求会发给模型服务 router.example.com，可能产生费用；修改应用时还会发送它的清单、源码和例子。不会发送：设置里填的值、文件、历史记录、其他应用。需求里请不要写密码等隐私。", "to": "router.example.com", "accepted": true, "no_model": false, "records_input": false },
     "storage": { "days": 30, "max_mb": 200, "contents": 128, "bytes": 7654321, "file_bytes": 12582912, "purged": 0 },
     "llm_config": { "use": "wish", "config": { "command": ["claude", "-p", "--safe-mode", "--model", "sonnet", "--max-budget-usd", "0.5", "--output-format", "json"] }, "is_default": true },

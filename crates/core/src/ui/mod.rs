@@ -230,8 +230,11 @@ impl Core {
             let m = format!("界面画不出来：{}", clip(&e.reason, 2000));
             CommandError::new(code, m)
         })?;
+        let (icon, color) = loaded.manifest.look();
         Ok(AppView {
             app: app.into(),
+            icon,
+            color,
             name: loaded.manifest.name.clone(),
             version: loaded.config.version,
             enabled: !preview && row.enabled && row.paused.is_none(),

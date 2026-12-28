@@ -22,6 +22,7 @@ use crate::{
     command::{CommandError, CommandErrorCode, CommandResult, Plan},
     contents::{ContentScope, ContentsReport, erase_in, forget_input_switch},
     core::{Core, find_app, json_column},
+    home,
     ledger::{DbResult, field},
     manifest::{Package, Scope},
     review::trigger_text,
@@ -200,6 +201,7 @@ fn remove(tx: &Transaction, app: &str, name: &str, rules: &[Rule], now: i64) -> 
         [format!("app:{app}")],
     )?;
     forget_input_switch(tx, app)?;
+    home::forget(tx, app)?;
     tx.execute(
         "UPDATE wishes SET body = json_set(body, '$.uninstalled', json('true'))
          WHERE json_extract(body, '$.base.app') = ?1 OR json_extract(body, '$.result.app') = ?1",

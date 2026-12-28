@@ -49,14 +49,11 @@ async function overview(root) {
   return { changed: () => draw(), title: "模型", stop: () => { fresh = undefined; } };
 }
 
-function summary(data) {
-  if (data.configs.length === 0) {
-    return "填一个模型的接口地址和密钥，许愿、审批和应用就都能用模型了。用哪个模型、最多花多少，都由你在这里决定；应用看不到密钥，也选不了模型。";
-  }
-  const d = data.configs.find((c) => c.id === of(data, "default")?.config);
-  const calls = data.services.reduce((n, s) => n + s.usage.calls, 0);
+/** 24 小时内一共用了几次、花了多少；每种单位一项。 */
+export function costsOf(services) {
+  const calls = services.reduce((n, s) => n + s.usage.calls, 0);
   const costs = [];
-  for (const c of data.services.flatMap((s) => s.usage.costs)) {
+  for (const c of services.flatMap((s) => s.usage.costs)) {
     const same = costs.find((x) => x.unit === c.unit);
     if (same) {
       same.amount += c.amount;
@@ -64,6 +61,15 @@ function summary(data) {
       same.partial ||= c.partial;
     } else costs.push({ ...c });
   }
+  return { calls, costs };
+}
+
+function summary(data) {
+  if (data.configs.length === 0) {
+    return "填一个模型的接口地址和密钥，许愿、审批和应用就都能用模型了。用哪个模型、最多花多少，都由你在这里决定；应用看不到密钥，也选不了模型。";
+  }
+  const d = data.configs.find((c) => c.id === of(data, "default")?.config);
+  const { calls, costs } = costsOf(data.services);
   return [d ? ["没有单独选的都用 ", u(d.title, "name"), "。"] : "还没有选默认用哪套。",
     calls ? [`24 小时内一共问了 ${calls} 次`, costs.length > 0 && ["，花了", total(costs)], "。"] : "24 小时内没有用过。"];
 }

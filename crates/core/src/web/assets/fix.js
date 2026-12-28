@@ -168,7 +168,7 @@ export async function one(root, { id }) {
     await draw();
   } catch (e) {
     if (!["not_found", "not_ready"].includes(e.code)) throw e;
-    fill(root, h("a", { class: "back", href: "#/timeline" }, "时间线"), empty("不能修这次运行", h("p", {}, message(e))));
+    fill(root, h("a", { class: "back", href: "#/timeline" }, "动态"), empty("不能修这次运行", h("p", {}, message(e))));
     return { title: "让模型修" };
   }
   return {
