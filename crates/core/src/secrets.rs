@@ -273,7 +273,7 @@ fn not_open(t: Trouble) -> CommandError {
 }
 
 fn not_saved(t: Trouble) -> CommandError {
-    let m = format!("系统的钥匙串用不了，密钥没有存：{t}");
+    let m = format!("系统的钥匙串用不了，没有改动：{t}");
     CommandError::new(CommandErrorCode::NotReady, m)
 }
 
