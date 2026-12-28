@@ -37,12 +37,13 @@ fn result_of(command: &str) -> Option<&'static str> {
         "preview" => "plan",
         "confirm_plan" | "agree_and_enable" | "undo_run" | "undo_request" => "executed",
         "app_view" => "app_view",
-        "trigger" | "app_act" => "triggered",
+        "trigger" | "app_act" | "rerun" => "triggered",
         "timeline" => "timeline",
         "run" => "run",
         "rules" => "rules",
         "add_rule" => "rule_added",
         "approvals" => "approvals",
+        "unanswered" => "unanswered",
         "problems" => "problems",
         "models" => "models",
         "set_model_service" => "model_service",
@@ -75,6 +76,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "discard_pending"
         | "remove_rule"
         | "answer"
+        | "dismiss"
         | "set_llm_config"
         | "accept_wish_notice"
         | "remove_secret"

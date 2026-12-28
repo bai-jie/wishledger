@@ -129,6 +129,7 @@
   "answers": {
     "last_record": 900,
     "approvals": [],
+    "unanswered": [],
     "samples": [
       { "id": "tidy-downloads", "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动" },
       { "id": "page-watch", "name": "网页更新提醒", "description": "定期读一个网页，关心的那部分文字变了就通知" },

@@ -137,7 +137,7 @@ impl Core {
         let mut found = self.find_failure(start, d)?;
         if let Some(f) = found.as_mut().filter(|f| !f.code)
             && let Some(event) = start.parent_id
-            && self.has_unanswered(event)?
+            && self.has_unanswered(event, &d.entry.app_id)?
         {
             f.advice = Some(
                 "想让它做，就到“待批准”里答复，它会重新运行一次；不想让它做，就在那里选“不允许”。"

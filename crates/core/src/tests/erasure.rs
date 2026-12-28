@@ -172,9 +172,12 @@ struct World {
 impl World {
     fn new() -> Self {
         let (site, f) = (site(), Fake::new());
+        let here = Arc::new(AtomicBool::new(true));
+        let h = here.clone();
         let e = Env::with(|o| {
             o.net.test_server = Some(site.addr);
             o.can_answer = true;
+            o.reachable = Arc::new(move || h.load(Ordering::SeqCst));
         });
         f.add(&e);
         e.run(Command::SetRecordInput {
@@ -193,6 +196,7 @@ impl World {
         w.steps(&f);
         w.failing();
         w.asking();
+        w.missing(&here);
         w.agent();
         w.reading();
         w.clicking();
@@ -319,6 +323,22 @@ impl World {
             e.fail(say(true, mark("req-late-note")));
             assert!(t.join().unwrap().entry.error.is_none());
         });
+    }
+
+    /// 没等到答复的，另外存着一份。
+    fn missing(&self, here: &AtomicBool) {
+        let e = &self.e;
+        self.todo(json!({"todo": [["fs.move",
+            {"from": "~/Downloads/ask.txt", "to": format!("~/Downloads/{}", mark("req-missed"))},
+            mark("req-missed-reason")]]}));
+        here.store(false, Ordering::SeqCst);
+        e.trigger("aa");
+        here.store(true, Ordering::SeqCst);
+        let Response::Unanswered(v) = e.run(Command::Unanswered {}) else {
+            panic!()
+        };
+        assert!(format!("{v:?}").contains(&mark("req-missed-reason")));
+        assert_eq!(v.len(), 1);
     }
 
     fn agent(&self) {

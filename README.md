@@ -140,6 +140,7 @@ wl contracts show fs.move                                 # 看约定：交出�
 wl rules add ask-user --capability fs.move
 wl rules add ask-model --capability notify --note "只允许和工作有关的"   # 请求内容会发到云端
 wl approvals                     # 等你批准的请求
+wl unanswered                    # 没等到你答复的；可以批准并重新运行一次
 ```
 
 让 claude 在一个目录里干活（界面里能批准和查看，但要在终端里启动；只支持 Linux；先看 [status.md](docs/status.md) 里的不足）：

@@ -746,7 +746,7 @@ fn one_missed_answer_ends_the_asking() {
     assert!(last.contains("没有再问"), "{last}");
     let f = d.failure.unwrap();
     assert!(f.reason.contains("没有等到"), "{f:?}");
-    assert_eq!(f.go, Some(Place::Permissions("mv".into())));
+    assert_eq!(f.go, Some(Place::Approvals));
     // 下一次运行照样问；规则引起的询问也一样
     choose(&e, "mv", MOVE, Choice::Allow);
     ask_rule(&e, ASK_USER, "");

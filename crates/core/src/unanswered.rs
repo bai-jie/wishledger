@@ -278,15 +278,15 @@ impl Core {
         })
     }
 
-    /// 引起这次运行的事件，有没有留着没等到答复的请求。
-    pub(crate) fn has_unanswered(&self, event: i64) -> DbResult<bool> {
+    /// 这个应用因这个事件而运行的那次，有没有留着没等到答复的请求。
+    pub(crate) fn has_unanswered(&self, event: i64, app: &str) -> DbResult<bool> {
         let now = self.now();
         self.store.tx(|tx| {
             tx.prepare_cached(
                 "SELECT 1 FROM unanswered WHERE event = ?1 AND why IS NOT NULL
-                   AND rerun IS NULL AND until > ?2",
+                   AND rerun IS NULL AND until > ?2 AND json_extract(apps, '$[0]') = ?3",
             )?
-            .exists(params![event, now])
+            .exists(params![event, now, app])
         })
     }
 
