@@ -200,12 +200,16 @@ function runDetail(d, renew, body, merged = 1) {
 const fact = (name, value) => [h("dt", {}, name), h("dd", {}, value)];
 
 function undone(r, e) {
+  const still = h("p", {}, "应用还在启用中，下次运行可能又会这样做。",
+    action("停用它", async () => {
+      await run("disable", { app: e.app_id });
+      fill(still, "应用停用了，不会再自己运行。");
+    }, {}, "正在停用…"));
   return h("div", { class: "result", role: "status" },
     h("strong", {}, r.done.length > 0 ? `撤销了 ${r.done.length} 项` : "没有撤销成"),
     ul(r.done.map((x) => exact(x)), "plain"), skipped(r),
     r.removed_dirs.length > 0 && [h("p", {}, "顺便删掉了已经空了的文件夹："), ul(r.removed_dirs.map((x) => exact(x)), "plain")],
-    r.enabled && h("p", {}, "应用还在启用中，下次运行可能又会这样做。",
-      action("停用它", async () => { await run("disable", { app: e.app_id }); }, {}, "正在停用…")));
+    r.enabled && still);
 }
 
 function operation(o, e, undo, erase) {

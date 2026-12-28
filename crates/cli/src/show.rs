@@ -738,6 +738,7 @@ fn wish_status(w: &Wish) -> String {
             Some(WishStage::Checking) => "正在检查".into(),
             _ => "模型正在写".into(),
         },
+        WishStatus::Question if w.uninstalled || w.stuck.is_some() => "接不下去了".into(),
         WishStatus::Question => "等你回答".into(),
         WishStatus::Impossible => "模型说做不到".into(),
         WishStatus::Failed => "没有成功".into(),
