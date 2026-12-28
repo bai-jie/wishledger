@@ -54,7 +54,7 @@ pub struct PendingApproval {
     pub reason: Option<String>,
     /// 用户交给 agent 的任务
     pub task: Option<String>,
-    /// 问过的 LLM 的答复，是解读不是事实
+    /// 问过的模型的答复，是解读不是事实
     pub asked: Vec<Asked>,
     /// 毫秒时间戳
     pub since: i64,
@@ -226,7 +226,7 @@ impl Core {
             .map_err(RequestError::failed)
     }
 
-    /// 准备好执行 LLM 命令的地方。
+    /// 准备好执行外部命令的地方。
     pub(crate) fn with_llm_place<T>(&self, f: impl FnOnce(&llm::Place) -> T) -> Result<T, String> {
         let dir = self.options.data_dir.join("empty");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

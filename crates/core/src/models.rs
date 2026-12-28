@@ -27,7 +27,7 @@ pub const APPROVAL: &str = "approval";
 pub const WISH: &str = "wish";
 /// 解释应用
 pub const EXPLAIN: &str = "explain";
-/// 审批和许愿可以选它：用外部命令（`wishledger llm`），不用模型服务
+/// 审批和许愿可以选它：用外部命令（`wishledger models external`），不用模型服务
 pub const COMMAND: &str = "command";
 
 pub const DAY: i64 = 86_400_000;
@@ -302,6 +302,18 @@ impl ModelService {
 
     pub fn is_local(&self) -> bool {
         self.url().is_ok_and(|u| is_local(&u))
+    }
+
+    /// 告诉用户内容会发给谁：名称、网站（没起名字时只说一次），在不在本机。
+    pub fn spoken(&self, site: &str) -> String {
+        let who = match self.title == site {
+            true => format!("模型服务 {site}"),
+            false => format!("模型服务“{}”（{site}）", self.title),
+        };
+        match self.is_local() {
+            true => format!("{who}，它在本机或本地网络，也可能再转发到别处"),
+            false => format!("{who}，可能产生费用"),
+        }
     }
 
     pub fn site(&self) -> Result<String, String> {

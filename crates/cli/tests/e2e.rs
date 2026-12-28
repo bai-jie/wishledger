@@ -1219,7 +1219,7 @@ fn stopping_the_server_ends_running_commands() {
     assert!(!t.contains("进行中") && t.contains("系统退出"), "{t}");
 }
 
-/// 许愿：经过常驻进程，等的时候别的命令照常；LLM 的话伪造不出系统的话；仍要自己确认。
+/// 许愿：经过常驻进程，等的时候别的命令照常；模型的话伪造不出系统的话；仍要自己确认。
 #[test]
 fn wishes_through_server() {
     let e = Env::new();
@@ -1246,7 +1246,9 @@ fn wishes_through_server() {
     fs::write(e.path("out"), out.to_string()).unwrap();
     let script = r#"if grep -q 随便; then sleep 1; cat "$0/out"; else cat "$0/ask"; fi"#;
     let dir = e.path("").display().to_string();
-    e.ok(&["llm", "--wish", "--", "/bin/sh", "-c", script, &dir]);
+    e.ok(&[
+        "models", "external", "--wish", "--", "/bin/sh", "-c", script, &dir,
+    ]);
     assert!(e.err(&["wish", "打个招呼"]).contains("云端"));
     // 不写在命令里的从标准输入读，不经过 shell
     let said = "打个招呼 $(id) `id`";

@@ -357,7 +357,8 @@ export async function show(root, { id }) {
       fill(head, h("h1", {}, appTitle(info.name, info.app)),
         h("p", { class: "meta" }, status(appStatus[info.enabled ? "enabled" : "disabled"]),
           h("a", { href: `#/app/${encodeURIComponent(id)}` }, "权限和设置"),
-          h("a", { href: `#/timeline?app=${encodeURIComponent(id)}` }, "它做过什么")),
+          h("a", { href: `#/timeline?app=${encodeURIComponent(id)}` }, "它做过什么"),
+          h("a", { href: `#/wish?app=${encodeURIComponent(id)}` }, "修改它")),
         !info.enabled && h("p", { class: "risk" }, "它没有在启用，现在只能看，不能操作。"));
     }
     const back = paint.remember();

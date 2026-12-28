@@ -23,6 +23,7 @@ pub mod manifest;
 pub mod mcp;
 pub mod model_call;
 pub mod models;
+mod net_error;
 pub mod os_sandbox;
 pub mod process;
 pub mod review;

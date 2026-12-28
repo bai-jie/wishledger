@@ -67,7 +67,7 @@ pub struct Limits {
     pub content_mb: u32,
     /// 等用户答复多久，过后拒绝
     pub ask_user_time: Duration,
-    /// 等 LLM 答复多久，过后改问用户
+    /// 等模型答复多久，过后改问用户
     pub ask_llm_time: Duration,
     /// 应用问模型：等一次最多多久
     pub model_call_time: Duration,
@@ -75,11 +75,11 @@ pub struct Limits {
     pub model_queue_time: Duration,
     /// 一次运行里等模型一共最多多久；不算在 `run_time` 里
     pub model_run_time: Duration,
-    /// 许愿：用户说一次话，最多让 LLM 写几次（第一次加改错）
+    /// 许愿：用户说一次话，最多让模型写几次（第一次加改错）
     pub wish_calls: u32,
-    /// 等 LLM 写一次最多多久
+    /// 等模型写一次最多多久
     pub wish_call_time: Duration,
-    /// 一次许愿已经花了这么多就不再继续（美元；按 LLM 命令自己报的算）
+    /// 一次许愿已经花了这么多就不再继续（美元；按外部命令自己报的算）
     pub wish_cost_usd: f64,
     /// 同时进行几次许愿
     pub wishes: usize,
@@ -124,7 +124,7 @@ impl Default for Limits {
             model_queue_time: Duration::from_secs(30),
             model_run_time: Duration::from_secs(600),
             wish_calls: 4,
-            wish_call_time: Duration::from_secs(300),
+            wish_call_time: Duration::from_secs(600),
             wish_cost_usd: 1.0,
             wishes: 2,
             explain_time: Duration::from_secs(180),
@@ -444,7 +444,7 @@ impl Core {
         self.store.tx(|tx| update_app(tx, id, |a| f(tx, a)))
     }
 
-    /// 用户的设置，如询问 LLM 用的命令。
+    /// 用户的设置，如询问模型用的命令。
     pub fn config<T: serde::de::DeserializeOwned>(&self, key: &str) -> DbResult<Option<T>> {
         let text: Option<String> = self.store.tx(|tx| {
             tx.query_row("SELECT value FROM config WHERE key = ?1", [key], |r| {

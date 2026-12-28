@@ -142,7 +142,7 @@ pub fn run(c: &Client, args: WishArgs, json: bool) -> Result<(), String> {
             (WishStatus::Question, _) if std::io::stdin().is_terminal() => {
                 let last = w.messages.last().filter(|m| m.by == Speaker::Llm);
                 let question = last.map_or(String::new(), |m| show::block(&m.text));
-                let text = format!("LLM 问：{question}");
+                let text = format!("模型问：{question}");
                 let Some(text) = terminal::ask(&text, "你的回答：", &|| false) else {
                     return Ok(());
                 };
@@ -174,11 +174,11 @@ fn wait(c: &Client, mut w: Wish, quiet: bool, stop: &AtomicBool) -> Result<Wish,
         if !quiet && now != shown {
             shown = now;
             match w.stage {
-                Some(WishStage::Writing) if w.calls.is_empty() => eprintln!("LLM 正在写…"),
+                Some(WishStage::Writing) if w.calls.is_empty() => eprintln!("模型正在写…"),
                 Some(WishStage::Writing) => {
                     let n = w.calls.last().map_or(0, |c| c.problems.len());
                     if n > 0 {
-                        eprintln!("检查出 {n} 个问题，LLM 正在改…");
+                        eprintln!("检查出 {n} 个问题，模型正在改…");
                     }
                 }
                 Some(WishStage::Checking) => eprintln!("正在检查类型、跑例子…"),
