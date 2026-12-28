@@ -482,6 +482,15 @@ impl View {
 
     /// 显示出来的全部文字，一处一行；例子用它核对。
     pub fn text(&self) -> String {
+        self.words(true)
+    }
+
+    /// 不含下拉框里可选的，那要点开才看得到。
+    pub fn text_without_options(&self) -> String {
+        self.words(false)
+    }
+
+    fn words(&self, options: bool) -> String {
         let mut out: Vec<String> = vec![];
         self.visit(&mut |v| match v {
             View::Card { title, .. } => out.extend(title.clone()),
@@ -492,7 +501,9 @@ impl View {
                 for f in fields {
                     out.push(f.label.clone());
                     out.extend(f.value.clone());
-                    out.extend(f.options.iter().flatten().cloned());
+                    if options {
+                        out.extend(f.options.iter().flatten().cloned());
+                    }
                 }
                 out.push(submit.clone());
             }

@@ -20,17 +20,6 @@
         }
       },
       {
-        "capability": "state.get",
-        "args": {
-          "key": "last"
-        },
-        "reply": {
-          "ok": {
-            "value": null
-          }
-        }
-      },
-      {
         "capability": "llm.ask",
         "args": {
           "use": "summarize",
@@ -101,6 +90,13 @@
     "settings": {
       "url": "https://example.com/news"
     },
+    "data": {
+      "last": {
+        "url": "https://example.com/news",
+        "focus": "",
+        "text": "公告 周六停水"
+      }
+    },
     "requests": [
       {
         "capability": "net.get",
@@ -113,21 +109,6 @@
             "url": "https://example.com/news",
             "content_type": "text/html",
             "body": "<h1>公告</h1> <p>周六停水</p>"
-          }
-        }
-      },
-      {
-        "capability": "state.get",
-        "args": {
-          "key": "last"
-        },
-        "reply": {
-          "ok": {
-            "value": {
-              "url": "https://example.com/news",
-              "focus": "",
-              "text": "公告 周六停水"
-            }
           }
         }
       }
@@ -151,17 +132,6 @@
             "url": "https://example.com/news",
             "content_type": "text/html",
             "body": "<h1>公告</h1><p>周六停水</p>"
-          }
-        }
-      },
-      {
-        "capability": "state.get",
-        "args": {
-          "key": "last"
-        },
-        "reply": {
-          "ok": {
-            "value": null
           }
         }
       },

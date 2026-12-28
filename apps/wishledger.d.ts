@@ -77,7 +77,7 @@ declare namespace time {
   function now(args?: NoArgs, options?: RequestOptions): Promise<{
     /** 毫秒时间戳 */
     unix_ms: number;
-    /** 带时区的 ISO 8601 时间 */
+    /** 带时区的 ISO 8601 时间，精确到秒，如 2026-01-15T10:00:00+08:00 */
     iso: string;
     /** 本地时间的各部分 */
     local: {

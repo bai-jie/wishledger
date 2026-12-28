@@ -532,7 +532,7 @@
           },
           "iso": {
             "type": "string",
-            "description": "带时区的 ISO 8601 时间"
+            "description": "带时区的 ISO 8601 时间，精确到秒，如 2026-01-15T10:00:00+08:00"
           },
           "local": {
             "type": "object",
@@ -1341,7 +1341,7 @@
   "examples": {
     "type": "array",
     "items": {
-      "description": "例子有两种写法。处理事件或请求的：给定输入和各请求的回复，actor 应该发出哪些请求。\n界面的：写 `steps`，从 `data` 开始像用户那样一步步操作，核对每一步之后界面上有什么。",
+      "description": "例子有两种写法。处理事件或请求的：给定输入、时间、保存着的数据和各请求的回复，actor 应该发出哪些请求。\n界面的：写 `steps`，从 `data` 开始像用户那样一步步操作，核对每一步之后界面上有什么。",
       "type": "object",
       "properties": {
         "name": {
@@ -1358,7 +1358,7 @@
           "description": "交给 actor 的消息；默认是手动触发事件"
         },
         "requests": {
-          "description": "预期发出的全部请求（不计顺序）和给它的回复。写了 `steps` 时写在每一步里",
+          "description": "预期发出的请求（不计顺序）和给它的回复。读数据、看时间、取随机数按 `data` 和 `now` 自动回答，\n不用写。写了 `steps` 时写在每一步里",
           "type": "array",
           "items": {
             "type": "object",
@@ -1465,14 +1465,14 @@
           ]
         },
         "now": {
-          "description": "只用于 `steps`：现在几点，如 \"2026-01-15T10:00:00+08:00\"",
+          "description": "现在几点，如 \"2026-01-15T10:00:00+08:00\"",
           "type": [
             "string",
             "null"
           ]
         },
         "data": {
-          "description": "只用于 `steps`：一开始保存着的数据，键 → 值",
+          "description": "一开始保存着的数据，键 → 值；不写就是什么都没有保存",
           "type": "object",
           "additionalProperties": true
         },
@@ -1945,7 +1945,7 @@
               "examples": {
                 "type": "array",
                 "items": {
-                  "description": "例子有两种写法。处理事件或请求的：给定输入和各请求的回复，actor 应该发出哪些请求。\n界面的：写 `steps`，从 `data` 开始像用户那样一步步操作，核对每一步之后界面上有什么。",
+                  "description": "例子有两种写法。处理事件或请求的：给定输入、时间、保存着的数据和各请求的回复，actor 应该发出哪些请求。\n界面的：写 `steps`，从 `data` 开始像用户那样一步步操作，核对每一步之后界面上有什么。",
                   "type": "object",
                   "properties": {
                     "name": {
@@ -1962,7 +1962,7 @@
                       "description": "交给 actor 的消息；默认是手动触发事件"
                     },
                     "requests": {
-                      "description": "预期发出的全部请求（不计顺序）和给它的回复。写了 `steps` 时写在每一步里",
+                      "description": "预期发出的请求（不计顺序）和给它的回复。读数据、看时间、取随机数按 `data` 和 `now` 自动回答，\n不用写。写了 `steps` 时写在每一步里",
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -2069,14 +2069,14 @@
                       ]
                     },
                     "now": {
-                      "description": "只用于 `steps`：现在几点，如 \"2026-01-15T10:00:00+08:00\"",
+                      "description": "现在几点，如 \"2026-01-15T10:00:00+08:00\"",
                       "type": [
                         "string",
                         "null"
                       ]
                     },
                     "data": {
-                      "description": "只用于 `steps`：一开始保存着的数据，键 → 值",
+                      "description": "一开始保存着的数据，键 → 值；不写就是什么都没有保存",
                       "type": "object",
                       "additionalProperties": true
                     },
@@ -2562,7 +2562,7 @@
               "examples": {
                 "type": "array",
                 "items": {
-                  "description": "例子有两种写法。处理事件或请求的：给定输入和各请求的回复，actor 应该发出哪些请求。\n界面的：写 `steps`，从 `data` 开始像用户那样一步步操作，核对每一步之后界面上有什么。",
+                  "description": "例子有两种写法。处理事件或请求的：给定输入、时间、保存着的数据和各请求的回复，actor 应该发出哪些请求。\n界面的：写 `steps`，从 `data` 开始像用户那样一步步操作，核对每一步之后界面上有什么。",
                   "type": "object",
                   "properties": {
                     "name": {
@@ -2579,7 +2579,7 @@
                       "description": "交给 actor 的消息；默认是手动触发事件"
                     },
                     "requests": {
-                      "description": "预期发出的全部请求（不计顺序）和给它的回复。写了 `steps` 时写在每一步里",
+                      "description": "预期发出的请求（不计顺序）和给它的回复。读数据、看时间、取随机数按 `data` 和 `now` 自动回答，\n不用写。写了 `steps` 时写在每一步里",
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -2686,14 +2686,14 @@
                       ]
                     },
                     "now": {
-                      "description": "只用于 `steps`：现在几点，如 \"2026-01-15T10:00:00+08:00\"",
+                      "description": "现在几点，如 \"2026-01-15T10:00:00+08:00\"",
                       "type": [
                         "string",
                         "null"
                       ]
                     },
                     "data": {
-                      "description": "只用于 `steps`：一开始保存着的数据，键 → 值",
+                      "description": "一开始保存着的数据，键 → 值；不写就是什么都没有保存",
                       "type": "object",
                       "additionalProperties": true
                     },
@@ -10067,7 +10067,7 @@
                               "description": "交给 actor 的消息；默认是手动触发事件"
                             },
                             "requests": {
-                              "description": "预期发出的全部请求（不计顺序）和给它的回复。写了 `steps` 时写在每一步里",
+                              "description": "预期发出的请求（不计顺序）和给它的回复。读数据、看时间、取随机数按 `data` 和 `now` 自动回答，\n不用写。写了 `steps` 时写在每一步里",
                               "type": "array",
                               "items": {
                                 "type": "object",
@@ -10174,14 +10174,14 @@
                               ]
                             },
                             "now": {
-                              "description": "只用于 `steps`：现在几点，如 \"2026-01-15T10:00:00+08:00\"",
+                              "description": "现在几点，如 \"2026-01-15T10:00:00+08:00\"",
                               "type": [
                                 "string",
                                 "null"
                               ]
                             },
                             "data": {
-                              "description": "只用于 `steps`：一开始保存着的数据，键 → 值",
+                              "description": "一开始保存着的数据，键 → 值；不写就是什么都没有保存",
                               "type": "object",
                               "additionalProperties": true
                             },
@@ -10370,7 +10370,7 @@
                               "description": "交给 actor 的消息；默认是手动触发事件"
                             },
                             "requests": {
-                              "description": "预期发出的全部请求（不计顺序）和给它的回复。写了 `steps` 时写在每一步里",
+                              "description": "预期发出的请求（不计顺序）和给它的回复。读数据、看时间、取随机数按 `data` 和 `now` 自动回答，\n不用写。写了 `steps` 时写在每一步里",
                               "type": "array",
                               "items": {
                                 "type": "object",
@@ -10477,14 +10477,14 @@
                               ]
                             },
                             "now": {
-                              "description": "只用于 `steps`：现在几点，如 \"2026-01-15T10:00:00+08:00\"",
+                              "description": "现在几点，如 \"2026-01-15T10:00:00+08:00\"",
                               "type": [
                                 "string",
                                 "null"
                               ]
                             },
                             "data": {
-                              "description": "只用于 `steps`：一开始保存着的数据，键 → 值",
+                              "description": "一开始保存着的数据，键 → 值；不写就是什么都没有保存",
                               "type": "object",
                               "additionalProperties": true
                             },
@@ -11172,7 +11172,7 @@
                                 "description": "交给 actor 的消息；默认是手动触发事件"
                               },
                               "requests": {
-                                "description": "预期发出的全部请求（不计顺序）和给它的回复。写了 `steps` 时写在每一步里",
+                                "description": "预期发出的请求（不计顺序）和给它的回复。读数据、看时间、取随机数按 `data` 和 `now` 自动回答，\n不用写。写了 `steps` 时写在每一步里",
                                 "type": "array",
                                 "items": {
                                   "type": "object",
@@ -11279,14 +11279,14 @@
                                 ]
                               },
                               "now": {
-                                "description": "只用于 `steps`：现在几点，如 \"2026-01-15T10:00:00+08:00\"",
+                                "description": "现在几点，如 \"2026-01-15T10:00:00+08:00\"",
                                 "type": [
                                   "string",
                                   "null"
                                 ]
                               },
                               "data": {
-                                "description": "只用于 `steps`：一开始保存着的数据，键 → 值",
+                                "description": "一开始保存着的数据，键 → 值；不写就是什么都没有保存",
                                 "type": "object",
                                 "additionalProperties": true
                               },
@@ -11475,7 +11475,7 @@
                                 "description": "交给 actor 的消息；默认是手动触发事件"
                               },
                               "requests": {
-                                "description": "预期发出的全部请求（不计顺序）和给它的回复。写了 `steps` 时写在每一步里",
+                                "description": "预期发出的请求（不计顺序）和给它的回复。读数据、看时间、取随机数按 `data` 和 `now` 自动回答，\n不用写。写了 `steps` 时写在每一步里",
                                 "type": "array",
                                 "items": {
                                   "type": "object",
@@ -11582,14 +11582,14 @@
                                 ]
                               },
                               "now": {
-                                "description": "只用于 `steps`：现在几点，如 \"2026-01-15T10:00:00+08:00\"",
+                                "description": "现在几点，如 \"2026-01-15T10:00:00+08:00\"",
                                 "type": [
                                   "string",
                                   "null"
                                 ]
                               },
                               "data": {
-                                "description": "只用于 `steps`：一开始保存着的数据，键 → 值",
+                                "description": "一开始保存着的数据，键 → 值；不写就是什么都没有保存",
                                 "type": "object",
                                 "additionalProperties": true
                               },
@@ -13901,7 +13901,7 @@
               "examples": {
                 "type": "array",
                 "items": {
-                  "description": "例子有两种写法。处理事件或请求的：给定输入和各请求的回复，actor 应该发出哪些请求。\n界面的：写 `steps`，从 `data` 开始像用户那样一步步操作，核对每一步之后界面上有什么。",
+                  "description": "例子有两种写法。处理事件或请求的：给定输入、时间、保存着的数据和各请求的回复，actor 应该发出哪些请求。\n界面的：写 `steps`，从 `data` 开始像用户那样一步步操作，核对每一步之后界面上有什么。",
                   "type": "object",
                   "properties": {
                     "name": {
@@ -13918,7 +13918,7 @@
                       "description": "交给 actor 的消息；默认是手动触发事件"
                     },
                     "requests": {
-                      "description": "预期发出的全部请求（不计顺序）和给它的回复。写了 `steps` 时写在每一步里",
+                      "description": "预期发出的请求（不计顺序）和给它的回复。读数据、看时间、取随机数按 `data` 和 `now` 自动回答，\n不用写。写了 `steps` 时写在每一步里",
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -14025,14 +14025,14 @@
                       ]
                     },
                     "now": {
-                      "description": "只用于 `steps`：现在几点，如 \"2026-01-15T10:00:00+08:00\"",
+                      "description": "现在几点，如 \"2026-01-15T10:00:00+08:00\"",
                       "type": [
                         "string",
                         "null"
                       ]
                     },
                     "data": {
-                      "description": "只用于 `steps`：一开始保存着的数据，键 → 值",
+                      "description": "一开始保存着的数据，键 → 值；不写就是什么都没有保存",
                       "type": "object",
                       "additionalProperties": true
                     },

@@ -289,7 +289,7 @@ types! {
     TimeNowReply {
         /// 毫秒时间戳
         unix_ms: i64,
-        /// 带时区的 ISO 8601 时间
+        /// 带时区的 ISO 8601 时间，精确到秒，如 2026-01-15T10:00:00+08:00
         iso: String,
         /// 本地时间的各部分
         local: LocalTime,

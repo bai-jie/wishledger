@@ -22,17 +22,6 @@
         }
       },
       {
-        "capability": "state.get",
-        "args": {
-          "key": "snapshot"
-        },
-        "reply": {
-          "ok": {
-            "value": null
-          }
-        }
-      },
-      {
         "capability": "state.set",
         "args": {
           "key": "snapshot",
@@ -56,6 +45,14 @@
       "from": "公告",
       "to": "页脚"
     },
+    "data": {
+      "snapshot": {
+        "url": "https://example.com/news",
+        "from": "公告",
+        "to": "页脚",
+        "text": "公告 甲"
+      }
+    },
     "requests": [
       {
         "capability": "net.get",
@@ -70,22 +67,6 @@
             "body": "<style>p{}</style><p>广告 2</p><h1>公告</h1><p>甲</p><footer>页脚</footer><script>x()</script>"
           }
         }
-      },
-      {
-        "capability": "state.get",
-        "args": {
-          "key": "snapshot"
-        },
-        "reply": {
-          "ok": {
-            "value": {
-              "url": "https://example.com/news",
-              "from": "公告",
-              "to": "页脚",
-              "text": "公告 甲"
-            }
-          }
-        }
       }
     ]
   },
@@ -95,6 +76,14 @@
       "url": "https://example.com/news",
       "from": "公告",
       "to": "页脚"
+    },
+    "data": {
+      "snapshot": {
+        "url": "https://example.com/news",
+        "from": "公告",
+        "to": "页脚",
+        "text": "公告 甲"
+      }
     },
     "requests": [
       {
@@ -108,22 +97,6 @@
             "url": "https://example.com/news",
             "content_type": "text/html",
             "body": "<style>p{}</style><p>广告 2</p><h1>公告</h1><p>乙</p><footer>页脚</footer><script>x()</script>"
-          }
-        }
-      },
-      {
-        "capability": "state.get",
-        "args": {
-          "key": "snapshot"
-        },
-        "reply": {
-          "ok": {
-            "value": {
-              "url": "https://example.com/news",
-              "from": "公告",
-              "to": "页脚",
-              "text": "公告 甲"
-            }
           }
         }
       },
