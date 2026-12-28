@@ -77,6 +77,19 @@
             git
           ];
         };
+      }
+      # 编译桌面版用：nix develop .#desktop
+      // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        desktop = pkgs.mkShell {
+          packages = with pkgs; [
+            cargo
+            rustc
+            clippy
+            rustfmt
+            pkg-config
+            webkitgtk_4_1
+          ];
+        };
       });
     };
 }

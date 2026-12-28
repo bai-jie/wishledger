@@ -1,0 +1,258 @@
+//! 决定弹出哪些系统通知。通知里的字来自应用或模型：不能刷屏，也不能当标记解释。
+
+use std::{
+    collections::{HashMap, VecDeque},
+    time::{Duration, Instant},
+};
+
+use crate::server::{Notice, Waiting};
+
+/// 同一件事的通知用同一个，后来的换掉先前的。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Key {
+    /// 一个待批准的请求
+    Waiting(i64),
+    /// 同时太多，剩下的合成一条
+    MoreWaiting,
+    /// 应用或系统发的，每条一个
+    App(u64),
+    /// 桌面版自己要说的
+    Own(&'static str),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Do {
+    Show {
+        key: Key,
+        /// 都是原文，还没有转义
+        title: String,
+        body: String,
+        /// 点了打开哪一页
+        page: String,
+        /// 一直留着，直到用户处理或收回
+        stay: bool,
+    },
+    Close(Key),
+}
+
+const WINDOW: Duration = Duration::from_secs(600);
+/// 一个应用在 `WINDOW` 里最多弹几条。
+const PER_APP: usize = 5;
+/// 所有应用一共。
+const TOTAL: usize = 20;
+/// 待批准的最多各弹几条。
+const EACH: usize = 3;
+
+#[derive(Default)]
+pub struct Notices {
+    shown: HashMap<String, VecDeque<(Instant, String)>>,
+    /// 已经说过“太多了”的应用
+    muted: HashMap<String, Instant>,
+    waiting: Vec<i64>,
+    next: u64,
+}
+
+impl Notices {
+    /// 应用或系统发来一条。
+    pub fn notice(&mut self, n: Notice, now: Instant) -> Option<Do> {
+        let old = |t: &Instant| now.duration_since(*t) >= WINDOW;
+        self.muted.retain(|_, t| !old(t));
+        self.shown.retain(|_, all| {
+            all.retain(|(t, _)| !old(t));
+            !all.is_empty()
+        });
+        let total: usize = self.shown.values().map(VecDeque::len).sum();
+        let mine = self.shown.entry(n.app.clone()).or_default();
+        let text = format!("{}\n{}", n.title, n.body);
+        if mine.iter().any(|(_, t)| *t == text) || self.muted.contains_key(&n.app) {
+            return None;
+        }
+        self.next += 1;
+        let key = Key::App(self.next);
+        if mine.len() >= PER_APP || total >= TOTAL {
+            self.muted.insert(n.app.clone(), now);
+            return Some(Do::Show {
+                key,
+                title: "通知太多，先不弹了".into(),
+                body: format!("来自 {}。十分钟后恢复；时间线里都能看到。", n.app),
+                page: format!("timeline?app={}", n.app),
+                stay: false,
+            });
+        }
+        mine.push_back((now, text));
+        Some(Do::Show {
+            key,
+            title: n.title,
+            body: n.body,
+            page: n.page,
+            stay: false,
+        })
+    }
+
+    /// 待批准的变了。`looking`：用户正看着待批准那一页，新来的不用弹。
+    pub fn waiting(&mut self, now: &[Waiting], looking: bool) -> Vec<Do> {
+        let ids: Vec<_> = now.iter().map(|w| w.id).collect();
+        if ids == self.waiting {
+            return vec![];
+        }
+        let gone = self.waiting.iter().filter(|id| !ids.contains(id));
+        let mut todo: Vec<_> = gone.map(|id| Do::Close(Key::Waiting(*id))).collect();
+        let new: Vec<_> = (now.iter())
+            .filter(|w| !self.waiting.contains(&w.id))
+            .collect();
+        let before = ids.len() - new.len();
+        self.waiting = ids;
+        if now.is_empty() {
+            todo.push(Do::Close(Key::MoreWaiting));
+        }
+        if looking {
+            return todo;
+        }
+        let each = EACH.saturating_sub(before).min(new.len());
+        for w in &new[..each] {
+            todo.push(Do::Show {
+                key: Key::Waiting(w.id),
+                title: "有一个请求等你批准".into(),
+                // 锁屏上也可能看见：不写要做什么
+                body: format!("{}。没有按时答复就算拒绝。", w.from),
+                page: format!("approvals/{}", w.id),
+                stay: true,
+            });
+        }
+        if new.len() > each {
+            todo.push(Do::Show {
+                key: Key::MoreWaiting,
+                title: format!("一共有 {} 个请求等你批准", now.len()),
+                body: "没有按时答复就算拒绝。".into(),
+                page: "approvals".into(),
+                stay: true,
+            });
+        }
+        todo
+    }
+
+    /// 常驻进程停了：等着的都作废了。
+    pub fn ended(&mut self) -> Vec<Do> {
+        self.waiting(&[], false)
+    }
+}
+
+/// 正文按标记解释（KDE、GNOME 都是）时要转义，不然应用能写出链接和图片。
+pub fn markup(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out += "&amp;",
+            '<' => out += "&lt;",
+            '>' => out += "&gt;",
+            '"' => out += "&quot;",
+            '\'' => out += "&#39;",
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn n(app: &str, title: &str) -> Notice {
+        Notice {
+            app: app.into(),
+            title: title.into(),
+            body: "正文".into(),
+            page: format!("app/{app}"),
+        }
+    }
+    fn title(d: Option<Do>) -> Option<String> {
+        match d? {
+            Do::Show { title, .. } => Some(title),
+            Do::Close(_) => None,
+        }
+    }
+    fn w(ids: &[i64]) -> Vec<Waiting> {
+        let one = |id: &i64| Waiting {
+            id: *id,
+            from: format!("应用“{id}”"),
+        };
+        ids.iter().map(one).collect()
+    }
+    fn keys(all: &[Do]) -> Vec<(bool, Key)> {
+        let one = |d: &Do| match d {
+            Do::Show { key, .. } => (true, key.clone()),
+            Do::Close(k) => (false, k.clone()),
+        };
+        all.iter().map(one).collect()
+    }
+
+    #[test]
+    fn the_same_thing_and_floods_are_not_shown() {
+        let mut s = Notices::default();
+        let t = Instant::now();
+        assert_eq!(title(s.notice(n("a", "一"), t)).as_deref(), Some("一"));
+        assert_eq!(s.notice(n("a", "一"), t), None);
+        for i in 0..4 {
+            assert!(title(s.notice(n("a", &i.to_string()), t)).is_some());
+        }
+        let full = title(s.notice(n("a", "再来"), t));
+        assert_eq!(full.as_deref(), Some("通知太多，先不弹了"));
+        assert_eq!(s.notice(n("a", "又来"), t), None);
+        // 不影响别的应用，过后恢复
+        assert!(s.notice(n("b", "一"), t).is_some());
+        let later = t + Duration::from_secs(601);
+        assert_eq!(title(s.notice(n("a", "一"), later)).as_deref(), Some("一"));
+    }
+
+    #[test]
+    fn many_apps_together_are_limited_too() {
+        let mut s = Notices::default();
+        let t = Instant::now();
+        let shown = (0..100)
+            .filter(|i| {
+                let app = format!("a{}", i % 25);
+                title(s.notice(n(&app, &i.to_string()), t)).is_some_and(|t| !t.contains("太多"))
+            })
+            .count();
+        assert_eq!(shown, TOTAL);
+    }
+
+    #[test]
+    fn each_request_is_told_once_and_taken_back() {
+        let mut s = Notices::default();
+        let first = s.waiting(&w(&[1]), false);
+        let Do::Show { page, body, .. } = &first[0] else {
+            panic!()
+        };
+        assert_eq!(page, "approvals/1");
+        assert!(body.starts_with("应用“1”"));
+        assert!(s.waiting(&w(&[1]), false).is_empty());
+        assert_eq!(
+            keys(&s.waiting(&w(&[2]), false)),
+            [(false, Key::Waiting(1)), (true, Key::Waiting(2))]
+        );
+        // 一下来很多，合成一条
+        let many = s.waiting(&w(&[2, 3, 4, 5, 6]), false);
+        assert_eq!(
+            keys(&many),
+            [
+                (true, Key::Waiting(3)),
+                (true, Key::Waiting(4)),
+                (true, Key::MoreWaiting)
+            ]
+        );
+        let end = keys(&s.ended());
+        assert!(end.iter().all(|(show, _)| !show) && end.contains(&(false, Key::MoreWaiting)));
+        // 正看着那一页
+        assert!(s.waiting(&w(&[7]), true).is_empty());
+        assert_eq!(keys(&s.waiting(&[], true))[0], (false, Key::Waiting(7)));
+    }
+
+    #[test]
+    fn nothing_is_read_as_markup() {
+        let evil = r#"<a href="x">点</a> &lt; <img src='y'>"#;
+        let safe = markup(evil);
+        assert!(!safe.contains(['<', '>', '"', '\'']));
+        assert!(safe.contains("&amp;lt;"));
+    }
+}
