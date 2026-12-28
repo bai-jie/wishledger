@@ -323,6 +323,82 @@ fn another_app_does_not_get_around_it() {
     assert!(e.dl("a").exists());
 }
 
+/// 计划里 aa→bb→cc 的那一项：中间的 bb 停用、换了版本、收紧或卸载了，也不能做。
+#[test]
+fn a_plan_checks_the_app_in_the_middle() {
+    let new = || {
+        let e = Env::new();
+        e.file("a", "x");
+        let app = |id: &str, version, m: Value, code: &str| package(id, version, m, &actor(code));
+        let provides = |c: &str| json!({c: {"actor": "main", "description": "移走", "request": {"type": "object"}, "reply": true}});
+        e.enable(app(
+            "cc",
+            1,
+            json!({"provides": provides("cc.move"), "triggers": [], "permissions": {"fs.move": ["~/Downloads"]}}),
+            "await fs.move({ from: '~/Downloads/a', to: '~/Downloads/b' }); return null;",
+        ));
+        let middle = |version| {
+            app(
+                "bb",
+                version,
+                json!({"provides": provides("bb.move"), "triggers": [], "permissions": {"cc.move": true}}),
+                "await request('cc.move', {}); return null;",
+            )
+        };
+        e.enable(middle(1));
+        e.enable(app(
+            "aa",
+            1,
+            json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}], "permissions": {"bb.move": true}}),
+            "await request('bb.move', {});",
+        ));
+        // 启用时确认过计划，已经移过一次
+        fs::rename(e.dl("b"), e.dl("a")).unwrap();
+        let plan = e.preview("aa");
+        let chain: Vec<_> = (plan.items[0].askers.iter())
+            .map(|a| (a.app_id.as_str(), a.app_version, a.capability.as_str()))
+            .collect();
+        assert_eq!(chain, [("aa", 1, "bb.move"), ("bb", 1, "cc.move")]);
+        (e, plan.id, middle(2))
+    };
+    let skipped = |e: &Env, plan: i64| {
+        let r = e.confirm(plan);
+        assert!(r.done.is_empty() && r.skipped.len() == 1, "{r:?}");
+        assert!(e.dl("a").exists());
+        (r.skipped[0].reason.clone(), r.run_id)
+    };
+
+    let (e, plan, _) = new();
+    e.run(Command::Disable { app: "bb".into() });
+    let (why, _) = skipped(&e, plan);
+    assert_eq!(why, "请求它的应用 bb 已停用或换了版本");
+
+    let (e, plan, newer) = new();
+    e.enable(newer);
+    let (why, _) = skipped(&e, plan);
+    assert_eq!(why, "请求它的应用 bb 已停用或换了版本");
+
+    let (e, plan, _) = new();
+    deny(&e, "bb", "cc.move");
+    let (_, run) = skipped(&e, plan);
+    let d = detail(&e, run);
+    denied_by_switch(&d.operations[0]);
+    let basis = d.operations[0].basis.clone().unwrap();
+    assert!(basis.contains("请求它的应用 bb 的“cc.move”"), "{basis}");
+
+    // 卸载了：计划作废
+    let (e, plan, _) = new();
+    uninstall(&e, "bb", false);
+    let x = e.fail(Command::ConfirmPlan { plan });
+    assert_eq!(x.code, CommandErrorCode::NotFound);
+    assert!(e.dl("a").exists());
+
+    // 都没变就照做
+    let (e, plan, _) = new();
+    assert_eq!(e.confirm(plan).done.len(), 1);
+    assert!(e.dl("b").exists());
+}
+
 #[test]
 fn undoing_and_agents_are_not_affected() {
     let e = Env::with(can_answer);

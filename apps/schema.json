@@ -6332,12 +6332,18 @@
                           "app_id": {
                             "type": "string"
                           },
+                          "app_version": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          },
                           "capability": {
                             "type": "string"
                           }
                         },
                         "required": [
                           "app_id",
+                          "app_version",
                           "capability"
                         ]
                       }

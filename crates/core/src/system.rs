@@ -30,6 +30,7 @@ use crate::{
         update_app,
     },
     examples::{ExampleResult, Tried, run_examples},
+    failure::ASKER,
     ledger::{DbResult, NewRecord, RecordType, append, field},
     manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
@@ -1257,6 +1258,17 @@ impl Core {
             })
             .collect();
         let stops = self.stops(&item.app_id);
+        // 预演时经手的应用，现在要能照样运行；它们收紧了的由审批者查
+        let gone = (item.askers.iter())
+            .filter(|by| by.app_id != main.id())
+            .find(|by| {
+                self.load_enabled(&by.app_id)
+                    .is_none_or(|a| a.config.version != by.app_version)
+            });
+        if let Some(by) = gone {
+            let m = format!("{ASKER}{} 已停用或换了版本", by.app_id);
+            return Err(RequestError::new(ErrorCode::Changed, m));
+        }
         // 预演时由别的应用代做的部分，用它自己的权限
         let app = self
             .load_enabled(&item.app_id)

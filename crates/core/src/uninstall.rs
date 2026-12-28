@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     approver::{Rule, list_rules},
+    broker::PlanItem,
     command::{CommandError, CommandErrorCode, CommandResult, Plan},
     contents::{ContentScope, ContentsReport, erase_in, forget_input_switch},
     core::{Core, find_app, json_column},
@@ -145,7 +146,7 @@ fn last_record(tx: &Transaction) -> DbResult<i64> {
     tx.query_row("SELECT COALESCE(MAX(id), 0) FROM records", [], |r| r.get(0))
 }
 
-/// 要作废的计划：它自己的，和别的应用里要由它做、会启动它的。别的应用正在执行的不动，
+/// 要作废的计划：它自己的，和别的应用里要由它做、经它请求、会启动它的。别的应用正在执行的不动，
 /// 轮到它做的那几项会跳过（见 `execute_item`）。
 fn plans_with(tx: &Transaction, app: &str) -> DbResult<Vec<i64>> {
     let all: Vec<(i64, String, String, String)> = tx
@@ -154,8 +155,8 @@ fn plans_with(tx: &Transaction, app: &str) -> DbResult<Vec<i64>> {
         .collect::<DbResult<_>>()?;
     let mut out = vec![];
     for (id, of, status, body) in all {
-        let uses =
-            |p: Plan| p.items.iter().any(|i| i.app_id == app) || p.starts.iter().any(|s| s == app);
+        let does = |i: &PlanItem| i.app_id == app || i.askers.iter().any(|a| a.app_id == app);
+        let uses = |p: Plan| p.items.iter().any(does) || p.starts.iter().any(|s| s == app);
         if of == app || (status != "executing" && uses(json_column(&body)?)) {
             out.push(id);
         }

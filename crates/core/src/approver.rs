@@ -203,6 +203,7 @@ pub struct DecideRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AskedBy {
     pub app_id: String,
+    pub app_version: u32,
     pub capability: String,
 }
 
