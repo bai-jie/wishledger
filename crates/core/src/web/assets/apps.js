@@ -256,6 +256,8 @@ function together(info, review, settings, look, needsModel, redraw) {
       outdated.set(app, message(e));
     }
     await redraw();
+    // 按钮在最下面，说明在上面
+    document.querySelector("section.steps [role=alert]")?.scrollIntoView({ block: "center" });
   };
   const body = {
     fill_settings: () => fillSettings(info, review, settings, redraw),
