@@ -26,6 +26,7 @@ use crate::{
     secrets::{SecretInfo, SecretValue},
     timeline::{RunDetail, TimelineEntry},
     types::Reply,
+    ui::view::View,
     wish::{Wish, WishNotice},
 };
 
@@ -82,6 +83,29 @@ pub enum Command {
     /// 手动触发，等运行结束
     Trigger {
         app: String,
+    },
+    /// 画出应用的界面。只读，不记账
+    AppView {
+        app: String,
+        /// 看待启用的版本（权限要确认过）；默认看正在用的
+        #[serde(default)]
+        preview: bool,
+    },
+    /// 在应用的界面里做一次操作，等运行结束。不等于批准：应用发出的请求照常送审
+    AppAct {
+        app: String,
+        /// 看到的界面是哪个版本画的；已经换了就报错
+        version: u32,
+        /// 操作名
+        action: String,
+        #[serde(default)]
+        data: Value,
+        /// 表单里填的
+        #[serde(default)]
+        values: BTreeMap<String, String>,
+        /// 按钮上的字，写进时间线
+        #[serde(default)]
+        label: String,
     },
     /// 撤销一次运行里所有可撤销的操作
     UndoRun {
@@ -321,6 +345,7 @@ impl Command {
                 | Enable { .. }
                 | Disable { .. }
                 | Trigger { .. }
+                | AppAct { .. }
                 | UndoRun { .. }
                 | UndoRequest { .. }
                 | AddRule { .. }
@@ -368,6 +393,8 @@ pub struct AppInfo {
     pub pending: Option<Config>,
     /// 什么时候运行：正在用的（没有则为待启用的）版本
     pub triggers: Vec<String>,
+    /// 有自己的界面：同一个版本
+    pub ui: bool,
     /// 下一次定时（毫秒时间戳）；没有启用或没有定时则为空
     pub next_run: Option<i64>,
     /// 连续失败次数
@@ -416,6 +443,8 @@ pub struct Plan {
     pub error: Option<String>,
     /// 确认后会启用这个版本
     pub enables: bool,
+    /// 有自己的界面，可以先看一眼
+    pub ui: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -466,6 +495,19 @@ pub struct VersionInfo {
     pub manifest: Manifest,
 }
 
+/// 应用的界面，和画它外框所需的信息。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AppView {
+    pub app: String,
+    pub name: String,
+    pub version: u32,
+    /// 现在能不能操作
+    pub enabled: bool,
+    pub view: View,
+    /// 在界面里填的内容可能会发给谁
+    pub sends_to: Vec<String>,
+}
+
 /// 试问一句的结果。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ModelTried {
@@ -495,6 +537,7 @@ pub enum Response {
     Executed(ExecutionResult),
     Settings(Vec<SettingInfo>),
     Triggered(Box<RunDetail>),
+    AppView(Box<AppView>),
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),
     Approvals(Vec<PendingApproval>),

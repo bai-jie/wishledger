@@ -370,10 +370,7 @@ fn syntax_errors_and_bad_examples_block_install() {
     let mut p = package("x", 1, json!({}), &actor("await time.now();"));
     p.examples = vec![Example {
         name: "例".into(),
-        settings: BTreeMap::new(),
-        message: None,
-        requests: vec![],
-        fails_with: None,
+        ..Default::default()
     }];
     assert!(
         e.fail(Command::Install { package: p.into() })
@@ -419,7 +416,13 @@ fn invalid_manifests_are_rejected() {
 #[test]
 fn samples_pass_their_examples() {
     let e = Env::new();
-    for s in ["tidy-downloads", "page-watch", "page-digest"] {
+    for s in [
+        "tidy-downloads",
+        "page-watch",
+        "page-digest",
+        "expense",
+        "todo",
+    ] {
         let r = e.install(sample(s));
         assert!(r.examples.len() >= 2);
         assert!(r.review.risks.is_empty(), "{:?}", r.review.risks);

@@ -120,6 +120,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/dom.js" => js(file!("dom.js")),
         "/words.js" => js(file!("words.js")),
         "/apps.js" => js(file!("apps.js")),
+        "/view.js" => js(file!("view.js")),
         "/wish.js" => js(file!("wish.js")),
         "/timeline.js" => js(file!("timeline.js")),
         "/approvals.js" => js(file!("approvals.js")),
@@ -164,6 +165,8 @@ fn samples() -> Vec<Package> {
         sample!("tidy-downloads"),
         sample!("page-watch"),
         sample!("page-digest"),
+        sample!("expense"),
+        sample!("todo"),
     ]
     .into_iter()
     .filter_map(|(manifest, source, examples)| {
@@ -194,6 +197,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Enable { .. }
         | Disable { .. }
         | Trigger { .. }
+        | AppView { .. }
+        | AppAct { .. }
         | UndoRun { .. }
         | UndoRequest { .. }
         | Timeline { .. }

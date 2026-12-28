@@ -831,9 +831,10 @@ impl Core {
             examples: changes.iter().filter_map(|c| c.before.clone()).collect(),
             ..p.clone()
         };
-        let mut results = self.try_examples(&old, code, stop).into_iter();
+        // 界面的例子可能多出自动检查的结果，所以按名字找
+        let results = self.try_examples(&old, code, stop);
         for c in changes.iter_mut().filter(|c| c.before.is_some()) {
-            c.old_result = results.next();
+            c.old_result = results.iter().find(|r| r.name == c.name).cloned();
         }
         changes
     }
@@ -952,8 +953,12 @@ fn review_output(p: &Package, base: Option<&Package>) -> Vec<String> {
     if p.examples.len() < need {
         out.push(format!("至少要有 {need} 个例子"));
     }
-    if p.examples.iter().all(|e| e.requests.is_empty()) {
-        out.push("至少要有一个例子会发出请求".into());
+    let acts = |e: &Example| e.steps.iter().any(|s| s.act.is_some());
+    if p.examples.iter().all(|e| e.requests.is_empty() && !acts(e)) {
+        out.push("至少要有一个例子会发出请求，或在界面上做一次操作".into());
+    }
+    if m.ui.is_some() && !p.examples.iter().any(acts) {
+        out.push("有界面的应用，至少要有一个例子写 steps，在界面上做一次操作".into());
     }
     for (key, spec) in &m.permissions {
         let (Some(ScopeKind::Folders), PermissionSpec::Scope(items)) =

@@ -14,6 +14,7 @@ use crate::{
     ledger::{DbResult, Record, RecordType, field, has_field},
     runs::{RunKind, RunStatus},
     text::clip,
+    ui,
 };
 
 #[derive(
@@ -99,6 +100,8 @@ pub enum EntryKind {
     Plan,
     Undo,
     Agent,
+    /// 用户在应用的界面里做的一次操作
+    Action,
     /// 没有启动运行的事：错过定时、暂停等
     Notice,
 }
@@ -123,6 +126,12 @@ pub struct TimelineEntry {
     /// 用户交给 agent 的任务
     #[serde(default)]
     pub task: Option<String>,
+    /// 用户在界面里点了什么：按钮上的字
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// 应用说用户填得不对；不算失败
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_error: Option<String>,
     pub error: Option<String>,
     pub flags: Vec<Flag>,
     /// 还能撤销的操作数
@@ -278,6 +287,7 @@ impl Core {
                 RunKind::Plan => EntryKind::Plan,
                 RunKind::Undo => EntryKind::Undo,
                 RunKind::Agent => EntryKind::Agent,
+                RunKind::Action => EntryKind::Action,
             },
             run_id: Some(start.id),
             time: start.time,
@@ -298,6 +308,11 @@ impl Core {
                 .resolve(start, "/task")
                 .ok()
                 .and_then(|t| text(&t)),
+            action: (kind == RunKind::Action).then(|| {
+                let label = self.store.resolve(start, "/action/label");
+                label.ok().and_then(|l| text(&l)).unwrap_or_default()
+            }),
+            input_error: part("/input_error").and_then(|v| text(&v)),
             error: part("/error")
                 .and_then(|v| text(&v))
                 .map(|e| clip(&e, 4000)),
@@ -399,6 +414,7 @@ impl Core {
                         n => format!("定时（之前错过 {n} 次，补这一次）"),
                     },
                     "manual" => "手动触发".into(),
+                    ui::ACTION => "你在它的界面里的操作".into(),
                     t => format!(
                         "事件 {t}（来自 {}）",
                         p.body["source"].as_str().unwrap_or("?")
@@ -466,6 +482,8 @@ fn notice(r: &Record) -> TimelineEntry {
         },
         app_says: None,
         task: None,
+        action: None,
+        input_error: None,
         error: None,
         flags: if paused { vec![Flag::Paused] } else { vec![] },
         undoable: 0,

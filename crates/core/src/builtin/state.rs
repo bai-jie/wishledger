@@ -15,7 +15,8 @@ use crate::{
     types::{ErrorCode, Preview, RequestError, RequestResult},
 };
 
-const MAX_VALUE: usize = 1 << 20;
+/// 一个值写成 JSON 最多多少字节。
+pub const MAX_VALUE: usize = 1 << 20;
 const MAX_APP: i64 = 20 << 20;
 /// `state.list` 一次最多列多少条、多少字节；不写时列多少条。
 const MAX_ITEMS: u32 = 1000;
@@ -136,6 +137,37 @@ fn list(cx: &Cx, a: &StateListArgs) -> RequestResult<StateListReply> {
         items.push(StateItem { key, value });
     }
     Ok(StateListReply { items, next })
+}
+
+/// 在内存里的数据上做同样的事，给界面的例子用。
+pub fn list_in(data: &BTreeMap<String, Value>, a: &StateListArgs) -> StateListReply {
+    let limit = a.limit.unwrap_or(DEFAULT_ITEMS).clamp(1, MAX_ITEMS) as usize;
+    let mut found: Vec<_> = data
+        .iter()
+        .filter(|(k, _)| k.starts_with(&a.prefix))
+        .collect();
+    if a.descending {
+        found.reverse();
+    }
+    let (mut items, mut bytes, mut next) = (vec![], 0, None);
+    for (k, v) in found {
+        if a.after.as_ref().is_some_and(|x| match a.descending {
+            true => k >= x,
+            false => k <= x,
+        }) {
+            continue;
+        }
+        bytes += k.len() + v.to_string().len();
+        if items.len() == limit || (!items.is_empty() && bytes > MAX_LIST) {
+            next = items.last().map(|i: &StateItem| i.key.clone());
+            break;
+        }
+        items.push(StateItem {
+            key: k.clone(),
+            value: v.clone(),
+        });
+    }
+    StateListReply { items, next }
 }
 
 /// 只有当前值等于 `old` 时才改成 `new`。

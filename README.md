@@ -4,7 +4,7 @@
 
 - 所有对外操作都经过 broker：送审批、记账，再转交给实现该能力的 actor 执行
 - 先做 macOS，之后做 Android
-- 现状：命令行和网页界面（里程碑 1、2、3、5、6，以及 4 的网页部分）可以试用，只在 Linux 上验证过；没做的见 [docs/status.md](docs/status.md)
+- 现状：命令行和网页界面（里程碑 1、2、3、5、6、7，以及 4 的网页部分）可以试用，只在 Linux 上验证过；没做的见 [docs/status.md](docs/status.md)
 
 > **TODO（有真用户之前）**
 >
@@ -42,6 +42,9 @@ wl install apps/page-watch
 wl settings page-watch url=https://example.com/ "from=Example Domain"
 wl next page-watch               # 接着确认、预演、启用
 wl trigger page-watch            # 手动触发一次
+
+wl install apps/todo             # 有自己的界面的应用：启用后在网页界面的“应用”里打开
+wl view todo                     # 命令行里只能看界面的内容（JSON）
 
 wl serve                         # 常驻：定时只在它运行时生效；通知打印在这里
 ```

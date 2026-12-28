@@ -70,6 +70,8 @@ pub struct Run {
     pub logs: Mutex<String>,
     /// 由 agent 发出请求时有值
     pub session: Option<Arc<Session>>,
+    /// 是一次界面操作
+    pub action: bool,
 }
 
 /// 谁来处理。
@@ -124,6 +126,7 @@ struct Step<'a> {
     args: &'a Value,
     reason: Option<&'a str>,
     session: Option<&'a Session>,
+    action: bool,
     /// 不要求应用已启用
     any_state: bool,
     /// 开始时的 `Core::stops`
@@ -215,6 +218,7 @@ impl Core {
             args: &args,
             reason: reason.as_deref(),
             session: run.session.as_deref(),
+            action: run.action,
             any_state: run.preview.is_some(),
             stops: run.stops,
             model_time: (self.limits().model_run_time)
@@ -567,7 +571,7 @@ impl Core {
         done: Option<&Preview>,
     ) -> RequestResult<()> {
         body["reply"] = capability::to_value(&Reply::from(r.clone()));
-        capability::shorten_for_ledger(step.capability, &mut body["reply"]);
+        capability::shorten_for_ledger(step.capability, step.action, &mut body["reply"]);
         let now = self.now();
         self.store
             .tx(|tx| {
@@ -625,6 +629,7 @@ impl Core {
             args: &item.args,
             reason: item.reason.as_deref(),
             session: None,
+            action: false,
             any_state: true,
             stops,
             model_time: Duration::ZERO,

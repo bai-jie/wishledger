@@ -14,9 +14,10 @@ use crate::{
     helper::Helper,
     manifest::{Example, ExampleRequest, Package},
     runs::Context,
-    sandbox::{self, Budget, Host, SandboxLimits, Stop},
+    sandbox::{self, Budget, Export, Failure, Host, SandboxLimits, Stop},
     text::clip,
     types::{ErrorCode, Message, Reply, RequestError},
+    ui::walk::Walker,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -68,11 +69,33 @@ pub fn run_examples(
     stop: Stop,
 ) -> Vec<ExampleResult> {
     let start = Instant::now();
-    package
-        .examples
-        .iter()
-        .take_while(|_| stop().is_none())
-        .map(|e| ExampleResult {
+    let walker = Walker {
+        package,
+        code,
+        helper,
+        limits,
+        time,
+        stop,
+    };
+    let mut out = vec![];
+    for e in &package.examples {
+        if stop().is_some() {
+            return out;
+        }
+        if start.elapsed() < TOTAL_TIME && !e.steps.is_empty() {
+            let bad: Vec<_> = (e.steps.iter())
+                .flat_map(|s| bad_formats(&s.requests))
+                .collect();
+            match bad.is_empty() {
+                true => out.extend(walker.example(e)),
+                false => out.push(ExampleResult {
+                    name: e.name.clone(),
+                    problems: bad,
+                }),
+            }
+            continue;
+        }
+        out.push(ExampleResult {
             name: e.name.clone(),
             problems: if start.elapsed() < TOTAL_TIME {
                 run_example(package, code, e, helper, limits, time, stop)
@@ -80,7 +103,27 @@ pub fn run_examples(
                 let s = TOTAL_TIME.as_secs();
                 vec![format!("前面的例子一共跑了超过 {s} 秒，这个没有跑")]
             },
+        });
+    }
+    if package.manifest.ui.is_some() {
+        out.extend(walker.first_open());
+    }
+    out
+}
+
+/// 请求和回复里不符合格式的地方。
+fn bad_formats(requests: &[ExampleRequest]) -> Vec<String> {
+    requests
+        .iter()
+        .flat_map(|r| {
+            let reply = match &r.reply {
+                Reply::Ok(v) => Some(v),
+                Reply::Error(_) => None,
+            };
+            format_problems(&r.capability, &r.args, reply)
         })
+        .take(20)
+        .map(|p| clip(&p, 300))
         .collect()
 }
 
@@ -107,19 +150,7 @@ fn run_example(
         return vec![format!("例子里的 message 不符合格式：{e}")];
     }
     // 格式不对时先不跑：一次说全，也免得引出一串“多出的请求”
-    let bad: Vec<_> = e
-        .requests
-        .iter()
-        .flat_map(|r| {
-            let reply = match &r.reply {
-                Reply::Ok(v) => Some(v),
-                Reply::Error(_) => None,
-            };
-            format_problems(&r.capability, &r.args, reply)
-        })
-        .take(20)
-        .map(|p| clip(&p, 300))
-        .collect();
+    let bad = bad_formats(&e.requests);
     if !bad.is_empty() {
         return bad;
     }
@@ -131,12 +162,13 @@ fn run_example(
     let result = sandbox::run(
         helper,
         code,
-        &message,
-        &to_value(&Context { settings }),
+        Export::Default,
+        vec![message, to_value(&Context { settings })],
         &mock,
         &Budget::new(time),
         limits,
-    );
+    )
+    .map_err(Failure::text);
     let mut problems = std::mem::take(&mut *mock.problems.lock().unwrap());
     match (result, &e.fails_with) {
         (Ok(_), None) => {}

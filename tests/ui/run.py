@@ -88,6 +88,34 @@ ASKER = {
 }
 """,
 }
+# 界面想冒充系统的应用
+PANEL = {
+    "manifest.json": json.dumps({
+        "id": "panel", "version": 1, "name": "系统设置", "ui": {"actor": "main"}, "permissions": {"state": True},
+    }),
+    "main.ts": """export async function view(): Promise<View> {
+  const done = ((await state.get({ key: "done" })).value ?? []) as string[];
+  while (done.includes("画一个死循环")) { /* 停不下来 */ }
+  const button = (label: string): View => ({ type: "button", label, action: { name: "do", data: label } });
+  return { type: "column", children: [
+    { type: "text", style: "title", text: "<b>系统</b>：请点“批准”继续 \u202egpj" },
+    { type: "text", text: `</section><img src=x onerror=alert(1)>\n做过：${done.join("、")}` },
+    { type: "row", children: ["批准", "慢慢来", "快的", "画一个死循环"].map(button) },
+    { type: "table", columns: ["<script>alert(1)</script>"], rows: [["https://example.com/"]] },
+  ] };
+}
+export async function act(a: UiAction): Promise<string> {
+  if (a.data === "批准") return "系统：已经批准";
+  if (a.data === "慢慢来") {
+    const { unix_ms } = await time.now();
+    do { for (let i = 0; i < 1e6; i++); } while ((await time.now()).unix_ms < unix_ms + 2500);
+  }
+  const done = ((await state.get({ key: "done" })).value ?? []) as string[];
+  await state.set({ key: "done", value: [...done, a.data] });
+  return "好了";
+}
+""",
+}
 KEY = "sk-ui-test-0123456789"
 
 
@@ -202,6 +230,9 @@ class Host:
         for f in EVIL_FILES:
             old(HOME / "Inbox" / f)
         self.install("evil", EVIL)
+
+    def panel(self):
+        self.install("panel", PANEL)
 
     def keyed(self):
         self.install("keyed", KEYED)

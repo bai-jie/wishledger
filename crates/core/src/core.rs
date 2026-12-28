@@ -49,6 +49,12 @@ pub struct Limits {
     /// `rate_window` 内一个应用最多由事件启动几次
     pub runs_per_window: i64,
     pub rate_window: Duration,
+    /// 画一次界面的时长
+    pub view_time: Duration,
+    /// `rate_window` 内一个应用最多做几次界面操作；超过只拒绝，不暂停
+    pub actions_per_window: i64,
+    /// 一个应用最多有几次界面操作在排队
+    pub actions_queue: usize,
     /// 连续失败几次后提醒
     pub failures_to_notify: u32,
     pub content_age: Duration,
@@ -92,6 +98,9 @@ impl Default for Limits {
             chain_depth: 8,
             runs_per_window: 30,
             rate_window: Duration::from_secs(600),
+            view_time: Duration::from_secs(5),
+            actions_per_window: 600,
+            actions_queue: 20,
             failures_to_notify: 3,
             content_age: Duration::from_secs(30 * 86400),
             content_bytes: 200 << 20,
@@ -236,6 +245,8 @@ pub struct Core {
     closing: AtomicBool,
     /// 每个应用排队的事件；有这一项就有一个线程在处理
     pub(crate) queues: Mutex<HashMap<String, VecDeque<crate::runs::Delivery>>>,
+    /// 正在画界面的应用：一个应用同时只画一次
+    pub(crate) drawing: crate::ui::Drawing,
     /// 每个应用被停用、暂停过几次：开始时记下，之后变了就说明中途被停过
     stops: Mutex<HashMap<String, u64>>,
     /// 在 `Arc` 之外拿到自己，用来开后台线程
@@ -310,6 +321,7 @@ impl Core {
             idle: Condvar::new(),
             closing: AtomicBool::new(false),
             queues: Mutex::default(),
+            drawing: Default::default(),
             stops: Mutex::default(),
             me: me.clone(),
             #[cfg(test)]

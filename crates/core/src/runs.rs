@@ -21,8 +21,9 @@ use crate::{
     capability::{self, Effect, to_value},
     core::{Core, LoadedApp},
     ledger::{DbResult, NewRecord, Record, RecordType, append, field},
-    sandbox::{self, Budget, SandboxLimits},
+    sandbox::{self, Budget, Export, Failure, SandboxLimits},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
+    ui,
 };
 
 /// 已发出的事件。
@@ -55,6 +56,8 @@ pub enum RunKind {
     Undo,
     /// 用户启动的 agent 会话，由外部的 agent 发出请求
     Agent,
+    /// 用户在应用的界面里点了按钮、勾选或提交了表单
+    Action,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -87,7 +90,7 @@ pub struct RunStart {
 
 pub struct RunDone {
     pub id: i64,
-    pub result: Result<Value, String>,
+    pub result: Result<Value, Failure>,
     /// 其中等待审批和模型的时间
     pub waited: Duration,
 }
@@ -106,7 +109,20 @@ impl Core {
     /// 运行一次 actor。调用者已拿到这个 actor 的锁。
     pub fn run_actor(&self, r: RunStart) -> DbResult<RunDone> {
         let mut body = Self::start_body(&r.app, r.kind);
-        body["message"] = to_value(&r.message);
+        let message = to_value(&r.message);
+        // 填的内容在事件的记录里，不再记一遍
+        let export = match r.kind {
+            RunKind::Action => {
+                let p = &message["payload"];
+                body["action"] = json!({"name": p["action"], "label": p["label"]});
+                let a = json!({"name": p["action"], "data": p["data"], "values": p["values"]});
+                Some(a)
+            }
+            _ => {
+                body["message"] = message.clone();
+                None
+            }
+        };
         body["depth"] = json!(r.depth);
         body["settings"] = json!(r.app.config.settings);
         let id = self.append(NewRecord::new(RecordType::RunStart, body).parent(r.parent))?;
@@ -125,18 +141,28 @@ impl Core {
             stops: r.stops,
             logs: Mutex::default(),
             session: None,
+            action: r.kind == RunKind::Action,
         });
-        let result = sandbox::run(
+        let context = to_value(&Context {
+            settings: r.app.config.settings.clone(),
+        });
+        let (export, input) = match export {
+            Some(a) => (Export::Act, a),
+            None => (Export::Default, message),
+        };
+        let mut result = sandbox::run(
             self.options.helper.as_ref(),
             &r.app.code,
-            &to_value(&r.message),
-            &to_value(&Context {
-                settings: r.app.config.settings.clone(),
-            }),
+            export,
+            vec![input, context],
             &*run,
             &budget,
             &self.sandbox_limits(),
         );
+        // 没有用户在填东西，说不上填错
+        if let (Export::Default, Err(Failure::Input(e))) = (export, &result) {
+            result = Err(Failure::Error(format!("InputError：{e}")));
+        }
         let logs = std::mem::take(&mut *run.logs.lock().unwrap());
         self.end_run(id, &result, logs)?;
         Ok(RunDone {
@@ -153,10 +179,12 @@ impl Core {
         }
     }
 
-    pub fn end_run(&self, id: i64, result: &Result<Value, String>, logs: String) -> DbResult<()> {
+    pub fn end_run(&self, id: i64, result: &Result<Value, Failure>, logs: String) -> DbResult<()> {
         let mut body = match result {
             Ok(v) => json!({"status": RunStatus::Succeeded, "result": v}),
-            Err(e) => json!({"status": RunStatus::Failed, "error": e}),
+            Err(Failure::Error(e)) => json!({"status": RunStatus::Failed, "error": e}),
+            // 填得不对不算运行失败
+            Err(Failure::Input(e)) => json!({"status": RunStatus::Succeeded, "input_error": e}),
         };
         if !logs.is_empty() {
             body["logs"] = json!(logs);
@@ -207,6 +235,7 @@ impl Core {
         // 对方等模型的时间，请求方也不算
         from.budget.add_wait(done.waited);
         done.result.map_err(|e| {
+            let e = e.text();
             let first = e.lines().next().unwrap_or_default().to_string();
             RequestError::failed(format!("{} 处理失败：{first}", app.manifest.name))
         })
@@ -339,10 +368,31 @@ impl Core {
         let Some(a) = self.load_enabled(app) else {
             return skip("应用已停用或暂停".into());
         };
+        // 界面操作由用户一下一下点出来，次数和总量在点的时候就检查过，不因此暂停应用
+        if let Message::Event {
+            event_type,
+            payload,
+            ..
+        } = &message
+            && event_type == ui::ACTION
+        {
+            if payload["version"] != json!(a.config.version) {
+                return skip("应用已更新，和你看到的界面不是同一个版本".into());
+            }
+            self.run_actor(RunStart {
+                app: a,
+                kind: RunKind::Action,
+                message,
+                parent: event,
+                chain,
+                depth,
+                preview: None,
+                stops,
+            })?;
+            return Ok(());
+        }
         let window = self.limits().rate_window;
-        let since = self.now() - window.as_millis() as i64;
-        let recent = self.recent_runs(app, since)?;
-        if recent >= self.limits().runs_per_window {
+        if self.recent_runs(app, RunKind::Event)? >= self.limits().runs_per_window {
             let r = format!(
                 "{} 分钟内运行超过 {} 次，可能在循环触发",
                 window.as_secs() / 60,
@@ -369,18 +419,20 @@ impl Core {
         if done.result.is_err() && self.stops(app) != stops {
             return Ok(());
         }
-        self.count_failures(app, done.result.err().as_deref())
+        self.count_failures(app, done.result.err().map(Failure::text).as_deref())
     }
 
-    fn recent_runs(&self, app: &str, since: i64) -> DbResult<i64> {
+    /// `rate_window` 内这个应用这样运行过几次。
+    pub(crate) fn recent_runs(&self, app: &str, kind: RunKind) -> DbResult<i64> {
+        let since = self.now() - self.limits().rate_window.as_millis() as i64;
+        let kind = to_value(&kind);
         self.store.tx(|tx| {
             tx.prepare_cached(&format!(
-                "SELECT COUNT(*) FROM records WHERE type = 'run_start' AND time >= ?1
-                 AND {} = ?2 AND {} = 'event'",
-                field("records", "$.app_id"),
-                field("records", "$.kind"),
+                "SELECT COUNT(*) FROM run_bytes b JOIN records r ON r.id = b.run_id
+                 WHERE b.app = ?1 AND b.time >= ?2 AND {} = ?3",
+                field("r", "$.kind"),
             ))?
-            .query_row(rusqlite::params![since, app], |r| r.get(0))
+            .query_row(rusqlite::params![app, since, kind.as_str()], |r| r.get(0))
         })
     }
 
@@ -479,6 +531,10 @@ impl Core {
                     && !handled.iter().any(|h| h == app)
                 {
                     match &event {
+                        // 用户早就不在等了，补做反而意外
+                        Ok(e) if e.event_type == ui::ACTION => {
+                            skip(app, "这是在界面里点的，需要的话再点一次")?;
+                        }
                         Ok(e) => drop(self.deliver(app.into(), e, r.id, depth)),
                         Err(e) => drop(skip(app, &e.message)?),
                     }

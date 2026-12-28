@@ -8,11 +8,13 @@ import * as resources from "/resources.js";
 import * as rules from "/rules.js";
 import * as settings from "/settings.js";
 import * as timeline from "/timeline.js";
+import * as view from "/view.js";
 import * as wish from "/wish.js";
 
 const pages = [
   ["apps", "应用", apps.list],
   ["app", null, apps.one],
+  ["open", null, view.show],
   ["wish", "许愿", wish.show],
   ["timeline", "时间线", timeline.show],
   ["approvals", "待批准", approvals.show],
@@ -32,7 +34,7 @@ let wishes = 0;
 function drawNav() {
   const n = shared.approvals.length;
   const counts = { approvals: [n, `${n} 个请求等你批准`], wish: [wishes, `${wishes} 个问题等你回答`] };
-  const at = current.name === "app" ? "apps" : current.name;
+  const at = ["app", "open"].includes(current.name) ? "apps" : current.name;
   const focused = nav.contains(document.activeElement) && document.activeElement.getAttribute("href");
   fill(nav,
     h("p", { class: "brand" }, "wishledger"),

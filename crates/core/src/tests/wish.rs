@@ -611,7 +611,13 @@ fn hostile_source_only_hurts_the_checker() {
             "{r:?}"
         );
     }
-    for s in ["tidy-downloads", "page-watch", "page-digest"] {
+    for s in [
+        "tidy-downloads",
+        "page-watch",
+        "page-digest",
+        "expense",
+        "todo",
+    ] {
         let r = e.install(sample(s));
         assert!(r.unused_permissions.is_empty());
     }

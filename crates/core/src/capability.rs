@@ -75,6 +75,18 @@ pub fn schema_of<T: JsonSchema>() -> Value {
     schema::<T>()
 }
 
+/// 一个类型用到的全部有名字的类型：名字 → JSON Schema，互相用 `$ref` 引用。
+pub fn definitions<T: JsonSchema>() -> serde_json::Map<String, Value> {
+    let mut v: Value = SchemaSettings::draft2020_12()
+        .into_generator()
+        .into_root_schema_for::<T>()
+        .into();
+    match v["$defs"].take() {
+        Value::Object(o) => o,
+        _ => Default::default(),
+    }
+}
+
 macro_rules! types {
     ($($(#[$m:meta])* $name:ident { $($(#[$fm:meta])* $f:ident : $t:ty),* $(,)? })*) => {$(
         $(#[$m])*
@@ -388,8 +400,14 @@ pub struct FsRestoreReply {
 }
 
 /// 读到的文件内容不进账本，只留大小和校验和；成批读出的应用数据只留条数和大小：
-/// 写入时已经记过，每看一次再存一份会很快写满。
-pub fn shorten_for_ledger(capability: &str, reply: &mut Value) {
+/// 写入时已经记过，每看一次再存一份会很快写满。界面操作（`action`）里单条的也一样。
+pub fn shorten_for_ledger(capability: &str, action: bool, reply: &mut Value) {
+    if action
+        && capability == "state.get"
+        && let Some(v) = reply.get_mut("ok")
+    {
+        *v = json!({"bytes": v["value"].to_string().len()});
+    }
     if capability == "state.list"
         && let Some(v) = reply.get_mut("ok")
     {
@@ -693,6 +711,13 @@ pub static EVENTS: &[EventSpec] = &[
         milestone: "2",
     },
     EventSpec {
+        name: "ui.action",
+        actor: "ui/main",
+        payload: None,
+        content: "应用、版本、操作名、按钮上的字、按钮带的数据、填的内容；只交给这个应用，不能订阅",
+        milestone: "7",
+    },
+    EventSpec {
         name: "fs.added",
         actor: "fs/main",
         payload: None,
@@ -718,6 +743,7 @@ pub const RESERVED: &[&str] = &[
     "secret",
     "llm",
     "wish",
+    "ui",
     "wishledger",
 ];
 

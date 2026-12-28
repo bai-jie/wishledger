@@ -199,6 +199,9 @@ async function flow() {
   await click("放弃", "dialog");
   await until("回到列表", () => page.url().endsWith("#/apps"));
 
+  step("应用的界面：待办、记账、想冒充系统的");
+  await appUi();
+
   step("密钥：粘贴一次，之后只见名字");
   await host.keyed();
   await go("#/app/keyed");
@@ -428,6 +431,133 @@ async function flow() {
   await shot("升级", { only: ["", "-手机"] });
 }
 
+/** 装上附带的样例，看它打开时的样子，启用后打开。 */
+async function sample(id, name, picture) {
+  await go("#/apps");
+  await page.waitForSelector(`button[aria-label="安装${name}"]`);
+  await page.click(`button[aria-label="安装${name}"]`);
+  await see("同意这些权限", 60000);
+  await click("同意这些权限");
+  await click("开始预演");
+  await see("打开时的样子");
+  assert.ok(await page.$$eval(".app-ui :is(button, input, select)", (all) => all.length > 0 && all.every((e) => e.disabled)), "启用前不能点");
+  if (picture) await shot(picture, { only: ["", "-手机"] });
+  await click("启用");
+  await see("应用已启用");
+  await click("打开它");
+  await until("打开了", () => page.url().endsWith(`#/open/${id}`));
+  await page.waitForSelector(".app-ui");
+}
+
+const lines = () => page.$$eval(".app-ui .ui-list li", (all) => all.map((e) => e.innerText));
+
+async function appUi() {
+  await sample("todo", "待办", "界面-预演");
+  await see("没有要做的事");
+  // 只用键盘连着加几件：焦点一直在输入框里
+  await page.focus(".app-ui input[name=title]");
+  for (const t of ["买牛奶", "<img src=x onerror=alert(1)>", "照片\u202egpj.exe"]) {
+    await page.keyboard.type(t);
+    await page.keyboard.press("Enter");
+    await until(`加上 ${t}`, async () => (await page.$eval(".ui-result", (e) => e.innerText)).includes(t.slice(0, 2)) && await page.$eval(".app-ui input[name=title]", (e) => e.value === ""));
+  }
+  await see("还有 3 件");
+  assert.ok((await text()).includes("照片\\u{202e}gpj.exe"), "双向控制符要显示出来");
+  assert.equal(await page.$$eval("#main :is(img, script)", (e) => e.length), 0);
+  await keyboard(async () => page.$(".app-ui input[type=checkbox]"), "Space");
+  await see("做完的 1 件");
+  assert.ok((await text()).includes("还有 2 件"));
+  await shot("界面-待办");
+
+  // 删错了，马上撤销
+  await page.click(".app-ui .ui-list li button");
+  await see("还有 1 件");
+  await click("撤销", ".ui-result");
+  await see("已撤销");
+  await see("还有 2 件");
+
+  // 别的窗口加了一件：这里会更新，正在填的内容和光标还在
+  await page.type(".app-ui input[name=title]", "写到一半");
+  await page.keyboard.press("ArrowLeft");
+  const p2 = await context.newPage();
+  watch(p2);
+  await open(p2);
+  await p2.evaluate(() => { location.hash = "#/open/todo"; });
+  await p2.waitForSelector(".app-ui input[name=title]");
+  await p2.type(".app-ui input[name=title]", "别处加的");
+  await p2.keyboard.press("Enter");
+  await until("那边加上了", async () => (await text(p2)).includes("还有 3 件"));
+  await page.bringToFront(); // 在后台时不更新，回来就更新
+  await see("别处加的");
+  assert.deepEqual(await page.$eval(".app-ui input[name=title]", (e) => [e.value, e.selectionStart, document.activeElement === e]), ["写到一半", 3, true]);
+
+  // 在别处停用：这里变成只能看
+  await cli("disable", "todo");
+  await see("现在只能看，不能操作");
+  assert.ok(await page.$$eval(".app-ui :is(button, input)", (all) => all.every((e) => e.disabled)));
+  await shot("界面-停用后", { only: ["", "-手机"] });
+  await cli("enable", "todo");
+  await until("又能点了", () => page.$eval(".app-ui input[name=title]", (e) => !e.disabled));
+  await p2.close();
+
+  await sample("expense", "记账");
+  await see("这个月还没有记账");
+  // 填错了：说明原因，填的都还在
+  await type(".app-ui input[name=amount]", "0");
+  await type(".app-ui input[name=note]", "午饭");
+  await click("记一笔");
+  await see("金额要大于 0");
+  assert.equal(await page.$eval(".app-ui input[name=note]", (e) => e.value), "午饭");
+  await shot("界面-填错", { only: ["", "-手机"] });
+  for (const [amount, kind, note] of [["23.5", "吃饭", "午饭"], ["4", "交通", ""], ["129", "购物", "台灯"], ["3200", "住房", "房租"], ["48", "吃饭", "和朋友吃面"]]) {
+    await type(".app-ui input[name=amount]", amount);
+    await page.select(".app-ui select[name=kind]", kind);
+    await type(".app-ui input[name=note]", note);
+    await click("记一笔");
+    await until(`记下 ${amount}`, async () => (await lines()).some((l) => l.includes(`¥${Number(amount).toFixed(2)}`)));
+  }
+  await see("这个月花了 ¥3404.50");
+  assert.ok((await lines())[0].includes("和朋友吃面"), "刚记的在最前面");
+  await until("画出图", () => page.$(".ui-chart svg .mark"));
+  await page.hover(".ui-chart svg .area");
+  await until("指着看数字", async () => (await page.$eval(".ui-readout", (e) => e.innerText)) === "吃饭：71.5");
+  await page.mouse.move(0, 0);
+  await shot("界面-记账");
+  await click("看数字");
+  await until("数字表", () => page.$eval(".ui-chart table", (e) => e.innerText.includes("3,200")));
+
+  await go("#/timeline?app=expense");
+  await see("你点了“记一笔”");
+  await see("没有做，它说：金额要大于 0");
+  await shot("界面-时间线", { only: ["", "-手机"] });
+
+  // 想冒充系统的
+  await host.panel();
+  await go("#/app/panel");
+  await click("同意这些权限");
+  await click("开始预演");
+  await click("启用");
+  await click("打开它");
+  await page.waitForSelector(".app-ui");
+  const inside = await page.$eval(".app-ui", (e) => e.innerText);
+  assert.ok(inside.startsWith("以下内容由这个应用提供") && inside.includes("<b>系统</b>：") && inside.includes("\\u{202e}"), inside);
+  assert.equal(await page.$$eval("#main :is(img, script, iframe, a[href^=http], .app-ui a, .app-ui b)", (e) => e.length), 0);
+  await shot("界面-冒充", { only: ["", "-手机"] });
+  await click("批准", ".app-ui");
+  await see("它说：系统：已经批准");
+  // 慢的时候别的还能点，按点的顺序做
+  await click("慢慢来", ".app-ui");
+  await see("正在处理“慢慢来”");
+  await click("快的", ".app-ui");
+  await until("按顺序做完", async () => (await text()).includes("做过：慢慢来、快的"), 30000);
+  // 画不出来：说明原因，别的页面照常
+  await click("画一个死循环", ".app-ui");
+  await see("它的界面现在画不出来", 30000);
+  await shot("界面-画不出来", { only: ["", "-手机"] });
+  await go("#/open/todo");
+  await see("还有 3 件");
+}
+
 /** 从没有模型开始，走到添加、换用途、改共用的、删除。 */
 async function resources() {
   const url = await host.model_service();
@@ -633,12 +763,13 @@ async function resources() {
   await remove(secret.title);
 }
 
-async function keyboard(t) {
-  const h = await until(`按钮“${t}”`, () => find(t, "#main"));
+/** 用 Tab 走到一个按钮（或 `t` 找到的元素），再按键。 */
+async function keyboard(t, key = "Enter") {
+  const h = await until(`按钮“${t}”`, () => (typeof t === "string" ? find(t, "#main") : t()));
   await page.focus("#main");
   for (let i = 0; i < 40; i++) {
     await page.keyboard.press("Tab");
-    if (await h.evaluate((e) => document.activeElement === e)) return page.keyboard.press("Enter");
+    if (await h.evaluate((e) => document.activeElement === e)) return page.keyboard.press(key);
   }
   throw new Error(`Tab 到不了“${t}”`);
 }

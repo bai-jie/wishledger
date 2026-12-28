@@ -236,6 +236,57 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .price { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .says { border-left: 3px solid var(--accent); padding-left: 12px; }
 
+/* 应用界面：框里是应用的内容，框外是系统的 */
+.app-ui { border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); }
+.app-ui:focus { outline: none; }
+.app-ui-note { font-size: 12px; color: var(--muted); padding: 6px 20px; border-bottom: 1px solid var(--line); }
+.app-ui-body { padding: 20px; overflow-wrap: anywhere; contain: paint; }
+.ui-column, .ui-card { display: grid; gap: 14px; min-width: 0; }
+.ui-column > *, .ui-card > * { min-width: 0; }
+.ui-card { border: 1px solid var(--line); border-radius: 6px; padding: 16px; align-content: start; }
+.ui-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+.ui-row > * { min-width: 0; }
+.ui-row > .ui-card, .ui-row > .ui-column { flex: 1 1 220px; align-self: stretch; align-content: start; }
+.ui-row > .ui-form, .ui-row > .ui-chart, .ui-row > .ui-table, .ui-row > .ui-list { flex: 1 1 280px; }
+.ui-text p { min-height: 1.65em; unicode-bidi: isolate; white-space: pre-wrap; }
+.ui-text.title { font-size: 16px; font-weight: 650; }
+.ui-text.strong { font-weight: 650; }
+.ui-text.hint { font-size: 13px; }
+.ui-list { list-style: none; padding: 0; border-top: 1px solid var(--line); }
+.ui-list > li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ui-list > li > :first-child { flex: 1 1 0; min-width: min(100%, 8em); }
+.ui-list button { min-height: 30px; padding: 4px 12px; font-size: 13px; }
+.ui-list button.danger { background: none; color: var(--bad); border-color: var(--line-strong); }
+.ui-list button.danger:hover:not(:disabled) { background: var(--bad-soft); filter: none; }
+.ui-empty { color: var(--muted); }
+.ui-check input { width: 18px; height: 18px; flex: none; align-self: center; accent-color: var(--accent); }
+.ui-button button { white-space: normal; }
+.ui-form { max-width: 560px; }
+.ui-table { overflow-x: auto; }
+.ui-table table { border-collapse: collapse; min-width: 50%; font-size: 14px; }
+.ui-table th, .ui-table td { text-align: left; padding: 7px 16px 7px 0; border-bottom: 1px solid var(--line); min-width: 4em; }
+.ui-table th { color: var(--muted); font-weight: 500; font-size: 13px; }
+.ui-table .number { font-variant-numeric: tabular-nums; }
+.ui-chart { margin: 0; display: grid; gap: 4px; }
+.ui-chart figcaption { font-weight: 650; }
+.ui-readout { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ui-plot { min-height: 220px; overflow: hidden; }
+.ui-plot svg { display: block; }
+.ui-plot text { fill: var(--muted); font-size: 12px; }
+.ui-plot .grid { stroke: var(--line); }
+.ui-plot .base { stroke: var(--line-strong); }
+.ui-plot .stroke { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.ui-plot .mark { fill: var(--accent); }
+.ui-plot .dot { stroke: var(--surface); stroke-width: 2; }
+.ui-plot .far { visibility: hidden; }
+.ui-plot .mark.on { visibility: visible; stroke: var(--ink); stroke-width: 1.5; }
+.ui-plot .area { fill: transparent; }
+.ui-result:empty { display: none; }
+.ui-result { position: sticky; top: 8px; z-index: 2; }
+.ui-told { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 6px; padding: 9px 14px; overflow-wrap: anywhere; }
+.ui-told.bad { background: var(--bad-soft); border-color: var(--bad); }
+.ui-told > button:last-child { margin-left: auto; }
+
 /* 对话框和提示 */
 dialog { border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--ink); max-width: min(520px, calc(100vw - 32px)); padding: 22px 24px; }
 dialog[open] { display: grid; gap: 14px; }
@@ -260,6 +311,10 @@ dialog .buttons { justify-content: flex-end; }
   button, .button { min-height: 40px; }
   input:not([type=checkbox]), textarea, select { font-size: 16px; }
   .steps, .result { padding: 16px; }
+  .app-ui-body { padding: 14px; }
+  .app-ui-note { padding-inline: 14px; }
+  .ui-list button { min-height: 40px; }
+  .ui-check { min-height: 40px; align-items: center; }
   .stepper { gap: 18px; }
   .entry-head { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; }
   .entry-head .entry { grid-column: 1 / -1; grid-row: 2; }
