@@ -28,6 +28,8 @@ enum Line<'a> {
     },
     /// 网页界面的网址，只能用一次
     Url(String),
+    /// 数据目录正被别的进程用着，又连不上它；接着就退出
+    Elsewhere,
     /// 给不了网址
     Failed(String),
     News(News),
@@ -74,6 +76,7 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
             return talk(&o, false);
         }
         if Instant::now() > until {
+            say(&Line::Elsewhere);
             return Err(OpenError::Locked.to_string());
         }
         std::thread::sleep(Duration::from_millis(100));

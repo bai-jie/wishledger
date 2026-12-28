@@ -1515,8 +1515,10 @@ struct Desktop {
 
 impl Desktop {
     fn start(e: &Env) -> Self {
-        let mut child = e
-            .command(&["__desktop"])
+        Self::spawn(&mut e.command(&["__desktop"]))
+    }
+    fn spawn(c: &mut Command) -> Self {
+        let mut child = c
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1641,6 +1643,31 @@ fn the_desktop_app_uses_a_running_server_and_leaves_it_alone() {
     let start = Instant::now();
     d.child.wait().unwrap();
     assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+/// 常驻进程在别处运行，只是连不上：桌面版要知道那不是自己启动的。
+#[test]
+fn the_desktop_app_knows_when_another_server_cannot_be_used() {
+    let e = Env::new();
+    let mut s = e.serve();
+    fs::create_dir(e.path("other")).unwrap();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_wishledger"));
+    c.arg("--home").arg(e.path("other"));
+    c.arg("--data-dir").arg(e.path("data")).arg("__desktop");
+    let mut d = Desktop::spawn(&mut c);
+    assert_eq!(d.any("/ready")["own"], false);
+    let mut why = String::new();
+    let err = d.child.stderr.as_mut().unwrap();
+    err.read_to_string(&mut why).unwrap();
+    assert!(why.contains("home"), "{why}");
+    assert!(!d.child.wait().unwrap().success());
+
+    fs::remove_file(e.path("data/socket")).unwrap();
+    let mut d = Desktop::start(&e);
+    let said = d.lines.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert_eq!(said, "elsewhere");
+    assert!(!d.child.wait().unwrap().success());
+    assert!(s.0.try_wait().unwrap().is_none(), "它还在运行");
 }
 
 /// 只有界面的应用：看过权限和界面，明确答应才启用。

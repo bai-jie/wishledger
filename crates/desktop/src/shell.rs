@@ -15,8 +15,8 @@ use tauri::{AppHandle, Manager, Url, WebviewWindow};
 use crate::{
     linux::{self, Shows, Tray},
     notices::{Do, Key, Notices},
-    pages::{self, Place, State},
-    server::{Line, News, Next, Notice, Restarts, Said, Server},
+    pages::{self, LOST, NO_ADDRESS, Place, State},
+    server::{Asks, Line, News, Next, Notice, Restarts, Said, Server},
 };
 
 pub enum Event {
@@ -63,6 +63,8 @@ pub const WINDOW: &str = "main";
 const LOGGED_OUT: &str = "需要重新打开";
 /// 多久没有托盘才当真：桌面重新启动时会没有一会儿。
 const TRAY_GONE: Duration = Duration::from_secs(30);
+/// 换一个常驻进程前，最多等原来的多久；它还有运行要做完时，新的会接着等。
+const OLD: Duration = Duration::from_secs(2);
 /// 退出时最多等正在进行的运行多久；还没做完的由常驻进程自己做完再退出。
 const QUIT: Duration = Duration::from_secs(20);
 
@@ -80,6 +82,9 @@ pub struct Shell {
     /// 换过几次常驻进程；旧的说的话不听
     pub turn: u64,
     pub restarts: Restarts,
+    pub asks: Asks,
+    /// 常驻进程在运行，但要了几次都没有给网址
+    pub no_address: bool,
     pub place: Place,
     pub title: String,
     pub waiting: usize,
@@ -90,15 +95,23 @@ pub struct Shell {
 }
 
 pub enum Status {
-    Starting,
-    Running { own: bool, data_dir: PathBuf },
-    Stopped,
+    Starting {
+        own: bool,
+    },
+    Running {
+        own: bool,
+        data_dir: PathBuf,
+    },
+    /// 自己启动的停了；在别处启动的只知道连不上
+    Stopped {
+        own: bool,
+    },
 }
 
 /// 窗口缩到托盘时，用户该知道什么：现在应用还会不会定时运行。启动中的，等有了结果再说。
 fn in_tray(s: &Status) -> Option<(&'static str, &'static str)> {
     match s {
-        Status::Starting => None,
+        Status::Starting { .. } => None,
         Status::Running { own: true, .. } => Some((
             "wishledger 还在运行",
             "应用照常定时运行。点托盘里的图标再打开；要退出，右键点它。",
@@ -107,22 +120,47 @@ fn in_tray(s: &Status) -> Option<(&'static str, &'static str)> {
             "wishledger 还在托盘里",
             "点图标再打开；要退出，右键点它。在别处启动的常驻进程不受影响。",
         )),
-        Status::Stopped => Some((
+        Status::Stopped { own: true } => Some((
             "应用现在不会定时运行",
             "常驻进程停了。点托盘里的图标，看原因、重新启动；要退出，右键点它。",
         )),
+        Status::Stopped { own: false } => {
+            Some((LOST, "点托盘里的图标，看原因、重新连接；要退出，右键点它。"))
+        }
     }
+}
+
+/// 托盘菜单上写的：现在怎样，和退出会怎样。
+fn on_tray(s: &Status, waiting: usize, no_address: bool) -> (String, &'static str) {
+    let status = match (s, waiting) {
+        (Status::Starting { .. }, _) => "正在启动…".into(),
+        (Status::Stopped { own: true }, _) => "常驻进程停了，应用不会定时运行".into(),
+        (Status::Stopped { own: false }, _) => LOST.into(),
+        (_, 0) if no_address => format!("{NO_ADDRESS}，应用照常定时运行"),
+        (_, 0) => "没有等你批准的请求".into(),
+        (_, n) => format!("{n} 个请求等你批准"),
+    };
+    let quit = match s {
+        Status::Running { own: true, .. } => "（应用不再定时运行）",
+        Status::Running { own: false, .. } => "（在别处启动的常驻进程不停）",
+        _ => "",
+    };
+    (status, quit)
 }
 
 impl Shell {
     pub fn run(mut self, events: Receiver<Event>) {
         self.start();
         loop {
-            match events.recv_timeout(Duration::from_secs(5)) {
+            let wait = if self.asks.waiting() { 1 } else { 5 };
+            match events.recv_timeout(Duration::from_secs(wait)) {
                 Ok(Event::Quit) => break,
                 Ok(e) => self.on(e),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
+            }
+            if self.asks.due(Instant::now()) {
+                self.log_in();
             }
             // 窗口藏着，托盘又没有了：不能让人找不到
             if self.no_tray_since.is_some_and(|t| t.elapsed() > TRAY_GONE) && !self.visible() {
@@ -142,7 +180,9 @@ impl Shell {
     fn start(&mut self) {
         self.turn += 1;
         let (tell, turn) = (self.tell.clone(), self.turn);
-        self.status = Status::Starting;
+        self.status = Status::Starting { own: true };
+        self.asks = Asks::default();
+        self.no_address = false;
         self.show_own(&State::Starting);
         let started = Server::start(&self.program, &self.args, move |s| {
             tell(Event::Server(turn, s));
@@ -160,7 +200,10 @@ impl Shell {
             Event::Server(..) | Event::Quit => {}
             Event::Open { page, token } => self.open(page, token),
             Event::Retry => {
-                if matches!(self.status, Status::Stopped) {
+                if matches!(self.status, Status::Stopped { .. }) {
+                    self.start();
+                } else if self.no_address {
+                    self.disconnect(OLD);
                     self.start();
                 }
             }
@@ -206,15 +249,20 @@ impl Shell {
                 }
                 self.log_in();
             }
+            Said::Line(Line::Elsewhere) => self.status = Status::Starting { own: false },
             Said::Line(Line::Url(u)) => match pages::origin(&u) {
                 Some((url, origin)) => {
+                    self.asks = Asks::default();
+                    if std::mem::take(&mut self.no_address) {
+                        self.draw_tray();
+                    }
                     *self.shared.origin.lock().unwrap() = Some(origin);
                     let page = self.place.log_in();
                     self.navigate(pages::with_page(url, &page));
                 }
-                None => eprintln!("常驻进程给的网址不对"),
+                None => self.on_no_address("它给的网址不对"),
             },
-            Said::Line(Line::Failed(e)) => self.on_ended(&e),
+            Said::Line(Line::Failed(e)) => self.on_no_address(&e),
             Said::Line(Line::News(News::Notice(n))) => self.notice(n),
             Said::Line(Line::News(News::Waiting(w))) => {
                 let looking = self.title.ends_with("待批准")
@@ -229,22 +277,51 @@ impl Shell {
         }
     }
 
-    /// 常驻进程没有了，或者用不了。
-    fn on_ended(&mut self, reason: &str) {
-        // 它后面再说什么都不听了
+    /// 没有要到网址。自己启动的留着，应用还要定时运行。
+    fn on_no_address(&mut self, reason: &str) {
+        if self.asks.failed(Instant::now()) {
+            return eprintln!("常驻进程没有给出网址，过一会儿再要：{reason}");
+        }
+        if !matches!(self.status, Status::Running { own: true, .. }) {
+            return self.on_ended(reason);
+        }
+        self.leave();
+        self.show_own(&State::NoAddress { reason });
+        let first = !std::mem::replace(&mut self.no_address, true);
+        self.draw_tray();
+        if first && !self.visible() {
+            let body = "常驻进程还在运行，应用照常定时运行。点这里看原因。";
+            self.tell_user("stopped", NO_ADDRESS, body);
+        }
+    }
+
+    /// 界面要没有了：恢复后回到现在这一页。
+    fn leave(&mut self) {
+        let at = self.window().and_then(|w| w.url().ok());
+        self.place.left(at.as_ref());
+    }
+
+    /// 和常驻进程断开，它后面再说什么都不听了；自己启动的会跟着停，最多等这么久。
+    fn disconnect(&mut self, wait: Duration) {
         self.turn += 1;
+        self.asks = Asks::default();
+        self.no_address = false;
         if let Some(s) = self.server.take() {
-            s.end(Duration::ZERO);
+            s.end(wait);
         }
         for d in self.notices.ended() {
             self.act(d);
         }
         self.set_waiting(0);
-        // 恢复后回到原来那一页
-        let at = self.window().and_then(|w| w.url().ok());
-        self.place.left(at.as_ref());
+    }
+
+    /// 常驻进程没有了，或者连不上。
+    fn on_ended(&mut self, reason: &str) {
+        self.disconnect(Duration::ZERO);
+        self.leave();
         let ran = matches!(self.status, Status::Running { .. });
-        let own = !matches!(self.status, Status::Running { own: false, .. });
+        let (Status::Starting { own } | Status::Running { own, .. } | Status::Stopped { own }) =
+            self.status;
         let tell = match self.restarts.ended(ran, own, Instant::now()) {
             Next::Again => {
                 eprintln!("常驻进程意外停了，重新启动。{reason}");
@@ -253,13 +330,19 @@ impl Shell {
             }
             Next::Wait { tell } => tell || !self.visible(),
         };
-        self.status = Status::Stopped;
+        self.status = Status::Stopped { own };
         self.show_own(&State::Stopped { own, reason });
         self.draw_tray();
         self.told_stopped = tell;
         if tell {
-            let body = "应用现在不会定时运行。点这里看原因，重新启动。";
-            self.tell_user("stopped", "常驻进程停了", body);
+            let (title, body) = match own {
+                true => (
+                    "常驻进程停了",
+                    "应用现在不会定时运行。点这里看原因，重新启动。",
+                ),
+                false => (LOST, "点这里看原因，重新连接。"),
+            };
+            self.tell_user("stopped", title, body);
         }
     }
 
@@ -282,6 +365,7 @@ impl Shell {
 
     fn log_in(&mut self) {
         self.logged_in_at = Some(Instant::now());
+        self.asks.asked();
         if let Some(s) = &mut self.server {
             s.open();
         }
@@ -308,7 +392,7 @@ impl Shell {
         let now = self.place.open(page);
         self.go(now);
         // 刚才自动重新登录没有成功
-        if self.title.ends_with(LOGGED_OUT) {
+        if self.title.ends_with(LOGGED_OUT) || self.no_address {
             self.log_in();
         }
         if let Some(w) = self.window() {
@@ -342,9 +426,9 @@ impl Shell {
     /// 窗口缩到托盘了。能用时只在第一次说，停着时每停一次说一次。
     fn say_in_tray(&mut self) {
         let say = match &self.status {
-            Status::Starting => false,
+            Status::Starting { .. } => false,
             Status::Running { data_dir, .. } => linux::first_time(data_dir),
-            Status::Stopped => !std::mem::replace(&mut self.told_stopped, true),
+            Status::Stopped { .. } => !std::mem::replace(&mut self.told_stopped, true),
         };
         if let Some((title, body)) = in_tray(&self.status)
             && say
@@ -375,17 +459,7 @@ impl Shell {
 
     fn draw_tray(&self) {
         let Some(t) = &self.tray else { return };
-        let status = match (&self.status, self.waiting) {
-            (Status::Starting, _) => "正在启动…".into(),
-            (Status::Stopped, _) => "常驻进程停了，应用不会定时运行".into(),
-            (_, 0) => "没有等你批准的请求".into(),
-            (_, n) => format!("{n} 个请求等你批准"),
-        };
-        let quit = match self.status {
-            Status::Running { own: true, .. } => "（应用不再定时运行）",
-            Status::Running { own: false, .. } => "（在别处启动的常驻进程不停）",
-            _ => "",
-        };
+        let (status, quit) = on_tray(&self.status, self.waiting, self.no_address);
         linux::update(
             t,
             Shows {
@@ -423,10 +497,26 @@ mod tests {
             own,
             data_dir: "/d".into(),
         };
-        assert!(in_tray(&Status::Starting).is_none());
+        assert!(in_tray(&Status::Starting { own: true }).is_none());
         assert!(in_tray(&running(true)).unwrap().1.contains("照常定时运行"));
         assert!(in_tray(&running(false)).unwrap().1.contains("不受影响"));
-        let (title, body) = in_tray(&Status::Stopped).unwrap();
+        let (title, body) = in_tray(&Status::Stopped { own: true }).unwrap();
         assert!(title.contains("不会定时运行") && !body.contains("照常"));
+        // 在别处启动的连不上时，不知道它停没停
+        let lost = Status::Stopped { own: false };
+        let (title, body) = in_tray(&lost).unwrap();
+        assert!(title == LOST && !body.contains("运行") && !body.contains("停了"));
+        assert_eq!(on_tray(&lost, 0, false), (LOST.into(), ""));
+    }
+
+    #[test]
+    fn the_tray_says_that_apps_still_run_without_an_address() {
+        let s = Status::Running {
+            own: true,
+            data_dir: "/d".into(),
+        };
+        assert!(on_tray(&s, 0, true).0.contains("照常定时运行"));
+        assert!(on_tray(&s, 2, true).0.starts_with("2 个请求"));
+        assert!(on_tray(&s, 0, false).0.contains("没有等你批准"));
     }
 }

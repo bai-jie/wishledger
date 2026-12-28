@@ -145,9 +145,20 @@ pub fn save_to(default: &Path, downloads: Option<&Path>, home: Option<&Path>) ->
 
 pub enum State<'a> {
     Starting,
-    Stopped { own: bool, reason: &'a str },
+    Stopped {
+        own: bool,
+        reason: &'a str,
+    },
+    /// 自己启动的还在运行，只是给不了网址
+    NoAddress {
+        reason: &'a str,
+    },
     Quitting,
 }
+
+/// 在别处启动的连不上了：它可能停了，也可能还在运行，不能说应用不运行了。
+pub const LOST: &str = "连不上在别处运行的常驻进程";
+pub const NO_ADDRESS: &str = "打不开界面";
 
 /// 界面不在时显示的一页。
 pub fn page(s: &State) -> String {
@@ -175,10 +186,17 @@ pub fn page(s: &State) -> String {
             retry("重新启动")
         ),
         State::Stopped { own: false, reason } => format!(
-            "<h1>在别处运行的常驻进程停了</h1><p>它是你在终端或别的程序里启动的。应用现在不会定时运行。\
-             可以在那边重新启动它，再点下面的按钮；那边没有的话，会在这里启动一个。</p>{}{}",
+            "<h1>{LOST}</h1><p>它可能停了，也可能还在运行；还在运行的话，应用照常定时运行。\
+             它是在终端或别的程序里启动的，或者是刚退出的桌面版留下的，还在做完手头的运行。\
+             在那边看过后再点下面的按钮；它已经停了的话，会在这里启动一个。</p>{}{}",
             said(reason),
             retry("重新连接")
+        ),
+        State::NoAddress { reason } => format!(
+            "<h1>{NO_ADDRESS}</h1><p>常驻进程还在运行，应用照常定时运行，只是它没有给出界面的网址。\
+             重新启动会先停掉它，等你批准的请求会作废。</p>{}{}",
+            said(reason),
+            retry("重新启动")
         ),
     };
     format!(
@@ -311,5 +329,12 @@ mod tests {
         let p = page(&s);
         assert!(p.contains("&lt;script&gt;x") && !p.contains("<script") && !p.contains('\u{1b}'));
         assert!(p.contains("desktop://localhost/retry"));
+        assert!(p.contains("不会定时运行"));
+        // 不一定停了的，不说它停了
+        let reason = "x";
+        let p = page(&State::Stopped { own: false, reason });
+        assert!(p.contains(LOST) && !p.contains("停了</h1>") && !p.contains("不会定时运行"));
+        let p = page(&State::NoAddress { reason });
+        assert!(p.contains("照常定时运行") && p.contains("重新启动"));
     }
 }

@@ -18,8 +18,14 @@ use crate::core_dump;
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Line {
-    Ready { own: bool, data_dir: PathBuf },
+    Ready {
+        own: bool,
+        data_dir: PathBuf,
+    },
+    /// 数据目录正被别的进程用着，又连不上它
+    Elsewhere,
     Url(String),
+    /// 给不了网址，它自己还在运行
     Failed(String),
     News(News),
 }
@@ -178,6 +184,33 @@ impl Restarts {
     }
 }
 
+/// 没有要到网址：它还在运行，过一会儿再要，三次都不成才算了。
+#[derive(Default)]
+pub struct Asks {
+    failed: u32,
+    again: Option<Instant>,
+}
+
+impl Asks {
+    /// 没有要到。返回还会不会再要。
+    pub fn failed(&mut self, now: Instant) -> bool {
+        self.failed += 1;
+        self.again = (self.failed < 3).then(|| now + Duration::from_secs(3));
+        self.again.is_some()
+    }
+    pub fn waiting(&self) -> bool {
+        self.again.is_some()
+    }
+    /// 到了再要的时候。
+    pub fn due(&self, now: Instant) -> bool {
+        self.again.is_some_and(|t| now >= t)
+    }
+    /// 刚又要了一次。
+    pub fn asked(&mut self) {
+        self.again = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +230,7 @@ mod tests {
         );
         assert_eq!(line(r#"{"url":"u"}"#), Line::Url("u".into()));
         assert_eq!(line(r#"{"failed":"x"}"#), Line::Failed("x".into()));
+        assert_eq!(line(r#""elsewhere""#), Line::Elsewhere);
         let w = Waiting {
             id: 3,
             from: "a".into(),
@@ -239,6 +273,52 @@ mod tests {
         assert_eq!(said.len(), 2);
         let said = run("echo 乱说; cat");
         assert!(matches!(&said[..], [Said::Ended(e)] if e.contains("版本")));
+    }
+
+    /// 照 `asks` 要网址，直到要到或不再要。返回说过的话，和它是不是还在运行。
+    fn ask(text: &str) -> (Vec<Line>, bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let program = script(dir.path(), text);
+        let (send, said) = std::sync::mpsc::channel();
+        let mut s = Server::start(&program, &[], move |x| {
+            let _ = send.send(x);
+        })
+        .unwrap();
+        let (mut asks, mut now, mut lines) = (Asks::default(), Instant::now(), vec![]);
+        loop {
+            assert!(lines.len() < 10);
+            s.open();
+            asks.asked();
+            let Ok(Said::Line(l)) = said.recv_timeout(Duration::from_secs(10)) else {
+                panic!("它退出了");
+            };
+            let failed = matches!(l, Line::Failed(_));
+            lines.push(l);
+            if !failed || !asks.failed(now) {
+                break;
+            }
+            assert!(asks.waiting() && !asks.due(now));
+            now += Duration::from_secs(3);
+            assert!(asks.due(now));
+        }
+        let alive = matches!(s.child.try_wait(), Ok(None));
+        s.end(Duration::from_secs(5));
+        (lines, alive)
+    }
+
+    #[test]
+    fn asks_the_same_server_again_for_an_address() {
+        let failed = || Line::Failed("忙".into());
+        // 第三次才给；一直是同一个进程，次数才数得到三
+        let busy = r#"n=0; while read x; do n=$((n+1))
+            if [ $n -lt 3 ]; then echo '{"failed":"忙"}'; else echo "{\"url\":\"$n\"}"; fi; done"#;
+        let (lines, alive) = ask(busy);
+        assert_eq!(lines, [failed(), failed(), Line::Url("3".into())]);
+        assert!(alive);
+        // 一直不给：要三次就算了，也不停掉它
+        let (lines, alive) = ask(r#"while read x; do echo '{"failed":"忙"}'; done"#);
+        assert_eq!(lines, [failed(), failed(), failed()]);
+        assert!(alive);
     }
 
     #[test]
