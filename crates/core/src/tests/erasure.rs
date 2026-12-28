@@ -254,11 +254,8 @@ impl World {
         f.raw(500, json!({"error": {"message": mark("req-trial-error")}}));
         let config = super::models::info(&self.e).configs[0].id.clone();
         for _ in 0..3 {
-            self.e.run(Command::RunTrial {
-                request: asked.unwrap().request_id,
-                config: config.clone(),
-                params: None,
-            });
+            let id = asked.unwrap().request_id;
+            self.e.run(super::trials::trial(&self.e, id, &config));
         }
         // 撤销，再撤销一次：出错信息里有路径
         let moved = d

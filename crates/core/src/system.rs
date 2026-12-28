@@ -117,6 +117,7 @@ impl System {
         let fail = |e: rusqlite::Error| OpenError::Other(format!("打不开账本：{e}"));
         let core = Core::new(options, id).map_err(fail)?;
         core.recover().map_err(fail)?;
+        core.settle_calls().map_err(fail)?;
         Ok(Self {
             core,
             lock,
@@ -344,7 +345,11 @@ impl System {
                 request,
                 config,
                 params,
-            } => Response::Trial(Box::new(c.run_trial(request, &config, params)?)),
+                digest,
+            } => Response::Trial(Box::new(c.run_trial(request, &config, params, &digest)?)),
+            Command::UseTrial { trial, digest } => {
+                Response::TrialInfo(Box::new(c.use_trial(trial, &digest)?))
+            }
             Command::CancelTrials { request } => Response::TrialsCancelled {
                 count: c.cancel_trials(request),
             },

@@ -24,6 +24,7 @@ use crate::{
     locks::ActorLocks,
     manifest::{Config, Manifest, Package, Permissions, Provided},
     os_sandbox,
+    types::RequestResult,
 };
 
 /// 各种上限。
@@ -229,10 +230,12 @@ pub struct Core {
     pub(crate) commands: Mutex<BTreeSet<i64>>,
     /// 正在进行的试问
     pub(crate) trials: Mutex<Vec<crate::trial::Running>>,
+    /// 换用试过的一套，一次一个
+    pub(crate) adopting: Mutex<()>,
     /// 改 secrets.json 时一次一个
     pub(crate) secrets: Mutex<()>,
     /// 各模型服务的模型列表，和取来的时间
-    pub(crate) model_lists: Mutex<HashMap<String, (i64, ModelList)>>,
+    pub(crate) model_lists: Mutex<HashMap<String, (i64, RequestResult<ModelList>)>>,
     next_chain: AtomicU64,
     /// 正在后台进行的运行数
     pub(crate) busy: Mutex<usize>,
@@ -327,6 +330,7 @@ impl Core {
             wishes: Default::default(),
             commands: Mutex::default(),
             trials: Mutex::default(),
+            adopting: Mutex::default(),
             secrets: Mutex::new(()),
             model_lists: Mutex::default(),
             options,

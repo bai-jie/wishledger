@@ -3103,14 +3103,43 @@
             },
             "description": "临时换掉那套配置的参数，不存下来",
             "default": null
+          },
+          "digest": {
+            "type": "string",
+            "description": "看到的那份配置和模型服务（`TrialChoice` 里的），改过就不发"
           }
         },
         "required": [
           "command",
           "request",
-          "config"
+          "config",
+          "digest"
         ],
         "description": "试问：用一套配置把当时发出去的原样再问一次，只用来比较；会花钱"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "use_trial"
+          },
+          "trial": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "digest": {
+            "type": "string",
+            "description": "看到的那份（`Trial::adopt` 里的），改过就不换"
+          }
+        },
+        "required": [
+          "command",
+          "trial",
+          "digest"
+        ],
+        "description": "那个用途以后就用试过的这一套；已有一样的配置就用它，没有就另存一套"
       },
       {
         "type": "object",
@@ -6738,7 +6767,7 @@
                 "type": "boolean"
               },
               "tokens": {
-                "description": "会发出去大约多少词元",
+                "description": "问一遍会发出去大约多少词元",
                 "type": "integer",
                 "format": "uint64",
                 "minimum": 0
@@ -6782,10 +6811,15 @@
                         "unit",
                         "estimated"
                       ]
+                    },
+                    "digest": {
+                      "description": "标识看到的这份配置和模型服务，发送时要带上",
+                      "type": "string"
                     }
                   },
                   "required": [
-                    "config"
+                    "config",
+                    "digest"
                   ]
                 }
               },
@@ -6948,6 +6982,10 @@
                       "null"
                     ]
                   },
+                  "failed": {
+                    "description": "没有答成；原因清理或删除后仍然知道",
+                    "type": "boolean"
+                  },
                   "error": {
                     "type": [
                       "string",
@@ -6960,6 +6998,42 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "adopt": {
+                    "description": "能让这个用途以后就用它；没有答成、格式不对、内容删除了的不能",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "current": {
+                        "description": "现在用的就是一样的",
+                        "type": "boolean"
+                      },
+                      "saves": {
+                        "description": "没有一样的模型配置，会另存一套",
+                        "type": "boolean"
+                      },
+                      "to": {
+                        "description": "会发给哪个模型服务：名称（地址）",
+                        "type": "string"
+                      },
+                      "leaves_local": {
+                        "description": "现在内容只留在本机或本地网络，换了会发到云端",
+                        "type": "boolean"
+                      },
+                      "digest": {
+                        "description": "标识看到的这份，换的时候要带上",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "current",
+                      "saves",
+                      "to",
+                      "leaves_local",
+                      "digest"
+                    ]
                   }
                 },
                 "required": [
@@ -6968,7 +7042,8 @@
                   "changed",
                   "ms",
                   "input_tokens",
-                  "output_tokens"
+                  "output_tokens",
+                  "failed"
                 ]
               },
               "trials": {
@@ -7133,6 +7208,10 @@
                         "null"
                       ]
                     },
+                    "failed": {
+                      "description": "没有答成；原因清理或删除后仍然知道",
+                      "type": "boolean"
+                    },
                     "error": {
                       "type": [
                         "string",
@@ -7145,6 +7224,42 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "adopt": {
+                      "description": "能让这个用途以后就用它；没有答成、格式不对、内容删除了的不能",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "current": {
+                          "description": "现在用的就是一样的",
+                          "type": "boolean"
+                        },
+                        "saves": {
+                          "description": "没有一样的模型配置，会另存一套",
+                          "type": "boolean"
+                        },
+                        "to": {
+                          "description": "会发给哪个模型服务：名称（地址）",
+                          "type": "string"
+                        },
+                        "leaves_local": {
+                          "description": "现在内容只留在本机或本地网络，换了会发到云端",
+                          "type": "boolean"
+                        },
+                        "digest": {
+                          "description": "标识看到的这份，换的时候要带上",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "current",
+                        "saves",
+                        "to",
+                        "leaves_local",
+                        "digest"
+                      ]
                     }
                   },
                   "required": [
@@ -7153,7 +7268,8 @@
                     "changed",
                     "ms",
                     "input_tokens",
-                    "output_tokens"
+                    "output_tokens",
+                    "failed"
                   ]
                 }
               }
@@ -7341,6 +7457,10 @@
                   "null"
                 ]
               },
+              "failed": {
+                "description": "没有答成；原因清理或删除后仍然知道",
+                "type": "boolean"
+              },
               "error": {
                 "type": [
                   "string",
@@ -7353,6 +7473,42 @@
                   "string",
                   "null"
                 ]
+              },
+              "adopt": {
+                "description": "能让这个用途以后就用它；没有答成、格式不对、内容删除了的不能",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "current": {
+                    "description": "现在用的就是一样的",
+                    "type": "boolean"
+                  },
+                  "saves": {
+                    "description": "没有一样的模型配置，会另存一套",
+                    "type": "boolean"
+                  },
+                  "to": {
+                    "description": "会发给哪个模型服务：名称（地址）",
+                    "type": "string"
+                  },
+                  "leaves_local": {
+                    "description": "现在内容只留在本机或本地网络，换了会发到云端",
+                    "type": "boolean"
+                  },
+                  "digest": {
+                    "description": "标识看到的这份，换的时候要带上",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "current",
+                  "saves",
+                  "to",
+                  "leaves_local",
+                  "digest"
+                ]
               }
             },
             "required": [
@@ -7361,7 +7517,8 @@
               "changed",
               "ms",
               "input_tokens",
-              "output_tokens"
+              "output_tokens",
+              "failed"
             ]
           }
         },

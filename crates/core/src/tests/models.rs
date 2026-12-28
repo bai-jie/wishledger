@@ -24,6 +24,9 @@ pub struct Fake {
     pub got: Arc<Mutex<Vec<Got>>>,
     /// 每次回答前等多少毫秒
     pub delay: Arc<AtomicI64>,
+    /// 给出模型列表前等多少毫秒；给不给
+    pub list_delay: Arc<AtomicI64>,
+    pub no_list: Arc<AtomicBool>,
 }
 
 impl Fake {
@@ -34,11 +37,15 @@ impl Fake {
             answers: Arc::default(),
             got: Arc::default(),
             delay: Arc::default(),
+            list_delay: Arc::default(),
+            no_list: Arc::default(),
         };
         let (answers, got, delay) = (s.answers.clone(), s.got.clone(), s.delay.clone());
+        let (list_delay, no_list) = (s.list_delay.clone(), s.no_list.clone());
         std::thread::spawn(move || {
             for c in l.incoming() {
                 let (answers, got, delay) = (answers.clone(), got.clone(), delay.clone());
+                let (list_delay, no_list) = (list_delay.clone(), no_list.clone());
                 std::thread::spawn(move || {
                     let mut c = c.unwrap();
                     let mut all = vec![];
@@ -66,7 +73,12 @@ impl Fake {
                         body,
                     });
                     let (status, answer) = if path.ends_with("/models") {
-                        (200, models())
+                        let ms = list_delay.load(Ordering::SeqCst) as u64;
+                        std::thread::sleep(Duration::from_millis(ms));
+                        match no_list.load(Ordering::SeqCst) {
+                            true => (500, json!({"error": {"message": "没有列表"}})),
+                            false => (200, models()),
+                        }
                     } else {
                         std::thread::sleep(Duration::from_millis(
                             delay.load(Ordering::SeqCst) as u64
@@ -992,4 +1004,54 @@ fn changing_the_unit_must_be_explicit() {
     let m = e.fail(change("积分")).message;
     assert!(m.contains("重新填每天的上限"), "{m}");
     assert_eq!(info(&e).services[0].service, s.service);
+}
+
+/// 同时问很多次，也不会一起越过每天的次数和花费上限。
+#[test]
+fn asking_at_once_stays_within_the_limits() {
+    let ask = |f: &Fake, e: &Env, c: &str, n: usize| {
+        f.delay.store(400, Ordering::SeqCst);
+        std::thread::scope(|s| {
+            let all: Vec<_> = (0..n)
+                .map(|_| {
+                    s.spawn(|| {
+                        let config = c.to_string();
+                        e.sys().execute(Command::TryModel { config }).is_ok()
+                    })
+                })
+                .collect();
+            all.into_iter()
+                .filter_map(|t| t.join().unwrap().then_some(()))
+                .count()
+        })
+    };
+    let limit = |f: &Fake, e: &Env, calls: u32, cost: f64| {
+        let old = info(e).services.remove(0);
+        let mut s = old.service;
+        (s.daily_calls, s.daily_cost) = (calls, cost);
+        save_service(e, Some(&old.id), s, None);
+        (0..8).for_each(|_| f.says("好"));
+    };
+    let (f, e) = (Fake::new(), Env::new());
+    let c = f.add(&e);
+    limit(&f, &e, 3, 1.0);
+    assert_eq!(ask(&f, &e, &c, 8), 3);
+    assert_eq!(f.asked().len(), 3);
+    assert_eq!(info(&e).services[0].usage.calls, 3);
+
+    // 花费：有过一次，知道平时花 0.01；还能花约 0.03
+    let (f, e) = (Fake::new(), Env::new());
+    let c = f.add(&e);
+    f.says("好");
+    assert_eq!(ask(&f, &e, &c, 1), 1);
+    limit(&f, &e, 1000, 0.035);
+    assert_eq!(ask(&f, &e, &c, 8), 3);
+    assert_eq!(f.asked().len(), 4);
+    // 没有花费记录，但填了单价：按单价估算
+    let (f, e) = (Fake::new(), Env::new());
+    let c = f.add(&e);
+    let service = info(&e).services[0].id.clone();
+    e.run(set_price(&service, "fast", Some((1.0, 20.0))));
+    limit(&f, &e, 1000, 0.03);
+    assert_eq!(ask(&f, &e, &c, 8), 2);
 }

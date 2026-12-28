@@ -199,6 +199,14 @@ pub enum Command {
         /// 临时换掉那套配置的参数，不存下来
         #[serde(default)]
         params: Option<ModelParams>,
+        /// 看到的那份配置和模型服务（`TrialChoice` 里的），改过就不发
+        digest: String,
+    },
+    /// 那个用途以后就用试过的这一套；已有一样的配置就用它，没有就另存一套
+    UseTrial {
+        trial: i64,
+        /// 看到的那份（`Trial::adopt` 里的），改过就不换
+        digest: String,
     },
     /// 不再等这个请求正在进行的试问
     CancelTrials {
@@ -381,6 +389,7 @@ impl Command {
                 | SetModelUse { .. }
                 | TryModel { .. }
                 | RunTrial { .. }
+                | UseTrial { .. }
                 | RemoveSecret { .. }
                 | Answer { .. }
                 | SetLlmConfig { .. }

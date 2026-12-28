@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 use ureq::{Agent, config::Config, http::Response};
 
@@ -17,7 +17,7 @@ use crate::{
     bounds::{MAX_DEPTH, check_text},
     capability::check_schema,
     core::{Core, ModelList},
-    models::{Cost, DAY, ListedModel, ModelConfig, ModelService, Price, sane_cost},
+    models::{Cost, DAY, ListedModel, ModelConfig, ModelService, Price, sane_cost, usage_of},
     secrets::SecretValue,
     text::clip,
     types::{ErrorCode, RequestError, RequestResult},
@@ -86,6 +86,10 @@ const MAX_LISTED: usize = 3000;
 const LIST_TIME: Duration = Duration::from_secs(15);
 /// 模型列表记住多久
 const LIST_AGE: i64 = 3_600_000;
+/// 没有取到的，这么久以内不再为核对参数去取
+const LIST_FAILED_AGE: i64 = 60_000;
+/// 还不知道会答多长时，按这么多词元估算进行中的花费
+const EXPECTED_OUTPUT: u64 = 1000;
 
 struct Endpoint {
     base: String,
@@ -336,20 +340,44 @@ fn first_body(c: &ModelConfig, q: &Question) -> Value {
     body
 }
 
+/// 粗略估计词元数：汉字约一字一个，其余约四字节一个。
+fn guess(text: &str) -> u64 {
+    let wide = text.chars().filter(|c| c.len_utf8() > 2).count();
+    let rest: usize = (text.chars().map(char::len_utf8).filter(|n| *n <= 2)).sum();
+    (wide + rest.div_ceil(4)) as u64
+}
+
+/// 问一遍大约发出去多少词元；格式不对时再问的不算。
+pub(crate) fn expected_input(c: &ModelConfig, q: &Question) -> u64 {
+    let body = first_body(c, q);
+    let messages = body["messages"].as_array().into_iter().flatten();
+    messages
+        .filter_map(|m| m["content"].as_str())
+        .map(guess)
+        .sum()
+}
+
+/// 提问的线程告诉等着的一方的事。
+enum Step {
+    /// 准备发一遍，等对方同意
+    Send,
+    Done(RequestResult<Answered>),
+}
+
 /// 问到有合格的回答为止：不支持指定格式就去掉再问，格式不对就让它改一次。
 /// 花掉的随时记进 `spent`，出错或不再等的时候也看得到。
+/// 每次发出去之前都先问 `go`：已经取消的不能再发一遍。
 fn converse(
     e: &Endpoint,
     c: &ModelConfig,
     pricing: &Pricing,
     q: &Question,
     spent: &Mutex<Spent>,
+    go: &dyn Fn() -> bool,
 ) -> RequestResult<Answered> {
     let until = Instant::now() + q.timeout;
     let mut body = first_body(c, q);
-    // 对方明说拒绝的不花钱
     let add = |c| spent.lock().unwrap().add(c);
-    add(pricing.cost(Some(0.0), 0, 0));
     let (mut input, mut output) = (0u64, 0u64);
     let validator = (q.schema.map(jsonschema::validator_for).transpose())
         .map_err(|_| fail(ErrorCode::InvalidArgs, "schema 不是有效的 JSON Schema"))?;
@@ -359,6 +387,9 @@ fn converse(
         if left.is_zero() {
             let m = format!("模型服务超过 {} 秒没有答完", q.timeout.as_secs());
             return Err(fail(ErrorCode::Timeout, m));
+        }
+        if !go() {
+            return Err(fail(ErrorCode::Denied, "已经取消"));
         }
         let sent = e.send("/chat/completions", Some(&body), left);
         // 对方可能已经算了钱
@@ -425,22 +456,71 @@ impl Core {
         })
     }
 
-    /// 24 小时内用得太多：不再请求的原因。
-    fn spent_too_much(&self, id: &str, s: &ModelService) -> RequestResult<()> {
-        let u = self
-            .model_usage("service", id)
-            .map_err(RequestError::failed)?;
-        // 改过单位的话，以前按别的单位花的不算
-        let spent = (u.costs.iter().find(|c| c.unit == s.unit)).map_or(0.0, |c| c.amount);
-        let m = if spent >= s.daily_cost {
-            format!("24 小时内已经花了约 {spent:.2} {}，到了上限", s.unit)
-        } else if u.calls >= s.daily_calls {
-            format!("24 小时内已经请求了 {} 次，到了上限", u.calls)
-        } else {
-            return Ok(());
-        };
-        let m = format!("模型服务“{}”{m}；可以在模型服务的设置里调高", s.title);
-        Err(fail(ErrorCode::LimitExceeded, m))
+    /// 登记一次提问，占掉一次次数；24 小时内用得太多就不登记，返回原因。
+    /// 检查和登记在一个事务里，同时问几次也不会一起越过上限。花费要问完才知道，
+    /// 进行中的按估算的算：和这个模型平时一次花的、按单价算的相比，取大的。
+    fn start_call(
+        &self,
+        id: &str,
+        c: &ModelConfig,
+        q: &Question,
+        s: &ModelService,
+        pricing: &Pricing,
+    ) -> RequestResult<i64> {
+        let by_price = pricing.cost(None, expected_input(c, q), EXPECTED_OUTPUT);
+        let by_price = by_price.map_or(0.0, |c| c.amount);
+        let now = self.now();
+        let r = self.store.tx(|tx| {
+            tx.execute("DELETE FROM model_calls WHERE time < ?1", [now - 90 * DAY])?;
+            let u = usage_of(tx, "service", &c.service, now - DAY)?;
+            let running: f64 = tx.query_row(
+                "SELECT COALESCE(SUM(expected), 0) FROM model_calls
+                 WHERE running AND service = ?1 AND unit = ?2",
+                [&c.service, &s.unit],
+                |r| r.get(0),
+            )?;
+            // 改过单位的话，以前按别的单位花的不算
+            let known = (u.costs.iter().find(|c| c.unit == s.unit)).map_or(0.0, |c| c.amount);
+            let spent = known + running;
+            let m = if spent >= s.daily_cost {
+                let also = if running > 0.0 { "（含正在问的估算）" } else { "" };
+                format!("24 小时内已经花了约 {spent:.2} {}{also}，到了上限", s.unit)
+            } else if u.calls >= s.daily_calls {
+                format!("24 小时内已经请求了 {} 次，到了上限", u.calls)
+            } else {
+                let usual: Option<f64> = tx
+                    .query_row(
+                        "SELECT AVG(cost) FROM model_calls WHERE service = ?1 AND model = ?2
+                         AND unit = ?3 AND NOT running AND NOT failed",
+                        [&c.service, &c.model, &s.unit],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .flatten();
+                tx.execute(
+                    "INSERT INTO model_calls(time, use, service, config, model, input, output, unit, estimated, partial, ms, failed, running, expected)
+                     VALUES(?1, ?2, ?3, ?4, ?5, 0, 0, ?6, 0, 0, 0, 0, 1, ?7)",
+                    params![now, q.what, c.service, id, c.model, s.unit, usual.unwrap_or(0.0).max(by_price)],
+                )?;
+                return Ok(Ok(tx.last_insert_rowid()));
+            };
+            Ok(Err(m))
+        });
+        r.map_err(RequestError::failed)?.map_err(|m| {
+            let m = format!("模型服务“{}”{m}；可以在模型服务的设置里调高", s.title);
+            fail(ErrorCode::LimitExceeded, m)
+        })
+    }
+
+    /// 上次退出时还在问的：不知道花了多少，也不再算在进行中。
+    pub(crate) fn settle_calls(&self) -> rusqlite::Result<()> {
+        self.store.tx(|tx| {
+            tx.execute(
+                "UPDATE model_calls SET running = 0, failed = 1 WHERE running",
+                [],
+            )
+        })?;
+        Ok(())
     }
 
     /// 问模型并记下花费。`id`：模型配置的编号。`cancelled` 返回原因时不再等。
@@ -455,14 +535,17 @@ impl Core {
             .model_service(&c.service)
             .map_err(RequestError::failed)?
             .ok_or(fail(ErrorCode::Unavailable, "模型配置里的模型服务不在了"))?;
-        self.spent_too_much(&c.service, &service)?;
         let endpoint = self.endpoint(&service)?;
         let pricing = Pricing::new(&service, &c.model);
+        let call = self.start_call(id, c, q, &service, &pricing)?;
         let start = Instant::now();
         // 停用、取消时马上返回；请求留在那个线程里自己结束
-        let (sender, done) = mpsc::channel();
+        let (sender, steps) = mpsc::channel();
+        let (allow, allowed) = mpsc::channel();
         let config = c.clone();
         let spent = Arc::new(Mutex::new(Spent::default()));
+        // 对方明说拒绝的不花钱
+        spent.lock().unwrap().add(pricing.cost(Some(0.0), 0, 0));
         let theirs = spent.clone();
         let own = (
             q.what.to_string(),
@@ -482,20 +565,34 @@ impl Core {
                 fix,
                 timeout,
             };
-            let _ = sender.send(converse(&endpoint, &config, &pricing, &q, &theirs));
+            let go = || sender.send(Step::Send).is_ok() && allowed.recv().is_ok();
+            let r = converse(&endpoint, &config, &pricing, &q, &theirs, &go);
+            let _ = sender.send(Step::Done(r));
         });
+        let mut sent = false;
         let result = loop {
-            match done.recv_timeout(Duration::from_millis(50)) {
-                Ok(r) => break r,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
+            match steps.recv_timeout(Duration::from_millis(50)) {
+                Ok(Step::Done(r)) => break r,
+                Ok(Step::Send) => {
                     if let Some(why) = cancelled() {
-                        spent.lock().unwrap().add(None);
                         break Err(fail(ErrorCode::Denied, why));
                     }
+                    sent = true;
+                    let _ = allow.send(());
                 }
-                Err(_) => {
-                    spent.lock().unwrap().add(None);
-                    break Err(RequestError::failed("请求模型时出错"));
+                Err(e) => {
+                    let why = match e {
+                        mpsc::RecvTimeoutError::Timeout => match cancelled() {
+                            Some(why) => fail(ErrorCode::Denied, why),
+                            None => continue,
+                        },
+                        _ => RequestError::failed("请求模型时出错"),
+                    };
+                    // 发出去的那遍还没有答完，不知道花了多少
+                    if sent {
+                        spent.lock().unwrap().add(None);
+                    }
+                    break Err(why);
                 }
             }
         };
@@ -507,23 +604,18 @@ impl Core {
         };
         self.store
             .tx(|tx| {
+                if !sent {
+                    return tx.execute("DELETE FROM model_calls WHERE rowid = ?1", [call]);
+                }
                 tx.execute(
-                    "DELETE FROM model_calls WHERE time < ?1",
-                    [now - 90 * DAY],
-                )?;
-                tx.execute(
-                    "INSERT INTO model_calls(time, use, service, config, model, input, output, cost, unit, estimated, partial, ms, failed)
-                     VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                    "UPDATE model_calls SET running = 0, time = ?2, input = ?3, output = ?4, cost = ?5,
+                       estimated = ?6, partial = ?7, ms = ?8, failed = ?9 WHERE rowid = ?1",
                     params![
+                        call,
                         now,
-                        q.what,
-                        c.service,
-                        id,
-                        c.model,
                         i64::try_from(input).unwrap_or(i64::MAX),
                         i64::try_from(output).unwrap_or(i64::MAX),
                         cost.as_ref().map(|c| c.amount),
-                        service.unit,
                         cost.as_ref().is_some_and(|c| c.estimated),
                         cost.as_ref().is_some_and(|c| c.partial),
                         start.elapsed().as_millis() as i64,
@@ -545,31 +637,69 @@ impl Core {
 
     /// 模型服务有哪些模型；记住一小时。
     pub fn list_models(&self, id: &str) -> RequestResult<ModelList> {
+        self.models_of(id, false, &|| None)
+    }
+
+    /// 为了核对参数取模型列表：刚刚没取到的不再去取；`cancelled` 返回原因时不再等。
+    pub(crate) fn models_to_check(
+        &self,
+        id: &str,
+        cancelled: &dyn Fn() -> Option<String>,
+    ) -> RequestResult<ModelList> {
+        self.models_of(id, true, cancelled)
+    }
+
+    fn models_of(
+        &self,
+        id: &str,
+        remember_failure: bool,
+        cancelled: &dyn Fn() -> Option<String>,
+    ) -> RequestResult<ModelList> {
         let now = self.now();
-        if let Some((time, list)) = self.model_lists.lock().unwrap().get(id)
-            && now - time < LIST_AGE
-        {
-            return Ok(list.clone());
+        match self.model_lists.lock().unwrap().get(id) {
+            Some((time, Ok(list))) if now - time < LIST_AGE => return Ok(list.clone()),
+            Some((time, Err(e))) if remember_failure && now - time < LIST_FAILED_AGE => {
+                return Err(e.clone());
+            }
+            _ => {}
         }
         let s = self
             .model_service(id)
             .map_err(RequestError::failed)?
             .ok_or(fail(ErrorCode::NotFound, "没有这个模型服务"))?;
-        let (status, body) = self.endpoint(&s)?.send("/models", None, LIST_TIME)?;
-        if !(200..300).contains(&status) {
-            return Err(refused(status, &body));
-        }
-        let v: Value = serde_json::from_str(&body)
-            .map_err(|_| RequestError::failed("看不懂模型服务给的模型列表"))?;
-        let list = v["data"]
-            .as_array()
-            .ok_or(RequestError::failed("看不懂模型服务给的模型列表"))?;
-        let list: Vec<_> = list.iter().take(MAX_LISTED).filter_map(listed).collect();
-        let list = Arc::new(list);
+        let endpoint = self.endpoint(&s)?;
+        let (sender, done) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(fetch_models(&endpoint));
+        });
+        let r = loop {
+            match done.recv_timeout(Duration::from_millis(50)) {
+                Ok(r) => break r,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(why) = cancelled() {
+                        return Err(fail(ErrorCode::Denied, why));
+                    }
+                }
+                Err(_) => break Err(RequestError::failed("取模型列表时出错")),
+            }
+        };
         let mut all = self.model_lists.lock().unwrap();
-        all.insert(id.into(), (now, list.clone()));
-        Ok(list)
+        all.insert(id.into(), (now, r.clone()));
+        r
     }
+}
+
+fn fetch_models(e: &Endpoint) -> RequestResult<ModelList> {
+    let (status, body) = e.send("/models", None, LIST_TIME)?;
+    if !(200..300).contains(&status) {
+        return Err(refused(status, &body));
+    }
+    let bad = || RequestError::failed("看不懂模型服务给的模型列表");
+    let v: Value = serde_json::from_str(&body).map_err(|_| bad())?;
+    let list = v["data"].as_array().ok_or_else(bad)?;
+    Ok(Arc::new(
+        list.iter().take(MAX_LISTED).filter_map(listed).collect(),
+    ))
 }
 
 fn listed(v: &Value) -> Option<ListedModel> {

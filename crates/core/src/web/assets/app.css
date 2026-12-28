@@ -246,6 +246,7 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .trial-choice > :is(p, details) { grid-column: 1 / -1; }
 .answers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; align-items: start; }
 .answer { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.answer:focus { outline-offset: 0; }
 .answer h4 { margin: 0; font-size: 14px; }
 .trial-form > :empty { display: none; }
 .says { border-left: 3px solid var(--accent); padding-left: 12px; }

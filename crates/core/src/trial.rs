@@ -4,24 +4,27 @@
 //! 多记一条 `trial`。输入只从账本里来：没有记录、清理了或删除了就不能试问，不另外凑一份。
 
 use std::{
+    collections::BTreeMap,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
+use rusqlite::Transaction;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::{
     capability::{LLM, LlmAskArgs, LlmAskReply, parse, to_value},
     command::{CommandError, CommandErrorCode, CommandResult},
     core::Core,
-    ledger::{ERASED, NewRecord, Record, RecordType, append, has_field},
-    model_call::{BAD_FORMAT, Question},
-    models::{Cost, ModelConfig, ModelParams, sane_cost},
+    ledger::{DbResult, ERASED, NewRecord, Record, RecordType, append, has_field},
+    model_call::{BAD_FORMAT, Question, expected_input},
+    models::{Cost, ModelConfig, ModelParams, ModelService, sane_cost},
     text::clip,
 };
 
@@ -58,9 +61,28 @@ pub struct Trial {
     /// 回答符不符合要求的格式；没有要求格式、没有答成时为空
     pub format: Option<bool>,
     pub text: Option<String>,
+    /// 没有答成；原因清理或删除后仍然知道
+    pub failed: bool,
     pub error: Option<String>,
     /// 为什么看不到回答：清理了、删除了
     pub missing: Option<String>,
+    /// 能让这个用途以后就用它；没有答成、格式不对、内容删除了的不能
+    pub adopt: Option<Adopt>,
+}
+
+/// 让一个用途改用试过的一套会怎样。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Adopt {
+    /// 现在用的就是一样的
+    pub current: bool,
+    /// 没有一样的模型配置，会另存一套
+    pub saves: bool,
+    /// 会发给哪个模型服务：名称（地址）
+    pub to: String,
+    /// 现在内容只留在本机或本地网络，换了会发到云端
+    pub leaves_local: bool,
+    /// 标识看到的这份，换的时候要带上
+    pub digest: String,
 }
 
 /// 用一套配置再问，大约要花多少；没有单价时没有花费。
@@ -68,6 +90,8 @@ pub struct Trial {
 pub struct TrialChoice {
     pub config: String,
     pub cost: Option<Cost>,
+    /// 标识看到的这份配置和模型服务，发送时要带上
+    pub digest: String,
 }
 
 /// 试问之前要让用户看到的，和已经有的回答。
@@ -83,7 +107,7 @@ pub struct TrialInfo {
     pub problem: Option<String>,
     /// 打开这个应用的记录开关、等它再运行一次，就能试问
     pub turn_on: bool,
-    /// 会发出去大约多少词元
+    /// 问一遍会发出去大约多少词元
     pub tokens: u64,
     pub choices: Vec<TrialChoice>,
     pub original: Trial,
@@ -101,15 +125,89 @@ fn error(code: CommandErrorCode, m: impl Into<String>) -> CommandError {
     CommandError::new(code, m)
 }
 
-/// 粗略估计词元数：汉字约一字一个，其余约四字节一个。只在原来的回答没有报告时用。
-fn guess(text: &str) -> u64 {
-    let wide = text.chars().filter(|c| c.len_utf8() > 2).count();
-    (wide
-        + text
-            .chars()
-            .filter(|c| c.len_utf8() <= 2)
-            .count()
-            .div_ceil(4)) as u64
+/// 用户看到的内容的标识。
+fn digest(v: Value) -> String {
+    let hash = Sha256::digest(v.to_string().as_bytes());
+    hash.iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+/// 发给谁：换了地址就不是同一个了。
+fn identity(id: &str, s: Option<&ModelService>) -> Value {
+    json!([id, s.map(|s| (&s.title, &s.base_url))])
+}
+
+fn choice_digest(id: &str, c: &ModelConfig, s: &ModelService) -> String {
+    digest(json!([
+        id,
+        c,
+        identity(&c.service, Some(s)),
+        s.unit,
+        s.prices.get(&c.model)
+    ]))
+}
+
+/// 名称之外都一样。
+fn same(a: &ModelConfig, b: &ModelConfig) -> bool {
+    (&a.service, &a.model, &a.params) == (&b.service, &b.model, &b.params)
+}
+
+fn question<'a>(what: &'a str, a: &'a LlmAskArgs, timeout: Duration) -> Question<'a> {
+    Question {
+        what,
+        instructions: &a.instructions,
+        content: a.content.as_deref(),
+        untrusted: true,
+        schema: a.schema.as_ref(),
+        // 和应用问的时候一样：格式不对会让它改一次
+        fix: true,
+        timeout,
+    }
+}
+
+/// 一个用途现在用的，和有哪些可以用；用来算换过去会怎样。
+struct Uses {
+    /// `app:应用/用途`；应用已经没有这个用途时为空
+    key: Option<String>,
+    title: String,
+    config: Option<String>,
+    configs: BTreeMap<String, ModelConfig>,
+    services: BTreeMap<String, ModelService>,
+}
+
+impl Uses {
+    fn adopt(&self, t: &Trial) -> Option<Adopt> {
+        self.key.as_ref()?;
+        let with = t.with.as_ref()?;
+        if t.failed || t.format == Some(false) {
+            return None;
+        }
+        let service = self.services.get(&with.service)?;
+        let now = (self.config.as_ref()).and_then(|id| Some((id, self.configs.get(id)?)));
+        let from = now.and_then(|(_, c)| self.services.get(&c.service));
+        let target = self.same(t.config.as_deref(), with);
+        Some(Adopt {
+            current: now.is_some_and(|(_, c)| same(c, with)),
+            saves: target.is_none(),
+            to: format!("{}（{}）", service.title, service.base_url),
+            leaves_local: from.is_some_and(ModelService::is_local) && !service.is_local(),
+            digest: digest(json!([
+                self.key,
+                now,
+                now.map(|(_, c)| identity(&c.service, from)),
+                with,
+                target,
+                identity(&with.service, Some(service)),
+            ])),
+        })
+    }
+
+    /// 和试过的一样的那套配置，先看当时用的那套。
+    fn same(&self, id: Option<&str>, with: &ModelConfig) -> Option<String> {
+        let first = id.and_then(|id| self.configs.get_key_value(id));
+        (first.into_iter().chain(&self.configs))
+            .find(|(_, c)| same(c, with))
+            .map(|(id, _)| id.clone())
+    }
 }
 
 /// 一次请求，和它现在能不能试问。
@@ -145,16 +243,19 @@ impl Core {
             cost: None,
             format: None,
             text: None,
+            failed: false,
             error: None,
             missing: request.erased().then(|| ERASED.into()),
+            adopt: None,
         };
-        let mut denied = false;
+        // 记下“开始”才会发给模型：被拒绝的、参数不对的都没有
+        let sent = steps.iter().any(|s| s.kind == RecordType::Start);
         if let Some(r) = reply {
             // 送审批的时间不算
             let from = (steps.iter()).rfind(|s| s.id < r.id && s.kind == RecordType::Start);
             original.ms = from.map_or(0, |s| (r.time - s.time).max(0) as u64);
             let b = &r.body["reply"];
-            denied = b["error"]["code"] == "denied";
+            original.failed = !b["error"].is_null();
             // 必须留下的几项在记录里，正文可能已经清理了
             let ok = &b["ok"];
             original.model = ok["model"].as_str().map(Into::into);
@@ -197,8 +298,8 @@ impl Core {
             Err("这个请求的参数不合格，没有发给模型".into())
         } else if reply.is_none() {
             Err("这次提问还没有结束，或中途断了，不能试问".into())
-        } else if denied {
-            Err("这个请求被拒绝了，内容没有发给模型，不能用它试问".into())
+        } else if !sent {
+            Err("这个请求被拒绝了或不合格，内容没有发给模型，不能用它试问".into())
         } else if !recorded {
             Err(format!(
                 "那时没有记录发给模型的内容，没有同样的输入可以再问。{next}"
@@ -214,7 +315,7 @@ impl Core {
         let gone =
             request.erased() || !recorded || request.refs.keys().any(|k| k.starts_with("/args"));
         Ok(Asked {
-            turn_on: args.is_err() && reply.is_some() && !denied && gone && !on,
+            turn_on: args.is_err() && reply.is_some() && sent && gone && !on,
             request,
             args,
             original,
@@ -224,22 +325,27 @@ impl Core {
     pub fn trial_info(&self, id: i64) -> CommandResult<TrialInfo> {
         let a = self.asked_request(id)?;
         let o = &a.original;
-        let tokens = match (&a.args, o.input_tokens) {
-            (Ok(x), 0) => {
-                let schema = x.schema.as_ref().map(Value::to_string);
-                guess(&x.instructions)
-                    + guess(x.content.as_deref().unwrap_or_default())
-                    + guess(schema.as_deref().unwrap_or_default())
+        // 格式不对时会问两遍，报告的是两遍的和，所以按要发的内容估计
+        let tokens = match &a.args {
+            Ok(x) => {
+                let any = ModelConfig {
+                    title: String::new(),
+                    service: String::new(),
+                    model: String::new(),
+                    params: ModelParams::default(),
+                };
+                expected_input(&any, &question("", x, Duration::ZERO))
             }
-            (_, n) => n,
+            Err(_) => 0,
         };
         let mut choices = vec![];
         if a.args.is_ok() {
             let services = self.model_services()?;
             for (config, c) in self.model_configs()? {
-                let service = services.get(&c.service);
-                let cost = service.and_then(|s| {
-                    let p = s.prices.get(&c.model)?;
+                let Some(s) = services.get(&c.service) else {
+                    continue;
+                };
+                let cost = s.prices.get(&c.model).and_then(|p| {
                     Some(Cost {
                         amount: sane_cost(p.of(tokens, o.output_tokens))?,
                         unit: s.unit.clone(),
@@ -248,7 +354,12 @@ impl Core {
                         partial: o.output_tokens == 0,
                     })
                 });
-                choices.push(TrialChoice { config, cost });
+                let digest = choice_digest(&config, &c, s);
+                choices.push(TrialChoice {
+                    config,
+                    cost,
+                    digest,
+                });
             }
         }
         let mut trials = self.store.records(
@@ -256,6 +367,7 @@ impl Core {
             [id, MAX_SHOWN as i64],
         )?;
         trials.reverse();
+        let uses = self.uses_of(&a.request)?;
         Ok(TrialInfo {
             request: id,
             run: a.request.run_id.unwrap_or_default(),
@@ -264,13 +376,28 @@ impl Core {
             turn_on: a.turn_on,
             tokens,
             choices,
-            trials: trials.iter().map(|r| self.read_trial(r)).collect(),
+            trials: trials.iter().map(|r| self.read_trial(r, &uses)).collect(),
             problem: a.args.err(),
             original: a.original,
         })
     }
 
-    fn read_trial(&self, r: &Record) -> Trial {
+    /// 那次提问的用途现在用哪套。
+    fn uses_of(&self, request: &Record) -> CommandResult<Uses> {
+        let b = &request.body;
+        let key = (b["app_id"].as_str().zip(b["args"]["use"].as_str()))
+            .map(|(app, what)| format!("app:{app}/{what}"));
+        let x = (self.models_info()?.uses.into_iter()).find(|x| Some(&x.key) == key.as_ref());
+        Ok(Uses {
+            key: x.as_ref().map(|x| x.key.clone()),
+            title: x.as_ref().map_or(String::new(), |x| x.title.clone()),
+            config: x.and_then(|x| x.config),
+            configs: self.model_configs()?,
+            services: self.model_services()?,
+        })
+    }
+
+    fn read_trial(&self, r: &Record, uses: &Uses) -> Trial {
         let b = &r.body;
         let text = |at: &str| b[at].as_str().map(str::to_string);
         let mut missing = r.erased().then(|| ERASED.to_string());
@@ -282,7 +409,7 @@ impl Core {
             }
         };
         let (answer, error) = (get("/text"), get("/error/message"));
-        Trial {
+        let mut t = Trial {
             id: r.id,
             time: r.time,
             config: text("config"),
@@ -296,9 +423,13 @@ impl Core {
             cost: serde_json::from_value(b["cost"].clone()).ok(),
             format: b["format"].as_bool(),
             text: answer,
+            failed: !b["error"].is_null(),
             error,
             missing,
-        }
+            adopt: None,
+        };
+        t.adopt = uses.adopt(&t);
+        t
     }
 
     /// 用一套配置再问一次，等到答完。没有答成也是一个结果，写在 `error` 里。
@@ -308,7 +439,20 @@ impl Core {
         request: i64,
         id: &str,
         params: Option<ModelParams>,
+        digest: &str,
     ) -> CommandResult<Trial> {
+        // 先登记：从这时起取消都有效，包括取模型列表的时候
+        let running = Trying::start(self, request)?;
+        let stopped = || {
+            if running.cancelled.load(Ordering::Relaxed) {
+                return Some("你取消了这次试问".into());
+            }
+            match self.can_keep(request) {
+                Ok(true) => self.closing_reason(),
+                Ok(false) => Some("那次提问的内容已经删除".into()),
+                Err(e) => Some(e.to_string()),
+            }
+        };
         let asked = self.asked_request(request)?;
         let args = (asked.args).map_err(|e| error(CommandErrorCode::NotReady, e))?;
         let mut config = (self.model_configs()?.remove(id))
@@ -317,32 +461,22 @@ impl Core {
             CommandErrorCode::NotFound,
             "模型配置里的模型服务不在了",
         ))?;
+        if choice_digest(id, &config, &service) != digest {
+            return Err(error(
+                CommandErrorCode::Stale,
+                "这套模型配置或模型服务刚才改过，没有发出去，请重新看过再发",
+            ));
+        }
         let changed = params.as_ref().is_some_and(|p| *p != config.params);
         if let Some(p) = params {
             config.params = p;
-            self.check_params(&config)?;
+            Self::check_params(&config, || self.models_to_check(&config.service, &stopped))?;
         }
-        let running = Trying::start(self, request)?;
         let app = asked.request.body["app_id"].as_str().unwrap_or_default();
         let what = format!("trial:{app}/{}", args.r#use);
-        let question = Question {
-            what: &what,
-            instructions: &args.instructions,
-            content: args.content.as_deref(),
-            untrusted: true,
-            schema: args.schema.as_ref(),
-            // 和应用问的时候一样：格式不对会让它改一次
-            fix: true,
-            timeout: self.limits().model_call_time,
-        };
+        let question = question(&what, &args, self.limits().model_call_time);
         let start = Instant::now();
-        let r = self.ask_model(id, &config, &question, &|| match running
-            .cancelled
-            .load(Ordering::Relaxed)
-        {
-            true => Some("你取消了这次试问".into()),
-            false => self.closing_reason(),
-        });
+        let r = self.ask_model(id, &config, &question, &stopped);
         let mut body = json!({
             "config": id,
             "with": config,
@@ -368,15 +502,9 @@ impl Core {
         }
         let now = self.now();
         let run = asked.request.run_id.unwrap_or_default();
-        let gone = has_field("records", "$.erased");
         let saved = self.store.tx(|tx| {
             // 等的时候那条请求可能被删了：不能再写回内容
-            let kept = tx
-                .prepare_cached(&format!(
-                    "SELECT 1 FROM records WHERE id = ?1 AND NOT {gone}"
-                ))?
-                .exists([request])?;
-            if !kept {
+            if !kept(tx, request)? {
                 return Ok(None);
             }
             let r = NewRecord::new(RecordType::Trial, body)
@@ -393,7 +521,45 @@ impl Core {
             CommandErrorCode::NotReady,
             "等回答的时候，那次提问的内容已经删除，回答没有留下",
         ))?;
-        Ok(self.read_trial(&r))
+        Ok(self.read_trial(&r, &self.uses_of(&asked.request)?))
+    }
+
+    fn can_keep(&self, request: i64) -> DbResult<bool> {
+        self.store.tx(|tx| kept(tx, request))
+    }
+
+    /// 那个用途以后就用试过的这一套。只有答成了、格式也对的能用。
+    pub fn use_trial(&self, id: i64, digest: &str) -> CommandResult<TrialInfo> {
+        // 同时点两次也只存一套
+        let _one = self.adopting.lock().unwrap_or_else(|e| e.into_inner());
+        let r = (self.store.record(id)?)
+            .filter(|r| r.kind == RecordType::Trial)
+            .ok_or(error(CommandErrorCode::NotFound, "没有这次试问"))?;
+        let request = r.request_id.unwrap_or_default();
+        let asked = (self.store.record(request)?)
+            .ok_or(error(CommandErrorCode::NotFound, "没有这个请求"))?;
+        let uses = self.uses_of(&asked)?;
+        let t = self.read_trial(&r, &uses);
+        if t.failed || t.format == Some(false) {
+            let m = "这次试问没有答成，或回答不符合要求的格式，不能换用";
+            return Err(error(CommandErrorCode::NotReady, m));
+        }
+        let (Some(adopt), Some(with), Some(key)) = (&t.adopt, &t.with, &uses.key) else {
+            let m = "不能换用：内容已经删除，或那个用途、模型服务不在了";
+            return Err(error(CommandErrorCode::NotReady, m));
+        };
+        if adopt.digest != digest {
+            let m = "这个用途现在用的，或试过的那套，刚才改过，没有换，请重新看过再换";
+            return Err(error(CommandErrorCode::Stale, m));
+        }
+        if !adopt.current {
+            let config = ModelConfig {
+                title: clip(&format!("{} · {}", with.title, uses.title), 56),
+                ..with.clone()
+            };
+            self.use_tried(key, uses.same(t.config.as_deref(), with), config)?;
+        }
+        self.trial_info(request)
     }
 
     /// 不再等这个请求的试问；已经发出去的，对方可能照样收费。返回停了几个。
@@ -403,6 +569,15 @@ impl Core {
             .filter(|t| !t.cancelled.swap(true, Ordering::Relaxed))
             .count()
     }
+}
+
+/// 那条请求还在，内容也没删。
+fn kept(tx: &Transaction, request: i64) -> DbResult<bool> {
+    let gone = has_field("records", "$.erased");
+    tx.prepare_cached(&format!(
+        "SELECT 1 FROM records WHERE id = ?1 AND NOT {gone}"
+    ))?
+    .exists([request])
 }
 
 /// 登记着一次试问，丢掉时注销。

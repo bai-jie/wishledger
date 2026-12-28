@@ -13,11 +13,12 @@ use serde_json::{Map, Value, json};
 use crate::{
     capability::to_value,
     command::{CommandError, CommandErrorCode, CommandResult},
-    core::{Core, json_column},
+    core::{Core, ModelList, json_column},
     ledger::DbResult,
     llm::{LlmConfig, LlmUse},
     secrets::{SecretValue, site_of},
     text::is_deceptive,
+    types::RequestResult,
 };
 
 /// 审批、许愿的用途名，和都没选时用的。
@@ -681,9 +682,12 @@ impl Core {
     }
 
     /// 参数合不合格；没能按模型列表核对时，返回要告诉用户的话。
-    pub(crate) fn check_params(&self, c: &ModelConfig) -> CommandResult<Option<&'static str>> {
+    pub(crate) fn check_params(
+        c: &ModelConfig,
+        list: impl FnOnce() -> RequestResult<ModelList>,
+    ) -> CommandResult<Option<&'static str>> {
         c.params.check().map_err(invalid)?;
-        Ok(match self.list_models(&c.service) {
+        Ok(match list() {
             Ok(list) => match list.iter().find(|m| m.id == c.model) {
                 Some(m) => {
                     c.params.check_with(m).map_err(invalid)?;
@@ -709,7 +713,7 @@ impl Core {
         if !self.model_services()?.contains_key(&config.service) {
             return Err(not_found("没有这个模型服务"));
         }
-        let notice = self.check_params(&config)?;
+        let notice = Self::check_params(&config, || self.list_models(&config.service))?;
         let all = self.model_configs()?;
         let id = match id {
             Some(id) if all.contains_key(&id) => id,
@@ -722,6 +726,26 @@ impl Core {
             self.put("model_uses", DEFAULT, &id)?;
         }
         Ok((id, notice.map(Into::into)))
+    }
+
+    /// 一个用途改用试过的一套：已有一样的就用那套，没有就另存。返回它的编号。
+    pub(crate) fn use_tried(
+        &self,
+        key: &str,
+        same: Option<String>,
+        config: ModelConfig,
+    ) -> CommandResult<String> {
+        let id = match same {
+            Some(id) => id,
+            None => {
+                let all = self.model_configs()?;
+                let id = new_id(&config.title, &config.model, |id| all.contains_key(id));
+                self.put("model_configs", &id, &config)?;
+                id
+            }
+        };
+        self.set_model_use(key, Some(&id))?;
+        Ok(id)
     }
 
     /// 删除一套配置；还有用途选了它时要写 `replace_with`。
@@ -897,41 +921,45 @@ impl Core {
     /// `by`：`service` 或 `config`。
     pub(crate) fn model_usage(&self, by: &'static str, id: &str) -> DbResult<Usage> {
         let since = self.now() - DAY;
-        self.store.tx(|tx| {
-            let costs = tx
-                .prepare_cached(&format!(
-                    "SELECT unit, SUM(cost), MAX(estimated), MAX(partial) FROM model_calls
-                     WHERE {by} = ?1 AND time > ?2 AND cost IS NOT NULL
-                     GROUP BY unit ORDER BY MAX(time) DESC"
-                ))?
-                .query_map(params![id, since], |r| {
-                    Ok(Cost {
-                        unit: r.get(0)?,
-                        amount: r.get(1)?,
-                        estimated: r.get(2)?,
-                        partial: r.get(3)?,
-                    })
-                })?
-                .collect::<DbResult<_>>()?;
-            tx.query_row(
-                &format!(
-                    "SELECT COUNT(*), COALESCE(SUM(cost IS NULL OR partial), 0), COALESCE(SUM(failed), 0),
-                       COALESCE(AVG(CASE WHEN failed THEN NULL ELSE ms END), 0)
-                     FROM model_calls WHERE {by} = ?1 AND time > ?2"
-                ),
-                params![id, since],
-                |r| {
-                    Ok(Usage {
-                        calls: r.get(0)?,
-                        costs,
-                        unknown_cost: r.get(1)?,
-                        failed: r.get(2)?,
-                        average_ms: r.get::<_, f64>(3)? as u64,
-                    })
-                },
-            )
-        })
+        self.store.tx(|tx| usage_of(tx, by, id, since))
     }
+}
+
+/// 正在问的算次数，花费还不知道。
+pub(crate) fn usage_of(tx: &Transaction, by: &str, id: &str, since: i64) -> DbResult<Usage> {
+    let costs = tx
+        .prepare_cached(&format!(
+            "SELECT unit, SUM(cost), MAX(estimated), MAX(partial) FROM model_calls
+             WHERE {by} = ?1 AND time > ?2 AND cost IS NOT NULL
+             GROUP BY unit ORDER BY MAX(time) DESC"
+        ))?
+        .query_map(params![id, since], |r| {
+            Ok(Cost {
+                unit: r.get(0)?,
+                amount: r.get(1)?,
+                estimated: r.get(2)?,
+                partial: r.get(3)?,
+            })
+        })?
+        .collect::<DbResult<_>>()?;
+    tx.query_row(
+        &format!(
+            "SELECT COUNT(*), COALESCE(SUM(NOT running AND (cost IS NULL OR partial)), 0),
+               COALESCE(SUM(failed), 0),
+               COALESCE(AVG(CASE WHEN failed OR running THEN NULL ELSE ms END), 0)
+             FROM model_calls WHERE {by} = ?1 AND time > ?2"
+        ),
+        params![id, since],
+        |r| {
+            Ok(Usage {
+                calls: r.get(0)?,
+                costs,
+                unknown_cost: r.get(1)?,
+                failed: r.get(2)?,
+                average_ms: r.get::<_, f64>(3)? as u64,
+            })
+        },
+    )
 }
 
 #[cfg(test)]

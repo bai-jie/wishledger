@@ -118,6 +118,9 @@ class Model(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.allowed():
+            # 慢的一套：看别的先到时怎样
+            if q.get("temperature") == 1.5:
+                time.sleep(6)
             text = f"我是 {q['model']}，强度 {q.get('reasoning_effort', '没说')}<b>粗</b>"
             usage = {"prompt_tokens": 100, "completion_tokens": 10}
             # 有的服务不报告花费

@@ -202,7 +202,9 @@ CREATE TABLE IF NOT EXISTS model_calls(
   time INTEGER NOT NULL, use TEXT NOT NULL, service TEXT NOT NULL, config TEXT NOT NULL, model TEXT NOT NULL,
   input INTEGER NOT NULL, output INTEGER NOT NULL, cost REAL, unit TEXT NOT NULL,
   estimated INTEGER NOT NULL, partial INTEGER NOT NULL,
-  ms INTEGER NOT NULL, failed INTEGER NOT NULL);
+  ms INTEGER NOT NULL, failed INTEGER NOT NULL,
+  -- 正在问，和估算它要花多少
+  running INTEGER NOT NULL DEFAULT 0, expected REAL NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS model_calls_time ON model_calls(time);
 CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_workdirs(path TEXT PRIMARY KEY);
@@ -646,11 +648,13 @@ impl Store {
     }
 
     /// 用户手动删除某个时间之前的历史（“只追加”的例外）。
-    /// 跨越这个时间点的运行整个保留。
+    /// 跨越这个时间点的运行整个保留。试问可以在运行结束很久以后，它跟着那次运行走，
+    /// 不影响从哪里分开。
     pub fn delete_history(&self, now: i64, before: i64, parent: i64) -> DbResult<usize> {
         self.tx(|tx| {
             let cut: Option<i64> = tx.query_row(
-                "SELECT MIN(MIN(COALESCE(run_id, id), id)) FROM records WHERE time >= ?1",
+                "SELECT MIN(MIN(COALESCE(run_id, id), id)) FROM records
+                 WHERE time >= ?1 AND type <> 'trial'",
                 [before],
                 |r| r.get(0),
             )?;
@@ -665,8 +669,13 @@ impl Store {
             let plans = waiting_plans(tx, now)?;
             tx.execute("INSERT INTO flags(name) VALUES('deleting_history')", [])?;
             let n = tx.execute(
-                "DELETE FROM records WHERE id < ?1 AND time < ?2",
+                "DELETE FROM records WHERE id < ?1 AND time < ?2 AND type <> 'trial'",
                 params![cut, before],
+            )?;
+            let n = n + tx.execute(
+                "DELETE FROM records WHERE type = 'trial' AND NOT EXISTS(
+                   SELECT 1 FROM records q WHERE q.id = records.request_id)",
+                [],
             )?;
             tx.execute("DELETE FROM flags", [])?;
             tx.execute(

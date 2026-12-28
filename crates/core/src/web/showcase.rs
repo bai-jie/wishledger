@@ -41,7 +41,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "set_model_config" => "model_config",
         "list_models" => "model_list",
         "try_model" => "model_tried",
-        "trial_info" => "trial_info",
+        "trial_info" | "use_trial" => "trial_info",
         "run_trial" => "trial",
         "cancel_trials" => "trials_cancelled",
         "secrets" => "secrets",

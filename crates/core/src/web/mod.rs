@@ -219,6 +219,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | TryModel { .. }
         | TrialInfo { .. }
         | RunTrial { .. }
+        | UseTrial { .. }
         | CancelTrials { .. }
         | Approvals {}
         | Answer { .. }

@@ -681,25 +681,63 @@ async function resources() {
 /** 换个模型试试：同样的输入，两套一起问，看中的一步换上。 */
 async function trying() {
   const first = ".operations li:first-child";
+  const [one, two] = [1, 2].map((n) => `${first} .trial-choice:nth-child(${n})`);
   await click("换个模型试试", first);
   await see("只作比较");
   await page.waitForSelector("select[name=trial-config]");
   await click("再加一套", first);
-  await until("两套", async () => (await page.$$("select[name=trial-config]")).length === 2);
-  await click("临时改参数", `${first} .trial-choice:last-child`, false);
-  await until("思考强度的选择", () => page.$(`${first} .trial-choice:last-child select[name=trial-effort]`));
-  await page.select(`${first} .trial-choice:last-child select[name=trial-effort]`, "none");
+  await until("两套", () => page.$(two));
+  // 键盘连着改选：焦点一直在这个选择框上
+  const pick = `${two} select[name=trial-config]`;
+  const focused = () => page.$eval(pick, (e) => [document.activeElement === e, e.value]);
+  await page.focus(pick);
+  const chosen = (await focused())[1];
+  const keys = (await page.$eval(pick, (e) => e.selectedIndex)) > 0 ? ["ArrowUp", "ArrowDown"] : ["ArrowDown", "ArrowUp"];
+  await page.keyboard.press(keys[0]);
+  let now = await focused();
+  assert.ok(now[0] && now[1] !== chosen, `改选后焦点丢了：${now}`);
+  await page.keyboard.press(keys[1]);
+  now = await focused();
+  assert.deepEqual(now, [true, chosen]);
+
+  await click("临时改参数", two, false);
+  const level = `${two} select[name=trial-effort]`;
+  await until("思考强度的选择", () => page.$(level));
+  await page.select(level, "none");
+  await type(`${two} input[name=trial-temperature]`, "1.5");
   await shot("时间线-换个模型试试", { only: ["", "-手机"] });
+  const state = async () => {
+    const m = JSON.parse(await cli("--json", "models")).data;
+    return [m.uses.find((x) => x.key === "app:asker/sort").config, m.configs.length];
+  };
+  const [before, count] = await state();
+  const answered = (n) => `${first} .answer:nth-child(${n})`;
+  const using = (n) => page.$eval(answered(n), (e) => e.innerText.includes("现在用的"));
   await click("发出去试试", first);
+  // 先到的先换上：还在等的那套不受影响，也不能重复发
+  await click("以后就用它", answered(2));
+  await until("换上了", async () => (await state())[0] !== before);
+  await until("标出来", () => using(2));
+  assert.ok(await page.$(`${answered(3)}[aria-busy=true]`), "还在等的不见了");
+  assert.ok(await (await find("发出去试试", first)).evaluate((e) => e.disabled), "还在等就能再发");
+  assert.equal(await page.$eval(`${two} input[name=trial-temperature]`, (e) => e.value), "1.5");
+  await shot("时间线-边等边换", { only: ["", "-手机"] });
   await see("强度 none");
   await see("都有结果了");
   assert.equal((await page.$$(`${first} .answer`)).length, 3);
   await shot("时间线-比较回答", { only: ["", "-手机", "-深色"] });
-  const use = async () => JSON.parse(await cli("--json", "models")).data.uses.find((x) => x.key === "app:asker/sort").config;
-  const before = await use();
-  await click("以后就用它", `${first} .answer:nth-child(2)`);
-  await until("换上了", async () => (await use()) !== before);
+  // 临时改过参数的：另存一套，换来换去也只存一次
+  for (const [n, configs] of [[3, count + 1], [2, count + 1], [3, count + 1]]) {
+    await click("以后就用它", answered(n));
+    await until("标出来", () => using(n));
+    assert.equal((await state())[1], configs);
+  }
+  assert.ok(!(await using(2)));
+  assert.equal(await find("以后就用它", answered(3)), null);
+  await shot("时间线-换上之后", { only: ["", "-手机"] });
+  const saved = (await state())[0];
   await cli("models", "use", "app:asker/sort");
+  await cli("models", "remove", saved);
 }
 
 /** 默认不记发给模型的；打开后看得到，再删掉。 */

@@ -2,8 +2,8 @@
 
 import { ApiError, run } from "/api.js";
 import { action, block, button, field, fill, h, inlineOrBlock, message, toast, u } from "/dom.js";
-import { agreeCloud, effort, following, place } from "/resources.js";
-import { money, tag, time } from "/words.js";
+import { askCloud, effort, place } from "/resources.js";
+import { exactMoney, tag, time } from "/words.js";
 
 const MAX = 3;
 const same = (a, b) => JSON.stringify(params(a)) === JSON.stringify(params(b));
@@ -19,22 +19,37 @@ export function trying(o) {
       body.hidden = true;
       return;
     }
-    await draw(body, o);
+    fill(body, await panel(o.request_id));
     body.hidden = false;
   }, {}, "正在读取…");
   return h("div", { class: "trial-open" }, open, body);
 }
 
-async function draw(body, o) {
-  const [info, data] = await Promise.all([run("trial_info", { request: o.request_id }), run("models")]);
-  fill(body, panel(info, data, () => draw(body, o)));
+/** 先取试问的标识，再取要显示的配置：中间改过的话，发出去时会对不上，不会反过来。 */
+async function load(request) {
+  const info = await run("trial_info", { request });
+  return { info, data: await run("models") };
 }
 
-function panel(info, data, again) {
+async function panel(request) {
+  const { info, data } = await load(request);
   const answers = h("div", { class: "answers" });
-  const use = data.uses.find((x) => x.key === `app:${info.app}/${info.use}`);
-  const card = (t) => answer(t, { data, use, again });
-  fill(answers, card({ ...info.original, original: true }), info.trials.map(card));
+  const cards = new Map();
+  const show = (t) => {
+    const node = answer(t, { data, info, use, refresh });
+    cards.set(t.id, node);
+    return node;
+  };
+  const use = data.uses.find((x) => x.key === `app:${info.app}/${info.use}`)?.title ?? "这个用途";
+  /** 只换已经有回答的；还在等的和上面填的都不动。 */
+  const refresh = (fresh, focus) => {
+    for (const t of fresh.trials) {
+      const old = cards.get(t.id);
+      if (old) old.replaceWith(show(t));
+    }
+    cards.get(focus)?.focus();
+  };
+  fill(answers, show({ ...info.original, original: true }), info.trials.map(show));
   if (info.problem) {
     return [h("p", {}, info.problem, "。",
       info.turn_on && h("a", { href: `#/app/${encodeURIComponent(info.app)}` }, "去应用页")),
@@ -43,20 +58,29 @@ function panel(info, data, again) {
   if (data.configs.length === 0) {
     return h("p", {}, "还没有模型配置，", h("a", { href: "#/resources" }, "先添加一套"), "。");
   }
-  return [chooser(info, data, use, answers, card), answers];
+  const form = h("div", {});
+  const open = (now, said) => fill(form, chooser(now, answers, show, said, async () => {
+    open(await load(request), "模型配置或模型服务刚才改过，已经换成现在的，请看过再发。");
+  }));
+  open({ info, data });
+  return [form, answers];
 }
 
-/** 选一到三套，发出去，各自答完各自显示。 */
-function chooser(info, data, use, answers, card) {
+/**
+ * 选一到三套，发出去，各自答完各自显示。
+ * `said`：先告诉用户的话。`stale`：看过之后配置改了，要换成现在的。
+ */
+function chooser({ info, data }, answers, show, said, stale) {
+  const now = data.uses.find((x) => x.key === `app:${info.app}/${info.use}`)?.config;
   const rows = [];
   const list = h("div", { class: "trial-choices" });
   const where = h("p", {});
-  const more = button("再加一套", () => add(), { class: "link" });
+  const more = button("再加一套", () => { add(); if (more.hidden) rows.at(-1).focus(); }, { class: "link" });
   const waiting = h("div", { class: "buttons" });
-  const notice = h("div", { role: "status" });
+  const notice = h("div", { role: "status" }, said && h("p", { class: "warning" }, said));
 
-  const redraw = () => {
-    fill(list, rows.map((r) => r.node));
+  /** 只改说明，不动正在用的控件：重画会丢掉焦点。 */
+  const changed = () => {
     for (const r of rows) r.alone(rows.length === 1);
     more.hidden = rows.length >= MAX;
     const used = [...new Set(rows.map((r) => r.config().service))]
@@ -66,28 +90,37 @@ function chooser(info, data, use, answers, card) {
       "。花费算进它每天的上限。");
   };
   const add = () => {
-    const taken = [use?.config, ...rows.map((r) => r.config().id)];
-    const next = data.configs.find((c) => !taken.includes(c.id)) ?? data.configs.find((c) => c.id === use?.config) ?? data.configs[0];
-    rows.push(choice(info, data, next.id, redraw, (r) => { rows.splice(rows.indexOf(r), 1); redraw(); }));
-    redraw();
+    const taken = [now, ...rows.map((r) => r.config().id)];
+    const next = data.configs.find((c) => !taken.includes(c.id)) ?? data.configs.find((c) => c.id === now) ?? data.configs[0];
+    const row = choice(info, data, next.id, changed, () => {
+      rows.splice(rows.indexOf(row), 1);
+      row.node.remove();
+      changed();
+      rows.at(-1).focus();
+    });
+    rows.push(row);
+    list.append(row.node);
+    changed();
   };
   add();
 
   const send = action("发出去试试", async () => {
-    const asks = rows.map((r) => ({ config: r.config().id, params: r.params() }));
+    const asks = rows.map((r) => ({ config: r.config().id, params: r.params(), digest: r.digest() }));
     fill(notice);
     const stop = action("不等了", async () => {
       await run("cancel_trials", { request: info.request });
     }, {}, "正在停下…");
     fill(waiting, stop, h("span", { class: "hint" }, "已经发出去的，对方可能照样收费。"));
+    let changedSince = false;
     try {
       await Promise.all(asks.map(async (a) => {
         const c = data.configs.find((x) => x.id === a.config);
         const box = h("section", { class: "answer", "aria-busy": "true" }, h("h4", {}, u(c.title)), h("p", { class: "loading" }, "正在等它回答…"));
         answers.append(box);
         try {
-          box.replaceWith(card(await run("run_trial", { request: info.request, ...a })));
+          box.replaceWith(show(await run("run_trial", { request: info.request, ...a })));
         } catch (e) {
+          changedSince ||= e.code === "stale";
           box.removeAttribute("aria-busy");
           fill(box, h("h4", {}, u(c.title)), h("p", { class: "error-text" }, message(e)));
         }
@@ -95,7 +128,8 @@ function chooser(info, data, use, answers, card) {
     } finally {
       fill(waiting);
     }
-    fill(notice, h("p", { class: "hint" }, "都有结果了。"));
+    if (changedSince) await stale();
+    else fill(notice, h("p", { class: "hint" }, "都有结果了。"));
   }, { class: "primary" }, "正在等回答，可以先看先到的…");
 
   return h("section", { class: "trial-form", "aria-label": "换个模型试试" },
@@ -126,7 +160,8 @@ function choice(info, data, first, changed, remove) {
     fill(level, typed());
     const all = await run("list_models", { service: c.service }).catch(() => []);
     const known = all.find((m) => m.id === c.model)?.efforts;
-    if (config() !== c || !known?.length) return;
+    // 正在填就不换掉它
+    if (config() !== c || !known?.length || level.contains(document.activeElement)) return;
     const options = chosen && !known.includes(chosen) ? [chosen, ...known] : known;
     const s = h("select", { name: "trial-effort", onchange: () => { chosen = s.value; } },
       h("option", { value: "" }, "由模型服务决定"), options.map((e) => h("option", { value: e }, effort(e))));
@@ -139,7 +174,7 @@ function choice(info, data, first, changed, remove) {
     temperature.value = c.params.temperature ?? "";
     details.open = false;
     const x = info.choices.find((y) => y.config === c.id)?.cost;
-    fill(cost, x ? ["这一套", money(x), x.partial ? "，只算了发出去的" : "，按回答和原来差不多长算；想得多会更贵"]
+    fill(cost, x ? ["这一套", exactMoney(x), x.partial ? "，只算了发出去的" : "，按回答和原来差不多长算；想得多会更贵"]
       : "这一套没有填单价，不知道要花多少");
   }
   reset();
@@ -147,6 +182,8 @@ function choice(info, data, first, changed, remove) {
   const self = {
     node: h("div", { class: "trial-choice" }, field("模型配置", pick), drop, cost, details),
     config,
+    digest: () => info.choices.find((y) => y.config === pick.value)?.digest ?? "",
+    focus: () => pick.focus(),
     alone: (yes) => { drop.hidden = yes; },
     /** 和那套配置一样时不带，免得看起来像改过。 */
     params() {
@@ -166,37 +203,39 @@ function choice(info, data, first, changed, remove) {
 
 const FORMAT = { true: ["符合要求的格式", "on"], false: ["不符合要求的格式", "bad"] };
 
-/** 一个回答。原来的在最前。 */
-function answer(t, { data, use, again }) {
+/** 一个回答。原来的在最前。能不能换用、换了会怎样，由核心给出（`adopt`）。 */
+function answer(t, { data, info, use, refresh }) {
   const w = t.with;
   const p = w?.params ?? {};
   const said = [p.effort && ["思考强度 ", u(effort(p.effort))], p.temperature !== undefined && `temperature ${p.temperature}`].filter(Boolean);
-  const c = data.configs.find((x) => x.id === t.config);
-  // 临时改过，或那套配置后来改了、删了：要另存一套才和试的一样
-  const other = w && (!c || c.service !== w.service || c.model !== w.model || !same(w.params, c.params));
-  const service = w && data.services.some((s) => s.id === w.service);
+  const a = t.adopt;
   const adopt = async () => {
     // 先问：以前只留在本机的，换了会发到云端
-    if (!(await agreeCloud(data, following(data, use), use.config, w.service))) return;
-    const id = other
-      ? (await run("set_model_config", { id: null, config: { ...w, title: `${w.title} · ${use.title}`.slice(0, 60) } })).id : c.id;
-    await run("set_model_use", { use: use.key, config: id });
-    toast(`“${use.title}”以后用${other ? "新存的一套" : `“${c.title}”`}`);
-    await again();
+    if (a.leaves_local && !(await askCloud([{ key: "/", title: use, app: info.app }], u(a.to)))) return;
+    let fresh;
+    try {
+      fresh = await run("use_trial", { trial: t.id, digest: a.digest });
+    } catch (e) {
+      if (e.code !== "stale") throw e;
+      toast(message(e));
+      refresh(await run("trial_info", { request: info.request }), t.id);
+      return;
+    }
+    toast(`“${use}”以后用${a.saves ? "新存的一套" : `“${w.title}”`}`);
+    refresh(fresh, t.id);
   };
-  const current = w && !other && use?.config === c.id;
-  return h("section", { class: "answer" },
-    h("h4", {}, t.original ? "原来的回答" : w ? u(w.title) : "试过的一套", " ", current && tag(["现在用的", "on"])),
+  return h("section", { class: "answer", tabindex: "-1" },
+    h("h4", {}, t.original ? "原来的回答" : w ? u(w.title) : "试过的一套", " ", a?.current && tag(["现在用的", "on"])),
     h("p", { class: "meta" }, h("span", {}, time(t.time)), t.model && h("span", {}, u(t.model, "id")), t.service && h("span", {}, "发给 ", u(t.service)),
       said.map((x) => h("span", {}, x)), t.changed && h("span", {}, "临时改了参数")),
     h("dl", { class: "facts" },
       t.ms > 0 && [h("dt", {}, "用时"), h("dd", {}, `${(t.ms / 1000).toFixed(1)} 秒`)],
       t.input_tokens + t.output_tokens > 0 && [h("dt", {}, "词元"), h("dd", {}, `输入 ${t.input_tokens}、输出 ${t.output_tokens}`)],
-      h("dt", {}, "花费"), h("dd", {}, t.cost ? money(t.cost) : "不知道")),
+      h("dt", {}, "花费"), h("dd", {}, t.cost ? exactMoney(t.cost) : "不知道")),
     t.format !== null && h("p", {}, tag(FORMAT[t.format])),
-    t.error && h("div", { class: "error-text" }, inlineOrBlock(t.error)),
+    t.failed && h("div", { class: "error-text" }, t.error ? inlineOrBlock(t.error) : "没有答成"),
     t.text !== null && block(t.text, { max: 60 }),
     t.missing && h("p", { class: "erased" }, t.missing),
-    w && service && use && !current && !t.error && action("以后就用它", adopt, { title: `“${use.title}”以后用这一套` }, "正在换…"),
-    w && !service && h("p", { class: "hint" }, "这个模型服务已经删除。"));
+    a && !a.current && action("以后就用它", adopt, { title: `“${use}”以后用这一套` }, "正在换…"),
+    w && !data.services.some((s) => s.id === w.service) && h("p", { class: "hint" }, "这个模型服务已经删除。"));
 }
