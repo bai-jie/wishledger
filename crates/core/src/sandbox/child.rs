@@ -157,7 +157,7 @@ fn lock_down(s: &Job) -> Result<(), String> {
     let used = used * unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
     rlimit(libc::RLIMIT_AS, used + (s.memory + EXTRA_MEMORY) as u64)?;
     rlimit(libc::RLIMIT_CPU, s.cpu_seconds)?;
-    rlimit(libc::RLIMIT_CORE, 0)?;
+    crate::core_dump::forbid()?;
     rlimit(libc::RLIMIT_FSIZE, 0)?;
     crate::os_sandbox::linux::seccomp_pure_compute()
 }
@@ -167,7 +167,7 @@ fn lock_down(s: &Job) -> Result<(), String> {
 fn lock_down(s: &Job) -> Result<(), String> {
     rlimit(libc::RLIMIT_CPU as _, s.cpu_seconds)?;
     let _ = rlimit(libc::RLIMIT_AS as _, 4 << 30);
-    let _ = rlimit(libc::RLIMIT_CORE as _, 0);
+    let _ = crate::core_dump::forbid();
     let _ = rlimit(libc::RLIMIT_FSIZE as _, 0);
     let _ = rlimit(libc::RLIMIT_NOFILE as _, 3);
     let _ = rlimit(libc::RLIMIT_NPROC as _, 0);

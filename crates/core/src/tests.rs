@@ -1410,6 +1410,8 @@ fn crash_child() {
     let Ok(spec) = std::env::var(CHILD) else {
         return;
     };
+    // 故意的崩溃，不要在系统里留下转储和记录
+    crate::core_dump::forbid().unwrap();
     let (root, point) = spec.split_once('|').unwrap();
     let mut o = options(Path::new(root));
     o.can_answer = true;
@@ -1470,6 +1472,20 @@ fn crash_setup(p: Package) -> tempfile::TempDir {
 fn reopened(root: &Path) -> Env {
     let r = root.to_path_buf();
     Env::with(|o| *o = options(&r))
+}
+
+/// 启动我们的环境不许有核心转储时，照样能用。上限改了调不回来，所以在子进程里试。
+#[test]
+fn works_where_core_dumps_are_forbidden() {
+    let out = std::process::Command::new("sh")
+        .args(["-c", "ulimit -c 0; exec \"$0\" \"$@\""])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--exact", "tests::sandbox_has_no_ambient_capabilities"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("1 passed"), "{text}");
 }
 
 #[test]
