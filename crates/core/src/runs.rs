@@ -137,6 +137,11 @@ fn count_failures(tx: &Transaction, app: &str, run: i64, error: Option<&str>) ->
 }
 
 impl Core {
+/// 是不是用户在界面里的操作。
+fn is_action(m: &Message) -> bool {
+    matches!(m, Message::Event { event_type, .. } if event_type == ui::ACTION)
+}
+
     pub fn start_body(app: &LoadedApp, kind: RunKind) -> Value {
         json!({
             "app_id": app.id(),
@@ -427,6 +432,12 @@ impl Core {
         };
         let Some(a) = self.load_enabled(app) else {
             return off();
+                if let Some(q) = queues.get_mut(&app)
+                    && core.is_closing()
+                {
+                    // 留给下次启动补上，见 `recover`；界面操作不补做，所以做完
+                    q.retain(|d| d.event.event_type == ui::ACTION);
+                }
         };
         if depth > self.limits().chain_depth {
             let r = format!(
@@ -448,12 +459,8 @@ impl Core {
             return off();
         };
         // 界面操作由用户一下一下点出来，次数和总量在点的时候就检查过，不因此暂停应用
-        if let Message::Event {
-            event_type,
-            payload,
-            ..
-        } = &message
-            && event_type == ui::ACTION
+        if let Message::Event { payload, .. } = &message
+            && is_action(&message)
         {
             if payload["version"] != json!(a.config.version) {
                 return skip("应用已更新，和你看到的界面不是同一个版本".into());
@@ -480,6 +487,10 @@ impl Core {
                 self.limits().runs_per_window
             );
             skip(r.clone())?;
+        // 等到时已经在退出了：同 `deliver`，留给下次启动
+        if self.is_closing() && !is_action(&message) {
+            return Ok(());
+        }
             return self.pause(app, &r, event);
         }
         if let Some(r) = self.wrote_too_much(app)? {

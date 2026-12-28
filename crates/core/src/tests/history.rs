@@ -184,6 +184,40 @@ fn deleting_history_keeps_contents_still_used() {
 // ---------- 退出和中断 ----------
 
 #[test]
+fn exit_leaves_queued_events_for_the_next_start() {
+    let mut e = Env::new();
+    let body = "for (let i = 0; i < 3e6; i++) {} return String((message as any).payload?.n);";
+    e.enable(package("slow", 1, json!({}), &actor(body)));
+    let core = e.sys().core();
+    let held = core.locks.acquire("slow/main", core.new_chain()).ok();
+    for n in 0..5 {
+        core.publish(manual("slow", json!({"n": n})), None, 0)
+            .unwrap();
+    }
+    // 界面操作不补做，所以做完
+    let mut act = manual("slow", json!({"action": "x", "label": "", "version": 1}));
+    act.event_type = ui::ACTION.into();
+    core.publish(act, None, 0).unwrap();
+    drop(held);
+    while runs_of(&e, "slow", "event").is_empty() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    e.sys().shut_down();
+    let first = runs_of(&e, "slow", "event").len();
+    assert!(first < 5, "{first}");
+    assert_eq!(runs_of(&e, "slow", "action").len(), 1);
+    e.restart();
+    e.sys().wait_idle();
+    let runs = runs_of(&e, "slow", "event");
+    let mut n: Vec<_> = (runs.iter())
+        .map(|r| r.body["message"]["payload"]["n"].as_i64())
+        .collect();
+    n.sort();
+    assert_eq!(n, (0..5).map(Some).collect::<Vec<_>>());
+    assert_eq!(runs_of(&e, "slow", "action").len(), 1);
+}
+
+#[test]
 fn deleting_all_history_keeps_events_not_handled_yet() {
     let mut e = Env::new();
     e.enable(package("x", 1, json!({}), &actor("")));

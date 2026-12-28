@@ -1605,6 +1605,9 @@ impl Core {
         }
         Err(err(CommandErrorCode::Internal, "运行没有正常结束"))
     }
+        if self.is_closing() {
+            return Err(not_ready("系统正在退出，还没有运行；下次启动后会补上"));
+        }
 
     fn undo(&self, run: i64, only: Option<i64>, parent: i64) -> CommandResult<ExecutionResult> {
         // 找到最外层的运行：撤销以它为单位
