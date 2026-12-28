@@ -29,6 +29,7 @@ impl Env {
     fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_wishledger"));
         c.env_remove("WISHLEDGER_DATA_DIR")
+            .env_remove("WISHLEDGER_CORE_DUMPS")
             .env_remove("WISHLEDGER_HOME")
             .arg("--home")
             .arg(self.path("home"))
@@ -110,6 +111,53 @@ fn sample(name: &str) -> String {
         .join("../../apps")
         .join(name);
     p.display().to_string()
+}
+
+/// 一个进程的核心转储上限：软的、硬的。
+#[cfg(target_os = "linux")]
+fn core_limits(limits: &str) -> (String, String) {
+    let l = limits.lines().find(|l| l.contains("core")).unwrap();
+    let mut l = l.split_whitespace().skip(4).map(String::from);
+    (l.next().unwrap(), l.next().unwrap())
+}
+
+/// 常驻进程不留核心转储，除非打开开发用的开关；它启动的外部命令用你原来的上限。
+#[cfg(target_os = "linux")]
+#[test]
+fn no_core_dumps_unless_asked() {
+    let of = |pid: &str| core_limits(&fs::read_to_string(format!("/proc/{pid}/limits")).unwrap());
+    let (soft, hard) = of("self");
+    let off = if hard == "0" { "0" } else { "1" };
+
+    let e = Env::new();
+    let server = e.serve();
+    assert_eq!(of(&server.0.id().to_string()), (off.into(), hard.clone()));
+    let script = r#"cat /proc/self/limits > "$0/limits""#;
+    let dir = e.path("").display().to_string();
+    e.ok(&[
+        "models", "external", "--wish", "--", "/bin/sh", "-c", script, &dir,
+    ]);
+    // 它没有回答，许愿不会成功
+    e.err(&["wish", "--agree", "打个招呼"]);
+    let theirs = fs::read_to_string(e.path("limits")).unwrap();
+    assert_eq!(core_limits(&theirs), (soft.clone(), hard.clone()));
+    drop(server);
+
+    let key = wishledger_core::core_dump::KEEP;
+    let log = e.path("log");
+    let mut c = e.command(&["serve"]);
+    c.env(key, "1").stderr(fs::File::create(&log).unwrap());
+    let server = Server(c.spawn().unwrap());
+    let start = Instant::now();
+    while !fs::read_to_string(&log).unwrap().contains("可能有密钥") {
+        assert!(start.elapsed() < Duration::from_secs(10), "没有说明");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(of(&server.0.id().to_string()), (soft, hard));
+    drop(server);
+    // 别的值不算打开
+    let o = e.command(&["apps"]).env(key, "0").output().unwrap();
+    assert!(o.status.success() && !String::from_utf8_lossy(&o.stderr).contains(key));
 }
 
 /// 样例 A 全程：安装 → 确认权限 → 预演 → 确认 → 触发 → 时间线 → 撤销。

@@ -1,6 +1,12 @@
 //! 崩溃时不留下核心转储：里面可能有密钥和用户的内容。
 
-use std::io;
+use std::{io, os::unix::process::CommandExt, process::Command, sync::OnceLock};
+
+/// 开发时设成 1，就按系统的设置留转储。沙箱里仍然不留。
+pub const KEEP: &str = "WISHLEDGER_CORE_DUMPS";
+
+/// 启动时的上限，给用户自己的程序用。
+static ORIGINAL: OnceLock<libc::rlimit> = OnceLock::new();
 
 /// Linux 上不能用 0：系统把转储交给程序处理时（如 systemd-coredump），0 照样会启动它，
 /// 把命令行、环境变量记进系统日志；内核只在正好是 1 时跳过。
@@ -42,4 +48,27 @@ pub(crate) fn forbid() -> Result<(), String> {
             })
         })
         .map_err(|e| format!("关闭核心转储：{e}"))
+}
+
+/// 这个进程不留。`main` 一开始就调用。只改软上限，硬上限留着，[`as_user`] 才调得回来。
+pub fn turn_off() -> Result<(), String> {
+    get()
+        .and_then(|l| {
+            set(libc::rlimit {
+                rlim_cur: off(&l),
+                ..l
+            })?;
+            let _ = ORIGINAL.set(l);
+            Ok(())
+        })
+        .map_err(|e| format!("关闭核心转储：{e}"))
+}
+
+/// 用户自己的程序（浏览器、外部命令）用启动时的上限，和用户自己打开它一样。
+pub fn as_user(c: &mut Command) -> &mut Command {
+    if let Some(l) = ORIGINAL.get().copied() {
+        // SAFETY: fork 之后只调用 setrlimit，它可以在信号处理函数里用
+        unsafe { c.pre_exec(move || set(l)) };
+    }
+    c
 }
