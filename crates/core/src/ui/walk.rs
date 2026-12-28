@@ -130,12 +130,7 @@ impl World {
                 let page = capability::parse(args).and_then(|a| self.data.list(&a));
                 return Some(page.map(|p| to_value(&p)));
             }
-            "time.now" => {
-                let mut t = time::reply(&self.now);
-                // 和例子里 `now` 的写法一样，不带 .000，免得照它写的文字对不上
-                t.iso = self.now.to_rfc3339();
-                to_value(&t)
-            }
+            "time.now" => to_value(&time::reply(&self.now)),
             "random.bytes" => {
                 let n = args["length"].as_u64().unwrap_or_default();
                 // 每次不同，但每回跑例子都一样
@@ -596,4 +591,24 @@ fn fill(fields: &[Field], how: Sample, world: &World) -> BTreeMap<String, String
         }
     };
     fields.iter().map(|f| (f.name.clone(), one(f))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 例子里看到的时间，和真的运行时完全一样：不然应用拆 `iso` 时，例子通过、真的运行却出错。
+    #[test]
+    fn examples_tell_the_time_like_real_runs() {
+        for ms in [0, 1_768_442_400_000, 1_790_000_000_000] {
+            let real = to_value(&time::reply(&time::local(ms)));
+            let iso = real["iso"].as_str().unwrap();
+            assert!(!iso.contains('.'), "{iso}");
+            let e: Example = serde_json::from_value(json!({"name": "例", "now": iso})).unwrap();
+            for mut w in [World::new(Some(&e)), World::of_requests(&e)] {
+                let told = w.read("time.now", &json!({})).unwrap().unwrap();
+                assert_eq!(told, real);
+            }
+        }
+    }
 }
