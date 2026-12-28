@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 use wishledger_core::{
     command::{Command, ModelTried, Response},
     llm::{LlmConfig, LlmUse},
+    model_hints::HintKind,
     models::{
         self, COMMAND, ConfigInfo, Cost, ListedModel, ModelConfig, ModelParams, ModelsInfo, Price,
         ServiceInfo, USD, Usage,
@@ -528,6 +529,15 @@ pub fn listed(m: &ListedModel) -> String {
     }
     if let Some(e) = m.efforts.as_ref().filter(|e| !e.is_empty()) {
         let _ = write!(out, "；思考强度 {}", esc(&e.join("、")));
+    }
+    for h in &m.hints {
+        let what = match h.kind {
+            HintKind::Works => "我们试过，能写应用",
+            HintKind::Poor => "我们试过，写不好",
+            HintKind::Small => "可能写不下",
+            HintKind::Expensive => "比较贵",
+        };
+        let _ = write!(out, "\n    {what}：{}", h.text);
     }
     out
 }

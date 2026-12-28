@@ -1,6 +1,6 @@
 //! 模型都是假的：本机的一个 HTTP 服务，按顺序给出事先放好的回答。
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, net::TcpStream};
 
 use super::*;
 use crate::{
@@ -17,6 +17,40 @@ pub struct Got {
     pub body: Value,
 }
 
+/// 流里依次做的。
+#[derive(Clone)]
+pub enum Part {
+    Send(String),
+    /// 可以切在字的中间
+    Bytes(Vec<u8>),
+    Wait(u64),
+    /// 一直不断开，直到对方断开
+    Hold,
+}
+
+/// 流里的一个事件。
+pub fn event(v: Value) -> Part {
+    Part::Send(format!("data: {v}\n\n"))
+}
+
+pub fn delta(delta: Value) -> Part {
+    event(
+        json!({"id": "gen-1", "model": "fast-0101", "choices": [{"index": 0, "delta": delta, "finish_reason": null}]}),
+    )
+}
+
+/// 答完了：先说原因，再给花费，和真实的服务一样。
+pub fn finish(why: &str, cost: f64) -> Vec<Part> {
+    let done = json!([{"index": 0, "delta": {"content": ""}, "finish_reason": why}]);
+    vec![
+        event(json!({"choices": done})),
+        event(
+            json!({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 10, "cost": cost}}),
+        ),
+        Part::Send("data: [DONE]\n\n".into()),
+    ]
+}
+
 /// 假的模型服务。
 pub struct Fake {
     pub addr: SocketAddr,
@@ -27,6 +61,10 @@ pub struct Fake {
     /// 给出模型列表前等多少毫秒；给不给
     pub list_delay: Arc<AtomicI64>,
     pub no_list: Arc<AtomicBool>,
+    /// 边出边发的回答；有就先用它，没有再用 `answers`
+    pub streams: Arc<Mutex<VecDeque<Vec<Part>>>>,
+    /// 有几个连接是对方没等发完就断开的
+    pub hung_up: Arc<AtomicI64>,
 }
 
 impl Fake {
@@ -39,13 +77,17 @@ impl Fake {
             delay: Arc::default(),
             list_delay: Arc::default(),
             no_list: Arc::default(),
+            streams: Arc::default(),
+            hung_up: Arc::default(),
         };
+        let (streams, hung_up) = (s.streams.clone(), s.hung_up.clone());
         let (answers, got, delay) = (s.answers.clone(), s.got.clone(), s.delay.clone());
         let (list_delay, no_list) = (s.list_delay.clone(), s.no_list.clone());
         std::thread::spawn(move || {
             for c in l.incoming() {
                 let (answers, got, delay) = (answers.clone(), got.clone(), delay.clone());
                 let (list_delay, no_list) = (list_delay.clone(), no_list.clone());
+                let (streams, hung_up) = (streams.clone(), hung_up.clone());
                 std::thread::spawn(move || {
                     let mut c = c.unwrap();
                     let mut all = vec![];
@@ -72,6 +114,16 @@ impl Fake {
                         head,
                         body,
                     });
+                    let stream = match path.ends_with("/models") {
+                        true => None,
+                        false => streams.lock().unwrap().pop_front(),
+                    };
+                    if let Some(parts) = stream {
+                        if send_parts(&mut c, parts).is_err() {
+                            hung_up.fetch_add(1, Ordering::SeqCst);
+                        }
+                        return;
+                    }
                     let (status, answer) = if path.ends_with("/models") {
                         let ms = list_delay.load(Ordering::SeqCst) as u64;
                         std::thread::sleep(Duration::from_millis(ms));
@@ -100,6 +152,9 @@ impl Fake {
     pub fn says(&self, text: &str) {
         self.raw(200, reply(text, "stop"));
     }
+    pub fn streams(&self, parts: Vec<Part>) {
+        self.streams.lock().unwrap().push_back(parts);
+    }
     pub fn raw(&self, status: u16, v: Value) {
         self.answers.lock().unwrap().push_back((status, v));
     }
@@ -122,6 +177,36 @@ impl Fake {
         let s = save_service(e, None, self.service(), Some(KEY));
         save_config(e, None, config(&s, "fast"))
     }
+}
+
+fn chunk(c: &mut TcpStream, b: &[u8]) -> std::io::Result<()> {
+    write!(c, "{:x}\r\n", b.len())?;
+    c.write_all(b)?;
+    c.write_all(b"\r\n")
+}
+
+/// 分块发出去；对方断开就返回错误。
+fn send_parts(c: &mut TcpStream, parts: Vec<Part>) -> std::io::Result<()> {
+    c.set_nodelay(true)?;
+    c.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n")?;
+    // 对方不会再发什么，读到结尾就是断开了
+    let gone = |c: &mut TcpStream, time: Duration| {
+        c.set_read_timeout(Some(time))?;
+        match c.read(&mut [0; 16]) {
+            Ok(0) => Err(std::io::ErrorKind::ConnectionReset.into()),
+            Err(e) if e.kind() != std::io::ErrorKind::WouldBlock => Err(e),
+            _ => Ok(()),
+        }
+    };
+    for p in parts {
+        match p {
+            Part::Send(t) => chunk(c, t.as_bytes())?,
+            Part::Bytes(b) => chunk(c, &b)?,
+            Part::Wait(ms) => gone(c, Duration::from_millis(ms))?,
+            Part::Hold => gone(c, Duration::from_secs(60))?,
+        }
+    }
+    c.write_all(b"0\r\n\r\n")
 }
 
 pub fn reply(text: &str, finish: &str) -> Value {

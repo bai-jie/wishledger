@@ -16,6 +16,7 @@ use crate::{
     core::{Core, ModelList, json_column},
     ledger::DbResult,
     llm::{LlmConfig, LlmUse},
+    model_hints::ModelHint,
     secrets::{SecretValue, site_of},
     text::is_deceptive,
     types::RequestResult,
@@ -240,6 +241,12 @@ pub struct ListedModel {
     pub efforts: Option<Vec<String>>,
     /// 对方说的单价
     pub price: Option<Price>,
+    /// 发出去的和写的加起来最多多少词元；不知道则为空
+    pub context: Option<u64>,
+    /// 一次最多写多少词元；不知道则为空
+    pub max_output: Option<u64>,
+    /// 适不适合写应用
+    pub hints: Vec<ModelHint>,
 }
 
 fn error(code: CommandErrorCode, m: impl Into<String>) -> CommandError {
@@ -1124,6 +1131,9 @@ mod tests {
             ]),
             efforts: Some(vec!["none".into(), "low".into()]),
             price: None,
+            context: None,
+            max_output: None,
+            hints: vec![],
         };
         assert!(ok.check_with(&m).is_ok());
         for bad in [

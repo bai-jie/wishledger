@@ -315,6 +315,7 @@ impl Core {
     }
 
     fn save_wish(&self, w: &mut Wish) -> DbResult<()> {
+        self.progress.wish(w);
         w.updated = self.now();
         self.store.tx(|tx| {
             tx.execute(
@@ -666,6 +667,7 @@ impl Core {
             Chosen::Model(m) => return self.write_with_model(w, &m, &text, stopped),
             Chosen::Command(c) => c,
         };
+        self.progress.wish_external(w.id);
         let done = self
             .with_llm_place(|p| llm::call(&config, p, time, text, MAX_OUTPUT, stopped))
             .unwrap_or_else(|e| Err(e.into()));
@@ -731,7 +733,8 @@ impl Core {
             fix: false,
             timeout: self.limits().wish_call_time,
         };
-        let a = match self.ask_model(model, &q, stopped) {
+        let live = self.wish_live(w.id, model).map_err(db)?;
+        let a = match self.ask_model_live(model, &q, stopped, Some(live)) {
             Ok(a) => a,
             Err(e) => {
                 let m = e.error.message;
@@ -828,7 +831,8 @@ impl Core {
         if let Err(e) = self.check_providers(id, package.manifest.provides.keys()) {
             problems.push(e.message);
         }
-        let checked = match self.check(&package, stop) {
+        let checked = match self.check_steps(&package, stop, &|| self.progress.wish_examples(w.id))
+        {
             Ok(c) => c,
             Err(e) => {
                 problems.push(e.message);

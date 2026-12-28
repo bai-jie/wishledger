@@ -4,6 +4,7 @@
 import { run } from "/api.js";
 import { action, block, button, empty, exact, field, fill, h, inlineOrBlock, list as ul, message, named, toast, u } from "/dom.js";
 import { deleteContents } from "/contents.js";
+import { doing, follow, set } from "/progress.js";
 import { permission, tag, time, total } from "/words.js";
 import { carry, sent } from "/wish.js";
 
@@ -63,21 +64,27 @@ export async function show(root, { id: app, reload }) {
   };
   const shown = ({ shown: x, again }) => x && [
     again && (again.status === "working"
-      ? h("p", { class: "hint", role: "status" }, "正在重新问模型，下面是上一次的。")
+      ? [h("p", { class: "hint" }, "正在重新问模型，下面是上一次的。"), waiting()]
       : h("div", { class: "risk" }, h("strong", {}, "这次没有答成，下面是上一次的"), inlineOrBlock(again.error ?? ""))),
     byline(x), answer(x)];
   const kind = (x) => (typeof x.ask === "string" ? x.ask : "question");
 
+  const now = saying(app);
+
   /** 返回有没有发出去：看过之后换了模型服务或版本就没有，换成现在的给用户重新看。 */
   async function ask(what) {
+    (what.question ? talk : says).append(now.node);
+    now.start();
     try {
       await run("explain", { app, version: info.version, to: info.to, ask: what });
     } catch (e) {
+      now.stop();
       if (e.code !== "stale") throw e;
       toast(message(e));
       await draw(true);
       return false;
     }
+    now.stop();
     await draw(true);
     return true;
   }
@@ -86,9 +93,15 @@ export async function show(root, { id: app, reload }) {
     return h("p", { class: "meta" }, time(x.started), x.model && h("span", {}, u(x.model)), x.cost && h("span", {}, "花费", total([x.cost])));
   }
 
+  /** 不是这一页发出去的，如刷新过：跟着进度，说完了重画。 */
+  function waiting() {
+    now.start(() => draw(true));
+    return now.node;
+  }
+
   /** 模型说的一次，连同系统核对出的问题。 */
   function answer(x) {
-    if (x.status === "working") return h("p", { class: "hint", role: "status" }, "正在问模型…");
+    if (x.status === "working") return waiting();
     const s = x.said;
     return [
       x.error && h("div", { class: "risk" }, h("strong", {}, "没有答成"), inlineOrBlock(x.error)),
@@ -110,7 +123,7 @@ export async function show(root, { id: app, reload }) {
     const overview = of((x) => kind(x) === "overview");
     const changes = of((x) => kind(x) === "changes" && x.from === info.from);
     const can = info.to !== null;
-    const start = (what, text, props) => can && action(text, () => ask(what), props, "正在问模型，一般要十几秒…");
+    const start = (what, text, props) => can && action(text, () => ask(what), props, "正在问模型…");
     fill(says,
       h("h2", { id: "says-title" }, "模型的说法 ", tag(["可能有错，以上面的为准", "warn"])),
       can ? h("p", { class: "hint" }, u(info.notice), " ", h("a", { href: "#/resources" }, "换一个"))
@@ -150,7 +163,7 @@ export async function show(root, { id: app, reload }) {
     question.value = "";
     code.pick(null);
     talk.lastElementChild?.scrollIntoView({ block: "nearest" });
-  }, { class: "primary", type: "submit" }, "正在问模型，一般要十几秒…");
+  }, { class: "primary", type: "submit" }, "正在问模型…");
   code.onask = () => {
     if (!question.value.trim()) question.value = "这几行在做什么？";
     form.scrollIntoView({ block: "nearest" });
@@ -199,7 +212,51 @@ export async function show(root, { id: app, reload }) {
       code.node));
   drawPicked();
   drawChanged();
-  return { title: "解释应用", changed: () => draw() };
+  return { title: "解释应用", changed: () => draw(), stop: now.stop };
+}
+
+/** 模型正在说的：说出一段显示一段。还没有核对，所以不标出代码。 */
+function saying(app) {
+  const status = h("p", { class: "hint", role: "status" }, "正在问模型…");
+  const size = h("p", { class: "hint" });
+  const said = h("div", { class: "answers" });
+  let unfollow;
+  let shown;
+  function draw(p) {
+    set(status, { queued: "在等别的提问答完…", waiting: "已经发出去，在等模型开始…", thinking: "模型正在思考…", writing: "模型正在说，还没有核对…" }[p.answer.stage]);
+    set(size, doing(p.answer));
+    const s = JSON.stringify(p.said);
+    if (s === shown) return;
+    shown = s;
+    fill(said, p.said && [
+      p.said.summary && h("div", { class: "summary" }, inlineOrBlock(p.said.summary)),
+      p.said.sections.length > 0 && h("ol", { class: "passages" }, p.said.sections.map((x) => h("li", {}, h("strong", {}, u(x.title)), h("div", {}, inlineOrBlock(x.text))))),
+    ]);
+  }
+  const node = h("div", { class: "saying" }, status, size, said);
+  const stop = () => {
+    unfollow?.();
+    unfollow = undefined;
+    node.remove();
+  };
+  return {
+    node,
+    stop,
+    /** `done`：说完了做什么；没有写的由发出去的一方等结果。 */
+    start(done) {
+      if (unfollow) return;
+      shown = undefined;
+      fill(said);
+      fill(size);
+      unfollow = follow(() => run("explain_progress", { app }), async (p) => {
+        if (p) return draw(p);
+        if (!done) return undefined;
+        stop();
+        await done();
+        return false;
+      });
+    },
+  };
 }
 
 /** 从清单、代码、设置和账本得出的，不靠模型。 */

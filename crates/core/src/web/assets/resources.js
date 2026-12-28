@@ -395,7 +395,7 @@ function configForm({ data, old, use, first, done }) {
     data.services.length > 1 ? field("模型服务", service)
       : first && h("p", {}, "接口：", u(data.services[0].title), " ",
         h("a", { href: page(`service/${data.services[0].id}`) }, "改接口或密钥")),
-    first && h("p", { class: "hint" }, "许愿要写代码，选一个会写代码的。不确定就选较新、价格不高的，随时能换；一次许愿大约用几万词元。"),
+    first && h("p", { class: "hint" }, "许愿要写代码，选一个会写代码的。不确定就选标着“我们试过”的；没有的话，选较新、价格不高的。随时能换；一次许愿大约用几万词元。"),
     picker.node, levels,
     field("名称（可以不填）", name, "不填就用模型的名字。"),
     prices.node,
@@ -478,6 +478,7 @@ function modelPicker(initial, changed, unit) {
   const box = input("model", { value: initial, placeholder: "写几个字筛选，如 deepseek", oninput: () => draw() });
   const below = h("div", { class: "models" });
   const found = () => models.find((m) => m.id === box.value.trim());
+  const hints = { works: ["我们试过，能写应用", "on"], poor: ["我们试过，写不好", "bad"], small: ["可能写不下", "warn"], expensive: ["比较贵", "warn"] };
   const price = (m) => m.price && h("span", { class: "price" }, `输入 ${Number(m.price.input.toFixed(3))}，输出 ${Number(m.price.output.toFixed(3))}`);
   function draw() {
     changed();
@@ -490,7 +491,8 @@ function modelPicker(initial, changed, unit) {
           box.value = "";
           draw();
           box.focus();
-        }, { class: "link" })));
+        }, { class: "link" })),
+      m.hints.map((x) => h("p", { class: "hint" }, tag(hints[x.kind]), " ", x.text, "。")));
     }
     const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
     const match = models.filter((x) => words.every((w) => `${x.id} ${x.name ?? ""}`.toLowerCase().includes(w)));
@@ -499,7 +501,7 @@ function modelPicker(initial, changed, unit) {
         ? "列表里没有。名字确定没错的话，也可以直接用。"
         : [`${match.length} 个模型，价格是每百万词元多少`, u(unit()), "。", match.length > MAX && `只列出前 ${MAX} 个，多写几个字缩小范围。`]),
       match.length > 0 && h("ul", { class: "rows model-list", "aria-label": "模型" }, match.slice(0, MAX).map((x) =>
-        h("li", {}, button([u(x.id), price(x)], () => {
+        h("li", {}, button([h("span", {}, u(x.id), x.hints.map((y) => [" ", tag(hints[y.kind])])), price(x)], () => {
           box.value = x.id;
           draw();
           box.focus();
@@ -516,7 +518,9 @@ function modelPicker(initial, changed, unit) {
       draw();
     },
     list(all) {
-      models = all;
+      // 试过能用的在最前，其余照原来的顺序
+      const works = (m) => m.hints.some((x) => x.kind === "works");
+      models = [...all.filter(works), ...all.filter((m) => !works(m))];
       note = all.length ? null : "模型服务没有列出任何模型，请直接填名字。";
       draw();
     },

@@ -71,6 +71,10 @@ pub struct Limits {
     pub ask_llm_time: Duration,
     /// 应用问模型：等一次最多多久
     pub model_call_time: Duration,
+    /// 问模型：发出去以后多久什么回音都没有，就不再等
+    pub model_first_time: Duration,
+    /// 问模型：开始出字以后，多久没有新的内容就不再等。一直在出字的不受限制，只看总时间
+    pub model_quiet_time: Duration,
     /// 正在问的占着花费上限时，最多等它们多久；算在这次提问的等待时间里，也不超过它的一半
     pub model_queue_time: Duration,
     /// 一次运行里等模型一共最多多久；不算在 `run_time` 里
@@ -121,6 +125,8 @@ impl Default for Limits {
             ask_user_time: Duration::from_secs(300),
             ask_llm_time: Duration::from_secs(60),
             model_call_time: Duration::from_secs(180),
+            model_first_time: Duration::from_secs(300),
+            model_quiet_time: Duration::from_secs(90),
             model_queue_time: Duration::from_secs(30),
             model_run_time: Duration::from_secs(600),
             wish_calls: 4,
@@ -254,6 +260,8 @@ pub struct Core {
     pub(crate) explaining: crate::explain::Running,
     /// 正在执行的用户命令（记录编号）：结果还没写进账本，删除内容时要绕开
     pub(crate) commands: Mutex<BTreeSet<i64>>,
+    /// 许愿、解释正做到哪一步
+    pub(crate) progress: crate::progress::Board,
     /// 正在进行的试问
     pub(crate) trials: Mutex<Vec<crate::trial::Running>>,
     /// 换用试过的一套，一次一个
@@ -358,6 +366,7 @@ impl Core {
             wishes: Default::default(),
             explaining: Default::default(),
             commands: Mutex::default(),
+            progress: Default::default(),
             trials: Mutex::default(),
             adopting: Mutex::default(),
             secrets: Mutex::new(()),

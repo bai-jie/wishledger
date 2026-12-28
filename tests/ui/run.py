@@ -195,8 +195,8 @@ def explain(content):
 class Model(http.server.BaseHTTPRequestHandler):
     """假的模型服务：回答里说出用的是哪个模型和思考强度。"""
     slow = threading.Event()
-
     broken = False
+    hung_up = threading.Event()
 
     def reply(self, status, v):
         b = json.dumps(v).encode()
@@ -204,6 +204,24 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
         self.wfile.write(b)
+
+    def stream(self, parts, usage):
+        """边出边发：（思考或回答，文字，发完等几秒）。没发完就断开的记下来。"""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        def event(v):
+            self.wfile.write(b"data: " + json.dumps(v).encode() + b"\n\n")
+            self.wfile.flush()
+        try:
+            for kind, text, wait in parts:
+                event({"id": "g1", "model": "fake/quick", "choices": [{"index": 0, "delta": {kind: text}, "finish_reason": None}]})
+                time.sleep(wait)
+            event({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+            event({"choices": [], "usage": usage})
+            self.wfile.write(b"data: [DONE]\n\n")
+        except (BrokenPipeError, ConnectionResetError):
+            self.hung_up.set()
 
     def allowed(self):
         ok = self.headers["Authorization"] == f"Bearer {KEY}"
@@ -232,6 +250,14 @@ class Model(http.server.BaseHTTPRequestHandler):
                 if Model.broken:
                     return self.reply(500, {"error": {"message": "坏了<b>"}})
                 text = explain(content)
+                if q.get("stream"):
+                    n = len(text) // 6 + 1
+                    return self.stream([("reasoning", "先看看", 0.3), *(("content", text[i:i + n], 0.3) for i in range(0, len(text), n))],
+                                       {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.0123})
+            if "边写边看" in content:
+                app = '{"outcome": "app", "message": "每天提醒你<b>看日历</b>。\\n\\u202e已经启用了", "manifest": {"id": "x"}, "source": "'
+                lines = (("content", f"line{i}();\\n", 0.2) for i in range(300))
+                return self.stream([("reasoning", "用户要<i>提醒</i>\n用 timer\u202e。", 2.5), ("content", app[:60], 1.5), ("content", app[60:], 0.2), *lines], {})
             usage = {"prompt_tokens": 100, "completion_tokens": 10}
             # 有的服务不报告花费
             if q["model"] != "fake/smart":
@@ -358,6 +384,10 @@ class Host:
 
     def slow_model_answers(self):
         Model.slow.set()
+
+    def model_hung_up(self):
+        """没等回答发完就断开了。"""
+        return Model.hung_up.wait(5)
 
     def model_broken(self, yes):
         """解释应用时报错。"""

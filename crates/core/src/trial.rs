@@ -24,7 +24,9 @@ use crate::{
     core::Core,
     ledger::{DbResult, ERASED, NewRecord, Record, RecordType, append, has_field},
     model_call::{BAD_FORMAT, Question, expected_input},
+    model_stream::Live,
     models::{Cost, Model, ModelConfig, ModelParams, ModelService, sane_cost},
+    progress::TrialProgress,
     text::clip,
 };
 
@@ -118,6 +120,9 @@ pub struct TrialInfo {
 /// 正在进行的一次试问。
 pub(crate) struct Running {
     request: i64,
+    config: String,
+    params: Option<ModelParams>,
+    live: Arc<Live>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -424,7 +429,7 @@ impl Core {
         digest: &str,
     ) -> CommandResult<Trial> {
         // 先登记：从这时起取消都有效，包括取模型列表的时候
-        let running = Trying::start(self, request)?;
+        let running = Trying::start(self, request, id, params.clone())?;
         let stopped = || {
             if running.cancelled.load(Ordering::Relaxed) {
                 return Some("你取消了这次试问".into());
@@ -460,7 +465,8 @@ impl Core {
         let what = format!("trial:{app}/{}", args.r#use);
         let question = question(&what, &args, self.limits().model_call_time);
         let start = Instant::now();
-        let r = self.ask_model(&model, &question, &stopped);
+        let live = Some(running.live.clone());
+        let r = self.ask_model_live(&model, &question, &stopped, live);
         let mut body = json!({
             "config": id,
             "with": model.config,
@@ -548,6 +554,18 @@ impl Core {
         self.trial_info(request)
     }
 
+    /// 这个请求正在进行的试问，各答到哪里了。
+    pub fn trial_progress(&self, request: i64) -> Vec<TrialProgress> {
+        let all = self.trials.lock().unwrap_or_else(|e| e.into_inner());
+        (all.iter().filter(|t| t.request == request))
+            .map(|t| TrialProgress {
+                config: t.config.clone(),
+                params: t.params.clone(),
+                answer: t.live.progress(),
+            })
+            .collect()
+    }
+
     /// 不再等这个请求的试问；已经发出去的，对方可能照样收费。返回停了几个。
     pub fn cancel_trials(&self, request: i64) -> usize {
         let all = self.trials.lock().unwrap_or_else(|e| e.into_inner());
@@ -570,21 +588,34 @@ fn kept(tx: &Transaction, request: i64) -> DbResult<bool> {
 struct Trying<'a> {
     core: &'a Core,
     cancelled: Arc<AtomicBool>,
+    live: Arc<Live>,
 }
 
 impl<'a> Trying<'a> {
-    fn start(core: &'a Core, request: i64) -> CommandResult<Self> {
+    fn start(
+        core: &'a Core,
+        request: i64,
+        config: &str,
+        params: Option<ModelParams>,
+    ) -> CommandResult<Self> {
         let mut all = core.trials.lock().unwrap_or_else(|e| e.into_inner());
         if all.iter().filter(|t| t.request == request).count() >= MAX_AT_ONCE {
             let m = format!("同一次提问最多同时试 {MAX_AT_ONCE} 套，等一些答完再试");
             return Err(error(CommandErrorCode::NotReady, m));
         }
-        let cancelled = Arc::new(AtomicBool::new(false));
+        let (cancelled, live) = (Arc::new(AtomicBool::new(false)), Arc::new(Live::default()));
         all.push(Running {
             request,
+            config: config.into(),
+            params,
+            live: live.clone(),
             cancelled: cancelled.clone(),
         });
-        Ok(Self { core, cancelled })
+        Ok(Self {
+            core,
+            cancelled,
+            live,
+        })
     }
 }
 

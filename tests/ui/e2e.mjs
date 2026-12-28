@@ -310,7 +310,7 @@ async function flow() {
   await until("说明", () => page.$("dialog[open]"));
   await shot("许愿告知", { only: ["", "-手机"] });
   await click("取消", "dialog");
-  assert.equal(JSON.parse(await cli("--json", "wishes")).data.length, 0);
+  assert.equal(JSON.parse(await cli("--json", "wishes")).data.length, 1, "只有模型那一节许过的");
   await click("许愿", "form");
   await click("同意并继续", "dialog");
   await see("多久提醒一次");
@@ -993,6 +993,9 @@ async function resources() {
   step("解释应用");
   await explaining();
 
+  step("许愿的进度：边写边看，刷新后还在，取消就断开");
+  await watching();
+
   // 共用的：只给一个用途改；再改全部
   await go("#/resources");
   await page.click(`a[aria-label="改给想法分类用的模型和参数"]`);
@@ -1204,6 +1207,38 @@ async function modelInput() {
   const run = new URLSearchParams(page.url().split("?")[1]).get("run");
   const records = (await cli("export", "--contents")).trim().split("\n").filter((l) => JSON.parse(l).run_id === Number(run));
   assert.ok(records.length > 3 && !records.join().includes("买牛奶"));
+}
+
+/** 用模型服务许愿：每一步、说明、思考边写边显示；取消马上断开。 */
+async function watching() {
+  await go("#/wish");
+  await type("textarea[name=wish]", "边写边看：每天提醒我看日历");
+  await click("许愿", "form");
+  await click("同意并继续", "dialog");
+  await see("想怎么做");
+  await click("看它在想什么", ".wish-now", false);
+  await see("用户要<i>提醒</i>");
+  await see("用 timer\\u{202e}。");
+  await shot("许愿-正在想", { only: ["", "-手机"] });
+  // 说明一出来就先显示，这时代码还没有开始写
+  await see("模型说（还没有做完，也没有检查）");
+  await see("写代码");
+  await see("每天提醒你<b>看日历</b>。");
+  await see("\\u{202e}已经启用了");
+  const line = () => page.$eval(".now-steps li:last-child", (e) => Number(/第 (\d+) 行/.exec(e.innerText)?.[1]));
+  const before = await line();
+  // 只改变了的地方：同一个元素还在，选中的字也还在
+  await page.$eval(".now-steps li:last-child", (e) => { e.dataset.kept = "yes"; });
+  await until("行数在涨", async () => (await line()) > before + 5);
+  assert.equal(await page.$eval(".now-steps li:last-child", (e) => e.dataset.kept), "yes", "没有重画");
+  await shot("许愿-正在写代码", { only: ["", "-手机", "-深色"] });
+  await page.reload();
+  await see("写代码");
+  assert.ok((await line()) > before, "刷新后接着显示");
+  await click("取消");
+  await see("已取消");
+  assert.equal(await page.$(".wish-now"), null);
+  assert.ok(await host.model_hung_up(), "和模型服务的连接断开了");
 }
 
 /** 解释、对照代码、接着问、带到许愿里、删除。 */

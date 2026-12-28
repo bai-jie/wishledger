@@ -12,6 +12,7 @@ use wishledger_core::{
     examples::ExampleResult,
     llm::LlmUse,
     manifest::{Example, ExampleRequest, Package},
+    progress::{StepKind, WishProgress},
     review::PermissionReview,
     secrets::SecretInfo,
     text::{exact, is_deceptive},
@@ -647,6 +648,45 @@ fn wish_status(w: &Wish) -> String {
     }
 }
 
+/// 许愿换到新的一步时显示的几行。`before`：上次显示时写完了几次，第一次为空。
+pub fn wish_step(p: &WishProgress, before: Option<usize>) -> Vec<String> {
+    let mut out = vec![];
+    if before.is_none()
+        && let Some((from, to)) = p.usual_ms
+    {
+        let about = |ms: u64| match ms / 1000 {
+            s @ 0..90 => format!("{} 秒", s.max(1)),
+            s => format!("{} 分钟", (s + 30) / 60),
+        };
+        let (from, to) = (about(from), about(to));
+        out.push(match from == to {
+            true => format!("这个模型以前写一次多半要 {from}"),
+            false => format!("这个模型以前写一次多半要 {from}到 {to}"),
+        });
+    }
+    if let Some(a) = p.before.last().filter(|_| before != Some(p.before.len())) {
+        let n = a.problems;
+        out.push(format!(
+            "检查出 {n} 个问题，模型正在改（第 {} 次写）",
+            p.before.len() + 1
+        ));
+    }
+    let now = match p.steps.last().map(|s| s.kind) {
+        None | Some(StepKind::Queued) => return out,
+        Some(StepKind::Waiting) => "发出去了，等模型开始…",
+        Some(StepKind::External) => "模型正在写…",
+        Some(StepKind::Thinking) => "模型在想怎么做…",
+        Some(StepKind::Message) => "在写说明…",
+        Some(StepKind::Manifest) => "在写清单…",
+        Some(StepKind::Code) => "在写代码…",
+        Some(StepKind::Examples) => "在写例子…",
+        Some(StepKind::Types) => "正在检查类型…",
+        Some(StepKind::TryExamples) => "正在跑例子…",
+    };
+    out.push(now.into());
+    out
+}
+
 fn wish_line(w: &Wish) -> String {
     let text = w.messages.first().map_or("", |m| m.text.as_str());
     let line: String = match w.erased {
@@ -882,6 +922,14 @@ pub fn response(r: &Response) -> String {
             }
         )),
         Response::Wish(w) => wish(w),
+        // 只给界面用，命令行在等许愿时自己显示
+        Response::WishProgress(p) => p
+            .as_ref()
+            .map_or("没有在进行".into(), |p| wish_step(p, None).join("\n")),
+        Response::ExplainProgress(p) => p.as_ref().map_or("没有在进行".into(), |p| {
+            format!("已写约 {} 字", p.answer.chars)
+        }),
+        Response::TrialProgress(p) => format!("{} 次正在进行", p.len()),
         Response::Wishes(w) => lines(w, wish_line, "还没有许过愿"),
         // 只有 --json 会用到：文字由 explain.rs 自己写
         Response::Explanations(i) => format!("{} 次解释", i.explanations.len()),

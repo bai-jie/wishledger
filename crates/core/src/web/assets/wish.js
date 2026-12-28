@@ -4,6 +4,7 @@ import { run } from "/api.js";
 import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, named, thenGo, toast, u } from "/dom.js";
 import { example, explain, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size } from "/contents.js";
+import { follow, wishNow } from "/progress.js";
 import { permission, tag, time, total } from "/words.js";
 
 const statuses = {
@@ -118,22 +119,33 @@ async function start(root, { query }) {
 async function one(root, { id }) {
   const wish = Number(id);
   const reply = h("textarea", { rows: "3", maxlength: "10000", name: "reply" });
-  const progress = h("p", { class: "progress", role: "status" });
+  let now;
+  let unfollow;
   let seen;
-  let timer;
   let stopped = false;
 
+  /** 正在做的时候跟着进度；做完了就重画。 */
+  function watch() {
+    if (unfollow) return;
+    now = wishNow();
+    unfollow = follow(() => run("wish_progress", { wish, thinking: now.thinking() }), async (p) => {
+      if (p) now.update(p);
+      else await draw();
+    });
+  }
+
   async function draw() {
-    clearTimeout(timer);
     const w = await run("wish_status", { wish });
     if (stopped) return;
     if (w.status === "working") {
-      timer = setTimeout(() => draw().catch(() => { timer = setTimeout(draw, 3000); }), 1000);
-      fill(progress, stage(w), h("span", { class: "hint" }, `已经 ${Math.max(0, Math.round((Date.now() - last(w)) / 1000))} 秒，一般要几分钟。可以离开这一页。`));
+      watch();
+    } else {
+      unfollow?.();
+      unfollow = undefined;
     }
-    const now = JSON.stringify([w.status, w.messages, w.calls, w.erased]);
-    if (now === seen) return;
-    seen = now;
+    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased]);
+    if (drawn === seen) return;
+    seen = drawn;
     const review = w.result && (await run("permissions", { app: w.result.app }).catch(() => null));
     const made = w.result && (await run("apps")).find((a) => a.app === w.result.app);
     fill(root, h("a", { class: "back", href: "#/wish" }, "许愿"),
@@ -141,7 +153,7 @@ async function one(root, { id }) {
       w.erased && h("p", { class: "erased" }, `${ERASED}。时间、模型、花费和做出了哪个应用还在。`),
       h("ol", { class: "talk" }, w.messages.map((m) => h("li", {},
         h("span", { class: "who" }, m.by === "user" ? "你" : "模型"), inlineOrBlock(m.text)))),
-      w.status === "working" && [progress, action("取消", async () => {
+      w.status === "working" && [now.node, action("取消", async () => {
         await run("cancel_wish", { wish });
         await draw();
       })],
@@ -170,15 +182,7 @@ async function one(root, { id }) {
   }
 
   await draw();
-  return { title: "许愿", changed: draw, stop: () => { stopped = true; clearTimeout(timer); } };
-}
-
-const last = (w) => w.messages.filter((m) => m.by === "user").at(-1)?.time ?? w.started;
-
-function stage(w) {
-  const n = w.calls.at(-1)?.problems.length ?? 0;
-  if (w.stage === "checking") return "正在检查代码、跑例子。";
-  return n > 0 ? `检查出 ${n} 个问题，模型正在改。` : "模型正在写。";
+  return { title: "许愿", changed: draw, stop: () => { stopped = true; unfollow?.(); } };
 }
 
 function result(w, review, made) {

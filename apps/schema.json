@@ -4283,6 +4283,66 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "wish_progress"
+          },
+          "wish": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "thinking": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "command",
+          "wish"
+        ],
+        "description": "许愿正做到哪一步；没有在进行则为空。`thinking`：也要思考的内容"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "explain_progress"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "正在进行的解释说到哪里了；没有在进行则为空"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "trial_progress"
+          },
+          "request": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "request"
+        ],
+        "description": "一次提问正在进行的试问"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "wishes"
           },
           "limit": {
@@ -8153,10 +8213,70 @@
                     "input",
                     "output"
                   ]
+                },
+                "context": {
+                  "description": "发出去的和写的加起来最多多少词元；不知道则为空",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "max_output": {
+                  "description": "一次最多写多少词元；不知道则为空",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "hints": {
+                  "description": "适不适合写应用",
+                  "type": "array",
+                  "items": {
+                    "description": "选模型时的提示。",
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "oneOf": [
+                          {
+                            "description": "我们试过，能写应用",
+                            "type": "string",
+                            "const": "works"
+                          },
+                          {
+                            "description": "我们试过，写不好",
+                            "type": "string",
+                            "const": "poor"
+                          },
+                          {
+                            "description": "可能写不下",
+                            "type": "string",
+                            "const": "small"
+                          },
+                          {
+                            "description": "比较贵",
+                            "type": "string",
+                            "const": "expensive"
+                          }
+                        ]
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "text"
+                    ]
+                  }
                 }
               },
               "required": [
-                "id"
+                "id",
+                "hints"
               ]
             }
           }
@@ -11106,6 +11226,516 @@
                 "started",
                 "updated",
                 "erased"
+              ]
+            }
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "wish_progress"
+          },
+          "data": {
+            "description": "一次许愿正做到哪一步。",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "ms": {
+                "description": "从用户说完话到现在多少毫秒",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "before": {
+                "description": "前几次没有写对的；现在是下一次，在改上一次的问题",
+                "type": "array",
+                "items": {
+                  "description": "写完并检查过的一次。",
+                  "type": "object",
+                  "properties": {
+                    "ms": {
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    },
+                    "problems": {
+                      "description": "检查出几个问题",
+                      "type": "integer",
+                      "format": "uint",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "ms",
+                    "problems"
+                  ]
+                }
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "description": "许愿写一次分成的几步，按发生的先后。",
+                      "oneOf": [
+                        {
+                          "description": "还没有发出去：刚要发，或在等别的提问答完",
+                          "type": "string",
+                          "const": "queued"
+                        },
+                        {
+                          "description": "发出去了，还没有回音",
+                          "type": "string",
+                          "const": "waiting"
+                        },
+                        {
+                          "description": "用外部命令写，写完才看得到",
+                          "type": "string",
+                          "const": "external"
+                        },
+                        {
+                          "description": "想怎么做；`size` 是已经想了多少字",
+                          "type": "string",
+                          "const": "thinking"
+                        },
+                        {
+                          "description": "写说明",
+                          "type": "string",
+                          "const": "message"
+                        },
+                        {
+                          "description": "写清单",
+                          "type": "string",
+                          "const": "manifest"
+                        },
+                        {
+                          "description": "写代码；`size` 是写到第几行",
+                          "type": "string",
+                          "const": "code"
+                        },
+                        {
+                          "description": "写例子；`size` 是写到第几个",
+                          "type": "string",
+                          "const": "examples"
+                        },
+                        {
+                          "description": "检查类型",
+                          "type": "string",
+                          "const": "types"
+                        },
+                        {
+                          "description": "跑例子",
+                          "type": "string",
+                          "const": "try_examples"
+                        }
+                      ]
+                    },
+                    "ms": {
+                      "description": "用了多少毫秒；最后一步还在进行",
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    },
+                    "size": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint64",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "ms"
+                  ]
+                }
+              },
+              "usual_ms": {
+                "description": "这个模型以前许愿时写一次，多半用多少到多少毫秒；写过的太少则为空",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "prefixItems": [
+                  {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "message": {
+                "description": "模型写的说明，可能还没写完；还没有检查",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "thinking": {
+                "description": "思考的最后一段；要了才给",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "ms",
+              "before",
+              "steps"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "explain_progress"
+          },
+          "data": {
+            "description": "一次解释正做到哪里。",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "explanation": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "answer": {
+                "description": "正在出的回答到哪里了。",
+                "type": "object",
+                "properties": {
+                  "stage": {
+                    "description": "模型正在做什么。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "thinking",
+                          "writing"
+                        ]
+                      },
+                      {
+                        "description": "还没有发出去：等别的提问答完",
+                        "type": "string",
+                        "const": "queued"
+                      },
+                      {
+                        "description": "发出去了，还没有回音",
+                        "type": "string",
+                        "const": "waiting"
+                      }
+                    ]
+                  },
+                  "ms": {
+                    "description": "从发出去到现在多少毫秒",
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "thinking_chars": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "chars": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "again": {
+                    "description": "上一遍的格式不对，正在让它改",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "stage",
+                  "ms",
+                  "thinking_chars",
+                  "chars",
+                  "again"
+                ]
+              },
+              "said": {
+                "description": "已经说出来的，还没有核对；还看不出来时为空",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "summary": {
+                    "type": "string"
+                  },
+                  "sections": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string"
+                        },
+                        "lines": {
+                          "type": "array",
+                          "items": {
+                            "description": "代码里的几行，从 1 数起，含两头。",
+                            "type": "object",
+                            "properties": {
+                              "file": {
+                                "description": "哪份代码，如 `main`",
+                                "type": "string"
+                              },
+                              "from": {
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              },
+                              "to": {
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "file",
+                              "from",
+                              "to"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "title",
+                        "text",
+                        "lines"
+                      ]
+                    }
+                  },
+                  "permissions": {
+                    "type": "array",
+                    "items": {
+                      "description": "模型说一个权限用来做什么。",
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string"
+                        },
+                        "lines": {
+                          "type": "array",
+                          "items": {
+                            "description": "代码里的几行，从 1 数起，含两头。",
+                            "type": "object",
+                            "properties": {
+                              "file": {
+                                "description": "哪份代码，如 `main`",
+                                "type": "string"
+                              },
+                              "from": {
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              },
+                              "to": {
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "file",
+                              "from",
+                              "to"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "text",
+                        "lines"
+                      ]
+                    }
+                  },
+                  "change": {
+                    "description": "可以拿去许愿的一句话",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "warnings": {
+                    "description": "代码里想影响解释的文字",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "summary",
+                  "sections",
+                  "permissions",
+                  "warnings"
+                ]
+              }
+            },
+            "required": [
+              "explanation",
+              "answer"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "trial_progress"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "description": "一次试问正做到哪里。",
+              "type": "object",
+              "properties": {
+                "config": {
+                  "type": "string"
+                },
+                "params": {
+                  "description": "临时改的参数",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "effort": {
+                      "description": "思考强度，如 `none`、`low`、`high`；有哪些看模型",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "temperature": {
+                      "description": "0 到 2：越低越稳定，越高越多变",
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "format": "double"
+                    },
+                    "top_p": {
+                      "description": "0 到 1，一般不用动",
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "format": "double"
+                    },
+                    "other": {
+                      "description": "其他参数，原样发给模型服务",
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "answer": {
+                  "description": "正在出的回答到哪里了。",
+                  "type": "object",
+                  "properties": {
+                    "stage": {
+                      "description": "模型正在做什么。",
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "thinking",
+                            "writing"
+                          ]
+                        },
+                        {
+                          "description": "还没有发出去：等别的提问答完",
+                          "type": "string",
+                          "const": "queued"
+                        },
+                        {
+                          "description": "发出去了，还没有回音",
+                          "type": "string",
+                          "const": "waiting"
+                        }
+                      ]
+                    },
+                    "ms": {
+                      "description": "从发出去到现在多少毫秒",
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    },
+                    "thinking_chars": {
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    },
+                    "chars": {
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    },
+                    "again": {
+                      "description": "上一遍的格式不对，正在让它改",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "stage",
+                    "ms",
+                    "thinking_chars",
+                    "chars",
+                    "again"
+                  ]
+                }
+              },
+              "required": [
+                "config",
+                "answer"
               ]
             }
           }

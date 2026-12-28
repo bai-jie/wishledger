@@ -52,7 +52,7 @@ impl Env {
             r => panic!("{r:?}"),
         }
     }
-    fn ask_again(&self, c: Command) -> Trial {
+    pub fn ask_again(&self, c: Command) -> Trial {
         match self.run(c) {
             Response::Trial(t) => *t,
             r => panic!("{r:?}"),
@@ -67,7 +67,7 @@ fn asked(d: &RunDetail) -> &Operation {
 }
 
 /// 打开了记录开关、问过一次的应用；返回那个请求。
-fn asked_once(f: &Fake, e: &Env, answer: &str) -> (RunDetail, i64) {
+pub fn asked_once(f: &Fake, e: &Env, answer: &str) -> (RunDetail, i64) {
     e.enable(asker("notes", "买牛奶"));
     e.run(record("notes", true));
     f.says(answer);

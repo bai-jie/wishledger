@@ -26,6 +26,7 @@ use crate::{
     models::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
     },
+    progress::{ExplainProgress, TrialProgress, WishProgress},
     review::PermissionReview,
     secrets::{SecretInfo, SecretValue},
     timeline::{RunDetail, TimelineEntry},
@@ -316,6 +317,20 @@ pub enum Command {
     /// 一次许愿的进度和结果
     WishStatus {
         wish: i64,
+    },
+    /// 许愿正做到哪一步；没有在进行则为空。`thinking`：也要思考的内容
+    WishProgress {
+        wish: i64,
+        #[serde(default)]
+        thinking: bool,
+    },
+    /// 正在进行的解释说到哪里了；没有在进行则为空
+    ExplainProgress {
+        app: String,
+    },
+    /// 一次提问正在进行的试问
+    TrialProgress {
+        request: i64,
     },
     /// 最近的许愿，新的在前
     Wishes {
@@ -663,6 +678,9 @@ pub enum Response {
     WishNotice(WishNotice),
     Wish(Box<Wish>),
     Wishes(Vec<Wish>),
+    WishProgress(Option<Box<WishProgress>>),
+    ExplainProgress(Option<Box<ExplainProgress>>),
+    TrialProgress(Vec<TrialProgress>),
     Explanations(Box<ExplainInfo>),
     Explanation(Box<Explanation>),
     Package(Box<Package>),
