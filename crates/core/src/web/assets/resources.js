@@ -714,7 +714,7 @@ function secrets(data, redraw) {
       h("p", { class: "meta" }, usedBy(s) ?? "没有用到")),
     h("div", { class: "buttons" },
       action("换值", async () => {
-        const value = input("value", { type: "password", autocomplete: "new-password", placeholder: "粘贴到这里" });
+        const value = input("new_value", { type: "password", autocomplete: "new-password", placeholder: "粘贴到这里" });
         const yes = await confirm({
           title: `换掉“${s.title}”的值`,
           body: [h("p", {}, "用它的地方不用改，马上改用新的值。旧的值找不回来。"), field("新的密钥", value)], ok: "换掉",

@@ -43,7 +43,7 @@
     { "id": "resources-secrets-waiting", "title": "正在等你解锁钥匙串", "page": "#/resources", "answers": { "secret_store": { "place": "keyring", "why": null, "trouble": "钥匙串还没有回应，可能在等你解锁", "lost": [], "sealed": [] } } },
     { "id": "resources-secrets-lost", "title": "主密钥不在钥匙串里了", "page": "#/resources", "answers": { "secret_store": { "place": "keyring", "why": null, "trouble": null, "lost": ["router-example-com"], "sealed": [] } } },
     { "id": "resources-secrets-sealed", "title": "改成明文后还有打不开的", "page": "#/resources", "answers": { "secret_store": { "place": "file", "why": null, "trouble": "钥匙串锁着，这里又没有桌面，弹不出解锁的窗口", "lost": [], "sealed": ["router-example-com"] } } },
-    { "id": "resources-secrets-ask-plain", "title": "钥匙串没解锁，存不了（对话框）", "page": "#/resources", "answers": { "set_secret": { "$error": "keyring_unavailable", "message": "系统的钥匙串用不了，没有改动：钥匙串锁着，没有解锁" } }, "steps": [{ "click": "换掉router.example.com 的密钥的值" }, { "fill": "value", "text": "sk-example-0000" }, { "click": "换掉", "in": "dialog" }] },
+    { "id": "resources-secrets-ask-plain", "title": "钥匙串没解锁，存不了（对话框）", "page": "#/resources", "answers": { "set_secret": { "$error": "keyring_unavailable", "message": "系统的钥匙串用不了，没有改动：钥匙串锁着，没有解锁" } }, "steps": [{ "click": "换掉router.example.com 的密钥的值" }, { "fill": "new_value", "text": "sk-example-0000" }, { "click": "换掉", "in": "dialog" }] },
     { "id": "resources-secrets-to-file", "title": "密钥改成存明文（对话框）", "page": "#/resources", "steps": [{ "click": "改成存明文" }] }
   ]
 }
