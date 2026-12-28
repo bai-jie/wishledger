@@ -10,6 +10,8 @@
 //! - 登录只在内存里，进程退出就作废：之后别的程序占用同一个端口，骗到的也没有用。
 
 mod http;
+#[cfg(test)]
+mod showcase;
 
 use std::{
     collections::BTreeMap,

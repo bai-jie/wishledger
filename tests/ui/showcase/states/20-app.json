@@ -1,0 +1,65 @@
+{
+  "title": "应用页",
+  "templates": {
+    "app.new": { "$like": "app.tidy", "status": "not_enabled_yet", "active": null, "pending": { "version": 1, "settings": { "folder": "~/Downloads" } }, "next_run": null, "next_step": "confirm_permissions" },
+    "app.update": { "$like": "app", "pending": { "version": 2, "settings": {} }, "next_step": "confirm_permissions" },
+    "preview.move": {
+      "summary": "把 ~/Downloads/旅行.jpg 移动到 ~/Downloads/图片/旅行.jpg", "resources": [{ "kind": "path", "value": "/home/me/Downloads/旅行.jpg" }, { "kind": "path", "value": "/home/me/Downloads/图片/旅行.jpg" }],
+      "outcome": { "ok": { "to": "/home/me/Downloads/图片/旅行.jpg", "created_dirs": ["/home/me/Downloads/图片"] } }, "check": null, "data": null, "behavior": "fs.move ~/Downloads → ~/Downloads/图片"
+    },
+    "item": {
+      "app_id": "tidy-downloads", "app_version": 1, "actor_id": "main", "capability": "fs.move", "args": { "from": "~/Downloads/旅行.jpg", "to": "~/Downloads/图片/旅行.jpg" },
+      "preview": { "$like": "preview.move" }, "undoable": true
+    },
+    "plan": {
+      "id": 7, "app": "tidy-downloads", "config": { "version": 1, "settings": { "folder": "~/Downloads" } }, "run_id": 201,
+      "items": [
+        { "$like": "item" },
+        { "$like": "item", "args": { "from": "~/Downloads/setup.dmg", "to": "~/Downloads/安装包/setup.dmg" }, "preview": { "$like": "preview.move", "summary": "把 ~/Downloads/setup.dmg 移动到 ~/Downloads/安装包/setup.dmg" } },
+        { "$like": "item", "capability": "notify", "args": { "title": "整理下载文件夹", "body": "移动了 2 个文件" }, "undoable": false, "preview": { "$like": "preview.move", "summary": "通知“整理下载文件夹”：移动了 2 个文件", "resources": [], "outcome": { "ok": { "delivered": true } }, "behavior": "notify" } }
+      ],
+      "starts": [], "problems": [], "app_says": "移动了 2 个文件", "error": null, "enables": true
+    },
+    "executed": { "run_id": 202, "done": ["把 ~/Downloads/setup.dmg 移动到 ~/Downloads/安装包/setup.dmg", "通知“整理下载文件夹”：移动了 2 个文件"], "skipped": [{ "summary": "把 ~/Downloads/旅行.jpg 移动到 ~/Downloads/图片/旅行.jpg", "reason": "~/Downloads/旅行.jpg 不存在" }], "removed_dirs": [], "enabled": true }
+  },
+  "states": [
+    { "id": "app-settings", "title": "启用：先填设置", "page": "#/app/page-digest", "answers": {
+      "apps": [{ "$like": "app.digest", "status": "not_enabled_yet", "active": null, "pending": { "version": 1, "settings": {} }, "next_run": null, "next_step": "fill_settings" }],
+      "settings": [
+        { "$like": "setting", "key": "url", "spec": { "title": "网址", "type": "url", "required": true } },
+        { "$like": "setting", "key": "key", "spec": { "title": "这个网站的密钥", "type": "secret", "required": true, "send_to": "news.example.com", "send_as": { "query": "appid" } } },
+        { "$like": "setting", "key": "focus", "spec": { "title": "最关心什么", "description": "如“价格和日期”；不填就总结重点", "type": "text", "required": false } }
+      ], "settings page-digest": [
+        { "$like": "setting", "key": "url", "spec": { "title": "网址", "type": "url", "required": true } },
+        { "$like": "setting", "key": "key", "spec": { "title": "这个网站的密钥", "type": "secret", "required": true, "send_to": "news.example.com", "send_as": { "query": "appid" } } },
+        { "$like": "setting", "key": "focus", "spec": { "title": "最关心什么", "description": "如“价格和日期”；不填就总结重点", "type": "text", "required": false } }
+      ] } },
+    { "id": "app-permissions", "title": "启用：确认权限", "page": "#/app/tidy-downloads", "answers": { "apps": [{ "$like": "app.new" }], "permissions tidy-downloads": { "$like": "review.tidy", "needs_confirmation": true } } },
+    { "id": "app-risks", "title": "启用：权限有风险", "page": "#/app/page-digest", "answers": {
+      "apps": [{ "$like": "app.digest", "status": "not_enabled_yet", "active": null, "pending": { "version": 1, "settings": {} }, "next_run": null, "next_step": "confirm_permissions" }],
+      "permissions page-digest": { "$like": "review.digest", "needs_confirmation": true, "provides": ["page-digest.summary：给别的应用一份总结"], "risks": ["既能看到文件又能联网：文件名等信息可能放在网址里发出去", "既能看到文件又能问模型：文件名等信息可能发给你选的模型服务"] } } },
+    { "id": "app-preview", "title": "启用：预演之前", "page": "#/app/tidy-downloads", "answers": { "apps": [{ "$like": "app.new", "next_step": "preview" }] } },
+    { "id": "app-plan", "title": "启用：看计划", "page": "#/app/tidy-downloads", "answers": { "apps": [{ "$like": "app.new", "next_step": "confirm_plan" }], "preview": { "$like": "plan" } }, "steps": [{ "click": "开始预演" }] },
+    { "id": "app-plan-empty", "title": "启用：没有要做的事", "page": "#/app/tidy-downloads", "answers": { "apps": [{ "$like": "app.new", "next_step": "confirm_plan" }], "preview": { "$like": "plan", "items": [], "starts": ["page-watch"], "app_says": "没有要移动的文件" } }, "steps": [{ "click": "开始预演" }] },
+    { "id": "app-plan-failed", "title": "启用：预演失败", "page": "#/app/tidy-downloads", "answers": { "apps": [{ "$like": "app.new", "next_step": "preview" }], "preview": { "$like": "plan", "items": [], "problems": ["列出 ~/Downloads：没有读取权限"], "app_says": null, "error": "Error: 打不开文件夹\n    at main (main.ts:4:9)" } }, "steps": [{ "click": "开始预演" }] },
+    { "id": "app-done", "title": "启用：做完了", "page": "#/app/tidy-downloads", "answers": { "apps": [{ "$like": "app.new", "next_step": "confirm_plan" }], "preview": { "$like": "plan" }, "confirm_plan": { "$like": "executed" } }, "steps": [{ "click": "开始预演" }, { "answers": { "apps": [{ "$like": "app.tidy" }] }, "click": "执行这 3 项并启用" }] },
+    { "id": "app-discard", "title": "放弃这个版本（对话框）", "page": "#/app/tidy-downloads", "answers": { "apps": [{ "$like": "app.new" }] }, "steps": [{ "click": "放弃这个版本" }] },
+    { "id": "app-enabled", "title": "启用中", "page": "#/app/tidy-downloads" },
+    { "id": "app-models", "title": "启用中，用到模型", "page": "#/app/page-digest" },
+    { "id": "app-no-model", "title": "要用模型但还没有设置", "page": "#/app/page-digest", "answers": { "models": { "$like": "no-models" } } },
+    { "id": "app-update", "title": "有新版本", "page": "#/app/drink-water", "answers": {
+      "apps": [{ "$like": "app.update" }],
+      "permissions": { "$like": "review", "version": 2, "permissions": ["notify（给用户发通知）", "state（读写本应用自己的数据）"], "triggers": ["每隔 30 分钟（错过了补一次）"], "changes": ["新增 state（读写本应用自己的数据）", "新增 每隔 30 分钟（错过了补一次）", "去掉 每隔 1 小时（错过了补一次）"], "needs_confirmation": true },
+      "versions": [{ "$like": "version", "version": 2, "installed_at": "@-10m", "active": false, "pending": true, "wish": 88 }, { "$like": "version" }] } },
+    { "id": "app-paused", "title": "被系统暂停、连续失败", "page": "#/app/page-watch", "answers": {
+      "apps": [{ "$like": "app.watch", "status": "paused", "paused_reason": "10 分钟内运行了 31 次，超过 30 次", "failures": 4, "last_error": "Error: 网站返回了状态码 503\n    at main (main.ts:21:11)", "next_run": null }],
+      "versions": [{ "$like": "version", "version": 2, "installed_at": "@-3d" }, { "$like": "version", "active": false, "wish": null }] } },
+    { "id": "app-rollback", "title": "回退（对话框）", "page": "#/app/drink-water", "answers": { "apps": [{ "$like": "app", "active": { "version": 2, "settings": {} } }], "versions": [{ "$like": "version", "version": 2, "installed_at": "@-3d" }, { "$like": "version", "active": false, "wish": null }] }, "steps": [{ "click": "回退到版本 1" }] },
+    { "id": "app-source", "title": "看代码、清单和例子", "page": "#/app/drink-water", "steps": [{ "click": "看代码、清单和例子" }] },
+    { "id": "app-odd", "title": "名称和权限带特殊字符", "page": "#/app/evil", "answers": {
+      "apps": [{ "$like": "app", "app": "evil", "name": "<img src=x onerror=alert(1)>已停用", "description": "</p><script>alert(1)</script>", "triggers": ["手动触发时"], "next_run": null }],
+      "permissions": { "$like": "review", "app": "evil", "name": "<img src=x onerror=alert(1)>已停用", "permissions": ["fs.move（移动或重命名文件，不覆盖已有文件，自动新建目标目录）：~/Inbox（即 /home/me/averyveryverylongfoldername/averyveryverylongfoldername/averyveryverylongfoldername/Inbox）", "fs.read（读文件内容）：~/照片\\u{202e}gpj"], "triggers": ["手动触发时"] },
+      "settings": [], "versions": [{ "$like": "version", "wish": null }] } },
+    { "id": "app-missing", "title": "没有这个应用", "page": "#/app/nothing" }
+  ]
+}

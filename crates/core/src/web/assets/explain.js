@@ -67,7 +67,7 @@ export async function show(root, { id: app, reload }) {
   }
 
   function byline(x) {
-    return h("p", { class: "meta" }, time(x.started), h("span", {}, u(x.model ?? "没有答成")), x.cost && h("span", {}, "花费", total([x.cost])));
+    return h("p", { class: "meta" }, time(x.started), x.model && h("span", {}, u(x.model)), x.cost && h("span", {}, "花费", total([x.cost])));
   }
 
   /** 模型说的一次，连同系统核对出的问题。 */

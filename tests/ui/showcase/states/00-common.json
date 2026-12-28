@@ -1,0 +1,126 @@
+{
+  "title": "共用",
+  "templates": {
+    "app": {
+      "app": "drink-water", "name": "喝水提醒", "description": "定时提醒喝水", "status": "enabled", "paused_reason": null,
+      "active": { "version": 1, "settings": {} }, "pending": null, "triggers": ["每隔 1 小时（错过了补一次）"], "next_run": "@25m",
+      "failures": 0, "last_error": null, "next_step": null, "asks_models": false, "records_input": false
+    },
+    "app.tidy": {
+      "$like": "app", "app": "tidy-downloads", "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动",
+      "active": { "version": 1, "settings": { "folder": "~/Downloads" } }, "triggers": ["每天 21:00（错过了补一次）"], "next_run": "@390m"
+    },
+    "app.digest": {
+      "$like": "app", "app": "page-digest", "name": "网页总结", "description": "每天早上把一个网页的内容总结成几句话通知你",
+      "active": { "version": 1, "settings": { "url": "https://news.example.com/" } }, "triggers": ["每天 08:00（错过了补一次）"], "next_run": "@1050m",
+      "asks_models": true
+    },
+    "app.watch": {
+      "$like": "app", "app": "page-watch", "name": "网页更新提醒", "description": "定期读一个网页，关心的那部分文字变了就通知",
+      "active": { "version": 2, "settings": { "url": "https://shop.example.com/item/42" } }
+    },
+    "review": {
+      "app": "drink-water", "name": "喝水提醒", "version": 1, "missing_settings": [], "permissions": ["notify（给用户发通知）"],
+      "triggers": ["每隔 1 小时（错过了补一次）"], "provides": [], "changes": [], "risks": [], "digest": "7c8be49fdf59339b", "needs_confirmation": false
+    },
+    "review.tidy": {
+      "$like": "review", "app": "tidy-downloads", "name": "整理下载文件夹",
+      "permissions": ["fs.list（列出目录里的文件）：~/Downloads（即 /home/me/Downloads）", "fs.move（移动或重命名文件，不覆盖已有文件，自动新建目标目录）：~/Downloads（即 /home/me/Downloads）", "notify（给用户发通知）"],
+      "triggers": ["每天 21:00（错过了补一次）"]
+    },
+    "review.digest": {
+      "$like": "review", "app": "page-digest", "name": "网页总结",
+      "permissions": ["net.get（读取网页（GET））：news.example.com", "llm.ask（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：总结网页内容", "state（读写本应用自己的数据）", "notify（给用户发通知）"],
+      "triggers": ["每天 08:00（错过了补一次）"]
+    },
+    "setting": { "key": "quiet", "spec": { "title": "填了就不提醒", "type": "text", "required": false }, "value": null, "active_value": null },
+    "setting.folder": {
+      "key": "folder", "spec": { "title": "要整理的文件夹", "type": "folder", "default": "~/Downloads", "required": true },
+      "value": "~/Downloads", "active_value": "~/Downloads"
+    },
+    "manifest": {
+      "id": "drink-water", "version": 1, "name": "喝水提醒", "description": "定时提醒喝水",
+      "settings": { "quiet": { "title": "填了就不提醒", "type": "text", "required": false } },
+      "triggers": [{ "event": "timer", "every": "1h", "actor": "main" }], "permissions": { "notify": true }
+    },
+    "version": { "version": 1, "installed_at": "@-12d", "active": true, "pending": false, "wish": 40, "manifest": { "$like": "manifest" } },
+    "package": {
+      "manifest": { "$like": "manifest" },
+      "sources": { "main": "export default async function main(_m: Message, context: Context) {\n  if (context.settings.quiet) return \"没有提醒\";\n  await notify({ title: \"喝水\", body: \"该喝水了\" });\n  return \"提醒了\";\n}\n" },
+      "examples": [
+        { "name": "到点提醒", "settings": {}, "requests": [{ "capability": "notify", "args": { "title": "喝水", "body": "该喝水了" }, "reply": { "ok": { "delivered": true } } }] },
+        { "name": "不提醒", "settings": { "quiet": "是" }, "requests": [] }
+      ]
+    },
+    "cost": { "amount": 0.0123, "unit": "美元", "estimated": false },
+    "unused": { "calls": 0, "costs": [], "unknown_cost": 0, "failed": 0, "average_ms": 0 },
+    "usage": { "calls": 18, "costs": [{ "$like": "cost" }], "unknown_cost": 0, "failed": 0, "average_ms": 2100 },
+    "service": {
+      "id": "router-example-com", "title": "router.example.com", "base_url": "https://router.example.com/api/v1", "secret": "router-example-com",
+      "unit": "美元", "daily_cost": 1, "daily_calls": 1000, "local": false, "problem": null, "usage": { "$like": "usage" }
+    },
+    "service.local": {
+      "id": "localhost", "title": "本机的模型", "base_url": "http://localhost:11434/v1",
+      "unit": "美元", "daily_cost": 1, "daily_calls": 1000, "local": true, "problem": null, "usage": { "$like": "unused" }
+    },
+    "config": {
+      "id": "quick", "title": "快速", "service": "router-example-com", "model": "acme/quick-4", "params": { "effort": "none" },
+      "used_by": ["default"], "usage": { "$like": "usage" }
+    },
+    "config.careful": {
+      "$like": "config", "id": "careful", "title": "仔细", "model": "acme/deep-4", "params": { "effort": "high", "temperature": 0.2, "other": { "seed": 7 } },
+      "used_by": ["wish"], "usage": { "$like": "usage", "calls": 3, "costs": [{ "$like": "cost", "amount": 0.041 }] }
+    },
+    "use.default": { "key": "default", "title": "默认", "app": null, "chosen": "quick", "config": "quick" },
+    "use.wish": { "key": "wish", "title": "许愿", "app": null, "chosen": "careful", "config": "careful" },
+    "use.approval": { "key": "approval", "title": "帮你审批", "app": null, "chosen": null, "config": "quick" },
+    "use.explain": { "key": "explain", "title": "解释应用", "app": null, "chosen": null, "config": "quick" },
+    "use.digest": { "key": "app:page-digest", "title": "网页总结", "app": "page-digest", "chosen": null, "config": "quick" },
+    "use.digest.sum": { "key": "app:page-digest/summarize", "title": "总结网页内容", "app": "page-digest", "chosen": null, "config": "quick" },
+    "models": {
+      "services": [{ "$like": "service" }], "configs": [{ "$like": "config" }, { "$like": "config.careful" }],
+      "uses": [{ "$like": "use.default" }, { "$like": "use.wish" }, { "$like": "use.approval" }, { "$like": "use.explain" }, { "$like": "use.digest" }, { "$like": "use.digest.sum" }]
+    },
+    "no-models": {
+      "services": [], "configs": [],
+      "uses": [
+        { "$like": "use.default", "chosen": null, "config": null }, { "$like": "use.wish", "chosen": null, "config": "command" },
+        { "$like": "use.approval", "chosen": null, "config": "command" }, { "$like": "use.explain", "config": null }, { "$like": "use.digest", "config": null }, { "$like": "use.digest.sum", "config": null }
+      ]
+    },
+    "secret": { "id": "router-example-com", "title": "router.example.com 的密钥", "send_to": "router.example.com", "used_by": [], "services": ["router.example.com"], "missing": false },
+    "report": { "runs": 1, "requests": 5, "wishes": 0, "explanations": 0, "records": 14, "bytes": 18432, "undoable": 0, "event_runs": 0, "requested": 0, "skipped_total": 0, "skipped": [] }
+  },
+  "answers": {
+    "last_record": 900,
+    "approvals": [],
+    "samples": [
+      { "id": "tidy-downloads", "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动" },
+      { "id": "page-watch", "name": "网页更新提醒", "description": "定期读一个网页，关心的那部分文字变了就通知" },
+      { "id": "page-digest", "name": "网页总结", "description": "每天早上把一个网页的内容总结成几句话通知你" }
+    ],
+    "apps": [{ "$like": "app" }, { "$like": "app.tidy" }, { "$like": "app.digest" }],
+    "problems": [],
+    "permissions": { "$like": "review" },
+    "permissions tidy-downloads": { "$like": "review.tidy" },
+    "permissions page-digest": { "$like": "review.digest" },
+    "settings": [{ "$like": "setting" }],
+    "settings tidy-downloads": [{ "$like": "setting.folder" }],
+    "settings page-digest": [
+      { "$like": "setting", "key": "url", "spec": { "title": "网址", "type": "url", "required": true }, "value": "https://news.example.com/", "active_value": "https://news.example.com/" },
+      { "$like": "setting", "key": "focus", "spec": { "title": "最关心什么", "description": "如“价格和日期”；不填就总结重点", "type": "text", "required": false } }
+    ],
+    "versions": [{ "$like": "version" }],
+    "package": { "$like": "package" },
+    "models": { "$like": "models" },
+    "secrets": [{ "$like": "secret" }],
+    "rules": [],
+    "wishes": [],
+    "wish_notice": { "text": "许愿时，你写的需求会发给模型服务 router.example.com，可能产生费用；修改应用时还会发送它的清单、源码和例子。不会发送：设置里填的值、文件、历史记录、其他应用。需求里请不要写密码等隐私。", "to": "router.example.com", "accepted": true, "no_model": false, "records_input": false },
+    "storage": { "days": 30, "max_mb": 200, "contents": 128, "bytes": 7654321, "file_bytes": 12582912, "purged": 0 },
+    "llm_config": { "use": "wish", "config": { "command": ["claude", "-p", "--safe-mode", "--model", "sonnet", "--max-budget-usd", "0.5", "--output-format", "json"] }, "is_default": true },
+    "llm_config approval": { "use": "approval", "config": { "command": ["claude", "-p", "--safe-mode", "--model", "sonnet", "--max-budget-usd", "0.2", "--output-format", "json"] }, "is_default": true },
+    "set_record_input": null
+  },
+  "states": []
+}

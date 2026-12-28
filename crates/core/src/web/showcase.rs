@@ -1,0 +1,271 @@
+//! 展示页（`tests/ui/showcase.py`）的示意数据和真正的类型一致：字段多了、少了都不通过。
+//! 写法见 `tests/ui/showcase/states/README.md`；`tests/ui/showcase/data.js` 里有同样的读法。
+
+use std::{collections::BTreeMap, path::PathBuf};
+
+use serde_json::{Map, Value, json};
+
+use super::CHARACTERS;
+use crate::{
+    capability,
+    command::{CommandErrorCode, Response},
+    timeline::{Operation, OperationStatus},
+};
+
+type Object = Map<String, Value>;
+
+/// 和 `page.js` 里固定的时间相同：2026-12-27 14:30（北京时间）。
+const NOW: i64 = 1_798_353_000_000;
+
+/// 这个命令的回复是 `Response` 的哪一种。
+fn result_of(command: &str) -> Option<&'static str> {
+    Some(match command {
+        "apps" => "apps",
+        "confirm_permissions" | "set_settings" | "enable" | "disable" | "rollback" => "app",
+        "install_sample" => "installed",
+        "permissions" => "permissions",
+        "settings" => "settings",
+        "versions" => "versions",
+        "package" => "package",
+        "preview" => "plan",
+        "confirm_plan" | "undo_run" | "undo_request" => "executed",
+        "trigger" => "triggered",
+        "timeline" => "timeline",
+        "run" => "run",
+        "rules" => "rules",
+        "add_rule" => "rule_added",
+        "approvals" => "approvals",
+        "problems" => "problems",
+        "models" => "models",
+        "set_model_service" => "model_service",
+        "set_model_config" => "model_config",
+        "list_models" => "model_list",
+        "try_model" => "model_tried",
+        "secrets" => "secrets",
+        "set_secret" => "secret",
+        "llm_config" => "llm_config",
+        "wish_notice" => "wish_notice",
+        "wish" | "reply_wish" | "cancel_wish" | "wish_status" => "wish",
+        "wishes" => "wishes",
+        "wish_calls" => "wish_calls",
+        "explanations" => "explanations",
+        "explain" => "explanation",
+        "explanation_call" => "wish_calls",
+        "storage" | "set_content_retention" => "storage",
+        "check_delete_contents" => "contents_to_delete",
+        "delete_contents" => "contents_deleted",
+        "delete_history" => "history_deleted",
+        "records" => "records",
+        "discard_pending"
+        | "remove_rule"
+        | "answer"
+        | "set_llm_config"
+        | "accept_wish_notice"
+        | "remove_secret"
+        | "remove_model_service"
+        | "remove_model_config"
+        | "set_model_use"
+        | "set_model_price"
+        | "set_record_input" => "done",
+        _ => return None,
+    })
+}
+
+fn time(s: &str) -> Option<i64> {
+    let s = s.strip_prefix('@')?;
+    let unit = match s.chars().last()? {
+        's' => 1_000,
+        'm' => 60_000,
+        'h' => 3_600_000,
+        'd' => 86_400_000,
+        _ => return None,
+    };
+    Some(NOW + s[..s.len() - 1].parse::<i64>().ok()? * unit)
+}
+
+/// 换掉 `$like` 和 `@时间`。
+fn resolve(v: &Value, templates: &Object) -> Result<Value, String> {
+    Ok(match v {
+        Value::Array(a) => (a.iter().map(|x| resolve(x, templates))).collect::<Result<_, _>>()?,
+        Value::String(s) => time(s).map_or_else(|| v.clone(), |t| json!(t)),
+        Value::Object(o) => {
+            let mut out = match o.get("$like") {
+                Some(name) => {
+                    let name = name.as_str().unwrap_or_default();
+                    let t = templates.get(name).ok_or(format!("没有模板 {name}"))?;
+                    let t = resolve(t, templates)?;
+                    t.as_object().cloned().ok_or("模板不是对象")?
+                }
+                None => Object::new(),
+            };
+            for (k, x) in o.iter().filter(|(k, _)| *k != "$like") {
+                out.insert(k.clone(), resolve(x, templates)?);
+            }
+            out.into()
+        }
+        _ => v.clone(),
+    })
+}
+
+/// 第一处不同；数字只比大小，不管写成 1 还是 1.0。
+fn difference(at: &str, want: &Value, have: &Value) -> Option<String> {
+    match (want, have) {
+        (Value::Object(a), Value::Object(b)) => {
+            let keys: std::collections::BTreeSet<_> = a.keys().chain(b.keys()).collect();
+            keys.into_iter().find_map(|k| match (a.get(k), b.get(k)) {
+                (Some(x), Some(y)) => difference(&format!("{at}/{k}"), x, y),
+                (Some(_), None) => Some(format!("{at} 少了 {k}")),
+                _ => Some(format!("{at} 多了 {k}")),
+            })
+        }
+        (Value::Array(a), Value::Array(b)) if a.len() == b.len() => (a.iter().zip(b))
+            .enumerate()
+            .find_map(|(i, (x, y))| difference(&format!("{at}/{i}"), x, y)),
+        (Value::Number(a), Value::Number(b)) if a.as_f64() == b.as_f64() => None,
+        _ if want == have => None,
+        _ => Some(format!("{at} 应当写成 {want}，不是 {have}")),
+    }
+}
+
+/// 参数和回复里由能力决定的部分，`Operation` 的类型管不到。
+fn check_operation(o: &Operation) -> Vec<String> {
+    if o.erased || o.args.is_null() || o.status == OperationStatus::Denied {
+        return vec![];
+    }
+    // 没有记录输入的，账本里只有大小和校验和
+    if o.input_recorded == Some(false) {
+        let reply = o
+            .reply
+            .as_ref()
+            .map(|r| capability::check_reply(&o.capability, r));
+        return (reply.into_iter().filter_map(Result::err))
+            .map(|e| e.message)
+            .collect();
+    }
+    let reply =
+        (o.status == OperationStatus::Succeeded && o.omitted.is_empty() && o.purged.is_empty())
+            .then_some(o.reply.as_ref())
+            .flatten();
+    capability::format_problems(&o.capability, &o.args, reply)
+}
+
+fn check(command: &str, data: &Value) -> Result<(), String> {
+    if data == "$pending" {
+        return Ok(());
+    }
+    if let Some(code) = data.get("$error") {
+        let known = serde_json::from_value::<CommandErrorCode>(code.clone()).is_ok();
+        // 后两种是前端自己的
+        if !(known || code == "offline" || code == "logged-out")
+            || !data["message"].is_string()
+            || data.as_object().is_none_or(|o| o.len() != 2)
+        {
+            return Err("$error 要写认识的代号，再写 message".into());
+        }
+        return Ok(());
+    }
+    match command {
+        "last_record" => return data.as_i64().map(|_| ()).ok_or("要写一个整数".into()),
+        // `Web::status` 里拼出来的
+        "samples" => {
+            let ok = data.as_array().is_some_and(|a| {
+                a.iter().all(|s| {
+                    let mut keys: Vec<_> = s.as_object().into_iter().flat_map(Map::keys).collect();
+                    keys.sort();
+                    keys == ["description", "id", "name"]
+                })
+            });
+            return ok
+                .then_some(())
+                .ok_or("每个样例只有 id、name、description".into());
+        }
+        _ => {}
+    }
+    let result =
+        result_of(command).ok_or("不认识这个命令；新加的写进 web/showcase.rs 的 result_of")?;
+    let have = match result {
+        "done" => json!({"result": result}),
+        _ => json!({"result": result, "data": data}),
+    };
+    if result == "done" && !data.is_null() {
+        return Err("这个命令没有内容，写 null".into());
+    }
+    let r: Response = serde_json::from_value(have.clone()).map_err(|e| e.to_string())?;
+    if let Some(d) = difference("", &serde_json::to_value(&r).unwrap(), &have) {
+        return Err(d);
+    }
+    let problems: Vec<String> = match &r {
+        Response::Run(d) | Response::Triggered(d) => {
+            d.operations.iter().flat_map(check_operation).collect()
+        }
+        _ => vec![],
+    };
+    problems.is_empty().then_some(()).ok_or(problems.join("；"))
+}
+
+#[test]
+fn showcase_data_matches_the_types() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui/showcase");
+    let mut groups: BTreeMap<String, Value> = BTreeMap::new();
+    for f in std::fs::read_dir(dir.join("states")).unwrap() {
+        let f = f.unwrap().path();
+        if f.extension().is_some_and(|e| e == "json") {
+            let text = std::fs::read_to_string(&f).unwrap();
+            let name = f.file_name().unwrap().to_string_lossy().into_owned();
+            let v = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}：{e}"));
+            groups.insert(name, v);
+        }
+    }
+    let mut problems = vec![];
+    let mut templates = Object::new();
+    for (name, g) in &groups {
+        for (k, v) in g["templates"].as_object().into_iter().flatten() {
+            if templates.insert(k.clone(), v.clone()).is_some() {
+                problems.push(format!("{name}：模板 {k} 重复"));
+            }
+        }
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    let mut checked = 0;
+    let mut look = |at: String, answers: &Value| {
+        for (key, data) in answers.as_object().into_iter().flatten() {
+            let command = key.split(' ').next().unwrap_or_default();
+            checked += 1;
+            if let Err(e) = resolve(data, &templates).and_then(|v| check(command, &v)) {
+                problems.push(format!("{at} 的 {key}：{e}"));
+            }
+        }
+    };
+    for (name, g) in &groups {
+        look(name.clone(), &g["answers"]);
+        for s in g["states"].as_array().expect(name) {
+            let id = s["id"].as_str().expect(name);
+            assert!(ids.insert(id), "状态 {id} 重复");
+            assert!(
+                s["title"].is_string() && s["page"].as_str().is_some_and(|p| p.starts_with("#/")),
+                "{id}"
+            );
+            look(id.into(), &s["answers"]);
+            for step in s["steps"].as_array().into_iter().flatten() {
+                look(format!("{id} 的 steps"), &step["answers"]);
+            }
+        }
+    }
+    assert!(checked > 100, "没有读到示意数据");
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// 展示页没有常驻进程可问，用的是一份副本。
+#[test]
+fn showcase_characters_are_current() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui/showcase/characters.js");
+    if std::env::var_os("UPDATE_GENERATED").is_some() {
+        std::fs::write(&path, &*CHARACTERS).unwrap();
+    }
+    assert!(
+        std::fs::read_to_string(&path).unwrap_or_default() == *CHARACTERS,
+        "{} 过期了，运行 UPDATE_GENERATED=1 cargo test -p wishledger-core showcase",
+        path.display()
+    );
+}

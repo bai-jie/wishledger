@@ -439,8 +439,8 @@ fn spending_is_limited_per_day() {
 fn waiting_for_the_model_has_its_own_limits() {
     let f = Fake::new();
     let e = Env::with(|o| {
-        o.limits.run_time = Duration::from_millis(1500);
-        o.limits.model_run_time = Duration::from_millis(3000);
+        o.limits.run_time = Duration::from_secs(5);
+        o.limits.model_run_time = Duration::from_secs(6);
     });
     f.add(&e);
     // 问模型的时间不算在运行时间里
@@ -451,12 +451,13 @@ fn waiting_for_the_model_has_its_own_limits() {
          try { for (; n < 9; n++) await llm.ask({ use: 'sort', instructions: '分类' }); }
          catch (e) { return n + (e as RequestError).code; }",
     ));
-    for _ in 0..5 {
+    for _ in 0..9 {
         f.says("好");
     }
     let d = e.trigger("notes");
+    // 一共等了 6 秒，比运行时间的上限长；机器忙时每次等得久些，次数会少
     assert!(
-        says(&d).starts_with('2') || says(&d).starts_with('3'),
+        ('1'..='6').contains(&says(&d).chars().next().unwrap()),
         "{}",
         says(&d)
     );

@@ -1,0 +1,39 @@
+{
+  "title": "资源",
+  "templates": {
+    "listed": { "id": "acme/quick-4", "name": "Acme Quick 4", "params": ["temperature", "top_p", "seed", "reasoning"], "efforts": ["high", "low", "none"], "price": { "input": 0.05, "output": 0.24 } }
+  },
+  "answers": {
+    "list_models": [
+      { "$like": "listed" },
+      { "$like": "listed", "id": "acme/deep-4", "name": "Acme Deep 4", "price": { "input": 3, "output": 15 } },
+      { "$like": "listed", "id": "other/plain-1", "name": null, "params": null, "efforts": null, "price": null },
+      { "$like": "listed", "id": "other/a-model-with-a-really-long-name-that-goes-on-and-on-20261101-preview", "name": "名字很长的模型", "params": ["temperature"], "efforts": null }
+    ],
+    "try_model": { "answer": "你好！", "model": "acme/quick-4", "ms": 1830, "cost": { "$like": "cost", "amount": 0.0002 } }
+  },
+  "states": [
+    { "id": "resources-empty", "title": "第一次：填接口和密钥", "page": "#/resources", "answers": { "models": { "$like": "no-models" }, "secrets": [] } },
+    { "id": "resources-first-model", "title": "第一次：选模型", "page": "#/resources", "answers": { "models": { "$like": "no-models", "services": [{ "$like": "service", "usage": { "$like": "unused" } }] } } },
+    { "id": "resources-first-try", "title": "第一次：试一句", "page": "#/resources", "answers": { "models": { "$like": "no-models", "services": [{ "$like": "service", "usage": { "$like": "unused" } }] }, "set_model_config": { "id": "quick", "notice": null }, "set_model_price": null },
+      "steps": [{ "fill": "model", "text": "acme/quick-4" }, { "click": "用这个模型", "answers": { "models": { "$like": "models", "uses": [{ "$like": "use.default" }, { "$like": "use.wish", "chosen": null, "config": "quick" }, { "$like": "use.approval" }, { "$like": "use.explain" }, { "$like": "use.digest" }, { "$like": "use.digest.sum" }], "configs": [{ "$like": "config", "usage": { "$like": "unused" } }] } } }] },
+    { "id": "resources-tried", "title": "第一次：试过了", "page": "#/resources", "answers": { "models": { "$like": "no-models", "services": [{ "$like": "service", "usage": { "$like": "unused" } }] }, "set_model_config": { "id": "quick", "notice": null }, "set_model_price": null },
+      "steps": [{ "fill": "model", "text": "acme/quick-4" }, { "click": "用这个模型", "answers": { "models": { "$like": "models", "uses": [{ "$like": "use.default" }, { "$like": "use.wish", "chosen": null, "config": "quick" }, { "$like": "use.approval" }, { "$like": "use.explain" }, { "$like": "use.digest" }, { "$like": "use.digest.sum" }], "configs": [{ "$like": "config" }] } } }, { "click": "用快速试一句" }] },
+    { "id": "resources", "title": "平常", "page": "#/resources" },
+    { "id": "resources-units", "title": "两种单位、估算、不知道花费", "page": "#/resources", "answers": { "models": { "$like": "models",
+      "services": [
+        { "$like": "service", "usage": { "$like": "usage", "costs": [{ "$like": "cost", "amount": 0.0372, "estimated": true }, { "$like": "cost", "amount": 1.25, "unit": "积分" }] } },
+        { "$like": "service", "id": "points", "title": "积分的服务", "base_url": "https://points.example.com/v1", "secret": "points", "unit": "积分", "daily_cost": 500, "prices": { "acme/deep-4": { "input": 20, "output": 60 } }, "usage": { "$like": "usage", "calls": 6, "costs": [{ "$like": "cost", "amount": 3.4, "unit": "积分", "estimated": true, "partial": true }], "unknown_cost": 2, "failed": 1 } }],
+      "configs": [{ "$like": "config", "usage": { "$like": "usage", "calls": 18, "costs": [], "unknown_cost": 18 } }, { "$like": "config.careful", "service": "points", "usage": { "$like": "usage", "calls": 6, "costs": [{ "$like": "cost", "amount": 3.4, "unit": "积分", "estimated": true, "partial": true }], "unknown_cost": 2, "failed": 1 } }] } } },
+    { "id": "resources-problems", "title": "有服务用不了、密钥丢了", "page": "#/resources", "answers": {
+      "models": { "$like": "models", "services": [{ "$like": "service", "problem": "密钥的值不见了，要重新填" }, { "$like": "service.local", "problem": "接口地址要用 https；只有这台电脑或本地网络里的可以用 http" }] },
+      "secrets": [{ "$like": "secret", "missing": true }, { "$like": "secret", "id": "api-example-com", "title": "天气接口的密钥", "send_to": "api.example.com", "services": [], "used_by": ["keyed", "drink-water"] }] } },
+    { "id": "resources-service", "title": "修改模型服务", "page": "#/resources/service/router-example-com" },
+    { "id": "resources-unit-change", "title": "换花费单位（对话框）", "page": "#/resources/service/router-example-com", "answers": { "models": { "$like": "models", "services": [{ "$like": "service", "prices": { "acme/quick-4": { "input": 0.05, "output": 0.24 } } }] } }, "steps": [{ "fill": "unit", "text": "人民币" }, { "fill": "daily_cost", "text": "5" }, { "click": "保存" }] },
+    { "id": "resources-config", "title": "修改模型配置", "page": "#/resources/config/careful?use=wish", "steps": [{ "click": "单价：" }, { "click": "更多参数" }] },
+    { "id": "resources-config-list", "title": "添加模型配置：选模型", "page": "#/resources/config" },
+    { "id": "resources-config-offline", "title": "拿不到模型列表", "page": "#/resources/config/quick", "answers": { "list_models": { "$error": "internal", "message": "模型服务返回了状态码 401：bad key" } } },
+    { "id": "resources-cloud", "title": "从本机换成云端（对话框）", "page": "#/resources/service/localhost", "answers": { "models": { "$like": "models", "services": [{ "$like": "service.local" }], "uses": [{ "$like": "use.default" }, { "$like": "use.wish", "chosen": null, "config": "quick" }, { "$like": "use.approval" }, { "$like": "use.explain" }, { "$like": "use.digest" }, { "$like": "use.digest.sum" }], "configs": [{ "$like": "config", "service": "localhost" }] }, "secrets": [] }, "steps": [{ "fill": "base_url", "text": "https://router.example.com/api/v1" }, { "click": "保存" }] },
+    { "id": "resources-delete-secret", "title": "删除正在用的密钥（对话框）", "page": "#/resources", "steps": [{ "click": "删除router.example.com 的密钥" }] }
+  ]
+}

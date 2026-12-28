@@ -105,7 +105,7 @@ function entryRow(e, detail) {
         e.merged > 1 && `（合并了 ${e.merged} 次${e.net_reads > 0 ? `，共读取网页 ${e.net_reads} 次` : ""}）`),
       e.task && h("span", { class: "entry-more" }, "任务：", u(e.task.split("\n")[0].slice(0, 80))),
       e.error && h("span", { class: "entry-more error-text" }, u(e.error.split("\n")[0].slice(0, 200))),
-      says && h("span", { class: "entry-more" }, "应用说：", u(says.split("\n")[0].slice(0, 100)))),
+      says && h("span", { class: "entry-more" }, e.kind === "agent" ? "agent 说：" : "应用说：", u(says.split("\n")[0].slice(0, 100)))),
     h("span", { class: "entry-tags" }, e.flags.map((f) => tag(flags[f])),
       e.in_progress && tag(["进行中", "new"]),
       e.undone > 0 && tag([e.undoable > 0 ? `已撤销 ${e.undone}` : "已撤销", "off"]),
@@ -205,13 +205,19 @@ function operation(o, e, undo, erase) {
     [["stdout", "标准输出"], ["stderr", "标准错误"]].map(([k, name]) => typeof r[k] === "string" && r[k]
       && h("details", { open: r[k].length < 1000 }, h("summary", {}, name), block(r[k], { max: 200 }))),
     r.truncated === true && h("p", { class: "hint" }, "输出太长，超过上限的部分没有保存。"),
-    o.purged?.length > 0 && h("p", { class: "hint" }, "内容已按“设置”里选的保留时间清理：", u(o.purged.join("、")), "。"),
-    o.omitted?.length > 0 && h("p", { class: "hint" }, "太大，没有显示：", u(o.omitted.join("、")), "。导出的历史里有。"),
+    o.purged?.length > 0 && h("p", { class: "hint" }, "内容已按“设置”里选的保留时间清理：", parts(o.purged), "。"),
+    o.omitted?.length > 0 && h("p", { class: "hint" }, "太大，没有显示：", parts(o.omitted), "。导出的历史里有。"),
     o.undoable && e.undoable > 1 && action("只撤销这一项", undo({ request: o.request_id }, 1), { class: "link" }, "正在撤销…"),
     !e.in_progress && action("只删除这一项的内容…", erase({ request: o.request_id }, "删除这一项的内容？",
       "这次运行的日志、应用说的话和别的请求里可能还有同样的内容；要一起删就删除整次运行的。"),
     { class: "link" }, "正在看有哪些内容…"));
 }
+
+const PARTS = {
+  args: "请求的内容", reply: "回复", "reply.body": "网页正文", "reply.content": "文件内容", "reply.diff": "改动内容",
+  "reply.stdout": "标准输出", "reply.stderr": "标准错误", "reply.text": "模型的回答", "args.instructions": "发给模型的要求",
+};
+const parts = (names) => u(names.map((n) => PARTS[n] ?? (n === "args.content" ? "发出去的内容" : n)).join("、"));
 
 /** 用的模型、词元数和花费。 */
 function used(o) {
