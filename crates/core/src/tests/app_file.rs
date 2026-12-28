@@ -68,12 +68,11 @@ fn counter() -> Package {
                 "step": {"title": "一次加几", "default": "1"},
                 "note": {"title": "备注", "default": "默认的"},
                 "from": {"title": "读哪里", "type": "folder", "required": true},
-                "key": {"title": "密钥", "type": "secret", "send_to": "api.example.com", "send_as": "bearer"},
+                "key": {"title": "密钥", "type": "secret", "send_to": "api.example.com", "send_as": {"query": "key"}},
             },
             "permissions": {
                 "state": true,
                 "fs.read": [{"setting": "from"}],
-                "secret": [{"setting": "key"}],
             },
         }),
         &format!(

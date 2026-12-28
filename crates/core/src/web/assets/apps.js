@@ -85,7 +85,7 @@ const views = new Map();
 const results = new Map();
 /** 看的时候版本、设置或权限变了，没有启用：重画后说明原因 */
 const outdated = new Map();
-const forget = (app) => [plans, views, results, outdated].forEach((m) => m.delete(app));
+export const forget = (app) => [plans, views, results, outdated].forEach((m) => m.delete(app));
 
 export async function one(root, { id }) {
   let seen;

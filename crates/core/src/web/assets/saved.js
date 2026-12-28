@@ -1,6 +1,7 @@
 // 应用保存的数据：看有哪些、看内容、删掉几条；导出应用，装应用文件。
 
 import { importApp, run } from "/api.js";
+import { forget } from "/apps.js";
 import { deceptive } from "/characters.js";
 import { action, block, button, confirm, download, exact, field, fill, h, list as ul, message, thenGo, toast, u } from "/dom.js";
 import { size } from "/contents.js";
@@ -110,12 +111,13 @@ export async function show(root, { id: app, reload }) {
     });
     if (!yes) return;
     const r = await run("remove_app_data", { app, keys });
+    forget(app);
     toast(`删掉了 ${amount(r)}`);
     await reload();
   };
   const tools = () => fill(bar,
     action(chosen.size > 0 ? `删掉选中的 ${chosen.size} 条…` : "删掉选中的…", remove, { class: "danger-outline", disabled: chosen.size === 0 }),
-    action("全部清除…", () => clear({ app, name: info?.name ?? app }, () => {}, reload), { class: "danger-outline" }, ""));
+    action("全部清除…", () => clear({ app, name: info?.name ?? app }, () => forget(app), reload), { class: "danger-outline" }, ""));
 
   const row = (i) => {
     const box = h("div", {});
