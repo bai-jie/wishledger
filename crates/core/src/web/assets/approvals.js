@@ -3,7 +3,7 @@
 // - 每张卡片固定对应一份请求，答复带着它的标识。新来的加在最后；处理完、过期的留在原位，
 //   下面的不会移上来。卡片出现、列表变化、切回这个标签页之后，按钮有一小段时间点不了。
 
-import { run } from "/api.js";
+import { run, status } from "/api.js";
 import { button, empty, exact, exactLines, field, fill, h, inlineOrBlock, message, named, u, verbatim } from "/dom.js";
 import { appTitle, argument, asked, basis, capability, time } from "/words.js";
 
@@ -12,10 +12,19 @@ export const ARM_MS = 1000;
 
 /** `id`：系统通知点开的那一个，直接移到它那里。 */
 export async function show(root, { id, shared }) {
+  const here = (p) => String(p.id) === id;
+  // 通知弹出后马上点开时，手里的列表还是旧的
+  if (id !== undefined && !shared.approvals.some(here)) {
+    const now = await status().catch(() => null);
+    if (now) shared.approvals = now.approvals;
+  }
   const names = new Map((await run("apps")).map((a) => [a.app, a.name]));
   const cards = new Map();
   const box = h("div", { class: "cards" });
   const none = h("div", {});
+  let lost = id !== undefined && !shared.approvals.some(here);
+  const warning = h("div", { role: "status" },
+    lost && h("p", { class: "warning" }, "你要看的那个请求已经答复过、过期或作废了。"));
   let armed;
   let online = shared.online;
 
@@ -47,26 +56,33 @@ export async function show(root, { id, shared }) {
       h("a", { href: "#/rules" }, "看规则")));
     if (moved || online !== shared.online) rearm();
     online = shared.online;
+    // 说过没有了，后来又出现：移过去
+    if (lost && shared.approvals.some(here)) {
+      lost = false;
+      fill(warning);
+      focus();
+    }
+  }
+
+  function focus() {
+    const e = document.getElementById(`ask-${id}`)?.closest(".card");
+    e?.scrollIntoView();
+    e?.focus({ preventScroll: true });
+    return !!e;
   }
 
   const visible = () => rearm();
   document.addEventListener("visibilitychange", visible);
   window.addEventListener("focus", visible);
   const clock = setInterval(() => cards.forEach((c) => c.tick()), 1000);
-  const gone = id !== undefined && !shared.approvals.some((p) => String(p.id) === id);
   fill(root, h("h1", {}, "待批准"),
     h("p", { class: "hint" }, "看清楚再决定。没有答复的到时间就算拒绝。"),
-    gone && h("p", { class: "warning" }, "你要看的那个请求已经答复过、过期或作废了。"), none, box);
+    warning, none, box);
   changed();
   return {
     title: "待批准",
     changed,
-    focus: () => {
-      const e = document.getElementById(`ask-${id}`)?.closest(".card");
-      e?.scrollIntoView();
-      e?.focus({ preventScroll: true });
-      return !!e;
-    },
+    focus,
     stop: () => {
       clearInterval(clock);
       clearTimeout(armed);

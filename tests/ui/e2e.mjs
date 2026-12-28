@@ -605,6 +605,32 @@ async function flow() {
   await until("移到那张卡片", () => page.evaluate(() => document.activeElement.matches(".card")));
   assert.ok(await page.$eval(".approve", (e) => e.disabled), "移过去时也不能马上点");
   await unseen("你要看的那个请求");
+  // 从通知点开得很快，页面手里的列表还是旧的：先问一次；真的晚到了，来了再移过去
+  await page.evaluate((id) => {
+    const real = window.fetch;
+    window.late = 1;
+    window.fetch = async (url, o) => {
+      const r = await real(url, o);
+      if (url !== "/api/status" || !window.late) return r;
+      const s = await r.json();
+      s.approvals = s.approvals.filter((a) => a.id !== id);
+      return Response.json(s);
+    };
+  }, left.id);
+  await go("#/timeline");
+  await until("旧的列表", async () => !(await page.title()).includes("待批准"));
+  await page.evaluate(() => { window.late = 0; });
+  await page.evaluate((id) => { location.hash = `#/approvals/${id}`; }, left.id);
+  await until("直接移到那张卡片", () => page.evaluate(() => document.activeElement.matches(".card")));
+  await unseen("你要看的那个请求");
+  await page.evaluate(() => { window.late = 1; });
+  await go("#/timeline");
+  await until("旧的列表", async () => !(await page.title()).includes("待批准"));
+  await go(`#/approvals/${left.id}`);
+  await see("你要看的那个请求已经答复过");
+  await page.evaluate(() => { window.late = 0; });
+  await until("晚到的也移过去", () => page.evaluate(() => document.activeElement.matches(".card")));
+  await unseen("你要看的那个请求");
   expectErrors = true;
   await go("#/approvals");
   await until("卡片", () => page.$(".card"));
