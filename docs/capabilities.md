@@ -28,7 +28,7 @@
 | `fs.write` | `fs/main` | `path`：文件；不存在就新建，连同上级目录<br>`content`：完整的新内容 | `path`：实际路径<br>`created`：是否新建<br>`diff`：文本改动 | 工作目录；只有 agent 能请求 | 是 | 5 |
 | `fs.edit` | `fs/main` | `path`：文件<br>`old_text`：要换掉的原文，必须和文件里的完全一致，而且只出现一次<br>`new_text`：换成什么<br>`replace_all`：换掉每一处 | `path`：实际路径<br>`created`：是否新建<br>`diff`：文本改动 | 工作目录；只有 agent 能请求 | 是 | 5 |
 | `cmd.run` | `cmd/main` | `command`：交给 `/bin/sh -c` 的命令<br>`dir`：在哪个目录执行，默认是工作目录<br>`timeout_seconds`：超时秒数，默认 120，最多 1800 | `exit_code`：退出码；被中止时没有<br>`stopped`：被中止的原因：超时、内存等<br>`stdout`：标准输出，最多 256 KB<br>`stderr`：标准错误，最多 256 KB<br>`truncated`：输出太长，丢掉了后面的<br>`changes_total`：实际改了几处<br>`changes`：实际改动，最多列 200 处<br>`not_undoable_total`：几处不能撤销<br>`not_undoable`：旧内容太大没有保存、不能撤销的，最多列 200 处<br>`blocked_total`：几处改动没有写回<br>`blocked`：没有写回的改动和原因，最多列 200 处<br>`diff`：文本改动 | 工作目录；只有 agent 能请求 | 是 | 5 |
-| `time.now` | `time/main` | 无 | `unix_ms`：毫秒时间戳<br>`iso`：带时区的 ISO 8601 时间，精确到秒，如 `2026-01-15T10:00:00+08:00`<br>`local`：本地时间的各部分 | 无需权限 | 无需（只读） | 1 |
+| `time.now` | `time/main` | 无 | `unix_ms`：毫秒时间戳<br>`iso`：带时区的 ISO 8601 时间，精确到秒，如 2026-01-15T10:00:00+08:00<br>`local`：本地时间的各部分 | 无需权限 | 无需（只读） | 1 |
 | `random.bytes` | `random/main` | `length`：字节数（1～1024） | `bytes`：随机字节（每项 0～255） | 无需权限 | 无需（只读） | 1 |
 | `notify` | `notify/main` | `title`：标题<br>`body`：正文 | `delivered`：是否已交给系统 | 开 / 关 | 否 | 1 |
 | `event.emit` | `event/main` | `type`：事件类型，必须以“应用 ID.”开头<br>`payload`：内容，任意 JSON | 无 | 事件类型 | 否 | 2 |
