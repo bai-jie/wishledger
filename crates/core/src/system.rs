@@ -4,6 +4,7 @@ use std::{
     collections::BTreeMap,
     fs::File,
     os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -17,14 +18,17 @@ use serde_json::{Value, json};
 use crate::{
     approver::{BasisKind, Decision, Rule, RuleSpec, covers, list_rules},
     broker::{Collector, PlanItem},
-    builtin::{Cx, fs::FsActor},
+    builtin::{
+        Cx,
+        fs::{FsActor, private_place},
+    },
     capability::{self, FsRestoreReply, ManualEvent, to_value},
     checker, codegen,
     command::*,
     core::{AppRow, Core, LoadedApp, Pending, SystemOptions, json_column},
     examples::{ExampleResult, run_examples},
     ledger::{NewRecord, RecordType, field},
-    manifest::{Config, Package, SettingKind, check_setting},
+    manifest::{Config, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
     review::trigger_text,
     runs::{RunKind, RunStart},
@@ -238,6 +242,7 @@ impl System {
                 c.set_settings(&app, values)?;
                 Response::App(c.app_info(c.known(&app)?)?)
             }
+            Command::Folders { folder } => Response::Folders(c.list_folders(folder.as_deref())?),
             Command::Enable { app } => {
                 c.enable(&app)?;
                 Response::App(c.app_info(c.known(&app)?)?)
@@ -1036,6 +1041,9 @@ impl Core {
                 self.check_secret(&v, spec.send_to.as_deref().unwrap_or_default())?
                     .map_err(invalid)?;
             }
+            if !v.is_empty() && p.manifest.chosen_folders().contains(&k.as_str()) {
+                self.check_readable(&v).map_err(invalid)?;
+            }
             if v.is_empty() {
                 config.settings.remove(&k);
             } else {
@@ -1052,6 +1060,61 @@ impl Core {
             Ok(())
         })?;
         Ok(())
+    }
+
+    /// 用户选来给应用读的文件夹：要存在，而且不在私密位置里，免得到运行时才发现读不到。
+    fn check_readable(&self, folder: &str) -> Result<PathBuf, String> {
+        let real = expand_home(folder, self.home())
+            .canonicalize()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => format!("没有这个文件夹：{folder}"),
+                _ => format!("打不开 {folder}：{e}"),
+            })?;
+        if !real.is_dir() {
+            return Err(format!("{folder} 不是文件夹"));
+        }
+        let data = &self.options.data_dir;
+        if real.starts_with(data.canonicalize().as_ref().unwrap_or(data)) {
+            return Err("这是 wishledger 自己的数据，应用不能读".into());
+        }
+        match private_place(&real, self.home()) {
+            Some(why) => Err(format!("应用读不到 {folder}：{why}")),
+            None => Ok(real),
+        }
+    }
+
+    /// 给用户选文件夹用：一个文件夹里有哪些文件夹。不列私密位置和符号链接。
+    fn list_folders(&self, folder: Option<&str>) -> CommandResult<FolderList> {
+        const MAX: usize = 1000;
+        let folder = folder.unwrap_or("~");
+        if !valid_folder(folder) {
+            return Err(invalid("文件夹要写绝对路径或以 ~/ 开头，且不能含 .."));
+        }
+        let real = self.check_readable(folder).map_err(invalid)?;
+        let home = self.home().canonicalize().unwrap_or(self.home().into());
+        let show = |p: &Path| match p.strip_prefix(&home) {
+            Ok(rest) if rest.as_os_str().is_empty() => Some("~".to_string()),
+            Ok(rest) => Some(format!("~/{}", rest.to_str()?)),
+            Err(_) => p.to_str().map(str::to_string),
+        };
+        let shown = show(&real).ok_or(invalid("路径不是有效的 UTF-8"))?;
+        let mut folders: Vec<String> = std::fs::read_dir(&real)
+            .map_err(|e| invalid(format!("打不开 {folder}：{e}")))?
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter(|e| private_place(&e.path(), &home).is_none())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| valid_folder(&format!("~/{n}")))
+            .collect();
+        folders.sort();
+        let more = folders.len() > MAX;
+        folders.truncate(MAX);
+        Ok(FolderList {
+            parent: real.parent().and_then(show),
+            folder: shown,
+            folders,
+            more,
+        })
     }
 
     fn enable(&self, app: &str) -> CommandResult<()> {
@@ -1266,6 +1329,7 @@ impl Core {
             approve: &approve,
             cancelled: &|| None,
             model_time: Duration::ZERO,
+            file_bytes: &AtomicU64::new(0),
             session: None,
             record_data: &|_| Ok(()),
         };

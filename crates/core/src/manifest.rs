@@ -445,6 +445,9 @@ impl Manifest {
             if key == capability::LLM {
                 return Err("不用写权限 llm.ask：写了 llm_uses 就行".into());
             }
+            if key == capability::FILE_CONTENT {
+                self.check_chosen(key, spec)?;
+            }
             match capability::permission_scope(key) {
                 Some(ScopeKind::Switch | ScopeKind::OwnData) => {
                     if !matches!(spec, PermissionSpec::Switch(_)) {
@@ -480,6 +483,37 @@ impl Manifest {
         // 用默认设置试算一次，尽早发现写错的范围
         self.effective_permissions(&self.default_settings(), true)?;
         Ok(())
+    }
+
+    /// 范围只能由用户选：引用必填、没有默认值的文件夹设置。
+    fn check_chosen(&self, key: &str, spec: &PermissionSpec) -> Result<(), String> {
+        let chosen = |i: &ScopeItem| match i {
+            ScopeItem::Literal(_) => false,
+            ScopeItem::Setting { setting } => self.settings.get(setting).is_some_and(|s| {
+                s.kind == SettingKind::Folder && s.required && s.default.is_none()
+            }),
+        };
+        match spec {
+            PermissionSpec::Scope(items) if !items.is_empty() && items.iter().all(chosen) => Ok(()),
+            _ => Err(format!(
+                "读哪个文件夹只能由用户选：权限 {key} 要写成 [{{\"setting\": \"设置名\"}}]，\
+                 那个设置写 \"type\": \"folder\"、\"required\": true，不写 default"
+            )),
+        }
+    }
+
+    /// 决定应用读哪些文件夹的设置。
+    pub fn chosen_folders(&self) -> Vec<&str> {
+        match self.permissions.get(capability::FILE_CONTENT) {
+            Some(PermissionSpec::Scope(items)) => items
+                .iter()
+                .filter_map(|i| match i {
+                    ScopeItem::Setting { setting } => Some(setting.as_str()),
+                    ScopeItem::Literal(_) => None,
+                })
+                .collect(),
+            _ => vec![],
+        }
     }
 
     pub fn default_settings(&self) -> BTreeMap<String, String> {

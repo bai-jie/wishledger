@@ -112,6 +112,10 @@ fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<Str
                     "{k}（问模型，内容会发给你选的模型服务）：{}",
                     uses.join("、")
                 ),
+                false if k == capability::FILE_CONTENT => format!(
+                    "{k}（读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到）{}",
+                    scope_text(s, home, secrets)
+                ),
                 false => format!("{k}（{what}）{}", scope_text(s, home, secrets)),
             }
         })
@@ -150,6 +154,14 @@ fn digest(a: &LoadedApp, risks: &[String]) -> String {
 
 fn reads_files(a: &LoadedApp) -> bool {
     a.permissions.keys().any(|k| k.starts_with("fs."))
+}
+
+fn reads_content(a: &LoadedApp) -> bool {
+    a.permissions.contains_key(capability::FILE_CONTENT)
+}
+
+fn uses_model(a: &LoadedApp) -> bool {
+    a.permissions.contains_key(capability::LLM)
 }
 
 fn uses_net(a: &LoadedApp) -> bool {
@@ -203,10 +215,20 @@ fn reachable(
 fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
     let mut out = vec![];
     if reads_files(app) && uses_net(app) {
-        out.push("既能看到文件又能联网：文件名等信息可能放在网址里发出去".into());
+        let to = match app.permissions.get("net.get") {
+            Some(Scope::Domains(d)) => d.join("、"),
+            _ => String::new(),
+        };
+        out.push(match reads_content(app) {
+            true => format!("既能读文件内容又能联网：读到的内容可能放在网址里发给 {to}"),
+            false => "既能看到文件又能联网：文件名等信息可能放在网址里发出去".into(),
+        });
     }
-    if reads_files(app) && !app.manifest.llm_uses.is_empty() {
-        out.push("既能看到文件又能问模型：文件名等信息可能发给你选的模型服务".into());
+    if reads_files(app) && uses_model(app) {
+        out.push(match reads_content(app) {
+            true => "读到的文件内容会发给你选的模型服务；选本机的模型才不离开这台电脑".into(),
+            false => "既能看到文件又能问模型：文件名等信息可能发给你选的模型服务".into(),
+        });
     }
     let mut all = vec![app];
     all.extend(others);
@@ -241,6 +263,17 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
         add("这些应用的数据可能经它发到网上", from(sends_to, uses_net));
     } else {
         add("它的数据可能经这些应用发到网上", to(sends_to, uses_net));
+    }
+    // 读到的文件内容也可能经别的应用发给模型
+    if uses_model(app) {
+        let mut v = from(sends_to, uses_model);
+        v.retain(|&i| reads_content(all[i]));
+        add("这些应用读到的文件内容可能经它发给模型服务", v);
+    } else if reads_content(app) {
+        add(
+            "它读到的文件内容可能经这些应用发给模型服务",
+            to(sends_to, uses_model),
+        );
     }
     if moves_files(app) {
         add("这些应用能让它移动文件", from(starts, moves_files));

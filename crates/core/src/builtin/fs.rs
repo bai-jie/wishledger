@@ -19,11 +19,12 @@ use serde_json::Value;
 
 use super::{BuiltinActor, Cx, Reconciled};
 use crate::{
+    agent::SYSTEM_DIRS,
     capability::{
         EntryType, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, parse, to_value,
     },
     manifest::expand_home,
-    types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
+    types::{ErrorCode, Preview, Reply, RequestError, RequestResult, Resource},
 };
 
 #[derive(Clone)]
@@ -174,7 +175,69 @@ pub(super) fn split(p: &Path) -> RequestResult<(&Path, &OsStr)> {
     }
 }
 
+/// 应用不能列出、读取、移动进出的位置（“私密位置”），和原因。`real` 是实际路径。
+/// 范围是用户定的，但选一个大文件夹时很难想到里面有这些。
+pub fn private_place(real: &Path, home: &Path) -> Option<&'static str> {
+    let home = home.canonicalize().unwrap_or(home.into());
+    let inside = real.strip_prefix(&home);
+    let hidden = |c: Component| c.as_os_str().as_encoded_bytes().starts_with(b".");
+    if inside.clone().unwrap_or(real).components().any(hidden) {
+        return Some("名称以 . 开头的文件和文件夹常有密钥和设置");
+    }
+    let system = |p: &Path| SYSTEM_DIRS.iter().any(|s| p.starts_with(s));
+    match inside {
+        Ok(p) if p.starts_with("Library") => Some("资源库里是系统和其他程序的数据"),
+        Ok(_) => None,
+        // macOS 上 /etc、/var 其实在 /private 里
+        Err(_) => (system(real)
+            || real
+                .strip_prefix("/private")
+                .is_ok_and(|p| system(&Path::new("/").join(p))))
+        .then_some("这是系统目录"),
+    }
+}
+
+/// 看名称像私钥或密码库。
+fn is_key_file(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = name.to_lowercase();
+    let end = name.rsplit_once('.').map_or("", |(_, e)| e);
+    ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].contains(&name.as_str())
+        || [
+            "pem", "key", "ppk", "p12", "pfx", "jks", "keystore", "kdbx", "keychain", "gpg", "asc",
+        ]
+        .contains(&end)
+}
+
 impl FsActor {
+    /// `data`：预演得到的实际路径。
+    fn keep_private(&self, capability: &str, data: &Value) -> RequestResult<()> {
+        let paths: Vec<&str> = match capability {
+            "fs.move" => ["from", "to"]
+                .iter()
+                .filter_map(|k| data[k].as_str())
+                .collect(),
+            _ => data.as_str().into_iter().collect(),
+        };
+        let deny = |why: &str| error(ErrorCode::Denied, format!("应用碰不到这里：{why}"));
+        for p in &paths {
+            if let Some(why) = private_place(Path::new(p), &self.home) {
+                return Err(deny(why));
+            }
+        }
+        const KEY: &str = "看名称像私钥或密码库";
+        match (capability, paths.as_slice()) {
+            ("fs.read", [p]) if is_key_file(Path::new(p)) => Err(deny(KEY)),
+            // 可以整理它们，但不能改了名再读
+            ("fs.move", [from, to])
+                if is_key_file(Path::new(from)) && !is_key_file(Path::new(to)) =>
+            {
+                Err(deny(KEY))
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn check_dir(&self, fd: &OwnedFd, path: &Path) -> RequestResult<Stat> {
         let s = rustix::fs::fstat(fd).map_err(|e| io_error("读取", path, e))?;
         if stat_id(&s) == self.data_dir {
@@ -505,10 +568,18 @@ impl BuiltinActor for FsActor {
 
     fn preview(&self, cx: &Cx, capability: &str, args: &Value) -> Preview {
         let bad = |e| Preview::failed(capability, e);
-        match capability {
+        let p = match capability {
             "fs.read" | "fs.write" | "fs.edit" => self.preview_file(cx, capability, args),
             "fs.list" => parse(args).map_or_else(bad, |a| self.preview_list(&a)),
             _ => parse(args).map_or_else(bad, |a| self.preview_move(&a)),
+        };
+        // agent 的范围是用户给的工作目录，另有规定
+        if cx.session.is_some() || matches!(p.outcome, Reply::Error(_)) {
+            return p;
+        }
+        match self.keep_private(capability, &p.data) {
+            Ok(()) => p,
+            Err(e) => Preview::failed(p.summary, e).resources(p.resources),
         }
     }
 
@@ -520,9 +591,7 @@ impl BuiltinActor for FsActor {
         approved: &Preview,
     ) -> RequestResult {
         match capability {
-            "fs.read" | "fs.write" | "fs.edit" => {
-                self.execute_file(cx.request_id, capability, args, approved)
-            }
+            "fs.read" | "fs.write" | "fs.edit" => self.execute_file(cx, capability, args, approved),
             "fs.list" => self
                 .list(approved.data.as_str().unwrap_or_default())
                 .map(|r| to_value(&r)),

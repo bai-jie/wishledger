@@ -63,6 +63,8 @@ pub struct Run {
     pub requests: AtomicU32,
     /// 等模型用了多久
     pub model_ms: AtomicU64,
+    /// 读到的文件内容有多少字节
+    pub file_bytes: AtomicU64,
     /// 已发出的事件数
     pub events: AtomicU32,
     /// 开始时的 `Core::stops`；变了说明应用被停用过
@@ -130,6 +132,8 @@ struct Step<'a> {
     stops: u64,
     /// 还能等模型多久
     model_time: Duration,
+    /// 这次运行读到的文件内容有多少字节
+    file_bytes: &'a AtomicU64,
 }
 
 /// 规则要求询问时怎么办。
@@ -219,6 +223,7 @@ impl Core {
             stops: run.stops,
             model_time: (self.limits().model_run_time)
                 .saturating_sub(Duration::from_millis(run.model_ms.load(Ordering::Relaxed))),
+            file_bytes: &run.file_bytes,
         };
         let result = match handler {
             Ok(h) => self.process(run, &step, h),
@@ -352,6 +357,7 @@ impl Core {
             approve,
             cancelled,
             model_time: step.model_time,
+            file_bytes: step.file_bytes,
             session: step.session,
             record_data,
         }
@@ -628,6 +634,7 @@ impl Core {
             any_state: true,
             stops,
             model_time: Duration::ZERO,
+            file_bytes: &AtomicU64::new(0),
         };
         let handler = match self.find_handler(&item.capability) {
             Ok(h) => h,

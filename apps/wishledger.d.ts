@@ -50,6 +50,20 @@ declare namespace fs {
     /** 新建的目录 */
     created_dirs: string[];
   }>;
+  /** 读取 UTF-8 文本文件，最大 1 MB。权限：目录。 */
+  function read(args: {
+    /** 文件，绝对路径或以 `~/` 开头 */
+    path: string;
+    /** 从第几行开始（从 1 数），默认从头 */
+    first_line?: number | null;
+    /** 最多读几行；不写时应用读到底，agent 读 2000 行 */
+    lines?: number | null;
+  }, options?: RequestOptions): Promise<{
+    /** 内容（账本里只记校验和） */
+    content: string;
+    /** 文件共有几行 */
+    total_lines: number;
+  }>;
 }
 
 declare namespace time {

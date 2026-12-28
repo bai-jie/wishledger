@@ -164,6 +164,7 @@ fn samples() -> Vec<Package> {
         sample!("tidy-downloads"),
         sample!("page-watch"),
         sample!("page-digest"),
+        sample!("notes-digest"),
     ]
     .into_iter()
     .filter_map(|(manifest, source, examples)| {
@@ -191,6 +192,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | DiscardPending { .. }
         | Settings { .. }
         | SetSettings { .. }
+        | Folders { .. }
         | Enable { .. }
         | Disable { .. }
         | Trigger { .. }

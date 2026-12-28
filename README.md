@@ -48,6 +48,15 @@ wl serve                         # 常驻：定时只在它运行时生效；通
 
 在界面的“资源”页填一个模型的接口地址和密钥，就能许愿，应用也能用模型。
 
+应用能读文件内容，但只能读你给它选的文件夹。总结笔记的样例（要先设置模型）：
+
+```sh
+mkdir $WISHLEDGER_HOME/笔记 && echo "周五前交报告" > $WISHLEDGER_HOME/笔记/周会.md
+wl install apps/notes-digest
+wl settings notes-digest "folder=~/笔记"   # 引号不能省； 在界面里可以点着选
+wl next notes-digest
+```
+
 界面只在本机、只对打开它的浏览器有效；常驻进程重启后要再运行一次 `wl ui`。浏览器没有自动打开时用 `wl ui --no-open` 得到网址（只能用一次，不要给别人）。
 
 需要密钥（如 API key）的应用，密钥存在密钥库里，应用和账本都看不到它本身：

@@ -1,0 +1,404 @@
+[
+  {
+    "name": "总结两篇最近改过的，含子文件夹里的",
+    "settings": {
+      "folder": "~/笔记"
+    },
+    "requests": [
+      {
+        "capability": "time.now",
+        "args": {},
+        "reply": {
+          "ok": {
+            "unix_ms": 1790000000000,
+            "iso": "2026-09-21T22:13:20+08:00",
+            "local": {
+              "year": 2026,
+              "month": 9,
+              "day": 21,
+              "hour": 22,
+              "minute": 13,
+              "second": 20,
+              "weekday": 1
+            }
+          }
+        }
+      },
+      {
+        "capability": "fs.list",
+        "args": {
+          "dir": "~/笔记"
+        },
+        "reply": {
+          "ok": {
+            "entries": [
+              {
+                "name": ".草稿.md",
+                "type": "file",
+                "size": 30,
+                "modified_ms": 1789996400000
+              },
+              {
+                "name": "周会.md",
+                "type": "file",
+                "size": 30,
+                "modified_ms": 1789996400000
+              },
+              {
+                "name": "照片.jpg",
+                "type": "file",
+                "size": 30,
+                "modified_ms": 1789996400000
+              },
+              {
+                "name": "去年.txt",
+                "type": "file",
+                "size": 30,
+                "modified_ms": 1755440000000
+              },
+              {
+                "name": "家里",
+                "type": "directory",
+                "size": 0,
+                "modified_ms": 1789996400000
+              }
+            ],
+            "skipped": 0
+          }
+        }
+      },
+      {
+        "capability": "fs.list",
+        "args": {
+          "dir": "~/笔记/家里"
+        },
+        "reply": {
+          "ok": {
+            "entries": [
+              {
+                "name": "装修.txt",
+                "type": "file",
+                "size": 30,
+                "modified_ms": 1789992800000
+              }
+            ],
+            "skipped": 0
+          }
+        }
+      },
+      {
+        "capability": "state.get",
+        "args": {
+          "key": "last"
+        },
+        "reply": {
+          "ok": {
+            "value": null
+          }
+        }
+      },
+      {
+        "capability": "fs.read",
+        "args": {
+          "path": "~/笔记/周会.md"
+        },
+        "reply": {
+          "ok": {
+            "content": "周五前交报告",
+            "total_lines": 1
+          }
+        }
+      },
+      {
+        "capability": "fs.read",
+        "args": {
+          "path": "~/笔记/家里/装修.txt"
+        },
+        "reply": {
+          "ok": {
+            "content": "选了白色的漆",
+            "total_lines": 1
+          }
+        }
+      },
+      {
+        "capability": "llm.ask",
+        "args": {
+          "use": "summarize",
+          "instructions": "这是我最近改过的笔记，每篇以文件名开头。用中文总结成最多五句话：做了什么、定了什么、还有什么没做完。",
+          "content": "# 周会.md\n周五前交报告\n\n# 家里/装修.txt\n选了白色的漆\n\n"
+        },
+        "reply": {
+          "ok": {
+            "text": "装修选了白色的漆。报告周五前要交。",
+            "json": null,
+            "model": "某个模型",
+            "input_tokens": 80,
+            "output_tokens": 15,
+            "cost": {
+              "amount": 0.0001,
+              "unit": "美元",
+              "estimated": false
+            }
+          }
+        }
+      },
+      {
+        "capability": "notify",
+        "args": {
+          "title": "笔记总结",
+          "body": "装修选了白色的漆。报告周五前要交。"
+        },
+        "reply": {
+          "ok": {
+            "delivered": true
+          }
+        }
+      },
+      {
+        "capability": "state.set",
+        "args": {
+          "key": "last",
+          "value": [
+            {
+              "path": "~/笔记/周会.md",
+              "modified": 1789996400000
+            },
+            {
+              "path": "~/笔记/家里/装修.txt",
+              "modified": 1789992800000
+            }
+          ]
+        },
+        "reply": {
+          "ok": {}
+        }
+      }
+    ]
+  },
+  {
+    "name": "笔记没变：不再读，也不再问模型",
+    "settings": {
+      "folder": "~/笔记"
+    },
+    "requests": [
+      {
+        "capability": "time.now",
+        "args": {},
+        "reply": {
+          "ok": {
+            "unix_ms": 1790000000000,
+            "iso": "2026-09-21T22:13:20+08:00",
+            "local": {
+              "year": 2026,
+              "month": 9,
+              "day": 21,
+              "hour": 22,
+              "minute": 13,
+              "second": 20,
+              "weekday": 1
+            }
+          }
+        }
+      },
+      {
+        "capability": "fs.list",
+        "args": {
+          "dir": "~/笔记"
+        },
+        "reply": {
+          "ok": {
+            "entries": [
+              {
+                "name": ".草稿.md",
+                "type": "file",
+                "size": 30,
+                "modified_ms": 1789996400000
+              },
+              {
+                "name": "周会.md",
+                "type": "file",
+                "size": 30,
+                "modified_ms": 1789996400000
+              },
+              {
+                "name": "照片.jpg",
+                "type": "file",
+                "size": 30,
+                "modified_ms": 1789996400000
+              },
+              {
+                "name": "去年.txt",
+                "type": "file",
+                "size": 30,
+                "modified_ms": 1755440000000
+              },
+              {
+                "name": "家里",
+                "type": "directory",
+                "size": 0,
+                "modified_ms": 1789996400000
+              }
+            ],
+            "skipped": 0
+          }
+        }
+      },
+      {
+        "capability": "fs.list",
+        "args": {
+          "dir": "~/笔记/家里"
+        },
+        "reply": {
+          "ok": {
+            "entries": [
+              {
+                "name": "装修.txt",
+                "type": "file",
+                "size": 30,
+                "modified_ms": 1789992800000
+              }
+            ],
+            "skipped": 0
+          }
+        }
+      },
+      {
+        "capability": "state.get",
+        "args": {
+          "key": "last"
+        },
+        "reply": {
+          "ok": {
+            "value": [
+              {
+                "path": "~/笔记/周会.md",
+                "modified": 1789996400000
+              },
+              {
+                "path": "~/笔记/家里/装修.txt",
+                "modified": 1789992800000
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "最近没有改过的笔记",
+    "settings": {
+      "folder": "~/笔记"
+    },
+    "requests": [
+      {
+        "capability": "time.now",
+        "args": {},
+        "reply": {
+          "ok": {
+            "unix_ms": 1790000000000,
+            "iso": "2026-09-21T22:13:20+08:00",
+            "local": {
+              "year": 2026,
+              "month": 9,
+              "day": 21,
+              "hour": 22,
+              "minute": 13,
+              "second": 20,
+              "weekday": 1
+            }
+          }
+        }
+      },
+      {
+        "capability": "fs.list",
+        "args": {
+          "dir": "~/笔记"
+        },
+        "reply": {
+          "ok": {
+            "entries": [
+              {
+                "name": "去年.txt",
+                "type": "file",
+                "size": 30,
+                "modified_ms": 1755440000000
+              }
+            ],
+            "skipped": 0
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "唯一的一篇读不了：说明原因",
+    "settings": {
+      "folder": "~/笔记"
+    },
+    "fails_with": "1 篇笔记都读不了",
+    "requests": [
+      {
+        "capability": "time.now",
+        "args": {},
+        "reply": {
+          "ok": {
+            "unix_ms": 1790000000000,
+            "iso": "2026-09-21T22:13:20+08:00",
+            "local": {
+              "year": 2026,
+              "month": 9,
+              "day": 21,
+              "hour": 22,
+              "minute": 13,
+              "second": 20,
+              "weekday": 1
+            }
+          }
+        }
+      },
+      {
+        "capability": "fs.list",
+        "args": {
+          "dir": "~/笔记"
+        },
+        "reply": {
+          "ok": {
+            "entries": [
+              {
+                "name": "旧编码.txt",
+                "type": "file",
+                "size": 30,
+                "modified_ms": 1789996400000
+              }
+            ],
+            "skipped": 0
+          }
+        }
+      },
+      {
+        "capability": "state.get",
+        "args": {
+          "key": "last"
+        },
+        "reply": {
+          "ok": {
+            "value": null
+          }
+        }
+      },
+      {
+        "capability": "fs.read",
+        "args": {
+          "path": "~/笔记/旧编码.txt"
+        },
+        "reply": {
+          "error": {
+            "code": "unsupported",
+            "message": "不是 UTF-8 文本文件"
+          }
+        }
+      }
+    ]
+  }
+]

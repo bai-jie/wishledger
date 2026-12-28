@@ -1,6 +1,9 @@
-//! `fs/main` 的另一部分：读、写、改工作目录里的文本文件。只有 agent 能用。
+//! `fs/main` 的另一部分：读、写、改工作目录里的文本文件。写和改只有 agent 能用。
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -71,7 +74,12 @@ impl FsActor {
                 if missing > 0 {
                     return Err(error(ErrorCode::NotFound, format!("{path} 不存在")));
                 }
-                let mut p = Preview::ok(&summary, "", Value::Null);
+                // agent 本来就在工作目录里到处读，不标“第一次出现”
+                let behavior = match (cx.session, real.parent()) {
+                    (None, Some(d)) => format!("fs.read {}", d.display()),
+                    _ => String::new(),
+                };
+                let mut p = Preview::ok(&summary, behavior, Value::Null);
                 p.data = Value::String(text(&real)?);
                 return Ok(p);
             }
@@ -203,13 +211,13 @@ impl FsActor {
 
     pub(super) fn execute_file(
         &self,
-        request: i64,
+        cx: &Cx,
         capability: &str,
         args: &Value,
         approved: &Preview,
     ) -> RequestResult {
         if capability == "fs.read" {
-            return self.read(args, approved.data.as_str().unwrap_or_default());
+            return self.read(cx, args, approved.data.as_str().unwrap_or_default());
         }
         let d = write_data(&approved.data)?;
         let (file, dirs) = d
@@ -229,7 +237,7 @@ impl FsActor {
                 format!("{} 之后又被改过", file.path),
             ));
         }
-        let writer = Writer::new(self, request, Source::Bytes(new.as_bytes()));
+        let writer = Writer::new(self, cx.request_id, Source::Bytes(new.as_bytes()));
         let made = writer.apply(dirs, false);
         // 目录可能刚被别的请求建好；真有问题时下面打开会失败
         if let Err(e) = writer.put(path, file.before.as_ref(), after) {
@@ -243,14 +251,14 @@ impl FsActor {
         }))
     }
 
-    fn read(&self, args: &Value, real: &str) -> RequestResult {
+    fn read(&self, cx: &Cx, args: &Value, real: &str) -> RequestResult {
         let a: FsReadArgs = parse(args)?;
         let node = self.node(Path::new(real), MAX_FILE)?;
         let content = match node {
             Some(Node::File {
                 content: Some(Content::Text(t)),
                 ..
-            }) => t,
+            }) if !t.contains('\0') => t,
             Some(Node::File {
                 content: Some(_), ..
             }) => {
@@ -264,7 +272,9 @@ impl FsActor {
         };
         let total = content.lines().count();
         let from = a.first_line.unwrap_or(1).max(1) as usize;
-        let count = a.lines.unwrap_or(2000) as usize;
+        // 应用不会想到要接着读，悄悄少给会让它得出错的结果
+        let all = if cx.session.is_some() { 2000 } else { u32::MAX };
+        let count = a.lines.unwrap_or(all) as usize;
         let content = if from == 1 && count >= total {
             content
         } else {
@@ -274,6 +284,16 @@ impl FsActor {
                 .take(count)
                 .collect()
         };
+        if cx.session.is_none() {
+            let max = cx.core.limits().file_bytes;
+            let new = content.len() as u64;
+            if cx.file_bytes.fetch_add(new, Ordering::Relaxed) + new > max {
+                return Err(error(
+                    ErrorCode::LimitExceeded,
+                    format!("这次运行读到的文件内容超过 {} MB", max >> 20),
+                ));
+            }
+        }
         Ok(to_value(&FsReadReply {
             content,
             total_lines: total as u32,

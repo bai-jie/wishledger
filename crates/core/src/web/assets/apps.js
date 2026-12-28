@@ -2,7 +2,7 @@
 
 import { installSample, run } from "/api.js";
 import {
-  action, block, button, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, named, thenGo, u,
+  action, block, button, chooseFolder, confirm, empty, exact, field, fill, h, inlineOrBlock, list as ul, named, thenGo, u,
 } from "/dom.js";
 import { appStatus, nextStep, permission, status, tag, time } from "/words.js";
 
@@ -243,7 +243,14 @@ function settingsForm(info, settings, redraw, required = false) {
       oninput: changed,
     };
     const input = h("input", props);
-    return [s, { node: input, value: () => input.value }];
+    if (s.spec.type !== "folder") return [s, { node: input, value: () => input.value }];
+    const pick = button("选择…", async () => {
+      const chosen = await chooseFolder(`选择：${s.spec.title}`, input.value.trim(), (folder) => run("folders", { folder }));
+      if (chosen === null) return;
+      input.value = chosen;
+      changed();
+    }, { "aria-label": `选择${s.spec.title}` });
+    return [s, { node: h("div", { class: "folder" }, input, pick), value: () => input.value.trim() }];
   });
   const form = h("form", { onsubmit: (e) => e.preventDefault() },
     inputs.map(([s, input]) => field(

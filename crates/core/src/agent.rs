@@ -272,6 +272,7 @@ impl Core {
             budget: Budget::new(Duration::from_secs(365 * 86400)),
             requests: AtomicU32::new(0),
             model_ms: AtomicU64::new(0),
+            file_bytes: AtomicU64::new(0),
             events: AtomicU32::new(0),
             stops: 0,
             logs: Mutex::default(),
