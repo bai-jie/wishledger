@@ -406,6 +406,8 @@ struct Runs {
     running: BTreeSet<i64>,
     /// 运行 → 撤销它里面的请求的请求，和所在的（撤销的）运行
     undos: BTreeMap<i64, Vec<(i64, i64)>>,
+    /// 运行 → 修它的许愿
+    fixes: BTreeMap<i64, Vec<Wish>>,
 }
 
 /// 记录 `table` 里的一个整数；不是整数得到 NULL。
@@ -429,6 +431,7 @@ impl Runs {
             commands_of_wish: BTreeMap::new(),
             running,
             undos: BTreeMap::new(),
+            fixes: BTreeMap::new(),
         };
         // 计划 → 预演的运行
         let mut previews: BTreeMap<i64, i64> =
@@ -483,6 +486,11 @@ impl Runs {
             .query_map([], |x| x.get(0))?
             .collect::<DbResult<_>>()?;
         r.load_commands(tx, &previews, &started)?;
+        for w in all_wishes(tx)? {
+            if let Some(f) = &w.fix {
+                r.fixes.entry(f.run).or_default().push(w);
+            }
+        }
         let mut stmt = tx.prepare(&format!(
             "SELECT o.run_id, u.id, u.run_id FROM records u JOIN records o ON o.id = {}
              WHERE u.type = 'request' AND o.type = 'request'",
@@ -527,7 +535,8 @@ impl Runs {
             let run = (run.or(x.get(8)?))
                 .or(plan.and_then(|p| previews.get(&p).copied()))
                 .or(started.get(&id).copied());
-            let wish = wish.or((name.as_deref() == Some("wish")).then_some(id));
+            let fix = name.as_deref() == Some("fix");
+            let wish = wish.or((fix || name.as_deref() == Some("wish")).then_some(id));
             let owner = run.map(Owner::Run).or(wish.map(Owner::Wish));
             if let Some(q) = request {
                 self.commands_of_request.entry(q).or_default().push(id);
@@ -536,6 +545,10 @@ impl Runs {
                 Some(Owner::Run(r)) => self.commands_of_run.entry(r).or_default().push(id),
                 Some(Owner::Wish(w)) => self.commands_of_wish.entry(w).or_default().push(id),
                 None => {}
+            }
+            // 让模型修的命令，既说的是那次运行，也开始了一次许愿
+            if fix && run.is_some() {
+                self.commands_of_wish.entry(id).or_default().push(id);
             }
             // 确认计划的命令，既说的是预演，也启动了执行
             if let Some(r) = started.get(&id).filter(|r| run != Some(**r)) {
@@ -587,6 +600,13 @@ impl Runs {
                 if r.parent.is_some_and(|p| self.waiting_events.contains(&p)) {
                     return Ok(Some("引起它的事件还有应用没处理完"));
                 }
+            }
+            let mut fixes = self.fixes.get(id).into_iter().flatten();
+            if fixes.any(|w| {
+                w.status == WishStatus::Working
+                    || self.command_running(&self.commands_of_wish, w.id)
+            }) {
+                return Ok(Some("正在拿它修应用"));
             }
             // 命令还没做完：可能刚要撤销它，或预演完了还没存下计划
             if self.command_running(&self.commands_of_run, *id) {
@@ -713,6 +733,10 @@ impl Picked {
             self.records.extend(events_of(tx, "q.run_id", *id)?);
             self.add_commands(tx, all, all.commands_of_run.get(id))?;
             self.add_undos(tx, all, all.undos.get(id).map_or(&[], Vec::as_slice))?;
+            // 修它的许愿里有从它抄来的材料
+            for w in all.fixes.get(id).into_iter().flatten() {
+                self.add_wish(tx, all, w)?;
+            }
             if let Some(r) = all.rows.get(id) {
                 if r.parent_type.as_deref() == Some("event") {
                     self.records.extend(r.parent);
@@ -766,6 +790,9 @@ impl Picked {
     ) -> DbResult<Option<&'static str>> {
         if w.status == WishStatus::Working || all.command_running(&all.commands_of_wish, w.id) {
             return Ok(Some("还在进行"));
+        }
+        if self.wishes.contains(&w.id) {
+            return Ok(None);
         }
         self.wishes.push(w.id);
         self.records.extend(ids(
@@ -886,6 +913,21 @@ fn pick(
                 return Ok(Err(not_ready(format!("不能删除内容：它所在的运行{why}"))));
             }
             p.add_request(tx, &all, *id)?;
+            // 带上了它的参数、回复或出错信息的修
+            let failed = tx
+                .prepare(&format!(
+                    "SELECT 1 FROM records WHERE request_id = ?1 AND type = 'reply' AND {}",
+                    has_field("records", "$.reply.error")
+                ))?
+                .exists([id])?;
+            for w in all.fixes.get(&run).into_iter().flatten() {
+                let with = w.fix.iter().flat_map(|f| &f.with);
+                let mut with =
+                    with.filter(|x| **x == format!("op:{id}") || failed && *x == "error");
+                if with.next().is_some() {
+                    p.add_wish(tx, &all, w)?;
+                }
+            }
             let undos: Vec<(i64, i64)> = tx
                 .prepare(&format!(
                     "SELECT id, run_id FROM records WHERE type = 'request' AND {} = ?1",
@@ -1090,7 +1132,7 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
             "/allow_commands",
         ],
     ),
-    ("run_end", &["/status", "/input_wrong"]),
+    ("run_end", &["/status", "/stopped_by"]),
     // `capability` 见 `kept`
     (
         "request",
@@ -1154,6 +1196,8 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
             "/status",
             "/app",
             "/version",
+            "/run",
+            "/with",
         ],
     ),
     (

@@ -20,11 +20,11 @@ use super::{
 use crate::{
     builtin::{state::Memory, time},
     capability::{self, to_value},
-    examples::ExampleResult,
+    examples::Tried,
     helper::Helper,
     manifest::{Example, ExampleRequest, ExampleStep, Package},
     runs::Context,
-    sandbox::{self, Budget, Export, Failure, Host, SandboxLimits, Stop},
+    sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
     text::clip,
     types::{ErrorCode, Reply, RequestError, RequestResult},
 };
@@ -151,18 +151,20 @@ impl Host for Stage<'_> {
         self.answer(capability, args).into()
     }
     fn log(&self, _line: &str) {}
-    fn cancelled(&self) -> Option<String> {
+    fn cancelled(&self) -> Option<Stopped> {
         let many = self.problems.lock().unwrap().len() >= 20;
-        let requests = self.requests.load(Ordering::Relaxed) > self.max_requests;
-        many.then(|| "不符的地方太多".into())
-            .or_else(|| requests.then(|| self.too_many_requests()))
-            .or_else(|| (self.stop)())
+        if !many && self.requests.load(Ordering::Relaxed) > self.max_requests {
+            return Some(Stopped::new(StoppedBy::Limit, self.too_many_requests()));
+        }
+        let why = many.then(|| "不符的地方太多".into());
+        let why = why.or_else(|| (self.stop)())?;
+        Some(Stopped::new(StoppedBy::System, why))
     }
 }
 
 /// 做一次操作的结果。
 struct Acted {
-    result: Result<Value, Failure>,
+    result: Result<Value, Stopped>,
     /// 多出的请求
     problems: Vec<String>,
     /// 没有发出的请求
@@ -204,7 +206,7 @@ impl Walker<'_> {
         // 应用可能把错误接住了
         match s.problems.into_inner().unwrap().pop() {
             Some(p) => Err(p),
-            None => v,
+            None => v.map_err(|e| e.reason),
         }
     }
 
@@ -216,7 +218,7 @@ impl Walker<'_> {
         requests: &[ExampleRequest],
     ) -> Acted {
         let failed = |m: String| Acted {
-            result: Err(Failure::Error(m)),
+            result: Err(Stopped::new(StoppedBy::System, m)),
             problems: vec![],
             left: vec![],
         };
@@ -255,46 +257,51 @@ impl Walker<'_> {
     }
 
     /// 刚装好、什么数据都没有时，界面要画得出来。没有问题时返回空。
-    pub fn first_open(&self) -> Option<ExampleResult> {
+    pub fn first_open(&self) -> Option<Tried> {
         let e = self.package.examples.iter().find(|e| !e.steps.is_empty());
         let context = self.context(e);
         let mut world = World::new(e);
         world.data = Memory::default();
         let p = self.view(&world, &context).err()?;
-        Some(ExampleResult {
-            name: "自动检查：刚装好、没有数据时打开界面".into(),
-            problems: vec![clip(&p, 1000)],
-        })
+        let name = "自动检查：刚装好、没有数据时打开界面";
+        Some(Tried::new(name, vec![clip(&p, 1000)]))
     }
 
     /// 走一遍例子。没有问题时再自动试一遍，有问题才多一项结果。
-    pub fn example(&self, e: &Example) -> Vec<ExampleResult> {
+    pub fn example(&self, e: &Example) -> Vec<Tried> {
         let context = self.context(Some(e));
         let mut world = World::new(Some(e));
-        let mut out = vec![ExampleResult {
-            name: e.name.clone(),
-            problems: vec![],
-        }];
-        match self.steps(e, &context, &mut world) {
-            Err(problems) => out[0].problems = problems,
-            Ok(view) => {
-                let problems = self.try_all(&view, &context, &world);
-                if !problems.is_empty() {
-                    out.push(ExampleResult {
-                        name: format!("自动检查：接着“{}”，把每个按钮和表单各试一遍", e.name),
-                        problems,
-                    });
-                }
+        let mut at = None;
+        let view = match self.steps(e, &context, &mut world, &mut at) {
+            Ok(view) => view,
+            Err(problems) => {
+                let tried = Tried::new(&e.name, problems);
+                let (stopped, wants_input) = at.unzip();
+                let wants_input = wants_input.unwrap_or(false);
+                return vec![Tried {
+                    stopped,
+                    wants_input,
+                    ..tried
+                }];
             }
+        };
+        let mut out = vec![Tried::new(&e.name, vec![])];
+        let problems = self.try_all(&view, &context, &world);
+        if !problems.is_empty() {
+            let name = format!("自动检查：接着“{}”，把每个按钮和表单各试一遍", e.name);
+            out.push(Tried::new(name, problems));
         }
         out
     }
 
+    /// `stopped`：没有走通时，如果是那一步的操作没有做完，原因原样放在这里，
+    /// 另外说例子是不是写着那一步应当填得不对。
     fn steps(
         &self,
         e: &Example,
         context: &Context,
         world: &mut World,
+        stopped: &mut Option<(Stopped, bool)>,
     ) -> Result<View, Vec<String>> {
         let draw = |world: &World, at: &str| {
             self.view(world, context)
@@ -307,7 +314,12 @@ impl Walker<'_> {
             if let Some(act) = &s.act {
                 let a = pick(&view, act, &s.values).map_err(|p| vec![format!("{at}{p}")])?;
                 let done = self.act(world, context, &a, &s.requests);
+                let end = done.result.as_ref().err().cloned();
+                *stopped = end.map(|e| (e, s.input_error.is_some()));
                 problems = check_act(s, done);
+                if problems.is_empty() {
+                    *stopped = None;
+                }
                 if problems.is_empty() {
                     view = draw(world, &format!("{at}做完之后，"))?;
                 }
@@ -380,10 +392,10 @@ impl Walker<'_> {
                 break;
             }
             match done.result {
-                Err(Failure::Error(e)) if done.problems.is_empty() => {
+                Err(e) if e.by != StoppedBy::Input && done.problems.is_empty() => {
                     problems.push(format!(
                         "{at} 出错：{}；填得不对时要抛出 InputError",
-                        clip(&e, 600)
+                        clip(&e.reason, 600)
                     ));
                     continue;
                 }
@@ -408,11 +420,13 @@ fn check_act(s: &ExampleStep, done: Acted) -> Vec<String> {
         (Ok(_), Some(want)) => {
             problems.push(format!("应当说填得不对（{want}），但成功了"));
         }
-        (Err(Failure::Input(got)), Some(want)) if got.contains(want.as_str()) => {}
-        (Err(Failure::Input(got)), _) => problems.push(format!("应用说填得不对：{got}")),
+        (Err(e), want) if e.by == StoppedBy::Input => match want {
+            Some(want) if e.reason.contains(want.as_str()) => {}
+            _ => problems.push(format!("应用说填得不对：{}", e.reason)),
+        },
         // 已经说过的不再说一遍
-        (Err(Failure::Error(got)), _) if problems.iter().any(|p| got.starts_with(p.as_str())) => {}
-        (Err(Failure::Error(got)), _) => problems.push(format!("操作失败：{got}")),
+        (Err(e), _) if (problems.iter()).any(|p| e.reason.starts_with(p.as_str())) => {}
+        (Err(e), _) => problems.push(format!("操作失败：{}", e.reason)),
     }
     for r in done.left {
         let p = format!("没有发出请求：{} {}", r.capability, r.args);

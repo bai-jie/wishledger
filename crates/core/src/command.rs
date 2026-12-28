@@ -20,6 +20,7 @@ use crate::{
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
     examples::ExampleResult,
     explain::{ExplainAsk, ExplainInfo, Explanation},
+    failure::Failure,
     ledger::Record,
     llm::{LlmConfig, LlmUse},
     manifest::{Config, Manifest, Package, SettingSpec},
@@ -33,7 +34,7 @@ use crate::{
     trial::{Trial, TrialInfo},
     types::Reply,
     ui::view::View,
-    wish::{Wish, WishNotice},
+    wish::{Wish, WishNotice, fix::FixCheck},
 };
 
 /// 用户命令。
@@ -314,6 +315,34 @@ pub enum Command {
     CancelWish {
         wish: i64,
     },
+    /// 让模型修一次运行之前要告诉用户的：为什么失败，会把什么发给谁。什么也不改
+    CheckFix {
+        run: i64,
+    },
+    /// 让模型修：对那次运行的应用许愿，带上选好的材料。和许愿一样在后台进行，
+    /// 做好后是待启用版本
+    Fix {
+        run: i64,
+        /// 用户的说明；没有失败的运行必须写哪里不对
+        #[serde(default)]
+        text: String,
+        /// 带上哪些材料（`FixCheck` 里的 id）
+        #[serde(default)]
+        with: Vec<String>,
+        /// 看到的是发给谁
+        to: String,
+        /// 看到的那份 `FixCheck` 的标识
+        digest: String,
+        /// 知道多半不是代码的错，还是要改
+        #[serde(default)]
+        anyway: bool,
+    },
+    /// 两个版本的清单和代码差在哪里
+    VersionChanges {
+        app: String,
+        from: u32,
+        to: u32,
+    },
     /// 一次许愿的进度和结果
     WishStatus {
         wish: i64,
@@ -460,6 +489,7 @@ impl Command {
                 | Wish { .. }
                 | ReplyWish { .. }
                 | CancelWish { .. }
+                | Fix { .. }
                 | Explain { .. }
                 | Rollback { .. }
                 | SetContentRetention { .. }
@@ -498,6 +528,11 @@ pub struct AppInfo {
     /// 连续失败次数
     pub failures: u32,
     pub last_error: Option<String>,
+    /// 最近一次失败的原因，和是哪次运行
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_failure: Option<Failure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_failed_run: Option<i64>,
     /// 用户接下来该做什么；没有则为空
     pub next_step: Option<NextStep>,
     /// 它会问模型（清单里有用途）
@@ -640,6 +675,9 @@ pub struct Problem {
     pub app: String,
     pub text: String,
     pub run_id: Option<i64>,
+    /// 连续失败的，最近一次的原因
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<Failure>,
 }
 
 /// 命令的结果。
@@ -681,6 +719,11 @@ pub enum Response {
     WishProgress(Option<Box<WishProgress>>),
     ExplainProgress(Option<Box<ExplainProgress>>),
     TrialProgress(Vec<TrialProgress>),
+    FixCheck(Box<FixCheck>),
+    VersionChanges {
+        /// 统一格式的差异；没有不同则为空
+        diff: String,
+    },
     Explanations(Box<ExplainInfo>),
     Explanation(Box<Explanation>),
     Package(Box<Package>),
@@ -729,6 +772,8 @@ pub enum CommandErrorCode {
     NotReady,
     /// 看过之后又变了，要重新看
     Stale,
+    /// 应用的代码画不出它的界面
+    CannotDraw,
     Internal,
 }
 

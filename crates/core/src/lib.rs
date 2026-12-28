@@ -15,6 +15,7 @@ pub mod contents;
 pub mod core;
 pub mod examples;
 pub mod explain;
+pub mod failure;
 pub mod helper;
 pub mod ledger;
 pub mod llm;

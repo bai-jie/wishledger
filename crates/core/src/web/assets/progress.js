@@ -79,6 +79,7 @@ const steps = {
   examples: ["写例子", (n) => `第 ${n} 个`],
   types: ["检查类型"],
   try_examples: ["跑例子"],
+  prove: ["用旧代码跑新例子，看是不是真的修好了"],
 };
 
 const nameOf = (s) => (s.kind === "queued" && s.ms > 2000 ? "还没有发出去，在等别的提问答完" : steps[s.kind][0]);
@@ -115,10 +116,11 @@ export function wishNow() {
     update(p) {
       const n = p.before.length;
       const last = p.steps.at(-1);
-      const fixing = p.before.at(-1)?.problems;
-      set(status, `${n > 0 ? `第 ${n + 1} 次写${fixing > 0 ? `，改上一次检查出的 ${fixing} 个问题` : ""}：` : "正在做："}${nameOf(last)}`);
+      const before = p.before.at(-1);
+      const fixing = before?.unproven ? "，上一次没有证明修好了" : before?.problems > 0 ? `，改上一次检查出的 ${before.problems} 个问题` : "";
+      set(status, `${n > 0 ? `第 ${n + 1} 次写${fixing}：` : "正在做："}${nameOf(last)}`);
       draw([
-        ...p.before.map((b, i) => ({ key: `before ${i}`, name: `第 ${i + 1} 次写`, size: `检查出 ${b.problems} 个问题`, ms: b.ms })),
+        ...p.before.map((b, i) => ({ key: `before ${i}`, name: `第 ${i + 1} 次写`, size: b.unproven ? "通过了检查，但没有证明修好了" : `检查出 ${b.problems} 个问题`, ms: b.ms })),
         // 马上就有回音的，不值得占一行
         ...p.steps.filter((s) => s === last || s.kind !== "waiting" || s.ms > 3000)
           .map((s) => ({ key: s.kind + nameOf(s), name: nameOf(s), size: s.size === null ? "" : steps[s.kind][1]?.(s.size) ?? "", ms: s.ms })),

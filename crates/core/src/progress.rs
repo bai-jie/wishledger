@@ -54,6 +54,8 @@ pub enum StepKind {
     Types,
     /// 跑例子
     TryExamples,
+    /// 修一次运行时：用旧代码跑新例子，看是不是真的修好了
+    Prove,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -70,6 +72,8 @@ pub struct Attempt {
     pub ms: u64,
     /// 检查出几个问题
     pub problems: usize,
+    /// 修一次运行时：通过了检查，但没有证明修好了，所以请它再写一次
+    pub unproven: bool,
 }
 
 /// 一次许愿正做到哪一步。
@@ -130,6 +134,7 @@ struct Round {
     usual_ms: Option<(u64, u64)>,
     types: Option<Instant>,
     examples: Option<Instant>,
+    prove: Option<Instant>,
 }
 
 struct Explaining {
@@ -147,6 +152,7 @@ impl Round {
             usual_ms: None,
             types: None,
             examples: None,
+            prove: None,
         }
     }
 }
@@ -182,6 +188,8 @@ impl Board {
                 t.before.push(Attempt {
                     ms: ms(t.round.began, now),
                     problems: w.calls.last().map_or(0, |c| c.problems.len()),
+                    // 别的都没有问题才会走到证明这一步
+                    unproven: t.round.prove.is_some(),
                 });
                 t.round = Round::new();
             }
@@ -200,6 +208,13 @@ impl Board {
     pub(crate) fn wish_examples(&self, id: i64) {
         if let Some(t) = lock(&self.wishes).get_mut(&id) {
             t.round.examples = Some(Instant::now());
+        }
+    }
+
+    /// 都通过了，开始核对是不是真的修好了。
+    pub(crate) fn wish_prove(&self, id: i64) {
+        if let Some(t) = lock(&self.wishes).get_mut(&id) {
+            t.round.prove = Some(Instant::now());
         }
     }
 
@@ -341,6 +356,7 @@ fn steps(r: &Round, now: Instant) -> Vec<Step> {
     }
     all.extend(r.types.map(|t| (StepKind::Types, t, None)));
     all.extend(r.examples.map(|t| (StepKind::TryExamples, t, None)));
+    all.extend(r.prove.map(|t| (StepKind::Prove, t, None)));
     let ends: Vec<_> = (all.iter().skip(1).map(|(_, t, _)| *t))
         .chain([now])
         .collect();

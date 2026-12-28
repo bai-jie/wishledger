@@ -28,7 +28,7 @@ use crate::{
     manifest::Scope,
     review::sends_to,
     runs::{Context, RunKind},
-    sandbox::{self, Budget, Export, Failure, Host, SandboxLimits, Stop},
+    sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
     text::{clip, is_deceptive},
     timeline::RunDetail,
     types::{ErrorCode, Event, Reply, RequestError, RequestResult},
@@ -62,12 +62,11 @@ pub(crate) fn draw(
     host: &dyn Host,
     time: Duration,
     limits: &SandboxLimits,
-) -> Result<View, String> {
+) -> Result<View, Stopped> {
     let args = vec![to_value(context)];
     let budget = Budget::new(time);
-    let v = sandbox::run(helper, code, Export::View, args, host, &budget, limits)
-        .map_err(Failure::text)?;
-    view::check(&v)
+    let v = sandbox::run(helper, code, Export::View, args, host, &budget, limits)?;
+    view::check(&v).map_err(|e| Stopped::new(StoppedBy::App, e))
 }
 
 /// 正在画界面的应用。
@@ -111,11 +110,11 @@ impl Host for Reader<'_> {
     }
     // 不记账，也就没有地方放日志
     fn log(&self, _line: &str) {}
-    fn cancelled(&self) -> Option<String> {
+    fn cancelled(&self) -> Option<Stopped> {
         let max = self.core.limits().requests;
         (self.requests.load(Ordering::Relaxed) > max)
-            .then(|| format!("请求超过 {max} 个，已中止"))
-            .or_else(|| (self.stop)())
+            .then(|| Stopped::new(StoppedBy::Limit, format!("请求超过 {max} 个，已中止")))
+            .or_else(|| Some(Stopped::new(StoppedBy::System, (self.stop)()?)))
     }
 }
 
@@ -217,7 +216,16 @@ impl Core {
             time,
             &self.sandbox_limits(),
         )
-        .map_err(|e| not_ready(format!("界面画不出来：{}", clip(&e, 2000))))?;
+        .map_err(|e| {
+            let code = match e.by {
+                StoppedBy::App | StoppedBy::Input | StoppedBy::Limit => {
+                    CommandErrorCode::CannotDraw
+                }
+                _ => CommandErrorCode::NotReady,
+            };
+            let m = format!("界面画不出来：{}", clip(&e.reason, 2000));
+            CommandError::new(code, m)
+        })?;
         Ok(AppView {
             app: app.into(),
             name: loaded.manifest.name.clone(),

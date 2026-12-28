@@ -89,6 +89,8 @@ wl models                                            # 看用在哪里、花了�
 ```sh
 wl wish "每天早上 9 点提醒我看日历"        # 需求会发给模型；做好后引导你确认，不会自己启用
 wl wish --app tidy-downloads "把 PDF 也移到“文档”"
+wl fix <运行>                              # 让模型修一次失败的运行：先说原因和会发什么；结果不对的后面写明哪里不对
+wl changes <应用> 1 2                        # 两个版本的代码和清单差在哪里
 wl wish --app tidy-downloads               # 不写需求会问你，也可以从标准输入给
 wl wishes                                  # 进度和历史；wl wish --cancel <编号> 取消
 wl source tidy-downloads                   # 看清单、源码和例子

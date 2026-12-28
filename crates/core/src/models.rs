@@ -491,6 +491,14 @@ pub enum Chosen {
 }
 
 impl Chosen {
+    /// 见 `Model::identity`。
+    pub fn identity(&self) -> Value {
+        match self {
+            Self::Model(m) => m.identity(),
+            Self::Command(c) => json!(c.command),
+        }
+    }
+
     /// 会交给谁：网站，或外部命令的程序。
     pub fn to(&self) -> String {
         match self {

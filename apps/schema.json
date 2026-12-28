@@ -4302,6 +4302,102 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "check_fix"
+          },
+          "run": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "run"
+        ],
+        "description": "让模型修一次运行之前要告诉用户的：为什么失败，会把什么发给谁。什么也不改"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "fix"
+          },
+          "run": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "text": {
+            "type": "string",
+            "description": "用户的说明；没有失败的运行必须写哪里不对",
+            "default": ""
+          },
+          "with": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "带上哪些材料（`FixCheck` 里的 id）",
+            "default": []
+          },
+          "to": {
+            "type": "string",
+            "description": "看到的是发给谁"
+          },
+          "digest": {
+            "type": "string",
+            "description": "看到的那份 `FixCheck` 的标识"
+          },
+          "anyway": {
+            "type": "boolean",
+            "description": "知道多半不是代码的错，还是要改",
+            "default": false
+          }
+        },
+        "required": [
+          "command",
+          "run",
+          "to",
+          "digest"
+        ],
+        "description": "让模型修：对那次运行的应用许愿，带上选好的材料。和许愿一样在后台进行，\n做好后是待启用版本"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "version_changes"
+          },
+          "app": {
+            "type": "string"
+          },
+          "from": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "to": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "from",
+          "to"
+        ],
+        "description": "两个版本的清单和代码差在哪里"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "wish_status"
           },
           "wish": {
@@ -6291,6 +6387,137 @@
                   "string",
                   "null"
                 ]
+              },
+              "failure": {
+                "description": "失败时为什么；做完了，但有请求没做成而且不是代码的错时，那个请求为什么",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "code": {
+                    "description": "多半是代码的错，可以让模型修",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "advice": {
+                    "description": "不是代码的错时，该做什么",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "go": {
+                    "description": "去哪里处理",
+                    "anyOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "rules"
+                            ]
+                          },
+                          {
+                            "description": "这个应用的设置",
+                            "type": "string",
+                            "const": "settings"
+                          },
+                          {
+                            "description": "模型服务和模型配置",
+                            "type": "string",
+                            "const": "models"
+                          },
+                          {
+                            "description": "另一次运行",
+                            "type": "object",
+                            "properties": {
+                              "run": {
+                                "type": "integer",
+                                "format": "int64"
+                              }
+                            },
+                            "required": [
+                              "run"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "code",
+                  "reason"
+                ]
+              },
+              "fixes": {
+                "description": "为它让模型修过的许愿",
+                "type": "array",
+                "items": {
+                  "description": "为一次运行开始过的修。",
+                  "type": "object",
+                  "properties": {
+                    "wish": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "status": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "cancelled"
+                          ]
+                        },
+                        {
+                          "description": "正在进行，看 `stage`",
+                          "type": "string",
+                          "const": "working"
+                        },
+                        {
+                          "description": "模型有问题要问用户，用 `ReplyWish` 回答",
+                          "type": "string",
+                          "const": "question"
+                        },
+                        {
+                          "description": "模型说做不到，原因在最后一条 `messages`",
+                          "type": "string",
+                          "const": "impossible"
+                        },
+                        {
+                          "description": "出错，或一直没有通过检查；原因在 `error`",
+                          "type": "string",
+                          "const": "failed"
+                        },
+                        {
+                          "description": "已安装为待启用版本，见 `result`",
+                          "type": "string",
+                          "const": "installed"
+                        }
+                      ]
+                    },
+                    "version": {
+                      "description": "做出了哪个版本",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "wish",
+                    "status"
+                  ]
+                }
               }
             },
             "required": [
@@ -7357,6 +7584,137 @@
                   "string",
                   "null"
                 ]
+              },
+              "failure": {
+                "description": "失败时为什么；做完了，但有请求没做成而且不是代码的错时，那个请求为什么",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "code": {
+                    "description": "多半是代码的错，可以让模型修",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "advice": {
+                    "description": "不是代码的错时，该做什么",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "go": {
+                    "description": "去哪里处理",
+                    "anyOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "rules"
+                            ]
+                          },
+                          {
+                            "description": "这个应用的设置",
+                            "type": "string",
+                            "const": "settings"
+                          },
+                          {
+                            "description": "模型服务和模型配置",
+                            "type": "string",
+                            "const": "models"
+                          },
+                          {
+                            "description": "另一次运行",
+                            "type": "object",
+                            "properties": {
+                              "run": {
+                                "type": "integer",
+                                "format": "int64"
+                              }
+                            },
+                            "required": [
+                              "run"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "code",
+                  "reason"
+                ]
+              },
+              "fixes": {
+                "description": "为它让模型修过的许愿",
+                "type": "array",
+                "items": {
+                  "description": "为一次运行开始过的修。",
+                  "type": "object",
+                  "properties": {
+                    "wish": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "status": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "cancelled"
+                          ]
+                        },
+                        {
+                          "description": "正在进行，看 `stage`",
+                          "type": "string",
+                          "const": "working"
+                        },
+                        {
+                          "description": "模型有问题要问用户，用 `ReplyWish` 回答",
+                          "type": "string",
+                          "const": "question"
+                        },
+                        {
+                          "description": "模型说做不到，原因在最后一条 `messages`",
+                          "type": "string",
+                          "const": "impossible"
+                        },
+                        {
+                          "description": "出错，或一直没有通过检查；原因在 `error`",
+                          "type": "string",
+                          "const": "failed"
+                        },
+                        {
+                          "description": "已安装为待启用版本，见 `result`",
+                          "type": "string",
+                          "const": "installed"
+                        }
+                      ]
+                    },
+                    "version": {
+                      "description": "做出了哪个版本",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "wish",
+                    "status"
+                  ]
+                }
               }
             },
             "required": [
@@ -9469,6 +9827,50 @@
                   "version"
                 ]
               },
+              "fix": {
+                "description": "修的是哪次运行；没有表示不是在修",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "run": {
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "to": {
+                    "description": "材料发给谁；和许愿的说明里的相同",
+                    "type": "string"
+                  },
+                  "with": {
+                    "description": "带上了哪些材料",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "digest": {
+                    "description": "发出去的材料的标识：接着做之前核对，变了就不再发",
+                    "type": "string"
+                  },
+                  "model": {
+                    "description": "用户看的时候是哪个模型（模型服务、地址、参数都算）的标识；变了也不再发",
+                    "type": "string"
+                  },
+                  "tried": {
+                    "description": "模型写过了，算修过一次；中途退出、模型服务不回答等不算",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "run",
+                  "to",
+                  "with",
+                  "digest",
+                  "model",
+                  "tried"
+                ]
+              },
               "messages": {
                 "description": "用户和模型说过的话。模型的话只供参考，不是事实",
                 "type": "array",
@@ -10278,6 +10680,118 @@
                         "name"
                       ]
                     }
+                  },
+                  "fix": {
+                    "description": "修一次失败的运行时：怎样证明修好了，权限有没有变大",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "failed": {
+                        "description": "那次运行失败了；没有失败的是结果不对",
+                        "type": "boolean"
+                      },
+                      "proof": {
+                        "description": "能证明的新例子，和旧代码跑它时不对的地方。失败了的：旧代码以同样的错误失败；\n结果不对的：旧代码通不过。新代码都通过。为空表示没能证明",
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "problems": {
+                              "description": "为空表示通过",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "problems"
+                          ]
+                        }
+                      },
+                      "explained": {
+                        "description": "新代码遇到这些例子仍会失败，只是会说明原因：不算修好",
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "problems": {
+                              "description": "为空表示通过",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "problems"
+                          ]
+                        }
+                      },
+                      "refused": {
+                        "description": "旧代码在界面操作里出错，新代码说是填得不对：没有处理，也不算修好",
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "problems": {
+                              "description": "为空表示通过",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "problems"
+                          ]
+                        }
+                      },
+                      "no_example_reason": {
+                        "description": "模型说为什么没法写成例子",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "wider": {
+                        "description": "比正在用的版本多要的：权限、供别人请求的能力、把内容送出去的路",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "wider_than": {
+                        "description": "和哪个版本比的；空表示还没有启用过，`wider` 是全部",
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "uint32",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "failed",
+                      "proof",
+                      "explained",
+                      "refused",
+                      "wider"
+                    ]
                   }
                 },
                 "required": [
@@ -10416,6 +10930,50 @@
                   "required": [
                     "app",
                     "version"
+                  ]
+                },
+                "fix": {
+                  "description": "修的是哪次运行；没有表示不是在修",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "run": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "to": {
+                      "description": "材料发给谁；和许愿的说明里的相同",
+                      "type": "string"
+                    },
+                    "with": {
+                      "description": "带上了哪些材料",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "digest": {
+                      "description": "发出去的材料的标识：接着做之前核对，变了就不再发",
+                      "type": "string"
+                    },
+                    "model": {
+                      "description": "用户看的时候是哪个模型（模型服务、地址、参数都算）的标识；变了也不再发",
+                      "type": "string"
+                    },
+                    "tried": {
+                      "description": "模型写过了，算修过一次；中途退出、模型服务不回答等不算",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "run",
+                    "to",
+                    "with",
+                    "digest",
+                    "model",
+                    "tried"
                   ]
                 },
                 "messages": {
@@ -11227,6 +11785,118 @@
                           "name"
                         ]
                       }
+                    },
+                    "fix": {
+                      "description": "修一次失败的运行时：怎样证明修好了，权限有没有变大",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "failed": {
+                          "description": "那次运行失败了；没有失败的是结果不对",
+                          "type": "boolean"
+                        },
+                        "proof": {
+                          "description": "能证明的新例子，和旧代码跑它时不对的地方。失败了的：旧代码以同样的错误失败；\n结果不对的：旧代码通不过。新代码都通过。为空表示没能证明",
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "problems": {
+                                "description": "为空表示通过",
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "problems"
+                            ]
+                          }
+                        },
+                        "explained": {
+                          "description": "新代码遇到这些例子仍会失败，只是会说明原因：不算修好",
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "problems": {
+                                "description": "为空表示通过",
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "problems"
+                            ]
+                          }
+                        },
+                        "refused": {
+                          "description": "旧代码在界面操作里出错，新代码说是填得不对：没有处理，也不算修好",
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "problems": {
+                                "description": "为空表示通过",
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "problems"
+                            ]
+                          }
+                        },
+                        "no_example_reason": {
+                          "description": "模型说为什么没法写成例子",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "wider": {
+                          "description": "比正在用的版本多要的：权限、供别人请求的能力、把内容送出去的路",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "wider_than": {
+                          "description": "和哪个版本比的；空表示还没有启用过，`wider` 是全部",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "failed",
+                        "proof",
+                        "explained",
+                        "refused",
+                        "wider"
+                      ]
                     }
                   },
                   "required": [
@@ -11310,11 +11980,16 @@
                       "type": "integer",
                       "format": "uint",
                       "minimum": 0
+                    },
+                    "unproven": {
+                      "description": "修一次运行时：通过了检查，但没有证明修好了，所以请它再写一次",
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "ms",
-                    "problems"
+                    "problems",
+                    "unproven"
                   ]
                 }
               },
@@ -11375,6 +12050,11 @@
                           "description": "跑例子",
                           "type": "string",
                           "const": "try_examples"
+                        },
+                        {
+                          "description": "修一次运行时：用旧代码跑新例子，看是不是真的修好了",
+                          "type": "string",
+                          "const": "prove"
                         }
                       ]
                     },
@@ -11776,6 +12456,294 @@
                 "answer"
               ]
             }
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "fix_check"
+          },
+          "data": {
+            "description": "修之前要给用户看的：为什么失败，会把什么发给谁。",
+            "type": "object",
+            "properties": {
+              "run": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "app": {
+                "type": "string"
+              },
+              "app_name": {
+                "type": "string"
+              },
+              "reminder": {
+                "description": "连续修了很多次时提醒一句，不拦",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "version": {
+                "description": "会发送这个版本的清单、代码和例子",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "failed": {
+                "description": "那次运行失败了；做完了的要由用户说明哪里不对",
+                "type": "boolean"
+              },
+              "failure": {
+                "description": "失败原因。是推测，可能不准。",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "code": {
+                    "description": "多半是代码的错，可以让模型修",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "advice": {
+                    "description": "不是代码的错时，该做什么",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "go": {
+                    "description": "去哪里处理",
+                    "anyOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "rules"
+                            ]
+                          },
+                          {
+                            "description": "这个应用的设置",
+                            "type": "string",
+                            "const": "settings"
+                          },
+                          {
+                            "description": "模型服务和模型配置",
+                            "type": "string",
+                            "const": "models"
+                          },
+                          {
+                            "description": "另一次运行",
+                            "type": "object",
+                            "properties": {
+                              "run": {
+                                "type": "integer",
+                                "format": "int64"
+                              }
+                            },
+                            "required": [
+                              "run"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "code",
+                  "reason"
+                ]
+              },
+              "blocked": {
+                "description": "现在不能修的原因",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "description": "交给谁；开始时要带上",
+                "type": "string"
+              },
+              "who": {
+                "description": "怎样交给它，如“发给模型服务……”",
+                "type": "string"
+              },
+              "always": {
+                "description": "一定会发的：什么时候、做了哪些操作、结果",
+                "type": "string"
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "description": "一份可以选择带不带的材料。",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "是什么；会发给模型",
+                      "type": "string"
+                    },
+                    "summary": {
+                      "description": "给用户看的说明；不发",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "text": {
+                      "description": "会发出去的全文",
+                      "type": "string"
+                    },
+                    "chosen": {
+                      "description": "默认带上",
+                      "type": "boolean"
+                    },
+                    "missing": {
+                      "description": "没有内容可以带的原因，如已经清理",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "text",
+                    "chosen"
+                  ]
+                }
+              },
+              "more": {
+                "description": "操作太多，没有列出来供选择的",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "digest": {
+                "description": "以上内容的标识；开始时要带上，保证发出去的就是看过的",
+                "type": "string"
+              },
+              "fixes": {
+                "type": "array",
+                "items": {
+                  "description": "为一次运行开始过的修。",
+                  "type": "object",
+                  "properties": {
+                    "wish": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "status": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "cancelled"
+                          ]
+                        },
+                        {
+                          "description": "正在进行，看 `stage`",
+                          "type": "string",
+                          "const": "working"
+                        },
+                        {
+                          "description": "模型有问题要问用户，用 `ReplyWish` 回答",
+                          "type": "string",
+                          "const": "question"
+                        },
+                        {
+                          "description": "模型说做不到，原因在最后一条 `messages`",
+                          "type": "string",
+                          "const": "impossible"
+                        },
+                        {
+                          "description": "出错，或一直没有通过检查；原因在 `error`",
+                          "type": "string",
+                          "const": "failed"
+                        },
+                        {
+                          "description": "已安装为待启用版本，见 `result`",
+                          "type": "string",
+                          "const": "installed"
+                        }
+                      ]
+                    },
+                    "version": {
+                      "description": "做出了哪个版本",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "wish",
+                    "status"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "run",
+              "app",
+              "app_name",
+              "version",
+              "failed",
+              "to",
+              "who",
+              "always",
+              "parts",
+              "more",
+              "digest",
+              "fixes"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "version_changes"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "diff": {
+                "description": "统一格式的差异；没有不同则为空",
+                "type": "string"
+              }
+            },
+            "required": [
+              "diff"
+            ]
           }
         },
         "required": [
@@ -13775,6 +14743,82 @@
                     "null"
                   ]
                 },
+                "last_failure": {
+                  "description": "最近一次失败的原因，和是哪次运行",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "code": {
+                      "description": "多半是代码的错，可以让模型修",
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "advice": {
+                      "description": "不是代码的错时，该做什么",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "go": {
+                      "description": "去哪里处理",
+                      "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "rules"
+                              ]
+                            },
+                            {
+                              "description": "这个应用的设置",
+                              "type": "string",
+                              "const": "settings"
+                            },
+                            {
+                              "description": "模型服务和模型配置",
+                              "type": "string",
+                              "const": "models"
+                            },
+                            {
+                              "description": "另一次运行",
+                              "type": "object",
+                              "properties": {
+                                "run": {
+                                  "type": "integer",
+                                  "format": "int64"
+                                }
+                              },
+                              "required": [
+                                "run"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "reason"
+                  ]
+                },
+                "last_failed_run": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
                 "next_step": {
                   "description": "用户接下来该做什么；没有则为空",
                   "type": [
@@ -13937,6 +14981,82 @@
                   "string",
                   "null"
                 ]
+              },
+              "last_failure": {
+                "description": "最近一次失败的原因，和是哪次运行",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "code": {
+                    "description": "多半是代码的错，可以让模型修",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "advice": {
+                    "description": "不是代码的错时，该做什么",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "go": {
+                    "description": "去哪里处理",
+                    "anyOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "rules"
+                            ]
+                          },
+                          {
+                            "description": "这个应用的设置",
+                            "type": "string",
+                            "const": "settings"
+                          },
+                          {
+                            "description": "模型服务和模型配置",
+                            "type": "string",
+                            "const": "models"
+                          },
+                          {
+                            "description": "另一次运行",
+                            "type": "object",
+                            "properties": {
+                              "run": {
+                                "type": "integer",
+                                "format": "int64"
+                              }
+                            },
+                            "required": [
+                              "run"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "code",
+                  "reason"
+                ]
+              },
+              "last_failed_run": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
               },
               "next_step": {
                 "description": "用户接下来该做什么；没有则为空",
@@ -14335,6 +15455,75 @@
                     "null"
                   ],
                   "format": "int64"
+                },
+                "failure": {
+                  "description": "连续失败的，最近一次的原因",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "code": {
+                      "description": "多半是代码的错，可以让模型修",
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "advice": {
+                      "description": "不是代码的错时，该做什么",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "go": {
+                      "description": "去哪里处理",
+                      "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "rules"
+                              ]
+                            },
+                            {
+                              "description": "这个应用的设置",
+                              "type": "string",
+                              "const": "settings"
+                            },
+                            {
+                              "description": "模型服务和模型配置",
+                              "type": "string",
+                              "const": "models"
+                            },
+                            {
+                              "description": "另一次运行",
+                              "type": "object",
+                              "properties": {
+                                "run": {
+                                  "type": "integer",
+                                  "format": "int64"
+                                }
+                              },
+                              "required": [
+                                "run"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "reason"
+                  ]
                 }
               },
               "required": [

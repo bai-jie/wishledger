@@ -5,6 +5,7 @@ import { run } from "/api.js";
 import { action, block, button, empty, exact, field, fill, h, inlineOrBlock, list as ul, message, named, toast, u } from "/dom.js";
 import { deleteContents } from "/contents.js";
 import { doing, follow, set } from "/progress.js";
+import { failedRun } from "/fix.js";
 import { permission, tag, time, total } from "/words.js";
 import { carry, sent } from "/wish.js";
 
@@ -280,7 +281,7 @@ function drawFacts(box, app, info, review, recent, see) {
     review.triggers.length ? ul(review.triggers.map((x) => u(x)), "plain dots") : h("p", {}, "自己不会运行。"),
     h("h3", {}, "最近实际做过什么"),
     recent.length === 0 ? h("p", {}, "还没有运行过。")
-      : [ul(recent.map((e) => [time(e.time), " ", exact(e.summary)]), "plain"),
+      : [ul(recent.map((e) => [time(e.time), " ", exact(e.summary), " ", failedRun(e)]), "plain"),
         h("p", {}, h("a", { href: `#/timeline?app=${encodeURIComponent(app)}` }, "看全部"))],
     asks && h("p", { class: "hint" }, info.usage.calls === 0 ? "最近 24 小时没有问过模型。"
       : [`它最近 24 小时问过模型 ${info.usage.calls} 次`, info.usage.costs.length > 0 && ["，", total(info.usage.costs)], "。"]));

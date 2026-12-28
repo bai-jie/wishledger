@@ -5,6 +5,7 @@ import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, l
 import { example, explain, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size } from "/contents.js";
 import { follow, wishNow } from "/progress.js";
+import { changesFrom, fixOf, fixResult } from "/fix.js";
 import { permission, tag, time, total } from "/words.js";
 
 const statuses = {
@@ -22,7 +23,7 @@ export const show = (root, page) => (page.id ? one(root, page) : start(root, pag
  * 还没同意过就先说明内容会发给谁。返回是否可以继续。
  * `shown`：页面上写的是发给谁；打开以后换过，就算以前同意过新的也再问一次。
  */
-async function agree(shown) {
+export async function agree(shown) {
   const n = await run("wish_notice");
   if (n.accepted && (shown === undefined || n.to === shown)) return true;
   const yes = await confirm({
@@ -97,7 +98,7 @@ async function start(root, { query }) {
     h("a", { class: "button primary", href: "#/resources" }, "去添加模型")) :
     h("form", { class: "wish-form", onsubmit: (e) => e.preventDefault() },
       field("你想要什么？", text, h("span", { id: "wish-hint" },
-        carried ? "这句话是从解释那里带来的，看看是不是你的意思，改好再点“许愿”。" : "要一个能打开来填和点的小工具，或者让它定时、在你点一下时替你做事，都行。写清楚对什么做、什么时候做、做成什么样。不要写密码。")),
+        carried ? "这句话是替你带过来的，看看是不是你的意思，改好再点“许愿”。" : "要一个能打开来填和点的小工具，或者让它定时、在你点一下时替你做事，都行。写清楚对什么做、什么时候做、做成什么样。不要写密码。")),
       apps.length > 0 && field("做新的，还是改已有的", target),
       h("div", { class: "buttons" }, action("许愿", async () => {
         if (!text.value.trim()) {
@@ -150,6 +151,7 @@ async function one(root, { id }) {
     const made = w.result && (await run("apps")).find((a) => a.app === w.result.app);
     fill(root, h("a", { class: "back", href: "#/wish" }, "许愿"),
       h("h1", {}, w.base ? ["修改 ", u(w.base.app)] : "做一个新应用", " ", tag(statuses[w.status])),
+      fixOf(w),
       w.erased && h("p", { class: "erased" }, `${ERASED}。时间、模型、花费和做出了哪个应用还在。`),
       h("ol", { class: "talk" }, w.messages.map((m) => h("li", {},
         h("span", { class: "who" }, m.by === "user" ? "你" : "模型"), inlineOrBlock(m.text)))),
@@ -191,6 +193,7 @@ function result(w, review, made) {
   const current = review?.version === r.version;
   return h("section", { class: "wish-result" },
     h("h2", {}, "做好了：", made ? named(made.name, r.app) : u(r.app), ` 版本 ${r.version}`),
+    fixResult(r),
     current && review.risks.length > 0 && h("div", { class: "risk" }, h("strong", {}, "注意"), ul(review.risks.map((x) => u(x)))),
     current && review.changes.length > 0 && h("div", { class: "changes" },
       h("strong", {}, "权限和运行时间变了"), ul(review.changes.map(permission))),
@@ -203,6 +206,7 @@ function result(w, review, made) {
           : h("p", {}, "旧例子其实仍然通过。")),
         h("p", {}, "原来"), example(c.before),
         c.after && [h("p", {}, "现在"), example(c.after)]))),
+    !w.erased && changesFrom(w),
     h("p", { class: "buttons" }, h("a", { class: "button primary", href: `#/app/${encodeURIComponent(r.app)}` },
       "去看权限和计划")),
     h("p", { class: "hint" }, "还没有启用。不是你想要的？",

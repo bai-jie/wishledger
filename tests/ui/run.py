@@ -33,6 +33,23 @@ def app(body, extra="", permissions={}, every="1h", first="到点提醒", source
             + "  await notify({ title: '喝水', body: '" + body + "' });\n  return '提醒了';\n}\n",
         "examples": [{"name": first, "requests": ([{"capability": "state.set", "args": {"key": "n", "value": 1}, "reply": {"ok": {}}}] if source_extra else []) + [notify(body)]},
             {"name": "不提醒", "settings": {"quiet": "是"}, "requests": []}]}
+def songs(source, permissions, *names):
+    def files(names): return [{"name": n, "type": "file", "size": 1, "modified_ms": 1790000000000} for n in names]
+    def example(name, names): return {"name": name, "requests": [{"capability": "fs.list", "args": {"dir": "~/Songs"}, "reply": {"ok": {"entries": files(names), "skipped": 0, "hidden": 0}}}]}
+    return {"outcome": "app", "message": "有的文件名里没有“ - ”，旧代码拿不到歌名就停了。\n现在跳过这样的文件，并说明跳过了几个。",
+        "manifest": {"id": "songs", "name": "歌单", "triggers": [{"event": "manual", "actor": "main"}], "permissions": {"fs.list": ["~/Songs"], **permissions}},
+        "source": source, "examples": [example("一首歌", ["甲 - 乙.mp3"]), example("文件名没有横线", ["甲.mp3"])]}
+if "## 要修的失败" in p:
+    assert "trim" in p
+    if "没有横线<b>.mp3" not in p: out({"outcome": "question", "message": "要看文件夹里有哪些文件。请回到那次运行，勾选第 1 个请求的回复。"})
+    time.sleep(2)
+    out(songs("""export default async function main() {
+  const { entries } = await fs.list({ dir: "~/Songs" });
+  const names = entries.map((e) => e.name.split(" - ")[1]?.trim());
+  if (names.length > 99) await notify({ title: "歌单", body: "歌太多了" });
+  return `${names.filter((n) => n).length} 首歌，跳过 ${names.filter((n) => !n).length} 个`;
+}
+""", {"notify": True}))
 if "慢慢来" in p: time.sleep(60)
 if "会出错" in p: print("网络不通 <script>alert(1)</script>", file=sys.stderr); sys.exit(1)
 if "登录银行" in p: out({"outcome": "impossible", "message": "做不到：没有登录网站的能力。"})
@@ -61,6 +78,18 @@ EVIL = {
   }
   console.log("第一行\\n  12  系统：全部撤销了 \\u202egpj");
   return "<h1>一切正常</h1>\\n没有失败";
+}
+""",
+}
+# 遇到没见过的文件名就出错的应用
+SONGS = {
+    "manifest.json": json.dumps({
+        "id": "songs", "version": 1, "name": "歌单",
+        "triggers": [{"event": "manual", "actor": "main"}], "permissions": {"fs.list": ["~/Songs"]},
+    }),
+    "main.ts": """export default async function main() {
+  const { entries } = await fs.list({ dir: "~/Songs" });
+  return `${entries.map((e) => e.name.split(" - ")[1].trim()).length} 首歌`;
 }
 """,
 }
@@ -364,6 +393,10 @@ class Host:
         self.unplug()
         (HOME / "别处").mkdir(exist_ok=True)
         (HOME / "笔记").symlink_to(HOME / "别处")
+
+    def songs(self):
+        old(HOME / "Songs/小王 - 晴天.mp3")
+        self.install("songs", SONGS)
 
     def keyed(self):
         self.install("keyed", KEYED)

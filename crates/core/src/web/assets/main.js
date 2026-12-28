@@ -5,6 +5,7 @@ import { button, empty, fill, h, message } from "/dom.js";
 import * as apps from "/apps.js";
 import * as approvals from "/approvals.js";
 import * as explain from "/explain.js";
+import * as fix from "/fix.js";
 import * as resources from "/resources.js";
 import * as rules from "/rules.js";
 import * as settings from "/settings.js";
@@ -18,6 +19,7 @@ const pages = [
   ["open", null, view.show],
   ["explain", null, explain.show],
   ["wish", "许愿", wish.show],
+  ["fix", null, fix.one],
   ["timeline", "时间线", timeline.show],
   ["approvals", "待批准", approvals.show],
   ["rules", "规则", rules.show],
@@ -36,7 +38,7 @@ let wishes = 0;
 function drawNav() {
   const n = shared.approvals.length;
   const counts = { approvals: [n, `${n} 个请求等你批准`], wish: [wishes, `${wishes} 个问题等你回答`] };
-  const at = ["app", "open", "explain"].includes(current.name) ? "apps" : current.name;
+  const at = { app: "apps", open: "apps", explain: "apps", fix: "timeline" }[current.name] ?? current.name;
   const focused = nav.contains(document.activeElement) && document.activeElement.getAttribute("href");
   fill(nav,
     h("p", { class: "brand" }, "wishledger"),

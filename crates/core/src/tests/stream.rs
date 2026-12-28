@@ -464,7 +464,7 @@ fn a_wish_shows_what_it_is_doing() {
             .is_some_and(|p| p.before.len() == 1)
     });
     let p = e.wish_progress(id, false).unwrap();
-    assert_eq!(p.before[0].problems, 1);
+    assert_eq!((p.before[0].problems, p.before[0].unproven), (1, false));
     assert!(p.before[0].ms >= 5000 && p.ms >= p.before[0].ms, "{p:?}");
     wait("参考时间", || {
         (e.wish_progress(id, false)).is_some_and(|p| p.usual_ms == Some((1000, 900_000)))
