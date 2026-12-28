@@ -189,6 +189,8 @@ pub struct SystemOptions {
     pub helper: Option<Helper>,
     /// 检查应用时做类型检查（约 3 秒）。只有测试会关掉
     pub check_types: bool,
+    /// 用户的配置在哪里：里面写着登录后自动启动什么，不能让 agent 换掉
+    pub config_dir: Option<PathBuf>,
 }
 
 impl SystemOptions {
@@ -203,6 +205,7 @@ impl SystemOptions {
             can_answer: false,
             helper: None,
             check_types: true,
+            config_dir: crate::autostart::config_dir().ok(),
         }
     }
 }

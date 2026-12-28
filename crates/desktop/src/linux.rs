@@ -62,6 +62,10 @@ impl Service {
         });
         Ok(())
     }
+    /// 登录后自动启动的来问：在退出的话，要等它退完自己开一个。
+    fn quitting(&self) -> bool {
+        self.quitting.load(Ordering::Relaxed)
+    }
 }
 
 pub enum Instance {
@@ -103,7 +107,6 @@ pub fn instance(
             .build();
         match block_on(made) {
             Ok(c) => return Ok(Instance::First(c)),
-            Err(zbus::Error::NameTaken) if hidden => return Ok(Instance::Already),
             Err(zbus::Error::NameTaken) => {}
             Err(e) => return Err(format!("连不上桌面的 D-Bus：{e}")),
         }
@@ -112,12 +115,23 @@ pub fn instance(
                 .method_timeout(Duration::from_secs(5))
                 .build()
                 .await?;
-            let i = Some("io.github.bai_jie.wishledger.Desktop");
-            c.call_method(Some(name.as_str()), PATH, i, "Open", &(&token,))
-                .await
+            let p = Proxy::new(
+                &c,
+                name.as_str(),
+                PATH,
+                "io.github.bai_jie.wishledger.Desktop",
+            )
+            .await?;
+            if !hidden {
+                return p.call::<_, _, ()>("Open", &(&token,)).await;
+            }
+            match p.call("Quitting", &()).await? {
+                false => Ok(()),
+                true => Err(zbus::Error::Failure("正在退出".into())),
+            }
         });
         match asked {
-            Ok(_) => return Ok(Instance::Already),
+            Ok(()) => return Ok(Instance::Already),
             // 它刚好在退出：等它让出名字
             Err(e) if Instant::now() > until => {
                 return Err(format!("已经开着的那个没有反应：{e}"));
@@ -404,6 +418,7 @@ const AUTOSTART: &str = "登录后自动启动";
 
 fn autostart_label(a: &Autostart) -> String {
     match a {
+        Autostart::Foreign => format!("{AUTOSTART}（不是在这里设的）"),
         // 菜单里单个下划线是快捷键
         Autostart::Other(p) => format!(
             "{AUTOSTART}（启动的是 {}）",
@@ -487,15 +502,18 @@ pub fn present(w: &gtk::ApplicationWindow, token: Option<&str>) {
         None if wayland && !w.is_active() => w.hide(),
         None => {}
     }
-    w.show();
+    // 启动时没有显示过的话，窗口里面的部件也还没有显示
+    w.show_all();
     w.deiconify();
     w.present();
 }
 
 /// 登录后自动启动，却没有托盘：开着窗口但最小化，任务栏里找得到，也不挡着别的。
 pub fn show_minimized(w: &gtk::ApplicationWindow) {
+    // X11 上要在显示之前说，Wayland 上要等窗口显示了才说得了
     w.iconify();
-    w.show();
+    w.show_all();
+    w.iconify();
 }
 
 /// 没有托盘时关窗口：问一声，免得程序还在却找不到。
@@ -604,13 +622,34 @@ mod tests {
         // 正在退出时不答应，等它退完自己开
         quitting.store(true, Ordering::Relaxed);
         std::thread::scope(|s| {
-            let next = s.spawn(|| open(tell.clone()));
+            // 自动启动的也一样
+            let next = s.spawn(|| instance(&which, tell.clone(), Arc::default(), true));
             std::thread::sleep(Duration::from_millis(500));
             assert!(!next.is_finished());
             drop(first);
             assert!(matches!(next.join().unwrap(), Ok(Instance::First(_))));
         });
         assert!(events.try_recv().is_err());
+    }
+
+    /// 要有显示器（如 xvfb-run）；没有的机器上什么也不检查。
+    #[test]
+    fn a_window_that_started_hidden_is_not_empty() {
+        if gtk::init().is_err() {
+            return eprintln!("没有显示器，跳过");
+        }
+        // 和 tao 不显示窗口时一样：里面的部件都没有显示过
+        let hidden = || {
+            let w = gtk::ApplicationWindow::builder().build();
+            let inside = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            w.add(&inside);
+            (w, inside)
+        };
+        for show in [|w: &_| present(w, None), show_minimized] {
+            let (w, inside) = hidden();
+            show(&w);
+            assert!(w.is_visible() && inside.is_mapped());
+        }
     }
 
     #[test]

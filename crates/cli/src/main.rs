@@ -210,9 +210,18 @@ enum Sub {
     /// 在标准输入输出上提供 MCP server，给别的 agent 用；权限只有这个工作目录
     Mcp(agent::McpArgs),
     /// 常驻：按时运行应用，并为其他命令服务
-    Serve,
+    Serve {
+        /// 不打印应用的通知：标准错误会进系统日志时用
+        #[arg(long, hide = true)]
+        no_notifications: bool,
+    },
     /// 登录后自动启动常驻进程（systemd 用户服务）；不写 on 或 off 就看现在开着没有。桌面版在托盘菜单里设
-    Autostart { switch: Option<autostart::Switch> },
+    Autostart {
+        switch: Option<autostart::Switch>,
+        /// 只核对这个程序能不能设成登录后自动启动，桌面版用
+        #[arg(long, hide = true, conflicts_with = "switch")]
+        check: Option<PathBuf>,
+    },
     /// 桌面版运行它，不是给人用的
     #[command(name = "__desktop", hide = true)]
     Desktop,
@@ -586,8 +595,18 @@ impl Drop for Finish<'_> {
 fn run(args: Args) -> Result<(), String> {
     let o = options(&args)?;
     let args = match args.command {
-        Sub::Serve => return serve(o, None),
-        Sub::Autostart { switch } => return autostart::run(o, switch),
+        Sub::Serve { no_notifications } => {
+            let mut o = o;
+            if no_notifications {
+                o.notifier = Arc::new(|_| false);
+            }
+            return serve(o, None);
+        }
+        Sub::Autostart {
+            check: Some(program),
+            ..
+        } => return autostart::check(o, &program),
+        Sub::Autostart { switch, .. } => return autostart::run(o, switch),
         Sub::Desktop => return desktop::run(o),
         Sub::Ui { no_open } => return serve(o, Some(no_open)),
         Sub::Agent(a) => return agent::run(o, a),
@@ -605,7 +624,7 @@ fn run(args: Args) -> Result<(), String> {
     // 只显示名字里有它的模型
     let mut find = None;
     let command = match args.command {
-        Sub::Serve
+        Sub::Serve { .. }
         | Sub::Ui { .. }
         | Sub::Desktop
         | Sub::Autostart { .. }

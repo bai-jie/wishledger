@@ -732,6 +732,41 @@ fn page_reads_are_visible_in_merged_entries() {
     assert!(t[0].summary.contains("读取网页 2 次"));
 }
 
+/// 经常驻进程开始的会话由核心自己查，不靠命令行。
+#[test]
+fn no_agent_where_the_program_started_at_login_is() {
+    let e = Env::with(|o| {
+        o.config_dir = Some(o.home.join("config"));
+    });
+    let (dir, home) = (e.dl("work"), e.dl("").parent().unwrap().to_path_buf());
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("wl"), "").unwrap();
+    // 经符号链接指过去的也算
+    let link = home.join("wl");
+    std::os::unix::fs::symlink(dir.join("wl"), &link).unwrap();
+    let units = home.join("config/systemd/user");
+    fs::create_dir_all(&units).unwrap();
+    let start = || Command::StartAgent {
+        agent: AgentSpec {
+            workdir: dir.display().to_string(),
+            task: "测试".into(),
+            conversation: "c".into(),
+            allow_commands: false,
+            owner_pid: None,
+        },
+    };
+    let unit = units.join("wishledger.service");
+    fs::write(
+        &unit,
+        format!("[Service]\nExecStart=\"{}\" serve\n", link.display()),
+    )
+    .unwrap();
+    let said = e.fail(start()).message;
+    assert!(said.contains("wishledger.service"), "{said}");
+    fs::remove_file(unit).unwrap();
+    e.run(start());
+}
+
 #[test]
 fn agent_requests_have_the_same_limits() {
     let e = Env::with(|o| o.limits.agent_bytes = 1 << 20);

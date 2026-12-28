@@ -53,7 +53,8 @@
             root = ./.;
             fileset = lib.fileset.unions [
               ./crates/desktop
-              # 编译时直接用这两个文件
+              # 编译时直接用这几个文件
+              ./crates/core/src/autostart.rs
               ./crates/core/src/core_dump.rs
               ./crates/cli/src/places.rs
             ];
@@ -115,7 +116,7 @@
           ];
         };
       }
-      # 编译桌面版用：nix develop .#desktop
+      # 编译桌面版用，怎么进入见 README 的“试用”
       // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         desktop = pkgs.mkShell {
           packages = with pkgs; [
