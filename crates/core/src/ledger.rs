@@ -678,8 +678,11 @@ impl Store {
                 [before],
             )?;
             tx.execute(
-                "DELETE FROM explanations WHERE json_extract(body, '$.started') < ?1
-                   AND json_extract(body, '$.status') <> 'working'",
+                // 账本里还留着它的回答时也留着，否则界面上看不到、也删不到
+                "DELETE FROM explanations WHERE json_extract(body, '$.ended') < ?1
+                   AND json_extract(body, '$.status') <> 'working'
+                   AND NOT EXISTS(SELECT 1 FROM records
+                     WHERE type = 'explain' AND parent_id = explanations.id)",
                 [before],
             )?;
             tx.execute(

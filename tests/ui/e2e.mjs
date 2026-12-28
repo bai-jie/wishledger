@@ -732,6 +732,14 @@ async function explaining() {
   await see("它没有说到权限 notify");
   await see("行号有 1 处不在代码里");
   await see("<b>留给下次</b>");
+  // 重新解释没有成功：以前的还在
+  await host.model_broken(true);
+  await click("重新解释");
+  await see("这次没有答成，下面是上一次的");
+  await see("坏了<b>");
+  await see("每天晚上 9 点，把下载文件夹");
+  await shot("解释-重新解释失败", { only: [""] });
+  await host.model_broken(false);
   // 点一段，标出对应的代码
   const marked = () => page.$$eval(".explain-code .marked", (e) => e.map((x) => x.parentElement.children.length && [...x.parentElement.children].indexOf(x) + 1));
   await click("第 19–22 行");
@@ -773,8 +781,11 @@ async function explaining() {
   await see("<b>不是 JSON</b>");
   // 写到一半时别处有变化，不丢
   await click("我想改成每周只运行一次，该怎么说？");
-  await cli("trigger", "asker");
-  await sleep(1500);
+  const facts = () => page.$eval(".facts-known", (e) => e.innerText);
+  assert.ok(!(await facts()).includes("Downloads/子"));
+  await cli("settings", "tidy-downloads", "folder=~/Downloads/子");
+  await until("设置变了，范围跟着变", async () => (await facts()).includes("~/Downloads/子"));
+  await see("还没有启用");
   assert.ok((await page.$eval("textarea[name=question]", (e) => e.value)).includes("每周"));
   await click("问", ".ask");
   await see("改成每周日晚上 9 点运行一次");
@@ -789,7 +800,14 @@ async function explaining() {
 
   // 带到许愿里，不自动发
   await click("带到许愿里");
-  await until("填好了", () => page.$eval("textarea[name=wish]", (e) => e.value === "改成每周日晚上 9 点运行一次"));
+  await until("填好了", () => page.$eval("textarea[name=wish]", (e) => e.value.startsWith("改成每周日晚上 9 点运行一次 ，其余照旧") && !e.value.includes("\n") && e.value.length <= 301));
+  await until("不用滚动就看得全", () => page.$eval("textarea[name=wish]", (e) => e.scrollHeight <= e.clientHeight));
+  assert.ok(await page.$eval("textarea[name=wish]", (e) => {
+    e.rows -= 1;
+    const needed = e.scrollHeight > e.clientHeight;
+    e.rows += 1;
+    return needed;
+  }), "没有多出空行");
   assert.equal(await page.$eval("select[name=app]", (e) => e.value), "tidy-downloads");
   await see("这句话是从解释那里带来的");
   await shot("解释-带到许愿", { only: ["", "-手机"] });
@@ -800,11 +818,17 @@ async function explaining() {
   await go("#/explain/tidy-downloads");
   await click("删除这些解释…");
   await until("对话框", () => page.$("dialog[open]"));
-  assert.ok((await page.$eval("dialog", (e) => e.innerText)).includes("4 次解释"));
+  assert.ok((await page.$eval("dialog", (e) => e.innerText)).includes("5 次解释"));
   await shot("解释-删除", { only: [""] });
   await click("删除内容", "dialog");
   await unseen("每天晚上 9 点，把下载文件夹");
   assert.ok(!(await cli("export", "--contents")).includes("改成每周日晚上"));
+  await cli("discard", "tidy-downloads");
+  await go("#/explain/asker");
+  await see("下面的用途是应用自己写的");
+  const earlier = await facts();
+  await cli("trigger", "asker");
+  await until("又运行了，跟着变", async () => (await facts()) !== earlier);
 }
 
 async function keyboard(t) {

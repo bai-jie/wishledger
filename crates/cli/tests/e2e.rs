@@ -1107,7 +1107,20 @@ fn wishes_through_server() {
     let dir = e.path("").display().to_string();
     e.ok(&["llm", "--wish", "--", "/bin/sh", "-c", script, &dir]);
     assert!(e.err(&["wish", "打个招呼"]).contains("云端"));
-    let text = e.ok(&["wish", "--agree", "打个招呼"]);
+    // 不写在命令里的从标准输入读，不经过 shell
+    let said = "打个招呼 $(id) `id`";
+    let mut c = e.command(&["--json", "wish", "--agree"]);
+    let mut c = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = c.stdin.take().unwrap();
+    std::io::Write::write_all(&mut stdin, said.as_bytes()).unwrap();
+    drop(stdin);
+    assert!(c.wait_with_output().unwrap().status.success());
+    assert_eq!(e.json(&["wishes"])[0]["messages"][0]["text"], said);
+    let text = e.ok(&["wish", "打个招呼"]);
     assert!(
         text.contains("怎么打？") && text.contains("--reply"),
         "{text}"

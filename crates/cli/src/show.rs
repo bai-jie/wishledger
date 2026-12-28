@@ -861,7 +861,7 @@ pub fn response(r: &Response) -> String {
                 if let Some(site) = &s.spec.send_to {
                     let _ = write!(
                         out,
-                        "\n  填密钥库里的名字；没有就先运行 wishledger secrets add {}",
+                        "\n  填密钥库里的名字；没有就先运行 wishledger secrets add <网站>，网站是：{}",
                         esc(site)
                     );
                 }

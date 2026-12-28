@@ -993,3 +993,76 @@ fn changing_the_unit_must_be_explicit() {
     assert!(m.contains("重新填每天的上限"), "{m}");
     assert_eq!(info(&e).services[0].service, s.service);
 }
+
+/// 核对之后改了模型服务的地址：发给核对过的那个，不会按编号再去读。
+#[test]
+fn a_question_goes_to_the_service_that_was_checked() {
+    let (f, other, e) = (Fake::new(), Fake::new(), Env::new());
+    let id = f.add(&e);
+    let core = e.sys().core();
+    let m = core.model(&id).unwrap().unwrap();
+    assert_eq!(m.site(), f.addr.to_string());
+    let service = m.config.service.clone();
+    save_service(&e, Some(&service), other.service(), Some(KEY));
+    let q = crate::model_call::Question {
+        what: "try",
+        instructions: "问",
+        content: None,
+        untrusted: true,
+        schema: None,
+        fix: false,
+        timeout: Duration::from_secs(5),
+    };
+    f.says("好");
+    // 新地址的密钥不能带给旧地址：要么发给核对过的，要么不发
+    let r = core.ask_model(&m, &q, &|| None);
+    assert!(other.asked().is_empty(), "{r:?}");
+}
+
+/// 等批准的时候换了地址：批准的是发给原来那个，新的不发。
+#[test]
+fn approval_to_ask_a_model_does_not_carry_over_to_another() {
+    let (f, other) = (Fake::new(), Fake::new());
+    let e = Env::with(|o| o.can_answer = true);
+    f.add(&e);
+    e.enable(app("notes", ASK));
+    e.run(Command::AddRule {
+        rule: RuleSpec {
+            outcome: Outcome::Ask {
+                capability: crate::approver::ASK_USER.into(),
+            },
+            app: None,
+            capability: Some("llm.ask".into()),
+            folders: vec![],
+            domains: vec![],
+            commands: vec![],
+            note: String::new(),
+        },
+    });
+    let service = info(&e).services[0].id.clone();
+    std::thread::scope(|s| {
+        let t = s.spawn(|| e.trigger("notes"));
+        let p = wait_pending(&e);
+        assert!(p.summary.contains(&f.addr.to_string()), "{}", p.summary);
+        save_service(&e, Some(&service), other.service(), Some(KEY));
+        e.run(answer(&p, true));
+        let error = t.join().unwrap().entry.error.unwrap();
+        assert!(error.contains("和批准的不同"), "{error}");
+    });
+    assert!(f.asked().is_empty() && other.asked().is_empty());
+}
+
+/// 让模型审批时，账本里写着内容发给了谁。
+#[test]
+fn asking_a_model_to_approve_records_where_it_went() {
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    e.file("a", "x");
+    mover(&e, "m");
+    ask_rule(&e, crate::approver::ASK_LLM, "");
+    f.says(&json!({"answer": "allow", "reason": "好"}).to_string());
+    e.trigger("m");
+    let asks = e.records(RecordType::Ask);
+    assert_eq!(asks[0].body["to"], f.addr.to_string());
+    assert_eq!(f.asked().len(), 1);
+}

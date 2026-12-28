@@ -15,14 +15,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    capability::{self, Effect, LLM, to_value},
+    capability::{self, Effect, to_value},
     command::{CommandError, CommandErrorCode, CommandResult},
     core::{Core, json_column},
     ledger::{DbResult, NewRecord, RecordType},
     llm,
-    manifest::{Manifest, Package, SECRET},
+    manifest::{Package, Permissions, SECRET, SettingKind},
     model_call::Question,
-    models::{Cost, DAY, EXPLAIN, ModelConfig, ModelService, Usage},
+    models::{Cost, DAY, EXPLAIN, Usage},
     text::clip,
 };
 
@@ -191,14 +191,17 @@ fn not_ready(m: impl Into<String>) -> CommandError {
     error(CommandErrorCode::NotReady, m)
 }
 
-/// 清单里的每个权限是什么、能不能撤销、代码的哪几行写到它。
-fn facts(p: &Package) -> Vec<PermissionFact> {
-    let m: &Manifest = &p.manifest;
-    let mut keys: Vec<&str> = (m.permissions.keys().map(String::as_str))
-        .filter(|k| *k != SECRET)
+/// 实际生效的每个权限是什么、能不能撤销、代码的哪几行写到它。`permissions` 是代入设置后的：
+/// 清单里写了 `false` 的不算。要用密钥的，还没有填也算。
+fn facts(p: &Package, permissions: &Permissions) -> Vec<PermissionFact> {
+    // 密钥在代码里只见得到设置的名字
+    let secrets: Vec<&str> = (p.manifest.settings.iter())
+        .filter(|(_, s)| s.kind == SettingKind::Secret)
+        .map(|(k, _)| k.as_str())
         .collect();
-    if !m.llm_uses.is_empty() {
-        keys.push(LLM);
+    let mut keys: BTreeSet<&str> = permissions.keys().map(String::as_str).collect();
+    if !secrets.is_empty() {
+        keys.insert(SECRET);
     }
     (keys.into_iter())
         .map(|k| {
@@ -206,6 +209,7 @@ fn facts(p: &Package) -> Vec<PermissionFact> {
                 .filter(|c| c.permission == k || c.name == k)
                 .collect();
             let names: Vec<&str> = match known.is_empty() {
+                _ if k == SECRET => secrets.clone(),
                 true => vec![k],
                 false => known.iter().map(|c| c.name).collect(),
             };
@@ -229,11 +233,14 @@ fn facts(p: &Package) -> Vec<PermissionFact> {
             PermissionFact {
                 name: k.into(),
                 description: match known.as_slice() {
+                    _ if k == SECRET => "使用密钥，但看不到密钥本身".into(),
                     [] => "请求其他应用实现的能力".into(),
                     _ if k == "state" => "读写本应用自己的数据".into(),
                     [c, ..] => c.description.into(),
                 },
                 undo: match changes.as_slice() {
+                    // 发给了它登记的网站，收不回来
+                    _ if k == SECRET => Undo::No,
                     _ if known.is_empty() => Undo::Depends,
                     [] => Undo::Nothing,
                     all if all.iter().all(|c| c.undoable) => Undo::Yes,
@@ -252,19 +259,38 @@ fn mentions(line: &str, name: &str) -> bool {
         .any(|(i, _)| !line[..i].ends_with(part) && !line[i + name.len()..].starts_with(part))
 }
 
-/// 模型说的权限和清单、代码是不是对得上。
+/// 模型写的名字是不是系统里的一项权限，如 `state.get` 算 `state`。
+fn known_permission(name: &str) -> Option<&'static str> {
+    let c = capability::for_apps().find(|c| c.permission == name || c.name == name);
+    c.map(|c| c.permission)
+        .or((name == SECRET).then_some(SECRET))
+}
+
+/// 模型说的权限和清单、代码是不是对得上。写出来的都是系统的话：
+/// 模型写的名字，系统不认得的不照抄，只说有几个。
 fn check(said: &Said, facts: &[PermissionFact], ask: &ExplainAsk) -> Vec<String> {
     let mut out = vec![];
     if *ask == ExplainAsk::Overview {
         for f in facts {
-            if !said.permissions.iter().any(|p| p.name == f.name) {
+            let same = |p: &PermissionSaid| {
+                p.name == f.name || known_permission(&p.name) == Some(f.name.as_str())
+            };
+            if !said.permissions.iter().any(same) {
                 out.push(format!("它没有说到权限 {}：{}", f.name, f.description));
             }
         }
     }
+    let (mut extra, mut unknown) = (BTreeSet::new(), BTreeSet::new());
     for p in &said.permissions {
-        let Some(f) = facts.iter().find(|f| f.name == p.name) else {
-            out.push(format!("它说到权限 {}，清单里没有", clip(&p.name, 60)));
+        let known = known_permission(&p.name);
+        let name = known.unwrap_or(&p.name);
+        let Some(f) = facts.iter().find(|f| f.name == name) else {
+            match known {
+                // 看时间、取随机数不用权限
+                Some(k) if k != SECRET && capability::permission_scope(k).is_none() => {}
+                Some(k) => drop(extra.insert(k)),
+                None => drop(unknown.insert(&p.name)),
+            }
             continue;
         };
         let covers = |l: &LineRange| {
@@ -283,6 +309,10 @@ fn check(said: &Said, facts: &[PermissionFact], ask: &ExplainAsk) -> Vec<String>
                 at.join("、")
             ));
         }
+    }
+    out.extend((extra.iter()).map(|k| format!("它说到权限 {k}，清单里没有")));
+    if !unknown.is_empty() {
+        out.push(format!("它提到了 {} 个清单里没有的权限", unknown.len()));
     }
     out
 }
@@ -318,19 +348,15 @@ impl Core {
         self.append(r).map(|_| ())
     }
 
-    /// 解释用哪套模型配置：单独选的 → 默认的。不用外部命令。
-    fn explainer(&self) -> DbResult<Option<(String, ModelConfig, ModelService)>> {
-        let Some((id, c)) = self.model_for_explaining()? else {
-            return Ok(None);
-        };
-        Ok(self.model_service(&c.service)?.map(|s| (id, c, s)))
-    }
-
     pub fn explain_info(&self, app: &str) -> CommandResult<ExplainInfo> {
         let a = self.known(app)?;
         let (config, pending) = self.target(&a)?;
         let (p, _) = (self.package(app, config.version)?)
             .ok_or_else(|| error(CommandErrorCode::NotFound, "这个版本不在了"))?;
+        let permissions = (p.manifest)
+            .effective_permissions(&config.settings, true)
+            .map_err(invalid)?;
+        let explanations = self.explanations(app, config.version)?;
         let active = a.active.as_ref().map(|c| c.version);
         let from = match active.filter(|v| *v != config.version) {
             Some(v) => Some(v),
@@ -342,19 +368,30 @@ impl Core {
                 )
             })?,
         };
-        let (to, notice) = match self.explainer()? {
+        let model = self.model_for_explaining()?;
+        let (to, notice) = match model.and_then(|m| Some((m.site(), m.service?))) {
             None => (None, NO_MODEL.into()),
-            Some((_, _, s)) => {
-                let site = s.site().unwrap_or_default();
+            Some((site, s)) => {
                 let place = match s.is_local() {
                     true => "，在本机或本地网络；它也可能再转发到别处",
                     false => "，可能产生费用",
                 };
-                let notice = format!(
-                    "它的清单、代码和你问的话会发给模型服务“{}”（{site}{place}）。\
-                     不会发送：设置里填的值、它读到的数据、历史。",
+                let mut notice = format!(
+                    "它的清单、代码、你问的话，和之前对这个版本的问答，会发给模型服务“{}”（{site}{place}）。\
+                     不会发送：设置里填的值、它读到的数据、运行的历史。",
                     s.title
                 );
+                let others: BTreeSet<&str> = (explanations.iter())
+                    .filter(|x| x.said.is_some() && x.to != site)
+                    .map(|x| x.to.as_str())
+                    .collect();
+                if !others.is_empty() {
+                    let others: Vec<_> = others.into_iter().collect();
+                    notice += &format!(
+                        "模型服务换过：以前和 {} 的问答，接着问时也会发给现在这个。",
+                        others.join("、")
+                    );
+                }
                 (Some(site), notice)
             }
         };
@@ -366,12 +403,12 @@ impl Core {
             from,
             to,
             notice,
-            permissions: facts(&p),
+            permissions: facts(&p, &permissions),
             usage: self.model_usage(
                 "substr(use, 1, instr(use || '/', '/') - 1)",
                 &format!("app:{app}"),
             )?,
-            explanations: self.explanations(app, config.version)?,
+            explanations,
         })
     }
 
@@ -391,9 +428,11 @@ impl Core {
                 "应用的版本变了，请重新打开这一页",
             ));
         }
-        // 核对的和真的去问的是同一份：期间换了模型也不会发到别处
-        let (config_id, config, service) = self.explainer()?.ok_or_else(|| not_ready(NO_MODEL))?;
-        if service.site().is_ok_and(|s| s != to) {
+        // 核对的、真的去问的、记下来的是同一份：期间换了模型也不会发到别处
+        let model = (self.model_for_explaining()?)
+            .filter(|m| m.service.is_some())
+            .ok_or_else(|| not_ready(NO_MODEL))?;
+        if model.site() != to {
             return Err(error(
                 CommandErrorCode::Stale,
                 "用的模型服务变了，请重新看一遍会发给谁",
@@ -500,7 +539,7 @@ impl Core {
             timeout: limits.explain_time,
         };
         let stopped = || self.closing_reason();
-        let body = match self.ask_model(&config_id, &config, &q, &stopped) {
+        let body = match self.ask_model(&model, &q, &stopped) {
             Ok(a) => {
                 match prompt::parse(&a.text, &p) {
                     Some((said, bad)) => {

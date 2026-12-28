@@ -679,6 +679,77 @@ fn nothing_is_left_after_deleting_history() {
     w.assert_only(&[]);
 }
 
+/// `explanations` 表里没有了、账本里还有的：模型的回答一样要找得到、删得掉。
+#[test]
+fn answers_left_only_in_the_ledger_are_deleted_too() {
+    use super::explain::{explain, info};
+    let of = |version| ContentScope::Explanations {
+        app: "aa".into(),
+        version,
+    };
+    let by_app = ContentScope::Many {
+        app: Some("aa".into()),
+        before: None,
+    };
+    let answers = |e: &Env| e.records(RecordType::Explain).len();
+    for scope in [of(Some(1)), of(None), by_app] {
+        let (f, e) = (Fake::new(), Env::new());
+        f.add(&e);
+        e.install(package("aa", 1, json!({}), &actor("")));
+        e.install(package("bb", 1, json!({}), &actor("")));
+        for (app, text) in [("aa", "short"), ("aa", "long"), ("bb", "other")] {
+            let text = match text {
+                "long" => big("explain-long"),
+                t => mark(&format!("explain-{t}")),
+            };
+            f.says(&json!({"summary": text}).to_string());
+            explain(&e, app, ExplainAsk::Overview).unwrap();
+        }
+        let store = &e.sys().core().store;
+        let drop_rows = "DELETE FROM explanations WHERE app = 'aa'";
+        store.tx(|tx| tx.execute(drop_rows, [])).unwrap();
+        assert!(!e.left("explain-short").is_empty());
+        let r = e.delete(scope.clone());
+        assert_eq!(r.explanations, 2, "{scope:?} {r:?}");
+        assert!(e.left("explain-short").is_empty() && e.left("explain-long").is_empty());
+        assert!(!e.left("explain-other").is_empty());
+        // 再删一次，不会又数一遍
+        if let Ok(Response::ContentsDeleted(r)) = e.sys().execute(delete(scope)) {
+            assert_eq!(r.explanations, 0);
+        }
+    }
+
+    // 删历史时，因为还有没结束的运行，账本里没有删的，界面上也还在
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    e.install(package("aa", 1, json!({}), &actor("")));
+    let start = NewRecord::new(RecordType::RunStart, json!({"app_id": "x"}));
+    e.sys().core().store.append(T0, start).unwrap();
+    f.says(&json!({"summary": mark("explain-kept")}).to_string());
+    explain(&e, "aa", ExplainAsk::Overview).unwrap();
+    e.clock.fetch_add(1000, Ordering::SeqCst);
+    e.run(Command::DeleteHistory { before: T0 + 500 });
+    assert_eq!((answers(&e), info(&e, "aa").explanations.len()), (2, 1));
+    assert_eq!(e.delete(of(None)).explanations, 1);
+    assert!(e.left("explain-kept").is_empty());
+
+    // 命令已经删了、回答还在的
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    e.install(package("aa", 1, json!({}), &actor("")));
+    f.says(&json!({"summary": mark("explain-late")}).to_string());
+    let x = explain(&e, "aa", ExplainAsk::Overview).unwrap();
+    let store = &e.sys().core().store;
+    (store.tx(|tx| {
+        tx.execute("INSERT INTO flags(name) VALUES('deleting_history')", [])?;
+        tx.execute("DELETE FROM records WHERE id = ?1", [x.id])?;
+        tx.execute("DELETE FROM flags", [])
+    }))
+    .unwrap();
+    e.delete(of(Some(1)));
+    assert!(e.left("explain-late").is_empty());
+}
+
 /// `aa` 请求 `bb` 移动文件。
 fn asks_other(e: &Env) -> RunDetail {
     e.file("机密.txt", "x");

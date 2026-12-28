@@ -735,7 +735,9 @@ impl Picked {
 
     /// 用户的一条命令和它的结果。还没做完的不动：结果还没写，写下时会带着内容。
     fn add_command(&mut self, tx: &Transaction, all: &Runs, id: i64) -> DbResult<()> {
-        if !all.running.contains(&id) {
+        // 命令可能已经随历史删掉了
+        let there = all.commands.binary_search_by_key(&id, |c| c.id).is_ok();
+        if there && !all.running.contains(&id) {
             self.records.insert(id);
             self.records.extend(ids(
                 tx,
@@ -768,7 +770,8 @@ impl Picked {
 }
 
 /// 选出一个应用（不写是全部）、一个版本（不写是全部）在 `before` 以前开始的解释。
-/// 正在说的跳过。返回一共有几次。
+/// 正在说的跳过。返回一共有几次。`explanations` 表里没有了、账本里还有的也算：
+/// 模型的回答两处都有。
 fn pick_explanations(
     tx: &Transaction,
     all: &Runs,
@@ -777,11 +780,17 @@ fn pick_explanations(
     version: Option<u32>,
     before: i64,
 ) -> DbResult<usize> {
-    let rows: Vec<(i64, String)> = tx
-        .prepare(
+    let rows: BTreeMap<i64, String> = tx
+        .prepare(&format!(
             "SELECT id, app FROM explanations WHERE (?1 IS NULL OR app = ?1)
-               AND (?2 IS NULL OR version = ?2) AND json_extract(body, '$.started') < ?3",
-        )?
+               AND (?2 IS NULL OR version = ?2) AND json_extract(body, '$.started') < ?3
+             UNION ALL
+             SELECT parent_id, COALESCE({0}, '') FROM records
+             WHERE type = 'explain' AND parent_id IS NOT NULL AND time < ?3
+               AND (?1 IS NULL OR {0} = ?1) AND (?2 IS NULL OR {1} = ?2)",
+            field("records", "$.app"),
+            int("records", "$.version"),
+        ))?
         .query_map(params![app, version, before], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?
@@ -791,7 +800,12 @@ fn pick_explanations(
             p.skip(format!("对 {app} 的解释"), "还在进行");
             continue;
         }
-        p.explanations.push(*id);
+        if tx
+            .prepare_cached("SELECT 1 FROM explanations WHERE id = ?1")?
+            .exists([id])?
+        {
+            p.explanations.push(*id);
+        }
         p.records.extend(ids(
             tx,
             "SELECT id FROM records WHERE parent_id = ?1 AND type = 'explain'",
@@ -1067,6 +1081,7 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
         "ask",
         &[
             "/capability",
+            "/to",
             "/basis/kind",
             "/basis/rule_id",
             "/basis/text",
@@ -1231,6 +1246,7 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
     if by.is_some() {
         tx.execute("INSERT INTO flags(name) VALUES('deleting_contents')", [])?;
     }
+    let mut explained: BTreeSet<i64> = p.explanations.iter().copied().collect();
     let llm = format!("SELECT {}", is_llm_request("?1"));
     for id in &p.records {
         let (r, kind, raw): (Record, String, Option<String>) = tx
@@ -1259,6 +1275,7 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
         match r.kind {
             RecordType::RunStart => report.runs += 1,
             RecordType::Request => report.requests += 1,
+            RecordType::Explain => explained.extend(r.parent_id),
             _ => {}
         }
         let inline = (raw.len() as u64).saturating_sub(body.to_string().len() as u64);
@@ -1299,7 +1316,7 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
         }
     }
     // 整条去掉：什么时候问过、花了多少，账本里还有
-    report.explanations = p.explanations.len();
+    report.explanations = explained.len();
     report.records += p.explanations.len();
     if by.is_none() {
         return Ok(report);

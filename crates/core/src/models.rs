@@ -436,12 +436,41 @@ fn use_key(what: LlmUse) -> &'static str {
     }
 }
 
+/// 选定的一套模型，和它的模型服务，同一时刻取出来的。告诉用户发给谁、核对、发送和
+/// 记账都用这一份，中间不再按编号去读：设置改了也不会发到用户没看过的地方。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Model {
+    /// 模型配置的编号
+    pub id: String,
+    pub config: ModelConfig,
+    /// 没有表示模型服务不在了
+    pub service: Option<ModelService>,
+}
+
+impl Model {
+    /// 会发给哪个网站；模型服务不在了是空的。
+    pub fn site(&self) -> String {
+        let s = self.service.as_ref();
+        s.and_then(|s| s.site().ok()).unwrap_or_default()
+    }
+}
+
 /// 某个用途该用什么。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Chosen {
-    Config(String, Box<ModelConfig>),
+    Model(Box<Model>),
     /// 外部命令；只有审批和许愿会得到它
     Command(LlmConfig),
+}
+
+impl Chosen {
+    /// 会交给谁：网站，或外部命令的程序。
+    pub fn to(&self) -> String {
+        match self {
+            Self::Model(m) => m.site(),
+            Self::Command(c) => c.command.first().cloned().unwrap_or_default(),
+        }
+    }
 }
 
 /// 由名称或模型名得出编号，如 `deepseek-flash`；中文名称就用后备的。
@@ -503,16 +532,45 @@ fn read_service(tx: &Transaction, id: &str) -> DbResult<Option<ModelService>> {
     .optional()
 }
 
+fn model(tx: &Transaction, id: &str) -> DbResult<Option<Model>> {
+    let Some(config) = rows::<ModelConfig>(tx, "model_configs")?.remove(id) else {
+        return Ok(None);
+    };
+    Ok(Some(Model {
+        id: id.into(),
+        service: rows(tx, "model_services")?.remove(&config.service),
+        config,
+    }))
+}
+
+fn rows<T: serde::de::DeserializeOwned>(tx: &Transaction, name: &str) -> DbResult<Table<T>> {
+    tx.prepare_cached(&format!("SELECT id, body FROM {name}"))?
+        .query_map([], |r| {
+            let body: String = r.get(1)?;
+            Ok((r.get(0)?, json_column(&body)?))
+        })?
+        .collect()
+}
+
 impl Core {
     fn table<T: serde::de::DeserializeOwned>(&self, name: &str) -> DbResult<Table<T>> {
+        self.store.tx(|tx| rows(tx, name))
+    }
+
+    /// 按顺序看这些用途，第一个选过的用哪套；`pick` 可以说不用模型配置。
+    fn chosen(&self, keys: &[&str], pick: impl Fn(&str) -> bool) -> DbResult<Option<Model>> {
         self.store.tx(|tx| {
-            tx.prepare_cached(&format!("SELECT id, body FROM {name}"))?
-                .query_map([], |r| {
-                    let body: String = r.get(1)?;
-                    Ok((r.get(0)?, json_column(&body)?))
-                })?
-                .collect()
+            let uses: Table<String> = rows(tx, "model_uses")?;
+            let Some(id) = keys.iter().find_map(|k| uses.get(*k)).filter(|id| pick(id)) else {
+                return Ok(None);
+            };
+            model(tx, id)
         })
+    }
+
+    /// 按编号取一套。
+    pub fn model(&self, id: &str) -> DbResult<Option<Model>> {
+        self.store.tx(|tx| model(tx, id))
     }
 
     fn put<T: Serialize>(&self, name: &str, id: &str, v: &T) -> DbResult<()> {
@@ -536,44 +594,25 @@ impl Core {
     }
 
     /// 应用的一个用途用哪套配置；没有设置任何模型时为 None。
-    pub fn model_for_app(&self, app: &str, what: &str) -> DbResult<Option<(String, ModelConfig)>> {
-        let uses = self.model_uses()?;
-        let keys = [
-            format!("app:{app}/{what}"),
-            format!("app:{app}"),
-            DEFAULT.into(),
-        ];
-        let Some(id) = keys.iter().find_map(|k| uses.get(k)) else {
-            return Ok(None);
-        };
-        Ok(self.model_configs()?.remove(id).map(|c| (id.clone(), c)))
+    pub fn model_for_app(&self, app: &str, what: &str) -> DbResult<Option<Model>> {
+        let (own, all) = (format!("app:{app}/{what}"), format!("app:{app}"));
+        self.chosen(&[&own, &all, DEFAULT], |_| true)
     }
 
     /// 审批或许愿用什么：自己选的 → 自己设过的外部命令 → 默认的模型配置 → 默认的外部命令。
     pub fn model_for_system(&self, what: LlmUse) -> DbResult<Chosen> {
         let key = use_key(what);
-        let uses = self.model_uses()?;
         let own_command = self.config::<Value>(what.key())?.is_some();
-        let id = match uses.get(key) {
-            Some(id) => Some(id),
-            None if own_command => None,
-            None => uses.get(DEFAULT),
-        };
-        if let Some(id) = id.filter(|id| *id != COMMAND)
-            && let Some(c) = self.model_configs()?.remove(id)
-        {
-            return Ok(Chosen::Config(id.clone(), Box::new(c)));
-        }
-        Ok(Chosen::Command(self.llm_config(what)?))
+        let keys: &[&str] = if own_command { &[key] } else { &[key, DEFAULT] };
+        Ok(match self.chosen(keys, |id| id != COMMAND)? {
+            Some(m) => Chosen::Model(Box::new(m)),
+            None => Chosen::Command(self.llm_config(what)?),
+        })
     }
 
     /// 解释应用用哪套：单独选的 → 默认的；都没有时为 None。
-    pub fn model_for_explaining(&self) -> DbResult<Option<(String, ModelConfig)>> {
-        let uses = self.model_uses()?;
-        let Some(id) = uses.get(EXPLAIN).or(uses.get(DEFAULT)) else {
-            return Ok(None);
-        };
-        Ok(self.model_configs()?.remove(id).map(|c| (id.clone(), c)))
+    pub fn model_for_explaining(&self) -> DbResult<Option<Model>> {
+        self.chosen(&[EXPLAIN, DEFAULT], |_| true)
     }
 
     /// 刚设置了外部命令：之前选的模型配置让位；恢复默认时，之前选的“外部命令”也去掉。
@@ -830,7 +869,7 @@ impl Core {
                 app: None,
                 chosen: uses.get(key).cloned(),
                 config: Some(match self.model_for_system(what)? {
-                    Chosen::Config(id, _) => id,
+                    Chosen::Model(m) => m.id,
                     Chosen::Command(_) => COMMAND.into(),
                 }),
             });

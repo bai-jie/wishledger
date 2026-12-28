@@ -1031,7 +1031,7 @@ impl Core {
     }
 
     fn try_model(&self, id: &str) -> CommandResult<ModelTried> {
-        let config = (self.model_configs()?.remove(id)).ok_or(not_found("没有这套模型配置"))?;
+        let model = self.model(id)?.ok_or(not_found("没有这套模型配置"))?;
         let q = Question {
             what: "try",
             instructions: "用一句话介绍你自己。",
@@ -1043,7 +1043,7 @@ impl Core {
         };
         let start = std::time::Instant::now();
         let r = self
-            .ask_model(id, &config, &q, &|| self.closing_reason())
+            .ask_model(&model, &q, &|| self.closing_reason())
             .map_err(|e| not_ready(e.error.message))?;
         Ok(ModelTried {
             answer: clip(&r.text, 500),

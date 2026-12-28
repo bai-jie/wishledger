@@ -17,17 +17,23 @@ const suggestions = [
 
 export async function show(root, { id: app, reload }) {
   let info = await run("explanations", { app });
-  const [p, review, recent] = [
-    await run("package", { app, version: info.version }),
-    await run("permissions", { app }),
-    await run("timeline", { app, limit: 3, attention_first: false }),
-  ];
+  const p = await run("package", { app, version: info.version });
+  let review;
+  let recent;
+  const refresh = async () => {
+    info = await run("explanations", { app });
+    review = await run("permissions", { app });
+    recent = await run("timeline", { app, limit: 3, attention_first: false });
+  };
+  await refresh();
+  const facts = h("section", { class: "facts-known", "aria-labelledby": "facts-title" });
+  const version = h("p", { class: "meta" });
   const code = codePane(p.sources, () => drawPicked());
   const says = h("section", { class: "says-model", "aria-labelledby": "says-title" });
   const talk = h("div", { class: "answers" });
   const question = h("textarea", { rows: "2", maxlength: "2000", name: "question" });
   const about = h("p", { class: "hint", role: "status" });
-  let seen;
+  let seen = [];
 
   const lines = (ranges) => ranges.map((r) => code.name(r)).join("、");
   /** 点了标出对应的代码。 */
@@ -41,7 +47,18 @@ export async function show(root, { id: app, reload }) {
     },
   }, title && h("strong", {}, title), " ", see(ranges), h("div", {}, inlineOrBlock(text)));
 
-  const of = (test) => info.explanations.filter(test).at(-1);
+  /** 最近一次；没有答成而以前有答成的，就显示以前的，`again` 是这一次。 */
+  const of = (test) => {
+    const all = info.explanations.filter(test);
+    const last = all.at(-1);
+    const good = all.filter((x) => x.status === "done").at(-1);
+    return last && last.status !== "done" && good ? { shown: good, again: last } : { shown: last };
+  };
+  const shown = ({ shown: x, again }) => x && [
+    again && (again.status === "working"
+      ? h("p", { class: "hint", role: "status" }, "正在重新问模型，下面是上一次的。")
+      : h("div", { class: "risk" }, h("strong", {}, "这次没有答成，下面是上一次的"), inlineOrBlock(again.error ?? ""))),
+    byline(x), answer(x)];
   const kind = (x) => (typeof x.ask === "string" ? x.ask : "question");
 
   async function ask(what) {
@@ -82,14 +99,15 @@ export async function show(root, { id: app, reload }) {
       h("h2", { id: "says-title" }, "模型的说法 ", tag(["可能有错，以上面的为准", "warn"])),
       can ? h("p", { class: "hint" }, u(info.notice), " ", h("a", { href: "#/resources" }, "换一个"))
         : h("div", {}, h("p", {}, u(info.notice)), h("p", { class: "buttons" }, h("a", { class: "button primary", href: "#/resources" }, "去设置模型"))),
-      overview ? [byline(overview), answer(overview)] : can && h("p", {}, "用大白话说说它做什么、一步步怎么做。点了才会发出去。"),
+      overview.shown ? shown(overview) : can && h("p", {}, "用大白话说说它做什么、一步步怎么做。点了才会发出去。"),
       h("div", { class: "buttons" },
-        overview?.status !== "working" && start("overview", overview ? "重新解释" : "解释这个应用", overview ? {} : { class: "primary" }),
-        info.from !== null && !changes && start("changes", `只说和版本 ${info.from} 比改了哪里`),
+        (overview.again ?? overview.shown)?.status !== "working"
+          && start("overview", overview.shown ? "重新解释" : "解释这个应用", overview.shown ? {} : { class: "primary" }),
+        info.from !== null && !changes.shown && start("changes", `只说和版本 ${info.from} 比改了哪里`),
         info.explanations.length > 0 && action("删除这些解释…", async () => {
           if (await deleteContents({ explanations: { app, version: info.version } }, "删除对这个版本的解释？", "问过的问题也一起删。应用不受影响。")) await draw(true);
         }, { class: "link" }, "正在看有哪些内容…")),
-      changes && [h("h3", {}, `和版本 ${info.from} 比改了哪里`), byline(changes), answer(changes),
+      changes.shown && [h("h3", {}, `和版本 ${info.from} 比改了哪里`), shown(changes),
         h("div", { class: "buttons" }, start("changes", "重新比较", { class: "link" }))]);
     const asked = info.explanations.filter((x) => kind(x) === "question");
     fill(talk, asked.map((x) => {
@@ -134,44 +152,49 @@ export async function show(root, { id: app, reload }) {
   async function draw(force) {
     if (force !== true) {
       if (root.querySelector("button:disabled")) return;
-      info = await run("explanations", { app });
+      await refresh();
       if (info.version !== p.manifest.version) return reload();
     } else {
-      info = await run("explanations", { app });
+      await refresh();
     }
-    const now = JSON.stringify(info);
-    if (now === seen) return;
+    drawChanged();
+  }
+
+  /** 只重画变了的：设置变了、又运行了，“系统确认的”也跟着变。 */
+  function drawChanged() {
+    const now = [[info.permissions, info.usage, review, recent], info.pending, [info.to, info.notice, info.explanations]]
+      .map((x) => JSON.stringify(x));
+    if (now[0] !== seen[0]) drawFacts(facts, app, info, review, recent, see);
+    if (now[1] !== seen[1]) fill(version, `版本 ${info.version}`, info.pending && tag(["还没有启用", "new"]));
+    if (now[2] !== seen[2]) drawSays();
     seen = now;
-    drawSays();
   }
 
   fill(root,
     h("a", { class: "back", href: `#/app/${encodeURIComponent(app)}` }, u(info.name)),
-    h("header", { class: "app-head" }, h("h1", {}, "解释：", named(info.name, info.app)),
-      h("p", { class: "meta" }, `版本 ${info.version}`, info.pending && tag(["还没有启用", "new"]))),
+    h("header", { class: "app-head" }, h("h1", {}, "解释：", named(info.name, info.app)), version),
     h("div", { class: "explain" },
-      h("div", { class: "explain-text" }, facts(app, info, review, recent, see), says, form, talk),
+      h("div", { class: "explain-text" }, facts, says, form, talk),
       code.node));
   drawPicked();
-  seen = JSON.stringify(info);
-  drawSays();
+  drawChanged();
   return { title: "解释应用", changed: () => draw() };
 }
 
-/** 从清单、代码和账本得出的，不靠模型。 */
-function facts(app, info, review, recent, see) {
+/** 从清单、代码、设置和账本得出的，不靠模型。 */
+function drawFacts(box, app, info, review, recent, see) {
   const known = (line) => info.permissions.find((f) => line.startsWith(`${f.name}（`));
   const asks = info.permissions.some((f) => f.name === "llm.ask");
-  return h("section", { class: "facts-known", "aria-labelledby": "facts-title" },
-    h("h2", { id: "facts-title" }, "系统确认的 ", tag(["从清单和账本得出", "on"])),
+  // 要用密钥但还没有选的，权限里还没有
+  const more = info.permissions.filter((f) => !review.permissions.some((line) => line.startsWith(`${f.name}（`)));
+  const about = (f) => ["。", h("strong", {}, undoWords[f.undo]), "。", f.lines.length > 0 && ["代码里写到它的：", see(f.lines)]];
+  fill(box,
+    h("h2", { id: "facts-title" }, "系统确认的 ", tag(["从清单、设置和账本得出", "on"])),
     review.risks.length > 0 && h("div", { class: "risk" }, h("strong", {}, "注意"), ul(review.risks.map((x) => u(x)))),
     h("h3", {}, "允许它做的"),
-    review.permissions.length === 0 ? h("p", {}, "没有申请任何权限。")
-      : ul(review.permissions.map((line) => {
-        const f = known(line);
-        return [permission(line), f && ["。", h("strong", {}, undoWords[f.undo]), "。",
-          f.lines.length > 0 && ["代码里写到它的：", see(f.lines)]]];
-      }), "plain dots"),
+    review.permissions.length + more.length === 0 ? h("p", {}, "没有申请任何权限。")
+      : ul([...review.permissions.map((line) => [permission(line), known(line) && about(known(line))]),
+        ...more.map((f) => [f.description, " ", u(f.name, "id"), "（设置里还没有选）", about(f)])], "plain dots"),
     h("h3", {}, "什么时候运行"),
     review.triggers.length ? ul(review.triggers.map((x) => u(x)), "plain dots") : h("p", {}, "自己不会运行。"),
     h("h3", {}, "最近实际做过什么"),

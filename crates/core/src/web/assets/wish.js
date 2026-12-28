@@ -37,6 +37,24 @@ export function carry(app, text) {
   location.hash = `#/wish?app=${encodeURIComponent(app)}`;
 }
 
+/** 输入框跟着内容变高：长的话不用滚动也看得全。 */
+function grow(box) {
+  const fit = () => {
+    if (box.style.height) return;
+    while (box.scrollHeight > box.clientHeight && box.rows < 100) box.rows += 1;
+  };
+  box.addEventListener("input", fit);
+  // 放进页面后、宽度变了（如手机横过来）再算；用户自己拖过高度就不管
+  const least = box.rows;
+  let width = 0;
+  new ResizeObserver(() => {
+    if (box.clientWidth === width) return;
+    width = box.clientWidth;
+    box.rows = least;
+    fit();
+  }).observe(box);
+}
+
 const examples = [
   "每天早上 9 点提醒我看日历",
   "下载文件夹里的 PDF 移到“文档”",
@@ -49,6 +67,7 @@ async function start(root, { query }) {
   const carried = draft?.app === query.get("app") ? draft.text : null;
   draft = null;
   if (carried) text.value = carried;
+  grow(text);
   const target = h("select", { name: "app" },
     h("option", { value: "" }, "做一个新应用"),
     apps.map((a) => h("option", { value: a.app, selected: a.app === query.get("app") }, `修改：${a.name}（${a.app}）`)));

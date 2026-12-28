@@ -10,7 +10,7 @@ use crate::{
     capability::{self, to_value},
     manifest::Package,
     review::trigger_text,
-    text::clip,
+    text::{clip, is_invisible},
     wish::prompt::fence,
 };
 
@@ -26,6 +26,8 @@ pub const SYSTEM: &str = "你给不会编程的人解释 wishledger 里的一个
 /// 一次最多说几段、列几项。
 const MAX_ITEMS: usize = 40;
 const MAX_TEXT: usize = 4000;
+/// 带到许愿里的话：短到一眼看得完
+const MAX_CHANGE: usize = 300;
 /// 接着问时，带上之前最近几次问答。
 const MAX_BEFORE: usize = 6;
 
@@ -304,7 +306,7 @@ pub fn parse(text: &str, p: &Package) -> Option<(Said, usize)> {
         summary: line(&o.summary, MAX_TEXT),
         sections,
         permissions,
-        change: (o.change.map(|c| line(&c, 1000))).filter(|c| !c.is_empty()),
+        change: (o.change.map(|c| one_line(&c))).filter(|c| !c.is_empty()),
         warnings: (o.warnings.iter().take(MAX_ITEMS))
             .map(|w| line(w, 1000))
             .filter(|w| !w.is_empty())
@@ -312,6 +314,27 @@ pub fn parse(text: &str, p: &Package) -> Option<(Said, usize)> {
     };
     let empty = said.summary.is_empty() && said.sections.is_empty();
     (!empty).then_some((said, bad))
+}
+
+/// 会放进用户输入框里的话：只有一行，没有看不见的字符，不会太长。
+fn one_line(s: &str) -> String {
+    let s: String = (s.chars())
+        .map(|c| {
+            if c.is_whitespace() || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .filter(|c| !is_invisible(*c))
+        .collect();
+    clip(
+        &s.split(' ')
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "),
+        MAX_CHANGE,
+    )
 }
 
 /// `12`、`"12"`、`"12-18"`、`"main:12-18"`、`"main.ts:12-18"`；不在代码里的返回 None。
@@ -376,6 +399,14 @@ mod tests {
         .unwrap();
         assert_eq!((s.summary.as_str(), s.sections.len(), bad), ("它", 1, 1));
         assert_eq!(s.sections[0].lines.len(), 1);
+        let change = |c: &str| {
+            let t = json!({"summary": "它", "change": c}).to_string();
+            parse(&t, &p).unwrap().0.change
+        };
+        let hidden = "改成\n\n每天\t8 点\r\n\u{202e}运行\u{200b}\u{3164}\u{1b}[2J\u{2028}好 ";
+        assert_eq!(change(hidden).unwrap(), "改成 每天 8 点 运行 [2J 好");
+        assert_eq!(change(&"长".repeat(5000)).unwrap().chars().count(), 301);
+        assert_eq!(change("\u{200b}\n"), None);
         for t in ["", "就是一句话", "{}", "{\"summary\": 1}", "}{"] {
             assert!(parse(t, &p).is_none(), "{t}");
         }

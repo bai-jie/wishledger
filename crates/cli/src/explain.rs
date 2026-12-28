@@ -69,6 +69,7 @@ pub fn run(c: &Client, args: ExplainArgs, json: bool) -> Result<(), String> {
     // 解释过就不再花钱
     let old = (info.explanations.iter().rev())
         .find(|x| x.ask == ask && x.status == ExplanationStatus::Done && x.from_is(&info));
+    let kept = args.again && old.is_some();
     if let Some(x) = old.filter(|_| !args.again && !matches!(ask, ExplainAsk::Question { .. })) {
         print(&Response::Explanation(Box::new(x.clone())), json)?;
         if !json {
@@ -105,6 +106,7 @@ pub fn run(c: &Client, args: ExplainArgs, json: bool) -> Result<(), String> {
     let failed = matches!(&r, Response::Explanation(x) if x.status == ExplanationStatus::Failed);
     print(&r, json)?;
     match failed {
+        true if kept => Err("没有答成；上一次的解释还在，不加 --again 就能看".into()),
         true => Err("没有答成".into()),
         false => Ok(()),
     }
@@ -207,11 +209,12 @@ pub fn explanation(x: &Explanation) -> String {
             );
         }
         if let Some(c) = &s.change {
+            // 模型写的话不拼进命令：复制到终端里，`$(…)` 之类会被执行
             let _ = write!(
                 out,
-                "\n  想改的话：wishledger wish --app {} “{}”",
-                esc(&x.app),
-                esc(c)
+                "\n  想改的话，可以这样说：{}\n  运行下面这条，再把那句话贴进去：\n    wishledger wish --app {}",
+                esc(c),
+                esc(&x.app)
             );
         }
     }
@@ -222,4 +225,27 @@ pub fn explanation(x: &Explanation) -> String {
         let _ = write!(out, "\n  没有答成：{}", inline_or_block(e));
     }
     clean(&out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 模型写的话里可能有 `$(…)`：不能出现在要用户复制的命令里。
+    #[test]
+    fn the_suggested_change_is_not_part_of_a_command() {
+        let x = serde_json::from_value(serde_json::json!({
+            "id": 1, "app": "a", "version": 1, "ask": "overview", "from": null, "status": "done",
+            "said": {"summary": "它", "sections": [], "permissions": [], "warnings": [],
+                "change": "改成$(touch /tmp/x)`id`”; id #"},
+            "plain": null, "problems": [], "to": "x", "model": "m", "cost": null, "error": null,
+            "started": 0, "ended": 0
+        }))
+        .unwrap();
+        let text = explanation(&x);
+        assert!(text.contains("可以这样说：改成$(touch"), "{text}");
+        for l in text.lines().filter(|l| l.contains("wishledger ")) {
+            assert_eq!(l.trim(), "wishledger wish --app a");
+        }
+    }
 }
