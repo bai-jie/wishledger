@@ -54,6 +54,8 @@ pub enum RunKind {
     Preview,
     /// 执行用户确认过的计划，不运行 actor
     Plan,
+    /// 用户同意并启用只有界面的应用，不运行 actor
+    Enable,
     Undo,
     /// 用户启动的 agent 会话，由外部的 agent 发出请求
     Agent,
@@ -99,7 +101,7 @@ pub struct RunDone {
     pub waited: Duration,
 }
 
-fn end_record(id: i64, result: &Result<Value, Stopped>, logs: String) -> NewRecord {
+pub(crate) fn end_record(id: i64, result: &Result<Value, Stopped>, logs: String) -> NewRecord {
     let mut body = match result {
         Ok(v) => json!({"status": RunStatus::Succeeded, "result": v}),
         // 填得不对不算运行失败；`stopped_by` 在删除内容后留下，仍看得出来

@@ -172,6 +172,29 @@ pub fn plan(p: &Plan) -> String {
     clean(out.trim_end())
 }
 
+/// 启用前看的：打开时的样子在前，权限挨着后面的问题，不会被长的界面挤走。
+pub fn look(v: &AppView, r: &PermissionReview) -> String {
+    const MAX: usize = 40;
+    let text = v.view.text();
+    let lines: Vec<_> = text.lines().collect();
+    let mut out = format!(
+        "打开时的样子（文字由应用提供）：{}",
+        block(&lines[..lines.len().min(MAX)].join("\n"))
+    );
+    if lines.len() > MAX {
+        let _ = write!(out, "\n        还有 {} 行", lines.len() - MAX);
+    }
+    format!("{out}\n\n{}", permissions(r))
+}
+
+/// 只有界面的应用启用了。
+pub fn enabled(app: &str) -> String {
+    format!(
+        "应用 {} 已启用。运行 wishledger ui，在浏览器里打开它",
+        esc(app)
+    )
+}
+
 fn executed(r: &ExecutionResult) -> String {
     let mut out = format!("运行 {}：完成 {} 项\n", r.run_id, r.done.len());
     for d in &r.done {
@@ -206,6 +229,7 @@ fn entry(e: &TimelineEntry) -> String {
     let kind = match e.kind {
         EntryKind::Run | EntryKind::Notice | EntryKind::Preview => "",
         EntryKind::Plan => "[执行计划] ",
+        EntryKind::Enable => "",
         EntryKind::Undo => "[撤销] ",
         EntryKind::Agent => "[agent] ",
         EntryKind::Action => "[界面操作] ",
@@ -597,6 +621,14 @@ pub fn next_step(a: &AppInfo) -> String {
         Some(NextStep::ConfirmPlan) => {
             format!("确认刚才预演的计划；忘了内容就重新预演：wishledger preview {app}")
         }
+        Some(NextStep::AddModel) => {
+            "它要用模型，但还没有模型可用。先在 wishledger ui 里添加，或运行 wishledger models add-service <接口地址>，再 wishledger models add <模型服务> <模型>"
+                .into()
+        }
+        Some(NextStep::AgreeAndEnable) => format!(
+            "看过权限和打开时的样子，一步启用。在终端里运行 wishledger next {app}；\
+             或者看 wishledger permissions {app} 和 wishledger view {app} --preview，再运行 wishledger agree {app} 标识"
+        ),
     };
     clean(&format!("下一步：{step}"))
 }

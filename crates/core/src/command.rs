@@ -66,6 +66,13 @@ pub enum Command {
     ConfirmPlan {
         plan: i64,
     },
+    /// 看过权限和打开时的样子（`AppView` 的 `preview`）后，同意并启用待启用的版本。
+    /// 只用于只有界面的应用，其他的要预演
+    AgreeAndEnable {
+        app: String,
+        /// 看到的那份权限的 `one_step`；之后版本、设置或权限变了则报错
+        seen: String,
+    },
     /// 放弃待启用的版本和设置
     DiscardPending {
         app: String,
@@ -99,7 +106,7 @@ pub enum Command {
     /// 画出应用的界面。只读，不记账
     AppView {
         app: String,
-        /// 看待启用的版本（权限要确认过）；默认看正在用的
+        /// 看待启用的版本（要预演的应用，权限要确认过）；默认看正在用的
         #[serde(default)]
         preview: bool,
     },
@@ -461,6 +468,7 @@ impl Command {
                 | ConfirmPermissions { .. }
                 | Preview { .. }
                 | ConfirmPlan { .. }
+                | AgreeAndEnable { .. }
                 | DiscardPending { .. }
                 | SetSettings { .. }
                 | Enable { .. }
@@ -551,6 +559,10 @@ pub enum NextStep {
     ConfirmPermissions,
     Preview,
     ConfirmPlan,
+    /// 只有界面的应用：它要用模型，但还没有模型可用
+    AddModel,
+    /// 只有界面的应用：看过权限和打开时的样子，一步启用
+    AgreeAndEnable,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

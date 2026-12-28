@@ -2960,6 +2960,29 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "agree_and_enable"
+          },
+          "app": {
+            "type": "string"
+          },
+          "seen": {
+            "type": "string",
+            "description": "看到的那份权限的 `one_step`；之后版本、设置或权限变了则报错"
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "seen"
+        ],
+        "description": "看过权限和打开时的样子（`AppView` 的 `preview`）后，同意并启用待启用的版本。\n只用于只有界面的应用，其他的要预演"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "discard_pending"
           },
           "app": {
@@ -3110,7 +3133,7 @@
           },
           "preview": {
             "type": "boolean",
-            "description": "看待启用的版本（权限要确认过）；默认看正在用的",
+            "description": "看待启用的版本（要预演的应用，权限要确认过）；默认看正在用的",
             "default": false
           }
         },
@@ -5295,6 +5318,13 @@
                   "needs_confirmation": {
                     "description": "false：和正在用的版本相同，或已经确认过",
                     "type": "boolean"
+                  },
+                  "one_step": {
+                    "description": "只有界面的应用才有：标识这份权限连同版本、代码和设置，同意并启用时要带上",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -5391,6 +5421,13 @@
               "needs_confirmation": {
                 "description": "false：和正在用的版本相同，或已经确认过",
                 "type": "boolean"
+              },
+              "one_step": {
+                "description": "只有界面的应用才有：标识这份权限连同版本、代码和设置，同意并启用时要带上",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -6019,6 +6056,11 @@
                           "undo",
                           "agent"
                         ]
+                      },
+                      {
+                        "description": "用户同意并启用了一个只有界面的应用",
+                        "type": "string",
+                        "const": "enable"
                       },
                       {
                         "description": "用户在应用的界面里做的一次操作",
@@ -7012,6 +7054,11 @@
                       ]
                     },
                     {
+                      "description": "用户同意并启用了一个只有界面的应用",
+                      "type": "string",
+                      "const": "enable"
+                    },
+                    {
                       "description": "用户在应用的界面里做的一次操作",
                       "type": "string",
                       "const": "action"
@@ -7216,6 +7263,11 @@
                           "undo",
                           "agent"
                         ]
+                      },
+                      {
+                        "description": "用户同意并启用了一个只有界面的应用",
+                        "type": "string",
+                        "const": "enable"
                       },
                       {
                         "description": "用户在应用的界面里做的一次操作",
@@ -14826,16 +14878,34 @@
                 },
                 "next_step": {
                   "description": "用户接下来该做什么；没有则为空",
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "enum": [
-                    "fill_settings",
-                    "confirm_permissions",
-                    "preview",
-                    "confirm_plan",
-                    null
+                  "anyOf": [
+                    {
+                      "description": "待启用的版本还差哪一步。",
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "fill_settings",
+                            "confirm_permissions",
+                            "preview",
+                            "confirm_plan"
+                          ]
+                        },
+                        {
+                          "description": "只有界面的应用：它要用模型，但还没有模型可用",
+                          "type": "string",
+                          "const": "add_model"
+                        },
+                        {
+                          "description": "只有界面的应用：看过权限和打开时的样子，一步启用",
+                          "type": "string",
+                          "const": "agree_and_enable"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
                   ]
                 },
                 "asks_models": {
@@ -15065,16 +15135,34 @@
               },
               "next_step": {
                 "description": "用户接下来该做什么；没有则为空",
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "enum": [
-                  "fill_settings",
-                  "confirm_permissions",
-                  "preview",
-                  "confirm_plan",
-                  null
+                "anyOf": [
+                  {
+                    "description": "待启用的版本还差哪一步。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "fill_settings",
+                          "confirm_permissions",
+                          "preview",
+                          "confirm_plan"
+                        ]
+                      },
+                      {
+                        "description": "只有界面的应用：它要用模型，但还没有模型可用",
+                        "type": "string",
+                        "const": "add_model"
+                      },
+                      {
+                        "description": "只有界面的应用：看过权限和打开时的样子，一步启用",
+                        "type": "string",
+                        "const": "agree_and_enable"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "asks_models": {

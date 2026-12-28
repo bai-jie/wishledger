@@ -7,7 +7,8 @@ import { run } from "/api.js";
 import { button, empty, exact, exactLines, field, fill, h, inlineOrBlock, message, named, u, verbatim } from "/dom.js";
 import { appTitle, argument, asked, basis, capability, time } from "/words.js";
 
-const ARM_MS = 1000;
+/** 要用户同意的按钮，出现后多久才点得了。 */
+export const ARM_MS = 1000;
 
 export async function show(root, { shared }) {
   const names = new Map((await run("apps")).map((a) => [a.app, a.name]));

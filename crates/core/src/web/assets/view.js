@@ -60,7 +60,7 @@ function tooFast() {
   setTimeout(() => box.remove(), 4000);
 }
 
-/** 只看、不能操作的一份，给预演用。 */
+/** 只看、不能操作的一份，启用前看。 */
 export const still = (view) => frame(painter({}).paint(view));
 
 const frame = (content, name = "应用的界面") => h("section", { class: "app-ui", tabindex: "-1", "aria-label": name },

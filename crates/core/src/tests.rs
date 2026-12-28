@@ -22,6 +22,7 @@ use crate::{
     core::{Limits, Notification, SystemOptions},
     ledger::{Record, RecordType},
     manifest::{Example, Package},
+    review::PermissionReview,
     system::{OpenError, System},
     timeline::{EntryKind, Flag, OperationStatus, RunDetail},
 };
@@ -40,6 +41,8 @@ mod fix;
 mod hardening;
 /// 模型服务、模型配置和 `llm.ask`。
 mod models;
+/// 只有界面的应用一步启用。
+mod one_step;
 /// 密钥库和带密钥的请求。
 mod secrets;
 /// 边出边收模型的回答，和进度。
@@ -150,10 +153,25 @@ impl Env {
             r => panic!("{r:?}"),
         }
     }
-    fn confirm_permissions(&self, app: &str) {
-        let Response::Permissions(r) = self.run(Command::Permissions { app: app.into() }) else {
-            panic!()
+    fn permissions(&self, app: &str) -> PermissionReview {
+        match self.run(Command::Permissions { app: app.into() }) {
+            Response::Permissions(r) => r,
+            r => panic!("{r:?}"),
+        }
+    }
+    /// 看过权限和界面后一步启用。
+    fn agree(&self, app: &str, seen: &str) -> CommandResult<ExecutionResult> {
+        let c = Command::AgreeAndEnable {
+            app: app.into(),
+            seen: seen.into(),
         };
+        self.sys().execute(c).map(|r| match r {
+            Response::Executed(r) => r,
+            r => panic!("{r:?}"),
+        })
+    }
+    fn confirm_permissions(&self, app: &str) {
+        let r = self.permissions(app);
         self.run(Command::ConfirmPermissions {
             app: app.into(),
             digest: r.digest,
@@ -178,6 +196,11 @@ impl Env {
         self.finish_pending(&id);
     }
     fn finish_pending(&self, app: &str) {
+        if self.app(app).next_step == Some(NextStep::AgreeAndEnable) {
+            let seen = self.permissions(app).one_step.unwrap();
+            self.agree(app, &seen).unwrap();
+            return;
+        }
         self.confirm_permissions(app);
         let plan = self.preview(app);
         assert_eq!(plan.error, None);
@@ -1436,6 +1459,14 @@ fn crash_child() {
             .unwrap();
         *s.core().fault.lock().unwrap() = Some("after_undo");
         let _ = s.execute(Command::UndoRun { run });
+    } else if let Some(point) = ["enabling", "enabled"].into_iter().find(|x| *x == point) {
+        let c = Command::Permissions { app: app.clone() };
+        let Ok(Response::Permissions(r)) = s.execute(c) else {
+            panic!()
+        };
+        let seen = r.one_step.unwrap();
+        *s.core().fault.lock().unwrap() = Some(point);
+        let _ = s.execute(Command::AgreeAndEnable { app, seen });
     } else {
         *s.core().fault.lock().unwrap() = Some(if point == "after_execute" {
             "after_execute"
