@@ -295,14 +295,12 @@ impl Core {
         if let Reply::Error(e) = preview.outcome {
             return self.finish(step, Err(e), None);
         }
-        if let (Some(c), Handler::Builtin(spec, _)) = (collector, &handler)
+        if let (Some(c), Handler::Builtin(spec, actor)) = (collector, &handler)
             && spec.effect == Effect::Mutating
         {
-            if step.capability == "state.set" {
-                let key = step.args["key"].as_str().unwrap_or_default().to_string();
-                let mut o = c.overlay.0.lock().unwrap();
-                o.insert((step.app.id().into(), key), step.args["value"].clone());
-            }
+            let (approve, record) = (|_: Vec<Resource>| Ok(()), |_: &Value| Ok(()));
+            let cx = self.cx(step, collector, &approve, &record, &|| None);
+            actor.planned(&cx, step.capability, step.args, &preview);
             let reply = preview.outcome.clone().into_result();
             c.items.lock().unwrap().push(PlanItem {
                 app_id: step.app.id().into(),
@@ -617,6 +615,12 @@ impl Core {
         done: Option<&Preview>,
     ) -> RequestResult<()> {
         body["reply"] = capability::to_value(&Reply::from(r.clone()));
+        // 给用户看的比较；应用拿到的回复里没有
+        if capability::SAVES.contains(&step.capability)
+            && let (Ok(_), Some(p)) = (r, done)
+        {
+            body["reply"]["ok"]["diff"] = p.data["diff"].clone();
+        }
         let read = step.read.get();
         capability::shorten_for_ledger(step.capability, step.action, &mut body["reply"], read);
         let now = self.now();

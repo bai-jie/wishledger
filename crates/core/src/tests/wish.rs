@@ -766,6 +766,7 @@ fn hostile_source_only_hurts_the_checker() {
         "page-digest",
         "expense",
         "todo",
+        "quick-notes",
         "notes-digest",
     ] {
         let r = e.install(sample(s));

@@ -190,6 +190,7 @@ impl World {
         w.asking();
         w.agent();
         w.reading();
+        w.writing();
         w.clicking();
         w.wishing(&f);
         w.fixing(&f);
@@ -439,6 +440,43 @@ impl World {
         assert!(r.risks.iter().any(|x| x.contains("可能经过它")), "{r:?}");
         e.confirm_permissions("mm");
         assert!(e.left("可能经过它").is_empty());
+    }
+
+    /// 应用写文件：写的内容，和换掉、加在后面的旧内容。写什么从文件里读，免得留在源码里。
+    fn writing(&self) {
+        let e = &self.e;
+        let dir = e.options.home.join("写");
+        fs::create_dir(&dir).unwrap();
+        for f in ["append", "replace"] {
+            fs::write(dir.join(format!("{f}.txt")), mark(&format!("req-old-{f}"))).unwrap();
+        }
+        let at = |f: String| format!("~/写/{f}.txt");
+        let todo = json!([
+            ["fs.create", {"path": at(mark("req-new-path")), "content": mark("req-new") + &big("req-new-big")}],
+            ["fs.append", {"path": at("append".into()), "content": mark("req-append")}],
+            ["fs.replace", {"path": at("replace".into()), "content": mark("req-replace")}],
+        ]);
+        fs::write(dir.join("todo.txt"), todo.to_string()).unwrap();
+        let folder = json!([{"setting": "folder"}]);
+        let body = "if ((message as any).source !== 'manual/main') return;
+            const { content } = await fs.read({ path: context.settings.folder + '/todo.txt' });
+            for (const [c, args] of JSON.parse(content)) await request(c, args);";
+        e.install(package(
+            "ww",
+            1,
+            json!({"settings": {"folder": {"title": "文件夹", "type": "folder", "required": true}},
+                "triggers": [{"event": "timer", "every": "30d", "actor": "main"}],
+                "permissions": {"fs.read": folder, "fs.create": folder, "fs.append": folder, "fs.replace": folder}}),
+            &actor(body),
+        ));
+        e.run(Command::SetSettings {
+            app: "ww".into(),
+            values: [("folder".to_string(), "~/写".to_string())].into(),
+        });
+        e.finish_pending("ww");
+        let d = e.trigger("ww");
+        assert_eq!(d.entry.error, None);
+        assert_eq!(d.operations.len(), 4);
     }
 
     /// 在应用界面里操作：做成、填错、出错、版本不对，和换了版本就没有处理的。
@@ -964,7 +1002,7 @@ fn nothing_is_left_after_deleting_one_by_one() {
 
     // 逐个应用
     let w = World::new();
-    for app in ["ss", "bb", "aa", "rr", "uu", "agent"] {
+    for app in ["ss", "bb", "aa", "rr", "ww", "uu", "agent"] {
         w.e.delete(ContentScope::Many {
             app: Some(app.into()),
             before: None,

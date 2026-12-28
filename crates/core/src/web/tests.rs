@@ -435,6 +435,7 @@ fn samples_are_valid() {
             "page-digest",
             "expense",
             "todo",
+            "quick-notes",
             "notes-digest"
         ]
     );

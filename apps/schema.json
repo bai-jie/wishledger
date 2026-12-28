@@ -229,6 +229,136 @@
         ]
       }
     },
+    "fs.create": {
+      "description": "写新的文本文件，不覆盖已有的",
+      "actor": "fs/main",
+      "permission": "fs.create",
+      "scope": "目录",
+      "undoable": true,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "新文件，绝对路径或以 `~/` 开头；上级目录不存在就一起新建。已经有同名的就失败（`already_exists`）"
+          },
+          "content": {
+            "type": "string",
+            "description": "内容"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "实际路径"
+          },
+          "created": {
+            "type": "boolean",
+            "description": "是否新建"
+          }
+        },
+        "required": [
+          "path",
+          "created"
+        ]
+      }
+    },
+    "fs.append": {
+      "description": "在文本文件的末尾加内容，原有的不变；没有文件就新建",
+      "actor": "fs/main",
+      "permission": "fs.append",
+      "scope": "目录",
+      "undoable": true,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "文件；不存在就新建，连同上级目录"
+          },
+          "content": {
+            "type": "string",
+            "description": "加在末尾的内容。原来最后一行没有换行时，先补上换行",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "实际路径"
+          },
+          "created": {
+            "type": "boolean",
+            "description": "是否新建"
+          }
+        },
+        "required": [
+          "path",
+          "created"
+        ]
+      }
+    },
+    "fs.replace": {
+      "description": "把文本文件的内容整个换掉；没有文件就新建",
+      "actor": "fs/main",
+      "permission": "fs.replace",
+      "scope": "目录",
+      "undoable": true,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "文件；不存在就新建，连同上级目录"
+          },
+          "content": {
+            "type": "string",
+            "description": "完整的新内容；原来的内容全部换掉"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "实际路径"
+          },
+          "created": {
+            "type": "boolean",
+            "description": "是否新建"
+          }
+        },
+        "required": [
+          "path",
+          "created"
+        ]
+      }
+    },
     "fs.write": {
       "description": "新建或整个覆盖一个文本文件",
       "actor": "fs/main",

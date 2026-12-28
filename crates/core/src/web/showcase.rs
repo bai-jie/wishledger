@@ -157,11 +157,17 @@ fn check_operation(o: &Operation) -> Vec<String> {
             .map(|e| e.message)
             .collect();
     }
-    let reply =
+    let mut reply =
         (o.status == OperationStatus::Succeeded && o.omitted.is_empty() && o.purged.is_empty())
-            .then_some(o.reply.as_ref())
+            .then_some(o.reply.clone())
             .flatten();
-    capability::format_problems(&o.capability, &o.args, reply)
+    // 账本里另加的，应用拿到的回复里没有
+    if capability::SAVES.contains(&&*o.capability)
+        && let Some(Value::Object(r)) = &mut reply
+    {
+        r.remove("diff");
+    }
+    capability::format_problems(&o.capability, &o.args, reply.as_ref())
 }
 
 fn check(command: &str, data: &Value) -> Result<(), String> {

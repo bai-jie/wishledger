@@ -540,7 +540,7 @@ impl Manifest {
             if key == capability::LLM {
                 return Err("不用写权限 llm.ask：写了 llm_uses 就行".into());
             }
-            if key == capability::FILE_CONTENT {
+            if capability::chosen().any(|c| c == key) {
                 self.check_chosen(key, spec)?;
             }
             match capability::permission_scope(key) {
@@ -591,24 +591,33 @@ impl Manifest {
         match spec {
             PermissionSpec::Scope(items) if !items.is_empty() && items.iter().all(chosen) => Ok(()),
             _ => Err(format!(
-                "读哪个文件夹只能由用户选：权限 {key} 要写成 [{{\"setting\": \"设置名\"}}]，\
-                 那个设置写 \"type\": \"folder\"、\"required\": true，不写 default"
+                "{}哪个文件夹只能由用户选：权限 {key} 要写成 [{{\"setting\": \"设置名\"}}]，\
+                 那个设置写 \"type\": \"folder\"、\"required\": true，不写 default",
+                if key == capability::FILE_CONTENT {
+                    "读"
+                } else {
+                    "写进"
+                }
             )),
         }
     }
 
-    /// 决定应用读哪些文件夹的设置。
+    /// 决定应用读、写哪些文件夹的设置。
     pub fn chosen_folders(&self) -> Vec<&str> {
-        match self.permissions.get(capability::FILE_CONTENT) {
-            Some(PermissionSpec::Scope(items)) => items
-                .iter()
-                .filter_map(|i| match i {
-                    ScopeItem::Setting { setting } => Some(setting.as_str()),
-                    ScopeItem::Literal(_) => None,
-                })
-                .collect(),
-            _ => vec![],
-        }
+        let mut out: Vec<_> = capability::chosen()
+            .filter_map(|c| match self.permissions.get(c) {
+                Some(PermissionSpec::Scope(items)) => Some(items),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|i| match i {
+                ScopeItem::Setting { setting } => Some(setting.as_str()),
+                ScopeItem::Literal(_) => None,
+            })
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// 选定的文件夹里，后来换成了指向别处的符号链接的：（文件夹，现在通到哪里）。
@@ -635,8 +644,8 @@ impl Manifest {
             .collect()
     }
 
-    /// 沿用旧版本的设置里仍有效的值，其余用默认值。读哪个文件夹只沿用用户选过的：
-    /// 旧版本没有用它申请读文件的话，那个值可能是默认值，也没说过会用来读。
+    /// 沿用旧版本的设置里仍有效的值，其余用默认值。读、写哪个文件夹只沿用用户
+    /// 选过的：旧版本没有用它申请读写文件的话，那个值可能是默认值，也没说过会用来读写。
     pub fn carry_settings(
         &self,
         old: Option<(&Manifest, &BTreeMap<String, String>)>,

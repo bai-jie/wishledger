@@ -21,7 +21,8 @@ use super::{BuiltinActor, Cx, Reconciled};
 use crate::{
     agent::is_system_dir,
     capability::{
-        EntryType, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, parse, to_value,
+        EntryType, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, SAVES, parse,
+        to_value,
     },
     manifest::expand_home,
     text::{is_invisible, same_name},
@@ -644,6 +645,7 @@ impl BuiltinActor for FsActor {
         let bad = |e| Preview::failed(capability, e);
         let p = match capability {
             "fs.read" | "fs.write" | "fs.edit" => self.preview_file(cx, capability, args),
+            c if SAVES.contains(&c) => self.preview_save(cx, capability, args),
             "fs.list" => parse(args).map_or_else(bad, |a| self.preview_list(&a)),
             _ => parse(args).map_or_else(bad, |a| self.preview_move(&a)),
         };
@@ -657,6 +659,12 @@ impl BuiltinActor for FsActor {
         }
     }
 
+    fn planned(&self, cx: &Cx, capability: &str, args: &Value, preview: &Preview) {
+        if SAVES.contains(&capability) {
+            self.planned_save(cx, capability, args, preview);
+        }
+    }
+
     fn execute(
         &self,
         cx: &Cx,
@@ -666,6 +674,7 @@ impl BuiltinActor for FsActor {
     ) -> RequestResult {
         match capability {
             "fs.read" | "fs.write" | "fs.edit" => self.execute_file(cx, capability, args, approved),
+            c if SAVES.contains(&c) => self.execute_save(cx, capability, args, approved),
             "fs.list" => self
                 .list(
                     approved.data.as_str().unwrap_or_default(),

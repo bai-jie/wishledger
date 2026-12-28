@@ -347,10 +347,13 @@ impl Approver<'_> {
         if *scope == Scope::On && matches!(kind, ScopeKind::Switch | ScopeKind::OwnData) {
             return allow(format!("清单的 {key} 权限"));
         }
-        let chosen = match q.permissions.get(capability::FILE_CONTENT) {
-            Some(Scope::Folders(f)) => f.as_slice(),
-            _ => &[],
-        };
+        let chosen: Vec<String> = capability::chosen()
+            .filter_map(|c| match q.permissions.get(c) {
+                Some(Scope::Folders(f)) => Some(f.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
         let moved = |p: &str| match scope {
             Scope::Folders(f) => (f.iter().filter(|f| chosen.contains(f))).find_map(|f| {
                 let now = moved_to(f, self.home).filter(|now| Path::new(p).starts_with(now))?;
@@ -359,7 +362,7 @@ impl Approver<'_> {
             _ => None,
         };
         // 需要范围的能力：资源必须填了，而且全部在范围内
-        match resources.iter().find(|r| !self.in_scope(scope, chosen, r)) {
+        match resources.iter().find(|r| !self.in_scope(scope, &chosen, r)) {
             Some(Resource::Path(p)) if let Some(why) = moved(p) => deny(MOVED.into()).detail(&why),
             Some(
                 Resource::Path(r) | Resource::Domain(r) | Resource::Event(r) | Resource::Secret(r),
@@ -538,7 +541,14 @@ impl Approver<'_> {
 }
 
 const READS: &[&str] = &["fs.read", "fs.list"];
-const WRITES: &[&str] = &["fs.write", "fs.edit", "fs.move"];
+const WRITES: &[&str] = &[
+    "fs.write",
+    "fs.edit",
+    "fs.move",
+    "fs.create",
+    "fs.append",
+    "fs.replace",
+];
 
 struct Reach {
     /// 管读；否则只管写

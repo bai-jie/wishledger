@@ -25,6 +25,9 @@
 | `fs.list` | `fs/main` | `dir`：目录，绝对路径或以 `~/` 开头 | `entries`：每一项的名称、类型、大小、修改时间<br>`skipped`：名称不是有效 UTF-8 而没有列出的项数<br>`hidden`：因为隐藏或私密（名称以 `.` 开头、像私钥、系统目录等）而没有列出的项数 | 目录 | 无需（只读） | 1 |
 | `fs.move` | `fs/main` | `from`：原路径（只能是普通文件）<br>`to`：目标路径（含文件名）；已存在时失败，不覆盖 | `to`：实际目标路径<br>`created_dirs`：新建的目录 | 目录 | 是 | 1 |
 | `fs.read` | `fs/main` | `path`：文件，绝对路径或以 `~/` 开头<br>`first_line`：从第几行开始（从 1 数），默认从头<br>`lines`：最多读几行；不写时应用读到底，agent 读 2000 行<br>`encoding`：文件的编码。一般不写，自动认；知道是哪种、自动又认不准时才写。`gbk` 含 GB2312、GB18030。只有应用能写 | `content`：内容，已转成 UTF-8（账本里只记校验和）<br>`total_lines`：文件共有几行<br>`encoding`：按什么编码读的 | 目录 | 无需（只读） | 5 |
+| `fs.create` | `fs/main` | `path`：新文件，绝对路径或以 `~/` 开头；上级目录不存在就一起新建。已经有同名的就失败（`already_exists`）<br>`content`：内容 | `path`：实际路径<br>`created`：是否新建 | 目录 | 是 | 6 |
+| `fs.append` | `fs/main` | `path`：文件；不存在就新建，连同上级目录<br>`content`：加在末尾的内容。原来最后一行没有换行时，先补上换行 | `path`：实际路径<br>`created`：是否新建 | 目录 | 是 | 6 |
+| `fs.replace` | `fs/main` | `path`：文件；不存在就新建，连同上级目录<br>`content`：完整的新内容；原来的内容全部换掉 | `path`：实际路径<br>`created`：是否新建 | 目录 | 是 | 6 |
 | `fs.write` | `fs/main` | `path`：文件；不存在就新建，连同上级目录<br>`content`：完整的新内容 | `path`：实际路径<br>`created`：是否新建<br>`diff`：文本改动 | 工作目录；只有 agent 能请求 | 是 | 5 |
 | `fs.edit` | `fs/main` | `path`：文件<br>`old_text`：要换掉的原文，必须和文件里的完全一致，而且只出现一次<br>`new_text`：换成什么<br>`replace_all`：换掉每一处 | `path`：实际路径<br>`created`：是否新建<br>`diff`：文本改动 | 工作目录；只有 agent 能请求 | 是 | 5 |
 | `cmd.run` | `cmd/main` | `command`：交给 `/bin/sh -c` 的命令<br>`dir`：在哪个目录执行，默认是工作目录<br>`timeout_seconds`：超时秒数，默认 120，最多 1800 | `exit_code`：退出码；被中止时没有<br>`stopped`：被中止的原因：超时、内存等<br>`stdout`：标准输出，最多 256 KB<br>`stderr`：标准错误，最多 256 KB<br>`truncated`：输出太长，丢掉了后面的<br>`changes_total`：实际改了几处<br>`changes`：实际改动，最多列 200 处<br>`not_undoable_total`：几处不能撤销<br>`not_undoable`：旧内容太大没有保存、不能撤销的，最多列 200 处<br>`blocked_total`：几处改动没有写回<br>`blocked`：没有写回的改动和原因，最多列 200 处<br>`diff`：文本改动 | 工作目录；只有 agent 能请求 | 是 | 5 |

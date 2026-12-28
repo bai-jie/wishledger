@@ -12,6 +12,7 @@ pub mod net;
 pub mod notify;
 pub mod random;
 pub mod repository;
+pub mod save;
 pub mod snapshot;
 pub mod state;
 pub mod time;
@@ -86,6 +87,8 @@ pub trait BuiltinActor: Send + Sync {
     fn id(&self) -> &'static str;
     /// 会发生什么。不能有任何副作用；涉及的资源必须填全，审批只看它。
     fn preview(&self, cx: &Cx, capability: &str, args: &Value) -> Preview;
+    /// 预演里算是做过了：让同一次预演后面的请求看得到，写进 `Cx::overlay`。
+    fn planned(&self, _cx: &Cx, _capability: &str, _args: &Value, _preview: &Preview) {}
     /// 按批准过的预演结果执行；现状和预演不同时必须失败。
     fn execute(&self, cx: &Cx, capability: &str, args: &Value, approved: &Preview)
     -> RequestResult;

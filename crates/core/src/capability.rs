@@ -223,6 +223,31 @@ types! {
         /// 文本改动
         diff: String,
     }
+    FsCreateArgs {
+        /// 新文件，绝对路径或以 `~/` 开头；上级目录不存在就一起新建。已经有同名的就失败（`already_exists`）
+        path: String,
+        /// 内容
+        content: String,
+    }
+    FsAppendArgs {
+        /// 文件；不存在就新建，连同上级目录
+        path: String,
+        /// 加在末尾的内容。原来最后一行没有换行时，先补上换行
+        #[schemars(length(min = 1))]
+        content: String,
+    }
+    FsReplaceArgs {
+        /// 文件；不存在就新建，连同上级目录
+        path: String,
+        /// 完整的新内容；原来的内容全部换掉
+        content: String,
+    }
+    FsSaveReply {
+        /// 实际路径
+        path: String,
+        /// 是否新建
+        created: bool,
+    }
     CmdRunArgs {
         /// 交给 `/bin/sh -c` 的命令
         #[schemars(length(min = 1, max = 20000))]
@@ -489,7 +514,13 @@ pub const LLM: &str = "llm.ask";
 
 /// 读文件内容的权限。应用只能引用由用户填的设置，不能自己写读哪里。
 pub const FILE_CONTENT: &str = "fs.read";
-/// 确认权限和解释应用时怎么说它。
+/// 应用写文件的权限。写到哪里也只能引用由用户填的设置。
+pub const SAVES: &[&str] = &["fs.create", "fs.append", "fs.replace"];
+/// 范围只能由用户选的权限。
+pub fn chosen() -> impl Iterator<Item = &'static str> {
+    std::iter::once(FILE_CONTENT).chain(SAVES.iter().copied())
+}
+/// 确认权限和解释应用时怎么说 `FILE_CONTENT`。
 pub const FILE_CONTENT_IS: &str = "读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到";
 
 /// 已实现的能力。范围是工作目录的只有 agent 能请求。
@@ -532,6 +563,45 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "5",
         request: schema::<FsReadArgs>,
         reply: schema::<FsReadReply>,
+    },
+    CapabilitySpec {
+        name: "fs.create",
+        actor: "fs/main",
+        description: "写新的文本文件，不覆盖已有的",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Folders,
+        permission: "fs.create",
+        done: "写了 {n} 个新文件",
+        milestone: "6",
+        request: schema::<FsCreateArgs>,
+        reply: schema::<FsSaveReply>,
+    },
+    CapabilitySpec {
+        name: "fs.append",
+        actor: "fs/main",
+        description: "在文本文件的末尾加内容，原有的不变；没有文件就新建",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Folders,
+        permission: "fs.append",
+        done: "在文件末尾加了 {n} 次",
+        milestone: "6",
+        request: schema::<FsAppendArgs>,
+        reply: schema::<FsSaveReply>,
+    },
+    CapabilitySpec {
+        name: "fs.replace",
+        actor: "fs/main",
+        description: "把文本文件的内容整个换掉；没有文件就新建",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Folders,
+        permission: "fs.replace",
+        done: "换掉了 {n} 次文件内容",
+        milestone: "6",
+        request: schema::<FsReplaceArgs>,
+        reply: schema::<FsSaveReply>,
     },
     CapabilitySpec {
         name: "fs.write",

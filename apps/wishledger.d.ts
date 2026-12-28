@@ -70,6 +70,42 @@ declare namespace fs {
     /** 按什么编码读的 */
     encoding: "utf-8" | "utf-16le" | "utf-16be" | "gbk" | "big5" | "shift_jis" | "euc-jp" | "euc-kr" | "windows-1251" | "windows-1252";
   }>;
+  /** 写新的文本文件，不覆盖已有的。权限：目录。 */
+  function create(args: {
+    /** 新文件，绝对路径或以 `~/` 开头；上级目录不存在就一起新建。已经有同名的就失败（`already_exists`） */
+    path: string;
+    /** 内容 */
+    content: string;
+  }, options?: RequestOptions): Promise<{
+    /** 实际路径 */
+    path: string;
+    /** 是否新建 */
+    created: boolean;
+  }>;
+  /** 在文本文件的末尾加内容，原有的不变；没有文件就新建。权限：目录。 */
+  function append(args: {
+    /** 文件；不存在就新建，连同上级目录 */
+    path: string;
+    /** 加在末尾的内容。原来最后一行没有换行时，先补上换行 */
+    content: string;
+  }, options?: RequestOptions): Promise<{
+    /** 实际路径 */
+    path: string;
+    /** 是否新建 */
+    created: boolean;
+  }>;
+  /** 把文本文件的内容整个换掉；没有文件就新建。权限：目录。 */
+  function replace(args: {
+    /** 文件；不存在就新建，连同上级目录 */
+    path: string;
+    /** 完整的新内容；原来的内容全部换掉 */
+    content: string;
+  }, options?: RequestOptions): Promise<{
+    /** 实际路径 */
+    path: string;
+    /** 是否新建 */
+    created: boolean;
+  }>;
 }
 
 declare namespace time {
