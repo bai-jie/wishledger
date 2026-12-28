@@ -102,8 +102,10 @@ async function show(focus = true) {
 }
 
 let ended = false;
-/** 有变化而页面还没有跟着重画（取数据出错了）：下次再试。 */
+/** 有变化而页面还没有跟着重画（正在画，或取数据出错了）：下次再试。 */
 let behind = false;
+/** 正在跟着变化重画的页面。 */
+let drawing;
 /** 数过等你回答的许愿了。 */
 let counted = false;
 function loggedOut() {
@@ -134,6 +136,22 @@ function online(yes) {
   Promise.resolve(current.changed?.(shared)).catch((e) => e.code || console.error(e));
 }
 
+/** 不让 `poll` 等它：重画可能很慢，这期间也要马上看到新的待批准。 */
+async function redraw(page) {
+  drawing = page;
+  behind = false;
+  try {
+    await page.changed?.(shared);
+  } catch (e) {
+    behind = true;
+    if (e.code === "logged-out") loggedOut();
+    else if (e.code === "offline") online(false);
+    else console.error(e);
+  } finally {
+    if (drawing === page) drawing = undefined;
+  }
+}
+
 async function poll() {
   if (ended) return;
   try {
@@ -150,10 +168,7 @@ async function poll() {
     }
     if (news || other || !counted) drawNav();
     counted = true;
-    if (behind) {
-      await current.changed?.(shared);
-      behind = false;
-    }
+    if (behind && drawing !== current) redraw(current);
   } catch (e) {
     if (e.code === "logged-out") return loggedOut();
     if (e.code === "offline") online(false);

@@ -16,8 +16,8 @@ use crate::{
     command::{CommandError, CommandErrorCode, CommandResult, ItemProblem},
     core::{Core, Pending, json_column},
     ledger::{
-        COLUMNS, ContentRef, DbResult, ERASED, NewRecord, Record, RecordType, WAITING_EVENT,
-        append, field, from_row, has_field,
+        COLUMNS, DbResult, ERASED, LISTED, NewRecord, Record, RecordType, WAITING_EVENT, app_id,
+        append, delete_unused, field, from_row, has_field,
     },
     manifest::is_name,
     models::Cost,
@@ -512,8 +512,8 @@ impl Runs {
             }
         }
         let mut stmt = tx.prepare(&format!(
-            "SELECT o.run_id, u.id, u.run_id FROM records u JOIN records o ON o.id = {}
-             WHERE u.type = 'request' AND o.type = 'request'",
+            "SELECT o.run_id, u.id, u.run_id FROM records u JOIN records o ON o.id = u.parent_id
+             WHERE u.type = 'request' AND o.type = 'request' AND {} = o.id",
             int("u", "$.undo_of")
         ))?;
         let mut rows = stmt.query([])?;
@@ -703,10 +703,10 @@ fn ids(tx: &Transaction, sql: &str, id: i64) -> DbResult<Vec<i64>> {
         .collect()
 }
 
-/// 请求发出的事件；`by` 是 `q.id`（一个请求）或 `q.run_id`（一次运行的全部请求）。
+/// 请求发出的事件（CROSS JOIN：从请求找起，不从全部事件找起）；`by` 是 `q.id`（一个请求）或 `q.run_id`（一次运行的全部请求）。
 fn events_of(tx: &Transaction, by: &str, id: i64) -> DbResult<Vec<i64>> {
     let sql = format!(
-        "SELECT e.id FROM records q JOIN records e ON e.parent_id = q.id AND e.type = 'event'
+        "SELECT e.id FROM records q CROSS JOIN records e ON e.parent_id = q.id AND e.type = 'event'
          WHERE {by} = ?1 AND q.type = 'request'"
     );
     ids(tx, &sql, id)
@@ -950,7 +950,8 @@ fn pick(
             }
             let undos: Vec<(i64, i64)> = tx
                 .prepare(&format!(
-                    "SELECT id, run_id FROM records WHERE type = 'request' AND {} = ?1",
+                    "SELECT id, run_id FROM records
+                     WHERE parent_id = ?1 AND type = 'request' AND {} = ?1",
                     int("records", "$.undo_of")
                 ))?
                 .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -1520,22 +1521,7 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
             .execute([run])?;
     }
     forget_rest(tx)?;
-    // 同样的内容只存一份，别的记录还在用的不能删
-    if !hashes.is_empty() {
-        let mut stmt = tx.prepare("SELECT refs FROM records WHERE refs IS NOT NULL")?;
-        let mut rows = stmt.query([])?;
-        while let Some(r) = rows.next()? {
-            let refs: BTreeMap<String, ContentRef> =
-                serde_json::from_str(&r.get::<_, String>(0)?).unwrap_or_default();
-            for c in refs.values() {
-                hashes.remove(&c.hash);
-            }
-        }
-    }
-    for h in hashes.keys() {
-        tx.prepare_cached("DELETE FROM contents WHERE hash = ?1")?
-            .execute([h])?;
-    }
+    delete_unused(tx, hashes.into_keys().collect())?;
     Ok(report)
 }
 
@@ -1572,10 +1558,10 @@ pub(crate) fn forget_rest(tx: &Transaction) -> DbResult<()> {
         let hash = crate::builtin::changes::sha256(json!(error).to_string().as_bytes());
         let still = tx
             .prepare_cached(&format!(
-                "SELECT 1 FROM records s JOIN records e ON e.run_id = s.id AND e.type = 'run_end'
-                 WHERE s.type = 'run_start' AND {} = ?1
+                "SELECT 1 FROM records s CROSS JOIN records e ON e.run_id = s.id AND e.type = 'run_end'
+                 WHERE s.type = 'run_start' AND s.{LISTED} AND {} = ?1
                    AND ({} = ?2 OR instr(COALESCE(e.refs, ''), ?3) > 0)",
-                field("s", "$.app_id"),
+                app_id("s"),
                 field("e", "$.error"),
             ))?
             .exists(params![app, error, hash])?;

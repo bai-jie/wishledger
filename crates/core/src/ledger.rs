@@ -290,21 +290,49 @@ fn in_use(tx: &Transaction) -> DbResult<HashSet<String>> {
              SELECT 1 FROM records e WHERE e.run_id = s.id AND e.type = 'run_end')),
          used(id) AS (
            SELECT id FROM open UNION SELECT undoing FROM open WHERE undoing IS NOT NULL UNION
-           SELECT s.id FROM used JOIN records q ON q.run_id = used.id AND q.type = 'request'
-             JOIN records s ON s.parent_id = q.id AND s.type = 'run_start')
+           SELECT s.id FROM used CROSS JOIN records q ON q.run_id = used.id AND q.type = 'request'
+             CROSS JOIN records s ON s.parent_id = q.id AND s.type = 'run_start')
          SELECT refs FROM records WHERE refs IS NOT NULL AND (
            run_id IN (SELECT id FROM used) OR id IN (SELECT parent FROM open) OR {WAITING_EVENT})",
         field("s", "$.undo_of_run")
     );
     let mut out = HashSet::new();
-    let mut stmt = tx.prepare_cached(&sql)?;
+    each_ref(tx, &sql, |hash| {
+        out.insert(hash);
+    })?;
+    Ok(out)
+}
+
+/// `sql` 取出一些记录的 `refs`，逐个说出里面的哈希。
+fn each_ref(tx: &Transaction, sql: &str, mut f: impl FnMut(String)) -> DbResult<()> {
+    let mut stmt = tx.prepare_cached(sql)?;
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         let refs: BTreeMap<String, ContentRef> =
             serde_json::from_str(&r.get::<_, String>(0)?).unwrap_or_default();
-        out.extend(refs.into_values().map(|c| c.hash));
+        refs.into_values().for_each(|c| f(c.hash));
     }
-    Ok(out)
+    Ok(())
+}
+
+/// 这些内容里，删掉没有记录在用的：同样的内容只存一份，别的记录可能还在用。
+/// 只把记录读一遍；逐份去记录里找，历史长了要几分钟，这期间别的都要等。
+pub(crate) fn delete_unused(tx: &Transaction, mut hashes: HashSet<String>) -> DbResult<()> {
+    if hashes.is_empty() {
+        return Ok(());
+    }
+    each_ref(
+        tx,
+        "SELECT refs FROM records WHERE refs IS NOT NULL",
+        |hash| {
+            hashes.remove(&hash);
+        },
+    )?;
+    for h in hashes {
+        tx.prepare_cached("DELETE FROM contents WHERE hash = ?1")?
+            .execute([h])?;
+    }
+    Ok(())
 }
 
 pub struct Store {
@@ -357,6 +385,14 @@ pub(crate) const COLUMNS: &str =
 /// SQL 里取记录 `table` 的 `body` 中的一项；坏记录得到 NULL，不会让查询失败。
 pub fn field(table: &str, path: &str) -> String {
     format!("(CASE WHEN json_valid({table}.body) THEN json_extract({table}.body, '{path}') END)")
+}
+
+/// 时间线上单独成行的记录。查一个应用的要同时写上它和 `app_id`，才用得上 `records_app` 索引。
+pub(crate) const LISTED: &str = "type IN ('run_start', 'skip', 'pause')";
+
+/// SQL 里取记录 `table` 是哪个应用的。
+pub(crate) fn app_id(table: &str) -> String {
+    field(table, "$.app_id")
 }
 
 /// SQL 里判断 `body` 中有没有这一项（null 也算有）。
@@ -612,6 +648,10 @@ impl Store {
         conn.execute_batch("BEGIN IMMEDIATE")?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(&no_update_trigger())?;
+        conn.execute_batch(&format!(
+            "CREATE INDEX IF NOT EXISTS records_app ON records({}, id) WHERE {LISTED}",
+            app_id("records").replace("records.", "")
+        ))?;
         conn.execute_batch("COMMIT")?;
         conn.pragma_update(None, "user_version", FORMAT_VERSION)?;
         conn.execute("DELETE FROM flags", [])?;
@@ -627,6 +667,36 @@ impl Store {
         let v = f(&tx)?;
         tx.commit()?;
         Ok(v)
+    }
+
+    /// `f` 里执行的 SQL（去掉重复的），和 SQLite 打算怎么找。
+    #[cfg(test)]
+    pub fn plans<T>(&self, f: impl FnOnce() -> T) -> (T, Vec<(String, Vec<String>)>) {
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+        let seen = std::sync::Arc::new(Mutex::new(std::collections::BTreeSet::new()));
+        let add = seen.clone();
+        let note = move |e: TraceEvent<'_>| {
+            if let TraceEvent::Stmt(s, _) = e {
+                add.lock().unwrap().insert(s.sql().to_string());
+            }
+        };
+        let codes = TraceEventCodes::SQLITE_TRACE_STMT;
+        (self.conn.lock().unwrap().trace_v2(codes, Some(note))).unwrap();
+        let out = f();
+        let mut conn = self.conn.lock().unwrap();
+        conn.trace_v2(codes, None::<fn(TraceEvent<'_>)>).unwrap();
+        let all = std::mem::take(&mut *seen.lock().unwrap());
+        let plan = |sql: String| {
+            let mut s = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let (mut rows, mut out) = (s.raw_query(), vec![]);
+            while let Some(r) = rows.next().unwrap() {
+                out.push(r.get(3).unwrap());
+            }
+            drop(rows);
+            (sql, out)
+        };
+        let all = all.into_iter().filter(|s| s.contains("records"));
+        (out, all.map(plan).collect())
     }
 
     pub fn append(&self, time: i64, r: NewRecord) -> DbResult<i64> {
@@ -813,11 +883,11 @@ impl Store {
                      WHERE type = 'explain' AND parent_id = explanations.id)",
                 [before],
             )?;
-            tx.execute(
-                "DELETE FROM contents WHERE NOT EXISTS(
-                   SELECT 1 FROM records WHERE instr(refs, contents.hash) > 0)",
-                [],
-            )?;
+            let all = tx
+                .prepare("SELECT hash FROM contents")?
+                .query_map([], |r| r.get(0))?
+                .collect::<DbResult<_>>()?;
+            delete_unused(tx, all)?;
             // 等着确认的计划留着，其他的跟着它的预演走
             for (_, p) in plans.iter().filter(|(_, p)| !p.waiting) {
                 tx.execute(

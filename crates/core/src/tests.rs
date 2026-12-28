@@ -39,6 +39,8 @@ mod files;
 mod fix;
 /// 外部审查发现的问题的回归测试。
 mod hardening;
+/// 历史很长、系统时间不对、退出和中断时的账本。
+mod history;
 /// 模型服务、模型配置和 `llm.ask`。
 mod models;
 /// 只有界面的应用一步启用。

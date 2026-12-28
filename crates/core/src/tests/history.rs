@@ -1,0 +1,182 @@
+use std::time::Instant;
+
+use super::*;
+use crate::{ledger::NewRecord, types::Event, ui};
+
+const H: i64 = 3_600_000;
+const DAY: i64 = 24 * H;
+
+fn manual(app: &str, payload: Value) -> Event {
+    Event {
+        event_type: "manual".into(),
+        payload,
+        source: "manual/main".into(),
+        target: Some(app.into()),
+    }
+}
+
+fn runs_of(e: &Env, app: &str, kind: &str) -> Vec<Record> {
+    let mut all = e.records(RecordType::RunStart);
+    all.retain(|r| r.body["app_id"] == app && r.body["kind"] == kind);
+    all
+}
+
+/// 直接往账本里写很多次没有变化的运行，每次读一个网页。
+fn quiet_runs(e: &Env, app: &str, n: usize) {
+    let add = |kind, body| NewRecord::new(kind, body);
+    let store = &e.sys().core().store;
+    store
+        .tx(|tx| {
+            for _ in 0..n {
+                let append = |r| crate::ledger::append(tx, T0, r);
+                let event = json!({"type": "timer", "source": "time/main", "payload": {}, "depth": 0, "deliver_to": [app]});
+                let event = append(add(RecordType::Event, event))?;
+                let start = json!({"app_id": app, "app_name": app, "app_version": 1,
+                    "actor_id": format!("{app}/main"), "kind": "event", "message": {}, "settings": {}});
+                let run = append(add(RecordType::RunStart, start).parent(event))?;
+                let ask = json!({"app_id": app, "app_version": 1, "actor_id": format!("{app}/main"),
+                    "capability": "net.get", "args": {"url": "https://example.com/"}});
+                let request = append(add(RecordType::Request, ask).run(run).parent(run))?;
+                let reply = json!({"reply": {"ok": {"status": 200, "text": "x"}}});
+                append(add(RecordType::Reply, reply).run(run).request(request))?;
+                let end = json!({"status": "succeeded", "result": null});
+                append(add(RecordType::RunEnd, end).run(run).parent(run))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// 加数，有请求才做。
+fn counter() -> Package {
+    provider(
+        "counter",
+        "counter.add",
+        json!({"state": true}),
+        r#"if (message.kind !== "request") return;
+           const old = ((await state.get({ key: "sum" })).value ?? 0) as number;
+           const n = old + (message.args as any).n;
+           await state.set({ key: "sum", value: n });
+           return { n };"#,
+    )
+}
+
+fn asks(capability: &str) -> Package {
+    let body = format!(
+        "if ((message as any).source !== 'manual/main') return;
+         return String((await request('{capability}', {{ n: 1 }}) as any).n);"
+    );
+    let m = json!({"permissions": {capability: true}});
+    package("user", 1, m, &actor(&body))
+}
+
+/// 要把全部运行、全部记录翻一遍的查法。
+fn walks_everything(plan: &str) -> bool {
+    let table = plan.strip_prefix("SCAN ").map(|t| t.split(' ').next());
+    matches!(
+        table,
+        Some(Some("records" | "r" | "s" | "q" | "e" | "o" | "c"))
+    ) || plan.contains("records_type (type=?)")
+}
+
+/// 平时一直在做的事，花的时间不随历史变长。
+#[test]
+fn everyday_queries_do_not_walk_the_whole_history() {
+    let e = Env::new();
+    e.enable(counter());
+    e.enable(asks("counter.add"));
+    let run = e.trigger("user").entry.run_id.unwrap();
+    let timeline = |app: Option<&str>| Command::Timeline {
+        app: app.map(Into::into),
+        before: None,
+        limit: 100,
+        attention_first: false,
+    };
+    let (_, plans) = e.sys().core().store.plans(|| {
+        e.run(timeline(None));
+        e.run(timeline(Some("counter")));
+        e.run(Command::Run { run });
+        e.run(Command::Apps {});
+        e.run(Command::Approvals {});
+        e.run(Command::Storage {});
+        e.sys().last_record().unwrap();
+        e.sys().tick().unwrap();
+        e.trigger("user");
+        e.undo(run);
+        e.sys().wait_idle();
+    });
+    assert!(plans.len() > 10, "{}", plans.len());
+    let bad: Vec<_> = (plans.iter())
+        .filter(|(_, p)| p.iter().any(|l| walks_everything(l)))
+        .collect();
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// 合并成一行的运行很多时，时间线也有总量上限。
+#[test]
+fn a_long_quiet_history_opens_quickly() {
+    let e = Env::new();
+    e.enable(package("x", 1, json!({}), &actor("")));
+    quiet_runs(&e, "x", 3000);
+    let start = Instant::now();
+    let t = e.timeline();
+    let took = start.elapsed();
+    assert!(t[0].merged > 1000, "{}", t[0].merged);
+    assert!(took < Duration::from_secs(10), "{took:?}");
+}
+
+/// 几个月的历史。平时不跑：`cargo test -- --ignored --nocapture big_history`。
+#[test]
+#[ignore = "要写几十万条记录"]
+fn big_history_stays_fast() {
+    let e = Env::new();
+    e.enable(package("x", 1, json!({}), &actor("")));
+    let time = |what: &str, most: u64, f: &dyn Fn()| {
+        let start = Instant::now();
+        f();
+        let took = start.elapsed();
+        println!("{what}：{took:?}");
+        assert!(took < Duration::from_secs(most), "{what}：{took:?}");
+    };
+    // 分几次写，日志文件不会太大
+    for _ in 0..10 {
+        quiet_runs(&e, "x", 3000);
+        e.sys().core().store.checkpoint().unwrap();
+    }
+    let store = &e.sys().core().store;
+    let put = |tx: &rusqlite::Transaction, i: usize| {
+        let body = json!({"app_id": "x", "detail": format!("{i} {}", "长".repeat(1400))});
+        crate::ledger::append(tx, T0, NewRecord::new(RecordType::Pause, body))
+    };
+    store
+        .tx(|tx| (0..10_000).try_for_each(|i| put(tx, i).map(|_| ())))
+        .unwrap();
+    time("时间线", 10, &|| drop(e.timeline()));
+    time("清理", 10, &|| {
+        assert_eq!(e.sys().core().purge().unwrap(), 0)
+    });
+    time("删除历史", 60, &|| {
+        e.run(Command::DeleteHistory { before: T0 });
+    });
+}
+
+/// 别的记录还在用的内容留着，没有用的删掉。
+#[test]
+fn deleting_history_keeps_contents_still_used() {
+    let e = Env::new();
+    let store = &e.sys().core().store;
+    let put = |time: i64, text: &str| {
+        let body = json!({"app_id": "x", "detail": text.repeat(3000)});
+        store.append(time, NewRecord::new(RecordType::Pause, body))
+    };
+    put(T0, "甲").unwrap();
+    put(T0, "乙").unwrap();
+    let kept = put(T0 + 10, "乙").unwrap();
+    e.run(Command::DeleteHistory { before: T0 + 5 });
+    assert_eq!(store.size().unwrap().0, 1);
+    let r = store.record(kept).unwrap().unwrap();
+    assert_eq!(
+        store.resolve(&r, "/detail").unwrap(),
+        json!("乙".repeat(3000))
+    );
+}
