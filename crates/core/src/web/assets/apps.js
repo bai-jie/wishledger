@@ -6,6 +6,7 @@ import {
 } from "/dom.js";
 import { recordInput } from "/contents.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
+import { leaving, missing } from "/uninstall.js";
 import { ARM_MS } from "/approvals.js";
 import { still } from "/view.js";
 import { appStatus, appTitle, nextStep, permission, status, tag, time } from "/words.js";
@@ -26,7 +27,8 @@ export async function list(root, { shared, reload }) {
       problems.length > 0 && h("section", { class: "attention", "aria-labelledby": "problems" },
         h("h2", { id: "problems" }, "需要留意"),
         ul(problems.map((p) => [
-          h("a", { href: link(p.app) }, u(p.app)), "：", u(p.text), " ",
+          // 核对不出的那次运行，应用可能已经卸载
+          h("a", { href: apps.some((a) => a.app === p.app) ? link(p.app) : `#/timeline?run=${p.run_id}` }, u(p.app)), "：", u(p.text), " ",
           lastFailure(p.failure, p.run_id, p.app),
         ]))),
       apps.length === 0 && ((await run("wish_notice")).no_model
@@ -80,19 +82,22 @@ const views = new Map();
 const results = new Map();
 /** 看的时候版本、设置或权限变了，没有启用：重画后说明原因 */
 const outdated = new Map();
+const forget = (app) => [plans, views, results, outdated].forEach((m) => m.delete(app));
 
 export async function one(root, { id }) {
   let seen;
   async function draw(force) {
     const info = (await run("apps")).find((a) => a.app === id);
     if (!info) {
-      fill(root, h("a", { class: "back", href: "#/apps" }, "我的应用"),
-        empty("没有这个应用", h("p", {}, "可能还没安装，或刚刚放弃了。")));
-      return;
+      seen = undefined;
+      forget(id);
+      return missing(root, id);
     }
     // 正在填设置或等结果时不重画
     const busy = () => root.querySelector("button:disabled:not([data-arming]), form[data-changed]");
-    const now = JSON.stringify(info);
+    if (force !== true && busy()) return;
+    const data = info.active && await run("app_data", { app: id });
+    const now = JSON.stringify([info, data]);
     if (force !== true && (now === seen || busy())) return;
     seen = now;
     const [review, settings, versions, secrets, models] = [
@@ -133,7 +138,8 @@ export async function one(root, { id }) {
         : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review), settingsForm(info, settings, redraw, false, review.one_step)],
       versionList(info, versions, redraw),
       info.pending && h("p", {}, "看不懂代码？", h("a", { href: explain(id) }, "让模型用大白话解释它")),
-      source(info));
+      source(info),
+      data && leaving(info, data, () => forget(id), redraw));
   }
   await draw(true);
   return { changed: () => draw(), title: "应用", stop: () => { results.delete(id); outdated.delete(id); } };
@@ -312,8 +318,8 @@ function pending(info, names, now, body, broken, redraw) {
       title: "放弃待启用的版本？",
       body: h("p", {}, info.active
         ? "正在用的版本不受影响。放弃的版本仍留在版本列表里。"
-        : "它从没启用过，放弃后会从“我的应用”里消失。"),
-      ok: "放弃",
+        : "它从没启用过，放弃就是卸载：代码、设置和只针对它的规则都会删掉，不能恢复；正在改它的许愿也会取消。"),
+      ok: "放弃", danger: !info.active,
     });
     if (!yes) return;
     plans.delete(info.app);

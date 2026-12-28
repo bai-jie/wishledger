@@ -284,7 +284,7 @@ function drawFacts(box, app, info, review, recent, see) {
       : [ul(recent.map((e) => [time(e.time), " ", exact(e.summary), " ", failedRun(e)]), "plain"),
         h("p", {}, h("a", { href: `#/timeline?app=${encodeURIComponent(app)}` }, "看全部"))],
     asks && h("p", { class: "hint" }, info.usage.calls === 0 ? "最近 24 小时没有问过模型。"
-      : [`它最近 24 小时问过模型 ${info.usage.calls} 次`, info.usage.costs.length > 0 && ["，", total(info.usage.costs)], "。"]));
+      : [`它最近 24 小时问过模型 ${info.usage.calls} 次`, info.usage.costs.length > 0 && ["，", total(info.usage.costs)], info.usage_from_before && "，包括上次卸载之前的", "。"]));
 }
 
 /** 代码：能标出几行，也能选中一段。鼠标点一行再点另一行；键盘用上下键移动、空格选、Shift 加上下键扩大。 */

@@ -111,7 +111,11 @@ function chooser({ info, data }, answers, show, said, stale) {
     let cancelled = false;
     const stop = action("不等了", async () => {
       cancelled = true;
-      await run("cancel_trials", { request: info.request });
+      // 刚发出去的可能还没到，取消不到它：停到都有结果为止
+      while (answering.size > 0) {
+        await run("cancel_trials", { request: info.request });
+        await new Promise((done) => { setTimeout(done, 300); });
+      }
     }, {}, "正在停下…");
     fill(waiting, stop, h("span", { class: "hint" }, "已经发出去的，对方可能照样收费。"));
     let changedSince = false;

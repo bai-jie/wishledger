@@ -34,6 +34,7 @@ use crate::{
     trial::{Trial, TrialInfo},
     types::Reply,
     ui::view::View,
+    uninstall::{AppData, UninstallCheck, UninstalledApp},
     wish::{Wish, WishNotice, fix::FixCheck},
 };
 
@@ -73,7 +74,7 @@ pub enum Command {
         /// 看到的那份权限的 `one_step`；之后版本、设置或权限变了则报错
         seen: String,
     },
-    /// 放弃待启用的版本和设置
+    /// 放弃待启用的版本和设置；从没启用过的应用就此卸载
     DiscardPending {
         app: String,
         /// 看到的是哪个版本；写了就核对，期间换成了别的则报错
@@ -97,6 +98,29 @@ pub enum Command {
         app: String,
     },
     Disable {
+        app: String,
+    },
+    /// 卸载一个应用会怎样；什么也不改
+    CheckUninstall {
+        app: String,
+    },
+    /// 卸载应用：删掉它的全部版本、设置和保存的数据，不能恢复。做过的事仍在时间线里
+    Uninstall {
+        app: String,
+        /// 看到的那份 `UninstallCheck` 的标识；期间变了就不做
+        digest: String,
+        /// 运行、许愿、解释的内容也一起删，留下记录
+        #[serde(default)]
+        contents: bool,
+    },
+    /// 卸载过、现在没有装着的应用，时间线里还有它们做过的事
+    UninstalledApps {},
+    /// 应用保存了多少数据
+    AppData {
+        app: String,
+    },
+    /// 清除应用保存的数据，应用还在；不能恢复
+    ClearAppData {
         app: String,
     },
     /// 手动触发，等运行结束
@@ -473,6 +497,8 @@ impl Command {
                 | SetSettings { .. }
                 | Enable { .. }
                 | Disable { .. }
+                | Uninstall { .. }
+                | ClearAppData { .. }
                 | Trigger { .. }
                 | AppAct { .. }
                 | UndoRun { .. }
@@ -704,6 +730,15 @@ pub enum Response {
     Executed(ExecutionResult),
     Settings(Vec<SettingInfo>),
     Folders(FolderList),
+    UninstallCheck(Box<UninstallCheck>),
+    Uninstalled {
+        /// 一起删掉的内容；没有选就为空
+        contents: Option<ContentsReport>,
+    },
+    UninstalledApps(Vec<UninstalledApp>),
+    AppData(AppData),
+    /// 清除了多少
+    AppDataCleared(AppData),
     Triggered(Box<RunDetail>),
     AppView(Box<AppView>),
     Timeline(Vec<TimelineEntry>),
@@ -807,6 +842,11 @@ impl CommandError {
 
 impl From<rusqlite::Error> for CommandError {
     fn from(e: rusqlite::Error) -> Self {
+        // 见 `core::update_app`
+        if e == rusqlite::Error::QueryReturnedNoRows {
+            let m = "它已经不在了，可能刚刚卸载或删除";
+            return Self::new(CommandErrorCode::NotFound, m);
+        }
         Self::new(CommandErrorCode::Internal, format!("账本出错：{e}"))
     }
 }

@@ -124,6 +124,14 @@ wl contents wish <编号>                          # 看一次许愿每次发出
 wl contents delete --run <编号>                  # 删除内容，留下记录；也可以 --request、--wish、--explanations，或 --app、--days、--all
 ```
 
+卸载和清除数据（界面里在应用页最下面；先说明会怎样再确认，都不能恢复）：
+
+```sh
+wl uninstall tidy-downloads              # 做过的事还在时间线里，也还能撤销；--contents 把记录里的内容也一起删
+wl clear-data page-watch                 # 只清除应用保存的数据
+wl apps --uninstalled                    # 卸载过的
+```
+
 让某类操作先问你或问模型：
 
 ```sh

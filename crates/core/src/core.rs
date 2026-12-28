@@ -286,6 +286,10 @@ pub struct Core {
     pub(crate) drawing: crate::ui::Drawing,
     /// 每个应用被停用、暂停过几次：开始时记下，之后变了就说明中途被停过
     stops: Mutex<HashMap<String, u64>>,
+    /// 正在卸载的应用：不算启用，也不能对它做别的
+    pub(crate) leaving: Mutex<BTreeSet<String>>,
+    /// 安装和卸载一次一个
+    pub(crate) installing: Mutex<()>,
     /// 在 `Arc` 之外拿到自己，用来开后台线程
     pub(crate) me: std::sync::Weak<Core>,
     #[cfg(test)]
@@ -342,20 +346,19 @@ pub fn save_app(tx: &Transaction, a: &AppRow) -> DbResult<()> {
     Ok(())
 }
 
-/// 读出、修改、写回一个应用的状态。
+pub fn find_app(tx: &Transaction, id: &str) -> DbResult<Option<AppRow>> {
+    tx.prepare_cached(&format!("SELECT {APP_COLUMNS} FROM apps WHERE app = ?1"))?
+        .query_row([id], app_row)
+        .optional()
+}
+
+/// 读出、修改、写回一个应用的状态。没有这个应用时出错，不新建：它可能刚刚卸载了。
 pub fn update_app<T>(
     tx: &Transaction,
     id: &str,
     f: impl FnOnce(&mut AppRow) -> DbResult<T>,
 ) -> DbResult<T> {
-    let mut a = tx
-        .prepare_cached(&format!("SELECT {APP_COLUMNS} FROM apps WHERE app = ?1"))?
-        .query_row([id], app_row)
-        .optional()?
-        .unwrap_or(AppRow {
-            app: id.into(),
-            ..Default::default()
-        });
+    let mut a = find_app(tx, id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
     let v = f(&mut a)?;
     save_app(tx, &a)?;
     Ok(v)
@@ -397,6 +400,8 @@ impl Core {
             queues: Mutex::default(),
             drawing: Default::default(),
             stops: Mutex::default(),
+            leaving: Mutex::default(),
+            installing: Mutex::default(),
             me: me.clone(),
             #[cfg(test)]
             fault: Mutex::new(None),
@@ -453,11 +458,18 @@ impl Core {
     pub fn fault_point(&self, _name: &str) {}
 
     pub fn app(&self, id: &str) -> DbResult<Option<AppRow>> {
-        self.store.tx(|tx| {
-            tx.prepare_cached(&format!("SELECT {APP_COLUMNS} FROM apps WHERE app = ?1"))?
-                .query_row([id], app_row)
-                .optional()
-        })
+        self.store.tx(|tx| find_app(tx, id))
+    }
+
+    /// 正在卸载。
+    pub(crate) fn is_leaving(&self, app: &str) -> bool {
+        let all = self.leaving.lock().unwrap_or_else(|e| e.into_inner());
+        all.contains(app)
+    }
+
+    /// 能运行：启用中，没有暂停，也不是正在卸载。
+    fn runs(&self, a: &AppRow) -> bool {
+        a.enabled && a.paused.is_none() && !self.is_leaving(&a.app)
     }
 
     pub fn apps(&self) -> DbResult<Vec<AppRow>> {
@@ -546,24 +558,21 @@ impl Core {
     /// 启用中的应用；停用、暂停的返回 None。
     pub fn load_enabled(&self, app: &str) -> Option<Arc<LoadedApp>> {
         let a = self.app(app).ok()??;
-        if !a.enabled || a.paused.is_some() {
+        if !self.runs(&a) {
             return None;
         }
         self.load(app, a.active.as_ref()?).ok()
     }
 
     pub fn is_enabled(&self, app: &str) -> bool {
-        self.app(app)
-            .ok()
-            .flatten()
-            .is_some_and(|a| a.enabled && a.paused.is_none())
+        self.app(app).ok().flatten().is_some_and(|a| self.runs(&a))
     }
 
     pub fn enabled_apps(&self) -> DbResult<Vec<Arc<LoadedApp>>> {
         Ok(self
             .apps()?
             .iter()
-            .filter(|a| a.enabled && a.paused.is_none())
+            .filter(|a| self.runs(a))
             .filter_map(|a| self.load(&a.app, a.active.as_ref()?).ok())
             .collect())
     }
@@ -596,19 +605,19 @@ impl Core {
     /// 由系统暂停应用并告诉用户。
     pub fn pause(&self, app: &str, reason: &str, parent: i64) -> DbResult<()> {
         let now = self.now();
-        let newly = self.update_app(app, |tx, a| {
-            if a.paused.is_some() {
-                return Ok(false);
-            }
-            a.paused = Some(reason.into());
-            self.count_stop(app);
-            append(
-                tx,
-                now,
-                NewRecord::new(RecordType::Pause, json!({"app_id": app, "reason": reason}))
-                    .parent(parent),
-            )?;
-            Ok(true)
+        let newly = self.store.tx(|tx| match find_app(tx, app)? {
+            Some(a) if a.paused.is_none() => update_app(tx, app, |a| {
+                a.paused = Some(reason.into());
+                self.count_stop(app);
+                let body = json!({"app_id": app, "reason": reason});
+                append(
+                    tx,
+                    now,
+                    NewRecord::new(RecordType::Pause, body).parent(parent),
+                )?;
+                Ok(true)
+            }),
+            _ => Ok(false),
         })?;
         if newly {
             let page = format!("app/{app}");

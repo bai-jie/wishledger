@@ -59,6 +59,8 @@ async function until(what, f, ms = 15000) {
 }
 const see = (t, ms) => until(`文字“${t}”`, async () => (await text()).includes(t), ms);
 const unseen = (t, ms) => until(`文字消失“${t}”`, async () => !(await text()).includes(t), ms);
+/** 网页角上的提示。 */
+const noticed = (t) => until(`提示“${t}”`, () => page.$eval("#notice", (e, t) => e.innerText.includes(t), t));
 /** 找到看得见、写着这些字的按钮或链接。 */
 async function find(t, root = "body", exact = true) {
   const hs = await page.$$(`${root} :is(button, a, summary)`);
@@ -429,7 +431,7 @@ async function flow() {
   await go("#/wish");
   await click("记录");
   await page.click("input[name=record-input]");
-  await see("打开了，从下一次开始记");
+  await noticed("打开了，从下一次开始记");
   await type("textarea[name=wish]", "提醒我喝水\n<b>粗体</b>");
   await shot("许愿");
   await click("许愿", "form");
@@ -695,6 +697,9 @@ async function flow() {
   await see("内容已删除");
   await shot("时间线-内容已删除", { only: ["", "-手机"] });
 
+  step("清除保存的数据、卸载、再装");
+  await leaving();
+
   step("删除历史要再确认");
   await go("#/settings");
   await page.waitForSelector("select[name=days]");
@@ -735,6 +740,60 @@ async function sample(id, name, picture) {
   await click("打开它");
   await until("打开了", () => page.url().endsWith(`#/open/${id}`));
   await page.waitForSelector(".app-ui");
+}
+
+async function leaving() {
+  const open = async (button) => {
+    await click(button);
+    await until("对话框", () => page.$("dialog[open]"));
+    return page.$eval("dialog[open]", (e) => e.innerText);
+  };
+  await go("#/app/todo");
+  assert.ok((await open("清除它保存的数据…")).includes("不能恢复"));
+  await shot("清除数据", { only: ["", "-手机"] });
+  await click("清除数据", "dialog");
+  await see("它没有保存数据");
+  await go("#/open/todo");
+  await see("没有要做的事");
+
+  // 看过先不卸载；卸载之后，指向它的页面都说明它不在了
+  await go("#/app/expense");
+  assert.match(await open("卸载…"), /删掉它保存的 \d+ 条数据/);
+  await shot("卸载", { only: ["", "-手机", "-深色"] });
+  await click("取消", "dialog");
+  await see("数据和卸载");
+  await open("卸载…");
+  await click("卸载", "dialog");
+  await until("回到列表", () => page.url().endsWith("#/apps"));
+  await until("可以再装", () => page.$('button[aria-label="安装记账"]'));
+  for (const old of ["open", "explain", "app"]) {
+    await go(`#/${old}/expense`);
+    await see("已经卸载");
+  }
+  await shot("已经卸载", { only: ["", "-手机"] });
+  await click("它做过什么");
+  await see("你点了“记一笔”");
+  await see("应用已卸载");
+  assert.equal(await page.$eval("select[name=app]", (e) => e.selectedOptions[0].textContent), "记账（expense），已卸载");
+  await shot("时间线-应用已卸载", { only: ["", "-手机"] });
+  await sample("expense", "记账");
+  await see("这个月还没有记账");
+
+  // 让模型修过的，内容也一起删：许愿和失败的运行不再指向它
+  const read = async (...args) => JSON.parse(await cli("--json", ...args)).data;
+  const failed = (await read("timeline", "--app", "songs")).find((e) => e.kind === "run").run_id;
+  const wish = (await read("wishes")).find((w) => w.result?.app === "songs").id;
+  await go("#/app/songs");
+  await open("卸载…");
+  await page.click("dialog input[name=with-contents]");
+  await click("卸载", "dialog");
+  await until("回到列表", () => page.url().endsWith("#/apps"));
+  await go(`#/wish/${wish}`);
+  await see("这个应用后来卸载了");
+  await see("内容已由你删除");
+  assert.equal(await page.$('#main a[href="#/app/songs"]'), null);
+  await go(`#/fix/${failed}`);
+  await see("不能修这次运行");
 }
 
 const lines = () => page.$$eval(".app-ui .ui-list li", (all) => all.map((e) => e.innerText));
@@ -1380,7 +1439,7 @@ async function modelInput() {
   await go("#/app/asker");
   await see("平时只记大小，不记内容");
   await page.click("input[name=record-input]");
-  await see("打开了，从下一次开始记");
+  await noticed("打开了，从下一次开始记");
   await shot("应用-记录输入", { only: ["", "-手机"] });
   await click("运行一次");
   await see("发给模型的内容");

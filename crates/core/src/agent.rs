@@ -281,6 +281,7 @@ impl Core {
             file_bytes: AtomicU64::new(0),
             events: AtomicU32::new(0),
             stops: 0,
+            askers: vec![],
             logs: Mutex::default(),
             session: Some(session),
             action: false,

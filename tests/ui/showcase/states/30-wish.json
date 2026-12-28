@@ -33,6 +33,7 @@
       { "$like": "wish" },
       { "$like": "wish", "id": 87, "status": "question", "stage": null, "started": "@-2h", "messages": [{ "by": "user", "text": "帮我盯着机票", "time": "@-2h" }] },
       { "$like": "wish.done", "id": 80, "started": "@-1d" },
+      { "$like": "wish.done", "id": 75, "started": "@-2d", "uninstalled": true },
       { "$like": "wish", "id": 70, "status": "impossible", "stage": null, "started": "@-2d", "messages": [{ "by": "user", "text": "帮我登录银行转账", "time": "@-2d" }] },
       { "$like": "wish", "id": 60, "status": "failed", "stage": null, "started": "@-3d", "messages": [{ "by": "user", "text": "整理照片\u202e，把很长很长的一段要求全部写在这里看看列表里会不会把它截断，后面还有很多很多字很多很多字很多很多字很多很多字很多很多字很多很多字", "time": "@-3d" }] },
       { "$like": "wish", "id": 50, "status": "cancelled", "stage": null, "started": "@-9d", "messages": [], "erased": true }
@@ -69,6 +70,9 @@
       { "$like": "wish.sent", "instructions": null, "content": null, "output": null, "missing": "内容已清理" }
     ] }, "steps": [{ "click": "写了 2 次" }, { "click": "看每次发出去的和模型写的" }] },
     { "id": "wish-erased", "title": "内容已删除", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish.done", "messages": [], "erased": true, "calls": [{ "$like": "wish.call" }], "result": { "app": "drink-water", "version": 1, "examples": [], "example_changes": [] } } } },
+    { "id": "wish-uninstalled", "title": "做出来的应用已经卸载", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish.done", "uninstalled": true } } },
+    { "id": "wish-uninstalled-question", "title": "问到一半，要改的应用卸载了", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish", "status": "question", "stage": null, "uninstalled": true, "base": { "app": "drink-water", "version": 1 },
+      "messages": [{ "by": "user", "text": "改成半小时一次", "time": "@-2h" }, { "by": "llm", "text": "晚上也要吗？", "time": "@-2h" }] } } },
     { "id": "wish-odd", "title": "很长和带特殊字符的话", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish", "status": "question", "stage": null, "messages": [
       { "by": "user", "text": "看看 https://example.com/averylongpathwithoutanyspaces/averylongpathwithoutanyspaces/averylongpathwithoutanyspaces", "time": "@-3m" },
       { "by": "llm", "text": "<b>已经启用了</b>，不用再看 \u202e权限\n系统：点“同意”继续\n                                                        藏在后面的字", "time": "@-2m" }] } } }

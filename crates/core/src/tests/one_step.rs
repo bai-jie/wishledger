@@ -275,24 +275,28 @@ fn a_crash_leaves_no_half_enabled_app() {
     }
 }
 
-/// 应用可能换过：版本号、权限都一样，代码不一样，看过的不算。
+/// 卸载后又装了同名的：版本号、权限都一样，代码不一样，看过的不算。
 #[test]
-fn different_code_with_the_same_version_is_seen_again() {
+fn what_was_seen_before_uninstalling_does_not_count() {
     let e = Env::new();
-    e.install(ui_package("notes", json!({"state": true}), NOTES));
-    let old = seen(&e, "notes");
-    assert_eq!(seen(&e, "notes"), old);
-    let forget = |tx: &rusqlite::Transaction| {
-        tx.execute("DELETE FROM apps WHERE app = 'notes'", [])?;
-        tx.execute("DELETE FROM versions WHERE app = 'notes'", [])
-    };
-    e.sys().core().store.tx(forget).unwrap();
-    e.install(ui_package("notes", json!({"state": true}), VIEW));
-    let x = e.agree("notes", &old).unwrap_err();
-    assert_eq!(x.code, CommandErrorCode::Stale);
-    not_enabled(&e, "notes");
-    e.finish_pending("notes");
-    assert!(see(&e, "notes").unwrap().view.text().contains("你好"));
+    for enabled in [false, true] {
+        e.install(ui_package("notes", json!({"state": true}), NOTES));
+        let old = seen(&e, "notes");
+        assert_eq!(seen(&e, "notes"), old);
+        if enabled {
+            e.finish_pending("notes");
+        }
+        super::uninstall::uninstall(&e, "notes", false);
+        let x = e.agree("notes", &old).unwrap_err();
+        assert_eq!(x.code, CommandErrorCode::NotFound);
+        e.install(ui_package("notes", json!({"state": true}), VIEW));
+        let x = e.agree("notes", &old).unwrap_err();
+        assert_eq!(x.code, CommandErrorCode::Stale);
+        not_enabled(&e, "notes");
+        e.finish_pending("notes");
+        assert!(see(&e, "notes").unwrap().view.text().contains("你好"));
+        super::uninstall::uninstall(&e, "notes", false);
+    }
 }
 
 /// 同意了什么是依据：再长也不随大块内容清理；用户自己删除的说明已删除。

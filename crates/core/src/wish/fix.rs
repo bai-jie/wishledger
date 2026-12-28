@@ -454,7 +454,9 @@ impl Core {
     fn tries(&self, app: &str) -> DbResult<Vec<Wish>> {
         let mut all = self.fix_wishes()?;
         all.retain(|w| {
-            w.fix.as_ref().is_some_and(|f| f.tried) && w.base.as_ref().is_some_and(|b| b.app == app)
+            w.fix.as_ref().is_some_and(|f| f.tried)
+                && w.base.as_ref().is_some_and(|b| b.app == app)
+                && !w.uninstalled
         });
         Ok(all)
     }
@@ -523,6 +525,7 @@ impl Core {
         let all: Vec<Wish> = self.store.tx(|tx| {
             tx.prepare(
                 "SELECT body FROM wishes WHERE json_extract(body, '$.base.app') = ?1
+                   AND json_extract(body, '$.uninstalled') IS NULL
                  ORDER BY id DESC",
             )?
             .query_map([app], |r| crate::core::json_column(&r.get::<_, String>(0)?))?
@@ -563,6 +566,9 @@ impl Core {
             return Err(not_ready("只有应用的运行能让模型修，agent 会话和撤销不行"));
         }
         let app = d.entry.app_id.clone();
+        if d.entry.uninstalled {
+            return Err(not_ready("这个应用已经卸载，不能再修它以前的运行"));
+        }
         let version = d.entry.app_version.unwrap_or_default();
         let (package, _) = (self.package(&app, version)?)
             .ok_or_else(|| error(CommandErrorCode::NotFound, "这次运行用的版本不在了"))?;
