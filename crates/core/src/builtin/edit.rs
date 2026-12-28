@@ -41,6 +41,14 @@ fn error(code: ErrorCode, m: impl Into<String>) -> RequestError {
     RequestError::new(code, m)
 }
 
+fn too_much(cx: &Cx) -> RequestError {
+    let max = cx.core.limits().file_bytes >> 20;
+    error(
+        ErrorCode::LimitExceeded,
+        format!("这次运行读到的文件内容超过 {max} MB"),
+    )
+}
+
 fn write_data(v: &Value) -> RequestResult<WriteData> {
     serde_json::from_value(v.clone()).map_err(RequestError::failed)
 }
@@ -279,8 +287,15 @@ impl FsActor {
                 _ => return Err(error(ErrorCode::Unsupported, "不是 UTF-8 文本文件")),
             }
         } else {
+            // 已经超过就不必再认编码
+            if cx.file_bytes.load(Ordering::Relaxed) > cx.core.limits().file_bytes {
+                return Err(too_much(cx));
+            }
             let raw = bytes(&raw).ok_or(RequestError::failed("读到的内容不完整"))?;
-            encoding::decode(&raw, a.encoding)?
+            encoding::decode(&raw, a.encoding).inspect_err(|_| {
+                // 认不出也花了时间，一样计入
+                cx.file_bytes.fetch_add(size, Ordering::Relaxed);
+            })?
         };
         let whole = content.len() as u64;
         let total = content.lines().count();
@@ -298,7 +313,6 @@ impl FsActor {
                 .collect()
         };
         if cx.session.is_none() {
-            let max = cx.core.limits().file_bytes;
             // 按原文件算；只要其中几行时按比例
             let new = (size * content.len() as u64).div_ceil(whole.max(1));
             let new = if content.len() as u64 == whole {
@@ -306,11 +320,8 @@ impl FsActor {
             } else {
                 new
             };
-            if cx.file_bytes.fetch_add(new, Ordering::Relaxed) + new > max {
-                return Err(error(
-                    ErrorCode::LimitExceeded,
-                    format!("这次运行读到的文件内容超过 {} MB", max >> 20),
-                ));
+            if cx.file_bytes.fetch_add(new, Ordering::Relaxed) + new > cx.core.limits().file_bytes {
+                return Err(too_much(cx));
             }
             let _ = cx.read.set(FileRead { size, sha256: sum });
         }
