@@ -29,6 +29,7 @@ use wishledger_core::{
     Command, CommandError, Notification, OpenError, Response, System, SystemOptions,
     approver::{ASK_LLM, ASK_USER, Outcome, RuleSpec},
     command::{AppInfo, CommandErrorCode, NextStep, Plan},
+    core_dump,
     helper::Helper,
     llm::{Place, find_program},
     manifest::Package,
@@ -477,7 +478,7 @@ fn show_ui(o: &Opening, no_open: bool, used: Result<Vec<PathBuf>, String>) {
             untrusted: &used,
         };
         let (found, path) = find_program(program, &[], &place)?;
-        std::process::Command::new(found)
+        core_dump::as_user(&mut std::process::Command::new(found))
             .env("PATH", path)
             .arg(&o.page)
             .stdin(Stdio::null())
@@ -789,6 +790,12 @@ fn print(r: &Response, json: bool) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    // 每个角色的内存里都可能有密钥或用户的内容
+    let keep = std::env::var_os(core_dump::KEEP).is_some_and(|v| v == "1");
+    if !keep && let Err(e) = core_dump::turn_off() {
+        eprintln!("{e}");
+        return ExitCode::FAILURE;
+    }
     // 沙箱里的帮手角色，不解析其他参数，也不碰数据目录
     let mut raw = std::env::args().skip(1);
     match raw.next().as_deref() {
@@ -796,6 +803,12 @@ fn main() -> ExitCode {
         Some(os_sandbox::HELPER) => os_sandbox::helper_main(),
         Some(agent::BRIDGE) => return agent::bridge(raw.next()),
         _ => {}
+    }
+    if keep {
+        eprintln!(
+            "{}=1：崩溃时会按系统的设置留下核心转储，里面可能有密钥和你的内容，用完记得删",
+            core_dump::KEEP
+        );
     }
     match run(Args::parse()) {
         Ok(()) => ExitCode::SUCCESS,

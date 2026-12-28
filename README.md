@@ -149,6 +149,7 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 
 - `crates/core`：全部逻辑，入口 `System::execute(Command)`；`crates/cli`：命令行；`crates/engine`：应用沙箱里的 JS 引擎，单独编译成 WASM；`apps/`：样例应用。
 - 检查：`cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
+- 崩溃时默认不留核心转储，里面可能有密钥和用户的内容。要查崩溃就用 `WISHLEDGER_CORE_DUMPS=1` 启动，用完删掉转储；沙箱里仍然不留。
 - 推送到 `main` 或开 PR 时，GitHub Actions（`.github/workflows/ci.yml`）在 Linux 和 macOS 上跑同样的检查，通过后构建 release 版（Linux x64、macOS arm64，未签名），在那次运行页面的 Artifacts 里下载，保留 14 天。界面的端到端测试不在里面。`nix.yml` 只在相关文件变动时构建 flake，并在 NixOS 虚拟机里试一遍（`tests/nix/smoke.sh`）。
 - 界面：服务在 `crates/core/src/web/`，前端在它的 `assets/`（原生 ES 模块，没有构建步骤，编译时内嵌）。改了要重新 `cargo build`。
 - 展示页：`python3 tests/ui/showcase.py`，打开它给的网址，不用编译、不启动常驻进程，就能看每个界面的各种状态（换宽度、深浅色；网址 `#状态编号` 直接指到一个状态），改了前端刷新就行。`--shots 输出目录` 给全部状态截图、拼成一张，并列出脚本错误和横向溢出，约一分钟，要 Docker。示意数据在 `tests/ui/showcase/states/`，由 `cargo test` 核对没有过时。

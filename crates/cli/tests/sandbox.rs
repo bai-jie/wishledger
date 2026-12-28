@@ -192,6 +192,20 @@ fn environment_is_a_whitelist() {
     );
 }
 
+/// 启动我们的环境不许有核心转储时，照样能用。上限改了调不回来，所以在子进程里试。
+#[test]
+fn works_where_core_dumps_are_forbidden() {
+    let out = std::process::Command::new("sh")
+        .args(["-c", "ulimit -c 0; exec \"$0\" \"$@\""])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--exact", "environment_is_a_whitelist"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("1 passed"), "{text}");
+}
+
 #[test]
 fn timeout_kills_the_whole_tree() {
     let e = Env::new();
@@ -236,6 +250,13 @@ fn resources_are_limited() {
     assert!(r["stdout"].as_str().unwrap().contains("Cannot fork"), "{r}");
     let r = e.cmd("head -c 5000000 /dev/zero > big; ls -l big | awk '{print $5}'");
     assert_eq!(r["stdout"], "1048576\n", "{r}");
+    // 上面的 head 是被信号结束的；正好是 1 时，系统不留下转储和记录
+    let core = e.out("grep core /proc/self/limits | tr -s ' '");
+    let ours = fs::read_to_string("/proc/self/limits").unwrap();
+    let ours = ours.lines().find(|l| l.contains("core")).unwrap();
+    // 启动测试的环境不许有转储时，只能是 0
+    let n = u8::from(ours.split_whitespace().nth(5) != Some("0"));
+    assert_eq!(core.trim(), format!("Max core file size {n} {n} bytes"));
     let r = e.cmd("yes | head -c 3000000");
     assert_eq!(r["stdout"].as_str().unwrap().len(), 10_000);
     assert_eq!(r["truncated"], true);

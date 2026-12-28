@@ -321,6 +321,7 @@ pub fn call(
         .env("PATH", path)
         // 空目录：不让它读到任何项目的内容
         .current_dir(place.dir);
+    crate::core_dump::as_user(&mut c);
     process::run(&mut c, prompt, timeout, max_output, cancelled)
 }
 
