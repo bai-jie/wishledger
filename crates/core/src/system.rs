@@ -1,7 +1,7 @@
 //! 打开系统，执行用户命令。
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
@@ -1191,10 +1191,10 @@ impl Core {
             return Err(not_ready("应用已停用，请先启用"));
         }
         self.check_providers(&plan.app, loaded.manifest.provides.keys())?;
-        let chain = self.new_chain();
-        let Ok(_guard) = self.locks.acquire(&loaded.actor_id(), chain) else {
-            return Err(not_ready("应用正忙"));
-        };
+        // 里面可能有别的应用代做的部分：它们也不能同时在运行
+        let mut actors: BTreeSet<_> = plan.items.iter().map(|i| i.actor_id.clone()).collect();
+        actors.insert(loaded.actor_id());
+        let _guards = self.locks.acquire_all(&actors, self.new_chain());
         let claimed = self.store.tx(|tx| {
             tx.execute(
                 "UPDATE plans SET status = 'executing' WHERE id = ?1 AND status = 'ready'",
@@ -1608,6 +1608,18 @@ impl Core {
         if self.is_closing() {
             return Err(not_ready("系统正在退出，还没有运行；下次启动后会补上"));
         }
+        Err(err(CommandErrorCode::Internal, "运行没有正常结束"))
+    }
+
+    /// 一次运行，连同它请求引起的运行，是哪些 actor 做的。
+    fn actors_of(&self, run: i64) -> DbResult<BTreeSet<String>> {
+        let mut out = BTreeSet::new();
+        for id in self.run_tree(run)? {
+            let r = self.store.record(id)?;
+            out.extend(r.and_then(|r| r.body["actor_id"].as_str().map(Into::into)));
+        }
+        Ok(out)
+    }
 
     fn undo(&self, run: i64, only: Option<i64>, parent: i64) -> CommandResult<ExecutionResult> {
         // 找到最外层的运行：撤销以它为单位
@@ -1635,12 +1647,16 @@ impl Core {
             .as_str()
             .unwrap_or_default()
             .to_string();
-        let actor = start.body["actor_id"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-        let Ok(_guard) = self.locks.acquire(&actor, self.new_chain()) else {
-            return Err(not_ready("应用正忙"));
+        // 它请求的别的应用也改了东西，撤销时它们也不能同时在运行。
+        // 等的时候它可能还在做，又请求了别的应用
+        let mut actors = self.actors_of(start.id)?;
+        let _guards = loop {
+            let guards = self.locks.acquire_all(&actors, self.new_chain());
+            let now = self.actors_of(start.id)?;
+            if now == actors {
+                break guards;
+            }
+            actors = now;
         };
         // 拿到锁之后再看，避免同时撤销两次
         let all = self.operations(start.id)?;

@@ -254,6 +254,26 @@ fn waiting_for_another_app_has_its_own_limit() {
     assert_eq!(e.trigger("user").entry.error, None);
 }
 
+/// 撤销改到别的应用的数据：等它做完手头的。
+#[test]
+fn undo_waits_for_every_app_it_touches() {
+    let e = Env::new();
+    e.enable(counter());
+    e.enable(asks("counter.add"));
+    let run = e.trigger("user").entry.run_id.unwrap();
+    let core = e.sys().core();
+    let held = core.locks.acquire("counter/main", core.new_chain()).ok();
+    std::thread::scope(|s| {
+        let undo = s.spawn(|| e.undo(run));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!undo.is_finished());
+        // 等的时候没有占着别的
+        assert!(core.locks.acquire("user/main", core.new_chain()).is_ok());
+        drop(held);
+        assert_eq!(undo.join().unwrap().done.len(), 1);
+    });
+}
+
 // ---------- 退出和中断 ----------
 
 #[test]

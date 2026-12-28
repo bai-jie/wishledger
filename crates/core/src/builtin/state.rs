@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -12,6 +12,8 @@ use crate::{
         StateGetArgs, StateGetReply, StateItem, StateListArgs, StateListReply, StateSetArgs, parse,
         to_value,
     },
+    core::json_column,
+    ledger::{DbResult, Store},
     types::{ErrorCode, Preview, RequestError, RequestResult},
     uninstall::is_cleared,
 };
@@ -42,21 +44,21 @@ fn read(cx: &Cx, app: &str, key: &str) -> RequestResult {
     {
         return Ok(v.clone());
     }
-    let text: Option<String> = cx
-        .core
-        .store
-        .tx(|tx| {
-            tx.query_row(
-                "SELECT value FROM app_data WHERE app = ?1 AND key = ?2",
-                [app, key],
-                |r| r.get(0),
-            )
-            .optional()
-        })
-        .map_err(RequestError::failed)?;
-    text.map_or(Ok(Value::Null), |t| {
-        serde_json::from_str(&t).map_err(RequestError::failed)
-    })
+    let store = &cx.core.store;
+    store
+        .tx(|tx| stored(tx, app, key))
+        .map_err(RequestError::failed)
+}
+
+fn stored(tx: &Transaction, app: &str, key: &str) -> DbResult<Value> {
+    let text: Option<String> = tx
+        .query_row(
+            "SELECT value FROM app_data WHERE app = ?1 AND key = ?2",
+            [app, key],
+            |r| r.get(0),
+        )
+        .optional()?;
+    text.map_or(Ok(Value::Null), |t| json_column(&t))
 }
 
 /// 键在不在这一次要列的范围里。
@@ -214,55 +216,42 @@ fn full() -> RequestError {
     RequestError::new(ErrorCode::LimitExceeded, "应用保存的数据超过 20 MB")
 }
 
-/// 只有当前值等于 `old` 时才改成 `new`。
-fn swap(cx: &Cx, d: &SetData) -> RequestResult<()> {
-    if read(cx, &d.app, &d.key)? != d.old {
-        return Err(RequestError::new(
-            ErrorCode::Changed,
-            format!("数据 {} 之后又被改过", d.key),
-        ));
-    }
-    let over = cx
-        .core
-        .store
-        .tx(|tx| {
-            // 数据在这之后清除过：不能再写回来
-            if is_cleared(tx, &d.app, cx.request_id)? {
-                return Err(rusqlite::Error::QueryReturnedNoRows);
-            }
-            if d.new.is_null() {
-                tx.execute(
-                    "DELETE FROM app_data WHERE app = ?1 AND key = ?2",
-                    [&d.app, &d.key],
-                )?;
-                return Ok(false);
-            }
-            let text = d.new.to_string();
-            let used: i64 = tx.query_row(
-                "SELECT COALESCE(SUM(octet_length(key) + octet_length(value)), 0)
-                 FROM app_data WHERE app = ?1 AND key <> ?2",
-                [&d.app, &d.key],
-                |r| r.get(0),
-            )?;
-            if used as usize + d.key.len() + text.len() > MAX_APP {
-                return Ok(true);
-            }
+/// 只有当前值等于 `old` 时才改成 `new`。`request`：要改的那个请求的编号。
+/// 比较和写入在一个事务里：撤销、执行计划时，这个应用可能正在自己运行。
+fn swap(store: &Store, request: i64, d: &SetData) -> RequestResult<()> {
+    let changed = |m: String| Ok(Err(RequestError::new(ErrorCode::Changed, m)));
+    let done = store.tx(|tx| {
+        if stored(tx, &d.app, &d.key)? != d.old {
+            return changed(format!("数据 {} 之后又被改过", d.key));
+        }
+        // 数据在这之后清除过：不能再写回来
+        if is_cleared(tx, &d.app, request)? {
+            return changed("它保存的数据刚刚清除了".into());
+        }
+        if d.new.is_null() {
             tx.execute(
-                "INSERT OR REPLACE INTO app_data(app, key, value) VALUES(?1, ?2, ?3)",
-                params![d.app, d.key, text],
+                "DELETE FROM app_data WHERE app = ?1 AND key = ?2",
+                [&d.app, &d.key],
             )?;
-            Ok(false)
-        })
-        .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => {
-                RequestError::new(ErrorCode::Changed, "它保存的数据刚刚清除了")
-            }
-            e => RequestError::failed(e),
-        })?;
-    if over {
-        return Err(full());
-    }
-    Ok(())
+            return Ok(Ok(()));
+        }
+        let text = d.new.to_string();
+        let used: i64 = tx.query_row(
+            "SELECT COALESCE(SUM(octet_length(key) + octet_length(value)), 0)
+             FROM app_data WHERE app = ?1 AND key <> ?2",
+            [&d.app, &d.key],
+            |r| r.get(0),
+        )?;
+        if used as usize + d.key.len() + text.len() > MAX_APP {
+            return Ok(Err(full()));
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO app_data(app, key, value) VALUES(?1, ?2, ?3)",
+            params![d.app, d.key, text],
+        )?;
+        Ok(Ok(()))
+    });
+    done.map_err(RequestError::failed)?
 }
 
 fn set_data(v: &Value) -> RequestResult<SetData> {
@@ -321,7 +310,7 @@ impl BuiltinActor for StateActor {
         if capability == "state.list" {
             return Ok(to_value(&list(cx, &parse(args)?)?));
         }
-        swap(cx, &set_data(&approved.data)?)?;
+        swap(&cx.core.store, cx.request_id, &set_data(&approved.data)?)?;
         Ok(json!({}))
     }
 
@@ -338,7 +327,7 @@ impl BuiltinActor for StateActor {
     }
 
     fn execute_undo(&self, cx: &Cx, _capability: &str, undo: &Preview) -> RequestResult {
-        swap(cx, &set_data(&undo.data)?)?;
+        swap(&cx.core.store, cx.request_id, &set_data(&undo.data)?)?;
         Ok(json!({}))
     }
 
@@ -374,6 +363,38 @@ mod tests {
             }
         }
         panic!("列不完");
+    }
+
+    /// 几个同时从同一个旧值改起：只有一个改成，别的都知道又变了。
+    #[test]
+    fn only_one_swap_from_the_same_value_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("ledger.db")).unwrap();
+        let mut old = Value::Null;
+        for round in 0..20 {
+            let start = std::sync::Barrier::new(8);
+            let done: Vec<_> = std::thread::scope(|t| {
+                let one = |i: i32| {
+                    let d = SetData {
+                        app: "a".into(),
+                        key: "k".into(),
+                        old: old.clone(),
+                        new: json!([round, i]),
+                    };
+                    let (store, start) = (&store, &start);
+                    t.spawn(move || {
+                        start.wait();
+                        (swap(store, 1, &d), d.new)
+                    })
+                };
+                let all: Vec<_> = (0..8).map(one).collect();
+                all.into_iter().map(|t| t.join().unwrap()).collect()
+            });
+            let (won, lost): (Vec<_>, Vec<_>) = done.into_iter().partition(|(r, _)| r.is_ok());
+            assert_eq!(won.len(), 1);
+            assert!((lost.iter()).all(|(r, _)| r.as_ref().unwrap_err().code == ErrorCode::Changed));
+            old = won[0].1.clone();
+        }
     }
 
     /// 改动先记在旁边和直接写进去，一页页列出来都一样，一条不漏。
