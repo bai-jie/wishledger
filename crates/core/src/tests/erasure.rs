@@ -121,13 +121,13 @@ fn steps() -> Vec<(&'static str, Value, String, OperationStatus)> {
             Denied,
         ),
         (
-            "bb.echo",
+            "bb.echo@1",
             json!({"x": mark("req-other")}),
             String::new(),
             Succeeded,
         ),
         (
-            "bb.echo",
+            "bb.echo@1",
             json!({"x": big("req-other-big")}),
             String::new(),
             Succeeded,

@@ -316,8 +316,9 @@ impl Core {
 
     /// 请求它实现的能力、由它发出的事件启动的别的应用。
     fn needed_by(&self, app: &str, versions: &[Package]) -> CommandResult<Vec<NeededBy>> {
-        let provides: BTreeSet<&String> = (versions.iter())
-            .flat_map(|p| p.manifest.provides.keys())
+        let provides: BTreeSet<String> = (versions.iter())
+            .flat_map(|p| (p.manifest.provides.keys()).filter_map(|k| p.contracts.get(k)))
+            .map(|c| c.sha256())
             .collect();
         let mut emits: BTreeSet<String> = BTreeSet::new();
         let configs = |a: &crate::core::AppRow| {
@@ -344,8 +345,12 @@ impl Core {
                     continue;
                 };
                 n.name = p.manifest.name;
-                let asks = p.manifest.permissions.into_keys();
-                n.capabilities.extend(asks.filter(|k| provides.contains(k)));
+                let asks = (p.contracts.iter())
+                    .filter(|(k, c)| {
+                        p.manifest.permissions.contains_key(*k) && provides.contains(&c.sha256())
+                    })
+                    .map(|(k, _)| k.clone());
+                n.capabilities.extend(asks);
                 let events = p.manifest.triggers.into_iter().map(|t| t.event);
                 n.events.extend(events.filter(|e| emits.contains(e)));
             }

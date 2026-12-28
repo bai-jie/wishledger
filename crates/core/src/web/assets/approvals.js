@@ -162,13 +162,14 @@ function card(p, name, rearm) {
       p.reason && ["它说的原因", u(p.reason)],
       ...p.asked.map((a) => ["询问", asked(a)]),
     ]),
-    p.capability in capabilities && h("p", {}, button("看约定", () => contract([p.capability], p.app === "agent" ? null : p.app), { class: "link" })));
+    p.contract && facts([["约定", [p.contract.ours ? "wishledger 定的：" : "应用自己定的，它自己说是：", u(p.contract.title ?? "")]], ["交给", u(p.contract.handled_by ?? "现在没有应用实现它")]]),
+    (p.contract || p.capability in capabilities) && h("p", {}, button("看约定", () => contract([p.capability], p.app === "agent" ? null : p.app), { class: "link" })));
   const foot = h("div", { class: "card-foot" },
     p.truncated && h("p", { class: "warning" }, "内容太长，上面显示的不完整，所以不能批准，只能拒绝。"),
     field("拒绝的理由（可以不填，会告诉对方）", note),
     h("div", { class: "buttons decide" }, buttons));
   const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": title },
-    h("header", {}, h("h2", { id: title }, p.app === "agent" ? named(name, p.app) : appTitle(name, p.app), " 想要", u(capability(p.capability))),
+    h("header", {}, h("h2", { id: title }, p.app === "agent" ? named(name, p.app) : appTitle(name, p.app), " 想要", u(p.contract?.ours ? p.contract.title : capability(p.capability))),
       h("span", { class: "meta" }, time(p.since), left)),
     body, foot, outcome);
 

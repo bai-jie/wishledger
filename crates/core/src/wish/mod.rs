@@ -25,6 +25,7 @@ use crate::{
     bounds::check_value,
     capability::{ScopeKind, permission_scope, to_value},
     command::{CommandError, CommandErrorCode, CommandResult},
+    contract_file::Catalog,
     core::{Core, json_column},
     examples::ExampleResult,
     ledger::{DbResult, NewRecord, RecordType},
@@ -976,7 +977,7 @@ impl Core {
             Some(b) => self.latest_version(&b.app).map_err(|e| e.to_string())? + 1,
         };
         let no_example = o.no_example_reason.clone();
-        let (package, changes) = match package(o, version, base) {
+        let (package, changes) = match package(o, version, base, &self.options.contracts) {
             Ok(p) => p,
             Err(e) => return Ok(fix(e)),
         };
@@ -985,8 +986,19 @@ impl Core {
         if base.is_none() && self.latest_version(id).map_err(|e| e.to_string())? > 0 {
             problems.push(format!("应用 ID {id} 已经用过了，换一个"));
         }
-        if let Err(e) = self.check_providers(id, package.manifest.provides.keys()) {
+        let contracts = self.options.contracts.all(&package.contracts);
+        let provided = (package.manifest.provides.keys()).filter_map(|k| contracts.get(k).cloned());
+        if let Err(e) = self.check_providers(id, provided) {
             problems.push(e.message);
+        }
+        for name in package
+            .manifest
+            .needs()
+            .filter(|n| !contracts.contains_key(*n))
+        {
+            problems.push(format!(
+                "没有 {name} 的约定：现在不能新定供别的应用请求的能力，也不能请求没有约定的能力"
+            ));
         }
         problems.extend(self.unfit(&package.manifest)?);
         let checked = match self.check_steps(&package, stop, &|| self.progress.wish_examples(w.id))
@@ -1147,6 +1159,7 @@ fn package(
     o: Output,
     version: u32,
     base: Option<&Package>,
+    known: &Catalog,
 ) -> Result<(Package, Vec<ExampleChange>), Vec<String>> {
     let mut problems = vec![];
     let mut manifest = o.manifest;
@@ -1202,11 +1215,20 @@ fn package(
         merged.append(&mut examples);
         examples = merged;
     }
+    // 原来的约定沿用，新用到的只有 wishledger 定的
+    let mut contracts = base.map(|b| b.contracts.clone()).unwrap_or_default();
+    contracts.retain(|k, _| manifest.needs().any(|n| n == k));
+    for name in manifest.needs() {
+        if let (false, Some(a)) = (contracts.contains_key(name), known.get(name)) {
+            contracts.insert(name.clone(), a.file.clone());
+        }
+    }
     Ok((
         Package {
             manifest,
             sources: [("main".to_string(), o.source)].into(),
             examples,
+            contracts,
         },
         changes,
     ))

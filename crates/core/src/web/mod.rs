@@ -192,6 +192,7 @@ fn samples() -> Vec<Package> {
             manifest: serde_json::from_str(manifest).ok()?,
             sources: [("main".to_string(), source.to_string())].into(),
             examples: serde_json::from_str(examples).ok()?,
+            contracts: Default::default(),
         })
     })
     .collect()
@@ -294,6 +295,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | AgentRequest { .. }
         | EndAgent { .. }
         | AgentWorkdirs {}
+        | FindContracts { .. }
         | Types {} => Err(invalid("界面不提供这个命令")),
     }
 }

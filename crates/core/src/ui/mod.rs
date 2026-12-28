@@ -163,6 +163,7 @@ impl Reader<'_> {
             // 只读自己的数据和时间，没有能收紧的权限
             items: vec![],
             askers: vec![],
+            contract: None,
         };
         // 要询问的也不行：没有记账，也不能为画界面打扰用户
         match core.approver().check(&q).map_err(RequestError::failed)? {

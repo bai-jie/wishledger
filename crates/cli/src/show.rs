@@ -324,6 +324,16 @@ fn operation(o: &Operation) -> String {
         esc(&o.capability),
         esc(&o.summary)
     );
+    if let Some(c) = &o.contract {
+        let title = esc(c.title.as_deref().unwrap_or("（内容已删除）"));
+        let _ = match c.ours {
+            true => write!(out, "\n        约定：{title}，wishledger 定的"),
+            false => write!(out, "\n        约定：应用自己定的，它自己说是：{title}"),
+        };
+        if let Some(to) = &c.handled_by {
+            let _ = write!(out, "；交给了“{}”", esc(to));
+        }
+    }
     if let Some(b) = &o.basis {
         let _ = write!(out, "\n        依据：{}", esc(b));
     }
@@ -554,10 +564,24 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
     for a in &p.asked {
         let _ = write!(out, "\n        {}", asked(a));
     }
-    if capability::find(&p.capability).is_some() {
+    if let Some(c) = &p.contract {
+        let by = if c.ours { "wishledger" } else { "应用自己" };
+        let to = c.handled_by.as_deref().unwrap_or("现在没有应用实现它");
         let _ = write!(
             out,
-            "\n        看约定：wishledger contracts show {}",
+            "\n        约定：{by}定的，{}\n        交给：{}",
+            esc(&c.title()),
+            esc(to)
+        );
+    }
+    if p.contract.is_some() || capability::find(&p.capability).is_some() {
+        let of = match p.contract.is_some() && plain(&p.app) {
+            true => format!(" --app {}", p.app),
+            false => String::new(),
+        };
+        let _ = write!(
+            out,
+            "\n        看约定：wishledger contracts show {}{of}",
             esc(&p.capability)
         );
     }
@@ -1190,6 +1214,11 @@ pub fn response(r: &Response) -> String {
         }
         Response::Permissions(p) => review(p),
         Response::Contract(c) => permissions::contract(c),
+        Response::FoundContracts(all) => lines(
+            all,
+            |f| format!("{}  {}", esc(&f.sha256), esc(&f.file.title)),
+            "没有找到",
+        ),
         Response::Plan(p) => plan(p),
         Response::Executed(e) => executed(e),
         Response::Settings(s) => lines(

@@ -18,13 +18,23 @@ use crate::{
 
 #[derive(clap::Subcommand)]
 pub enum ContractAction {
-    /// 看一种内置能力会交出去什么、拿回来什么、哪些不记账
+    /// 看一种能力会交出去什么、拿回来什么、哪些不记账
     Show {
-        /// 能力，如 fs.read
+        /// 能力，如 fs.read、docx.text@1
         capability: String,
-        /// 对哪个应用来说：问模型记不记内容，每个应用可以不同
+        /// 对哪个应用来说：问模型记不记内容，每个应用可以不同；别的应用实现的能力，看它带的那一份
         #[arg(long)]
         app: Option<String>,
+    },
+    /// 给自己写的应用放一份约定，并写好类型声明：先找 wishledger 定的，再找装着的应用里的
+    Add {
+        /// 应用目录
+        dir: std::path::PathBuf,
+        /// 能力，如 docx.text@1
+        name: String,
+        /// 找到几份不同的时选哪一份：写校验和的开头
+        #[arg(long)]
+        pick: Option<String>,
     },
 }
 
@@ -148,8 +158,16 @@ pub fn entries(app: &str, all: &[PermissionEntry]) -> String {
                     true => String::new(),
                     false => format!("（还有 {}）", esc(&more.join("、"))),
                 };
+                // 别的应用实现的，要看这个应用带的那一份
+                let of = match first.contains('@') && plain(app) {
+                    true => format!(" --app {app}"),
+                    false => String::new(),
+                };
                 let first = esc(first);
-                let _ = writeln!(out, "      约定：wishledger contracts show {first}{more}");
+                let _ = writeln!(
+                    out,
+                    "      约定：wishledger contracts show {first}{of}{more}"
+                );
             }
         }
         before = &e.of.permission;
@@ -178,11 +196,14 @@ pub fn entries(app: &str, all: &[PermissionEntry]) -> String {
 fn fields(out: &mut String, all: &[ContractField], depth: usize) {
     for f in all {
         let optional = if f.optional { "，可以没有" } else { "" };
+        let name = match &f.title {
+            Some(t) => format!("{}（{}，", esc(t), esc(&f.name)),
+            None => format!("{}（", esc(&f.name)),
+        };
         let _ = write!(
             out,
-            "\n{}{}（{}{optional}）{}",
+            "\n{}{name}{}{optional}）{}",
             "  ".repeat(depth),
-            esc(&f.name),
             esc(&f.kind),
             esc(&f.description)
         );
@@ -194,23 +215,45 @@ fn fields(out: &mut String, all: &[ContractField], depth: usize) {
 }
 
 pub fn contract(c: &Contract) -> String {
-    let mut out = format!(
-        "{}（{}），{} 定的\n{}\n交给：{}",
-        esc(&c.title),
-        esc(&c.capability),
-        esc(&c.set_by),
-        esc(&c.description),
-        esc(&c.handled_by)
-    );
+    let mut out = format!("{}，{} 定的", esc(&c.capability), esc(&c.set_by));
+    // 应用自己定的，名字、说明都是它说的：每行带竖线，不会当成系统说的
+    let mut said = esc(&c.title);
+    if !c.description.is_empty() {
+        let _ = write!(said, "\n{}", esc(&c.description));
+    }
     for (title, all) in [("交出去", &c.request), ("拿回来", &c.reply)] {
         let none = if all.is_empty() { "没有" } else { "" };
-        let _ = write!(out, "\n{title}：{none}");
-        fields(&mut out, all, 1);
+        let _ = write!(said, "\n{title}：{none}");
+        fields(&mut said, all, 1);
     }
     for n in &c.notes {
-        let _ = write!(out, "\n说明：{}", esc(n));
+        let _ = write!(said, "\n说明：{}", esc(n));
+    }
+    match c.own {
+        true => {
+            let _ = write!(out, "\n它自己说是：{}", block(&said));
+        }
+        false => {
+            let _ = write!(out, "\n{said}");
+        }
+    }
+    let _ = write!(out, "\n交给：{}", esc(&c.handled_by));
+    for r in &c.remarks {
+        let _ = write!(out, "\n{}", esc(r));
     }
     let raw = |v: &serde_json::Value| serde_json::to_string_pretty(v).unwrap_or_default();
+    if let Some(s) = &c.sha256 {
+        let _ = write!(out, "\n校验和：{}", esc(s));
+    }
+    for e in &c.examples {
+        let _ = write!(
+            out,
+            "\n例子“{}”\n  请求：{}\n  回复：{}",
+            esc(&e.name),
+            block(&clip(&raw(&e.request))),
+            block(&clip(&raw(&e.reply)))
+        );
+    }
     let _ = write!(
         out,
         "\n原始格式（JSON Schema）\n  请求：{}\n  回复：{}",
@@ -218,4 +261,12 @@ pub fn contract(c: &Contract) -> String {
         block(&raw(&c.reply_schema))
     );
     clean(&out)
+}
+
+/// 例子可能带着整个文件，只看开头。
+fn clip(s: &str) -> String {
+    match s.char_indices().nth(2000) {
+        Some((i, _)) => format!("{}\n……（后面还有 {} 字节）", &s[..i], s.len() - i),
+        None => s.into(),
+    }
 }

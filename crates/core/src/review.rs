@@ -14,6 +14,7 @@ use crate::{
     approver::{domain_matches, list_rules, moved_text},
     builtin::fs::resolve_scope,
     capability,
+    contract::changes as contract_changes,
     core::{Core, LoadedApp},
     manifest::{
         Config, IfMissed, ItemNow, Package, PermissionSpec, SECRET, Scope, ScopeItem, Trigger,
@@ -133,12 +134,31 @@ pub(crate) fn about(key: &str) -> &'static str {
     }
 }
 
-fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<String>, Vec<String>) {
+/// 一项权限能做什么；请求别的应用的，写约定说它是什么、谁定的、交给谁。
+pub(crate) fn said_about(a: &LoadedApp, others: &[&LoadedApp], key: &str) -> String {
+    let Some(c) = a.contracts.get(key) else {
+        return about(key).into();
+    };
+    let by = others.iter().find(|o| o.implements(&c.sha256).is_some());
+    let name = by.map_or(&a.manifest.name, |b| &b.manifest.name);
+    let to = match by {
+        Some(b) => format!("交给“{}”，{}", b.manifest.name, b.powers()),
+        None => "现在没有应用实现".into(),
+    };
+    format!("{}；{}，{to}", c.title(), c.by(name))
+}
+
+fn lines(
+    a: &LoadedApp,
+    others: &[&LoadedApp],
+    home: &Path,
+    secrets: &Secrets,
+) -> (Vec<String>, Vec<String>, Vec<String>) {
     let permissions = a
         .permissions
         .iter()
         .map(|(k, s)| {
-            let what = about(k);
+            let what = said_about(a, others, k);
             // 用途也列出来：看得出为什么要用模型
             let uses: Vec<_> = a.manifest.llm_uses.values().map(|u| &*u.title).collect();
             match k == capability::LLM {
@@ -147,11 +167,15 @@ fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<Str
             }
         })
         .collect();
-    let provides = a
-        .manifest
-        .provides
-        .iter()
-        .map(|(k, p)| format!("{k}：{}", p.description))
+    let provides = (a.manifest.provides.keys())
+        .filter_map(|k| a.contracts.get(k))
+        .map(|c| {
+            let by = match c.ours {
+                true => "wishledger 定的",
+                false => "它自己定的",
+            };
+            format!("{}：{}（{by}）", c.file.id, c.file.title)
+        })
         .collect();
     let mut triggers: Vec<_> = a.manifest.triggers.iter().map(trigger_text).collect();
     triggers.extend(a.manifest.ui.iter().map(|_| HAS_UI.into()));
@@ -187,6 +211,7 @@ fn digest(a: &LoadedApp, risks: &[String]) -> String {
         "permissions": a.permissions,
         "triggers": a.manifest.triggers,
         "provides": a.manifest.provides,
+        "contracts": (a.contracts.iter()).map(|(k, c)| (k, &c.sha256)).collect::<BTreeMap<_, _>>(),
         "risks": risks,
     });
     if !a.manifest.llm_uses.is_empty() {
@@ -228,9 +253,9 @@ fn moves_files(a: &LoadedApp) -> bool {
 
 /// a 能请求 b 实现的能力。
 fn requests(a: &LoadedApp, b: &LoadedApp) -> bool {
-    a.permissions
-        .keys()
-        .any(|k| b.manifest.provides.contains_key(k))
+    (a.permissions.keys())
+        .filter_map(|k| a.contracts.get(k))
+        .any(|c| b.implements(&c.sha256).is_some())
 }
 
 /// a 能让 b 运行，并决定交给它什么内容：请求 b，或发出 b 订阅的事件。
@@ -471,14 +496,29 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
             out.push(Risk::with(line, how, pairs));
         }
     }
-    for k in app.permissions.keys().filter(|k| *k != SECRET) {
-        let known = capability::permission_scope(k).is_some()
-            || others.iter().any(|o| o.manifest.provides.contains_key(k));
-        if !known {
+    for (k, c) in &app.contracts {
+        if c.clash {
             out.push(Risk::new(format!(
-                "{k} 现在没有应用实现；以后由谁实现，数据就会交给谁"
+                "它用的 {k} 不是 wishledger 定的那份，只是同名"
             )));
         }
+        let known = others.iter().any(|o| o.implements(&c.sha256).is_some());
+        if known || !app.permissions.contains_key(k) {
+            continue;
+        }
+        let mut other: Vec<_> = (others.iter())
+            .filter(|o| o.manifest.provides.contains_key(k))
+            .map(|o| format!("“{}”", o.manifest.name))
+            .collect();
+        other.sort();
+        other.dedup();
+        let other = match other.is_empty() {
+            true => String::new(),
+            false => format!("（{}实现的是另一份同名的，不能用）", other.join("、")),
+        };
+        out.push(Risk::new(format!(
+            "{k} 现在没有应用实现{other}；以后由谁实现，数据就会交给谁"
+        )));
     }
     let real_home = home.canonicalize().unwrap_or(home.into());
     for (k, s) in &app.permissions {
@@ -540,6 +580,7 @@ impl Core {
             manifest: new.manifest.clone(),
             config,
             code: String::new(),
+            contracts: self.options.contracts.all(&new.contracts),
         };
         let others = self.other_apps(app);
         let others: Vec<&LoadedApp> = others.iter().map(|a| &**a).collect();
@@ -570,9 +611,14 @@ impl Core {
             let new_use = (new.manifest.llm_uses.iter()).any(|(k, u)| uses.get(k) != Some(u));
             let home = self.home();
             a.permissions.retain(|k, s| {
-                (k == capability::LLM && new_use) || more(s, old.permissions.get(k), home)
+                (k == capability::LLM && new_use)
+                    || more(s, old.permissions.get(k), home)
+                    || old.contracts.get(k) != a.contracts.get(k)
             });
-            (a.manifest.provides).retain(|k, _| !old.manifest.provides.contains_key(k));
+            // 约定换了内容，就是另一种能力
+            let same = |k: &String| old.contracts.get(k) == a.contracts.get(k);
+            (a.manifest.provides)
+                .retain(|k, _| !(old.manifest.provides.contains_key(k) && same(k)));
             (a.manifest.llm_uses).retain(|k, u| uses.get(k) != Some(u));
         }
         // 以前收紧过的换了写法，就变回“允许”了
@@ -588,7 +634,7 @@ impl Core {
             .map(|(of, c)| lost(&of, c))
             .collect();
         let secrets = self.secret_specs().map_err(db)?;
-        let (mut out, _, provides) = lines(&a, self.home(), &secrets);
+        let (mut out, _, provides) = lines(&a, &others, self.home(), &secrets);
         out.extend(later);
         out.extend(provides.into_iter().map(|p| format!("供别的应用请求 {p}")));
         out.extend(ways.into_iter().map(|r| r.text));
@@ -629,6 +675,7 @@ impl Core {
             .manifest
             .effective_permissions(&config.settings, true)?;
         let a = LoadedApp {
+            contracts: self.options.contracts.all(&package.contracts),
             manifest: package.manifest,
             config: config.clone(),
             permissions,
@@ -667,10 +714,10 @@ impl Core {
         };
         let (closed, left) = look.closed(&all_risks);
         let (entries, unmatched) = (look.entries(), look.unmatched());
-        let (permissions, triggers, provides) = lines(&a, self.home(), &secrets);
+        let (permissions, triggers, provides) = lines(&a, &others, self.home(), &secrets);
         let mut changes = vec![];
         if let Some(old) = &active {
-            let (p, t, v) = lines(old, self.home(), &secrets);
+            let (p, t, v) = lines(old, &others, self.home(), &secrets);
             for (new, old) in [(&permissions, &p), (&triggers, &t), (&provides, &v)] {
                 changes.extend(
                     new.iter()
@@ -683,9 +730,7 @@ impl Core {
                         .map(|l| format!("去掉 {l}")),
                 );
             }
-            if changes.is_empty() && !same && unmatched.is_empty() {
-                changes.push("实现的能力的请求或回复格式有变化".into());
-            }
+            changes.extend(contract_changes(&old.contracts, &a.contracts));
         }
         let review = PermissionReview {
             items: entries,

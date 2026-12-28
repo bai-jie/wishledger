@@ -2,6 +2,7 @@
 
 mod agent;
 mod contents;
+mod contracts;
 mod desktop;
 mod explain;
 mod fix;
@@ -100,7 +101,7 @@ enum Sub {
         #[arg(long, conflicts_with_all = ["confirm", "set"])]
         active: bool,
     },
-    /// 看约定：一种能力会交出去什么、拿回来什么、哪些不记账
+    /// 约定：看一种能力会交出去什么、拿回来什么、哪些不记账；给自己写的应用放一份
     Contracts {
         #[command(subcommand)]
         action: permissions::ContractAction,
@@ -679,6 +680,17 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Contracts {
             action: permissions::ContractAction::Show { capability, app },
         } => Command::Contract { capability, app },
+        Sub::Contracts {
+            action: permissions::ContractAction::Add { dir, name, pick },
+        } => {
+            let add = contracts::Add {
+                dir: &dir,
+                name: &name,
+                pick: pick.as_deref(),
+            };
+            println!("{}", add.run(&c)?);
+            return Ok(());
+        }
         Sub::Permissions { app, set, yes, .. } if !set.is_empty() => {
             match permissions::set(&c, app, &set[0], &set[1], yes, args.json)? {
                 Some(c) => c,

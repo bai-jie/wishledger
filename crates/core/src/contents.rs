@@ -1163,6 +1163,10 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
             "/preview",
             "/undo_of",
             "/input_recorded",
+            "/contract/sha256",
+            "/contract/ours",
+            "/provider/id",
+            "/provider/name",
         ],
     ),
     (

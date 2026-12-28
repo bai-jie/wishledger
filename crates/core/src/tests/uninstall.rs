@@ -665,7 +665,7 @@ fn apps_that_need_it_are_named_and_get_an_error() {
     assert_eq!(
         needs,
         [
-            ("aa", "bb.echo".to_string(), String::new()),
+            ("aa", "bb.echo@1".to_string(), String::new()),
             ("cc", String::new(), "bb.done".to_string())
         ]
     );

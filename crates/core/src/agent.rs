@@ -222,6 +222,7 @@ fn app(workdir: &str) -> LoadedApp {
         },
         permissions,
         code: String::new(),
+        contracts: Default::default(),
     }
 }
 

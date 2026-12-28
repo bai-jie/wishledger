@@ -19,10 +19,12 @@ use crate::{
     agent::Sessions,
     asking::Approvals,
     builtin::{self, BuiltinActor, net::NetPolicy},
+    capability,
+    contract_file::{Agreed, Catalog, Contracts},
     helper::Helper,
     ledger::{DbResult, NewRecord, RecordType, Store, append},
     locks::ActorLocks,
-    manifest::{Config, Manifest, Package, Permissions, Provided},
+    manifest::{Config, Manifest, Package, Permissions},
     news::SYSTEM,
     os_sandbox,
     types::RequestResult,
@@ -189,6 +191,8 @@ pub struct SystemOptions {
     pub helper: Option<Helper>,
     /// 检查应用时做类型检查（约 3 秒）。只有测试会关掉
     pub check_types: bool,
+    /// wishledger 定的约定
+    pub contracts: Arc<Catalog>,
 }
 
 impl SystemOptions {
@@ -203,6 +207,7 @@ impl SystemOptions {
             can_answer: false,
             helper: None,
             check_types: true,
+            contracts: Catalog::bundled().clone(),
         }
     }
 }
@@ -215,11 +220,42 @@ pub struct LoadedApp {
     pub permissions: Permissions,
     /// 去掉类型后的代码
     pub code: String,
+    /// 清单里写的、不是内置能力的那些的约定
+    pub contracts: Contracts,
 }
 
 impl LoadedApp {
     pub fn id(&self) -> &str {
         &self.manifest.id
+    }
+    /// 实现的是不是这份约定，不看名字。
+    pub fn implements(&self, sha256: &str) -> Option<&Arc<Agreed>> {
+        (self.manifest.provides.keys())
+            .filter_map(|k| self.contracts.get(k))
+            .find(|a| a.sha256 == sha256)
+    }
+    /// 它有什么权限，一句话。
+    pub fn powers(&self) -> String {
+        let mut all: Vec<_> = (self.permissions.keys())
+            .map(|k| self.permission_title(k))
+            .collect();
+        all.dedup();
+        match all.is_empty() {
+            true => "没有任何权限".into(),
+            false => format!("它的权限有 {}", all.join("、")),
+        }
+    }
+    /// 实现的能力的约定。
+    pub fn provided(&self) -> Vec<Arc<Agreed>> {
+        let all = self.manifest.provides.keys();
+        all.filter_map(|k| self.contracts.get(k)).cloned().collect()
+    }
+    /// 一项权限给用户看的短名字。
+    pub fn permission_title(&self, key: &str) -> String {
+        match self.contracts.get(key) {
+            Some(c) => c.title(),
+            None => capability::permission_title(key).into(),
+        }
     }
     /// 第一版一个应用只有一个 actor。
     pub fn actor_id(&self) -> String {
@@ -549,6 +585,7 @@ impl Core {
             .effective_permissions(&config.settings, lenient)?;
         Ok(Arc::new(LoadedApp {
             permissions,
+            contracts: self.options.contracts.all(&package.contracts),
             manifest: package.manifest,
             config: config.clone(),
             code,
@@ -577,12 +614,10 @@ impl Core {
             .collect())
     }
 
-    /// 哪个启用中的应用实现了这种能力。
-    pub fn provider(&self, capability: &str) -> DbResult<Option<(Arc<LoadedApp>, Provided)>> {
-        Ok(self.enabled_apps()?.into_iter().find_map(|a| {
-            let p = a.manifest.provides.get(capability)?.clone();
-            Some((a, p))
-        }))
+    /// 哪个启用中的应用实现了这份约定。
+    pub fn provider(&self, sha256: &str) -> DbResult<Option<Arc<LoadedApp>>> {
+        let all = self.enabled_apps()?;
+        Ok(all.into_iter().find(|a| a.implements(sha256).is_some()))
     }
 
     /// 被停用、暂停过几次。

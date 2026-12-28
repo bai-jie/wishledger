@@ -18,7 +18,7 @@ use crate::{
     asking::PendingApproval,
     broker::PlanItem,
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
-    contract::Contract,
+    contract::{Contract, FoundContract},
     examples::ExampleResult,
     explain::{ExplainAsk, ExplainInfo, Explanation},
     failure::Failure,
@@ -67,12 +67,16 @@ pub enum Command {
         #[serde(default)]
         seen: Option<String>,
     },
-    /// 看内置能力的约定：交出去什么、拿回来什么、哪些不记账
+    /// 看约定：交出去什么、拿回来什么、哪些不记账
     Contract {
         capability: String,
-        /// 对哪个应用来说：问模型记不记内容，每个应用可以不同
+        /// 对哪个应用来说：问模型记不记内容，每个应用可以不同；别的应用实现的能力，看它带的那一份
         #[serde(default)]
         app: Option<String>,
+    },
+    /// 按名字找约定的全文：wishledger 定的，和装着的应用带着的
+    FindContracts {
+        name: String,
     },
     /// 确认看过的权限
     ConfirmPermissions {
@@ -751,6 +755,7 @@ pub enum Response {
     Installed(InstallResult),
     Permissions(PermissionReview),
     Contract(Box<Contract>),
+    FoundContracts(Vec<FoundContract>),
     Plan(Plan),
     Executed(ExecutionResult),
     Settings(Vec<SettingInfo>),

@@ -19,8 +19,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     approver::{
-        ASK_LLM, ASK_USER, Answer, Approver, Asked, AskedBy, Basis, DecideRequest, Decision, ToAsk,
-        Verdict,
+        ASK_LLM, ASK_USER, Answer, Approver, Asked, AskedBy, Basis, DecideRequest, Decision,
+        RequestedContract, ToAsk, Verdict,
     },
     broker::Asker,
     builtin::cmd::DEFAULT_SECONDS,
@@ -43,6 +43,9 @@ pub struct PendingApproval {
     pub run_id: i64,
     pub app: String,
     pub capability: String,
+    /// 别的应用实现的能力：约定说的，和交给谁
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract: Option<RequestedContract>,
     pub args: Value,
     pub summary: String,
     /// 细节，如文件改动
@@ -167,12 +170,15 @@ pub struct Approvals {
 
 /// 请求碰到的那几条权限，给用户看：移动文件（~/Downloads）。
 fn about(q: &DecideRequest, touched: &[&ItemNow]) -> String {
-    let title = capability::permission_title(capability::permission_of(&q.capability));
+    let title = match &q.contract {
+        Some(c) => c.title(),
+        None => capability::permission_title(capability::permission_of(&q.capability)).into(),
+    };
     let shown: Vec<_> = (touched.iter())
         .filter_map(|i| i.shown.as_deref())
         .collect();
     match shown.is_empty() {
-        true => title.into(),
+        true => title,
         false => format!("{title}（{}）", shown.join("、")),
     }
 }
@@ -182,6 +188,7 @@ fn digest(p: &PendingApproval) -> String {
         p.id,
         p.app,
         p.capability,
+        p.contract,
         p.args,
         p.summary,
         p.detail,
@@ -360,6 +367,7 @@ impl Core {
             run_id: a.run_id,
             app: q.app_id.clone(),
             capability: q.capability.clone(),
+            contract: q.contract.clone(),
             args: q.args.clone(),
             summary: q.preview.summary.clone(),
             detail: q.preview.detail.clone(),

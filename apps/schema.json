@@ -1308,27 +1308,16 @@
           "additionalProperties": false,
           "properties": {
             "actor": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            },
-            "request": {
-              "description": "请求参数的 JSON Schema"
-            },
-            "reply": {
-              "description": "回复的 JSON Schema"
+              "type": "string",
+              "description": "由哪个 actor 处理"
             }
           },
           "required": [
-            "actor",
-            "description",
-            "request",
-            "reply"
+            "actor"
           ],
-          "description": "应用实现的一种能力。"
+          "description": "应用实现的一种能力。格式和说明在应用包的约定里。"
         },
-        "description": "实现的能力"
+        "description": "实现的能力，如 `docx.text@1`；包里要有它的约定"
       }
     },
     "required": [
@@ -1905,27 +1894,16 @@
                       "additionalProperties": false,
                       "properties": {
                         "actor": {
-                          "type": "string"
-                        },
-                        "description": {
-                          "type": "string"
-                        },
-                        "request": {
-                          "description": "请求参数的 JSON Schema"
-                        },
-                        "reply": {
-                          "description": "回复的 JSON Schema"
+                          "type": "string",
+                          "description": "由哪个 actor 处理"
                         }
                       },
                       "required": [
-                        "actor",
-                        "description",
-                        "request",
-                        "reply"
+                        "actor"
                       ],
-                      "description": "应用实现的一种能力。"
+                      "description": "应用实现的一种能力。格式和说明在应用包的约定里。"
                     },
-                    "description": "实现的能力"
+                    "description": "实现的能力，如 `docx.text@1`；包里要有它的约定"
                   }
                 },
                 "required": [
@@ -2245,6 +2223,68 @@
                   ]
                 },
                 "default": []
+              },
+              "contracts": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "名字，如 `docx.text@1`；改了格式就换号"
+                    },
+                    "title": {
+                      "type": "string",
+                      "description": "短名字，如“把 Word 变成文字”"
+                    },
+                    "notes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "给人看的说明，写格式里看不出的规定"
+                    },
+                    "request": {
+                      "description": "请求参数的 JSON Schema，每个字段都要有 title 和 description"
+                    },
+                    "reply": {
+                      "description": "回复的 JSON Schema，每个字段都要有 title 和 description"
+                    },
+                    "examples": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "request": true,
+                          "reply": true
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "name",
+                          "request",
+                          "reply"
+                        ]
+                      },
+                      "description": "安装实现它的应用时照着跑，回复要完全一样"
+                    },
+                    "any_answer": {
+                      "type": "boolean",
+                      "description": "没有唯一答案的能力（如看图识字）：例子的回复只核对格式"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "request",
+                    "reply"
+                  ],
+                  "description": "约定文件。"
+                },
+                "description": "清单里写的、不是内置能力的那些的约定：名字 → 全文"
               }
             },
             "required": [
@@ -2522,27 +2562,16 @@
                       "additionalProperties": false,
                       "properties": {
                         "actor": {
-                          "type": "string"
-                        },
-                        "description": {
-                          "type": "string"
-                        },
-                        "request": {
-                          "description": "请求参数的 JSON Schema"
-                        },
-                        "reply": {
-                          "description": "回复的 JSON Schema"
+                          "type": "string",
+                          "description": "由哪个 actor 处理"
                         }
                       },
                       "required": [
-                        "actor",
-                        "description",
-                        "request",
-                        "reply"
+                        "actor"
                       ],
-                      "description": "应用实现的一种能力。"
+                      "description": "应用实现的一种能力。格式和说明在应用包的约定里。"
                     },
-                    "description": "实现的能力"
+                    "description": "实现的能力，如 `docx.text@1`；包里要有它的约定"
                   }
                 },
                 "required": [
@@ -2862,6 +2891,68 @@
                   ]
                 },
                 "default": []
+              },
+              "contracts": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "名字，如 `docx.text@1`；改了格式就换号"
+                    },
+                    "title": {
+                      "type": "string",
+                      "description": "短名字，如“把 Word 变成文字”"
+                    },
+                    "notes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "给人看的说明，写格式里看不出的规定"
+                    },
+                    "request": {
+                      "description": "请求参数的 JSON Schema，每个字段都要有 title 和 description"
+                    },
+                    "reply": {
+                      "description": "回复的 JSON Schema，每个字段都要有 title 和 description"
+                    },
+                    "examples": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "request": true,
+                          "reply": true
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "name",
+                          "request",
+                          "reply"
+                        ]
+                      },
+                      "description": "安装实现它的应用时照着跑，回复要完全一样"
+                    },
+                    "any_answer": {
+                      "type": "boolean",
+                      "description": "没有唯一答案的能力（如看图识字）：例子的回复只核对格式"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "request",
+                    "reply"
+                  ],
+                  "description": "约定文件。"
+                },
+                "description": "清单里写的、不是内置能力的那些的约定：名字 → 全文"
               }
             },
             "required": [
@@ -3001,7 +3092,7 @@
               "string",
               "null"
             ],
-            "description": "对哪个应用来说：问模型记不记内容，每个应用可以不同",
+            "description": "对哪个应用来说：问模型记不记内容，每个应用可以不同；别的应用实现的能力，看它带的那一份",
             "default": null
           }
         },
@@ -3009,7 +3100,25 @@
           "command",
           "capability"
         ],
-        "description": "看内置能力的约定：交出去什么、拿回来什么、哪些不记账"
+        "description": "看约定：交出去什么、拿回来什么、哪些不记账"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "find_contracts"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "name"
+        ],
+        "description": "按名字找约定的全文：wishledger 定的，和装着的应用带着的"
       },
       {
         "type": "object",
@@ -5676,7 +5785,7 @@
                           ]
                         },
                         "contracts": {
-                          "description": "它能请求哪些内置能力，约定用 `Contract` 看",
+                          "description": "它能请求哪些能力，约定用 `Contract` 看",
                           "type": "array",
                           "items": {
                             "type": "string"
@@ -6008,7 +6117,7 @@
                       ]
                     },
                     "contracts": {
-                      "description": "它能请求哪些内置能力，约定用 `Contract` 看",
+                      "description": "它能请求哪些能力，约定用 `Contract` 看",
                       "type": "array",
                       "items": {
                         "type": "string"
@@ -6150,6 +6259,10 @@
                 "description": "谁定的",
                 "type": "string"
               },
+              "own": {
+                "description": "是应用自己定的：名字、说明等都是它自己说的，不能当成系统说的",
+                "type": "boolean"
+              },
               "handled_by": {
                 "description": "请求交给谁",
                 "type": "string"
@@ -6162,6 +6275,13 @@
                   "properties": {
                     "name": {
                       "type": "string"
+                    },
+                    "title": {
+                      "description": "短名字",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "description": {
                       "type": "string"
@@ -6205,6 +6325,13 @@
                     "name": {
                       "type": "string"
                     },
+                    "title": {
+                      "description": "短名字",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "description": {
                       "type": "string"
                     },
@@ -6239,10 +6366,44 @@
                 }
               },
               "notes": {
+                "description": "约定里写的说明",
                 "type": "array",
                 "items": {
                   "type": "string"
                 }
+              },
+              "remarks": {
+                "description": "系统说的：结果核对过没有、哪些没有写明",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "examples": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "request": true,
+                    "reply": true
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "request",
+                    "reply"
+                  ]
+                }
+              },
+              "sha256": {
+                "description": "约定的校验和；内置能力没有",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "request_schema": {
                 "description": "原始格式（JSON Schema）"
@@ -6261,6 +6422,112 @@
               "request_schema",
               "reply_schema"
             ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "found_contracts"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "description": "找到的一份约定。",
+              "type": "object",
+              "properties": {
+                "sha256": {
+                  "type": "string"
+                },
+                "ours": {
+                  "description": "是 wishledger 定的",
+                  "type": "boolean"
+                },
+                "implemented_by": {
+                  "description": "实现它的应用",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "used_by": {
+                  "description": "要请求它的应用",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "file": {
+                  "description": "约定文件。",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "description": "名字，如 `docx.text@1`；改了格式就换号",
+                      "type": "string"
+                    },
+                    "title": {
+                      "description": "短名字，如“把 Word 变成文字”",
+                      "type": "string"
+                    },
+                    "notes": {
+                      "description": "给人看的说明，写格式里看不出的规定",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "request": {
+                      "description": "请求参数的 JSON Schema，每个字段都要有 title 和 description"
+                    },
+                    "reply": {
+                      "description": "回复的 JSON Schema，每个字段都要有 title 和 description"
+                    },
+                    "examples": {
+                      "description": "安装实现它的应用时照着跑，回复要完全一样",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "request": true,
+                          "reply": true
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "name",
+                          "request",
+                          "reply"
+                        ]
+                      }
+                    },
+                    "any_answer": {
+                      "description": "没有唯一答案的能力（如看图识字）：例子的回复只核对格式",
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "title",
+                    "request",
+                    "reply"
+                  ]
+                }
+              },
+              "required": [
+                "sha256",
+                "ours",
+                "file"
+              ]
+            }
           }
         },
         "required": [
@@ -7711,6 +7978,40 @@
                     "capability": {
                       "type": "string"
                     },
+                    "contract": {
+                      "description": "请求的是别的应用实现的能力时，按请求那时的约定：它是什么、谁定的、交给了谁。",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "title": {
+                          "description": "内容删除后没有",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "ours": {
+                          "description": "是 wishledger 定的；否则是应用自己定的，`title` 是它自己说的",
+                          "type": "boolean"
+                        },
+                        "sha256": {
+                          "type": "string"
+                        },
+                        "handled_by": {
+                          "description": "交给了哪个应用；那时没有应用实现它就没有",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "ours",
+                        "sha256"
+                      ]
+                    },
                     "args": true,
                     "reason": {
                       "description": "请求方说的原因，仅供参考",
@@ -8943,6 +9244,40 @@
                     "capability": {
                       "type": "string"
                     },
+                    "contract": {
+                      "description": "请求的是别的应用实现的能力时，按请求那时的约定：它是什么、谁定的、交给了谁。",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "title": {
+                          "description": "内容删除后没有",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "ours": {
+                          "description": "是 wishledger 定的；否则是应用自己定的，`title` 是它自己说的",
+                          "type": "boolean"
+                        },
+                        "sha256": {
+                          "type": "string"
+                        },
+                        "handled_by": {
+                          "description": "交给了哪个应用；那时没有应用实现它就没有",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "ours",
+                        "sha256"
+                      ]
+                    },
                     "args": true,
                     "reason": {
                       "description": "请求方说的原因，仅供参考",
@@ -9297,6 +9632,40 @@
                 },
                 "capability": {
                   "type": "string"
+                },
+                "contract": {
+                  "description": "别的应用实现的能力：约定说的，和交给谁",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "title": {
+                      "description": "内容删除后没有",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "ours": {
+                      "description": "是 wishledger 定的；否则是应用自己定的，`title` 是它自己说的",
+                      "type": "boolean"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "handled_by": {
+                      "description": "交给了哪个应用；那时没有应用实现它就没有",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ours",
+                    "sha256"
+                  ]
                 },
                 "args": true,
                 "summary": {
@@ -15429,31 +15798,20 @@
                     }
                   },
                   "provides": {
-                    "description": "实现的能力",
+                    "description": "实现的能力，如 `docx.text@1`；包里要有它的约定",
                     "type": "object",
                     "additionalProperties": {
-                      "description": "应用实现的一种能力。",
+                      "description": "应用实现的一种能力。格式和说明在应用包的约定里。",
                       "type": "object",
                       "properties": {
                         "actor": {
+                          "description": "由哪个 actor 处理",
                           "type": "string"
-                        },
-                        "description": {
-                          "type": "string"
-                        },
-                        "request": {
-                          "description": "请求参数的 JSON Schema"
-                        },
-                        "reply": {
-                          "description": "回复的 JSON Schema"
                         }
                       },
                       "additionalProperties": false,
                       "required": [
-                        "actor",
-                        "description",
-                        "request",
-                        "reply"
+                        "actor"
                       ]
                     }
                   }
@@ -15775,6 +16133,68 @@
                   ]
                 },
                 "default": []
+              },
+              "contracts": {
+                "description": "清单里写的、不是内置能力的那些的约定：名字 → 全文",
+                "type": "object",
+                "additionalProperties": {
+                  "description": "约定文件。",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "description": "名字，如 `docx.text@1`；改了格式就换号",
+                      "type": "string"
+                    },
+                    "title": {
+                      "description": "短名字，如“把 Word 变成文字”",
+                      "type": "string"
+                    },
+                    "notes": {
+                      "description": "给人看的说明，写格式里看不出的规定",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "request": {
+                      "description": "请求参数的 JSON Schema，每个字段都要有 title 和 description"
+                    },
+                    "reply": {
+                      "description": "回复的 JSON Schema，每个字段都要有 title 和 description"
+                    },
+                    "examples": {
+                      "description": "安装实现它的应用时照着跑，回复要完全一样",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "request": true,
+                          "reply": true
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "name",
+                          "request",
+                          "reply"
+                        ]
+                      }
+                    },
+                    "any_answer": {
+                      "description": "没有唯一答案的能力（如看图识字）：例子的回复只核对格式",
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "title",
+                    "request",
+                    "reply"
+                  ]
+                }
               }
             },
             "additionalProperties": false,
@@ -17106,31 +17526,20 @@
                       }
                     },
                     "provides": {
-                      "description": "实现的能力",
+                      "description": "实现的能力，如 `docx.text@1`；包里要有它的约定",
                       "type": "object",
                       "additionalProperties": {
-                        "description": "应用实现的一种能力。",
+                        "description": "应用实现的一种能力。格式和说明在应用包的约定里。",
                         "type": "object",
                         "properties": {
                           "actor": {
+                            "description": "由哪个 actor 处理",
                             "type": "string"
-                          },
-                          "description": {
-                            "type": "string"
-                          },
-                          "request": {
-                            "description": "请求参数的 JSON Schema"
-                          },
-                          "reply": {
-                            "description": "回复的 JSON Schema"
                           }
                         },
                         "additionalProperties": false,
                         "required": [
-                          "actor",
-                          "description",
-                          "request",
-                          "reply"
+                          "actor"
                         ]
                       }
                     }
@@ -17905,6 +18314,13 @@
         "properties": {
           "name": {
             "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "短名字"
           },
           "description": {
             "type": "string"

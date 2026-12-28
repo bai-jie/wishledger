@@ -204,6 +204,8 @@ function operation(o, e, undo, erase) {
   return h("li", {},
     h("div", { class: "operation-head" }, status(state), h("strong", {}, capability(o.capability)),
       o.app_id !== e.app_id && u(o.app_id, "id")),
+    o.contract && h("p", { class: "hint" }, o.contract.ours ? "wishledger 定的约定：" : "应用自己定的约定，它自己说是：",
+      u(o.contract.title ?? "（内容已删除）"), o.contract.handled_by && ["，交给了 ", u(o.contract.handled_by)]),
     command ? block(command, { max: 40 }) : h("p", { class: "operation-summary" }, exact(o.summary)),
     o.error && h("div", { class: "error-text" }, inlineOrBlock(o.error)),
     h("dl", { class: "facts" },

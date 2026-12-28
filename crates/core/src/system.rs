@@ -25,6 +25,7 @@ use crate::{
     capability::{self, FsRestoreReply, ManualEvent, to_value},
     checker, codegen,
     command::*,
+    contract_file::Agreed,
     core::{
         AppRow, Core, LoadedApp, Pending, SystemOptions, find_app, json_column, package_hash,
         update_app,
@@ -270,6 +271,7 @@ impl System {
                 c.set_permission(&app, &of, choice, seen.as_deref())?;
                 Response::Permissions(c.permissions(&app)?.0)
             }
+            Command::FindContracts { name } => Response::FoundContracts(c.find_contracts(&name)?),
             Command::Contract { capability, app } => {
                 Response::Contract(Box::new(c.contract(&capability, app.as_deref())?))
             }
@@ -732,8 +734,7 @@ impl Core {
             code.insert(name.clone(), js);
         }
         let types = match self.options.check_types {
-            true => checker::check(helper, &p.manifest, &p.sources[&actors[0]], stop)
-                .map_err(invalid)?,
+            true => checker::check(helper, p, &p.sources[&actors[0]], stop).map_err(invalid)?,
             false => Default::default(),
         };
         let code = code.remove(&actors[0]).unwrap_or_default();
@@ -788,7 +789,9 @@ impl Core {
             return Err(not_ready(format!("正在卸载应用 {id}，等它卸载完再装")));
         }
         // 每种能力同一时间只由一个应用实现
-        self.check_providers(&id, m.provides.keys())?;
+        let contracts = self.options.contracts.all(&p.contracts);
+        let provided = m.provides.keys().filter_map(|k| contracts.get(k).cloned());
+        self.check_providers(&id, provided)?;
         match self.package(&id, m.version)? {
             Some((old, _)) if old == p => {}
             Some(_) => {
@@ -865,23 +868,21 @@ impl Core {
         Ok(out)
     }
 
-    pub(crate) fn check_providers<'a>(
+    /// 还不能选用由谁实现，所以同一份约定只能由一个应用实现。
+    pub(crate) fn check_providers(
         &self,
         app: &str,
-        provides: impl Iterator<Item = &'a String>,
+        provided: impl IntoIterator<Item = Arc<Agreed>>,
     ) -> CommandResult<()> {
-        let provides: Vec<_> = provides.collect();
+        let provided: Vec<_> = provided.into_iter().collect();
         for a in self.apps()?.iter().filter(|a| a.app != app) {
             let Some(o) = a.active.as_ref().and_then(|c| self.load(&a.app, c).ok()) else {
                 continue;
             };
-            if let Some(c) = provides
-                .iter()
-                .find(|c| o.manifest.provides.contains_key(**c))
-            {
+            if let Some(c) = provided.iter().find(|c| o.implements(&c.sha256).is_some()) {
                 return Err(invalid(format!(
-                    "能力 {c} 已由应用 {} 实现",
-                    o.manifest.name
+                    "能力 {} 已由应用 {} 实现",
+                    c.file.id, o.manifest.name
                 )));
             }
         }
@@ -1048,7 +1049,7 @@ impl Core {
             return Err(together());
         }
         let (loaded, enables) = self.ready(app)?;
-        self.check_providers(app, loaded.manifest.provides.keys())?;
+        self.check_providers(app, loaded.provided())?;
         if let Some(r) = self.wrote_too_much(app)? {
             return Err(not_ready(r));
         }
@@ -1185,7 +1186,7 @@ impl Core {
         if !enables && !self.is_enabled(&plan.app) {
             return Err(not_ready("应用已停用，请先启用"));
         }
-        self.check_providers(&plan.app, loaded.manifest.provides.keys())?;
+        self.check_providers(&plan.app, loaded.provided())?;
         let chain = self.new_chain();
         let Ok(_guard) = self.locks.acquire(&loaded.actor_id(), chain) else {
             return Err(not_ready("应用正忙"));
@@ -1528,7 +1529,7 @@ impl Core {
             return Ok(());
         }
         let loaded = self.load(app, config).map_err(invalid)?;
-        self.check_providers(app, loaded.manifest.provides.keys())?;
+        self.check_providers(app, loaded.provided())?;
         self.update_app(app, |tx, a| {
             a.enabled = true;
             a.paused = None;

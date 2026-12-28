@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::{
     approver::{Outcome, RuleSpec},
     command::*,
+    contract_file::ContractFile,
     core::{Limits, Notification, SystemOptions},
     ledger::{Record, RecordType},
     manifest::{Example, Package},
@@ -29,6 +30,8 @@ use crate::{
 
 /// 记录发给模型的内容、内容保留多久、删除内容。
 mod contents;
+/// 能力的约定。
+mod contracts;
 /// 删除内容之后，哪里都找不到原文。
 mod erasure;
 /// 解释应用。
@@ -287,11 +290,109 @@ fn package(id: &str, version: u32, manifest: Value, source: &str) -> Package {
     m.as_object_mut()
         .unwrap()
         .extend(manifest.as_object().unwrap().clone());
+    let (contracts, source) = contracts_of(&mut m, source);
     Package {
         manifest: serde_json::from_value(m).unwrap(),
-        sources: BTreeMap::from([("main".into(), source.into())]),
+        sources: BTreeMap::from([("main".into(), source)]),
         examples: vec![],
+        contracts,
     }
+}
+
+thread_local! {
+    /// 这个测试里定过的约定：请求方的包里要带同一份
+    static AGREED: std::cell::RefCell<BTreeMap<String, ContractFile>> = Default::default();
+}
+
+/// 给每个字段补上说明。
+fn explained(s: &mut Value) {
+    if let Some(all) = s.get_mut("properties").and_then(Value::as_object_mut) {
+        for (k, p) in all {
+            for what in ["title", "description"] {
+                if p.get(what).is_none() {
+                    p[what] = json!(k);
+                }
+            }
+            explained(p);
+        }
+    }
+}
+
+/// 测试里省事的写法：`provides` 直接写说明和格式，名字不写号。变成清单、约定和代码里的真名字。
+fn contracts_of(m: &mut Value, source: &str) -> (BTreeMap<String, ContractFile>, String) {
+    let mut source = source.to_string();
+    let mut used = vec![];
+    for part in ["provides", "permissions"] {
+        let Some(all) = m.get_mut(part).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        for (k, mut v) in std::mem::take(all) {
+            let app = crate::capability::permission_scope(&k).is_none()
+                && !crate::capability::RESERVED.contains(&k.split('.').next().unwrap());
+            if !app || !k.contains('.') {
+                all.insert(k, v);
+                continue;
+            }
+            let name = match k.contains('@') {
+                true => k.clone(),
+                false => format!("{k}@1"),
+            };
+            for q in ['"', '\''] {
+                source = source.replace(&format!("{q}{k}{q}"), &format!("{q}{name}{q}"));
+            }
+            if v.get("request").is_some() {
+                let (mut request, mut reply) = (v["request"].take(), v["reply"].take());
+                explained(&mut request);
+                explained(&mut reply);
+                let title = v["description"]
+                    .as_str()
+                    .filter(|d| !d.is_empty())
+                    .unwrap_or("测试");
+                let file = ContractFile {
+                    id: name.clone(),
+                    title: title.into(),
+                    notes: vec![],
+                    request,
+                    reply,
+                    examples: vec![],
+                    any_answer: false,
+                };
+                AGREED.with_borrow_mut(|a| a.insert(name.clone(), file));
+                v = json!({"actor": v["actor"]});
+            }
+            all.insert(name.clone(), v);
+            used.push(name);
+        }
+    }
+    let any = |name: &String| ContractFile {
+        id: name.clone(),
+        title: "测试".into(),
+        notes: vec![],
+        request: json!({}),
+        reply: json!({}),
+        examples: vec![],
+        any_answer: false,
+    };
+    let contracts = AGREED.with_borrow_mut(|a| {
+        (used.into_iter())
+            .map(|n| {
+                (
+                    n.clone(),
+                    a.entry(n.clone()).or_insert_with(|| any(&n)).clone(),
+                )
+            })
+            .collect()
+    });
+    (contracts, source)
+}
+
+/// 让做好的包再要一种别的应用实现的能力。
+fn ask_for(p: &mut Package, capability: &str) {
+    let mut m = json!({"permissions": {capability: true}});
+    p.contracts.extend(contracts_of(&mut m, "").0);
+    let more: BTreeMap<String, crate::manifest::PermissionSpec> =
+        serde_json::from_value(m["permissions"].take()).unwrap();
+    p.manifest.permissions.extend(more);
 }
 
 fn actor(body: &str) -> String {
@@ -526,7 +627,9 @@ fn invalid_manifests_are_rejected() {
         json!({"permissions": {"net.get": ["127.0.0.1"]}}),
         json!({"permissions": {"event.emit": ["other.x"]}}),
         json!({"permissions": {"time.now": true}}),
-        json!({"provides": {"fs.x": {"actor": "main", "description": "", "request": {}, "reply": {}}}}),
+        json!({"provides": {"fs.x@1": {"actor": "main"}}}),
+        json!({"provides": {"x.a@0": {"actor": "main"}}}),
+        json!({"permissions": {"x.a@b": true}}),
     ] {
         let p = package("x", 1, m.clone(), &actor(""));
         assert_eq!(
@@ -883,7 +986,7 @@ fn apps_can_request_each_other() {
     let d = run_code(
         &e,
         json!({}),
-        "try { await request('counter.add', { n: 1 }); } catch (e) { return (e as RequestError).code; }",
+        "try { await request('counter.add@1', { n: 1 }); } catch (e) { return (e as RequestError).code; }",
     );
     assert_eq!(says(&d), "denied");
     // 对方停用
@@ -2049,6 +2152,7 @@ fn prompt_fences_untrusted_data() {
         workdir: None,
         items: vec![],
         askers: vec![],
+        contract: None,
     };
     let p = crate::llm::prompt(&q, "标准", "abc").unwrap();
     assert_eq!(p.matches("</untrusted-abc>").count(), 1);

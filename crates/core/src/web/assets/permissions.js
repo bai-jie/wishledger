@@ -141,11 +141,18 @@ export function abilities(r, info, redraw) {
 
 const fields = (all) => (all.length === 0 ? h("p", {}, "没有。")
   : h("ul", { class: "plain contract-fields" }, all.map((f) => h("li", {},
-    u(f.name, "id"), "（", u(f.kind), f.optional && "，可以没有", "）", u(f.description),
+    f.title && [u(f.title), " "], u(f.name, "id"), "（", u(f.kind), f.optional && "，可以没有", "）", u(f.description),
     f.unrecorded && h("p", { class: "hint" }, u(f.unrecorded)),
     f.fields?.length > 0 && fields(f.fields)))));
 
-/** 看约定。系统的定义里来的，不是应用说的。`app`：问模型时记不记内容，每个应用可以不同。 */
+/** 例子可能带着整个文件，只看开头。 */
+const start = (v) => {
+  const s = JSON.stringify(v, null, 2);
+  return s.length > 2000 ? `${s.slice(0, 2000)}\n……（后面还有 ${s.length - 2000} 个字）` : s;
+};
+
+/** 看约定。内置的来自系统的定义；应用自己定的放在带竖线的框里，写明是它自己说的。
+ * `app`：问模型时记不记内容，每个应用可以不同；别的应用实现的能力，看它带的那一份。 */
 export async function contract(names, app) {
   const body = h("div", { class: "dialog-body" }, h("p", { class: "loading" }, "正在读取…"));
   const d = h("dialog", { "aria-labelledby": "contract-title" },
@@ -157,13 +164,18 @@ export async function contract(names, app) {
   try {
     const all = [];
     for (const capability of names) all.push(await run("contract", { capability, ...(app ? { app } : {}) }));
-    fill(body, all.map((c) => h("section", {},
-      h("h3", {}, u(c.title), " ", u(c.capability, "id")),
-      h("p", {}, u(c.description)),
-      h("dl", { class: "facts" }, h("dt", {}, "谁定的"), h("dd", {}, u(c.set_by)), h("dt", {}, "交给谁"), h("dd", {}, u(c.handled_by))),
+    const said = (c) => [
+      c.description && h("p", {}, u(c.description)),
       h("h4", {}, "交出去的"), fields(c.request),
       h("h4", {}, "拿回来的"), fields(c.reply),
-      c.notes.map((n) => h("p", {}, u(n))),
+      c.notes.length > 0 && (c.own || c.sha256) ? [h("h4", {}, "说明"), ul(c.notes.map((n) => u(n)))] : c.notes.map((n) => h("p", {}, u(n)))];
+    fill(body, all.map((c) => h("section", {},
+      h("h3", {}, c.own ? ["它自己说是：", u(c.title)] : u(c.title), " ", u(c.capability, "id")),
+      h("dl", { class: "facts" }, h("dt", {}, "谁定的"), h("dd", {}, u(c.set_by)), h("dt", {}, "交给谁"), h("dd", {}, u(c.handled_by))),
+      c.own ? h("div", { class: "says" }, said(c)) : said(c),
+      (c.remarks ?? []).map((n) => h("p", { class: "hint" }, u(n))),
+      c.examples?.length > 0 && h("details", {}, h("summary", {}, `例子，共 ${c.examples.length} 个`),
+        c.examples.map((e) => [h("h4", {}, u(e.name)), h("p", {}, "请求"), block(start(e.request)), h("p", {}, "回复"), block(start(e.reply))])),
       h("details", {}, h("summary", {}, "原始格式（JSON Schema）"),
         h("p", {}, "请求"), block(JSON.stringify(c.request_schema, null, 2)),
         h("p", {}, "回复"), block(JSON.stringify(c.reply_schema, null, 2))))));

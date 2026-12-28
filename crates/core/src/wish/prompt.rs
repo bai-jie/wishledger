@@ -236,6 +236,7 @@ fn samples() -> String {
             manifest: serde_json::from_str(manifest).expect(parse),
             sources: [("main".to_string(), source.to_string())].into(),
             examples,
+            contracts: Default::default(),
         };
         format!("## 样例：{}\n\n{}\n", p.manifest.name, show_package(&p))
     })
@@ -332,6 +333,7 @@ mod tests {
             manifest,
             sources: Default::default(),
             examples: vec![serde_json::from_value(steps).unwrap()],
+            contracts: Default::default(),
         };
         p.validate().unwrap();
         let samples = samples();

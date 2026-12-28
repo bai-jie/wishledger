@@ -13,6 +13,7 @@ pub mod codegen;
 pub mod command;
 pub mod contents;
 pub mod contract;
+pub mod contract_file;
 pub mod core;
 pub mod core_dump;
 pub mod examples;
