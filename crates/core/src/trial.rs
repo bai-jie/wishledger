@@ -486,6 +486,8 @@ impl Core {
         });
         match r {
             Ok(a) => {
+                // 不含排队等上限的时间，才好比较
+                body["ms"] = json!(a.ms);
                 body["model"] = json!(a.model);
                 body["input_tokens"] = json!(a.input_tokens);
                 body["output_tokens"] = json!(a.output_tokens);

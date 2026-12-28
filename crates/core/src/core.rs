@@ -61,6 +61,8 @@ pub struct Limits {
     pub ask_llm_time: Duration,
     /// 应用问模型：等一次最多多久
     pub model_call_time: Duration,
+    /// 正在问的占着花费上限时，最多等它们多久；算在这次提问的等待时间里，也不超过它的一半
+    pub model_queue_time: Duration,
     /// 一次运行里等模型一共最多多久；不算在 `run_time` 里
     pub model_run_time: Duration,
     /// 许愿：用户说一次话，最多让 LLM 写几次（第一次加改错）
@@ -100,6 +102,7 @@ impl Default for Limits {
             ask_user_time: Duration::from_secs(300),
             ask_llm_time: Duration::from_secs(60),
             model_call_time: Duration::from_secs(180),
+            model_queue_time: Duration::from_secs(30),
             model_run_time: Duration::from_secs(600),
             wish_calls: 4,
             wish_call_time: Duration::from_secs(300),

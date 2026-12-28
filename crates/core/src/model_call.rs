@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Transaction, params};
 use serde_json::{Value, json};
 use ureq::{Agent, config::Config, http::Response};
 
@@ -76,6 +76,8 @@ pub struct Answered {
     pub cost: Option<Cost>,
     /// 对方的编号
     pub conversation: Option<String>,
+    /// 从开始问到答完多少毫秒，不含排队等花费上限的时间
+    pub ms: u64,
 }
 
 /// 按格式回答不了时，出错信息的开头。
@@ -90,6 +92,10 @@ const LIST_AGE: i64 = 3_600_000;
 const LIST_FAILED_AGE: i64 = 60_000;
 /// 还不知道会答多长时，按这么多词元估算进行中的花费
 const EXPECTED_OUTPUT: u64 = 1000;
+/// 估算时看同一用途、同一模型最近多少次
+const RECENT_CALLS: i64 = 20;
+/// 进行中的只算这么久以内开始的：没有记下结果的不会一直占着。比最长的一次提问长
+const RUNNING_AGE: i64 = 15 * 60_000;
 
 struct Endpoint {
     base: String,
@@ -295,6 +301,7 @@ fn read_answer(body: &str, pricing: &Pricing) -> RequestResult<Answered> {
         output_tokens,
         cost: pricing.cost(reported, input_tokens, output_tokens),
         conversation: v["id"].as_str().map(|s| clip(s, 200)),
+        ms: 0,
     };
     Ok(a)
 }
@@ -357,11 +364,61 @@ pub(crate) fn expected_input(c: &ModelConfig, q: &Question) -> u64 {
         .sum()
 }
 
+/// 中间的一个；有两个时取小的。
+fn median<T: PartialOrd + Copy>(mut all: Vec<T>) -> Option<T> {
+    all.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    all.get(all.len().checked_sub(1)? / 2).copied()
+}
+
+/// 估算一次提问要花多少：有单价就按要发的词元数和单价算，会答多长看同一用途、
+/// 同一模型最近的几次；没有单价就看那几次花了多少。都没有时为空。
+/// 用中位数：对方偶尔误报一次很大的数也不受影响。
+fn expected_cost(
+    tx: &Transaction,
+    c: &ModelConfig,
+    q: &Question,
+    pricing: &Pricing,
+) -> rusqlite::Result<Option<f64>> {
+    // 试问和它试的那个用途算同一个
+    let other = match q.what.strip_prefix("trial:") {
+        Some(rest) => format!("app:{rest}"),
+        None => q.what.replacen("app:", "trial:", 1),
+    };
+    let (outputs, costs): (Vec<_>, Vec<_>) = tx
+        .prepare_cached(
+            "SELECT output, CASE WHEN unit = ?5 THEN cost END FROM model_calls
+             WHERE service = ?1 AND model = ?2 AND use IN (?3, ?4) AND NOT running AND NOT failed
+             ORDER BY time DESC LIMIT ?6",
+        )?
+        .query_map(
+            params![
+                c.service,
+                c.model,
+                q.what,
+                other,
+                pricing.unit,
+                RECENT_CALLS
+            ],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<f64>>(1)?)),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .unzip();
+    if pricing.price.is_none() {
+        return Ok(median(costs.into_iter().flatten().collect()));
+    }
+    // 没有报告词元数的记的是 0
+    let output = median(outputs.into_iter().filter(|n| *n > 0).collect());
+    let output = output.map_or(EXPECTED_OUTPUT, |n| n as u64);
+    let cost = pricing.cost(None, expected_input(c, q), output);
+    Ok(cost.map(|c| c.amount))
+}
+
 /// 提问的线程告诉等着的一方的事。
 enum Step {
     /// 准备发一遍，等对方同意
     Send,
-    Done(RequestResult<Answered>),
+    Done(Box<RequestResult<Answered>>),
 }
 
 /// 问到有合格的回答为止：不支持指定格式就去掉再问，格式不对就让它改一次。
@@ -458,7 +515,7 @@ impl Core {
 
     /// 登记一次提问，占掉一次次数；24 小时内用得太多就不登记，返回原因。
     /// 检查和登记在一个事务里，同时问几次也不会一起越过上限。花费要问完才知道，
-    /// 进行中的按估算的算：这个模型平时一次花多少（至少是发出去的那部分），没问过的按单价算。
+    /// 进行中的按估算的算；只是被它们占住的话返回空，等它们有了结果再来。
     fn start_call(
         &self,
         id: &str,
@@ -466,52 +523,44 @@ impl Core {
         q: &Question,
         s: &ModelService,
         pricing: &Pricing,
-    ) -> RequestResult<i64> {
-        let input = expected_input(c, q);
-        let by_price = |output| pricing.cost(None, input, output).map_or(0.0, |c| c.amount);
+    ) -> RequestResult<Option<i64>> {
         let now = self.now();
         let r = self.store.tx(|tx| {
             tx.execute("DELETE FROM model_calls WHERE time < ?1", [now - 90 * DAY])?;
             let u = usage_of(tx, "service", &c.service, now - DAY)?;
-            let running: f64 = tx.query_row(
-                "SELECT COALESCE(SUM(expected), 0) FROM model_calls
-                 WHERE running AND service = ?1 AND unit = ?2",
-                [&c.service, &s.unit],
-                |r| r.get(0),
-            )?;
             // 改过单位的话，以前按别的单位花的不算
             let known = (u.costs.iter().find(|c| c.unit == s.unit)).map_or(0.0, |c| c.amount);
-            let m = if known >= s.daily_cost {
-                format!("24 小时内已经花了约 {known:.2} {}，到了上限；", s.unit)
-            } else if known + running >= s.daily_cost {
-                "正在问的几次答完后，24 小时内的花费可能就到上限了；等它们答完再试，也".into()
-            } else if u.calls >= s.daily_calls {
-                format!("24 小时内已经请求了 {} 次，到了上限；", u.calls)
-            } else {
-                let usual: Option<f64> = tx
-                    .query_row(
-                        "SELECT AVG(cost) FROM model_calls WHERE service = ?1 AND model = ?2
-                         AND unit = ?3 AND NOT running AND NOT failed",
-                        [&c.service, &c.model, &s.unit],
-                        |r| r.get(0),
-                    )
-                    .optional()?
-                    .flatten();
-                let expected = match usual {
-                    Some(usual) => usual.max(by_price(0)),
-                    None => by_price(EXPECTED_OUTPUT),
-                };
-                tx.execute(
-                    "INSERT INTO model_calls(time, use, service, config, model, input, output, unit, estimated, partial, ms, failed, running, expected)
-                     VALUES(?1, ?2, ?3, ?4, ?5, 0, 0, ?6, 0, 0, 0, 0, 1, ?7)",
-                    params![now, q.what, c.service, id, c.model, s.unit, expected],
-                )?;
-                return Ok(Ok(tx.last_insert_rowid()));
-            };
-            Ok(Err(m))
+            if known >= s.daily_cost {
+                return Ok(Err(format!(
+                    "24 小时内已经花了约 {known:.2} {}，到了上限",
+                    s.unit
+                )));
+            }
+            if u.calls >= s.daily_calls {
+                return Ok(Err(format!(
+                    "24 小时内已经请求了 {} 次，到了上限",
+                    u.calls
+                )));
+            }
+            let running: f64 = tx.query_row(
+                "SELECT COALESCE(SUM(expected), 0) FROM model_calls
+                 WHERE running AND service = ?1 AND unit = ?2 AND time > ?3",
+                params![c.service, s.unit, now - RUNNING_AGE],
+                |r| r.get(0),
+            )?;
+            if known + running >= s.daily_cost {
+                return Ok(Ok(None));
+            }
+            let expected = expected_cost(tx, c, q, pricing)?.unwrap_or(0.0);
+            tx.execute(
+                "INSERT INTO model_calls(time, use, service, config, model, input, output, unit, estimated, partial, ms, failed, running, expected)
+                 VALUES(?1, ?2, ?3, ?4, ?5, 0, 0, ?6, 0, 0, 0, 0, 1, ?7)",
+                params![now, q.what, c.service, id, c.model, s.unit, expected],
+            )?;
+            Ok(Ok(Some(tx.last_insert_rowid())))
         });
         r.map_err(RequestError::failed)?.map_err(|m| {
-            let m = format!("模型服务“{}”{m}可以在模型服务的设置里调高", s.title);
+            let m = format!("模型服务“{}”{m}；可以在模型服务的设置里调高", s.title);
             fail(ErrorCode::LimitExceeded, m)
         })
     }
@@ -535,13 +584,42 @@ impl Core {
         q: &Question,
         cancelled: &dyn Fn() -> Option<String>,
     ) -> Result<Answered, Failed> {
-        let service = self
-            .model_service(&c.service)
-            .map_err(RequestError::failed)?
-            .ok_or(fail(ErrorCode::Unavailable, "模型配置里的模型服务不在了"))?;
+        let read = || {
+            self.model_service(&c.service)
+                .map_err(RequestError::failed)?
+                .ok_or(fail(ErrorCode::Unavailable, "模型配置里的模型服务不在了"))
+        };
+        let mut service = read()?;
         let endpoint = self.endpoint(&service)?;
-        let pricing = Pricing::new(&service, &c.model);
-        let call = self.start_call(id, c, q, &service, &pricing)?;
+        let began = Instant::now();
+        let queue = self.limits().model_queue_time.min(q.timeout / 2);
+        let mut waited = Duration::ZERO;
+        let (call, pricing) = loop {
+            let pricing = Pricing::new(&service, &c.model);
+            if let Some(call) = self.start_call(id, c, q, &service, &pricing)? {
+                break (call, pricing);
+            }
+            if waited >= queue {
+                let m = format!(
+                    "模型服务“{}”正在问的几次答完后，24 小时内的花费可能就到上限了，等了 {} 秒还没有答完；过一会儿再试，也可以在模型服务的设置里调高",
+                    service.title,
+                    queue.as_secs()
+                );
+                return Err(fail(ErrorCode::LimitExceeded, m).into());
+            }
+            if let Some(why) = cancelled() {
+                return Err(fail(ErrorCode::Denied, why).into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            waited = began.elapsed();
+            // 等的时候可能调高了上限；换了地址或密钥的话，不能照原来的发
+            let now = read()?;
+            if (&now.base_url, &now.secret) != (&service.base_url, &service.secret) {
+                let m = "等的时候模型服务改过，没有发出去，请再试一次";
+                return Err(fail(ErrorCode::Unavailable, m).into());
+            }
+            service = now;
+        };
         let start = Instant::now();
         // 停用、取消时马上返回；请求留在那个线程里自己结束
         let (sender, steps) = mpsc::channel();
@@ -556,7 +634,7 @@ impl Core {
             q.instructions.to_string(),
             q.content.map(str::to_string),
             q.schema.cloned(),
-            (q.untrusted, q.fix, q.timeout),
+            (q.untrusted, q.fix, q.timeout.saturating_sub(waited)),
         );
         std::thread::spawn(move || {
             let (what, instructions, content, schema, (untrusted, fix, timeout)) = own;
@@ -571,12 +649,12 @@ impl Core {
             };
             let go = || sender.send(Step::Send).is_ok() && allowed.recv().is_ok();
             let r = converse(&endpoint, &config, &pricing, &q, &theirs, &go);
-            let _ = sender.send(Step::Done(r));
+            let _ = sender.send(Step::Done(Box::new(r)));
         });
         let mut sent = false;
         let result = loop {
             match steps.recv_timeout(Duration::from_millis(50)) {
-                Ok(Step::Done(r)) => break r,
+                Ok(Step::Done(r)) => break *r,
                 Ok(Step::Send) => {
                     if let Some(why) = cancelled() {
                         break Err(fail(ErrorCode::Denied, why));
@@ -601,6 +679,7 @@ impl Core {
             }
         };
         let cost = spent.lock().unwrap().total();
+        let ms = start.elapsed().as_millis() as u64;
         let now = self.now();
         let (input, output) = match &result {
             Ok(a) => (a.input_tokens, a.output_tokens),
@@ -622,7 +701,7 @@ impl Core {
                         cost.as_ref().map(|c| c.amount),
                         cost.as_ref().is_some_and(|c| c.estimated),
                         cost.as_ref().is_some_and(|c| c.partial),
-                        start.elapsed().as_millis() as i64,
+                        ms as i64,
                         result.is_err()
                     ],
                 )
@@ -630,6 +709,7 @@ impl Core {
             .map_err(RequestError::failed)?;
         match result {
             Ok(mut a) => {
+                a.ms = ms;
                 if a.model.is_empty() {
                     a.model = c.model.clone();
                 }
@@ -748,6 +828,21 @@ mod tests {
         }
         for t in ["好的：{\"a\":1}", "", "```json\n{"] {
             assert_eq!(extract(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn medians_ignore_a_wild_number() {
+        assert_eq!(median::<i64>(vec![]), None);
+        assert_eq!(median(vec![1e6, 0.5]), Some(0.5));
+        assert_eq!(median(vec![3, 900_000, 1, 2, 4]), Some(3));
+    }
+
+    #[test]
+    fn running_calls_count_longer_than_any_wait() {
+        let l = crate::core::Limits::default();
+        for t in [l.ask_llm_time, l.model_call_time, l.wish_call_time] {
+            assert!((t.as_millis() as i64) < RUNNING_AGE);
         }
     }
 

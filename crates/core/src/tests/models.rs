@@ -1047,20 +1047,191 @@ fn asking_at_once_stays_within_the_limits() {
     limit(&f, &e, 1000, 0.035);
     assert_eq!(ask(&f, &e, &c, 8), 3);
     assert_eq!(f.asked().len(), 4);
-    // 没有花费记录，但填了单价：按单价估算
+    // 对方不报告花费，但填了单价：一次约 0.02，先问两个，其余的等它们答完
     let (f, e) = (Fake::new(), Env::new());
     let c = f.add(&e);
     let service = info(&e).services[0].id.clone();
     e.run(set_price(&service, "fast", Some((1.0, 20.0))));
     limit(&f, &e, 1000, 0.03);
-    assert_eq!(ask(&f, &e, &c, 8), 2);
-    // 问过的按平时花的算：单价填得再高，也不会一次就把别的都拦下
-    let (f, e) = (Fake::new(), Env::new());
-    let c = f.add(&e);
-    let service = info(&e).services[0].id.clone();
-    e.run(set_price(&service, "fast", Some((1.0, 900_000.0))));
-    f.says("好");
-    assert_eq!(ask(&f, &e, &c, 1), 1);
-    limit(&f, &e, 1000, 1.0);
-    assert_eq!(ask(&f, &e, &c, 4), 4);
+    f.answers.lock().unwrap().clear();
+    (0..8).for_each(|_| f.raw(200, costing(None)));
+    assert_eq!(ask(&f, &e, &c, 8), 8);
+}
+
+/// 直接在账本里放一次提问：`cost` 为空是还在问。
+fn past_call(e: &Env, what: &str, ago: i64, output: i64, cost: Option<f64>, expected: f64) {
+    let service = info(e).services[0].id.clone();
+    let time = e.clock.load(Ordering::SeqCst) - ago;
+    let store = &e.sys().core().store;
+    store
+        .tx(|tx| {
+            tx.execute(
+                "INSERT INTO model_calls(time, use, service, config, model, input, output, cost, unit, estimated, partial, ms, failed, running, expected)
+                 VALUES(?1, ?2, ?3, 'x', 'fast', 100, ?4, ?5, '美元', 0, 0, 5, 0, ?6, ?7)",
+                rusqlite::params![time, what, service, output, cost, cost.is_none(), expected],
+            )
+        })
+        .unwrap();
+}
+
+/// 正在问的都答完了，各花了 0.01。
+fn finish_calls(e: &Env) {
+    let sql = "UPDATE model_calls SET running = 0, cost = 0.01 WHERE running";
+    e.sys().core().store.tx(|tx| tx.execute(sql, [])).unwrap();
+}
+
+/// 问一次模型；返回出错的原因，没出错为空。
+type Asker = fn(&Fake, &Env) -> Option<String>;
+
+/// 应用、许愿、审批。
+const ASKERS: [(&str, Asker); 3] = [
+    ("app:notes/sort", |f, e| {
+        f.says("好");
+        e.trigger("notes").entry.error
+    }),
+    (crate::models::WISH, |f, e| {
+        // 没写完的不会再改
+        f.raw(200, reply("{", "length"));
+        let r = e.run(Command::Wish {
+            text: "跟我打招呼".into(),
+            app: None,
+        });
+        let Response::Wish(w) = r else { panic!() };
+        e.sys().wait_idle();
+        let Response::Wish(w) = e.run(Command::WishStatus { wish: w.id }) else {
+            panic!()
+        };
+        w.error.filter(|m| !m.contains("没有写完"))
+    }),
+    (crate::models::APPROVAL, |f, e| {
+        f.says(r#"{"answer": "deny", "reason": "不像"}"#);
+        let asked = ask_about_a_move(e).1;
+        (asked.answer == crate::approver::Answer::NoAnswer).then_some(asked.reason)
+    }),
+];
+
+fn with_askers(set: impl FnOnce(&mut SystemOptions)) -> (Fake, Env) {
+    let (f, e) = (Fake::new(), Env::with(set));
+    f.add(&e);
+    e.enable(app("notes", ASK));
+    mover(&e, "mv");
+    ask_rule(&e, crate::approver::ASK_LLM, "");
+    let to = f.addr.to_string();
+    e.run(Command::AcceptWishNotice { to });
+    (f, e)
+}
+
+#[test]
+fn asking_waits_for_the_running_calls() {
+    for (what, ask) in ASKERS {
+        let (f, e) = with_askers(|_| {});
+        past_call(&e, "try", 0, 0, None, 5.0);
+        std::thread::scope(|s| {
+            let asking = s.spawn(|| ask(&f, &e));
+            std::thread::sleep(Duration::from_millis(700));
+            assert!(f.asked().is_empty(), "{what}");
+            finish_calls(&e);
+            assert_eq!(asking.join().unwrap(), None, "{what}");
+        });
+        assert_eq!(f.asked().len(), 1, "{what}");
+    }
+}
+
+#[test]
+fn waiting_for_the_running_calls_is_short() {
+    for (what, ask) in ASKERS {
+        let (f, e) = with_askers(|o| o.limits.model_queue_time = Duration::from_millis(300));
+        past_call(&e, "try", 0, 0, None, 5.0);
+        let why = ask(&f, &e).unwrap();
+        assert!(why.contains("正在问的几次"), "{what} {why}");
+        assert!(f.asked().is_empty(), "{what}");
+        // 没有问成的不占次数
+        assert_eq!(info(&e).services[0].usage.calls, 1);
+    }
+}
+
+#[test]
+fn old_running_calls_do_not_block() {
+    let minute = 60_000;
+    for (what, ask) in ASKERS {
+        let (f, e) = with_askers(|o| o.limits.model_queue_time = Duration::from_millis(100));
+        past_call(&e, "try", 20 * minute, 0, None, 5.0);
+        assert_eq!(ask(&f, &e), None, "{what}");
+        past_call(&e, "try", 10 * minute, 0, None, 5.0);
+        assert!(ask(&f, &e).is_some(), "{what}");
+    }
+}
+
+#[test]
+fn running_calls_are_estimated_from_similar_ones() {
+    let day = crate::models::DAY;
+    for (what, ask) in ASKERS {
+        // 问的时候看它估算了多少
+        let expected = |f: &Fake, e: &Env| -> f64 {
+            f.delay.store(600, Ordering::SeqCst);
+            let n = f.asked().len();
+            std::thread::scope(|s| {
+                let asking = s.spawn(|| ask(f, e));
+                while f.asked().len() == n {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let sql = "SELECT expected FROM model_calls WHERE running";
+                let store = &e.sys().core().store;
+                let x = store.tx(|tx| tx.query_row(sql, [], |r| r.get(0))).unwrap();
+                assert_eq!(asking.join().unwrap(), None, "{what}");
+                x
+            })
+        };
+        let (f, e) = with_askers(|_| {});
+        // 别的用途花得多，和它没有关系；自己没问过，也没有单价，就不估
+        for (other, _) in ASKERS.iter().filter(|(w, _)| *w != what) {
+            past_call(&e, other, 40 * day, 50_000, Some(0.9), 0.0);
+        }
+        assert_eq!(expected(&f, &e), 0.0, "{what}");
+        // 几十天前误报过一次很大的数，不影响
+        past_call(&e, what, 40 * day, 1_000_000_000, Some(900_000.0), 0.0);
+        past_call(&e, what, 39 * day, 30, Some(0.02), 0.0);
+        let x = expected(&f, &e);
+        assert!((0.01..=0.02).contains(&x), "{what} {x}");
+        // 有单价：按这次要发的词元数和平时答多长算
+        let service = info(&e).services[0].id.clone();
+        e.run(set_price(&service, "fast", Some((0.0, 1000.0))));
+        let x = expected(&f, &e);
+        assert!((0.01..=0.03).contains(&x), "{what} {x}");
+        e.run(set_price(&service, "fast", Some((1000.0, 0.0))));
+        let x = expected(&f, &e);
+        assert!(x > 0.005 && x < 20.0, "{what} {x}");
+    }
+}
+
+#[test]
+fn nothing_is_sent_if_things_change_while_waiting() {
+    type Change = fn(&Env);
+    let change: [(&str, Change); 2] = [
+        ("已停用", |e| {
+            e.run(Command::Disable {
+                app: "notes".into(),
+            });
+        }),
+        ("模型服务改过", |e| {
+            let old = info(e).services.remove(0);
+            let service = ModelService {
+                base_url: "http://127.0.0.1:9/v1".into(),
+                ..old.service
+            };
+            save_service(e, Some(&old.id), service, Some(KEY));
+        }),
+    ];
+    for (why, change) in change {
+        let (f, e) = with_askers(|_| {});
+        past_call(&e, "try", 0, 0, None, 5.0);
+        std::thread::scope(|s| {
+            let asking = s.spawn(|| (ASKERS[0].1)(&f, &e));
+            std::thread::sleep(Duration::from_millis(500));
+            change(&e);
+            let error = asking.join().unwrap().unwrap();
+            assert!(error.contains(why), "{error}");
+        });
+        assert!(f.asked().is_empty());
+    }
 }

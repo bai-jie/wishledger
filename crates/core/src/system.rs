@@ -1043,14 +1043,13 @@ impl Core {
             fix: true,
             timeout: Duration::from_secs(60),
         };
-        let start = std::time::Instant::now();
         let r = self
             .ask_model(id, &config, &q, &|| self.closing_reason())
             .map_err(|e| not_ready(e.error.message))?;
         Ok(ModelTried {
             answer: clip(&r.text, 500),
             model: r.model,
-            ms: start.elapsed().as_millis() as u64,
+            ms: r.ms,
             cost: r.cost,
         })
     }
