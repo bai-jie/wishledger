@@ -444,6 +444,8 @@ pub const LLM: &str = "llm.ask";
 
 /// 读文件内容的权限。应用只能引用由用户填的设置，不能自己写读哪里。
 pub const FILE_CONTENT: &str = "fs.read";
+/// 确认权限和解释应用时怎么说它。
+pub const FILE_CONTENT_IS: &str = "读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到";
 
 /// 已实现的能力。范围是工作目录的只有 agent 能请求。
 pub static CAPABILITIES: &[CapabilitySpec] = &[
@@ -749,6 +751,7 @@ pub const RESERVED: &[&str] = &[
     "llm",
     "wish",
     "ui",
+    "explain",
     "wishledger",
 ];
 

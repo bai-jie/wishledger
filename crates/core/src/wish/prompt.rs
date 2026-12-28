@@ -165,7 +165,7 @@ await net.get({ url: "https://api.github.com/user/issues", secret: context.setti
 "#;
 
 /// 不可信的内容放进标签；去掉可能的结束标签。
-fn fence(out: &mut String, nonce: &str, text: &str) {
+pub(crate) fn fence(out: &mut String, nonce: &str, text: &str) {
     // JSON 里的 < 已转义；源码和检查结果里的靠猜不到的随机数
     let text = text.replace(nonce, "");
     let _ = writeln!(out, "<untrusted-{nonce}>\n{text}\n</untrusted-{nonce}>\n");

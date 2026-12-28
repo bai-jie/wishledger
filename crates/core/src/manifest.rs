@@ -388,7 +388,10 @@ pub fn parse_every(s: &str) -> Option<i64> {
 
 pub fn valid_domain(s: &str) -> bool {
     let host = s.strip_prefix("*.").unwrap_or(s);
+    // 网址标准还允许 `$`、`(`、`;` 之类，正常的域名用不到，混进命令或说明里却有害
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
     host.contains('.')
+        && host.chars().all(plain)
         && url::Host::parse(host).is_ok_and(|h| matches!(h, url::Host::Domain(d) if d == host))
 }
 

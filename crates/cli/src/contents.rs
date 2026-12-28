@@ -31,12 +31,14 @@ pub enum ContentsAction {
         /// 这个应用问模型时的
         #[arg(long, required_unless_present = "wish")]
         app: Option<String>,
-        /// 许愿时的
+        /// 许愿和解释应用时的
         #[arg(long, conflicts_with = "app")]
         wish: bool,
     },
     /// 一次许愿里每次发给模型的内容和它的回答
     Wish { wish: i64 },
+    /// 一次解释里发给模型的内容和它的回答；编号在 explain --json 里
+    Explanation { explanation: i64 },
     /// 删除内容，但留下“发生过这件事”的记录。先说明会删什么，再确认
     Delete(DeleteArgs),
 }
@@ -52,6 +54,9 @@ pub struct DeleteArgs {
     /// 一次许愿
     #[arg(long, conflicts_with_all = ["app", "days", "all"])]
     wish: Option<i64>,
+    /// 对这个应用的解释，全部版本的
+    #[arg(long, value_name = "应用", conflicts_with_all = ["request", "run", "wish", "app", "days", "all"])]
+    explanations: Option<String>,
     /// 这个应用的；可以和 --days 一起用
     #[arg(long)]
     app: Option<String>,
@@ -102,19 +107,24 @@ pub fn command(
             on: state == "on",
         },
         ContentsAction::Wish { wish } => Command::WishCalls { wish },
+        ContentsAction::Explanation { explanation } => Command::ExplanationCall { explanation },
         ContentsAction::Delete(d) => return delete(c, d, now, json),
     }))
 }
 
 fn delete(c: &Client, d: DeleteArgs, now: i64, json: bool) -> Result<Option<Command>, String> {
     let what = match (d.request, d.run, d.wish) {
+        _ if d.explanations.is_some() => ContentScope::Explanations {
+            app: d.explanations.unwrap_or_default(),
+            version: None,
+        },
         (Some(r), _, _) => ContentScope::Request(r),
         (_, Some(r), _) => ContentScope::Run(r),
         (_, _, Some(w)) => ContentScope::Wish(w),
         // 不能什么都没写就当成全部
         _ if d.app.is_none() && d.days.is_none() && !d.all => {
             return Err(
-                "要写删除哪些：--request、--run、--wish，或 --app、--days（可以一起用），或 --all"
+                "要写删除哪些：--request、--run、--wish、--explanations，或 --app、--days（可以一起用），或 --all"
                     .into(),
             );
         }
@@ -188,6 +198,7 @@ pub fn report(r: &ContentsReport, done: bool) -> String {
         (r.runs, "次运行"),
         (r.requests, "个请求"),
         (r.wishes, "次许愿"),
+        (r.explanations, "次解释"),
     ] {
         if n > 0 {
             parts.push(format!("{n} {what}"));

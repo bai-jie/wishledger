@@ -9,13 +9,13 @@ use super::{
     *,
 };
 use crate::{
-    agent::AgentSpec, approver::ASK_USER, contents::ContentScope, ledger::NewRecord,
-    secrets::SecretValue,
+    agent::AgentSpec, approver::ASK_USER, contents::ContentScope, explain::ExplainAsk,
+    ledger::NewRecord, secrets::SecretValue,
 };
 
 const MARK: &str = "zqmark-";
 
-/// 只在这一处出现的文字。开头说明它归谁：`req-`（一个请求）、`run-`、`wish-`、`cmd-`（用户的命令）。
+/// 只在这一处出现的文字。开头说明它归谁：`req-`（一个请求）、`run-`、`wish-`、`explain-`、`cmd-`（用户的命令）。
 fn mark(place: &str) -> String {
     format!("{MARK}{place}-0")
 }
@@ -189,6 +189,7 @@ impl World {
         w.reading();
         w.clicking();
         w.wishing(&f);
+        w.explaining(&f);
         w.commands();
         w.e.sys().wait_idle();
         w
@@ -504,6 +505,28 @@ impl World {
         assert!(e.fail(r).message.contains("太长"));
     }
 
+    /// 按格式回答的、没按格式的、失败的，和没有发出去的。
+    fn explaining(&self, f: &Fake) {
+        let ask = |text: String| ExplainAsk::Question { text, lines: None };
+        f.says(
+            &json!({"summary": mark("explain-summary"), "change": mark("explain-change"),
+                "sections": [{"title": "段", "text": big("explain-section-big"), "lines": ["99"]}],
+                "permissions": [{"name": mark("explain-permission"), "text": ""}],
+                "warnings": [mark("explain-warning")]})
+            .to_string(),
+        );
+        f.says(&(mark("explain-plain") + &big("explain-plain-big")));
+        let asked = mark("explain-question") + &"长".repeat(1900);
+        super::explain::explain(&self.e, "aa", ask(asked)).unwrap();
+        super::explain::explain(&self.e, "aa", ExplainAsk::Overview).unwrap();
+        f.raw(400, json!({"error": {"message": mark("explain-error")}}));
+        let x = super::explain::explain(&self.e, "aa", ask(mark("explain-failed"))).unwrap();
+        assert!(x.error.unwrap().contains(MARK));
+        let long = "长".repeat(3000) + &mark("explain-refused");
+        let x = super::explain::explain(&self.e, "aa", ask(long)).unwrap_err();
+        assert!(x.message.contains("太长"), "{x}");
+    }
+
     /// 只留在用户命令里的，和因此出错的说明里的。
     fn commands(&self) {
         let e = &self.e;
@@ -551,11 +574,19 @@ impl World {
             owner_pid: None,
         };
         e.fail(Command::StartAgent { agent });
-        for what in [mark("cmd-what") + " 不是名字", big("cmd-what-big")] {
-            let what = ContentScope::Many {
-                app: Some(what),
+        let scopes = |app: String| {
+            let of = ContentScope::Explanations {
+                app: app.clone(),
+                version: None,
+            };
+            let many = ContentScope::Many {
+                app: Some(app),
                 before: None,
             };
+            [of, many]
+        };
+        let bad_names = [mark("cmd-what") + " 不是名字", big("cmd-what-big")];
+        for what in bad_names.into_iter().flat_map(scopes) {
             let x = e.fail(Command::CheckDeleteContents { what: what.clone() });
             assert!(!x.message.contains(MARK), "{x}");
             e.fail(delete(what));
@@ -607,6 +638,14 @@ impl World {
         if let Response::Wishes(all) = show(Command::Wishes { limit: 500 }) {
             for w in all {
                 show(Command::WishCalls { wish: w.id });
+            }
+        }
+        for app in ["aa", "bb", "ss"] {
+            let Response::Explanations(i) = show(Command::Explanations { app: app.into() }) else {
+                panic!()
+            };
+            for x in i.explanations {
+                show(Command::ExplanationCall { explanation: x.id });
             }
         }
         show(Command::Apps {});
@@ -735,6 +774,17 @@ fn nothing_is_left_after_deleting_everything() {
         "wish-text-big",
         "wish-reply",
         "wish-late",
+        "explain-question",
+        "explain-summary",
+        "explain-change",
+        "explain-section-big",
+        "explain-permission",
+        "explain-warning",
+        "explain-plain",
+        "explain-plain-big",
+        "explain-error",
+        "explain-failed",
+        "explain-refused",
         "cmd-setting",
         "cmd-rule",
         "cmd-rule-note",
@@ -816,9 +866,17 @@ fn nothing_is_left_after_deleting_one_by_one() {
             assert!(x.message.contains("已经删除过"), "{x}");
         }
     }
-    w.assert_only(&["wish-", "cmd-", "agent-"]);
+    w.assert_only(&["wish-", "explain-", "cmd-", "agent-"]);
     w.e.delete(ContentScope::Wish(w.wish));
+    w.assert_only(&["explain-", "cmd-", "agent-"]);
+    let of = |version| ContentScope::Explanations {
+        app: "aa".into(),
+        version,
+    };
+    assert_eq!(w.e.delete(of(Some(1))).explanations, 3);
     w.assert_only(&["cmd-", "agent-"]);
+    let x = w.e.fail(delete(of(None)));
+    assert!(x.message.contains("已经删除过"), "{x}");
 
     // 逐个请求
     let w = World::new();
@@ -828,7 +886,7 @@ fn nothing_is_left_after_deleting_one_by_one() {
             assert!(x.message.contains("已经删除过"), "{x}");
         }
     }
-    w.assert_only(&["run-", "wish-", "cmd-", "agent-"]);
+    w.assert_only(&["run-", "wish-", "explain-", "cmd-", "agent-"]);
 
     // 逐个应用
     let w = World::new();
@@ -854,6 +912,77 @@ fn nothing_is_left_after_deleting_history() {
     w.e.run(Command::DeleteHistory { before: T0 + 500 });
     assert!(w.runs().is_empty());
     w.assert_only(&[]);
+}
+
+/// `explanations` 表里没有了、账本里还有的：模型的回答一样要找得到、删得掉。
+#[test]
+fn answers_left_only_in_the_ledger_are_deleted_too() {
+    use super::explain::{explain, info};
+    let of = |version| ContentScope::Explanations {
+        app: "aa".into(),
+        version,
+    };
+    let by_app = ContentScope::Many {
+        app: Some("aa".into()),
+        before: None,
+    };
+    let answers = |e: &Env| e.records(RecordType::Explain).len();
+    for scope in [of(Some(1)), of(None), by_app] {
+        let (f, e) = (Fake::new(), Env::new());
+        f.add(&e);
+        e.install(package("aa", 1, json!({}), &actor("")));
+        e.install(package("bb", 1, json!({}), &actor("")));
+        for (app, text) in [("aa", "short"), ("aa", "long"), ("bb", "other")] {
+            let text = match text {
+                "long" => big("explain-long"),
+                t => mark(&format!("explain-{t}")),
+            };
+            f.says(&json!({"summary": text}).to_string());
+            explain(&e, app, ExplainAsk::Overview).unwrap();
+        }
+        let store = &e.sys().core().store;
+        let drop_rows = "DELETE FROM explanations WHERE app = 'aa'";
+        store.tx(|tx| tx.execute(drop_rows, [])).unwrap();
+        assert!(!e.left("explain-short").is_empty());
+        let r = e.delete(scope.clone());
+        assert_eq!(r.explanations, 2, "{scope:?} {r:?}");
+        assert!(e.left("explain-short").is_empty() && e.left("explain-long").is_empty());
+        assert!(!e.left("explain-other").is_empty());
+        // 再删一次，不会又数一遍
+        if let Ok(Response::ContentsDeleted(r)) = e.sys().execute(delete(scope)) {
+            assert_eq!(r.explanations, 0);
+        }
+    }
+
+    // 删历史时，因为还有没结束的运行，账本里没有删的，界面上也还在
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    e.install(package("aa", 1, json!({}), &actor("")));
+    let start = NewRecord::new(RecordType::RunStart, json!({"app_id": "x"}));
+    e.sys().core().store.append(T0, start).unwrap();
+    f.says(&json!({"summary": mark("explain-kept")}).to_string());
+    explain(&e, "aa", ExplainAsk::Overview).unwrap();
+    e.clock.fetch_add(1000, Ordering::SeqCst);
+    e.run(Command::DeleteHistory { before: T0 + 500 });
+    assert_eq!((answers(&e), info(&e, "aa").explanations.len()), (2, 1));
+    assert_eq!(e.delete(of(None)).explanations, 1);
+    assert!(e.left("explain-kept").is_empty());
+
+    // 命令已经删了、回答还在的
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    e.install(package("aa", 1, json!({}), &actor("")));
+    f.says(&json!({"summary": mark("explain-late")}).to_string());
+    let x = explain(&e, "aa", ExplainAsk::Overview).unwrap();
+    let store = &e.sys().core().store;
+    (store.tx(|tx| {
+        tx.execute("INSERT INTO flags(name) VALUES('deleting_history')", [])?;
+        tx.execute("DELETE FROM records WHERE id = ?1", [x.id])?;
+        tx.execute("DELETE FROM flags", [])
+    }))
+    .unwrap();
+    e.delete(of(Some(1)));
+    assert!(e.left("explain-late").is_empty());
 }
 
 /// `aa` 请求 `bb` 移动文件。
@@ -1157,10 +1286,11 @@ fn shapes() -> Vec<Shape> {
         ),
         shape(
             Ask,
-            json!({"capability": "fs.move", "basis": basis}),
+            json!({"capability": "fs.move", "to": "router.example.com", "basis": basis}),
             &["/basis/detail", "/args"],
             &[
                 "/capability",
+                "/to",
                 "/basis/kind",
                 "/basis/rule_id",
                 "/basis/text",
@@ -1237,6 +1367,37 @@ fn shapes() -> Vec<Shape> {
             ],
         ),
         shape(
+            Command,
+            json!({"command": "explain", "app": "aa", "version": 2, "ask": {}}),
+            &["/ask/question", "/to"],
+            &["/command", "/app", "/version"],
+        ),
+        shape(
+            Command,
+            json!({"command": "delete_contents", "what": {"explanations": {"app": "aa", "version": 2}}}),
+            &["/x"],
+            &[
+                "/command",
+                "/what/explanations/app",
+                "/what/explanations/version",
+            ],
+        ),
+        // 发给模型的：以前的问答在 content 里
+        shape(
+            Explain,
+            json!({"step": "send", "app": "aa", "version": 2, "from": 1, "to": "router.example.com",
+                "bytes": 9000}),
+            &["/content", "/instructions"],
+            &["/step", "/app", "/version", "/from", "/to", "/bytes"],
+        ),
+        shape(
+            Explain,
+            json!({"step": "reply", "app": "aa", "version": 2, "model": "m1",
+                "cost": {"amount": 0.5, "unit": "USD"}}),
+            &["/output", "/error"],
+            &["/step", "/app", "/version", "/model", "/cost"],
+        ),
+        shape(
             CommandResult,
             json!({"status": "failed"}),
             &["/error"],
@@ -1256,13 +1417,14 @@ fn shapes() -> Vec<Shape> {
         ),
         shape(
             ContentsDeleted,
-            json!({"what": {"run": 1}, "runs": 1, "requests": 2, "wishes": 0, "records": 3, "bytes": 4, "skipped": 0}),
+            json!({"what": {"run": 1}, "runs": 1, "requests": 2, "wishes": 0, "explanations": 1, "records": 3, "bytes": 4, "skipped": 0}),
             &["/x"],
             &[
                 "/what",
                 "/runs",
                 "/requests",
                 "/wishes",
+                "/explanations",
                 "/records",
                 "/bytes",
                 "/skipped",

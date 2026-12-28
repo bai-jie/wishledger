@@ -112,11 +112,12 @@ fn lines(a: &LoadedApp, home: &Path, secrets: &Secrets) -> (Vec<String>, Vec<Str
             let uses: Vec<_> = a.manifest.llm_uses.values().map(|u| &*u.title).collect();
             match k == capability::LLM {
                 true => format!(
-                    "{k}（问模型，内容会发给你选的模型服务）：{}",
+                    "{k}（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：{}",
                     uses.join("、")
                 ),
                 false if k == capability::FILE_CONTENT => format!(
-                    "{k}（读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到）{}",
+                    "{k}（{}）{}",
+                    capability::FILE_CONTENT_IS,
                     scope_text(s, home, secrets)
                 ),
                 false => format!("{k}（{what}）{}", scope_text(s, home, secrets)),

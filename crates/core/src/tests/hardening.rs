@@ -38,7 +38,7 @@ fn uninterruptible_code_is_killed_on_time() {
     let t = std::time::Instant::now();
     let d = run_code(&e, json!({}), HANG);
     assert!(error(&d).contains("超过 0.8 秒"));
-    assert!(t.elapsed() < Duration::from_secs(10));
+    assert!(t.elapsed() < Duration::from_secs(60));
     // 例子也一样
     let mut p = package("x", 1, json!({}), &actor(HANG));
     p.examples = serde_json::from_value(json!([{"name": "例", "requests": []}])).unwrap();

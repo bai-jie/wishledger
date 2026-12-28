@@ -236,13 +236,12 @@ impl Core {
             }
         }
         if !a.manifest.llm_uses.is_empty() {
-            let services = self.model_services()?;
             for what in a.manifest.llm_uses.keys() {
                 out.push(match self.model_for_app(a.id(), what)? {
-                    Some((_, c)) => match services.get(&c.service) {
-                        Some(s) => format!("模型服务 {}", s.title),
-                        None => format!("模型服务 {}", c.service),
-                    },
+                    Some(m) => {
+                        let title = m.service.map_or(m.config.service, |s| s.title);
+                        format!("模型服务 {title}")
+                    }
                     None => "你以后选的模型服务".into(),
                 });
             }

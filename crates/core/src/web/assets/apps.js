@@ -8,6 +8,7 @@ import { recordInput } from "/contents.js";
 import { still } from "/view.js";
 import { appStatus, appTitle, nextStep, permission, status, tag, time } from "/words.js";
 
+export const explain = (app) => `#/explain/${encodeURIComponent(app)}`;
 const link = (app) => `#/app/${encodeURIComponent(app)}`;
 const opening = (app) => `#/open/${encodeURIComponent(app)}`;
 
@@ -114,6 +115,7 @@ export async function one(root, { id }) {
       info.pending ? steps(info, review, settings, redraw)
         : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review), settingsForm(info, settings, redraw)],
       versionList(info, versions, redraw),
+      info.pending && h("p", {}, "看不懂代码？", h("a", { href: explain(id) }, "让模型用大白话解释它")),
       source(info));
   }
   await draw(true);
@@ -154,6 +156,7 @@ function controls(info, redraw) {
       }, { class: "primary" }),
     h("a", { class: "button", href: `#/wish?app=${encodeURIComponent(app)}` }, "修改它"),
     h("a", { class: "button", href: `#/timeline?app=${encodeURIComponent(app)}` }, "它做过什么"),
+    h("a", { class: "button", href: explain(app) }, "解释它"),
   ];
 }
 

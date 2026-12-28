@@ -18,7 +18,7 @@ use crate::{
     bounds::{MAX_DEPTH, check_text},
     core::Core,
     model_call::Question,
-    models::{APPROVAL, ModelConfig},
+    models::{APPROVAL, Model},
     process,
     text::clip,
 };
@@ -347,8 +347,7 @@ pub fn ask(
 /// 用模型配置询问；提示词和外部命令的相同。
 pub fn ask_model(
     core: &Core,
-    id: &str,
-    config: &ModelConfig,
+    model: &Model,
     q: &DecideRequest,
     note: &str,
     cancelled: &dyn Fn() -> Option<String>,
@@ -365,7 +364,7 @@ pub fn ask_model(
             timeout: core.limits().ask_llm_time,
         };
         let a = core
-            .ask_model(id, config, &question, cancelled)
+            .ask_model(model, &question, cancelled)
             .map_err(|e| e.error.message)?;
         let mut o: Output =
             serde_json::from_value(a.json.unwrap_or_default()).map_err(|_| BAD.to_string())?;
