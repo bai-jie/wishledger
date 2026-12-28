@@ -80,7 +80,7 @@ wl settings <应用> key=api-example-com
 wl secrets where                 # 值现在存在哪里
 ```
 
-有系统的钥匙串（KDE、GNOME、Mac）时，密钥加密存放，主密钥在钥匙串里；没有时存明文，只有你的账号能读，界面上会写明。数据目录不是默认的那个时（像上面这样试用）先存明文，可以用 `wl secrets move keyring` 换过去。没有桌面的机器上，钥匙串弹不出解锁的窗口，用 `wl secrets move file`。
+有系统的钥匙串（KDE、GNOME、Mac）时，密钥加密存放，主密钥在钥匙串里；没有时存明文，只有你的账号能读，存的时候和界面上都会写明。数据目录不是默认的那个时（像上面这样试用）先存明文，可以用 `wl secrets move keyring` 换过去。没有桌面的机器上，钥匙串弹不出解锁的窗口，用 `wl secrets move file --leave-locked`：以后存明文，打不开的先加密着留下。
 
 模型：填一个兼容 OpenAI 格式的接口（云端的或本机的），许愿、审批和应用都能用。第一套模型配置就是默认的：
 
