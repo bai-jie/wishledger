@@ -346,6 +346,8 @@ function keepTicking() {
 
 // ---------- 日历 ----------
 
+/** 自己就占一大块的部件。 */
+const BLOCKS = ["stat", "card", "grid", "tabs", "list", "table", "chart", "calendar", "schedule", "timer"];
 const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 const dateOf = (s) => new Date(`${s}T12:00:00`);
 const nameOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -735,6 +737,8 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
     body.inert = !!sheet;
     root.classList.toggle("floats", !!floating);
     root.classList.toggle("up", !!sheet);
+    // 大块的够多，宽屏上才分成两栏
+    root.classList.toggle("wide", info.view.type === "column" && info.view.children.filter((v) => BLOCKS.includes(v.type)).length >= 3);
     root.querySelectorAll(".ui-plot").forEach((e) => {
       const { start, started } = noteOf(e);
       if (!start || started) return;

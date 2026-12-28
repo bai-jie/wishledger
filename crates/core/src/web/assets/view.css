@@ -311,6 +311,14 @@ button.ui-day { cursor: pointer; }
   .app-ui-body { padding: 18px 26px 28px; }
   .ui-sheet { margin-bottom: 40px; }
 }
+/* 宽屏：从上到下分到两栏，一块不拆开；最要紧的数和说明它的图在一起 */
+.page:has(> div > .app-ui.wide) { max-width: 1160px; }
+@container (min-width: 860px) {
+  .wide .app-ui-body > .ui-column { display: block; columns: 2; column-gap: calc(var(--gap) * 2); }
+  .wide .app-ui-body > .ui-column > * { break-inside: avoid; margin-bottom: var(--gap); }
+  .wide .app-ui-body > .ui-column > .ui-press { width: 100%; }
+  .wide .app-ui-body > .ui-column > :is(.ui-stat.main, .ui-text.title, .ui-text.strong) { break-after: avoid; }
+}
 @media (max-width: 760px) {
   .app-ui { --below: calc(60px + env(safe-area-inset-bottom)); margin-inline: -8px; }
   .app-ui-body { padding: 12px 14px 20px; }
