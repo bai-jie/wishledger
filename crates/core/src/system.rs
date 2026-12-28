@@ -790,8 +790,8 @@ impl Core {
         }
         // 每种能力同一时间只由一个应用实现
         self.check_providers(&id, m.provides.keys())?;
-        match self.package(&id, m.version)? {
-            Some((old, _)) if old == p => {}
+        let new = match self.package(&id, m.version)? {
+            Some((old, _)) if old == p => false,
             Some(_) => {
                 return Err(invalid(format!(
                     "版本 {} 已安装过且内容不同，修改后要把 version 加 1",
@@ -809,14 +809,9 @@ impl Core {
                 if let Some(l) = latest.filter(|l| *l > m.version) {
                     return Err(invalid(format!("已有更新的版本 {l}；要用旧版本请回退")));
                 }
-                self.store.tx(|tx| {
-                    tx.execute(
-                        "INSERT INTO versions(app, version, time, package, code) VALUES(?1, ?2, ?3, ?4, ?5)",
-                        params![id, m.version, self.now(), to_value(&p).to_string(), code],
-                    )
-                })?;
+                true
             }
-        }
+        };
         let old = self.app(&id)?;
         let old = old.and_then(|a| a.pending.map(|p| p.config).or(a.active));
         let config = Config {
@@ -825,7 +820,16 @@ impl Core {
         };
         self.store.tx(|tx| {
             tx.execute("INSERT OR IGNORE INTO apps(app) VALUES(?1)", [&id])?;
+        let now = self.now();
+        // 在一个事务里：只留下版本、没有应用的话，界面上看不到它，也换不了内容
             update_app(tx, &id, |a| {
+            if new {
+                tx.execute(
+                    "INSERT INTO versions(app, version, time, package, code) VALUES(?1, ?2, ?3, ?4, ?5)",
+                    params![id, m.version, now, to_value(&p).to_string(), code],
+                )?;
+                self.fault_point("installing");
+            }
                 a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
                     config,
                     confirmed: None,

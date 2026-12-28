@@ -210,3 +210,13 @@ fn deleting_all_history_keeps_events_not_handled_yet() {
         .collect();
     assert_eq!(done, events);
 }
+
+#[test]
+fn a_crash_while_installing_leaves_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    drop(Env::with(|o| *o = options(root.path())));
+    crash(root.path(), "installing");
+    let e = reopened(root.path());
+    e.enable(package("x", 1, json!({}), &actor("return '新的'")));
+    assert_eq!(says(&e.trigger("x")), "新的");
+}

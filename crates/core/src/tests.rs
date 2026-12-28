@@ -1463,6 +1463,11 @@ fn crash_child() {
             while s.core().pending_approvals().is_empty() {
                 std::thread::sleep(Duration::from_millis(5));
             }
+    if point == "installing" {
+        *s.core().fault.lock().unwrap() = Some("installing");
+        let package = Box::new(package("x", 1, json!({}), &actor("return '旧的'")));
+        let _ = s.execute(Command::Install { package });
+    }
             std::process::abort();
         });
     } else if point == "after_undo" {
