@@ -122,6 +122,79 @@ async function open(p = page) {
   return url;
 }
 
+async function fixing() {
+  step("让模型修：看原因、选材料、看改了哪里、启用");
+  // 画不出来的界面没有运行，错误带到许愿里
+  await go("#/open/panel");
+  await see("它的界面现在画不出来", 30000);
+  await click("让模型修");
+  await until("错误带到许愿里，看过再发", () => page.$eval("textarea[name=wish]", (e) => e.value.includes("画不出来")).catch(() => false));
+  await host.songs();
+  await go("#/app/songs");
+  await click("同意这些权限");
+  await click("开始预演");
+  await click("启用", undefined, false);
+  await see("应用已启用");
+  await host.file("Songs/没有横线<b>.mp3");
+  await go("#/apps");
+  await go("#/app/songs");
+  await click("运行一次");
+  await see("多半是代码的错");
+  await go("#/app/songs");
+  await see("连续失败 1 次");
+  await click("让模型修");
+  await see("多半是代码的错");
+  const picked = () => page.$$eval(".materials input", (es) => es.map((e) => [e.name.replace(/\d+/, "N"), e.checked]));
+  assert.deepEqual((await picked()).filter(([, on]) => on), [["error", true]], "默认只带出错信息");
+  assert.ok((await text()).includes("cannot read property 'trim' of undefined"), "带上的看得到全文");
+  await shot("让模型修", { only: ["", "-手机", "-深色"] });
+  // 只用键盘：写说明、开始
+  await page.focus("textarea[name=fix-text]");
+  await page.keyboard.type("没有横线的跳过就行");
+  while (!(await page.evaluate(() => document.activeElement.innerText === "发给模型，开始修"))) await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await see("请回到那次运行", 30000);
+  assert.ok((await text()).includes("没有横线的跳过就行"));
+  assert.ok(!(await text()).includes("没有横线<b>.mp3"));
+  await click("回到那次运行勾选");
+  await see("为这次运行修过");
+  await page.click(".materials input[name^='op:']");
+  await see("选了 2 项");
+  await click("看全文", ".material:last-child");
+  await see("没有横线<b>.mp3");
+  await click("发给模型，开始修");
+  await see("比正在用的版本 1 多要了这些", 40000);
+  await see("旧代码以同样的错误失败，新代码通过");
+  await click("文件名没有横线", ".changes");
+  await see("运行失败：cannot read property 'trim'");
+  await see("+  const names = entries.map");
+  await shot("让模型修-修好了", { only: ["", "-手机", "-深色"] });
+  await click("去看权限和计划");
+  await click("同意这些权限");
+  await click("开始预演");
+  await see("1 首歌，跳过 1 个");
+  await click("启用", undefined, false);
+  await see("应用已启用");
+  await go("#/wish");
+  await go("#/apps");
+  await see("歌单");
+  await unseen("连续失败");
+  await go("#/timeline?app=songs");
+  const run = JSON.parse(await cli("--json", "timeline", "--app", "songs")).data.find((e) => e.error).run_id;
+  await go(`#/timeline?run=${run}`);
+  await see("为这次运行让模型修过");
+  await see("做出了版本 2");
+  // 结果不对的，也能从做完了的那次开始
+  await go("#/app/songs");
+  await cli("trigger", "songs");
+  const good = JSON.parse(await cli("--json", "timeline", "--app", "songs")).data.find((e) => e.kind === "run" && !e.error).run_id;
+  await go(`#/timeline?run=${good}`);
+  await click("结果不对？告诉模型哪里不对");
+  await see("结果不对：");
+  await click("发给模型，开始修");
+  await until("提醒先写", async () => (await page.evaluate(() => document.body.innerText)).includes("先写下哪里不对"));
+}
+
 async function flow() {
   step("没有口令打不开");
   const url = await host.url();
@@ -375,6 +448,8 @@ async function flow() {
   await go("#/wish");
   await see("内容已由你删除");
   await shot("许愿列表", { only: ["", "-手机"] });
+
+  await fixing();
 
   step("规则：移动文件先问我");
   await go("#/rules");
@@ -1307,7 +1382,7 @@ async function explaining() {
     return needed;
   }), "没有多出空行");
   assert.equal(await page.$eval("select[name=app]", (e) => e.value), "tidy-downloads");
-  await see("这句话是从解释那里带来的");
+  await see("这句话是替你带过来的");
   await shot("解释-带到许愿", { only: ["", "-手机"] });
   assert.equal(JSON.parse(await cli("--json", "wishes")).data.length, 0);
   await go("#/wish");

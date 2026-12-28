@@ -159,6 +159,8 @@ struct World {
     site: Site,
     /// 做了 `steps` 的那次运行
     run: i64,
+    /// 失败的那次
+    failed: i64,
     wish: i64,
 }
 
@@ -178,6 +180,7 @@ impl World {
             e,
             site,
             run: 0,
+            failed: 0,
             wish: 0,
         };
         w.page("/page", &(mark("req-page") + &big("req-page-big")));
@@ -189,6 +192,7 @@ impl World {
         w.reading();
         w.clicking();
         w.wishing(&f);
+        w.fixing(&f);
         w.explaining(&f);
         w.commands();
         w.e.sys().wait_idle();
@@ -281,9 +285,11 @@ impl World {
     }
 
     /// “最近一次失败”是同一句话。
-    fn failing(&self) {
+    fn failing(&mut self) {
         self.todo(json!({"todo": [], "error": mark("run-error") + &big("run-error-big")}));
-        assert!(self.e.trigger("aa").entry.error.unwrap().contains(MARK));
+        let d = self.e.trigger("aa");
+        assert!(d.entry.error.unwrap().contains(MARK));
+        self.failed = d.entry.run_id.unwrap();
         assert!(self.e.app("aa").last_error.unwrap().contains(MARK));
     }
 
@@ -519,6 +525,43 @@ impl World {
             text: "再试".repeat(6000) + &mark("wish-late"),
         };
         assert!(e.fail(r).message.contains("太长"));
+    }
+
+    /// 让模型修失败的那次，和界面里出错的那次操作：带上能带的全部材料，说一句话。
+    fn fixing(&self, f: &Fake) {
+        let act = (self.runs().into_iter()).find(|r| {
+            let e = self.e.detail(*r).entry;
+            matches!(e.kind, EntryKind::Action) && e.error.is_some()
+        });
+        let runs = [
+            (self.failed, "run-fix", &["run-error"][..]),
+            (
+                act.unwrap(),
+                "run-act-fix",
+                &["run-act-error-value", "run-act-error-label"],
+            ),
+        ];
+        for (run, name, sends) in runs {
+            let [question, text] = ["question", "text"].map(|x| mark(&format!("{name}-{x}")));
+            let Response::FixCheck(c) = self.e.run(Command::CheckFix { run }) else {
+                panic!()
+            };
+            f.says(&json!({"outcome": "question", "message": question}).to_string());
+            self.e.run(Command::Fix {
+                run,
+                text: text.clone(),
+                with: c.parts.iter().map(|p| p.id.clone()).collect(),
+                to: c.to,
+                digest: c.digest,
+                anyway: false,
+            });
+            self.e.sys().wait_idle();
+            let sent = f.asked().last().unwrap().body.to_string();
+            assert!(sent.contains(&text));
+            for x in sends {
+                assert!(sent.contains(&mark(x)), "{x}");
+            }
+        }
     }
 
     /// 按格式回答的、没按格式的、失败的，和没有发出去的。
@@ -787,6 +830,8 @@ fn nothing_is_left_after_deleting_everything() {
         "run-act-error-long",
         "run-act-error-value",
         "run-act-error-label",
+        "run-act-fix-question",
+        "run-act-fix-text",
         "cmd-skipped-click",
         "run-task",
         "run-task-big",
@@ -794,6 +839,8 @@ fn nothing_is_left_after_deleting_everything() {
         "run-agent-says",
         "run-agent-log",
         "run-agent-log-big",
+        "run-fix-question",
+        "run-fix-text",
         "wish-question",
         "wish-impossible",
         "wish-text",
@@ -1281,9 +1328,9 @@ fn shapes() -> Vec<Shape> {
         ),
         shape(
             RunEnd,
-            json!({"status": "succeeded"}),
+            json!({"status": "failed", "stopped_by": "app"}),
             &["/logs", "/error", "/says"],
-            &["/status"],
+            &["/status", "/stopped_by"],
         ),
         shape(
             Event,
@@ -1300,9 +1347,9 @@ fn shapes() -> Vec<Shape> {
         ),
         shape(
             RunEnd,
-            json!({"status": "succeeded", "input_wrong": true}),
+            json!({"status": "succeeded", "stopped_by": "input"}),
             &["/input_error", "/logs"],
-            &["/status", "/input_wrong"],
+            &["/status", "/stopped_by"],
         ),
         shape(
             Request,
@@ -1456,9 +1503,10 @@ fn shapes() -> Vec<Shape> {
         ),
         shape(
             Wish,
-            json!({"wish": 7, "step": "reply", "model": "m1", "cost": {"amount": 0.5, "unit": "USD"}}),
-            &["/output", "/error"],
-            &["/wish", "/step", "/model", "/cost"],
+            json!({"wish": 7, "step": "reply", "model": "m1", "cost": {"amount": 0.5, "unit": "USD"},
+                "run": 5, "with": ["error", "op:6"]}),
+            &["/output", "/error", "/content"],
+            &["/wish", "/step", "/model", "/cost", "/run", "/with"],
         ),
         shape(
             ContentPurged,

@@ -5,6 +5,7 @@ import {
   action, block, button, chooseFolder, confirm, empty, exact, failure, field, fill, h, list as ul, message, named, thenGo, u,
 } from "/dom.js";
 import { recordInput } from "/contents.js";
+import { cannotDraw, failedRun, lastFailure } from "/fix.js";
 import { still } from "/view.js";
 import { appStatus, appTitle, nextStep, permission, status, tag, time } from "/words.js";
 
@@ -25,7 +26,7 @@ export async function list(root, { shared, reload }) {
         h("h2", { id: "problems" }, "需要留意"),
         ul(problems.map((p) => [
           h("a", { href: link(p.app) }, u(p.app)), "：", u(p.text), " ",
-          p.run_id && h("a", { href: `#/timeline?run=${p.run_id}` }, "看这次运行"),
+          lastFailure(p.failure, p.run_id, p.app),
         ]))),
       apps.length === 0 && ((await run("wish_notice")).no_model
         ? empty("还没有应用",
@@ -114,7 +115,8 @@ export async function one(root, { id }) {
       ready && h("div", { class: "buttons" }, controls(info, redraw)),
       info.paused_reason && h("div", { class: "risk" }, h("strong", {}, "系统暂停了它："), u(info.paused_reason)),
       info.failures > 0 && h("div", { class: "risk" },
-        h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", failure(info.last_error ?? "")),
+        h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", failure(info.last_error ?? ""),
+        h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
       results.has(id) && executed(results.get(id), info, redraw),
       llmUses(info, models),
       info.pending ? steps(info, review, settings, redraw)
@@ -170,7 +172,7 @@ async function preview(app, redraw) {
   const p = await run("preview", { app });
   views.delete(app);
   if (p.ui && p.enables && !p.error) {
-    views.set(app, await run("app_view", { app, preview: true }).catch((e) => ({ error: message(e) })));
+    views.set(app, await run("app_view", { app, preview: true }).catch((e) => ({ error: message(e), its: e.code === "cannot_draw" })));
   }
   plans.set(app, p);
   await redraw();
@@ -183,6 +185,8 @@ function steps(info, review, settings, redraw) {
   // 计划只在刚预演后看得到，刷新过页面就要重新预演
   const p = plans.get(info.app);
   const now = at === "confirm_plan" && !p ? "preview" : at;
+  // 上面已经有“让模型修”，不再放一个差不多的
+  const broken = !!p?.error || !!views.get(info.app)?.its;
   const names = ["设置", "权限", "预演", "计划"];
   const shown = order.map((s, i) => [s, names[i]]).filter(([s]) => s !== "fill_settings" || settings.length);
   const done = order.indexOf(now);
@@ -239,7 +243,7 @@ function steps(info, review, settings, redraw) {
       return h("li", { class: i < done ? "done" : i === done ? "now" : undefined, "aria-current": i === done ? "step" : undefined }, name);
     })),
     body(),
-    h("p", { class: "discard" }, "不是你想要的？", h("a", { href: `#/wish?app=${encodeURIComponent(info.app)}` }, "让模型接着改"), "，或 ",
+    h("p", { class: "discard" }, !broken && ["不是你想要的？", h("a", { href: `#/wish?app=${encodeURIComponent(info.app)}` }, "让模型接着改"), "，或 "],
       action("放弃这个版本", discard, { class: "link" })));
 }
 
@@ -353,7 +357,7 @@ function plan(p, info, redraw) {
   const go = p.enables ? (n ? `执行这 ${n} 项并启用` : "启用") : `执行这 ${n} 项`;
   return h("section", { class: "plan", "aria-labelledby": "plan" },
     h("h3", { id: "plan" }, p.error ? "预演失败" : n ? `它打算做 ${n} 件事` : "现在没有要做的事"),
-    p.error && h("div", { class: "risk" }, failure(p.error)),
+    p.error && h("div", { class: "risk" }, failure(p.error), h("p", {}, failedRun({ ...p, kind: "preview" }))),
     n > 0 && h("ol", { class: "plain items" }, p.items.map((i) => h("li", {},
       i.app_id !== p.app && [u(i.app_id, "id"), " "], exact(i.preview.summary), " ",
       !i.undoable && tag(["不能撤销", "warn"])))),
@@ -361,7 +365,7 @@ function plan(p, info, redraw) {
       h("strong", {}, "还会启动这些应用，它们会做什么没有预演："), u(p.starts.join("、"))),
     p.problems.length > 0 && [h("h3", {}, "预演中失败或被拒绝的"), ul(p.problems.map((x) => u(x)), "plain")],
     p.app_says && h("p", { class: "says" }, "应用说：", u(p.app_says)),
-    views.has(p.app) && p.enables && firstLook(views.get(p.app)),
+    views.has(p.app) && p.enables && firstLook(p.app, views.get(p.app)),
     !p.error && [
       h("p", { class: "hint" }, n ? "还没有执行。同意后只做上面列出的；期间变过的会跳过并告诉你。" : ""),
       h("div", { class: "buttons" },
@@ -370,12 +374,12 @@ function plan(p, info, redraw) {
 }
 
 /** 第一次打开时的样子，不能点。 */
-const firstLook = (v) => {
+const firstLook = (app, v) => {
   let look;
   try {
-    look = v.error ? h("div", { class: "risk" }, u(v.error)) : still(v.view);
+    look = v.its ? cannotDraw(app, v.error) : v.error ? h("div", { class: "risk" }, u(v.error)) : still(v.view);
   } catch (e) {
-    look = h("div", { class: "risk" }, "它的界面画不出来，启用后也打不开。", message(e));
+    look = cannotDraw(app, message(e));
   }
   return [h("h3", {}, "打开时的样子（启用后才能点）"), look];
 };

@@ -22,7 +22,7 @@ use crate::{
     capability::{self, Effect, to_value},
     core::{Core, LoadedApp, update_app},
     ledger::{DbResult, NewRecord, Record, RecordType, WAITING_EVENT, append, field},
-    sandbox::{self, Budget, Export, Failure, SandboxLimits},
+    sandbox::{self, Budget, Export, SandboxLimits, Stopped, StoppedBy},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
     ui,
 };
@@ -61,6 +61,9 @@ pub enum RunKind {
     Action,
 }
 
+/// 中断的运行的错误信息。
+const INTERRUPTED: &str = "系统中途退出，这次运行没有做完";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RunStatus {
@@ -91,20 +94,23 @@ pub struct RunStart {
 
 pub struct RunDone {
     pub id: i64,
-    pub result: Result<Value, Failure>,
+    pub result: Result<Value, Stopped>,
     /// 其中等待审批和模型的时间
     pub waited: Duration,
 }
 
-fn end_record(id: i64, result: &Result<Value, Failure>, logs: String) -> NewRecord {
+fn end_record(id: i64, result: &Result<Value, Stopped>, logs: String) -> NewRecord {
     let mut body = match result {
         Ok(v) => json!({"status": RunStatus::Succeeded, "result": v}),
-        Err(Failure::Error(e)) => json!({"status": RunStatus::Failed, "error": e}),
-        // 填得不对不算运行失败。`input_wrong` 在删除内容后留下
-        Err(Failure::Input(e)) => {
-            json!({"status": RunStatus::Succeeded, "input_wrong": true, "input_error": e})
+        // 填得不对不算运行失败；`stopped_by` 在删除内容后留下，仍看得出来
+        Err(e) if e.by == StoppedBy::Input => {
+            json!({"status": RunStatus::Succeeded, "input_error": e.reason})
         }
+        Err(e) => json!({"status": RunStatus::Failed, "error": e.reason}),
     };
+    if let Err(e) = result {
+        body["stopped_by"] = json!(e.by);
+    }
     if !logs.is_empty() {
         body["logs"] = json!(logs);
     }
@@ -112,10 +118,11 @@ fn end_record(id: i64, result: &Result<Value, Failure>, logs: String) -> NewReco
 }
 
 /// 记下连续失败几次和最近一次的原因。返回次数。
-fn count_failures(tx: &Transaction, app: &str, error: Option<&str>) -> DbResult<u32> {
+fn count_failures(tx: &Transaction, app: &str, run: i64, error: Option<&str>) -> DbResult<u32> {
     update_app(tx, app, |a| {
         a.failures = if error.is_some() { a.failures + 1 } else { 0 };
         a.last_error = error.map(str::to_string);
+        a.last_failed_run = error.map(|_| run);
         Ok(a.failures)
     })
 }
@@ -186,15 +193,17 @@ impl Core {
             &self.sandbox_limits(),
         );
         // 没有用户在填东西，说不上填错
-        if let (Export::Default, Err(Failure::Input(e))) = (export, &result) {
-            result = Err(Failure::Error(format!("InputError：{e}")));
+        if let (Export::Default, Err(e)) = (export, &mut result)
+            && e.by == StoppedBy::Input
+        {
+            *e = Stopped::new(StoppedBy::App, format!("InputError：{}", e.reason));
         }
         let logs = std::mem::take(&mut *run.logs.lock().unwrap());
         // 运行中被停用而中止的不算失败
         let counts =
             r.kind == RunKind::Event && (result.is_ok() || self.stops(r.app.id()) == r.stops);
         let error = match &result {
-            Err(Failure::Error(e)) => Some(e.as_str()),
+            Err(e) if e.by != StoppedBy::Input => Some(e.reason.as_str()),
             _ => None,
         };
         let now = self.now();
@@ -202,12 +211,12 @@ impl Core {
         let failures = self.store.tx(|tx| {
             append(tx, now, end_record(id, &result, logs))?;
             match counts {
-                true => count_failures(tx, r.app.id(), error).map(Some),
+                true => count_failures(tx, r.app.id(), id, error).map(Some),
                 false => Ok(None),
             }
         })?;
         if let (Some(n), Some(e)) = (failures, error) {
-            self.warn_failures(r.app.id(), n, e);
+            self.warn_failures(r.app.id(), id, n, e);
         }
         Ok(RunDone {
             id,
@@ -223,7 +232,7 @@ impl Core {
         }
     }
 
-    pub fn end_run(&self, id: i64, result: &Result<Value, Failure>, logs: String) -> DbResult<()> {
+    pub fn end_run(&self, id: i64, result: &Result<Value, Stopped>, logs: String) -> DbResult<()> {
         self.append(end_record(id, result, logs)).map(|_| ())
     }
 
@@ -269,8 +278,7 @@ impl Core {
         // 对方等模型的时间，请求方也不算
         from.budget.add_wait(done.waited);
         done.result.map_err(|e| {
-            let e = e.text();
-            let first = e.lines().next().unwrap_or_default().to_string();
+            let first = e.reason.lines().next().unwrap_or_default().to_string();
             RequestError::failed(format!("{} 处理失败：{first}", app.manifest.name))
         })
     }
@@ -467,11 +475,17 @@ impl Core {
     }
 
     /// 连续失败要提醒：第 3、6、12、24… 次。
-    fn warn_failures(&self, app: &str, n: u32, error: &str) {
+    fn warn_failures(&self, app: &str, run: i64, n: u32, error: &str) {
         let first = self.limits().failures_to_notify;
         if n.is_multiple_of(first) && (n / first).is_power_of_two() {
             let line = error.lines().next().unwrap_or_default();
-            self.notify("wishledger", &format!("{app} 连续失败 {n} 次"), line);
+            let next = match self.failure_of_run(run) {
+                Ok(Some(f)) if f.code => format!("\n可以让模型修：在时间线里打开运行 {run}"),
+                Ok(Some(f)) => format!("\n{}{}", f.reason, f.advice.unwrap_or_default()),
+                _ => String::new(),
+            };
+            let title = format!("{app} 连续失败 {n} 次");
+            self.notify("wishledger", &title, &format!("{line}{next}"));
         }
     }
 
@@ -504,7 +518,11 @@ impl Core {
             [],
         )?;
         for r in runs {
-            let body = json!({"status": RunStatus::Interrupted, "error": "系统中途退出，这次运行没有做完"});
+            let body = json!({
+                "status": RunStatus::Interrupted,
+                "error": INTERRUPTED,
+                "stopped_by": StoppedBy::Exit,
+            });
             self.append(
                 NewRecord::new(RecordType::RunEnd, body)
                     .run(r.id)

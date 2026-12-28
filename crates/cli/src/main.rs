@@ -3,6 +3,7 @@
 mod agent;
 mod contents;
 mod explain;
+mod fix;
 mod models;
 mod prompt;
 mod proxy;
@@ -26,7 +27,7 @@ use clap::{Parser, Subcommand};
 use wishledger_core::{
     Command, CommandError, Notification, OpenError, Response, System, SystemOptions,
     approver::{ASK_LLM, ASK_USER, Outcome, RuleSpec},
-    command::{AppInfo, NextStep, Plan},
+    command::{AppInfo, CommandErrorCode, NextStep, Plan},
     helper::Helper,
     llm::{Place, find_program},
     manifest::Package,
@@ -143,6 +144,8 @@ enum Sub {
     },
     /// 版本列表
     Versions { app: String },
+    /// 两个版本的清单和代码差在哪里
+    Changes { app: String, from: u32, to: u32 },
     /// 回退到旧版本
     Rollback { app: String, version: u32 },
     /// 导出账本（每行一条 JSON 记录）
@@ -177,6 +180,8 @@ enum Sub {
     },
     /// 许愿：用一句话描述需求，由模型写出应用；做好后仍要你确认权限和计划才会启用
     Wish(wish::WishArgs),
+    /// 让模型修一次失败或结果不对的运行：先说为什么失败、会发什么，同意才开始；做好后仍要确认才启用
+    Fix(fix::FixArgs),
     /// 最近的许愿；写编号则展开一次
     Wishes { wish: Option<i64> },
     /// 让模型用大白话解释一个应用的代码，或回答关于它的问题
@@ -309,7 +314,13 @@ impl Client {
             Self::Remote(o) => server::send(&o.data_dir, &o.home, &c)
                 .map_err(|e| format!("和常驻进程通信失败：{e}"))?,
         };
-        r.map_err(|e| e.message)
+        r.map_err(|e| match e.code {
+            CommandErrorCode::CannotDraw => format!(
+                "{}\n让模型修：wishledger wish --app 应用，把上面的错误写进去",
+                e.message
+            ),
+            _ => e.message,
+        })
     }
 
     /// 执行可能要等审批的命令：在终端里，同时逐个询问待批准的请求。
@@ -548,6 +559,8 @@ fn run(args: Args) -> Result<(), String> {
     let command = match args.command {
         Sub::Serve | Sub::Ui { .. } | Sub::Agent(_) | Sub::Mcp(_) | Sub::Licenses => unreachable!(),
         Sub::Wish(a) => return wish::run(&c, a, args.json),
+        Sub::Fix(a) => return fix::run(&c, a, args.json),
+        Sub::Changes { app, from, to } => Command::VersionChanges { app, from, to },
         Sub::Explain(a) => return explain::run(&c, a, args.json),
         Sub::Wishes { wish: Some(wish) } => Command::WishStatus { wish },
         Sub::Wishes { wish: None } => Command::Wishes { limit: 30 },

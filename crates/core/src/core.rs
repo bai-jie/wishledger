@@ -237,6 +237,8 @@ pub struct AppRow {
     pub pending: Option<Pending>,
     pub failures: u32,
     pub last_error: Option<String>,
+    /// 最近一次失败是哪次运行
+    pub last_failed_run: Option<i64>,
 }
 
 /// 一个模型服务的模型列表。
@@ -287,7 +289,8 @@ pub fn json_column<T: serde::de::DeserializeOwned>(text: &str) -> DbResult<T> {
     })
 }
 
-const APP_COLUMNS: &str = "app, enabled, paused, active, pending, failures, last_error";
+const APP_COLUMNS: &str =
+    "app, enabled, paused, active, pending, failures, last_error, last_failed_run";
 
 fn app_row(r: &rusqlite::Row) -> DbResult<AppRow> {
     let json = |i| -> DbResult<Option<String>> { r.get(i) };
@@ -299,6 +302,7 @@ fn app_row(r: &rusqlite::Row) -> DbResult<AppRow> {
         pending: json(4)?.map(|t| json_column(&t)).transpose()?,
         failures: r.get(5)?,
         last_error: r.get(6)?,
+        last_failed_run: r.get(7)?,
     })
 }
 
@@ -311,8 +315,9 @@ pub fn save_app(tx: &Transaction, a: &AppRow) -> DbResult<()> {
         }
     };
     tx.execute(
-        "INSERT OR REPLACE INTO apps(app, enabled, paused, active, pending, failures, last_error)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT OR REPLACE INTO apps(app, enabled, paused, active, pending, failures, last_error,
+           last_failed_run)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             a.app,
             a.enabled,
@@ -320,7 +325,8 @@ pub fn save_app(tx: &Transaction, a: &AppRow) -> DbResult<()> {
             text(json!(a.active)),
             text(json!(a.pending)),
             a.failures,
-            a.last_error
+            a.last_error,
+            a.last_failed_run
         ],
     )?;
     Ok(())

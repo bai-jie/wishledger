@@ -24,7 +24,7 @@ use crate::{
     llm::is_inside,
     manifest::{Config, Manifest, Permissions, Scope, Trigger, expand_home},
     runs::RunKind,
-    sandbox::{Budget, Host},
+    sandbox::{Budget, Host, Stopped, StoppedBy},
     types::{ErrorCode, Reply, RequestError},
 };
 
@@ -351,7 +351,11 @@ impl Core {
         }
         drop(busy);
         self.sessions.0.lock().unwrap().remove(&id);
-        self.end_run(id, &result.map_err(Into::into), log)?;
+        self.end_run(
+            id,
+            &result.map_err(|e| Stopped::new(StoppedBy::App, e)),
+            log,
+        )?;
         Ok(true)
     }
 

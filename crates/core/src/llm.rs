@@ -85,7 +85,7 @@ impl LlmConfig {
             LlmUse::Approval => Self::default(),
             LlmUse::Wish => Self::claude(
                 crate::wish::prompt::SYSTEM,
-                &crate::wish::prompt::output_schema(),
+                &crate::wish::prompt::output_schema(false),
                 "0.5",
             ),
         }

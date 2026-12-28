@@ -4,6 +4,7 @@
 import { run } from "/api.js";
 import { action, button, empty, escape, fill, h, message, u } from "/dom.js";
 import { skipped } from "/apps.js";
+import { cannotDraw, failedRun } from "/fix.js";
 import { appStatus, appTitle, flags, notDone, status, tag } from "/words.js";
 
 /** 列表先显示几条；两次自动重画至少隔多久。 */
@@ -325,8 +326,18 @@ function guardDoubleClicks(root, placeOf) {
   return () => end.abort();
 }
 
-export async function show(root, { id }) {
-  let info = await run("app_view", { app: id });
+export async function show(root, { id, reload }) {
+  let info;
+  try {
+    info = await run("app_view", { app: id });
+  } catch (e) {
+    if (e.code !== "cannot_draw") throw e;
+    const app = `#/app/${encodeURIComponent(id)}`;
+    fill(root, h("a", { class: "back", href: "#/apps" }, "我的应用"),
+      h("header", { class: "app-head" }, h("h1", {}, appTitle(id, id)), h("p", { class: "meta" }, h("a", { href: app }, "权限和设置"))),
+      cannotDraw(id, message(e), button("再试一次", reload)));
+    return { title: `应用“${escape(id)}”` };
+  }
   let seen;
   let broken = false;
   let last = 0;
@@ -367,7 +378,7 @@ export async function show(root, { id }) {
     try {
       box = frame(paint.paint(info.view), `应用“${info.name}”的界面`);
     } catch (e) {
-      return cannot(message(e));
+      return cannot(message(e), true);
     }
     if (!info.enabled) box.querySelectorAll("button:not(.link), input, select, textarea").forEach((e) => { e.disabled = true; });
     fill(body, box);
@@ -393,16 +404,18 @@ export async function show(root, { id }) {
       draw(own || was);
     } catch (e) {
       if (stopped || e.code === "offline" || e.code === "logged-out") return;
-      cannot(message(e));
+      cannot(message(e), e.code === "cannot_draw");
     }
   }
 
-  function cannot(why) {
+  /** `its`：是应用画不出来，不是断线、没有启用等。 */
+  function cannot(why, its) {
     // 出错后不自动反复试
     broken = true;
     seen = undefined;
-    fill(body, empty("它的界面现在画不出来", h("div", { class: "error-text" }, u(why)),
-      action("再试一次", () => refresh(true))));
+    const again = action("再试一次", () => refresh(true));
+    fill(body, its ? cannotDraw(id, why, again)
+      : empty("它的界面现在画不出来", h("div", { class: "error-text" }, u(why)), again));
   }
 
   function later() {
@@ -432,7 +445,7 @@ export async function show(root, { id }) {
     if (e.input_error || e.error) {
       return tell("bad", failure(e), " ",
         e.did && [h("span", {}, "账本里有：", u(e.summary.replace(/^没有变化，/, ""))), " ", e.undoable > 0 && undo],
-        link(e.run_id, e.did ? "看做了什么" : "看详情"));
+        link(e.run_id, e.did ? "看做了什么" : "看详情"), " ", failedRun(e));
     }
     tell("", h("strong", {}, "✓ 做好了"), " ", e.app_says && [it(e.app_says), " "],
       e.flags.filter((f) => f !== "first_seen").map((f) => tag(flags[f])),

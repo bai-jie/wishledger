@@ -92,7 +92,7 @@ fn state_list_is_limited_in_size_and_to_the_app() {
 
 use crate::ui::view::View;
 
-const NOTES: &str = r#"
+pub(super) const NOTES: &str = r#"
 export async function view(context: Context): Promise<View> {
   const { items } = await state.list({ prefix: "note/" });
   return { type: "column", children: [
@@ -122,7 +122,7 @@ export async function act(a: UiAction, context: Context): Promise<string | void>
 }"#;
 
 /// 只有界面的应用。
-fn ui_package(id: &str, permissions: Value, source: &str) -> Package {
+pub(super) fn ui_package(id: &str, permissions: Value, source: &str) -> Package {
     let m = json!({"triggers": [], "ui": {"actor": "main"}, "permissions": permissions});
     package(id, 1, m, source)
 }
@@ -138,12 +138,12 @@ fn view_only(body: &str) -> String {
 }
 
 /// 启用并点一次，让 `view_only` 的界面显示出来。
-fn show_ui(e: &Env, id: &str, permissions: Value, body: &str) {
+pub(super) fn show_ui(e: &Env, id: &str, permissions: Value, body: &str) {
     e.enable(ui_package(id, permissions, &view_only(body)));
     act(e, id, "go", Value::Null, json!({})).unwrap();
 }
 
-fn see(e: &Env, app: &str) -> CommandResult<AppView> {
+pub(super) fn see(e: &Env, app: &str) -> CommandResult<AppView> {
     let c = Command::AppView {
         app: app.into(),
         preview: false,
@@ -154,10 +154,28 @@ fn see(e: &Env, app: &str) -> CommandResult<AppView> {
     }
 }
 
-fn act(e: &Env, app: &str, action: &str, data: Value, values: Value) -> CommandResult<RunDetail> {
+pub(super) fn act(
+    e: &Env,
+    app: &str,
+    action: &str,
+    data: Value,
+    values: Value,
+) -> CommandResult<RunDetail> {
+    act_on(e, app, 1, action, data, values)
+}
+
+/// 看到的是 `version` 画的界面。
+pub(super) fn act_on(
+    e: &Env,
+    app: &str,
+    version: u32,
+    action: &str,
+    data: Value,
+    values: Value,
+) -> CommandResult<RunDetail> {
     let c = Command::AppAct {
         app: app.into(),
-        version: 1,
+        version,
         action: action.into(),
         data,
         values: serde_json::from_value(values).unwrap(),
@@ -433,7 +451,7 @@ fn hostile_views_fail_clearly() {
         show_ui(&e, &id, json!({"state": true}), body);
         let start = std::time::Instant::now();
         let r = see(&e, &id).expect_err(body);
-        assert_eq!(r.code, CommandErrorCode::NotReady);
+        assert_eq!(r.code, CommandErrorCode::CannotDraw);
         assert!(r.message.contains(want), "{body} → {r}");
         assert!(r.message.starts_with("界面画不出来："), "{r}");
         assert!(r.message.chars().count() < 2100);
