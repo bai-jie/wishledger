@@ -374,3 +374,375 @@ fn notes_digest_sample() {
     assert_eq!(says(&d), "笔记没有变，没有再总结");
     assert_eq!(f.asked().len(), 1);
 }
+
+/// 大文件先看大小就拒绝，不去读内容。
+#[test]
+fn huge_files_are_refused_without_reading_them() {
+    let e = Env::new();
+    let f = fs::File::create(e.dl("稀疏.txt")).unwrap();
+    f.set_len(200 << 30).unwrap(); // 读完要好多分钟
+    let started = std::time::Instant::now();
+    let d = read_in(
+        &e,
+        "r",
+        "~/Downloads",
+        "return await tried(() => fs.read({ path: folder + '/稀疏.txt' }));",
+    );
+    assert_eq!(says(&d), "limit_exceeded：文件超过 1 MB");
+    assert!(started.elapsed() < Duration::from_secs(30));
+}
+
+/// 旧版本的默认值不是用户选的，不能变成“读这个文件夹”。
+#[test]
+fn an_update_cannot_choose_the_folder_for_the_user() {
+    let e = Env::new();
+    let folder = json!({"title": "文件夹", "type": "folder", "required": true});
+    let lists = |default: &str| {
+        let mut f = folder.clone();
+        f["default"] = json!(default);
+        json!({"settings": {"folder": f}, "permissions": {"fs.list": [{"setting": "folder"}]}})
+    };
+    let reads = json!({"settings": {"folder": folder}, "permissions": {"fs.read": [{"setting": "folder"}]}});
+    let new = |version: u32, m: &Value| package("r", version, m.clone(), &actor(""));
+    let value = |e: &Env| {
+        let a = e.app("r");
+        let c = a.pending.or(a.active).unwrap();
+        c.settings.get("folder").cloned()
+    };
+    e.enable(new(1, &lists("~/Downloads")));
+    let r = e.install(new(2, &reads)).review;
+    assert_eq!(value(&e), None);
+    assert_eq!(r.missing_settings, ["folder（文件夹）"]);
+    assert_eq!(e.app("r").next_step, Some(NextStep::FillSettings));
+    // 用户选过的可以带到下一个版本
+    fs::create_dir(e.dl("笔记")).unwrap();
+    choose(&e, "r", "~/Downloads/笔记").unwrap();
+    e.finish_pending("r");
+    e.install(new(3, &reads));
+    assert_eq!(value(&e).as_deref(), Some("~/Downloads/笔记"));
+    // 除非已经读不了，或换了位置
+    fs::rename(e.dl("笔记"), e.dl("旧")).unwrap();
+    e.install(new(4, &reads));
+    assert_eq!(value(&e), None);
+    choose(&e, "r", "~/Downloads/旧").unwrap();
+    fs::rename(e.dl("旧"), e.dl("更旧")).unwrap();
+    symlink(e.options.home.join("Downloads"), e.dl("旧")).unwrap();
+    e.install(new(5, &reads));
+    assert_eq!(value(&e), None);
+    // 中间隔了一个不读文件的版本，也要重选
+    choose(&e, "r", "~/Downloads/更旧").unwrap();
+    e.install(new(6, &lists("~")));
+    e.install(new(7, &reads));
+    assert_eq!(value(&e), None);
+}
+
+#[test]
+fn hidden_and_private_files_are_not_listed() {
+    let e = Env::new();
+    for d in [".git", "图片", "证书.key"] {
+        fs::create_dir_all(e.dl(d)).unwrap();
+    }
+    for f in [
+        ".DS_Store",
+        ".截图.png",
+        "\u{200b}.藏.png",
+        "server.key",
+        "id_rſa",
+        "照片.png",
+    ] {
+        e.file(f, "x");
+    }
+    let d = run_code(
+        &e,
+        json!({"fs.list": ["~/Downloads"]}),
+        "const r = await fs.list({ dir: '~/Downloads' });
+         return r.entries.map((x) => x.name).join() + ' ' + r.hidden + ' ' + r.skipped;",
+    );
+    assert_eq!(says(&d), "图片,照片.png,证书.key 6 0");
+
+    // 样例不会因为它们失败
+    e.install(sample("tidy-downloads"));
+    e.confirm_permissions("tidy-downloads");
+    let plan = e.preview("tidy-downloads");
+    assert_eq!(plan.error, None);
+    e.confirm(plan.id);
+    assert!(e.dl("图片/照片.png").exists() && e.dl(".截图.png").exists());
+    assert_eq!(e.app("tidy-downloads").failures, 0);
+}
+
+/// 数据目录不在隐藏位置时，也不列出来。
+#[test]
+fn the_data_dir_is_not_listed() {
+    let e = Env::with(|o| o.data_dir = o.home.join("Downloads/wl-data"));
+    let d = run_code(
+        &e,
+        json!({"fs.list": ["~/Downloads"]}),
+        "const r = await fs.list({ dir: '~/Downloads' }); return r.entries.length + ' ' + r.hidden;",
+    );
+    assert_eq!(says(&d), "0 1");
+}
+
+/// 从错误看不出私密位置里有没有某个文件。
+#[test]
+fn errors_do_not_tell_what_exists_in_private_places() {
+    let e = Env::with(|o| o.data_dir = o.home.join("Downloads/wl-data"));
+    fs::create_dir_all(e.dl(".ssh")).unwrap();
+    for f in [".env", ".ssh/config", "id_rsa", "a.txt"] {
+        e.file(f, "x");
+    }
+    fs::write(e.options.data_dir.join("有"), "x").unwrap();
+    symlink(e.dl(".ssh/config"), e.dl("链接有")).unwrap();
+    symlink(e.dl(".ssh/nothing"), e.dl("链接无")).unwrap();
+    let d = read_in(
+        &e,
+        "r",
+        "~/Downloads",
+        "const out = [];
+         const same = async (f: (p: string) => Promise<any>, a: string, b: string) => {
+           const [x, y] = [await tried(() => f(folder + '/' + a)), await tried(() => f(folder + '/' + b))];
+           out.push(x === y && x.startsWith('denied：') ? 'same' : x + ' / ' + y);
+         };
+         const read = (path: string) => fs.read({ path });
+         await same(read, '.env', '.nothing');
+         await same(read, '.ssh/config', '.ssh/nothing');
+         await same(read, 'id_rsa', 'sub/id_rsa');
+         await same(read, 'wl-data/有', 'wl-data/无');
+         await same(read, '链接有', '链接无');
+         await same((dir) => fs.list({ dir }), '.ssh', '.nothing');
+         await same((from) => fs.move({ from, to: folder + '/x' }), '.env', '.nothing');
+         await same((to) => fs.move({ from: folder + '/a.txt', to }), '.env', '.nothing');
+         return out.join();",
+    );
+    assert_eq!(says(&d), ["same"; 8].join(","));
+}
+
+/// 名称换一种写法也认得出，读和改名都一样。
+#[test]
+fn private_names_are_recognized_in_other_spellings() {
+    let e = Env::new();
+    let names = [
+        "id_rſa",
+        "ＩＤ_ＲＳＡ",
+        "id_\u{200b}rsa",
+        "证书.ＰＥＭ",
+        "a.\u{212a}ey",
+    ];
+    for n in names {
+        e.file(n, "x");
+    }
+    e.file("\u{200b}.env", "x");
+    e.file("普通.txt", "x");
+    let d = read_in(
+        &e,
+        "r",
+        "~/Downloads",
+        &format!(
+            "const out = [];
+             const names = {};
+             for (const n of [...names, '\\u200b.env']) {{
+               out.push((await tried(() => fs.read({{ path: folder + '/' + n }}))).split('：')[0]);
+               out.push((await tried(() => fs.move({{ from: folder + '/' + n, to: folder + '/x.txt' }}))).split('：')[0]);
+             }}
+             out.push((await tried(() => fs.move({{ from: folder + '/普通.txt', to: folder + '/\\u200b.x' }}))).split('：')[0]);
+             // 改成另一种写法仍算私钥
+             out.push((await fs.move({{ from: folder + '/id_rſa', to: folder + '/ID_RSA' }})).created_dirs.length);
+             return out.join();",
+            json!(names)
+        ),
+    );
+    assert_eq!(says(&d), format!("{}0", "denied,".repeat(13)));
+}
+
+/// 选定的文件夹后来被换成指向别处的符号链接：拒绝，直到用户重新选。
+#[test]
+fn a_chosen_folder_that_moved_must_be_chosen_again() {
+    let e = Env::new();
+    let home = e.options.home.clone();
+    for d in ["笔记", "别处"] {
+        fs::create_dir(home.join(d)).unwrap();
+        write_old(&home.join(d).join("a.txt"), d);
+    }
+    // 选的时候就是符号链接：记下的是实际位置
+    symlink(home.join("笔记"), home.join("链接")).unwrap();
+    e.install(reader(
+        "r",
+        json!({}),
+        "return [await tried(() => fs.read({ path: folder + '/a.txt' })), await tried(() => fs.list({ dir: folder }))].join('\\n');",
+    ));
+    choose(&e, "r", "~/链接").unwrap();
+    let settings = e.app("r").pending.unwrap().settings;
+    assert_eq!(settings["folder"], "~/笔记");
+
+    // 确认之前就换掉
+    let swap = |to: &str| {
+        let _ = fs::rename(home.join("笔记"), home.join("原来的笔记"));
+        let _ = fs::remove_file(home.join("笔记"));
+        symlink(home.join(to), home.join("笔记")).unwrap();
+    };
+    swap("别处");
+    assert_eq!(e.app("r").next_step, Some(NextStep::FillSettings));
+    fs::remove_file(home.join("笔记")).unwrap();
+    fs::rename(home.join("原来的笔记"), home.join("笔记")).unwrap();
+    e.finish_pending("r");
+    assert!(says(&e.trigger("r")).contains("笔记"));
+
+    swap("别处");
+    let d = e.trigger("r");
+    let result = says(&d);
+    assert!(
+        result.lines().all(|l| l.starts_with("denied：")),
+        "{result}"
+    );
+    let basis = d.operations.iter().find(|o| o.capability == "fs.read");
+    let basis = basis.unwrap().basis.clone().unwrap();
+    assert!(
+        basis.contains("~/笔记 现在通到") && basis.contains("重新选"),
+        "{basis}"
+    );
+    let Response::Problems(p) = e.run(Command::Problems {}) else {
+        panic!()
+    };
+    assert!(p.iter().any(|p| p.text.contains("重新选")), "{p:?}");
+
+    // 重新选同一个名字：记下新的位置，权限要重新确认
+    choose(&e, "r", "~/笔记").unwrap();
+    assert_eq!(e.app("r").next_step, Some(NextStep::ConfirmPermissions));
+    e.finish_pending("r");
+    assert!(says(&e.trigger("r")).contains("别处"));
+    let Response::Problems(p) = e.run(Command::Problems {}) else {
+        panic!()
+    };
+    assert!(p.is_empty(), "{p:?}");
+}
+
+#[test]
+fn wide_scopes_are_judged_by_the_real_place() {
+    let e = Env::new();
+    symlink(e.root.path(), e.options.home.join("小")).unwrap();
+    let r = e.install(package(
+        "x",
+        1,
+        json!({"permissions": {"fs.list": ["~/小"]}}),
+        &actor(""),
+    ));
+    assert!(
+        (r.review.risks.iter()).any(|x| x.contains("fs.list 的范围很大：~/小")),
+        "{:?}",
+        r.review.risks
+    );
+}
+
+#[test]
+fn a_folder_name_may_end_with_a_space() {
+    let e = Env::new();
+    fs::create_dir(e.dl("末尾 ")).unwrap();
+    e.install(reader("r", json!({}), ""));
+    choose(&e, "r", "~/Downloads/末尾 ").unwrap();
+    let settings = e.app("r").pending.unwrap().settings;
+    assert_eq!(settings["folder"], "~/Downloads/末尾 ");
+    let err = choose(&e, "r", "~/Downloads ").unwrap_err();
+    assert!(err.message.contains("末尾有空格"), "{}", err.message);
+}
+
+#[test]
+fn removable_disks_are_not_system_places() {
+    use crate::builtin::fs::private_place;
+    let home = Path::new("/home/a");
+    for p in [
+        "/run/media/a/U盘/笔记",
+        "/media/a/x",
+        "/mnt/x",
+        "/Volumes/x",
+    ] {
+        assert_eq!(private_place(Path::new(p), home), None, "{p}");
+    }
+    for p in ["/run", "/run/user/1000", "/run/mediax", "/private/etc"] {
+        assert!(private_place(Path::new(p), home).is_some(), "{p}");
+    }
+    assert!(private_place(Path::new("/run/media/a/U盘/.x"), home).is_some());
+}
+
+/// 中间的应用自己不读也不发，但接上了会读的和会发的。不管哪个后装、后更新，确认时都看得到。
+#[test]
+fn content_passed_on_by_an_app_in_between_is_explained() {
+    let provides = |capability: &str| json!({capability: {"actor": "main", "description": "测试", "request": {}, "reply": {}}});
+    let app = |id: &str, version: u32, m: Value| package(id, version, m, &actor("return 1;"));
+    // 甲：读文件，别的应用可以请求它
+    let source = |version, reads: bool| {
+        let mut p = reader("jia", json!({"provides": provides("notes.get")}), "");
+        p.manifest.version = version;
+        if !reads {
+            p.manifest.permissions.remove("fs.read");
+        }
+        p
+    };
+    let middle = || {
+        app(
+            "yi",
+            1,
+            json!({"permissions": {"notes.get": true, "out.send": true}}),
+        )
+    };
+    let sink = |version, how: Value| {
+        let mut m = json!({"provides": provides("out.send")});
+        m.as_object_mut()
+            .unwrap()
+            .extend(how.as_object().unwrap().clone());
+        app("bing", version, m)
+    };
+    let net = || json!({"permissions": {"net.get": ["a.example.com"]}});
+    let model = || json!({"llm_uses": {"sum": {"title": "总结"}}});
+    let has = |r: &InstallResult, parts: &[&str]| {
+        assert!(
+            (r.review.risks.iter()).any(|x| parts.iter().all(|p| x.contains(p))),
+            "{parts:?}：{:?}",
+            r.review.risks
+        );
+    };
+    let not_between = |r: &InstallResult| {
+        let r = &r.review.risks;
+        assert!(!r.iter().any(|x| x.contains("可能经过它")), "{r:?}");
+    };
+    for (how, text) in [(net(), "发到网上"), (model(), "发给模型服务")] {
+        // 最后装中间的
+        let e = Env::new();
+        e.install(source(1, true));
+        e.install(sink(1, how.clone()));
+        has(
+            &e.install(middle()),
+            &["可能经过它", text, "jia 读到的", "交给 bing"],
+        );
+
+        // 丙更新后才会发：它的确认里写清经过谁
+        let e = Env::new();
+        e.install(source(1, true));
+        e.install(sink(1, json!({})));
+        not_between(&e.install(middle()));
+        has(
+            &e.install(sink(2, how.clone())),
+            &["可能经它", text, "jia（经过 yi）"],
+        );
+        // 中间的那个也重新算
+        let Response::Permissions(r) = e.run(Command::Permissions { app: "yi".into() }) else {
+            panic!()
+        };
+        assert!(r.risks.iter().any(|x| x.contains("jia 读到的")), "{r:?}");
+        assert!(r.needs_confirmation);
+
+        // 甲更新后才会读
+        let e = Env::new();
+        e.install(source(1, false));
+        e.install(sink(1, how.clone()));
+        not_between(&e.install(middle()));
+        has(&e.install(source(2, true)), &[text, "bing（经过 yi）"]);
+    }
+    // 会读的本来就能直接交给会发的：不关旁边那个的事
+    let e = Env::new();
+    e.install(sink(1, model()));
+    let mut p = reader("direct", json!({}), "");
+    let yes = || serde_json::from_value(json!(true)).unwrap();
+    p.manifest.permissions.insert("out.send".into(), yes());
+    e.install(p);
+    let r = e.install(app("beside", 1, json!({"permissions": {"out.send": true}})));
+    assert!(r.review.risks.is_empty(), "{:?}", r.review.risks);
+}

@@ -8,6 +8,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::{
+    approver::moved_text,
     builtin::fs::resolve_scope,
     capability,
     core::{Core, LoadedApp},
@@ -192,24 +193,27 @@ fn sends_to(a: &LoadedApp, b: &LoadedApp) -> bool {
     a.id() != b.id() && (starts(a, b) || requests(b, a))
 }
 
-/// 从 `from` 出发按 `next` 能到的应用（下标），不含自己。
-fn reachable(
-    apps: &[&LoadedApp],
-    from: usize,
-    next: fn(&LoadedApp, &LoadedApp) -> bool,
-) -> Vec<usize> {
-    let mut seen = vec![from];
+type Next = fn(&LoadedApp, &LoadedApp) -> bool;
+type Is = fn(&LoadedApp) -> bool;
+
+/// 从 `from` 出发按 `next` 能到的应用，每个给出最短的一条路（下标，含两端），不含自己。
+/// `avoid`：不经过这个应用（ID）。
+fn reachable(apps: &[&LoadedApp], from: usize, next: Next, avoid: &str) -> Vec<Vec<usize>> {
+    let mut paths = vec![vec![from]];
     let mut i = 0;
-    while i < seen.len() {
+    while i < paths.len() {
+        let at = *paths[i].last().expect("至少有起点");
         for (j, b) in apps.iter().enumerate() {
-            if !seen.contains(&j) && next(apps[seen[i]], b) {
-                seen.push(j);
+            if b.id() != avoid && paths.iter().all(|p| p.last() != Some(&j)) && next(apps[at], b) {
+                let mut p = paths[i].clone();
+                p.push(j);
+                paths.push(p);
             }
         }
         i += 1;
     }
-    seen.remove(0);
-    seen
+    paths.remove(0);
+    paths
 }
 
 fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
@@ -232,53 +236,105 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
     }
     let mut all = vec![app];
     all.extend(others);
-    // 一个应用可能有正在用的和待启用的两份
-    let mut add = |text: &str, found: Vec<usize>| {
-        let mut names: Vec<_> = found
-            .into_iter()
-            .map(|i| &all[i].manifest)
-            .filter(|m| m.id != app.id())
-            .map(|m| match m.name == m.id {
-                true => m.id.clone(),
-                false => format!("{}（{}）", m.name, m.id),
-            })
-            .collect();
-        names.sort();
-        names.dedup();
-        if !names.is_empty() {
-            out.push(format!("{text}：{}", names.join("、")));
+    let name = |i: usize| {
+        let m = &all[i].manifest;
+        match m.name == m.id {
+            true => m.id.clone(),
+            false => format!("{}（{}）", m.name, m.id),
         }
     };
-    let from = |next, has: fn(&LoadedApp) -> bool| {
+    // 每条路在 `end` 那一头的应用，和中间经过哪些。一个应用可能有正在用的和待启用的两份
+    let names = |paths: &[Vec<usize>], end: fn(&[usize]) -> Option<&usize>| {
+        let mut v: Vec<_> = paths
+            .iter()
+            .map(|p| {
+                let via: Vec<_> = p[1..p.len() - 1].iter().map(|i| name(*i)).collect();
+                let one = name(*end(p).expect("至少有两端"));
+                match via.is_empty() {
+                    true => one,
+                    false => format!("{one}（经过 {}）", via.join("、")),
+                }
+            })
+            .collect();
+        v.sort();
+        v.dedup();
+        v.join("、")
+    };
+    // 能到它这里的，和从它能到的
+    let from = |next: Next, has: &dyn Fn(&LoadedApp) -> bool| {
         (1..all.len())
-            .filter(|&i| !has(all[i]) && reachable(&all, i, next).contains(&0))
+            .filter(|i| has(all[*i]))
+            .flat_map(|i| reachable(&all, i, next, ""))
+            .filter(|p| p.last() == Some(&0))
             .collect::<Vec<_>>()
     };
-    let to = |next, has: fn(&LoadedApp) -> bool| {
-        let mut v = reachable(&all, 0, next);
-        v.retain(|&i| has(all[i]));
+    let to = |next: Next, has: Is| {
+        let mut v = reachable(&all, 0, next, "");
+        v.retain(|p| has(all[p[p.len() - 1]]));
         v
     };
+    let first: fn(&[usize]) -> Option<&usize> = <[usize]>::first;
+    let last: fn(&[usize]) -> Option<&usize> = <[usize]>::last;
+    let mut add = |text: &str, names: String| {
+        if !names.is_empty() {
+            out.push(format!("{text}：{names}"));
+        }
+    };
     if uses_net(app) {
-        add("这些应用的数据可能经它发到网上", from(sends_to, uses_net));
+        let v = from(sends_to, &|a| !uses_net(a));
+        add("这些应用的数据可能经它发到网上", names(&v, first));
     } else {
-        add("它的数据可能经这些应用发到网上", to(sends_to, uses_net));
+        let v = to(sends_to, uses_net);
+        add("它的数据可能经这些应用发到网上", names(&v, last));
     }
     // 读到的文件内容也可能经别的应用发给模型
     if uses_model(app) {
-        let mut v = from(sends_to, uses_model);
-        v.retain(|&i| reads_content(all[i]));
-        add("这些应用读到的文件内容可能经它发给模型服务", v);
+        let v = from(sends_to, &|a| reads_content(a) && !uses_model(a));
+        add(
+            "这些应用读到的文件内容可能经它发给模型服务",
+            names(&v, first),
+        );
     } else if reads_content(app) {
+        let v = to(sends_to, uses_model);
         add(
             "它读到的文件内容可能经这些应用发给模型服务",
-            to(sends_to, uses_model),
+            names(&v, last),
         );
     }
     if moves_files(app) {
-        add("这些应用能让它移动文件", from(starts, moves_files));
+        let v = from(starts, &|a| !moves_files(a));
+        add("这些应用能让它移动文件", names(&v, first));
     } else {
-        add("它能让这些应用移动文件", to(starts, moves_files));
+        let v = to(starts, moves_files);
+        add("它能让这些应用移动文件", names(&v, last));
+    }
+    // 自己既不读也不发，但一头接着会读的，一头接着会发的
+    let sinks: [(Is, &str); 2] = [(uses_net, "发到网上"), (uses_model, "发给模型服务")];
+    for (sends, how) in sinks {
+        if sends(app) {
+            continue;
+        }
+        let (mut sources, mut ends) = (vec![], vec![]);
+        for i in (1..all.len()).filter(|i| reads_content(all[*i]) && !sends(all[*i])) {
+            for end in reachable(&all, 0, sends_to, all[i].id()) {
+                let to = all[end[end.len() - 1]];
+                // 不经过它就到得了的，不关它的事
+                let source = reachable(&all, i, sends_to, to.id())
+                    .into_iter()
+                    .find(|p| sends(to) && p.last() == Some(&0));
+                if let Some(p) = source {
+                    sources.push(p);
+                    ends.push(end);
+                }
+            }
+        }
+        if !sources.is_empty() {
+            out.push(format!(
+                "别的应用读到的文件内容可能经过它{how}：{} 读到的，交给 {}",
+                names(&sources, first),
+                names(&ends, last),
+            ));
+        }
     }
     for k in app.permissions.keys().filter(|k| *k != SECRET) {
         let known = capability::permission_scope(k).is_some()
@@ -289,11 +345,12 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<String> {
             ));
         }
     }
+    let real_home = home.canonicalize().unwrap_or(home.into());
     for (k, s) in &app.permissions {
         if let Scope::Folders(f) = s
             && let Some(f) = f
                 .iter()
-                .find(|f| home.starts_with(crate::manifest::expand_home(f, home)))
+                .find(|f| real_home.starts_with(resolve_scope(f, home)))
         {
             out.push(format!("{k} 的范围很大：{f} 包含整个个人文件夹"));
         }
@@ -331,6 +388,10 @@ impl Core {
             self.unusable_secrets(&package.manifest, config)
                 .map_err(|e| e.to_string())?,
         );
+        let moved = package
+            .manifest
+            .moved_folders(&config.settings, self.home());
+        missing.extend(moved.iter().map(|(folder, now)| moved_text(folder, now)));
         let secrets = self.secret_specs().map_err(|e| e.to_string())?;
         let permissions = package
             .manifest

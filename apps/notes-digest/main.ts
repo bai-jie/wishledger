@@ -11,7 +11,7 @@ export default async function main(_message: Message, context: Context) {
   if (!(days > 0)) throw new Error("“总结最近几天改过的”要填大于 0 的数字");
   const { unix_ms: now } = await time.now();
 
-  // 名称以 . 开头的读不到，跳过
+  // 隐藏文件应用碰不到，一般也不会列出来
   const notes: { path: string; modified: number }[] = [];
   const folders = [folder];
   for (let i = 0; i < folders.length && i < MAX_FOLDERS; i++) {

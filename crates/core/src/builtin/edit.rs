@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::{
     Cx, Reconciled,
     changes::{Change, Content, Node, Source, Writer, diff, protected, sha256},
-    fs::{FsActor, absolute, resolve, text},
+    fs::{FsActor, absolute, aimed, resolve, text},
     repository,
 };
 use crate::{
@@ -67,7 +67,7 @@ impl FsActor {
         let real = self.real(path);
         let resource = match &real {
             Ok((p, _)) => p.to_string_lossy().into_owned(),
-            Err(_) => path.to_string(),
+            Err(_) => aimed(path, &self.home).to_string_lossy().into_owned(),
         };
         let r = real.and_then(|(real, missing)| {
             if capability == "fs.read" {
@@ -92,7 +92,7 @@ impl FsActor {
             if let Some(why) = protected(&session.workdir, rel, false) {
                 return Err(error(ErrorCode::Denied, format!("{path} {why}")));
             }
-            let (new, before) = self.new_content(capability, args, &real)?;
+            let (new, before) = self.new_content(cx, capability, args, &real)?;
             let old = match &before {
                 Some(Node::File {
                     content: Some(c), ..
@@ -167,11 +167,12 @@ impl FsActor {
     /// 写完后的全文，和现在的样子。
     fn new_content(
         &self,
+        cx: &Cx,
         capability: &str,
         args: &Value,
         real: &Path,
     ) -> RequestResult<(String, Option<Node>)> {
-        let before = self.node(real, MAX_FILE)?;
+        let before = self.small_node(real, MAX_FILE, cx.cancelled)?;
         let old = match &before {
             None => None,
             Some(Node::File {
@@ -230,7 +231,7 @@ impl FsActor {
             .as_ref()
             .ok_or(RequestError::failed("没有内容"))?;
         // 按现在的文件重新算一次内容；批准之后变过的话，校验和对不上
-        let (new, _) = self.new_content(capability, args, path)?;
+        let (new, _) = self.new_content(cx, capability, args, path)?;
         if !matches!(after, Node::File { sha256: s, .. } if *s == sha256(new.as_bytes())) {
             return Err(error(
                 ErrorCode::Changed,
@@ -253,7 +254,7 @@ impl FsActor {
 
     fn read(&self, cx: &Cx, args: &Value, real: &str) -> RequestResult {
         let a: FsReadArgs = parse(args)?;
-        let node = self.node(Path::new(real), MAX_FILE)?;
+        let node = self.small_node(Path::new(real), MAX_FILE, cx.cancelled)?;
         let content = match node {
             Some(Node::File {
                 content: Some(Content::Text(t)),

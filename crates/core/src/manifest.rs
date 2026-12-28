@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::{
     bounds::check_value,
+    builtin::fs::moved_to,
     capability::{self, ScopeKind},
     secrets::{self, SendAs},
     text::is_deceptive,
@@ -516,6 +517,23 @@ impl Manifest {
         }
     }
 
+    /// 选定的文件夹里，后来换成了指向别处的符号链接的：（文件夹，现在通到哪里）。
+    pub fn moved_folders(
+        &self,
+        settings: &BTreeMap<String, String>,
+        home: &Path,
+    ) -> Vec<(String, String)> {
+        (self.chosen_folders().into_iter())
+            .filter_map(|k| {
+                let folder = settings.get(k).filter(|v| !v.is_empty())?;
+                Some((
+                    folder.clone(),
+                    moved_to(folder, home)?.display().to_string(),
+                ))
+            })
+            .collect()
+    }
+
     pub fn default_settings(&self) -> BTreeMap<String, String> {
         self.settings
             .iter()
@@ -523,10 +541,21 @@ impl Manifest {
             .collect()
     }
 
-    /// 沿用旧设置里仍有效的值，其余用默认值。
-    pub fn carry_settings(&self, old: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    /// 沿用旧版本的设置里仍有效的值，其余用默认值。读哪个文件夹只沿用用户选过的：
+    /// 旧版本没有用它申请读文件的话，那个值可能是默认值，也没说过会用来读。
+    pub fn carry_settings(
+        &self,
+        old: Option<(&Manifest, &BTreeMap<String, String>)>,
+    ) -> BTreeMap<String, String> {
         let mut new = self.default_settings();
-        for (k, v) in old {
+        let Some((old, values)) = old else {
+            return new;
+        };
+        let (chosen, before) = (self.chosen_folders(), old.chosen_folders());
+        for (k, v) in values {
+            if chosen.contains(&k.as_str()) && !before.contains(&k.as_str()) {
+                continue;
+            }
             if let Some(s) = self.settings.get(k)
                 && check_setting(k, s, v).is_ok()
             {

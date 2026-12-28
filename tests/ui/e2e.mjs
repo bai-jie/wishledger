@@ -213,12 +213,25 @@ async function flow() {
   await until("进到下一层", () => find("家里", "dialog"));
   await until("名称里的标签照原样显示", () => find("<b>粗", "dialog"));
   await shot("选文件夹", { only: ["", "-手机", "-深色"] });
+  // 名称末尾的空格不能丢
+  await click("末尾有空格", "dialog");
+  await until("进到末尾有空格的", () => page.$eval("dialog", (e) => e.innerText.includes("里面没有别的文件夹")));
+  await click("选这个文件夹", "dialog");
+  await until("空格还在", () => page.$eval("input[name=folder]", (e) => e.value === "~/笔记/末尾有空格 "));
+  await click("保存，下一步");
+  await see("它能做什么");
+  await click("先改设置");
+  await until("存的也有空格", () => page.$eval("input[name=folder]", (e) => e.value === "~/笔记/末尾有空格 "));
+  await click("选择…");
+  await until("打开的是它", () => page.$eval("dialog", (e) => e.innerText.includes("里面没有别的文件夹")));
+  await click("↑ 上一级", "dialog");
+  await until("回到笔记这一层", () => find("家里", "dialog"));
   await click("↑ 上一级", "dialog");
   await click("笔记", "dialog");
   await until("回到笔记", () => find("家里", "dialog"));
   await click("选这个文件夹", "dialog");
   await until("填好了", () => page.$eval("input[name=folder]", (e) => e.value === "~/笔记"));
-  await click("保存，下一步");
+  await click("保存设置");
   await see("读到的文件内容会发给你选的模型服务");
   await see("隐藏文件和私钥读不到");
   await shot("读文件的权限", { only: ["", "-手机"] });

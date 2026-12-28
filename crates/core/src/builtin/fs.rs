@@ -19,12 +19,13 @@ use serde_json::Value;
 
 use super::{BuiltinActor, Cx, Reconciled};
 use crate::{
-    agent::SYSTEM_DIRS,
+    agent::is_system_dir,
     capability::{
         EntryType, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, parse, to_value,
     },
     manifest::expand_home,
-    types::{ErrorCode, Preview, Reply, RequestError, RequestResult, Resource},
+    text::{is_invisible, same_name},
+    types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
 
 #[derive(Clone)]
@@ -156,10 +157,49 @@ pub(super) fn resolve(path: &Path) -> io::Result<(PathBuf, usize)> {
     Ok((real, n))
 }
 
+/// 这个路径会通到哪里。和 `resolve` 不同，解析不了（如符号链接指向不存在的位置）时也给出
+/// 答案，让审批照样能判断；能打开的话两者相同。
+pub(super) fn aimed(path: &str, home: &Path) -> PathBuf {
+    let path = expand_home(path, home);
+    if !path.is_absolute() {
+        return path;
+    }
+    let mut left: Vec<_> = path.iter().rev().map(OsStr::to_os_string).collect();
+    let mut at = PathBuf::new();
+    let mut links = 0;
+    while let Some(part) = left.pop() {
+        if part == ".." {
+            at.pop();
+            continue;
+        }
+        // `/` 会让它从头开始
+        at.push(part);
+        if links < 40
+            && let Ok(target) = std::fs::read_link(&at)
+        {
+            links += 1;
+            at.pop();
+            left.extend(target.iter().rev().map(OsStr::to_os_string));
+        }
+    }
+    at
+}
+
 /// 权限范围和规则里的目录：展开 `~` 并解析符号链接，尽力而为。
 pub fn resolve_scope(folder: &str, home: &Path) -> PathBuf {
     let p = expand_home(folder, home);
     resolve(&p).map(|r| r.0).unwrap_or(p)
+}
+
+/// 用户选定的文件夹。设置里存的就是选的时候的实际位置，所以不再解析符号链接。
+pub fn chosen_place(folder: &str, home: &Path) -> PathBuf {
+    expand_home(folder, &home.canonicalize().unwrap_or(home.into()))
+}
+
+/// 选定的文件夹后来被换成了指向别处的符号链接：现在通到哪里。
+pub fn moved_to(folder: &str, home: &Path) -> Option<PathBuf> {
+    let now = aimed(folder, home);
+    (now != chosen_place(folder, home)).then_some(now)
 }
 
 pub(super) fn text(p: &Path) -> RequestResult<String> {
@@ -178,29 +218,37 @@ pub(super) fn split(p: &Path) -> RequestResult<(&Path, &OsStr)> {
 /// 应用不能列出、读取、移动进出的位置（“私密位置”），和原因。`real` 是实际路径。
 /// 范围是用户定的，但选一个大文件夹时很难想到里面有这些。
 pub fn private_place(real: &Path, home: &Path) -> Option<&'static str> {
-    let home = home.canonicalize().unwrap_or(home.into());
-    let inside = real.strip_prefix(&home);
-    let hidden = |c: Component| c.as_os_str().as_encoded_bytes().starts_with(b".");
+    private_in(real, &home.canonicalize().unwrap_or(home.into()))
+}
+
+/// `home` 也是实际路径。
+fn private_in(real: &Path, home: &Path) -> Option<&'static str> {
+    let inside = real.strip_prefix(home);
+    let hidden = |c: Component| match c {
+        // 有的文件系统会忽略名字里看不见的字符
+        Component::Normal(n) => {
+            (n.to_string_lossy().chars().find(|c| !is_invisible(*c))) == Some('.')
+        }
+        _ => false,
+    };
     if inside.clone().unwrap_or(real).components().any(hidden) {
         return Some("名称以 . 开头的文件和文件夹常有密钥和设置");
     }
-    let system = |p: &Path| SYSTEM_DIRS.iter().any(|s| p.starts_with(s));
     match inside {
         Ok(p) if p.starts_with("Library") => Some("资源库里是系统和其他程序的数据"),
         Ok(_) => None,
         // macOS 上 /etc、/var 其实在 /private 里
-        Err(_) => (system(real)
+        Err(_) => (is_system_dir(real)
             || real
                 .strip_prefix("/private")
-                .is_ok_and(|p| system(&Path::new("/").join(p))))
+                .is_ok_and(|p| is_system_dir(&Path::new("/").join(p))))
         .then_some("这是系统目录"),
     }
 }
 
 /// 看名称像私钥或密码库。
 fn is_key_file(path: &Path) -> bool {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let name = name.to_lowercase();
+    let name = same_name(&path.file_name().unwrap_or_default().to_string_lossy());
     let end = name.rsplit_once('.').map_or("", |(_, e)| e);
     ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].contains(&name.as_str())
         || [
@@ -209,31 +257,34 @@ fn is_key_file(path: &Path) -> bool {
         .contains(&end)
 }
 
+fn data_dir_error() -> RequestError {
+    error(ErrorCode::Denied, "系统自己的数据目录不能访问")
+}
+
 impl FsActor {
-    /// `data`：预演得到的实际路径。
-    fn keep_private(&self, capability: &str, data: &Value) -> RequestResult<()> {
-        let paths: Vec<&str> = match capability {
-            "fs.move" => ["from", "to"]
-                .iter()
-                .filter_map(|k| data[k].as_str())
-                .collect(),
-            _ => data.as_str().into_iter().collect(),
-        };
+    /// 只看位置，不看文件在不在：不然从错误就能试出私密位置里有什么。
+    fn keep_private(&self, capability: &str, resources: &[Resource]) -> RequestResult<()> {
+        let paths: Vec<&Path> = (resources.iter())
+            .filter_map(|r| match r {
+                Resource::Path(p) => Some(Path::new(p)),
+                _ => None,
+            })
+            .collect();
         let deny = |why: &str| error(ErrorCode::Denied, format!("应用碰不到这里：{why}"));
         for p in &paths {
-            if let Some(why) = private_place(Path::new(p), &self.home) {
+            if let Some(why) = private_place(p, &self.home) {
                 return Err(deny(why));
+            }
+            let ours = |p: &Path| rustix::fs::stat(p).is_ok_and(|s| stat_id(&s) == self.data_dir);
+            if p.ancestors().any(ours) {
+                return Err(data_dir_error());
             }
         }
         const KEY: &str = "看名称像私钥或密码库";
         match (capability, paths.as_slice()) {
-            ("fs.read", [p]) if is_key_file(Path::new(p)) => Err(deny(KEY)),
+            ("fs.read", [p]) if is_key_file(p) => Err(deny(KEY)),
             // 可以整理它们，但不能改了名再读
-            ("fs.move", [from, to])
-                if is_key_file(Path::new(from)) && !is_key_file(Path::new(to)) =>
-            {
-                Err(deny(KEY))
-            }
+            ("fs.move", [from, to]) if is_key_file(from) && !is_key_file(to) => Err(deny(KEY)),
             _ => Ok(()),
         }
     }
@@ -241,7 +292,7 @@ impl FsActor {
     fn check_dir(&self, fd: &OwnedFd, path: &Path) -> RequestResult<Stat> {
         let s = rustix::fs::fstat(fd).map_err(|e| io_error("读取", path, e))?;
         if stat_id(&s) == self.data_dir {
-            return Err(error(ErrorCode::Denied, "系统自己的数据目录不能访问"));
+            return Err(data_dir_error());
         }
         Ok(s)
     }
@@ -280,7 +331,6 @@ impl FsActor {
 
     fn preview_list(&self, args: &FsListArgs) -> Preview {
         let summary = format!("列出 {}", args.dir);
-        let lexical = expand_home(&args.dir, &self.home);
         match self.resolve_dir(&args.dir).and_then(|p| Ok((text(&p)?, p))) {
             Ok((real, path)) => {
                 let resources = vec![Resource::Path(real.clone())];
@@ -294,13 +344,16 @@ impl FsActor {
                 }
                 .resources(resources)
             }
-            Err(e) => Preview::failed(summary, e)
-                .resources(vec![Resource::Path(lexical.to_string_lossy().into())]),
+            Err(e) => Preview::failed(summary, e).resources(vec![Resource::Path(
+                aimed(&args.dir, &self.home).to_string_lossy().into(),
+            )]),
         }
     }
 
-    fn list(&self, real: &str) -> RequestResult<FsListReply> {
+    /// `all`：隐藏的和私密的也列出来。应用碰不到它们，列出来只会让它白白失败。
+    fn list(&self, real: &str, all: bool) -> RequestResult<FsListReply> {
         let path = Path::new(real);
+        let home = self.home.canonicalize().unwrap_or(self.home.clone());
         let fail = |e| io_error("列出", path, e);
         let walk = self.open_dir(path)?;
         let fd = rustix::fs::openat(
@@ -311,7 +364,7 @@ impl FsActor {
         )
         .map_err(fail)?;
         let mut entries = vec![];
-        let mut skipped = 0;
+        let (mut skipped, mut hidden) = (0, 0);
         for item in Dir::read_from(&fd).map_err(fail)? {
             let item = item.map_err(fail)?;
             let name = item.file_name();
@@ -322,6 +375,11 @@ impl FsActor {
                 skipped += 1;
                 continue;
             };
+            let place = path.join(utf8);
+            if !all && private_in(&place, &home).is_some() {
+                hidden += 1;
+                continue;
+            }
             if entries.len() >= 20_000 {
                 return Err(error(ErrorCode::LimitExceeded, "目录里超过 20000 项"));
             }
@@ -330,6 +388,11 @@ impl FsActor {
                 Err(Errno::NOENT) => continue, // 刚被删掉
                 Err(e) => return Err(fail(e)),
             };
+            let key = file_type(&s) != FileType::Directory && is_key_file(&place);
+            if !all && (key || stat_id(&s) == self.data_dir) {
+                hidden += 1;
+                continue;
+            }
             entries.push(FsEntry {
                 name: utf8.into(),
                 r#type: match file_type(&s) {
@@ -343,7 +406,11 @@ impl FsActor {
             });
         }
         entries.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(FsListReply { entries, skipped })
+        Ok(FsListReply {
+            entries,
+            skipped,
+            hidden,
+        })
     }
 
     fn preview_move(&self, args: &FsMoveArgs) -> Preview {
@@ -390,10 +457,14 @@ impl FsActor {
                 Ok((dir.join(name), missing))
             });
             let shown = match (&r, &lexical) {
-                (Ok((p, _)), _) | (_, Ok(p)) => p.to_string_lossy().into_owned(),
-                _ => path.to_string(),
+                (Ok((p, _)), _) => p.clone(),
+                // 要移动的是最后一级本身，不跟随它
+                (_, Ok(p)) => p.parent().map_or(p.clone(), |d| {
+                    aimed(&d.to_string_lossy(), &self.home).join(p.file_name().unwrap_or_default())
+                }),
+                _ => aimed(path, &self.home),
             };
-            resources.push(Resource::Path(shown));
+            resources.push(Resource::Path(shown.to_string_lossy().into_owned()));
             r
         };
         let (from, to) = (real(&args.from), real(&args.to));
@@ -574,10 +645,10 @@ impl BuiltinActor for FsActor {
             _ => parse(args).map_or_else(bad, |a| self.preview_move(&a)),
         };
         // agent 的范围是用户给的工作目录，另有规定
-        if cx.session.is_some() || matches!(p.outcome, Reply::Error(_)) {
+        if cx.session.is_some() {
             return p;
         }
-        match self.keep_private(capability, &p.data) {
+        match self.keep_private(capability, &p.resources) {
             Ok(()) => p,
             Err(e) => Preview::failed(p.summary, e).resources(p.resources),
         }
@@ -593,7 +664,10 @@ impl BuiltinActor for FsActor {
         match capability {
             "fs.read" | "fs.write" | "fs.edit" => self.execute_file(cx, capability, args, approved),
             "fs.list" => self
-                .list(approved.data.as_str().unwrap_or_default())
+                .list(
+                    approved.data.as_str().unwrap_or_default(),
+                    cx.session.is_some(),
+                )
                 .map(|r| to_value(&r)),
             _ => {
                 let d = move_data(&approved.data)?;

@@ -37,6 +37,8 @@ declare namespace fs {
     })[];
     /** 名称不是有效 UTF-8 而没有列出的项数 */
     skipped: number;
+    /** 因为隐藏或私密（名称以 `.` 开头、像私钥、系统目录等）而没有列出的项数 */
+    hidden: number;
   }>;
   /** 移动或重命名文件，不覆盖已有文件，自动新建目标目录。权限：目录。 */
   function move(args: {

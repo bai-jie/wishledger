@@ -204,7 +204,7 @@ class Host:
         self.install("evil", EVIL)
 
     def notes(self):
-        for f in ["笔记/周会.md", "笔记/家里/装修.txt", "笔记/<b>粗/x.jpg", ".ssh/config"]:
+        for f in ["笔记/周会.md", "笔记/家里/装修.txt", "笔记/<b>粗/x.jpg", "笔记/末尾有空格 /x.jpg", ".ssh/config"]:
             old(HOME / f)
 
     def keyed(self):

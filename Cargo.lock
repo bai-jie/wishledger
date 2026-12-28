@@ -3456,6 +3456,7 @@ dependencies = [
  "encoding_rs",
  "getrandom 0.4.4",
  "httparse",
+ "icu_normalizer",
  "jsonschema",
  "libc",
  "oxc_allocator",

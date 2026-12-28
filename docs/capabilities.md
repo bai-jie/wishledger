@@ -22,7 +22,7 @@
 | `approval.decide` | `approval/main` | 待审批的请求及其预演结果 | 允许 / 拒绝，依据 | 只有 broker 能请求 | 无需 | 1 |
 | `approval.ask_llm` | `approval/llm` | 同上 | 允许 / 拒绝 / 拿不准，理由、模型 | 只有 `approval/main` 能请求 | 无需 | 5 |
 | `approval.ask_user` | `approval/user` | 同上 | 允许 / 拒绝 / 没有答复，说明 | 只有 `approval/main` 能请求 | 无需 | 5 |
-| `fs.list` | `fs/main` | `dir`：目录，绝对路径或以 `~/` 开头 | `entries`：每一项的名称、类型、大小、修改时间<br>`skipped`：名称不是有效 UTF-8 而没有列出的项数 | 目录 | 无需（只读） | 1 |
+| `fs.list` | `fs/main` | `dir`：目录，绝对路径或以 `~/` 开头 | `entries`：每一项的名称、类型、大小、修改时间<br>`skipped`：名称不是有效 UTF-8 而没有列出的项数<br>`hidden`：因为隐藏或私密（名称以 `.` 开头、像私钥、系统目录等）而没有列出的项数 | 目录 | 无需（只读） | 1 |
 | `fs.move` | `fs/main` | `from`：原路径（只能是普通文件）<br>`to`：目标路径（含文件名）；已存在时失败，不覆盖 | `to`：实际目标路径<br>`created_dirs`：新建的目录 | 目录 | 是 | 1 |
 | `fs.read` | `fs/main` | `path`：文件，绝对路径或以 `~/` 开头<br>`first_line`：从第几行开始（从 1 数），默认从头<br>`lines`：最多读几行；不写时应用读到底，agent 读 2000 行 | `content`：内容（账本里只记校验和）<br>`total_lines`：文件共有几行 | 目录 | 无需（只读） | 5 |
 | `fs.write` | `fs/main` | `path`：文件；不存在就新建，连同上级目录<br>`content`：完整的新内容 | `path`：实际路径<br>`created`：是否新建<br>`diff`：文本改动 | 工作目录；只有 agent 能请求 | 是 | 5 |
@@ -44,7 +44,7 @@
 - `net.get` 带 `secret` 时，用户在设置里选的密钥由 `net/main` 放进请求。跳转到别的网站就不带，做法见 design.md 的“密钥”。
 - `fs.*` 不能访问系统自己的数据目录。`fs.move` 只移动普通文件，不移动目录和符号链接，不支持跨文件系统。
 - 应用用 `fs.read` 时，范围只能引用由用户填的文件夹设置；不写 `lines` 就读到底。一次运行最多读到 20 MB。做法见 design.md 的“读文件内容”。
-- 应用用 `fs.*` 碰不到私密位置（隐藏文件和目录、`~/Library`、系统目录）；`fs.read` 也不读看名称像私钥或密码库的文件，`fs.move` 不能把它们改名成别的类型。
+- 应用用 `fs.*` 碰不到私密位置（隐藏文件和目录、`~/Library`、系统目录），`fs.list` 也不列出它们和像私钥的文件，只在 `hidden` 里给出个数（agent 的照样列出）；`fs.read` 也不读看名称像私钥或密码库的文件，`fs.move` 不能把它们改名成别的类型。
 - `fs.write`、`fs.edit`、`cmd.run` 只有 agent 能请求；这三个和 agent 的 `fs.read`、`fs.list`，范围是用户给的工作目录；做法见 design.md 的“接入 coding agent 的做法”。不能写的位置见 decisions.md 的 D27。
 - `event.emit` 只能发出以自己的应用 ID 开头的事件，防止冒充；一次运行最多 100 个。
 - 请求的参数最大 4 MB、最多嵌套 64 层。

@@ -243,14 +243,15 @@ function settingsForm(info, settings, redraw, required = false) {
       oninput: changed,
     };
     const input = h("input", props);
+    // 名称末尾可以有空格，不能去掉
     if (s.spec.type !== "folder") return [s, { node: input, value: () => input.value }];
     const pick = button("选择…", async () => {
-      const chosen = await chooseFolder(`选择：${s.spec.title}`, input.value.trim(), (folder) => run("folders", { folder }));
+      const chosen = await chooseFolder(`选择：${s.spec.title}`, input.value.trimStart(), (folder) => run("folders", { folder }));
       if (chosen === null) return;
       input.value = chosen;
       changed();
     }, { "aria-label": `选择${s.spec.title}` });
-    return [s, { node: h("div", { class: "folder" }, input, pick), value: () => input.value.trim() }];
+    return [s, { node: h("div", { class: "folder" }, input, pick), value: () => input.value.trimStart() }];
   });
   const form = h("form", { onsubmit: (e) => e.preventDefault() },
     inputs.map(([s, input]) => field(
@@ -263,7 +264,8 @@ function settingsForm(info, settings, redraw, required = false) {
       const values = {};
       for (const [s, input] of inputs) {
         const value = await input.value();
-        if (value !== (s.value ?? "")) values[s.key] = value;
+        // 选定的文件夹可能换了位置：没改也交一次，记下现在的
+        if (value !== (s.value ?? "") || (s.spec.type === "folder" && value)) values[s.key] = value;
       }
       await run("set_settings", { app: info.app, values });
       form.removeAttribute("data-changed");

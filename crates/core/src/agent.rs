@@ -115,7 +115,7 @@ fn invalid(m: impl Into<String>) -> CommandError {
 }
 
 /// 系统目录。
-pub const SYSTEM_DIRS: &[&str] = &[
+const SYSTEM_DIRS: &[&str] = &[
     "/bin",
     "/boot",
     "/dev",
@@ -134,6 +134,11 @@ pub const SYSTEM_DIRS: &[&str] = &[
     "/System",
     "/Applications",
 ];
+
+pub fn is_system_dir(p: &Path) -> bool {
+    // U 盘挂载在 /run/media 里，和 /media、/mnt、/Volumes 一样
+    SYSTEM_DIRS.iter().any(|s| p.starts_with(s)) && !p.starts_with("/run/media")
+}
 
 /// 找出工作目录的实际位置；范围太大或含有系统文件、密钥的地方不行。
 fn check_workdir(path: &str, home: &Path, data: &Path) -> CommandResult<PathBuf> {
@@ -164,7 +169,7 @@ fn check_workdir(path: &str, home: &Path, data: &Path) -> CommandResult<PathBuf>
             ));
         }
     } else {
-        if SYSTEM_DIRS.iter().any(|s| real.starts_with(s)) {
+        if is_system_dir(&real) {
             return Err(invalid("系统目录不能当工作目录"));
         }
     }

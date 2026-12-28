@@ -123,6 +123,8 @@ types! {
         entries: Vec<FsEntry>,
         /// 名称不是有效 UTF-8 而没有列出的项数
         skipped: u32,
+        /// 因为隐藏或私密（名称以 `.` 开头、像私钥、系统目录等）而没有列出的项数
+        hidden: u32,
     }
     FsMoveArgs {
         /// 原路径（只能是普通文件）

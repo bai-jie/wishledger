@@ -70,11 +70,18 @@
             "format": "uint32",
             "minimum": 0,
             "description": "名称不是有效 UTF-8 而没有列出的项数"
+          },
+          "hidden": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "因为隐藏或私密（名称以 `.` 开头、像私钥、系统目录等）而没有列出的项数"
           }
         },
         "required": [
           "entries",
-          "skipped"
+          "skipped",
+          "hidden"
         ]
       }
     },

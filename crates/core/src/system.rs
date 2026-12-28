@@ -16,7 +16,7 @@ use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
 use crate::{
-    approver::{BasisKind, Decision, Rule, RuleSpec, covers, list_rules},
+    approver::{BasisKind, Decision, Rule, RuleSpec, covers, list_rules, moved_text},
     broker::{Collector, PlanItem},
     builtin::{
         Cx,
@@ -28,7 +28,7 @@ use crate::{
     core::{AppRow, Core, LoadedApp, Pending, SystemOptions, json_column},
     examples::{ExampleResult, run_examples},
     ledger::{NewRecord, RecordType, field},
-    manifest::{Config, Package, SettingKind, check_setting, expand_home, valid_folder},
+    manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
     review::trigger_text,
     runs::{RunKind, RunStart},
@@ -615,13 +615,13 @@ impl Core {
                 })?;
             }
         }
-        let version = m.version;
+        let old = self.app(&id)?;
+        let old = old.and_then(|a| a.pending.map(|p| p.config).or(a.active));
+        let config = Config {
+            version: m.version,
+            settings: self.carried(m, old.as_ref())?,
+        };
         self.update_app(&id, |_, a| {
-            let old = a.pending.as_ref().map(|p| &p.config).or(a.active.as_ref());
-            let config = Config {
-                version,
-                settings: m.carry_settings(&old.map(|c| c.settings.clone()).unwrap_or_default()),
-            };
             a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
                 config,
                 confirmed: None,
@@ -633,6 +633,32 @@ impl Core {
             unused_permissions: c.unused_permissions,
             review: self.permissions(&id)?.0,
         })
+    }
+
+    /// 换版本时沿用的设置。选定的文件夹要是现在读不了或换了位置，就让用户重选。
+    fn carried(
+        &self,
+        new: &Manifest,
+        old: Option<&Config>,
+    ) -> CommandResult<BTreeMap<String, String>> {
+        let before = match old {
+            Some(c) => self.package(&new.id, c.version)?,
+            None => None,
+        };
+        let mut out = new.carry_settings(
+            (before.as_ref())
+                .zip(old)
+                .map(|((p, _), c)| (&p.manifest, &c.settings)),
+        );
+        for k in new.chosen_folders() {
+            if let Some(v) = out.get(k)
+                && !v.is_empty()
+                && self.choose_folder(v).as_ref() != Ok(v)
+            {
+                out.remove(k);
+            }
+        }
+        Ok(out)
     }
 
     pub(crate) fn check_providers<'a>(
@@ -1030,7 +1056,7 @@ impl Core {
         let (p, _) = self
             .package(app, config.version)?
             .ok_or(not_found("没有这个版本"))?;
-        for (k, v) in values {
+        for (k, mut v) in values {
             let spec = p
                 .manifest
                 .settings
@@ -1042,7 +1068,7 @@ impl Core {
                     .map_err(invalid)?;
             }
             if !v.is_empty() && p.manifest.chosen_folders().contains(&k.as_str()) {
-                self.check_readable(&v).map_err(invalid)?;
+                v = self.choose_folder(&v).map_err(invalid)?;
             }
             if v.is_empty() {
                 config.settings.remove(&k);
@@ -1062,11 +1088,32 @@ impl Core {
         Ok(())
     }
 
+    /// 用户选定的文件夹要存进设置的样子：实际位置，以后换成符号链接也不跟过去。
+    fn choose_folder(&self, folder: &str) -> Result<String, String> {
+        let real = self.check_readable(folder)?;
+        (self.shown(&real))
+            .filter(|f| valid_folder(f))
+            .ok_or(format!("{folder} 的实际路径里有不能用的字符"))
+    }
+
+    /// 个人文件夹里的写成 `~/…`。`real` 是实际路径，不是有效的 UTF-8 时返回 None。
+    fn shown(&self, real: &Path) -> Option<String> {
+        let home = self.home().canonicalize().unwrap_or(self.home().into());
+        match real.strip_prefix(&home) {
+            Ok(rest) if rest.as_os_str().is_empty() => Some("~".into()),
+            Ok(rest) => Some(format!("~/{}", rest.to_str()?)),
+            Err(_) => real.to_str().map(str::to_string),
+        }
+    }
+
     /// 用户选来给应用读的文件夹：要存在，而且不在私密位置里，免得到运行时才发现读不到。
     fn check_readable(&self, folder: &str) -> Result<PathBuf, String> {
         let real = expand_home(folder, self.home())
             .canonicalize()
             .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound if folder.ends_with(' ') => {
+                    format!("没有这个文件夹：{folder}（末尾有空格）")
+                }
                 std::io::ErrorKind::NotFound => format!("没有这个文件夹：{folder}"),
                 _ => format!("打不开 {folder}：{e}"),
             })?;
@@ -1092,12 +1139,7 @@ impl Core {
         }
         let real = self.check_readable(folder).map_err(invalid)?;
         let home = self.home().canonicalize().unwrap_or(self.home().into());
-        let show = |p: &Path| match p.strip_prefix(&home) {
-            Ok(rest) if rest.as_os_str().is_empty() => Some("~".to_string()),
-            Ok(rest) => Some(format!("~/{}", rest.to_str()?)),
-            Err(_) => p.to_str().map(str::to_string),
-        };
-        let shown = show(&real).ok_or(invalid("路径不是有效的 UTF-8"))?;
+        let shown = self.shown(&real).ok_or(invalid("路径不是有效的 UTF-8"))?;
         let mut folders: Vec<String> = std::fs::read_dir(&real)
             .map_err(|e| invalid(format!("打不开 {folder}：{e}")))?
             .flatten()
@@ -1106,11 +1148,18 @@ impl Core {
             .filter_map(|e| e.file_name().into_string().ok())
             .filter(|n| valid_folder(&format!("~/{n}")))
             .collect();
+        // 系统目录里只有它能选，不经过 /run 就到
+        const DISKS: &str = "/run/media";
+        if real == Path::new("/") && Path::new(DISKS).is_dir() {
+            folders.push(DISKS[1..].into());
+        }
         folders.sort();
         let more = folders.len() > MAX;
         folders.truncate(MAX);
         Ok(FolderList {
-            parent: real.parent().and_then(show),
+            parent: (real.ancestors().skip(1))
+                .find(|p| private_place(p, &home).is_none())
+                .and_then(|p| self.shown(p)),
             folder: shown,
             folders,
             more,
@@ -1463,7 +1512,7 @@ impl Core {
             .ok_or(not_found(format!("没有版本 {version}")))?;
         let config = Config {
             version,
-            settings: p.manifest.carry_settings(&active.settings),
+            settings: self.carried(&p.manifest, Some(&active))?,
         };
         if config == active {
             return Err(not_ready("正在用的就是这个版本"));
@@ -1494,6 +1543,19 @@ impl Core {
     fn problems(&self) -> CommandResult<Vec<Problem>> {
         let mut out = vec![];
         for a in self.apps()? {
+            let mut moved = vec![];
+            for c in (a.active.iter()).chain(a.pending.as_ref().map(|p| &p.config)) {
+                if let Some((p, _)) = self.package(&a.app, c.version)? {
+                    moved.extend(p.manifest.moved_folders(&c.settings, self.home()));
+                }
+            }
+            moved.sort();
+            moved.dedup();
+            out.extend(moved.into_iter().map(|(folder, now)| Problem {
+                app: a.app.clone(),
+                text: moved_text(&folder, &now),
+                run_id: None,
+            }));
             if let Some(r) = &a.paused {
                 out.push(Problem {
                     app: a.app.clone(),

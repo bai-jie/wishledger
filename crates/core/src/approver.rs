@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    builtin::fs::resolve_scope,
+    builtin::fs::{chosen_place, moved_to, resolve_scope},
     capability::{self, ScopeKind},
     ledger::{DbResult, Store},
     manifest::{Permissions, SECRET, Scope, expand_home, valid_domain, valid_folder},
@@ -257,6 +257,13 @@ pub fn list_rules(store: &Store) -> DbResult<Vec<Rule>> {
     })
 }
 
+/// 选定的文件夹换了位置：以前同意的不是现在这里。
+pub fn moved_text(folder: &str, now: &str) -> String {
+    format!(
+        "你选的文件夹 {folder} 现在通到 {now}，和你确认时不一样，应用用不了；请到它的设置里重新选"
+    )
+}
+
 impl Approver<'_> {
     fn in_folders(&self, folders: &[String], path: &str) -> bool {
         folders
@@ -264,9 +271,15 @@ impl Approver<'_> {
             .any(|f| Path::new(path).starts_with(resolve_scope(f, self.home)))
     }
 
-    fn in_scope(&self, scope: &Scope, r: &Resource) -> bool {
+    /// `chosen`：选定的文件夹。它们只认选的时候的实际位置。
+    fn in_scope(&self, scope: &Scope, chosen: &[String], r: &Resource) -> bool {
         match (scope, r) {
-            (Scope::Folders(f), Resource::Path(p)) => self.in_folders(f, p),
+            (Scope::Folders(f), Resource::Path(p)) => {
+                let (chosen, other): (Vec<_>, Vec<_>) =
+                    f.iter().cloned().partition(|f| chosen.contains(f));
+                (chosen.iter()).any(|f| Path::new(p).starts_with(chosen_place(f, self.home)))
+                    || self.in_folders(&other, p)
+            }
             (Scope::Domains(d), Resource::Domain(h)) => d.iter().any(|s| domain_matches(s, h)),
             (Scope::Events(e), Resource::Event(t)) => e.contains(t),
             (Scope::Secrets(s), Resource::Secret(id)) => s.contains(id),
@@ -293,7 +306,7 @@ impl Approver<'_> {
             (q.preview.resources.iter()).partition(|r| matches!(r, Resource::Secret(_)));
         let secret_scope = q.permissions.get(SECRET);
         if let Some(Resource::Secret(id)) =
-            (secrets.iter()).find(|r| secret_scope.is_none_or(|s| !self.in_scope(s, r)))
+            (secrets.iter()).find(|r| secret_scope.is_none_or(|s| !self.in_scope(s, &[], r)))
         {
             return deny(format!("设置里没有选密钥 {id}"));
         }
@@ -303,8 +316,20 @@ impl Approver<'_> {
         if *scope == Scope::On && matches!(kind, ScopeKind::Switch | ScopeKind::OwnData) {
             return allow(format!("清单的 {key} 权限"));
         }
+        let chosen = match q.permissions.get(capability::FILE_CONTENT) {
+            Some(Scope::Folders(f)) => f.as_slice(),
+            _ => &[],
+        };
+        let moved = |p: &str| match scope {
+            Scope::Folders(f) => (f.iter().filter(|f| chosen.contains(f))).find_map(|f| {
+                let now = moved_to(f, self.home).filter(|now| Path::new(p).starts_with(now))?;
+                Some(moved_text(f, &now.display().to_string()))
+            }),
+            _ => None,
+        };
         // 需要范围的能力：资源必须填了，而且全部在范围内
-        match resources.iter().find(|r| !self.in_scope(scope, r)) {
+        match resources.iter().find(|r| !self.in_scope(scope, chosen, r)) {
+            Some(Resource::Path(p)) if let Some(why) = moved(p) => deny(why),
             Some(
                 Resource::Path(r) | Resource::Domain(r) | Resource::Event(r) | Resource::Secret(r),
             ) => deny(format!("{r} 超出清单的 {key} 权限")),

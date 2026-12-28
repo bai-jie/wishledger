@@ -471,6 +471,41 @@ fn changing_an_app_shows_what_is_different() {
     assert_eq!(f.e.app("drink-water").pending.unwrap().version, 1);
 }
 
+/// 许愿让旧应用开始读文件：原来的默认文件夹不算用户选的。
+#[test]
+fn a_change_cannot_choose_the_folder_to_read() {
+    let f = Fake::new(false);
+    let folder = json!({"title": "文件夹", "type": "folder", "required": true});
+    let mut old = folder.clone();
+    old["default"] = json!("~/Downloads");
+    f.e.enable(package(
+        "count",
+        1,
+        json!({"settings": {"folder": old}, "permissions": {"fs.list": [{"setting": "folder"}]}}),
+        &actor("return (await fs.list({ dir: context.settings.folder })).entries.length;"),
+    ));
+    let example = |name: &str, content: &str| {
+        json!({"name": name, "settings": {"folder": "~/笔记"}, "requests": [
+            {"capability": "fs.read", "args": {"path": "~/笔记/a.txt"},
+             "reply": {"ok": {"content": content, "total_lines": 1}}}]})
+    };
+    f.says(1, json!({
+        "outcome": "app", "message": "读内容",
+        "manifest": {
+            "id": "count", "name": "count", "settings": {"folder": folder},
+            "triggers": [{"event": "manual", "actor": "main"}],
+            "permissions": {"fs.read": [{"setting": "folder"}]}
+        },
+        "source": actor("const { content } = await fs.read({ path: `${context.settings.folder}/a.txt` }); return content.length;"),
+        "examples": [example("有字", "字"), example("没有字", "")]
+    }));
+    let w = f.wish("改成数字数", Some("count"));
+    assert_eq!(w.status, WishStatus::Installed, "{w:?}");
+    let a = f.e.app("count");
+    assert!(!a.pending.unwrap().settings.contains_key("folder"));
+    assert_eq!(a.next_step, Some(NextStep::FillSettings));
+}
+
 #[test]
 fn a_change_cannot_touch_another_app() {
     let f = Fake::new(false);
