@@ -184,9 +184,30 @@ declare namespace state {
     /** 值，没有时为 null */
     value: JsonValue;
   }>;
+  /** 按键的开头列出本应用保存的数据。权限：只限本应用的数据。 */
+  function list(args: {
+    /** 只列以它开头的键，如 `todo/`；空的列出全部 */
+    prefix?: string;
+    /** 从这个键之后接着列：写上次回复里的 `next` */
+    after?: string | null;
+    /** 最多列几条，默认 200 */
+    limit?: number | null;
+    /** 倒过来列。键以日期开头时，就是新的在前 */
+    descending?: boolean;
+  }, options?: RequestOptions): Promise<{
+    /** 按键的顺序排好；一次最多 1 MB */
+    items: {
+      /** 键 */
+      key: string;
+      /** 值 */
+      value: JsonValue;
+    }[];
+    /** 后面还有时，是最后一条的键；没有了为 null */
+    next?: string | null;
+  }>;
   /** 保存本应用的数据（保留旧值以便撤销）。权限：只限本应用的数据。 */
   function set(args: {
-    /** 键 */
+    /** 键；很多条同类的数据一条一个键，如 `todo/12` */
     key: string;
     /** 值，任意 JSON；null 表示删除 */
     value: JsonValue;
@@ -235,6 +256,115 @@ type Context = {
   /** 设置的当前值 */
   settings: Record<string, string>;
 };
+
+/** 用户填的内容不对时在 act 里抛出，如 throw new InputError("金额要大于 0")：只提示用户，填的内容还在，不算运行失败。先检查，再开始做：已经做了的不会退回 */
+declare class InputError extends Error {}
+
+/** 一个部件。整个界面也是一个部件。 */
+type View = {
+  type: "column";
+  children: View[];
+} | {
+  type: "row";
+  children: View[];
+} | {
+  type: "card";
+  title?: string | null;
+  children: View[];
+} | {
+  type: "text";
+  text: string;
+  style?: TextStyle | null;
+} | {
+  type: "list";
+  items: ListItem[];
+  /** 一条都没有时显示的话 */
+  empty: string;
+} | {
+  type: "button";
+  label: string;
+  action: Action;
+  style?: ButtonStyle | null;
+} | {
+  type: "checkbox";
+  label: string;
+  checked: boolean;
+  action: Action;
+} | {
+  type: "form";
+  fields: Field[];
+  /** 提交按钮上的字 */
+  submit: string;
+  action: Action;
+} | {
+  type: "table";
+  columns: string[];
+  rows: string[][];
+} | {
+  type: "chart";
+  kind: ChartKind;
+  title: string;
+  points: Point[];
+};
+
+type TextStyle = "title" | "strong" | "hint";
+
+type ListItem = {
+  /** 每一条不同，而且不随位置变，如编号 */
+  key: string;
+  /** 排成一行 */
+  children: View[];
+};
+
+/** 点了之后交给 `act` 的内容。 */
+type Action = {
+  /** 操作名，由你自己起，如 "add" */
+  name: string;
+  /** 带给 `act` 的数据，如这一条的编号 */
+  data?: JsonValue;
+};
+
+type ButtonStyle = "primary" | "danger";
+
+/** 表单里的一项。 */
+type Field = {
+  /** 在 `values` 里的名字 */
+  name: string;
+  label: string;
+  kind: FieldKind;
+  /** 一开始填着的 */
+  value?: string | null;
+  required?: boolean;
+  /** 只用于 select，而且必须写 */
+  options?: string[] | null;
+};
+
+type FieldKind = "text" | "multiline" | "number" | "date" | "select";
+
+type ChartKind = "bar" | "line";
+
+type Point = {
+  label: string;
+  value: number;
+};
+
+/** 用户的一次操作，`act` 的第一个参数。 */
+type UiAction = {
+  /** 操作名 */
+  name: string;
+  /** 部件里写的 `data`，没写是 null */
+  data: any;
+  /** 表单里填的，都是文字，没填的是空文字；勾选框是 `checked`："true" 或 "false"，勾选之后的样子 */
+  values: Record<string, string>;
+};
+
+/** 写法：export async function view(context: Context): Promise<View> { ... }。描述现在的界面，打开和每次变化后都会调用。
+ * 只能用 state.get、state.list、time.now */
+type ViewFunction = (context: Context) => Promise<View>;
+
+/** 写法：export async function act(a: UiAction, context: Context): Promise<string | void> { ... }。处理用户的一次操作，
+ * 可以返回一句话告诉用户做了什么；之后会重新调用 view */
+type ActFunction = (a: UiAction, context: Context) => Promise<string | void>;
 
 /** 写法：export default async function (message: Message, context: Context) { ... }
  * 处理事件时可以返回一句话，说明做了什么。 */

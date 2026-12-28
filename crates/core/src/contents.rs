@@ -12,12 +12,12 @@ use serde_json::{Value, json};
 
 use crate::{
     agent::AGENT,
-    capability::{self, Effect, to_value},
+    capability::{self, Effect, LLM, to_value},
     command::{CommandError, CommandErrorCode, CommandResult, ItemProblem},
     core::{Core, Pending, json_column},
     ledger::{
         COLUMNS, ContentRef, DbResult, ERASED, NewRecord, Record, RecordType, WAITING_EVENT,
-        append, field, from_row, has_field, is_llm_request,
+        append, field, from_row, has_field,
     },
     manifest::is_name,
     models::Cost,
@@ -1006,28 +1006,34 @@ fn pick_many(
     }
     // 其余的记录：没有启动运行的原因、暂停、清理，和关系已经不在了的
     let mut stmt = tx.prepare(&format!(
-        "SELECT r.id, r.type, r.run_id, r.parent_id, {},
+        "SELECT r.id, r.type, r.run_id, r.parent_id, COALESCE({}, {}),
            EXISTS(SELECT 1 FROM records p WHERE p.id = r.parent_id)
          FROM records r WHERE r.time < ?1
            AND r.type <> 'command'",
-        field("r", "$.app_id")
+        // 界面操作的事件写着给哪个应用；换了版本、停用了就没有运行
+        field("r", "$.app_id"),
+        field("r", "$.target"),
     ))?;
     let mut rows = stmt.query([before])?;
     while let Some(x) = rows.next()? {
+        // 事件启动的运行没有删的，它也不删：两处内容相同
+        let done = |event: i64| {
+            !all.waiting_events.contains(&event)
+                && (all.of_event.get(&event).into_iter().flatten()).all(|r| p.runs.contains(r))
+        };
         let (id, kind): (i64, String) = (x.get(0)?, x.get(1)?);
         let (run, parent): (Option<i64>, Option<i64>) = (x.get(2)?, x.get(3)?);
         let its = match (app, run) {
             (_, Some(r)) => app.is_none() && !all.rows.contains_key(&r),
             (Some(a), _) => {
-                ["skip", "pause"].contains(&kind.as_str())
-                    && x.get::<_, Option<String>>(4)?.as_deref() == Some(a)
+                x.get::<_, Option<String>>(4)?.as_deref() == Some(a)
+                    && match kind.as_str() {
+                        "event" => done(id),
+                        k => ["skip", "pause"].contains(&k),
+                    }
             }
             (None, _) => match kind.as_str() {
-                // 它启动的运行没有删的，也不删：两处内容相同
-                "event" => {
-                    !all.waiting_events.contains(&id)
-                        && (all.of_event.get(&id).into_iter().flatten()).all(|r| p.runs.contains(r))
-                }
+                "event" => done(id),
                 "wish" => !parent.is_some_and(|w| known.contains(&w)),
                 // 正在说的，还会写下回答
                 "explain" => !parent.is_some_and(|c| all.running.contains(&c)),
@@ -1084,7 +1090,7 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
             "/allow_commands",
         ],
     ),
-    ("run_end", &["/status"]),
+    ("run_end", &["/status", "/input_wrong"]),
     // `capability` 见 `kept`
     (
         "request",
@@ -1238,8 +1244,11 @@ pub(crate) fn keeps(kind: &str, b: &Value, llm: bool) -> Vec<&'static str> {
         .collect()
 }
 
-/// 删除内容后一条记录还留下什么。`kind` 是记录类型的名字，`llm`：是问模型的请求的记录。
-fn kept(kind: &str, b: &Value, llm: bool) -> Value {
+/// 读应用自己的数据的回复里另外留下的：几条、多大。
+const DATA_READ: &[&str] = &["/reply/ok/count", "/reply/ok/bytes"];
+
+/// 删除内容后一条记录还留下什么。`kind` 是记录类型的名字，`capability`：回复的是哪种请求。
+fn kept(kind: &str, b: &Value, capability: &str) -> Value {
     let must = KEEP
         .iter()
         .find(|(k, _)| *k == kind)
@@ -1266,10 +1275,15 @@ fn kept(kind: &str, b: &Value, llm: bool) -> Value {
         }
         "reply" | "reconcile" => {
             if let Some(ok) = b.pointer("/reply/ok") {
-                match llm && ok.is_object() {
-                    true => v["reply"]["ok"] = only(b, LLM_USED)["reply"]["ok"].clone(),
-                    false => v["reply"]["ok"] = Value::Null,
-                }
+                let also = match capability {
+                    LLM => LLM_USED,
+                    "state.list" | "state.get" => DATA_READ,
+                    _ => &[],
+                };
+                v["reply"]["ok"] = match ok.is_object() {
+                    true => only(b, also)["reply"]["ok"].clone(),
+                    false => Value::Null,
+                };
             }
         }
         "command" => {
@@ -1331,7 +1345,10 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
     tx.execute_batch("SAVEPOINT erasing")?;
     tx.execute("INSERT INTO flags(name) VALUES('deleting_contents')", [])?;
     let mut explained: BTreeSet<i64> = p.explanations.iter().copied().collect();
-    let llm = format!("SELECT {}", is_llm_request("?1"));
+    let asked = format!(
+        "SELECT {} FROM records q WHERE q.id = ?1 AND q.type = 'request'",
+        field("q", "$.capability")
+    );
     for id in &p.records {
         let (r, kind, raw): (Record, String, Option<String>) = tx
             .prepare_cached(&format!("SELECT {COLUMNS} FROM records WHERE id = ?1"))?
@@ -1346,11 +1363,15 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
         if old.get("erased").is_some() {
             continue;
         }
-        let llm = match r.request_id {
-            Some(q) if kind == "reply" => tx.prepare_cached(&llm)?.query_row([q], |r| r.get(0))?,
-            _ => false,
+        let capability: Option<String> = match r.request_id {
+            Some(q) if kind == "reply" => tx
+                .prepare_cached(&asked)?
+                .query_row([q], |r| r.get(0))
+                .optional()?
+                .flatten(),
+            _ => None,
         };
-        let mut body = kept(&kind, &old, llm);
+        let mut body = kept(&kind, &old, &capability.unwrap_or_default());
         // 运行和请求总要标上，界面靠它说明；别的没有东西可删就不动
         let mark = matches!(r.kind, RecordType::RunStart | RecordType::Request);
         if !mark && r.refs.is_empty() && r.damaged.is_none() && same(&body, &old) {

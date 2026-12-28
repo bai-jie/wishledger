@@ -650,6 +650,8 @@ fn hostile_source_only_hurts_the_checker() {
         "tidy-downloads",
         "page-watch",
         "page-digest",
+        "expense",
+        "todo",
         "notes-digest",
     ] {
         let r = e.install(sample(s));

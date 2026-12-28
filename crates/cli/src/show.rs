@@ -11,7 +11,7 @@ use wishledger_core::{
     command::*,
     examples::ExampleResult,
     llm::LlmUse,
-    manifest::{Example, Package},
+    manifest::{Example, ExampleRequest, Package},
     review::PermissionReview,
     secrets::SecretInfo,
     text::{exact, is_deceptive},
@@ -102,7 +102,7 @@ fn list(out: &mut String, title: &str, items: &[String]) {
 }
 
 pub fn permissions(r: &PermissionReview) -> String {
-    let mut out = format!("{} 版本 {}\n", named(&r.name, &r.app), r.version);
+    let mut out = format!("应用 {} 版本 {}\n", named(&r.name, &r.app), r.version);
     list(&mut out, "什么时候运行", &r.triggers);
     list(&mut out, "权限", &r.permissions);
     list(&mut out, "供其他应用请求的能力", &r.provides);
@@ -197,6 +197,11 @@ fn entry(e: &TimelineEntry) -> String {
         EntryKind::Plan => "[执行计划] ",
         EntryKind::Undo => "[撤销] ",
         EntryKind::Agent => "[agent] ",
+        EntryKind::Action => "[界面操作] ",
+    };
+    let kind = match &e.action {
+        Some(a) => format!("{kind}你点了“{}”，", esc(a)),
+        None => kind.into(),
     };
     let mut out = format!(
         "{id:>6}  {}  {}：{kind}{}",
@@ -236,6 +241,17 @@ fn entry(e: &TimelineEntry) -> String {
             .take(80)
             .collect();
         let _ = write!(out, "\n        任务：{}", esc(&line));
+    }
+    if let Some(m) = &e.input_error {
+        let _ = write!(
+            out,
+            "\n        {}，它说：{}",
+            match e.did {
+                true => "没有做完",
+                false => "没有做",
+            },
+            inline_or_block(m)
+        );
     }
     if let Some(e) = &e.error {
         let _ = write!(
@@ -535,7 +551,7 @@ fn run_detail(d: &RunDetail) -> String {
 pub fn next_step(a: &AppInfo) -> String {
     let app = &a.app;
     let step = match a.next_step {
-        None => return format!("{}：没有待启用的版本", named(&a.name, app)),
+        None => return format!("应用 {}：没有待启用的版本", named(&a.name, app)),
         Some(NextStep::FillSettings) => {
             format!(
                 "先填必填的设置：wishledger settings {app} 查看，wishledger settings {app} 名字=值 修改"
@@ -733,9 +749,43 @@ fn example(e: &Example) -> String {
     if let Some(m) = &e.message {
         let _ = writeln!(out, "收到 {m}");
     }
-    for r in &e.requests {
-        let reply = serde_json::to_string(&r.reply).unwrap_or_default();
-        let _ = writeln!(out, "{} {} → {reply}", r.capability, r.args);
+    if let Some(n) = &e.now {
+        let _ = writeln!(out, "时间 {}", esc(n));
+    }
+    for (k, v) in &e.data {
+        let _ = writeln!(out, "已有数据 {} = {v}", esc(k));
+    }
+    let requests = |out: &mut String, all: &[ExampleRequest]| {
+        for r in all {
+            let reply = serde_json::to_string(&r.reply).unwrap_or_default();
+            let _ = writeln!(out, "{} {} → {reply}", r.capability, r.args);
+        }
+    };
+    requests(&mut out, &e.requests);
+    for (i, s) in e.steps.iter().enumerate() {
+        let _ = write!(out, "第 {} 步：", i + 1);
+        match &s.act {
+            Some(a) => {
+                let _ = write!(out, "操作 {}", esc(&a.name));
+                if !a.data.is_null() {
+                    let _ = write!(out, " {}", a.data);
+                }
+                for (k, v) in &s.values {
+                    let _ = write!(out, "，{} 填 {v:?}", esc(k));
+                }
+            }
+            None => out.push_str("看界面"),
+        }
+        out.push('\n');
+        requests(&mut out, &s.requests);
+        for (what, all) in [("有", &s.shows), ("没有", &s.hides)] {
+            for t in all {
+                let _ = writeln!(out, "  界面上{what}“{}”", esc(t));
+            }
+        }
+        if let Some(m) = &s.input_error {
+            let _ = writeln!(out, "  应用说填得不对：{}", esc(m));
+        }
     }
     if let Some(f) = &e.fails_with {
         let _ = writeln!(out, "应当失败：{}", esc(f));
@@ -893,6 +943,10 @@ pub fn response(r: &Response) -> String {
             clean(&format!("{}\n{list}{more}", esc(&f.folder)))
         }
         Response::Triggered(d) | Response::Run(d) => run_detail(d),
+        // 给写应用的人看的；危险字符由 json_text 写成 \u
+        Response::AppView(v) => {
+            json_text(&serde_json::to_string_pretty(&v.view).unwrap_or_default())
+        }
         Response::Timeline(t) => lines(t, entry, "还没有历史"),
         Response::Rules(r) => lines(r, rule, "没有规则"),
         Response::RuleAdded { rule: r, notice } => clean(&match notice {

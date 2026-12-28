@@ -8,7 +8,7 @@ use std::cell::Cell;
 
 use rquickjs::{
     CatchResultExt, CaughtError, Context, Ctx, Function, Module, Object, Runtime, Value as JsValue,
-    context::intrinsic, promise::MaybePromise,
+    context::intrinsic, function::Args, promise::MaybePromise,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -50,8 +50,22 @@ struct Job {
     /// 先于应用的代码执行，用 `__request`、`__log` 定义应用能用的东西
     prelude: String,
     code: String,
-    message: Value,
-    context: Value,
+    /// 调用哪个导出的函数，和交给它的参数；最后一个参数是 `context`，不让改
+    export: String,
+    args: Vec<Value>,
+}
+
+/// 没有做成的原因。
+struct Failed {
+    text: String,
+    /// 应用抛出的是 `InputError`：用户填得不对
+    input: bool,
+}
+
+impl From<String> for Failed {
+    fn from(text: String) -> Self {
+        Self { text, input: false }
+    }
 }
 
 fn main() {
@@ -61,7 +75,8 @@ fn main() {
         // 已经是 JSON 文字，不再解析一遍
         Ok(text) if text.len() <= limit => format!("{{\"done\":{text}}}"),
         Ok(_) => json!({"failed": too_big("返回值", limit)}).to_string(),
-        Err(e) => json!({"failed": clip(&e, 4000)}).to_string(),
+        Err(e) if e.input => json!({"input_error": clip(&e.text, 1000)}).to_string(),
+        Err(e) => json!({"failed": clip(&e.text, 4000)}).to_string(),
     });
 }
 
@@ -89,19 +104,33 @@ type Intrinsics = (
     intrinsic::Promise,
 );
 
-/// 调用默认导出的函数，返回它的返回值（JSON 文字）。时间到了由父进程杀掉，这里不管。
-fn run(job: Job) -> Result<String, String> {
+/// 调用应用导出的函数，返回它的返回值（JSON 文字）。时间到了由父进程杀掉，这里不管。
+fn run(job: Job) -> Result<String, Failed> {
     let rt = Runtime::new().map_err(|e| e.to_string())?;
     rt.set_memory_limit(job.memory);
     rt.set_max_stack_size(1 << 20);
     let ctx = Context::custom::<Intrinsics>(&rt).map_err(|e| e.to_string())?;
     ctx.with(|ctx| {
         let r = call(&ctx, job);
-        r.catch(&ctx).map_err(|e| describe(&e)).inspect(|_| {
+        r.catch(&ctx).map_err(|e| failure(&ctx, &e)).inspect(|_| {
             // 让没有 await 的部分也跑完
             while ctx.drain_jobs().is_err() {}
         })
     })
+}
+
+fn failure<'js>(ctx: &Ctx<'js>, e: &CaughtError<'js>) -> Failed {
+    // `InputError` 由 prelude 定义，应用改不了
+    if let CaughtError::Exception(x) = e
+        && let Ok(class) = ctx.globals().get::<_, JsValue>("InputError")
+        && x.as_object().is_instance_of(class)
+    {
+        return Failed {
+            text: x.message().unwrap_or_default(),
+            input: true,
+        };
+    }
+    describe(e).into()
 }
 
 fn describe(e: &CaughtError) -> String {
@@ -167,16 +196,25 @@ fn call<'js>(ctx: &Ctx<'js>, job: Job) -> rquickjs::Result<String> {
     ctx.eval::<(), _>(job.prelude)?;
     let (module, done) = Module::declare(ctx.clone(), "actor", job.code)?.eval()?;
     done.finish::<()>()?;
-    let main: JsValue = module.get("default")?;
-    let main = main.as_function().cloned().ok_or_else(|| {
-        rquickjs::Exception::throw_message(ctx, "actor 要用 export default 导出一个函数")
+    let f = module.get::<_, JsValue>(&*job.export).ok();
+    let f = f.and_then(|f| f.as_function().cloned()).ok_or_else(|| {
+        let what = match job.export.as_str() {
+            "default" => "actor 要用 export default 导出一个函数".into(),
+            name => format!("main.ts 要用 export 导出函数 {name}"),
+        };
+        rquickjs::Exception::throw_message(ctx, &what)
     })?;
-    let message = ctx.json_parse(job.message.to_string())?;
-    let context = ctx.json_parse(job.context.to_string())?;
-    if let Some(o) = context.as_object() {
-        freeze(ctx, o)?;
+    let mut args = Args::new(ctx.clone(), job.args.len());
+    for (i, a) in job.args.iter().enumerate() {
+        let a = ctx.json_parse(a.to_string())?;
+        if i + 1 == job.args.len()
+            && let Some(o) = a.as_object()
+        {
+            freeze(ctx, o)?;
+        }
+        args.push_arg(a)?;
     }
-    let out: MaybePromise = main.call((message, context))?;
+    let out: MaybePromise = f.call_arg(args)?;
     let out: JsValue = out.finish()?;
     match ctx.json_stringify(out)? {
         Some(s) => s.to_string(),

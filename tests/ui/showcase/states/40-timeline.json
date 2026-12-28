@@ -2,7 +2,7 @@
   "title": "时间线",
   "templates": {
     "entry": {
-      "kind": "run", "run_id": 101, "time": "@-5m", "app_id": "tidy-downloads", "app_name": "整理下载文件夹", "app_version": 1, "summary": "没有变化", "app_says": null, "task": null, "error": null,
+      "kind": "run", "run_id": 101, "time": "@-5m", "app_id": "tidy-downloads", "app_name": "整理下载文件夹", "app_version": 1, "summary": "没有变化", "app_says": null, "task": null, "error": null, "did": true,
       "flags": [], "undoable": 0, "undone": 0, "merged": 1, "erased": false, "net_reads": 0, "in_progress": false
     },
     "entry.files": { "$like": "entry", "summary": "移动了 2 个文件", "app_says": "移动了 2 个文件", "undoable": 2, "flags": ["first_seen"] },
@@ -69,7 +69,7 @@
       { "$like": "entry", "run_id": 105, "time": "@-1m", "app_id": "page-watch", "app_name": "网页更新提醒", "app_version": 2, "summary": "没有变化，读取网页 1 次", "error": "Error: 网站返回了状态码 503\n    at main (main.ts:21:11)", "flags": ["failed"], "net_reads": 1 },
       { "$like": "entry.bad" },
       { "$like": "entry.files" },
-      { "$like": "entry", "run_id": null, "kind": "notice", "time": "@-2d", "app_id": "page-watch", "app_name": "page-watch", "app_version": null, "summary": "系统暂停了这个应用：10 分钟内运行了 31 次，超过 30 次", "flags": ["paused"] },
+      { "$like": "entry", "run_id": null, "kind": "notice", "did": false, "time": "@-2d", "app_id": "page-watch", "app_name": "page-watch", "app_version": null, "summary": "系统暂停了这个应用：10 分钟内运行了 31 次，超过 30 次", "flags": ["paused"] },
       { "$like": "entry.running" },
       { "$like": "entry.agent" },
       { "$like": "entry", "run_id": 108, "time": "@-2h", "app_id": "drink-water", "app_name": "喝水提醒", "summary": "没有变化，读取网页 6 次", "merged": 6, "net_reads": 6 },

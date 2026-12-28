@@ -18,6 +18,23 @@ pub fn local(ms: i64) -> DateTime<Local> {
         .unwrap_or_else(Local::now)
 }
 
+/// `time.now` 的回复。
+pub fn reply<Tz: TimeZone<Offset: std::fmt::Display>>(t: &DateTime<Tz>) -> TimeNowReply {
+    TimeNowReply {
+        unix_ms: t.timestamp_millis(),
+        iso: t.to_rfc3339_opts(SecondsFormat::Millis, false),
+        local: LocalTime {
+            year: t.year(),
+            month: t.month(),
+            day: t.day(),
+            hour: t.hour(),
+            minute: t.minute(),
+            second: t.second(),
+            weekday: t.weekday().number_from_monday(),
+        },
+    }
+}
+
 impl BuiltinActor for TimeActor {
     fn id(&self) -> &'static str {
         "time/main"
@@ -32,21 +49,7 @@ impl BuiltinActor for TimeActor {
         _args: &Value,
         _approved: &Preview,
     ) -> RequestResult {
-        let ms = cx.core.now();
-        let t = local(ms);
-        Ok(to_value(&TimeNowReply {
-            unix_ms: ms,
-            iso: t.to_rfc3339_opts(SecondsFormat::Millis, false),
-            local: LocalTime {
-                year: t.year(),
-                month: t.month(),
-                day: t.day(),
-                hour: t.hour(),
-                minute: t.minute(),
-                second: t.second(),
-                weekday: t.weekday().number_from_monday(),
-            },
-        }))
+        Ok(to_value(&reply(&local(cx.core.now()))))
     }
     fn reconcile(&self, _cx: &Cx, _capability: &str, _data: &Value) -> Reconciled {
         Reconciled::NotExecuted

@@ -42,7 +42,7 @@ export async function show(root) {
     apps.map((a) => h("option", { value: a.app }, `${a.name}（${a.app}）`)), h("option", { value: "agent" }, "agent"));
   const what = h("select", { name: "capability" }, h("option", { value: "" }, "做任何事"),
     h("option", { value: "fs.*" }, "所有文件操作"),
-    Object.entries(capabilities).filter(([k]) => !["time.now", "random.bytes", "state.get", "state.set"].includes(k))
+    Object.entries(capabilities).filter(([k]) => !["time.now", "random.bytes", "state.get", "state.list", "state.set"].includes(k))
       .map(([k, t]) => h("option", { value: k }, `${t}（${k}）`)));
   const input = (name, placeholder) => h("input", { name, placeholder, autocomplete: "off", spellcheck: "false" });
   const folder = input("folder", "~/Documents");

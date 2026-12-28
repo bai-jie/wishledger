@@ -82,7 +82,8 @@ fn can_change() -> String {
     let mut out = String::from(
         "## 能改成什么样\n\n\
          应用不由用户改代码，而是把一句话交给“许愿”，由模型去改，做好后用户再看权限和计划。能用的只有：\n\n\
-         - 运行时间：每天某个时刻，或每隔一段时间；也可以由用户手动运行。要“每周一次”这类，就每天运行，由代码看今天是星期几，别的日子不做事。\n",
+         - 运行时间：每天某个时刻，或每隔一段时间；也可以由用户手动运行。要“每周一次”这类，就每天运行，由代码看今天是星期几，别的日子不做事。\n\
+         - 自己的界面：表单、按钮、勾选框、列表、表格、简单的图，样子由 wishledger 定。\n",
     );
     for c in capability::for_apps() {
         let _ = writeln!(out, "- `{}`：{}", c.name, c.description);
@@ -100,7 +101,7 @@ const BASICS: &str = "## 关于 wishledger
 - 一个请求出错或被拒绝，而代码没有接住（`try`）时，这次运行就停在那里，标为失败；之前已经做了的不会退回，下次到时间照常再运行。
 - `context.settings` 是用户填的设置，你看不到填了什么。
 - `return` 的文字只是写在时间线里的一句说明，不是另外发给用户的消息。用户收到的只有 `notify`。
-- `state.get`、`state.set` 是应用自己的小本子，只存在这台电脑上，别的应用看不到。
+- `state.get`、`state.list`、`state.set` 是应用自己的小本子，只存在这台电脑上，别的应用看不到。
 ";
 
 fn numbered(text: &str) -> String {
@@ -122,6 +123,10 @@ pub fn prompt(
     out += "\n## 系统确认的事实\n\n";
     for t in &p.manifest.triggers {
         let _ = writeln!(out, "- 什么时候运行：{}", trigger_text(t));
+    }
+    if p.manifest.ui.is_some() {
+        out += "- 有自己的界面：用户打开时由 `view` 描述样子，只能看它自己存的数据；用户在里面点按钮、勾选、提交表单时，才由 `act` 做事\n\
+                - `act` 返回的文字会马上显示在界面上；它抛出 `InputError` 是告诉用户填得不对，不算出错；出错了也显示在界面上，不会自动再做一次\n";
     }
     if facts.is_empty() {
         out += "- 没有申请任何权限\n";
@@ -402,6 +407,15 @@ mod tests {
             assert_eq!(v, None, "{bad}");
         }
         assert_eq!(r(json!([1, 2])), None);
+    }
+
+    #[test]
+    fn says_when_an_app_has_its_own_page() {
+        let mut p = package();
+        let ask = |p: &Package| prompt(p, None, &[], &ExplainAsk::Overview, &[], "n");
+        assert!(!ask(&p).contains("有自己的界面"));
+        p.manifest.ui = Some(serde_json::from_value(json!({"actor": "main"})).unwrap());
+        assert!(ask(&p).contains("有自己的界面"));
     }
 
     #[test]

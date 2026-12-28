@@ -42,6 +42,10 @@ const PRELUDE: &str = r#"(() => {
     Object.defineProperty(o, k, { value, writable: false, configurable: false, enumerable: true });
   define(globalThis, "request", request);
   define(globalThis, "RequestError", RequestError);
+  class InputError extends Error {
+    constructor(message) { super(message); this.name = "InputError"; }
+  }
+  define(globalThis, "InputError", InputError);
   const spaces = {};
   for (const name of /*NAMES*/[]) {
     const call = (args, options) => request(name, args, options);
@@ -109,12 +113,7 @@ pub fn load(memory: usize, channel: Arc<Mutex<Channel>>) -> Result<Loaded> {
 impl Loaded {
     /// 运行应用的代码。结果由引擎自己发出去；引擎崩溃时返回原因。
     pub fn run(mut self, job: Job) -> std::result::Result<(), String> {
-        let Work::Run {
-            code,
-            message,
-            context,
-        } = job.work
-        else {
+        let Work::Run { code, export, args } = job.work else {
             return Err("不是要运行应用".into());
         };
         self.store.data_mut().received = json!({
@@ -124,8 +123,8 @@ impl Loaded {
             "max_log_line": MAX_LOG_LINE,
             "prelude": prelude(),
             "code": code,
-            "message": message,
-            "context": context,
+            "export": export,
+            "args": args,
         })
         .to_string();
         self.instance

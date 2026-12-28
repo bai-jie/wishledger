@@ -18,7 +18,7 @@
         { "$like": "item", "args": { "from": "~/Downloads/setup.dmg", "to": "~/Downloads/安装包/setup.dmg" }, "preview": { "$like": "preview.move", "summary": "把 ~/Downloads/setup.dmg 移动到 ~/Downloads/安装包/setup.dmg" } },
         { "$like": "item", "capability": "notify", "args": { "title": "整理下载文件夹", "body": "移动了 2 个文件" }, "undoable": false, "preview": { "$like": "preview.move", "summary": "通知“整理下载文件夹”：移动了 2 个文件", "resources": [], "outcome": { "ok": { "delivered": true } }, "behavior": "notify" } }
       ],
-      "starts": [], "problems": [], "app_says": "移动了 2 个文件", "error": null, "enables": true
+      "starts": [], "problems": [], "app_says": "移动了 2 个文件", "error": null, "enables": true, "ui": false
     },
     "executed": { "run_id": 202, "done": ["把 ~/Downloads/setup.dmg 移动到 ~/Downloads/安装包/setup.dmg", "通知“整理下载文件夹”：移动了 2 个文件"], "skipped": [{ "summary": "把 ~/Downloads/旅行.jpg 移动到 ~/Downloads/图片/旅行.jpg", "reason": "~/Downloads/旅行.jpg 不存在" }], "removed_dirs": [], "enabled": true }
   },

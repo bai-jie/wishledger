@@ -125,8 +125,8 @@ struct Job {
 enum Work {
     Run {
         code: String,
-        message: Value,
-        context: Value,
+        export: String,
+        args: Vec<Value>,
     },
     StripTypes {
         name: String,
@@ -147,6 +147,56 @@ enum FromChild {
     Log(String),
     Done(Value),
     Failed(String),
+    /// 应用抛出了 `InputError`
+    InputError(String),
+}
+
+/// 没有做成的原因。
+#[derive(Debug, Clone, PartialEq)]
+pub enum Failure {
+    Error(String),
+    /// 应用说用户填得不对，只有界面操作里算数
+    Input(String),
+}
+
+impl Failure {
+    pub fn text(self) -> String {
+        match self {
+            Failure::Error(e) | Failure::Input(e) => e,
+        }
+    }
+}
+
+impl From<String> for Failure {
+    fn from(e: String) -> Self {
+        Failure::Error(e)
+    }
+}
+impl From<&str> for Failure {
+    fn from(e: &str) -> Self {
+        Failure::Error(e.into())
+    }
+}
+
+/// 应用导出的函数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Export {
+    /// 处理事件和请求
+    Default,
+    /// 画界面
+    View,
+    /// 处理一次界面操作
+    Act,
+}
+
+impl Export {
+    fn name(self) -> &'static str {
+        match self {
+            Export::Default => "default",
+            Export::View => "view",
+            Export::Act => "act",
+        }
+    }
 }
 
 /// 离开时一定杀掉子进程。
@@ -190,20 +240,20 @@ fn again(e: &std::io::Error) -> bool {
     )
 }
 
-/// 运行一个 actor：调用默认导出的函数，返回它的返回值。
+/// 运行一个 actor：调用一个导出的函数，返回它的返回值。`args` 的最后一个是 `Context`。
 pub fn run(
     helper: Option<&Helper>,
     js: &str,
-    message: &Value,
-    context: &Value,
+    export: Export,
+    args: Vec<Value>,
     host: &dyn Host,
     budget: &Budget,
     limits: &SandboxLimits,
-) -> Result<Value, String> {
+) -> Result<Value, Failure> {
     let work = Work::Run {
         code: js.into(),
-        message: message.clone(),
-        context: context.clone(),
+        export: export.name().into(),
+        args,
     };
     exchange(helper, work, host, budget, limits)
 }
@@ -232,7 +282,7 @@ pub(crate) fn check_types(
     stop: Stop,
 ) -> Result<Value, String> {
     let work = Work::CheckTypes(job);
-    exchange(helper, work, &Nothing(stop), &Budget::new(time), limits)
+    exchange(helper, work, &Nothing(stop), &Budget::new(time), limits).map_err(Failure::text)
 }
 
 /// 去掉类型，得到可执行的 JS。
@@ -254,7 +304,7 @@ pub fn strip_types(
     match exchange(helper, work, &Nothing(stop), &budget, limits) {
         Ok(Value::String(code)) => Ok(code),
         Ok(_) => Err(format!("{name}.ts 处理失败")),
-        Err(e) => Err(format!("{name}.ts：{e}")),
+        Err(e) => Err(format!("{name}.ts：{}", e.text())),
     }
 }
 
@@ -264,7 +314,7 @@ fn exchange(
     host: &dyn Host,
     budget: &Budget,
     limits: &SandboxLimits,
-) -> Result<Value, String> {
+) -> Result<Value, Failure> {
     let helper = helper.ok_or("找不到沙箱的帮手程序，不能运行应用")?;
     let stop = || budget.stopped().or_else(|| host.cancelled());
     let (mut child, socket) = spawn(helper)?;
@@ -292,8 +342,8 @@ fn exchange(
         };
         let line = match line {
             Ok(l) => l,
-            Err(End::Stopped(reason)) => return Err(reason),
-            Err(End::Closed) => return Err(stop().unwrap_or_else(|| died(&mut child.0))),
+            Err(End::Stopped(reason)) => return Err(reason.into()),
+            Err(End::Closed) => return Err(stop().unwrap_or_else(|| died(&mut child.0)).into()),
         };
         let bad = |e: String| format!("沙箱发来的内容不合格，已中止：{e}");
         // 外面包了两层
@@ -308,7 +358,7 @@ fn exchange(
                 drop(line);
                 let reply = host.request(&capability, args, reason);
                 if let Some(reason) = stop() {
-                    return Err(reason);
+                    return Err(reason.into());
                 }
                 let reply = serde_json::to_string(&reply).map_err(|e| e.to_string())?;
                 if reply.len() as u64 >= MAX_REPLY_LINE {
@@ -319,9 +369,17 @@ fn exchange(
             FromChild::Log(l) => host.log(&l),
             FromChild::Done(v) => {
                 check_value(&v).map_err(too_big)?;
-                return stop().map_or(Ok(v), Err);
+                return stop().map_or(Ok(v), |e| Err(e.into()));
             }
-            FromChild::Failed(e) => return Err(stop().unwrap_or_else(|| clip(&e, 4000))),
+            FromChild::Failed(e) => {
+                return Err(stop().unwrap_or_else(|| clip(&e, 4000)).into());
+            }
+            FromChild::InputError(e) => {
+                return Err(match stop() {
+                    Some(reason) => Failure::Error(reason),
+                    None => Failure::Input(clip(&e, 1000)),
+                });
+            }
         }
     }
 }

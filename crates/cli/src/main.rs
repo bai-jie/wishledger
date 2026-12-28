@@ -88,6 +88,13 @@ enum Sub {
     Disable { app: String },
     /// 手动触发一次
     Trigger { app: String },
+    /// 看应用的界面里有什么（JSON）。要操作就用网页界面
+    View {
+        app: String,
+        /// 看待启用的版本；要先确认过权限
+        #[arg(long)]
+        preview: bool,
+    },
     /// 撤销一次运行，或用 --request 只撤销一个操作
     Undo {
         #[arg(required_unless_present = "request")]
@@ -634,6 +641,7 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Enable { app } => Command::Enable { app },
         Sub::Disable { app } => Command::Disable { app },
         Sub::Trigger { app } => Command::Trigger { app },
+        Sub::View { app, preview } => Command::AppView { app, preview },
         Sub::Undo { run, request } => match (run, request) {
             (_, Some(request)) => Command::UndoRequest { request },
             (Some(run), None) => Command::UndoRun { run },

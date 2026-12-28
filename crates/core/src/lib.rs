@@ -37,6 +37,7 @@ pub mod timeline;
 pub mod trial;
 pub mod types;
 mod typescript;
+pub mod ui;
 pub mod web;
 pub mod wish;
 

@@ -258,6 +258,57 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .trial-form > :empty { display: none; }
 .says { border-left: 3px solid var(--accent); padding-left: 12px; }
 
+/* 应用界面：框里是应用的内容，框外是系统的 */
+.app-ui { border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); }
+.app-ui:focus { outline: none; }
+.app-ui-note { font-size: 12px; color: var(--muted); padding: 6px 20px; border-bottom: 1px solid var(--line); }
+.app-ui-body { padding: 20px; overflow-wrap: anywhere; contain: paint; }
+.ui-column, .ui-card { display: grid; gap: 14px; min-width: 0; }
+.ui-column > *, .ui-card > * { min-width: 0; }
+.ui-card { border: 1px solid var(--line); border-radius: 6px; padding: 16px; align-content: start; }
+.ui-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+.ui-row > * { min-width: 0; }
+.ui-row > .ui-card, .ui-row > .ui-column { flex: 1 1 220px; align-self: stretch; align-content: start; }
+.ui-row > .ui-form, .ui-row > .ui-chart, .ui-row > .ui-table, .ui-row > .ui-list { flex: 1 1 280px; }
+.ui-text p { min-height: 1.65em; unicode-bidi: isolate; white-space: pre-wrap; }
+.ui-text.title { font-size: 16px; font-weight: 650; }
+.ui-text.strong { font-weight: 650; }
+.ui-text.hint { font-size: 13px; }
+.ui-list { list-style: none; padding: 0; border-top: 1px solid var(--line); }
+.ui-list > li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ui-list > li > :first-child { flex: 1 1 0; min-width: min(100%, 8em); }
+.ui-list button { min-height: 30px; padding: 4px 12px; font-size: 13px; }
+.ui-list button.danger { background: none; color: var(--bad); border-color: var(--line-strong); }
+.ui-list button.danger:hover:not(:disabled) { background: var(--bad-soft); filter: none; }
+.ui-empty { color: var(--muted); }
+.ui-check input { width: 18px; height: 18px; flex: none; align-self: center; accent-color: var(--accent); }
+.ui-button button { white-space: normal; }
+.ui-form { max-width: 560px; }
+.ui-table { overflow-x: auto; }
+.ui-table table { border-collapse: collapse; min-width: 50%; font-size: 14px; }
+.ui-table th, .ui-table td { text-align: left; padding: 7px 16px 7px 0; border-bottom: 1px solid var(--line); min-width: 4em; }
+.ui-table th { color: var(--muted); font-weight: 500; font-size: 13px; }
+.ui-table .number { font-variant-numeric: tabular-nums; }
+.ui-chart { margin: 0; display: grid; gap: 4px; }
+.ui-chart figcaption { font-weight: 650; }
+.ui-readout { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ui-plot { min-height: 220px; overflow: hidden; }
+.ui-plot svg { display: block; }
+.ui-plot text { fill: var(--muted); font-size: 12px; }
+.ui-plot .grid { stroke: var(--line); }
+.ui-plot .base { stroke: var(--line-strong); }
+.ui-plot .stroke { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.ui-plot .mark { fill: var(--accent); }
+.ui-plot .dot { stroke: var(--surface); stroke-width: 2; }
+.ui-plot .far { visibility: hidden; }
+.ui-plot .mark.on { visibility: visible; stroke: var(--ink); stroke-width: 1.5; }
+.ui-plot .area { fill: transparent; }
+.ui-result:empty { display: none; }
+.ui-result { position: sticky; bottom: 8px; z-index: 2; margin-top: 12px; }
+.ui-told { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 6px; padding: 9px 14px; overflow-wrap: anywhere; }
+.ui-told.bad { background: var(--bad-soft); border-color: var(--bad); }
+.ui-told > button:last-child { margin-left: auto; }
+
 /* 解释应用：左边是话，右边是代码；窄的时候代码在下面 */
 .page-explain { max-width: 1280px; }
 .explain, .explain-text, .explain-code, .answers, .answer { display: grid; gap: 22px; align-content: start; min-width: 0; }
@@ -293,6 +344,9 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog .buttons { justify-content: flex-end; }
 #notice { position: fixed; right: 24px; bottom: 24px; z-index: 5; }
 #notice p { background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 6px; max-width: 420px; }
+#late { position: fixed; inset: 12px 12px auto auto; z-index: 4; width: min(420px, calc(100vw - 24px)); display: grid; gap: 8px; justify-items: start; background: var(--bad-soft); border: 1px solid var(--bad); border-radius: 6px; padding: 12px 16px; font-size: 14px; overflow-wrap: anywhere; }
+#late ul { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; max-height: min(240px, 35vh); overflow-y: auto; }
+#too-fast { position: fixed; inset: 12px auto auto 50%; transform: translateX(-50%); z-index: 4; width: max-content; max-width: calc(100vw - 24px); background: var(--ink); color: var(--surface); border-radius: 6px; padding: 8px 14px; font-size: 14px; pointer-events: none; }
 #offline { position: fixed; inset: auto 0 0 208px; z-index: 4; background: var(--bad); color: var(--surface); padding: 10px 24px; font-size: 14px; }
 
 @media (max-width: 760px) {
@@ -302,12 +356,17 @@ dialog .buttons { justify-content: flex-end; }
   #nav li a { justify-content: center; padding: 15px 0; font-size: 13px; border-radius: 0; position: relative; white-space: nowrap; }
   #nav li a[aria-current] { background: none; box-shadow: inset 0 3px var(--accent); }
   .brand, .connection { display: none; }
+  .ui-result { bottom: calc(56px + env(safe-area-inset-bottom)); }
   .count { position: absolute; top: 3px; right: 6px; line-height: 16px; min-width: 16px; padding: 0 4px; font-size: 11px; }
   .page { padding: 20px 16px 110px; gap: 18px; }
   h1 { font-size: 21px; }
   button, .button { min-height: 40px; }
   input:not([type=checkbox]), textarea, select { font-size: 16px; }
   .steps, .result { padding: 16px; }
+  .app-ui-body { padding: 14px; }
+  .app-ui-note { padding-inline: 14px; }
+  .ui-list button { min-height: 40px; }
+  .ui-check { min-height: 40px; align-items: center; }
   .stepper { gap: 18px; }
   .entry-head { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; }
   .entry-head .entry { grid-column: 1 / -1; grid-row: 2; }

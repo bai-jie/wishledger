@@ -36,6 +36,8 @@ async function worker() {
   const context = await browser.createBrowserContext();
   const page = await context.newPage();
   await (await page.createCDPSession()).send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  // 还有操作在排队的状态，离开时会问一次；不回答就一直等着
+  page.on("dialog", (d) => d.accept());
   for (let job; (job = jobs.shift());) {
     const { s, size, viewport } = job;
     const say = (t) => problems.push(`${s.id}（${size}）：${t}`);

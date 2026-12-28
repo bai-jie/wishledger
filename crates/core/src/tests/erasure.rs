@@ -92,6 +92,12 @@ fn steps() -> Vec<(&'static str, Value, String, OperationStatus)> {
             Succeeded,
         ),
         (
+            "state.list",
+            json!({"prefix": mark("req-prefix")}),
+            String::new(),
+            Succeeded,
+        ),
+        (
             "event.emit",
             json!({"type": "aa.done", "payload": {"x": mark("run-event")}}),
             String::new(),
@@ -181,6 +187,7 @@ impl World {
         w.asking();
         w.agent();
         w.reading();
+        w.clicking();
         w.wishing(&f);
         w.explaining(&f);
         w.commands();
@@ -422,6 +429,64 @@ impl World {
         assert!(e.left("可能经过它").is_empty());
     }
 
+    /// 在应用界面里操作：做成、填错、出错、版本不对，和换了版本就没有处理的。
+    fn clicking(&self) {
+        let e = &self.e;
+        let source = "
+            export async function view(): Promise<View> { return { type: 'text', text: '空的' }; }
+            export async function act(a: UiAction): Promise<string> {
+              const { key, how, says } = a.data;
+              await state.set({ key, value: a.values });
+              await state.get({ key });
+              await state.list({ prefix: key });
+              await state.set({ key, value: null });
+              console.log(JSON.stringify(a));
+              if (how === 'wrong') throw new InputError(says);
+              if (how === 'error') throw new Error(says);
+              return says;
+            }";
+        let m = json!({"triggers": [], "ui": {"actor": "main"}, "permissions": {"state": true}});
+        e.enable(package("uu", 1, m, source));
+        for how in ["ok", "wrong", "error", "refused"] {
+            let m = |what: &str| mark(&format!("run-act-{how}-{what}"));
+            // 比分开存的上限大，比 data 的上限小
+            let long = m("long").repeat(200);
+            let c = Command::AppAct {
+                app: "uu".into(),
+                version: if how == "refused" { 9 } else { 1 },
+                action: m("name"),
+                data: json!({"how": how, "key": m("key"), "says": m("says") + &long}),
+                values: [
+                    (m("field"), m("value")),
+                    ("x".into(), big(&format!("run-act-{how}-big"))),
+                ]
+                .into(),
+                label: m("label"),
+            };
+            if how == "refused" {
+                assert!(!e.fail(c).message.contains(MARK));
+                continue;
+            }
+            let Response::Triggered(d) = e.run(c) else {
+                panic!()
+            };
+            assert_eq!(d.operations.len(), 4);
+            assert_eq!(d.entry.input_error.is_some(), how == "wrong");
+            assert_eq!(d.entry.error.is_some(), how == "error");
+        }
+        let payload =
+            json!({"app": "uu", "action": "a", "values": {"x": mark("cmd-skipped-click")}});
+        let event = json!({"type": "ui.action", "source": "ui/main", "target": "uu", "depth": 0,
+            "deliver_to": ["uu"], "payload": payload});
+        let core = e.sys().core();
+        let id = core
+            .append(NewRecord::new(RecordType::Event, event))
+            .unwrap();
+        let skip = json!({"app_id": "uu", "reason": "应用已更新"});
+        core.append(NewRecord::new(RecordType::Skip, skip).parent(id))
+            .unwrap();
+    }
+
     fn wishing(&mut self, f: &Fake) {
         let e = &self.e;
         let Response::WishNotice(n) = e.run(Command::WishNotice {}) else {
@@ -658,6 +723,7 @@ fn nothing_is_left_after_deleting_everything() {
         "req-folder",
         "req-state",
         "req-state-big",
+        "req-prefix",
         "req-event-type",
         "req-other",
         "req-other-big",
@@ -697,6 +763,25 @@ fn nothing_is_left_after_deleting_everything() {
         "run-says-big",
         "run-error",
         "run-error-big",
+        "run-act-ok-name",
+        "run-act-ok-key",
+        "run-act-ok-says",
+        "run-act-ok-long",
+        "run-act-ok-field",
+        "run-act-ok-value",
+        "run-act-ok-big",
+        "run-act-ok-label",
+        "run-act-wrong-name",
+        "run-act-wrong-says",
+        "run-act-wrong-long",
+        "run-act-wrong-value",
+        "run-act-wrong-label",
+        "run-act-error-name",
+        "run-act-error-says",
+        "run-act-error-long",
+        "run-act-error-value",
+        "run-act-error-label",
+        "cmd-skipped-click",
         "run-task",
         "run-task-big",
         "run-conversation",
@@ -738,6 +823,8 @@ fn nothing_is_left_after_deleting_everything() {
     for place in ["req-content", "req-secret"] {
         assert!(!before.contains_key(place), "记下了 {place}");
     }
+    // 还没开始就拒绝的，填的内容不记
+    assert!(!before.keys().any(|k| k.starts_with("run-act-refused")));
     let r = w.e.delete(all());
     assert_eq!((r.skipped_total, r.requested), (0, 0), "{r:?}");
     w.assert_only(&[]);
@@ -759,6 +846,28 @@ fn nothing_is_left_after_deleting_everything() {
         .filter_map(|o| o.basis)
         .find(|b| b.contains("换了位置"));
     assert!(moved.unwrap().ends_with("重新选"));
+    let list = |d: &RunDetail| {
+        let list = d.operations.iter().find(|o| o.capability == "state.list");
+        list.unwrap().reply.clone().unwrap()
+    };
+    assert_eq!(list(&d), json!({"count": 0, "bytes": 2}));
+    let clicks: Vec<_> = (w.runs().into_iter())
+        .map(|r| w.e.detail(r))
+        .filter(|d| matches!(d.entry.kind, EntryKind::Action))
+        .collect();
+    assert_eq!(clicks.len(), 3);
+    for d in &clicks {
+        assert_eq!(
+            (list(d)["count"].as_i64(), &d.entry.action),
+            (Some(1), &None)
+        );
+    }
+    // 看得出哪次是填错
+    let wrong: Vec<_> = clicks
+        .iter()
+        .map(|d| d.entry.input_error.as_deref())
+        .collect();
+    assert_eq!(wrong, [None, Some("（内容已由你删除）"), None]);
     assert_eq!(w.e.delete(all()).records, 0);
     assert!(
         w.e.fail(delete(ContentScope::Run(w.run)))
@@ -801,7 +910,7 @@ fn nothing_is_left_after_deleting_one_by_one() {
 
     // 逐个应用
     let w = World::new();
-    for app in ["ss", "bb", "aa", "rr", "agent"] {
+    for app in ["ss", "bb", "aa", "rr", "uu", "agent"] {
         w.e.delete(ContentScope::Many {
             app: Some(app.into()),
             before: None,
@@ -813,6 +922,7 @@ fn nothing_is_left_after_deleting_one_by_one() {
         !left.contains_key("cmd-setting"),
         "命令里写了应用的也算它的"
     );
+    assert!(!left.contains_key("cmd-skipped-click"));
 }
 
 #[test]
@@ -1170,6 +1280,25 @@ fn shapes() -> Vec<Shape> {
             &["/status"],
         ),
         shape(
+            Event,
+            json!({"type": "ui.action", "source": "ui/main", "target": "aa", "depth": 0,
+                "deliver_to": [], "payload": {"app": "aa", "version": 1}}),
+            &["/payload/values", "/payload/data", "/payload/label"],
+            &["/type", "/source", "/target", "/depth", "/deliver_to"],
+        ),
+        shape(
+            RunStart,
+            json!({"app_id": "aa", "app_name": "甲", "app_version": 1, "kind": "action", "depth": 0, "action": {}}),
+            &["/action/name", "/action/label"],
+            &["/app_id", "/app_name", "/app_version", "/kind", "/depth"],
+        ),
+        shape(
+            RunEnd,
+            json!({"status": "succeeded", "input_wrong": true}),
+            &["/input_error", "/logs"],
+            &["/status", "/input_wrong"],
+        ),
+        shape(
             Request,
             json!({"app_id": "aa", "app_version": 1, "actor_id": "main", "capability": "fs.move"}),
             &["/args", "/reason"],
@@ -1385,8 +1514,14 @@ fn every_record_keeps_what_it_must_at_any_size() {
             "/reply/ok/cost",
         ],
     };
+    let list = Shape {
+        kind: RecordType::Reply,
+        body: json!({"preview": false, "reply": {"ok": {"count": 3, "bytes": 45}}}),
+        at: &["/undo"],
+        keep: &["/preview", "/reply/ok/count", "/reply/ok/bytes"],
+    };
     let mut shapes = shapes();
-    shapes.push(llm);
+    shapes.extend([llm, list]);
     let last = shapes.len() - 1;
     let mut want = BTreeMap::new();
     store
@@ -1397,7 +1532,7 @@ fn every_record_keeps_what_it_must_at_any_size() {
                 let body = json!({"app_id": "x", "capability": c, "args": {}});
                 add(NewRecord::new(RecordType::Request, body).run(run))
             };
-            let (other, asked) = (ask("net.get")?, ask("llm.ask")?);
+            let (other, asked, listed) = (ask("net.get")?, ask("llm.ask")?, ask("state.list")?);
             add(NewRecord::new(RecordType::RunEnd, json!({"status": "succeeded"})).run(run))?;
             // 一个大小：全部放在一处；分在几处；很多小的加起来
             for size in (3900..=4200).step_by(20).chain((4041..4100).step_by(4)) {
@@ -1427,10 +1562,10 @@ fn every_record_keeps_what_it_must_at_any_size() {
                             }
                         }
                         let mut r = NewRecord::new(s.kind, body.clone());
-                        r.request_id = (s.kind == RecordType::Reply).then_some(if i == last {
-                            asked
-                        } else {
-                            other
+                        r.request_id = (s.kind == RecordType::Reply).then_some(match last - i {
+                            0 => listed,
+                            1 => asked,
+                            _ => other,
                         });
                         let id = add(r)?;
                         if s.kind == RecordType::RunStart {

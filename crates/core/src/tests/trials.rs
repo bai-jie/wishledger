@@ -853,3 +853,50 @@ fn tokens_are_for_one_pass() {
     );
     assert_eq!(once.tokens, twice.tokens);
 }
+
+/// 在应用的界面里点按钮引起的提问，也能换个模型再问，看中的能换上。
+#[test]
+fn a_question_asked_from_an_apps_page() {
+    let (f, e) = (Fake::new(), Env::new());
+    f.add(&e);
+    let service = info(&e).services[0].id.clone();
+    let slow = save_config(&e, None, config(&service, "slow"));
+    e.enable(package(
+        "notes",
+        1,
+        json!({"triggers": [], "ui": {"actor": "main"}, "llm_uses": {"sort": {"title": "给笔记分类"}}}),
+        "export async function view(): Promise<View> { return { type: 'text', text: '笔记' }; }
+         export async function act(a: UiAction): Promise<string> {
+           return (await llm.ask({ use: 'sort', instructions: '分类说明', content: String(a.values.text) })).text;
+         }",
+    ));
+    e.run(record("notes", true));
+    f.says("家务");
+    let act = Command::AppAct {
+        app: "notes".into(),
+        version: 1,
+        action: "sort".into(),
+        data: Value::Null,
+        values: serde_json::from_value(json!({"text": "买牛奶"})).unwrap(),
+        label: "分类".into(),
+    };
+    let Response::Triggered(d) = e.run(act) else {
+        panic!()
+    };
+    assert_eq!(d.entry.app_says.as_deref(), Some("家务"));
+    let id = asked(&d).request_id;
+    let i = e.trials(id);
+    assert_eq!((i.problem.as_deref(), i.turn_on), (None, false));
+    assert_eq!(i.original.text.as_deref(), Some("家务"));
+    f.says("购物");
+    let t = e.ask_again(trial(&e, id, &slow));
+    assert_eq!(
+        (t.text.as_deref(), t.error.as_deref()),
+        (Some("购物"), None)
+    );
+    let got = f.asked();
+    let mut again = got[1].body.clone();
+    again["model"] = got[0].body["model"].clone();
+    assert_eq!(got[0].body, again);
+    e.run(use_it(&t));
+}

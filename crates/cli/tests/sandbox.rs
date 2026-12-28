@@ -106,6 +106,7 @@ fn cannot_write_outside() {
         "net.get",
         "notify",
         "approval.ask_user",
+        "state.list",
         "state.set",
     ] {
         e.denied(c, json!({"from": "a", "to": "b", "url": "https://example.com", "key": "a", "value": 1, "title": "", "body": ""}));

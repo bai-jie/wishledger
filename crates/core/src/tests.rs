@@ -42,6 +42,8 @@ mod models;
 mod secrets;
 /// 试问：换个模型或参数，用同样的输入再问一次。
 mod trials;
+/// 按条存取的数据和应用界面。
+mod ui;
 /// 许愿和类型检查。
 mod wish;
 /// 命令写回途中崩溃。
@@ -385,10 +387,7 @@ fn syntax_errors_and_bad_examples_block_install() {
     let mut p = package("x", 1, json!({}), &actor("await time.now();"));
     p.examples = vec![Example {
         name: "例".into(),
-        settings: BTreeMap::new(),
-        message: None,
-        requests: vec![],
-        fails_with: None,
+        ..Default::default()
     }];
     assert!(
         e.fail(Command::Install { package: p.into() })
@@ -438,6 +437,8 @@ fn samples_pass_their_examples() {
         "tidy-downloads",
         "page-watch",
         "page-digest",
+        "expense",
+        "todo",
         "notes-digest",
     ] {
         let r = e.install(sample(s));
