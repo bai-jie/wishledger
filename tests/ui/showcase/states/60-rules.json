@@ -1,0 +1,13 @@
+{
+  "title": "规则",
+  "states": [
+    { "id": "rules", "title": "各种规则", "page": "#/rules", "answers": { "rules": [
+      { "id": 1, "outcome": "deny", "folders": ["~/Documents/合同", "/home/me/.ssh"], "note": "这些不能动" },
+      { "id": 3, "outcome": { "ask": { "capability": "approval.ask_llm" } }, "app": "tidy-downloads", "capability": "fs.move", "note": "工作文件先问我" },
+      { "id": 4, "outcome": { "ask": { "capability": "approval.ask_user" } }, "capability": "net.get", "domains": ["example.com"] },
+      { "id": 5, "outcome": "allow", "app": "agent", "capability": "cmd.run", "folders": ["/home/me/project/calc"], "commands": ["cargo test -p core -- --nocapture --test-threads=1 averylongtestnamethatdoesnotbreakanywhere"], "note": "批准时选了以后都允许" }
+    ] } },
+    { "id": "rules-empty", "title": "还没有规则", "page": "#/rules" },
+    { "id": "rules-delete", "title": "删除规则（对话框）", "page": "#/rules", "answers": { "rules": [{ "id": 1, "outcome": "deny", "folders": ["~/Documents/合同"] }] }, "steps": [{ "click": "删除规则 1" }] }
+  ]
+}

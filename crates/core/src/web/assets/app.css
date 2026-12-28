@@ -35,6 +35,7 @@ h3 { font-size: 14px; font-weight: 650; }
 a { color: var(--accent); text-underline-offset: 3px; }
 bdi { overflow-wrap: anywhere; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+#nav[hidden] + #main { grid-column: 1 / -1; }
 main:focus { outline: none; }
 .skip { position: absolute; left: -999px; }
 .skip:focus { left: 12px; top: 12px; z-index: 9; background: var(--surface); padding: 8px 12px; }
@@ -95,6 +96,13 @@ input:not([type=checkbox]), textarea, select {
 textarea { resize: vertical; max-width: none; }
 ::placeholder { color: var(--muted); opacity: .8; }
 .secret { display: grid; gap: 8px; }
+.folder { display: flex; gap: 8px; align-items: center; }
+.folder input { flex: 1; min-width: 0; }
+.folder button { flex: none; }
+.folders { list-style: none; margin: 0; padding: 4px 0; max-height: min(320px, 45vh); overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.folders li { padding: 5px 12px; overflow-wrap: anywhere; }
+.folders button { text-align: left; }
+.folder-here { margin: 0; overflow-wrap: anywhere; }
 .pair { display: grid; align-items: start; grid-template-columns: 1fr 1fr; gap: 12px 16px; max-width: 560px; }
 .more { display: grid; gap: 12px; }
 .check { display: flex; gap: 8px; align-items: baseline; }
@@ -145,6 +153,10 @@ h1 .tag { vertical-align: 4px; }
 .stepper li::before { content: counter(s) " "; font-variant-numeric: tabular-nums; }
 .stepper .done::before { content: "✓ "; }
 .stepper .now { color: var(--accent); font-weight: 700; border-color: var(--accent); }
+.keeping { display: grid; gap: 12px; }
+/* 内容已由用户删除 */
+.erased { color: var(--muted); font-style: normal; }
+.erase { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
 .discard { border-top: 1px solid var(--line); padding-top: 12px; }
 .abilities h3, .plan h3 { margin-top: 6px; }
 .version { display: grid; grid-template-columns: 70px 130px 1fr auto; gap: 12px; align-items: center; padding: 8px 0; }
@@ -282,7 +294,7 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .ui-plot .mark.on { visibility: visible; stroke: var(--ink); stroke-width: 1.5; }
 .ui-plot .area { fill: transparent; }
 .ui-result:empty { display: none; }
-.ui-result { position: sticky; top: 8px; z-index: 2; }
+.ui-result { position: sticky; bottom: 8px; z-index: 2; margin-top: 12px; }
 .ui-told { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 6px; padding: 9px 14px; overflow-wrap: anywhere; }
 .ui-told.bad { background: var(--bad-soft); border-color: var(--bad); }
 .ui-told > button:last-child { margin-left: auto; }
@@ -298,7 +310,7 @@ dialog .buttons { justify-content: flex-end; }
 #notice p { background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 6px; max-width: 420px; }
 #late { position: fixed; inset: 12px 12px auto auto; z-index: 4; width: min(420px, calc(100vw - 24px)); display: grid; gap: 8px; justify-items: start; background: var(--bad-soft); border: 1px solid var(--bad); border-radius: 6px; padding: 12px 16px; font-size: 14px; overflow-wrap: anywhere; }
 #late ul { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; max-height: min(240px, 35vh); overflow-y: auto; }
-#too-fast { position: fixed; inset: auto auto 72px 50%; transform: translateX(-50%); z-index: 4; width: max-content; max-width: calc(100vw - 24px); background: var(--ink); color: var(--surface); border-radius: 6px; padding: 8px 14px; font-size: 14px; pointer-events: none; }
+#too-fast { position: fixed; inset: 12px auto auto 50%; transform: translateX(-50%); z-index: 4; width: max-content; max-width: calc(100vw - 24px); background: var(--ink); color: var(--surface); border-radius: 6px; padding: 8px 14px; font-size: 14px; pointer-events: none; }
 #offline { position: fixed; inset: auto 0 0 208px; z-index: 4; background: var(--bad); color: var(--surface); padding: 10px 24px; font-size: 14px; }
 
 @media (max-width: 760px) {
@@ -308,6 +320,7 @@ dialog .buttons { justify-content: flex-end; }
   #nav li a { justify-content: center; padding: 15px 0; font-size: 13px; border-radius: 0; position: relative; white-space: nowrap; }
   #nav li a[aria-current] { background: none; box-shadow: inset 0 3px var(--accent); }
   .brand, .connection { display: none; }
+  .ui-result { bottom: calc(56px + env(safe-area-inset-bottom)); }
   .count { position: absolute; top: 3px; right: 6px; line-height: 16px; min-width: 16px; padding: 0 4px; font-size: 11px; }
   .page { padding: 20px 16px 110px; gap: 18px; }
   h1 { font-size: 21px; }
@@ -326,7 +339,7 @@ dialog .buttons { justify-content: flex-end; }
   .filters .field { flex: 1 1 140px; }
   .wishes a { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; }
   .wishes time { grid-row: 2; }
-  .version { grid-template-columns: auto 1fr; gap: 4px 12px; }
+  .version { display: flex; flex-wrap: wrap; gap: 4px 12px; }
   .facts { grid-template-columns: 1fr; gap: 0; }
   .facts dd { margin-bottom: 6px; }
   .verbatim li { grid-template-columns: 32px minmax(0, 1fr); }

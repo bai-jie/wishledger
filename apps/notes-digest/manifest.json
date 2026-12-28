@@ -1,0 +1,22 @@
+{
+  "id": "notes-digest",
+  "version": 1,
+  "name": "笔记总结",
+  "description": "每周把一个文件夹里最近改过的笔记（.md、.txt）总结成几句话通知你",
+  "settings": {
+    "folder": { "title": "笔记在哪个文件夹", "description": "含子文件夹；只读，不会改动", "type": "folder", "required": true },
+    "days": { "title": "总结最近几天改过的", "default": "7", "required": true }
+  },
+  "llm_uses": {
+    "summarize": { "title": "总结笔记内容" }
+  },
+  "triggers": [
+    { "event": "timer", "every": "7d", "if_missed": "run_once", "actor": "main" }
+  ],
+  "permissions": {
+    "fs.list": [{ "setting": "folder" }],
+    "fs.read": [{ "setting": "folder" }],
+    "state": true,
+    "notify": true
+  }
+}

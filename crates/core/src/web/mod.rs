@@ -10,6 +10,8 @@
 //! - 登录只在内存里，进程退出就作废：之后别的程序占用同一个端口，骗到的也没有用。
 
 mod http;
+#[cfg(test)]
+mod showcase;
 
 use std::{
     collections::BTreeMap,
@@ -125,6 +127,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/timeline.js" => js(file!("timeline.js")),
         "/approvals.js" => js(file!("approvals.js")),
         "/rules.js" => js(file!("rules.js")),
+        "/contents.js" => js(file!("contents.js")),
         "/resources.js" => js(file!("resources.js")),
         "/settings.js" => js(file!("settings.js")),
         "/characters.js" => js(&CHARACTERS),
@@ -167,6 +170,7 @@ fn samples() -> Vec<Package> {
         sample!("page-digest"),
         sample!("expense"),
         sample!("todo"),
+        sample!("notes-digest"),
     ]
     .into_iter()
     .filter_map(|(manifest, source, examples)| {
@@ -194,6 +198,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | DiscardPending { .. }
         | Settings { .. }
         | SetSettings { .. }
+        | Folders { .. }
         | Enable { .. }
         | Disable { .. }
         | Trigger { .. }
@@ -234,6 +239,12 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Rollback { .. }
         | Problems {}
         | Records { .. }
+        | Storage {}
+        | SetContentRetention { .. }
+        | SetRecordInput { .. }
+        | WishCalls { .. }
+        | CheckDeleteContents { .. }
+        | DeleteContents { .. }
         | DeleteHistory { .. } => Ok(()),
         SetLlmConfig { what, config } => match config {
             Some(c) if !is_default_but_model(*what, c) => Err(invalid(

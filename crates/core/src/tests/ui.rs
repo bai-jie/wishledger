@@ -846,6 +846,50 @@ fn wrong_input_after_a_change_is_not_nothing() {
     assert!(see(&e, "notes").unwrap().view.text().contains("还没有"));
 }
 
+/// 请求已经发出去才失败的，也不能说没有做；没发出去的、只看自己数据的可以。
+#[test]
+fn wrong_input_after_sending_is_not_nothing() {
+    let (site, model) = (site(), super::models::Fake::new());
+    site.pages
+        .lock()
+        .unwrap()
+        .insert("/big".into(), html(&"x".repeat(5000)));
+    let e = Env::with(|o| {
+        o.net.test_server = Some(site.addr);
+        o.net.max_body = 1000;
+    });
+    model.add(&e);
+    let source = "
+        export async function view(): Promise<View> { return { type: 'text', text: '空的' }; }
+        export async function act(a: UiAction): Promise<string> {
+          try {
+            if (a.name === 'big') await net.get({ url: 'http://a.example.com/big' });
+            if (a.name === 'denied') await net.get({ url: 'http://b.example.com/' });
+            if (a.name === 'ask') await llm.ask({ use: 'u', instructions: '说明', content: '内容' });
+            if (a.name === 'look') await state.get({ key: 'k' });
+          } catch (e) { throw new InputError((e as Error).message); }
+          throw new InputError('没有出错');
+        }";
+    let mut p = ui_package(
+        "sends",
+        json!({"net.get": ["a.example.com"], "state": true}),
+        source,
+    );
+    p.manifest.llm_uses = serde_json::from_value(json!({"u": {"title": "用途"}})).unwrap();
+    e.enable(p);
+    for (name, did, says) in [
+        ("big", true, "正文超过"),
+        ("ask", true, "没有准备回答"),
+        ("denied", false, "没有得到允许"),
+        ("look", false, "没有出错"),
+    ] {
+        let d = act(&e, "sends", name, Value::Null, json!({})).unwrap();
+        let why = d.entry.input_error.clone().unwrap_or_default();
+        assert!(why.contains(says), "{name}：{why}");
+        assert_eq!(d.entry.did, did, "{name}：{d:?}");
+    }
+}
+
 /// 例子里的数据和请求数的上限和真的运行一样：检查时用户还没确认过权限。
 #[test]
 fn examples_have_the_same_limits_as_runs() {

@@ -335,6 +335,7 @@ export async function show(root, { id }) {
   let composing = false;
   /** 正显示着的那一份；`info` 可能更新，但还没画出来 */
   let drawn;
+  // 放在最后，贴着窗口底边：出现时不推动别的东西，接着点才不会点歪
   const result = h("div", { class: "ui-result", role: "status", tabindex: "-1" });
   const head = h("header", { class: "app-head" });
   const body = h("div", {});
@@ -489,7 +490,7 @@ export async function show(root, { id }) {
   root.addEventListener("compositionend", () => { composing = false; });
   const visible = () => !document.hidden && later();
   document.addEventListener("visibilitychange", visible);
-  fill(root, h("a", { class: "back", href: "#/apps" }, "我的应用"), head, result, body, foot);
+  fill(root, h("a", { class: "back", href: "#/apps" }, "我的应用"), head, body, foot, result);
   queue.page = page;
   draw(true);
   if (queue.doing.size > 0) working();

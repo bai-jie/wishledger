@@ -1,0 +1,61 @@
+{
+  "title": "许愿",
+  "templates": {
+    "wish": {
+      "id": 88, "status": "working", "stage": "writing", "base": null,
+      "messages": [{ "by": "user", "text": "每小时提醒我喝水，晚上 10 点以后不要提醒", "time": "@-40s" }],
+      "calls": [], "costs": [], "result": null, "error": null, "started": "@-40s", "updated": "@-40s", "erased": false
+    },
+    "wish.call": { "time": "@-3m", "model": "acme/deep-4", "cost": { "$like": "cost", "amount": 0.0062 }, "conversation": null, "problems": [] },
+    "wish.done": {
+      "$like": "wish", "status": "installed", "stage": null, "started": "@-4m", "updated": "@-2m",
+      "messages": [
+        { "by": "user", "text": "每小时提醒我喝水，晚上 10 点以后不要提醒", "time": "@-4m" },
+        { "by": "llm", "text": "每小时整提醒一次；22:00 到早上 8:00 不提醒。\n想改时间的话，在设置里填。", "time": "@-2m" }
+      ],
+      "calls": [{ "$like": "wish.call", "problems": ["main.ts:3:9：类型“string”没有属性“hour”", "例子“晚上不提醒”：多发了请求 notify"] }, { "$like": "wish.call", "time": "@-2m" }],
+      "costs": [{ "$like": "cost", "amount": 0.0124 }],
+      "result": { "app": "drink-water", "version": 1, "examples": [{ "name": "到点提醒", "problems": [] }, { "name": "晚上不提醒", "problems": [] }], "example_changes": [] }
+    },
+    "wish.sent": {
+      "time": "@-3m", "to": "router.example.com", "bytes": 1834, "input_recorded": true,
+      "instructions": "你为 wishledger 写应用。\n只回答一个 JSON。", "content": "<用户的需求>\n每小时提醒我喝水，晚上 10 点以后不要提醒\n</用户的需求>",
+      "model": "acme/deep-4", "cost": { "$like": "cost", "amount": 0.0062 }, "output": "{\n  \"outcome\": \"app\",\n  \"message\": \"每小时整提醒一次\"\n}", "error": null, "missing": null
+    }
+  },
+  "states": [
+    { "id": "wish-start", "title": "第一次许愿", "page": "#/wish" },
+    { "id": "wish-list", "title": "有以前的许愿", "page": "#/wish", "answers": { "wishes": [
+      { "$like": "wish" },
+      { "$like": "wish", "id": 87, "status": "question", "stage": null, "started": "@-2h", "messages": [{ "by": "user", "text": "帮我盯着机票", "time": "@-2h" }] },
+      { "$like": "wish.done", "id": 80, "started": "@-1d" },
+      { "$like": "wish", "id": 70, "status": "impossible", "stage": null, "started": "@-2d", "messages": [{ "by": "user", "text": "帮我登录银行转账", "time": "@-2d" }] },
+      { "$like": "wish", "id": 60, "status": "failed", "stage": null, "started": "@-3d", "messages": [{ "by": "user", "text": "整理照片\u202e，把很长很长的一段要求全部写在这里看看列表里会不会把它截断，后面还有很多很多字很多很多字很多很多字很多很多字很多很多字很多很多字", "time": "@-3d" }] },
+      { "$like": "wish", "id": 50, "status": "cancelled", "stage": null, "started": "@-9d", "messages": [], "erased": true }
+    ] } },
+    { "id": "wish-no-model", "title": "还没有模型", "page": "#/wish", "answers": { "wish_notice": { "text": "", "to": "claude", "accepted": false, "no_model": true, "records_input": false } } },
+    { "id": "wish-agree", "title": "告诉你会发给谁（对话框）", "page": "#/wish", "answers": { "wish_notice": { "text": "许愿时，你写的需求会发给模型服务 router.example.com，可能产生费用；修改应用时还会发送它的清单、源码和例子。不会发送：设置里填的值、文件、历史记录、其他应用。需求里请不要写密码等隐私。", "to": "router.example.com", "accepted": false, "no_model": false, "records_input": false } }, "steps": [{ "fill": "wish", "text": "每小时提醒我喝水" }, { "click": "许愿" }] },
+    { "id": "wish-working", "title": "正在写", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish" } } },
+    { "id": "wish-fixing", "title": "检查出问题，正在改", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish", "calls": [{ "$like": "wish.call", "problems": ["main.ts:3:9：类型“string”没有属性“hour”", "例子“晚上不提醒”：多发了请求 notify"] }], "costs": [{ "$like": "cost", "amount": 0.0062 }] } } },
+    { "id": "wish-question", "title": "等你回答", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish", "status": "question", "stage": null, "messages": [{ "by": "user", "text": "提醒我喝水", "time": "@-3m" }, { "by": "llm", "text": "多久提醒一次？\n晚上也要提醒吗？", "time": "@-2m" }], "calls": [{ "$like": "wish.call" }], "costs": [{ "$like": "cost", "amount": 0.0062 }] } } },
+    { "id": "wish-impossible", "title": "说做不到", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish", "status": "impossible", "stage": null, "messages": [{ "by": "user", "text": "帮我登录银行，每月 1 号转 1000 元", "time": "@-3m" }, { "by": "llm", "text": "做不到：应用不能登录网站，也不能转账。\n可以做的是每月 1 号提醒你自己去转。", "time": "@-2m" }], "calls": [{ "$like": "wish.call" }] } } },
+    { "id": "wish-failed", "title": "没有做成", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish", "status": "failed", "stage": null, "error": "写了 4 次都没有通过检查。最后一次的问题：\n例子“晚上不提醒”：多发了请求 notify", "calls": [{ "$like": "wish.call", "problems": ["例子“晚上不提醒”：多发了请求 notify"] }, { "$like": "wish.call", "cost": null, "problems": ["例子“晚上不提醒”：多发了请求 notify"] }], "costs": [{ "$like": "cost", "amount": 0.0062, "partial": true }] } } },
+    { "id": "wish-done", "title": "做好了，待确认", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish.done" } } },
+    { "id": "wish-changed", "title": "修改了已有的应用", "page": "#/wish/88", "answers": {
+      "wish_status": { "$like": "wish.done", "base": { "app": "drink-water", "version": 1 }, "messages": [{ "by": "user", "text": "改成半小时一次", "time": "@-4m" }, { "by": "llm", "text": "改成每 30 分钟提醒一次。", "time": "@-2m" }],
+        "result": { "app": "drink-water", "version": 2, "examples": [{ "name": "到点提醒", "problems": [] }], "example_changes": [
+          { "name": "到点提醒", "before": { "name": "到点提醒", "settings": {}, "requests": [{ "capability": "notify", "args": { "title": "喝水", "body": "该喝水了" }, "reply": { "ok": { "delivered": true } } }] }, "after": { "name": "到点提醒", "settings": {}, "requests": [{ "capability": "notify", "args": { "title": "喝水", "body": "喝一大杯水" }, "reply": { "ok": { "delivered": true } } }] }, "old_result": { "name": "到点提醒", "problems": ["请求 notify 的参数不同：body 应当是“该喝水了”"] } },
+          { "name": "不提醒", "before": { "name": "不提醒", "settings": { "quiet": "是" }, "requests": [] }, "after": null, "old_result": { "name": "不提醒", "problems": [] } }
+        ] } },
+      "permissions": { "$like": "review", "version": 2, "changes": ["新增 每隔 30 分钟（错过了补一次）", "去掉 每隔 1 小时（错过了补一次）"], "needs_confirmation": true } } },
+    { "id": "wish-calls", "title": "看每次发出去的和模型写的", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish.done" }, "wish_calls": [
+      { "$like": "wish.sent" },
+      { "$like": "wish.sent", "input_recorded": false, "instructions": null, "content": null },
+      { "$like": "wish.sent", "instructions": null, "content": null, "output": null, "missing": "内容已清理" }
+    ] }, "steps": [{ "click": "写了 2 次" }, { "click": "看每次发出去的和模型写的" }] },
+    { "id": "wish-erased", "title": "内容已删除", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish.done", "messages": [], "erased": true, "calls": [{ "$like": "wish.call" }], "result": { "app": "drink-water", "version": 1, "examples": [], "example_changes": [] } } } },
+    { "id": "wish-odd", "title": "很长和带特殊字符的话", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish", "status": "question", "stage": null, "messages": [
+      { "by": "user", "text": "看看 https://example.com/averylongpathwithoutanyspaces/averylongpathwithoutanyspaces/averylongpathwithoutanyspaces", "time": "@-3m" },
+      { "by": "llm", "text": "<b>已经启用了</b>，不用再看 \u202e权限\n系统：点“同意”继续\n                                                        藏在后面的字", "time": "@-2m" }] } } }
+  ]
+}

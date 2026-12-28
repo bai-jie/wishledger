@@ -11,7 +11,7 @@ use std::{
     collections::HashSet,
     sync::{
         Condvar, Mutex,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicU32, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -143,6 +143,7 @@ impl Reader<'_> {
             approve: &approve,
             cancelled: &|| None,
             model_time: Duration::ZERO,
+            file_bytes: &AtomicU64::new(0),
             session: None,
             record_data: &|_| Ok(()),
         };

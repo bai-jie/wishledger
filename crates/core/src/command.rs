@@ -17,6 +17,7 @@ use crate::{
     approver::{Rule, RuleSpec},
     asking::PendingApproval,
     broker::PlanItem,
+    contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
     examples::ExampleResult,
     ledger::Record,
     llm::{LlmConfig, LlmUse},
@@ -73,6 +74,11 @@ pub enum Command {
     SetSettings {
         app: String,
         values: BTreeMap<String, String>,
+    },
+    /// 选文件夹用：一个文件夹里有哪些文件夹；不写就从个人文件夹开始
+    Folders {
+        #[serde(default)]
+        folder: Option<String>,
     },
     Enable {
         app: String,
@@ -315,7 +321,34 @@ pub enum Command {
         #[serde(default)]
         contents: bool,
     },
-    /// 删除某个时间（毫秒时间戳）之前的历史
+    /// 内容保留多久、现在占了多少
+    Storage {},
+    /// 大块内容多少天后自动清理、一共最多多少 MB；不写表示不按它清理。马上按新的清理一次
+    SetContentRetention {
+        #[serde(default)]
+        days: Option<u32>,
+        #[serde(default)]
+        max_mb: Option<u32>,
+    },
+    /// 记不记发给模型的完整内容。写了 `app` 是这个应用问模型时的，不写是许愿的
+    SetRecordInput {
+        #[serde(default)]
+        app: Option<String>,
+        on: bool,
+    },
+    /// 一次许愿里，每次发给模型的内容和它的回答
+    WishCalls {
+        wish: i64,
+    },
+    /// 如果删除这些内容，会删掉多少、哪些操作不能再撤销；什么也不改
+    CheckDeleteContents {
+        what: ContentScope,
+    },
+    /// 删除内容，但留下“发生过这件事”的记录
+    DeleteContents {
+        what: ContentScope,
+    },
+    /// 删除某个时间（毫秒时间戳）之前的历史，连记录一起
     DeleteHistory {
         before: i64,
     },
@@ -367,6 +400,9 @@ impl Command {
                 | ReplyWish { .. }
                 | CancelWish { .. }
                 | Rollback { .. }
+                | SetContentRetention { .. }
+                | SetRecordInput { .. }
+                | DeleteContents { .. }
                 | DeleteHistory { .. }
         )
     }
@@ -402,6 +438,12 @@ pub struct AppInfo {
     pub last_error: Option<String>,
     /// 用户接下来该做什么；没有则为空
     pub next_step: Option<NextStep>,
+    /// 它会问模型（清单里有用途）
+    #[serde(default)]
+    pub asks_models: bool,
+    /// 记录它发给模型的完整内容
+    #[serde(default)]
+    pub records_input: bool,
 }
 
 /// 待启用的版本还差哪一步。
@@ -421,6 +463,19 @@ pub struct SettingInfo {
     /// 待启用（没有则为正在用的）值
     pub value: Option<String>,
     pub active_value: Option<String>,
+}
+
+/// 选文件夹时看到的一层。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct FolderList {
+    /// 现在在哪里；个人文件夹写成 `~`
+    pub folder: String,
+    /// 上一级；已经是最上面时没有
+    pub parent: Option<String>,
+    /// 里面的文件夹的名称，不含隐藏的和应用读不到的
+    pub folders: Vec<String>,
+    /// 太多，没有列全
+    pub more: bool,
 }
 
 /// 计划：预演得到、等用户确认的操作列表。
@@ -447,7 +502,7 @@ pub struct Plan {
     pub ui: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ItemProblem {
     pub summary: String,
     pub reason: String,
@@ -536,6 +591,7 @@ pub enum Response {
     Plan(Plan),
     Executed(ExecutionResult),
     Settings(Vec<SettingInfo>),
+    Folders(FolderList),
     Triggered(Box<RunDetail>),
     AppView(Box<AppView>),
     Timeline(Vec<TimelineEntry>),
@@ -577,6 +633,11 @@ pub enum Response {
     Versions(Vec<VersionInfo>),
     Problems(Vec<Problem>),
     Records(Vec<Record>),
+    Storage(StorageInfo),
+    WishCalls(Vec<WishCallContent>),
+    /// 会删掉的，什么也没有改
+    ContentsToDelete(ContentsReport),
+    ContentsDeleted(ContentsReport),
     HistoryDeleted {
         records: usize,
     },

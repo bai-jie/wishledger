@@ -51,6 +51,15 @@ wl serve                         # 常驻：定时只在它运行时生效；通
 
 在界面的“资源”页填一个模型的接口地址和密钥，就能许愿，应用也能用模型。
 
+应用能读文件内容，但只能读你给它选的文件夹。总结笔记的样例（要先设置模型）：
+
+```sh
+mkdir $WISHLEDGER_HOME/笔记 && echo "周五前交报告" > $WISHLEDGER_HOME/笔记/周会.md
+wl install apps/notes-digest
+wl settings notes-digest "folder=~/笔记"   # 引号不能省； 在界面里可以点着选
+wl next notes-digest
+```
+
 界面只在本机、只对打开它的浏览器有效；常驻进程重启后要再运行一次 `wl ui`。浏览器没有自动打开时用 `wl ui --no-open` 得到网址（只能用一次，不要给别人）。
 
 需要密钥（如 API key）的应用，密钥存在密钥库里，应用和账本都看不到它本身：
@@ -80,6 +89,16 @@ wl wish "每天早上 9 点提醒我看日历"        # 需求会发给模型；
 wl wish --app tidy-downloads "把 PDF 也移到“文档”"
 wl wishes                                  # 进度和历史；wl wish --cancel <编号> 取消
 wl source tidy-downloads                   # 看清单、源码和例子
+```
+
+账本里的内容（界面里在“时间线”、许愿的页面和“设置”）：
+
+```sh
+wl contents                                      # 保留多久、占了多少
+wl contents keep --days never --max-mb 1024      # 不按时间清理，总量最多 1 GB
+wl contents record on --app page-digest          # 记录这个应用发给模型的完整内容；许愿的用 --wish
+wl contents wish <编号>                          # 看一次许愿每次发出去的和模型写的
+wl contents delete --run <编号>                  # 删除内容，留下记录；也可以 --request、--wish，或 --app、--days、--all
 ```
 
 让某类操作先问你或问 LLM：
@@ -119,6 +138,7 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 - 检查：`cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
 - 推送到 `main` 或开 PR 时，GitHub Actions（`.github/workflows/ci.yml`）在 Linux 和 macOS 上跑同样的检查，通过后构建 release 版（Linux x64、macOS arm64，未签名），在那次运行页面的 Artifacts 里下载，保留 14 天。界面的端到端测试不在里面。`nix.yml` 只在相关文件变动时构建 flake，并在 NixOS 虚拟机里试一遍（`tests/nix/smoke.sh`）。
 - 界面：服务在 `crates/core/src/web/`，前端在它的 `assets/`（原生 ES 模块，没有构建步骤，编译时内嵌）。改了要重新 `cargo build`。
+- 展示页：`python3 tests/ui/showcase.py`，打开它给的网址，不用编译、不启动常驻进程，就能看每个界面的各种状态（换宽度、深浅色；网址 `#状态编号` 直接指到一个状态），改了前端刷新就行。`--shots 输出目录` 给全部状态截图、拼成一张，并列出脚本错误和横向溢出，约一分钟，要 Docker。示意数据在 `tests/ui/showcase/states/`，由 `cargo test` 核对没有过时。
 - 界面的端到端测试要 Docker 和带 chromium、puppeteer-core 的镜像，不在 `cargo test` 里：`cargo build && python3 tests/ui/run.py [输出目录]`，约 7 分钟（`UI_FAST=1` 跳过等过期，约 2 分钟），说明见脚本开头。
 - 改了 `crates/engine` 要运行 `crates/engine/build.sh`，把新的 `engine.wasm` 一起提交（要 rustup，会下载约 100 MB 的 wasi-sdk）；平时构建不需要。`engine.yml` 会重新编译一遍，核对提交的文件逐字节相同。
 - 类型检查用 tsrs（TypeScript 7 的 Rust 移植）。升级时各个 `tsrs_*` 一起改，并从 `tsrs_core` 的包里重新复制 `crates/core/licenses/tsrs/`。

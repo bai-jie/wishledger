@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    builtin::fs::resolve_scope,
+    builtin::fs::{chosen_place, moved_to, resolve_scope},
     capability::{self, ScopeKind},
     ledger::{DbResult, Store},
     manifest::{Permissions, SECRET, Scope, expand_home, valid_domain, valid_folder},
@@ -157,7 +157,29 @@ pub struct Basis {
     pub kind: BasisKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule_id: Option<i64>,
+    /// 哪条规则（连同用户写的说明）或哪种原因。删除内容后仍然留着，不能带具体的路径、网址等
     pub text: String,
+    /// 具体是什么，如超出范围的路径；删除内容时去掉
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl Basis {
+    /// 给人看的一句话。
+    pub fn shown(&self) -> String {
+        match &self.detail {
+            Some(d) => format!("{}：{d}", self.text),
+            None => self.text.clone(),
+        }
+    }
+
+    /// 账本里的依据给人看的样子。用户写的说明很长时另外存放，清理或删除后只剩规则编号。
+    pub fn shown_of(v: &Value) -> Option<String> {
+        if let Ok(b) = serde_json::from_value::<Self>(v.clone()) {
+            return Some(b.shown());
+        }
+        v["rule_id"].as_i64().map(|id| format!("规则 {id}"))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -216,9 +238,14 @@ impl Decision {
                 kind,
                 rule_id,
                 text: text.into(),
+                detail: None,
             },
             asked: vec![],
         }
+    }
+    fn detail(mut self, detail: &str) -> Self {
+        self.basis.detail = Some(detail.into());
+        self
     }
 }
 
@@ -257,6 +284,17 @@ pub fn list_rules(store: &Store) -> DbResult<Vec<Rule>> {
     })
 }
 
+/// 选定的文件夹换了位置：以前同意的不是现在这里。
+const MOVED: &str = "你选的文件夹换了位置，和你确认时不一样，应用用不了；请到它的设置里重新选";
+
+fn moved_detail(folder: &str, now: &str) -> String {
+    format!("{folder} 现在通到 {now}")
+}
+
+pub fn moved_text(folder: &str, now: &str) -> String {
+    format!("{MOVED}：{}", moved_detail(folder, now))
+}
+
 impl Approver<'_> {
     fn in_folders(&self, folders: &[String], path: &str) -> bool {
         folders
@@ -264,9 +302,15 @@ impl Approver<'_> {
             .any(|f| Path::new(path).starts_with(resolve_scope(f, self.home)))
     }
 
-    fn in_scope(&self, scope: &Scope, r: &Resource) -> bool {
+    /// `chosen`：选定的文件夹。它们只认选的时候的实际位置。
+    fn in_scope(&self, scope: &Scope, chosen: &[String], r: &Resource) -> bool {
         match (scope, r) {
-            (Scope::Folders(f), Resource::Path(p)) => self.in_folders(f, p),
+            (Scope::Folders(f), Resource::Path(p)) => {
+                let (chosen, other): (Vec<_>, Vec<_>) =
+                    f.iter().cloned().partition(|f| chosen.contains(f));
+                (chosen.iter()).any(|f| Path::new(p).starts_with(chosen_place(f, self.home)))
+                    || self.in_folders(&other, p)
+            }
             (Scope::Domains(d), Resource::Domain(h)) => d.iter().any(|s| domain_matches(s, h)),
             (Scope::Events(e), Resource::Event(t)) => e.contains(t),
             (Scope::Secrets(s), Resource::Secret(id)) => s.contains(id),
@@ -293,9 +337,9 @@ impl Approver<'_> {
             (q.preview.resources.iter()).partition(|r| matches!(r, Resource::Secret(_)));
         let secret_scope = q.permissions.get(SECRET);
         if let Some(Resource::Secret(id)) =
-            (secrets.iter()).find(|r| secret_scope.is_none_or(|s| !self.in_scope(s, r)))
+            (secrets.iter()).find(|r| secret_scope.is_none_or(|s| !self.in_scope(s, &[], r)))
         {
-            return deny(format!("设置里没有选密钥 {id}"));
+            return deny("设置里没有选这个密钥".into()).detail(id);
         }
         let Some(scope) = q.permissions.get(key) else {
             return deny(format!("清单里没有 {key} 权限"));
@@ -303,11 +347,23 @@ impl Approver<'_> {
         if *scope == Scope::On && matches!(kind, ScopeKind::Switch | ScopeKind::OwnData) {
             return allow(format!("清单的 {key} 权限"));
         }
+        let chosen = match q.permissions.get(capability::FILE_CONTENT) {
+            Some(Scope::Folders(f)) => f.as_slice(),
+            _ => &[],
+        };
+        let moved = |p: &str| match scope {
+            Scope::Folders(f) => (f.iter().filter(|f| chosen.contains(f))).find_map(|f| {
+                let now = moved_to(f, self.home).filter(|now| Path::new(p).starts_with(now))?;
+                Some(moved_detail(f, &now.display().to_string()))
+            }),
+            _ => None,
+        };
         // 需要范围的能力：资源必须填了，而且全部在范围内
-        match resources.iter().find(|r| !self.in_scope(scope, r)) {
+        match resources.iter().find(|r| !self.in_scope(scope, chosen, r)) {
+            Some(Resource::Path(p)) if let Some(why) = moved(p) => deny(MOVED.into()).detail(&why),
             Some(
                 Resource::Path(r) | Resource::Domain(r) | Resource::Event(r) | Resource::Secret(r),
-            ) => deny(format!("{r} 超出清单的 {key} 权限")),
+            ) => deny(format!("超出清单的 {key} 权限")).detail(r),
             None if resources.is_empty() => deny("不清楚涉及什么资源".into()),
             None => allow(format!("清单的 {key} 权限")),
         }
@@ -353,6 +409,7 @@ impl Approver<'_> {
             text: format!("规则 {} {}", rule.id, rule.spec.note)
                 .trim_end()
                 .into(),
+            detail: None,
         };
         let mut ask: Option<Verdict> = None;
         let mut allow = None;
@@ -418,6 +475,7 @@ impl Approver<'_> {
                     kind: BasisKind::Default,
                     rule_id: None,
                     text: "默认规则：执行命令要询问用户".into(),
+                    detail: None,
                 },
                 note: String::new(),
             },

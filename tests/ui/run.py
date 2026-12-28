@@ -123,21 +123,33 @@ def tricky(version):
     return {
         "manifest.json": json.dumps({"id": "tricky", "version": version, "name": "系统设置", "ui": {"actor": "main"}, "permissions": {"state": True}}),
         "main.ts": """const names = NAMES;
+const LONG = ["一", "二", "三", "四", "五", "六"];
 export async function view(): Promise<View> {
   const { items } = await state.list({ prefix: "item/" });
+  const page = Number((await state.get({ key: "page" })).value ?? 1);
   const button = (label: string, data: string): View => ({ type: "button", label, action: { name: "do", data } });
   return { type: "column", children: [
     { type: "text", text: "第 VERSION 版" },
     { type: "row", children: ["放三件", "慢", "快", "先存再说错", "先存再出错", "只说错"].map((x) => button(x, x)) },
+    { type: "text", text: `在第 ${page} 页` },
+    button("下一页", `page/${page + 1}`),
     { type: "list", empty: "没有东西", items: items.map((i) => ({ key: i.key, children: [
-      { type: "text", text: i.key }, button("删", i.key)] })) },
+      { type: "text", text: i.key }, button("删", i.key),
+      { type: "button", label: "彻底删", style: "danger", action: { name: "do", data: i.key } }] })) },
     { type: "form", submit: "交", action: { name: "names" }, fields: names.map((name) => ({ name, label: name, kind: "text" as const, value: `v-${name}` })) },
     { type: "form", submit: "选好了", action: { name: "pick" }, fields: [{ name: "which", label: "哪个", kind: "select", options: ["甲", "乙"], value: "甲" }] },
+    { type: "list", empty: "", items: LONG.map((n) => ({ key: n, children: [
+      { type: "checkbox", label: `${n}${"很长的字".repeat(100)}`, checked: false, action: { name: "long", data: n } }] })) },
   ] };
 }
 export async function act(a: UiAction): Promise<string> {
   if (a.name === "names") return names.every((n) => a.values[n] === `v-${n}`) ? "都收到了" : "少了";
   if (a.name === "pick") return "第 VERSION 版收到了";
+  if (a.name === "long") throw new InputError("说了很多".repeat(200));
+  if (String(a.data).startsWith("page/")) {
+    await state.set({ key: "page", value: Number(a.data.slice(5)) });
+    return "翻页了";
+  }
   const save = (n: string) => state.set({ key: `item/${n}`, value: 1 });
   if (a.data === "放三件") { for (const n of ["1", "2", "3"]) await save(n); return "放好了"; }
   if (a.data === "先存再说错") { await save("x"); throw new InputError("后面的不对"); }
@@ -276,6 +288,23 @@ class Host:
 
     def tricky(self, version):
         self.install(f"tricky{version}", tricky(version))
+    def notes(self):
+        for f in ["笔记/周会.md", "笔记/家里/装修.txt", "笔记/<b>粗/x.jpg", "笔记/末尾有空格 /x.jpg", ".ssh/config"]:
+            old(HOME / f)
+
+    def unplug(self, back=False):
+        """像外接盘那样，选好的文件夹不见了；`back`：又回来。"""
+        at = [HOME / "笔记", HOME / "拔掉的笔记"]
+        os.rename(*(reversed(at) if back else at))
+
+    def move_notes(self, back=False):
+        """选好的文件夹换成指向别处的符号链接；`back`：换回来。"""
+        if back:
+            (HOME / "笔记").unlink()
+            return self.unplug(True)
+        self.unplug()
+        (HOME / "别处").mkdir(exist_ok=True)
+        (HOME / "笔记").symlink_to(HOME / "别处")
 
     def keyed(self):
         self.install("keyed", KEYED)

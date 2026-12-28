@@ -205,6 +205,73 @@ async function flow() {
   step("应用的界面：先做了再说错、双击、断线、离开、换版本、古怪的字段名");
   await trickyUi();
 
+  step("笔记总结：点着选文件夹，看清读到的会发给谁");
+  await host.notes();
+  await go("#/apps");
+  await click("安装", ".samples li:last-child");
+  await see("笔记在哪个文件夹");
+  await type("input[name=folder]", "~/没有这个");
+  await click("保存，下一步");
+  await see("没有这个文件夹");
+  await click("选择…");
+  await until("打不开时从头选", () => find("笔记", "dialog"));
+  assert.ok(await page.$eval("dialog", (e) => e.innerText.includes("没有这个文件夹") && !e.innerText.includes(".ssh")));
+  await click("笔记", "dialog");
+  await until("进到下一层", () => find("家里", "dialog"));
+  await until("名称里的标签照原样显示", () => find("<b>粗", "dialog"));
+  await shot("选文件夹", { only: ["", "-手机", "-深色"] });
+  // 名称末尾的空格不能丢
+  await click("末尾有空格", "dialog");
+  await until("进到末尾有空格的", () => page.$eval("dialog", (e) => e.innerText.includes("里面没有别的文件夹")));
+  await click("选这个文件夹", "dialog");
+  await until("空格还在", () => page.$eval("input[name=folder]", (e) => e.value === "~/笔记/末尾有空格 "));
+  await click("保存，下一步");
+  await see("它能做什么");
+  await click("先改设置");
+  await until("存的也有空格", () => page.$eval("input[name=folder]", (e) => e.value === "~/笔记/末尾有空格 "));
+  await click("选择…");
+  await until("打开的是它", () => page.$eval("dialog", (e) => e.innerText.includes("里面没有别的文件夹")));
+  await click("↑ 上一级", "dialog");
+  await until("回到笔记这一层", () => find("家里", "dialog"));
+  await click("↑ 上一级", "dialog");
+  await click("笔记", "dialog");
+  await until("回到笔记", () => find("家里", "dialog"));
+  await click("选这个文件夹", "dialog");
+  await until("填好了", () => page.$eval("input[name=folder]", (e) => e.value === "~/笔记"));
+  await click("保存设置");
+  await see("读到的文件内容会发给你选的模型服务");
+  await see("隐藏文件和私钥读不到");
+  await shot("读文件的权限", { only: ["", "-手机"] });
+  // 选好的文件夹不在了（像拔掉外接盘）：没动它就不交，别的设置照样能存
+  await host.unplug();
+  await click("先改设置");
+  await type("input[name=days]", "30");
+  await click("保存设置");
+  await until("存好了", async () => JSON.parse(await cli("--json", "settings", "notes-digest")).data.find((s) => s.key === "days").value === "30");
+  await host.unplug(true);
+  // 换成了指向别处的：说明原因，重新选才行
+  await host.move_notes();
+  await go("#/apps");
+  await go("#/app/notes-digest");
+  await see("你选的文件夹换了位置");
+  await shot("文件夹换了位置", { only: ["", "-手机"] });
+  await host.move_notes(true);
+  await go("#/apps");
+  await go("#/app/notes-digest");
+  await see("读到的文件内容会发给你选的模型服务");
+  await click("同意这些权限");
+  await click("开始预演");
+  await see("预演失败");
+  await see("还没有设置模型");
+  await go("#/timeline");
+  await click("读取文件 2 次", ".timeline", false);
+  await see("你同意过它读文件内容");
+  await shot("读文件的时间线", { only: [""] });
+  await go("#/app/notes-digest");
+  await click("放弃这个版本");
+  await click("放弃", "dialog");
+  await until("回到列表", () => page.url().endsWith("#/apps"));
+
   step("密钥：粘贴一次，之后只见名字");
   await host.keyed();
   await go("#/app/keyed");
@@ -234,6 +301,9 @@ async function flow() {
   step("许愿：告知、提问、回答、结果");
   await host.wish_command();
   await go("#/wish");
+  await click("记录");
+  await page.click("input[name=record-input]");
+  await see("打开了，从下一次开始记");
   await type("textarea[name=wish]", "提醒我喝水\n<b>粗体</b>");
   await shot("许愿");
   await click("许愿", "form");
@@ -255,6 +325,12 @@ async function flow() {
   await click("看代码、清单和例子");
   await see("await notify");
   await shot("许愿结果");
+  await click("写了 2 次", undefined, false);
+  await click("看每次发出去的和模型写的");
+  await click("发出去的内容", "ol li:first-child");
+  await shot("许愿-发出去的", { only: ["", "-手机"] });
+  await click("全部显示", "ol li:first-child", false);
+  await see("用户：提醒我喝水");
   await click("去看权限和计划");
   await click("同意这些权限");
   await click("开始预演");
@@ -284,7 +360,13 @@ async function flow() {
   await see("LLM 正在写");
   await click("取消");
   await see("已取消");
+  await click("删除这次许愿的内容…");
+  await click("删除内容", "dialog");
+  await see("内容已由你删除");
+  await unseen("慢慢来");
+  assert.equal(await page.$("textarea[name=reply]"), null);
   await go("#/wish");
+  await see("内容已由你删除");
   await shot("许愿列表", { only: ["", "-手机"] });
 
   step("规则：移动文件先问我");
@@ -416,6 +498,34 @@ async function flow() {
   await until("没有断开提示", async () => !(await page.$("#offline")));
   expectErrors = false;
   await shot("我的应用");
+
+  step("内容保留多久、批量删除内容");
+  await go("#/settings");
+  await see("单独存放");
+  await page.select("select[name=content-days]", "");
+  await see("仍会从最旧的开始清理");
+  await shot("设置", { only: ["", "-手机", "-深色"] });
+  await page.select("select[name=content-max]", "");
+  await see("会一直留着");
+  await click("保存", "#main section:last-child");
+  await until("存下了", async () => (await cli("contents")).includes("永不自动清理，总量不限"));
+  await until("重画了", () => page.$("select[name=content-max] option[selected][value='']"));
+  await page.select("select[name=content-days]", "7");
+  await click("保存", "#main section:last-child");
+  await until("对话框", () => page.$("dialog[open]"));
+  await click("保存并清理", "dialog");
+  await until("存下了", async () => (await cli("contents")).includes("7 天后自动清理，总量不限"));
+  await page.select("select[name=erase-app]", "evil");
+  await page.select("select[name=erase-days]", "0");
+  await click("删除内容…");
+  await until("对话框", () => page.$("dialog[open]"));
+  await shot("批量删除内容", { only: ["", "-手机"] });
+  if (await page.$("dialog input[type=checkbox]")) await page.click("dialog input[type=checkbox]");
+  await click("删除内容", "dialog");
+  await see("的内容，约");
+  await go("#/timeline?app=evil");
+  await see("内容已删除");
+  await shot("时间线-内容已删除", { only: ["", "-手机"] });
 
   step("删除历史要再确认");
   await go("#/settings");
@@ -559,11 +669,20 @@ async function appUi() {
   await shot("界面-画不出来", { only: ["", "-手机"] });
   await go("#/open/todo");
   await see("还有 3 件");
+  // 在同一个位置接着勾：勾完的移走，下一件移上来，每一下都算
+  const box = await (await page.$(".app-ui .ui-list .ui-check input")).boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (const [i, left] of [2, 1, 0].entries()) {
+    await page.mouse.down({ clickCount: i + 1 });
+    await page.mouse.up({ clickCount: i + 1 });
+    await Promise.all([see(`还有 ${left} 件`), sleep(400)]);
+  }
+  assert.equal(await page.$("#too-fast"), null);
 }
 
 const told = () => page.$eval(".ui-result", (e) => e.innerText.replace(/\s+/g, " ").trim());
 const tells = (t, ms) => until(`结果里有“${t}”`, async () => (await told()).includes(t), ms);
-const items = () => page.$$eval(".app-ui .ui-list li", (all) => all.map((e) => e.innerText.split("\n")[0]));
+const items = () => page.$$eval(".app-ui .ui-list li:has(button)", (all) => all.map((e) => e.innerText.split("\n")[0]));
 
 /** 确认、预演、启用装好的版本；升级时权限没变就不用再确认。 */
 async function enable(p, id) {
@@ -598,14 +717,14 @@ async function trickyUi() {
   await click("只说错", ".app-ui");
   await tells("没有做： 它说：什么都没存");
   await click("先存再说错", ".app-ui");
-  await tells("没有做完： 它说：后面的不对 已经做了的：更新数据 1 次");
+  await tells("没有做完： 它说：后面的不对 账本里有：更新数据 1 次");
   await until("存了的那条", async () => (await items()).join() === "item/x");
   await shot("界面-做了一半", { only: ["", "-手机"] });
   await click("撤销", ".ui-result");
   await see("没有东西");
   await click("先存再出错", ".app-ui");
   await tells("半路坏了");
-  assert.match(await told(), /^出错了：.*已经做了的：更新数据 1 次.*撤销/);
+  assert.match(await told(), /^出错了。 ?错误信息（可能是它写的）：.*半路坏了.*账本里有：更新数据 1 次.*撤销/);
   await click("撤销", ".ui-result");
   await see("没有东西");
   await go("#/timeline?app=tricky");
@@ -613,31 +732,8 @@ async function trickyUi() {
   await see("没有做，它说：什么都没存");
   assert.match(await cli("timeline", "--app", "tricky"), /没有做完，它说：后面的不对/);
 
-  // 双击：第二下落在移上来的下一条上，不算
   await go("#/open/tricky");
-  await click("放三件", ".app-ui");
-  await until("三件", async () => (await items()).length === 3);
-  const middle = async (n) => {
-    const b = await (await page.$$(".app-ui .ui-list li button"))[n].boundingBox();
-    return [b.x + b.width / 2, b.y + b.height / 2];
-  };
-  const gone = (n) => page.waitForFunction((n) => document.querySelectorAll(".app-ui .ui-list li").length === n, { polling: "mutation" }, n);
-  await sleep(800);
-  const at = await middle(1);
-  await page.mouse.click(...at);
-  await gone(2);
-  await page.mouse.down();
-  await page.mouse.up();
-  await sleep(1000);
-  assert.deepEqual(await items(), ["item/1", "item/3"], "第二下不能删掉别的");
-  // 底下确实是下一条的“删”：停一会儿再点，同一个位置就算数
-  await page.mouse.down();
-  await page.mouse.up();
-  await gone(1);
-  assert.deepEqual(await items(), ["item/1"]);
-  // 移到别的按钮上，马上就能点
-  await page.mouse.click(...await middle(0));
-  await see("没有东西");
+  await doubleClicks();
 
   // 回答丢了：不知道做没做，不能说没有做
   await page.evaluate(() => {
@@ -667,12 +763,39 @@ async function trickyUi() {
   await go("#/rules");
   await until("角上说明", () => page.$("#late"), 20000);
   const late = (await page.$eval("#late", (e) => e.innerText)).replace(/\s+/g, " ");
-  assert.match(late, /你在应用“ ?系统设置 ?”里点的“ ?只说错 ?”：.*没有做：.*它说：什么都没存/);
+  assert.match(late, /应用“ ?系统设置 ?”（ ?tricky ?）里，它写着“ ?只说错 ?”的操作：.*没有做：.*它说：什么都没存/);
   assert.equal(await asks(), false);
   await shot("界面-离开后", { only: ["", "-手机"] });
   await click("知道了", "#late");
   assert.equal(await page.$("#late"), null);
+  // 应用写的字再长、再多，也挡不住整页，总能关掉
+  await go("#/open/tricky");
+  await click("慢", ".app-ui");
+  for (const b of await page.$$(".app-ui .ui-check input")) await b.click();
+  await go("#/rules");
+  await until("六条只留五条", () => page.$("#late .hint"), 20000);
+  await shot("界面-离开后很长", { only: ["", "-手机"] });
+  await page.setViewport({ width: 375, height: 640 });
+  const [box, ok, count] = await page.$eval("#late", (e) => [e.getBoundingClientRect().toJSON(), e.querySelector("button").getBoundingClientRect().toJSON(), e.querySelectorAll("li").length]);
+  assert.equal(count, 5);
+  assert.ok(box.height < 400 && box.top >= 0 && box.bottom <= 640 && ok.top >= box.top && ok.bottom <= box.bottom, JSON.stringify([box, ok]));
+  await click("知道了", "#late");
+  assert.equal(await page.$("#late"), null);
+  await page.setViewport({ width: 1200, height: 860 });
+
+  // 离开再回来：看得出还在做，同一个按钮点不了；做完了说结果
+  await go("#/open/tricky");
+  await click("慢", ".app-ui");
+  await go("#/rules");
+  await go("#/open/tricky");
+  await tells("正在处理“慢”");
+  const slow = () => page.$$eval(".app-ui button", (all) => all.find((b) => b.innerText === "慢").disabled);
+  assert.equal(await slow(), true);
+  await shot("界面-回来还在做", { only: ["", "-手机"] });
+  await tells("慢的做完了");
+  await until("又能点了", async () => !(await slow()));
   const log = await cli("timeline", "--app", "tricky");
+  assert.equal(log.split("你点了“慢”").length - 1, 3, log);
   assert.ok(log.includes("你点了“慢”"), log);
   assert.ok(log.includes("你点了“快”"), log);
 
@@ -696,6 +819,73 @@ async function trickyUi() {
   await click("选好了", ".app-ui");
   await tells("第 2 版收到了");
   await p2.close();
+}
+
+/** 同一次双击的第二下：底下换成了另一条，或是危险的按钮，就不算；别的连点都算。 */
+async function doubleClicks() {
+  const row = ".app-ui .ui-list li:has(button)";
+  const count = (n) => page.waitForFunction((row, n) => document.querySelectorAll(row).length === n, { polling: "mutation" }, row, n);
+  const kept = () => page.$$eval(row, (all) => all.map((e) => e.innerText.split("\n")[0]));
+  const three = async () => {
+    await click("放三件", ".app-ui");
+    await count(3);
+    await until("做好了", async () => (await told()).includes("放好了"));
+  };
+  // 时间写死，不受机器快慢影响：在第 n 行的“删”上，`time` 时按下，是连着的第几下
+  const press = (n, time, detail) => page.$$eval(`${row} button:not(.danger)`, (all, n, time, detail) => {
+    const down = new PointerEvent("pointerdown", { bubbles: true });
+    Object.defineProperty(down, "timeStamp", { value: time });
+    all[n].dispatchEvent(down);
+    all[n].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+  }, n, time, detail);
+  const noted = () => page.$("#too-fast");
+  const quiet = () => until("提示自己消失", async () => !(await noted()));
+  await three();
+  await press(1, 1000, 1);
+  await count(2);
+  await press(1, 1200, 2);
+  await until("说一声", noted);
+  await shot("界面-点得太快", { only: ["", "-手机"] });
+  await sleep(500);
+  assert.deepEqual(await kept(), ["item/1", "item/3"], "第二下不能删掉别的");
+  // 隔得久一点，就是要接着删
+  await press(1, 1700, 3);
+  await count(1);
+  assert.deepEqual(await kept(), ["item/1"]);
+
+  // 危险的按钮，用真的鼠标：不管隔多久，同一次双击只删一条
+  await three();
+  await quiet();
+  const at = async (n) => {
+    const b = await (await page.$$(`${row} button.danger`))[n].boundingBox();
+    return [b.x + b.width / 2, b.y + b.height / 2];
+  };
+  const down = async (clickCount) => {
+    await page.mouse.down({ clickCount });
+    await page.mouse.up({ clickCount });
+  };
+  await page.mouse.move(...await at(0));
+  await down(1);
+  await count(2);
+  await down(2);
+  await until("说一声", noted);
+  await sleep(500);
+  assert.deepEqual(await kept(), ["item/2", "item/3"]);
+  // 移到别的按钮上，马上就能点
+  await page.mouse.click(...await at(1));
+  await count(1);
+  await quiet();
+
+  // 连点同一个按钮，每一下都算
+  const next = await (await find("下一页", ".app-ui")).boundingBox();
+  await page.mouse.move(next.x + 10, next.y + 10);
+  for (let i = 1; i <= 4; i++) {
+    await down(i);
+    await page.waitForFunction((t) => document.querySelector(".app-ui").innerText.includes(t), { polling: "mutation" }, `在第 ${i + 1} 页`);
+  }
+  assert.equal(await noted(), null);
+  await press(0, 5000, 1);
+  await count(0);
 }
 
 /** 从没有模型开始，走到添加、换用途、改共用的、删除。 */
@@ -790,6 +980,8 @@ async function resources() {
   const all = await cli("export", "--contents");
   assert.ok(!all.includes(KEY) && !all.includes("sk-wrong"), "账本里不能有密钥");
 
+  await modelInput();
+
   // 共用的：只给一个用途改；再改全部
   await go("#/resources");
   await page.click(`a[aria-label="改给想法分类用的模型和参数"]`);
@@ -869,8 +1061,11 @@ async function resources() {
 
   // 删除：选代替的；最后一套和模型服务、密钥也删掉
   const remove = async (label, ok) => {
-    await page.click(`button[aria-label="删除${label}"]`);
-    await until("对话框", () => page.$("dialog[open]"));
+    // 上一步做完后页面会重画，按钮可能正好被换掉：没点开就再点
+    await until("对话框", async () => {
+      if (!(await page.$("dialog[open]"))) await page.click(`button[aria-label="删除${label}"]`);
+      return page.$("dialog[open]");
+    });
     if (ok) await ok();
     await click("删除", "dialog");
     await until("删掉了", async () => !(await page.$(`button[aria-label="删除${label}"]`)));
@@ -899,8 +1094,41 @@ async function resources() {
   await page.click(`button[aria-label="换掉${secret.title}的值"]`);
   await page.type("dialog input", "sk-other");
   await click("换掉", "dialog");
-  await unseen("值不见了");
+  await until("换好了", () => page.evaluate(() => document.body.innerText.includes("换好了") && !document.querySelector("dialog[open]")));
   await remove(secret.title);
+}
+
+/** 默认不记发给模型的；打开后看得到，再删掉。 */
+async function modelInput() {
+  await go("#/app/asker");
+  await click("运行一次");
+  await see("没有记录发给模型的内容");
+  await see("我是 fake/quick，强度 low");
+  await go("#/app/asker");
+  await see("平时只记大小，不记内容");
+  await page.click("input[name=record-input]");
+  await see("打开了，从下一次开始记");
+  await shot("应用-记录输入", { only: ["", "-手机"] });
+  await click("运行一次");
+  await see("发给模型的内容");
+  await see("买牛奶");
+  await shot("时间线-问模型");
+  await click("只删除这一项的内容…", ".operations li:first-child");
+  await until("对话框", () => page.$("dialog[open]"));
+  assert.ok((await page.$eval("dialog", (e) => e.innerText)).includes("会删除 1 个请求"));
+  await shot("删除一项的内容", { only: ["", "-手机"] });
+  await click("删除内容", "dialog");
+  await see("内容已由你删除");
+  await see("买牛奶"); // 另一个请求的还在
+  await click("删除这次运行的内容…");
+  await click("删除内容", "dialog");
+  await see("发生过什么、结果和花费的记录还在");
+  await unseen("买牛奶");
+  await see("美元");
+  await shot("内容已删除", { only: ["", "-手机", "-深色"] });
+  const run = new URLSearchParams(page.url().split("?")[1]).get("run");
+  const records = (await cli("export", "--contents")).trim().split("\n").filter((l) => JSON.parse(l).run_id === Number(run));
+  assert.ok(records.length > 3 && !records.join().includes("买牛奶"));
 }
 
 /** 用 Tab 走到一个按钮（或 `t` 找到的元素），再按键。 */

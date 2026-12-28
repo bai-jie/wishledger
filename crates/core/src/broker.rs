@@ -63,6 +63,8 @@ pub struct Run {
     pub requests: AtomicU32,
     /// 等模型用了多久
     pub model_ms: AtomicU64,
+    /// 读到的文件内容有多少字节
+    pub file_bytes: AtomicU64,
     /// 已发出的事件数
     pub events: AtomicU32,
     /// 开始时的 `Core::stops`；变了说明应用被停用过
@@ -133,6 +135,8 @@ struct Step<'a> {
     stops: u64,
     /// 还能等模型多久
     model_time: Duration,
+    /// 这次运行读到的文件内容有多少字节
+    file_bytes: &'a AtomicU64,
 }
 
 /// 规则要求询问时怎么办。
@@ -192,7 +196,14 @@ impl Core {
         match &handler {
             Ok(_) => {
                 body["args"] = args.clone();
-                capability::shorten_args_for_ledger(capability, &mut body["args"]);
+                if capability == "llm.ask" {
+                    let on = self.records_input(Some(run.app.id())).map_err(internal)?;
+                    if on {
+                        body["input_recorded"] = json!(true);
+                    } else {
+                        capability::shorten_args_for_ledger(capability, &mut body["args"]);
+                    }
+                }
             }
             Err(_) => body["bad_args"] = json!(clip(&args.to_string(), 500)),
         }
@@ -202,11 +213,16 @@ impl Core {
         if run.preview.is_some() {
             body["preview"] = json!(true);
         }
+        let apart: &[&str] = match body["input_recorded"] == true {
+            true => &["/args/instructions", "/args/content"],
+            false => &[],
+        };
         let request_id = self
             .append(
                 NewRecord::new(RecordType::Request, body)
                     .run(run.id)
-                    .parent(run.id),
+                    .parent(run.id)
+                    .apart(apart),
             )
             .map_err(|e| self.stop(run, e))?;
         let step = Step {
@@ -223,6 +239,7 @@ impl Core {
             stops: run.stops,
             model_time: (self.limits().model_run_time)
                 .saturating_sub(Duration::from_millis(run.model_ms.load(Ordering::Relaxed))),
+            file_bytes: &run.file_bytes,
         };
         let result = match handler {
             Ok(h) => self.process(run, &step, h),
@@ -356,6 +373,7 @@ impl Core {
             approve,
             cancelled,
             model_time: step.model_time,
+            file_bytes: step.file_bytes,
             session: step.session,
             record_data,
         }
@@ -436,8 +454,8 @@ impl Core {
             }
             // 用户拒绝时写的话要让 agent 看到
             let why = match decision.asked.last() {
-                Some(a) => a.reason.as_str(),
-                None => decision.basis.text.as_str(),
+                Some(a) => a.reason.clone(),
+                None => decision.basis.shown(),
             };
             let why = match (step.session, why) {
                 (Some(_), w) if !w.is_empty() => format!("（{w}）"),
@@ -633,6 +651,7 @@ impl Core {
             any_state: true,
             stops,
             model_time: Duration::ZERO,
+            file_bytes: &AtomicU64::new(0),
         };
         let handler = match self.find_handler(&item.capability) {
             Ok(h) => h,

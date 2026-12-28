@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+use rusqlite::Transaction;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,8 +20,8 @@ use crate::{
     broker::{Collector, Run, internal},
     builtin::{Cx, Reconciled},
     capability::{self, Effect, to_value},
-    core::{Core, LoadedApp},
-    ledger::{DbResult, NewRecord, Record, RecordType, append, field},
+    core::{Core, LoadedApp, update_app},
+    ledger::{DbResult, NewRecord, Record, RecordType, WAITING_EVENT, append, field},
     sandbox::{self, Budget, Export, Failure, SandboxLimits},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
     ui,
@@ -95,6 +96,30 @@ pub struct RunDone {
     pub waited: Duration,
 }
 
+fn end_record(id: i64, result: &Result<Value, Failure>, logs: String) -> NewRecord {
+    let mut body = match result {
+        Ok(v) => json!({"status": RunStatus::Succeeded, "result": v}),
+        Err(Failure::Error(e)) => json!({"status": RunStatus::Failed, "error": e}),
+        // 填得不对不算运行失败。`input_wrong` 在删除内容后留下
+        Err(Failure::Input(e)) => {
+            json!({"status": RunStatus::Succeeded, "input_wrong": true, "input_error": e})
+        }
+    };
+    if !logs.is_empty() {
+        body["logs"] = json!(logs);
+    }
+    NewRecord::new(RecordType::RunEnd, body).run(id).parent(id)
+}
+
+/// 记下连续失败几次和最近一次的原因。返回次数。
+fn count_failures(tx: &Transaction, app: &str, error: Option<&str>) -> DbResult<u32> {
+    update_app(tx, app, |a| {
+        a.failures = if error.is_some() { a.failures + 1 } else { 0 };
+        a.last_error = error.map(str::to_string);
+        Ok(a.failures)
+    })
+}
+
 impl Core {
     pub fn start_body(app: &LoadedApp, kind: RunKind) -> Value {
         json!({
@@ -137,6 +162,7 @@ impl Core {
             budget: budget.clone(),
             requests: AtomicU32::new(0),
             model_ms: AtomicU64::new(0),
+            file_bytes: AtomicU64::new(0),
             events: AtomicU32::new(0),
             stops: r.stops,
             logs: Mutex::default(),
@@ -164,7 +190,25 @@ impl Core {
             result = Err(Failure::Error(format!("InputError：{e}")));
         }
         let logs = std::mem::take(&mut *run.logs.lock().unwrap());
-        self.end_run(id, &result, logs)?;
+        // 运行中被停用而中止的不算失败
+        let counts =
+            r.kind == RunKind::Event && (result.is_ok() || self.stops(r.app.id()) == r.stops);
+        let error = match &result {
+            Err(Failure::Error(e)) => Some(e.as_str()),
+            _ => None,
+        };
+        let now = self.now();
+        // 在一个事务里：中间若正好删除内容，“最近一次失败”会把它写回来
+        let failures = self.store.tx(|tx| {
+            append(tx, now, end_record(id, &result, logs))?;
+            match counts {
+                true => count_failures(tx, r.app.id(), error).map(Some),
+                false => Ok(None),
+            }
+        })?;
+        if let (Some(n), Some(e)) = (failures, error) {
+            self.warn_failures(r.app.id(), n, e);
+        }
         Ok(RunDone {
             id,
             result,
@@ -180,17 +224,7 @@ impl Core {
     }
 
     pub fn end_run(&self, id: i64, result: &Result<Value, Failure>, logs: String) -> DbResult<()> {
-        let mut body = match result {
-            Ok(v) => json!({"status": RunStatus::Succeeded, "result": v}),
-            Err(Failure::Error(e)) => json!({"status": RunStatus::Failed, "error": e}),
-            // 填得不对不算运行失败
-            Err(Failure::Input(e)) => json!({"status": RunStatus::Succeeded, "input_error": e}),
-        };
-        if !logs.is_empty() {
-            body["logs"] = json!(logs);
-        }
-        self.append(NewRecord::new(RecordType::RunEnd, body).run(id).parent(id))?;
-        Ok(())
+        self.append(end_record(id, result, logs)).map(|_| ())
     }
 
     /// 处理别的应用发来的请求：在请求方的线程里等结果。
@@ -405,7 +439,7 @@ impl Core {
             skip(r.clone())?;
             return self.pause(app, &r, event);
         }
-        let done = self.run_actor(RunStart {
+        self.run_actor(RunStart {
             app: a,
             kind: RunKind::Event,
             message,
@@ -415,11 +449,7 @@ impl Core {
             preview: None,
             stops,
         })?;
-        // 被停用而中止的不算失败
-        if done.result.is_err() && self.stops(app) != stops {
-            return Ok(());
-        }
-        self.count_failures(app, done.result.err().map(Failure::text).as_deref())
+        Ok(())
     }
 
     /// `rate_window` 内这个应用这样运行过几次。
@@ -437,21 +467,12 @@ impl Core {
     }
 
     /// 连续失败要提醒：第 3、6、12、24… 次。
-    pub fn count_failures(&self, app: &str, error: Option<&str>) -> DbResult<()> {
-        let n = self.update_app(app, |_, a| {
-            a.failures = if error.is_some() { a.failures + 1 } else { 0 };
-            a.last_error = error.map(str::to_string);
-            Ok(a.failures)
-        })?;
+    fn warn_failures(&self, app: &str, n: u32, error: &str) {
         let first = self.limits().failures_to_notify;
-        if let Some(e) = error
-            && n % first == 0
-            && (n / first).is_power_of_two()
-        {
-            let line = e.lines().next().unwrap_or_default();
+        if n.is_multiple_of(first) && (n / first).is_power_of_two() {
+            let line = error.lines().next().unwrap_or_default();
             self.notify("wishledger", &format!("{app} 连续失败 {n} 次"), line);
         }
-        Ok(())
     }
 
     /// 启动时：核对上次没做完的操作，结束中断的运行，处理还没处理的事件。
@@ -497,16 +518,12 @@ impl Core {
                 [],
             )
         })?;
-        let events = self.store.records(
-            "type = 'event' AND CASE WHEN json_valid(body)
-               THEN json_array_length(body, '$.deliver_to') ELSE 1 END > (
-               SELECT COUNT(*) FROM records c WHERE c.parent_id = records.id
-               AND c.type IN ('run_start', 'skip')) ORDER BY id",
-            [],
-        )?;
+        let events = self
+            .store
+            .records(&format!("{WAITING_EVENT} ORDER BY id"), [])?;
         for r in events {
             let skip = |app: &str, why: &str| {
-                let body = json!({"app_id": app, "reason": format!("系统重启后没有补上：{why}")});
+                let body = json!({"app_id": app, "reason": "系统重启后没有补上", "detail": why});
                 self.append(NewRecord::new(RecordType::Skip, body).parent(r.id))
             };
             if r.damaged.is_some() {
@@ -541,7 +558,8 @@ impl Core {
                 }
             }
         }
-        self.purge()
+        self.purge()?;
+        Ok(())
     }
 
     /// 上次退出时还在等答复的请求作废。
@@ -562,6 +580,7 @@ impl Core {
                     kind: BasisKind::Rule,
                     rule_id: None,
                     text: String::new(),
+                    detail: None,
                 }),
                 asked: vec![Asked {
                     capability: who.into(),
@@ -608,6 +627,7 @@ impl Core {
             approve: &approve,
             cancelled: &|| None,
             model_time: Duration::ZERO,
+            file_bytes: &AtomicU64::new(0),
             session: None,
             record_data: &|_| Ok(()),
         };
@@ -629,15 +649,5 @@ impl Core {
                 json!({"status": "unknown", "note": "核对不出是否已执行"})
             }
         }
-    }
-
-    pub fn purge(&self) -> DbResult<()> {
-        let l = self.limits();
-        self.store.purge(
-            self.now(),
-            l.content_age.as_millis() as i64,
-            l.content_bytes,
-        )?;
-        Ok(())
     }
 }

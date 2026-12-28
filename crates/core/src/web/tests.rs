@@ -433,7 +433,8 @@ fn samples_are_valid() {
             "page-watch",
             "page-digest",
             "expense",
-            "todo"
+            "todo",
+            "notes-digest"
         ]
     );
 }

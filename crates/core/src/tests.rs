@@ -26,6 +26,12 @@ use crate::{
     timeline::{EntryKind, Flag, OperationStatus, RunDetail},
 };
 
+/// 记录发给模型的内容、内容保留多久、删除内容。
+mod contents;
+/// 删除内容之后，哪里都找不到原文。
+mod erasure;
+/// 应用读取用户选定的文件夹。
+mod files;
 /// 外部审查发现的问题的回归测试。
 mod hardening;
 /// 模型服务、模型配置和 `llm.ask`。
@@ -422,10 +428,13 @@ fn samples_pass_their_examples() {
         "page-digest",
         "expense",
         "todo",
+        "notes-digest",
     ] {
         let r = e.install(sample(s));
         assert!(r.examples.len() >= 2);
-        assert!(r.review.risks.is_empty(), "{:?}", r.review.risks);
+        // 只有笔记总结会把文件内容发给模型
+        let risky = s == "notes-digest";
+        assert_eq!(r.review.risks.len(), risky as usize, "{:?}", r.review.risks);
     }
 }
 
@@ -1639,7 +1648,8 @@ fn answer(p: &crate::asking::PendingApproval, allow: bool) -> Command {
 fn can_answer(o: &mut SystemOptions) {
     o.can_answer = true;
     // 等待审批比运行时限长也没关系
-    o.limits.run_time = Duration::from_millis(400);
+    // 太短的话，机器忙时启动沙箱就会超时
+    o.limits.run_time = Duration::from_secs(2);
 }
 
 /// 用一段 shell 代替 LLM。
@@ -1664,7 +1674,8 @@ fn ask_user_waits_without_blocking_others() {
         std::thread::scope(|s| {
             let t = s.spawn(|| e.trigger("mv"));
             let p = wait_pending(&e);
-            std::thread::sleep(Duration::from_millis(600));
+            // 比一次运行的上限长：等用户答复的时间不算在内
+            std::thread::sleep(Duration::from_millis(2200));
             // 其他应用照常运行
             assert_eq!(says(&e.trigger("other")), "ok");
             assert_eq!(p.reason.as_deref(), Some("听我的"));
@@ -1955,7 +1966,6 @@ fn apps_cannot_ask_for_agent_capabilities() {
     let e = Env::new();
     for (c, args) in [
         ("cmd.run", "command: 'true'"),
-        ("fs.read", "path: '~/Downloads/a'"),
         ("fs.write", "path: '~/Downloads/a', content: ''"),
         (
             "fs.edit",

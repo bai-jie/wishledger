@@ -1,6 +1,7 @@
-// 设置：外部命令，导出和删除历史。
+// 设置：外部命令，内容保留多久，导出和删除。
 
 import { run } from "/api.js";
+import { deleting, keeping } from "/contents.js";
 import { action, confirm, escape, exact, field, fill, h, toast, u, verbatim } from "/dom.js";
 
 export async function show(root) {
@@ -15,7 +16,7 @@ export async function show(root) {
       h("p", { class: "lead" }, "许愿和“先问 LLM”的规则没有用模型配置时，才在本机执行这个程序，默认是你自己登录过的 claude，内容会发到云端。用哪个模型在",
         h("a", { href: "#/resources" }, "资源"), "里选。"),
       await llm("wish", "许愿时用的", now), await llm("approval", "帮你审批时用的", now)),
-    history());
+    await history());
   return { title: "设置" };
 }
 
@@ -57,7 +58,9 @@ async function llm(use, title, now) {
   return box;
 }
 
-function history() {
+const AGES = [[365, "一年前"], [180, "半年前"], [90, "三个月前"], [30, "一个月前"], [7, "一周前"], [0, "现在（全部）"]];
+
+async function history() {
   const contents = h("input", { type: "checkbox", name: "contents" });
   const progress = h("p", { class: "hint", role: "status" });
   const save = async () => {
@@ -85,14 +88,13 @@ function history() {
   };
 
   const days = h("select", { name: "days" },
-    [[365, "一年前"], [180, "半年前"], [90, "三个月前"], [30, "一个月前"], [7, "一周前"], [0, "现在（全部历史）"]]
-      .map(([d, t]) => h("option", { value: d }, t)));
+    AGES.map(([d, t]) => h("option", { value: d }, t)));
   const outcome = h("p", { role: "status" });
   const remove = async () => {
     const text = days.selectedOptions[0].textContent;
     const before = Date.now() - Number(days.value) * 86_400_000;
     const yes = await confirm({
-      title: `永久删除${text}以前的历史？`.replace("现在（全部历史）以前的历史", "全部历史"),
+      title: days.value === "0" ? "永久删除全部历史？" : `永久删除${text.replace(/前$/, "以前")}的历史？`,
       body: [h("p", {}, "删除之后："), h("ul", {},
         h("li", {}, "不能恢复，也不能再查到这段时间应用做过什么；"),
         h("li", {}, "那时做过的操作不能再撤销；"),
@@ -104,11 +106,15 @@ function history() {
     const r = await run("delete_history", { before });
     fill(outcome, `删除了 ${r.records} 条记录。`);
   };
-  return h("section", {}, h("h2", {}, "历史"),
+  return h("section", {}, h("h2", {}, "历史和内容"),
+    h("h3", {}, "内容保留多久"), await keeping(),
     h("h3", {}, "导出"), h("p", {}, "存成一个文件，每行一条 JSON 记录。"),
     h("label", { class: "check" }, contents, "连同网页正文、命令输出等大块内容（文件会大很多）"),
     h("div", { class: "buttons" }, action("导出", save, {}, "正在读取…")), progress,
-    h("h3", {}, "删除"), h("p", {}, "平时不需要删除：历史一直保留在本机，大块内容 30 天后自动清理。"),
+    h("h3", {}, "删除内容，留下记录"),
+    h("p", {}, "删掉参数、回复、日志、说过的话等，仍然知道什么时候、哪个应用做了哪种事、花了多少。只想删一次的，在时间线或许愿里展开它。"),
+    await deleting(AGES),
+    h("h3", {}, "连记录一起删除"), h("p", {}, "平时不需要：历史一直保留在本机。删了就查不到做过什么了。"),
     field("删除多久以前的", days),
     h("div", { class: "buttons" }, action("删除…", remove, { class: "danger-outline" })), outcome);
 }

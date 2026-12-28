@@ -135,6 +135,8 @@ types! {
         entries: Vec<FsEntry>,
         /// 名称不是有效 UTF-8 而没有列出的项数
         skipped: u32,
+        /// 因为隐藏或私密（名称以 `.` 开头、像私钥、系统目录等）而没有列出的项数
+        hidden: u32,
     }
     FsMoveArgs {
         /// 原路径（只能是普通文件）
@@ -149,12 +151,12 @@ types! {
         created_dirs: Vec<String>,
     }
     FsReadArgs {
-        /// 文件
+        /// 文件，绝对路径或以 `~/` 开头
         path: String,
         /// 从第几行开始（从 1 数），默认从头
         #[serde(default)]
         first_line: Option<u32>,
-        /// 最多读几行，默认 2000
+        /// 最多读几行；不写时应用读到底，agent 读 2000 行
         #[serde(default)]
         lines: Option<u32>,
     }
@@ -426,7 +428,7 @@ fn shorten(s: &mut String) {
     *s = format!("（{} 字节，没有记入账本，sha256 {sum}）", s.len());
 }
 
-/// 发给模型的内容可能是私人的，同样不进账本。
+/// 发给模型的内容可能是私人的，用户没有打开“记录发给模型的完整内容”时不进账本。
 pub fn shorten_args_for_ledger(capability: &str, args: &mut Value) {
     if capability == "llm.ask" {
         for k in ["instructions", "content"] {
@@ -439,6 +441,9 @@ pub fn shorten_args_for_ledger(capability: &str, args: &mut Value) {
 
 /// 问模型的权限。清单里写了 `llm_uses` 就是申请，不用另写。
 pub const LLM: &str = "llm.ask";
+
+/// 读文件内容的权限。应用只能引用由用户填的设置，不能自己写读哪里。
+pub const FILE_CONTENT: &str = "fs.read";
 
 /// 已实现的能力。范围是工作目录的只有 agent 能请求。
 pub static CAPABILITIES: &[CapabilitySpec] = &[
@@ -471,11 +476,11 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
     CapabilitySpec {
         name: "fs.read",
         actor: "fs/main",
-        description: "读取文本文件，最大 1 MB",
+        description: "读取 UTF-8 文本文件，最大 1 MB",
         effect: Effect::ReadOnly,
         undoable: false,
-        scope: ScopeKind::Workdir,
-        permission: "fs.read",
+        scope: ScopeKind::Folders,
+        permission: FILE_CONTENT,
         done: "读取文件 {n} 次",
         milestone: "5",
         request: schema::<FsReadArgs>,
