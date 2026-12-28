@@ -1,0 +1,10 @@
+{
+  "id": "todo",
+  "version": 1,
+  "name": "待办",
+  "description": "记下要做的事，做完了勾掉",
+  "ui": { "actor": "main" },
+  "permissions": {
+    "state": true
+  }
+}

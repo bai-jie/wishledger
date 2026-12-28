@@ -4,7 +4,7 @@
 
 use schemars::{JsonSchema, generate::SchemaSettings};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{collections::HashMap, sync::OnceLock};
 
 use crate::{
@@ -74,6 +74,18 @@ fn schema<T: JsonSchema>() -> Value {
 /// 任意数据类型的 JSON Schema，给生成物用。
 pub fn schema_of<T: JsonSchema>() -> Value {
     schema::<T>()
+}
+
+/// 一个类型用到的全部有名字的类型：名字 → JSON Schema，互相用 `$ref` 引用。
+pub fn definitions<T: JsonSchema>() -> serde_json::Map<String, Value> {
+    let mut v: Value = SchemaSettings::draft2020_12()
+        .into_generator()
+        .into_root_schema_for::<T>()
+        .into();
+    match v["$defs"].take() {
+        Value::Object(o) => o,
+        _ => Default::default(),
+    }
 }
 
 macro_rules! types {
@@ -357,8 +369,37 @@ types! {
         /// 值，没有时为 null
         value: Value,
     }
-    StateSetArgs {
+    StateListArgs {
+        /// 只列以它开头的键，如 `todo/`；空的列出全部
+        #[serde(default)]
+        #[schemars(length(max = 200))]
+        prefix: String,
+        /// 从这个键之后接着列：写上次回复里的 `next`
+        #[serde(default)]
+        #[schemars(length(max = 200))]
+        after: Option<String>,
+        /// 最多列几条，默认 200
+        #[serde(default)]
+        #[schemars(range(min = 1, max = 1000))]
+        limit: Option<u32>,
+        /// 倒过来列。键以日期开头时，就是新的在前
+        #[serde(default)]
+        descending: bool,
+    }
+    StateItem {
         /// 键
+        key: String,
+        /// 值
+        value: Value,
+    }
+    StateListReply {
+        /// 按键的顺序排好；一次最多 1 MB
+        items: Vec<StateItem>,
+        /// 后面还有时，是最后一条的键；没有了为 null
+        next: Option<String>,
+    }
+    StateSetArgs {
+        /// 键；很多条同类的数据一条一个键，如 `todo/12`
         #[schemars(length(min = 1, max = 200))]
         key: String,
         /// 值，任意 JSON；null 表示删除
@@ -391,9 +432,27 @@ pub struct FsRestoreReply {
     pub skipped: Vec<PathProblem>,
 }
 
-/// 读到的文件内容不进账本，只留大小和校验和。
+/// 读到的文件内容不进账本，只留大小和校验和；成批读出的应用数据只留条数和大小：
+/// 写入时已经记过，每看一次再存一份会很快写满。界面操作（`action`）里单条的也一样。
 /// `read`：应用读的原文件；应用拿到的可能转过编码、只有几行，要核对得按原文件算。
-pub fn shorten_for_ledger(capability: &str, reply: &mut Value, read: Option<&FileRead>) {
+pub fn shorten_for_ledger(
+    capability: &str,
+    action: bool,
+    reply: &mut Value,
+    read: Option<&FileRead>,
+) {
+    if action
+        && capability == "state.get"
+        && let Some(v) = reply.get_mut("ok")
+    {
+        *v = json!({"bytes": v["value"].to_string().len()});
+    }
+    if capability == "state.list"
+        && let Some(v) = reply.get_mut("ok")
+    {
+        let count = v["items"].as_array().map_or(0, Vec::len);
+        *v = json!({"count": count, "bytes": v["items"].to_string().len()});
+    }
     if capability == "fs.read"
         && let Some(Value::String(s)) = reply.pointer_mut("/ok/content")
     {
@@ -605,6 +664,19 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         reply: schema::<StateGetReply>,
     },
     CapabilitySpec {
+        name: "state.list",
+        actor: "state/main",
+        description: "按键的开头列出本应用保存的数据",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::OwnData,
+        permission: "state",
+        done: "列出数据 {n} 次",
+        milestone: "2",
+        request: schema::<StateListArgs>,
+        reply: schema::<StateListReply>,
+    },
+    CapabilitySpec {
         name: "state.set",
         actor: "state/main",
         description: "保存本应用的数据（保留旧值以便撤销）",
@@ -691,6 +763,13 @@ pub static EVENTS: &[EventSpec] = &[
         milestone: "2",
     },
     EventSpec {
+        name: "ui.action",
+        actor: "ui/main",
+        payload: None,
+        content: "应用、版本、操作名、按钮上的字、按钮带的数据、填的内容；只交给这个应用，不能订阅",
+        milestone: "7",
+    },
+    EventSpec {
         name: "fs.added",
         actor: "fs/main",
         payload: None,
@@ -716,6 +795,7 @@ pub const RESERVED: &[&str] = &[
     "secret",
     "llm",
     "wish",
+    "ui",
     "explain",
     "wishledger",
 ];

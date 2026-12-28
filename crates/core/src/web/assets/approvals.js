@@ -5,7 +5,7 @@
 
 import { run } from "/api.js";
 import { button, empty, exact, exactLines, field, fill, h, inlineOrBlock, message, named, u, verbatim } from "/dom.js";
-import { argument, asked, basis, capability, time } from "/words.js";
+import { appTitle, argument, asked, basis, capability, time } from "/words.js";
 
 const ARM_MS = 1000;
 
@@ -137,7 +137,7 @@ function card(p, name, rearm) {
     field("拒绝的理由（可以不填，会告诉对方）", note),
     h("div", { class: "buttons decide" }, buttons));
   const element = h("article", { class: "card", "aria-labelledby": title },
-    h("header", {}, h("h2", { id: title }, named(name, p.app), " 想要", u(capability(p.capability))),
+    h("header", {}, h("h2", { id: title }, p.app === "agent" ? named(name, p.app) : appTitle(name, p.app), " 想要", u(capability(p.capability))),
       h("span", { class: "meta" }, time(p.since), left)),
     body, foot, outcome);
 

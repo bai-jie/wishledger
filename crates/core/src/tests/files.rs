@@ -553,13 +553,13 @@ fn private_names_are_recognized_in_other_spellings() {
                out.push((await tried(() => fs.move({{ from: folder + '/' + n, to: folder + '/x.txt' }}))).split('：')[0]);
              }}
              out.push((await tried(() => fs.move({{ from: folder + '/普通.txt', to: folder + '/\\u200b.x' }}))).split('：')[0]);
-             // 改成另一种写法仍算私钥
-             out.push((await fs.move({{ from: folder + '/id_rſa', to: folder + '/ID_RSA' }})).created_dirs.length);
+             // 改成另一种写法仍算私钥。放进别的文件夹：在 Mac 上这两种写法是同一个文件
+             out.push((await fs.move({{ from: folder + '/id_rſa', to: folder + '/钥匙/ID_RSA' }})).created_dirs.length);
              return out.join();",
             json!(names)
         ),
     );
-    assert_eq!(says(&d), format!("{}0", "denied,".repeat(13)));
+    assert_eq!(says(&d), format!("{}1", "denied,".repeat(13)));
 }
 
 /// 选定的文件夹后来被换成指向别处的符号链接：拒绝，直到用户重新选。

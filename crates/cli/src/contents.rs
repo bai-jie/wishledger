@@ -149,7 +149,11 @@ fn delete(c: &Client, d: DeleteArgs, now: i64, json: bool) -> Result<Option<Comm
         print(&check, false)?;
         return Ok(None);
     }
-    let yes = terminal::ask_yes(&show::response(&check), "删除这些内容吗？不能恢复。");
+    let mut text = show::response(&check);
+    if matches!(what, ContentScope::Request(_)) {
+        text.push_str("\n这次运行的日志、应用说的话、你在应用界面里填的和点的哪一项不会删，里面可能有同样的内容；要一起删就用 --run");
+    }
+    let yes = terminal::ask_yes(&text, "删除这些内容吗？不能恢复。");
     Ok(yes.then_some(Command::DeleteContents { what }))
 }
 

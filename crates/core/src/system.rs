@@ -32,11 +32,12 @@ use crate::{
     model_call::Question,
     review::trigger_text,
     runs::{RunKind, RunStart},
-    sandbox::{self, Stop},
+    sandbox::{self, Failure, Stop},
     secrets::HIDDEN,
     text::clip,
-    timeline::{Operation, OperationStatus},
+    timeline::{Operation, OperationStatus, RunDetail},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
+    ui::view::UiAction,
 };
 
 /// 整个系统。持有数据目录的写锁，丢弃时释放。
@@ -195,6 +196,12 @@ impl System {
             *p = json!({"id": clip(id, 100), "version": p["manifest"]["version"]});
         }
         match &command {
+            // 在事件的记录里
+            Command::AppAct { .. } => {
+                for k in ["action", "data", "values", "label"] {
+                    body.as_object_mut().map(|o| o.shift_remove(k));
+                }
+            }
             Command::SetSecret { value: Some(_), .. } => body["value"] = json!(HIDDEN),
             Command::SetModelService { key: Some(_), .. } => body["key"] = json!(HIDDEN),
             Command::SetSettings { app, values } => {
@@ -259,6 +266,24 @@ impl System {
                 Response::App(c.app_info(c.known(&app)?)?)
             }
             Command::Trigger { app } => Response::Triggered(Box::new(c.trigger(&app, parent)?)),
+            Command::AppView { app, preview } => {
+                Response::AppView(Box::new(c.app_view(&app, preview)?))
+            }
+            Command::AppAct {
+                app,
+                version,
+                action,
+                data,
+                values,
+                label,
+            } => {
+                let a = UiAction {
+                    name: action,
+                    data,
+                    values,
+                };
+                Response::Triggered(Box::new(c.app_act(&app, version, a, &label, parent)?))
+            }
             Command::UndoRun { run } => Response::Executed(c.undo(run, None, parent)?),
             Command::UndoRequest { request } => {
                 let r = c
@@ -626,14 +651,7 @@ impl Core {
 
     /// 用应用包里的例子跑一遍代码。
     pub(crate) fn try_examples(&self, p: &Package, code: &str, stop: Stop) -> Vec<ExampleResult> {
-        run_examples(
-            p,
-            code,
-            self.options.helper.as_ref(),
-            &self.sandbox_limits(),
-            self.limits().run_time.min(Duration::from_secs(10)),
-            stop,
-        )
+        run_examples(p, code, self.options.helper.as_ref(), self.limits(), stop)
     }
 
     fn install(&self, p: Package) -> CommandResult<InstallResult> {
@@ -794,7 +812,7 @@ impl Core {
     }
 
     /// 可以预演或执行的配置：设置填好了，权限确认过了。
-    fn ready(&self, app: &str) -> CommandResult<(Arc<LoadedApp>, bool)> {
+    pub(crate) fn ready(&self, app: &str) -> CommandResult<(Arc<LoadedApp>, bool)> {
         let (review, a) = self.permissions(app)?;
         if !review.missing_settings.is_empty() {
             return Err(missing(&review.missing_settings));
@@ -815,7 +833,7 @@ impl Core {
             return Err(not_ready(r));
         }
         let collector = Arc::new(Collector::default());
-        // 只提供能力、没有 trigger 的应用没什么可预演的
+        // 没有 trigger、只提供能力或只有界面的应用没什么可预演的
         let (run_id, result) = if loaded.manifest.triggers.is_empty() {
             let body = Self::start_body(&loaded, RunKind::Preview);
             let id = self.append(NewRecord::new(RecordType::RunStart, body).parent(parent))?;
@@ -837,7 +855,7 @@ impl Core {
                 preview: Some(collector.clone()),
                 stops,
             })?;
-            (done.id, done.result)
+            (done.id, done.result.map_err(Failure::text))
         };
         let mut plan = Plan {
             id: 0,
@@ -853,6 +871,7 @@ impl Core {
                 .and_then(|v| v.as_str().map(|s| clip(s, 1000))),
             error: result.err(),
             enables,
+            ui: loaded.manifest.ui.is_some(),
         };
         for i in plan.items.iter().filter(|i| i.capability == "event.emit") {
             let event = i.args["type"].as_str().unwrap_or_default();
@@ -1257,7 +1276,7 @@ impl Core {
         Ok(())
     }
 
-    fn trigger(&self, app: &str, parent: i64) -> CommandResult<crate::timeline::RunDetail> {
+    fn trigger(&self, app: &str, parent: i64) -> CommandResult<RunDetail> {
         let a = self.known(app)?;
         if !self.is_enabled(app) {
             return Err(not_ready(match a.paused {
@@ -1268,7 +1287,10 @@ impl Core {
         if let Some(l) = self.load_enabled(app)
             && l.manifest.triggers.is_empty()
         {
-            return Err(not_ready("这个应用只处理其他应用的请求，不能手动触发"));
+            return Err(not_ready(match l.manifest.ui {
+                Some(_) => "这个应用要打开它的界面来用，不能手动触发",
+                None => "这个应用只处理其他应用的请求，不能手动触发",
+            }));
         }
         let event = Event {
             event_type: "manual".into(),
@@ -1276,6 +1298,11 @@ impl Core {
             source: "manual/main".into(),
             target: Some(app.into()),
         };
+        self.publish_and_wait(event, parent)
+    }
+
+    /// 发出只交给一个应用的事件，等它处理完。
+    pub(crate) fn publish_and_wait(&self, event: Event, parent: i64) -> CommandResult<RunDetail> {
         let published = self.publish(event, Some(parent), 0)?;
         // 只等这一次运行，不等它引起的其他应用
         for done in published.done {
@@ -1287,7 +1314,8 @@ impl Core {
         {
             match r.kind {
                 RecordType::RunStart => {
-                    return self.run_detail(r.id)?.ok_or(not_found("没有这次运行"));
+                    let none = || err(CommandErrorCode::Internal, "找不到这次运行的结果");
+                    return self.run_detail(r.id)?.ok_or_else(none);
                 }
                 RecordType::Skip => {
                     let reason = r.body["reason"].as_str().unwrap_or_default();
@@ -1352,7 +1380,14 @@ impl Core {
         }
         ops.sort_by_key(|o| std::cmp::Reverse(o.request_id));
         let mut body = start.body.clone();
-        for k in ["message", "settings", "plan", "preview_run", "depth"] {
+        for k in [
+            "message",
+            "action",
+            "settings",
+            "plan",
+            "preview_run",
+            "depth",
+        ] {
             body.as_object_mut().map(|o| o.shift_remove(k));
         }
         body["kind"] = json!(RunKind::Undo);
@@ -1492,7 +1527,8 @@ impl Core {
             |c: Option<&Config>| Some(self.package(&a.app, c?.version).ok()??.0.manifest);
         let (name, description) =
             manifest(config).map_or((a.app.clone(), String::new()), |m| (m.name, m.description));
-        let triggers = manifest(a.active.as_ref().or(config)).map_or(vec![], |m| m.triggers);
+        let (triggers, ui) = manifest(a.active.as_ref().or(config))
+            .map_or((vec![], false), |m| (m.triggers, m.ui.is_some()));
         let asks_models = manifest(config).is_some_and(|m| !m.llm_uses.is_empty());
         let next_run = match a.enabled && a.paused.is_none() {
             true => self.next_run(&a.app, &triggers)?,
@@ -1531,6 +1567,7 @@ impl Core {
             description,
             triggers: triggers.iter().map(trigger_text).collect(),
             next_run,
+            ui,
             status: if a.active.is_none() {
                 AppStatus::NotEnabledYet
             } else if a.paused.is_some() {

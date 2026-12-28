@@ -211,6 +211,7 @@ fn app(workdir: &str) -> LoadedApp {
                 if_missed: None,
                 actor: "main".into(),
             }],
+            ui: None,
             permissions: Default::default(),
             llm_uses: Default::default(),
             provides: Default::default(),
@@ -282,6 +283,7 @@ impl Core {
             stops: 0,
             logs: Mutex::default(),
             session: Some(session),
+            action: false,
         };
         self.sessions.0.lock().unwrap().insert(id, Arc::new(run));
         Ok(AgentStarted {
@@ -349,7 +351,7 @@ impl Core {
         }
         drop(busy);
         self.sessions.0.lock().unwrap().remove(&id);
-        self.end_run(id, &result, log)?;
+        self.end_run(id, &result.map_err(Into::into), log)?;
         Ok(true)
     }
 

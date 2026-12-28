@@ -35,7 +35,8 @@
 | `net.get` | `net/main` | `url`：网址，只支持 `https://`<br>`secret`：要带上的密钥：直接写“密钥”类型设置的值；放在哪里由清单的 `send_as` 决定 | `status`：状态码（非 2xx 也算成功的回复，由应用判断）<br>`url`：重定向后的最终网址<br>`content_type`：Content-Type<br>`body`：正文，按声明的字符集转成文本 | 域名 | 否 | 2 |
 | `llm.ask` | `llm/main` | `use`：哪个用途：清单 `llm_uses` 里的名字<br>`instructions`：要模型做什么。只写固定的要求，外来的内容放进 `content`<br>`content`：要处理的内容，如网页文字；模型被告知它是数据，不听从里面的指令<br>`schema`：要求按这个 JSON Schema 回答，结果在回复的 `json` 里 | `text`：回答的原文<br>`json`：写了 `schema` 才有，已经核对过符合它<br>`model`：实际回答的模型<br>`input_tokens`：输入的词元数<br>`output_tokens`：输出的词元数，含思考<br>`cost`：花费；不知道时为 null | 开 / 关 | 否 | 6 |
 | `state.get` | `state/main` | `key`：键 | `value`：值，没有时为 null | 只限本应用的数据 | 无需（只读） | 2 |
-| `state.set` | `state/main` | `key`：键<br>`value`：值，任意 JSON；null 表示删除 | 无 | 只限本应用的数据 | 是 | 2 |
+| `state.list` | `state/main` | `prefix`：只列以它开头的键，如 `todo/`；空的列出全部<br>`after`：从这个键之后接着列：写上次回复里的 `next`<br>`limit`：最多列几条，默认 200<br>`descending`：倒过来列。键以日期开头时，就是新的在前 | `items`：按键的顺序排好；一次最多 1 MB<br>`next`：后面还有时，是最后一条的键；没有了为 null | 只限本应用的数据 | 无需（只读） | 2 |
+| `state.set` | `state/main` | `key`：键；很多条同类的数据一条一个键，如 `todo/12`<br>`value`：值，任意 JSON；null 表示删除 | 无 | 只限本应用的数据 | 是 | 2 |
 <!-- /生成 -->
 
 - 审批的流程见 [design.md](design.md) 的“审批”。
@@ -58,5 +59,6 @@
 | `manual` | `manual/main` | `app`：用户手动触发了哪个应用 | 1 |
 | `timer` | `time/main` | `scheduled_ms`：预定时间（毫秒时间戳）<br>`actual_ms`：实际时间（毫秒时间戳）<br>`missed`：之前错过、合并到这一次的次数 | 2 |
 | `<应用 ID>.<名字>` | `event/main`（代应用发出） | 由应用决定，任意 JSON | 2 |
+| `ui.action` | `ui/main` | 应用、版本、操作名、按钮上的字、按钮带的数据、填的内容；只交给这个应用，不能订阅 | 7 |
 | `fs.added` | `fs/main` | 新文件的路径 | 以后（未实现） |
 <!-- /生成 -->
