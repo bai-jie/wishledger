@@ -18,7 +18,7 @@ use crate::{
     sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
     text::clip,
     types::{ErrorCode, Message, Reply, RequestError},
-    ui::walk::Walker,
+    ui::walk::{Walker, World},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -54,6 +54,8 @@ const ONE_TIME: Duration = Duration::from_secs(10);
 struct Mock<'a> {
     stop: Stop<'a>,
     left: Mutex<Vec<ExampleRequest>>,
+    /// 没有列出来的读数据、看时间、取随机数，从这里回答
+    world: Mutex<World>,
     problems: Mutex<Vec<String>>,
 }
 
@@ -66,7 +68,14 @@ impl Host for Mock<'_> {
             .position(|r| r.capability == capability && r.args == args);
         if let Some(i) = found {
             let r = left.remove(i);
+            if capability == "state.set" && matches!(r.reply, Reply::Ok(_)) {
+                // 之后读到的是新的；太大的例子里就写不下
+                let _ = self.world.lock().unwrap().set(&args);
+            }
             return r.reply;
+        }
+        if let Some(r) = self.world.lock().unwrap().read(capability, &args) {
+            return r.into();
         }
         let p = format!("多出的请求：{capability} {args}");
         problem(p.clone());
@@ -180,6 +189,7 @@ fn run_example(
     let mock = Mock {
         stop,
         left: Mutex::new(e.requests.clone()),
+        world: Mutex::new(World::of_requests(e)),
         problems: Mutex::default(),
     };
     let result = sandbox::run(
