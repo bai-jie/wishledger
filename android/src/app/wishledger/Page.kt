@@ -1,0 +1,137 @@
+package app.wishledger
+
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebMessage
+import android.webkit.WebMessagePort
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import org.json.JSONObject
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+/**
+ * 网页界面。地址用的主机名不存在：文件都从核心那里取，请求经消息通道，从不连网络。
+ *
+ * `shell`：页面要手机做的事，见 [Shell]。`titled`：标题变了。
+ */
+class Page(
+    private val web: WebView,
+    private val shell: (String, JSONObject, (JSONObject) -> Unit) -> Unit,
+    private val titled: (String) -> Unit,
+) {
+    private val main = Handler(Looper.getMainLooper())
+    private var port: WebMessagePort? = null
+    /** 装的是一页新的，还没有给它通道。 */
+    private var fresh = false
+    /** 装的时候核心没有在运行。 */
+    @Volatile private var failed = false
+
+    init {
+        setUp()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setUp() {
+        web.settings.apply {
+            javaScriptEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            blockNetworkLoads = true
+            safeBrowsingEnabled = false
+        }
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onReceivedTitle(view: WebView, title: String?) = titled(title.orEmpty())
+        }
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, r: WebResourceRequest) = !ours(r.url)
+            override fun shouldInterceptRequest(view: WebView, r: WebResourceRequest) = file(r)
+            override fun onPageStarted(view: WebView, url: String?, icon: Bitmap?) {
+                fresh = true
+            }
+            // 模块都运行过了，已经在等通道
+            override fun onPageFinished(view: WebView, url: String?) {
+                if (fresh && url != null && ours(Uri.parse(url))) connect()
+                fresh = false
+            }
+            override fun onRenderProcessGone(view: WebView, d: RenderProcessGoneDetail): Boolean {
+                // 系统收回了内存，或它崩溃了：这个 WebView 不能再用
+                (view.context as? MainActivity)?.recreate()
+                return true
+            }
+        }
+    }
+
+    /** 打开一页，`null` 是首页。已经装好的只换网址里 # 后面的。 */
+    fun open(page: String?) = web.loadUrl(if (page == null) "$ORIGIN/" else "$ORIGIN/#/$page")
+
+    /** 核心又能用了，或知道了为什么不能用：装的时候没有装上就重新装。 */
+    fun retry() {
+        if (!failed) return
+        failed = false
+        web.reload()
+    }
+
+    private fun ours(u: Uri) = u.scheme == "https" && u.authority == HOST
+
+    /** 在 WebView 的线程上，可以等。 */
+    private fun file(r: WebResourceRequest): WebResourceResponse {
+        if (!ours(r.url) || r.method != "GET") return answer(404, "text/plain", emptyMap(), "")
+        val got = CompletableFuture<Reply?>()
+        Core.page(r.url.path ?: "/") { got.complete(it) }
+        // 核心刚启动时要先打开账本
+        val reply = runCatching { got.get(60, TimeUnit.SECONDS) }.getOrNull()
+        if (reply != null) return answer(reply.status, reply.kind, reply.headers, reply.body)
+        failed = true
+        return answer(503, "text/plain", emptyMap(), "wishledger 没有在运行。\n\n${Core.failure ?: "正在重新启动…"}")
+    }
+
+    private fun answer(status: Int, kind: String, headers: Map<String, String>, body: String) = WebResourceResponse(
+        kind.substringBefore(';'), "utf-8", status, if (status == 200) "OK" else "Error", headers,
+        body.byteInputStream(),
+    )
+
+    private fun connect() {
+        port?.close()
+        val (ours, theirs) = web.createWebMessageChannel()
+        // 不留着会被回收，通道就断了
+        port = ours
+        ours.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+            override fun onMessage(port: WebMessagePort, m: WebMessage) = asked(port, JSONObject(m.data))
+        }, main)
+        web.postWebMessage(WebMessage("wishledger", arrayOf(theirs)), Uri.parse(ORIGIN))
+    }
+
+    private fun asked(port: WebMessagePort, q: JSONObject) {
+        val id = q.getLong("id")
+        val path = q.getString("path")
+        val body = q.getString("body")
+        fun reply(status: Int, body: String) {
+            val text = JSONObject().put("id", id).put("status", status).put("body", body).toString()
+            // 页面可能已经关了
+            main.post { quietly { port.postMessage(WebMessage(text)) } }
+        }
+        if (path.startsWith("/shell/")) {
+            shell(path.removePrefix("/shell/"), JSONObject(body)) { reply(200, it.toString()) }
+        } else {
+            Core.call(path, body) { reply(it?.status ?: 503, it?.body ?: "{}") }
+        }
+    }
+
+    fun close() {
+        port?.close()
+        web.destroy()
+    }
+
+    private companion object {
+        const val HOST = "wishledger.invalid"
+        const val ORIGIN = "https://$HOST"
+    }
+}
