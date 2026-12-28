@@ -1,0 +1,15 @@
+{
+  "title": "安卓版",
+  "answers": { "phone_status": { "$like": "phone" }, "phone_ask": null, "phone_keep": null },
+  "templates": {
+    "phone": { "files": true, "notifications": true, "exact": true, "battery": true, "keep": false, "stopped": false, "maker": "Google" },
+    "app.often": { "$like": "app", "triggers": ["每隔 5 分钟（错过了补一次）"], "next_run": "@3m" }
+  },
+  "states": [
+    { "id": "phone-files", "title": "启用：没有文件权限", "page": "#/app/tidy-downloads", "answers": { "phone_status": { "$like": "phone", "files": false }, "apps": [{ "$like": "app.new" }], "permissions tidy-downloads": { "$like": "review.tidy", "needs_confirmation": true } } },
+    { "id": "phone-daily", "title": "每天运行的，还没打开准点", "page": "#/app/tidy-downloads", "answers": { "phone_status": { "$like": "phone", "exact": false, "battery": false } } },
+    { "id": "phone-often", "title": "每隔 5 分钟的，什么都没打开", "page": "#/app/drink-water", "answers": { "phone_status": { "$like": "phone", "notifications": false, "exact": false, "battery": false, "maker": "Xiaomi" }, "apps": [{ "$like": "app.often" }], "permissions drink-water": { "$like": "review", "triggers": ["每隔 5 分钟（错过了补一次）"] } } },
+    { "id": "phone-settings", "title": "设置", "page": "#/settings", "answers": { "phone_status": { "$like": "phone", "battery": false, "keep": true } } },
+    { "id": "phone-stopped", "title": "设置：在系统里停掉过", "page": "#/settings", "answers": { "phone_status": { "$like": "phone", "stopped": true } } }
+  ]
+}

@@ -41,7 +41,7 @@ function keep(state, redraw) {
     }
     box.disabled = false;
   });
-  return h("div", {}, h("label", { class: "check" }, box, "保持运行"), " ", note,
+  return h("div", { class: "phone-keep" }, h("label", { class: "check" }, box, "保持运行"), " ", note,
     h("p", { class: "hint" }, "一直在后台开着，通知栏里有一条“wishledger 正在运行”，会多用一些电。隔几分钟就要运行，或常常要等你批准时才需要；不打开时，到点由系统叫醒，做完就退出。"),
     state.stopped && h("p", { class: "error-text" }, "你上次在系统里停掉了它，所以没有再自己开着。还想要就重新打开。"));
 }
@@ -83,7 +83,7 @@ export function needs(info, review) {
       (late?.length > 0 || unkept) && h("section", { "aria-labelledby": "on-time" },
         h("h2", { id: "on-time" }, "让它按时运行"),
         h("p", {}, often ? "它隔几分钟就要运行一次，手机平时不让应用这样做。" : "手机为了省电会推迟后台的应用。", "想让它准时，按顺序打开："),
-        h("ol", {}, late.map((n) => step(n, state))),
+        h("ol", { class: "phone-steps" }, late.map((n) => step(n, state))),
         often && keep(state, redraw), maker(state)),
     ];
   });
@@ -93,5 +93,5 @@ export function needs(info, review) {
 export async function section() {
   if (!onPhone()) return null;
   return h("section", {}, h("h2", {}, "在手机上"), await live((state, redraw) => [
-    h("ul", {}, Object.keys(steps).map((n) => step(n, state))), keep(state, redraw), maker(state)]));
+    h("ul", { class: "phone-steps" }, Object.keys(steps).map((n) => step(n, state))), keep(state, redraw), maker(state)]));
 }

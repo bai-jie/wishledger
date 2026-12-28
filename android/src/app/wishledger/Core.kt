@@ -159,10 +159,9 @@ object Core {
         val now = SystemClock.elapsedRealtime()
         stops += now
         while (stops.isNotEmpty() && now - stops.first() > WINDOW) stops.removeFirst()
-        if (needed.isNotEmpty() && stops.size <= RETRIES) {
-            main.postDelayed({ if (running == null && needed.isNotEmpty()) start() }, 500)
-        } else {
-            fail(why.ifEmpty { "核心自己停了，没有说原因" })
+        when {
+            stops.size > RETRIES -> fail(why.ifEmpty { "核心自己停了，没有说原因" })
+            needed.isNotEmpty() -> main.postDelayed({ if (running == null && needed.isNotEmpty()) start() }, 500)
         }
     }
 
@@ -221,7 +220,8 @@ object Core {
     }
 
     private fun ask(what: String, v: JSONObject, done: (Reply?) -> Unit) {
-        val r = running ?: return done(null)
+        // 正在退出的不再答，它可能还要做一会儿
+        val r = running?.takeIf { !it.told } ?: return done(null)
         val id = ids.incrementAndGet()
         r.asked[id] = done
         write(r, JSONObject().put(what, v.put("id", id)))

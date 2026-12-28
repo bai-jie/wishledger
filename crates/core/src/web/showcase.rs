@@ -182,6 +182,12 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
     match command {
         "last_record" => return data.as_i64().map(|_| ()).ok_or("要写一个整数".into()),
         // 安卓版的外壳给的，见 `android/` 里的 Shell.kt
+        "phone_ask" | "phone_keep" => {
+            return data
+                .is_null()
+                .then_some(())
+                .ok_or("没有内容，写 null".into());
+        }
         "phone_status" => {
             let ok = data.as_object().is_some_and(|o| {
                 let mut keys: Vec<_> = o.keys().map(String::as_str).collect();
