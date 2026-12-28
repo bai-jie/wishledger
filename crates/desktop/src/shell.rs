@@ -15,8 +15,8 @@ use tauri::{AppHandle, Manager, Url, WebviewWindow};
 use crate::{
     linux::{self, Shows, Tray},
     notices::{Do, Key, Notices},
-    pages::{self, State},
-    server::{Line, News, Notice, Restarts, Said, Server},
+    pages::{self, Place, State},
+    server::{Line, News, Next, Notice, Restarts, Said, Server},
 };
 
 pub enum Event {
@@ -45,7 +45,7 @@ pub type Tell = Arc<dyn Fn(Event) + Send + Sync>;
 pub struct Shared {
     /// 窗口可以去的来源
     pub origin: Mutex<Option<String>>,
-    /// 桌面版自己的页面现在的内容
+    /// 说明页现在的内容
     pub page: Mutex<String>,
     /// 可以真的退出了
     pub done: AtomicBool,
@@ -80,20 +80,38 @@ pub struct Shell {
     /// 换过几次常驻进程；旧的说的话不听
     pub turn: u64,
     pub restarts: Restarts,
-    /// 登录完要去的那一页
-    pub page: String,
-    /// 界面登录好了
-    pub loaded: bool,
+    pub place: Place,
     pub title: String,
     pub waiting: usize,
     pub logged_in_at: Option<Instant>,
     pub no_tray_since: Option<Instant>,
+    /// 用户知道它现在停着
+    pub told_stopped: bool,
 }
 
 pub enum Status {
     Starting,
     Running { own: bool, data_dir: PathBuf },
     Stopped,
+}
+
+/// 窗口缩到托盘时，用户该知道什么：现在应用还会不会定时运行。启动中的，等有了结果再说。
+fn in_tray(s: &Status) -> Option<(&'static str, &'static str)> {
+    match s {
+        Status::Starting => None,
+        Status::Running { own: true, .. } => Some((
+            "wishledger 还在运行",
+            "应用照常定时运行。点托盘里的图标再打开；要退出，右键点它。",
+        )),
+        Status::Running { own: false, .. } => Some((
+            "wishledger 还在托盘里",
+            "点图标再打开；要退出，右键点它。在别处启动的常驻进程不受影响。",
+        )),
+        Status::Stopped => Some((
+            "应用现在不会定时运行",
+            "常驻进程停了。点托盘里的图标，看原因、重新启动；要退出，右键点它。",
+        )),
+    }
 }
 
 impl Shell {
@@ -131,7 +149,7 @@ impl Shell {
         });
         match started {
             Ok(s) => self.server = Some(s),
-            Err(e) => self.stopped(true, &e),
+            Err(e) => return self.on_ended(&e),
         }
         self.draw_tray();
     }
@@ -162,9 +180,8 @@ impl Shell {
             Event::Loaded(u) => {
                 let o = self.shared.origin();
                 if o.is_some_and(|o| u.origin().ascii_serialization() == o) {
-                    self.loaded = true;
-                    let page = std::mem::take(&mut self.page);
-                    self.go(&page);
+                    let page = self.place.loaded();
+                    self.go(page);
                 }
             }
             Event::Saved(path) => {
@@ -181,30 +198,28 @@ impl Shell {
         match s {
             Said::Line(Line::Ready { own, data_dir }) => {
                 self.status = Status::Running { own, data_dir };
+                self.restarts.ready();
                 self.draw_tray();
+                // 启动时就关了窗口的，那时还不知道怎么说
+                if !self.visible() {
+                    self.say_in_tray();
+                }
                 self.log_in();
             }
             Said::Line(Line::Url(u)) => match pages::origin(&u) {
                 Some((url, origin)) => {
                     *self.shared.origin.lock().unwrap() = Some(origin);
-                    self.loaded = false;
-                    let page = std::mem::take(&mut self.page);
+                    let page = self.place.log_in();
                     self.navigate(pages::with_page(url, &page));
                 }
                 None => eprintln!("常驻进程给的网址不对"),
             },
-            Said::Line(Line::Failed(e)) => {
-                if let Some(s) = self.server.take() {
-                    s.end(Duration::ZERO);
-                }
-                self.turn += 1;
-                self.stopped(self.own(), &e);
-            }
+            Said::Line(Line::Failed(e)) => self.on_ended(&e),
             Said::Line(Line::News(News::Notice(n))) => self.notice(n),
             Said::Line(Line::News(News::Waiting(w))) => {
                 let looking = self.title.ends_with("待批准")
                     && (self.window()).is_some_and(|w| w.is_focused().unwrap_or(false));
-                self.waiting = w.len();
+                self.set_waiting(w.len());
                 for d in self.notices.waiting(&w, looking) {
                     self.act(d);
                 }
@@ -214,48 +229,51 @@ impl Shell {
         }
     }
 
+    /// 常驻进程没有了，或者用不了。
     fn on_ended(&mut self, reason: &str) {
+        // 它后面再说什么都不听了
+        self.turn += 1;
         if let Some(s) = self.server.take() {
             s.end(Duration::ZERO);
         }
         for d in self.notices.ended() {
             self.act(d);
         }
-        self.waiting = 0;
+        self.set_waiting(0);
         // 恢复后回到原来那一页
-        if let Some(u) = self.window().and_then(|w| w.url().ok())
-            && self.loaded
-        {
-            self.page = pages::page_of(&u);
-        }
+        let at = self.window().and_then(|w| w.url().ok());
+        self.place.left(at.as_ref());
         let ran = matches!(self.status, Status::Running { .. });
-        let own = self.own();
-        if ran && own && self.restarts.again(Instant::now()) {
-            eprintln!("常驻进程意外停了，重新启动");
-            std::thread::sleep(Duration::from_secs(1));
-            return self.start();
-        }
-        self.stopped(own, reason);
-        if ran {
+        let own = !matches!(self.status, Status::Running { own: false, .. });
+        let tell = match self.restarts.ended(ran, own, Instant::now()) {
+            Next::Again => {
+                eprintln!("常驻进程意外停了，重新启动。{reason}");
+                std::thread::sleep(Duration::from_secs(1));
+                return self.start();
+            }
+            Next::Wait { tell } => tell || !self.visible(),
+        };
+        self.status = Status::Stopped;
+        self.show_own(&State::Stopped { own, reason });
+        self.draw_tray();
+        self.told_stopped = tell;
+        if tell {
             let body = "应用现在不会定时运行。点这里看原因，重新启动。";
             self.tell_user("stopped", "常驻进程停了", body);
         }
     }
 
-    /// 是不是桌面版自己启动的那个。
-    fn own(&self) -> bool {
-        !matches!(self.status, Status::Running { own: false, .. })
+    fn set_waiting(&mut self, n: usize) {
+        if n != self.waiting
+            && let Some(w) = self.window()
+        {
+            let _ = w.set_title(&pages::title(n));
+        }
+        self.waiting = n;
     }
 
-    fn stopped(&mut self, own: bool, reason: &str) {
-        self.status = Status::Stopped;
-        self.show_own(&State::Stopped { own, reason });
-        self.draw_tray();
-    }
-
-    /// 显示桌面版自己的页面，不再许去原来的来源。
+    /// 显示说明页，不再许去原来的来源。
     fn show_own(&mut self, s: &State) {
-        self.loaded = false;
         self.title.clear();
         *self.shared.origin.lock().unwrap() = None;
         *self.shared.page.lock().unwrap() = pages::page(s);
@@ -278,10 +296,8 @@ impl Shell {
     }
 
     /// 在界面里换一页，不重新加载，写了一半的字还在（同一页时什么也不变）。
-    fn go(&self, page: &str) {
-        if page.is_empty() {
-            return;
-        }
+    fn go(&self, page: Option<String>) {
+        let Some(page) = page else { return };
         let to = serde_json::to_string(&format!("#/{page}")).expect("是文字");
         if let Some(w) = self.window() {
             let _ = w.eval(format!("location.hash = {to}"));
@@ -289,12 +305,8 @@ impl Shell {
     }
 
     fn open(&mut self, page: Option<String>, token: Option<String>) {
-        if let Some(page) = page {
-            match self.loaded {
-                true => self.go(&page),
-                false => self.page = page,
-            }
-        }
+        let now = self.place.open(page);
+        self.go(now);
         // 刚才自动重新登录没有成功
         if self.title.ends_with(LOGGED_OUT) {
             self.log_in();
@@ -313,17 +325,7 @@ impl Shell {
         let running = matches!(self.status, Status::Running { own: true, .. });
         if self.tray.is_some() && self.no_tray_since.is_none() {
             let _ = w.hide();
-            let first = match &self.status {
-                Status::Running { data_dir, .. } => linux::first_time(data_dir),
-                _ => true,
-            };
-            if first {
-                self.tell_user(
-                    "background",
-                    "wishledger 还在运行",
-                    "应用照常定时运行。点托盘里的图标再打开；要退出，右键点它。",
-                );
-            }
+            self.say_in_tray();
         } else if running {
             let tell = self.tell.clone();
             let _ = self.app.run_on_main_thread(move || {
@@ -332,8 +334,22 @@ impl Shell {
                 }
             });
         } else {
-            // 常驻进程不在这里，退出不影响应用
+            // 没有要接着运行的：常驻进程停着、还没启动好，或者在别处
             (self.tell)(Event::Quit);
+        }
+    }
+
+    /// 窗口缩到托盘了。能用时只在第一次说，停着时每停一次说一次。
+    fn say_in_tray(&mut self) {
+        let say = match &self.status {
+            Status::Starting => false,
+            Status::Running { data_dir, .. } => linux::first_time(data_dir),
+            Status::Stopped => !std::mem::replace(&mut self.told_stopped, true),
+        };
+        if let Some((title, body)) = in_tray(&self.status)
+            && say
+        {
+            self.tell_user("tray", title, body);
         }
     }
 
@@ -394,5 +410,23 @@ impl Shell {
         }
         self.shared.done.store(true, Ordering::Relaxed);
         self.app.exit(0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_what_is_true_when_the_window_is_closed() {
+        let running = |own| Status::Running {
+            own,
+            data_dir: "/d".into(),
+        };
+        assert!(in_tray(&Status::Starting).is_none());
+        assert!(in_tray(&running(true)).unwrap().1.contains("照常定时运行"));
+        assert!(in_tray(&running(false)).unwrap().1.contains("不受影响"));
+        let (title, body) = in_tray(&Status::Stopped).unwrap();
+        assert!(title.contains("不会定时运行") && !body.contains("照常"));
     }
 }

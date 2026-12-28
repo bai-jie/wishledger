@@ -1562,6 +1562,21 @@ fn the_desktop_app_gets_news_and_its_server_ends_with_it() {
     d.wait("/news/waiting", |w| w == &serde_json::json!([]));
     assert!(run.wait().unwrap().success());
 
+    // agent 会话的请求不写成应用
+    #[cfg(target_os = "linux")]
+    {
+        let mut m = Mcp::start(&e, &[]);
+        let args = serde_json::json!({"name": "cmd_run", "arguments": {"command": "true"}});
+        m.send("tools/call", args);
+        let w = d.wait("/news/waiting", |w| w != &serde_json::json!([]));
+        assert_eq!(w[0]["from"], "agent 会话");
+        let id = w[0]["id"].to_string();
+        let digest = e.json(&["approvals"])[0]["digest"].clone();
+        e.ok(&["approve", &id, digest.as_str().unwrap()]);
+        m.receive();
+        m.finish();
+    }
+
     assert!(d.close());
     assert!(!e.path("data/socket").exists());
 }

@@ -11,6 +11,7 @@ use std::sync::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    agent::AGENT,
     core::{AppRow, Core},
     text::{clip, escape},
 };
@@ -34,7 +35,7 @@ pub enum News {
 pub struct Waiting {
     /// 请求的编号
     pub id: i64,
-    /// 是哪个应用，如 `应用“整理”（tidy）`
+    /// 是哪个应用，如 `应用“整理”（tidy）`，或 `agent 会话`
     pub from: String,
 }
 
@@ -85,6 +86,9 @@ fn called(name: &str, id: &str) -> String {
 
 impl Core {
     fn called(&self, app: &str) -> String {
+        if app == AGENT {
+            return "agent 会话".into();
+        }
         // 首次启用时执行计划，那时还没有在用的版本
         let version = |a: AppRow| Some(a.active.or(a.pending.map(|p| p.config))?.version);
         let package = self.app(app).ok().flatten().and_then(version);

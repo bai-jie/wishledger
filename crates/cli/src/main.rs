@@ -6,6 +6,7 @@ mod desktop;
 mod explain;
 mod fix;
 mod models;
+mod places;
 mod prompt;
 mod proxy;
 mod show;
@@ -251,14 +252,6 @@ enum RuleAction {
     },
 }
 
-fn default_data_dir(home: &std::path::Path) -> PathBuf {
-    if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/wishledger")
-    } else {
-        home.join(".local/share/wishledger")
-    }
-}
-
 fn print_notification(n: &Notification) -> bool {
     let line = format!(
         "[通知] {}：{}：{}",
@@ -270,17 +263,7 @@ fn print_notification(n: &Notification) -> bool {
 }
 
 fn options(args: &Args) -> Result<SystemOptions, String> {
-    let home = match &args.home {
-        Some(h) => std::path::absolute(h).map_err(|e| e.to_string())?,
-        None => std::env::home_dir().ok_or("不知道个人文件夹在哪，请用 --home 指定")?,
-    };
-    if !home.is_dir() {
-        return Err(format!("home {} 不是目录", home.display()));
-    }
-    let data = match &args.data_dir {
-        Some(d) => std::path::absolute(d).map_err(|e| e.to_string())?,
-        None => default_data_dir(&home),
-    };
+    let (data, home) = places::places(args.data_dir.as_deref(), args.home.as_deref())?;
     let mut o = SystemOptions::new(data, home);
     o.notifier = Arc::new(print_notification);
     o.can_answer = std::io::stdin().is_terminal();

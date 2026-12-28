@@ -32,13 +32,23 @@ pub enum Do {
         /// 一直留着，直到用户处理或收回
         stay: bool,
     },
+    /// 换掉还显示着的那条的字，不再弹一次；用户已经关掉的不管
+    Update {
+        key: Key,
+        title: String,
+        body: String,
+        page: String,
+    },
     Close(Key),
 }
+
+/// 系统自己发的通知写的应用，和核心的 `news.rs` 一样；应用不能叫这个名字。
+const SYSTEM: &str = "wishledger";
 
 const WINDOW: Duration = Duration::from_secs(600);
 /// 一个应用在 `WINDOW` 里最多弹几条。
 const PER_APP: usize = 5;
-/// 所有应用一共。
+/// 所有应用一共。系统自己的不算在里面，免得被应用挤掉。
 const TOTAL: usize = 20;
 /// 待批准的最多各弹几条。
 const EACH: usize = 3;
@@ -49,6 +59,8 @@ pub struct Notices {
     /// 已经说过“太多了”的应用
     muted: HashMap<String, Instant>,
     waiting: Vec<i64>,
+    /// 合成的那条弹过，还没收回
+    more: bool,
     next: u64,
 }
 
@@ -61,7 +73,9 @@ impl Notices {
             all.retain(|(t, _)| !old(t));
             !all.is_empty()
         });
-        let total: usize = self.shown.values().map(VecDeque::len).sum();
+        let system = n.app == SYSTEM;
+        let apps = self.shown.iter().filter(|(app, _)| *app != SYSTEM);
+        let total: usize = apps.map(|(_, all)| all.len()).sum();
         let mine = self.shown.entry(n.app.clone()).or_default();
         let text = format!("{}\n{}", n.title, n.body);
         if mine.iter().any(|(_, t)| *t == text) || self.muted.contains_key(&n.app) {
@@ -69,13 +83,16 @@ impl Notices {
         }
         self.next += 1;
         let key = Key::App(self.next);
-        if mine.len() >= PER_APP || total >= TOTAL {
+        if mine.len() >= PER_APP || (!system && total >= TOTAL) {
             self.muted.insert(n.app.clone(), now);
             return Some(Do::Show {
                 key,
                 title: "通知太多，先不弹了".into(),
                 body: format!("来自 {}。十分钟后恢复；时间线里都能看到。", n.app),
-                page: format!("timeline?app={}", n.app),
+                page: match system {
+                    true => "timeline".into(),
+                    false => format!("timeline?app={}", n.app),
+                },
                 stay: false,
             });
         }
@@ -102,8 +119,19 @@ impl Notices {
             .collect();
         let before = ids.len() - new.len();
         self.waiting = ids;
+        let title = format!("一共有 {} 个请求等你批准", now.len());
+        let body = "没有按时答复就算拒绝。".to_string();
+        let page = "approvals".to_string();
         if now.is_empty() {
             todo.push(Do::Close(Key::MoreWaiting));
+            self.more = false;
+        } else if self.more && (looking || new.len() <= EACH.saturating_sub(before)) {
+            todo.push(Do::Update {
+                key: Key::MoreWaiting,
+                title: title.clone(),
+                body: body.clone(),
+                page: page.clone(),
+            });
         }
         if looking {
             return todo;
@@ -120,11 +148,12 @@ impl Notices {
             });
         }
         if new.len() > each {
+            self.more = true;
             todo.push(Do::Show {
                 key: Key::MoreWaiting,
-                title: format!("一共有 {} 个请求等你批准", now.len()),
-                body: "没有按时答复就算拒绝。".into(),
-                page: "approvals".into(),
+                title,
+                body,
+                page,
                 stay: true,
             });
         }
@@ -168,7 +197,7 @@ mod tests {
     fn title(d: Option<Do>) -> Option<String> {
         match d? {
             Do::Show { title, .. } => Some(title),
-            Do::Close(_) => None,
+            _ => None,
         }
     }
     fn w(ids: &[i64]) -> Vec<Waiting> {
@@ -181,7 +210,7 @@ mod tests {
     fn keys(all: &[Do]) -> Vec<(bool, Key)> {
         let one = |d: &Do| match d {
             Do::Show { key, .. } => (true, key.clone()),
-            Do::Close(k) => (false, k.clone()),
+            Do::Update { key, .. } | Do::Close(key) => (false, key.clone()),
         };
         all.iter().map(one).collect()
     }
@@ -215,6 +244,44 @@ mod tests {
             })
             .count();
         assert_eq!(shown, TOTAL);
+    }
+
+    #[test]
+    fn apps_cannot_crowd_out_the_system() {
+        let mut s = Notices::default();
+        let t = Instant::now();
+        for i in 0..100 {
+            s.notice(n(&format!("a{i}"), "x"), t);
+        }
+        for i in 0..PER_APP {
+            let title = title(s.notice(n(SYSTEM, &format!("已暂停 {i}")), t));
+            assert_eq!(title, Some(format!("已暂停 {i}")));
+        }
+        let Some(Do::Show { page, .. }) = s.notice(n(SYSTEM, "再一条"), t) else {
+            panic!()
+        };
+        assert_eq!(page, "timeline");
+        assert!(s.notice(n("b", "x"), t).is_some());
+    }
+
+    #[test]
+    fn the_total_stays_right_without_showing_again() {
+        let mut s = Notices::default();
+        s.waiting(&w(&[1, 2, 3, 4, 5]), false);
+        let all = s.waiting(&w(&[2, 3, 4, 5]), false);
+        assert_eq!(all[0], Do::Close(Key::Waiting(1)));
+        assert!(matches!(&all[1], Do::Update { title, .. } if title.contains("4 个")));
+        assert_eq!(all.len(), 2);
+        // 正看着那一页时也要改
+        let all = s.waiting(&w(&[3, 4, 5, 6]), true);
+        assert!(matches!(&all[1], Do::Update { title, .. } if title.contains("4 个")));
+        // 又来了，没有位置单独弹：重新弹合成的那条
+        let all = s.waiting(&w(&[3, 4, 5, 6, 7]), false);
+        assert!(matches!(&all[..], [Do::Show { title, .. }] if title.contains("5 个")));
+        s.waiting(&[], false);
+        // 没有合成过就不用改
+        s.waiting(&w(&[1, 2]), false);
+        assert_eq!(s.waiting(&w(&[2]), false), [Do::Close(Key::Waiting(1))]);
     }
 
     #[test]

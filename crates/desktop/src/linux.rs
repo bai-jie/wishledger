@@ -1,10 +1,12 @@
 //! Linux 上和桌面打交道的部分：系统通知、托盘、只开一个、把窗口带到前面。都走会话的 D-Bus。
 
 use std::{
+    cell::Cell,
     collections::HashMap,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Sender, channel},
     },
     time::{Duration, Instant},
@@ -37,16 +39,24 @@ fn bus_name(which: &str) -> String {
     format!("io.github.bai_jie.wishledger.d{hash:016x}")
 }
 
-struct Service(Tell);
+struct Service {
+    tell: Tell,
+    /// 正在退出：再打开的要等它退完，自己开一个
+    quitting: Arc<AtomicBool>,
+}
 
 #[zbus::interface(name = "io.github.bai_jie.wishledger.Desktop")]
 impl Service {
     /// 把窗口带到前面。`token` 是桌面给启动者的，凭它才能到前面。
-    fn open(&self, token: String) {
-        (self.0)(Event::Open {
+    fn open(&self, token: String) -> zbus::fdo::Result<()> {
+        if self.quitting.load(Ordering::Relaxed) {
+            return Err(zbus::fdo::Error::Failed("正在退出".into()));
+        }
+        (self.tell)(Event::Open {
             page: None,
             token: (!token.is_empty()).then_some(token),
         });
+        Ok(())
     }
 }
 
@@ -57,15 +67,25 @@ pub enum Instance {
     Already,
 }
 
-pub fn instance(which: &str, tell: Tell) -> Result<Instance, String> {
+/// 已经开着的那个退出时，最多等它多久：比 `shell.rs` 的 `QUIT` 长。
+const WAIT: Duration = Duration::from_secs(40);
+
+/// `which`：是哪个数据目录。
+pub fn instance(which: &str, tell: Tell, quitting: Arc<AtomicBool>) -> Result<Instance, String> {
     let name = bus_name(which);
     let token = std::env::var("XDG_ACTIVATION_TOKEN")
         .or_else(|_| std::env::var("DESKTOP_STARTUP_ID"))
         .unwrap_or_default();
-    let until = Instant::now() + Duration::from_secs(15);
+    let until = Instant::now() + WAIT;
     loop {
         let made = Builder::session()
-            .serve_at(PATH, Service(tell.clone()))
+            .serve_at(
+                PATH,
+                Service {
+                    tell: tell.clone(),
+                    quitting: quitting.clone(),
+                },
+            )
             .name(name.as_str())
             .method_timeout(Duration::from_secs(30))
             // 默认会把名字从先开的那个手里抢过来
@@ -150,15 +170,23 @@ struct Notifier {
 impl Notifier {
     fn new(c: &Connection, tell: Tell) -> zbus::Result<Self> {
         let path = "/org/freedesktop/Notifications";
-        let (proxy, can, mut signals) = block_on(async {
+        let (proxy, can, mut signals, mut owners) = block_on(async {
             let p = Proxy::new_owned(c.clone(), NOTIFICATIONS, path, NOTIFICATIONS).await?;
             // 没有通知服务时这里就会出错
             let can: Vec<String> = p.call("GetCapabilities", &()).await?;
             let signals = p.receive_all_signals().await?;
-            zbus::Result::Ok((p, can, signals))
+            let owners = p.receive_owner_changed().await?;
+            zbus::Result::Ok((p, can, signals, owners))
         })?;
         let markup = can.iter().any(|c| c == "body-markup");
         let shown = Shown::default();
+        let map = shown.clone();
+        // 通知服务重启后，原来的编号都不算了，可能已经是别的程序的
+        tauri::async_runtime::spawn(async move {
+            while owners.next().await.is_some() {
+                lock(&map).clear();
+            }
+        });
         let map = shown.clone();
         tauri::async_runtime::spawn(async move {
             let mut tokens: HashMap<u32, String> = HashMap::new();
@@ -218,6 +246,15 @@ impl Notifier {
                 Some(id) => block_on(self.proxy.call("CloseNotification", &(id,))),
                 None => Ok(()),
             },
+            Do::Update {
+                key,
+                title,
+                body,
+                page,
+            } => match self.id(&key) {
+                Some(id) => self.show(id, key, title, body, page, true, true),
+                None => Ok(()),
+            },
             Do::Show {
                 key,
                 title,
@@ -225,23 +262,41 @@ impl Notifier {
                 page,
                 stay,
             } => {
-                let body = match self.markup {
-                    true => markup(&body),
-                    false => body,
-                };
-                let hints = HashMap::from([("desktop-entry", Variant::from(NAME))]);
-                // 0：不自动消失；-1：由桌面决定
-                let time = if stay { 0 } else { -1 };
-                // default 是点通知本身
-                let actions = ["default", "打开", "open", "查看"];
-                let actions = if stay { &actions[..] } else { &actions[..2] };
                 let old = self.id(&key).unwrap_or(0);
-                let all = ("wishledger", old, NAME, title, body, actions, hints, time);
-                let id = block_on(self.proxy.call("Notify", &all))?;
-                lock(&self.shown).insert(id, (key, page));
-                Ok(())
+                self.show(old, key, title, body, page, stay, false)
             }
         }
+    }
+
+    /// `old`：换掉哪一条，0 是新的。
+    #[allow(clippy::too_many_arguments)]
+    fn show(
+        &self,
+        old: u32,
+        key: Key,
+        title: String,
+        body: String,
+        page: String,
+        stay: bool,
+        quiet: bool,
+    ) -> zbus::Result<()> {
+        let body = match self.markup {
+            true => markup(&body),
+            false => body,
+        };
+        let mut hints = HashMap::from([("desktop-entry", Variant::from(NAME))]);
+        if quiet {
+            hints.insert("suppress-sound", Variant::from(true));
+        }
+        // 0：不自动消失；-1：由桌面决定
+        let time = if stay { 0 } else { -1 };
+        // default 是点通知本身
+        let actions = ["default", "打开", "open", "查看"];
+        let actions = if stay { &actions[..] } else { &actions[..2] };
+        let all = ("wishledger", old, NAME, title, body, actions, hints, time);
+        let id = block_on(self.proxy.call("Notify", &all))?;
+        lock(&self.shown).insert(id, (key, page));
+        Ok(())
     }
 }
 
@@ -407,6 +462,11 @@ pub fn present(w: &gtk::ApplicationWindow, token: Option<&str>) {
 
 /// 没有托盘时关窗口：问一声，免得程序还在却找不到。
 pub fn ask_to_close(w: &gtk::ApplicationWindow, tell: Tell) {
+    // 只在 GTK 的线程里用
+    thread_local!(static ASKING: Cell<bool> = const { Cell::new(false) });
+    if ASKING.replace(true) {
+        return;
+    }
     use gtk::{ButtonsType, DialogFlags, MessageDialog, MessageType, ResponseType};
     let d = MessageDialog::new(
         Some(w),
@@ -422,6 +482,7 @@ pub fn ask_to_close(w: &gtk::ApplicationWindow, tell: Tell) {
     d.add_button("退出", ResponseType::Close);
     d.add_button("最小化", ResponseType::Accept);
     d.set_default_response(ResponseType::Accept);
+    d.connect_destroy(|_| ASKING.set(false));
     let w = w.clone();
     d.connect_response(move |d, r| {
         d.close();
@@ -432,6 +493,11 @@ pub fn ask_to_close(w: &gtk::ApplicationWindow, tell: Tell) {
         }
     });
     d.show_all();
+}
+
+/// 桌面设置的“下载”文件夹。
+pub fn downloads() -> Option<PathBuf> {
+    gtk::glib::user_special_dir(gtk::glib::UserDirectory::Downloads)
 }
 
 /// 数据目录里记着提醒过一次了。
@@ -468,16 +534,26 @@ mod tests {
         let tell: Tell = Arc::new(move |e| {
             let _ = lock(&send).send(e);
         });
-        let first = instance(&which, tell.clone()).unwrap();
+        let open = |tell: Tell| instance(&which, tell, Arc::default());
+        let quitting = Arc::new(AtomicBool::new(false));
+        let first = instance(&which, tell.clone(), quitting.clone()).unwrap();
         assert!(matches!(first, Instance::First(_)));
         for _ in 0..2 {
-            let again = instance(&which, Arc::new(|_| panic!())).unwrap();
+            let again = open(Arc::new(|_| panic!())).unwrap();
             assert!(matches!(again, Instance::Already));
             let e = events.recv_timeout(Duration::from_secs(5)).unwrap();
             assert!(matches!(e, Event::Open { page: None, .. }));
         }
-        drop(first);
-        assert!(matches!(instance(&which, tell), Ok(Instance::First(_))));
+        // 正在退出时不答应，等它退完自己开
+        quitting.store(true, Ordering::Relaxed);
+        std::thread::scope(|s| {
+            let next = s.spawn(|| open(tell.clone()));
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(!next.is_finished());
+            drop(first);
+            assert!(matches!(next.join().unwrap(), Ok(Instance::First(_))));
+        });
+        assert!(events.try_recv().is_err());
     }
 
     #[test]

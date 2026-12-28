@@ -112,7 +112,12 @@ impl Server {
     pub fn end(mut self, wait: Duration) {
         drop(self.input.take());
         let until = Instant::now() + wait;
-        while Instant::now() < until && matches!(self.child.try_wait(), Ok(None)) {
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if Instant::now() >= until {
+                // 不等了，但要有人收尾，不然退出后一直占着进程号
+                std::thread::spawn(move || self.child.wait());
+                return;
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -135,19 +140,41 @@ fn last_words(err: impl Read) -> String {
     all.trim().chars().take(MAX_ERROR).collect()
 }
 
+/// 常驻进程没有了，接下来怎么办。
+#[derive(Debug, PartialEq)]
+pub enum Next {
+    /// 自动再启动一次
+    Again,
+    /// 等用户点；`tell`：用户不知道它停了，要通知
+    Wait { tell: bool },
+}
+
 /// 自己停了之后要不要自动再启动：十分钟里最多三次，免得一直重来。
 #[derive(Default)]
-pub struct Restarts(VecDeque<Instant>);
+pub struct Restarts {
+    times: VecDeque<Instant>,
+    /// 正在进行的这次是自动启动的，还没有成功
+    trying: bool,
+}
 
 impl Restarts {
-    pub fn again(&mut self, now: Instant) -> bool {
+    /// 启动成功了。
+    pub fn ready(&mut self) {
+        self.trying = false;
+    }
+
+    /// `ran`：停之前能用；`own`：是桌面版自己启动的。
+    pub fn ended(&mut self, ran: bool, own: bool, now: Instant) -> Next {
         const WINDOW: Duration = Duration::from_secs(600);
-        self.0.retain(|t| now.duration_since(*t) < WINDOW);
-        if self.0.len() >= 3 {
-            return false;
+        // 用户点了才启动的，一开始就不成，原因写在窗口里，不用再试
+        let unexpected = ran || self.trying;
+        self.times.retain(|t| now.duration_since(*t) < WINDOW);
+        self.trying = unexpected && own && self.times.len() < 3;
+        if self.trying {
+            self.times.push_back(now);
+            return Next::Again;
         }
-        self.0.push_back(now);
-        true
+        Next::Wait { tell: unexpected }
     }
 }
 
@@ -182,12 +209,18 @@ mod tests {
         assert!(matches!(line(n), Line::News(News::Notice(n)) if n.page == "app/a"));
     }
 
-    fn run(script: &str) -> Vec<Said> {
-        let dir = tempfile::tempdir().unwrap();
-        let program = dir.path().join("wishledger");
+    /// 假的 wishledger。
+    fn script(dir: &std::path::Path, script: &str) -> PathBuf {
+        let program = dir.join("wishledger");
         std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
         let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
         std::fs::set_permissions(&program, mode).unwrap();
+        program
+    }
+
+    fn run(text: &str) -> Vec<Said> {
+        let dir = tempfile::tempdir().unwrap();
+        let program = script(dir.path(), text);
         let (send, said) = std::sync::mpsc::channel();
         let mut s = Server::start(&program, &["--home".into(), "/h".into()], move |x| {
             let _ = send.send(x);
@@ -209,10 +242,42 @@ mod tests {
     }
 
     #[test]
+    fn leaves_no_zombies_when_not_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = script(dir.path(), "cat; sleep 0.3");
+        let s = Server::start(&program, &[], |_| ()).unwrap();
+        let proc = PathBuf::from(format!("/proc/{}", s.child.id()));
+        s.end(Duration::ZERO);
+        assert!(proc.exists());
+        let until = Instant::now() + Duration::from_secs(10);
+        while proc.exists() {
+            assert!(Instant::now() < until, "还留着");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
     fn gives_up_after_three_restarts() {
         let mut r = Restarts::default();
         let t = Instant::now();
-        assert!((0..3).all(|_| r.again(t)) && !r.again(t + Duration::from_secs(500)));
-        assert!(r.again(t + Duration::from_secs(601)));
+        let later = |s| t + Duration::from_secs(s);
+        // 能用一会儿再停，和还没能用就停，都算
+        assert_eq!(r.ended(true, true, t), Next::Again);
+        assert_eq!(r.ended(false, true, t), Next::Again);
+        r.ready();
+        assert_eq!(r.ended(true, true, t), Next::Again);
+        assert_eq!(r.ended(false, true, later(500)), Next::Wait { tell: true });
+        // 用户自己点的，不成就停在那里
+        assert_eq!(r.ended(false, true, later(501)), Next::Wait { tell: false });
+        r.ready();
+        assert_eq!(r.ended(true, true, later(601)), Next::Again);
+    }
+
+    #[test]
+    fn those_started_elsewhere_are_not_taken_over() {
+        let mut r = Restarts::default();
+        let t = Instant::now();
+        assert_eq!(r.ended(true, false, t), Next::Wait { tell: true });
+        assert_eq!(r.ended(false, true, t), Next::Wait { tell: false });
     }
 }

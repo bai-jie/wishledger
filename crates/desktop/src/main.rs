@@ -9,13 +9,19 @@ mod core_dump;
 mod linux;
 mod notices;
 mod pages;
+#[path = "../../cli/src/places.rs"]
+mod places;
 mod server;
 mod shell;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
-    sync::{Arc, Mutex, atomic::Ordering, mpsc::channel},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::channel,
+    },
 };
 
 use clap::Parser;
@@ -40,7 +46,26 @@ struct Args {
     wishledger: Option<PathBuf>,
 }
 
+/// 解开路上的符号链接；还不存在的部分照原样接上。
+fn real(p: &Path) -> PathBuf {
+    match (p.canonicalize(), p.parent(), p.file_name()) {
+        (Ok(p), ..) => p,
+        (Err(_), Some(up), Some(name)) => real(up).join(name),
+        _ => p.to_path_buf(),
+    }
+}
+
+/// 同一个数据目录只开一个，不管参数怎么写。
+fn which(a: &Args) -> String {
+    match places::places(a.data_dir.as_deref(), a.home.as_deref()) {
+        Ok((data, _)) => real(&data).display().to_string(),
+        // 打不开的原因由 wishledger 说，显示在窗口里
+        Err(_) => format!("{:?} {:?}", a.data_dir, a.home),
+    }
+}
+
 fn run(a: Args) -> Result<(), String> {
+    let which = which(&a);
     let program = match a.wishledger {
         Some(p) => std::path::absolute(p).map_err(|e| e.to_string())?,
         None => std::env::current_exe()
@@ -58,10 +83,15 @@ fn run(a: Args) -> Result<(), String> {
 
     let (send, events) = channel();
     let send = Mutex::new(send);
+    let quitting = Arc::new(AtomicBool::new(false));
+    let quits = quitting.clone();
     let tell: Tell = Arc::new(move |e| {
+        if matches!(e, Event::Quit) {
+            quits.store(true, Ordering::Relaxed);
+        }
         let _ = send.lock().unwrap_or_else(|e| e.into_inner()).send(e);
     });
-    let bus = match linux::instance(&args.join("\n"), tell.clone())? {
+    let bus = match linux::instance(&which, tell.clone(), quitting)? {
         Instance::First(c) => c,
         Instance::Already => return Ok(()),
     };
@@ -97,12 +127,12 @@ fn run(a: Args) -> Result<(), String> {
         notices: Default::default(),
         turn: 0,
         restarts: Default::default(),
-        page: String::new(),
-        loaded: false,
+        place: Default::default(),
         title: String::new(),
         waiting: 0,
         logged_in_at: None,
         no_tray_since: None,
+        told_stopped: false,
     };
     std::thread::spawn(move || shell.run(events));
     linux::quit_on_signals(&tell);
@@ -128,7 +158,7 @@ fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell) -> tauri::Result<
         tell.clone(),
     );
     let w = WebviewWindowBuilder::new(app, shell::WINDOW, WebviewUrl::External(own))
-        .title("wishledger")
+        .title(pages::title(0))
         .inner_size(1100.0, 800.0)
         .min_inner_size(360.0, 400.0)
         // 登录只留在内存里
@@ -155,9 +185,19 @@ fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell) -> tauri::Result<
         .on_document_title_changed(move |_, t| on_title(Event::Title(t)))
         .on_download(move |_, d| {
             match d {
-                // 位置默认是“下载”，重名的会加编号
-                DownloadEvent::Requested { url, .. } => {
-                    return pages::may_save(&url, save.origin().as_deref());
+                // 默认位置里重名的已经加了编号
+                DownloadEvent::Requested { url, destination } => {
+                    if !pages::may_save(&url, save.origin().as_deref()) {
+                        return false;
+                    }
+                    let (downloads, home) = (linux::downloads(), std::env::home_dir());
+                    match pages::save_to(destination, downloads.as_deref(), home.as_deref()) {
+                        Some(to) => *destination = to,
+                        None => {
+                            on_save(Event::Saved(None));
+                            return false;
+                        }
+                    }
                 }
                 DownloadEvent::Finished { path, success, .. } => {
                     on_save(Event::Saved(path.filter(|_| success)));
@@ -189,5 +229,37 @@ fn main() -> ExitCode {
             eprintln!("{e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_data_dir_is_found_however_it_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let at = |data: Option<PathBuf>, home: &Path| {
+            which(&Args {
+                data_dir: data,
+                home: Some(home.into()),
+                wishledger: None,
+            })
+        };
+        let default = at(None, &home);
+        assert!(default.starts_with(home.to_str().unwrap()));
+        // 还没有建时，和建了之后一样
+        std::fs::create_dir_all(&default).unwrap();
+        assert_eq!(at(None, &home), default);
+        let link = home.join("link");
+        std::os::unix::fs::symlink(&home, &link).unwrap();
+        assert_eq!(at(None, &link), default);
+        assert_eq!(at(Some((&default).into()), &link), default);
+        // `~` 不同，数据目录相同，也是同一个
+        let other = home.join("other");
+        std::fs::create_dir(&other).unwrap();
+        assert_eq!(at(Some((&default).into()), &other), default);
+        assert_ne!(at(None, &other), default);
     }
 }

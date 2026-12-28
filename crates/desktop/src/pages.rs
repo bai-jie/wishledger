@@ -1,10 +1,12 @@
 //! 窗口能去哪里，和常驻进程不在时窗口里显示什么。
 
+use std::path::{Path, PathBuf};
+
 use tauri::Url;
 
 use crate::notices::markup;
 
-/// 桌面版自己的页面，不经常驻进程。没有脚本，按钮是链接，由 `check` 认出来。
+/// 说明页，不经常驻进程。没有脚本，按钮是链接，由 `check` 认出来。
 pub const SCHEME: &str = "desktop";
 pub const OWN: &str = "desktop://localhost/";
 
@@ -16,7 +18,7 @@ pub enum Go {
     Quit,
 }
 
-/// 窗口只能停在常驻进程给的地址（`origin`）和桌面版自己的页面上。
+/// 窗口只能停在常驻进程给的地址（`origin`）和说明页上。
 /// 界面里没有通向别处的链接，所以别的一律不去，也不交给浏览器。
 pub fn check(url: &Url, origin: Option<&str>) -> Go {
     if url.scheme() == SCHEME && url.host_str() == Some("localhost") {
@@ -70,6 +72,75 @@ pub fn with_page(mut url: Url, page: &str) -> Url {
 pub fn page_of(url: &Url) -> String {
     let f = url.fragment().unwrap_or_default();
     f.strip_prefix('/').unwrap_or_default().to_string()
+}
+
+/// 用户要看的那一页：界面登录好之前先记着，常驻进程重启后再回到原来的。
+#[derive(Default)]
+pub struct Place {
+    want: String,
+    /// 界面登录好了
+    ready: bool,
+}
+
+impl Place {
+    /// 要打开这一页，空的是留在原来那一页。返回现在就要去的。
+    pub fn open(&mut self, page: Option<String>) -> Option<String> {
+        let page = page.filter(|p| !p.is_empty())?;
+        if self.ready {
+            return Some(page);
+        }
+        self.want = page;
+        None
+    }
+    /// 正要登录，要直接去的那一页。登录好之前还记着，又断了也不会忘。
+    pub fn log_in(&mut self) -> String {
+        self.ready = false;
+        self.want.clone()
+    }
+    /// 登录好了。返回要去的那一页，登录的时候可能又换了；已经在那一页时再去一次没有影响。
+    pub fn loaded(&mut self) -> Option<String> {
+        self.ready = true;
+        Some(std::mem::take(&mut self.want)).filter(|p| !p.is_empty())
+    }
+    /// 界面没有了。`at` 是当时的网址。
+    pub fn left(&mut self, at: Option<&Url>) {
+        if self.ready
+            && let Some(u) = at
+        {
+            self.want = page_of(u);
+        }
+        self.ready = false;
+    }
+}
+
+/// 窗口标题：没有托盘和通知时，在任务栏里也看得见。
+pub fn title(waiting: usize) -> String {
+    match waiting {
+        0 => "wishledger".into(),
+        n => format!("（{n} 个待批准）wishledger"),
+    }
+}
+
+/// 导出的文件存到哪里。默认的是“下载”文件夹；没有那个文件夹就存到个人文件夹，再没有就不存。
+pub fn save_to(default: &Path, downloads: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
+    if downloads.is_some_and(|d| d.is_dir() && default.parent() == Some(d)) {
+        return Some(default.to_path_buf());
+    }
+    let home = home.filter(|h| h.is_dir())?;
+    let (stem, end) = (default.file_stem()?, default.extension());
+    (0..1000)
+        .map(|n| {
+            let mut name = stem.to_os_string();
+            if n > 0 {
+                name.push(format!(" ({n})"));
+            }
+            if let Some(end) = end {
+                name.push(".");
+                name.push(end);
+            }
+            home.join(name)
+        })
+        .find(|p| p.symlink_metadata().is_err())
 }
 
 pub enum State<'a> {
@@ -189,6 +260,46 @@ mod tests {
         ] {
             assert_eq!(origin(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn goes_back_to_the_page_after_a_restart() {
+        let at: Url = "http://127.0.0.1:4000/#/wish/3".parse().unwrap();
+        let mut p = Place::default();
+        assert_eq!(p.log_in(), "");
+        assert_eq!(p.loaded(), None);
+        p.left(Some(&at));
+        // 显示着说明页时再停一次，记着的还在
+        p.left(Some(&OWN.parse().unwrap()));
+        // 点“常驻进程停了”的通知，没有说要去哪一页
+        assert_eq!(p.open(Some(String::new())), None);
+        assert_eq!(p.open(None), None);
+        assert_eq!(p.log_in(), "wish/3");
+        // 还没登录好又停了
+        p.left(Some(&OWN.parse().unwrap()));
+        assert_eq!(p.log_in(), "wish/3");
+        // 登录的时候点了别的通知
+        assert_eq!(p.open(Some("approvals/1".into())), None);
+        assert_eq!(p.loaded().as_deref(), Some("approvals/1"));
+        assert_eq!(p.open(Some("app/a".into())).as_deref(), Some("app/a"));
+    }
+
+    #[test]
+    fn saves_at_home_without_a_downloads_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, downloads) = (dir.path().join("h"), dir.path().join("h/d"));
+        std::fs::create_dir_all(&downloads).unwrap();
+        let to = |default: &str, d: Option<&Path>| save_to(Path::new(default), d, Some(&home));
+        let good = downloads.join("a.jsonl");
+        assert_eq!(to(good.to_str().unwrap(), Some(&downloads)), Some(good));
+        // 没有设置时，默认的是当前目录；设置了但不存在的也不行
+        assert_eq!(to("/somewhere/a.jsonl", None), Some(home.join("a.jsonl")));
+        std::fs::write(home.join("a.jsonl"), "").unwrap();
+        let gone = home.join("gone");
+        let default = gone.join("a.jsonl");
+        let next = Some(home.join("a (1).jsonl"));
+        assert_eq!(to(default.to_str().unwrap(), Some(&gone)), next);
+        assert_eq!(save_to(Path::new("/x/a"), None, None), None);
     }
 
     #[test]
