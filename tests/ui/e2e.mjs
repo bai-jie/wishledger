@@ -59,6 +59,8 @@ async function until(what, f, ms = 15000) {
 }
 const see = (t, ms) => until(`文字“${t}”`, async () => (await text()).includes(t), ms);
 const unseen = (t, ms) => until(`文字消失“${t}”`, async () => !(await text()).includes(t), ms);
+/** 网页角上的提示。 */
+const noticed = (t) => until(`提示“${t}”`, () => page.$eval("#notice", (e, t) => e.innerText.includes(t), t));
 /** 找到看得见、写着这些字的按钮或链接。 */
 async function find(t, root = "body", exact = true) {
   const hs = await page.$$(`${root} :is(button, a, summary)`);
@@ -420,7 +422,7 @@ async function flow() {
   await go("#/wish");
   await click("记录");
   await page.click("input[name=record-input]");
-  await see("打开了，从下一次开始记");
+  await noticed("打开了，从下一次开始记");
   await type("textarea[name=wish]", "提醒我喝水\n<b>粗体</b>");
   await shot("许愿");
   await click("许愿", "form");
@@ -1391,7 +1393,7 @@ async function modelInput() {
   await go("#/app/asker");
   await see("平时只记大小，不记内容");
   await page.click("input[name=record-input]");
-  await see("打开了，从下一次开始记");
+  await noticed("打开了，从下一次开始记");
   await shot("应用-记录输入", { only: ["", "-手机"] });
   await click("运行一次");
   await see("发给模型的内容");

@@ -18,7 +18,9 @@ export function recordInput(app, on, hint) {
     box.disabled = true;
     try {
       await run("set_record_input", { app, on: box.checked });
-      fill(note, box.checked ? "打开了，从下一次开始记" : "关掉了，以前记的还在");
+      // 页面随后会重画，写在旁边会被冲掉
+      fill(note);
+      toast(box.checked ? "打开了，从下一次开始记" : "关掉了，以前记的还在");
     } catch (e) {
       box.checked = !box.checked;
       fill(note, h("span", { class: "error-text" }, message(e)));
