@@ -3,6 +3,8 @@
   "version": 1,
   "name": "整理下载文件夹",
   "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动",
+  "icon": "download",
+  "color": "blue",
   "settings": {
     "folder": { "title": "要整理的文件夹", "type": "folder", "default": "~/Downloads", "required": true }
   },

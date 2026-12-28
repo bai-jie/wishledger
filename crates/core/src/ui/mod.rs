@@ -4,6 +4,7 @@
 //! 也不等应用正在进行的运行。界面操作（`AppAct`）走平常的路：一个 `ui.action` 事件，
 //! 一次运行，应用发出的请求照常送审、记账、可以撤销。点按钮不等于批准。
 
+pub mod look;
 pub mod view;
 pub(crate) mod walk;
 

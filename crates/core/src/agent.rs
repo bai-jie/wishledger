@@ -203,6 +203,8 @@ fn app(workdir: &str) -> LoadedApp {
             version: 1,
             name: "agent".into(),
             description: String::new(),
+            icon: None,
+            color: None,
             settings: Default::default(),
             triggers: vec![Trigger {
                 event: "manual".into(),

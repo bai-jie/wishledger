@@ -121,6 +121,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/main.js" => js(file!("main.js")),
         "/api.js" => js(file!("api.js")),
         "/dom.js" => js(file!("dom.js")),
+        "/icons.js" => js(file!("icons.js")),
         "/words.js" => js(file!("words.js")),
         "/apps.js" => js(file!("apps.js")),
         "/fix.js" => js(file!("fix.js")),
@@ -613,7 +614,8 @@ impl Web {
             .into_iter()
             .map(|p| {
                 let m = p.manifest;
-                json!({"id": m.id, "name": m.name, "description": m.description})
+                let (icon, color) = m.look();
+                json!({"id": m.id, "name": m.name, "description": m.description, "icon": icon, "color": color, "ui": m.ui.is_some()})
             })
             .collect();
         Ok(json!({

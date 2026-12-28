@@ -2,7 +2,7 @@
   "title": "共用",
   "templates": {
     "app": {
-      "app": "drink-water", "name": "喝水提醒", "description": "定时提醒喝水", "status": "enabled", "paused_reason": null,
+      "app": "drink-water", "name": "喝水提醒", "description": "定时提醒喝水", "icon": "drop", "color": "blue", "status": "enabled", "paused_reason": null,
       "active": { "version": 1, "settings": {} }, "pending": null, "triggers": ["每隔 1 小时（错过了补一次）"], "next_run": "@25m",
       "failures": 0, "last_error": null, "next_step": null, "asks_models": false, "ui": false, "records_input": false
     },

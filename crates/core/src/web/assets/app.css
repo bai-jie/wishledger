@@ -19,6 +19,29 @@
     --add: #1c3627; --del: #40241f;
   }
 }
+/* 应用的颜色，名字同 ui/look.rs（有测试）。
+   --hue：图标和图表的线，浅色时也能当白字的底；--hue-soft：图标的浅底；--hue-ink：浅底和卡片上的字，够 4.5:1 */
+.hue-red { --own: #d23c4f; --own-ink: #a3283a; }
+.hue-orange { --own: #c2551a; --own-ink: #99400f; }
+.hue-amber { --own: #946800; --own-ink: #735000; }
+.hue-green { --own: #3a823c; --own-ink: #2a662c; }
+.hue-teal { --own: #0d8066; --own-ink: #0a634f; }
+.hue-blue { --own: #2f6ad9; --own-ink: #2353b0; }
+.hue-indigo { --own: #5a5fd6; --own-ink: #4347b3; }
+.hue-purple { --own: #7c55d6; --own-ink: #6340b8; }
+.hue-pink { --own: #c43d85; --own-ink: #9c2b67; }
+.hue-brown { --own: #8c6040; --own-ink: #6e4a30; }
+.hue-gray { --own: #656d74; --own-ink: #4c545a; }
+[class*="hue-"] {
+  --hue: light-dark(var(--own), color-mix(in srgb, var(--own) 60%, #fff));
+  --hue-soft: light-dark(color-mix(in srgb, var(--own) 12%, #fff), color-mix(in srgb, var(--own) 26%, #17181b));
+  --hue-ink: light-dark(var(--own-ink), color-mix(in srgb, var(--own) 45%, #fff));
+}
+.icon { width: 1.35em; height: 1.35em; flex: none; fill: currentColor; }
+.tile { display: inline-grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; background: var(--hue-soft); color: var(--hue); }
+.tile .icon { width: 56%; height: 56%; }
+.tile.small { width: 26px; height: 26px; border-radius: 8px; }
+.tile.big { width: 52px; height: 52px; border-radius: 16px; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
