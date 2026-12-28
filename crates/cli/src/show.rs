@@ -622,7 +622,7 @@ pub fn next_step(a: &AppInfo) -> String {
             format!("确认刚才预演的计划；忘了内容就重新预演：wishledger preview {app}")
         }
         Some(NextStep::AddModel) => {
-            "它要用模型，但还没有模型可用。先添加一个：wishledger models add，或 wishledger ui"
+            "它要用模型，但还没有模型可用。先在 wishledger ui 里添加，或运行 wishledger models add-service <接口地址>，再 wishledger models add <模型服务> <模型>"
                 .into()
         }
         Some(NextStep::AgreeAndEnable) => format!(
