@@ -16,6 +16,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
 use crate::{
+    app_file::{Brought, put_back},
     approver::{BasisKind, Decision, Rule, RuleSpec, covers, list_rules, moved_text},
     broker::{Collector, PlanItem},
     builtin::{
@@ -215,6 +216,15 @@ impl System {
             *p = json!({"id": clip(id, 100), "version": p["manifest"]["version"]});
         }
         match &command {
+            // 只留下是哪个应用；代码另存在版本表里，数据是用户的内容
+            Command::ImportApp { file } => {
+                let m = &file["manifest"];
+                let id = m["id"].as_str().unwrap_or_default();
+                body = json!({"command": body["command"],
+                    "package": {"id": clip(id, 100), "version": m["version"].as_u64()}});
+            }
+            // 键可能也是内容，如人名
+            Command::RemoveAppData { keys, .. } => body["keys"] = json!(keys.len()),
             // 在事件的记录里
             Command::AppAct { .. } => {
                 for k in ["action", "data", "values", "label"] {
@@ -302,7 +312,20 @@ impl System {
                 c.known(&app)?;
                 Response::AppData(c.app_data(&app)?)
             }
-            Command::ClearAppData { app } => Response::AppDataCleared(c.clear_app_data(&app)?),
+            Command::ClearAppData { app } => {
+                Response::AppDataCleared(c.clear_app_data(&app, None)?)
+            }
+            Command::AppDataList { app, after } => {
+                Response::AppDataList(c.app_data_list(&app, after.as_deref())?)
+            }
+            Command::AppDataValue { app, key, from } => {
+                Response::AppDataValue(c.app_data_value(&app, &key, from)?)
+            }
+            Command::RemoveAppData { app, keys } => {
+                Response::AppDataCleared(c.clear_app_data(&app, Some(&keys))?)
+            }
+            Command::ExportApp { app } => Response::AppFile(Box::new(c.export_app(&app)?)),
+            Command::ImportApp { file } => Response::Imported(Box::new(c.import_app(file)?)),
             Command::Trigger { app } => Response::Triggered(Box::new(c.trigger(&app, parent)?)),
             Command::AppView { app, preview } => {
                 Response::AppView(Box::new(c.app_view(&app, preview)?))
@@ -747,6 +770,16 @@ impl Core {
 
     /// 成为待启用版本；不确认任何东西。
     pub(crate) fn install_checked(&self, p: Package, c: Checked) -> CommandResult<InstallResult> {
+        self.install_with(p, c, None)
+    }
+
+    /// `brought`：装的是应用文件，里面带来的设置和数据。
+    pub(crate) fn install_with(
+        &self,
+        p: Package,
+        c: Checked,
+        brought: Option<&Brought>,
+    ) -> CommandResult<InstallResult> {
         if !c.problems.is_empty() {
             return Err(invalid(format!("代码有问题：\n{}", c.problems.join("\n"))));
         }
@@ -763,6 +796,9 @@ impl Core {
         let _one = self.installing.lock().unwrap_or_else(|e| e.into_inner());
         if self.is_leaving(&id) {
             return Err(not_ready(format!("正在卸载应用 {id}，等它卸载完再装")));
+        }
+        if brought.is_some() {
+            self.check_not_installed(&id)?;
         }
         // 每种能力同一时间只由一个应用实现
         self.check_providers(&id, m.provides.keys())?;
@@ -797,10 +833,16 @@ impl Core {
         let old = old.and_then(|a| a.pending.map(|p| p.config).or(a.active));
         let config = Config {
             version: m.version,
-            settings: self.carried(m, old.as_ref())?,
+            settings: match brought {
+                Some(b) => b.settings.clone(),
+                None => self.carried(m, old.as_ref())?,
+            },
         };
         self.store.tx(|tx| {
             tx.execute("INSERT OR IGNORE INTO apps(app) VALUES(?1)", [&id])?;
+            if let Some(b) = brought {
+                b.save(tx, &id)?;
+            }
             update_app(tx, &id, |a| {
                 a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
                     config,
@@ -993,10 +1035,13 @@ impl Core {
         let (review, _) = looked(self)?;
         let mut body = Self::start_body(&loaded, RunKind::Enable);
         body["agreed"] = json!({"permissions": review.permissions, "risks": review.risks});
-        let start = NewRecord::new(RecordType::RunStart, body).parent(parent);
         let now = self.now();
         // 换上和记账是一件事：中途退出，要么都有，要么都没有
         let run = self.activate(app, &loaded, Some(&seen_now), |tx| {
+            if let Some(d) = put_back(tx, app, now)? {
+                body["brought"] = to_value(&d);
+            }
+            let start = NewRecord::new(RecordType::RunStart, body).parent(parent);
             let id = append(tx, now, start)?;
             append(tx, now, end_record(id, &Ok(Value::Null), String::new()))?;
             self.fault_point("enabling");
@@ -1025,7 +1070,10 @@ impl Core {
         if let Some(r) = self.wrote_too_much(app)? {
             return Err(not_ready(r));
         }
-        let collector = Arc::new(Collector::default());
+        let collector = Arc::new(Collector {
+            overlay: self.brought_overlay(app)?,
+            ..Default::default()
+        });
         // 没有 trigger、只提供能力或只有界面的应用没什么可预演的
         let (run_id, result) = if loaded.manifest.triggers.is_empty() {
             let body = Self::start_body(&loaded, RunKind::Preview);
@@ -1174,7 +1222,15 @@ impl Core {
         let mut body = Self::start_body(&loaded, RunKind::Plan);
         body["plan"] = json!(id);
         body["preview_run"] = json!(plan.run_id);
-        let run_id = self.append(NewRecord::new(RecordType::RunStart, body).parent(parent))?;
+        let now = self.now();
+        // 计划就是按带来的数据做的，所以先放回
+        let run_id = self.store.tx(|tx| {
+            if enables && let Some(d) = put_back(tx, &plan.app, now)? {
+                body["brought"] = to_value(&d);
+            }
+            let start = NewRecord::new(RecordType::RunStart, body).parent(parent);
+            append(tx, now, start)
+        })?;
         let mut result = ExecutionResult {
             run_id,
             done: vec![],

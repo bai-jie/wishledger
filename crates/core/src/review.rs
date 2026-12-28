@@ -633,7 +633,8 @@ impl Core {
                 true => {
                     let package = self.package_hash(app, config.version);
                     let package = package.map_err(|e| e.to_string())?;
-                    Some(hash(&json!([digest, config, package])))
+                    let brought = self.brought_mark(app).map_err(|e| e.to_string())?;
+                    Some(hash(&json!([digest, config, package, brought])))
                 }
                 false => None,
             },

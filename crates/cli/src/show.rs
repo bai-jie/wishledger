@@ -25,7 +25,7 @@ use wishledger_core::{
 
 pub use wishledger_core::text::escape as esc;
 
-use crate::{contents, explain, fix, models, uninstall};
+use crate::{contents, data, explain, fix, models, uninstall};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -98,7 +98,7 @@ pub fn json_text(json: &str) -> String {
     out
 }
 
-fn time(ms: i64) -> String {
+pub fn time(ms: i64) -> String {
     local(ms).format("%m-%d %H:%M").to_string()
 }
 
@@ -1105,6 +1105,14 @@ pub fn response(r: &Response) -> String {
             "没有卸载过应用",
         ),
         Response::AppData(d) => uninstall::data(d),
+        Response::AppDataList(l) => data::list(l),
+        Response::AppDataValue(v) => data::value(v),
+        Response::AppFile(f) => json_text(&f.to_text()),
+        Response::Imported(r) => clean(&format!(
+            "{}\n{}",
+            response(&Response::Installed(r.installed.clone())),
+            data::imported(r)
+        )),
         Response::AppDataCleared(d) => match d.items {
             0 => "它没有保存数据".into(),
             n => format!("清除了 {n} 条数据，{}", contents::size(d.bytes)),

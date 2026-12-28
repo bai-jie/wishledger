@@ -37,7 +37,56 @@ pub struct AppData {
     pub items: u64,
     /// 键和值一共多少字节
     pub bytes: u64,
+    /// 是应用文件带来的，启用时才放回；这是导出的时间
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exported_at: Option<i64>,
 }
+
+impl AppData {
+    pub(crate) fn table(&self) -> &'static str {
+        match self.exported_at {
+            Some(_) => "brought_data",
+            None => "app_data",
+        }
+    }
+}
+
+/// 应用保存的一条数据，不带内容。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AppDataItem {
+    pub key: String,
+    /// 键和值一共多少字节
+    pub bytes: u64,
+    /// 最后改的时间；带来的数据是导出的时间
+    pub time: i64,
+}
+
+/// 应用保存的数据的一页，按键排。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AppDataList {
+    /// 全部的
+    pub all: AppData,
+    pub items: Vec<AppDataItem>,
+    /// 后面还有时，从哪个键之后接着列
+    pub next: Option<String>,
+}
+
+/// 一条数据的内容，长的分段。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AppDataValue {
+    pub item: AppDataItem,
+    /// 文字的原样，或排好版的 JSON
+    pub text: String,
+    /// `text` 是文字，不是 JSON
+    pub is_text: bool,
+    /// 后面还有时，下一段从哪里开始
+    pub next: Option<usize>,
+}
+
+/// 一次列多少条，一段多少字节，一次最多删几条。
+const PAGE: usize = 200;
+const PART: usize = 60_000;
+const MAX_KEYS: usize = 1000;
 
 /// 卸载之前要给用户看的。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -127,18 +176,37 @@ pub(crate) fn is_cleared(tx: &Transaction, app: &str, record: i64) -> DbResult<b
     Ok(record <= past(tx, app)?.cleared)
 }
 
-fn data_of(tx: &Transaction, app: &str) -> DbResult<AppData> {
-    tx.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(octet_length(key) + octet_length(value)), 0)
-         FROM app_data WHERE app = ?1",
-        [app],
-        |r| {
-            Ok(AppData {
-                items: r.get::<_, i64>(0)? as u64,
-                bytes: r.get::<_, i64>(1)? as u64,
-            })
-        },
-    )
+/// 应用保存的；还没启用时是应用文件带来的。两样不会都有：带来的只在从没启用过时有。
+pub(crate) fn data_of(tx: &Transaction, app: &str) -> DbResult<AppData> {
+    let count = |table: &str, time: &str| {
+        tx.query_row(
+            &format!(
+                "SELECT COUNT(*), COALESCE(SUM(octet_length(key) + octet_length(value)), 0), {time}
+                 FROM {table} WHERE app = ?1"
+            ),
+            [app],
+            |r| {
+                Ok(AppData {
+                    items: r.get::<_, i64>(0)? as u64,
+                    bytes: r.get::<_, i64>(1)? as u64,
+                    exported_at: r.get(2)?,
+                })
+            },
+        )
+    };
+    let brought = count("brought_data", "MAX(time)")?;
+    match brought.items {
+        0 => count("app_data", "NULL"),
+        _ => Ok(brought),
+    }
+}
+
+fn data_item(r: &rusqlite::Row) -> DbResult<AppDataItem> {
+    Ok(AppDataItem {
+        key: r.get(0)?,
+        bytes: r.get::<_, i64>(1)? as u64,
+        time: r.get(2)?,
+    })
 }
 
 fn last_record(tx: &Transaction) -> DbResult<i64> {
@@ -186,6 +254,7 @@ fn remove(tx: &Transaction, app: &str, name: &str, rules: &[Rule], now: i64) -> 
         "used_versions",
         "timers",
         "app_data",
+        "brought_data",
         "seen_behaviors",
         "explanations",
     ] {
@@ -281,6 +350,69 @@ impl Core {
 
     pub fn app_data(&self, app: &str) -> CommandResult<AppData> {
         Ok(self.store.tx(|tx| data_of(tx, app))?)
+    }
+
+    /// `after`：从这个键之后接着列。
+    pub fn app_data_list(&self, app: &str, after: Option<&str>) -> CommandResult<AppDataList> {
+        self.known(app)?;
+        Ok(self.store.tx(|tx| {
+            let all = data_of(tx, app)?;
+            let mut items: Vec<AppDataItem> = tx
+                .prepare(&format!(
+                    "SELECT key, octet_length(key) + octet_length(value), time FROM {}
+                     WHERE app = ?1 AND (?2 IS NULL OR key > ?2) ORDER BY key LIMIT ?3",
+                    all.table()
+                ))?
+                .query_map(params![app, after, PAGE as i64 + 1], data_item)?
+                .collect::<DbResult<_>>()?;
+            let more = items.len() > PAGE;
+            items.truncate(PAGE);
+            let next = items.last().filter(|_| more).map(|i| i.key.clone());
+            Ok(AppDataList { all, items, next })
+        })?)
+    }
+
+    /// `from`：上一段的 `next`，第一段是 0。
+    pub fn app_data_value(
+        &self,
+        app: &str,
+        key: &str,
+        from: usize,
+    ) -> CommandResult<AppDataValue> {
+        self.known(app)?;
+        let (item, text) = self
+            .store
+            .tx(|tx| {
+                let table = data_of(tx, app)?.table();
+                tx.query_row(
+                    &format!(
+                        "SELECT key, octet_length(key) + octet_length(value), time, value
+                         FROM {table} WHERE app = ?1 AND key = ?2"
+                    ),
+                    [app, key],
+                    |r| Ok((data_item(r)?, r.get::<_, String>(3)?)),
+                )
+                .optional()
+            })?
+            .ok_or_else(|| {
+                CommandError::new(CommandErrorCode::NotFound, "没有这条数据，可能刚刚删掉了")
+            })?;
+        let value: serde_json::Value = json_column(&text)?;
+        let is_text = value.is_string();
+        let text = match value {
+            serde_json::Value::String(s) => s,
+            v => serde_json::to_string_pretty(&v).unwrap_or(text),
+        };
+        let (from, to) = (
+            text.floor_char_boundary(from),
+            text.floor_char_boundary(from.saturating_add(PART)),
+        );
+        Ok(AppDataValue {
+            item,
+            is_text,
+            next: (to < text.len()).then_some(to),
+            text: text[from..to].into(),
+        })
     }
 
     /// 正在进行的运行有几次。
@@ -540,9 +672,14 @@ impl Core {
             .collect()
     }
 
-    /// 清除应用保存的数据。返回清除了多少。
-    pub fn clear_app_data(&self, app: &str) -> CommandResult<AppData> {
+    /// 清除应用保存的数据（包括带来的），或只删 `keys` 这几条。返回清除了多少。
+    /// 只删几条时，以前对它的数据的改动也都不能再撤销：账本不按键分别记到了哪里。
+    pub fn clear_app_data(&self, app: &str, keys: Option<&[String]>) -> CommandResult<AppData> {
         self.known(app)?;
+        if keys.is_some_and(|k| k.is_empty() || k.len() > MAX_KEYS) {
+            let m = format!("一次可以删 1 到 {MAX_KEYS} 条数据");
+            return Err(CommandError::new(CommandErrorCode::Invalid, m));
+        }
         if self.running(app)? > 0 {
             let m = "它正在运行，等它做完，或先停用它，再清除数据";
             return Err(not_ready(m));
@@ -552,8 +689,23 @@ impl Core {
             if find_app(tx, app)?.is_none() {
                 return Err(rusqlite::Error::QueryReturnedNoRows);
             }
-            let data = data_of(tx, app)?;
-            tx.execute("DELETE FROM app_data WHERE app = ?1", [app])?;
+            let before = data_of(tx, app)?;
+            let table = before.table();
+            let mut data = before;
+            if let Some(keys) = keys {
+                let sql = format!("DELETE FROM {table} WHERE app = ?1 AND key = ?2");
+                for k in keys {
+                    tx.execute(&sql, [app, k])?;
+                }
+                let left = data_of(tx, app)?;
+                data.items -= left.items;
+                data.bytes -= left.bytes;
+                if data.items == 0 {
+                    return Ok(data);
+                }
+            } else {
+                tx.execute(&format!("DELETE FROM {table} WHERE app = ?1"), [app])?;
+            }
             // 按旧的数据预演出来的，要重新预演
             for id in plans_with(tx, app)? {
                 let sql = "DELETE FROM plans WHERE id = ?1 AND status <> 'executing'";

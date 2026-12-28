@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::{
     approver::{DecideRequest, Verdict},
     bounds::check_value,
-    builtin::Cx,
+    builtin::{Cx, Overlay},
     capability::{self, to_value},
     command::{AppView, CommandError, CommandErrorCode, CommandResult},
     core::{Core, LoadedApp},
@@ -100,6 +100,8 @@ impl Drop for Turn<'_> {
 struct Reader<'a> {
     core: &'a Core,
     app: &'a LoadedApp,
+    /// 启用前看的时候：应用文件带来的数据
+    brought: Option<Overlay>,
     requests: AtomicU32,
     stop: Stop<'a>,
 }
@@ -138,7 +140,7 @@ impl Reader<'_> {
             app: Some(self.app),
             request_id: 0,
             depth: 0,
-            overlay: None,
+            overlay: self.brought.as_ref(),
             approve: &approve,
             cancelled: &|| None,
             model_time: Duration::ZERO,
@@ -202,6 +204,10 @@ impl Core {
         let host = Reader {
             core: self,
             app: &loaded,
+            brought: match preview {
+                true => Some(self.brought_overlay(app)?),
+                false => None,
+            },
             requests: AtomicU32::new(0),
             stop: &|| self.closing_reason(),
         };

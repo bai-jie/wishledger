@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    app_file,
     command::{Command, CommandError, CommandErrorCode, CommandResult, Response},
     llm::{LlmConfig, LlmUse},
     manifest::Package,
@@ -132,6 +133,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/rules.js" => js(file!("rules.js")),
         "/contents.js" => js(file!("contents.js")),
         "/trial.js" => js(file!("trial.js")),
+        "/data.js" => js(file!("data.js")),
         "/uninstall.js" => js(file!("uninstall.js")),
         "/resources.js" => js(file!("resources.js")),
         "/settings.js" => js(file!("settings.js")),
@@ -193,6 +195,9 @@ fn invalid(m: impl Into<String>) -> CommandError {
 }
 
 /// 界面能用哪些命令。新增的命令必须在这里表态。
+/// 装应用文件的接口：内容就是文件。
+const IMPORT: &str = "/api/import";
+
 fn check_allowed(c: &Command) -> CommandResult<()> {
     use Command::*;
     match c {
@@ -212,6 +217,10 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | UninstalledApps {}
         | AppData { .. }
         | ClearAppData { .. }
+        | AppDataList { .. }
+        | AppDataValue { .. }
+        | RemoveAppData { .. }
+        | ExportApp { .. }
         | Trigger { .. }
         | AppView { .. }
         | AppAct { .. }
@@ -276,6 +285,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
             )),
             _ => Ok(()),
         },
+        // 内容大，另有接口
+        ImportApp { .. } => Err(invalid("要用 /api/import")),
         // 装任意代码、开 agent 会话、冒充 agent 都不给
         Check { .. }
         | Install { .. }
@@ -454,13 +465,21 @@ impl Web {
         let me = Count(self.clone());
         let _ = std::thread::Builder::new().spawn(move || {
             let me = me;
-            let (reply, head) = match http::read(&mut s) {
+            let (reply, head) = match http::read(&mut s, |r| me.0.accepts(r)) {
                 Ok(Ok(r)) => (me.0.handle(&r), r.method == "HEAD"),
                 Ok(Err(e)) => (e, false),
                 Err(_) => return,
             };
             let _ = http::write(&mut s, &reply, head);
         });
+    }
+
+    /// 内容最多收多大、收多久；只有登录后装应用文件的可以大。
+    fn accepts(&self, r: &Request) -> (usize, Duration) {
+        match r.path == IMPORT && self.logged_in(r) {
+            true => (app_file::MAX_FILE, Duration::from_secs(60)),
+            false => (http::MAX_BODY, http::READ_TIME),
+        }
     }
 
     fn handle(self: &Arc<Self>, r: &Request) -> Reply {
@@ -521,6 +540,11 @@ impl Web {
                     Err(e) => error(e),
                 }
             }
+            // 装应用文件：和装样例一样只到待启用，之后每一步都要用户确认
+            IMPORT => match serde_json::from_slice(&r.body) {
+                Ok(file) => self.run(Command::ImportApp { file }),
+                Err(_) => error(invalid("这不是应用文件，或文件不完整")),
+            },
             "/api/job" => match body::<Job>(r) {
                 Ok(j) => self.job(j.job, Duration::from_millis(300)),
                 Err(e) => error(e),

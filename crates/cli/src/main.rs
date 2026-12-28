@@ -2,6 +2,7 @@
 
 mod agent;
 mod contents;
+mod data;
 mod desktop;
 mod explain;
 mod fix;
@@ -75,7 +76,10 @@ enum Sub {
     /// 检查一个应用目录（清单、语法、例子），不安装
     Check { dir: PathBuf },
     /// 安装或升级一个应用目录；在终端里会接着引导完成确认
-    Install { dir: PathBuf },
+    Install {
+        /// 应用目录，或用 export-app 导出的应用文件
+        dir: PathBuf,
+    },
     /// 接着做待启用版本的下一步：确认权限、预演、确认计划；只有界面的应用一步启用
     Next { app: String },
     /// 列出应用
@@ -108,6 +112,13 @@ enum Sub {
     Uninstall(uninstall::UninstallArgs),
     /// 清除应用保存的数据，应用还在
     ClearData(uninstall::ClearArgs),
+    /// 应用保存了哪些数据：列出、看内容、删掉几条
+    Data {
+        #[command(subcommand)]
+        action: data::DataAction,
+    },
+    /// 把应用的代码、设置和它保存的数据导出成一个文件，以后用 install 装回来
+    ExportApp(data::ExportArgs),
     /// 手动触发一次
     Trigger { app: String },
     /// 看应用的界面里有什么（JSON）。要操作就用网页界面
@@ -633,6 +644,14 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Check { dir } => Command::Check {
             package: read_package(&dir)?,
         },
+        Sub::Install { dir } if dir.is_file() => {
+            let r = c.run(data::read_file(&dir)?)?;
+            if guided && let Response::Imported(i) = &r {
+                println!("{}", show::response(&r));
+                return guide(&c, &i.installed.review.app);
+            }
+            return print(&r, true);
+        }
         Sub::Install { dir } => {
             let package = read_package(&dir)?;
             let app = package.manifest.id.clone();
@@ -713,6 +732,11 @@ fn run(args: Args) -> Result<(), String> {
             Some(c) => c,
             None => return Ok(()),
         },
+        Sub::Data { action } => match data::command(&c, action, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
+        Sub::ExportApp(a) => return data::export(&c, a, args.json),
         Sub::Trigger { app } => Command::Trigger { app },
         Sub::View { app, preview } => Command::AppView { app, preview },
         Sub::Undo { run, request } => match (run, request) {
