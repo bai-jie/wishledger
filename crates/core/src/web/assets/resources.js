@@ -7,7 +7,7 @@ import { money, tag, total } from "/words.js";
 const COMMAND = "command";
 const page = (path, query) => `#/resources${path ? `/${path}` : ""}${query ? `?${new URLSearchParams(query)}` : ""}`;
 const invalid = (text) => new ApiError("invalid", text);
-const load = async () => ({ ...(await run("models")), secrets: await run("secrets") });
+const load = async () => ({ ...(await run("models")), secrets: await run("secrets"), store: await run("secret_store") });
 
 /** 试过的结果，和刚添加的第一套配置；只在这次打开时留着。 */
 const tried = new Map();
@@ -741,12 +741,52 @@ function secrets(data, redraw) {
   };
   return h("section", { "aria-labelledby": "secrets" }, h("h2", { id: "secrets" }, "密钥"),
     h("p", { class: "hint" }, "应用、历史和这个界面都只看得到名字。每条只会发给它登记的那个网站。"),
+    kept(data.store, redraw),
     data.secrets.length > 0 && h("ul", { class: "rows" }, data.secrets.map((s) => h("li", {}, row(s)))),
     h("details", {}, h("summary", {}, "添加密钥"),
       h("form", { class: "more", onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
         h("p", { class: "hint" }, "模型和应用要用的密钥，在填接口或应用的设置时就会存进来，通常不用先加。"),
         field("只发给哪个网站", site), field("密钥", value), field("名称（可以不填）", name),
         h("div", { class: "buttons" }, action("添加", add, { type: "submit" })))));
+}
+
+/** 密钥的值现在存在哪里，为什么没用钥匙串，和怎么换。 */
+function kept(store, redraw) {
+  if (!store.place) return null;
+  const move = async (to, done) => {
+    await run("move_secrets", { to });
+    toast(done);
+    await redraw();
+  };
+  if (store.place === "file") {
+    return h("div", { class: "resource" },
+      h("div", { class: "app-main" },
+        h("p", {}, "明文存在数据目录里，只有你的账号能读。"),
+        store.why && h("p", { class: "meta" }, "没有用系统的钥匙串：", u(store.why))),
+      h("div", { class: "buttons" },
+        action("改用钥匙串", () => move("keyring", "换好了，主密钥在系统的钥匙串里"), {}, "正在换，可能要你解锁…")));
+  }
+  return [
+    store.trouble && h("div", { class: "risk" }, h("strong", {}, "密钥现在打不开"), h("p", {}, u(store.trouble)),
+      h("p", {}, "要用密钥的应用和模型会失败，直到你解锁。"),
+      action("解锁", async () => {
+        const now = await run("unlock_secrets");
+        if (!now.trouble) toast("打开了");
+        await redraw();
+      }, {}, "正在等你解锁…")),
+    h("div", { class: "resource" },
+      h("div", { class: "app-main" }, h("p", {}, "加密后存在数据目录里，打开它们的主密钥在系统的钥匙串里。")),
+      h("div", { class: "buttons" },
+        action("改成存明文", async () => {
+          const yes = await confirm({
+            title: "把密钥改成明文存放？",
+            body: [h("p", {}, "改了之后，拿到这台电脑的硬盘或备份的人就能看到密钥。"),
+              h("p", {}, "只有这台机器没有桌面、弹不出解锁的窗口时才需要这样。")],
+            ok: "改成存明文", danger: true,
+          });
+          if (yes) await move("file", "换好了，现在是明文");
+        }, { class: "link" }))),
+  ];
 }
 
 function usedBy(s) {

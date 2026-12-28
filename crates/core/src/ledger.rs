@@ -24,7 +24,8 @@ use crate::{
 /// 目前没有需要保留的旧数据，所以只认这一版，其他的拒绝打开，不写转换。
 /// TODO：有真用户之前，要改成升级旧数据，见 `README.md` 开头的 TODO。
 /// 11：`removed` 表（卸载、清除数据到账本的哪里），许愿的 `uninstalled`。
-pub const FORMAT_VERSION: u32 = 11;
+/// 12：`secrets.json` 写明怎么存，值可以是加密的。
+pub const FORMAT_VERSION: u32 = 12;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。

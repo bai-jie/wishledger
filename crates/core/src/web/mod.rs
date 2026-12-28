@@ -225,6 +225,9 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Secrets {}
         | SetSecret { .. }
         | RemoveSecret { .. }
+        | SecretStore {}
+        | UnlockSecrets {}
+        | MoveSecrets { .. }
         | Models {}
         | SetModelService { .. }
         | RemoveModelService { .. }

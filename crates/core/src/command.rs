@@ -29,7 +29,7 @@ use crate::{
     },
     progress::{ExplainProgress, TrialProgress, WishProgress},
     review::PermissionReview,
-    secrets::{SecretInfo, SecretValue},
+    secrets::{SecretInfo, SecretPlace, SecretStore, SecretValue},
     timeline::{RunDetail, TimelineEntry},
     trial::{Trial, TrialInfo},
     types::Reply,
@@ -197,6 +197,14 @@ pub enum Command {
     },
     RemoveSecret {
         id: String,
+    },
+    /// 密钥的值现在存在哪里
+    SecretStore {},
+    /// 再向系统的钥匙串要一次主密钥，可能弹窗
+    UnlockSecrets {},
+    /// 换一种存法，已有的也换过去
+    MoveSecrets {
+        to: SecretPlace,
     },
     /// 模型服务、模型配置，和各用途用哪套
     Models {},
@@ -516,6 +524,7 @@ impl Command {
                 | RunTrial { .. }
                 | UseTrial { .. }
                 | RemoveSecret { .. }
+                | MoveSecrets { .. }
                 | Answer { .. }
                 | SetLlmConfig { .. }
                 | StartAgent { .. }
@@ -760,6 +769,7 @@ pub enum Response {
     },
     Secrets(Vec<SecretInfo>),
     Secret(SecretInfo),
+    SecretStore(SecretStore),
     WishNotice(WishNotice),
     Wish(Box<Wish>),
     Wishes(Vec<Wish>),

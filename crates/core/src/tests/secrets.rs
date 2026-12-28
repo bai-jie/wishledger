@@ -1,7 +1,10 @@
 use std::os::unix::fs::PermissionsExt;
 
 use super::*;
-use crate::secrets::{SecretInfo, SecretValue};
+use crate::{
+    keyring::{Trouble, tests::Fake},
+    secrets::{SecretInfo, SecretPlace, SecretStore, SecretValue},
+};
 
 const KEY: &str = "sk-test/ABCdef+123456";
 const ENCODED: &str = "sk-test%2FABCdef%2B123456";
@@ -364,4 +367,168 @@ fn bad_secrets_and_manifests_are_rejected() {
             .contains("不用写权限 secret")
     );
     assert_not_leaked(&e);
+}
+
+// ---------- 系统的钥匙串（都是假的） ----------
+
+fn with_keyring(f: &Arc<Fake>, first: bool) -> Env {
+    let f = f.clone();
+    Env::with(move |o| {
+        o.keyring = f;
+        o.keyring_first = first;
+    })
+}
+
+fn stored(e: &Env) -> String {
+    fs::read_to_string(e.root.path().join("data/secrets.json")).unwrap()
+}
+
+fn store(e: &Env, c: Command) -> SecretStore {
+    match e.run(c) {
+        Response::SecretStore(s) => s,
+        r => panic!("{r:?}"),
+    }
+}
+
+fn place(e: &Env) -> Option<SecretPlace> {
+    store(e, Command::SecretStore {}).place
+}
+
+fn open(e: &Env, id: &str) -> Result<String, String> {
+    let core = e.sys().core();
+    core.credential(id, "a.example.com")
+        .map(|v| v.0)
+        .map_err(|e| e.message)
+}
+
+fn locked() -> Trouble {
+    Trouble::Refused("钥匙串锁着".into())
+}
+
+#[test]
+fn values_are_sealed_with_a_key_from_the_keyring() {
+    let f = Arc::new(Fake::default());
+    let mut e = with_keyring(&f, true);
+    assert_eq!(place(&e), None);
+    let id = save(&e, "a.example.com", KEY);
+    let other = save(&e, "a.example.com", "second-key-1234");
+    assert_eq!(place(&e), Some(SecretPlace::Keyring));
+    assert_eq!(f.items.lock().unwrap().len(), 1, "只放一把主密钥");
+    assert!(!stored(&e).contains("sk-test") && !stored(&e).contains("second-key"));
+    assert_not_leaked(&e);
+    // 主密钥也不在数据目录里
+    let master = crate::builtin::changes::hex(f.items.lock().unwrap().values().next().unwrap());
+    assert!(!stored(&e).contains(&master));
+    e.restart();
+    assert_eq!(open(&e, &id).unwrap(), KEY);
+    assert_eq!(open(&e, &other).unwrap(), "second-key-1234");
+    // 调换两条，都解不开
+    let mut v: Value = serde_json::from_str(&stored(&e)).unwrap();
+    let (a, b) = (v["values"][&id].take(), v["values"][&other].take());
+    v["values"][&id] = b;
+    v["values"][&other] = a;
+    fs::write(e.root.path().join("data/secrets.json"), v.to_string()).unwrap();
+    assert!(open(&e, &id).unwrap_err().contains("对不上"));
+}
+
+#[test]
+fn without_a_keyring_the_reason_is_shown() {
+    let f = Arc::new(Fake::default());
+    *f.trouble.lock().unwrap() = Some(Trouble::Missing("没有登录桌面".into()));
+    let e = with_keyring(&f, true);
+    let id = save(&e, "a.example.com", KEY);
+    let s = store(&e, Command::SecretStore {});
+    assert_eq!(s.place, Some(SecretPlace::File));
+    assert_eq!(s.why.as_deref(), Some("没有登录桌面"));
+    assert_eq!(open(&e, &id).unwrap(), KEY);
+    // 之后不自动换，也不再问
+    let asked = f.asked.load(Ordering::SeqCst);
+    *f.trouble.lock().unwrap() = None;
+    save(&e, "a.example.com", "second-key-1234");
+    assert_eq!(f.asked.load(Ordering::SeqCst), asked);
+    assert_eq!(place(&e), Some(SecretPlace::File));
+    // 试用的数据目录根本不碰钥匙串
+    let f = Arc::new(Fake::default());
+    let e = with_keyring(&f, false);
+    save(&e, "a.example.com", KEY);
+    assert_eq!(f.asked.load(Ordering::SeqCst), 0);
+    assert!(store(&e, Command::SecretStore {}).why.is_some());
+}
+
+#[test]
+fn moving_leaves_no_plain_text_and_loses_nothing() {
+    let f = Arc::new(Fake::default());
+    let e = with_keyring(&f, false);
+    let id = save(&e, "a.example.com", KEY);
+    let dir = e.root.path().join("data");
+    // 换之前就打开着的旧文件，和上次中途退出留下的
+    let mut old = fs::File::open(dir.join("secrets.json")).unwrap();
+    fs::write(dir.join("secrets.json.new"), KEY).unwrap();
+    let to = |to| Command::MoveSecrets { to };
+    // 钥匙串用不了：什么都不变
+    *f.trouble.lock().unwrap() = Some(locked());
+    let before = stored(&e);
+    assert!(e.fail(to(SecretPlace::Keyring)).message.contains("锁着"));
+    assert_eq!(stored(&e), before);
+    *f.trouble.lock().unwrap() = None;
+    let s = store(&e, to(SecretPlace::Keyring));
+    assert_eq!((s.place, s.why), (Some(SecretPlace::Keyring), None));
+    assert!(!stored(&e).contains("sk-test") && !dir.join("secrets.json.new").exists());
+    let mut left = vec![];
+    old.read_to_end(&mut left).unwrap();
+    assert!(!left.is_empty() && left.iter().all(|b| *b == 0));
+    assert_eq!(open(&e, &id).unwrap(), KEY);
+    let s = store(&e, to(SecretPlace::File));
+    assert_eq!((s.place, s.why), (Some(SecretPlace::File), None));
+    assert!(stored(&e).contains("sk-test"));
+    assert!(f.items.lock().unwrap().is_empty(), "主密钥不留在钥匙串里");
+    assert_eq!(open(&e, &id).unwrap(), KEY);
+}
+
+#[test]
+fn a_locked_keyring_fails_clearly_until_the_user_unlocks() {
+    let f = Arc::new(Fake::default());
+    let mut e = with_keyring(&f, true);
+    let id = save(&e, "a.example.com", KEY);
+    e.restart();
+    *f.trouble.lock().unwrap() = Some(locked());
+    let said = open(&e, &id).unwrap_err();
+    assert!(said.contains("锁着") && said.contains("解锁") && !said.contains("sk-test"));
+    assert!(open(&e, &id).is_err());
+    let s = store(&e, Command::SecretStore {});
+    assert_eq!(s.trouble.as_deref(), Some("钥匙串锁着"));
+    // 换回明文也要先解锁，不能丢
+    let before = stored(&e);
+    e.fail(Command::MoveSecrets {
+        to: SecretPlace::File,
+    });
+    assert_eq!(stored(&e), before);
+    // 看有哪些密钥不用解锁
+    assert!(!all(&e)[0].missing);
+    *f.trouble.lock().unwrap() = None;
+    assert!(open(&e, &id).is_err(), "不自己再弹窗");
+    assert_eq!(store(&e, Command::UnlockSecrets {}).trouble, None);
+    assert_eq!(open(&e, &id).unwrap(), KEY);
+}
+
+#[test]
+fn a_lost_master_key_only_needs_the_values_again() {
+    let f = Arc::new(Fake::default());
+    let mut e = with_keyring(&f, true);
+    let id = save(&e, "a.example.com", KEY);
+    let other = save(&e, "a.example.com", "second-key-1234");
+    let lost = std::mem::take(&mut *f.items.lock().unwrap());
+    e.restart();
+    assert!(open(&e, &id).unwrap_err().contains("重新填"));
+    e.run(set(&e, Some(&id), "a.example.com", Some("third-key-12345")));
+    assert_eq!(open(&e, &id).unwrap(), "third-key-12345");
+    assert!(open(&e, &other).is_err());
+    // 原来的主密钥又找到了
+    f.items.lock().unwrap().extend(lost);
+    e.run(Command::UnlockSecrets {});
+    assert_eq!(open(&e, &other).unwrap(), "second-key-1234");
+    assert_eq!(open(&e, &id).unwrap(), "third-key-12345");
+    e.run(Command::RemoveSecret { id: id.clone() });
+    let v: Value = serde_json::from_str(&stored(&e)).unwrap();
+    assert!(v["values"].get(&id).is_none() && v["values"].get(&other).is_some());
 }

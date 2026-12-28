@@ -20,6 +20,7 @@ use crate::{
     asking::Approvals,
     builtin::{self, BuiltinActor, net::NetPolicy},
     helper::Helper,
+    keyring::{Keyring, Keys, NoKeyring},
     ledger::{DbResult, NewRecord, RecordType, Store, append},
     locks::ActorLocks,
     manifest::{Config, Manifest, Package, Permissions, Provided},
@@ -189,6 +190,10 @@ pub struct SystemOptions {
     pub helper: Option<Helper>,
     /// 检查应用时做类型检查（约 3 秒）。只有测试会关掉
     pub check_types: bool,
+    /// 主密钥存在哪个钥匙串里。默认没有；程序自己的 main 用 `keyring::system()`
+    pub keyring: Arc<dyn Keyring>,
+    /// 第一次存密钥时就试着用钥匙串。用户随时可以换
+    pub keyring_first: bool,
 }
 
 impl SystemOptions {
@@ -203,6 +208,8 @@ impl SystemOptions {
             can_answer: false,
             helper: None,
             check_types: true,
+            keyring: Arc::new(NoKeyring),
+            keyring_first: false,
         }
     }
 }
@@ -272,6 +279,8 @@ pub struct Core {
     pub(crate) adopting: Mutex<()>,
     /// 改 secrets.json 时一次一个
     pub(crate) secrets: Mutex<()>,
+    /// 从钥匙串取到的主密钥
+    pub(crate) keys: Keys,
     /// 各模型服务的模型列表，和取来的时间
     pub(crate) model_lists: Mutex<HashMap<String, (i64, RequestResult<ModelList>)>>,
     next_chain: AtomicU64,
@@ -390,6 +399,7 @@ impl Core {
             trials: Mutex::default(),
             adopting: Mutex::default(),
             secrets: Mutex::new(()),
+            keys: Keys::new(options.keyring.clone()),
             model_lists: Mutex::default(),
             options,
             locks: ActorLocks::default(),

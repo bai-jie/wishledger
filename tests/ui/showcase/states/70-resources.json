@@ -37,6 +37,9 @@
     { "id": "resources-config-tried", "title": "选了我们试过的模型", "page": "#/resources/config", "steps": [{ "fill": "model", "text": "deepseek/deepseek-v4.1-flash" }] },
     { "id": "resources-config-offline", "title": "拿不到模型列表", "page": "#/resources/config/quick", "answers": { "list_models": { "$error": "internal", "message": "模型服务返回了状态码 401：bad key" } } },
     { "id": "resources-cloud", "title": "从本机换成云端（对话框）", "page": "#/resources/service/localhost", "answers": { "models": { "$like": "models", "services": [{ "$like": "service.local" }], "uses": [{ "$like": "use.default" }, { "$like": "use.wish", "chosen": null, "config": "quick" }, { "$like": "use.approval" }, { "$like": "use.explain" }, { "$like": "use.digest" }, { "$like": "use.digest.sum" }], "configs": [{ "$like": "config", "service": "localhost" }] }, "secrets": [] }, "steps": [{ "fill": "base_url", "text": "https://router.example.com/api/v1" }, { "click": "保存" }] },
-    { "id": "resources-delete-secret", "title": "删除正在用的密钥（对话框）", "page": "#/resources", "steps": [{ "click": "删除router.example.com 的密钥" }] }
+    { "id": "resources-delete-secret", "title": "删除正在用的密钥（对话框）", "page": "#/resources", "steps": [{ "click": "删除router.example.com 的密钥" }] },
+    { "id": "resources-secrets-file", "title": "密钥存明文：没有钥匙串", "page": "#/resources", "answers": { "secret_store": { "place": "file", "why": "没有登录桌面（连不上会话的 D-Bus）", "trouble": null } } },
+    { "id": "resources-secrets-locked", "title": "钥匙串锁着", "page": "#/resources", "answers": { "secret_store": { "place": "keyring", "why": null, "trouble": "钥匙串锁着，没有解锁" } } },
+    { "id": "resources-secrets-to-file", "title": "密钥改成存明文（对话框）", "page": "#/resources", "steps": [{ "click": "改成存明文" }] }
   ]
 }

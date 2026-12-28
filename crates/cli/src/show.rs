@@ -16,7 +16,7 @@ use wishledger_core::{
     manifest::{Example, ExampleRequest, Package},
     progress::{StepKind, WishProgress},
     review::PermissionReview,
-    secrets::SecretInfo,
+    secrets::{SecretInfo, SecretPlace, SecretStore},
     text::{exact, is_deceptive},
     timeline::{EntryKind, Flag, Operation, OperationStatus, RunDetail, TimelineEntry},
     types::Resource,
@@ -1082,6 +1082,31 @@ fn secret(s: &SecretInfo) -> String {
     out
 }
 
+fn secret_store(s: &SecretStore) -> String {
+    let mut out = match s.place {
+        None => "还没有存过密钥。第一次存时，能用系统的钥匙串就用".into(),
+        Some(SecretPlace::Keyring) => "加密后存在数据目录里，主密钥在系统的钥匙串里".to_string(),
+        Some(SecretPlace::File) => {
+            "明文存在数据目录的 secrets.json 里，只有你的账号能读".to_string()
+        }
+    };
+    if let Some(w) = &s.why {
+        let _ = write!(
+            out,
+            "\n没有用系统的钥匙串：{}\n要改用它：wishledger secrets move keyring",
+            esc(w)
+        );
+    }
+    if let Some(t) = &s.trouble {
+        let _ = write!(
+            out,
+            "\n现在打不开：{}\n再试一次：wishledger secrets unlock",
+            esc(t)
+        );
+    }
+    out
+}
+
 fn lines<T>(items: &[T], f: impl Fn(&T) -> String, empty: &str) -> String {
     if items.is_empty() {
         return empty.into();
@@ -1224,6 +1249,7 @@ pub fn response(r: &Response) -> String {
         Response::TrialsCancelled { count } => format!("停了 {count} 个"),
         Response::Secrets(s) => lines(s, secret, "密钥库是空的"),
         Response::Secret(s) => secret(s),
+        Response::SecretStore(s) => secret_store(s),
         Response::Approvals(a) => lines(a, approval, "没有等你批准的请求"),
         Response::LlmConfig {
             what,

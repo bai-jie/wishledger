@@ -127,6 +127,7 @@ impl System {
         let (lock, id) = lock_data_dir(&mut options)?;
         let fail = |e: rusqlite::Error| OpenError::Other(format!("打不开账本：{e}"));
         let core = Core::new(options, id).map_err(fail)?;
+        core.clean_secrets();
         core.recover().map_err(fail)?;
         core.settle_calls().map_err(fail)?;
         Ok(Self {
@@ -428,6 +429,9 @@ impl System {
                 send_to,
                 value,
             } => Response::Secret(c.set_secret(id, title, &send_to, value)?),
+            Command::SecretStore {} => Response::SecretStore(c.secret_store()?),
+            Command::UnlockSecrets {} => Response::SecretStore(c.unlock_secrets()?),
+            Command::MoveSecrets { to } => Response::SecretStore(c.move_secrets(to)?),
             Command::RemoveSecret { id } => {
                 c.remove_secret(&id)?;
                 Response::Done

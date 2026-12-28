@@ -33,12 +33,13 @@ use wishledger_core::{
     command::{AppInfo, CommandErrorCode, NextStep, Plan},
     core_dump,
     helper::Helper,
+    keyring,
     llm::{Place, find_program},
     manifest::Package,
     os_sandbox,
     review::PermissionReview,
     sandbox,
-    secrets::SecretValue,
+    secrets::{SecretPlace, SecretValue},
     server,
     web::Opening,
 };
@@ -232,6 +233,22 @@ enum SecretAction {
     Remove {
         id: String,
     },
+    /// 看密钥的值存在哪里：系统的钥匙串，还是明文的文件
+    Where,
+    /// 再向系统的钥匙串要一次（取消过解锁之后用）
+    Unlock,
+    /// 换一种存法，已有的也换过去。没有桌面的机器上用 file
+    Move {
+        to: MoveTo,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum MoveTo {
+    /// 加密，主密钥放进系统的钥匙串
+    Keyring,
+    /// 明文，存在数据目录里，只有你的账号能读
+    File,
 }
 
 #[derive(Subcommand)]
@@ -273,7 +290,11 @@ fn print_notification(n: &Notification) -> bool {
 
 fn options(args: &Args) -> Result<SystemOptions, String> {
     let (data, home) = places::places(args.data_dir.as_deref(), args.home.as_deref())?;
+    // 只有平常用的那个数据目录才自动用钥匙串：试用和测试的不往里面放东西
+    let usual = places::places(None, None).is_ok_and(|(d, _)| d == data);
     let mut o = SystemOptions::new(data, home);
+    o.keyring = keyring::system();
+    o.keyring_first = usual;
     o.notifier = Arc::new(print_notification);
     o.can_answer = std::io::stdin().is_terminal();
     o.helper = Some(Helper::current().map_err(|e| format!("打不开自己的可执行文件：{e}"))?);
@@ -805,6 +826,20 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Secrets {
             action: Some(SecretAction::Remove { id }),
         } => Command::RemoveSecret { id },
+        Sub::Secrets {
+            action: Some(SecretAction::Where),
+        } => Command::SecretStore {},
+        Sub::Secrets {
+            action: Some(SecretAction::Unlock),
+        } => Command::UnlockSecrets {},
+        Sub::Secrets {
+            action: Some(SecretAction::Move { to }),
+        } => Command::MoveSecrets {
+            to: match to {
+                MoveTo::Keyring => SecretPlace::Keyring,
+                MoveTo::File => SecretPlace::File,
+            },
+        },
         Sub::Models { action: None } => Command::Models {},
         Sub::Models {
             action:
