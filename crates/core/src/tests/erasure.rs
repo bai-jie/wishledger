@@ -628,6 +628,10 @@ impl World {
         let skip = json!({"app_id": "uu", "reason": "应用已更新"});
         core.append(NewRecord::new(RecordType::Skip, skip).parent(id))
             .unwrap();
+        // 发过的提醒
+        let rung = json!({"app_id": "uu", "reminder": 1, "late": false, "refused": null,
+            "title": mark("cmd-rung-title"), "body": mark("cmd-rung-body")});
+        core.append(NewRecord::new(RecordType::Skip, rung)).unwrap();
         // 界面里显示过哪个文件夹的图片
         let shown = json!({"command": "app_picture", "app": "uu", "folder": mark("cmd-picture")});
         let id = core

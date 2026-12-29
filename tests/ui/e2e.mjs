@@ -3095,10 +3095,9 @@ async function someApps() {
   await page.keyboard.press("Enter");
   await see("还有 1 件");
   await go("#/open/expense");
-  await click("记一笔", ".app-ui");
   await type(".app-ui input[name=field-amount]", "23.5");
   await page.click(".app-ui input[name=field-kind][value=吃饭]");
-  await click("记下", ".ui-sheet");
+  await click("记下", ".app-ui");
   await see("¥23.50");
   await host.panel();
   await host.enable("panel");

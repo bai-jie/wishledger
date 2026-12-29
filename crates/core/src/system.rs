@@ -22,6 +22,7 @@ use crate::{
     builtin::{
         Cx,
         fs::{FsActor, private_place},
+        remind::{REMIND, forget_reminders},
     },
     capability::{self, FS_ADDED, FsRestoreReply, ManualEvent, to_value},
     checker, codegen,
@@ -368,8 +369,9 @@ impl System {
             }
             Command::Disable { app } => {
                 c.known(&app)?;
-                c.update_app(&app, |_, a| {
+                c.update_app(&app, |tx, a| {
                     a.enabled = false;
+                    forget_reminders(tx, &app)?;
                     c.count_stop(&app);
                     Ok(())
                 })?;
@@ -1512,6 +1514,9 @@ impl Core {
             params![app, loaded.config.version],
         )?;
         forget_dropped(tx, loaded)?;
+        if !loaded.permissions.contains_key(REMIND) {
+            forget_reminders(tx, app)?;
+        }
         tx.execute("DELETE FROM from_files WHERE app = ?1", [app])?;
         self.reset_timers(tx, app, &loaded.manifest.triggers, was_running)?;
         self.reset_watches(tx, app, if was_running { places } else { &[] })
@@ -2091,6 +2096,8 @@ impl Core {
             true => self.next_run(&a.app, &triggers)?,
             false => None,
         };
+        let reminders =
+            (self.reminders(&a.app)?).map(|(count, next, title)| Reminders { count, next, title });
         let watch_problem = match a.enabled && a.paused.is_none() {
             true => self.watching.problem(&a.app),
             false => None,
@@ -2139,6 +2146,7 @@ impl Core {
             color,
             triggers: when,
             next_run,
+            reminders,
             watch_problem,
             ui,
             glance,

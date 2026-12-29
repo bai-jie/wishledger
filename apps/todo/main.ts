@@ -1,5 +1,5 @@
-// 一件事一个键：todo/加入的时间-随机数，列出来就是先后顺序。due 是哪天要做，at 是什么时候做完的。
-type Todo = { title: string; done: boolean; due?: string; at?: number };
+// 一件事一个键：todo/加入的时间-随机数，列出来就是先后顺序。due 是哪天要做，clock 是那天几点提醒，at 是什么时候做完的。
+type Todo = { title: string; done: boolean; due?: string; clock?: string; at?: number };
 type Item = { key: string; value: Todo };
 const DAY = 86_400_000;
 
@@ -18,8 +18,22 @@ async function all() {
   return items;
 }
 
-/** “明天 交电费”：开头是日子、后面空一格的，算那天要做。 */
-function split(text: string, today: string): { title: string; due?: string } {
+/** “15:30”“下午3点”“晚上 8 点半”；说不通的不算。 */
+function clockOf(text: string): string | undefined {
+  const [, part, h, colon, half] = /^(早上|上午|中午|下午|晚上)?\s*(\d{1,2})\s*(?:[:：](\d{2})|点(半|\d{1,2}分?)?)$/.exec(text) ?? [];
+  if (!h) return undefined;
+  const late = part === "下午" || part === "晚上" || (part === "中午" && Number(h) < 3);
+  const hour = Number(h) + (late && Number(h) < 12 ? 12 : 0);
+  const minute = half === "半" ? 30 : parseInt(colon ?? half ?? "0");
+  return hour < 24 && minute < 60 ? `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}` : undefined;
+}
+
+/** “明天 交电费”“周五 15:00 开会”：开头是日子、几点，后面空一格的，算那时要做。 */
+function split(text: string, today: string): { title: string; due?: string; clock?: string } {
+  const [, before, rest] = /^(.*?(?:\d[:：]\d{2}|点(?:半|\d{1,2}分?)?))\s+(.+)$/.exec(text) ?? [];
+  const [, date = "", hour] = /^(今天|明天|后天|下?周[一二三四五六日天])?\s*(.+)$/.exec(before ?? "") ?? [];
+  const clock = clockOf(hour ?? "");
+  if (clock && rest) return { ...split(`${date || "今天"} ${rest}`, today), clock };
   const [, word, title] = /^(今天|明天|后天|下?周[一二三四五六日天])\s+(.+)$/.exec(text) ?? [];
   if (!word || !title) return { title: text };
   const near = ["今天", "明天", "后天"].indexOf(word);
@@ -32,6 +46,26 @@ function split(text: string, today: string): { title: string; due?: string } {
 function says(date: string, today: string) {
   const near = ["昨天", "今天", "明天", "后天"][Math.round((Date.parse(date) - Date.parse(today)) / DAY) + 1];
   return near ?? `${Number(date.slice(5, 7))} 月 ${Number(date.slice(8))} 日 周${"一二三四五六日"[weekday(date)]}`;
+}
+
+/** 什么时候提醒；做完了、没定几点的不提醒。 */
+const when = (t: Todo | null) => (t && !t.done && t.due && t.clock ? `${t.due} ${t.clock}` : undefined);
+
+/** 存下改过的，提醒跟着改。返回要补充说的话。`now` 是当地时间，写法和 `when` 一样。 */
+async function put(key: string, old: Todo | null, todo: Todo | null, now: string): Promise<string> {
+  await state.set({ key, value: todo });
+  const [before, at] = [when(old), when(todo)];
+  if (at === before && todo?.title === old?.title) return "";
+  try {
+    if (todo && at && at > now) {
+      await remind.set({ id: key, at, title: todo.title.slice(0, 100) });
+      return `，${says(todo.due!, now.slice(0, 10))} ${todo.clock} 提醒`;
+    }
+    if (before && before > now) await remind.cancel({ id: key });
+  } catch {
+    return at ? "。没有定上提醒，看看它的权限是不是关了" : "";
+  }
+  return at ? "。那个时刻已经过了，不会提醒" : "";
 }
 
 export async function view(): Promise<View> {
@@ -52,7 +86,10 @@ export async function view(): Promise<View> {
   const row = (i: Item, date: boolean): ListItem => ({
     key: i.key,
     title: i.value.title,
-    tags: date ? [{ text: says(due(i), today), tone: due(i) < today ? "bad" : undefined }] : [],
+    tags: [
+      ...(date ? [{ text: says(due(i), today), tone: due(i) < today ? "bad" as const : undefined }] : []),
+      ...(i.value.clock && !i.value.done ? [{ text: i.value.clock }] : []),
+    ],
     children: [{ type: "checkbox", style: "task", label: i.value.title, checked: i.value.done, action: { name: "check", data: i.key } }],
     detail: i.value.done
       ? []
@@ -64,6 +101,7 @@ export async function view(): Promise<View> {
             fields: [
               { name: "title", label: "要做什么", kind: "text", value: i.value.title, required: true },
               { name: "due", label: "哪天做", kind: "date", value: i.value.due },
+              { name: "clock", label: "几点提醒", kind: "time", value: i.value.clock, hint: "不填就不提醒" },
             ],
           },
         ],
@@ -88,14 +126,15 @@ export async function view(): Promise<View> {
         submit: "加上",
         action: { name: "add" },
         fields: [
-          { name: "title", label: "要做什么，如：明天 交电费", kind: "text", required: true },
+          { name: "title", label: "要做什么，如：明天 15:00 交电费", kind: "text", required: true },
           { name: "due", label: "哪天做", kind: "date" },
+          { name: "clock", label: "几点提醒", kind: "time" },
         ],
       },
       ...(left.length > 0 ? [{ type: "text" as const, style: "title" as const, text: `还有 ${left.length} 件` }] : []),
       ...(left.length > 0
         ? []
-        : [{ type: "list" as const, items: [], empty: finished.length > 0 ? "没有要做的事，都做完了" : "没有要做的事。在上面写一件，前面加上“明天”“周五”就会排到那天" }]),
+        : [{ type: "list" as const, items: [], empty: finished.length > 0 ? "没有要做的事，都做完了" : "没有要做的事。在上面写一件，前面加上“明天”“周五 9:00”就会排到那时" }]),
       {
         type: "column",
         search: true,
@@ -124,7 +163,7 @@ export async function view(): Promise<View> {
 
 export async function act(a: UiAction): Promise<string> {
   const { iso, unix_ms } = await time.now();
-  const today = iso.slice(0, 10);
+  const today = iso.slice(0, 10), now = iso.slice(0, 16).replace("T", " ");
   const named = (text: string) => {
     const title = text.trim();
     if (!title) throw new InputError("写点什么再加");
@@ -133,10 +172,11 @@ export async function act(a: UiAction): Promise<string> {
   };
   if (a.name === "add") {
     const said = split(named(a.values.title), today);
-    const { title, due } = { title: said.title, due: a.values.due || said.due };
+    const title = said.title, clock = a.values.clock || said.clock;
+    const due = a.values.due || said.due || (clock ? today : undefined);
     const { bytes } = await random.bytes({ length: 4 });
-    await state.set({ key: `todo/${unix_ms}-${bytes.join("")}`, value: { title, done: false, ...(due ? { due } : {}) } });
-    return `加上了：${title}${due ? `，${says(due, today)}做` : ""}`;
+    const more = await put(`todo/${unix_ms}-${bytes.join("")}`, null, { title, done: false, ...(due ? { due } : {}), ...(clock ? { clock } : {}) }, now);
+    return `加上了：${title}${due && !clock ? `，${says(due, today)}做` : ""}${more}`;
   }
   if (a.name === "clear") {
     // 一次最多清 200 件，再多就再点一次
@@ -147,19 +187,20 @@ export async function act(a: UiAction): Promise<string> {
   const old = (await state.get({ key: a.data })).value as Todo | null;
   if (!old) throw new InputError("这件事已经删掉了");
   if (a.name === "remove") {
-    await state.set({ key: a.data, value: null });
+    await put(a.data, old, null, now);
     return `删掉了：${old.title}`;
   }
   if (a.name === "edit") {
     const title = named(a.values.title);
-    await state.set({ key: a.data, value: { title, done: old.done, ...(a.values.due ? { due: a.values.due } : {}) } });
-    return `改好了：${title}`;
+    // 只填了几点的，算今天
+    const clock = a.values.clock, due = a.values.due || (clock ? today : "");
+    return `改好了：${title}${await put(a.data, old, { title, done: old.done, ...(due ? { due } : {}), ...(clock ? { clock } : {}) }, now)}`;
   }
   if (a.name === "tomorrow") {
-    await state.set({ key: a.data, value: { ...old, due: later(today, 1) } });
-    return `挪到明天：${old.title}`;
+    return `挪到明天：${old.title}${await put(a.data, old, { ...old, due: later(today, 1) }, now)}`;
   }
   const done = a.values.checked === "true";
-  await state.set({ key: a.data, value: { title: old.title, done, ...(old.due ? { due: old.due } : {}), ...(done ? { at: unix_ms } : {}) } });
-  return done ? `做完了：${old.title}` : `放回去了：${old.title}`;
+  const { at: _, ...rest } = old;
+  const more = await put(a.data, old, { ...rest, done, ...(done ? { at: unix_ms } : {}) }, now);
+  return done ? `做完了：${old.title}` : `放回去了：${old.title}${more}`;
 }

@@ -306,5 +306,15 @@
         }
       }
     ]
+  },
+  {
+    "name": "在界面里点“现在总结”",
+    "now": "2026-01-15T20:00:00+08:00",
+    "settings": {"folder": "~/笔记", "days": "7"},
+    "steps": [
+      {"shows": ["还没有总结过"]},
+      {"act": {"name": "run"}, "requests": [{"capability": "fs.list", "args": {"dir": "~/笔记"}, "reply": {"ok": {"skipped": 0, "hidden": 0, "entries": [{"name": "周会.md", "type": "file", "size": 9, "modified_ms": 1768474800000}]}}}, {"capability": "fs.read", "args": {"path": "~/笔记/周会.md"}, "reply": {"ok": {"content": "周五前交报告", "total_lines": 1, "encoding": "utf-8"}}}, {"capability": "llm.ask", "args": {"use": "summarize", "instructions": "这是我最近改过的笔记，每篇以文件名开头。用中文总结成最多五句话：做了什么、定了什么、还有什么没做完。", "content": "# 周会.md\n周五前交报告\n\n"}, "reply": {"ok": {"text": "报告周五前要交。", "json": null, "model": "某个模型", "input_tokens": 80, "output_tokens": 15, "cost": {"amount": 0.0001, "unit": "美元", "estimated": false}}}}, {"capability": "notify", "args": {"title": "笔记总结", "body": "报告周五前要交。"}, "reply": {"ok": {"delivered": true}}}], "shows": ["今天 20:00", "报告周五前要交。"]},
+      {"act": {"name": "run"}, "requests": [{"capability": "fs.list", "args": {"dir": "~/笔记"}, "reply": {"ok": {"skipped": 0, "hidden": 0, "entries": [{"name": "周会.md", "type": "file", "size": 9, "modified_ms": 1768474800000}]}}}], "shows": ["笔记没有变", "报告周五前要交。"]}
+    ]
   }
 ]

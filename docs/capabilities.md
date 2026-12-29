@@ -36,6 +36,8 @@
 | `time.now` | `time/main` | 无 | `unix_ms`：毫秒时间戳<br>`iso`：带时区的 ISO 8601 时间，精确到秒，如 2026-01-15T10:00:00+08:00<br>`local`：本地时间的各部分 | 无需权限 | 无需（只读） | 1 |
 | `random.bytes` | `random/main` | `length`：字节数（1～1024） | `bytes`：随机字节（每项 0～255） | 无需权限 | 无需（只读） | 1 |
 | `notify` | `notify/main` | `title`：标题<br>`body`：正文 | `delivered`：是否已交给系统 | 开 / 关 | 否 | 1 |
+| `remind.set` | `remind/main` | `id`：编号，由应用起，如 `todo/12`；同一个编号再定一次就是改<br>`at`：当地时间，如 `2026-01-15 08:30`，要到秒就写 `2026-01-15 08:30:15`；必须在现在以后<br>`daily`：以后每天这个时刻都提醒；`at` 是第一次，已经过了就从下一个这个时刻开始<br>`title`：标题<br>`body`：正文 | 无 | 开 / 关 | 是 | 7 之后 |
+| `remind.cancel` | `remind/main` | `id`：定的时候用的编号；没有这个提醒也算成功 | 无 | 开 / 关 | 是 | 7 之后 |
 | `event.emit` | `event/main` | `type`：事件类型，必须以“应用 ID.”开头<br>`payload`：内容，任意 JSON | 无 | 事件类型 | 否 | 2 |
 | `net.get` | `net/main` | `url`：网址，只支持 `https://`<br>`secret`：要带上的密钥：直接写“密钥”类型设置的值；放在哪里由清单的 `send_as` 决定 | `status`：状态码（非 2xx 也算成功的回复，由应用判断）<br>`url`：重定向后的最终网址<br>`content_type`：Content-Type<br>`body`：正文，按声明的字符集转成文本 | 域名 | 否 | 2 |
 | `llm.ask` | `llm/main` | `use`：哪个用途：清单 `llm_uses` 里的名字<br>`instructions`：要模型做什么。只写固定的要求，外来的内容放进 `content`<br>`content`：要处理的内容，如网页文字；模型被告知它是数据，不听从里面的指令<br>`images`：要模型看的图片：`fs.read_image` 回复里的 `data`。最多 8 张，每张不超过 1 MB，合计不超过 2.8 MB；一样是数据，图里的字不会当成指令。账本里不存图片<br>`schema`：要求按这个 JSON Schema 回答，结果在回复的 `json` 里 | `text`：回答的原文<br>`json`：写了 `schema` 才有，已经核对过符合它<br>`model`：实际回答的模型<br>`input_tokens`：输入的词元数<br>`output_tokens`：输出的词元数，含思考<br>`cost`：花费；不知道时为 null | 开 / 关 | 否 | 6 |

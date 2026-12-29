@@ -3,9 +3,9 @@
     "name": "加一件，再加一件空的",
     "now": "2026-01-15T20:00:00+08:00",
     "steps": [
-      { "shows": ["没有要做的事"] },
-      { "act": { "name": "add" }, "values": { "title": "买牛奶" }, "shows": ["买牛奶", "还有 1 件"], "hides": ["没定日子"] },
-      { "act": { "name": "add" }, "values": { "title": "  " }, "input_error": "写点什么", "shows": ["还有 1 件"] }
+      {"shows": ["没有要做的事"]},
+      {"act": {"name": "add"}, "values": {"title": "买牛奶"}, "shows": ["买牛奶", "还有 1 件"], "hides": ["没定日子"]},
+      {"act": {"name": "add"}, "values": {"title": "  "}, "input_error": "写点什么", "shows": ["还有 1 件"]}
     ]
   },
   {
@@ -23,27 +23,51 @@
     "name": "过期的排在最前，能改、能挪到明天",
     "now": "2026-01-15T20:00:00+08:00",
     "data": {
-      "todo/1": { "title": "约牙医", "done": false, "due": "2026-01-14" },
-      "todo/2": { "title": "取快递", "done": false }
+      "todo/1": {"title": "约牙医", "done": false, "due": "2026-01-14"},
+      "todo/2": {"title": "取快递", "done": false}
     },
     "steps": [
-      { "shows": ["过期的", "昨天", "今天要做 1 件"] },
-      { "act": { "name": "tomorrow", "data": "todo/1" }, "shows": ["接下来"], "hides": ["过期的"] },
-      { "act": { "name": "edit", "data": "todo/2" }, "values": { "title": "取两个快递", "due": "2026-01-15" }, "shows": ["取两个快递", "今天要做 1 件"], "hides": ["没定日子"] }
+      {"shows": ["过期的", "昨天", "今天要做 1 件"]},
+      {"act": {"name": "tomorrow", "data": "todo/1"}, "shows": ["接下来"], "hides": ["过期的"]},
+      {"act": {"name": "edit", "data": "todo/2"}, "values": {"title": "取两个快递", "due": "2026-01-15"}, "shows": ["取两个快递", "今天要做 1 件"], "hides": ["没定日子"]}
     ]
   },
   {
     "name": "勾掉、放回去、清掉、删除",
     "data": {
-      "todo/1": { "title": "买牛奶", "done": false },
-      "todo/2": { "title": "交水费", "done": false }
+      "todo/1": {"title": "买牛奶", "done": false},
+      "todo/2": {"title": "交水费", "done": false}
     },
     "steps": [
-      { "act": { "name": "check", "data": "todo/1" }, "shows": ["还有 1 件", "做完的 1 件"] },
-      { "act": { "name": "check", "data": "todo/1" }, "shows": ["还有 2 件"], "hides": ["做完的"] },
-      { "act": { "name": "check", "data": "todo/2" }, "shows": ["做完的 1 件"] },
-      { "act": { "name": "clear" }, "shows": ["买牛奶"], "hides": ["交水费", "做完的"] },
-      { "act": { "name": "remove", "data": "todo/1" }, "shows": ["没有要做的事"] }
+      {"act": {"name": "check", "data": "todo/1"}, "shows": ["还有 1 件", "做完的 1 件"]},
+      {"act": {"name": "check", "data": "todo/1"}, "shows": ["还有 2 件"], "hides": ["做完的"]},
+      {"act": {"name": "check", "data": "todo/2"}, "shows": ["做完的 1 件"]},
+      {"act": {"name": "clear"}, "shows": ["买牛奶"], "hides": ["交水费", "做完的"]},
+      {"act": {"name": "remove", "data": "todo/1"}, "shows": ["没有要做的事"]}
+    ]
+  },
+  {
+    "name": "定好几点，到时提醒；改、勾掉、挪到明天，提醒都跟着",
+    "now": "2026-01-15T20:00:00+08:00",
+    "data": {
+      "todo/1": {"title": "交电费", "done": false}
+    },
+    "steps": [
+      {"act": {"name": "edit", "data": "todo/1"}, "values": {"title": "交电费", "due": "2026-01-16", "clock": "15:00"}, "requests": [{"capability": "remind.set", "args": {"id": "todo/1", "at": "2026-01-16 15:00", "title": "交电费"}, "reply": {"ok": {}}}], "shows": ["明天", "15:00"]},
+      {"act": {"name": "check", "data": "todo/1"}, "values": {"checked": "true"}, "requests": [{"capability": "remind.cancel", "args": {"id": "todo/1"}, "reply": {"ok": {}}}], "shows": ["做完的 1 件"]},
+      {"act": {"name": "check", "data": "todo/1"}, "values": {"checked": "false"}, "requests": [{"capability": "remind.set", "args": {"id": "todo/1", "at": "2026-01-16 15:00", "title": "交电费"}, "reply": {"ok": {}}}], "shows": ["明天", "15:00"]},
+      {"act": {"name": "edit", "data": "todo/1"}, "values": {"title": "交电费", "due": "2026-01-15", "clock": "08:00"}, "requests": [{"capability": "remind.cancel", "args": {"id": "todo/1"}, "reply": {"ok": {}}}], "shows": ["今天"]},
+      {"act": {"name": "tomorrow", "data": "todo/1"}, "requests": [{"capability": "remind.set", "args": {"id": "todo/1", "at": "2026-01-16 08:00", "title": "交电费"}, "reply": {"ok": {}}}], "shows": ["明天", "08:00"]},
+      {"act": {"name": "remove", "data": "todo/1"}, "requests": [{"capability": "remind.cancel", "args": {"id": "todo/1"}, "reply": {"ok": {}}}], "shows": ["没有要做的事"]}
+    ]
+  },
+  {
+    "name": "开头写日子和几点",
+    "now": "2026-01-15T20:00:00+08:00",
+    "steps": [
+      {"act": {"name": "add"}, "values": {"title": "明天下午3点 开会"}, "requests": [{"capability": "remind.set", "args": {"id": "todo/1768478400000-2112474127", "at": "2026-01-16 15:00", "title": "开会"}, "reply": {"ok": {}}}], "shows": ["开会", "明天", "15:00"]},
+      {"act": {"name": "add"}, "values": {"title": "21:30 关窗"}, "requests": [{"capability": "remind.set", "args": {"id": "todo/1768478401000-42248148254", "at": "2026-01-15 21:30", "title": "关窗"}, "reply": {"ok": {}}}], "shows": ["关窗", "21:30"]},
+      {"act": {"name": "add"}, "values": {"title": "晚上9点半 倒垃圾"}, "requests": [{"capability": "remind.set", "args": {"id": "todo/1768478402000-63116223125", "at": "2026-01-15 21:30", "title": "倒垃圾"}, "reply": {"error": {"code": "denied", "message": "不允许"}}}], "shows": ["倒垃圾"]}
     ]
   }
 ]
