@@ -125,12 +125,18 @@ async function shot(name, { only } = {}) {
     await page.setViewport({ width, height: width === 375 ? 780 : 860, deviceScaleFactor: width === 375 ? 2 : 1 });
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
     await sleep(200);
-    const wide = await page.evaluate(() => {
+    const over = () => page.evaluate(() => {
       const w = document.documentElement.clientWidth;
       // 自己能左右滚的一排，和收在行外面、往左滑才出来的操作，不算
       return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *, .look-choice .look-presets *, .ui-pills *, .ui-form.with .ui-chips *, .ui-swipe, .ui-swipe *") && e.getBoundingClientRect().right > w + 1)
         .slice(0, 5).map((e) => `${e.tagName}.${e.className} ${e.innerText?.slice(0, 40)}`);
     });
+    // 刚换了宽度，机器忙时还没重新排好
+    let wide = await over();
+    for (let i = 0; wide.length > 0 && i < 10; i++) {
+      await sleep(200);
+      wide = await over();
+    }
     assert.deepEqual(wide, [], `${name}${suffix} 横向溢出`);
     await page.screenshot({ path: `/box/shots/${name}${suffix}.png`, fullPage: width !== 375 });
   }
@@ -2072,7 +2078,14 @@ async function trickyUi() {
   await page.setViewport({ width: 375, height: 420 });
   await page.waitForSelector(".ui-float");
   await sleep(300);
-  const scroll = async (d) => { await page.evaluate((d) => scrollBy(0, d), d); await sleep(60); };
+  // 每一下都让页面看到：机器忙时几下并成一下，就看不出往回滚过
+  const scroll = async (d) => {
+    await page.evaluate(async (d) => {
+      scrollBy(0, d);
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+    }, d);
+    await sleep(60);
+  };
   const small = () => page.$eval(".ui-float", (e) => e.classList.contains("small"));
   for (let i = 0; i < 6; i++) await scroll(20);
   await until("往下看时只留图标", small);
