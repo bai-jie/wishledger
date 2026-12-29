@@ -133,6 +133,19 @@ async function steps() {
       e.dispatchEvent(new Event("input", { bubbles: true }));
       e.dispatchEvent(new Event("change", { bubbles: true }));
     }
+    if (s.slide) {
+      const e = await until(`往左滑“${s.slide}”`, () => [...document.querySelectorAll(".ui-item.slides")].find((x) => visible(x) && x.textContent.includes(s.slide)));
+      const line = e.querySelector(".ui-line");
+      const { right, top, height } = line.getBoundingClientRect();
+      const touch = (type, x) => {
+        const touches = [new Touch({ identifier: 1, target: line, clientX: x, clientY: top + height / 2 })];
+        line.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, changedTouches: touches, touches: type === "touchend" ? [] : touches }));
+      };
+      touch("touchstart", right - 20);
+      for (const by of [12, 60, 160, 300]) touch("touchmove", right - 20 - by);
+      touch("touchend", right - 320);
+      await sleep(300);
+    }
     await settled();
   }
 }

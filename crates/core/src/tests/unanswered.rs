@@ -205,6 +205,24 @@ fn only_the_very_same_request_is_let_through() {
     assert!(e.dl("a").exists() && list(&e).is_empty());
 }
 
+/// 取批准时在排队，轮到时已经过期了：不能再用。
+#[test]
+fn a_grant_that_ran_out_while_waiting_is_not_used() {
+    let (e, _) = away();
+    let x = missed(&e);
+    let until = T0 + 3_600_000;
+    let grant = || {
+        e.sys().core().store.tx(|tx| {
+            let sql = "UPDATE unanswered SET rerun = 1, until = ?2 WHERE request_id = ?1";
+            tx.execute(sql, [x.request.id, until])
+        })
+    };
+    assert_eq!(grant().unwrap(), 1);
+    let left = until - e.sys().core().now();
+    let take = |c: &Core| c.take_grant(1).unwrap();
+    assert_eq!(e.queued(left, |_, _| {}, take), None);
+}
+
 #[test]
 fn it_can_ask_again_or_be_dismissed() {
     let (e, here) = away();

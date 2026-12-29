@@ -121,7 +121,8 @@ async function shot(name, { only } = {}) {
     await sleep(200);
     const wide = await page.evaluate(() => {
       const w = document.documentElement.clientWidth;
-      return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *, .look-choice .look-presets *") && e.getBoundingClientRect().right > w + 1)
+      // 自己能左右滚的一排，和收在行外面、往左滑才出来的操作，不算
+      return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *, .look-choice .look-presets *, .ui-pills *, .ui-form.with .ui-chips *, .ui-swipe, .ui-swipe *") && e.getBoundingClientRect().right > w + 1)
         .slice(0, 5).map((e) => `${e.tagName}.${e.className} ${e.innerText?.slice(0, 40)}`);
     });
     assert.deepEqual(wide, [], `${name}${suffix} 横向溢出`);
@@ -135,6 +136,8 @@ async function shot(name, { only } = {}) {
 }
 let started = Date.now();
 let doing = "";
+/** 这次不做的也要说一声：run.py 核对每一步都有交代。 */
+const skip = (t) => console.log(`跳过  ${t}`);
 const step = (t) => { doing = t; console.log(`${((Date.now() - started) / 1000).toFixed(0).padStart(4)} 秒  ${t}`); };
 
 async function open(p = page) {
@@ -336,9 +339,12 @@ async function typingWhileSaving() {
   await until("后填的也存了", async () => (await stored()) === "6");
 }
 
+/** 用户自己点了保存引起的重画，按着别的也照样画，那一下就没有反应：先等它画完。 */
+const savedAndDrawn = () => until("存完也画完了", async () => !(await page.$("form[data-changed], section.settings button:disabled")));
+
 /** 按下去还没松开时正好要重画：等松开再画，这一下仍然有反应。 */
 async function pressedWhileRedrawing() {
-  await until("没有没保存的", async () => !(await page.$("form[data-changed]")));
+  await savedAndDrawn();
   const opened = () => page.$eval("input[name=days]", (e) => e.checkVisibility());
   const before = await opened();
   await hold("permissions");
@@ -373,7 +379,8 @@ async function whileRedrawing(ask) {
   await page.evaluate(() => window.putBack());
 }
 
-async function flow() {
+/** 从空的开始：登录、第一个应用、设置。 */
+async function basics() {
   step("没有口令打不开");
   const url = await host.url();
   const origin = new URL(url).origin;
@@ -473,7 +480,7 @@ async function flow() {
   await type("input[name=url]", "http://example.com/");
   await click("保存，下一步");
   await see("https");
-  await shot("设置", { only: ["", "-手机"] });
+  await shot("样例 B-设置", { only: ["", "-手机"] });
   await type("input[name=url]", "https://example.com/");
   await page.keyboard.press("Enter");
   await see("同意这些权限");
@@ -486,12 +493,16 @@ async function flow() {
   assert.equal(await page.$eval("input[name=url]", (e) => e.checkVisibility() && e.value), "https://example.com/new");
   await click("保存设置");
   await until("存好了", async () => JSON.parse(await cli("--json", "settings", "page-watch")).data.find((s) => s.key === "url").value === "https://example.com/new");
+  await savedAndDrawn();
   await click("同意这些权限");
   await see("开始预演");
   await click("放弃这个版本");
   await click("放弃", "dialog");
   await until("回到列表", () => page.url().endsWith("#/apps"));
+}
 
+/** 应用自己的界面。 */
+async function appPages() {
   step("应用的界面：待办、记账、想冒充系统的");
   await appUi();
 
@@ -500,7 +511,10 @@ async function flow() {
 
   step("应用的界面：图片");
   await album();
+}
 
+/** 读文件、和附带的应用一起启用、密钥。接着 basics。 */
+async function folders() {
   step("笔记总结：点着选文件夹，看清读到的会发给谁");
   await host.notes();
   await install("笔记总结");
@@ -626,10 +640,16 @@ async function flow() {
 
   step("时间线：晚到的回答不盖掉新的，等的时候展开的不收起");
   await lateAnswers();
+}
 
+/** 从没有模型开始。要有启用了的“整理下载文件夹”。 */
+async function models() {
   step("模型：什么都没有，填接口、选模型、试一句");
   await resources();
+}
 
+/** 许愿、让模型修、换外观。要有画不出来的“系统设置”。 */
+async function wishes() {
   step("许愿：告知、提问、回答、结果");
   await host.wish_command();
   await go("#/wish");
@@ -642,7 +662,7 @@ async function flow() {
   await until("说明", () => page.$("dialog[open]"));
   await shot("许愿告知", { only: ["", "-手机"] });
   await click("取消", "dialog");
-  assert.equal(JSON.parse(await cli("--json", "wishes")).data.length, 1, "只有模型那一节许过的");
+  assert.equal(JSON.parse(await cli("--json", "wishes")).data.length, 0, "取消了就没有许");
   await click("许愿", "form");
   await click("同意并继续", "dialog");
   await see("多久提醒一次");
@@ -716,7 +736,10 @@ async function flow() {
   await click("再试一次");
   await unseen("滚动时画不过来");
   assert.equal(await lit(), true);
+}
 
+/** 收紧权限。接着 basics。 */
+async function tightening() {
   step("权限：收紧一条，看约定，再放回");
   await go("#/app/tidy-downloads");
   const moving = 'select[name="fs.move:@folder"]';
@@ -741,7 +764,10 @@ async function flow() {
   await go("#/app/tidy-downloads");
   await page.waitForSelector(moving);
   assert.equal(await picked(), "allow");
+}
 
+/** 规则和待批准。最后留下一个没答复的请求，后面断开时还要用。 */
+async function approving() {
   step("规则：移动文件先问我");
   await go("#/rules");
   await page.waitForSelector("select[name=capability]");
@@ -779,8 +805,7 @@ async function flow() {
   assert.equal(await page.$$eval("#main :is(img, script, b.x, h1 + h1)", (e) => e.length), 0);
 
   step("待批准：批准、拒绝、位置不动、刚出现时点不了");
-  await whileRedrawing(() => host.agent("true")); // 一直不答复，最后看它过期
-  const since = Date.now();
+  await whileRedrawing(() => host.agent("true")); // 一直不答复
   await go("#/approvals");
   await until("第一张卡片", () => page.$(".card"));
   await go("#/app/evil");
@@ -848,12 +873,22 @@ async function flow() {
   await downloads();
   await go("#/timeline");
   await shot("时间线");
+}
 
+/** 首页。要有待办、记账，和能许愿的模型。 */
+async function home() {
   step("首页：找应用、固定、整理、外观");
   await homePage();
-  if (NAME === "chromium") await phoneMoves();
-  if (NAME === "chromium") await phoneBack();
+  if (NAME === "chromium") {
+    await phoneMoves();
+    await phoneBack();
+  } else skip("手机上的换页和弹出");
 
+  // 首页的到此为止
+}
+
+/** 暂时没有响应。接着 approving。 */
+async function offline() {
   step("断开：暂时没有响应会自己恢复");
   await go("#/approvals/99999");
   await see("你要看的那个请求已经答复过");
@@ -899,15 +934,24 @@ async function flow() {
   await host.resume();
   await until("恢复", async () => !(await page.$("#offline")), 20000);
   await until("恢复后可以点", () => page.$eval(".approve", (e) => !e.disabled));
+}
 
-  if (!FAST) {
-    step("待批准：五分钟没答复就过期");
-    await until("过期", async () => (await text()).includes("已经过期"), 310000 - (Date.now() - since));
-    assert.equal((await page.$$(".card.over")).length, 1);
-    await until("算拒绝", async () => /没有答复/.test(await host.agent_output(0)));
-    await shot("过期", { only: [""] });
-  }
+/** 真的等五分钟。 */
+async function expiry() {
+  if (FAST) return skip("待批准：五分钟没答复就过期");
+  step("待批准：五分钟没答复就过期");
+  await host.agent("true");
+  const since = Date.now();
+  await go("#/approvals");
+  await until("卡片", () => page.$(".card"));
+  await until("过期", async () => (await text()).includes("已经过期"), 310000 - (Date.now() - since));
+  assert.equal((await page.$$(".card.over")).length, 1);
+  await until("算拒绝", async () => /没有答复/.test(await host.agent_output(0)));
+  await shot("过期", { only: [""] });
+}
 
+/** 常驻进程退出再打开，和这之后的内容、写文件。接着 offline。 */
+async function quitting() {
   step("断开：常驻进程退出，重新打开");
   await host.agents_leave();
   await go("#/app/evil"); // 刚才拒绝了一个，再运行会再问
@@ -971,7 +1015,10 @@ async function flow() {
 
   step("写文件：选文件夹、写一句、看写了什么、撤销");
   await writing();
+}
 
+/** 接着 wishes。还要有存着数据的待办、记账。 */
+async function removing() {
   step("清除保存的数据、卸载、再装");
   await leaving();
 
@@ -1518,7 +1565,7 @@ async function shareApp() {
   assert.equal(await page.$eval("#main", (e) => e.innerText.includes("检查并安装")), false);
   // 正在写东西时不换掉页面
   await go("#/wish");
-  await page.type("textarea[name=wish]", "做个待办");
+  await type("textarea[name=wish]", "做个待办");
   await drop(text.replaceAll('"expense"', '"expense-2"'), "记账.wishledger");
   await until("先问", () => page.$("#incoming"));
   assert.equal(await page.$eval("textarea[name=wish]", (e) => e.value), "做个待办");
@@ -1551,10 +1598,10 @@ async function appUi() {
   await shot("界面-待办");
 
   // 删错了，马上撤销
-  await page.click(".app-ui .ui-list li button[aria-label=更多]");
+  await page.click(".app-ui .ui-list li button.ui-hit");
   assert.ok((await page.$eval(".ui-sheet", (e) => e.innerText)).startsWith("应用“待办”"), "弹出的写明是哪个应用的");
   await page.keyboard.press("Escape");
-  await until("关上了，焦点回到原处", () => page.evaluate(() => !document.querySelector(".ui-sheet") && document.activeElement.getAttribute("aria-label") === "更多"));
+  await until("关上了，焦点回到原处", () => page.evaluate(() => !document.querySelector(".ui-sheet") && document.activeElement.matches(".ui-hit")));
   await page.keyboard.press("Enter");
   await click("删除", ".ui-sheet");
   await see("还有 1 件");
@@ -1614,24 +1661,23 @@ async function appUi() {
   await sample("expense", "记账");
   await see("这个月还没有记账");
   // 填错了：说明原因，填的都还在
-  await click("记一笔", ".app-ui");
   await type(".app-ui input[name=field-amount]", "0");
   await type(".app-ui input[name=field-note]", "午饭");
-  await click("记下", ".ui-sheet");
+  await click("记下", ".app-ui");
   await see("金额要大于 0");
   assert.equal(await page.$eval(".app-ui input[name=field-note]", (e) => e.value), "午饭");
   await shot("界面-填错", { only: ["", "-手机"] });
   for (const [amount, kind, note] of [["23.5", "吃饭", "午饭"], ["4", "交通", ""], ["129", "购物", "台灯"], ["3200", "住房", "房租"], ["48", "吃饭", "和朋友吃面"]]) {
-    if (!(await page.$(".ui-sheet"))) await click("记一笔", ".app-ui");
     await type(".app-ui input[name=field-amount]", amount);
     await page.click(`.app-ui input[name=field-kind][value=${kind}]`);
     await type(".app-ui input[name=field-note]", note);
-    await click("记下", ".ui-sheet");
+    await click("记下", ".app-ui");
     await until(`记下 ${amount}`, async () => (await lines()).some((l) => l.includes(`¥${yuan(amount)}`)));
-    await until("做成了，弹出的关上", async () => !(await page.$(".ui-sheet")));
+    await until("做成了，填的清空", () => page.$eval(".app-ui input[name=field-amount]", (e) => e.value === ""));
   }
   assert.equal(await page.$eval(".ui-stat.main strong", (e) => e.innerText), "¥3,404.50");
   assert.ok((await lines())[0].includes("和朋友吃面"), "刚记的在最前面");
+  await click("走势", ".app-ui");
   await until("画出图", () => page.$(".ui-chart svg .mark"));
   await page.hover(".ui-chart svg .area");
   await until("指着看数字", async () => (await page.$eval(".ui-readout", (e) => e.innerText)).startsWith("1 日："));
@@ -1660,7 +1706,9 @@ async function appUi() {
   await openIt();
   await page.waitForSelector(".app-ui");
   const inside = await page.$eval(".app-ui", (e) => e.innerText);
-  assert.ok(inside.startsWith("以下内容由这个应用提供") && inside.includes("<b>系统</b>：") && inside.includes("\\u{202e}"), inside);
+  // 打开时这一行只留给读屏的，WebKit 的 innerText 里没有
+  assert.equal(await page.$eval(".app-ui > :first-child", (e) => !e.hidden && e.textContent), "以下内容由这个应用提供");
+  assert.ok(inside.includes("<b>系统</b>：") && inside.includes("\\u{202e}"), inside);
   assert.equal(await page.$$eval("#main :is(img, script, iframe, a[href^=http], .app-ui a, .app-ui b)", (e) => e.length), 0);
   await shot("界面-冒充", { only: ["", "-手机"] });
   await click("批准", ".app-ui");
@@ -1690,7 +1738,7 @@ async function appUi() {
   for (const [i, left] of [2, 1, 0].entries()) {
     await page.mouse.down({ clickCount: i + 1 });
     await page.mouse.up({ clickCount: i + 1 });
-    await Promise.all([see(`还有 ${left} 件`), sleep(400)]);
+    await Promise.all([see(left > 0 ? `还有 ${left} 件` : "没有要做的事，都做完了"), sleep(400)]);
   }
   assert.equal(await page.$("#too-fast"), null);
 }
@@ -1877,8 +1925,15 @@ async function trickyUi() {
   await click("知道了", "#late");
   assert.equal(await page.$("#late"), null);
   // 悬浮的按钮：往下看只留图标，往回一点就带字，不必回到顶上
+  await page.setViewport({ width: 1200, height: 860 });
+  await sample("habits", "习惯");
+  await page.evaluate(async () => {
+    const { run } = await import("/api.js");
+    const { version } = await run("app_view", { app: "habits" });
+    for (const data of [0, 1, 2, 3]) await run("app_act", { app: "habits", version, action: "idea", data, values: {}, label: "加上" });
+  });
+  await see("做到了 0/4");
   await page.setViewport({ width: 375, height: 420 });
-  await go("#/open/expense");
   await page.waitForSelector(".ui-float");
   await sleep(300);
   const scroll = async (d) => { await page.evaluate((d) => scrollBy(0, d), d); await sleep(60); };
@@ -2965,9 +3020,42 @@ async function downloads() {
   assert.ok(lines.length === n && lines.every((l) => JSON.parse(l).id), `${lines.length} ${n}`);
 }
 
+/** “许愿”那份要的：待办、记账里各存一点，“系统设置”画不出来。 */
+async function someApps() {
+  await host.sample("todo", "expense");
+  await go("#/open/todo");
+  await type(".app-ui input[name=field-title]", "买牛奶");
+  await page.keyboard.press("Enter");
+  await see("还有 1 件");
+  await go("#/open/expense");
+  await click("记一笔", ".app-ui");
+  await type(".app-ui input[name=field-amount]", "23.5");
+  await page.click(".app-ui input[name=field-kind][value=吃饭]");
+  await click("记下", ".ui-sheet");
+  await see("¥23.50");
+  await host.panel();
+  await host.enable("panel");
+  await go("#/open/panel");
+  await click("画一个死循环", ".app-ui");
+  await see("它的界面现在画不出来", 30000);
+}
+
+/** 分成几份同时跑，各有各的数据目录，互不依赖；名字和 run.py 里的一样。一份里的按顺序做。 */
+const PARTS = {
+  过期: [open, expiry],
+  界面: [open, appPages, () => host.wish_command(), home],
+  许愿: [open, someApps, wishes, removing],
+  模型: [open, () => host.sample("tidy-downloads"), models],
+  批准: [open, () => host.drink(), approving, offline, quitting],
+  基本: [basics, folders, tightening],
+};
+
 let code = 0;
 try {
-  await flow();
+  const [first, ...rest] = PARTS[process.env.UI_PART];
+  await first();
+  expectErrors = false;
+  for (const f of rest) await f();
   assert.deepEqual(errors, []);
   step("全部通过");
 } catch (e) {

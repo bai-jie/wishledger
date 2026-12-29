@@ -356,6 +356,8 @@ type View = {
   type: "column";
   /** 首页的应用卡片上显示的一条；只能写在最外面的 column 上 */
   glance?: Glance | null;
+  /** 能搜索里面全部 `list` 的条目，条目写了 `category` 的还能按类别筛；在网页里筛，不运行应用。 只包住要搜的那几个列表，条目少时不显示 */
+  search?: boolean;
   children: View[];
 } | {
   type: "row";
@@ -373,6 +375,9 @@ type View = {
 } | {
   type: "tabs";
   tabs: Tab[];
+  style?: TabsStyle | null;
+  /** 一开始看哪一页，写它的 `label`；不写就是第一页 */
+  start?: string | null;
 } | {
   type: "text";
   text: string;
@@ -452,6 +457,10 @@ type View = {
   month?: string | null;
   /** 那一周里的任意一天，如 "2026-12-27" */
   week?: string | null;
+  /** 最早能翻到哪个月，如 "2026-07"；和 `month` 一起写，翻的时候不运行应用 */
+  from?: string | null;
+  /** 最晚能翻到哪个月；不写就是 `month` */
+  to?: string | null;
   /** 只写有内容的那些天 */
   days: Day[];
 } | {
@@ -507,6 +516,8 @@ type Tab = {
   children: View[];
 };
 
+type TabsStyle = "pages";
+
 type TextStyle = "title" | "strong" | "hint" | "article";
 
 type StatStyle = "main";
@@ -527,6 +538,8 @@ type ListItem = {
   image?: string | null;
   /** 属于哪一类，同一类用同一种颜色；不写就是应用的颜色 */
   color?: Color | null;
+  /** 类别的名字，最多 12 个字。外面的 column 写了 `search`，就能按它筛 */
+  category?: string | null;
   title?: string | null;
   subtitle?: string | null;
   /** 右边突出的值，如金额 */
@@ -538,12 +551,14 @@ type ListItem = {
   progress?: number | null;
   /** 如每天有没有做到，最多 120 个数 */
   mini?: Mini | null;
-  /** 直接放在这一行里的，如勾选框；和 `title` 至少写一样 */
+  /** 直接放在这一行里的，如勾选框；和 `title` 至少写一样。 要做的事：写 `title`、`tags` 等，这里放一个 `"style": "task"` 的勾选框，它就在最前面 */
   children?: View[];
   /** 点这一行做的操作；和 `detail` 只能写一样 */
   action?: Action | null;
   /** 点这一行弹出的内容：全部信息、改它的表单、删除按钮等 */
   detail?: View[];
+  /** 对这一条常做的操作，最多 3 个：手机上往左滑这一行就露出来，也总在弹出的内容里，`detail` 里不要重复写 */
+  quick?: QuickAction[];
 };
 
 /** 图标的颜色 */
@@ -555,6 +570,16 @@ type Action = {
   name: string;
   /** 带给 `act` 的数据，如这一条的编号 */
   data?: JsonValue;
+};
+
+/** 对列表里一条常做的操作，如“明天再做”。 */
+type QuickAction = {
+  /** 最多 12 个字 */
+  label: string;
+  action: Action;
+  icon?: Icon | null;
+  /** 不能写 main */
+  style?: ButtonStyle | null;
 };
 
 type ButtonStyle = "primary" | "danger" | "main";
@@ -571,7 +596,7 @@ type Field = {
   value?: string | null;
   required?: boolean;
   /** 只用于 select 和 multi，而且必须写 */
-  options?: string[] | null;
+  options?: Choice[] | null;
   /** 只用于 number；两个都写就有加减按钮 */
   min?: number | null;
   max?: number | null;
@@ -580,6 +605,16 @@ type Field = {
 };
 
 type FieldKind = "text" | "multiline" | "number" | "date" | "time" | "select" | "multi" | "toggle";
+
+/** 一个选项：只有字就直接写文字；分类配上图标和颜色，更好认。 */
+type Choice = string | ChoiceLook;
+
+type ChoiceLook = {
+  /** 显示的字，选了它 `values` 里就是这个 */
+  label: string;
+  icon?: Icon | null;
+  color?: Color | null;
+};
 
 type ChartKind = "bar" | "line" | "share" | "range";
 
@@ -593,7 +628,7 @@ type Values = number | number[];
 
 /** 日历里的一天。 */
 type Day = {
-  /** "2026-12-27"，在 `month` 里 */
+  /** "2026-12-27"，在 `month` 里；写了 `from`、`to` 的，在它们之间 */
   date: string;
   /** 深浅，1 到 4 */
   level?: number | null;
