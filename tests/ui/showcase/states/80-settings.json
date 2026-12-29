@@ -3,12 +3,12 @@
   "answers": { "check_delete_contents": { "$like": "report", "runs": 42, "requests": 180, "wishes": 3, "records": 610, "bytes": 5242880 } },
   "states": [
     { "id": "settings", "title": "平常", "page": "#/settings" },
-    { "id": "settings-command", "title": "用的是自己换的程序", "page": "#/settings", "answers": { "models": { "$like": "no-models" }, "llm_config": { "use": "wish", "config": { "command": ["/usr/bin/python3", "-I", "/home/me/llm.py"] }, "is_default": false }, "llm_config wish": { "use": "wish", "config": { "command": ["/usr/bin/python3", "-I", "/home/me/llm.py"] }, "is_default": false } } },
+    { "id": "settings-command", "title": "用的是自己换的程序", "page": "#/settings/command", "answers": { "models": { "$like": "no-models" }, "llm_config": { "use": "wish", "config": { "command": ["/usr/bin/python3", "-I", "/home/me/llm.py"] }, "is_default": false }, "llm_config wish": { "use": "wish", "config": { "command": ["/usr/bin/python3", "-I", "/home/me/llm.py"] }, "is_default": false } } },
     { "id": "settings-keep", "title": "内容永不按时间清理", "page": "#/settings", "answers": { "storage": { "days": null, "max_mb": 1024, "contents": 3120, "bytes": 734003200, "file_bytes": 912680550, "purged": 0 } } },
     { "id": "settings-clock", "title": "隔了很久才运行，先不清理", "page": "#/settings", "answers": { "storage": { "days": 30, "max_mb": 200, "contents": 128, "bytes": 7654321, "file_bytes": 12582912, "purged": 0, "waits_until": 1790086400000 } } },
     { "id": "settings-less", "title": "留得更少（对话框）", "page": "#/settings", "steps": [{ "fill": "content-days", "text": "7" }, { "click": "保存", "in": ".keeping" }] },
-    { "id": "settings-erase", "title": "批量删除内容（对话框）", "page": "#/settings", "answers": { "check_delete_contents": { "$like": "report", "runs": 42, "requests": 180, "wishes": 3, "records": 610, "bytes": 5242880, "undoable": 7, "event_runs": 2, "skipped_total": 2, "skipped": [{ "summary": "网页总结 正在进行的运行", "reason": "还没有做完" }, { "summary": "整理下载文件夹 等确认的计划", "reason": "确认或放弃以后才能删除" }] } }, "steps": [{ "click": "删除内容…" }] },
-    { "id": "settings-erase-none", "title": "没有可以删除的内容（对话框）", "page": "#/settings", "answers": { "check_delete_contents": { "$like": "report", "runs": 0, "requests": 0, "records": 0, "bytes": 0 } }, "steps": [{ "click": "删除内容…" }] },
-    { "id": "settings-delete-history", "title": "连记录一起删除（对话框）", "page": "#/settings", "steps": [{ "click": "删除…" }] }
+    { "id": "settings-erase", "title": "批量删除内容（对话框）", "page": "#/settings/erase", "answers": { "check_delete_contents": { "$like": "report", "runs": 42, "requests": 180, "wishes": 3, "records": 610, "bytes": 5242880, "undoable": 7, "event_runs": 2, "skipped_total": 2, "skipped": [{ "summary": "网页总结 正在进行的运行", "reason": "还没有做完" }, { "summary": "整理下载文件夹 等确认的计划", "reason": "确认或放弃以后才能删除" }] } }, "steps": [{ "click": "删除内容…" }] },
+    { "id": "settings-erase-none", "title": "没有可以删除的内容（对话框）", "page": "#/settings/erase", "answers": { "check_delete_contents": { "$like": "report", "runs": 0, "requests": 0, "records": 0, "bytes": 0 } }, "steps": [{ "click": "删除内容…" }] },
+    { "id": "settings-delete-history", "title": "连记录一起删除（对话框）", "page": "#/settings/history", "steps": [{ "click": "删除…" }] }
   ]
 }

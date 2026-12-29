@@ -768,7 +768,7 @@ impl Core {
         self.open_value(id, site, v, false)
             .map_err(|t| {
                 let m = format!(
-                    "{CANNOT_OPEN}{t}。到“模型”页的“密钥”那里点“解锁”，或运行 wishledger secrets unlock"
+                    "{CANNOT_OPEN}{t}。到“我的 → 密钥”点“解锁”，或运行 wishledger secrets unlock"
                 );
                 RequestError::new(ErrorCode::Unavailable, m)
             })?

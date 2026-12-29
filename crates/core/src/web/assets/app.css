@@ -276,6 +276,7 @@ h1 .tag { vertical-align: 4px; }
 .folds.folds > details > summary::after { transform: rotate(135deg); margin-top: calc(var(--s1) * -1); }
 .folds.folds > details[open] > summary::after { transform: rotate(-45deg); margin-top: var(--s1); }
 .folds.folds > details[open] { padding-bottom: var(--s3); }
+.row-main > strong.bad { color: var(--bad); }
 @media (min-width: 761px) { .steps .folds { background: none; box-shadow: none; padding: 0; } }
 .folds .rows { background: none; box-shadow: none; border-radius: 0; padding: 0; }
 .lines-list > li { padding: var(--s3) 0; }
@@ -593,6 +594,8 @@ dialog .buttons { justify-content: flex-end; }
   .decide .approve, .decide .reject { flex: 1 1 40%; min-height: 52px; font-size: var(--font); }
   .decide .link { min-height: 40px; }
   .inline, .pair, .resource { grid-template-columns: 1fr; }
+  form > .buttons > .action:only-child:has(> .primary) { flex: 1; display: grid; }
+  form > .buttons > .action:only-child > .primary { justify-content: center; }
   .use { grid-template-columns: minmax(0, 1fr) minmax(0, max-content); gap: 0 var(--s3); }
   .use select { max-width: 52vw; }
   .use > a { grid-column: 2; justify-self: end; padding: 2px var(--s1) var(--s1); }
