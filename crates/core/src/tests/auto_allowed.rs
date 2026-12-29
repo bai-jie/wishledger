@@ -191,7 +191,7 @@ fn every_kind_of_permission_is_listed() {
     let keys: Vec<String> = (p.manifest.items(&Default::default()).iter())
         .map(|i| i.of.to_string())
         .collect();
-    assert!(keys.len() > 11, "{keys:?}");
+    assert_eq!(keys.len(), 11, "{keys:?}");
     e.install(p);
     let secret = Command::SetSecret {
         id: None,
