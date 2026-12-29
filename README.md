@@ -8,9 +8,18 @@
 
 > **TODO（有真用户之前）**
 >
-> 现在不考虑兼容性：改了存下来的格式后，旧的数据目录直接打不开。一旦有真用户，或准备发布给别人用，要：
+> 现在不考虑兼容性：改了存下来的格式后，旧的数据目录直接打不开。自动发布的试用版不算：下载的人知道数据随时可能作废。一旦有真用户，或准备正式发布，要：
 > 1. 去掉 [AGENTS.md](AGENTS.md) 里“不写兼容旧数据的代码”这条约定；
 > 2. 开始为格式变化写升级（`crates/core/src/ledger.rs` 的 `FORMAT_VERSION`）。
+
+## 试用版下载
+
+main 有更新、检查通过后，会自动在 [Releases](https://github.com/bai-jie/wishledger/releases) 发一个试用版（预发布，只留最近 10 个），有 Linux、Mac（Apple 芯片）和安卓的，怎么装写在每版的说明里。先知道：
+
+- 数据格式随时会变，不迁移旧数据：打不开就删掉数据目录，或换一个。
+- 应用会真的移动、改写文件，重要的先备份。
+
+名字如 `dev-2026-12-29-071205-60f1008`，是提交时间（UTC）和提交号，`wishledger --version` 里也有；自己编译的写“自己编译的”。
 
 ## 试用
 
@@ -175,7 +184,7 @@ wl mcp ~/proj                     # 给别的 agent 用的 MCP server；要先�
 
 ### 安装（Linux）
 
-桌面版（`wishledger-desktop`）启动同一个目录里的 `wishledger`，两个要一起装；要系统里有 WebKitGTK 4.1，其他都不用另装。还没有发布，自己打包，或在 GitHub 上手动运行 `package.yml`，从那次运行的 Artifacts 里下载：
+桌面版（`wishledger-desktop`）启动同一个目录里的 `wishledger`，两个要一起装；要系统里有 WebKitGTK 4.1，其他都不用另装。下载试用版，或自己打包：
 
 ```sh
 # Ubuntu 22.04、Debian 12 或更新的；包只能装到和打包的系统一样新或更新的系统上
@@ -200,7 +209,7 @@ tar -xzf dist/wishledger-*.tar.gz -C ~/.local --strip-components=1
 
 ### 安装（Mac）
 
-要 macOS 14 或更新。**还没有在 Mac 上试过。** 装好 Rust 和 Xcode 命令行工具（`xcode-select --install`），在 Mac 上编译、打包；或在 GitHub 上手动运行 `package.yml`，从那次运行的 Artifacts 里下载（只有 Apple 芯片的，Intel 的要自己编译）：
+要 macOS 14 或更新。**还没有在 Mac 上试过。** 装好 Rust 和 Xcode 命令行工具（`xcode-select --install`），在 Mac 上编译、打包；或下载试用版（只有 Apple 芯片的，Intel 的要自己编译）：
 
 ```sh
 cargo build --release -p wishledger
@@ -239,8 +248,10 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 - 崩溃时默认不留核心转储，里面可能有密钥和用户的内容。要查崩溃就用 `WISHLEDGER_CORE_DUMPS=1` 启动，用完删掉转储；沙箱里仍然不留。
 - 推送到 `main` 或开 PR 时，GitHub Actions（`.github/workflows/ci.yml`）在 Linux 和 macOS 上跑同样的检查，通过后构建 release 版（Linux x64、macOS arm64，未签名），在那次运行页面的 Artifacts 里下载，保留 14 天。界面的端到端测试不在里面。`nix.yml` 只在相关文件变动时构建 flake，并在 NixOS 虚拟机里试一遍（`tests/nix/smoke.sh`）。
 - 界面：服务在 `crates/core/src/web/`，前端在它的 `assets/`（原生 ES 模块，没有构建步骤，编译时内嵌）。改了要重新 `cargo build`。`home.js` 首页，`nav.js` 导航，`me.js`“我的”，`appbar.js` 打开应用时顶上的一条，`widgets.js` 应用界面的部件；样子在 `app.css`（颜色、字号等变量）、`shell.css`、`view.css` 和 `effects.css`（特效，可以整个关掉）。
-- 桌面版：检查和测试要在 nix 的 `desktop` 开发环境里（见“试用”），命令加上 `--manifest-path crates/desktop/Cargo.toml --target-dir target`；CI 是 `desktop.yml`（Linux 和 Mac）；打包是 `crates/desktop/packaging/linux.sh` 和 `flake.nix` 的 `desktop`，Mac 是 `crates/desktop/mac/bundle.sh`，由手动触发的 `package.yml` 试一遍。它和 `wishledger` 之间传什么在 `crates/cli/src/desktop.rs`。窗口、任务栏和通知的图标来自 `wishledger-desktop.desktop`，要看就把它和 `icons/icon.png`（改名 `wishledger-desktop.png`）放进 `~/.local/share` 的 `applications/`、`icons/hicolor/256x256/apps/`。
+- 桌面版：检查和测试要在 nix 的 `desktop` 开发环境里（见“试用”），命令加上 `--manifest-path crates/desktop/Cargo.toml --target-dir target`；CI 是 `desktop.yml`（Linux 和 Mac）；打包是 `crates/desktop/packaging/linux.sh` 和 `flake.nix` 的 `desktop`，Mac 是 `crates/desktop/mac/bundle.sh`，由 `package.yml` 试一遍（发试用版时，或手动运行）。它和 `wishledger` 之间传什么在 `crates/cli/src/desktop.rs`。窗口、任务栏和通知的图标来自 `wishledger-desktop.desktop`，要看就把它和 `icons/icon.png`（改名 `wishledger-desktop.png`）放进 `~/.local/share` 的 `applications/`、`icons/hicolor/256x256/apps/`。
 - 安卓版：外壳在 `android/`（Kotlin，不用 Gradle），和核心之间传什么写在 `crates/cli/src/android.rs`，做法见 [docs/android.md](docs/android.md)。先用 NDK（API 33）编译 `cargo build -p wishledger --target aarch64-linux-android`，再用 `android/build.sh arm64-v8a=…` 打安装包，要的工具见脚本开头。平时编译别的部分不需要这些。
+- 试用版：`release.yml` 在 `main` 的 CI 结束后运行，用 `package.yml` 打包；该不该发、说明怎么写、清理哪些旧的都在 `packaging/dev_release.py`。只改了文档的不发。
+- 许可证：各安装包里的 `THIRD-PARTY-LICENSES.txt` 由 `packaging/licenses.py` 在打包时生成；新的依赖许可证不认识或缺原文时会失败，照它说的补。
 - 展示页：`python3 tests/ui/showcase.py`，打开它给的网址，不用编译、不启动常驻进程，就能看每个界面的各种状态（换宽度、深浅色；网址 `#状态编号` 直接指到一个状态），改了前端刷新就行。`--shots 输出目录` 给全部状态截图、拼成一张，并列出脚本错误和横向溢出，约一分钟，要 Docker；再加 `--frames` 就不截图，改量滚动、换页每帧要多久。示意数据在 `tests/ui/showcase/states/`，由 `cargo test` 核对没有过时。
 - 改了许愿的提示词或部件，想知道做出来的界面好不好看：`tests/ui/looks.py`，同样几句愿望用新旧两个程序各做一遍，截图并排放，会花模型的钱。
 - 界面的端到端测试要 Docker 和带 chromium、puppeteer-core 的镜像，不在 `cargo test` 里：`cargo build && python3 tests/ui/run.py [输出目录]`，约 7 分钟（`UI_FAST=1` 跳过等过期，约 2 分钟），说明见脚本开头。`UI_BROWSER=webkit`（或 `firefox`）用别的浏览器走同一遍，`showcase.py --shots` 也认；要先按 `tests/ui/browsers.Containerfile` 开头的命令做一个镜像。改了样式、焦点、滚动或很长的内容，三种都跑一遍。
