@@ -287,6 +287,8 @@ async function fixing() {
 async function typingWhileFetching() {
   await savedAndDrawn();
   await page.evaluate(() => document.activeElement.blur());
+  // 上一次保存引起的那次自动刷新（两秒一次）先过去，不然等到的是它
+  await sleep(2500);
   await page.evaluate(() => {
     const real = window.fetch;
     const open = new Promise((ok) => { window.letGo = ok; });
