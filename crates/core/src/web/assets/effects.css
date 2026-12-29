@@ -8,7 +8,7 @@
 :root:not([data-effects="off"]) body[data-lit] #light { opacity: 1; }
 #light i { position: absolute; width: 90vmax; height: 90vmax; border-radius: 50%; transition: transform 1.4s cubic-bezier(.2, .7, .2, 1), opacity .8s; opacity: var(--glow); background: radial-gradient(closest-side, var(--tint), transparent); }
 :root { --glow: .5; }
-:root[data-effects="strong"] { --glow: 1; }
+:root[data-effects="strong"] { --glow: .85; }
 #light i:nth-child(1) { left: -45vmax; top: -50vmax; --tint: #a9e8d9; }
 #light i:nth-child(2) { right: -50vmax; top: -30vmax; --tint: #bccfff; }
 #light i:nth-child(3) { left: -20vmax; bottom: -62vmax; --tint: #ffe0c8; }
@@ -30,6 +30,12 @@ body.offline #light { opacity: 0 !important; }
 #light.busy i { animation: breathe 5s ease-in-out infinite alternate; }
 @keyframes breathe { to { opacity: calc(var(--glow) * .45); } }
 
+/* 直接写在光上的字深一些：最浓的光、两团叠在一起时也够 4.5:1。改了光的颜色或浓淡要重算 */
+:root:not([data-effects="off"]) body[data-lit] { --muted-plain: var(--muted); --accent-plain: var(--accent); }
+:root:not([data-effects="off"]) body[data-lit] > * {
+  --muted: color-mix(in srgb, var(--muted-plain) 70%, var(--ink)); --accent: color-mix(in srgb, var(--accent-plain) 70%, var(--ink));
+}
+
 /* 玻璃：浮着的底栏、圆按钮；卡片只是稍微透一点，不模糊 */
 :root:not([data-effects="off"]) [data-lit] {
   --glass: color-mix(in srgb, var(--surface) 78%, transparent);
@@ -49,9 +55,10 @@ body.offline #light { opacity: 0 !important; }
   }
   @media (max-width: 760px) {
     :root:not([data-effects="off"]) #nav .nav-main {
-      background: color-mix(in srgb, var(--surface) 72%, transparent); -webkit-backdrop-filter: blur(18px) saturate(170%); backdrop-filter: blur(18px) saturate(170%);
+      background: color-mix(in srgb, var(--surface) 82%, transparent); -webkit-backdrop-filter: blur(18px) saturate(170%); backdrop-filter: blur(18px) saturate(170%);
       box-shadow: var(--shine, 0 0), 0 0 0 .5px var(--edge), 0 12px 32px -8px #00000047;
     }
+    /* 会从按钮、图标上面滑过去：同样要够 4.5:1 */
     :root:not([data-effects="off"]) #nav a:not([aria-current]) { color: color-mix(in srgb, var(--muted) 70%, var(--ink)); }
   }
 }

@@ -6,6 +6,7 @@ import { button, h, fill, toast, u } from "/dom.js";
 import { icon, tile, hue } from "/icons.js";
 import { isPinned, look, pin, save, sorted } from "/look.js";
 import { placeOf } from "/nav.js";
+import { mini } from "/widgets.js";
 import { samples } from "/samples.js";
 import { nextStep, saidOrDid, time } from "/words.js";
 import { carry } from "/wish.js";
@@ -71,7 +72,7 @@ export async function show(root, { shared }) {
       const { cards } = split();
       return cards.length > 0 && h("section", { "aria-labelledby": "usual" },
         heading("usual", split().rest.length > 0 ? "常用" : "应用", split().rest.length === 0 && tools()),
-        h("ul", { class: "app-cards" }, cards.map((a) => h("li", {}, card(a)))));
+        h("ul", { class: "app-cards" }, cards.map((a) => h("li", {}, cardOf(a)))));
     },
 
     all: () => {
@@ -137,8 +138,8 @@ export async function show(root, { shared }) {
     troubled(a) && [h("span", { class: "dot", "aria-hidden": "true" }), h("span", { class: "vh" }, "要你处理：")]);
 
   /**
-   * 不点开就看得到的：`big` 是最要紧的一条，`small` 说明它。
-   * 应用自己还不能提供，先用下次什么时候、最近做了什么。
+   * 不点开就看得到的：`glance` 是应用自己说的最要紧的一条，`small` 是说明。
+   * 应用给了要点就用它；没有就用下次什么时候、最近做了什么。
    */
   function brief(a) {
     const last = data.last.get(a.app);
@@ -148,22 +149,28 @@ export async function show(root, { shared }) {
     if (a.status === "disabled") return { small: "停用了" };
     if (a.failures > 0) return { small: `连续失败 ${a.failures} 次` };
     const did = last && !last.erased && saidOrDid(last);
-    return { did, when: last && time(last.time), next: a.next_run && time(a.next_run), small: did ? "" : short(a.description) };
+    return { glance: a.glance, did, when: last && time(last.time), next: a.next_run && time(a.next_run), small: did ? "" : short(a.description) };
   }
+
+  /** 应用给的要点，只能看。写在它的名称下面；像系统提示的，核心已经去掉。 */
+  const figure = (g) => h("span", { class: "app-card-main glance" }, h("span", { class: "glance-label" }, u(g.label)), h("span", { class: "glance-value" }, u(g.value)),
+    g.todos?.length > 0 && h("span", { class: "glance-todos" }, g.todos.map((t) => h("span", { class: t.done ? "done" : "" }, u(t.text)))),
+    g.mini?.values.length > 1 && mini(g.mini));
 
   function row(a) {
     const b = brief(a);
     return h("a", { class: "row", href: placeOf(a), "data-app": a.app }, marked(a),
       h("span", { class: "row-main" }, h("strong", {}, u(a.name)),
-        h("p", {}, b.next ? ["下次 ", b.next] : b.did ? b.did : b.small ? u(b.small) : "")));
+        h("p", {}, b.next ? ["下次 ", b.next] : b.did ? b.did : b.small ? u(b.small) : "")),
+      b.glance && h("span", { class: "row-value" }, u(b.glance.value)));
   }
 
-  function card(a) {
+  function cardOf(a) {
     const b = brief(a);
     return h("a", { class: `app-card ${hue(a.color)}`, href: placeOf(a), "data-app": a.app },
       h("span", { class: "app-card-head" }, marked(a, "small"), h("strong", {}, u(a.name))),
-      h("span", { class: "app-card-main" }, b.did ? b.did : b.small && h("span", { class: "hint" }, u(b.small))),
-      (b.next || b.when) && h("span", { class: "app-card-foot" }, b.next ? ["下次 ", b.next] : b.when));
+      b.glance ? figure(b.glance) : h("span", { class: "app-card-main" }, b.did ? b.did : b.small && h("span", { class: "hint" }, u(b.small))),
+      !b.glance && (b.next || b.when) && h("span", { class: "app-card-foot" }, b.next ? ["下次 ", b.next] : b.when));
   }
 
   // ---------- 要你处理的 ----------
@@ -260,6 +267,51 @@ export async function show(root, { shared }) {
       text.setSelectionRange(...typing);
     }
   }
+  let stopped = false;
+  let renewing = false;
+  /** 这一次打开首页时没算出来的，不再反复试 */
+  const failed = new Set();
+  /** 要点旧了的，一个个重算；先显示着旧的。 */
+  async function renew() {
+    if (renewing) return;
+    renewing = true;
+    try {
+      for (let a; !stopped && !document.hidden && (a = sorted(data.apps).find((x) => x.glance_stale && !failed.has(x.app)));) {
+        try {
+          const glance = await run("glance", { app: a.app });
+          // 途中可能已经重新读过一遍
+          const same = data.apps.find((x) => x.app === a.app);
+          if (same) Object.assign(same, { glance, glance_stale: false });
+        } catch (e) {
+          failed.add(a.app);
+          if (["offline", "logged-out"].includes(e.code)) return;
+          continue;
+        }
+        const card = root.querySelector(`a.app-card[data-app="${CSS.escape(a.app)}"], a.row[data-app="${CSS.escape(a.app)}"]`);
+        const now = data.apps.find((x) => x.app === a.app);
+        if (!card || !now || arranging) continue;
+        const fresh = card.matches(".app-card") ? cardOf(now) : row(now);
+        const focused = document.activeElement === card;
+        card.replaceWith(fresh);
+        if (focused) fresh.focus({ preventScroll: true });
+      }
+    } finally {
+      renewing = false;
+    }
+  }
+  const visible = () => !document.hidden && renew();
+  document.addEventListener("visibilitychange", visible);
   await draw(true);
-  return { changed: () => draw(), title: "应用" };
+  renew();
+  return {
+    title: "应用",
+    changed: async () => {
+      await draw();
+      renew();
+    },
+    stop: () => {
+      stopped = true;
+      document.removeEventListener("visibilitychange", visible);
+    },
+  };
 }

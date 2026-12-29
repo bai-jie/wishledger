@@ -4,6 +4,7 @@ use std::{fmt::Write, io::IsTerminal};
 
 use wishledger_core::{
     Command, Response,
+    agent::AGENT,
     approver::Choice,
     contract::{Contract, ContractField},
     manifest::PermissionItem,
@@ -46,6 +47,14 @@ fn quoted(s: &str) -> String {
     }
 }
 
+/// 看约定的命令里写明是哪个应用：问模型时记不记内容，每个应用可以不同。
+pub fn of_app(app: &str) -> String {
+    match plain(app) && app != AGENT {
+        true => format!(" --app {app}"),
+        false => String::new(),
+    }
+}
+
 /// 要直接执行的命令；用户没有同意就返回 None。
 pub fn set(
     c: &Client,
@@ -69,7 +78,8 @@ pub fn set(
                 entry = entry.or(r.items.into_iter().find(|e| e.of == of));
             }
             Ok(_) => return Err(UNEXPECTED.into()),
-            Err(e) if !active => return Err(e),
+            // 应用已经卸载，还留着开关：可以去掉，由核心核对
+            Err(e) if !active && to != Choice::Allow => return Err(e),
             Err(_) => {}
         }
     }
@@ -104,6 +114,9 @@ pub fn set(
         name(&e),
         e.choice.title()
     );
+    if let Some(s) = &e.other_scope {
+        let _ = write!(text, "\n{OTHER}{}，也一起放开。", esc(s));
+    }
     if !e.opens.is_empty() {
         text += "\n注意，放回以后可能会：";
         for o in &e.opens {
@@ -117,6 +130,8 @@ pub fn set(
     }
     Ok(terminal::ask_yes(&text, "放回“允许”吗？").then_some(command))
 }
+
+const OTHER: &str = "正在用的和待启用的版本里，这一条管的地方不一样，另一处是：";
 
 fn name(e: &PermissionEntry) -> String {
     let scope = match &e.scope {
@@ -148,11 +163,17 @@ pub fn entries(app: &str, all: &[PermissionEntry]) -> String {
                     true => String::new(),
                     false => format!("（还有 {}）", esc(&more.join("、"))),
                 };
-                let first = esc(first);
-                let _ = writeln!(out, "      约定：wishledger contracts show {first}{more}");
+                let (first, of) = (esc(first), of_app(app));
+                let _ = writeln!(
+                    out,
+                    "      约定：wishledger contracts show {first}{of}{more}"
+                );
             }
         }
         before = &e.of.permission;
+        if let Some(s) = &e.other_scope {
+            let _ = writeln!(out, "      {OTHER}{}", esc(s));
+        }
         for s in &e.stricter {
             let _ = writeln!(out, "      {}", esc(&s.text));
         }

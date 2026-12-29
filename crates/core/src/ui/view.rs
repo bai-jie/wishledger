@@ -1541,7 +1541,7 @@ mod tests {
             ),
             (
                 json!({"type": "stat", "label": "a", "value": "b", "icon": "🍜"}),
-                "icon",
+                "wallet",
             ),
             (
                 json!({"type": "card", "collapsed": true, "children": []}),
