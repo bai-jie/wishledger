@@ -37,7 +37,7 @@ if [ -n "${WISHLEDGER_BUILD:-}" ]; then
 fi
 code=$((time - 1767225600))
 
-keys=build/test.jks
+keys=build/test.p12
 b=build/work
 rm -rf $b && mkdir -p $b/{java,classes,dex,apk/lib,apk/assets}
 "$tools/aapt2" compile --dir res -o $b/res.zip

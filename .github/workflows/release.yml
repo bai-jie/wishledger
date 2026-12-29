@@ -68,7 +68,7 @@ jobs:
           path: dist
       - run: |
           if [ -z "$KEYSTORE" ]; then echo "没有固定的签名，留着测试签名"; exit 0; fi
-          key=$RUNNER_TEMP/release.jks
+          key=$RUNNER_TEMP/release.p12
           trap 'rm -f "$key"' EXIT
           (umask 077 && base64 -d <<< "$KEYSTORE" > "$key")
           unset KEYSTORE
