@@ -10,7 +10,7 @@ const VIEW: &str =
     "export async function view(): Promise<View> { return { type: 'text', text: '你好' }; }
     export async function act() {}";
 
-fn looks(e: &Env, app: &str) -> CommandResult<AppView> {
+pub fn looks(e: &Env, app: &str) -> CommandResult<AppView> {
     let c = Command::AppView {
         app: app.into(),
         preview: true,

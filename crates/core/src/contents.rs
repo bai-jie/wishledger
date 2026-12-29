@@ -1254,7 +1254,7 @@ pub(crate) const LLM_USED: &[&str] = &[
 /// 问过谁、怎么答的；理由是内容。
 const ASKED: &[&str] = &["/asked/*/capability", "/asked/*/answer", "/asked/*/model"];
 
-/// 用户命令里可以留下的：说的是谁、开还是关。只留数字和是否，应用要是合格的名字。
+/// 用户命令里可以留下的：说的是谁、开还是关。只留数字、是否和权限选的那一档，应用要是合格的名字。
 const COMMAND_FIELDS: &[&str] = &[
     "/version",
     "/plan",
@@ -1263,6 +1263,8 @@ const COMMAND_FIELDS: &[&str] = &[
     "/id",
     "/wish",
     "/allow",
+    "/whole_run",
+    "/choice",
     "/on",
     "/days",
     "/max_mb",
@@ -1356,7 +1358,7 @@ fn kept(kind: &str, b: &Value, capability: &str) -> Value {
         "command" => {
             let numbers = only(b, COMMAND_FIELDS);
             for (k, x) in numbers.as_object().into_iter().flatten() {
-                if !x.is_string() {
+                if !x.is_string() || k == "choice" {
                     v[k] = x.clone();
                 }
             }

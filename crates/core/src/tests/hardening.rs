@@ -472,7 +472,10 @@ fn manifests_cannot_forge_text() {
 }
 
 fn risks(e: &Env, app: &str) -> String {
-    let Response::Permissions(r) = e.run(Command::Permissions { app: app.into() }) else {
+    let Response::Permissions(r) = e.run(Command::Permissions {
+        app: app.into(),
+        active: false,
+    }) else {
         panic!()
     };
     r.risks.join("\n")

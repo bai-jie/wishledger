@@ -14,6 +14,7 @@ const runLink = (id) => `#/timeline?run=${id}`;
 function place(go, app) {
   if (!go) return null;
   if (go.run) return h("a", { href: runLink(go.run) }, "看那次运行");
+  if (go.permissions) return h("a", { href: `#/app/${encodeURIComponent(go.permissions)}` }, "打开它的权限");
   const [href, text] = {
     settings: [`#/app/${encodeURIComponent(app)}`, "去它的设置"],
     models: ["#/resources", "去看模型"],

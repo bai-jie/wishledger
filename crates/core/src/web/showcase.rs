@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use super::CHARACTERS;
+use super::{CHARACTERS, NAMES};
 use crate::{
     capability,
     command::{CommandErrorCode, Response},
@@ -23,7 +23,8 @@ fn result_of(command: &str) -> Option<&'static str> {
         "apps" => "apps",
         "confirm_permissions" | "set_settings" | "enable" | "disable" | "rollback" => "app",
         "install_sample" => "installed",
-        "permissions" => "permissions",
+        "permissions" | "set_permission" => "permissions",
+        "contract" => "contract",
         "settings" => "settings",
         "versions" => "versions",
         "folders" => "folders",
@@ -272,15 +273,20 @@ fn showcase_data_matches_the_types() {
 
 /// 展示页没有常驻进程可问，用的是一份副本。
 #[test]
-fn showcase_characters_are_current() {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui/showcase/characters.js");
-    if std::env::var_os("UPDATE_GENERATED").is_some() {
-        std::fs::write(&path, &*CHARACTERS).unwrap();
+fn showcase_copies_are_current() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui/showcase");
+    for (name, now) in [
+        ("characters.js", &*CHARACTERS),
+        ("capabilities.js", &*NAMES),
+    ] {
+        let path = dir.join(name);
+        if std::env::var_os("UPDATE_GENERATED").is_some() {
+            std::fs::write(&path, now).unwrap();
+        }
+        assert!(
+            std::fs::read_to_string(&path).unwrap_or_default() == *now,
+            "{} 过期了，运行 UPDATE_GENERATED=1 cargo test -p wishledger-core showcase",
+            path.display()
+        );
     }
-    assert!(
-        std::fs::read_to_string(&path).unwrap_or_default() == *CHARACTERS,
-        "{} 过期了，运行 UPDATE_GENERATED=1 cargo test -p wishledger-core showcase",
-        path.display()
-    );
 }

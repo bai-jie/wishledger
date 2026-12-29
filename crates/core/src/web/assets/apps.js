@@ -8,8 +8,9 @@ import { recordInput } from "/contents.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
 import { leaving, missing } from "/uninstall.js";
 import { ARM_MS } from "/approvals.js";
+import { abilities } from "/permissions.js";
 import { still } from "/view.js";
-import { appStatus, appTitle, nextStep, permission, status, tag, time } from "/words.js";
+import { appStatus, appTitle, nextStep, status, tag, time } from "/words.js";
 
 export const explain = (app) => `#/explain/${encodeURIComponent(app)}`;
 const link = (app) => `#/app/${encodeURIComponent(app)}`;
@@ -97,11 +98,12 @@ export async function one(root, { id }) {
     const busy = () => root.querySelector("button:disabled:not([data-arming]), form[data-changed]");
     if (force !== true && busy()) return;
     const data = info.active && await run("app_data", { app: id });
-    const now = JSON.stringify([info, data]);
+    const review = await run("permissions", { app: id });
+    // 正等用户同意时不换掉他在看的；变了，同意时会说
+    const now = JSON.stringify([info, data, info.pending ? null : review]);
     if (force !== true && (now === seen || busy())) return;
     seen = now;
-    const [review, settings, versions, secrets, models] = [
-      await run("permissions", { app: id }),
+    const [settings, versions, secrets, models] = [
       await run("settings", { app: id }),
       await run("versions", { app: id }),
       await run("secrets"),
@@ -135,7 +137,7 @@ export async function one(root, { id }) {
       info.next_step !== "add_model" && llmUses(info, models),
       info.pending ? (review.one_step ? together(info, review, settings, look, asks(info, models).length > 0, redraw)
         : steps(info, review, settings, redraw))
-        : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review), settingsForm(info, settings, redraw, false, review.one_step)],
+        : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review, info, redraw), settingsForm(info, settings, redraw, false, review.one_step)],
       versionList(info, versions, redraw),
       info.pending && h("p", {}, "看不懂代码？", h("a", { href: explain(id) }, "让模型用大白话解释它")),
       source(info),
@@ -215,7 +217,7 @@ function steps(info, review, settings, redraw) {
   const body = {
     fill_settings: () => fillSettings(info, review, settings, redraw),
     confirm_permissions: () => [
-      abilities(review),
+      abilities(review, info, redraw),
       h("div", { class: "buttons" }, action("同意这些权限", async () => {
         await run("confirm_permissions", { app: info.app, digest: review.digest });
         await redraw();
@@ -229,11 +231,11 @@ function steps(info, review, settings, redraw) {
       p?.error && at === "preview" && plan(p, info, redraw),
       h("div", { class: "buttons" }, action(p ? "重新预演" : "开始预演",
         () => preview(info.app, redraw), { class: "primary" }, waiting())),
-      h("details", { open: !!p?.error && settings.length > 0 }, h("summary", {}, "权限和设置"), abilities(review), settingsForm(info, settings, redraw)),
+      h("details", { open: !!p?.error && settings.length > 0 }, h("summary", {}, "权限和设置"), abilities(review, info, redraw), settingsForm(info, settings, redraw)),
     ],
     confirm_plan: () => [
       plan(p, info, redraw),
-      h("details", {}, h("summary", {}, "权限和设置"), abilities(review), settingsForm(info, settings, redraw)),
+      h("details", {}, h("summary", {}, "权限和设置"), abilities(review, info, redraw), settingsForm(info, settings, redraw)),
     ],
   }[now];
   return pending(info, names, now, body(), broken, redraw);
@@ -275,11 +277,11 @@ function together(info, review, settings, look, needsModel, redraw) {
     add_model: () => [
       h("p", {}, "它要用模型，但还没有模型可用。添加好后回到这里，看过权限和界面再启用。"),
       h("div", { class: "buttons" }, h("a", { class: "button primary", href: "#/resources" }, "添加模型")),
-      abilities(review),
+      abilities(review, info, redraw),
     ],
     agree_and_enable: () => [
       outdated.has(app) && h("div", { class: "risk", role: "alert" }, u(outdated.get(app))),
-      abilities(review),
+      abilities(review, info, redraw),
       same && h("p", {}, "权限和正在用的版本一样。"),
       picture,
       can ? h("div", { class: "buttons" }, armed(action(same ? "启用" : "同意并启用", enable, { class: "primary" }, waiting())))
@@ -322,7 +324,7 @@ function pending(info, names, now, body, broken, redraw) {
       ok: "放弃", danger: !info.active,
     });
     if (!yes) return;
-    plans.delete(info.app);
+    forget(info.app);
     if (!info.active) return thenGo(() => run("discard_pending", seen), () => "#/apps");
     await run("discard_pending", seen);
     await redraw();
@@ -337,21 +339,6 @@ function pending(info, names, now, body, broken, redraw) {
     body,
     h("p", { class: "discard" }, !broken && ["不是你想要的？", h("a", { href: `#/wish?app=${encodeURIComponent(info.app)}` }, "让模型接着改"), "，或 "],
       action("放弃这个版本", discard, { class: "link" })));
-}
-
-function abilities(r) {
-  const part = (title, items, empty) => (items.length > 0 || empty) && [
-    h("h3", {}, title), items.length ? ul(items, "plain dots") : h("p", {}, empty)];
-  return h("section", { class: "abilities" },
-    h("h2", {}, "它能做什么"),
-    r.risks.length > 0 && h("div", { class: "risk", role: "note" },
-      h("strong", {}, "注意"), ul(r.risks.map((x) => u(x)))),
-    r.changes.length > 0 && h("div", { class: "changes" },
-      h("strong", {}, "和正在用的版本相比"), ul(r.changes.map(permission))),
-    part("允许它做的", r.permissions.map(permission), "没有申请任何权限。"),
-    part("什么时候运行", r.triggers.map((x) => u(x)), "自己不会运行。"),
-    part("供其他应用请求的", r.provides.map((x) => u(x))),
-    h("p", { class: "hint" }, "超出这些的请求都会被拒绝，并记在时间线里。"));
 }
 
 function settingsForm(info, settings, redraw, required = false, oneStep) {

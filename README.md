@@ -135,6 +135,8 @@ wl apps --uninstalled                    # 卸载过的
 让某类操作先问你或问模型：
 
 ```sh
+wl permissions tidy-downloads --set fs.move:@folder ask   # 收紧它的一条权限：每次问我；deny 不允许，allow 放回
+wl contracts show fs.move                                 # 看约定：交出去什么、拿回来什么、哪些不记账
 wl rules add ask-user --capability fs.move
 wl rules add ask-model --capability notify --note "只允许和工作有关的"   # 请求内容会发到云端
 wl approvals                     # 等你批准的请求

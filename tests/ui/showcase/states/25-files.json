@@ -9,7 +9,7 @@
     "setting.notes": { "$like": "setting", "key": "folder", "spec": { "title": "笔记在哪个文件夹", "description": "含子文件夹；只读，不会改动", "type": "folder", "required": true } },
     "review.notes": {
       "$like": "review", "app": "notes-digest", "name": "笔记总结",
-      "permissions": ["fs.list（列出目录里的文件）：~/笔记（即 /home/me/笔记）", "fs.read（读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到）：~/笔记（即 /home/me/笔记）", "llm.ask（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：总结笔记内容", "notify（给用户发通知）", "state（读写本应用自己的数据）"],
+      "permissions": ["fs.list（列出目录里的文件）：~/笔记（即 /home/me/笔记）", "fs.read（读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到）：~/笔记（即 /home/me/笔记）", "llm.ask（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：总结笔记内容", "notify（给用户发通知）", "state（读写本应用自己的数据）"], "items": [{"$like": "perm.fs.list", "of": {"permission": "fs.list", "item": "~/笔记"}, "key": "fs.list:~/笔记", "scope": "~/笔记（即 /home/me/笔记）"}, {"$like": "perm.fs.read", "of": {"permission": "fs.read", "item": "~/笔记"}, "key": "fs.read:~/笔记", "scope": "~/笔记（即 /home/me/笔记）"}, {"$like": "perm.llm.ask", "of": {"permission": "llm.ask", "item": "digest"}, "key": "llm.ask:digest", "scope": "总结笔记内容"}, {"$like": "perm.notify"}, {"$like": "perm.state"}],
       "triggers": ["每隔 7 天（错过了补一次）"], "risks": ["读到的文件内容会发给你选的模型服务；选本机的模型才不离开这台电脑"]
     },
     "folders.home": { "folder": "~", "parent": "/home", "folders": ["Documents", "Downloads", "笔记"], "more": false },
@@ -42,7 +42,7 @@
       "permissions": { "$like": "review.notes", "needs_confirmation": true } } },
     { "id": "files-passed-on", "title": "内容可能经过它送出去", "page": "#/app/daily-report", "answers": {
       "apps": [{ "$like": "app.notes.new", "app": "daily-report", "name": "日报", "description": "把笔记和天气拼成日报", "pending": { "version": 1, "settings": {} }, "next_step": "confirm_permissions", "asks_models": false }],
-      "permissions": { "$like": "review", "app": "daily-report", "name": "日报", "permissions": ["notes.get（请求其他应用实现的能力）", "post.send（请求其他应用实现的能力）"], "needs_confirmation": true,
+      "permissions": { "$like": "review", "app": "daily-report", "name": "日报", "permissions": ["notes.get（请求其他应用实现的能力）", "post.send（请求其他应用实现的能力）"], "items": [{"$like": "perm.other", "of": {"permission": "notes.get"}, "key": "notes.get", "title": "notes.get"}, {"$like": "perm.other", "of": {"permission": "post.send"}, "key": "post.send", "title": "post.send"}], "needs_confirmation": true,
         "risks": ["它的数据可能经这些应用发到网上：发到网站（post-it）", "别的应用读到的文件内容可能经过它发到网上：笔记总结（notes-digest） 读到的，交给 发到网站（post-it）"] },
       "settings": [] } },
     { "id": "files-moved", "title": "启用前文件夹换了位置", "page": "#/app/notes-digest", "answers": {

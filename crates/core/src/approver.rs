@@ -3,8 +3,12 @@
 //! 这里只查规则，不等待。结果是“询问”时由 asking.rs 请求指定的能力，再得出决定；
 //! 它在请求方自己的线程里等，不持有任何锁，等待的时间不计入运行时限。
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
+use rusqlite::Transaction;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,8 +16,12 @@ use serde_json::Value;
 use crate::{
     builtin::fs::{chosen_place, moved_to, resolve_scope},
     capability::{self, ScopeKind},
+    failure::ASKER,
     ledger::{DbResult, Store},
-    manifest::{Permissions, SECRET, Scope, expand_home, valid_domain, valid_folder},
+    manifest::{
+        ItemNow, PermissionItem, Permissions, SECRET, Scope, ScopeItem, expand_home, valid_domain,
+        valid_folder,
+    },
     types::{Preview, Resource},
 };
 
@@ -60,6 +68,54 @@ pub struct Rule {
     pub id: i64,
     #[serde(flatten)]
     pub spec: RuleSpec,
+    /// 是权限开关：收紧 `app` 的哪一条权限。管到哪里每次按清单和设置现算，不写在规则里。
+    /// 只能在权限那里改，不能当规则添加、删除
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<PermissionItem>,
+}
+
+/// 一条权限选了什么（权限开关）。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Choice {
+    #[default]
+    Allow,
+    /// 每次问我
+    Ask,
+    Deny,
+}
+
+impl Choice {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Allow => "允许",
+            Self::Ask => "每次问我",
+            Self::Deny => "不允许",
+        }
+    }
+
+    pub(crate) fn outcome(self) -> Outcome {
+        match self {
+            Self::Allow => Outcome::Allow,
+            Self::Ask => Outcome::Ask {
+                capability: ASK_USER.into(),
+            },
+            Self::Deny => Outcome::Deny,
+        }
+    }
+}
+
+impl Rule {
+    /// 权限开关选的是什么。
+    pub fn choice(&self) -> Choice {
+        match self.spec.outcome {
+            Outcome::Allow => Choice::Allow,
+            Outcome::Ask { .. } => Choice::Ask,
+            Outcome::Deny => Choice::Deny,
+        }
+    }
 }
 
 impl RuleSpec {
@@ -135,6 +191,20 @@ pub struct DecideRequest {
     /// 由 agent 发出时：工作目录
     #[serde(default)]
     pub workdir: Option<PathBuf>,
+    /// 清单里的每一条权限现在管到哪里，权限开关按它算
+    #[serde(default)]
+    pub items: Vec<ItemNow>,
+    /// 由哪些应用一层层请求出来的，和它们请求的能力。那边收紧了，这里也不能做
+    #[serde(default)]
+    pub askers: Vec<AskedBy>,
+}
+
+/// 一个应用请求了别的应用的一种能力。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AskedBy {
+    pub app_id: String,
+    pub app_version: u32,
+    pub capability: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -146,6 +216,8 @@ pub enum BasisKind {
     NotNeeded,
     /// 用户的规则
     Rule,
+    /// 用户在权限那里选的“每次问我”或“不允许”
+    Switch,
     /// 用户直接下的命令（撤销）
     UserCommand,
     /// 没有规则匹配时的默认规则
@@ -207,13 +279,17 @@ pub struct Asked {
 /// 查规则的结果。
 pub enum Verdict {
     Final(Decision),
-    Ask {
-        /// 先问谁
-        capability: String,
-        basis: Basis,
-        /// 规则里用户写的说明
-        note: String,
-    },
+    Ask(ToAsk),
+}
+
+pub struct ToAsk {
+    /// 先问谁
+    pub capability: String,
+    pub basis: Basis,
+    /// 规则里用户写的说明
+    pub note: String,
+    /// 要求询问的全部规则
+    pub rules: BTreeSet<i64>,
 }
 
 /// 决定。
@@ -264,24 +340,44 @@ pub fn domain_matches(scope: &str, domain: &str) -> bool {
 }
 
 pub fn list_rules(store: &Store) -> DbResult<Vec<Rule>> {
-    store.tx(|tx| {
-        tx.prepare_cached("SELECT id, body FROM rules ORDER BY id")?
-            .query_map([], |r| {
-                let body: String = r.get(1)?;
-                let spec = serde_json::from_str(&body).map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        1,
-                        rusqlite::types::Type::Text,
-                        Box::new(e),
-                    )
-                })?;
-                Ok(Rule {
-                    id: r.get(0)?,
-                    spec,
-                })
-            })?
-            .collect()
-    })
+    store.tx(rules_in)
+}
+
+pub(crate) fn rules_in(tx: &Transaction) -> DbResult<Vec<Rule>> {
+    let read = |id: i64, body: &str| -> serde_json::Result<Rule> {
+        let mut spec: Value = serde_json::from_str(body)?;
+        let switch = spec.as_object_mut().and_then(|o| o.remove("switch"));
+        Ok(Rule {
+            id,
+            spec: serde_json::from_value(spec)?,
+            switch: switch.map(serde_json::from_value).transpose()?,
+        })
+    };
+    tx.prepare_cached("SELECT id, body FROM rules ORDER BY id")?
+        .query_map([], |r| {
+            let body: String = r.get(1)?;
+            read(r.get(0)?, &body).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    1,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })
+        })?
+        .collect()
+}
+
+pub(crate) fn add_rule(
+    tx: &Transaction,
+    spec: &RuleSpec,
+    switch: Option<&PermissionItem>,
+) -> DbResult<i64> {
+    let mut body = capability::to_value(spec);
+    if let Some(s) = switch {
+        body["switch"] = capability::to_value(s);
+    }
+    tx.execute("INSERT INTO rules(body) VALUES(?1)", [body.to_string()])?;
+    Ok(tx.last_insert_rowid())
 }
 
 /// 选定的文件夹换了位置：以前同意的不是现在这里。
@@ -347,10 +443,7 @@ impl Approver<'_> {
         if *scope == Scope::On && matches!(kind, ScopeKind::Switch | ScopeKind::OwnData) {
             return allow(format!("清单的 {key} 权限"));
         }
-        let chosen = match q.permissions.get(capability::FILE_CONTENT) {
-            Some(Scope::Folders(f)) => f.as_slice(),
-            _ => &[],
-        };
+        let chosen = self.chosen(q);
         let moved = |p: &str| match scope {
             Scope::Folders(f) => (f.iter().filter(|f| chosen.contains(f))).find_map(|f| {
                 let now = moved_to(f, self.home).filter(|now| Path::new(p).starts_with(now))?;
@@ -367,6 +460,87 @@ impl Approver<'_> {
             None if resources.is_empty() => deny("不清楚涉及什么资源".into()),
             None => allow(format!("清单的 {key} 权限")),
         }
+    }
+
+    /// 选定的文件夹：只认选的时候的实际位置。
+    fn chosen<'q>(&self, q: &'q DecideRequest) -> &'q [String] {
+        match q.permissions.get(capability::FILE_CONTENT) {
+            Some(Scope::Folders(f)) => f,
+            _ => &[],
+        }
+    }
+
+    /// 请求碰到了清单里的这一条权限。有一处碰到就算，如移动的一头。
+    fn touches(&self, i: &ItemNow, q: &DecideRequest) -> bool {
+        let secret = i.of.permission == SECRET;
+        if !secret && i.of.permission != capability::permission_of(&q.capability) {
+            return false;
+        }
+        match (&i.scope, &i.of.item) {
+            (None, _) => false,
+            // 问模型的一个用途
+            (Some(Scope::On), Some(ScopeItem::Literal(what))) => q.args["use"] == what.as_str(),
+            (Some(Scope::On), _) => true,
+            // 选定的文件夹换了位置时，原来的和现在的都算
+            (Some(s), _) => (q.preview.resources.iter())
+                .any(|r| self.in_scope(s, self.chosen(q), r) || self.in_scope(s, &[], r)),
+        }
+    }
+
+    /// 请求碰到的全部权限。
+    pub(crate) fn touched<'q>(&self, q: &'q DecideRequest) -> Vec<&'q ItemNow> {
+        q.items.iter().filter(|i| self.touches(i, q)).collect()
+    }
+
+    /// 这条规则管不管这个请求；是权限开关的话，也给出它现在的范围。
+    fn matches<'q>(&self, r: &Rule, q: &'q DecideRequest) -> Option<Option<&'q ItemNow>> {
+        let Some(of) = &r.switch else {
+            return self.rule_matches(&r.spec, q).then_some(None);
+        };
+        if r.spec.app.as_ref() != Some(&q.app_id) {
+            return None;
+        }
+        let i = q.items.iter().find(|i| i.of == *of)?;
+        self.touches(i, q).then_some(Some(i))
+    }
+
+    /// 请求出这次运行的应用，现在是不是已经不能请求那种能力了。
+    fn asker_denied(&self, rules: &[Rule], a: &AskedBy) -> Option<Basis> {
+        let of = PermissionItem {
+            permission: a.capability.clone(),
+            item: None,
+        };
+        rules.iter().find_map(|r| {
+            let s = &r.spec;
+            let app = s.app.as_ref();
+            if s.outcome != Outcome::Deny || app.is_some_and(|x| *x != a.app_id) {
+                return None;
+            }
+            let id = &a.app_id;
+            let (kind, text) = match &r.switch {
+                Some(x) if *x == of => {
+                    let c = &a.capability;
+                    let text = format!("你把{ASKER}{id} 的“{c}”设成了“不允许”");
+                    (BasisKind::Switch, text)
+                }
+                None if s.folders.is_empty()
+                    && s.domains.is_empty()
+                    && s.commands.is_empty()
+                    && capability_matches(s, &a.capability) =>
+                {
+                    let text = format!("规则 {} {}", r.id, s.note);
+                    let text = format!("{}（管的是{ASKER}{id}）", text.trim_end());
+                    (BasisKind::Rule, text)
+                }
+                _ => return None,
+            };
+            Some(Basis {
+                kind,
+                rule_id: Some(r.id),
+                text,
+                detail: None,
+            })
+        })
     }
 
     fn rule_matches(&self, r: &RuleSpec, q: &DecideRequest) -> bool {
@@ -403,26 +577,48 @@ impl Approver<'_> {
         if !base.allowed {
             return Ok(Verdict::Final(base));
         }
-        let basis = |rule: &Rule| Basis {
-            kind: BasisKind::Rule,
-            rule_id: Some(rule.id),
-            text: format!("规则 {} {}", rule.id, rule.spec.note)
-                .trim_end()
-                .into(),
-            detail: None,
+        let basis = |rule: &Rule, switch: Option<&ItemNow>| match switch {
+            Some(i) => Basis {
+                kind: BasisKind::Switch,
+                rule_id: Some(rule.id),
+                text: format!(
+                    "你把它的“{}”设成了“{}”",
+                    capability::permission_title(&i.of.permission),
+                    rule.choice().title()
+                ),
+                detail: i.shown.clone(),
+            },
+            None => Basis {
+                kind: BasisKind::Rule,
+                rule_id: Some(rule.id),
+                text: format!("规则 {} {}", rule.id, rule.spec.note)
+                    .trim_end()
+                    .into(),
+                detail: None,
+            },
         };
-        let mut ask: Option<Verdict> = None;
+        let rules = list_rules(self.store)?;
+        if let Some(basis) = (q.askers.iter()).find_map(|a| self.asker_denied(&rules, a)) {
+            return Ok(Verdict::Final(Decision {
+                allowed: false,
+                basis,
+                asked: vec![],
+            }));
+        }
+        let mut ask: Option<ToAsk> = None;
+        let mut asking = BTreeSet::new();
         let mut allow = None;
         let command = q.workdir.as_deref().filter(|_| q.capability == "cmd.run");
-        for rule in list_rules(self.store)? {
-            if !self.rule_matches(&rule.spec, q) {
+        for rule in rules {
+            let matched = self.matches(&rule, q);
+            if matched.is_none() {
                 // 管文件的规则，对能碰到那些文件的命令也有效
-                let reach = command.and_then(|w| self.reach(&rule.spec, &q.app_id, w));
+                let reach = command.and_then(|w| self.reach(&rule, &q.app_id, w));
                 match (&rule.spec.outcome, reach) {
                     // 工作目录里面的位置在沙箱里藏起来，不许写的在写回时去掉；
                     // 整个工作目录都不许读，就没法执行了
                     (Outcome::Deny, Some(r)) if r.read && r.all => {
-                        let mut b = basis(&rule);
+                        let mut b = basis(&rule, None);
                         b.text += "（不许读工作目录；命令绕不开它，所以不能执行）";
                         return Ok(Verdict::Final(Decision {
                             allowed: false,
@@ -438,38 +634,35 @@ impl Approver<'_> {
                 Outcome::Deny => {
                     return Ok(Verdict::Final(Decision {
                         allowed: false,
-                        basis: basis(&rule),
+                        basis: basis(&rule, matched.flatten()),
                         asked: vec![],
                     }));
                 }
                 Outcome::Ask { capability } => {
-                    let stricter = match &ask {
-                        None => true,
-                        Some(Verdict::Ask { capability: c, .. }) => {
-                            c != ASK_USER && capability == ASK_USER
-                        }
-                        _ => false,
-                    };
+                    asking.insert(rule.id);
+                    let stricter = (ask.as_ref())
+                        .is_none_or(|a| a.capability != ASK_USER && capability == ASK_USER);
                     if stricter {
-                        let mut b = basis(&rule);
-                        if command.is_some() && !self.rule_matches(&rule.spec, q) {
+                        let mut b = basis(&rule, matched.flatten());
+                        if matched.is_none() {
                             b.text += "（管的是文件，这条命令可能会碰到）";
                         }
-                        ask = Some(Verdict::Ask {
+                        ask = Some(ToAsk {
                             capability: capability.clone(),
                             basis: b,
                             note: rule.spec.note.clone(),
+                            rules: BTreeSet::new(),
                         });
                     }
                 }
                 Outcome::Allow => {
-                    allow.get_or_insert(basis(&rule));
+                    allow.get_or_insert(basis(&rule, None));
                 }
             }
         }
         Ok(match (ask, allow) {
-            (Some(a), _) => a,
-            (None, None) if q.ask_by_default => Verdict::Ask {
+            (Some(a), _) => Verdict::Ask(ToAsk { rules: asking, ..a }),
+            (None, None) if q.ask_by_default => Verdict::Ask(ToAsk {
                 capability: ASK_USER.into(),
                 basis: Basis {
                     kind: BasisKind::Default,
@@ -478,7 +671,8 @@ impl Approver<'_> {
                     detail: None,
                 },
                 note: String::new(),
-            },
+                rules: asking,
+            }),
             (None, Some(basis)) if q.ask_by_default => Verdict::Final(Decision {
                 allowed: true,
                 basis,
@@ -498,7 +692,12 @@ impl Approver<'_> {
 
     /// 文件规则（`fs.*`）和一个工作目录的关系。命令启动后读写文件不再经过 broker，
     /// 所以这些规则要在命令之前、写回时另外执行。
-    fn reach(&self, r: &RuleSpec, app: &str, workdir: &Path) -> Option<Reach> {
+    fn reach(&self, rule: &Rule, app: &str, workdir: &Path) -> Option<Reach> {
+        // 权限开关只管应用，agent 没有
+        if rule.switch.is_some() {
+            return None;
+        }
+        let r = &rule.spec;
         let any = |list: &[&str]| list.iter().any(|c| capability_matches(r, c));
         let (read, write) = (any(READS), any(WRITES));
         // 只写了域名、限定了具体命令的规则和文件无关。管 cmd.run 的规则如果写了子目录，
@@ -531,7 +730,7 @@ impl Approver<'_> {
             rules
                 .iter()
                 .filter(|r| r.spec.outcome == Outcome::Deny)
-                .filter_map(|r| Some((r.id, self.reach(&r.spec, app, workdir)?)))
+                .filter_map(|r| Some((r.id, self.reach(r, app, workdir)?)))
                 .collect(),
         ))
     }

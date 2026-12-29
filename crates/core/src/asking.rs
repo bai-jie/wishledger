@@ -4,8 +4,11 @@
 //! 所以系统中途退出后能把没有答复的请求作废（见 runs.rs 的 `recover`）。
 
 use std::{
-    collections::BTreeMap,
-    sync::{Condvar, Mutex},
+    collections::{BTreeMap, BTreeSet},
+    sync::{
+        Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -16,14 +19,18 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     approver::{
-        ASK_LLM, ASK_USER, Answer, Approver, Asked, Basis, DecideRequest, Decision, Verdict,
+        ASK_LLM, ASK_USER, Answer, Approver, Asked, AskedBy, Basis, DecideRequest, Decision, ToAsk,
+        Verdict,
     },
+    broker::Asker,
     builtin::cmd::DEFAULT_SECONDS,
-    capability::{CmdRunArgs, parse},
+    capability::{self, CmdRunArgs, parse},
     command::{CommandError, CommandErrorCode, CommandResult},
     core::Core,
+    failure::CLOSED,
     ledger::{NewRecord, RecordType},
     llm::{self, LlmConfig, LlmUse},
+    manifest::{ItemNow, PermissionItem},
     models::Chosen,
     text::{clip, exact},
     types::{RequestError, RequestResult, Resource},
@@ -56,6 +63,9 @@ pub struct PendingApproval {
     pub task: Option<String>,
     /// 问过的模型的答复，是解读不是事实
     pub asked: Vec<Asked>,
+    /// 批准时可以说“这次运行里，这一条都允许”：这一条是什么。agent 没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whole_run: Option<String>,
     /// 毫秒时间戳
     pub since: i64,
     /// 到时没有答复就拒绝（毫秒时间戳）
@@ -106,13 +116,68 @@ fn command_view(q: &DecideRequest) -> Option<CommandView> {
 
 #[derive(Default)]
 struct State {
-    pending: BTreeMap<i64, (PendingApproval, Option<Asked>)>,
+    /// 答复，和是不是“这次运行里，这一条都允许”
+    pending: BTreeMap<i64, (PendingApproval, Option<(Asked, bool)>)>,
+}
+
+/// 一次运行里问用户的情况。它请求别的应用引起的运行也共用这一份。
+#[derive(Default)]
+pub struct AskedInRun {
+    /// 有一次没有等到答复：多半不在，后面的不再各等几分钟
+    missed: AtomicBool,
+    allowed: Mutex<Vec<Allowed>>,
+}
+
+/// 用户说过这次运行里都允许的一条。
+struct Allowed {
+    app: String,
+    askers: Vec<AskedBy>,
+    capability: String,
+    items: Vec<PermissionItem>,
+    /// 当时要求询问的规则；又多了一条要问的，就还要问
+    rules: BTreeSet<i64>,
+}
+
+impl AskedInRun {
+    fn allow(&self, q: &DecideRequest, touched: &[&ItemNow], rules: &BTreeSet<i64>) {
+        self.allowed.lock().unwrap().push(Allowed {
+            app: q.app_id.clone(),
+            askers: q.askers.clone(),
+            capability: q.capability.clone(),
+            items: touched.iter().map(|i| i.of.clone()).collect(),
+            rules: rules.clone(),
+        });
+    }
+
+    fn allows(&self, q: &DecideRequest, touched: &[&ItemNow], rules: &BTreeSet<i64>) -> bool {
+        self.allowed.lock().unwrap().iter().any(|a| {
+            a.app == q.app_id
+                && a.askers == q.askers
+                && a.capability == q.capability
+                && touched.iter().all(|i| a.items.contains(&i.of))
+                && rules.is_subset(&a.rules)
+        })
+    }
 }
 
 #[derive(Default)]
 pub struct Approvals {
     state: Mutex<State>,
+    /// 正在问用户的请求；批准时再查一遍规则
+    questions: Mutex<BTreeMap<i64, DecideRequest>>,
     changed: Condvar,
+}
+
+/// 请求碰到的那几条权限，给用户看：移动文件（~/Downloads）。
+fn about(q: &DecideRequest, touched: &[&ItemNow]) -> String {
+    let title = capability::permission_title(capability::permission_of(&q.capability));
+    let shown: Vec<_> = (touched.iter())
+        .filter_map(|i| i.shown.as_deref())
+        .collect();
+    match shown.is_empty() {
+        true => title.into(),
+        false => format!("{title}（{}）", shown.join("、")),
+    }
 }
 
 fn digest(p: &PendingApproval) -> String {
@@ -126,7 +191,8 @@ fn digest(p: &PendingApproval) -> String {
         p.basis,
         p.resources,
         p.command,
-        p.truncated
+        p.truncated,
+        p.whole_run
     ]);
     Sha256::digest(v.to_string().as_bytes())
         .iter()
@@ -140,7 +206,9 @@ pub(crate) struct Asking<'a> {
     pub run_id: i64,
     pub request_id: i64,
     pub reason: Option<&'a str>,
-    pub askers: &'a [(String, u64)],
+    pub askers: &'a [Asker],
+    /// 这次运行里问用户的情况；agent 没有
+    pub in_run: Option<&'a AskedInRun>,
     /// 不必再等的原因：应用停用、agent 结束
     pub cancelled: &'a dyn Fn() -> Option<String>,
 }
@@ -153,39 +221,55 @@ impl Core {
         }
     }
 
-    /// 询问，并得出决定。
+    /// 询问，并得出决定；还有得到答复时，要求询问的是哪些规则。
     pub(crate) fn ask(
         &self,
         a: &Asking,
         q: &DecideRequest,
-        first: String,
-        basis: Basis,
-        note: &str,
-    ) -> RequestResult<Decision> {
+        mut need: ToAsk,
+    ) -> RequestResult<(Decision, BTreeSet<i64>)> {
         let mut asked = vec![];
-        if first == ASK_LLM {
-            asked.push(self.ask_llm(a, q, &basis, note)?);
+        // 等待期间可能收紧了：更严格的结果有效
+        let check = || self.approver().check(q).map_err(RequestError::failed);
+        if need.capability == ASK_LLM {
+            asked.push(self.ask_llm(a, q, &need.basis, &need.note)?);
+            match check()? {
+                Verdict::Final(d) if !d.allowed => {
+                    return Ok((Decision { asked, ..d }, BTreeSet::new()));
+                }
+                Verdict::Ask(now) => need = now,
+                Verdict::Final(_) => {}
+            }
         }
-        if asked
-            .last()
-            .is_none_or(|x| matches!(x.answer, Answer::Unsure | Answer::NoAnswer))
-        {
-            let answer = self.ask_user(a, q, &basis, &asked)?;
-            asked.push(answer);
+        // 模型拒绝了就是拒绝；模型同意了而现在要问用户，或者模型没说清，再问用户
+        let ask_user = asked.last().is_none_or(|x| match x.answer {
+            Answer::Allow => need.capability == ASK_USER,
+            Answer::Deny => false,
+            Answer::Unsure | Answer::NoAnswer => true,
+        });
+        if ask_user {
+            let id = a.request_id;
+            (self.approvals.questions.lock().unwrap()).insert(id, q.clone());
+            let answer = self.ask_user(a, q, &need, &asked);
+            self.approvals.questions.lock().unwrap().remove(&id);
+            asked.push(answer?);
         }
-        let allowed = asked.last().is_some_and(|x| x.answer == Answer::Allow);
-        // 等待期间规则可能变了：更严格的结果仍然有效
-        if allowed
-            && let Verdict::Final(d) = self.approver().check(q).map_err(RequestError::failed)?
-            && !d.allowed
-        {
-            return Ok(Decision { asked, ..d });
+        let answer = asked.last().map(|x| x.answer);
+        if ask_user && answer != Some(Answer::Deny) {
+            match check()? {
+                Verdict::Final(d) if !d.allowed => {
+                    return Ok((Decision { asked, ..d }, BTreeSet::new()));
+                }
+                Verdict::Ask(now) => need.rules = now.rules,
+                Verdict::Final(_) => {}
+            }
         }
-        Ok(Decision {
-            allowed,
-            basis,
+        let d = Decision {
+            allowed: answer == Some(Answer::Allow),
+            basis: need.basis,
             asked,
-        })
+        };
+        Ok((d, need.rules))
     }
 
     /// `to`：内容发给哪个网站或外部命令；问用户时没有。
@@ -246,9 +330,10 @@ impl Core {
         &self,
         a: &Asking,
         q: &DecideRequest,
-        basis: &Basis,
+        need: &ToAsk,
         asked: &[Asked],
     ) -> RequestResult<Asked> {
+        let basis = &need.basis;
         let no_answer = |reason: String| Asked {
             capability: ASK_USER.into(),
             answer: Answer::NoAnswer,
@@ -258,6 +343,26 @@ impl Core {
         const NOBODY: &str = "没有人能答复：没有常驻进程，也不在终端里";
         if !self.can_answer() {
             return Ok(no_answer(NOBODY.into()));
+        }
+        // 写文件看的是完整的 diff，其他的看参数
+        let truncated = q.preview.truncated
+            || q.preview.detail.is_empty() && q.args.to_string().len() > MAX_SHOWN;
+        let approver = self.approver();
+        let touched = approver.touched(q);
+        if let Some(r) = a.in_run {
+            // 看不全的不能算在“都允许”里
+            if !truncated && r.allows(q, &touched, &need.rules) {
+                return Ok(Asked {
+                    capability: ASK_USER.into(),
+                    answer: Answer::Allow,
+                    reason: "你批准过，这次运行里这一条都允许".into(),
+                    model: None,
+                });
+            }
+            if r.missed.load(Ordering::Relaxed) {
+                let why = "这次运行里已经有一次没等到你答复，没有再问";
+                return Ok(no_answer(why.into()));
+            }
         }
         self.record_ask(a, ASK_USER, basis, None)?;
         let limit = self.limits().ask_user_time;
@@ -272,17 +377,16 @@ impl Core {
             detail: q.preview.detail.clone(),
             resources: q.preview.resources.clone(),
             command: command_view(q),
-            // 写文件看的是完整的 diff，其他的看参数
-            truncated: q.preview.truncated
-                || q.preview.detail.is_empty() && q.args.to_string().len() > MAX_SHOWN,
+            truncated,
             basis: basis.shown(),
             reason: a.reason.map(|r| r.chars().take(500).collect()),
             task: q.task.clone(),
             asked: asked.to_vec(),
+            whole_run: (a.in_run.is_some() && !truncated).then(|| about(q, &touched)),
             since: now,
             expires: now + limit.as_millis() as i64,
             digest: String::new(),
-            askers: a.askers.iter().map(|(app, _)| app.clone()).collect(),
+            askers: a.askers.iter().map(|x| x.by.app_id.clone()).collect(),
         };
         p.digest = digest(&p);
         let title = format!("等你批准（{} 秒内）", limit.as_secs());
@@ -300,17 +404,26 @@ impl Core {
         loop {
             if let Some((_, Some(_))) = s.pending.get(&a.request_id) {
                 let (_, answer) = s.pending.remove(&a.request_id).expect("刚查过");
-                return Ok(answer.expect("刚查过"));
+                let (answer, whole_run) = answer.expect("刚查过");
+                if whole_run && let Some(r) = a.in_run {
+                    r.allow(q, &touched, &need.rules);
+                }
+                return Ok(answer);
             }
             let left = until.saturating_duration_since(Instant::now());
             let reason = if left.is_zero() {
+                if let Some(r) = a.in_run
+                    && matches!(s.pending.get(&a.request_id), Some((_, None)))
+                {
+                    r.missed.store(true, Ordering::Relaxed);
+                }
                 Some(format!("{} 秒内没有答复", limit.as_secs()))
             } else if !self.can_answer() {
                 Some("系统正在退出，请求作废".into())
             } else {
                 // 查应用状态要读数据库，不能占着待批准列表的锁
                 drop(s);
-                let c = (a.cancelled)();
+                let c = (a.cancelled)().or_else(|| self.closed(q).map(|_| CLOSED.into()));
                 s = self.approvals.state.lock().unwrap();
                 c
             };
@@ -324,6 +437,14 @@ impl Core {
                 let wait = left.min(Duration::from_millis(300));
                 s = self.approvals.changed.wait_timeout(s, wait).unwrap().0;
             }
+        }
+    }
+
+    /// 现在已经不允许了的，依据是什么；查不了时为空。
+    fn closed(&self, q: &DecideRequest) -> Option<Basis> {
+        match self.approver().check(q).ok()? {
+            Verdict::Final(d) if !d.allowed => Some(d.basis),
+            _ => None,
         }
     }
 
@@ -344,7 +465,22 @@ impl Core {
     }
 
     /// 用户的答复。必须对应看过的那份请求，而且只能答复一次。
-    pub fn answer(&self, id: i64, digest: &str, allow: bool, note: String) -> CommandResult<()> {
+    /// `whole_run`：这次运行里，这一条都允许。
+    pub fn answer(
+        &self,
+        id: i64,
+        digest: &str,
+        allow: bool,
+        note: String,
+        whole_run: bool,
+    ) -> CommandResult<()> {
+        let q = self.approvals.questions.lock().unwrap().get(&id).cloned();
+        if allow && let Some(basis) = q.and_then(|q| self.closed(&q)) {
+            return Err(CommandError::new(
+                CommandErrorCode::Stale,
+                format!("已经不允许了，这次批准没有生效：{}", basis.shown()),
+            ));
+        }
         let mut s = self.approvals.state.lock().unwrap();
         match s.pending.get_mut(&id) {
             Some((p, None)) if p.digest != digest => Err(CommandError::new(
@@ -355,13 +491,24 @@ impl Core {
                 CommandErrorCode::Invalid,
                 "内容太长，没有显示完整，不能批准；拒绝它，让对方分成几次",
             )),
+            Some((p, None)) if whole_run && (!allow || p.whole_run.is_none()) => {
+                Err(CommandError::new(
+                    CommandErrorCode::Invalid,
+                    "这个请求不能选“这次运行里都允许”",
+                ))
+            }
             Some((_, answer @ None)) => {
-                *answer = Some(Asked {
+                let note = match whole_run {
+                    true => "这次运行里，这一条都允许".into(),
+                    false => note.chars().take(1000).collect(),
+                };
+                let asked = Asked {
                     capability: ASK_USER.into(),
                     answer: if allow { Answer::Allow } else { Answer::Deny },
-                    reason: note.chars().take(1000).collect(),
+                    reason: note,
                     model: None,
-                });
+                };
+                *answer = Some((asked, whole_run));
                 self.approvals.changed.notify_all();
                 Ok(())
             }
@@ -375,7 +522,7 @@ impl Core {
                 } else {
                     CommandError::new(
                         CommandErrorCode::Stale,
-                        "这个请求已经答复过或过期了，这次答复没有生效",
+                        "这个请求已经答复过、过期了，或已经不允许了，这次答复没有生效",
                     )
                 })
             }
@@ -389,13 +536,12 @@ impl Core {
     }
 
     pub fn can_answer(&self) -> bool {
-        self.answering.load(std::sync::atomic::Ordering::Relaxed)
+        self.answering.load(Ordering::Relaxed)
     }
 
     /// 之后不再有人能答复：正在等的请求作废。
     pub fn stop_answering(&self) {
-        self.answering
-            .store(false, std::sync::atomic::Ordering::Relaxed);
+        self.answering.store(false, Ordering::Relaxed);
         self.approvals.changed.notify_all();
     }
 }

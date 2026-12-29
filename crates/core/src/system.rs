@@ -16,8 +16,8 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
 use crate::{
-    approver::{BasisKind, Decision, Rule, RuleSpec, covers, list_rules, moved_text},
-    broker::{Collector, PlanItem},
+    approver::{BasisKind, Decision, Rule, RuleSpec, add_rule, covers, list_rules, moved_text},
+    broker::{Asker, Collector, PlanItem},
     builtin::{
         Cx,
         fs::{FsActor, private_place},
@@ -30,6 +30,7 @@ use crate::{
         update_app,
     },
     examples::{ExampleResult, Tried, run_examples},
+    failure::ASKER,
     ledger::{DbResult, NewRecord, RecordType, append, field},
     manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
@@ -38,6 +39,7 @@ use crate::{
     runs::{RunKind, RunStart, end_record},
     sandbox::{self, Stop},
     secrets::HIDDEN,
+    switches::{chosen_lines, item_text},
     text::clip,
     timeline::{Operation, OperationStatus, RunDetail},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
@@ -254,7 +256,28 @@ impl System {
                 })
             }
             Command::Install { package } => Response::Installed(c.install(*package)?),
-            Command::Permissions { app } => Response::Permissions(c.permissions(&app)?.0),
+            Command::Permissions { app, active: true } => {
+                let a = c.known(&app)?;
+                let config = a.active.ok_or(not_ready("还没有启用过任何版本"))?;
+                Response::Permissions(c.review(&app, &config, None).map_err(invalid)?)
+            }
+            Command::Permissions { app, .. } => Response::Permissions(c.permissions(&app)?.0),
+            Command::SetPermission {
+                app,
+                of,
+                choice,
+                seen,
+            } => {
+                c.set_permission(&app, &of, choice, seen.as_deref())?;
+                // 去掉的是卸载以后留下的：没有权限可列
+                if c.app(&app)?.is_none() {
+                    return Ok(Response::Done);
+                }
+                Response::Permissions(c.permissions(&app)?.0)
+            }
+            Command::Contract { capability, app } => {
+                Response::Contract(Box::new(c.contract(&capability, app.as_deref())?))
+            }
             Command::ConfirmPermissions { app, digest } => {
                 c.confirm_permissions(&app, &digest)?;
                 Response::App(c.app_info(c.known(&app)?)?)
@@ -351,25 +374,31 @@ impl System {
             Command::AddRule { rule } => {
                 rule.validate().map_err(invalid)?;
                 let notice = c.rule_notice(&rule)?;
-                let id = c.store.tx(|tx| {
-                    tx.execute(
-                        "INSERT INTO rules(body) VALUES(?1)",
-                        [to_value(&rule).to_string()],
-                    )?;
-                    Ok(tx.last_insert_rowid())
-                })?;
+                let id = c.store.tx(|tx| add_rule(tx, &rule, None))?;
                 Response::RuleAdded {
                     notice,
-                    rule: Rule { id, spec: rule },
+                    rule: Rule {
+                        id,
+                        spec: rule,
+                        switch: None,
+                    },
                 }
             }
             Command::RemoveRule { id } => {
-                let n = c
-                    .store
-                    .tx(|tx| tx.execute("DELETE FROM rules WHERE id = ?1", [id]))?;
-                if n == 0 {
-                    return Err(not_found("没有这条规则"));
+                let rules = list_rules(&c.store)?;
+                let rule = rules.into_iter().find(|r| r.id == id);
+                let rule = rule.ok_or(not_found("没有这条规则"))?;
+                // 放开要先看“注意”；编号不会重用，查过之后不会变成别的
+                if let (Some(of), Some(app)) = (&rule.switch, &rule.spec.app)
+                    && c.app(app)?.is_some()
+                {
+                    return Err(invalid(format!(
+                        "规则 {id} 来自应用 {app} 的权限“{}”，要到它的权限里改回“允许”",
+                        item_text(of)
+                    )));
                 }
+                c.store
+                    .tx(|tx| tx.execute("DELETE FROM rules WHERE id = ?1", [id]))?;
                 Response::Done
             }
             Command::Models {} => Response::Models(c.models_info()?),
@@ -438,8 +467,9 @@ impl System {
                 digest,
                 allow,
                 note,
+                whole_run,
             } => {
-                c.answer(id, &digest, allow, note)?;
+                c.answer(id, &digest, allow, note, whole_run)?;
                 Response::Done
             }
             Command::LlmConfig { what } => Response::LlmConfig {
@@ -993,6 +1023,10 @@ impl Core {
         let (review, _) = looked(self)?;
         let mut body = Self::start_body(&loaded, RunKind::Enable);
         body["agreed"] = json!({"permissions": review.permissions, "risks": review.risks});
+        let chosen = chosen_lines(&review);
+        if !chosen.is_empty() {
+            body["agreed"]["switches"] = json!(chosen);
+        }
         let start = NewRecord::new(RecordType::RunStart, body).parent(parent);
         let now = self.now();
         // 换上和记账是一件事：中途退出，要么都有，要么都没有
@@ -1050,6 +1084,7 @@ impl Core {
                 preview: Some(collector.clone()),
                 stops,
                 askers: vec![],
+                asked: Arc::default(),
             })?;
             (done.id, done.result.map_err(|e| e.reason))
         };
@@ -1219,8 +1254,27 @@ impl Core {
         if item.app_id == main.id() {
             return self.execute_item(runs, main, item, stops, &[]);
         }
-        let askers = [(main.id().to_string(), stops)];
+        let askers: Vec<_> = (item.askers.iter())
+            .map(|by| Asker {
+                by: by.clone(),
+                stops: match by.app_id == main.id() {
+                    true => stops,
+                    false => self.stops(&by.app_id),
+                },
+            })
+            .collect();
         let stops = self.stops(&item.app_id);
+        // 预演时经手的应用，现在要能照样运行；它们收紧了的由审批者查
+        let gone = (item.askers.iter())
+            .filter(|by| by.app_id != main.id())
+            .find(|by| {
+                self.load_enabled(&by.app_id)
+                    .is_none_or(|a| a.config.version != by.app_version)
+            });
+        if let Some(by) = gone {
+            let m = format!("{ASKER}{} 已停用或换了版本", by.app_id);
+            return Err(RequestError::new(ErrorCode::Changed, m));
+        }
         // 预演时由别的应用代做的部分，用它自己的权限
         let app = self
             .load_enabled(&item.app_id)

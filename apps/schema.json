@@ -2887,6 +2887,11 @@
           },
           "app": {
             "type": "string"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "有待启用的版本时，也看正在用的",
+            "default": false
           }
         },
         "required": [
@@ -2894,6 +2899,117 @@
           "app"
         ],
         "description": "查看待启用（没有则为正在用的）版本的权限"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_permission"
+          },
+          "app": {
+            "type": "string"
+          },
+          "of": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "permission": {
+                "type": "string"
+              },
+              "item": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "setting": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "setting"
+                        ],
+                        "description": "引用一个设置的值"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置"
+              }
+            },
+            "required": [
+              "permission"
+            ],
+            "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。"
+          },
+          "choice": {
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "allow",
+                  "deny"
+                ]
+              },
+              {
+                "type": "string",
+                "const": "ask",
+                "description": "每次问我"
+              }
+            ],
+            "description": "一条权限选了什么（权限开关）。"
+          },
+          "seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "放回“允许”时要带上看到的那一条的 `seen`",
+            "default": null
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "of",
+          "choice"
+        ],
+        "description": "收紧一条权限，或放回“允许”。马上生效，对正在用的版本也是"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "contract"
+          },
+          "capability": {
+            "type": "string"
+          },
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "对哪个应用来说：问模型记不记内容，每个应用可以不同",
+            "default": null
+          }
+        },
+        "required": [
+          "command",
+          "capability"
+        ],
+        "description": "看内置能力的约定：交出去什么、拿回来什么、哪些不记账"
       },
       {
         "type": "object",
@@ -4089,6 +4205,11 @@
             "type": "string",
             "description": "写给请求方看的话，也会记账",
             "default": ""
+          },
+          "whole_run": {
+            "type": "boolean",
+            "description": "批准时：这次运行里，这一条都允许。只有应用的请求能选",
+            "default": false
           }
         },
         "required": [
@@ -5381,6 +5502,213 @@
                       "type": "string"
                     }
                   },
+                  "items": {
+                    "description": "每一条权限，和用户选了什么",
+                    "type": "array",
+                    "items": {
+                      "description": "权限里的一条，和它选了什么。",
+                      "type": "object",
+                      "properties": {
+                        "of": {
+                          "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                          "type": "object",
+                          "properties": {
+                            "permission": {
+                              "type": "string"
+                            },
+                            "item": {
+                              "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "description": "引用一个设置的值",
+                                      "type": "object",
+                                      "properties": {
+                                        "setting": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "setting"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "permission"
+                          ]
+                        },
+                        "key": {
+                          "description": "命令行里的写法",
+                          "type": "string"
+                        },
+                        "title": {
+                          "description": "短名字，如“读取网页”",
+                          "type": "string"
+                        },
+                        "about": {
+                          "description": "这项权限能做什么",
+                          "type": "string"
+                        },
+                        "scope": {
+                          "description": "管到哪里；没有范围的，或决定它的设置还没填时为空",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "unset": {
+                          "description": "决定范围的设置还没填",
+                          "type": "boolean"
+                        },
+                        "choice": {
+                          "description": "一条权限选了什么（权限开关）。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "allow",
+                                "deny"
+                              ]
+                            },
+                            {
+                              "description": "每次问我",
+                              "type": "string",
+                              "const": "ask"
+                            }
+                          ]
+                        },
+                        "choices": {
+                          "description": "可以选哪些；空的不能单独关，原因在 `fixed`",
+                          "type": "array",
+                          "items": {
+                            "description": "一条权限选了什么（权限开关）。",
+                            "oneOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "allow",
+                                  "deny"
+                                ]
+                              },
+                              {
+                                "description": "每次问我",
+                                "type": "string",
+                                "const": "ask"
+                              }
+                            ]
+                          }
+                        },
+                        "fixed": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "stricter": {
+                          "description": "管得更严的规则，和范围有重叠、选得更严的别的条目",
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "rule": {
+                                "description": "用户自己加的规则的编号",
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "format": "int64"
+                              },
+                              "text": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "text"
+                            ]
+                          }
+                        },
+                        "added": {
+                          "description": "正在用的版本没有这一条",
+                          "type": "boolean"
+                        },
+                        "in_use": {
+                          "description": "正在用的版本有这一条：改了对它马上生效",
+                          "type": "boolean"
+                        },
+                        "other_scope": {
+                          "description": "正在用的和待启用的两个版本里管的地方不一样时，另一个版本里是哪里：选择对两边都有效",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "if_ask": {
+                          "description": "选“每次问我”时要知道的",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "if_deny": {
+                          "description": "选“不允许”时要知道的",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "opens": {
+                          "description": "现在收紧着，放回“允许”时要再看一遍的“注意”",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "seen": {
+                          "description": "标识会放开什么（`opens`、两个版本里各管到哪里），放回“允许”时要带上",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "contracts": {
+                          "description": "它能请求哪些内置能力，约定用 `Contract` 看",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "of",
+                        "key",
+                        "title",
+                        "about",
+                        "choice",
+                        "choices",
+                        "if_ask",
+                        "if_deny"
+                      ]
+                    }
+                  },
+                  "unmatched": {
+                    "description": "以前收紧过、这个版本里对不上的",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "triggers": {
                     "description": "什么时候运行",
                     "type": "array",
@@ -5403,6 +5731,34 @@
                     }
                   },
                   "risks": {
+                    "description": "按清单算，不看用户收紧了什么：以后放开就走得通了",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "closed": {
+                    "description": "`risks` 里因为收紧了权限，现在走不通的",
+                    "type": "array",
+                    "items": {
+                      "description": "一条“注意”因为收紧了权限，现在走不通。",
+                      "type": "object",
+                      "properties": {
+                        "risk": {
+                          "type": "string"
+                        },
+                        "why": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "risk",
+                        "why"
+                      ]
+                    }
+                  },
+                  "left": {
+                    "description": "有的收紧以后，换成另一种的：如读不了内容，但还看得到文件名",
                     "type": "array",
                     "items": {
                       "type": "string"
@@ -5429,6 +5785,7 @@
                   "version",
                   "missing_settings",
                   "permissions",
+                  "items",
                   "triggers",
                   "provides",
                   "changes",
@@ -5484,6 +5841,213 @@
                   "type": "string"
                 }
               },
+              "items": {
+                "description": "每一条权限，和用户选了什么",
+                "type": "array",
+                "items": {
+                  "description": "权限里的一条，和它选了什么。",
+                  "type": "object",
+                  "properties": {
+                    "of": {
+                      "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                      "type": "object",
+                      "properties": {
+                        "permission": {
+                          "type": "string"
+                        },
+                        "item": {
+                          "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "description": "引用一个设置的值",
+                                  "type": "object",
+                                  "properties": {
+                                    "setting": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "setting"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "permission"
+                      ]
+                    },
+                    "key": {
+                      "description": "命令行里的写法",
+                      "type": "string"
+                    },
+                    "title": {
+                      "description": "短名字，如“读取网页”",
+                      "type": "string"
+                    },
+                    "about": {
+                      "description": "这项权限能做什么",
+                      "type": "string"
+                    },
+                    "scope": {
+                      "description": "管到哪里；没有范围的，或决定它的设置还没填时为空",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "unset": {
+                      "description": "决定范围的设置还没填",
+                      "type": "boolean"
+                    },
+                    "choice": {
+                      "description": "一条权限选了什么（权限开关）。",
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "allow",
+                            "deny"
+                          ]
+                        },
+                        {
+                          "description": "每次问我",
+                          "type": "string",
+                          "const": "ask"
+                        }
+                      ]
+                    },
+                    "choices": {
+                      "description": "可以选哪些；空的不能单独关，原因在 `fixed`",
+                      "type": "array",
+                      "items": {
+                        "description": "一条权限选了什么（权限开关）。",
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "allow",
+                              "deny"
+                            ]
+                          },
+                          {
+                            "description": "每次问我",
+                            "type": "string",
+                            "const": "ask"
+                          }
+                        ]
+                      }
+                    },
+                    "fixed": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "stricter": {
+                      "description": "管得更严的规则，和范围有重叠、选得更严的别的条目",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "rule": {
+                            "description": "用户自己加的规则的编号",
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "format": "int64"
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "text"
+                        ]
+                      }
+                    },
+                    "added": {
+                      "description": "正在用的版本没有这一条",
+                      "type": "boolean"
+                    },
+                    "in_use": {
+                      "description": "正在用的版本有这一条：改了对它马上生效",
+                      "type": "boolean"
+                    },
+                    "other_scope": {
+                      "description": "正在用的和待启用的两个版本里管的地方不一样时，另一个版本里是哪里：选择对两边都有效",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "if_ask": {
+                      "description": "选“每次问我”时要知道的",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "if_deny": {
+                      "description": "选“不允许”时要知道的",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "opens": {
+                      "description": "现在收紧着，放回“允许”时要再看一遍的“注意”",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "seen": {
+                      "description": "标识会放开什么（`opens`、两个版本里各管到哪里），放回“允许”时要带上",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "contracts": {
+                      "description": "它能请求哪些内置能力，约定用 `Contract` 看",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "of",
+                    "key",
+                    "title",
+                    "about",
+                    "choice",
+                    "choices",
+                    "if_ask",
+                    "if_deny"
+                  ]
+                }
+              },
+              "unmatched": {
+                "description": "以前收紧过、这个版本里对不上的",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "triggers": {
                 "description": "什么时候运行",
                 "type": "array",
@@ -5506,6 +6070,34 @@
                 }
               },
               "risks": {
+                "description": "按清单算，不看用户收紧了什么：以后放开就走得通了",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "closed": {
+                "description": "`risks` 里因为收紧了权限，现在走不通的",
+                "type": "array",
+                "items": {
+                  "description": "一条“注意”因为收紧了权限，现在走不通。",
+                  "type": "object",
+                  "properties": {
+                    "risk": {
+                      "type": "string"
+                    },
+                    "why": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "risk",
+                    "why"
+                  ]
+                }
+              },
+              "left": {
+                "description": "有的收紧以后，换成另一种的：如读不了内容，但还看得到文件名",
                 "type": "array",
                 "items": {
                   "type": "string"
@@ -5532,12 +6124,156 @@
               "version",
               "missing_settings",
               "permissions",
+              "items",
               "triggers",
               "provides",
               "changes",
               "risks",
               "digest",
               "needs_confirmation"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "contract"
+          },
+          "data": {
+            "description": "一种能力的约定，给用户看的样子。",
+            "type": "object",
+            "properties": {
+              "capability": {
+                "type": "string"
+              },
+              "title": {
+                "description": "短名字",
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "set_by": {
+                "description": "谁定的",
+                "type": "string"
+              },
+              "handled_by": {
+                "description": "请求交给谁",
+                "type": "string"
+              },
+              "request": {
+                "description": "交出去的",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "description": "是什么：文字、数字等",
+                      "type": "string"
+                    },
+                    "optional": {
+                      "description": "可以没有",
+                      "type": "boolean"
+                    },
+                    "unrecorded": {
+                      "description": "不原样记进账本时，改记什么",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "fields": {
+                      "description": "里面的各项",
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/ContractField"
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "description",
+                    "kind"
+                  ]
+                }
+              },
+              "reply": {
+                "description": "拿回来的",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "description": "是什么：文字、数字等",
+                      "type": "string"
+                    },
+                    "optional": {
+                      "description": "可以没有",
+                      "type": "boolean"
+                    },
+                    "unrecorded": {
+                      "description": "不原样记进账本时，改记什么",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "fields": {
+                      "description": "里面的各项",
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/ContractField"
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "description",
+                    "kind"
+                  ]
+                }
+              },
+              "notes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "request_schema": {
+                "description": "原始格式（JSON Schema）"
+              },
+              "reply_schema": true
+            },
+            "required": [
+              "capability",
+              "title",
+              "description",
+              "set_by",
+              "handled_by",
+              "request",
+              "reply",
+              "notes",
+              "request_schema",
+              "reply_schema"
             ]
           }
         },
@@ -5599,6 +6335,32 @@
                   "properties": {
                     "app_id": {
                       "type": "string"
+                    },
+                    "askers": {
+                      "description": "由哪些应用一层层请求出来的；执行时它们也要仍然允许",
+                      "type": "array",
+                      "items": {
+                        "description": "一个应用请求了别的应用的一种能力。",
+                        "type": "object",
+                        "properties": {
+                          "app_id": {
+                            "type": "string"
+                          },
+                          "app_version": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          },
+                          "capability": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "app_id",
+                          "app_version",
+                          "capability"
+                        ]
+                      }
                     },
                     "app_version": {
                       "type": "integer",
@@ -6279,6 +7041,49 @@
                     "note": {
                       "description": "说明。询问模型时会作为用户的判断标准交给它",
                       "type": "string"
+                    },
+                    "switch": {
+                      "description": "是权限开关：收紧 `app` 的哪一条权限。管到哪里每次按清单和设置现算，不写在规则里。\n只能在权限那里改，不能当规则添加、删除",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "permission": {
+                          "type": "string"
+                        },
+                        "item": {
+                          "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "description": "引用一个设置的值",
+                                  "type": "object",
+                                  "properties": {
+                                    "setting": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "setting"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "permission"
+                      ]
                     }
                   },
                   "required": [
@@ -7137,6 +7942,19 @@
                             "description": "模型服务和模型配置",
                             "type": "string",
                             "const": "models"
+                          },
+                          {
+                            "description": "这个应用的权限（权限开关）",
+                            "type": "object",
+                            "properties": {
+                              "permissions": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "permissions"
+                            ],
+                            "additionalProperties": false
                           },
                           {
                             "description": "另一次运行",
@@ -8358,6 +9176,19 @@
                             "const": "models"
                           },
                           {
+                            "description": "这个应用的权限（权限开关）",
+                            "type": "object",
+                            "properties": {
+                              "permissions": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "permissions"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
                             "description": "另一次运行",
                             "type": "object",
                             "properties": {
@@ -8681,6 +9512,13 @@
                       "answer"
                     ]
                   }
+                },
+                "whole_run": {
+                  "description": "批准时可以说“这次运行里，这一条都允许”：这一条是什么。agent 没有",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "since": {
                   "description": "毫秒时间戳",
@@ -13287,6 +14125,19 @@
                             "const": "models"
                           },
                           {
+                            "description": "这个应用的权限（权限开关）",
+                            "type": "object",
+                            "properties": {
+                              "permissions": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "permissions"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
                             "description": "另一次运行",
                             "type": "object",
                             "properties": {
@@ -15243,6 +16094,49 @@
                 "note": {
                   "description": "说明。询问模型时会作为用户的判断标准交给它",
                   "type": "string"
+                },
+                "switch": {
+                  "description": "是权限开关：收紧 `app` 的哪一条权限。管到哪里每次按清单和设置现算，不写在规则里。\n只能在权限那里改，不能当规则添加、删除",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "permission": {
+                      "type": "string"
+                    },
+                    "item": {
+                      "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                      "anyOf": [
+                        {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "description": "引用一个设置的值",
+                              "type": "object",
+                              "properties": {
+                                "setting": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "setting"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "permission"
+                  ]
                 }
               },
               "required": [
@@ -15343,6 +16237,49 @@
                   "note": {
                     "description": "说明。询问模型时会作为用户的判断标准交给它",
                     "type": "string"
+                  },
+                  "switch": {
+                    "description": "是权限开关：收紧 `app` 的哪一条权限。管到哪里每次按清单和设置现算，不写在规则里。\n只能在权限那里改，不能当规则添加、删除",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "permission": {
+                        "type": "string"
+                      },
+                      "item": {
+                        "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                        "anyOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "description": "引用一个设置的值",
+                                "type": "object",
+                                "properties": {
+                                  "setting": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "setting"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "permission"
+                    ]
                   }
                 },
                 "required": [
@@ -15532,6 +16469,19 @@
                               "description": "模型服务和模型配置",
                               "type": "string",
                               "const": "models"
+                            },
+                            {
+                              "description": "这个应用的权限（权限开关）",
+                              "type": "object",
+                              "properties": {
+                                "permissions": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "permissions"
+                              ],
+                              "additionalProperties": false
                             },
                             {
                               "description": "另一次运行",
@@ -15789,6 +16739,19 @@
                             "description": "模型服务和模型配置",
                             "type": "string",
                             "const": "models"
+                          },
+                          {
+                            "description": "这个应用的权限（权限开关）",
+                            "type": "object",
+                            "properties": {
+                              "permissions": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "permissions"
+                            ],
+                            "additionalProperties": false
                           },
                           {
                             "description": "另一次运行",
@@ -16281,6 +17244,19 @@
                               "description": "模型服务和模型配置",
                               "type": "string",
                               "const": "models"
+                            },
+                            {
+                              "description": "这个应用的权限（权限开关）",
+                              "type": "object",
+                              "properties": {
+                                "permissions": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "permissions"
+                              ],
+                              "additionalProperties": false
                             },
                             {
                               "description": "另一次运行",
@@ -16944,6 +17920,44 @@
     ],
     "description": "命令的结果。",
     "$defs": {
+      "ContractField": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "是什么：文字、数字等"
+          },
+          "optional": {
+            "type": "boolean",
+            "description": "可以没有"
+          },
+          "unrecorded": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "不原样记进账本时，改记什么"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ContractField"
+            },
+            "description": "里面的各项"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "kind"
+        ]
+      },
       "View": {
         "oneOf": [
           {

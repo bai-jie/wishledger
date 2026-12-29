@@ -141,7 +141,7 @@ pub enum PermissionSpec {
     Scope(Vec<ScopeItem>),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum ScopeItem {
     Literal(String),
@@ -149,6 +149,58 @@ pub enum ScopeItem {
     Setting {
         setting: String,
     },
+}
+
+/// 清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PermissionItem {
+    pub permission: String,
+    /// 没有范围的权限不写；问模型的是用途，密钥的是那个设置
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<ScopeItem>,
+}
+
+/// 命令行里的写法：`notify`、`net.get:example.com`、`fs.list:@folder`（由设置 folder 决定的）。
+impl std::fmt::Display for PermissionItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match &self.item {
+            None => write!(f, "{}", self.permission),
+            Some(ScopeItem::Literal(s)) => write!(f, "{}:{s}", self.permission),
+            Some(ScopeItem::Setting { setting }) => write!(f, "{}:@{setting}", self.permission),
+        }
+    }
+}
+
+impl From<&str> for PermissionItem {
+    fn from(s: &str) -> Self {
+        let (permission, item) = match s.split_once(':') {
+            None => (s, None),
+            Some((p, i)) => (
+                p,
+                Some(match i.strip_prefix('@') {
+                    Some(setting) => ScopeItem::Setting {
+                        setting: setting.into(),
+                    },
+                    None => ScopeItem::Literal(i.into()),
+                }),
+            ),
+        };
+        Self {
+            permission: permission.into(),
+            item,
+        }
+    }
+}
+
+/// 一条权限，和代入设置后现在管到哪里。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemNow {
+    pub of: PermissionItem,
+    /// 决定范围的设置还没填时为空
+    pub scope: Option<Scope>,
+    /// 给人看的范围；没有范围的权限为空
+    pub shown: Option<String>,
 }
 
 /// 应用实现的一种能力。
@@ -667,6 +719,102 @@ impl Manifest {
             .collect()
     }
 
+    /// 范围里的一条代入设置后的值；设置还没填就为空。
+    fn scope_value(
+        &self,
+        key: &str,
+        item: &ScopeItem,
+        settings: &BTreeMap<String, String>,
+    ) -> Result<Option<String>, String> {
+        let kind = capability::permission_scope(key).ok_or("不认识的权限")?;
+        let (value, setting) = match item {
+            ScopeItem::Literal(s) => (s.clone(), None),
+            ScopeItem::Setting { setting } => {
+                match settings.get(setting).filter(|v| !v.is_empty()) {
+                    Some(v) => (v.clone(), self.settings.get(setting)),
+                    None => return Ok(None),
+                }
+            }
+        };
+        Ok(Some(match kind {
+            ScopeKind::Domains => {
+                let v = match setting {
+                    Some(s) if s.kind == SettingKind::Url => url::Url::parse(&value)
+                        .ok()
+                        .and_then(|u| u.host_str().map(str::to_string))
+                        .ok_or(format!("{value:?} 不是有效的网址"))?,
+                    _ => value,
+                };
+                if !valid_domain(&v) {
+                    return Err(format!("{key} 的范围 {v:?} 不是有效的域名"));
+                }
+                v
+            }
+            ScopeKind::Folders if !valid_folder(&value) => {
+                return Err(format!(
+                    "{key} 的范围 {value:?} 要写绝对路径或以 ~/ 开头，且不能含 ..、连续的 / 或控制字符"
+                ));
+            }
+            ScopeKind::Events
+                if !value.starts_with(&format!("{}.", self.id)) || !is_dotted(&value) =>
+            {
+                return Err(format!(
+                    "{key} 的范围 {value:?} 不合格：要写成“{}.名字”",
+                    self.id
+                ));
+            }
+            _ => value,
+        }))
+    }
+
+    /// 清单里的每一条权限，和它现在的范围。
+    pub fn items(&self, settings: &BTreeMap<String, String>) -> Vec<ItemNow> {
+        let mut out: Vec<ItemNow> = vec![];
+        let mut add = |permission: &str, item: Option<ScopeItem>, scope, shown| {
+            let of = PermissionItem {
+                permission: permission.into(),
+                item,
+            };
+            if !out.iter().any(|i| i.of == of) {
+                out.push(ItemNow { of, scope, shown });
+            }
+        };
+        for (key, spec) in &self.permissions {
+            match spec {
+                PermissionSpec::Switch(false) => {}
+                PermissionSpec::Switch(true) => add(key, None, Some(Scope::On), None),
+                PermissionSpec::Scope(items) => {
+                    let kind = capability::permission_scope(key);
+                    for i in items {
+                        let value = self.scope_value(key, i, settings).ok().flatten();
+                        let scope = value.clone().map(|v| match kind {
+                            Some(ScopeKind::Folders) => Scope::Folders(vec![v]),
+                            Some(ScopeKind::Domains) => Scope::Domains(vec![v]),
+                            _ => Scope::Events(vec![v]),
+                        });
+                        add(key, Some(i.clone()), scope, value);
+                    }
+                }
+            }
+        }
+        for (key, u) in &self.llm_uses {
+            let item = ScopeItem::Literal(key.clone());
+            let title = Some(u.title.clone());
+            add(capability::LLM, Some(item), Some(Scope::On), title);
+        }
+        for (key, s) in &self.settings {
+            if s.kind == SettingKind::Secret {
+                let id = settings.get(key).filter(|v| !v.is_empty());
+                let scope = id.map(|id| Scope::Secrets(vec![id.clone()]));
+                let item = ScopeItem::Setting {
+                    setting: key.clone(),
+                };
+                add(SECRET, Some(item), scope, Some(s.title.clone()));
+            }
+        }
+        out
+    }
+
     /// 代入设置，得到实际权限。`lenient`：跳过还没填的设置。
     pub fn effective_permissions(
         &self,
@@ -686,44 +834,12 @@ impl Manifest {
             let kind = capability::permission_scope(key).ok_or("不认识的权限")?;
             let mut list = vec![];
             for item in items {
-                let (value, setting) = match item {
-                    ScopeItem::Literal(s) => (s.clone(), None),
-                    ScopeItem::Setting { setting } => {
-                        match settings.get(setting).filter(|v| !v.is_empty()) {
-                            Some(v) => (v.clone(), self.settings.get(setting)),
-                            None if lenient => continue,
-                            None => return Err(format!("设置 {setting} 还没有填")),
-                        }
+                let value = match (self.scope_value(key, item, settings)?, item) {
+                    (Some(v), _) => v,
+                    (None, ScopeItem::Setting { setting }) if !lenient => {
+                        return Err(format!("设置 {setting} 还没有填"));
                     }
-                };
-                let value = match kind {
-                    ScopeKind::Domains => {
-                        let v = match setting {
-                            Some(s) if s.kind == SettingKind::Url => url::Url::parse(&value)
-                                .ok()
-                                .and_then(|u| u.host_str().map(str::to_string))
-                                .ok_or(format!("{value:?} 不是有效的网址"))?,
-                            _ => value,
-                        };
-                        if !valid_domain(&v) {
-                            return Err(format!("{key} 的范围 {v:?} 不是有效的域名"));
-                        }
-                        v
-                    }
-                    ScopeKind::Folders if !valid_folder(&value) => {
-                        return Err(format!(
-                            "{key} 的范围 {value:?} 要写绝对路径或以 ~/ 开头，且不能含 ..、连续的 / 或控制字符"
-                        ));
-                    }
-                    ScopeKind::Events
-                        if !value.starts_with(&format!("{}.", self.id)) || !is_dotted(&value) =>
-                    {
-                        return Err(format!(
-                            "{key} 的范围 {value:?} 不合格：要写成“{}.名字”",
-                            self.id
-                        ));
-                    }
-                    _ => value,
+                    _ => continue,
                 };
                 if !list.contains(&value) {
                     list.push(value);

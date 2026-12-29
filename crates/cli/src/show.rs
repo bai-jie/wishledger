@@ -8,7 +8,7 @@ use wishledger_core::{
     approver::{ASK_LLM, Answer, Asked, Outcome, Rule},
     asking::PendingApproval,
     builtin::time::local,
-    capability::TextEncoding,
+    capability::{self, TextEncoding},
     command::*,
     examples::ExampleResult,
     failure::Failure,
@@ -17,6 +17,7 @@ use wishledger_core::{
     progress::{StepKind, WishProgress},
     review::PermissionReview,
     secrets::SecretInfo,
+    switches::item_text,
     text::{exact, is_deceptive},
     timeline::{EntryKind, Flag, Operation, OperationStatus, RunDetail, TimelineEntry},
     types::Resource,
@@ -25,7 +26,7 @@ use wishledger_core::{
 
 pub use wishledger_core::text::escape as esc;
 
-use crate::{contents, explain, fix, models, uninstall};
+use crate::{contents, explain, fix, models, permissions, uninstall};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -111,17 +112,22 @@ fn list(out: &mut String, title: &str, items: &[String]) {
     }
 }
 
-pub fn permissions(r: &PermissionReview) -> String {
+pub fn review(r: &PermissionReview) -> String {
     let mut out = format!("应用 {} 版本 {}\n", named(&r.name, &r.app), r.version);
     list(&mut out, "什么时候运行", &r.triggers);
-    list(&mut out, "权限", &r.permissions);
+    out += &permissions::entries(&r.app, &r.items);
+    list(&mut out, "以前选的对不上了", &r.unmatched);
     list(&mut out, "供其他应用请求的能力", &r.provides);
     list(&mut out, "和正在用的版本相比", &r.changes);
-    list(&mut out, "注意", &r.risks);
+    let risks: Vec<_> = (r.risks.iter())
+        .map(|x| match r.closed.iter().find(|c| c.risk == *x) {
+            Some(c) => format!("{x}（{}）", c.why),
+            None => x.clone(),
+        })
+        .collect();
+    list(&mut out, "注意", &risks);
+    list(&mut out, "收紧以后还会", &r.left);
     list(&mut out, "还没填的必填设置", &r.missing_settings);
-    if r.permissions.is_empty() {
-        out.push_str("没有申请任何权限\n");
-    }
     clean(out.trim_end())
 }
 
@@ -184,7 +190,7 @@ pub fn look(v: &AppView, r: &PermissionReview) -> String {
     if lines.len() > MAX {
         let _ = write!(out, "\n        还有 {} 行", lines.len() - MAX);
     }
-    format!("{out}\n\n{}", permissions(r))
+    format!("{out}\n\n{}", review(r))
 }
 
 /// 只有界面的应用启用了。
@@ -547,6 +553,23 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
     }
     for a in &p.asked {
         let _ = write!(out, "\n        {}", asked(a));
+    }
+    if capability::find(&p.capability).is_some() {
+        let _ = write!(
+            out,
+            "\n        看约定：wishledger contracts show {}{}",
+            esc(&p.capability),
+            permissions::of_app(&p.app)
+        );
+    }
+    if let Some(what) = &p.whole_run {
+        let _ = write!(
+            out,
+            "\n        这次运行里，“{}”都允许：wishledger approve {} {} --whole-run",
+            esc(what),
+            p.id,
+            p.digest
+        );
     }
     let approve = if p.truncated {
         String::new()
@@ -1040,6 +1063,15 @@ fn package(p: &Package) -> String {
 
 pub fn rule(r: &Rule) -> String {
     let s = &r.spec;
+    if let (Some(of), Some(app)) = (&r.switch, &s.app) {
+        return format!(
+            "{:>4}  {}  应用 {}  权限 {}（在 wishledger permissions 里改）",
+            r.id,
+            r.choice().title(),
+            esc(app),
+            esc(&item_text(of))
+        );
+    }
     let outcome = match &s.outcome {
         Outcome::Allow => "允许".to_string(),
         Outcome::Deny => "拒绝".into(),
@@ -1157,7 +1189,8 @@ pub fn response(r: &Response) -> String {
                 unused(&i.unused_permissions)
             ))
         }
-        Response::Permissions(p) => permissions(p),
+        Response::Permissions(p) => review(p),
+        Response::Contract(c) => permissions::contract(c),
         Response::Plan(p) => plan(p),
         Response::Executed(e) => executed(e),
         Response::Settings(s) => lines(

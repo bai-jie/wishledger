@@ -459,6 +459,7 @@ fn changing_an_app_shows_what_is_different() {
     assert_eq!(a.next_step, Some(NextStep::ConfirmPermissions));
     let Response::Permissions(p) = f.e.run(Command::Permissions {
         app: "drink-water".into(),
+        active: false,
     }) else {
         panic!()
     };

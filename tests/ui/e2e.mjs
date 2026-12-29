@@ -500,6 +500,30 @@ async function flow() {
 
   await fixing();
 
+  step("权限：收紧一条，看约定，再放回");
+  await go("#/app/tidy-downloads");
+  const moving = 'select[name="fs.move:@folder"]';
+  const picked = () => page.$eval(moving, (e) => e.value);
+  await page.waitForSelector(moving);
+  await page.select(moving, "deny");
+  await see("可能因此做不成");
+  assert.equal(await picked(), "deny");
+  await shot("收紧的权限", { only: ["", "-手机"] });
+  await click("看约定");
+  await until("约定", () => page.$eval("dialog[open]", (e) => e.innerText.includes("拿回来的")));
+  await click("关闭", "dialog");
+  await go("#/rules");
+  await see("你收紧的");
+  await click("改回允许");
+  await click("取消", "dialog");
+  await see("改回允许");
+  await click("改回允许");
+  await click("放回“允许”", "dialog");
+  await unseen("你收紧的");
+  await go("#/app/tidy-downloads");
+  await page.waitForSelector(moving);
+  assert.equal(await picked(), "allow");
+
   step("规则：移动文件先问我");
   await go("#/rules");
   await page.waitForSelector("select[name=capability]");

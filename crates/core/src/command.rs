@@ -14,16 +14,17 @@ use serde_json::Value;
 
 use crate::{
     agent::{AgentSpec, AgentStarted},
-    approver::{Rule, RuleSpec},
+    approver::{Choice, Rule, RuleSpec},
     asking::PendingApproval,
     broker::PlanItem,
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
+    contract::Contract,
     examples::ExampleResult,
     explain::{ExplainAsk, ExplainInfo, Explanation},
     failure::Failure,
     ledger::Record,
     llm::{LlmConfig, LlmUse},
-    manifest::{Config, Manifest, Package, SettingSpec},
+    manifest::{Config, Manifest, Package, PermissionItem, SettingSpec},
     models::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
     },
@@ -53,6 +54,25 @@ pub enum Command {
     /// 查看待启用（没有则为正在用的）版本的权限
     Permissions {
         app: String,
+        /// 有待启用的版本时，也看正在用的
+        #[serde(default)]
+        active: bool,
+    },
+    /// 收紧一条权限，或放回“允许”。马上生效，对正在用的版本也是
+    SetPermission {
+        app: String,
+        of: PermissionItem,
+        choice: Choice,
+        /// 放回“允许”时要带上看到的那一条的 `seen`
+        #[serde(default)]
+        seen: Option<String>,
+    },
+    /// 看内置能力的约定：交出去什么、拿回来什么、哪些不记账
+    Contract {
+        capability: String,
+        /// 对哪个应用来说：问模型记不记内容，每个应用可以不同
+        #[serde(default)]
+        app: Option<String>,
     },
     /// 确认看过的权限
     ConfirmPermissions {
@@ -285,6 +305,9 @@ pub enum Command {
         /// 写给请求方看的话，也会记账
         #[serde(default)]
         note: String,
+        /// 批准时：这次运行里，这一条都允许。只有应用的请求能选
+        #[serde(default)]
+        whole_run: bool,
     },
     /// 审批和许愿不用模型配置时，使用模型的外部命令是什么
     LlmConfig {
@@ -489,6 +512,7 @@ impl Command {
         matches!(
             self,
             Install { .. }
+                | SetPermission { .. }
                 | ConfirmPermissions { .. }
                 | Preview { .. }
                 | ConfirmPlan { .. }
@@ -726,6 +750,7 @@ pub enum Response {
     Checked(CheckResult),
     Installed(InstallResult),
     Permissions(PermissionReview),
+    Contract(Box<Contract>),
     Plan(Plan),
     Executed(ExecutionResult),
     Settings(Vec<SettingInfo>),
