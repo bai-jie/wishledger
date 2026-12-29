@@ -2,11 +2,9 @@
 
 import { ApiError, run } from "/api.js";
 import { menu, turnOff } from "/appbar.js";
-import {
-  action, block, button, chooseFolder, confirm, empty, exact, failure, field, fill, h, handIn, list as ul, message, refill, thenGo,
-  toast, turns, u,
-} from "/dom.js";
+import { action, block, button, chooseFolder, confirm, empty, escape, exact, failure, field, fill, h, handIn, list as ul, message, refill, thenGo, toast, turns, u } from "/dom.js";
 import { recordInput } from "/contents.js";
+import { replace } from "/moves.js";
 import { needs } from "/phone.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
 import { IN_RECORDS, arrival } from "/saved.js";
@@ -330,8 +328,15 @@ function together(info, review, settings, look, needsModel, redraw) {
     try {
       if (review.together) return await enableTogether(info, review, redraw);
       const before = info.active?.version;
-      results.set(app, { ...await run("agree_and_enable", { app, seen: review.one_step }), before });
+      const here = location.hash;
+      const done = await run("agree_and_enable", { app, seen: review.one_step });
       outdated.delete(app);
+      // 第一次启用就是为了用它：直接打开，返回时回到装它之前的地方
+      if (!before && done.enabled && done.skipped.length === 0 && location.hash === here) {
+        toast(`“${escape(info.name)}”启用了`);
+        return replace(opening(app));
+      }
+      results.set(app, { ...done, before });
     } catch (e) {
       if (e.code !== "stale") throw e;
       outdated.set(app, message(e));

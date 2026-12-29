@@ -126,7 +126,7 @@ export async function show(root, { id, reload }) {
   let drawing;
   // 放在最后，贴着窗口底边：出现时不推动别的东西，接着点才不会点歪
   const result = h("div", { class: "ui-result", role: "status", tabindex: "-1" });
-  const head = h("div", {});
+  const head = h("div", { class: "app-head-stick" });
   const body = h("div", {});
   const foot = h("div", {});
   const queue = queueOf(id);

@@ -260,6 +260,7 @@ export function action(text, f, props = {}, waiting = "正在执行…") {
   const b = button(text, async (event) => {
     if (b.disabled || event.detail > 1) return;
     b.disabled = true;
+    b.setAttribute("aria-busy", "true");
     fill(note);
     const timer = setTimeout(() => fill(note, waiting), 400);
     try {
@@ -272,6 +273,7 @@ export function action(text, f, props = {}, waiting = "正在执行…") {
       feel("error");
     } finally {
       b.disabled = false;
+      b.removeAttribute("aria-busy");
     }
   }, props);
   return h("span", { class: "action" }, b, note);
@@ -324,6 +326,19 @@ export function confirm({ title, body, ok, danger = false, check }) {
       h("div", { class: "dialog-body" }, body),
       check && h("label", { class: "check" }, agreed, check),
       h("div", { class: "buttons" }, button("取消", () => d.close(), { autofocus: true }), yes));
+    raise(d, () => resolve(d.returnValue === "yes"));
+  });
+}
+
+/** 一件事没做成，用户正等着它：弹出来说清楚怎么了、现在怎样、能做什么。原来的错误信息收着，能抄下来。返回要不要再试。 */
+export function failed({ title, say, detail }) {
+  feel("error");
+  return new Promise((resolve) => {
+    const d = h("dialog", { "aria-labelledby": "failed-title" },
+      h("h2", { id: "failed-title" }, title),
+      h("div", { class: "dialog-body" }, say.map((x) => h("p", {}, x)),
+        detail && h("details", {}, h("summary", {}, "错误信息"), block(detail))),
+      h("div", { class: "buttons" }, button("先不管", () => d.close()), button("再试一次", () => d.close("yes"), { class: "primary", autofocus: true })));
     raise(d, () => resolve(d.returnValue === "yes"));
   });
 }

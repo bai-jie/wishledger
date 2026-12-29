@@ -107,6 +107,9 @@ body:has(#look-bar) #notice { bottom: 100px; }
   .look-compare .sketch.big { width: min(168px, 36vw); }
   .look-compare > div { grid-column: 1 / -1; }
   .look-presets { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  /* 首页第一次打开时的那一块：横着滑，不把别的推远 */
+  .look-choice .look-presets { display: flex; overflow-x: auto; scroll-snap-type: x proximity; margin-inline: -18px; padding: 2px 18px 6px; scrollbar-width: none; }
+  .look-choice .look-presets > li { flex: none; width: 96px; scroll-snap-align: center; }
   .look-preset { padding: 8px 8px 10px; }
   .look-line { grid-template-columns: 1fr; padding-block: 5px; }
   .look-saved > li { grid-template-columns: auto minmax(0, 1fr); }

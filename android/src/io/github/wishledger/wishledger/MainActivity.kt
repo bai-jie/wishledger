@@ -15,6 +15,7 @@ import android.window.BackEvent
 import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import android.window.SplashScreenView
 
 /** 唯一的界面：网页铺满，状态栏和手势条由页面避开。 */
 class MainActivity : Activity() {
@@ -27,6 +28,7 @@ class MainActivity : Activity() {
     private var ground: Pair<Int, Boolean>? = null
     /** 第一屏画好了，启动画面可以收起来。 */
     private var drawn = false
+    private var splash: SplashScreenView? = null
     /** 装着时返回由页面来做；没装时系统自己回到桌面，也有它的预览。 */
     private var back: OnBackInvokedCallback? = null
 
@@ -39,9 +41,13 @@ class MainActivity : Activity() {
         box.addView(web)
         setContentView(box)
         ground = Choices.ground(this, night())
-        box.viewTreeObserver.addOnPreDrawListener { drawn }
+        // 启动画面留在最上面，网页在它下面画好了再淡出，中间没有空白
+        splashScreen.setOnExitAnimationListener {
+            splash = it
+            if (drawn) ready()
+        }
         // 核心起不来、页面没有说话时也不能一直停在启动画面
-        box.postDelayed(::ready, 4000)
+        box.postDelayed(::ready, 12_000)
         page = Page(web, shell::asked, shell::choose) {
             title = it
             look()
@@ -62,13 +68,13 @@ class MainActivity : Activity() {
         web.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
             override fun onComplete(id: Long) = ready()
         })
-        // 被启动画面挡着时，有的 WebView 不画，也就不回答
-        web.postDelayed(::ready, 400)
     }
 
     private fun ready() {
         drawn = true
-        web.invalidate()
+        val s = splash ?: return
+        splash = null
+        s.animate().alpha(0f).setDuration(180).withEndAction(s::remove)
     }
 
     /** 页面说的：返回由它来做（还有上一页，或开着弹出的），还是回到桌面。 */
