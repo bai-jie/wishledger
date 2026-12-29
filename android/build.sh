@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 打安卓的安装包：android/build.sh <架构>=<编译好的 wishledger> …，结果是 android/build/wishledger.apk
 #   android/build.sh x86_64=target/x86_64-linux-android/debug/wishledger arm64-v8a=target/aarch64-linux-android/debug/wishledger
-# 要 ANDROID_HOME（build-tools 和 platforms）、JAVA_HOME、PATH 里有 kotlinc。
+# 要 ANDROID_HOME（build-tools 和 platforms）、JAVA_HOME、PATH 里有 kotlinc、python3、cargo。
 # 签名用 WISHLEDGER_KEYSTORE，密码在 WISHLEDGER_KEYSTORE_PASSWORD；没有就在 build/ 里造一个只能自己试的。
 set -euo pipefail
 [ $# -gt 0 ] || { sed -n '2,5s/^# \?//p' "$0"; exit 2; }
@@ -25,17 +25,24 @@ for l in "${libs[@]}"; do
 done
 cd "$root/android"
 tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-platform=$(printf '%s\n' "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -1)
+platform=$ANDROID_HOME/platforms/android-37.0/android.jar
 stdlib=$(dirname "$(dirname "$(realpath "$(command -v kotlinc)")")")/lib/kotlin-stdlib.jar
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
-IFS=. read -r major minor patch <<<"$version"
+# 版本号是从 2026 年起的秒数，后来的总是更大，2092 年前不会超过上限；试用版用名字里的提交时间，自己编译的用现在
+time=$(date +%s)
+if [ -n "${WISHLEDGER_BUILD:-}" ]; then
+  [[ $WISHLEDGER_BUILD =~ ^dev-([0-9]{4}-[0-9]{2}-[0-9]{2})-([0-9]{2})([0-9]{2})([0-9]{2})- ]] || { echo "看不懂 WISHLEDGER_BUILD：$WISHLEDGER_BUILD" >&2; exit 1; }
+  time=$(date -u -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}" +%s)
+  version=$version-$WISHLEDGER_BUILD
+fi
+code=$((time - 1767225600))
 
 keys=build/test.jks
 b=build/work
-rm -rf $b && mkdir -p $b/{java,classes,dex,apk/lib}
+rm -rf $b && mkdir -p $b/{java,classes,dex,apk/lib,apk/assets}
 "$tools/aapt2" compile --dir res -o $b/res.zip
 "$tools/aapt2" link -o $b/base.apk -I "$platform" --manifest AndroidManifest.xml --java $b/java --proguard $b/keep.pro \
-  --min-sdk-version 33 --target-sdk-version 37 --version-name "$version" --version-code $((major * 10000 + minor * 100 + patch + 1)) $b/res.zip
+  --min-sdk-version 33 --target-sdk-version 37 --version-name "$version" --version-code "$code" $b/res.zip
 "$JAVA_HOME/bin/javac" -nowarn --release 17 -d $b/classes $b/java/app/wishledger/R.java
 # Kotlin 的编译器自己找标准库；-Werror 让用错的接口过不去
 kotlinc -Werror -jvm-target 17 -cp "$platform:$b/classes" -d $b/classes src/app/wishledger/*.kt
@@ -48,7 +55,9 @@ for l in "${libs[@]}"; do
   mkdir -p "$b/apk/lib/${l%%=*}"
   cp "${l#*=}" "$b/apk/lib/${l%%=*}/libwishledger.so"
 done
-(cd $b/apk && "$JAVA_HOME/bin/jar" uf ../base.apk classes.dex lib)
+cp "$root/LICENSE" $b/apk/assets/
+python3 "$root/packaging/licenses.py" $b/apk/assets/THIRD-PARTY-LICENSES.txt aarch64-linux-android "$root/Cargo.toml"
+(cd $b/apk && "$JAVA_HOME/bin/jar" uf ../base.apk classes.dex lib assets)
 "$tools/zipalign" -f -p 4 $b/base.apk $b/aligned.apk
 if [ -z "${WISHLEDGER_KEYSTORE:-}" ]; then
   WISHLEDGER_KEYSTORE=$keys
