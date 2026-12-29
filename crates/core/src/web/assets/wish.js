@@ -2,7 +2,7 @@
 
 import { run } from "/api.js";
 import { action, block, button, confirm, empty, field, fill, h, handIn, inlineOrBlock, list as ul, refill, thenGo, toast, turns, u } from "/dom.js";
-import { example, explain, source } from "/apps.js";
+import { example, explain, opening, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size } from "/contents.js";
 import { carry as restyle } from "/looks.js";
 import { follow, wishNow } from "/progress.js";
@@ -167,13 +167,14 @@ async function one(root, { id }) {
       unfollow = undefined;
       busy(false);
     }
-    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled, w.stuck]);
-    if (drawn === seen) return;
     // 现在装着同名的，也不是它做的那个
     const here = w.result && !w.uninstalled;
     const review = here && (await run("permissions", { app: w.result.app }).catch(() => null));
     const made = here && (await run("apps")).find((a) => a.app === w.result.app);
-    if (stopped || turn.late()) return;
+    // 做好以后启用、停用、换了版本，这一页也跟着变
+    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled, w.stuck, review,
+      made && [made.name, made.status, made.active?.version, made.pending?.version]]);
+    if (stopped || turn.late() || drawn === seen) return;
     seen = drawn;
     // 出错的原因里说过为什么接不下去，就不再说一遍
     const told = w.stuck && w.error?.includes(w.stuck);
@@ -219,10 +220,22 @@ async function one(root, { id }) {
   return { title: "许愿", changed: draw, stop: () => { stopped = true; unfollow?.(); busy(false); } };
 }
 
+/** 做出来的那个版本现在怎样，和接下来去哪里。没有要看过才能启用的，就不再叫用户去看权限。 */
+function standing({ app, version }, made, together) {
+  const page = (text, props) => h("a", { ...props, href: `#/app/${encodeURIComponent(app)}` }, text);
+  if (made?.active?.version === version) {
+    const on = made.status === "enabled";
+    return [on ? "，正在用" : "，已停用", on && made.ui ? h("a", { class: "button primary", href: opening(app) }, "打开") : page("看它的页面", { class: "button" })];
+  }
+  if (made && made.pending?.version !== version) return ["，没有在用", page("看它的页面", { class: "button" })];
+  return ["，还没有启用", page(together ? "去看权限和界面" : "去看权限和计划", { class: "button primary" })];
+}
+
 function result(w, review, made) {
   const r = w.result;
   const changed = r.example_changes.filter((c) => c.before);
   const current = review?.version === r.version;
+  const [state, next] = standing(r, made, current && review.one_step);
   return [h("section", { class: "wish-result" },
     h("h2", {}, "做出来的应用"),
     fixResult(r),
@@ -241,10 +254,9 @@ function result(w, review, made) {
     !w.erased && !w.uninstalled && changesFrom(w),
     h("div", { class: "result made" },
       h("div", { class: "app-top" }, made && tile(made), h("div", {}, h("strong", {}, made ? u(made.name, "name") : u(r.app)),
-        h("p", { class: "hint" }, u(r.app, "id"), ` 版本 ${r.version}`, !w.uninstalled && (made?.active?.version === r.version ? "，正在用" : "，还没有启用")))),
+        h("p", { class: "hint" }, u(r.app, "id"), ` 版本 ${r.version}`, !w.uninstalled && state))),
       current && review.together && h("p", {}, "它要用", quoted(offered(review)), "（wishledger 附带的），下一步看过权限，一起启用。"),
-      !w.uninstalled && h("div", { class: "buttons wide" }, h("a", { class: "button primary", href: `#/app/${encodeURIComponent(r.app)}` },
-        current && review.one_step ? "去看权限和界面" : "去看权限和计划"),
+      !w.uninstalled && h("div", { class: "buttons wide" }, next,
       h("a", { class: "button", href: `#/wish?app=${encodeURIComponent(r.app)}` }, "让模型接着改")))),
   !w.erased && r.examples.length > 0 && h("section", {}, h("h2", {}, "它在这些情况下试过"),
     h("ul", { class: "rows tried" }, r.examples.map((e) => h("li", { class: "row" },

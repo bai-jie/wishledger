@@ -696,11 +696,18 @@ async function wishes() {
   await shot("许愿-发出去的", { only: ["", "-手机"] });
   await click("全部显示", "ol li:first-child", false);
   await see("用户：提醒我喝水");
+  const wished = await page.evaluate(() => location.hash);
   await click("去看权限和计划");
   await click("同意这些权限");
   await click("开始预演");
   await click("执行这 1 项并启用");
   await see("应用已启用");
+  // 启用以后，许愿的那一页不再叫人去看权限
+  await go(wished);
+  await see("正在用");
+  await unseen("去看权限和计划");
+  await click("看它的页面");
+  await see("启用中");
 
   step("许愿：修改，看权限差异和被改的旧例子");
   await more("让模型修改它");

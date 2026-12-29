@@ -20,7 +20,7 @@ import { still } from "/view.js";
 import { appStatus, flags, saidOrDid, status, stepLine, tag, time } from "/words.js";
 
 export const explain = (app) => `#/explain/${encodeURIComponent(app)}`;
-const opening = (app) => `#/open/${encodeURIComponent(app)}`;
+export const opening = (app) => `#/open/${encodeURIComponent(app)}`;
 
 /** 因为设置关着而不会发生的，下面的“什么时候运行”里有，这里不说。 */
 const running = (a) => (a.triggers.some((t) => !t.includes("不运行")) ? a.triggers.filter((t) => !t.includes("不运行")) : a.triggers);
