@@ -19,6 +19,8 @@ mod shell;
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 mod sys;
+#[path = "../../core/src/version.rs"]
+mod version;
 
 use std::{
     collections::HashMap,
@@ -41,7 +43,7 @@ use sys::Instance;
 
 /// wishledger 的桌面版
 #[derive(Parser)]
-#[command(name = "wishledger-desktop", version)]
+#[command(name = "wishledger-desktop", version = version::version())]
 struct Args {
     /// 数据目录（账本、应用、设置）
     #[arg(long, env = "WISHLEDGER_DATA_DIR")]

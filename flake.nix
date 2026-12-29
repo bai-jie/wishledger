@@ -23,6 +23,7 @@
             fileset = lib.fileset.unions [
               ./Cargo.toml
               ./Cargo.lock
+              ./LICENSE
               ./apps
               ./crates
             ];
@@ -36,12 +37,16 @@
           preBuild = "unset AWS_LC_SYS_USE_SYSTEM LIBSQLITE3_SYS_USE_PKG_CONFIG";
           # 测试要建 namespace，nix 的构建沙箱里跑不了；由 CI 直接跑 cargo test
           doCheck = false;
-          # 程序里内嵌了 tsrs
+          # 程序里内嵌了 tsrs。全部第三方许可证的清单这里没有做，见 docs/status.md
           postInstall = ''
+            install -Dm644 -t $out/share/licenses/wishledger LICENSE
             install -Dm644 -t $out/share/licenses/wishledger/tsrs \
               crates/core/licenses/tsrs/{LICENSE,NOTICE}
           '';
-          meta.mainProgram = "wishledger";
+          meta = {
+            mainProgram = "wishledger";
+            license = lib.licenses.mit;
+          };
         };
       }
       # 桌面版，带着命令行程序。锁文件和主工作区的不是同一个
@@ -56,6 +61,7 @@
               # 编译时直接用这几个文件
               ./crates/core/src/autostart.rs
               ./crates/core/src/core_dump.rs
+              ./crates/core/src/version.rs
               ./crates/cli/src/places.rs
             ];
           };
@@ -79,7 +85,10 @@
           # wishledger 是链接，不要包
           dontWrapGApps = true;
           postFixup = "wrapGApp $out/bin/wishledger-desktop";
-          meta.mainProgram = "wishledger-desktop";
+          meta = {
+            mainProgram = "wishledger-desktop";
+            license = lib.licenses.mit;
+          };
         };
       });
 
