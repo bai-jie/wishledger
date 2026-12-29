@@ -19,12 +19,15 @@ use crate::{
     agent::Sessions,
     asking::Approvals,
     builtin::{self, BuiltinActor, net::NetPolicy},
+    capability,
+    contract_file::{Agreed, Catalog, Contracts},
     helper::Helper,
     ledger::{DbResult, NewRecord, RecordType, Store, append},
     locks::ActorLocks,
-    manifest::{Config, Manifest, Package, Permissions, Provided},
+    manifest::{Config, Manifest, Package, Permissions},
     news::SYSTEM,
     os_sandbox,
+    providers::Selections,
     types::RequestResult,
 };
 
@@ -80,8 +83,8 @@ pub struct Limits {
     pub model_queue_time: Duration,
     /// 一次运行里等模型一共最多多久；不算在 `run_time` 里
     pub model_run_time: Duration,
-    /// 请求别的应用时，一次运行里等它们做完手头的事一共最多多久；不算在 `run_time` 里
-    pub lock_time: Duration,
+    /// 请求别的应用时，一次运行里一共最多等它们多久，见 `Run::app_ms`；不算在 `run_time` 里
+    pub app_run_time: Duration,
     /// 许愿：用户说一次话，最多让模型写几次（第一次加改错）
     pub wish_calls: u32,
     /// 等模型写一次最多多久
@@ -132,7 +135,7 @@ impl Default for Limits {
             model_quiet_time: Duration::from_secs(90),
             model_queue_time: Duration::from_secs(30),
             model_run_time: Duration::from_secs(600),
-            lock_time: Duration::from_secs(600),
+            app_run_time: Duration::from_secs(600),
             wish_calls: 4,
             wish_call_time: Duration::from_secs(600),
             wish_cost_usd: 1.0,
@@ -194,6 +197,8 @@ pub struct SystemOptions {
     pub helper: Option<Helper>,
     /// 检查应用时做类型检查（约 3 秒）。只有测试会关掉
     pub check_types: bool,
+    /// wishledger 定的约定
+    pub contracts: Arc<Catalog>,
 }
 
 impl SystemOptions {
@@ -209,23 +214,60 @@ impl SystemOptions {
             reachable: Arc::new(|| true),
             helper: None,
             check_types: true,
+            contracts: Catalog::bundled().clone(),
         }
     }
 }
 
 /// 一次运行所用的应用版本。升级不影响正在进行的运行。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LoadedApp {
     pub manifest: Manifest,
     pub config: Config,
     pub permissions: Permissions,
     /// 去掉类型后的代码
     pub code: String,
+    /// 清单里写的、不是内置能力的那些的约定
+    pub contracts: Contracts,
+    /// 每份约定选用了谁来做：算谁能把内容交给谁时用
+    pub(crate) selected: Arc<Selections>,
 }
 
 impl LoadedApp {
     pub fn id(&self) -> &str {
         &self.manifest.id
+    }
+    /// 实现的是不是这份约定，不看名字。
+    pub fn implements(&self, sha256: &str) -> Option<&Arc<Agreed>> {
+        (self.manifest.provides.keys())
+            .filter_map(|k| self.contracts.get(k))
+            .find(|a| a.sha256 == sha256)
+    }
+    /// 它有什么权限，一句话。
+    pub fn powers(&self) -> String {
+        let mut all: Vec<_> = (self.permissions.keys())
+            .map(|k| self.permission_title(k))
+            .collect();
+        all.dedup();
+        match all.is_empty() {
+            true if self.manifest.is_pure() => {
+                "没有任何权限：拿不到你的文件，不能联网，也留不下内容".into()
+            }
+            true => "没有任何权限".into(),
+            false => format!("它的权限有 {}", all.join("、")),
+        }
+    }
+    /// 实现的能力的约定。
+    pub fn provided(&self) -> Vec<Arc<Agreed>> {
+        let all = self.manifest.provides.keys();
+        all.filter_map(|k| self.contracts.get(k)).cloned().collect()
+    }
+    /// 一项权限给用户看的短名字。
+    pub fn permission_title(&self, key: &str) -> String {
+        match self.contracts.get(key) {
+            Some(c) => c.title(),
+            None => capability::permission_title(key).into(),
+        }
     }
     /// 第一版一个应用只有一个 actor。
     pub fn actor_id(&self) -> String {
@@ -476,7 +518,7 @@ impl Core {
     }
 
     /// 能运行：启用中，没有暂停，也不是正在卸载。
-    fn runs(&self, a: &AppRow) -> bool {
+    pub(crate) fn runs(&self, a: &AppRow) -> bool {
         a.enabled && a.paused.is_none() && !self.is_leaving(&a.app)
     }
 
@@ -557,6 +599,8 @@ impl Core {
             .effective_permissions(&config.settings, lenient)?;
         Ok(Arc::new(LoadedApp {
             permissions,
+            contracts: self.options.contracts.all(&package.contracts),
+            selected: Arc::new(self.selections().map_err(|e| e.to_string())?),
             manifest: package.manifest,
             config: config.clone(),
             code,
@@ -583,14 +627,6 @@ impl Core {
             .filter(|a| self.runs(a))
             .filter_map(|a| self.load(&a.app, a.active.as_ref()?).ok())
             .collect())
-    }
-
-    /// 哪个启用中的应用实现了这种能力。
-    pub fn provider(&self, capability: &str) -> DbResult<Option<(Arc<LoadedApp>, Provided)>> {
-        Ok(self.enabled_apps()?.into_iter().find_map(|a| {
-            let p = a.manifest.provides.get(capability)?.clone();
-            Some((a, p))
-        }))
     }
 
     /// 被停用、暂停过几次。

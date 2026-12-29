@@ -121,13 +121,13 @@ fn steps() -> Vec<(&'static str, Value, String, OperationStatus)> {
             Denied,
         ),
         (
-            "bb.echo",
+            "bb.echo@1",
             json!({"x": mark("req-other")}),
             String::new(),
             Succeeded,
         ),
         (
-            "bb.echo",
+            "bb.echo@1",
             json!({"x": big("req-other-big")}),
             String::new(),
             Succeeded,
@@ -469,6 +469,7 @@ impl World {
             "permissions": {"net.get": ["a.example.com"]}}),
             &actor(""),
         ));
+        e.finish_pending("nn");
         let m = json!({"permissions": {"rr.get": true, "nn.send": true}});
         let r = e.install(package("mm", 1, m, &actor(""))).review;
         assert!(r.risks.iter().any(|x| x.contains("可能经过它")), "{r:?}");

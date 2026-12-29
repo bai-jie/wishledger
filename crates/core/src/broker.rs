@@ -16,15 +16,20 @@ use serde_json::{Value, json};
 
 use crate::{
     agent::Session,
-    approver::{ASK_USER, Answer, Asked, AskedBy, Basis, DecideRequest, Decision, Verdict},
+    approver::{
+        ASK_USER, Answer, Asked, AskedBy, Basis, DecideRequest, Decision, RequestedContract,
+        Verdict,
+    },
     asking::{AskedInRun, Asking},
     bounds,
     builtin::{BuiltinActor, Cx, FileRead, Overlay},
     capability::{self, CapabilitySpec, Effect},
+    contract_file::{Agreed, is_versioned},
+    contract_value::for_ledger,
     core::{Core, LoadedApp},
-    failure::{self, ASKER, WITHDRAWN},
+    failure::{self, ASKER, NOT_IN_MANIFEST, WITHDRAWN},
     ledger::{NewRecord, RecordType, append},
-    manifest::Provided,
+    runs::ForRequest,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stopped, StoppedBy},
     text::clip,
     types::{ErrorCode, Message, Preview, Reply, RequestError, RequestResult, Resource},
@@ -69,8 +74,10 @@ pub struct Run {
     pub requests: AtomicU32,
     /// 等模型用了多久
     pub model_ms: AtomicU64,
-    /// 等别的应用做完手头的事用了多久
-    pub lock_ms: AtomicU64,
+    /// 等别的应用用了多久：等它们做完手头的事，和做这里请求的事；后者不含等用户和模型的
+    pub app_ms: AtomicU64,
+    /// 等用户和模型用了多久，含经别的应用的
+    pub idle_ms: AtomicU64,
     /// 读到的文件内容有多少字节
     pub file_bytes: AtomicU64,
     /// 已发出的事件数
@@ -101,11 +108,26 @@ pub type Askers = Vec<Asker>;
 /// 谁来处理。
 enum Handler<'a> {
     Builtin(&'static CapabilitySpec, &'a dyn BuiltinActor),
-    App(Arc<LoadedApp>, Provided),
+    /// 实现这份约定的应用
+    App(Arc<LoadedApp>, Arc<Agreed>),
 }
 
 pub fn internal(e: impl std::fmt::Display) -> RequestError {
     RequestError::failed(format!("账本出错：{e}"))
+}
+
+impl Run {
+    /// 等了用户或模型：不算它自己的时间。
+    pub fn idle(&self, d: Duration) {
+        self.budget.add_wait(d);
+        (self.idle_ms).fetch_add(d.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// 等了别的应用：也不算它自己的时间，另有上限。
+    pub fn waited_for_app(&self, d: Duration) {
+        self.budget.add_wait(d);
+        (self.app_ms).fetch_add(d.as_millis() as u64, Ordering::Relaxed);
+    }
 }
 
 impl Host for Run {
@@ -151,6 +173,8 @@ struct Step<'a> {
     depth: u32,
     app: &'a LoadedApp,
     capability: &'a str,
+    /// 由哪个应用实现；内置的没有
+    to: Option<&'a LoadedApp>,
     args: &'a Value,
     reason: Option<&'a str>,
     session: Option<&'a Session>,
@@ -212,10 +236,11 @@ impl Core {
             return Err(too_much(r));
         }
         // 先看格式：不合格的反正不会执行，只记摘要
-        let handler = self.find_handler(capability).and_then(|h| {
+        let contract = run.app.contracts.get(capability);
+        let handler = self.find_handler(&run.app, capability).and_then(|h| {
             match &h {
                 Handler::Builtin(..) => capability::check_request(capability, &args),
-                Handler::App(_, p) => check(&p.request, &args, "请求的参数"),
+                Handler::App(_, c) => check(&c.file.request, &args, "请求的参数"),
             }
             .map(|_| h)
         });
@@ -228,7 +253,10 @@ impl Core {
         });
         match &handler {
             Ok(_) => {
-                body["args"] = args.clone();
+                body["args"] = match contract {
+                    Some(c) => for_ledger(c, false, &args),
+                    None => args.clone(),
+                };
                 if capability == "llm.ask" {
                     let on = self.records_input(Some(run.app.id())).map_err(internal)?;
                     if on {
@@ -238,7 +266,20 @@ impl Core {
                     }
                 }
             }
-            Err(_) => body["bad_args"] = json!(clip(&args.to_string(), 500)),
+            Err(_) => {
+                // 有不记账的字段时，格式不对也只记大小和校验和
+                let args = contract.map_or(args.clone(), |c| for_ledger(c, false, &args));
+                body["bad_args"] = match args {
+                    Value::String(s) => json!(clip(&s, 500)),
+                    v => json!(clip(&v.to_string(), 500)),
+                };
+            }
+        }
+        if let Some(c) = contract {
+            body["contract"] = json!({"title": c.file.title, "sha256": c.sha256, "ours": c.ours});
+        }
+        if let Ok(Handler::App(to, _)) = &handler {
+            body["provider"] = json!({"id": to.id(), "name": to.manifest.name});
         }
         if let Some(r) = &reason {
             body["reason"] = json!(r);
@@ -264,6 +305,10 @@ impl Core {
             depth: run.depth,
             app: &run.app,
             capability,
+            to: match &handler {
+                Ok(Handler::App(to, _)) => Some(to),
+                _ => None,
+            },
             args: &args,
             reason: reason.as_deref(),
             session: run.session.as_deref(),
@@ -278,9 +323,9 @@ impl Core {
             asked_by: OnceLock::new(),
             read: OnceLock::new(),
         };
-        let result = match handler {
+        let result = match &handler {
             Ok(h) => self.process(run, &step, h),
-            Err(e) => self.finish(&step, Err(e), None),
+            Err(e) => self.finish(&step, Err(e.clone()), None),
         };
         if let (Some(c), Err(e)) = (&run.preview, &result) {
             let line = format!("{capability}：{}", e.message);
@@ -296,15 +341,15 @@ impl Core {
         internal(e)
     }
 
-    fn process(&self, run: &Run, step: &Step, handler: Handler) -> RequestResult {
+    fn process(&self, run: &Run, step: &Step, handler: &Handler) -> RequestResult {
         let collector = run.preview.as_deref();
-        let preview = self.preview(step, &handler, collector);
+        let preview = self.preview(step, handler, collector);
         let waiting = Instant::now();
         let only_preview = collector.is_some()
-            && matches!(&handler, Handler::Builtin(s, _) if s.effect == Effect::Mutating);
+            && matches!(handler, Handler::Builtin(s, _) if s.effect == Effect::Mutating);
         let asks = if only_preview { Asks::Later } else { Asks::Ask };
         let decision = self.decide(step, &preview, asks);
-        run.budget.add_wait(waiting.elapsed());
+        run.idle(waiting.elapsed());
         if let Err(e) = decision.and_then(|_| {
             // 运行中被停用：不再允许新的操作
             match self.stopped(step) {
@@ -317,7 +362,7 @@ impl Core {
         if let Reply::Error(e) = preview.outcome {
             return self.finish(step, Err(e), None);
         }
-        if let (Some(c), Handler::Builtin(spec, _)) = (collector, &handler)
+        if let (Some(c), Handler::Builtin(spec, _)) = (collector, handler)
             && spec.effect == Effect::Mutating
         {
             if step.capability == "state.set" {
@@ -343,36 +388,52 @@ impl Core {
         match handler {
             Handler::Builtin(_, actor) => {
                 let start = Instant::now();
-                let r = self.execute(step, actor, &preview, collector);
+                let r = self.execute(step, *actor, &preview, collector);
                 if step.capability == "llm.ask" {
                     let ms = start.elapsed();
-                    run.budget.add_wait(ms);
+                    run.idle(ms);
                     run.model_ms
                         .fetch_add(ms.as_millis() as u64, Ordering::Relaxed);
                 }
                 r
             }
-            Handler::App(app, provided) => {
+            Handler::App(app, contract) => {
                 self.start(step, &preview)?;
-                let result = self.call_app(run, step, app, &provided, &preview);
+                let result = self.call_app(run, step, app.clone(), contract, &preview);
                 self.finish(step, result, Some(&preview))
             }
         }
     }
 
-    fn find_handler(&self, name: &str) -> RequestResult<Handler<'_>> {
+    /// `from`：请求方。名字指它包里的那份约定。
+    fn find_handler(&self, from: &LoadedApp, name: &str) -> RequestResult<Handler<'_>> {
         if let Some(spec) = capability::find(name)
             && let Some(actor) = self.builtin(spec.actor)
         {
             return Ok(Handler::Builtin(spec, actor));
         }
-        if let Some((app, p)) = self.provider(name).map_err(internal)? {
-            return Ok(Handler::App(app, p));
+        let contract = from.contracts.get(name);
+        if contract.is_none() && is_versioned(name) {
+            let m = format!("没有得到允许：{name}，{NOT_IN_MANIFEST}");
+            return Err(RequestError::new(ErrorCode::Denied, m));
         }
-        Err(RequestError::new(
-            ErrorCode::Unavailable,
-            format!("没有启用中的应用实现 {name}"),
-        ))
+        if let Some(c) = contract
+            && let Some(app) = self.provider(&c.sha256).map_err(internal)?
+        {
+            return Ok(Handler::App(app, c.clone()));
+        }
+        if let Some(c) = contract {
+            let needs = self.needs(from, false).map_err(internal)?;
+            if needs.iter().any(|n| n.sha256 == c.sha256 && n.denied) {
+                let m = format!("没有得到允许：{name}，你在它的权限里选了“不允许”");
+                return Err(RequestError::new(ErrorCode::Denied, m));
+            }
+        }
+        let m = match contract {
+            Some(c) => (self.why_no_provider(name, &c.sha256)).map_err(internal)?,
+            None => format!("没有 {name} 这种能力"),
+        };
+        Err(RequestError::new(ErrorCode::Unavailable, m))
     }
 
     fn preview(&self, step: &Step, handler: &Handler, c: Option<&Collector>) -> Preview {
@@ -383,10 +444,12 @@ impl Core {
                 let cx = self.cx(step, c, &approve, &record, &|| None);
                 actor.preview(&cx, step.capability, step.args)
             }
-            Handler::App(app, p) => Preview::ok(
+            Handler::App(app, c) => Preview::ok(
                 format!(
                     "请求 {} {}：{}",
-                    app.manifest.name, step.capability, p.description
+                    app.manifest.name,
+                    step.capability,
+                    c.title()
                 ),
                 step.capability,
                 Value::Null,
@@ -435,6 +498,15 @@ impl Core {
             workdir: step.session.map(|s| s.workdir.clone()),
             items: (step.app.manifest).items(&step.app.config.settings),
             askers: step.askers.iter().map(|a| a.by.clone()).collect(),
+            agreed: step.app.contracts.get(step.capability).cloned(),
+            contract: (step.app.contracts.get(step.capability)).map(|c| RequestedContract {
+                title: Some(c.file.title.clone()),
+                ours: c.ours,
+                sha256: c.sha256.clone(),
+                handled_by: step
+                    .to
+                    .map(|a| format!("{}：{}", a.manifest.name, a.powers())),
+            }),
         }
     }
 
@@ -652,7 +724,7 @@ impl Core {
         run: &Run,
         step: &Step,
         app: Arc<LoadedApp>,
-        provided: &Provided,
+        contract: &Arc<Agreed>,
         preview: &Preview,
     ) -> RequestResult {
         let message = Message::Request {
@@ -661,8 +733,14 @@ impl Core {
             from: run.app.id().into(),
         };
         let withdrawn = || self.withdrawn(step, preview);
-        let reply = self.run_for_request(run, app, message, step.request_id, &withdrawn)?;
-        check(&provided.reply, &reply, "回复")?;
+        let r = ForRequest {
+            app,
+            contract: contract.clone(),
+            message,
+            request_id: step.request_id,
+        };
+        let reply = self.run_for_request(run, r, &withdrawn)?;
+        check(&contract.file.reply, &reply, "回复")?;
         if reply.to_string().len() > self.limits().message_bytes {
             return Err(RequestError::new(ErrorCode::LimitExceeded, "回复太大"));
         }
@@ -683,6 +761,12 @@ impl Core {
         done: Option<&Preview>,
     ) -> RequestResult<()> {
         body["reply"] = capability::to_value(&Reply::from(r.clone()));
+        if let (Some(c), Some(ok)) = (
+            step.app.contracts.get(step.capability),
+            body["reply"].get_mut("ok"),
+        ) {
+            *ok = for_ledger(c, true, ok);
+        }
         let read = step.read.get();
         capability::shorten_for_ledger(step.capability, step.action, &mut body["reply"], read);
         let now = self.now();
@@ -740,6 +824,7 @@ impl Core {
             depth: 0,
             app,
             capability: &item.capability,
+            to: None,
             args: &item.args,
             reason: item.reason.as_deref(),
             session: None,
@@ -760,7 +845,7 @@ impl Core {
             let e = RequestError::new(ErrorCode::Changed, m);
             return self.finish(&step, Err(e), None);
         }
-        let handler = match self.find_handler(&item.capability) {
+        let handler = match self.find_handler(app, &item.capability) {
             Ok(h) => h,
             Err(e) => return self.finish(&step, Err(e), None),
         };

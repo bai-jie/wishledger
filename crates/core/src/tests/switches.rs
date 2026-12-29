@@ -293,15 +293,15 @@ fn another_app_does_not_get_around_it() {
     fs::rename(e.dl("b"), e.dl("a")).unwrap();
     let plan = e.preview("aa");
     let item = plan.items.iter().find(|i| i.app_id == "bb").unwrap();
-    assert_eq!(item.askers[0].capability, "bb.move");
-    deny(&e, "aa", "bb.move");
+    assert_eq!(item.askers[0].capability, "bb.move@1");
+    deny(&e, "aa", "bb.move@1");
     let r = e.confirm(plan.id);
     assert_eq!(r.skipped.len(), 1, "{r:?}");
     assert!(e.dl("a").exists());
     let d = detail(&e, r.run_id);
     denied_by_switch(&d.operations[0]);
     let basis = d.operations[0].basis.clone().unwrap();
-    assert!(basis.contains("请求它的应用 aa 的“bb.move”"), "{basis}");
+    assert!(basis.contains("请求它的应用 aa 的“bb.move@1”"), "{basis}");
     // 直接请求也不行，bb 根本没有运行
     let d = e.trigger("aa");
     assert_eq!(d.operations.len(), 1);
@@ -309,13 +309,13 @@ fn another_app_does_not_get_around_it() {
     assert_eq!(d.failure.unwrap().go, Some(Place::Permissions("aa".into())));
 
     // bb 正做到一半，aa 那头关了
-    choose(&e, "aa", "bb.move", Choice::Allow);
+    choose(&e, "aa", "bb.move@1", Choice::Allow);
     choose(&e, "bb", MOVE, Choice::Ask);
     std::thread::scope(|s| {
         let t = s.spawn(|| e.trigger("aa"));
         let p = wait_pending(&e);
         assert_eq!(p.app, "bb");
-        deny(&e, "aa", "bb.move");
+        deny(&e, "aa", "bb.move@1");
         e.fail(answer(&p, true));
         let d = t.join().unwrap();
         let o = d.operations.iter().find(|o| o.app_id == "bb").unwrap();
@@ -324,7 +324,7 @@ fn another_app_does_not_get_around_it() {
         assert_eq!(f.go, Some(Place::Permissions("aa".into())), "{f:?}");
     });
     // bb 自己那头关了
-    choose(&e, "aa", "bb.move", Choice::Allow);
+    choose(&e, "aa", "bb.move@1", Choice::Allow);
     deny(&e, "bb", MOVE);
     let d = e.trigger("aa");
     assert!(matches!(d.failure.unwrap().go, Some(Place::Run(_))));
@@ -363,17 +363,8 @@ fn a_request_that_waited_uses_the_version_of_now() {
             });
         }
         let core = e.sys().core();
-        let queued = |n| {
-            let start = std::time::Instant::now();
-            while core.locks.waiting("bb/main") < n {
-                assert!(start.elapsed() < Duration::from_secs(20));
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        };
         std::thread::scope(|s| {
             let busy = core.locks.acquire("bb/main", core.new_chain()).ok();
-            s.spawn(|| e.finish_pending("bb"));
-            queued(1);
             let t = s.spawn(|| match preview {
                 true => {
                     let plan = e.preview("aa");
@@ -382,10 +373,20 @@ fn a_request_that_waited_uses_the_version_of_now() {
                 }
                 false => e.trigger("aa"),
             });
-            queued(2);
+            let start = std::time::Instant::now();
+            while core.locks.waiting("bb/main") == 0 {
+                assert!(start.elapsed() < Duration::from_secs(20));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // 正式启用要等 aa 做完（它占着自己），所以直接换上
+            let swapped = core.update_app("bb", |_, a| {
+                a.active = a.pending.take().map(|p| p.config);
+                Ok(())
+            });
+            swapped.unwrap();
             drop(busy);
             let d = t.join().unwrap();
-            let asked = d.operations.iter().find(|o| o.capability == "bb.move");
+            let asked = d.operations.iter().find(|o| o.capability == "bb.move@1");
             let code = asked.unwrap().code;
             if new_version {
                 assert_eq!(code, Some(ErrorCode::Changed), "{d:?}");
@@ -435,7 +436,7 @@ fn a_plan_checks_the_app_in_the_middle() {
         let chain: Vec<_> = (plan.items[0].askers.iter())
             .map(|a| (a.app_id.as_str(), a.app_version, a.capability.as_str()))
             .collect();
-        assert_eq!(chain, [("aa", 1, "bb.move"), ("bb", 1, "cc.move")]);
+        assert_eq!(chain, [("aa", 1, "bb.move@1"), ("bb", 1, "cc.move@1")]);
         (e, plan.id, middle(2))
     };
     let skipped = |e: &Env, plan: i64| {
@@ -447,8 +448,10 @@ fn a_plan_checks_the_app_in_the_middle() {
 
     let (e, plan, _) = new();
     e.run(Command::Disable { app: "bb".into() });
-    let (why, _) = skipped(&e, plan);
-    assert_eq!(why, "请求它的应用 bb 已停用或换了版本");
+    // 选用的停用了，整份计划都不能做
+    let x = e.fail(Command::ConfirmPlan { plan });
+    assert_eq!(x.code, CommandErrorCode::NotReady);
+    assert!(e.dl("a").exists());
 
     let (e, plan, newer) = new();
     e.enable(newer);
@@ -456,12 +459,12 @@ fn a_plan_checks_the_app_in_the_middle() {
     assert_eq!(why, "请求它的应用 bb 已停用或换了版本");
 
     let (e, plan, _) = new();
-    deny(&e, "bb", "cc.move");
+    deny(&e, "bb", "cc.move@1");
     let (_, run) = skipped(&e, plan);
     let d = detail(&e, run);
     denied_by_switch(&d.operations[0]);
     let basis = d.operations[0].basis.clone().unwrap();
-    assert!(basis.contains("请求它的应用 bb 的“cc.move”"), "{basis}");
+    assert!(basis.contains("请求它的应用 bb 的“cc.move@1”"), "{basis}");
 
     // 卸载了：计划作废
     let (e, plan, _) = new();
@@ -675,7 +678,7 @@ fn a_redirect_is_asked_with_the_whole_url() {
             assert_eq!(p.summary, want);
             let mut other = p.clone();
             other.summary = want.replace("abc", "abd");
-            assert_ne!(crate::asking::digest(&other), p.digest);
+            assert_ne!(crate::asking::digest(&other, &other.args), p.digest);
             e.run(answer(&p, allow));
             let d = t.join().unwrap();
             assert_eq!(says(&d), if allow { "好" } else { "denied" });
@@ -1042,8 +1045,8 @@ fn a_request_caused_by_another_app_says_so() {
         assert!(serde_json::to_value(&p).unwrap()["askers"] == json!(["aa"]));
         let mut other = p.clone();
         other.askers.clear();
-        assert_ne!(crate::asking::digest(&other), p.digest);
-        assert_eq!(crate::asking::digest(&p), p.digest);
+        assert_ne!(crate::asking::digest(&other, &other.args), p.digest);
+        assert_eq!(crate::asking::digest(&p, &p.args), p.digest);
         let from = &e.sys().waiting()[0].from;
         assert!(
             from.contains("（bb），由应用“") && from.contains("（aa）引起"),
@@ -1085,8 +1088,8 @@ fn a_new_rule_asks_again_within_the_run() {
 fn risks_ignore_switches_but_say_what_is_closed() {
     let e = Env::new();
     let m = json!({"permissions": {"fs.list": ["~/Downloads"], "net.get": ["a.example.com"], "aa.keep": true}});
-    e.enable(package("web", 1, m, &actor("")));
-    let provides = json!({"aa.keep": {"actor": "main", "description": "存",
+    let web = package("web", 1, m, &actor(""));
+    let provides = json!({"aa.keep": {"actor": "main", "description": "测试",
         "request": {}, "reply": {}}});
     e.enable(package(
         "aa",
@@ -1094,6 +1097,7 @@ fn risks_ignore_switches_but_say_what_is_closed() {
         json!({"provides": provides, "triggers": [], "permissions": {"state": true}}),
         &actor("return null"),
     ));
+    e.enable(web);
     let (web, aa) = (e.permissions("web"), e.permissions("aa"));
     assert!(web.closed.is_empty() && !aa.risks.is_empty());
     deny(&e, "web", "net.get:a.example.com");
@@ -1114,10 +1118,7 @@ fn risks_ignore_switches_but_say_what_is_closed() {
     assert!(item.opens.iter().any(|r| r.contains("联网")), "{item:?}");
     // 看过之后又多了一个应用，走得通的多了：重新看
     let mut p = lister(1, "folder");
-    p.manifest.permissions.insert(
-        "aa.keep".into(),
-        serde_json::from_value(json!(true)).unwrap(),
-    );
+    ask_for(&mut p, "aa.keep");
     e.enable(p);
     let stale = change("web", "net.get:a.example.com", Choice::Allow, item.seen);
     assert_eq!(e.fail(stale).code, CommandErrorCode::Stale);
@@ -1234,7 +1235,7 @@ fn builtin_contracts_come_from_the_definitions() {
     });
     assert!(content(Some("notes")).contains("原样记账"));
     let x = e.fail(Command::Contract {
-        capability: "bb.move".into(),
+        capability: "bb.move@1".into(),
         app: None,
     });
     assert_eq!(x.code, CommandErrorCode::NotFound);
@@ -1437,7 +1438,7 @@ fn asking_from_now_on_covers_waiting_for_another_app() {
         let p = wait_pending(&e);
         let t = s.spawn(|| e.trigger("aa"));
         std::thread::sleep(Duration::from_millis(500));
-        choose(&e, "aa", "bb.move", Choice::Ask);
+        choose(&e, "aa", "bb.move@1", Choice::Ask);
         e.run(answer(&p, true));
         assert!(busy.join().unwrap().entry.error.is_none());
         let d = t.join().unwrap();

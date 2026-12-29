@@ -665,7 +665,7 @@ fn apps_that_need_it_are_named_and_get_an_error() {
     assert_eq!(
         needs,
         [
-            ("aa", "bb.echo".to_string(), String::new()),
+            ("aa", "bb.echo@1".to_string(), String::new()),
             ("cc", String::new(), "bb.done".to_string())
         ]
     );
@@ -687,7 +687,10 @@ fn apps_that_need_it_are_named_and_get_an_error() {
         .collect();
     assert_eq!(gone, [("aa", false), ("bb", true)]);
     assert_eq!(old.entry.undoable, 0);
+    // 以后装的同名应用不会自动接着做
     e.enable(bb(1));
+    assert!(e.trigger("aa").entry.error.is_some());
+    select(&e, "bb.echo@1", "bb");
     assert!(e.trigger("aa").entry.error.is_none());
 }
 

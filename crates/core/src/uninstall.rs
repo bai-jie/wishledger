@@ -190,6 +190,7 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
         "app_data",
         "seen_behaviors",
         "explanations",
+        "selected",
     ] {
         tx.execute(&format!("DELETE FROM {table} WHERE app = ?1"), [app])?;
     }
@@ -319,9 +320,11 @@ impl Core {
     }
 
     /// 请求它实现的能力、由它发出的事件启动的别的应用。
-    fn needed_by(&self, app: &str, versions: &[Package]) -> CommandResult<Vec<NeededBy>> {
-        let provides: BTreeSet<&String> = (versions.iter())
-            .flat_map(|p| p.manifest.provides.keys())
+    fn needed_by(&self, app: &str) -> CommandResult<Vec<NeededBy>> {
+        // 选用了它来做的
+        let provides: BTreeSet<String> = (self.selections()?.into_iter())
+            .filter(|(_, a)| a == app)
+            .map(|(sha256, _)| sha256)
             .collect();
         let mut emits: BTreeSet<String> = BTreeSet::new();
         let configs = |a: &crate::core::AppRow| {
@@ -348,8 +351,12 @@ impl Core {
                     continue;
                 };
                 n.name = p.manifest.name;
-                let asks = p.manifest.permissions.into_keys();
-                n.capabilities.extend(asks.filter(|k| provides.contains(k)));
+                let asks = (p.contracts.iter())
+                    .filter(|(k, c)| {
+                        p.manifest.permissions.contains_key(*k) && provides.contains(&c.sha256())
+                    })
+                    .map(|(k, _)| k.clone());
+                n.capabilities.extend(asks);
                 let events = p.manifest.triggers.into_iter().map(|t| t.event);
                 n.events.extend(events.filter(|e| emits.contains(e)));
             }
@@ -401,7 +408,7 @@ impl Core {
         };
         let enabled = self.is_enabled(app);
         let rules = rules_for(list_rules(&self.store)?, app);
-        let needed_by = self.needed_by(app, &versions)?;
+        let needed_by = self.needed_by(app)?;
         let seen: Vec<_> = versions.iter().map(|p| p.manifest.version).collect();
         // 会一直变的（数据、运行）不算，不然永远对不上
         let digest = json!([app, active, pending, seen, rules, needed_by]);

@@ -958,17 +958,42 @@ fn describe(e: &jsonschema::ValidationError, what: &str) -> String {
 
 /// 一个请求和它的回复里全部不符合格式的地方，每样最多 10 处。
 pub fn format_problems(name: &str, args: &Value, reply: Option<&Value>) -> Vec<String> {
-    let Some(v) = validators(name) else {
-        return vec![];
-    };
+    match validators(name) {
+        Some(v) => problems_in(name, (&v.request, &v.reply), args, reply),
+        None => vec![],
+    }
+}
+
+/// 同上，格式由约定给出。
+pub fn problems_of(
+    name: &str,
+    (request, replies): (&Value, &Value),
+    args: &Value,
+    reply: Option<&Value>,
+) -> Vec<String> {
+    match (
+        jsonschema::validator_for(request),
+        jsonschema::validator_for(replies),
+    ) {
+        (Ok(a), Ok(b)) => problems_in(name, (&a, &b), args, reply),
+        _ => vec![format!("{name} 的格式不是有效的 JSON Schema")],
+    }
+}
+
+fn problems_in(
+    name: &str,
+    (request, replies): (&jsonschema::Validator, &jsonschema::Validator),
+    args: &Value,
+    reply: Option<&Value>,
+) -> Vec<String> {
     let find = |v: &jsonschema::Validator, value: &Value, what: &str| {
         v.iter_errors(value)
             .take(10)
             .map(|e| format!("{name}：{}", describe(&e, what)))
             .collect::<Vec<_>>()
     };
-    let mut out = find(&v.request, args, "请求的参数");
-    out.extend(reply.into_iter().flat_map(|r| find(&v.reply, r, "回复")));
+    let mut out = find(request, args, "请求的参数");
+    out.extend(reply.into_iter().flat_map(|r| find(replies, r, "回复")));
     out
 }
 

@@ -469,7 +469,7 @@ fn waiting_for_another_app_is_not_counted_as_running() {
 
 #[test]
 fn waiting_for_another_app_has_its_own_limit() {
-    let e = Env::with(|o| o.limits.lock_time = Duration::from_millis(300));
+    let e = Env::with(|o| o.limits.app_run_time = Duration::from_millis(300));
     e.enable(counter());
     e.enable(asks("counter.add"));
     let core = e.sys().core();

@@ -226,7 +226,7 @@ function causedBy(p, called) {
 
 /** 谁想要做什么。 */
 const heading = (p, names, meta) => h("header", {}, h("h2", { id: `ask-${p.id}` },
-  (p.app === "agent" ? named : appTitle)(names.get(p.app) ?? p.app, p.app), " 想要", u(capability(p.capability))), meta);
+  (p.app === "agent" ? named : appTitle)(names.get(p.app) ?? p.app, p.app), " 想要", u(p.contract?.ours ? p.contract.title : capability(p.capability))), meta);
 
 /** 请求的全部内容，和为什么问。 */
 function contents(p, from) {
@@ -241,6 +241,7 @@ function contents(p, from) {
       h("p", { class: "ask-summary" }, exact(p.summary)),
       facts(p.resources.map((r) => [r.kind === "secret" ? "带上密钥" : "实际位置", exact(r.value)])),
       p.detail ? [h("h3", {}, "改动"), diff(p.detail)]
+        : p.fields?.length > 0 ? [h("h3", {}, "交出去的全部内容"), p.fields.map(handed)]
         : [h("h3", {}, "请求的全部内容"), Object.entries(p.args ?? {}).map(([k, v]) =>
           h("div", { class: "argument" }, h("span", { class: "label" }, argument[k] ?? u(k)), shown(exactLines(typeof v === "string" ? v : JSON.stringify(v)))))],
     ],
@@ -250,7 +251,18 @@ function contents(p, from) {
       p.reason && ["它说的原因", u(p.reason)],
       ...p.asked.map((a) => ["询问", asked(a)]),
     ]),
-    p.capability in capabilities && h("p", {}, button("看约定", () => contract([p.capability], p.app === "agent" ? null : p.app), { class: "link" })));
+    p.contract && facts([["约定", [p.contract.ours ? "wishledger 定的：" : "应用自己定的，它自己说是：", u(p.contract.title ?? "")]], ["交给", u(p.contract.handled_by ?? "现在没有应用实现它")]]),
+    (p.contract || p.capability in capabilities) && h("p", {}, button("看约定", () => contract([p.capability], p.app === "agent" ? null : p.app), { class: "link" })));
+}
+
+/** 照约定列出的一项：它的意思，和这一次实际交出的内容。 */
+function handed(f) {
+  const b = f.binary;
+  return h("div", { class: "argument" },
+    h("span", { class: "label" }, f.title ? [u(f.title), " "] : null, u(f.name, "id")),
+    b ? h("p", {}, `${b.bytes.toLocaleString("zh-CN")} 字节的二进制内容，校验和 `, u(b.sha256, "id"), "。", u(b.what), "。")
+      : [f.decoded && h("p", { class: "hint" }, "它交出的是二进制的写法，解开后是下面的文字。"), shown(exactLines(f.text))],
+    h("p", { class: "hint" }, f.title ? ["约定里的意思：", u(f.meaning)] : "约定里没有写这一项。"));
 }
 
 function diff(text) {

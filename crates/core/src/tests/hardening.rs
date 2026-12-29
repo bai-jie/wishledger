@@ -679,7 +679,7 @@ fn rules_that_match_nothing_are_pointed_out() {
             .contains("没有安装")
     );
     assert!(
-        notice(deny(None, "other.x"))
+        notice(deny(None, "other.x@1"))
             .unwrap()
             .contains("没有应用实现")
     );

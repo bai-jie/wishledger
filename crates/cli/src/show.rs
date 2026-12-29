@@ -27,7 +27,7 @@ use wishledger_core::{
 
 pub use wishledger_core::text::escape as esc;
 
-use crate::{contents, explain, fix, models, permissions, uninstall};
+use crate::{contents, explain, fix, models, permissions, providers, uninstall};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -117,6 +117,10 @@ pub fn review(r: &PermissionReview) -> String {
     let mut out = format!("应用 {} 版本 {}\n", named(&r.name, &r.app), r.version);
     list(&mut out, "什么时候运行", &r.triggers);
     out += &permissions::entries(&r.app, &r.items);
+    if r.pure {
+        out += "没有任何权限：拿不到你的文件，不能联网，也留不下内容\n";
+    }
+    list(&mut out, "由谁来做", &providers::needs(&r.needs));
     list(&mut out, "以前选的对不上了", &r.unmatched);
     list(&mut out, "供其他应用请求的能力", &r.provides);
     list(&mut out, "和正在用的版本相比", &r.changes);
@@ -325,6 +329,16 @@ fn operation(o: &Operation) -> String {
         esc(&o.capability),
         esc(&o.summary)
     );
+    if let Some(c) = &o.contract {
+        let title = esc(c.title.as_deref().unwrap_or("（内容已删除）"));
+        let _ = match c.ours {
+            true => write!(out, "\n        约定：{title}，wishledger 定的"),
+            false => write!(out, "\n        约定：应用自己定的，它自己说是：{title}"),
+        };
+        if let Some(to) = &c.handled_by {
+            let _ = write!(out, "；交给了“{}”", esc(to));
+        }
+    }
     if let Some(b) = &o.basis {
         let _ = write!(out, "\n        依据：{}", esc(b));
     }
@@ -641,12 +655,38 @@ fn asked_for(p: &PendingApproval) -> String {
         for r in places {
             let _ = write!(out, "\n        {r}");
         }
-        if p.detail.is_empty() {
+        for f in &p.fields {
+            let name = match &f.title {
+                Some(t) => format!("{}（{}）", esc(t), esc(&f.name)),
+                None => format!("{}（约定里没有写这一项）", esc(&f.name)),
+            };
+            let _ = match (&f.binary, &f.text) {
+                (Some(b), _) => write!(
+                    out,
+                    "\n        {name}：{} 字节的二进制内容，校验和 {}。{}",
+                    b.bytes,
+                    esc(&b.sha256),
+                    esc(&b.what)
+                ),
+                (_, Some(t)) if f.decoded => {
+                    write!(out, "\n        {name}，解开后是文字，{}", text(t))
+                }
+                (_, t) => write!(
+                    out,
+                    "\n        {name}，{}",
+                    text(t.as_deref().unwrap_or(""))
+                ),
+            };
+            if !f.meaning.is_empty() {
+                let _ = write!(out, "\n          约定里的意思：{}", esc(&f.meaning));
+            }
+        }
+        if p.detail.is_empty() && p.fields.is_empty() {
             for (k, v) in p.args.as_object().into_iter().flatten() {
                 let v = v.as_str().map_or_else(|| v.to_string(), str::to_string);
                 let _ = write!(out, "\n        {}，{}", esc(k), text(&v));
             }
-        } else {
+        } else if !p.detail.is_empty() {
             let detail = p.detail.trim_end_matches('\n');
             let _ = write!(out, "\n        改动，{}", text(detail));
         }
@@ -664,7 +704,17 @@ fn asked_for(p: &PendingApproval) -> String {
     for a in &p.asked {
         let _ = write!(out, "\n        {}", asked(a));
     }
-    if capability::find(&p.capability).is_some() {
+    if let Some(c) = &p.contract {
+        let by = if c.ours { "wishledger" } else { "应用自己" };
+        let to = c.handled_by.as_deref().unwrap_or("现在没有应用实现它");
+        let _ = write!(
+            out,
+            "\n        约定：{by}定的，{}\n        交给：{}",
+            esc(&c.title()),
+            esc(to)
+        );
+    }
+    if p.contract.is_some() || capability::find(&p.capability).is_some() {
         let _ = write!(
             out,
             "\n        看约定：wishledger contracts show {}{}",
@@ -729,6 +779,9 @@ pub fn next_step(a: &AppInfo) -> String {
                 "先填必填的设置：wishledger settings {app} 查看，wishledger settings {app} 名字=值 修改"
             )
         }
+        Some(NextStep::ChooseProvider) => format!(
+            "它要用的能力还没有应用来做：看 wishledger permissions {app} 里的“由谁来做”；选好后 wishledger next {app}"
+        ),
         Some(NextStep::ConfirmPermissions) => {
             format!("看过权限后确认：wishledger permissions {app} --confirm")
         }
@@ -778,6 +831,13 @@ fn app(a: &AppInfo) -> String {
     }
     if let (Some(f), Some(run)) = (&a.last_failure, a.last_failed_run) {
         let _ = write!(out, "\n  {}", failed(f, &a.app, run).replace('\n', "\n  "));
+    }
+    if !a.relied_on_by.is_empty() {
+        let _ = write!(
+            out,
+            "\n  这些应用在用它：{}",
+            esc(&a.relied_on_by.join("、"))
+        );
     }
     if a.records_input {
         out.push_str("\n  会记录它发给模型的完整内容");
@@ -1289,6 +1349,13 @@ pub fn response(r: &Response) -> String {
         }
         Response::Permissions(p) => review(p),
         Response::Contract(c) => permissions::contract(c),
+        Response::FoundContracts(all) => lines(
+            all,
+            |f| format!("{}  {}", esc(&f.sha256), esc(&f.file.title)),
+            "没有找到",
+        ),
+        Response::Providers(all) => providers::list(all),
+        Response::ProviderCheck(p) => providers::check(p),
         Response::Plan(p) => plan(p),
         Response::Executed(e) => executed(e),
         Response::Settings(s) => lines(

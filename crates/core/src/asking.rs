@@ -20,13 +20,14 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     approver::{
-        ASK_LLM, ASK_USER, Answer, Approver, Asked, AskedBy, Basis, DecideRequest, Decision, ToAsk,
-        Verdict,
+        ASK_LLM, ASK_USER, Answer, Approver, Asked, AskedBy, Basis, DecideRequest, Decision,
+        RequestedContract, ToAsk, Verdict,
     },
     broker::Asker,
     builtin::cmd::DEFAULT_SECONDS,
     capability::{self, CmdRunArgs, parse},
     command::{CommandError, CommandErrorCode, CommandResult},
+    contract_value::AskedField,
     core::Core,
     failure::CLOSED,
     ledger::{NewRecord, RecordType},
@@ -46,8 +47,14 @@ pub struct PendingApproval {
     pub run_id: i64,
     pub app: String,
     pub capability: String,
+    /// 别的应用实现的能力：约定说的，和交给谁
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract: Option<RequestedContract>,
     pub args: Value,
     pub summary: String,
+    /// 别的应用实现的能力：照约定逐项列出这一次交出的。有它时 `args` 里的二进制内容换成了一句话
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<AskedField>,
     /// 细节，如文件改动
     pub detail: String,
     /// 实际涉及的位置：解析符号链接后的路径、域名等
@@ -190,22 +197,28 @@ pub struct Approvals {
 
 /// 请求碰到的那几条权限，给用户看：移动文件（~/Downloads）。
 fn about(q: &DecideRequest, touched: &[&ItemNow]) -> String {
-    let title = capability::permission_title(capability::permission_of(&q.capability));
+    let title = match &q.contract {
+        Some(c) => c.title(),
+        None => capability::permission_title(capability::permission_of(&q.capability)).into(),
+    };
     let shown: Vec<_> = (touched.iter())
         .filter_map(|i| i.shown.as_deref())
         .collect();
     match shown.is_empty() {
-        true => title.into(),
+        true => title,
         false => format!("{title}（{}）", shown.join("、")),
     }
 }
 
-pub(crate) fn digest(p: &PendingApproval) -> String {
+/// `args`：没有换过的参数，按全部内容算，不是按显示出来的。
+pub(crate) fn digest(p: &PendingApproval, args: &Value) -> String {
     let v = json!([
         p.id,
         p.app,
         p.capability,
-        p.args,
+        p.contract,
+        args,
+        p.fields,
         p.summary,
         p.detail,
         p.basis,
@@ -278,7 +291,16 @@ impl Core {
         // 等待期间可能收紧了：更严格的结果有效
         let check = || self.approver().check(q).map_err(RequestError::failed);
         if need.capability == ASK_LLM {
-            asked.push(self.ask_llm(a, q, &need.basis, &need.note)?);
+            // 模型也看不了二进制内容
+            asked.push(match q.shown().is_some_and(|s| s.has_binary()) {
+                true => Asked {
+                    capability: ASK_LLM.into(),
+                    answer: Answer::Unsure,
+                    reason: "里面有看不了的二进制内容，没有交给模型".into(),
+                    model: None,
+                },
+                false => self.ask_llm(a, q, &need.basis, &need.note)?,
+            });
             match check()? {
                 Verdict::Final(d) if !d.allowed => {
                     return Ok((Decision { asked, ..d }, BTreeSet::new()));
@@ -386,10 +408,13 @@ impl Core {
             reason,
             model: None,
         };
-        // 写文件看的是完整的 diff，其他的看参数；重定向到哪里只在 summary 里
-        let args = match q.preview.detail.is_empty() {
-            true => q.args.to_string().len(),
-            false => 0,
+        // 写文件看的是完整的 diff，其他的看参数，二进制内容写明大小和校验和就算完整；
+        // 重定向到哪里只在 summary 里
+        let shown = q.shown();
+        let args = match &shown {
+            Some(s) => s.text_bytes,
+            None if q.preview.detail.is_empty() => q.args.to_string().len(),
+            None => 0,
         };
         let truncated = q.preview.truncated || q.preview.summary.len() + args > MAX_SHOWN;
         let approver = self.approver();
@@ -401,7 +426,9 @@ impl Core {
             run_id: a.run_id,
             app: q.app_id.clone(),
             capability: q.capability.clone(),
-            args: q.args.clone(),
+            contract: q.contract.clone(),
+            args: (shown.as_ref()).map_or_else(|| q.args.clone(), |s| s.args.clone()),
+            fields: shown.map(|s| s.fields).unwrap_or_default(),
             summary: q.preview.summary.clone(),
             detail: q.preview.detail.clone(),
             resources: q.preview.resources.clone(),
@@ -417,7 +444,7 @@ impl Core {
             digest: String::new(),
             askers: a.askers.iter().map(|x| x.by.app_id.clone()).collect(),
         };
-        p.digest = digest(&p);
+        p.digest = digest(&p, &q.args);
         let event = a.in_run.and_then(|r| r.event);
         // 不等了。一次运行只存第一个：重新运行时，后面的会当场再问
         let not_waiting = |why: &str| {

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    approver::{Asked, Basis, BasisKind},
+    approver::{Asked, Basis, BasisKind, RequestedContract},
     capability::{self, Effect},
     core::Core,
     failure::Failure,
@@ -46,6 +46,8 @@ pub struct Operation {
     pub time: i64,
     pub app_id: String,
     pub capability: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract: Option<RequestedContract>,
     pub args: Value,
     /// 请求方说的原因，仅供参考
     pub reason: Option<String>,
@@ -724,6 +726,12 @@ impl Core {
                     run_id: r.run_id.unwrap_or_default(),
                     time: r.time,
                     app_id: text(&b["app_id"]).unwrap_or_default(),
+                    contract: text(&b["contract"]["sha256"]).map(|sha256| RequestedContract {
+                        title: text(&b["contract"]["title"]),
+                        ours: b["contract"]["ours"] == true,
+                        sha256,
+                        handled_by: text(&b["provider"]["name"]),
+                    }),
                     args: b["args"].clone(),
                     reason: text(&b["reason"]),
                     summary,

@@ -14,6 +14,7 @@ use crate::{
     asking::PendingApproval,
     capability,
     command::{CommandError, CommandErrorCode, CommandResult},
+    contract_value::{self, for_ledger},
     core::{Core, json_column},
     ledger::{DbResult, Record, RecordType},
     news::SYSTEM,
@@ -85,6 +86,8 @@ pub(crate) fn fingerprint(q: &DecideRequest, need: &ToAsk) -> String {
         q.actor_id,
         q.askers,
         q.capability,
+        // 换了约定，或换了应用来做，就不是同一个请求
+        q.contract,
         q.args,
         q.preview.summary,
         q.preview.resources,
@@ -151,6 +154,15 @@ impl Core {
             capability::shorten_args_for_ledger(&q.capability, &mut view.args);
             view.detail.clear();
             partial = true;
+        }
+        // 约定里写明不记账的，这里也不存
+        if let Some(c) = &q.agreed {
+            let args = for_ledger(c, false, &q.args);
+            if args != q.args {
+                let s = contract_value::shown(c, &args);
+                (view.args, view.fields) = (s.args, s.fields);
+                partial = true;
+            }
         }
         let mut apps = p.askers.clone();
         apps.push(q.app_id.clone());
@@ -362,9 +374,15 @@ impl Core {
             Err(e) => Some(e.message),
         };
         Ok(Unanswered {
-            ask_again: r.partial.then(|| match r.view.truncated {
-                true => "内容太长，没有存完整".into(),
-                false => "没有打开“记录发给模型的完整内容”，所以没有存下来".into(),
+            ask_again: r.partial.then(|| {
+                let why = match r.view.truncated {
+                    true => "内容太长，没有存完整",
+                    false if r.view.contract.is_some() => {
+                        "约定里写明有的内容不记账，所以没有存下来"
+                    }
+                    false => "没有打开“记录发给模型的完整内容”，所以没有存下来",
+                };
+                why.into()
             }),
             request: r.view,
             why: r.why,
