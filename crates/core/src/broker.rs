@@ -22,7 +22,7 @@ use crate::{
     builtin::{BuiltinActor, Cx, FileRead, Overlay},
     capability::{self, CapabilitySpec, Effect},
     core::{Core, LoadedApp},
-    failure::{ASKER, WITHDRAWN},
+    failure::{self, ASKER, WITHDRAWN},
     ledger::{NewRecord, RecordType, append},
     manifest::Provided,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stopped, StoppedBy},
@@ -376,7 +376,7 @@ impl Core {
     fn preview(&self, step: &Step, handler: &Handler, c: Option<&Collector>) -> Preview {
         match handler {
             Handler::Builtin(_, actor) => {
-                let approve = |_: Vec<Resource>| Ok(());
+                let approve = |_, _| Ok(());
                 let record = |_: &Value| Ok(());
                 let cx = self.cx(step, c, &approve, &record, &|| None);
                 actor.preview(&cx, step.capability, step.args)
@@ -396,7 +396,7 @@ impl Core {
         &'a self,
         step: &'a Step,
         c: Option<&'a Collector>,
-        approve: &'a dyn Fn(Vec<Resource>) -> RequestResult<()>,
+        approve: &'a dyn Fn(String, Vec<Resource>) -> RequestResult<()>,
         record_data: &'a dyn Fn(&Value) -> RequestResult<()>,
         cancelled: &'a dyn Fn() -> Option<String>,
     ) -> Cx<'a> {
@@ -528,8 +528,8 @@ impl Core {
             }
             // 用户拒绝时写的话要让 agent 看到
             let why = match decision.asked.last() {
-                Some(a) => a.reason.clone(),
-                None => decision.basis.shown(),
+                Some(a) if !failure::allowed(a) => a.reason.clone(),
+                _ => decision.basis.shown(),
             };
             let why = match (step.session, why) {
                 (Some(_), w) if !w.is_empty() => format!("（{w}）"),
@@ -613,8 +613,8 @@ impl Core {
         c: Option<&Collector>,
     ) -> RequestResult {
         self.start(step, preview)?;
-        let approve = |resources: Vec<Resource>| {
-            let p = Preview::ok("执行中遇到新的资源", "", Value::Null).resources(resources);
+        let approve = |summary: String, resources: Vec<Resource>| {
+            let p = Preview::ok(summary, "", Value::Null).resources(resources);
             self.decide(step, &p, Asks::Ask)
         };
         let record = |data: &Value| {

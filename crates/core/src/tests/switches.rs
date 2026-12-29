@@ -17,6 +17,7 @@ use crate::{
     secrets::SecretValue,
     switches::PermissionEntry,
     timeline::Operation,
+    types::{ErrorCode, Reply},
 };
 
 /// 某个版本里的一条；没有就是空的。
@@ -330,6 +331,75 @@ fn another_app_does_not_get_around_it() {
     assert!(e.dl("a").exists());
 }
 
+/// 请求排在 bb 换版本的后面：轮到时按新版本做，不照旧的权限；能力变了就不做。
+#[test]
+fn a_request_that_waited_uses_the_version_of_now() {
+    let bb = |version, reply: Value| {
+        let m = json!({
+            "settings": {"folder": {"title": "文件夹", "type": "folder", "required": true,
+                "default": "~/Downloads"}},
+            "provides": {"bb.move": {"actor": "main", "description": "移走",
+                "request": {"type": "object"}, "reply": reply}},
+            "triggers": [], "permissions": {"fs.move": [{"setting": "folder"}]}});
+        let code = "await fs.move({ from: '~/Downloads/a', to: '~/Downloads/b' }); return null;";
+        package("bb", version, m, &actor(code))
+    };
+    for (preview, new_version) in [(false, false), (true, false), (false, true), (true, true)] {
+        let e = Env::new();
+        fs::create_dir(e.dl("in")).unwrap();
+        e.enable(bb(1, json!(true)));
+        let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+            "permissions": {"bb.move": true}});
+        let code = "try { await request('bb.move', {}); return 'ok'; }
+            catch (e) { return (e as RequestError).code; }";
+        e.enable(package("aa", 1, m, &actor(code)));
+        e.file("a", "x");
+        if new_version {
+            e.install(bb(2, json!({"type": "null"})));
+        } else {
+            e.run(Command::SetSettings {
+                app: "bb".into(),
+                values: [("folder".to_string(), "~/Downloads/in".to_string())].into(),
+            });
+        }
+        let core = e.sys().core();
+        let queued = |n| {
+            let start = std::time::Instant::now();
+            while core.locks.waiting("bb/main") < n {
+                assert!(start.elapsed() < Duration::from_secs(20));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        std::thread::scope(|s| {
+            let busy = core.locks.acquire("bb/main", core.new_chain()).ok();
+            s.spawn(|| e.finish_pending("bb"));
+            queued(1);
+            let t = s.spawn(|| match preview {
+                true => {
+                    let plan = e.preview("aa");
+                    assert!(plan.items.is_empty(), "{plan:?}");
+                    detail(&e, plan.run_id)
+                }
+                false => e.trigger("aa"),
+            });
+            queued(2);
+            drop(busy);
+            let d = t.join().unwrap();
+            let asked = d.operations.iter().find(|o| o.capability == "bb.move");
+            let code = asked.unwrap().code;
+            if new_version {
+                assert_eq!(code, Some(ErrorCode::Changed), "{d:?}");
+                assert!(d.operations.iter().all(|o| o.app_id == "aa"), "{d:?}");
+            } else {
+                assert_eq!(code, Some(ErrorCode::Failed), "{d:?}");
+                let moved = d.operations.iter().find(|o| o.app_id == "bb").unwrap();
+                assert_eq!(moved.code, Some(ErrorCode::Denied), "{d:?}");
+            }
+        });
+        assert!(e.dl("a").exists() && !e.dl("b").exists());
+    }
+}
+
 /// 计划里 aa→bb→cc 的那一项：中间的 bb 停用、换了版本、收紧或卸载了，也不能做。
 #[test]
 fn a_plan_checks_the_app_in_the_middle() {
@@ -459,6 +529,37 @@ fn undoing_and_agents_are_not_affected() {
         t.join().unwrap();
     });
     assert!(dir.join("g").exists());
+    // 等批准时加了拒绝规则：马上结束，告诉 agent 是哪条规则，不说成是它改的
+    std::thread::scope(|s| {
+        let t = s.spawn(|| e.run(write("h")));
+        wait_pending(&e);
+        let start = std::time::Instant::now();
+        let Response::RuleAdded { rule, .. } = e.run(Command::AddRule {
+            rule: RuleSpec {
+                outcome: Outcome::Deny,
+                app: Some("agent".into()),
+                capability: Some("fs.write".into()),
+                folders: vec![],
+                domains: vec![],
+                commands: vec![],
+                note: "先别写".into(),
+            },
+        }) else {
+            panic!()
+        };
+        let Response::Reply(Reply::Error(r)) = t.join().unwrap() else {
+            panic!()
+        };
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(r.code, ErrorCode::Denied);
+        let want = format!("规则 {}", rule.id);
+        assert!(
+            r.message.contains(&want) && r.message.contains("先别写"),
+            "{r:?}"
+        );
+        assert!(!r.message.contains("你"), "{r:?}");
+    });
+    assert!(!dir.join("h").exists());
 }
 
 fn whole_run(p: &crate::asking::PendingApproval) -> Command {
@@ -539,6 +640,92 @@ fn a_redirect_to_a_closed_site_is_not_followed() {
     s.hits.lock().unwrap().clear();
     assert_eq!(says(&e.trigger("web")), "denied");
     assert_eq!(*s.hits.lock().unwrap(), ["a.example.com/go"]);
+}
+
+/// 重定向再问时，写明从哪里到哪里和完整的新网址；网址不同就是另一份请求。
+#[test]
+fn a_redirect_is_asked_with_the_whole_url() {
+    let s = site();
+    let e = Env::with(|o| {
+        can_answer(o);
+        o.net.test_server = Some(s.addr);
+    });
+    let to = "http://b.example.com/ok?token=abc&next=%2Fpay";
+    {
+        let mut p = s.pages.lock().unwrap();
+        p.insert("/go".into(), redirect(to));
+        p.insert("/ok?token=abc&next=%2Fpay".into(), html("好"));
+    }
+    let body = "if ((message as any).source !== 'manual/main') return;
+        try { return (await net.get({ url: 'http://a.example.com/go' })).body; }
+        catch (e) { return (e as RequestError).code; }";
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+        "permissions": {"net.get": ["*.example.com"]}});
+    e.enable(package("web", 1, m, &actor(body)));
+    choose(&e, "web", "net.get:*.example.com", Choice::Ask);
+    for allow in [true, false] {
+        s.hits.lock().unwrap().clear();
+        std::thread::scope(|scope| {
+            let t = scope.spawn(|| e.trigger("web"));
+            let p = wait_pending(&e);
+            assert_eq!(p.summary, "读取 http://a.example.com/go");
+            e.run(answer(&p, true));
+            let p = wait_pending(&e);
+            let want = format!("从 http://a.example.com/go 重定向到 {to}");
+            assert_eq!(p.summary, want);
+            let mut other = p.clone();
+            other.summary = want.replace("abc", "abd");
+            assert_ne!(crate::asking::digest(&other), p.digest);
+            e.run(answer(&p, allow));
+            let d = t.join().unwrap();
+            assert_eq!(says(&d), if allow { "好" } else { "denied" });
+        });
+        assert_eq!(s.hits.lock().unwrap().len(), 1 + usize::from(allow));
+    }
+}
+
+/// 前一个网站可以把密钥告诉后一个：后面的重定向里出现密钥，一样不跟随，也不显示。
+#[test]
+fn a_key_in_a_later_redirect_is_not_followed_or_shown() {
+    let s = site();
+    let e = Env::with(|o| {
+        can_answer(o);
+        o.net.test_server = Some(s.addr);
+    });
+    {
+        let mut p = s.pages.lock().unwrap();
+        p.insert("/one".into(), redirect("http://b.example.com/two"));
+        p.insert(
+            "/two".into(),
+            redirect("http://b.example.com/ok?k=0123456789"),
+        );
+    }
+    let body = "try { await net.get({ url: 'http://a.example.com/one', secret: context.settings.key }); return 'ok'; }
+        catch (e) { return (e as RequestError).message; }";
+    let m = json!({
+        "settings": {"key": {"title": "接口密钥", "type": "secret", "required": true,
+            "send_to": "a.example.com", "send_as": {"header": "X-Key"}}},
+        "permissions": {"net.get": ["a.example.com", "*.example.com"]}
+    });
+    e.install(package("web", 1, m, &actor(body)));
+    let secret = Command::SetSecret {
+        id: None,
+        title: "测试".into(),
+        send_to: "a.example.com".into(),
+        value: Some(SecretValue("0123456789".into())),
+    };
+    let Response::Secret(k) = e.run(secret) else {
+        panic!()
+    };
+    e.run(Command::SetSettings {
+        app: "web".into(),
+        values: [("key".to_string(), k.id)].into(),
+    });
+    e.finish_pending("web");
+    let d = e.trigger("web");
+    assert_eq!(says(&d), "b.example.com 想在重定向里带上密钥，没有跟随");
+    assert!(!format!("{d:?}").contains("0123456789"));
+    assert!(s.hits.lock().unwrap().iter().all(|h| !h.contains("/ok")));
 }
 
 #[test]
@@ -818,6 +1005,62 @@ fn allowing_the_whole_run_covers_only_this_item() {
     });
 }
 
+/// 别的应用引起的：写明是谁，“都允许”也只管它引起的。
+#[test]
+fn a_request_caused_by_another_app_says_so() {
+    let e = Env::with(can_answer);
+    for n in ["a", "b", "c"] {
+        e.file(n, n);
+    }
+    let provides = |id: &str| {
+        json!({id: {"actor": "main", "description": "移走",
+            "request": {"type": "object", "properties": {"n": {"type": "string"}},
+                "required": ["n"], "additionalProperties": false}, "reply": true}})
+    };
+    let m = json!({"provides": provides("bb.move"), "triggers": [],
+        "permissions": {"fs.move": ["~/Downloads"]}});
+    let code = "const { n } = (message as any).args;
+        await fs.move({ from: `~/Downloads/${n}`, to: `~/Downloads/${n}.done` }); return null;";
+    e.enable(package("bb", 1, m, &actor(code)));
+    let m = json!({"provides": provides("cc.move"), "triggers": [],
+        "permissions": {"bb.move": true}});
+    let code = "await request('bb.move', { n: (message as any).args.n }); return null;";
+    e.enable(package("cc", 1, m, &actor(code)));
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+        "permissions": {"bb.move": true, "cc.move": true}});
+    let code = "if ((message as any).source !== 'manual/main') return;
+        await request('bb.move', { n: 'a' });
+        await request('bb.move', { n: 'b' });
+        await request('cc.move', { n: 'c' });";
+    e.enable(package("aa", 1, m, &actor(code)));
+    choose(&e, "bb", MOVE, Choice::Ask);
+    std::thread::scope(|s| {
+        let t = s.spawn(|| e.trigger("aa"));
+        let p = wait_pending(&e);
+        assert_eq!((p.app.as_str(), &p.askers[..]), ("bb", &["aa".into()][..]));
+        // 是看过的内容的一部分，也会显示出来
+        assert!(serde_json::to_value(&p).unwrap()["askers"] == json!(["aa"]));
+        let mut other = p.clone();
+        other.askers.clear();
+        assert_ne!(crate::asking::digest(&other), p.digest);
+        assert_eq!(crate::asking::digest(&p), p.digest);
+        let from = &e.sys().waiting()[0].from;
+        assert!(
+            from.contains("（bb），由应用“") && from.contains("（aa）引起"),
+            "{from}"
+        );
+        e.run(whole_run(&p));
+        // b 不再问；经过 cc 的是另一回事，照样问
+        let p = wait_pending(&e);
+        assert!(p.summary.contains("Downloads/c"), "{}", p.summary);
+        assert_eq!(p.askers, ["aa", "cc"]);
+        assert!(e.dl("b.done").exists());
+        e.run(answer(&p, true));
+        assert!(t.join().unwrap().failure.is_none());
+    });
+    assert!(e.dl("c.done").exists());
+}
+
 /// 又多出一条要求询问的规则，说过的“都允许”不包括它。
 #[test]
 fn a_new_rule_asks_again_within_the_run() {
@@ -1040,6 +1283,86 @@ fn moving_a_tightened_item_is_shown_even_if_the_scope_is_the_same() {
     let x = e.fail(change("mv", "fs.move:@f", Choice::Allow, new.seen));
     assert_eq!(x.code, CommandErrorCode::Stale);
     choose(&e, "mv", "fs.move:@f", Choice::Allow);
+}
+
+/// 设置改成更大的文件夹：原来的地方还归它管，不能说不归了。
+#[test]
+fn a_wider_folder_still_covers_the_old_one() {
+    let e = Env::new();
+    fs::create_dir(e.dl("in")).unwrap();
+    let m = json!({
+        "settings": {"f": {"title": "哪里", "type": "folder", "required": true, "default": "~/Downloads/in"}},
+        "permissions": {"fs.move": [{"setting": "f"}]}
+    });
+    e.enable(package("mv", 1, m, &actor("")));
+    deny(&e, "mv", "fs.move:@f");
+    let told = |folder: &str| {
+        e.run(Command::SetSettings {
+            app: "mv".into(),
+            values: [("f".to_string(), folder.to_string())].into(),
+        });
+        e.permissions("mv").unmatched[0].clone()
+    };
+    let wider = told("~/Downloads");
+    assert!(
+        wider.contains("它管的地方变了") && !wider.contains("不再归它管"),
+        "{wider}"
+    );
+    fs::create_dir(e.dl("in2")).unwrap();
+    // 名字开头一样的不是同一处
+    let other = told("~/Downloads/in2");
+    assert!(other.contains("原来的地方不再归它管"), "{other}");
+}
+
+/// 看过之后换了密钥，或模型的用途改了名：放回“允许”前要重新看。
+#[test]
+fn a_new_key_or_a_renamed_use_must_be_looked_at_again() {
+    let e = Env::new();
+    let key = |title: &str| {
+        let secret = Command::SetSecret {
+            id: None,
+            title: title.into(),
+            send_to: "a.example.com".into(),
+            value: Some(SecretValue("0123456789".into())),
+        };
+        let Response::Secret(k) = e.run(secret) else {
+            panic!()
+        };
+        e.run(Command::SetSettings {
+            app: "web".into(),
+            values: [("key".to_string(), k.id)].into(),
+        });
+    };
+    let stale = |app: &str, k: &str, seen: Option<String>| {
+        assert!(seen.is_some());
+        let x = e.fail(change(app, k, Choice::Allow, seen));
+        assert_eq!(x.code, CommandErrorCode::Stale);
+        choose(&e, app, k, Choice::Allow);
+    };
+    let m = json!({
+        "settings": {"key": {"title": "接口密钥", "type": "secret", "required": true,
+            "send_to": "a.example.com", "send_as": {"header": "X-Key"}}},
+        "permissions": {"net.get": ["a.example.com"]}
+    });
+    e.install(package("web", 1, m, &actor("")));
+    key("一");
+    e.finish_pending("web");
+    deny(&e, "web", "secret:@key");
+    let seen = entry(&e, "web", "secret:@key").seen;
+    key("二");
+    stale("web", "secret:@key", seen);
+
+    let f = Fake::new();
+    f.add(&e);
+    let uses = |version, title: &str| {
+        let m = json!({"llm_uses": {"sort": {"title": title}}, "permissions": {}});
+        package("notes", version, m, &actor(""))
+    };
+    e.enable(uses(1, "分类"));
+    deny(&e, "notes", "llm.ask:sort");
+    let seen = entry(&e, "notes", "llm.ask:sort").seen;
+    e.install(uses(2, "写总结"));
+    stale("notes", "llm.ask:sort", seen);
 }
 
 fn ask_about(e: &Env, capability: &str) {

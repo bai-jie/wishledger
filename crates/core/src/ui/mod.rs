@@ -131,7 +131,7 @@ impl Reader<'_> {
         let actor = core
             .builtin(spec.actor)
             .ok_or(RequestError::failed("没有这个 actor"))?;
-        let approve = |_: Vec<_>| Ok(());
+        let approve = |_, _| Ok(());
         let cx = Cx {
             core,
             app_id: self.app.id(),

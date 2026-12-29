@@ -1,8 +1,9 @@
 // 我的应用：列表，和一个应用的详情（启用的各个步骤、权限、设置、版本、源码）。
 
-import { installSample, run } from "/api.js";
+import { ApiError, installSample, run } from "/api.js";
 import {
-  action, block, button, chooseFolder, confirm, empty, exact, failure, field, fill, h, list as ul, message, named, thenGo, u,
+  action, block, button, chooseFolder, confirm, empty, exact, failure, field, fill, h, list as ul, message, named, refill, thenGo,
+  toast, turns, u,
 } from "/dom.js";
 import { recordInput } from "/contents.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
@@ -18,10 +19,14 @@ const opening = (app) => `#/open/${encodeURIComponent(app)}`;
 
 export async function list(root, { shared, reload }) {
   let seen;
+  const begin = turns();
   async function draw() {
+    const turn = begin();
     const [apps, problems] = [await run("apps"), await run("problems")];
     const now = JSON.stringify([apps, problems]);
-    if (now === seen || root.querySelector("button:disabled")) return;
+    if (now === seen || turn.late()) return;
+    const notice = apps.length === 0 && await run("wish_notice");
+    if (turn.late() || root.querySelector("button:disabled")) return;
     seen = now;
     const samples = shared.samples.filter((s) => !apps.some((a) => a.app === s.id));
     fill(root, h("h1", {}, "我的应用"),
@@ -32,7 +37,7 @@ export async function list(root, { shared, reload }) {
           h("a", { href: apps.some((a) => a.app === p.app) ? link(p.app) : `#/timeline?run=${p.run_id}` }, u(p.app)), "：", u(p.text), " ",
           lastFailure(p.failure, p.run_id, p.app),
         ]))),
-      apps.length === 0 && ((await run("wish_notice")).no_model
+      notice && (notice.no_model
         ? empty("还没有应用",
           h("p", {}, "用一句话说出你想要什么，模型就把它写成应用。先添加一个模型：要一个模型服务的接口地址和密钥。"),
           h("p", {}, "没有的话，也可以先装下面的样例看看怎么用。"),
@@ -87,22 +92,27 @@ const forget = (app) => [plans, views, results, outdated].forEach((m) => m.delet
 
 export async function one(root, { id }) {
   let seen;
+  const begin = turns();
   async function draw(force) {
-    const info = (await run("apps")).find((a) => a.app === id);
-    if (!info) {
+    // 正在填设置或等结果时不重画
+    const busy = () => root.querySelector("button:disabled:not([data-arming]), form[data-changed], section.settings :is(input, select):focus");
+    const find = async () => (await run("apps")).find((a) => a.app === id);
+    const gone = () => {
       seen = undefined;
       forget(id);
       return missing(root, id);
-    }
-    // 正在填设置或等结果时不重画
-    const busy = () => root.querySelector("button:disabled:not([data-arming]), form[data-changed]");
-    if (force !== true && busy()) return;
+    };
+    // 但应用在别处卸载了还是要说
+    if (force !== true && busy()) return (await find()) ? undefined : gone();
+    const turn = begin(force === true);
+    const info = await find();
+    if (turn.late()) return;
+    if (!info) return gone();
     const data = info.active && await run("app_data", { app: id });
     const review = await run("permissions", { app: id });
     // 正等用户同意时不换掉他在看的；变了，同意时会说
     const now = JSON.stringify([info, data, info.pending ? null : review]);
-    if (force !== true && (now === seen || busy())) return;
-    seen = now;
+    if (!turn.must() && now === seen) return;
     const [settings, versions, secrets, models] = [
       await run("settings", { app: id }),
       await run("versions", { app: id }),
@@ -110,18 +120,17 @@ export async function one(root, { id }) {
       await run("models"),
     ];
     const look = info.next_step === "agree_and_enable" && await drawn(id);
-    // 取数据、画界面时可能开始填了
-    if (force !== true && busy()) {
-      seen = undefined;
-      return;
-    }
+    // 取数据、画界面时可能又取了一次，或开始填了
+    if (turn.late() || !turn.must() && busy()) return;
+    turn.drawn();
+    seen = now;
     // 设置里能选的密钥
     for (const s of settings) {
       if (s.spec.type === "secret") s.choices = secrets.filter((x) => x.send_to === s.spec.send_to);
     }
     const redraw = () => draw(true);
     const ready = info.status !== "not_enabled_yet";
-    fill(root,
+    const lost = refill(root,
       h("a", { class: "back", href: "#/apps" }, "我的应用"),
       h("header", { class: "app-head" },
         h("h1", {}, appTitle(info.name, info.app)),
@@ -142,10 +151,23 @@ export async function one(root, { id }) {
       info.pending && h("p", {}, "看不懂代码？", h("a", { href: explain(id) }, "让模型用大白话解释它")),
       source(info),
       data && leaving(info, data, () => forget(id), redraw));
+    if (lost) toast("应用换了版本，没有保存的设置没有留下");
   }
   await draw(true);
   return { changed: () => draw(), title: "应用", stop: () => { results.delete(id); outdated.delete(id); } };
 }
+
+/**
+ * 按设置行事的按钮。设置改了还没保存就先不做：做的不会是用户以为的那样，做完换了一步，填的也没了。
+ * 停用、收紧权限这类要马上能做的不用它，重画时填的留着（`refill`）。
+ */
+const acting = (text, f, ...more) => action(text, () => {
+  const form = document.querySelector("section.settings form[data-changed]");
+  if (!form) return f();
+  const folded = document.querySelector("details:not([open]) section.settings form[data-changed]");
+  if (folded) HTMLElement.prototype.closest.call(folded, "details").open = true;
+  throw new ApiError("invalid", "设置改了还没保存，请先保存，再做这一步");
+}, ...more);
 
 /** 应用用模型做的事。 */
 const asks = (info, { uses }) => uses.filter((x) => x.app === info.app && x.key.includes("/"));
@@ -173,13 +195,13 @@ function controls(info, redraw) {
   const on = info.status === "enabled";
   return [
     info.ui && info.active && h("a", { class: "button primary", href: opening(app) }, "打开"),
-    on && info.triggers.length > 0 && action("运行一次", () => trigger(app), { class: info.ui ? undefined : "primary" }, waiting()),
-    on && info.triggers.length > 0 && !info.pending && action("先看看会做什么", () => preview(app, redraw), {}, waiting()),
+    on && info.triggers.length > 0 && acting("运行一次", () => trigger(app), { class: info.ui ? undefined : "primary" }, waiting()),
+    on && info.triggers.length > 0 && !info.pending && acting("先看看会做什么", () => preview(app, redraw), {}, waiting()),
     on ? action("停用", async () => {
       await run("disable", { app });
       await redraw();
     }, { title: "马上中止正在进行的运行；已经做完的不会退回" })
-      : action("启用", async () => {
+      : acting("启用", async () => {
         await run("enable", { app });
         await redraw();
       }, { class: "primary" }),
@@ -218,7 +240,7 @@ function steps(info, review, settings, redraw) {
     fill_settings: () => fillSettings(info, review, settings, redraw),
     confirm_permissions: () => [
       abilities(review, info, redraw),
-      h("div", { class: "buttons" }, action("同意这些权限", async () => {
+      h("div", { class: "buttons" }, acting("同意这些权限", async () => {
         await run("confirm_permissions", { app: info.app, digest: review.digest });
         await redraw();
       }, { class: "primary" })),
@@ -229,7 +251,7 @@ function steps(info, review, settings, redraw) {
         review.permissions.some((x) => x.startsWith("net.get")) && "网页会真的去读。",
         review.permissions.some((x) => x.startsWith("llm.ask")) && "模型会真的去问，可能花一点钱。"),
       p?.error && at === "preview" && plan(p, info, redraw),
-      h("div", { class: "buttons" }, action(p ? "重新预演" : "开始预演",
+      h("div", { class: "buttons" }, acting(p ? "重新预演" : "开始预演",
         () => preview(info.app, redraw), { class: "primary" }, waiting())),
       h("details", { open: !!p?.error && settings.length > 0 }, h("summary", {}, "权限和设置"), abilities(review, info, redraw), settingsForm(info, settings, redraw)),
     ],
@@ -258,9 +280,6 @@ function together(info, review, settings, look, needsModel, redraw) {
   // 更新，而且权限没变
   const same = info.active && !review.needs_confirmation;
   const enable = async () => {
-    if (document.querySelector("section.steps form[data-changed]")) {
-      throw Object.assign(new Error("下面的设置改了还没保存，请先保存，再看一遍"), { code: "invalid" });
-    }
     try {
       results.set(app, await run("agree_and_enable", { app, seen: review.one_step }));
       outdated.delete(app);
@@ -284,7 +303,7 @@ function together(info, review, settings, look, needsModel, redraw) {
       abilities(review, info, redraw),
       same && h("p", {}, "权限和正在用的版本一样。"),
       picture,
-      can ? h("div", { class: "buttons" }, armed(action(same ? "启用" : "同意并启用", enable, { class: "primary" }, waiting())))
+      can ? h("div", { class: "buttons" }, armed(acting(same ? "启用" : "同意并启用", enable, { class: "primary" }, waiting())))
         : look.its === false && h("div", { class: "buttons" }, action("再试一次", redraw)),
       settings.length > 0 && h("details", {}, h("summary", {}, "先改设置"), settingsForm(info, settings, redraw)),
     ],
@@ -320,7 +339,8 @@ function pending(info, names, now, body, broken, redraw) {
       title: "放弃待启用的版本？",
       body: h("p", {}, info.active
         ? "正在用的版本不受影响。放弃的版本仍留在版本列表里。"
-        : "它从没启用过，放弃就是卸载：代码、设置和只针对它的规则都会删掉，不能恢复；正在改它的许愿也会取消。"),
+        : "它从没启用过，放弃就是卸载：代码、设置和只针对它的规则都会删掉，不能恢复；正在改它的许愿也会取消。",
+        info.active && document.querySelector("section.settings form[data-changed]") && "改了还没保存的设置也不会留下。"),
       ok: "放弃", danger: !info.active,
     });
     if (!yes) return;
@@ -345,22 +365,25 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
   if (settings.length === 0) return null;
   // 必填的在前
   const sorted = [...settings].sort((a, b) => Number(b.spec.required) - Number(a.spec.required));
-  const changed = () => form.setAttribute("data-changed", "");
+  // 改回原样的不算改过
+  const changed = () => (inputs.some(([, i]) => i.dirty()) ? form.setAttribute("data-changed", "") : form.removeAttribute("data-changed"));
   const inputs = sorted.map((s) => {
     if (s.spec.type === "secret") return [s, secretInput(s, changed)];
+    // 重新选过的，即使是同一个名字也要交：那里可能换了位置。没动过就不交，免得外接盘不在时别的设置也存不了
+    let touched = false;
     const props = {
       value: s.value ?? "", name: s.key, autocomplete: "off", spellcheck: "false",
       "aria-required": s.spec.required ? "true" : undefined,
       inputmode: s.spec.type === "url" ? "url" : undefined,
       placeholder: { url: "https://…", folder: "~/…" }[s.spec.type],
-      oninput: changed,
+      oninput: () => {
+        touched = true;
+        changed();
+      },
     };
     const input = h("input", props);
-    // 重新选过的，即使是同一个名字也要交：那里可能换了位置。没动过就不交，免得外接盘不在时别的设置也存不了
-    let touched = false;
-    input.addEventListener("input", () => { touched = true; });
     // 名称末尾可以有空格，不能去掉
-    if (s.spec.type !== "folder") return [s, { node: input, value: () => input.value }];
+    if (s.spec.type !== "folder") return [s, { node: input, value: () => input.value, dirty: () => input.value !== (s.value ?? "") }];
     const pick = button("选择…", async () => {
       const chosen = await chooseFolder(`选择：${s.spec.title}`, input.value.trimStart(), (folder) => run("folders", { folder }));
       if (chosen === null) return;
@@ -368,7 +391,7 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
       touched = true;
       changed();
     }, { "aria-label": `选择${s.spec.title}` });
-    return [s, { node: h("div", { class: "folder" }, input, pick), value: () => input.value.trimStart(), touched: () => touched }];
+    return [s, { node: h("div", { class: "folder" }, input, pick), value: () => input.value.trimStart(), touched: () => touched, dirty: () => touched }];
   });
   const form = h("form", { onsubmit: (e) => e.preventDefault() },
     inputs.map(([s, input]) => field(
@@ -387,7 +410,8 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
       form.removeAttribute("data-changed");
       await redraw();
     }, required ? { class: "primary", type: "submit" } : { type: "submit" })));
-  return h("section", { class: "settings" }, !required && h("h2", {}, "设置"),
+  const { version } = info.pending ?? info.active;
+  return h("section", { class: "settings", "data-keep": `settings ${info.app} ${version}` }, !required && h("h2", {}, "设置"),
     info.active && !info.pending && h("p", { class: "hint" }, oneStep ? "改了之后要再看一眼、启用才生效。" : "改了之后要重新预演、看过计划才生效。"), form);
 }
 
@@ -408,7 +432,7 @@ function secretInput(s, changed) {
   };
   // 选的那条不见了也要列出来，不然看不出填过
   const lost = have && !s.choices.some((c) => c.id === have);
-  if (s.choices.length === 0 && !lost) return { node: paste, value: save };
+  if (s.choices.length === 0 && !lost) return { node: paste, value: save, dirty: () => paste.value !== "" };
   const pick = h("select", {
     "aria-label": s.spec.title,
     onchange: () => {
@@ -422,7 +446,8 @@ function secretInput(s, changed) {
     h("option", { value: "new" }, "粘贴新的…"));
   pick.value = have || (s.spec.required ? "new" : "");
   paste.hidden = pick.value !== "new";
-  return { node: h("div", { class: "secret" }, pick, paste), value: async () => (pick.value === "new" ? save() : pick.value) };
+  const first = pick.value;
+  return { dirty: () => pick.value !== first || paste.value !== "", node: h("div", { class: "secret" }, pick, paste), value: async () => (pick.value === "new" ? save() : pick.value) };
 }
 
 function plan(p, info, redraw) {
@@ -448,8 +473,8 @@ function plan(p, info, redraw) {
     !p.error && [
       h("p", { class: "hint" }, n ? "还没有执行。同意后只做上面列出的；期间变过的会跳过并告诉你。" : ""),
       h("div", { class: "buttons" },
-        (p.enables || n > 0) && action(go, result, { class: "primary" }, waiting()),
-        action("重新预演", () => preview(info.app, redraw), {}, waiting()))]);
+        (p.enables || n > 0) && acting(go, result, { class: "primary" }, waiting()),
+        acting("重新预演", () => preview(info.app, redraw), {}, waiting()))]);
 }
 
 /** 打开时的样子，不能点；和画出来了没有。 */
@@ -480,7 +505,7 @@ export const skipped = (r) => r.skipped.length > 0 && h("div", { class: "risk" }
   ul(r.skipped.map((s) => [exact(s.summary), "：", u(s.reason)])));
 
 function versionList(info, versions, redraw) {
-  const back = (v) => action("回退到它", async () => {
+  const back = (v) => acting("回退到它", async () => {
     const yes = await confirm({
       title: `回退到版本 ${v.version}？`,
       body: [h("p", {}, "启用过、而且权限没变的版本会马上生效；否则要重新看过才启用。"),
@@ -500,11 +525,12 @@ function versionList(info, versions, redraw) {
 }
 
 /** 清单、源码和例子，展开时才取。 */
-export function source({ app }, version) {
+export function source({ app, active, pending }, version) {
   const body = h("div", {});
   let loaded = false;
   return h("details", {
     class: "source",
+    "data-keep": `source ${app} ${version ?? (pending ?? active)?.version ?? ""}`,
     ontoggle: async (e) => {
       if (!e.target.open || loaded) return;
       loaded = true;

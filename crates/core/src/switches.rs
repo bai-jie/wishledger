@@ -4,7 +4,10 @@
 //! 它管的范围跟着换。“允许”就是没有这条规则。查的时候见 approver.rs；这里是给用户看的
 //! 那一份，和改开关。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use rusqlite::Transaction;
 use schemars::JsonSchema;
@@ -16,7 +19,7 @@ use crate::{
         ASK_LLM, Choice, Outcome, Rule, RuleSpec, add_rule, covers, domain_matches, list_rules,
         rules_in,
     },
-    builtin::fs::resolve_scope,
+    builtin::fs::{chosen_place, resolve_scope},
     capability,
     command::{CommandError, CommandErrorCode, CommandResult},
     core::{Core, LoadedApp, find_app, save_app},
@@ -495,7 +498,12 @@ impl Look<'_> {
     pub fn unmatched(&self) -> Vec<String> {
         let items = |a: &LoadedApp| a.manifest.items(&a.config.settings);
         let before = self.active.map(items);
-        mismatches(&self.choices(), before.as_deref(), &items(self.app))
+        mismatches(
+            &self.choices(),
+            before.as_deref(),
+            &items(self.app),
+            self.home(),
+        )
     }
 }
 
@@ -505,6 +513,7 @@ pub(crate) fn mismatches(
     choices: &Choices,
     before: Option<&[ItemNow]>,
     now: &[ItemNow],
+    home: &Path,
 ) -> Vec<String> {
     (choices.iter())
         .filter_map(|(of, c)| {
@@ -513,7 +522,7 @@ pub(crate) fn mismatches(
                 (Some(None), _) => None,
                 (_, None) => Some(lost(of, *c)),
                 (Some(Some(old)), Some(new)) if old.scope != new.scope => {
-                    Some(shifted(*c, old, new))
+                    Some(shifted(*c, old, new, home))
                 }
                 _ => None,
             }
@@ -521,18 +530,45 @@ pub(crate) fn mismatches(
         .collect()
 }
 
-fn shifted(c: Choice, old: &ItemNow, new: &ItemNow) -> String {
+/// 原来管的地方，现在是不是还都管着。
+fn still_covers(new: &Scope, old: &Scope, home: &Path) -> bool {
+    match (new, old) {
+        (Scope::Folders(new), Scope::Folders(old)) => old.iter().all(|o| {
+            let o = chosen_place(o, home);
+            new.iter().any(|n| o.starts_with(chosen_place(n, home)))
+        }),
+        (Scope::Domains(new), Scope::Domains(old)) => old.iter().all(|o| {
+            new.iter().any(|n| match o.strip_prefix("*.") {
+                Some(base) => n == o || n.starts_with("*.") && domain_matches(n, base),
+                None => domain_matches(n, o),
+            })
+        }),
+        _ => new == old,
+    }
+}
+
+fn shifted(c: Choice, old: &ItemNow, new: &ItemNow, home: &Path) -> String {
     let place = |i: &ItemNow| match (&i.scope, &i.shown) {
         (None, _) => "还没有填".to_string(),
         (Some(Scope::Secrets(ids)), _) => ids.join("、"),
         (_, shown) => shown.clone().unwrap_or_default(),
     };
+    let lost = match (&old.scope, &new.scope) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(old), Some(new)) => !still_covers(new, old, home),
+    };
     format!(
-        "“{}”选的是“{}”，它管的地方变了：原来是 {}，现在是 {}。原来的地方不再归它管",
+        "“{}”选的是“{}”，它管的地方变了：原来是 {}，现在是 {}{}",
         item_text(&new.of),
         c.title(),
         place(old),
-        place(new)
+        place(new),
+        if lost {
+            "。原来的地方不再归它管"
+        } else {
+            ""
+        }
     )
 }
 

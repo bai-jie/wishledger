@@ -266,6 +266,7 @@ fn the_outermost_app_runs_again() {
     e.trigger("aa");
     let x = only(&e);
     assert_eq!((x.app.as_str(), x.request.app.as_str()), ("aa", "bb"));
+    assert_eq!(x.request.askers, ["aa"], "写明是谁引起的");
     let d = rerun(&e, &x, true);
     assert_eq!(d.entry.app_id, "aa");
     assert!(e.dl("b").exists());
