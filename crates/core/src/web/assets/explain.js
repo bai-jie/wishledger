@@ -2,15 +2,15 @@
 // 模型的话只在这里显示，不出现在确认权限和批准的地方。
 
 import { run } from "/api.js";
-import { action, block, button, empty, exact, field, fill, h, inlineOrBlock, list as ul, message, named, toast, u } from "/dom.js";
+import { action, block, button, empty, exact, fill, h, inlineOrBlock, list as ul, message, toast, u } from "/dom.js";
 import { deleteContents } from "/contents.js";
 import { doing, follow, set } from "/progress.js";
 import { failedRun } from "/fix.js";
 import { risks, tightened } from "/permissions.js";
-import { permission, tag, time, total } from "/words.js";
+import { permissionParts, tag, time, total } from "/words.js";
 import { carry, sent } from "/wish.js";
 
-const undoWords = { nothing: "只是看，不改变什么", yes: "能撤销", no: "不能撤销", depends: "能不能撤销，看那个应用做了什么" };
+const undoWords = { nothing: ["只是看", "plain"], yes: ["能撤销", "on"], no: ["不能撤销", "warn"], depends: ["不一定能撤销", "warn"] };
 
 const suggestions = (manifest) => [
   "它会不会删除或改动我的文件？",
@@ -38,7 +38,7 @@ export async function show(root, { id: app, reload }) {
   const code = codePane(p.sources, () => drawPicked());
   const says = h("section", { class: "says-model", "aria-labelledby": "says-title" });
   const talk = h("div", { class: "answers" });
-  const question = h("textarea", { rows: "2", maxlength: "2000", name: "question" });
+  const question = h("textarea", { rows: "2", maxlength: "2000", name: "question", "aria-labelledby": "ask-title", placeholder: "如：它会不会删除我的文件？" });
   if (kept?.app === app) question.value = kept.text;
   kept = null;
   const about = h("p", { class: "hint", role: "status" });
@@ -111,9 +111,9 @@ export async function show(root, { id: app, reload }) {
       s?.warnings.length > 0 && h("div", { class: "risk" },
         h("strong", {}, "它提醒：代码里有想影响解释的文字"), ul(s.warnings.map((t) => u(t)))),
       s?.summary && h("div", { class: "summary" }, inlineOrBlock(s.summary)),
-      s?.sections.length > 0 && h("ol", { class: "passages" }, s.sections.map((p) => passage(u(p.title), p.text, p.lines))),
-      s?.permissions.length > 0 && [h("h3", {}, "它拿这些权限做什么"),
-        h("ul", { class: "passages" }, s.permissions.map((p) => passage(u(p.name, "id"), p.text, p.lines)))],
+      s?.sections.length > 0 && h("ol", { class: "passages rows" }, s.sections.map((p) => passage(u(p.title), p.text, p.lines))),
+      s?.permissions.length > 0 && h("details", {}, h("summary", {}, `它拿这些权限做什么（${s.permissions.length} 样）`),
+        h("ul", { class: "passages" }, s.permissions.map((p) => passage(u(p.name, "id"), p.text, p.lines)))),
       x.plain && block(x.plain, { max: 60 }),
       s?.change && h("div", { class: "changes" }, h("strong", {}, "想改的话，可以这样说"), h("p", {}, u(s.change)),
         h("p", {}, button("带到许愿里", () => carry(app, s.change)), h("span", { class: "hint" }, " 带过去后由你看过再发。"))),
@@ -126,20 +126,25 @@ export async function show(root, { id: app, reload }) {
     const changes = of((x) => kind(x) === "changes" && x.from === info.from);
     const can = info.to !== null;
     const start = (what, text, props) => can && action(text, () => ask(what), props, "正在问模型…");
+    // 会发给谁、可能花钱：紧挨着要发出去的按钮，只写一处
+    const notice = h("p", { class: "hint to-whom" }, u(info.notice), " ", h("a", { href: "#/resources" }, "换一个"));
+    const working = (overview.again ?? overview.shown)?.status === "working";
+    // 还没有一份完整的解释：按钮就在这里；有了以后，再问一次的在“更多”里
+    const good = overview.shown?.status === "done";
     fill(says,
       h("h2", { id: "says-title" }, "模型的说法 ", tag(["可能有错，以上面的为准", "warn"])),
-      can ? h("p", { class: "hint" }, u(info.notice), " ", h("a", { href: "#/resources" }, "换一个"))
-        : h("div", {}, h("p", {}, u(info.notice)), h("p", { class: "buttons" }, h("a", { class: "button primary", href: "#/resources" }, "去设置模型"))),
+      !can && h("div", {}, h("p", {}, u(info.notice)), h("p", { class: "buttons" }, h("a", { class: "button primary", href: "#/resources" }, "去设置模型"))),
       overview.shown ? shown(overview) : can && h("p", {}, "用大白话说说它做什么、一步步怎么做。点了才会发出去。"),
-      h("div", { class: "buttons" },
-        (overview.again ?? overview.shown)?.status !== "working"
-          && start("overview", overview.shown ? "重新解释" : "解释这个应用", overview.shown ? {} : { class: "primary" }),
-        info.from !== null && !changes.shown && start("changes", `只说和版本 ${info.from} 比改了哪里`),
-        info.explanations.length > 0 && action("删除这些解释…", async () => {
-          if (await deleteContents({ explanations: { app, version: info.version } }, "删除对这个版本的解释？", "问过的问题也一起删。应用不受影响。")) await draw(true);
-        }, { class: "link bad" }, "正在看有哪些内容…")),
-      changes.shown && [h("h3", {}, `和版本 ${info.from} 比改了哪里`), shown(changes),
-        h("div", { class: "buttons" }, start("changes", "重新比较", { class: "link" }))]);
+      can && !good && [notice, !working && h("div", { class: "buttons" }, start("overview", overview.shown ? "重新解释" : "解释这个应用", { class: "primary" }))],
+      changes.shown && h("section", { class: "says-changes" }, h("h2", {}, `和版本 ${info.from} 比改了哪里`), shown(changes)));
+    fill(whom, can && (good ? notice : h("p", { class: "hint" }, "你问的话也发给上面写的模型服务，可能产生费用。")));
+    fill(rest, can && good && !working && start("overview", "重新解释"),
+      can && info.from !== null && start("changes", changes.shown ? "重新比较" : `只说和版本 ${info.from} 比改了哪里`),
+      info.explanations.length > 0 && action("删除这些解释…", async () => {
+        if (await deleteContents({ explanations: { app, version: info.version } }, "删除对这个版本的解释？", "问过的问题也一起删。应用不受影响。")) await draw(true);
+      }, { class: "danger-outline" }, "正在看有哪些内容…"));
+    restBox.hidden = !rest.firstChild;
+    fill(again, can && rest.querySelector("button:not(.danger-outline)") && "再问一次也会发给上面写的模型服务，可能产生费用。");
     const asked = info.explanations.filter((x) => kind(x) === "question");
     fill(talk, asked.map((x) => {
       const q = x.ask.question;
@@ -173,8 +178,12 @@ export async function show(root, { id: app, reload }) {
     form.scrollIntoView({ block: "nearest" });
     send.querySelector("button").focus({ preventScroll: true });
   };
-  const form = h("form", { class: "ask", onsubmit: (e) => e.preventDefault() },
-    field("接着问", question), about,
+  const whom = h("div", {});
+  const rest = h("div", { class: "folds" });
+  const again = h("p", { class: "hint" });
+  const restBox = h("section", { "aria-labelledby": "explain-more" }, h("h2", { id: "explain-more" }, "更多"), rest, again);
+  const form = h("form", { class: "ask", "aria-labelledby": "ask-title", onsubmit: (e) => e.preventDefault() },
+    h("h2", { id: "ask-title" }, "接着问"), question, about, whom,
     h("div", { class: "buttons" }, send,
       button("拿这句话去改应用", () => {
         if (question.value.trim()) carry(app, question.value.trim());
@@ -203,16 +212,16 @@ export async function show(root, { id: app, reload }) {
     const now = [[info.permissions, info.usage, review, recent], info.pending, [info.to, info.notice, info.explanations]]
       .map((x) => JSON.stringify(x));
     if (now[0] !== seen[0]) drawFacts(facts, app, info, review, recent, see);
-    if (now[1] !== seen[1]) fill(version, `版本 ${info.version}`, info.pending && tag(["还没有启用", "new"]));
+    if (now[1] !== seen[1]) fill(version, h("span", {}, "应用 ID：", u(info.app, "id")), h("span", {}, `版本 ${info.version}`), info.pending && tag(["还没有启用", "new"]));
     if (now[2] !== seen[2]) drawSays();
     seen = now;
   }
 
   fill(root,
     h("a", { class: "back", href: `#/app/${encodeURIComponent(app)}` }, u(info.name)),
-    h("header", { class: "app-head" }, h("h1", {}, "解释：", named(info.name, info.app)), version),
+    h("header", { class: "app-head" }, h("h1", {}, "解释：", u(info.name)), version),
     h("div", { class: "explain" },
-      h("div", { class: "explain-text" }, facts, says, form, talk),
+      h("div", { class: "explain-text" }, facts, says, talk, form, restBox),
       code.node));
   drawPicked();
   drawChanged();
@@ -269,24 +278,33 @@ function drawFacts(box, app, info, review, recent, see) {
   const asks = info.permissions.some((f) => f.name === "llm.ask");
   // 要用密钥但还没有选的，权限里还没有
   const more = info.permissions.filter((f) => !review.permissions.some((line) => line.startsWith(`${f.name}（`)));
-  const about = (f) => ["。", h("strong", {}, undoWords[f.undo]), "。", f.lines.length > 0 && ["代码里写到它的：", see(f.lines)]];
+  /** 一条权限：做什么、在哪里、代码里写到它的地方；右边写能不能撤销。 */
+  const one = (what, f, where) => h("li", { class: "row" },
+    h("span", { class: "row-main" }, h("strong", {}, what),
+      where && h("p", {}, where),
+      f?.undo === "depends" && h("p", {}, "能不能撤销，看那个应用做了什么。"),
+      f?.lines.length > 0 && h("p", {}, "代码里写到它的：", see(f.lines))),
+    f && tag(undoWords[f.undo]));
   fill(box,
-    h("h2", { id: "facts-title" }, "系统确认的 ", tag(["从清单、设置和账本得出", "on"])),
+    h("h2", { id: "facts-title" }, "系统确认的"),
     risks(review),
     review.missing_settings.length > 0 && h("div", { class: "risk" }, h("strong", {}, "还不能用，先填好设置"), ul(review.missing_settings.map((x) => u(x)))),
-    h("h3", {}, "允许它做的"),
-    review.permissions.length + more.length === 0 ? h("p", {}, "没有申请任何权限。")
-      : ul([...review.permissions.map((line) => [permission(line), known(line) && about(known(line))]),
-        ...more.map((f) => [f.description, " ", u(f.name, "id"), "（设置里还没有选）", about(f)])], "plain dots"),
-    tightened(review).length > 0 && [h("p", {}, "其中你收紧了：", h("a", { href: `#/app/${encodeURIComponent(app)}` }, "去改")), ul(tightened(review), "plain dots")],
-    h("h3", {}, "什么时候运行"),
-    review.triggers.length ? ul(review.triggers.map((x) => u(x)), "plain dots") : h("p", {}, "自己不会运行。"),
-    h("h3", {}, "最近实际做过什么"),
-    recent.length === 0 ? h("p", {}, "还没有运行过。")
-      : [ul(recent.map((e) => [time(e.time), " ", exact(e.summary), " ", failedRun(e)]), "plain"),
-        h("p", {}, h("a", { href: `#/timeline?app=${encodeURIComponent(app)}` }, "看全部"))],
-    asks && h("p", { class: "hint" }, info.usage.calls === 0 ? "最近 24 小时没有问过模型。"
-      : [`它最近 24 小时问过模型 ${info.usage.calls} 次`, info.usage.costs.length > 0 && ["，", total(info.usage.costs)], info.usage_from_before && "，包括上次卸载之前的", "。"]));
+    h("ul", { class: "rows" },
+      review.permissions.length + more.length === 0 && h("li", { class: "row" }, "没有申请任何权限。"),
+      review.permissions.map((line) => {
+        const { what, scope } = permissionParts(line);
+        return one(u(what), known(line), scope && exact(scope));
+      }),
+      more.map((f) => one(u(f.description), f, "设置里还没有选")),
+      h("li", { class: "row" }, h("span", { class: "row-main" }, h("strong", {}, "什么时候运行"),
+        review.triggers.length ? review.triggers.map((x) => h("p", {}, u(x))) : h("p", {}, "自己不会运行。"))),
+      h("li", { class: "row" }, h("span", { class: "row-main" }, h("strong", {}, "最近实际做过什么"),
+        recent.length === 0 ? h("p", {}, "还没有运行过。") : recent.map((e) => h("p", {}, time(e.time), " ", exact(e.summary), " ", failedRun(e)))),
+      recent.length > 0 && h("a", { class: "button quiet", href: `#/timeline?app=${encodeURIComponent(app)}` }, "看全部"))),
+    h("p", { class: "hint" }, "从清单、设置和账本得出。",
+      asks && (info.usage.calls === 0 ? "最近 24 小时没有问过模型。"
+        : [`它最近 24 小时问过模型 ${info.usage.calls} 次`, info.usage.costs.length > 0 && ["，", total(info.usage.costs)], info.usage_from_before && "，包括上次卸载之前的", "。"])),
+    tightened(review).length > 0 && [h("p", {}, "其中你收紧了：", h("a", { href: `#/app/${encodeURIComponent(app)}` }, "去改")), ul(tightened(review), "plain dots")]);
 }
 
 /** 代码：能标出几行，也能选中一段。鼠标点一行再点另一行；键盘用上下键移动、空格选、Shift 加上下键扩大。 */
@@ -331,6 +349,7 @@ function codePane(sources, onpick) {
         });
       }
       from = source;
+      open(true);
       back.hidden = false;
       first?.scrollIntoView({ block: "center" });
     },
@@ -399,8 +418,16 @@ function codePane(sources, onpick) {
       }
     });
   });
+  // 窄屏上代码在最下面，先收起来；点了行号会展开。宽屏一直在右边（app.css）
+  const lines = [...boxes.values()].reduce((n, b) => n + b.children.length, 0);
+  const toggle = button(`看代码，${lines} 行`, () => open(!pane.node.classList.contains("shown")), { class: "code-toggle", "aria-expanded": "false" });
+  const open = (yes) => {
+    pane.node.classList.toggle("shown", yes);
+    toggle.setAttribute("aria-expanded", String(yes));
+    fill(toggle, yes ? "收起代码" : `看代码，${lines} 行`);
+  };
   pane.node = h("section", { class: "explain-code", "aria-labelledby": "code-title" },
-    h("h2", { id: "code-title" }, "代码"),
+    h("h2", { id: "code-title" }, "代码"), files.length > 0 && toggle,
     files.length === 0 ? empty("没有代码") : files.map((f) => [files.length > 1 && h("h3", {}, u(`${f}.ts`)), boxes.get(f)]), back, bar);
   return pane;
 }

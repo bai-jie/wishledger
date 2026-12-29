@@ -1,7 +1,7 @@
 // 许愿：新建与修改、告知内容会发给谁、进度、回答提问、取消、结果。
 
 import { run } from "/api.js";
-import { action, block, button, confirm, empty, field, fill, h, handIn, inlineOrBlock, list as ul, named, refill, thenGo, toast, turns, u } from "/dom.js";
+import { action, block, button, confirm, empty, field, fill, h, handIn, inlineOrBlock, list as ul, refill, thenGo, toast, turns, u } from "/dom.js";
 import { example, explain, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size } from "/contents.js";
 import { carry as restyle } from "/looks.js";
@@ -10,6 +10,7 @@ import { busy } from "/effects.js";
 import { names as quoted, offered } from "/permissions.js";
 import { samples } from "/samples.js";
 import { importing } from "/saved.js";
+import { tile } from "/icons.js";
 import { changesFrom, fixOf, fixResult } from "/fix.js";
 import { replace } from "/moves.js";
 import { permission, tag, time, total } from "/words.js";
@@ -183,8 +184,8 @@ async function one(root, { id }) {
       w.uninstalled && h("p", { class: "erased" }, "这个应用后来卸载了", !["installed", "working"].includes(w.status) && "，接不下去了；还想要的话重新许愿", "。",
         h("a", { href: `#/timeline?app=${encodeURIComponent((w.result ?? w.base).app)}` }, "看它做过什么")),
       w.erased && h("p", { class: "erased" }, `${ERASED}。时间、模型、花费和做出了哪个应用还在。`),
-      h("ol", { class: "talk" }, w.messages.map((m) => h("li", {},
-        h("span", { class: "who" }, m.by === "user" ? "你" : "模型"), inlineOrBlock(m.text)))),
+      h("ol", { class: "talk" }, w.messages.map((m) => h("li", { class: m.by === "user" ? "mine" : undefined },
+        h("span", { class: "who" }, m.by === "user" ? "你" : "模型"), h("div", { class: "bubble" }, inlineOrBlock(m.text))))),
       w.status === "working" && [now.node, action("取消", async () => {
         await run("cancel_wish", { wish });
         await draw();
@@ -194,11 +195,10 @@ async function one(root, { id }) {
       w.stuck && !told && h("div", { class: "risk" }, h("strong", {}, "接不下去了"), h("p", {}, u(w.stuck)), afresh),
       again(w),
       w.result && result(w, review, made),
-      calls(w),
-      w.status !== "working" && !w.erased && h("p", { class: "erase" }, action("删除这次许愿的内容…", async () => {
+      extras(w, review, action("删除这次许愿的内容…", async () => {
         const also = here && "做出来的应用不受影响。";
         if (await deleteContents({ wish }, "删除这次许愿的内容？", also)) await draw();
-      }, { class: "link bad" }, "正在看有哪些内容…")));
+      }, { class: "danger-outline" }, "正在看有哪些内容…")));
   }
 
   function again(w) {
@@ -223,8 +223,8 @@ function result(w, review, made) {
   const r = w.result;
   const changed = r.example_changes.filter((c) => c.before);
   const current = review?.version === r.version;
-  return h("section", { class: "wish-result" },
-    h("h2", {}, "做好了：", made ? named(made.name, r.app) : u(r.app), ` 版本 ${r.version}`),
+  return [h("section", { class: "wish-result" },
+    h("h2", {}, "做出来的应用"),
     fixResult(r),
     current && review.risks.length > 0 && h("div", { class: "risk" }, h("strong", {}, "注意"), ul(review.risks.map((x) => u(x)))),
     current && review.changes.length > 0 && h("div", { class: "changes" },
@@ -239,20 +239,34 @@ function result(w, review, made) {
         h("p", {}, "原来"), example(c.before),
         c.after && [h("p", {}, "现在"), example(c.after)]))),
     !w.erased && !w.uninstalled && changesFrom(w),
-    current && review.together && h("p", {}, "它要用", quoted(offered(review)), "（wishledger 附带的），下一步看过权限，一起启用。"),
-    !w.uninstalled && [h("p", { class: "buttons" }, h("a", { class: "button primary", href: `#/app/${encodeURIComponent(r.app)}` },
-      current && review.one_step ? "去看权限和界面" : "去看权限和计划")),
-    h("p", { class: "hint" }, "还没有启用。不是你想要的？",
-      h("a", { href: `#/wish?app=${encodeURIComponent(r.app)}` }, "让模型接着改"))],
-    !w.erased && h("h3", {}, "它在这些情况下试过"),
-    ul(r.examples.map((e) => [u(e.name), e.problems.length ? "：不通过" : ""]), "plain"),
-    current && h("p", {}, "看不懂代码？", h("a", { href: explain(r.app) }, "让模型用大白话解释它")),
-    !w.uninstalled && source({ app: r.app }, r.version));
+    h("div", { class: "result made" },
+      h("div", { class: "app-top" }, made && tile(made), h("div", {}, h("strong", {}, made ? u(made.name, "name") : u(r.app)),
+        h("p", { class: "hint" }, u(r.app, "id"), ` 版本 ${r.version}`, !w.uninstalled && (made?.active?.version === r.version ? "，正在用" : "，还没有启用")))),
+      current && review.together && h("p", {}, "它要用", quoted(offered(review)), "（wishledger 附带的），下一步看过权限，一起启用。"),
+      !w.uninstalled && h("div", { class: "buttons wide" }, h("a", { class: "button primary", href: `#/app/${encodeURIComponent(r.app)}` },
+        current && review.one_step ? "去看权限和界面" : "去看权限和计划"),
+      h("a", { class: "button", href: `#/wish?app=${encodeURIComponent(r.app)}` }, "让模型接着改")))),
+  !w.erased && r.examples.length > 0 && h("section", {}, h("h2", {}, "它在这些情况下试过"),
+    h("ul", { class: "rows tried" }, r.examples.map((e) => h("li", { class: "row" },
+      h("span", { class: e.problems.length ? "no" : "yes", "aria-hidden": "true" }, e.problems.length ? "×" : "✓"),
+      h("span", { class: "row-main" }, u(e.name)), e.problems.length > 0 && tag(["不通过", "bad"])))))];
+}
+
+/** 不常看的：解释、代码、写了几次、删除。 */
+function extras(w, review, remove) {
+  const r = !w.uninstalled && w.result;
+  const all = [
+    r && review?.version === r.version && h("a", { class: "fold", href: explain(r.app) }, "让模型用大白话解释它"),
+    r && source({ app: r.app }, r.version),
+    calls(w),
+    w.status !== "working" && !w.erased && remove,
+  ].filter(Boolean);
+  return all.length > 0 && h("section", { "aria-labelledby": "wish-more" }, h("h2", { id: "wish-more" }, "更多"), h("div", { class: "folds" }, all));
 }
 
 function calls(w) {
   if (w.calls.length === 0) return null;
-  return h("details", {}, h("summary", {}, `写了 ${w.calls.length} 次`, w.costs.length > 0 && ["，共", total(w.costs)]),
+  return h("details", {}, h("summary", {}, h("span", {}, `写了 ${w.calls.length} 次`, w.costs.length > 0 && ["，共", total(w.costs)])),
     h("ol", { class: "plain calls" }, w.calls.map((c) => h("li", {}, time(c.time), " ", u(c.model ?? "未知模型"),
       c.problems.length ? [`：检查出 ${c.problems.length} 个问题`, block(c.problems.join("\n"), { max: 20 })] : w.erased ? "" : "：没有问题"))),
     !w.erased && sent("看每次发出去的和模型写的", () => run("wish_calls", { wish: w.id })));

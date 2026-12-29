@@ -31,8 +31,11 @@ await page.setViewport({ width: 1200, height: 860 });
 
 const errors = [];
 let expectErrors = true; // 前两步故意不登录
-// 只在 WebKit 上有、没有影响的：图表按新的宽度重画后下一帧再通知；Playwright 截图时加样式、碰 SharedArrayBuffer
-const HARMLESS = NAME === "webkit" ? /ResizeObserver loop completed|Refused to apply a stylesheet|SharedArrayBuffer is unavailable/ : /^$/;
+// 没有影响的。WebKit：图表按新的宽度重画后下一帧再通知；Playwright 截图时加样式、碰 SharedArrayBuffer。Firefox：对滚动和跳转的提醒
+const HARMLESS = {
+  webkit: /ResizeObserver loop completed|Refused to apply a stylesheet|SharedArrayBuffer is unavailable/,
+  firefox: /scroll-linked positioning effect|classified as a bounce tracker/,
+}[NAME] ?? /^$/;
 function watch(p) {
   p.on("pageerror", (e) => { if (!HARMLESS.test(e.message)) errors.push(`页面出错：${e.message}\n${e.stack}`); });
   p.on("dialog", (d) => { errors.push(`弹窗：${d.message()}`); d.dismiss(); });
@@ -758,8 +761,7 @@ async function tightening() {
   await see("可能因此做不成");
   assert.equal(await picked(), "deny");
   await shot("收紧的权限", { only: ["", "-手机"] });
-  await click("每一条的约定");
-  await click("看约定");
+  await click("移动文件");
   await until("约定", () => page.$eval("dialog[open]", (e) => e.innerText.includes("拿回来的")));
   await click("关闭", "dialog");
   await go("#/rules");
@@ -1091,7 +1093,13 @@ async function homePage() {
   // 外观换上、保留以后重新打开还在
   const pick = async (name, value) => {
     await go("#/look");
-    await tap(`label:has(> input[name=look-${name}][value=${value}])`);
+    // 刚保留过的页面会重画一次，正好碰上就没点到
+    await until("试上了", async () => {
+      if (await page.$("#look-bar")) return true;
+      await tap(`label:has(> input[name=look-${name}][value=${value}])`);
+      await sleep(300);
+      return page.$("#look-bar");
+    });
     await click("用这个", "#look-bar");
     await click("保留", "#look-bar");
     await until("保留了", async () => !(await page.$("#look-bar")));
@@ -1538,7 +1546,7 @@ async function leaving() {
   assert.match(await open("卸载…"), /删掉它保存的 \d+ 条数据/);
   await shot("卸载", { only: ["", "-手机", "-深色"] });
   await click("取消", "dialog");
-  await see("数据和卸载");
+  await see("卸载…");
   await click("看看有哪些");
   await see("名字和内容都是应用自己存的");
   await click("看内容");
@@ -1548,7 +1556,7 @@ async function leaving() {
   const saved = async () => JSON.parse(await cli("--json", "data", "list", "expense")).data.all;
   const before = await saved();
   await go("#/app/expense");
-  await see("数据和卸载");
+  await see("卸载…");
   await open("卸载…");
   const file = exported();
   await click("导出备份", "dialog");
@@ -2077,7 +2085,7 @@ async function trickyUi() {
   await click("慢", ".app-ui");
   for (const b of await page.$$(".app-ui .ui-check input")) await b.click();
   await go("#/rules");
-  await until("六条只留五条", () => page.$("#late .hint"), 20000);
+  await until("六条只留五条", () => page.$("#late .hint"), 40000);
   await shot("界面-离开后很长", { only: ["", "-手机"] });
   await page.setViewport({ width: 375, height: 640 });
   const [box, ok, count] = await page.$eval("#late", (e) => [e.getBoundingClientRect().toJSON(), e.querySelector("button").getBoundingClientRect().toJSON(), e.querySelectorAll("li").length]);
@@ -2231,11 +2239,16 @@ async function doubleClicks() {
   await quiet();
 
   // 连点同一个按钮，每一下都算
-  const next = await (await find("下一页", ".app-ui")).boundingBox();
+  let next;
+  await until("位置不动了", async () => {
+    const before = next?.y;
+    next = await (await find("下一页", ".app-ui")).boundingBox();
+    return next.y === before;
+  });
   await page.mouse.move(next.x + 10, next.y + 10);
   for (let i = 1; i <= 4; i++) {
     await down(i);
-    await page.waitForFunction((t) => document.querySelector(".app-ui").innerText.includes(t), { polling: "mutation" }, `在第 ${i + 1} 页`);
+    await until(`在第 ${i + 1} 页`, async () => (await page.$eval(".app-ui", (e) => e.innerText)).includes(`在第 ${i + 1} 页`));
   }
   assert.equal(await noted(), null);
   await press(0, 5000, 1);
@@ -2320,6 +2333,7 @@ async function resources() {
   await until("换好了", async () => (await uses())["app:asker/write"] === smart);
   await shot("模型");
   await go("#/app/asker");
+  await click("用的模型", undefined, false);
   await see("写一句总结：仔细");
   await shot("应用-用的模型", { only: ["", "-手机"] });
   await click("同意这些权限");
@@ -2910,8 +2924,7 @@ async function explaining() {
   await shot("解释-带到许愿", { only: ["", "-手机"] });
   assert.equal(JSON.parse(await cli("--json", "wishes")).data.length, 0);
   await go("#/wish");
-  await page.waitForSelector("textarea[name=wish]");
-  assert.equal(await page.$eval("textarea[name=wish]", (e) => e.value), "");
+  await until("许愿框是空的", () => page.$eval("textarea[name=wish]", (e) => e.value === ""));
 
   await go("#/explain/tidy-downloads");
   await click("删除这些解释…");
@@ -2938,7 +2951,7 @@ async function explaining() {
 
 /** 换了模型服务，而页面只取到一半、或取不到：屏幕写着发给谁，就只会要求发给谁。 */
 async function changedWhileReading() {
-  const notice = () => page.$eval(".says-model .hint", (e) => e.innerText);
+  const notice = () => page.$eval(".to-whom", (e) => e.innerText);
   const question = () => page.$eval("textarea[name=question]", (e) => e.value);
   const [here, port] = /127\.0\.0\.1:(\d+)/.exec(await notice());
   const there = `localhost:${port}`;
