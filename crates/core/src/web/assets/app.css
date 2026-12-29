@@ -271,6 +271,7 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .card.over .outcome { order: -1; padding-top: 14px; }
 .argument { display: grid; gap: 4px; }
 .decide { gap: 12px 16px; }
+.reject { background: var(--sunken); box-shadow: none; }
 .approve, .reject { min-width: 110px; min-height: 42px; justify-content: center; font-weight: 600; }
 .left { color: var(--warn); font-weight: 550; }
 

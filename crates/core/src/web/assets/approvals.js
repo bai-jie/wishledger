@@ -147,7 +147,7 @@ function card(p, app, rearm) {
 
   const c = p.command;
   const body = h("div", { class: "card-body" },
-    h("p", { class: "ask-summary" }, c ? `在你的电脑上执行 ${c.lines.length === 1 ? "这条命令" : `这 ${c.lines.length} 行命令`}` : exact(p.summary)),
+    h("p", { class: "ask-summary" }, c ? c.lines.length === 1 ? "在你的电脑上执行这条命令" : `在你的电脑上执行这 ${c.lines.length} 行命令` : exact(p.summary)),
     c ? [
       shown(c),
       facts([["执行目录", exact(c.dir)], c.dir !== c.workdir && ["能改的范围", exact(c.workdir)],
