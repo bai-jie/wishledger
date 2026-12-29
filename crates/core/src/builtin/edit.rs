@@ -18,8 +18,8 @@ use super::{
 };
 use crate::{
     capability::{
-        FsEditArgs, FsReadArgs, FsReadImageReply, FsReadRawReply, FsReadReply, FsRestoreReply,
-        FsWriteArgs, FsWriteReply, TextEncoding, file_content, parse, to_value,
+        FsEditArgs, FsReadArgs, FsReadImageArgs, FsReadImageReply, FsReadRawReply, FsReadReply,
+        FsRestoreReply, FsWriteArgs, FsWriteReply, TextEncoding, file_content, parse, to_value,
     },
     contract_value::unbase64,
     picture,
@@ -104,7 +104,11 @@ impl FsActor {
             "fs.write" => "写入",
             _ => "修改",
         };
-        let summary = format!("{verb} {path}");
+        let page = match args["page"].as_u64() {
+            Some(n) if capability == "fs.read_image" => format!(" 第 {n} 页"),
+            _ => String::new(),
+        };
+        let summary = format!("{verb} {path}{page}");
         let real = self.real(path);
         let resource = match &real {
             Ok((p, _)) => p.to_string_lossy().into_owned(),
@@ -406,24 +410,27 @@ impl FsActor {
         &self,
         cx: &Cx,
         real: &str,
+        page: Option<u32>,
         longest: u32,
         most: u64,
     ) -> RequestResult<(u64, String, picture::Shrunk)> {
         let _turn = picture::turn(cx.cancelled)?;
-        let (size, sum, raw) = self.whole(cx, real, picture::MAX_FILE, "图片超过 20 MB")?;
+        let (size, sum, raw) = self.whole(cx, real, picture::MAX_FILE, "文件超过 20 MB")?;
         let raw = bytes(&raw).ok_or(RequestError::failed("读到的内容不完整"))?;
         let helper = cx.core.options.helper.as_ref();
-        let r = picture::shrink(helper, &raw, longest, most, cx.cancelled)?;
+        let r = picture::shrink(helper, &raw, page, longest, most, cx.cancelled)?;
         Ok((size, sum, r))
     }
 
     /// 只给应用用。合计按应用拿到的算，不按原文件：手机照片一张就有几 MB。
-    pub(super) fn read_image(&self, cx: &Cx, real: &str) -> RequestResult {
+    pub(super) fn read_image(&self, cx: &Cx, args: &Value, real: &str) -> RequestResult {
+        let a: FsReadImageArgs = parse(args)?;
         let limits = cx.core.limits();
         if cx.file_bytes.load(Ordering::Relaxed) > limits.file_bytes {
             return Err(too_much(cx));
         }
-        let (size, sum, r) = self.shrunk(cx, real, picture::LONGEST, limits.picture_bytes)?;
+        let (size, sum, r) =
+            self.shrunk(cx, real, a.page, picture::LONGEST, limits.picture_bytes)?;
         let small = unbase64(&r.data).ok_or(RequestError::failed("读到的内容不完整"))?;
         let new = small.len() as u64;
         if cx.file_bytes.fetch_add(new, Ordering::Relaxed) + new > limits.file_bytes {
@@ -440,6 +447,7 @@ impl FsActor {
             height: r.height,
             original_width: r.original_width,
             original_height: r.original_height,
+            page_count: r.page_count,
         }))
     }
 

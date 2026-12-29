@@ -2288,7 +2288,7 @@ function readFile(base64: string, first: number, last: number): Reply {
   const reasons = new Set(out.map((p) => p.problem));
   if (reasons.size === 1 && !reasons.has(null)) {
     const why = out[0].problem!;
-    throw new Unreadable(why === SCANNED ? "整份都没有文字层，多半是扫描的图片，读不出字；要先用别的程序做文字识别（OCR）"
+    throw new Unreadable(why === SCANNED ? "整份都没有文字层，多半是扫描的图片，读不出字；可以用能看图片的应用交给模型看，或先用别的程序做文字识别（OCR）"
       : why === DRAWN ? "整份都没有文字层，字可能画成了图形，读不出" : why === CODED ? "字的编码认不出来，读出来会是乱码，所以没有给出" : "文件坏了，每一页都读不出");
   }
   for (const why of reasons) if (why !== null) skipped.push(`${which(out.filter((p) => p.problem === why).map((p) => p.page))}：${why}`);

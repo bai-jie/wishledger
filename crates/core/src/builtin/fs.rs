@@ -806,7 +806,9 @@ impl BuiltinActor for FsActor {
         self.check_access()?;
         match capability {
             "fs.read_raw" => self.read_raw(cx, approved.data.as_str().unwrap_or_default()),
-            "fs.read_image" => self.read_image(cx, approved.data.as_str().unwrap_or_default()),
+            "fs.read_image" => {
+                self.read_image(cx, args, approved.data.as_str().unwrap_or_default())
+            }
             "fs.read" | "fs.write" | "fs.edit" => self.execute_file(cx, capability, args, approved),
             c if SAVES.contains(&c) => self.execute_save(cx, capability, args, approved),
             "fs.list" => self

@@ -2793,11 +2793,12 @@ async function oddThinking() {
   assert.deepEqual(r.any, []);
 }
 
-/** 思考的内容只往后加：选中的字、焦点、往上翻到的地方都还在；原来就在底部才跟着滚。 */
+/** 思考的内容只往后加：选中的字、焦点、往上翻到的地方都还在；原来就在底部才跟着滚。模型每写一段就停下，等这里放行。 */
 async function thinkingGrows() {
   const box = ".now-thought .verbatim";
   const lines = () => page.$$eval(`${box} li`, (all) => all.map((e) => e.innerText.trimEnd()));
-  const step = (all) => Number(/^再想第 (\d+)/.exec(all.at(-1))?.[1] ?? 0);
+  // 等的时候只看最后一行：几千行全读一遍很慢
+  const wrote = (what, end, ms) => until(what, () => page.$eval(box, (e, end) => e.lastElementChild.innerText.trimEnd() === end, end), ms);
   await page.$eval(box, (e) => {
     e.focus();
     e.scrollTop = 30;
@@ -2807,8 +2808,8 @@ async function thinkingGrows() {
     focused: document.activeElement === e, top: e.scrollTop, selected: String(getSelection()).trim(),
     bottom: e.scrollHeight - e.scrollTop - e.clientHeight,
   }));
-  let from = step(await lines());
-  await until("又想了一些", async () => step(await lines()) > from + 10);
+  await host.model_goes_on();
+  await wrote("又想了一些", "再想第 30");
   const now = await state();
   assert.deepEqual([now.focused, now.top, now.selected], [true, 30, "一行"]);
   // 切成几段送来的行要接得上，不重不漏
@@ -2817,13 +2818,12 @@ async function thinkingGrows() {
   assert.deepEqual(all.slice(22, -1), all.slice(22, -1).map((_, i) => `再想第 ${i} ${" ".repeat(i % 3)}步`));
   // 在底部时跟着滚
   await page.$eval(box, (e) => { e.scrollTop = e.scrollHeight; });
-  from = step(await lines());
-  await until("又想了一些", async () => step(await lines()) > from + 5);
+  await host.model_goes_on();
+  await wrote("再想了一些", "再想第 60");
   assert.ok((await state()).bottom < 9, "跟着滚到底");
   // 太长时去掉最前面的，留下的仍然接得上，看着的地方不动
-  // 只看最后一行：全部读一遍要很久，会错过
-  const last = () => page.$eval(box, (e) => e.lastElementChild.innerText.trimEnd());
-  await until("想了很多", async () => (await last()) === "长 3999");
+  await host.model_goes_on();
+  await wrote("想了很多", "长 3999");
   await page.$eval(box, (e) => {
     e.scrollTop = e.children[e.children.length - 50].offsetTop - e.offsetTop;
     getSelection().selectAllChildren(e.children[e.children.length - 50]);
@@ -2835,7 +2835,8 @@ async function thinkingGrows() {
     return li && Math.round(li.getBoundingClientRect().top - e.getBoundingClientRect().top);
   });
   const place = await seen();
-  await until("想完了", async () => (await last()) === "长 7999", 20000);
+  await host.model_goes_on();
+  await wrote("想完了", "长 7999", 20000);
   const rest = await lines();
   assert.ok(rest.length < 8000, "前面的去掉了");
   const first = Number(/\d+/.exec(rest[1])[0]);
