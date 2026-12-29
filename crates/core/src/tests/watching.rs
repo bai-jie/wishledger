@@ -211,6 +211,11 @@ fn a_missing_folder_is_not_an_empty_one() {
     fs::rename(&here, &away).unwrap();
     settle(&e);
     assert!(e.app("w").watch_problem.is_some());
+    let Response::Problems(p) = e.run(Command::Problems {}) else {
+        panic!()
+    };
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert_eq!(p[0].kind, ProblemKind::Stuck);
     // 挂载点还在，盘不在
     fs::create_dir(&here).unwrap();
     settle(&e);

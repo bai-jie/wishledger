@@ -53,7 +53,7 @@
       "settings": [{ "$like": "setting.notes", "value": "~/笔记" }] } },
     { "id": "files-moved-problem", "title": "启用后文件夹换了位置", "page": "#/apps", "answers": {
       "apps": [{ "$like": "app.notes", "failures": 1, "last_error": "没有得到允许：fs.list" }],
-      "problems": [{ "app": "notes-digest", "text": "你选的文件夹换了位置，和你确认时不一样，应用用不了；请到它的设置里重新选：~/笔记 现在通到 /home/me/别处", "run_id": null }] } },
+      "problems": [{ "kind": "stuck", "app": "notes-digest", "text": "你选的文件夹换了位置，和你确认时不一样，应用用不了；请到它的设置里重新选：~/笔记 现在通到 /home/me/别处", "run_id": null }] } },
     { "id": "files-read", "title": "时间线：读了哪些文件", "page": "#/timeline?run=108", "answers": {
       "apps": [{ "$like": "app.notes" }], "timeline": [{ "$like": "entry.notes" }],
       "run 108": { "entry": { "$like": "entry.notes" }, "cause": "定时", "operations": [{ "$like": "op.list" }, { "$like": "op.read" }], "logs": null } } },

@@ -25528,6 +25528,31 @@
             "items": {
               "type": "object",
               "properties": {
+                "kind": {
+                  "description": "问题的种类，要紧的在前。",
+                  "oneOf": [
+                    {
+                      "description": "应用停了，或有一部分现在做不成",
+                      "type": "string",
+                      "const": "stuck"
+                    },
+                    {
+                      "description": "连续失败",
+                      "type": "string",
+                      "const": "failing"
+                    },
+                    {
+                      "description": "核对不出是否已执行",
+                      "type": "string",
+                      "const": "unknown"
+                    },
+                    {
+                      "description": "有请求没等到答复",
+                      "type": "string",
+                      "const": "unanswered"
+                    }
+                  ]
+                },
                 "app": {
                   "type": "string"
                 },
@@ -25630,6 +25655,7 @@
                 }
               },
               "required": [
+                "kind",
                 "app",
                 "text"
               ]

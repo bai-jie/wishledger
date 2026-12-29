@@ -3,7 +3,7 @@
 import { ApiError, run } from "/api.js";
 import { menu, turnOff } from "/appbar.js";
 import {
-  action, block, button, chooseFolder, confirm, empty, exact, failure, field, fill, h, list as ul, message, refill, thenGo,
+  action, block, button, chooseFolder, confirm, empty, exact, failure, field, fill, h, handIn, list as ul, message, refill, thenGo,
   toast, turns, u,
 } from "/dom.js";
 import { recordInput } from "/contents.js";
@@ -426,7 +426,7 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
     if (s.spec.type === "secret") return [s, secretInput(s, changed)];
     if (s.spec.type === "switch") {
       const box = h("input", { type: "checkbox", name: s.key, checked: s.value === "on", onchange: changed });
-      return [s, { node: box, value: () => (box.checked ? "on" : ""), dirty: () => box.checked !== (s.value === "on") }];
+      return [s, { node: box, value: () => (box.checked ? "on" : ""), dirty: () => box.checked !== (s.value === "on"), stored: (v) => { s.value = v; } }];
     }
     // 重新选过的，即使是同一个名字也要交：那里可能换了位置。没动过就不交，免得外接盘不在时别的设置也存不了
     let touched = false;
@@ -442,7 +442,7 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
     };
     const input = h("input", props);
     // 名称末尾可以有空格，不能去掉
-    if (s.spec.type !== "folder") return [s, { node: input, value: () => input.value, dirty: () => input.value !== (s.value ?? "") }];
+    if (s.spec.type !== "folder") return [s, { node: input, value: () => input.value, dirty: () => input.value !== (s.value ?? ""), stored: (v) => { s.value = v; } }];
     const pick = button("选择…", async () => {
       const chosen = await chooseFolder(`选择：${s.spec.title}`, input.value.trimStart(), (folder) => run("folders", { folder }));
       if (chosen === null) return;
@@ -450,7 +450,11 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
       touched = true;
       changed();
     }, { "aria-label": `选择${s.spec.title}` });
-    return [s, { node: h("div", { class: "folder" }, input, pick), value: () => input.value.trimStart(), touched: () => touched, dirty: () => touched }];
+    return [s, { node: h("div", { class: "folder" }, input, pick), value: () => input.value.trimStart(), touched: () => touched, dirty: () => touched,
+      stored: (v) => {
+        s.value = v;
+        touched = input.value.trimStart() !== v;
+      } }];
   });
   const form = h("form", { onsubmit: (e) => e.preventDefault() },
     inputs.map(([s, input]) => (s.spec.type === "switch" ? checkbox : field)(
@@ -466,7 +470,9 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
         if (value !== (s.value ?? "") || input.touched?.()) values[s.key] = value;
       }
       await run("set_settings", { app: info.app, values });
-      form.removeAttribute("data-changed");
+      // 等的时候又填了的，重画时留着
+      for (const [s, input] of inputs) if (s.key in values) input.stored(values[s.key]);
+      changed();
       await redraw();
     }, required ? { class: "primary", type: "submit" } : { type: "submit" })));
   const { version } = info.pending ?? info.active;
@@ -483,15 +489,16 @@ function secretInput(s, changed) {
   let have = s.value ?? "";
   const save = async () => {
     if (!paste.value.trim()) return have;
+    const clear = handIn(paste);
     const made = await storing("set_secret", { title: s.spec.title, send_to: s.spec.send_to, value: paste.value.trim() });
     // 后面的步骤失败再点一次时，不要又存一条
-    paste.value = "";
+    clear();
     have = made.id;
     return have;
   };
   // 选的那条不见了也要列出来，不然看不出填过
   const lost = have && !s.choices.some((c) => c.id === have);
-  if (s.choices.length === 0 && !lost) return { node: paste, value: save, dirty: () => paste.value !== "" };
+  if (s.choices.length === 0 && !lost) return { node: paste, value: save, dirty: () => paste.value !== "", stored: (v) => { s.value = v; } };
   const pick = h("select", {
     "aria-label": s.spec.title,
     onchange: () => {
@@ -505,8 +512,13 @@ function secretInput(s, changed) {
     h("option", { value: "new" }, "粘贴新的…"));
   pick.value = have || (s.spec.required ? "new" : "");
   paste.hidden = pick.value !== "new";
-  const first = pick.value;
-  return { dirty: () => pick.value !== first || paste.value !== "", node: h("div", { class: "secret" }, pick, paste), value: async () => (pick.value === "new" ? save() : pick.value) };
+  let first = pick.value;
+  const stored = (v) => {
+    s.value = v;
+    // 存的途中又改选了别的，仍算没存
+    first = pick.value === "new" ? "new" : v;
+  };
+  return { stored, dirty: () => pick.value !== first || paste.value !== "", node: h("div", { class: "secret" }, pick, paste), value: async () => (pick.value === "new" ? save() : pick.value) };
 }
 
 /** 写文件的：和原来哪里不同。太长显示不全的，另外列出要写的全部内容。 */

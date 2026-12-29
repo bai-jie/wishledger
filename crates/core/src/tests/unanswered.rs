@@ -73,6 +73,47 @@ fn missed(e: &Env) -> Unanswered {
     only(e)
 }
 
+fn kinds(e: &Env) -> Vec<ProblemKind> {
+    match e.run(Command::Problems {}) {
+        Response::Problems(p) => p.iter().map(|p| p.kind).collect(),
+        r => panic!("{r:?}"),
+    }
+}
+
+/// 没等到答复只说一次，不算应用出错；应用自己的错照样算，两件都要说。
+#[test]
+fn silence_is_not_the_apps_failure() {
+    let strict = |o: &mut SystemOptions| {
+        can_answer(o);
+        o.reachable = Arc::new(|| false);
+        o.limits.failures_to_notify = 1;
+    };
+    let e = Env::with(strict);
+    missed(&e);
+    assert_eq!(e.app("mv").failures, 0);
+    assert_eq!(kinds(&e), [ProblemKind::Unanswered]);
+
+    // 第一次吞掉拒绝，然后因为别的出错；第二次是因为没等到答复
+    let e = Env::with(strict);
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+        "permissions": {"fs.list": ["~/Downloads"], "fs.move": ["~/Downloads"], "state": true}});
+    let body = "if ((message as any).source !== 'manual/main') return;
+        let said: unknown;
+        try { await fs.move({ from: '~/Downloads/a', to: '~/Downloads/b' }); } catch (e) { said = e; }
+        if ((await state.get({ key: 'later' })).value) throw said;
+        await state.set({ key: 'later', value: true });
+        await fs.list({ dir: '~/Downloads/没有这个' });";
+    e.enable(package("mv", 1, m, &actor(body)));
+    ask_rule(&e, ASK_USER, "");
+    e.file("a", "a");
+    for _ in 0..2 {
+        let d = e.trigger("mv");
+        assert!(d.entry.error.is_some());
+        assert_eq!(e.app("mv").failures, 1, "{d:#?}");
+        assert_eq!(kinds(&e), [ProblemKind::Failing, ProblemKind::Unanswered]);
+    }
+}
+
 #[test]
 fn a_late_answer_runs_the_app_once_more() {
     let e = Env::with(|o| {
@@ -208,6 +249,7 @@ fn the_same_request_is_kept_once() {
         let t = s.spawn(|| e.trigger("mv"));
         let p = wait_pending(&e);
         assert_eq!(list(&e).len(), 1, "正在等的不算");
+        assert!(kinds(&e).is_empty(), "正在问同样的，不用再说上次的");
         e.run(answer(&p, false));
         t.join().unwrap();
     });

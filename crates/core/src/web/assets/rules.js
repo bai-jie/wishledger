@@ -1,7 +1,7 @@
 // 规则：哪些请求允许、拒绝，或先问用户、问模型。
 
 import { run } from "/api.js";
-import { action, confirm, empty, exact, field, fill, h, toast, turns, u } from "/dom.js";
+import { action, confirm, empty, exact, field, fill, h, handIn, toast, turns, u } from "/dom.js";
 import { openAgain } from "/permissions.js";
 import { capabilities, choices, permissionTitle, tag } from "/words.js";
 
@@ -70,6 +70,7 @@ export async function show(root) {
   const words = (i) => i.value.split(/[,，、\n]/).map((x) => x.trim()).filter(Boolean);
 
   const add = async () => {
+    const clear = handIn(folder, domain, note);
     const rule = {
       outcome: outcomes[outcome.value][2], app: app.value || null, capability: what.value || null,
       folders: words(folder), domains: words(domain), note: note.value.trim(),
@@ -84,7 +85,7 @@ export async function show(root) {
     }
     const r = await run("add_rule", { rule });
     if (r.notice && outcome.value !== "llm") toast(r.notice);
-    for (const i of [folder, domain, note]) i.value = "";
+    clear();
     await draw();
   };
 

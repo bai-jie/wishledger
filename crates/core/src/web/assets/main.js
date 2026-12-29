@@ -1,7 +1,7 @@
 // 导航：登录、每两秒问一次状态、按网址显示页面。
 
 import { login, onPhone, run, status } from "/api.js";
-import { button, empty, fill, h, message } from "/dom.js";
+import { button, empty, fill, h, message, putOff } from "/dom.js";
 import * as effects from "/effects.js";
 import * as apps from "/apps.js";
 import * as approvals from "/approvals.js";
@@ -176,7 +176,7 @@ async function poll() {
     const other = asked !== JSON.stringify(shared.approvals.map((a) => a.digest));
     Object.assign(shared, s);
     hear(s, before);
-    behind ||= news || other;
+    behind ||= putOff() || news || other;
     online(true);
     if (news || !counted) {
       const w = await run("wishes", { limit: 10 });

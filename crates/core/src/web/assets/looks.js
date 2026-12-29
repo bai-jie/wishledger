@@ -2,7 +2,7 @@
 // 预览只在这个窗口里；换上以后先试用，到时没点“保留”就换回去，由核心计时。
 
 import { run } from "/api.js";
-import { action, button, confirm, escape, exact, field, fill, h, list as ul, message, toast, u } from "/dom.js";
+import { action, button, confirm, escape, exact, field, fill, h, handIn, list as ul, message, toast, u } from "/dom.js";
 import { deleteContents, ERASED } from "/contents.js";
 import { dim, tired } from "/effects.js";
 import { change, dress, endTrying, inUse, look, preview, previewing, reset, secondsLeft, use, watch } from "/look.js";
@@ -164,6 +164,7 @@ async function main(root) {
       return toast("先写下想换成什么样");
     }
     const from = previewing()?.look ?? null;
+    const clear = handIn(text);
     const w = await run("wish_look", { text: text.value, to: info.wish.to, from });
     if (stopped) return;
     fill(answer, h("div", { class: "look-answer", tabindex: "-1" },
@@ -175,7 +176,7 @@ async function main(root) {
       w.look && h("p", {}, `改好了 ${w.changes.length} 处，这个窗口里已经是新样子。不对的话接着说。`),
       w.cost && h("p", { class: "hint" }, "这次花了", money(w.cost))));
     if (w.look) {
-      text.value = "";
+      clear();
       // 对比的是现在用的，不是上一次预览的
       const { changes } = await run("preview_look", { look: w.look });
       preview({ look: w.look, paint: w.paint, changes, saved: w.id });

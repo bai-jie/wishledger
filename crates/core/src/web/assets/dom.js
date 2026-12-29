@@ -70,9 +70,33 @@ export function fill(e, ...children) {
   return append(e, children);
 }
 
+/** 正按着的，和从什么时候开始按；正在用输入法的输入框。 */
+let pressed;
+let composing;
+const letGo = () => setTimeout(() => { pressed = undefined; });
+for (const [name, f] of Object.entries({
+  pointerdown: (e) => { if (e.button === 0) pressed = Date.now(); },
+  pointerup: letGo,
+  pointercancel: letGo,
+  // 用空格键点按钮，松开才算
+  keydown: (e) => { if (e.key === " " && !e.repeat && e.target.matches?.("button, summary, [type=checkbox]")) pressed = Date.now(); },
+  keyup: letGo,
+  compositionstart: (e) => { composing = e.target; },
+  compositionend: () => { composing = undefined; },
+})) document.addEventListener(name, f, true);
+/** 按下去还没松开时换掉元素，这一下就没有反应；正在用输入法时，没选好的字就没了。按太久的不等。 */
+const handsOn = () => (pressed && Date.now() - pressed < 3000) || (composing?.isConnected && document.activeElement === composing);
+let put = false;
+/** 上次问过以后，有没有因为用户正按着而没有画的：要再画一次。 */
+export function putOff() {
+  const was = put;
+  put = false;
+  return was;
+}
+
 /**
  * 一页可能同时有几次在取数据，回来的先后不一定。每次取之前要一个号，取完发现已经有更晚的一次（`late`）
- * 就不画：旧的回答不会盖掉新的。`must`：用户刚做了什么，一定要画；被更晚的一次取代了，就由那一次来画。
+ * 就不画：旧的回答不会盖掉新的。用户正按着、正在用输入法时也不画，过一会儿再来。`must`：用户刚做了什么，一定要画；被更晚的一次取代了，就由那一次来画。
  */
 export function turns() {
   let last = 0;
@@ -80,7 +104,13 @@ export function turns() {
   return (must = false) => {
     const mine = ++last;
     owed ||= must;
-    return { late: () => mine !== last, must: () => owed, drawn: () => { owed = false; } };
+    const late = () => {
+      if (mine !== last) return true;
+      if (owed || !handsOn()) return false;
+      put = true;
+      return true;
+    };
+    return { late, must: () => owed, drawn: () => { owed = false; } };
   };
 }
 
@@ -93,6 +123,8 @@ const titleOf = (details) => details.querySelector("summary")?.textContent.repla
  */
 export function refill(root, ...children) {
   const focus = document.activeElement;
+  // 刚点进去还没填的，换成新的以后也让他接着填
+  const place = root.contains(focus) && focus.getAttribute("name") && focus.closest("[data-keep]")?.dataset.keep;
   const changed = (e) => e.querySelector("form[data-changed]");
   const keep = [...root.querySelectorAll("[data-keep]")].filter((e) => changed(e) || e.open);
   const opened = new Set([...root.querySelectorAll("details[open]")].map(titleOf));
@@ -106,6 +138,13 @@ export function refill(root, ...children) {
     if (now && old.contains(focus)) focus.focus({ preventScroll: true });
   }
   for (const e of root.querySelectorAll("details:not([open])")) if (opened.has(titleOf(e))) e.open = true;
+  // 原样放回的输入框，接着能打字
+  if (root.contains(focus)) {
+    if (document.activeElement !== focus) focus.focus({ preventScroll: true });
+  } else if (place) {
+    const now = [...root.querySelectorAll("[data-keep]")].find((e) => e.dataset.keep === place);
+    now?.querySelector(`[name="${CSS.escape(focus.getAttribute("name"))}"]`)?.focus({ preventScroll: true });
+  }
   return lost;
 }
 
@@ -196,6 +235,19 @@ export const failure = (text) => {
   const [, what, stack] = /^([^]*?)\n+(\s*at [^]*)$/.exec(String(text)) ?? [null, text];
   return stack ? h("div", {}, inlineOrBlock(what), h("details", {}, h("summary", {}, "出错的位置"), block(stack, { max: 20 }))) : inlineOrBlock(what);
 };
+
+/**
+ * 保存时，用户可能还在接着填：等结果之前先调用它，存好以后只清掉没再动过的。
+ * 返回的函数：清掉交了的，说出后来有没有又填。
+ */
+export function handIn(...inputs) {
+  const sent = inputs.map((i) => i.value);
+  return () => {
+    const more = inputs.filter((i, n) => i.value !== sent[n]);
+    for (const i of inputs) if (!more.includes(i)) i.value = "";
+    return more.length > 0;
+  };
+}
 
 export function button(text, onclick, props = {}) {
   return h("button", { type: "button", onclick, ...props }, text);

@@ -917,8 +917,25 @@ pub struct ModelTried {
     pub cost: Option<Cost>,
 }
 
+/// 问题的种类，要紧的在前。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ProblemKind {
+    /// 应用停了，或有一部分现在做不成
+    Stuck,
+    /// 连续失败
+    Failing,
+    /// 核对不出是否已执行
+    Unknown,
+    /// 有请求没等到答复
+    Unanswered,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Problem {
+    pub kind: ProblemKind,
     pub app: String,
     pub text: String,
     pub run_id: Option<i64>,

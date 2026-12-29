@@ -399,6 +399,33 @@ impl Core {
         Ok(r.first().map(|r| r.id))
     }
 
+    /// 失败是因为有请求没等到答复。调用者已看过那个请求还留着（`has_unanswered`）。
+    pub(crate) fn failed_unanswered(&self, run: i64) -> DbResult<bool> {
+        let Some(d) = self.run_detail(run)? else {
+            return Ok(false);
+        };
+        let error = d.entry.error.as_deref().unwrap_or_default();
+        let silent = |o: &Operation| {
+            o.status == OperationStatus::Denied
+                && (o.asked.last())
+                    .is_some_and(|a| a.answer == Answer::NoAnswer && a.reason != CLOSED)
+        };
+        let first = |o: &Operation| {
+            let e = o.error.as_deref().unwrap_or_default();
+            e.lines().next().unwrap_or_default().to_string()
+        };
+        let quoted = (d.operations.iter().filter(|o| silent(o)))
+            .any(|o| !first(o).is_empty() && error.contains(&first(o)));
+        // 应用换了说法，或没料到会被挡住、接着出了别的错：最后没做成的就是它
+        let last = d.operations.iter().rfind(|o| {
+            !matches!(
+                o.status,
+                OperationStatus::Succeeded | OperationStatus::InProgress
+            )
+        });
+        Ok(quoted || d.failure.is_some_and(|f| !f.code) && last.is_some_and(silent))
+    }
+
     /// 一次运行的失败原因；没有这次运行、没有失败时为空。
     pub(crate) fn failure_of_run(&self, run: i64) -> DbResult<Option<Failure>> {
         let start = self.store.record(run)?;

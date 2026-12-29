@@ -246,14 +246,31 @@ impl Core {
             _ => result.clone(),
         };
         let now = self.now();
+        // 有请求没等到答复：记完了才看得出是不是因为它
+        let look = counts && error.is_some() && self.has_unanswered(r.parent, r.app.id())?;
         // 在一个事务里：中间若正好删除内容，“最近一次失败”会把它写回来
-        let failures = self.store.tx(|tx| {
+        let mut failures = self.store.tx(|tx| {
             append(tx, now, end_record(id, &recorded, logs))?;
-            match counts {
+            match counts && !look {
                 true => count_failures(tx, r.app.id(), id, error).map(Some),
                 false => Ok(None),
             }
         })?;
+        // 你没答复不是应用出错：不算失败，也不说明之前的好了
+        if look && !self.failed_unanswered(id)? {
+            failures = self.store.tx(|tx| {
+                let erased = tx.query_row(
+                    "SELECT NOT EXISTS(SELECT 1 FROM records WHERE run_id = ?1 AND type = 'run_end'
+                       AND json_type(body, '$.erased') IS NULL)",
+                    [id],
+                    |r| r.get(0),
+                )?;
+                match erased {
+                    true => Ok(None),
+                    false => count_failures(tx, r.app.id(), id, error).map(Some),
+                }
+            })?;
+        }
         if let (Some(n), Some(e)) = (failures, error) {
             self.warn_failures(r.app.id(), id, n, e);
         }
