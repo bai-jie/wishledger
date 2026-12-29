@@ -69,5 +69,14 @@
         "reply": { "ok": { "delivered": true } }
       }
     ]
+  },
+  {
+    "name": "在界面里点“总结最近一周的”",
+    "now": "2026-01-15T20:00:00+08:00",
+    "settings": {"folder": "~/合同"},
+    "steps": [
+      {"shows": ["还没有总结过"]},
+      {"act": {"name": "run"}, "requests": [{"capability": "fs.list", "args": {"dir": "~/合同"}, "reply": {"ok": {"skipped": 0, "hidden": 0, "entries": [{"name": "租房.docx", "type": "file", "size": 3, "modified_ms": 1768392000000}, {"name": "旧的.docx", "type": "file", "size": 3, "modified_ms": 1000}]}}}, {"capability": "fs.read_raw", "args": {"path": "~/合同/租房.docx"}, "reply": {"ok": {"data": "AAEC", "size": 3}}}, {"capability": "docx.text@1", "args": {"file": "AAEC"}, "reply": {"ok": {"text": "租金每月 3000 元[注1]", "headers": "", "notes": "[注1] 每月五日前付", "skipped": ["1 张图片"], "problem": null}}}, {"capability": "llm.ask", "args": {"use": "summarize", "instructions": "这是一份 Word 文件里的文字。用中文总结成最多三句话，有金额、日期和期限的要写出来。", "content": "租金每月 3000 元[注1]\n\n[注1] 每月五日前付"}, "reply": {"ok": {"text": "租金每月 3000 元，五日前付。", "model": "某个模型", "input_tokens": 50, "output_tokens": 10}}}, {"capability": "notify", "args": {"title": "租房.docx", "body": "租金每月 3000 元，五日前付。\n没有读的：1 张图片"}, "reply": {"ok": {"delivered": true}}}], "shows": ["今天 20:00", "租金每月 3000 元"]}
+    ]
   }
 ]

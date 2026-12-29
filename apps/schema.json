@@ -906,6 +906,82 @@
         ]
       }
     },
+    "remind.set": {
+      "description": "定好时刻，到时给你发通知，那时应用不用运行",
+      "actor": "remind/main",
+      "permission": "remind",
+      "scope": "开 / 关",
+      "undoable": true,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "编号，由应用起，如 `todo/12`；同一个编号再定一次就是改",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "at": {
+            "type": "string",
+            "description": "当地时间，如 `2026-01-15 08:30`，要到秒就写 `2026-01-15 08:30:15`；必须在现在以后",
+            "maxLength": 20
+          },
+          "daily": {
+            "type": "boolean",
+            "description": "以后每天这个时刻都提醒；`at` 是第一次，已经过了就从下一个这个时刻开始",
+            "default": false
+          },
+          "title": {
+            "type": "string",
+            "description": "标题",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "body": {
+            "type": "string",
+            "description": "正文",
+            "maxLength": 500,
+            "default": ""
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "title"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "remind.cancel": {
+      "description": "取消自己定好的提醒",
+      "actor": "remind/main",
+      "permission": "remind",
+      "scope": "开 / 关",
+      "undoable": true,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "定的时候用的编号；没有这个提醒也算成功",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
     "event.emit": {
       "description": "发出事件，启动订阅了它的应用",
       "actor": "event/main",
@@ -24651,6 +24727,34 @@
                   ],
                   "format": "int64"
                 },
+                "reminders": {
+                  "description": "它定好的提醒",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "count": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    },
+                    "next": {
+                      "description": "最近的一个是什么时候（毫秒时间戳）",
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "title": {
+                      "description": "最近的一个的标题，应用写的",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "count",
+                    "next",
+                    "title"
+                  ]
+                },
                 "watch_problem": {
                   "description": "要看有没有新文件，但看不了文件夹的原因",
                   "type": [
@@ -25198,6 +25302,34 @@
                   "null"
                 ],
                 "format": "int64"
+              },
+              "reminders": {
+                "description": "它定好的提醒",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "next": {
+                    "description": "最近的一个是什么时候（毫秒时间戳）",
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "title": {
+                    "description": "最近的一个的标题，应用写的",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "count",
+                  "next",
+                  "title"
+                ]
               },
               "watch_problem": {
                 "description": "要看有没有新文件，但看不了文件夹的原因",
@@ -25757,6 +25889,34 @@
                       "null"
                     ],
                     "format": "int64"
+                  },
+                  "reminders": {
+                    "description": "它定好的提醒",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      },
+                      "next": {
+                        "description": "最近的一个是什么时候（毫秒时间戳）",
+                        "type": "integer",
+                        "format": "int64"
+                      },
+                      "title": {
+                        "description": "最近的一个的标题，应用写的",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "count",
+                      "next",
+                      "title"
+                    ]
                   },
                   "watch_problem": {
                     "description": "要看有没有新文件，但看不了文件夹的原因",

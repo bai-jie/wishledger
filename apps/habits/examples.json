@@ -32,5 +32,18 @@
     "steps": [
       {"act": {"name": "idea", "data": 0}, "shows": ["喝够 6 杯水", "做到了 0/1"], "hides": ["先从一件小事开始"]}
     ]
+  },
+  {
+    "name": "每天提醒；今天都做到了，就从明天起",
+    "now": "2026-01-15T20:00:00+08:00",
+    "data": {
+      "habit/1": {"name": "运动", "kind": "运动"}
+    },
+    "steps": [
+      {"act": {"name": "remind"}, "values": {"time": "21:00"}, "requests": [{"capability": "remind.set", "args": {"id": "daily", "at": "2026-01-15 21:00", "daily": true, "title": "今天的习惯还没做完", "body": "打开看看还差哪几件"}, "reply": {"ok": {}}}], "shows": ["每天 21:00 提醒"]},
+      {"act": {"name": "check", "data": "2026-01-15/1"}, "requests": [{"capability": "remind.set", "args": {"id": "daily", "at": "2026-01-16 21:00", "daily": true, "title": "今天的习惯还没做完", "body": "打开看看还差哪几件"}, "reply": {"ok": {}}}], "shows": ["都做到了"]},
+      {"act": {"name": "check", "data": "2026-01-15/1"}, "requests": [{"capability": "remind.set", "args": {"id": "daily", "at": "2026-01-15 21:00", "daily": true, "title": "今天的习惯还没做完", "body": "打开看看还差哪几件"}, "reply": {"ok": {}}}], "shows": ["做到了 0/1"]},
+      {"act": {"name": "remind"}, "values": {"time": ""}, "requests": [{"capability": "remind.cancel", "args": {"id": "daily"}, "reply": {"ok": {}}}], "shows": ["每天提醒我"]}
+    ]
   }
 ]

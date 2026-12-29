@@ -103,6 +103,7 @@ export async function one(root, { id }) {
       info.failures > 0 && h("div", { class: "risk" },
         h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", failure(info.last_error ?? ""),
         h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
+      info.reminders && h("p", { class: "hint" }, `它定了 ${info.reminders.count} 个提醒，最近的：`, time(info.reminders.next), " “", u(info.reminders.title), "”"),
       phone,
       !info.pending && review.together && bringBack(info, review, redraw),
       results.has(id) && executed(results.get(id), info, redraw),
@@ -226,7 +227,7 @@ const more = (info, redraw) => {
     ["分享…", "file", sharePage(app)],
     info.status === "enabled" && ["停用", "stop", async () => {
       if (!await turnOff(app)) return;
-      toast("停用了。正在进行的运行也中止了，已经做完的不会退回");
+      toast(`停用了。正在进行的运行也中止了，已经做完的不会退回${info.reminders ? "；它定的提醒都取消了" : ""}`);
       await redraw();
     }],
     ["卸载…", "trash", async () => document.querySelector("[data-uninstall]")?.click(), "bad"],

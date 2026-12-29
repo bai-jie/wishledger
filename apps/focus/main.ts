@@ -106,6 +106,18 @@ export async function view(): Promise<View> {
   };
 }
 
+/** 到点提醒一次。关了这项权限的，照样能计时。 */
+async function ring(iso: string, now: number, to: number, what: string) {
+  // 当地时间当成 UTC 算，时差就跟着走
+  const local = new Date(Date.parse(`${iso.slice(0, 19)}Z`) + to - now).toISOString().slice(0, 19).replace("T", " ");
+  try {
+    await remind.set({ id: "focus", at: local, title: "做完了，歇一会儿", body: what });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function act(a: UiAction): Promise<string> {
   const { iso, unix_ms: now } = await time.now();
   const today = iso.slice(0, 10);
@@ -116,6 +128,7 @@ export async function act(a: UiAction): Promise<string> {
     const minutes = Math.floor((now - s.from) / 60_000);
     if (a.name === "finish" && minutes < 1) throw new InputError("还不到一分钟");
     await state.set({ key: a.data, value: a.name === "finish" ? { ...s, to: s.from + minutes * 60_000 } : null });
+    if (a.name !== "remove" || s.to > now) await remind.cancel({ id: "focus" }).catch(() => {});
     return a.name === "finish" ? `做完了：${s.what}，${long(minutes)}` : a.name === "stop" ? "停下了，这一段不算" : `删掉了：${s.what}`;
   }
   if (await running(today, now)) throw new InputError("已经在专注了，先做完或停下");
@@ -123,6 +136,7 @@ export async function act(a: UiAction): Promise<string> {
   if (!MINUTES.includes(wanted.minutes)) throw new InputError("请选多少分钟");
   const minutes = Number(wanted.minutes);
   const what = wanted.what.trim().slice(0, 40) || "专注";
-  await state.set({ key: `focus/${today}/${now}`, value: { what, from: now, to: now + minutes * 60_000 } });
-  return `开始：${what}，${minutes} 分钟`;
+  const to = now + minutes * 60_000;
+  await state.set({ key: `focus/${today}/${now}`, value: { what, from: now, to } });
+  return `开始：${what}，${minutes} 分钟${(await ring(iso, now, to, what)) ? "，到点提醒你" : ""}`;
 }

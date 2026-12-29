@@ -33,6 +33,7 @@
 
 - 加用户操作：`crates/core/src/command.rs` 和 `system.rs`。
 - 加能力：`capability.rs` 和 `builtin/`（应用写文件在 `builtin/save.rs`，能写的类型也在那里）。
+- 到时刻提醒：`builtin/remind.rs`（定、改、撤销和到时发出都在这里，由 `scheduler.rs` 的 `tick` 调用）。
 - 有新文件时运行：`watching.rs`（应用往文件夹里放文件的能力，都要像 `fs.move` 那样先调用 `note_placed`，不然会循环）。
 - 导出备份、分享、看和装应用文件：`app_file.rs`，看和删它保存的数据：`uninstall.rs`，网页在 `saved.js`、`share.js`（分享、收到的）。外面来的文件只能到“看一看”那一页，不能直接装。
 - 内容的记录开关、保留时间、删除：`contents.rs`。

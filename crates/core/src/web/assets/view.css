@@ -25,7 +25,7 @@
 .page-open .app-ui-note { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .app-ui-body, .app-ui-over { grid-column: 1; grid-row: 2; min-width: 0; }
 .app-ui-body { padding: 14px 18px 22px; overflow-wrap: anywhere; }
-.app-ui.floats .app-ui-body { padding-bottom: 92px; }
+.app-ui.floats .app-ui-body { padding-bottom: calc(92px + var(--told, 0px)); }
 .app-ui-over { display: grid; pointer-events: none; }
 .app-ui-over > * { grid-area: 1 / 1; }
 /* 只给读屏的字 */
@@ -454,6 +454,7 @@ dialog.ui-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) 
   .app-ui { --below: var(--safe-bottom); margin-inline: -8px; }
   .page-open .app-ui { margin-inline: -16px; }
   .page-open .app-ui-body { padding-inline: 16px; }
+  .page-open .app-ui.floats .app-ui-body { padding-bottom: calc(92px + var(--below) + var(--told, 0px)); }
   /* 启用前只是看一眼，不用拉得很长，按钮在它下面 */
   .steps .app-ui { max-height: 340px; -webkit-mask-image: linear-gradient(#000 82%, transparent); mask-image: linear-gradient(#000 82%, transparent); }
   body:not([data-page="open"]) .app-ui { --below: calc(80px + var(--safe-bottom)); }

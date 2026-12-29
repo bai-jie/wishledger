@@ -73,6 +73,13 @@ pub(crate) fn forget(tx: &Transaction, app: Option<&str>) -> DbResult<()> {
     .map(|_| ())
 }
 
+/// 数据没变，但可能要说别的了：下次要用时再算。
+pub(crate) fn outdate(tx: &Transaction, app: &str) -> DbResult<()> {
+    tx.prepare_cached("UPDATE glances SET fresh = 0, changes = changes + 1 WHERE app = ?1")?
+        .execute([app])
+        .map(|_| ())
+}
+
 impl Core {
     pub(super) fn before_glance(&self, app: &str, c: &Config) -> DbResult<Mark> {
         let now = self.now();

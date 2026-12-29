@@ -653,7 +653,9 @@ fn notice(r: &Record) -> TimelineEntry {
         app_id: app,
         app_version: None,
         requested_by: None,
-        summary: if paused {
+        summary: if r.body["reminder"].is_i64() {
+            reminded(r)
+        } else if paused {
             format!("系统暂停了这个应用：{reason}")
         } else if r.body["timers_restarted"] == true {
             reason
@@ -678,6 +680,22 @@ fn notice(r: &Record) -> TimelineEntry {
         net_reads: 0,
         urls: vec![],
         in_progress: false,
+    }
+}
+
+/// 到了时刻的提醒，见 builtin/remind.rs。
+fn reminded(r: &Record) -> String {
+    let b = &r.body;
+    let said = |k: &str| b[k].as_str().unwrap_or_default();
+    let what = match (r.erased(), said("body")) {
+        (true, _) => format!("（{ERASED}）"),
+        (_, "") => format!("“{}”", said("title")),
+        (_, body) => format!("“{}”：{body}", said("title")),
+    };
+    match b["refused"].as_str() {
+        Some(why) => format!("到了定好的时刻，没有提醒你{what}（{why}）"),
+        None if b["late"] == true => format!("提醒了你{what}（比定好的时刻晚）"),
+        None => format!("提醒了你{what}"),
     }
 }
 

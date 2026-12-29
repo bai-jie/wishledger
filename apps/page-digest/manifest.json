@@ -15,6 +15,7 @@
   "triggers": [
     { "event": "timer", "daily": "08:00", "if_missed": "run_once", "actor": "main" }
   ],
+  "ui": { "actor": "main" },
   "permissions": {
     "net.get": [{ "setting": "url" }],
     "state": true,

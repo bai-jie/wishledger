@@ -4,7 +4,7 @@
     "now": "2026-01-15T20:00:00+08:00",
     "steps": [
       {"shows": ["点一个就开始"]},
-      {"act": {"name": "start"}, "values": {"what": "写总结", "minutes": "45"}, "shows": ["写总结", "不算了"], "hides": ["点一个就开始"]}
+      {"act": {"name": "start"}, "values": {"what": "写总结", "minutes": "45"}, "shows": ["写总结", "不算了"], "hides": ["点一个就开始"], "requests": [{"capability": "remind.set", "args": {"id": "focus", "at": "2026-01-15 20:45:00", "title": "做完了，歇一会儿", "body": "写总结"}, "reply": {"ok": {}}}]}
     ]
   },
   {
@@ -16,7 +16,7 @@
     },
     "steps": [
       {"shows": ["1 小时 10 分", "2 段", "看书", "25 分钟"]},
-      {"act": {"name": "again", "data": {"what": "看书", "minutes": "25"}}, "shows": ["正在专注 看书", "提前做完"]}
+      {"act": {"name": "again", "data": {"what": "看书", "minutes": "25"}}, "shows": ["正在专注 看书", "提前做完"], "requests": [{"capability": "remind.set", "args": {"id": "focus", "at": "2026-01-15 20:25:00", "title": "做完了，歇一会儿", "body": "看书"}, "reply": {"ok": {}}}]}
     ]
   },
   {
@@ -26,7 +26,7 @@
       "focus/2026-01-15/1": {"what": "看书", "from": 1768477800000, "to": 1768479300000}
     },
     "steps": [
-      {"act": {"name": "finish", "data": "focus/2026-01-15/1"}, "shows": ["10 分钟", "1 段"]},
+      {"act": {"name": "finish", "data": "focus/2026-01-15/1"}, "shows": ["10 分钟", "1 段"], "requests": [{"capability": "remind.cancel", "args": {"id": "focus"}, "reply": {"ok": {}}}]},
       {"act": {"name": "remove", "data": "focus/2026-01-15/1"}, "hides": ["看书"], "shows": ["点一个就开始"]}
     ]
   }
