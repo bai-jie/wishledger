@@ -127,6 +127,11 @@ button:disabled { opacity: .5; cursor: default; }
 input:not([type=checkbox]), textarea, select {
   font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-s); padding: 8px 12px; width: 100%; max-width: 560px;
 }
+/* 各浏览器自己画的下拉框差很多（WebKitGTK 会带上系统的边框），所以箭头自己画 */
+select {
+  appearance: none; padding-right: 32px; background-repeat: no-repeat; background-size: 5px 5px; background-position: calc(100% - 18px) 55%, calc(100% - 13px) 55%;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+}
 textarea { resize: vertical; max-width: none; }
 ::placeholder { color: var(--muted); opacity: 1; }
 input[type=checkbox] { accent-color: var(--primary); }

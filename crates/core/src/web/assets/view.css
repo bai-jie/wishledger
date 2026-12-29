@@ -7,7 +7,7 @@
   --round: var(--radius); --round-small: calc(var(--round) * .65);
   --row: calc(var(--text) * 3.6); --hour: calc(var(--row) * 1.12);
   --fill: color-mix(in srgb, var(--ink) 5%, transparent); --fill-2: color-mix(in srgb, var(--ink) 9%, transparent); --hair: color-mix(in srgb, var(--ink) 9%, transparent);
-  --pane: color-mix(in srgb, var(--surface) 80%, transparent); --blur: blur(26px) saturate(170%); --lit: light-dark(transparent, color-mix(in srgb, var(--hue) 55%, transparent));
+  --lit: light-dark(transparent, color-mix(in srgb, var(--hue) 55%, transparent));
   --good: light-dark(#176b41, #7fd8a6); --good-soft: light-dark(#e0f3e8, #16382a);
   position: relative; display: grid; isolation: isolate; border-radius: calc(var(--round) * 1.4); overflow: clip;
   background: var(--bg); box-shadow: 0 0 0 1px var(--hair); font-size: var(--text); line-height: 1.45;
@@ -180,9 +180,13 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .ui-field.toggle { grid-template-columns: 1fr auto; align-items: center; min-height: 40px; }
 .ui-field.toggle .label { font-size: var(--text); color: var(--ink); }
 .ui-field.toggle > .hint { grid-column: 1 / -1; }
-.app-ui :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { width: 100%; font: inherit; font-size: max(16px, var(--text)); color: var(--ink); background: var(--fill); border: 0; border-radius: var(--round-small); padding: 10px 13px; min-height: 44px; }
+.app-ui :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { width: 100%; font: inherit; font-size: max(16px, var(--text)); color: var(--ink); background-color: var(--fill); border: 0; border-radius: var(--round-small); padding: 10px 13px; min-height: 44px; }
+.app-ui select { padding-right: 32px; }
 .app-ui :is(input:not([type="checkbox"], [type="radio"]), select, textarea):focus-visible { outline: 2px solid var(--hue); outline-offset: 0; border-radius: var(--round-small); }
 .app-ui ::placeholder { color: var(--muted); opacity: 1; }
+/* 有自己的加减按钮；WebKit、Firefox 总是另外画一对小箭头 */
+.app-ui input[type="number"] { appearance: textfield; }
+.app-ui input[type="number"]::-webkit-inner-spin-button { appearance: none; margin: 0; }
 .app-ui select option { background: var(--surface); }
 .ui-chips { display: flex; flex-wrap: wrap; gap: 7px; }
 .ui-chips label { position: relative; cursor: pointer; }
@@ -297,7 +301,7 @@ button.ui-day { cursor: pointer; }
 .ui-dim { grid-area: 1 / 1; background: #0000003d; animation: ui-show .2s; }
 .ui-sheet {
   grid-area: 1 / 1; align-self: end; justify-self: center; position: sticky; bottom: calc(var(--below, 0px) + var(--told, 0px) + 8px); width: min(100% - 16px, 480px); max-height: min(72vh - var(--told, 0px), 620px); overflow: auto; overscroll-behavior: contain;
-  margin: 8px; border-radius: calc(var(--round) * 1.2); padding: 14px 16px 18px; display: grid; gap: 14px; align-content: start; background: var(--pane); backdrop-filter: var(--blur); box-shadow: 0 20px 50px -12px #00000066; animation: ui-up .26s cubic-bezier(.2, .9, .3, 1);
+  margin: 8px; border-radius: calc(var(--round) * 1.2); padding: 14px 16px 18px; display: grid; gap: 14px; align-content: start; background: var(--surface); box-shadow: 0 20px 50px -12px #00000066; animation: ui-up .26s cubic-bezier(.2, .9, .3, 1);
 }
 .app-ui .ui-sheet:focus-visible { outline: none; }
 .ui-sheet-head { display: flex; align-items: center; gap: 12px; }
@@ -315,9 +319,9 @@ button.ui-day { cursor: pointer; }
 .ui-plot .stroke.s0, .ui-mini polyline, .ui-timer .run { filter: drop-shadow(0 0 5px var(--lit)); }
 
 /* 用户不要动、不要透明，或选了简单的样子 */
-@media (prefers-reduced-transparency: reduce) { .app-ui { --pane: var(--surface); --blur: none; --solid: 100%; } }
+@media (prefers-reduced-transparency: reduce) { .app-ui { --solid: 100%; } }
 @media (prefers-reduced-motion: reduce) { .app-ui, .app-ui *, .app-ui *::after { animation: none !important; transition: none !important; } }
-:root[data-effects="off"] .app-ui { --pane: var(--surface); --blur: none; --lit: transparent; }
+:root[data-effects="off"] .app-ui { --lit: transparent; }
 :root[data-effects="off"] .app-ui :is(*, *::after) { animation: none !important; transition: none !important; filter: none !important; }
 
 @container (min-width: 700px) {

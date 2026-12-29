@@ -21,6 +21,52 @@ export const colored = (look) => { light.className = hue(look.color); };
 /** 正在等模型：光慢慢起伏，做完就停。 */
 export const busy = (yes) => light.classList.toggle("busy", yes);
 
+// 滚动时光先停住：一边漂一边滚，没有显卡的电脑画不过来
+let settled;
+document.addEventListener("scroll", () => {
+  light.classList.add("scrolling");
+  if (!watching && !tired() && on() && document.body.hasAttribute("data-lit")) watch();
+  clearTimeout(settled);
+  settled = setTimeout(() => light.classList.remove("scrolling"), 200);
+}, { capture: true, passive: true });
+
+// 还是画不过来（没有显卡，处理器也慢）：这次打开期间不画光。滚过的帧攒够了才算，免得偶尔忙一下就关掉
+const ENOUGH = 80;
+const SLOW = 24; // 毫秒；60 帧是 17
+const TIRED = "wishledger-tired";
+let watching = false;
+let [count, spent] = [0, 0];
+/** 因为画不过来，光关掉了。 */
+export const tired = () => document.documentElement.hasAttribute("data-tired");
+/** 关掉光，或再试一次。 */
+export function dim(yes) {
+  document.documentElement.toggleAttribute("data-tired", yes);
+  if (yes) sessionStorage.setItem(TIRED, "1");
+  else sessionStorage.removeItem(TIRED);
+  [count, spent] = [0, 0];
+}
+if (sessionStorage.getItem(TIRED)) dim(true);
+function watch() {
+  watching = true;
+  let last;
+  requestAnimationFrame(function frame(t) {
+    if (!light.classList.contains("scrolling") || document.hidden || tired()) {
+      watching = false;
+      return;
+    }
+    if (last !== undefined) {
+      count += 1;
+      spent += Math.min(t - last, 100);
+    }
+    last = t;
+    if (count >= ENOUGH) {
+      if (spent / count > SLOW) dim(true);
+      [count, spent] = [0, 0];
+    }
+    requestAnimationFrame(frame);
+  });
+}
+
 // 看不见时停下来
 document.addEventListener("visibilitychange", () => light.classList.toggle("paused", document.hidden));
 
