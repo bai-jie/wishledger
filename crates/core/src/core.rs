@@ -197,7 +197,7 @@ pub struct SystemOptions {
     pub notifier: Notifier,
     pub clock: Clock,
     pub file_access: FileAccess,
-    /// 用户的文件夹能不能一步换掉整个文件。不能时 `fs.replace` 做不成，启用前要说
+    /// 用户的文件夹能不能一步换掉整个文件。不能时 `fs.replace` 做不成，见 `unavailable`
     pub swaps_files: bool,
     pub limits: Limits,
     pub net: NetPolicy,
@@ -222,7 +222,30 @@ pub struct SystemOptions {
     pub keyring_wait: Duration,
 }
 
+/// 这台设备上做不到的一种能力。
+pub struct Unavailable {
+    pub capability: &'static str,
+    /// 启用前告诉用户
+    pub why: &'static str,
+    /// 许愿时告诉模型：为什么、改用什么
+    pub instead: &'static str,
+}
+
+const NO_SWAP: Unavailable = Unavailable {
+    capability: "fs.replace",
+    why: "它要换掉整个文件，这部手机的存储做不到：做到那一步会失败，原来的文件不动。新建、在末尾加、移动不受影响",
+    instead: "手机的存储换不了整个文件，一请求就失败。用户要“更新同一个文件”时，改成用 `fs.create` 每次写一个文件名带日期的新文件，或用 `fs.append` 在末尾加，并在 `message` 里说明为什么这样做；非要改同一个文件不可的，就是做不到",
+};
+
 impl SystemOptions {
+    /// 这台设备上做不到的能力。以后又有做不到的，加在这里，启用前和许愿时就都会说。
+    pub fn unavailable(&self) -> Vec<&'static Unavailable> {
+        (!self.swaps_files)
+            .then_some(&NO_SWAP)
+            .into_iter()
+            .collect()
+    }
+
     pub fn new(data_dir: impl Into<PathBuf>, home: impl Into<PathBuf>) -> Self {
         Self {
             data_dir: data_dir.into(),

@@ -53,6 +53,7 @@
 
 - 沙箱：`sandbox/`（`mod.rs` 可信的一侧，`child.rs` 子进程里，`engine.rs` 运行 WASM）；WASM 里的 JS 引擎在 `crates/engine`，改了要运行那里的 `build.sh`。
 - 帮手程序：`helper.rs`。
+- 看图片：`picture/`（`mod.rs` 可信的一侧和发给模型前的核对，`child.rs` 子进程里解码），读在 `builtin/edit.rs`；图片不能进账本、出错信息。
 - 类型检查：`checker/`（`mod.rs` 可信的一侧，`child.rs` 子进程里，用 tsrs；不要用系统接口和线程，以后可能编译成 WASM）。
 - agent：`agent.rs`、`mcp.rs`、`os_sandbox/`、`builtin/cmd.rs`、`builtin/changes.rs`（比较和写回）、`builtin/snapshot.rs`、`builtin/repository.rs`（识别 git 仓库），启动 claude 在 `crates/cli/src/agent.rs`。
 
