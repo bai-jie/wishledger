@@ -4,6 +4,7 @@
   "states": [
     { "id": "settings", "title": "平常", "page": "#/settings" },
     { "id": "settings-command", "title": "用的是自己换的程序", "page": "#/settings/command", "answers": { "models": { "$like": "no-models" }, "llm_config": { "use": "wish", "config": { "command": ["/usr/bin/python3", "-I", "/home/me/llm.py"] }, "is_default": false }, "llm_config wish": { "use": "wish", "config": { "command": ["/usr/bin/python3", "-I", "/home/me/llm.py"] }, "is_default": false } } },
+    { "id": "settings-other", "title": "许愿交给自己换的程序，审批还是 claude", "page": "#/settings", "answers": { "llm_config wish": { "use": "wish", "config": { "command": ["/usr/bin/python3", "-I", "/home/me/llm.py"] }, "is_default": false } } },
     { "id": "settings-keep", "title": "内容永不按时间清理", "page": "#/settings", "answers": { "storage": { "days": null, "max_mb": 1024, "contents": 3120, "bytes": 734003200, "file_bytes": 912680550, "purged": 0 } } },
     { "id": "settings-clock", "title": "隔了很久才运行，先不清理", "page": "#/settings", "answers": { "storage": { "days": 30, "max_mb": 200, "contents": 128, "bytes": 7654321, "file_bytes": 12582912, "purged": 0, "waits_until": 1790086400000 } } },
     { "id": "settings-less", "title": "留得更少（对话框）", "page": "#/settings", "steps": [{ "fill": "content-days", "text": "7" }, { "click": "保存", "in": ".keeping" }] },

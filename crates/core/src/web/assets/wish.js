@@ -292,7 +292,7 @@ export function sent(title, read) {
     const all = await read();
     fill(box, h("ol", { class: "plain calls" }, all.map((c) => h("li", {}, time(c.time), " 发给 ", u(c.to), `，${size(c.bytes)}`,
       c.missing ? h("p", { class: "hint" }, "看不到内容：", u(c.missing))
-        : !c.input_recorded && h("p", { class: "hint" }, "没有记录发出去的内容。要看的话，在“许愿”页的“记录”里打开，之后的就会记。"),
+        : !c.input_recorded && h("p", { class: "hint" }, "没有记录发出去的内容。要看的话，在“许愿”页的“更多”里打开“记录发给模型的完整内容”，之后的就会记。"),
       text("固定的说明", c.instructions), text("发出去的内容", c.content), text("模型写的", c.output),
       c.error && h("p", { class: "error-text" }, u(c.error))))));
   };

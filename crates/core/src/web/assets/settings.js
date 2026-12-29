@@ -23,12 +23,22 @@ async function overview(root) {
     exporting(),
     // 手机上没有别的程序可以执行
     !onPhone() && h("section", {}, h("h2", {}, "外部命令"),
-      h("ul", { class: "rows" }, to("本机的程序", "没有用模型配置时，许愿和帮你审批交给它", "command"))),
+      h("ul", { class: "rows" }, to("本机的程序", await handedTo(), "command"))),
     h("section", {}, h("h2", {}, "删除"),
       h("ul", { class: "rows" },
         to("删除内容，留下记录", "仍然知道什么时候、哪个应用做了哪种事", "erase", true),
         to("连记录一起删除", "删了就查不到做过什么", "history", true))));
   return { title: "记录" };
+}
+
+/** 内容交给这个程序以后会去哪里：只有 claude 说得准。 */
+const beyond = (program) => (program === "claude" ? "内容会发到云端" : "内容交给它，通常也会发到云端");
+
+/** 没有用模型配置时，两样各交给哪个程序，和内容会去哪里。 */
+async function handedTo() {
+  const [wish, approval] = (await Promise.all(["wish", "approval"].map((use) => run("llm_config", { use })))).map((c) => c.config.command[0]);
+  const to = (program) => [exact(program), `，${beyond(program)}`];
+  return ["没有用模型配置时，", wish === approval ? ["许愿和帮你审批交给 ", to(wish)] : ["许愿交给 ", to(wish), "；帮你审批交给 ", to(approval)], "。"];
 }
 
 /** 下一层的一页。 */
@@ -44,7 +54,7 @@ async function commands() {
     const c = configs.find((x) => x.id === config);
     return h("p", {}, c ? ["现在没有用到：用的是模型配置 ", u(c.title, "name"), "。"] : "现在用的就是它。");
   };
-  return [h("p", { class: "lead" }, "许愿和“先问模型”的规则没有用模型配置时，才在本机执行这个程序，默认是你自己登录过的 claude，内容会发到云端。用哪个模型在",
+  return [h("p", { class: "lead" }, "许愿和“先问模型”的规则没有用模型配置时，才在本机执行这里的程序。默认是你自己登录过的 claude，内容会发到云端。用哪个模型在",
     h("a", { href: "#/resources" }, "模型"), "页里选。"),
   await llm("wish", "许愿时用的", now), await llm("approval", "帮你审批时用的", now)];
 }
@@ -77,7 +87,7 @@ async function llm(use, title, now) {
       await draw();
     };
     fill(box, h("h2", {}, title), now(use),
-      h("p", {}, "程序：", exact(command[0]), c.is_default ? "（默认）" : "（改过）"),
+      h("p", {}, "程序：", exact(command[0]), c.is_default ? "（默认）" : "（改过）", `。${beyond(command[0])}。`),
       known ? h("form", { class: "inline", onsubmit: (e) => e.preventDefault() },
         field("模型", m), field("每次最多花（美元）", b),
         h("div", { class: "buttons" }, action("保存", save, { type: "submit" }),
