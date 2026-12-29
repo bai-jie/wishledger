@@ -316,7 +316,8 @@ details > section, details > div { padding-left: 0; }
 .rule { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; gap: 12px; padding: 12px 0; align-items: baseline; }
 .rule .tag { justify-self: start; }
 .auto { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; padding: 12px 0; align-items: start; }
-.auto > div { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.auto .status { white-space: normal; }
+.auto > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .permission { display: grid; grid-template-columns: minmax(0, 1fr) 116px; gap: 4px 16px; padding: 12px 0; align-items: start; }
 .permission > div { display: grid; gap: 4px; min-width: 0; }
 .permission > .tag { justify-self: end; }
