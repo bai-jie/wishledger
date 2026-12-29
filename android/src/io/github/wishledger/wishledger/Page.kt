@@ -113,6 +113,11 @@ class Page(
         if (port != null) web.evaluateJavascript(insets, null)
     }
 
+    /** 有别的 app 交来的文件：叫页面来拿。页面还没好的话，它一打开就会来问。 */
+    fun received() {
+        if (!closed) quietly { port?.postMessage(WebMessage("{\"received\":true}")) }
+    }
+
     private fun connect() {
         if (closed) return
         web.evaluateJavascript(insets, null)

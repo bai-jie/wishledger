@@ -40,6 +40,13 @@ class MainActivity : Activity() {
         }
         Core.need(this, page::retry)
         if (old == null || web.restoreState(old) == null) page.open(asked(intent))
+        // 重建界面时已经收过了
+        if (old == null) receive(intent)
+    }
+
+    /** 别的 app 交来一个文件：读出来，叫页面来拿。 */
+    private fun receive(i: Intent) {
+        Received.of(this, i)?.let { Received.read(this, it, page::received) }
     }
 
     /** 换深浅色、转屏时不重建界面，没填完的才留得住。 */
@@ -93,6 +100,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
         asked(i)?.let(page::open)
+        receive(i)
     }
 
     override fun onSaveInstanceState(b: Bundle) {

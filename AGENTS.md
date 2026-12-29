@@ -34,7 +34,7 @@
 - 加用户操作：`crates/core/src/command.rs` 和 `system.rs`。
 - 加能力：`capability.rs` 和 `builtin/`（应用写文件在 `builtin/save.rs`，能写的类型也在那里）。
 - 有新文件时运行：`watching.rs`（应用往文件夹里放文件的能力，都要像 `fs.move` 那样先调用 `note_placed`，不然会循环）。
-- 导出应用、装应用文件：`app_file.rs`，看和删它保存的数据：`uninstall.rs`，网页在 `saved.js`。
+- 导出备份、分享、看和装应用文件：`app_file.rs`，看和删它保存的数据：`uninstall.rs`，网页在 `saved.js`、`share.js`（分享、收到的）。外面来的文件只能到“看一看”那一页，不能直接装。
 - 内容的记录开关、保留时间、删除：`contents.rs`。
 - 卸载、清除应用保存的数据：`uninstall.rs`（新加按应用存的东西，在它的 `remove` 里也要删；按应用 ID 找以前的运行、许愿时，用 `is_gone` 排除已经卸载的）。
 - 系统时间不对时怎么办：`clock.rs`，按时间删除东西、算“最近多久”用 `steady_now`，不用 `now`。
@@ -73,8 +73,8 @@
 
 ## 代码在哪：桌面版、安卓版
 
-- 桌面版：`crates/desktop/src/`（`shell.rs` 总管，`server.rs` 启动 `wishledger`，`pages.rs` 窗口能去哪里，`notices.rs` 弹哪些通知，`linux.rs` 和 `mac.rs` 各管一个系统的托盘、通知、退出等，函数要一样；`once.rs` 只开一个（Mac 用），`autostart.rs` 登录后自动启动（和命令行共用核心的 `autostart.rs`），`packaging/`、`mac/` 打包），它要的消息从核心的 `news.rs` 来；不要给网页 Tauri 的权限。
-- 安卓版：外壳 `android/`，核心那一头 `crates/cli/src/android.rs`，网页里只有手机才有的在 `phone.js`；通知弹哪些和桌面版共用 `crates/desktop/src/notices.rs`。
+- 桌面版：`crates/desktop/src/`（`shell.rs` 总管，`server.rs` 启动 `wishledger`，`pages.rs` 窗口能去哪里，`notices.rs` 弹哪些通知，`linux.rs` 和 `mac.rs` 各管一个系统的托盘、通知、退出等，函数要一样；`once.rs` 只开一个（Mac 用），`received.rs` 读用户打开的应用文件，`autostart.rs` 登录后自动启动（和命令行共用核心的 `autostart.rs`），`packaging/`、`mac/` 打包），它要的消息从核心的 `news.rs` 来；不要给网页 Tauri 的权限。
+- 安卓版：外壳 `android/`，核心那一头 `crates/cli/src/android.rs`，网页里只有手机才有的在 `phone.js`；分享出去和别的 app 交来的文件在 `Files.kt`；通知弹哪些和桌面版共用 `crates/desktop/src/notices.rs`。
 
 ## 约定
 

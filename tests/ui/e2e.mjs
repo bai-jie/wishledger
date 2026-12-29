@@ -1222,6 +1222,8 @@ async function shareApp() {
   await more("分享…");
   await see("发出去之前看一遍");
   await click("看文件的全文");
+  await click("全部显示", ".shared");
+  await until("看到最后一行", () => page.$eval(".shared .verbatim", (e) => e.lastElementChild.innerText.trim() === "}"));
   const shown = await page.$$eval(".shared .verbatim li", (all) => all.map((e) => e.innerText).join("\n"));
   await shot("分享", { only: ["", "-手机", "-深色"] });
   const file = exported();
