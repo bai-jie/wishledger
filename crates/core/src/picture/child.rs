@@ -7,7 +7,7 @@ use image::{
     imageops::FilterType, metadata::Orientation,
 };
 
-use super::{LONGEST, MAX_DECODED, MAX_PIXELS, MEMORY, ShrinkJob, Shrunk};
+use super::{MAX_DECODED, MAX_PIXELS, MEMORY, ShrinkJob, Shrunk};
 use crate::{builtin::edit::base64, contract_value::unbase64};
 
 const BROKEN: &str = "这张图片坏了，解不开";
@@ -39,10 +39,10 @@ fn shrink(job: &ShrinkJob) -> Result<Shrunk, String> {
     let turned = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut image = DynamicImage::from_decoder(decoder).map_err(broken)?;
     let longest = width.max(height);
-    if longest > LONGEST {
+    if longest > job.longest {
         let to = |n: u32| {
-            let n =
-                (u64::from(n) * u64::from(LONGEST) + u64::from(longest) / 2) / u64::from(longest);
+            let n = (u64::from(n) * u64::from(job.longest) + u64::from(longest) / 2)
+                / u64::from(longest);
             (n as u32).max(1)
         };
         let (w, h) = (to(width), to(height));

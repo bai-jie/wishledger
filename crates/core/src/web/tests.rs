@@ -117,6 +117,7 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/app.css",
         "/view.css",
         "/view.js",
+        "/pictures.js",
         "/widgets.js",
         "/main.js",
         "/api.js",

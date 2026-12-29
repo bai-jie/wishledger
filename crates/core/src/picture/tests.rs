@@ -22,7 +22,7 @@ fn corner(w: u32, h: u32) -> RgbImage {
 
 fn small(raw: &[u8]) -> RequestResult<(Shrunk, RgbImage)> {
     let helper = Helper::current().unwrap();
-    let r = shrink(Some(&helper), raw, 1_000_000, &|| None)?;
+    let r = shrink(Some(&helper), raw, LONGEST, 1_000_000, &|| None)?;
     let jpeg = unbase64(&r.data).unwrap();
     let i = image::load_from_memory_with_format(&jpeg, ImageFormat::Jpeg).unwrap();
     assert_eq!((i.width(), i.height()), (r.width, r.height));
@@ -178,6 +178,7 @@ fn a_crash_only_loses_this_picture() {
     let raw = file(RgbImage::new(8000, 8000), ImageFormat::Png);
     let job = || ShrinkJob {
         data: base64(&raw),
+        longest: LONGEST,
         most: 1_000_000,
     };
     let limits = |memory| SandboxLimits {
