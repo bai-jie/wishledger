@@ -744,8 +744,6 @@ pub struct AppView {
     pub icon: Icon,
     pub color: Color,
     pub version: u32,
-    pub icon: Icon,
-    pub color: Color,
     /// 现在能不能操作
     pub enabled: bool,
     pub view: View,

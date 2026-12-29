@@ -247,8 +247,6 @@ impl Core {
         })?;
         let (icon, color) = loaded.manifest.look();
         Ok(AppView {
-            icon,
-            color,
             app: app.into(),
             icon,
             color,
