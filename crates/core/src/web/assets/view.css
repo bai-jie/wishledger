@@ -313,7 +313,7 @@ button.ui-day { cursor: pointer; }
   .wide .app-ui-body > .ui-column > :is(.ui-stat.main, .ui-text.title, .ui-text.strong) { break-after: avoid; }
 }
 @media (max-width: 760px) {
-  .app-ui { --below: env(safe-area-inset-bottom); margin-inline: -8px; }
-  body:not([data-page="open"]) .app-ui { --below: calc(80px + env(safe-area-inset-bottom)); }
+  .app-ui { --below: var(--safe-bottom); margin-inline: -8px; }
+  body:not([data-page="open"]) .app-ui { --below: calc(80px + var(--safe-bottom)); }
   .app-ui-body { padding: 12px 14px 20px; }
 }

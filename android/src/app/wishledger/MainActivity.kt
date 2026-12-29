@@ -12,7 +12,7 @@ import android.webkit.WebView
 import android.widget.FrameLayout
 import android.window.OnBackInvokedDispatcher
 
-/** 唯一的界面：网页铺满，避开状态栏、挖孔和键盘。 */
+/** 唯一的界面：网页铺满，状态栏和手势条由页面避开。 */
 class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var page: Page
@@ -28,11 +28,11 @@ class MainActivity : Activity() {
         val box = FrameLayout(this)
         box.addView(web)
         setContentView(box)
-        frame(box)
         page = Page(web, shell::asked, shell::choose) {
             title = it
             look()
         }
+        frame(box)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
             if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
         }
@@ -40,19 +40,39 @@ class MainActivity : Activity() {
         if (old == null || web.restoreState(old) == null) page.open(asked(intent))
     }
 
-    private fun frame(box: FrameLayout) {
+    /** 换深浅色、转屏时不重建界面，没填完的才留得住。 */
+    override fun onConfigurationChanged(now: Configuration) {
+        super.onConfigurationChanged(now)
+        colours()
+    }
+
+    private fun colours() {
         val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        box.setBackgroundColor(getColor(R.color.back))
+        (web.parent as FrameLayout).setBackgroundColor(getColor(R.color.back))
         web.setBackgroundColor(getColor(R.color.back))
-        // 新的系统总是这样，旧的要说一声
-        @Suppress("DEPRECATION") window.setDecorFitsSystemWindows(false)
         val light = APPEARANCE_LIGHT_STATUS_BARS or APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
+    }
+
+    private fun frame(box: FrameLayout) {
+        colours()
+        // 新的系统总是这样，旧的要说一声
+        @Suppress("DEPRECATION") window.setDecorFitsSystemWindows(false)
         box.setOnApplyWindowInsetsListener { v, all ->
             val i = all.getInsets(
                 WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime(),
             )
-            v.setPadding(i.left, i.top, i.right, i.bottom)
+            val density = resources.displayMetrics.density
+            if (resources.configuration.screenWidthDp > 760) {
+                // 宽屏的样子没有给状态栏留地方
+                v.setPadding(i.left, i.top, i.right, i.bottom)
+                page.inset(0f, 0f, false)
+            } else {
+                // 页面铺到状态栏和手势条下面，由它自己避开；键盘弹出时缩到键盘上面
+                val keyboard = all.isVisible(WindowInsets.Type.ime())
+                v.setPadding(i.left, 0, i.right, if (keyboard) i.bottom else 0)
+                page.inset(i.top / density, if (keyboard) 0f else i.bottom / density, keyboard)
+            }
             WindowInsets.CONSUMED
         }
     }

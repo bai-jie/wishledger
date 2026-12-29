@@ -16,6 +16,8 @@ object Notes {
     private const val RUNNING = "running"
     private const val ID = 1
     const val RUNNING_ID = 2
+    /** 一组的那一条。 */
+    private const val GROUP = 3
 
     private fun manager(c: Context) = c.getSystemService(NotificationManager::class.java)
 
@@ -39,7 +41,7 @@ object Notes {
             .setContentTitle(title).setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
             .setContentIntent(PendingIntent.getActivity(c, 0, open, flags))
-            .setAutoCancel(true)
+            .setAutoCancel(true).setGroup(channel)
     }
 
     /** 核心要弹的一条。 */
@@ -51,19 +53,43 @@ object Notes {
         val channel = if (v.getBoolean("urgent")) WAITING else APPS
         val n = build(c, channel, key, v.getString("title"), v.getString("body"), v.getString("page"))
         manager(c).notify(key, ID, n.setOnlyAlertOnce(quiet).build())
+        group(c, channel)
+    }
+
+    /** 自己分好组：系统替我们分的，点了只打开首页。 */
+    private fun group(c: Context, channel: String) {
+        val (title, page) = if (channel == WAITING) "等你批准的请求" to "approvals" else "应用的通知" to "timeline"
+        val n = build(c, channel, channel, title, "", page).setGroupSummary(true)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+        manager(c).notify(channel, GROUP, n.build())
+    }
+
+    /** `gone` 去掉以后，一组里没有别的了，那一条也去掉。 */
+    private fun ungroup(c: Context, gone: Set<String?>) {
+        val left = manager(c).activeNotifications.filter { it.id == ID && it.tag !in gone }.map { it.notification.group }
+        for (g in listOf(WAITING, APPS)) if (g !in left) manager(c).cancel(g, GROUP)
     }
 
     /** app 自己要说的。 */
-    fun own(c: Context, key: String, title: String, body: String, page: String) =
+    fun own(c: Context, key: String, title: String, body: String, page: String) {
         manager(c).notify(key, ID, build(c, APPS, key, title, body, page).setOnlyAlertOnce(true).build())
+        group(c, APPS)
+    }
 
     fun allowed(c: Context) = manager(c).areNotificationsEnabled()
 
-    fun close(c: Context, key: String) = manager(c).cancel(key, ID)
+    fun close(c: Context, key: String) {
+        if (manager(c).activeNotifications.none { it.id == ID && it.tag == key }) return
+        manager(c).cancel(key, ID)
+        ungroup(c, setOf(key))
+    }
 
     /** 核心停了，等着的都作废了。 */
-    fun closeWaiting(c: Context) = manager(c).activeNotifications
-        .filter { it.tag?.startsWith(WAITING) == true }.forEach { manager(c).cancel(it.tag, it.id) }
+    fun closeWaiting(c: Context) {
+        val gone = manager(c).activeNotifications.filter { it.id == ID && it.notification.group == WAITING }.map { it.tag }
+        gone.forEach { manager(c).cancel(it, ID) }
+        ungroup(c, gone.toSet())
+    }
 
     /** 前台服务的那一条。 */
     fun running(c: Context, keep: Boolean, broken: Boolean): Notification {

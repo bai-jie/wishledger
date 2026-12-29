@@ -34,6 +34,7 @@ class Page(
     private val reader = HandlerThread("page").apply { start() }
     private var port: WebMessagePort? = null
     private var closed = false
+    private var insets = ""
     /** 装的时候核心没有在运行。 */
     @Volatile private var failed = false
 
@@ -103,8 +104,17 @@ class Page(
         body.byteInputStream(),
     )
 
+    /** 状态栏、手势条占了上下多少，用网页的像素；换了页面要再说一次。 */
+    fun inset(top: Float, bottom: Float, keyboard: Boolean) {
+        insets = "document.documentElement.style.setProperty('--safe-top','${top}px');" +
+            "document.documentElement.style.setProperty('--safe-bottom','${bottom}px');" +
+            "document.documentElement.toggleAttribute('data-keyboard',$keyboard)"
+        if (port != null) web.evaluateJavascript(insets, null)
+    }
+
     private fun connect() {
         if (closed) return
+        web.evaluateJavascript(insets, null)
         port?.close()
         val (ours, theirs) = web.createWebMessageChannel()
         // 不留着会被回收，通道就断了
