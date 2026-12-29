@@ -93,6 +93,21 @@ const type = async (sel, t) => {
   await page.type(sel, t);
 };
 
+/** 收在右上角“⋯”里的。 */
+async function more(t) {
+  if (!(await page.$(".menu[open]"))) {
+    await page.waitForSelector(".menu > summary");
+    await page.click(".menu > summary");
+  }
+  await click(t, ".menu-items");
+}
+/** 装一个附带的样例。 */
+async function install(name) {
+  await go("#/wish");
+  await page.waitForSelector(`button[aria-label="安装${name}"]`);
+  await page.click(`button[aria-label="安装${name}"]`);
+}
+
 /** 亮色、深色、手机宽度各一张；顺便查有没有横向溢出和没有名字的控件。 */
 async function shot(name, { only } = {}) {
   await sleep(150);
@@ -155,7 +170,7 @@ async function lateAnswers() {
   const held = () => until("扣住了", () => page.evaluate(() => window.held));
 
   await hold();
-  await page.select("select[name=order]", "time");
+  await page.select("select[name=order]", "attention");
   await held();
   await page.select("select[name=app]", "agent");
   await see("这个应用还没有运行过");
@@ -289,7 +304,7 @@ async function flow() {
   step("登录：口令不留在地址栏，只能用一次");
   await page.goto("about:blank");
   await page.goto(url);
-  await see("还没有应用");
+  await see("就有一个应用");
   assert.equal(page.url(), `${origin}/#/apps`);
   assert.equal(await page.evaluate(() => document.cookie), "");
   const cookies = await context.cookies();
@@ -334,7 +349,7 @@ async function flow() {
   await see("下次");
 
   step("时间线和撤销");
-  await click("时间线", "#nav");
+  await click("动态", "#nav");
   await see("执行计划");
   await click("执行计划", ".timeline", false);
   await see("你同意过它移动文件");
@@ -350,13 +365,15 @@ async function flow() {
   step("只用键盘：停用再启用");
   await go("#/app/tidy-downloads");
   await see("运行一次");
+  await keyboard(() => page.$(".menu > summary"));
+  await until("菜单打开了", () => page.$(".menu[open]"));
   await keyboard("停用");
   await see("已停用");
   await keyboard("启用");
   await see("启用中");
   // 停用不该被没保存的设置拦住，也不该把它冲掉
   await type("input[name=folder]", "~/Desktop");
-  await click("停用");
+  await more("停用");
   await see("已停用");
   assert.equal(await page.$eval("input[name=folder]", (e) => e.value), "~/Desktop");
   await click("启用");
@@ -367,8 +384,7 @@ async function flow() {
   await see("启用中");
 
   step("样例 B：设置");
-  await go("#/apps");
-  await click("安装", ".samples");
+  await install("网页更新提醒");
   await see("保存，下一步");
   await page.$eval("input[name=url]", (e) => { e.dataset.before = "yes"; });
   await click("保存，下一步");
@@ -403,8 +419,7 @@ async function flow() {
 
   step("笔记总结：点着选文件夹，看清读到的会发给谁");
   await host.notes();
-  await go("#/apps");
-  await click("安装", ".samples li:last-child");
+  await install("笔记总结");
   await see("笔记在哪个文件夹");
   await type("input[name=folder]", "~/没有这个");
   await click("保存，下一步");
@@ -543,7 +558,7 @@ async function flow() {
   await see("应用已启用");
 
   step("许愿：修改，看权限差异和被改的旧例子");
-  await click("修改它");
+  await more("让模型修改它");
   await until("选好了应用", () => page.$eval("select[name=app]", (e) => e.value === "drink-water"));
   await type("textarea[name=wish]", "改成半小时一次");
   await click("许愿", "form");
@@ -620,7 +635,7 @@ async function flow() {
   await shot("注入-计划", { only: ["", "-手机"] });
   await click("执行这 4 项并启用");
   await see("应用已启用");
-  await click("在时间线里看，或撤销");
+  await click("在“动态”里看，或撤销");
   await see("撤销全部 4 项");
   let t = await text();
   assert.ok(t.includes("照片\\u{202e}gpj.exe") && t.includes("第一行\\n批准") && t.includes("onerror=alert(1)>.txt"), t);
@@ -648,7 +663,7 @@ async function flow() {
   await shot("待批准");
   const cards = await page.$$(".card");
   const third = await cards[2].evaluate((e) => e.innerText);
-  assert.ok(third.includes("\\u{202e}好\\u{200b}") && third.includes("命令，共 3 行") && third.includes("/home/proj"), third);
+  assert.ok(third.includes("\\u{202e}好\\u{200b}") && third.includes("这 3 行命令") && third.includes("/home/proj"), third);
   assert.ok((await cards[2].$eval(".verbatim", (e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1)), "命令要全部看得到");
   // 在别处拒绝第二张，第三张不能移动，按钮也要重新等一会儿
   const top = async () => (await cards[2].boundingBox()).y;
@@ -672,6 +687,7 @@ async function flow() {
   assert.ok((await (await page.$$(".card"))[3].evaluate((e) => e.innerText)).includes("移动文件"));
   // 拒绝命令，附上理由
   await until("可以点了", () => armed(cards[2]));
+  await (await cards[2].$(".card-foot summary")).click();
   await (await cards[2].$("input[name=note]")).type("不要删东西");
   await (await cards[2].$(".reject")).click();
   await until("拒绝了", () => cards[2].evaluate((e) => e.innerText.includes("你拒绝了")));
@@ -824,9 +840,7 @@ const ACTS = ".app-ui :is(input, select, textarea, button:not([aria-haspopup], [
 
 /** 装上附带的样例，看它打开时的样子，启用后打开。 */
 async function sample(id, name, picture) {
-  await go("#/apps");
-  await page.waitForSelector(`button[aria-label="安装${name}"]`);
-  await page.click(`button[aria-label="安装${name}"]`);
+  await install(name);
   await see("打开时的样子", 60000);
   const [first, second] = await page.evaluate(async () => {
     const b = [...document.querySelectorAll(".steps button")].find((e) => e.innerText === "同意并启用");
@@ -869,6 +883,7 @@ async function leaving() {
   await open("卸载…");
   await click("卸载", "dialog");
   await until("回到列表", () => page.url().endsWith("#/apps"));
+  await go("#/wish");
   await until("可以再装", () => page.$('button[aria-label="安装记账"]'));
   for (const old of ["open", "explain", "app"]) {
     await go(`#/${old}/expense`);
@@ -1062,7 +1077,7 @@ async function enable(p, id) {
 }
 
 async function trickyUi() {
-  const titled = () => until("标题写明是应用", async () => /^应用\s+系统设置\s+tricky$/.test(await page.$eval("h1", (e) => e.innerText)));
+  const titled = () => until("标题写明是应用", async () => /^系统设置\s+应用$/.test(await page.$eval("h1", (e) => e.innerText)));
   // 字段名和表单自己的方法重名，照样画得出来、交得上去
   await host.tricky(1);
   await go("#/app/tricky");
@@ -1112,7 +1127,7 @@ async function trickyUi() {
   await tells("不知道有没有做完");
   assert.ok(!(await told()).includes("没有做："));
   await shot("界面-断线", { only: ["", "-手机"] });
-  await click("去时间线核对", ".ui-result");
+  await click("去“动态”里核对", ".ui-result");
   await see("没有做完，它说：后面的不对");
 
   // 点完就走：排着的照样做；没做成的在角上说
@@ -1805,7 +1820,7 @@ async function thinkingGrows() {
 async function explaining() {
   const explanations = async () => JSON.parse(await cli("--json", "explain", "tidy-downloads")).data;
   await go("#/app/tidy-downloads");
-  await click("解释它");
+  await more("它是怎么做的");
   await see("系统确认的");
   await see("能撤销");
   await see("会发给模型服务");

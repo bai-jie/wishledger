@@ -152,7 +152,7 @@ function entryRow(e, detail) {
       h("span", { class: "entry-app" }, u(e.app_name, "name"), "，", time(e.time),
         e.requested_by && ["（应 ", u(e.requested_by), " 的请求）"]),
       h("span", { class: "entry-summary" }, clicked(e) && [h("b", {}, clicked(e)), "："], kinds[e.kind] && !e.summary.startsWith(kinds[e.kind]) && [h("b", {}, kinds[e.kind]), "："], u(e.summary),
-        e.merged > 1 && `（合并了 ${e.merged} 次${e.net_reads > 0 ? `，共读取网页 ${e.net_reads} 次` : ""}）`),
+        e.merged > 1 && `（这样的有 ${e.merged} 次${e.net_reads > 0 ? `，一共读取网页 ${e.net_reads} 次` : ""}）`),
       e.task && h("span", { class: "entry-more" }, "任务：", u(e.task.split("\n")[0].slice(0, 80))),
       e.input_error && h("span", { class: "entry-more" }, `${notDone(e)}，它说：`, u(e.input_error.slice(0, 200))),
       e.error && h("span", { class: "entry-more error-text" }, u(e.error.split("\n")[0].slice(0, 200))),
@@ -223,7 +223,7 @@ function runDetail(d, renew, body, merged = 1) {
     d.logs && h("details", {}, h("summary", {}, agent ? "agent 说过的话" : "应用的日志"), block(d.logs, { max: 200 })),
     !e.erased && !e.in_progress && h("p", { class: "erase" }, action("删除这次运行的内容…",
       erase({ run: e.run_id }, "删除这次运行的内容？", merged > 1
-        && `这一行合并了 ${merged} 次没有变化的运行，这里只删最近一次的；其余的在“我的 → 记录”里按应用和时间删。`),
+        && `这一行是 ${merged} 次没有变化的运行，这里只删最近一次的；其余的在“我的 → 记录”里按应用和时间删。`),
       { class: "link" }, "正在看有哪些内容…")));
 }
 
