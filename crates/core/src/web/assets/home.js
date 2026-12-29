@@ -184,6 +184,7 @@ export async function show(root, { shared }) {
 
   // ---------- 要你处理的 ----------
 
+  /** 一件事一条，要紧的在前：等批准的有时限；用不了的、出错的、核对不出的、没等到答复的（核心排好了）；再是等回答的许愿和待启用的。 */
   function needs() {
     const { apps, problems, wishes } = data;
     const named = new Map(apps.map((a) => [a.app, a]));
@@ -194,19 +195,17 @@ export async function show(root, { shared }) {
       if (same) same.count += 1;
       else out.push({ ask: true, app: p.app, look: a, name: a?.name ?? p.app, count: 1, text: p.contract ? p.contract.ours ? p.contract.title : `它自己说是：${short(p.contract.title ?? "")}` : short(p.summary), href: "#/approvals", go: "去看看" });
     }
-    if (data.late > 0) {
-      out.push({ sign: "approve", name: `${data.late} 件事没等到你答复`, title: "", text: "那时没有做。看一眼，可以批准并重新运行", href: "#/approvals", go: "看看" });
-    }
-    for (const w of wishes) {
-      out.push({ sign: "wish", name: "许愿", title: "，等你回答", text: short(w.messages.findLast((m) => m.by !== "user")?.text ?? w.messages[0]?.text ?? ""), href: `#/wish/${w.id}`, go: "回答" });
-    }
     for (const p of problems) {
       const a = named.get(p.app);
+      if (p.kind === "unanswered") {
+        out.push({ look: a, name: a?.name ?? p.app, title: "，没等到你答复", text: "那时没有做。看一眼，可以批准并重新运行", href: "#/approvals", go: "看看" });
+        continue;
+      }
       // 核对不出的那次运行，应用可能已经卸载
       out.push({ bad: true, look: a, name: a?.name ?? p.app, text: short(p.text), href: p.run_id && !p.failure ? `#/timeline?run=${p.run_id}` : a ? page(p.app) : "#/timeline", go: "看看" });
     }
-    for (const a of apps.filter((x) => x.watch_problem && !problems.some((p) => p.app === x.app))) {
-      out.push({ bad: true, look: a, name: a.name, title: "，不会因新文件运行", text: short(a.watch_problem), href: page(a.app), go: "看看" });
+    for (const w of wishes) {
+      out.push({ sign: "wish", name: "许愿", title: "，等你回答", text: short(w.messages.findLast((m) => m.by !== "user")?.text ?? w.messages[0]?.text ?? ""), href: `#/wish/${w.id}`, go: "回答" });
     }
     for (const a of apps.filter((x) => x.next_step)) {
       out.push({ look: a, name: a.name, title: a.active ? "，有新版本" : "，还没启用", text: `下一步：${nextStep[a.next_step]}`, href: page(a.app), go: a.active ? "看看" : "继续" });
@@ -255,11 +254,11 @@ export async function show(root, { shared }) {
 
   async function draw(force) {
     const turn = begin(force === true);
-    const [apps, problems, entries, wishes, late] = await Promise.all([
-      run("apps"), run("problems"), run("timeline", { app: null, limit: 40, attention_first: false }), run("wishes", { limit: 10 }), run("unanswered")]);
+    const [apps, problems, entries, wishes] = await Promise.all([
+      run("apps"), run("problems"), run("timeline", { app: null, limit: 40, attention_first: false }), run("wishes", { limit: 10 })]);
     const last = new Map();
     for (const e of entries) if (!last.has(e.app_id) && !e.uninstalled) last.set(e.app_id, e);
-    const next = { apps, problems, recent: entries, last, wishes: wishes.filter((w) => w.status === "question" && !w.uninstalled && !w.stuck), late: late.length,
+    const next = { apps, problems, recent: entries, last, wishes: wishes.filter((w) => w.status === "question" && !w.uninstalled && !w.stuck),
       notice: apps.length === 0 ? await run("wish_notice") : null };
     // 正在整理时不挪动
     if (turn.late() || !turn.must() && arranging) return;

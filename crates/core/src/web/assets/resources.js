@@ -1,7 +1,7 @@
 // 模型页：模型服务、模型配置、各用途用哪套，和密钥库。
 
 import { ApiError, run } from "/api.js";
-import { action, button, confirm, empty, exact, field, fill, h, message, named, refill, thenGo, toast, turns, u } from "/dom.js";
+import { action, button, confirm, empty, exact, field, fill, h, handIn, message, named, refill, thenGo, toast, turns, u } from "/dom.js";
 import { kept, storing } from "/secret.js";
 import { money, tag, total } from "/words.js";
 
@@ -765,9 +765,9 @@ function secrets(data, redraw) {
     if (!value.value.trim()) throw invalid("还没有粘贴密钥");
     // 常有人贴来整个网址
     const to = host(site.value) || site.value.trim();
+    const clear = handIn(site, name, value);
     await storing("set_secret", { title: name.value.trim() || `${to} 的密钥`, send_to: to, value: value.value.trim() });
-    value.value = "";
-    saved(form);
+    if (!clear()) saved(form);
     await redraw();
   };
   const form = h("form", { class: "more", onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },

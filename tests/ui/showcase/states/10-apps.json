@@ -84,9 +84,24 @@
         { "$like": "app", "app": "photo-names", "name": "照片改名", "description": "", "status": "disabled", "triggers": [], "next_run": null }
       ],
       "problems": [
-        { "app": "page-watch", "text": "已暂停：10 分钟内运行了 31 次，超过 30 次", "run_id": null },
-        { "app": "page-watch", "text": "连续失败 4 次，最近一次：网站返回了状态码 503", "run_id": null },
-        { "app": "tidy-downloads", "text": "核对不出是否已执行：把 ~/Downloads/旅行.jpg 移动到 ~/Downloads/图片/旅行.jpg", "run_id": 101 }
+        { "kind": "stuck", "app": "page-watch", "text": "已暂停：10 分钟内运行了 31 次，超过 30 次", "run_id": null },
+        { "kind": "failing", "app": "page-watch", "text": "连续失败 4 次，最近一次：网站返回了状态码 503", "run_id": null },
+        { "kind": "unknown", "app": "tidy-downloads", "text": "核对不出是否已执行：把 ~/Downloads/旅行.jpg 移动到 ~/Downloads/图片/旅行.jpg", "run_id": 101 }
+      ] } },
+    { "id": "home-late", "title": "有一个请求没等到答复：只说一次", "page": "#/apps", "answers": {
+      "apps": [{ "$like": "app" }, { "$like": "app.tidy" }],
+      "problems": [{ "kind": "unanswered", "app": "tidy-downloads", "text": "有 1 个请求没等到你答复，可以在“待批准”里答复，让它重新运行一次", "run_id": null }] } },
+    { "id": "home-needs", "title": "几件不同的事，要紧的在前", "page": "#/apps", "answers": {
+      "apps": [
+        { "$like": "app" },
+        { "$like": "app.tidy" },
+        { "$like": "app.digest", "pending": { "version": 2, "settings": {} }, "next_step": "confirm_plan" },
+        { "$like": "app.watch", "failures": 4, "last_error": "网站返回了状态码 503" }
+      ],
+      "problems": [
+        { "kind": "stuck", "app": "tidy-downloads", "text": "不会因新文件运行：~/Downloads 不在了", "run_id": null },
+        { "kind": "failing", "app": "page-watch", "text": "连续失败 4 次，最近一次：网站返回了状态码 503", "run_id": null },
+        { "kind": "unanswered", "app": "tidy-downloads", "text": "有 1 个请求没等到你答复，可以在“待批准”里答复，让它重新运行一次", "run_id": null }
       ] } },
     { "id": "apps-empty", "title": "还没有应用", "page": "#/apps", "answers": { "apps": [] } },
     { "id": "apps-import", "title": "装回导出的应用", "page": "#/wish", "steps": [{ "click": "装回导出的应用" }] },
@@ -96,7 +111,7 @@
         { "$like": "app", "app": "evil", "name": "<img src=x onerror=alert(1)>已停用", "description": "</p><script>alert(1)</script>\u202e限权\n第二行" },
         { "$like": "app", "app": "a-very-long-app-id-that-somebody-really-wanted-to-write-out-in-full", "name": "一个名字特别长的应用它把自己做的事情全部写进了名字里所以在窄的屏幕上一定会折成好几行", "description": "https://example.com/averylongpathwithoutanyspaces/averylongpathwithoutanyspaces/averylongpathwithoutanyspaces/index.html", "status": "not_enabled_yet", "next_step": "fill_settings", "active": null, "pending": { "version": 1, "settings": {} } }
       ],
-      "problems": [{ "app": "evil", "text": "连续失败 3 次，最近一次：Error: \u202egpj.exe <b>没有失败</b>", "run_id": null }] } },
+      "problems": [{ "kind": "failing", "app": "evil", "text": "连续失败 3 次，最近一次：Error: \u202egpj.exe <b>没有失败</b>", "run_id": null }] } },
     { "id": "apps-loading", "title": "正在读取", "page": "#/apps", "answers": { "apps": "$pending" } },
     { "id": "apps-error", "title": "读取出错", "page": "#/apps", "answers": { "apps": { "$error": "internal", "message": "账本出错：database disk image is malformed" } } },
     { "id": "offline", "title": "连不上常驻进程", "page": "#/apps", "answers": { "last_record": { "$error": "offline", "message": "连不上常驻进程，不知道操作有没有完成。恢复后先看时间线" } } },

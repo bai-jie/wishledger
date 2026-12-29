@@ -1,7 +1,7 @@
 // 许愿：新建与修改、告知内容会发给谁、进度、回答提问、取消、结果。
 
 import { run } from "/api.js";
-import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, named, refill, thenGo, toast, turns, u } from "/dom.js";
+import { action, block, button, confirm, empty, field, fill, h, handIn, inlineOrBlock, list as ul, named, refill, thenGo, toast, turns, u } from "/dom.js";
 import { example, explain, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size } from "/contents.js";
 import { carry as restyle } from "/looks.js";
@@ -204,8 +204,9 @@ async function one(root, { id }) {
     return h("form", { onsubmit: (e) => e.preventDefault() }, field(text[0], reply),
       h("div", { class: "buttons" }, action(text[1], async () => {
         if (!(await agree())) return;
+        const clear = handIn(reply);
         await run("reply_wish", { wish, text: reply.value });
-        reply.value = "";
+        clear();
         await draw();
       }, { class: "primary", type: "submit" })));
   }

@@ -297,6 +297,64 @@ async function typingWhileFetching() {
   await page.evaluate(() => window.putBack());
 }
 
+/** 让一种命令的回答等到 `letGo` 才回来。 */
+const hold = (command) => page.evaluate((c) => {
+  const real = window.fetch;
+  const open = new Promise((ok) => { window.letGo = ok; });
+  window.asking = window.fetched = false;
+  window.fetch = async (path, o) => {
+    const r = await real(path, o);
+    if (o?.body?.includes(`"${c}"`)) {
+      window.asking = true;
+      await open;
+      window.fetched = true;
+    }
+    return r;
+  };
+  window.putBack = () => { window.fetch = real; };
+}, command);
+const asked = () => until("正在等回答", () => page.evaluate(() => window.asking));
+async function letGo() {
+  await page.evaluate(() => window.letGo());
+  await until("回答到了", () => page.evaluate(() => window.fetched));
+  await sleep(500);
+  await page.evaluate(() => window.putBack());
+}
+
+/** 保存还没回来时接着填：存的是交了的，后填的留着，再点一次也能存。 */
+async function typingWhileSaving() {
+  const stored = async () => JSON.parse(await cli("--json", "settings", "notes-digest")).data.find((s) => s.key === "days").value;
+  await type("input[name=days]", "5");
+  await hold("set_settings");
+  await click("保存设置");
+  await asked();
+  await type("input[name=days]", "6");
+  await letGo();
+  assert.equal(await stored(), "5");
+  assert.equal(await page.$eval("input[name=days]", (e) => e.checkVisibility() && e.value), "6", "存好以后不能把后填的冲掉");
+  await click("保存设置");
+  await until("后填的也存了", async () => (await stored()) === "6");
+}
+
+/** 按下去还没松开时正好要重画：等松开再画，这一下仍然有反应。 */
+async function pressedWhileRedrawing() {
+  await until("没有没保存的", async () => !(await page.$("form[data-changed]")));
+  const opened = () => page.$eval("input[name=days]", (e) => e.checkVisibility());
+  const before = await opened();
+  await hold("permissions");
+  await cli("settings", "notes-digest", "days=8");
+  await asked();
+  const h = await find("先改设置");
+  await h.evaluate((e) => e.scrollIntoView({ block: "center" }));
+  const { x, y, width, height } = await h.boundingBox();
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await letGo();
+  await page.mouse.up();
+  await until("点了有反应", async () => (await opened()) !== before, 1500);
+  await until("松开以后重画了", () => page.$eval("input[name=days]", (e) => e.value === "8"));
+}
+
 /** 时间线重画很慢时，也马上看到新的待批准。 */
 async function whileRedrawing(ask) {
   await go("#/timeline");
@@ -478,17 +536,15 @@ async function flow() {
   await shot("读文件的权限", { only: ["", "-手机"] });
   // 选好的文件夹不在了（像拔掉外接盘）：没动它就不交，别的设置照样能存
   await host.unplug();
-  // 刚存过，页面可能正好重画，展开的又收起来；填了字以后就不会再重画
-  await until("填好天数", async () => {
-    const shown = () => page.$eval("input[name=days]", (e) => e.checkVisibility() && e.value).catch(() => false);
-    if (!(await shown())) await click("先改设置");
-    await type("input[name=days]", "30");
-    return (await shown()) === "30";
-  });
+  // 上一次可能还没存完，填的也不能丢
+  if (!(await page.$eval("input[name=days]", (e) => e.checkVisibility()))) await click("先改设置");
+  await type("input[name=days]", "30");
   await click("保存设置");
   await until("存好了", async () => JSON.parse(await cli("--json", "settings", "notes-digest")).data.find((s) => s.key === "days").value === "30");
   await host.unplug(true);
   await typingWhileFetching();
+  await typingWhileSaving();
+  await pressedWhileRedrawing();
   // 换成了指向别处的：说明原因，重新选才行
   await host.move_notes();
   await go("#/apps");
@@ -688,8 +744,15 @@ async function flow() {
   await page.waitForSelector("select[name=capability]");
   await page.select("select[name=capability]", "fs.move");
   await page.select("select[name=outcome]", "user");
+  await type("input[name=note]", "先填的");
+  await hold("add_rule");
   await click("添加规则", "form");
+  await asked();
+  await type("input[name=note]", "后填的");
+  await letGo();
   await until("规则加上了", () => page.$("li.rule"));
+  assert.ok((await text()).includes("先填的"));
+  assert.equal(await page.$eval("input[name=note]", (e) => e.value), "后填的", "添加好以后不能清掉后填的");
   await shot("规则");
 
   step("名称、文件名、日志里的注入");

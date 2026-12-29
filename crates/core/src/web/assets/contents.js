@@ -104,7 +104,9 @@ export async function keeping() {
       }
       const r = await run("set_content_retention", next);
       toast(r.purged > 0 ? `保存了，清理了 ${r.purged} 份内容` : "保存了");
-      await draw();
+      // 等的时候又改了：留着接着改
+      if (number(days) === next.days && number(most) === next.max_mb) await draw();
+      else Object.assign(s, next);
     };
     fill(box,
       h("p", {}, `网页正文、命令输出、文件的旧内容、记录下来的模型输入等大块内容单独存放，现在有 ${s.contents} 份，占 ${size(s.bytes)}。整个账本文件 ${size(s.file_bytes)}。`),

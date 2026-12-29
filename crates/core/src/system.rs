@@ -2210,7 +2210,21 @@ impl Core {
             }
             moved.sort();
             moved.dedup();
+            // 换了位置的文件夹自然也看不了，只说一次
+            if moved.is_empty()
+                && self.runs(&a)
+                && let Some(why) = self.watching.problem(&a.app)
+            {
+                out.push(Problem {
+                    kind: ProblemKind::Stuck,
+                    app: a.app.clone(),
+                    text: format!("不会因新文件运行：{why}"),
+                    run_id: None,
+                    failure: None,
+                });
+            }
             out.extend(moved.into_iter().map(|(folder, now)| Problem {
+                kind: ProblemKind::Stuck,
                 app: a.app.clone(),
                 text: moved_text(&folder, &now),
                 run_id: None,
@@ -2218,6 +2232,7 @@ impl Core {
             }));
             if let Some(r) = &a.paused {
                 out.push(Problem {
+                    kind: ProblemKind::Stuck,
                     app: a.app.clone(),
                     text: format!("已暂停：{r}"),
                     run_id: None,
@@ -2229,6 +2244,7 @@ impl Core {
                 && let Some(text) = lacking(&self.needs(&loaded, false)?)
             {
                 out.push(Problem {
+                    kind: ProblemKind::Stuck,
                     app: a.app.clone(),
                     text,
                     run_id: None,
@@ -2239,6 +2255,7 @@ impl Core {
                 let e = a.last_error.as_deref().unwrap_or_default();
                 let e = e.lines().next().unwrap_or_default();
                 out.push(Problem {
+                    kind: ProblemKind::Failing,
                     app: a.app.clone(),
                     text: format!("连续失败 {} 次，最近一次：{e}", a.failures),
                     run_id: a.last_failed_run,
@@ -2251,6 +2268,7 @@ impl Core {
         }
         for (app, n) in self.unanswered_count()? {
             out.push(Problem {
+                kind: ProblemKind::Unanswered,
                 app,
                 text: format!("有 {n} 个请求没等到你答复，可以在“待批准”里答复，让它重新运行一次"),
                 run_id: None,
@@ -2269,6 +2287,7 @@ impl Core {
             for o in self.operations(run)? {
                 if Some(o.request_id) == r.request_id && o.status == OperationStatus::Unknown {
                     out.push(Problem {
+                        kind: ProblemKind::Unknown,
                         app: o.app_id,
                         text: format!("核对不出是否已执行：{}", o.summary),
                         run_id: Some(run),
@@ -2277,6 +2296,8 @@ impl Core {
                 }
             }
         }
+        // 同一种里保持原来的顺序
+        out.sort_by_key(|p| p.kind);
         Ok(out)
     }
 }

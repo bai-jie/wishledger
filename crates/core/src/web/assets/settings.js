@@ -32,11 +32,14 @@ async function llm(use, title, now) {
     const b = h("input", { name: "budget", value: command[budget] ?? "", inputmode: "decimal", autocomplete: "off" });
     const save = async () => {
       const next = [...command];
+      const sent = [m.value, b.value];
       next[model] = m.value.trim();
       next[budget] = b.value.trim();
       await run("set_llm_config", { use, config: { command: next } });
       toast("保存了");
-      await draw();
+      // 等的时候又改了：留着接着改
+      if (sent.join("\n") !== [m.value, b.value].join("\n")) command.splice(0, command.length, ...next);
+      else await draw();
     };
     const reset = async () => {
       await run("set_llm_config", { use, config: null });

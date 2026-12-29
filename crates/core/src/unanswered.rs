@@ -341,11 +341,22 @@ impl Core {
         })
     }
 
-    /// 每个应用有几个。
+    /// 每个应用有几个。同样的正在问，就不算：它已经在“待批准”的最前面。
     pub(crate) fn unanswered_count(&self) -> DbResult<std::collections::BTreeMap<String, usize>> {
         let mut out = std::collections::BTreeMap::new();
+        let asking: Vec<i64> = self.store.tx(|tx| {
+            tx.prepare_cached(
+                "SELECT o.request_id FROM unanswered o JOIN unanswered n
+                   ON (n.apps, n.fingerprint) = (o.apps, o.fingerprint)
+                 WHERE n.why IS NULL AND o.why IS NOT NULL",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect()
+        })?;
         for r in self.unanswered_rows(None)? {
-            *out.entry(r.apps[0].clone()).or_default() += 1;
+            if !asking.contains(&r.view.id) {
+                *out.entry(r.apps[0].clone()).or_default() += 1;
+            }
         }
         Ok(out)
     }
