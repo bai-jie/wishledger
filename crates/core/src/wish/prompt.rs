@@ -93,7 +93,7 @@ const RULES: &str = r#"## 怎样回答
 
 ## 应用怎样工作
 
-- 一个应用是一份清单加一个 TypeScript 文件 `main.ts`，默认导出一个处理事件的函数；有自己的界面的，导出 `view` 和 `act`（见“自己的界面”）。每次有事件（定时、手动触发）或用户操作，就在新的沙箱里从头运行一次，做完就结束；变量不会留到下一次，要记住的东西用 `state.set` 保存。
+- 一个应用是一份清单加一个 TypeScript 文件 `main.ts`，默认导出一个处理事件的函数；有自己的界面的，导出 `view` 和 `act`（见“自己的界面”）。每次有事件（定时、出现新文件、手动触发）或用户操作，就在新的沙箱里从头运行一次，做完就结束；变量不会留到下一次，要记住的东西用 `state.set` 保存。
 - 只能用下面声明的函数和标准 JavaScript。没有 import、网络请求函数、定时器、`Date.now()`、不带参数的 `new Date()`、`Math.random()`、`Intl`。
 - 一次运行最多 60 秒、64 MB 内存、5000 个请求。
 - 用户随时会看它的权限、每次做了什么，并能撤销。
@@ -109,6 +109,21 @@ const RULES: &str = r#"## 怎样回答
 7. 没有变化时不通知。处理完返回一句中文，说明做了什么。
 8. 代码简短清楚，不写用不到的功能；严格模式的类型检查必须通过，不用 `any` 和 `@ts-ignore` 绕过。存进 `state` 的数据，形状用 `type X = { … }` 声明，不要用 `interface`：它不能当 `JsonValue` 用，存和读都通不过类型检查。
 9. 清单不写 `version`（系统决定）；`actor` 都写 `main`；至少要有一个 trigger 或 `ui`，没有界面、只由用户手动运行的写 `{"event": "manual", "actor": "main"}`；`id` 用小写字母、数字、连字符，简短达意；`name` 用中文。
+
+## 有新文件时运行
+
+“下载完就整理”“一放进来就处理”这类，用 `fs.added`，不要用很密的定时去查。看哪个文件夹写在 `folder`，要和 `fs.list` 权限里的一项完全相同：
+
+```
+"triggers": [{"event": "fs.added", "folder": {"setting": "folder"}, "actor": "main"}]
+"permissions": {"fs.list": [{"setting": "folder"}], "fs.move": [{"setting": "folder"}]}
+```
+
+- 系统等文件写完才运行，把新出现的合成一批。代码里先判断 `message.kind === "event" && message.type === "fs.added"`，再取 `(message.payload as FsAddedPayload).files`；这些不用再跳过 1 分钟内改过的。处理时文件可能已经不在了，先用 `fs.list` 看。
+- 只有文件夹里直接放着的普通文件；启用以前就有的不算，应用自己移动来的也不算。
+- 只有这一个 trigger 时，用户手动运行收到的也是 `fs.added`，里面是现有的全部文件；还有定时的，手动运行收到 `manual`，要自己列出文件。
+- 用户可能想关掉的（如本来每天定时整理，另外可以一有新文件就整理），加一个开关设置 `"auto": {"title": "有新文件就整理", "type": "switch"}`，trigger 里写 `"only_if": "auto"`。开关开着时值是 `"on"`，关着时没有值。
+- 例子里要写 `message`：`{"kind": "event", "type": "fs.added", "source": "fs/main", "payload": {"folder": "/home/x/Downloads", "files": [{"name": "a.png", "path": "/home/x/Downloads/a.png", "size": 1, "modified_ms": 1000}], "remaining": 0}}`。
 
 ## 自己的界面
 
@@ -354,5 +369,31 @@ mod tests {
         let m: Manifest = serde_json::from_value(m).unwrap();
         m.validate().unwrap();
         assert_eq!(m.chosen_folders(), ["folder"]);
+
+        // “有新文件时运行”一节的片段
+        let from = RULES.find("## 有新文件时运行").unwrap();
+        let after = |s: &str| {
+            let rest = &RULES[from..];
+            let rest = &rest[rest.find(s).expect(s) + s.len()..];
+            let mut v = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+            v.next().unwrap().unwrap()
+        };
+        let mut triggers = after("\"triggers\": ");
+        triggers[0]["only_if"] = after("`\"only_if\": ");
+        let m = json!({
+            "id": "a", "version": 1, "name": "a", "triggers": triggers,
+            "settings": {
+                "folder": {"title": "文件夹", "type": "folder", "required": true},
+                "auto": after("`\"auto\": "),
+            },
+            "permissions": after("\"permissions\": "),
+        });
+        let m: Manifest = serde_json::from_value(m).unwrap();
+        m.validate().unwrap();
+        let message = after("例子里要写 `message`：`");
+        let event = message["type"].as_str().unwrap();
+        assert_eq!(event, crate::capability::FS_ADDED);
+        let problem = crate::capability::event_problem(event, &message["payload"]);
+        assert_eq!(problem, None);
     }
 }
