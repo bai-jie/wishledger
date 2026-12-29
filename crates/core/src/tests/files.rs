@@ -5,7 +5,7 @@ use std::os::unix::fs::symlink;
 use super::{models::Fake, *};
 
 /// 能读 `folder` 设置、也能在下载文件夹里移动的应用。`body` 只在触发时跑。
-fn reader(id: &str, extra: Value, body: &str) -> Package {
+pub fn reader(id: &str, extra: Value, body: &str) -> Package {
     let mut m = json!({
         "settings": {"folder": {"title": "文件夹", "type": "folder", "required": true}},
         "permissions": {
@@ -25,7 +25,7 @@ fn reader(id: &str, extra: Value, body: &str) -> Package {
     package(id, 1, m, &actor(&code))
 }
 
-fn choose(e: &Env, app: &str, folder: &str) -> Result<Response, CommandError> {
+pub fn choose(e: &Env, app: &str, folder: &str) -> Result<Response, CommandError> {
     e.sys().execute(Command::SetSettings {
         app: app.into(),
         values: [("folder".to_string(), folder.to_string())].into(),

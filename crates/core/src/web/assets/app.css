@@ -327,6 +327,8 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .use { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 300px) 56px; gap: 6px 16px; align-items: center; padding: 8px 0; }
 .use.part > span:first-child { padding-left: 20px; }
 .use > a { font-size: var(--text-s); }
+.use > div { grid-column: 1 / -1; }
+.use > div:empty { display: none; }
 .models { display: grid; gap: 6px; }
 .model-list { max-height: 300px; overflow-y: auto; max-width: 560px; background: var(--sunken); border-radius: var(--radius-s); }
 .model-list button { width: 100%; box-shadow: none; border-radius: 0; background: none; justify-content: space-between; gap: 4px 16px; flex-wrap: wrap; white-space: normal; text-align: left; }

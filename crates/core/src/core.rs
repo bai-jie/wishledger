@@ -45,6 +45,10 @@ pub struct Limits {
     pub events: u32,
     /// 应用一次运行最多读多少字节的文件内容
     pub file_bytes: u64,
+    /// 问一次模型最多带几张图片，每张和合计最多多少字节；写成 base64 后要放得进一条消息
+    pub pictures: usize,
+    pub picture_bytes: u64,
+    pub pictures_bytes: u64,
     /// 一个应用最多有几个事件在排队
     pub queue: usize,
     /// 一次运行最多往账本里写多少字节
@@ -115,6 +119,9 @@ impl Default for Limits {
             message_bytes: 4 << 20,
             events: 100,
             file_bytes: 20 << 20,
+            pictures: 8,
+            picture_bytes: 1_000_000,
+            pictures_bytes: 2_800_000,
             queue: 100,
             run_bytes: 20 << 20,
             app_bytes: 100 << 20,

@@ -152,6 +152,7 @@ function llmUses(info, models) {
   const name = (x) => u(configs.find((c) => c.id === x.config)?.title ?? "还没有模型", "name");
   return h("section", { "aria-labelledby": "llm-uses" }, h("h2", { id: "llm-uses" }, "用的模型"),
     ul(mine.map((x) => [u(x.title), "：", name(x), !x.chosen && h("span", { class: "hint" }, "（没有单独选）")]), "plain"),
+    [...new Map(mine.map((x) => [x.config, x])).values()].map((x) => blind(x, models)),
     h("p", {}, h("a", { href: "#/resources" }, "换模型或参数")),
     recordInput(info.app, info.records_input,
       ["平时只记大小，不记内容。打开后在", h("a", { href: `#/timeline?app=${encodeURIComponent(info.app)}` }, "动态"),

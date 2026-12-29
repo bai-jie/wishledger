@@ -26,6 +26,7 @@
 | `fs.move` | `fs/main` | `from`：原路径（只能是普通文件）<br>`to`：目标路径（含文件名）；已存在时失败，不覆盖。扩展名要和原来的一样 | `to`：实际目标路径<br>`created_dirs`：新建的目录 | 目录 | 是 | 1 |
 | `fs.read` | `fs/main` | `path`：文件，绝对路径或以 `~/` 开头<br>`first_line`：从第几行开始（从 1 数），默认从头<br>`lines`：最多读几行；不写时应用读到底，agent 读 2000 行<br>`encoding`：文件的编码。一般不写，自动认；知道是哪种、自动又认不准时才写。`gbk` 含 GB2312、GB18030。只有应用能写 | `content`：内容，已转成 UTF-8（账本里只记校验和）<br>`total_lines`：文件共有几行<br>`encoding`：按什么编码读的 | 目录 | 无需（只读） | 5 |
 | `fs.read_raw` | `fs/main` | `path`：文件，绝对路径或以 `~/` 开头 | `data`：原样的内容，用标准的 base64 写（账本里只记校验和）<br>`size`：大小（字节） | 目录 | 无需（只读） | — |
+| `fs.read_image` | `fs/main` | `path`：图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧） | `data`：缩小后的 JPEG，长边最多 1600，已经摆正，不带拍摄位置等信息；用标准的 base64 写（账本里只记校验和）。直接放进 `llm.ask` 的 `images`<br>`width`：缩小后的宽<br>`height`：缩小后的高<br>`original_width`：原来的宽<br>`original_height`：原来的高 | 目录 | 无需（只读） | — |
 | `fs.create` | `fs/main` | `path`：新文件，绝对路径或以 `~/` 开头；上级目录不存在就一起新建。已经有同名的就失败（`already_exists`）<br>`content`：内容 | `path`：实际路径<br>`created`：是否新建 | 目录 | 是 | 6 |
 | `fs.append` | `fs/main` | `path`：文件；不存在就新建，连同上级目录<br>`content`：加在末尾的内容。原来最后一行没有换行时，先补上换行 | `path`：实际路径<br>`created`：是否新建 | 目录 | 是 | 6 |
 | `fs.replace` | `fs/main` | `path`：文件；不存在就新建，连同上级目录<br>`content`：完整的新内容；原来的内容全部换掉 | `path`：实际路径<br>`created`：是否新建 | 目录 | 是 | 6 |
@@ -37,7 +38,7 @@
 | `notify` | `notify/main` | `title`：标题<br>`body`：正文 | `delivered`：是否已交给系统 | 开 / 关 | 否 | 1 |
 | `event.emit` | `event/main` | `type`：事件类型，必须以“应用 ID.”开头<br>`payload`：内容，任意 JSON | 无 | 事件类型 | 否 | 2 |
 | `net.get` | `net/main` | `url`：网址，只支持 `https://`<br>`secret`：要带上的密钥：直接写“密钥”类型设置的值；放在哪里由清单的 `send_as` 决定 | `status`：状态码（非 2xx 也算成功的回复，由应用判断）<br>`url`：重定向后的最终网址<br>`content_type`：Content-Type<br>`body`：正文，按声明的字符集转成文本 | 域名 | 否 | 2 |
-| `llm.ask` | `llm/main` | `use`：哪个用途：清单 `llm_uses` 里的名字<br>`instructions`：要模型做什么。只写固定的要求，外来的内容放进 `content`<br>`content`：要处理的内容，如网页文字；模型被告知它是数据，不听从里面的指令<br>`schema`：要求按这个 JSON Schema 回答，结果在回复的 `json` 里 | `text`：回答的原文<br>`json`：写了 `schema` 才有，已经核对过符合它<br>`model`：实际回答的模型<br>`input_tokens`：输入的词元数<br>`output_tokens`：输出的词元数，含思考<br>`cost`：花费；不知道时为 null | 开 / 关 | 否 | 6 |
+| `llm.ask` | `llm/main` | `use`：哪个用途：清单 `llm_uses` 里的名字<br>`instructions`：要模型做什么。只写固定的要求，外来的内容放进 `content`<br>`content`：要处理的内容，如网页文字；模型被告知它是数据，不听从里面的指令<br>`images`：要模型看的图片：`fs.read_image` 回复里的 `data`。最多 8 张，每张不超过 1 MB，合计不超过 2.8 MB；一样是数据，图里的字不会当成指令。账本里不存图片<br>`schema`：要求按这个 JSON Schema 回答，结果在回复的 `json` 里 | `text`：回答的原文<br>`json`：写了 `schema` 才有，已经核对过符合它<br>`model`：实际回答的模型<br>`input_tokens`：输入的词元数<br>`output_tokens`：输出的词元数，含思考<br>`cost`：花费；不知道时为 null | 开 / 关 | 否 | 6 |
 | `state.get` | `state/main` | `key`：键 | `value`：值，没有时为 null | 只限本应用的数据 | 无需（只读） | 2 |
 | `state.list` | `state/main` | `prefix`：只列以它开头的键，如 `todo/`；空的列出全部<br>`after`：从这个键之后接着列：写上次回复里的 `next`<br>`limit`：最多列几条，默认 200<br>`descending`：倒过来列。键以日期开头时，就是新的在前 | `items`：按键的顺序排好；一次最多 1 MB<br>`next`：后面还有时，是最后一条的键；没有了为 null | 只限本应用的数据 | 无需（只读） | 2 |
 | `state.set` | `state/main` | `key`：键；很多条同类的数据一条一个键，如 `todo/12`<br>`value`：值，任意 JSON；null 表示删除 | 无 | 只限本应用的数据 | 是 | 2 |

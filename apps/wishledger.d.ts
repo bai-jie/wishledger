@@ -70,7 +70,7 @@ declare namespace fs {
     /** 按什么编码读的 */
     encoding: "utf-8" | "utf-16le" | "utf-16be" | "gbk" | "big5" | "shift_jis" | "euc-jp" | "euc-kr" | "windows-1251" | "windows-1252";
   }>;
-  /** 读取任何类型的文件原样的字节，最大 3 MB。只用来读 Word、图片这类不是文本的文件，文本用 fs.read。权限：目录。 */
+  /** 读取任何类型的文件原样的字节，最大 3 MB。只用来读 Word、PDF 这类文件；文本用 fs.read，图片用 fs.read_image。权限：目录。 */
   function read_raw(args: {
     /** 文件，绝对路径或以 `~/` 开头 */
     path: string;
@@ -79,6 +79,22 @@ declare namespace fs {
     data: string;
     /** 大小（字节） */
     size: number;
+  }>;
+  /** 读取照片、截图等图片，缩小并重新编码，用来给模型看；原文件最大 20 MB。权限：目录。 */
+  function read_image(args: {
+    /** 图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧） */
+    path: string;
+  }, options?: RequestOptions): Promise<{
+    /** 缩小后的 JPEG，长边最多 1600，已经摆正，不带拍摄位置等信息；用标准的 base64 写（账本里只记校验和）。直接放进 `llm.ask` 的 `images` */
+    data: string;
+    /** 缩小后的宽 */
+    width: number;
+    /** 缩小后的高 */
+    height: number;
+    /** 原来的宽 */
+    original_width: number;
+    /** 原来的高 */
+    original_height: number;
   }>;
   /** 写新的文本文件，不覆盖已有的。权限：目录。 */
   function create(args: {
@@ -199,6 +215,8 @@ declare namespace llm {
     instructions: string;
     /** 要处理的内容，如网页文字；模型被告知它是数据，不听从里面的指令 */
     content?: string | null;
+    /** 要模型看的图片：`fs.read_image` 回复里的 `data`。最多 8 张，每张不超过 1 MB，合计不超过 2.8 MB；一样是数据，图里的字不会当成指令。账本里不存图片 */
+    images?: string[] | null;
     /** 要求按这个 JSON Schema 回答，结果在回复的 `json` 里 */
     schema?: JsonValue;
   }, options?: RequestOptions): Promise<{

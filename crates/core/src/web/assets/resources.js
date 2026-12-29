@@ -186,6 +186,19 @@ function following(data, x) {
 /** 模型服务的名称和网站；没起名字时只写一次。 */
 export const place = (s) => (s.title === host(s.base_url) ? u(s.title) : [u(s.title), "（", u(host(s.base_url)), "）"]);
 
+/** 应用要让模型看图片，而模型列表里说现在用的看不了：说一声。列表要等，取不到就不说。 */
+export function blind(x, data) {
+  const config = x.images && data.configs.find((c) => c.id === x.config);
+  if (!config) return null;
+  const note = h("div", {});
+  run("list_models", { service: config.service }).then((all) => {
+    if (all.find((m) => m.id === config.model)?.images === false) {
+      fill(note, h("p", { class: "warning" }, "“", u(config.title), "”看不了图片，它要看图片时会失败。换一个能看图片的模型。"));
+    }
+  }, () => {});
+  return note;
+}
+
 function uses(data, redraw) {
   const row = (x) => {
     const follow = x.key.includes("/") ? "跟着应用" : x.app ? "跟着默认" : x.chosen ? "不单独选" : "没有单独选";
@@ -211,7 +224,8 @@ function uses(data, redraw) {
     const own = data.configs.some((c) => c.id === x.config);
     return h("li", { class: `use ${x.key.includes("/") ? "part" : ""}` },
       h("span", {}, x.app && !x.key.includes("/") ? named(x.title, x.app) : u(x.title)), pick,
-      own ? h("a", { href: page(`config/${x.config}`, { use: x.key }), "aria-label": `改${x.title}用的模型和参数` }, "改参数") : h("span", {}));
+      own ? h("a", { href: page(`config/${x.config}`, { use: x.key }), "aria-label": `改${x.title}用的模型和参数` }, "改参数") : h("span", {}),
+      x.key.includes("/") && blind(x, data));
   };
   const external = data.uses.some((x) => x.config === COMMAND);
   return h("section", { "aria-labelledby": "uses" }, h("h2", { id: "uses" }, "用在哪里"),
@@ -325,7 +339,8 @@ function configForm({ data, old, use, first, done }) {
   const service = h("select", { name: "service", onchange: () => fetchModels() },
     data.services.map((s) => h("option", { value: s.id }, `${s.title}${s.local ? "（本机或本地网络）" : ""}`)));
   if (old) service.value = old.service;
-  const picker = modelPicker(old?.model ?? "", () => drawParams(), () => data.services.find((s) => s.id === service.value)?.unit ?? "");
+  const picker = modelPicker(old?.model ?? "", () => drawParams(), () => data.services.find((s) => s.id === service.value)?.unit ?? "",
+    () => shared.filter((x) => x.images && x.key.includes("/")));
   const name = input("title", { value: old && old.title !== old.model ? old.title : "", maxlength: "60", placeholder: "如：快速、仔细" });
 
   let level = old?.params.effort ?? "";
@@ -500,8 +515,8 @@ function others(text) {
   return out;
 }
 
-/** 可以筛选的模型列表；拿不到列表时就是一个输入框。 */
-function modelPicker(initial, changed, unit) {
+/** 可以筛选的模型列表；拿不到列表时就是一个输入框。`seeing`：用它的地方里，要让模型看图片的。 */
+function modelPicker(initial, changed, unit, seeing) {
   const MAX = 60;
   let models = [];
   let note = null;
@@ -522,7 +537,11 @@ function modelPicker(initial, changed, unit) {
           draw();
           box.focus();
         }, { class: "link" })),
-      m.hints.map((x) => h("p", { class: "hint" }, tag(hints[x.kind]), " ", x.text, "。")));
+      m.hints.map((x) => h("p", { class: "hint" }, tag(hints[x.kind]), " ", x.text, "。")),
+      m.images === true && h("p", { class: "hint" }, "能看图片。"),
+      m.images === false && (seeing().length > 0
+        ? h("p", { class: "warning" }, "它看不了图片，“", titles(seeing()), "”要让它看图片时会失败。")
+        : h("p", { class: "hint" }, "看不了图片。")));
     }
     const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
     const match = models.filter((x) => words.every((w) => `${x.id} ${x.name ?? ""}`.toLowerCase().includes(w)));

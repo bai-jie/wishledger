@@ -1,0 +1,230 @@
+//! 图片都是现做的。
+
+use image::{
+    DynamicImage, ExtendedColorType, GrayImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage,
+};
+
+use super::*;
+
+fn file(i: impl Into<DynamicImage>, f: ImageFormat) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(vec![]);
+    i.into().write_to(&mut out, f).unwrap();
+    out.into_inner()
+}
+
+/// 左上角四分之一是红的，其余是蓝的。
+fn corner(w: u32, h: u32) -> RgbImage {
+    RgbImage::from_fn(w, h, |x, y| match x < w / 2 && y < h / 2 {
+        true => Rgb([255, 0, 0]),
+        false => Rgb([0, 0, 255]),
+    })
+}
+
+fn small(raw: &[u8]) -> RequestResult<(Shrunk, RgbImage)> {
+    let helper = Helper::current().unwrap();
+    let r = shrink(Some(&helper), raw, 1_000_000, &|| None)?;
+    let jpeg = unbase64(&r.data).unwrap();
+    let i = image::load_from_memory_with_format(&jpeg, ImageFormat::Jpeg).unwrap();
+    assert_eq!((i.width(), i.height()), (r.width, r.height));
+    Ok((r, i.into_rgb8()))
+}
+
+fn why(raw: &[u8]) -> (ErrorCode, String) {
+    let e = small(raw).unwrap_err();
+    (e.code, e.message)
+}
+
+fn is_red(p: &Rgb<u8>) -> bool {
+    p[0] > 200 && p[2] < 60
+}
+
+/// 在 JPEG 开头放一段 Exif：方向，和另外的文字。
+fn with_exif(jpeg: &[u8], orientation: u8, more: &[u8]) -> Vec<u8> {
+    let mut x = b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+    x.extend([orientation, 0, 0, 0, 0, 0, 0, 0]);
+    x.extend(more);
+    let mut out = b"\xff\xd8\xff\xe1".to_vec();
+    out.extend((x.len() as u16 + 2).to_be_bytes());
+    out.extend(x);
+    out.extend(&jpeg[2..]);
+    out
+}
+
+#[test]
+fn every_format_becomes_a_small_jpeg() {
+    for f in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP] {
+        let (r, i) = small(&file(corner(3200, 1800), f)).unwrap();
+        let sizes = (r.width, r.height, r.original_width, r.original_height);
+        assert_eq!(sizes, (1600, 900, 3200, 1800), "{f:?}");
+        assert!(is_red(&i[(10, 10)]) && !is_red(&i[(1000, 10)]), "{f:?}");
+        // 小的不放大
+        let (r, _) = small(&file(corner(40, 30), f)).unwrap();
+        assert_eq!((r.width, r.height), (40, 30));
+    }
+    // 细长的不会缩成 0
+    let (r, _) = small(&file(corner(6000, 2), ImageFormat::Png)).unwrap();
+    assert_eq!((r.width, r.height), (1600, 1));
+    // 灰度、透明
+    let (r, _) = small(&file(GrayImage::new(3000, 3000), ImageFormat::Png)).unwrap();
+    assert_eq!((r.width, r.height), (1600, 1600));
+    let clear = RgbaImage::from_pixel(20, 20, Rgba([0, 0, 0, 0]));
+    let (_, i) = small(&file(clear, ImageFormat::Png)).unwrap();
+    assert!(i.pixels().all(|p| p[0] > 250), "透明的当成白的");
+}
+
+#[test]
+fn only_the_first_frame_of_a_gif_is_used() {
+    use image::{Frame, codecs::gif::GifEncoder};
+    let mut raw = vec![];
+    {
+        let mut g = GifEncoder::new(&mut raw);
+        for c in [[255, 0, 0, 255], [0, 0, 255, 255]] {
+            let f = RgbaImage::from_pixel(30, 20, Rgba(c));
+            g.encode_frame(Frame::new(f)).unwrap();
+        }
+    }
+    let (_, i) = small(&raw).unwrap();
+    assert!(i.pixels().all(is_red));
+}
+
+/// 横着拍的照片摆正；位置等附带信息不留下。
+#[test]
+fn photos_are_turned_and_lose_their_metadata() {
+    let jpeg = file(corner(400, 200), ImageFormat::Jpeg);
+    let raw = with_exif(&jpeg, 6, b"GPS 31.2304N 121.4737E");
+    let (r, i) = small(&raw).unwrap();
+    let sizes = (r.width, r.height, r.original_width, r.original_height);
+    assert_eq!(sizes, (200, 400, 200, 400));
+    // 顺时针转 90 度，左上角到了右上角
+    assert!(is_red(&i[(190, 10)]) && !is_red(&i[(10, 10)]) && !is_red(&i[(190, 390)]));
+    let out = unbase64(&r.data).unwrap();
+    for x in [&b"GPS"[..], b"Exif", b"121."] {
+        assert!(!out.windows(x.len()).any(|w| w == x));
+    }
+    // 原样发给模型的不行，读过的可以
+    let e = Picture::read(&base64(&raw), 1_000_000).unwrap_err();
+    assert!(e.contains("可能有位置"), "{e}");
+    assert!(Picture::read(&r.data, 1_000_000).is_ok());
+}
+
+#[test]
+fn what_cannot_be_read_says_why() {
+    let of = |kind: &[u8]| why(&[b"\0\0\0\x20ftyp", kind, &[0; 40]].concat());
+    let (code, m) = of(b"heic");
+    assert_eq!(code, ErrorCode::Unsupported);
+    assert!(m.contains("HEIC（苹果手机默认的照片格式）"), "{m}");
+    assert!(of(b"avif").1.contains("AVIF") && of(b"isom").1.contains("视频"));
+    assert!(why(b"%PDF-1.7 ...").1.contains("它是 PDF"));
+    assert!(why(b"II*\0....").1.contains("TIFF"));
+    for raw in [&b""[..], b"hello", b"<svg xmlns='x'/>"] {
+        assert!(why(raw).1.contains("不是图片"));
+    }
+    // 开头对，后面是坏的
+    let png = file(corner(300, 300), ImageFormat::Png);
+    for raw in [
+        &png[..60],
+        b"\xff\xd8\xff\xe0\0\x04ab",
+        b"GIF89a",
+        b"RIFF\x10\0\0\0WEBPVP8 ",
+    ] {
+        let (code, m) = why(raw);
+        assert_eq!(code, ErrorCode::Unsupported, "{m}");
+        assert!(m.contains("坏了"), "{m}");
+    }
+}
+
+/// 很小的文件，说自己有很多像素。
+#[test]
+fn huge_pictures_are_refused_before_decoding() {
+    let claims = |w: u32, h: u32, color: ExtendedColorType| {
+        let mut out = vec![];
+        let e = image::codecs::png::PngEncoder::new(&mut out);
+        let bits = u64::from(color.bits_per_pixel());
+        // 先写一张 1×1 的，再改开头的宽高
+        image::ImageEncoder::write_image(e, &vec![0; bits as usize / 8], 1, 1, color).unwrap();
+        out[16..20].copy_from_slice(&w.to_be_bytes());
+        out[20..24].copy_from_slice(&h.to_be_bytes());
+        let mut crc = !0u32;
+        for b in &out[12..29] {
+            crc ^= u32::from(*b);
+            for _ in 0..8 {
+                crc = crc >> 1 ^ (0xedb8_8320 * (crc & 1));
+            }
+        }
+        out[29..33].copy_from_slice(&(!crc).to_be_bytes());
+        out
+    };
+    for (w, h, c) in [
+        (60_000, 60_000, ExtendedColorType::Rgb8),
+        (6000, 6000, ExtendedColorType::Rgba16),
+    ] {
+        let m = why(&claims(w, h, c)).1;
+        assert!(m.contains("太大") && m.contains(&w.to_string()), "{m}");
+    }
+}
+
+/// 上限以内最大的，也解得开。
+#[test]
+fn the_largest_allowed_picture_fits() {
+    let raw = file(RgbImage::new(8000, 8000), ImageFormat::Png);
+    let (r, _) = small(&raw).unwrap();
+    assert_eq!((r.width, r.original_width), (1600, 8000));
+}
+
+/// 解码时用光内存：子进程没了，只算这一张读不了，下一张照常。内存上限只在 Linux 上可靠。
+#[cfg(target_os = "linux")]
+#[test]
+fn a_crash_only_loses_this_picture() {
+    let raw = file(RgbImage::new(8000, 8000), ImageFormat::Png);
+    let job = || ShrinkJob {
+        data: base64(&raw),
+        most: 1_000_000,
+    };
+    let limits = |memory| SandboxLimits {
+        memory,
+        message_bytes: 2_000_000,
+    };
+    let helper = Helper::current().unwrap();
+    let go = |memory, time| {
+        sandbox::shrink_picture(Some(&helper), job(), &limits(memory), time, &|| None)
+    };
+    assert_eq!(go(0, TIME).unwrap_err().by, StoppedBy::Limit);
+    let e = go(MEMORY, Duration::ZERO).unwrap_err();
+    assert_eq!(e.by, StoppedBy::Limit);
+    assert!(go(MEMORY, TIME).is_ok());
+}
+
+#[test]
+fn only_real_pictures_go_to_the_model() {
+    let limits = Limits::default();
+    let png = base64(&file(corner(300, 200), ImageFormat::Png));
+    let all = |v: &[&str]| {
+        let v: Vec<_> = v.iter().map(|s| s.to_string()).collect();
+        Picture::all(&v, &limits).map_err(|e| e.message)
+    };
+    let p = &all(&[&png]).unwrap()[0];
+    assert_eq!((p.width, p.height, p.tokens()), (300, 200, 80));
+    assert!(p.url().starts_with("data:image/png;base64,iVBOR"));
+    let gif = base64(b"GIF89a...");
+    for (v, want) in [
+        (vec![&*png, "AAEC"], "第 2 张图片不能发：不是 JPEG 或 PNG"),
+        (vec![&gif], "不是 JPEG 或 PNG"),
+        (vec!["不是"], "不是标准的 base64"),
+        (vec![&*png; 9], "一次最多发 8 张图片，这里有 9 张"),
+    ] {
+        let e = all(&v).unwrap_err();
+        assert!(e.contains(want), "{e}");
+    }
+    // 每张、合计多大
+    let mut big = unbase64(&png).unwrap();
+    let long = |n: usize| [&(n as u32).to_be_bytes()[..], b"abCd", &vec![0; n + 4]].concat();
+    big.splice(33..33, long(900_000));
+    let big = base64(&big);
+    assert!(all(&[&*big; 3]).is_ok());
+    let e = all(&[&*big; 4]).unwrap_err();
+    assert!(e.contains("一共超过 2.8 MB"), "{e}");
+    let mut huge = unbase64(&png).unwrap();
+    huge.splice(33..33, long(1_000_000));
+    let e = all(&[&base64(&huge)]).unwrap_err();
+    assert!(e.contains("超过 1 MB"), "{e}");
+}

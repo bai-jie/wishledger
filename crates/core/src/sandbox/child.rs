@@ -1,4 +1,4 @@
-//! 帮手进程里的一半：先放弃一切系统权限，再运行应用的代码（engine.rs）、去掉类型或检查类型。
+//! 帮手进程里的一半：先放弃一切系统权限，再运行应用的代码（engine.rs）、去掉类型、检查类型或解图片。
 //! 唯一的对外通道是 0 号 fd 上的 socket。
 
 use std::{
@@ -107,6 +107,10 @@ fn perform(job: Job, channel: &Arc<Mutex<Channel>>) -> Result<(), Stopped> {
         Work::CheckTypes(c) => {
             lock_down(&job).map_err(failed)?;
             crate::checker::run(c).map_err(theirs)?
+        }
+        Work::ShrinkPicture(p) => {
+            lock_down(&job).map_err(failed)?;
+            crate::picture::run(p).map_err(theirs)?
         }
     };
     if text.len() > limit {

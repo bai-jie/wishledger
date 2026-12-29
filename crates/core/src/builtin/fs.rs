@@ -353,7 +353,7 @@ impl FsActor {
         }
         const KEY: &str = "看名称像私钥或密码库";
         match (capability, paths.as_slice()) {
-            ("fs.read" | "fs.read_raw", [p]) if is_key_file(p) => Err(deny(KEY)),
+            ("fs.read" | "fs.read_raw" | "fs.read_image", [p]) if is_key_file(p) => Err(deny(KEY)),
             // 真是文件夹的可以列；是文件和不存在的，报同样的错
             ("fs.list", [p]) if is_key_file(p) && !p.is_dir() => Err(deny(KEY)),
             // 可以整理它们，但不能改了名再读
@@ -767,7 +767,7 @@ impl BuiltinActor for FsActor {
     fn preview(&self, cx: &Cx, capability: &str, args: &Value) -> Preview {
         let bad = |e| Preview::failed(capability, e);
         let p = match capability {
-            "fs.read" | "fs.read_raw" | "fs.write" | "fs.edit" => {
+            "fs.read" | "fs.read_raw" | "fs.read_image" | "fs.write" | "fs.edit" => {
                 self.preview_file(cx, capability, args)
             }
             c if SAVES.contains(&c) => self.preview_save(cx, capability, args),
@@ -806,6 +806,7 @@ impl BuiltinActor for FsActor {
         self.check_access()?;
         match capability {
             "fs.read_raw" => self.read_raw(cx, approved.data.as_str().unwrap_or_default()),
+            "fs.read_image" => self.read_image(cx, approved.data.as_str().unwrap_or_default()),
             "fs.read" | "fs.write" | "fs.edit" => self.execute_file(cx, capability, args, approved),
             c if SAVES.contains(&c) => self.execute_save(cx, capability, args, approved),
             "fs.list" => self

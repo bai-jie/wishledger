@@ -18,9 +18,11 @@ use super::{
 };
 use crate::{
     capability::{
-        FsEditArgs, FsReadArgs, FsReadRawReply, FsReadReply, FsRestoreReply, FsWriteArgs,
-        FsWriteReply, TextEncoding, file_content, parse, to_value,
+        FsEditArgs, FsReadArgs, FsReadImageReply, FsReadRawReply, FsReadReply, FsRestoreReply,
+        FsWriteArgs, FsWriteReply, TextEncoding, file_content, parse, to_value,
     },
+    contract_value::unbase64,
+    picture,
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
 
@@ -98,6 +100,7 @@ impl FsActor {
         let verb = match capability {
             "fs.read" => "读取",
             "fs.read_raw" => "原样读取",
+            "fs.read_image" => "看图片",
             "fs.write" => "写入",
             _ => "修改",
         };
@@ -294,7 +297,7 @@ impl FsActor {
         Ok(())
     }
 
-    /// 整个文件的大小、校验和、内容。`fs.read` 和 `fs.read_raw` 都只从这里读。
+    /// 整个文件的大小、校验和、内容。`fs.read`、`fs.read_raw`、`fs.read_image` 都只从这里读。
     fn whole(
         &self,
         cx: &Cx,
@@ -364,7 +367,11 @@ impl FsActor {
             if cx.file_bytes.fetch_add(new, Ordering::Relaxed) + new > cx.core.limits().file_bytes {
                 return Err(too_much(cx));
             }
-            let _ = cx.read.set(FileRead { size, sha256: sum });
+            let _ = cx.read.set(FileRead {
+                size,
+                sha256: sum,
+                shrunk: None,
+            });
         }
         Ok(to_value(&FsReadReply {
             content,
@@ -383,10 +390,44 @@ impl FsActor {
         if cx.file_bytes.fetch_add(size, Ordering::Relaxed) + size > cx.core.limits().file_bytes {
             return Err(too_much(cx));
         }
-        let _ = cx.read.set(FileRead { size, sha256: sum });
+        let _ = cx.read.set(FileRead {
+            size,
+            sha256: sum,
+            shrunk: None,
+        });
         Ok(to_value(&FsReadRawReply {
             data: base64(&raw),
             size,
+        }))
+    }
+
+    /// 只给应用用。合计按应用拿到的算，不按原文件：手机照片一张就有几 MB。
+    pub(super) fn read_image(&self, cx: &Cx, real: &str) -> RequestResult {
+        let limits = cx.core.limits();
+        if cx.file_bytes.load(Ordering::Relaxed) > limits.file_bytes {
+            return Err(too_much(cx));
+        }
+        let _turn = picture::turn(cx.cancelled)?;
+        let (size, sum, raw) = self.whole(cx, real, picture::MAX_FILE, "图片超过 20 MB")?;
+        let raw = bytes(&raw).ok_or(RequestError::failed("读到的内容不完整"))?;
+        let helper = cx.core.options.helper.as_ref();
+        let r = picture::shrink(helper, &raw, limits.picture_bytes, cx.cancelled)?;
+        let small = unbase64(&r.data).ok_or(RequestError::failed("读到的内容不完整"))?;
+        let new = small.len() as u64;
+        if cx.file_bytes.fetch_add(new, Ordering::Relaxed) + new > limits.file_bytes {
+            return Err(too_much(cx));
+        }
+        let _ = cx.read.set(FileRead {
+            size,
+            sha256: sum,
+            shrunk: Some(sha256(&small)),
+        });
+        Ok(to_value(&FsReadImageReply {
+            data: r.data,
+            width: r.width,
+            height: r.height,
+            original_width: r.original_width,
+            original_height: r.original_height,
         }))
     }
 

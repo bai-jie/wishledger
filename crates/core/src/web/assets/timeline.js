@@ -267,7 +267,7 @@ function operation(o, e, undo, erase) {
     h("dl", { class: "facts" },
       !fine && why, r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
       r.stopped && fact("被中止", u(r.stopped)),
-      ["fs.read", "fs.read_raw"].includes(o.capability) && read(r)),
+      ["fs.read", "fs.read_raw", "fs.read_image"].includes(o.capability) && read(r)),
     question(o),
     o.capability === "llm.ask" && o.status !== "in_progress" && trying(o),
     changes(r),
@@ -292,8 +292,8 @@ const PARTS = {
 };
 const parts = (names) => u(names.map((n) => PARTS[n] ?? (n === "args.content" ? "发出去的内容" : n)).join("、"));
 
-/** 读到的文件：内容不记，只有大小和校验和，文本还有编码。 */
-const read = (r) => [r.encoding && fact("编码", encoding(r.encoding)), (r.content ?? r.data) && fact("内容", u(r.content ?? r.data))];
+/** 读到的文件：内容不记，只有大小和校验和，文本还有编码，图片还有宽高。 */
+const read = (r) => [r.original_width && fact("图片", `${r.original_width}×${r.original_height}，应用看到的是 ${r.width}×${r.height}`), r.encoding && fact("编码", encoding(r.encoding)), (r.content ?? r.data) && fact("内容", u(r.content ?? r.data))];
 
 /** 用的模型、词元数和花费。 */
 function used(o) {
@@ -308,7 +308,10 @@ function question(o) {
   const text = (name, value, open) => typeof value === "string" && value
     && h("details", { open }, h("summary", {}, name), block(value, { max: 200 }));
   const answer = o.reply?.text ?? (o.reply?.json ? JSON.stringify(o.reply.json, null, 2) : "");
+  const images = Array.isArray(o.args?.images) ? o.args.images : [];
   return h("div", {}, h("dl", { class: "facts" }, used(o)),
+    images.length > 0 && h("details", {}, h("summary", {}, `发给模型的图片：${images.length} 张`),
+      h("p", { class: "hint" }, "历史里不存图片，只记大小和校验和，看得出是不是同一张。"), ul(images.map((x) => u(String(x))), "plain")),
     o.input_recorded
       ? [text("发给模型的要求", o.args?.instructions, false), text("发给模型的内容", o.args?.content, answer.length < 1000)]
       : o.input_recorded === false && h("p", { class: "hint" }, "没有记录发给模型的内容。", !o.uninstalled && ["要看的话，在",

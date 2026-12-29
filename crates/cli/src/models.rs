@@ -533,6 +533,11 @@ pub fn listed(m: &ListedModel) -> String {
     if let Some(e) = m.efforts.as_ref().filter(|e| !e.is_empty()) {
         let _ = write!(out, "；思考强度 {}", esc(&e.join("、")));
     }
+    match m.images {
+        Some(true) => out += "；能看图片",
+        Some(false) => out += "；看不了图片",
+        None => {}
+    }
     for h in &m.hints {
         let what = match h.kind {
             HintKind::Works => "我们试过，能写应用",

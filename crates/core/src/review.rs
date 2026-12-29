@@ -381,7 +381,12 @@ fn leaves_files(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
     }
     let to = folders(
         b,
-        &[capability::FILE_CONTENT, capability::RAW_CONTENT, "fs.list"],
+        &[
+            capability::FILE_CONTENT,
+            capability::RAW_CONTENT,
+            capability::IMAGE_CONTENT,
+            "fs.list",
+        ],
         home,
     );
     (from.iter()).any(|x| to.iter().any(|y| x.starts_with(y) || y.starts_with(x)))
