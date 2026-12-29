@@ -177,6 +177,27 @@ declare function notify(args: {
   delivered: boolean;
 }>;
 
+declare namespace remind {
+  /** 定好时刻，到时给你发通知，那时应用不用运行。权限：开 / 关。 */
+  function set(args: {
+    /** 编号，由应用起，如 `todo/12`；同一个编号再定一次就是改 */
+    id: string;
+    /** 当地时间，如 `2026-01-15 08:30`，要到秒就写 `2026-01-15 08:30:15`；必须在现在以后 */
+    at: string;
+    /** 以后每天这个时刻都提醒；`at` 是第一次，已经过了就从下一个这个时刻开始 */
+    daily?: boolean;
+    /** 标题 */
+    title: string;
+    /** 正文 */
+    body?: string;
+  }, options?: RequestOptions): Promise<{}>;
+  /** 取消自己定好的提醒。权限：开 / 关。 */
+  function cancel(args: {
+    /** 定的时候用的编号；没有这个提醒也算成功 */
+    id: string;
+  }, options?: RequestOptions): Promise<{}>;
+}
+
 declare namespace event {
   /** 发出事件，启动订阅了它的应用。权限：事件类型。 */
   function emit(args: {
@@ -346,6 +367,8 @@ type Message = {
 type Context = {
   /** 设置的当前值 */
   settings: Record<string, string>;
+  /** 下一次定时运行的当地时间，如 `2026-01-15 21:00`；没有定时就没有。例子里也没有 */
+  next_run?: string | null;
 };
 
 /** 用户填的内容不对时在 act 里抛出，如 throw new InputError("金额要大于 0")：只提示用户，填的内容还在，不算运行失败。先检查，再开始做：已经做了的不会退回 */

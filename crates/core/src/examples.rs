@@ -264,7 +264,10 @@ fn run_example(
         helper,
         code,
         Export::Default,
-        vec![message, to_value(&Context { settings })],
+        vec![message, to_value(&Context {
+                settings,
+                next_run: None,
+            })],
         &mock,
         &Budget::new(time),
         limits,

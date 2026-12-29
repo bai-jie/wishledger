@@ -85,6 +85,9 @@ pub enum RunStatus {
 pub struct Context {
     /// 设置的当前值
     pub settings: std::collections::BTreeMap<String, String>,
+    /// 下一次定时运行的当地时间，如 `2026-01-15 21:00`；没有定时就没有。例子里也没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_run: Option<String>,
 }
 
 pub struct RunStart {
@@ -213,6 +216,7 @@ impl Core {
         });
         let context = to_value(&Context {
             settings: r.app.config.settings.clone(),
+            next_run: self.next_run_shown(&r.app)?,
         });
         let (export, input) = match export {
             Some(a) => (Export::Act, a),

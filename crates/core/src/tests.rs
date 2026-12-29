@@ -63,6 +63,7 @@ mod pdf;
 mod pictures;
 
 mod providers;
+mod remind;
 /// 密钥库和带密钥的请求。
 mod secrets;
 /// 边出边收模型的回答，和进度。

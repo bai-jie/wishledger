@@ -17,6 +17,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::{
+    builtin::remind::forget_reminders,
     approver::{Rule, list_rules, rules_in},
     broker::PlanItem,
     command::{CommandError, CommandErrorCode, CommandResult, Plan},
@@ -259,6 +260,7 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
         "versions",
         "used_versions",
         "timers",
+        "reminders",
         "placed_files",
         "app_data",
         "glances",
@@ -724,6 +726,7 @@ impl Core {
                 }
             } else {
                 tx.execute(&format!("DELETE FROM {table} WHERE app = ?1"), [app])?;
+                forget_reminders(tx, app)?;
             }
             glance::forget(tx, Some(app))?;
             // 按旧的数据预演出来的，要重新预演

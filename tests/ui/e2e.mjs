@@ -484,8 +484,11 @@ async function flow() {
   await click("同意这些权限");
   await see("设置改了还没保存");
   assert.equal(await page.$eval("input[name=url]", (e) => e.checkVisibility() && e.value), "https://example.com/new");
+  // 后台存好时页面还没重画：等到换上新的再点，不然点到的是按旧设置画的
+  await page.$eval("input[name=url]", (e) => { e.dataset.before = "yes"; });
   await click("保存设置");
   await until("存好了", async () => JSON.parse(await cli("--json", "settings", "page-watch")).data.find((s) => s.key === "url").value === "https://example.com/new");
+  await until("存完重画了", () => page.$("input[name=url]:not([data-before])"));
   await click("同意这些权限");
   await see("开始预演");
   await click("放弃这个版本");

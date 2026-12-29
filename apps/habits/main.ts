@@ -1,4 +1,4 @@
-// 习惯：habit/编号；打卡：done/日期/编号，有就是做到了。
+// 习惯：habit/编号；打卡：done/日期/编号，有就是做到了；remind：每天几点提醒，今天都做到了就从明天起。
 type Habit = { name: string; kind: string };
 const KINDS: { [name: string]: { icon: Icon; color: Color } } = {
   运动: { icon: "sport", color: "purple" },
@@ -43,6 +43,32 @@ async function list(prefix: string) {
   return all;
 }
 
+type Clock = { time: string; skip?: string };
+
+/** 定好的提醒跟上现在的情况：今天都做到了，今天就不提醒。`time` 是新选的，空的是不再提醒。返回定没定上。 */
+async function aim(chosen?: string): Promise<boolean> {
+  const old = (await state.get({ key: "remind" })).value as Clock | null;
+  const at = chosen ?? old?.time;
+  if (!at) {
+    if (!old) return true;
+    await state.set({ key: "remind", value: null });
+    return remind.cancel({ id: "daily" }).then(() => true, () => false);
+  }
+  const today = (await time.now()).iso.slice(0, 10);
+  const habits = await list("habit/");
+  const did = new Set((await list(`done/${today}/`)).map((i) => i.key.slice(`done/${today}/`.length)));
+  const all = habits.length > 0 && habits.every((h) => did.has(h.key.slice("habit/".length)));
+  if (chosen === undefined && all === (old?.skip === today)) return true;
+  try {
+    // 今天的过了，系统会从明天起
+    await remind.set({ id: "daily", at: `${all ? back(today, -1) : today} ${at}`, daily: true, title: "今天的习惯还没做完", body: "打开看看还差哪几件" });
+  } catch {
+    return false;
+  }
+  await state.set({ key: "remind", value: { time: at, ...(all ? { skip: today } : {}) } });
+  return true;
+}
+
 export async function view(): Promise<View> {
   const today = (await time.now()).iso.slice(0, 10);
   const habits = (await list("habit/")).map((i) => ({ id: i.key.slice("habit/".length), ...(i.value as Habit) }));
@@ -70,6 +96,7 @@ export async function view(): Promise<View> {
     if (now === 0) return most > 0 ? `最长连续 ${most} 天，从今天重新开始` : "还没开始连续";
     return most > now ? `连续 ${now} 天，最长 ${most} 天` : `连续 ${now} 天${now > 2 ? "，最长的一次" : ""}`;
   };
+  const clock = ((await state.get({ key: "remind" })).value as Clock | null)?.time;
   const month = today.slice(0, 7);
   const check = (id: string, name: string, date: string): View => ({
     type: "checkbox",
@@ -157,12 +184,35 @@ export async function view(): Promise<View> {
           ],
         })),
       },
+      {
+        type: "card",
+        title: clock ? `每天 ${clock} 提醒` : "每天提醒我",
+        collapsed: true,
+        children: [
+          {
+            type: "form",
+            submit: "保存",
+            action: { name: "remind" },
+            fields: [{ name: "time", label: "几点", kind: "time", value: clock, hint: "都做到了的那天不提醒；不填就不提醒" }],
+          },
+        ],
+      },
       add,
     ],
   };
 }
 
 export async function act(a: UiAction): Promise<string> {
+  if (a.name === "remind") {
+    if (!(await aim(a.values.time ?? ""))) throw new InputError("没有定上提醒，看看它的权限是不是关了");
+    return a.values.time ? `每天 ${a.values.time} 提醒你` : "不再提醒了";
+  }
+  const said = await change(a);
+  await aim();
+  return said;
+}
+
+async function change(a: UiAction): Promise<string> {
   if (a.name === "add" || a.name === "edit") {
     const name = a.values.name.trim();
     if (!name || name.length > 40) throw new InputError("写 1 到 40 个字");

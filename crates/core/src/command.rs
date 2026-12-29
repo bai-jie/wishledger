@@ -752,6 +752,16 @@ pub enum AppStatus {
     NotEnabledYet,
 }
 
+/// 应用定好、还没到时刻的提醒。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Reminders {
+    pub count: u32,
+    /// 最近的一个是什么时候（毫秒时间戳）
+    pub next: i64,
+    /// 最近的一个的标题，应用写的
+    pub title: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AppInfo {
     pub app: String,
@@ -776,6 +786,9 @@ pub struct AppInfo {
     pub glance_stale: bool,
     /// 下一次定时（毫秒时间戳）；没有启用或没有定时则为空
     pub next_run: Option<i64>,
+    /// 它定好的提醒
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminders: Option<Reminders>,
     /// 要看有没有新文件，但看不了文件夹的原因
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watch_problem: Option<String>,

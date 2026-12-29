@@ -334,7 +334,10 @@ impl Walker<'_> {
             }
         }
         settings.extend(e.map(|e| e.settings.clone()).unwrap_or_default());
-        Context { settings }
+        Context {
+            settings,
+            next_run: None,
+        }
     }
 
     /// 刚装好、什么数据都没有时，界面要画得出来。没有问题时返回空。

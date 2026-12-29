@@ -231,6 +231,10 @@ impl Core {
         };
         let context = Context {
             settings: loaded.config.settings.clone(),
+            next_run: match preview {
+                true => None,
+                false => self.next_run_shown(&loaded)?,
+            },
         };
         let drawn = draw(
             self.options.helper.as_ref(),
