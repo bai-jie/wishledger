@@ -570,13 +570,13 @@ fn unanswered(x: &Unanswered) -> String {
             Some(why) => write!(out, "\n        不能直接批准：{}", esc(why)),
             None => write!(
                 out,
-                "\n        批准，并重新运行一次（只对完全相同的请求算一次）：wishledger rerun {} {} --approve",
+                "\n        批准，并重新运行一次（只对完全相同的请求算一次）：\n          wishledger rerun {} {} --approve",
                 p.id, p.digest
             ),
         };
         let _ = write!(
             out,
-            "\n        重新运行，到时再问你：wishledger rerun {} {}",
+            "\n        重新运行，到时再问你：\n          wishledger rerun {} {}",
             p.id, p.digest
         );
     }
