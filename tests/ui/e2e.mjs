@@ -1355,11 +1355,7 @@ async function resources() {
   await click("启用");
   await see("应用已启用");
   await go("#/timeline?app=asker");
-  await until("展开", async () => {
-    const e = await page.$(".entry-head[aria-expanded=false]");
-    await e?.click();
-    return e;
-  });
+  await click("预演：", ".timeline", false);
   await see("约 0.015 美元（估算）");
   await see("约 0.012 美元");
   const all = await cli("export", "--contents");
