@@ -217,9 +217,12 @@ async function start() {
     if (ready) share.take(file);
     else early = file;
   };
-  // 桌面版的外壳给的：{name, text} 或 {name, error}
-  window.addEventListener("wishledger-file", ({ detail: { name, text, error } }) =>
-    got(error === undefined ? { name, file: new Blob([text]) } : { name, error }));
+  // 桌面版的外壳给的：{name, text} 或 {name, error}。用 `preventDefault` 告诉它接到了，没接到的它会再给
+  window.addEventListener("wishledger-file", (e) => {
+    e.preventDefault();
+    const { name, text, error } = e.detail;
+    got(error === undefined ? { name, file: new Blob([text]) } : { name, error });
+  });
   const ask = async () => {
     const file = await phone.received().catch((e) => void (e.code || console.error(e)));
     if (file) got(file);

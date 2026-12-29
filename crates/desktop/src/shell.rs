@@ -46,6 +46,10 @@ pub enum Event {
     File(PathBuf),
     /// 它读好了
     Read(Got),
+    /// 网页没有接到
+    Missed,
+    /// 再给一次
+    Give,
     /// 用户打开或关掉登录后自动启动
     Autostart(bool),
 }
@@ -273,6 +277,16 @@ impl Shell {
                 self.received.add(got);
                 self.give();
             }
+            Event::Missed => {
+                if self.received.missed() {
+                    let tell = self.tell.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(received::RETRY);
+                        tell(Event::Give);
+                    });
+                }
+            }
+            Event::Give => self.give(),
             Event::Saved(path) => {
                 let (title, body) = match path {
                     Some(p) => ("已保存", p.display().to_string()),
@@ -448,7 +462,12 @@ impl Shell {
         if let Some(w) = self.window()
             && let Some(g) = self.received.take()
         {
-            let _ = w.eval(g.script());
+            let tell = self.tell.clone();
+            let _ = w.eval_with_callback(g.script(), move |took| {
+                if took != "true" {
+                    tell(Event::Missed);
+                }
+            });
         }
     }
 

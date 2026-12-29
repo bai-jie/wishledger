@@ -16,6 +16,10 @@ const MAX_FILE: u64 = 30 << 20;
 /// 给了网页之后多久登录失效，就当它没有看到，登录后再给一次。
 const AGAIN: Duration = Duration::from_secs(30);
 
+/// 网页刚加载完时可能还没开始听，没接到的过一会儿再给，最多这么多次。
+const TRIES: u32 = 20;
+pub const RETRY: Duration = Duration::from_millis(500);
+
 /// 给网页的，见 `main.js` 的 `wishledger-file`。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Got {
@@ -67,11 +71,11 @@ fn text(path: &Path) -> Result<String, String> {
 }
 
 impl Got {
-    /// 在网页里运行的一句。内容写成 JSON，只会是一段文字。
+    /// 在网页里运行的一句，结果是网页接到了没有。内容写成 JSON，只会是一段文字。
     pub fn script(&self) -> String {
         let detail = serde_json::to_string(self).expect("是文字");
         format!(
-            "window.dispatchEvent(new CustomEvent(\"wishledger-file\", {{ detail: {detail} }}))"
+            "!window.dispatchEvent(new CustomEvent(\"wishledger-file\", {{ cancelable: true, detail: {detail} }}))"
         )
     }
 }
@@ -81,11 +85,13 @@ impl Got {
 pub struct Received {
     waiting: Option<Got>,
     given: Option<(Got, Instant)>,
+    missed: u32,
 }
 
 impl Received {
     pub fn add(&mut self, g: Got) {
         self.waiting = Some(g);
+        self.missed = 0;
     }
 
     /// 网页能收了：拿走要给的。
@@ -102,6 +108,13 @@ impl Received {
         {
             self.waiting.get_or_insert(g);
         }
+    }
+
+    /// 网页没有接到。返回要不要过一会儿再给。
+    pub fn missed(&mut self) -> bool {
+        self.missed += 1;
+        self.lost();
+        self.missed < TRIES
     }
 }
 
@@ -174,5 +187,23 @@ mod tests {
         r.add(g("c"));
         r.lost();
         assert_eq!(r.take(), Some(g("c")));
+    }
+
+    #[test]
+    fn is_given_again_until_the_page_listens() {
+        let g = |n: &str| Got {
+            name: n.into(),
+            content: Content::Error(String::new()),
+        };
+        let mut r = Received::default();
+        r.add(g("a"));
+        for n in 1..=TRIES {
+            assert_eq!(r.take(), Some(g("a")));
+            assert_eq!(r.missed(), n < TRIES);
+        }
+        // 新打开的重新数
+        r.add(g("b"));
+        assert_eq!(r.take(), Some(g("b")));
+        assert!(r.missed());
     }
 }
