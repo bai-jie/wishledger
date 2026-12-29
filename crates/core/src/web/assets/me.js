@@ -7,11 +7,12 @@ import { look } from "/look.js";
 import { words } from "/looks.js";
 import { lacking } from "/phone.js";
 import { costsOf } from "/resources.js";
+import { taken } from "/place.js";
 import { total } from "/words.js";
 
 export async function show(root, { shared }) {
   async function draw() {
-    const [models, secrets, rules, storage] = await Promise.all([run("models"), run("secrets"), run("rules"), run("storage")]);
+    const [models, secrets, rules, storage, place] = await Promise.all([run("models"), run("secrets"), run("rules"), run("storage"), run("data_place")]);
     const n = shared.approvals.length;
     const off = onPhone() ? await lacking() : 0;
     const main = models.uses.find((x) => x.key === "default")?.config;
@@ -32,7 +33,8 @@ export async function show(root, { shared }) {
         row("key", "密钥", "#/resources", lost > 0 ? `${lost} 个用不了` : `${secrets.length} 个`, lost > 0 && "warn")),
       group(
         row("look", "外观", "#/look", words.mode.find(([v]) => v === look().mode)[1]),
-        row("history", "记录", "#/settings", storage.days ? `内容留 ${storage.days} 天` : "内容一直留着")),
+        row("history", "记录", "#/settings", storage.days ? `内容留 ${storage.days} 天` : "内容一直留着"),
+        row("folder", onPhone() ? "占用空间" : "数据在哪", "#/place", taken(place))),
       onPhone() && group(row("bell", "在手机上：权限、保持运行", "#/phone", off > 0 ? `${off} 样没打开` : "", off > 0 && "warn")),
       group(row("help", "帮助", "#/help", "")));
   }

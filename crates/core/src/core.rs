@@ -209,6 +209,8 @@ pub struct SystemOptions {
     pub config_dir: Option<PathBuf>,
     /// 主密钥存在哪个钥匙串里。默认没有；程序自己的 main 用 `keyring::system()`
     pub keyring: Arc<dyn Keyring>,
+    /// 是平常用的那个数据目录，不是另外指定的
+    pub usual: bool,
     /// 第一次存密钥时就试着用钥匙串。用户随时可以换
     pub keyring_first: bool,
     /// 等钥匙串多久
@@ -233,6 +235,7 @@ impl SystemOptions {
             contracts: Catalog::bundled().clone(),
             config_dir: crate::autostart::config_dir().ok(),
             keyring: Arc::new(NoKeyring),
+            usual: false,
             keyring_first: false,
             keyring_wait: keyring::WAIT,
         }

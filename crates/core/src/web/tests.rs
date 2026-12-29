@@ -125,6 +125,7 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/words.js",
         "/home.js",
         "/me.js",
+        "/place.js",
         "/look.js",
         "/looks.css",
         "/looks.js",

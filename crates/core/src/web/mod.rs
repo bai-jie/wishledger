@@ -136,6 +136,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/dom.js" => js(file!("dom.js")),
         "/home.js" => js(file!("home.js")),
         "/me.js" => js(file!("me.js")),
+        "/place.js" => js(file!("place.js")),
         "/look.js" => js(file!("look.js")),
         "/looks.css" => css(file!("looks.css")),
         "/looks.js" => js(file!("looks.js")),
@@ -290,6 +291,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Home {}
         | Opened { .. }
         | Storage {}
+        | DataPlace {}
         | SetContentRetention { .. }
         | SetRecordInput { .. }
         | WishCalls { .. }

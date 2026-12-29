@@ -6162,6 +6162,20 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "data_place"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "数据存在哪、占多大，和不在那里的还有什么"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "set_content_retention"
           },
           "days": {
@@ -25935,6 +25949,130 @@
               "bytes",
               "file_bytes",
               "purged"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "data_place"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "dir": {
+                "description": "数据目录的完整路径",
+                "type": "string"
+              },
+              "ledger": {
+                "description": "账本，连同还没并进去的部分，多少字节",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "contents": {
+                "description": "账本里网页正文、命令输出、文件旧内容等大块内容有多少",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "secrets": {
+                "description": "密钥文件",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "other": {
+                "description": "其余的，主要是命令行 agent 还没处理完的改动",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "partial": {
+                "description": "文件太多，没有数完：实际更大",
+                "type": "boolean"
+              },
+              "elsewhere": {
+                "description": "不在数据目录里、卸载后也会留下的",
+                "type": "array",
+                "items": {
+                  "description": "只列真的有的。",
+                  "oneOf": [
+                    {
+                      "description": "钥匙串里的主密钥，写的是它的名字。照密钥文件里记的说，没有去钥匙串里看",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "master_key"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "name"
+                      ]
+                    },
+                    {
+                      "description": "登录后自动启动的设置",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "autostart"
+                        },
+                        "file": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "file"
+                      ]
+                    },
+                    {
+                      "description": "Mac 桌面版用来保证只开一个的文件夹",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "desktop"
+                        },
+                        "dir": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "dir"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "mac": {
+                "description": "在 Mac 上：说法和 Linux 不同",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "dir",
+              "ledger",
+              "contents",
+              "secrets",
+              "other",
+              "partial",
+              "elsewhere",
+              "mac"
             ]
           }
         },

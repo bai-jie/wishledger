@@ -3,6 +3,17 @@
   "states": [
     { "id": "me", "title": "平常", "page": "#/me", "answers": { "rules": [{ "id": 3, "outcome": "deny", "capability": "net.get" }], "approvals": [{ "$like": "approval" }, { "$like": "approval.move" }] } },
     { "id": "me-first", "title": "还没有模型", "page": "#/me", "answers": { "models": { "services": [], "configs": [], "uses": [] }, "secrets": [] } },
+    { "id": "place", "title": "数据在哪", "page": "#/place" },
+    { "id": "place-desktop", "title": "数据在哪：在桌面版里，别处也有", "page": "#/place", "answers": { "desktop_window": null,
+      "data_place": { "dir": "/home/小明/.local/share/wishledger", "ledger": 734003200, "contents": 703004321, "secrets": 1824, "other": 48201932, "partial": true, "elsewhere": [
+        { "kind": "master_key", "name": "9f3c21d07ab4e856" },
+        { "kind": "autostart", "file": "/home/小明/.config/autostart/wishledger-desktop.desktop" },
+        { "kind": "autostart", "file": "/home/小明/.config/systemd/user/wishledger.service" }], "mac": false } } },
+    { "id": "place-mac", "title": "数据在哪：Mac", "page": "#/place", "answers": { "desktop_window": null,
+      "data_place": { "dir": "/Users/xiaoming/Library/Application Support/wishledger", "ledger": 12599296, "contents": 7654321, "secrets": 412, "other": 0, "partial": false, "elsewhere": [
+        { "kind": "master_key", "name": "9f3c21d07ab4e856" },
+        { "kind": "autostart", "file": "/Users/xiaoming/Library/LaunchAgents/io.github.wishledger.wishledger.plist" },
+        { "kind": "desktop", "dir": "/Users/xiaoming/Library/Application Support/wishledger-desktop" }], "mac": true } } },
     { "id": "help", "title": "帮助", "page": "#/help", "steps": [{ "click": "应用会不会乱动我的东西？" }] }
   ]
 }

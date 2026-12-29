@@ -710,6 +710,7 @@ impl System {
             Command::Home {} => Response::Home(c.home_page()?),
             Command::Opened { app } => Response::Home(c.note_opened(&app)?),
             Command::Storage {} => Response::Storage(c.storage()?),
+            Command::DataPlace {} => Response::DataPlace(c.data_place()?),
             Command::SetContentRetention { days, max_mb } => {
                 Response::Storage(c.set_retention(days, max_mb)?)
             }
