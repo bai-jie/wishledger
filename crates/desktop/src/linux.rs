@@ -3,6 +3,8 @@
 use std::{
     cell::Cell,
     collections::HashMap,
+    ffi::OsString,
+    os::unix::ffi::{OsStrExt, OsStringExt},
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -21,7 +23,7 @@ use zbus::{Connection, Proxy, Variant, connection::Builder};
 use crate::{
     autostart::Autostart,
     notices::{Do, Key, markup},
-    once,
+    once::{self, Ask},
     shell::{Event, Tell},
 };
 
@@ -53,7 +55,8 @@ struct Service {
 #[zbus::interface(name = "io.github.wishledger.wishledger.Desktop")]
 impl Service {
     /// 把窗口带到前面。`token` 是桌面给启动者的，凭它才能到前面。
-    fn open(&self, token: String) -> zbus::fdo::Result<()> {
+    /// `file`：要打开的文件，绝对路径；没有就是空的。
+    fn open(&self, token: String, file: Vec<u8>) -> zbus::fdo::Result<()> {
         if self.quitting.load(Ordering::Relaxed) {
             return Err(zbus::fdo::Error::Failed("正在退出".into()));
         }
@@ -61,6 +64,9 @@ impl Service {
             page: None,
             token: (!token.is_empty()).then_some(token),
         });
+        if !file.is_empty() {
+            (self.tell)(Event::File(OsString::from_vec(file).into()));
+        }
         Ok(())
     }
     /// 登录后自动启动的来问：在退出的话，要等它退完自己开一个。
@@ -81,12 +87,12 @@ pub enum Instance {
 /// 已经开着的那个退出时，最多等它多久：比 `shell.rs` 的 `QUIT` 长。
 const WAIT: Duration = Duration::from_secs(40);
 
-/// `which`：是哪个数据目录。`hidden`：已经开着时不用把它带到前面。
+/// `which`：是哪个数据目录。`want`：已经开着时，要它做什么。
 pub fn instance(
     which: &str,
     tell: Tell,
     quitting: Arc<AtomicBool>,
-    hidden: bool,
+    want: &Ask,
 ) -> Result<Instance, String> {
     let name = bus_name(which);
     let token = std::env::var("XDG_ACTIVATION_TOKEN")
@@ -125,8 +131,9 @@ pub fn instance(
                 "io.github.wishledger.wishledger.Desktop",
             )
             .await?;
-            if !hidden {
-                return p.call::<_, _, ()>("Open", &(&token,)).await;
+            if let Ask::Show(file) = want {
+                let file = file.as_ref().map_or(&[][..], |f| f.as_os_str().as_bytes());
+                return p.call::<_, _, ()>("Open", &(&token, file)).await;
             }
             match p.call("Quitting", &()).await? {
                 false => Ok(()),
@@ -616,9 +623,9 @@ mod tests {
         let tell: Tell = Arc::new(move |e| {
             let _ = lock(&send).send(e);
         });
-        let open = |tell: Tell| instance(&which, tell, Arc::default(), false);
+        let open = |tell: Tell| instance(&which, tell, Arc::default(), &Ask::Show(None));
         let quitting = Arc::new(AtomicBool::new(false));
-        let first = instance(&which, tell.clone(), quitting.clone(), false).unwrap();
+        let first = instance(&which, tell.clone(), quitting.clone(), &Ask::Show(None)).unwrap();
         assert!(matches!(first, Instance::First(_)));
         for _ in 0..2 {
             let again = open(Arc::new(|_| panic!())).unwrap();
@@ -626,15 +633,23 @@ mod tests {
             let e = events.recv_timeout(Duration::from_secs(5)).unwrap();
             assert!(matches!(e, Event::Open { page: None, .. }));
         }
+        // 带着文件的
+        let file = PathBuf::from("/下载/甲.wishledger");
+        let want = Ask::Show(Some(file.clone()));
+        let again = instance(&which, tell.clone(), Arc::default(), &want);
+        assert!(matches!(again, Ok(Instance::Already)));
+        let next = || events.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(next(), Event::Open { .. }));
+        assert!(matches!(next(), Event::File(f) if f == file));
         // 登录时自动启动的，不打扰已经开着的
-        let again = instance(&which, tell.clone(), Arc::default(), true);
+        let again = instance(&which, tell.clone(), Arc::default(), &Ask::Nothing);
         assert!(matches!(again, Ok(Instance::Already)));
         assert!(events.try_recv().is_err());
         // 正在退出时不答应，等它退完自己开
         quitting.store(true, Ordering::Relaxed);
         std::thread::scope(|s| {
             // 自动启动的也一样
-            let next = s.spawn(|| instance(&which, tell.clone(), Arc::default(), true));
+            let next = s.spawn(|| instance(&which, tell.clone(), Arc::default(), &Ask::Nothing));
             std::thread::sleep(Duration::from_millis(500));
             assert!(!next.is_finished());
             drop(first);

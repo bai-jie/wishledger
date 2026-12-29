@@ -148,3 +148,4 @@ jobs:
           result/bin/wishledger --version
           result/bin/wishledger-desktop --version
           test -f result/share/applications/wishledger-desktop.desktop
+          test -f result/share/mime/packages/wishledger-app.xml

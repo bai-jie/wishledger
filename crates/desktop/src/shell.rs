@@ -16,6 +16,7 @@ use crate::{
     autostart::{Autostart, Entry},
     notices::{Do, Key, Notices},
     pages::{self, LOST, NO_ADDRESS, Place, State},
+    received::{self, Got, Received},
     server::{self, Asks, Line, News, Next, Notice, Restarts, Said, Server},
     sys::{self, HAS_DOCK, ICON, LEAVE, PLACE, Shows},
 };
@@ -41,6 +42,10 @@ pub enum Event {
     Title(String),
     Loaded(Url),
     Saved(Option<PathBuf>),
+    /// 用户用 wishledger 打开了一个文件
+    File(PathBuf),
+    /// 它读好了
+    Read(Got),
     /// 用户打开或关掉登录后自动启动
     Autostart(bool),
 }
@@ -102,6 +107,9 @@ pub struct Shell {
     pub autostart: Option<Entry>,
     /// 启动时没有打开窗口，之后也还没有打开过
     pub hidden: bool,
+    /// 窗口里是界面，加载好了
+    pub ready: bool,
+    pub received: Received,
 }
 
 pub enum Status {
@@ -240,8 +248,11 @@ impl Shell {
                 // 常驻进程还在，登录却失效了：换一个新的网址，不用用户去终端
                 let again =
                     (self.logged_in_at).is_none_or(|t| t.elapsed() > Duration::from_secs(60));
-                if t.ends_with(LOGGED_OUT) && again {
-                    self.log_in();
+                if t.ends_with(LOGGED_OUT) {
+                    self.received.lost();
+                    if again {
+                        self.log_in();
+                    }
                 }
                 self.title = t;
             }
@@ -250,7 +261,17 @@ impl Shell {
                 if o.is_some_and(|o| u.origin().ascii_serialization() == o) {
                     let page = self.place.loaded();
                     self.go(page);
+                    self.ready = true;
+                    self.give();
                 }
+            }
+            Event::File(path) => {
+                let tell = self.tell.clone();
+                std::thread::spawn(move || tell(Event::Read(received::read(&path))));
+            }
+            Event::Read(got) => {
+                self.received.add(got);
+                self.give();
             }
             Event::Saved(path) => {
                 let (title, body) = match path {
@@ -285,6 +306,9 @@ impl Shell {
                     }
                     *self.shared.origin.lock().unwrap() = Some(origin);
                     let page = self.place.log_in();
+                    // 换了一页，原来的标题不算了
+                    self.title.clear();
+                    self.ready = false;
                     self.navigate(pages::with_page(url, &page));
                 }
                 None => self.on_no_address("它给的网址不对"),
@@ -385,6 +409,7 @@ impl Shell {
     /// 显示说明页，不再许去原来的来源。
     fn show_own(&mut self, s: &State) {
         self.title.clear();
+        self.ready = false;
         *self.shared.origin.lock().unwrap() = None;
         *self.shared.page.lock().unwrap() = pages::page(s);
         self.navigate(pages::OWN.parse().expect("固定的"));
@@ -412,6 +437,18 @@ impl Shell {
         let to = serde_json::to_string(&format!("#/{page}")).expect("是文字");
         if let Some(w) = self.window() {
             let _ = w.eval(format!("location.hash = {to}"));
+        }
+    }
+
+    /// 把打开的文件交给网页；它还没登录好就先留着。
+    fn give(&mut self) {
+        if !self.ready || self.title.ends_with(LOGGED_OUT) {
+            return;
+        }
+        if let Some(w) = self.window()
+            && let Some(g) = self.received.take()
+        {
+            let _ = w.eval(g.script());
         }
     }
 
