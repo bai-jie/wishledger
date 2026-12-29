@@ -471,6 +471,7 @@ async function basics() {
   await keyboard("启用");
   await see("启用中");
   // 停用不该被没保存的设置拦住，也不该把它冲掉
+  await click("改设置", undefined, false);
   await type("input[name=folder]", "~/Desktop");
   await more("停用");
   await see("已停用");
@@ -1547,7 +1548,7 @@ async function leaving() {
   await shot("卸载", { only: ["", "-手机", "-深色"] });
   await click("取消", "dialog");
   await see("卸载…");
-  await click("看看有哪些");
+  await click("它保存的数据", undefined, false);
   await see("名字和内容都是应用自己存的");
   await click("看内容");
   await until("看到内容", () => page.$(".data .content .verbatim"));
@@ -1831,7 +1832,7 @@ async function appUi() {
   await go("#/app/panel");
   await see("权限和正在用的版本一样", 30000);
   await see("它的界面现在画不出来");
-  assert.deepEqual(await page.$$eval(".steps button", (all) => all.filter((e) => e.checkVisibility()).map((e) => e.innerText)), ["让模型修", "放弃这个版本"]);
+  assert.deepEqual(await page.$$eval(".steps button", (all) => all.filter((e) => e.checkVisibility()).map((e) => e.innerText)), ["让模型修", "保存自己的数据", "放弃这个版本"]);
   await shot("启用-画不出来", { only: ["", "-手机"] });
   await cli("discard", "panel");
   await go("#/open/todo");
@@ -2573,6 +2574,7 @@ async function modelInput() {
   await see("没有记录发给模型的内容");
   await see("我是 fake/quick，强度 low");
   await go("#/app/asker");
+  await click("用的模型", undefined, false);
   await see("平时只记大小，不记内容");
   await page.click("input[name=record-input]");
   await noticed("打开了，从下一次开始记");
