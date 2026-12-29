@@ -28,7 +28,7 @@ const form = (submit: string, action: Action, h: Habit): View => ({
   action,
   fields: [
     { name: "name", label: "每天要做什么", kind: "text", value: h.name || undefined, required: true, hint: "小一点更容易做到，如“看书 20 分钟”" },
-    { name: "kind", label: "哪一类", kind: "select", options: names, value: h.kind, required: true },
+    { name: "kind", label: "哪一类", kind: "select", options: names.map((label) => ({ label, ...KINDS[label] })), value: h.kind, required: true },
   ],
 });
 
@@ -71,6 +71,13 @@ export async function view(): Promise<View> {
     return most > now ? `连续 ${now} 天，最长 ${most} 天` : `连续 ${now} 天${now > 2 ? "，最长的一次" : ""}`;
   };
   const month = today.slice(0, 7);
+  // 日历能翻到第一次打卡的那个月；最近半年，习惯多时少翻几个月，不然内容太多
+  const first = [...done].map((k) => k.slice(0, 7)).sort()[0] ?? month;
+  const before = (n: number) => back(`${month}-15`, n * 30).slice(0, 7);
+  const oldest = before(habits.length > 10 ? 1 : 5);
+  // 上个月总能翻到，月初也能补昨天的
+  const from = [oldest, [first, before(1)].sort()[0]].sort()[1];
+  const past = Array.from({ length: Math.round((Date.parse(today) - Date.parse(`${from}-01`)) / DAY) + 1 }, (_, i) => back(today, i)).reverse();
   const check = (id: string, name: string, date: string): View => ({
     type: "checkbox",
     label: name,
@@ -137,7 +144,8 @@ export async function view(): Promise<View> {
             {
               type: "calendar",
               month,
-              days: Array.from({ length: Number(today.slice(8)) }, (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`).map((date) => ({
+              from,
+              days: past.map((date) => ({
                 date,
                 level: did(h.id, date) ? 4 : undefined,
                 action: { name: "day", data: `${date}/${h.id}` },

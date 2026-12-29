@@ -1368,10 +1368,10 @@ async function appUi() {
   await shot("界面-待办");
 
   // 删错了，马上撤销
-  await page.click(".app-ui .ui-list li button[aria-label=更多]");
+  await page.click(".app-ui .ui-list li button.ui-hit");
   assert.ok((await page.$eval(".ui-sheet", (e) => e.innerText)).startsWith("应用“待办”"), "弹出的写明是哪个应用的");
   await page.keyboard.press("Escape");
-  await until("关上了，焦点回到原处", () => page.evaluate(() => !document.querySelector(".ui-sheet") && document.activeElement.getAttribute("aria-label") === "更多"));
+  await until("关上了，焦点回到原处", () => page.evaluate(() => !document.querySelector(".ui-sheet") && document.activeElement.matches(".ui-hit")));
   await page.keyboard.press("Enter");
   await click("删除", ".ui-sheet");
   await see("还有 1 件");
@@ -1407,21 +1407,19 @@ async function appUi() {
   await sample("expense", "记账");
   await see("这个月还没有记账");
   // 填错了：说明原因，填的都还在
-  await click("记一笔", ".app-ui");
   await type(".app-ui input[name=field-amount]", "0");
   await type(".app-ui input[name=field-note]", "午饭");
-  await click("记下", ".ui-sheet");
+  await click("记下", ".app-ui");
   await see("金额要大于 0");
   assert.equal(await page.$eval(".app-ui input[name=field-note]", (e) => e.value), "午饭");
   await shot("界面-填错", { only: ["", "-手机"] });
   for (const [amount, kind, note] of [["23.5", "吃饭", "午饭"], ["4", "交通", ""], ["129", "购物", "台灯"], ["3200", "住房", "房租"], ["48", "吃饭", "和朋友吃面"]]) {
-    if (!(await page.$(".ui-sheet"))) await click("记一笔", ".app-ui");
     await type(".app-ui input[name=field-amount]", amount);
     await page.click(`.app-ui input[name=field-kind][value=${kind}]`);
     await type(".app-ui input[name=field-note]", note);
-    await click("记下", ".ui-sheet");
+    await click("记下", ".app-ui");
     await until(`记下 ${amount}`, async () => (await lines()).some((l) => l.includes(`¥${yuan(amount)}`)));
-    await until("做成了，弹出的关上", async () => !(await page.$(".ui-sheet")));
+    await until("做成了，填的清空", () => page.$eval(".app-ui input[name=field-amount]", (e) => e.value === ""));
   }
   assert.equal(await page.$eval(".ui-stat.main strong", (e) => e.innerText), "¥3,404.50");
   assert.ok((await lines())[0].includes("和朋友吃面"), "刚记的在最前面");

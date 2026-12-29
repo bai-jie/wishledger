@@ -15,6 +15,7 @@
       { "act": { "name": "add" }, "values": { "title": "明天 交房租" }, "shows": ["交房租", "接下来", "明天"], "hides": ["明天 交房租"] },
       { "act": { "name": "add" }, "values": { "title": "周一 开会" }, "shows": ["1 月 19 日 周一"] },
       { "act": { "name": "add" }, "values": { "title": "下周四 体检" }, "shows": ["1 月 22 日 周四"] },
+      { "act": { "name": "add" }, "values": { "title": "买花", "due": "2026-01-16" }, "shows": ["买花"] },
       { "act": { "name": "add" }, "values": { "title": "今天的菜谱" }, "shows": ["今天的菜谱", "没定日子"] }
     ]
   },

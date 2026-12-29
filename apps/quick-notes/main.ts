@@ -23,24 +23,25 @@ export async function view(context: Context): Promise<View> {
         action: { name: "add" },
         fields: [{ name: "text", label: "想到什么，写一句", kind: "text", required: true }],
       },
-      ...days.map((day): View => ({
-        type: "list",
-        title: says(day),
-        empty: "",
-        items: lines.filter((l) => l.day === day).map((l) => ({
-          key: String(l.at),
-          title: l.text,
-          subtitle: l.time,
-          detail: [
+      {
+        type: "column",
+        search: true,
+        children: days.map((day): View => ({
+          type: "list",
+          title: says(day),
+          empty: "",
+          items: lines.filter((l) => l.day === day).map((l) => ({
+            key: String(l.at),
+            title: l.text,
+            subtitle: l.time,
             // 长的在列表里显示不全
-            ...(l.text.length > 40 ? [{ type: "text" as const, style: "article" as const, text: l.text }] : []),
-            { type: "text", style: "hint", text: "从这里拿掉后，文件里的那一行还在。" },
-            { type: "button", label: "从这里拿掉", action: { name: "hide", data: l.at } },
-          ],
+            detail: l.text.length > 40 ? [{ type: "text", style: "article", text: l.text }] : [],
+            quick: [{ label: "从这里拿掉", action: { name: "hide", data: l.at } }],
+          })),
         })),
-      })),
+      },
       ...(lines.length === 0 ? [{ type: "list" as const, items: [], empty: "还没有记过。写一句试试，用别的编辑器也能打开看" }] : []),
-      { type: "text", style: "hint", text: `都记在 ${context.settings.folder} 里，一个月一个文件${lines.length === RECENT ? `；这里只放最近 ${RECENT} 句` : ""}` },
+      { type: "text", style: "hint", text: `都记在 ${context.settings.folder} 里，一个月一个文件；从这里拿掉的，文件里还在${lines.length === RECENT ? `；这里只放最近 ${RECENT} 句` : ""}` },
     ],
   };
 }
