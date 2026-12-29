@@ -21,6 +21,7 @@ python3 "$root/packaging/licenses.py" "$work/licenses.txt" "$(rustc -vV | sed -n
 files() { # 目录 程序放在哪 其他的放在哪
   install -Dm755 -t "$1/$2" "$bin/wishledger" "$bin/wishledger-desktop"
   install -Dm644 -t "$1/$3/applications" "$root/crates/desktop/wishledger-desktop.desktop"
+  install -Dm644 -t "$1/$3/mime/packages" "$root/crates/desktop/wishledger-app.xml"
   install -Dm644 "$root/crates/desktop/icons/icon.png" "$1/$3/icons/hicolor/256x256/apps/wishledger-desktop.png"
   install -Dm644 "$root/LICENSE" "$1/$3/doc/wishledger/copyright"
   install -Dm644 "$work/licenses.txt" "$1/$3/doc/wishledger/THIRD-PARTY-LICENSES.txt"

@@ -4347,7 +4347,51 @@
           "command",
           "app"
         ],
-        "description": "把应用的代码、设置和它保存的数据导出成应用文件"
+        "description": "把应用的代码、设置和它保存的数据导出成应用文件，给自己备份"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "share_app"
+          },
+          "app": {
+            "type": "string"
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "带上哪几项设置现在的值；密钥、文件夹不能带",
+            "default": []
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "做一个发给别人的应用文件：只有清单、代码、例子和选了的设置，没有保存的数据"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "inspect_app_file"
+          },
+          "file": {
+            "description": "`AppFile`，由核心检查"
+          }
+        },
+        "required": [
+          "command",
+          "file"
+        ],
+        "description": "看应用文件里有什么，不装，也不运行里面的代码"
       },
       {
         "type": "object",
@@ -10745,6 +10789,21 @@
                 "format": "uint32",
                 "minimum": 0
               },
+              "kind": {
+                "description": "应用文件是哪一种。由文件自己写，不可信。",
+                "oneOf": [
+                  {
+                    "description": "给自己留的：带着设置和保存的数据",
+                    "type": "string",
+                    "const": "backup"
+                  },
+                  {
+                    "description": "发给别人的：没有数据，设置只有选了的",
+                    "type": "string",
+                    "const": "share"
+                  }
+                ]
+              },
               "about": {
                 "description": "给人看的说明",
                 "type": "array",
@@ -11558,7 +11617,7 @@
                 "default": {}
               },
               "left_out": {
-                "description": "填过但没有带上的设置：密钥、文件夹",
+                "description": "备份里：填过但没有带上的设置，即密钥、文件夹",
                 "type": "array",
                 "items": {
                   "type": "string"
@@ -11575,9 +11634,234 @@
             "additionalProperties": false,
             "required": [
               "wishledger_app",
+              "kind",
               "exported_at",
               "manifest",
               "code"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "app_file_info"
+          },
+          "data": {
+            "description": "应用文件里有什么，装之前看。没有运行过里面的代码，也没有检查过。",
+            "type": "object",
+            "properties": {
+              "app": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "icon": {
+                "description": "图标，选最像应用用途的",
+                "type": "string",
+                "enum": [
+                  "wallet",
+                  "coins",
+                  "chart",
+                  "calculator",
+                  "cart",
+                  "tag",
+                  "receipt",
+                  "checklist",
+                  "note",
+                  "book",
+                  "calendar",
+                  "clock",
+                  "hourglass",
+                  "bell",
+                  "repeat",
+                  "file",
+                  "folder",
+                  "download",
+                  "box",
+                  "image",
+                  "camera",
+                  "music",
+                  "video",
+                  "mic",
+                  "globe",
+                  "news",
+                  "mail",
+                  "chat",
+                  "link",
+                  "search",
+                  "translate",
+                  "code",
+                  "terminal",
+                  "home",
+                  "car",
+                  "plane",
+                  "pin",
+                  "sun",
+                  "rain",
+                  "drop",
+                  "leaf",
+                  "paw",
+                  "food",
+                  "cup",
+                  "heart",
+                  "pill",
+                  "sport",
+                  "moon",
+                  "scale",
+                  "person",
+                  "people",
+                  "gift",
+                  "star",
+                  "game",
+                  "bulb",
+                  "wrench",
+                  "briefcase",
+                  "school",
+                  "baby",
+                  "bottle",
+                  "meal",
+                  "bath",
+                  "bed",
+                  "syringe",
+                  "tooth",
+                  "run",
+                  "bike",
+                  "bus",
+                  "plant",
+                  "smile",
+                  "clothes",
+                  "backpack",
+                  "blocks",
+                  "circles",
+                  "diamond",
+                  "hexagon",
+                  "waves",
+                  "petals"
+                ]
+              },
+              "color": {
+                "description": "图标的颜色",
+                "type": "string",
+                "enum": [
+                  "red",
+                  "orange",
+                  "amber",
+                  "green",
+                  "teal",
+                  "blue",
+                  "indigo",
+                  "purple",
+                  "pink",
+                  "brown",
+                  "gray"
+                ]
+              },
+              "kind": {
+                "description": "应用文件是哪一种。由文件自己写，不可信。",
+                "oneOf": [
+                  {
+                    "description": "给自己留的：带着设置和保存的数据",
+                    "type": "string",
+                    "const": "backup"
+                  },
+                  {
+                    "description": "发给别人的：没有数据，设置只有选了的",
+                    "type": "string",
+                    "const": "share"
+                  }
+                ]
+              },
+              "exported_at": {
+                "description": "文件里写的导出时间",
+                "type": "integer",
+                "format": "int64"
+              },
+              "permissions": {
+                "description": "清单里申请的，一项一行",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "triggers": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "settings": {
+                "description": "带了哪几项设置的值",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "data": {
+                "description": "应用保存的数据有多少。",
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "bytes": {
+                    "description": "键和值一共多少字节",
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "exported_at": {
+                    "description": "是应用文件带来的，启用时才放回；这是导出的时间",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "items",
+                  "bytes"
+                ]
+              },
+              "installed": {
+                "description": "已经装着同一个 ID 的：它的名称。要先卸载才能装",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "app",
+              "version",
+              "name",
+              "description",
+              "icon",
+              "color",
+              "kind",
+              "exported_at",
+              "permissions",
+              "triggers",
+              "settings",
+              "data"
             ]
           }
         },
@@ -12169,6 +12453,21 @@
                 "description": "应用是由应用文件装的，还没有启用过。",
                 "type": "object",
                 "properties": {
+                  "kind": {
+                    "description": "文件里写着是哪种",
+                    "oneOf": [
+                      {
+                        "description": "给自己留的：带着设置和保存的数据",
+                        "type": "string",
+                        "const": "backup"
+                      },
+                      {
+                        "description": "发给别人的：没有数据，设置只有选了的",
+                        "type": "string",
+                        "const": "share"
+                      }
+                    ]
+                  },
                   "exported_at": {
                     "description": "文件里写的导出时间",
                     "type": "integer",
@@ -12207,6 +12506,7 @@
                   }
                 },
                 "required": [
+                  "kind",
                   "exported_at",
                   "to_fill",
                   "skipped",
@@ -24202,6 +24502,21 @@
                     "null"
                   ],
                   "properties": {
+                    "kind": {
+                      "description": "文件里写着是哪种",
+                      "oneOf": [
+                        {
+                          "description": "给自己留的：带着设置和保存的数据",
+                          "type": "string",
+                          "const": "backup"
+                        },
+                        {
+                          "description": "发给别人的：没有数据，设置只有选了的",
+                          "type": "string",
+                          "const": "share"
+                        }
+                      ]
+                    },
                     "exported_at": {
                       "description": "文件里写的导出时间",
                       "type": "integer",
@@ -24240,6 +24555,7 @@
                     }
                   },
                   "required": [
+                    "kind",
                     "exported_at",
                     "to_fill",
                     "skipped",
@@ -24734,6 +25050,21 @@
                   "null"
                 ],
                 "properties": {
+                  "kind": {
+                    "description": "文件里写着是哪种",
+                    "oneOf": [
+                      {
+                        "description": "给自己留的：带着设置和保存的数据",
+                        "type": "string",
+                        "const": "backup"
+                      },
+                      {
+                        "description": "发给别人的：没有数据，设置只有选了的",
+                        "type": "string",
+                        "const": "share"
+                      }
+                    ]
+                  },
                   "exported_at": {
                     "description": "文件里写的导出时间",
                     "type": "integer",
@@ -24772,6 +25103,7 @@
                   }
                 },
                 "required": [
+                  "kind",
                   "exported_at",
                   "to_fill",
                   "skipped",
@@ -25277,6 +25609,21 @@
                       "null"
                     ],
                     "properties": {
+                      "kind": {
+                        "description": "文件里写着是哪种",
+                        "oneOf": [
+                          {
+                            "description": "给自己留的：带着设置和保存的数据",
+                            "type": "string",
+                            "const": "backup"
+                          },
+                          {
+                            "description": "发给别人的：没有数据，设置只有选了的",
+                            "type": "string",
+                            "const": "share"
+                          }
+                        ]
+                      },
                       "exported_at": {
                         "description": "文件里写的导出时间",
                         "type": "integer",
@@ -25315,6 +25662,7 @@
                       }
                     },
                     "required": [
+                      "kind",
                       "exported_at",
                       "to_fill",
                       "skipped",

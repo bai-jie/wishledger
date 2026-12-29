@@ -8,6 +8,7 @@ mod child;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -149,9 +150,25 @@ pub fn check(
 
 /// 子进程里的一侧，已经放弃了系统权限。返回 JSON 文字。
 pub(crate) fn run(job: &CheckJob) -> Result<String, String> {
-    // 编译器自己出错时会 panic
+    // 编译器自己出错时会 panic。原因要带出去，不然在手机上出错时没法查；里面可能有代码里的字
+    let why = Arc::new(Mutex::new(String::new()));
+    let keep = why.clone();
+    std::panic::set_hook(Box::new(move |p| {
+        let text = p.payload_as_str().unwrap_or_default();
+        let line = text.lines().next().unwrap_or_default();
+        let place = p.location().map(|l| {
+            let file = l.file().rsplit('/').next().unwrap_or_default();
+            format!("（{file}:{}）", l.line())
+        });
+        if let Ok(mut why) = keep.lock() {
+            *why = format!("{}{}", clip(line, 200), place.unwrap_or_default());
+        }
+    }));
     let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| child::check(job)))
-        .map_err(|_| "编译器出错")??;
+        .map_err(|_| match why.lock() {
+            Ok(why) if !why.is_empty() => format!("编译器出错：{why}"),
+            _ => "编译器出错".into(),
+        })??;
     serde_json::to_string(&out).map_err(|e| e.to_string())
 }
 

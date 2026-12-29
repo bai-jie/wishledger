@@ -8,6 +8,7 @@ import { replace } from "/moves.js";
 import { needs } from "/phone.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
 import { IN_RECORDS, arrival } from "/saved.js";
+import { sharePage } from "/share.js";
 import { leaving, missing } from "/uninstall.js";
 import { ARM_MS } from "/approvals.js";
 import { blind } from "/resources.js";
@@ -222,6 +223,7 @@ const more = (info, redraw) => {
     ["它做过什么", "activity", `#/timeline?app=${encodeURIComponent(app)}`],
     ["让模型修改它", "edit", `#/wish?app=${encodeURIComponent(app)}`],
     ["它是怎么做的", "code", explain(app)],
+    ["分享…", "file", sharePage(app)],
     info.status === "enabled" && ["停用", "stop", async () => {
       if (!await turnOff(app)) return;
       toast("停用了。正在进行的运行也中止了，已经做完的不会退回");
@@ -369,7 +371,7 @@ function together(info, review, settings, look, needsModel, redraw) {
 }
 
 /** 出现后过一会儿才点得了，免得点到刚换出来的按钮。`data-arming`：不算在忙，页面照样可以重画。 */
-function armed(e) {
+export function armed(e) {
   const b = e.querySelector("button");
   const wait = () => setTimeout(() => {
     if (!b.isConnected) return;

@@ -44,8 +44,9 @@ use crate::{
 };
 use http::{Reply, Request};
 
-/// 装应用文件的接口：内容就是文件。
+/// 装应用文件、装之前看里面有什么的接口：内容就是文件。
 const IMPORT: &str = "/api/import";
+const INSPECT: &str = "/api/inspect";
 /// 同时处理几个连接，多的直接关掉。
 const MAX_CONNECTIONS: usize = 32;
 /// 一次性口令多久没用就作废。
@@ -161,6 +162,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/contents.js" => js(file!("contents.js")),
         "/trial.js" => js(file!("trial.js")),
         "/saved.js" => js(file!("saved.js")),
+        "/share.js" => js(file!("share.js")),
         "/uninstall.js" => js(file!("uninstall.js")),
         "/resources.js" => js(file!("resources.js")),
         "/settings.js" => js(file!("settings.js")),
@@ -233,6 +235,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | AppDataValue { .. }
         | RemoveAppData { .. }
         | ExportApp { .. }
+        | ShareApp { .. }
         | Trigger { .. }
         | AppView { .. }
         | AppPicture { .. }
@@ -320,6 +323,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         },
         // 内容大，另有接口
         ImportApp { .. } => Err(invalid("要用 /api/import")),
+        InspectAppFile { .. } => Err(invalid("要用 /api/inspect")),
         // 装任意代码、开 agent 会话、冒充 agent 都不给
         Check { .. }
         | Install { .. }
@@ -547,9 +551,9 @@ impl Web {
         });
     }
 
-    /// 内容最多收多大、收多久；只有登录后装应用文件的可以大。
+    /// 内容最多收多大、收多久；只有登录后交来应用文件的可以大。
     fn accepts(&self, r: &Request) -> (usize, Duration) {
-        match r.path == IMPORT && self.logged_in(r) {
+        match matches!(&*r.path, IMPORT | INSPECT) && self.logged_in(r) {
             true => (app_file::MAX_FILE, Duration::from_secs(60)),
             false => (http::MAX_BODY, http::READ_TIME),
         }
@@ -618,6 +622,10 @@ impl Web {
                     Err(e) => error(e),
                 }
             }
+            INSPECT => match app_file::read(content) {
+                Ok(file) => self.run(Command::InspectAppFile { file }),
+                Err(e) => error(invalid(e)),
+            },
             // 装应用文件：和装样例一样只到待启用，之后每一步都要用户确认
             IMPORT => match app_file::read(content) {
                 Ok(file) => self.run(Command::ImportApp { file }),

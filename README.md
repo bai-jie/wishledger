@@ -155,8 +155,15 @@ wl contents delete --run <编号>                  # 删除内容，留下记录
 wl uninstall tidy-downloads              # 做过的事还在“动态”里，也还能撤销；--contents 把记录里的内容也一起删
 wl clear-data page-watch                 # 只清除应用保存的数据
 wl data list page-watch                  # 它保存了哪些；data show 看内容，data remove 只删几条
-wl export-app page-watch 网页.json       # 导出代码、设置和数据（不含密钥和选过的文件夹）；以后 wl install 网页.json 装回来
+wl export-app page-watch 网页.wishledger  # 备份代码、设置和数据（不含密钥和选过的文件夹）；以后 wl install 网页.wishledger 装回来
 wl apps --uninstalled                    # 卸载过的
+```
+
+把应用发给别人（界面里在应用页的“⋯”里）。文件里没有保存的数据和设置，发出去之前自己看一遍：
+
+```sh
+wl share page-watch                      # 做成一个文件；--with url 带上这项设置现在的值
+wl check 收到的.wishledger               # 只看里面有什么，不装、不运行；要装用 wl install
 ```
 
 让某类操作先问你或问模型：
@@ -198,6 +205,7 @@ sudo apt install ./dist/wishledger_*.deb
 
 # 别的发行版：解开到 ~/.local（它的 bin 要在 PATH 里）
 tar -xzf dist/wishledger-*.tar.gz -C ~/.local --strip-components=1
+update-mime-database ~/.local/share/mime; update-desktop-database ~/.local/share/applications   # 双击 .wishledger 文件就用它打开
 ```
 
 登录后自动启动只认固定的地方：谁都能写的目录（如 `/tmp`）和 agent 用过的工作目录里的程序不行，所以上面“试用”里的那份设不了。

@@ -204,6 +204,18 @@ export async function create(name) {
   };
 }
 
+/** 打开系统的分享面板，把文件交给用户选的 app。 */
+export async function hand(name, text) {
+  if (!(await shell("share", { name, text })).shared) throw new ApiError("internal", "打不开分享面板，可以先存成文件");
+}
+
+/** 别的 app 交来、还没有看的文件；没有就是 undefined。 */
+export async function received() {
+  const { name, text, error } = await shell("received");
+  if (name === undefined) return undefined;
+  return error === undefined ? { name, file: new Blob([text]) } : { name, error };
+}
+
 /** 存一整个文件；返回有没有存。 */
 export async function store(name, text) {
   const file = await create(name);

@@ -13,6 +13,7 @@ mod once;
 mod pages;
 #[path = "../../cli/src/places.rs"]
 mod places;
+mod received;
 mod server;
 mod shell;
 /// 和系统打交道的部分，各系统的接口一样。
@@ -37,6 +38,7 @@ use clap::Parser;
 use tauri::{RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent, webview::DownloadEvent};
 
 use autostart::Entry;
+use once::Ask;
 use pages::Go;
 use shell::{Event, Shared, Shell, Status, Tell};
 use sys::Instance;
@@ -45,6 +47,9 @@ use sys::Instance;
 #[derive(Parser)]
 #[command(name = "wishledger-desktop", version = version::version())]
 struct Args {
+    /// 打开这个应用文件：先看里面有什么，不会直接装
+    #[arg(conflicts_with_all = ["hidden", "autostart"])]
+    file: Option<PathBuf>,
     /// 数据目录（账本、应用、设置）
     #[arg(long, env = "WISHLEDGER_DATA_DIR")]
     data_dir: Option<PathBuf>,
@@ -96,6 +101,11 @@ fn text(p: PathBuf) -> Result<String, String> {
 
 fn run(a: Args) -> Result<(), String> {
     let (which, hidden) = (which(&a), a.hidden);
+    let file = (a.file.as_ref().map(std::path::absolute).transpose()).map_err(|e| e.to_string())?;
+    let want = match hidden {
+        true => Ask::Nothing,
+        false => Ask::Show(file.clone()),
+    };
     let mut own = vec![];
     if let Some(p) = &a.wishledger {
         let p = std::path::absolute(p).map_err(|e| e.to_string())?;
@@ -147,10 +157,13 @@ fn run(a: Args) -> Result<(), String> {
             std::process::exit(1);
         }
     });
-    let hold = match sys::instance(&which, tell.clone(), quitting, hidden)? {
+    let hold = match sys::instance(&which, tell.clone(), quitting, &want)? {
         Instance::First(c) => c,
         Instance::Already => return Ok(()),
     };
+    if let Some(f) = file {
+        tell(Event::File(f));
+    }
 
     let page = shared.clone();
     let app = sys::builder(hidden)
@@ -191,6 +204,8 @@ fn run(a: Args) -> Result<(), String> {
         told_stopped: false,
         autostart,
         hidden,
+        ready: false,
+        received: Default::default(),
     };
     std::thread::spawn(move || shell.run(events));
     shell::quit_on_signals(&tell);
@@ -244,6 +259,8 @@ fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell, visible: bool) ->
                 false
             }
         })
+        // 拖进来的文件由网页自己接
+        .disable_drag_drop_handler()
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .on_page_load(move |_, p| {
             if p.event() == tauri::webview::PageLoadEvent::Finished {
@@ -315,6 +332,7 @@ mod tests {
         let home = dir.path().canonicalize().unwrap();
         let at = |data: Option<PathBuf>, home: &Path| {
             which(&Args {
+                file: None,
                 data_dir: data,
                 home: Some(home.into()),
                 wishledger: None,

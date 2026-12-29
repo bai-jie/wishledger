@@ -26,7 +26,7 @@ export async function show(root, { shared }) {
   let seen;
   const begin = turns();
   let arranging = false;
-  /** 选好的应用文件，重画之后还在 */
+  /** 重画之后还开着 */
   const file = importing();
   /** 正在输入的，重画时不能丢 */
   const text = h("input", {
