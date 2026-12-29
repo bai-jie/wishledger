@@ -121,7 +121,8 @@ async function shot(name, { only } = {}) {
     await sleep(200);
     const wide = await page.evaluate(() => {
       const w = document.documentElement.clientWidth;
-      return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *, .look-choice .look-presets *") && e.getBoundingClientRect().right > w + 1)
+      // 自己能左右滚的一排，和收在行外面、往左滑才出来的操作，不算
+      return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *, .look-choice .look-presets *, .ui-pills *, .ui-form.with .ui-chips *, .ui-swipe, .ui-swipe *") && e.getBoundingClientRect().right > w + 1)
         .slice(0, 5).map((e) => `${e.tagName}.${e.className} ${e.innerText?.slice(0, 40)}`);
     });
     assert.deepEqual(wide, [], `${name}${suffix} 横向溢出`);
@@ -1482,7 +1483,7 @@ async function appUi() {
   for (const [i, left] of [2, 1, 0].entries()) {
     await page.mouse.down({ clickCount: i + 1 });
     await page.mouse.up({ clickCount: i + 1 });
-    await Promise.all([see(`还有 ${left} 件`), sleep(400)]);
+    await Promise.all([see(left > 0 ? `还有 ${left} 件` : "没有要做的事，都做完了"), sleep(400)]);
   }
   assert.equal(await page.$("#too-fast"), null);
 }
@@ -1669,8 +1670,15 @@ async function trickyUi() {
   await click("知道了", "#late");
   assert.equal(await page.$("#late"), null);
   // 悬浮的按钮：往下看只留图标，往回一点就带字，不必回到顶上
+  await page.setViewport({ width: 1200, height: 860 });
+  await sample("habits", "习惯");
+  await page.evaluate(async () => {
+    const { run } = await import("/api.js");
+    const { version } = await run("app_view", { app: "habits" });
+    for (const data of [0, 1, 2, 3]) await run("app_act", { app: "habits", version, action: "idea", data, values: {}, label: "加上" });
+  });
+  await see("做到了 0/4");
   await page.setViewport({ width: 375, height: 420 });
-  await go("#/open/expense");
   await page.waitForSelector(".ui-float");
   await sleep(300);
   const scroll = async (d) => { await page.evaluate((d) => scrollBy(0, d), d); await sleep(60); };
