@@ -1,6 +1,80 @@
 {
-  "title": "我的应用",
+  "title": "首页",
+  "answers": {
+    "timeline": [
+      { "$like": "entry", "run_id": 901, "time": "@-9m", "app_id": "expense", "app_name": "记账", "kind": "action", "action": "记一笔", "summary": "更新数据 1 次", "app_says": "记下了 吃饭 ¥48.00", "undoable": 1 },
+      { "$like": "entry", "run_id": 902, "time": "@-35m", "app_id": "drink-water", "app_name": "喝水提醒", "summary": "发通知 1 次", "app_says": "该喝水了" },
+      { "$like": "entry", "run_id": 903, "time": "@-6h", "app_id": "page-digest", "app_name": "网页总结", "summary": "读取网页 1 次，问模型 1 次，发通知 1 次", "app_says": "今天三条要闻：高铁新线开通、周末有雨、图书馆延长开放" },
+      { "$like": "entry", "run_id": 904, "time": "@-17h", "app_id": "tidy-downloads", "app_name": "整理下载文件夹", "summary": "移动文件 12 次", "undoable": 12 },
+      { "$like": "entry", "run_id": 905, "time": "@-1d", "app_id": "todo", "app_name": "待办", "kind": "action", "action": "加上", "summary": "更新数据 1 次", "app_says": "加上了 交水电费", "undoable": 1 },
+      { "$like": "entry", "run_id": 906, "time": "@-2d", "app_id": "page-watch", "app_name": "网页更新提醒", "summary": "没有变化", "merged": 24, "net_reads": 24 }
+    ]
+  },
   "states": [
+    { "id": "home", "title": "平常", "page": "#/apps", "answers": {
+      "apps": [
+      { "$like": "app.expense" },
+      { "$like": "app.expense", "app": "todo", "name": "待办", "description": "记下要做的事，快到期的排在前面", "icon": "checklist", "color": "blue",
+        "glance": { "label": "还有", "value": "3 件", "todos": [{ "text": "交水电费", "done": false }, { "text": "给妈妈打电话", "done": false }, { "text": "把冬天的衣服拿去干洗，顺便问问扣子", "done": false }] } },
+      { "$like": "app.expense", "app": "blood", "name": "血压", "description": "早晚各记一次，高了提醒你", "icon": "heart", "color": "red",
+        "glance": { "label": "今早", "value": "118/76", "mini": { "kind": "trend", "values": [128, 125, 131, 124, 122, 126, 120, 118] } } },
+      { "$like": "app.digest" }, { "$like": "app" }, { "$like": "app.tidy" }, { "$like": "app.watch" },
+      { "$like": "app", "app": "price", "name": "降价提醒", "description": "盯着几件商品，便宜了告诉你", "icon": "tag", "color": "orange", "next_run": "@50m" },
+      { "$like": "app.expense", "app": "habit", "name": "习惯打卡", "description": "每天勾一下，看连续了几天", "icon": "sport", "color": "purple",
+        "glance": { "label": "今天", "value": "2/4", "mini": { "kind": "days", "values": [1, 0.5, 0.75, 1, 0.25, 1, 1, 0.5, 0, 1, 0.75, 1, 1, 0.5] } } }
+    ], "home": { "pinned": ["expense", "todo"], "used": ["expense", "todo", "blood", "page-digest", "drink-water"], "theme": "system", "effects": "light", "layout": "cards" },
+      "approvals": [{ "$like": "approval.move" }] } },
+    { "id": "home-dark", "title": "深色，特效强", "page": "#/apps", "answers": {
+      "apps": [
+      { "$like": "app.expense" },
+      { "$like": "app.expense", "app": "todo", "name": "待办", "description": "记下要做的事，快到期的排在前面", "icon": "checklist", "color": "blue",
+        "glance": { "label": "还有", "value": "3 件", "todos": [{ "text": "交水电费", "done": false }, { "text": "给妈妈打电话", "done": false }, { "text": "把冬天的衣服拿去干洗，顺便问问扣子", "done": false }] } },
+      { "$like": "app.expense", "app": "blood", "name": "血压", "description": "早晚各记一次，高了提醒你", "icon": "heart", "color": "red",
+        "glance": { "label": "今早", "value": "118/76", "mini": { "kind": "trend", "values": [128, 125, 131, 124, 122, 126, 120, 118] } } },
+      { "$like": "app.digest" }, { "$like": "app" }, { "$like": "app.tidy" }, { "$like": "app.watch" },
+      { "$like": "app", "app": "price", "name": "降价提醒", "description": "盯着几件商品，便宜了告诉你", "icon": "tag", "color": "orange", "next_run": "@50m" },
+      { "$like": "app.expense", "app": "habit", "name": "习惯打卡", "description": "每天勾一下，看连续了几天", "icon": "sport", "color": "purple",
+        "glance": { "label": "今天", "value": "2/4", "mini": { "kind": "days", "values": [1, 0.5, 0.75, 1, 0.25, 1, 1, 0.5, 0, 1, 0.75, 1, 1, 0.5] } } }
+    ], "home": { "pinned": ["expense", "todo"], "used": ["expense", "todo", "blood", "page-digest", "drink-water"], "theme": "dark", "effects": "strong", "layout": "cards" },
+      "approvals": [{ "$like": "approval.move" }] } },
+    { "id": "home-stale", "title": "要点旧了，重新算", "page": "#/apps", "answers": {
+      "apps": [{ "$like": "app.expense", "glance_stale": true }, { "$like": "app" }],
+      "glance expense": { "label": "这个月", "value": "¥4,479", "mini": { "kind": "trend", "values": [3000, 3480, 4126, 4479] } } } },
+    { "id": "home-off", "title": "没有特效，图标", "page": "#/apps", "answers": {
+      "apps": [
+      { "$like": "app.expense" },
+      { "$like": "app.expense", "app": "todo", "name": "待办", "description": "记下要做的事，快到期的排在前面", "icon": "checklist", "color": "blue",
+        "glance": { "label": "还有", "value": "3 件", "todos": [{ "text": "交水电费", "done": false }, { "text": "给妈妈打电话", "done": false }, { "text": "把冬天的衣服拿去干洗，顺便问问扣子", "done": false }] } },
+      { "$like": "app.expense", "app": "blood", "name": "血压", "description": "早晚各记一次，高了提醒你", "icon": "heart", "color": "red",
+        "glance": { "label": "今早", "value": "118/76", "mini": { "kind": "trend", "values": [128, 125, 131, 124, 122, 126, 120, 118] } } },
+      { "$like": "app.digest" }, { "$like": "app" }, { "$like": "app.tidy" }, { "$like": "app.watch" },
+      { "$like": "app", "app": "price", "name": "降价提醒", "description": "盯着几件商品，便宜了告诉你", "icon": "tag", "color": "orange", "next_run": "@50m" },
+      { "$like": "app.expense", "app": "habit", "name": "习惯打卡", "description": "每天勾一下，看连续了几天", "icon": "sport", "color": "purple",
+        "glance": { "label": "今天", "value": "2/4", "mini": { "kind": "days", "values": [1, 0.5, 0.75, 1, 0.25, 1, 1, 0.5, 0, 1, 0.75, 1, 1, 0.5] } } }
+    ], "home": { "pinned": [], "used": ["expense", "todo"], "theme": "light", "effects": "off", "layout": "icons" } } },
+    { "id": "home-find", "title": "找应用", "page": "#/apps", "answers": { "apps": [
+      { "$like": "app.expense" },
+      { "$like": "app.expense", "app": "todo", "name": "待办", "description": "记下要做的事，快到期的排在前面", "icon": "checklist", "color": "blue",
+        "glance": { "label": "还有", "value": "3 件", "todos": [{ "text": "交水电费", "done": false }, { "text": "给妈妈打电话", "done": false }, { "text": "把冬天的衣服拿去干洗，顺便问问扣子", "done": false }] } },
+      { "$like": "app.expense", "app": "blood", "name": "血压", "description": "早晚各记一次，高了提醒你", "icon": "heart", "color": "red",
+        "glance": { "label": "今早", "value": "118/76", "mini": { "kind": "trend", "values": [128, 125, 131, 124, 122, 126, 120, 118] } } },
+      { "$like": "app.digest" }, { "$like": "app" }, { "$like": "app.tidy" }, { "$like": "app.watch" },
+      { "$like": "app", "app": "price", "name": "降价提醒", "description": "盯着几件商品，便宜了告诉你", "icon": "tag", "color": "orange", "next_run": "@50m" },
+      { "$like": "app.expense", "app": "habit", "name": "习惯打卡", "description": "每天勾一下，看连续了几天", "icon": "sport", "color": "purple",
+        "glance": { "label": "今天", "value": "2/4", "mini": { "kind": "days", "values": [1, 0.5, 0.75, 1, 0.25, 1, 1, 0.5, 0, 1, 0.75, 1, 1, 0.5] } } }
+    ] }, "steps": [{ "fill": "ask", "text": "提醒" }] },
+    { "id": "home-arrange", "title": "整理", "page": "#/apps", "answers": {
+      "apps": [
+      { "$like": "app.expense" },
+      { "$like": "app.expense", "app": "todo", "name": "待办", "description": "记下要做的事，快到期的排在前面", "icon": "checklist", "color": "blue",
+        "glance": { "label": "还有", "value": "3 件", "todos": [{ "text": "交水电费", "done": false }, { "text": "给妈妈打电话", "done": false }, { "text": "把冬天的衣服拿去干洗，顺便问问扣子", "done": false }] } },
+      { "$like": "app.expense", "app": "blood", "name": "血压", "description": "早晚各记一次，高了提醒你", "icon": "heart", "color": "red",
+        "glance": { "label": "今早", "value": "118/76", "mini": { "kind": "trend", "values": [128, 125, 131, 124, 122, 126, 120, 118] } } },
+      { "$like": "app.digest" }, { "$like": "app" }, { "$like": "app.tidy" }, { "$like": "app.watch" },
+      { "$like": "app", "app": "price", "name": "降价提醒", "description": "盯着几件商品，便宜了告诉你", "icon": "tag", "color": "orange", "next_run": "@50m" },
+      { "$like": "app.expense", "app": "habit", "name": "习惯打卡", "description": "每天勾一下，看连续了几天", "icon": "sport", "color": "purple",
+        "glance": { "label": "今天", "value": "2/4", "mini": { "kind": "days", "values": [1, 0.5, 0.75, 1, 0.25, 1, 1, 0.5, 0, 1, 0.75, 1, 1, 0.5] } } }
+    ], "home": { "pinned": ["expense", "todo"], "used": [], "theme": "system", "effects": "light", "layout": "cards" } }, "steps": [{ "click": "整理" }] },
     { "id": "apps", "title": "各种状态的应用", "page": "#/apps", "answers": {
       "apps": [
         { "$like": "app" },
@@ -15,7 +89,7 @@
         { "app": "tidy-downloads", "text": "核对不出是否已执行：把 ~/Downloads/旅行.jpg 移动到 ~/Downloads/图片/旅行.jpg", "run_id": 101 }
       ] } },
     { "id": "apps-empty", "title": "还没有应用", "page": "#/apps", "answers": { "apps": [] } },
-    { "id": "apps-import", "title": "装回导出的应用", "page": "#/apps", "steps": [{ "click": "装回导出的应用" }] },
+    { "id": "apps-import", "title": "装回导出的应用", "page": "#/wish", "steps": [{ "click": "装回导出的应用" }] },
     { "id": "apps-first", "title": "第一次打开，还没有模型", "page": "#/apps", "answers": { "apps": [], "wish_notice": { "text": "", "to": "claude", "accepted": false, "no_model": true, "records_input": false } } },
     { "id": "apps-odd", "title": "很长和带特殊字符的文字", "page": "#/apps", "answers": {
       "apps": [

@@ -29,7 +29,7 @@ use crate::{
 /// 15：清单里 trigger 的 `folder`、`only_if`，设置的类型 `switch`。
 /// 16：`timers` 多一列。
 /// 17：应用包的 `contracts`，清单的 `provides` 只剩 `actor`，请求记的 `contract`、`provider`。
-pub const FORMAT_VERSION: u32 = 17;
+pub const FORMAT_VERSION: u32 = 18;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -245,6 +245,18 @@ CREATE TABLE IF NOT EXISTS brought_data(
   app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(app, key));
 -- 由应用文件装的、还没启用过的应用，见 app_file.rs 的 FromFile
 CREATE TABLE IF NOT EXISTS from_files(app TEXT PRIMARY KEY, body TEXT NOT NULL);
+-- 应用的要点，见 ui/glance.rs。`changes` 随它的数据变，画的途中变了就不存
+CREATE TABLE IF NOT EXISTS glances(
+  app TEXT PRIMARY KEY, changes INTEGER NOT NULL, fresh INTEGER NOT NULL DEFAULT 0,
+  time INTEGER NOT NULL DEFAULT 0, config TEXT NOT NULL DEFAULT '', body TEXT);
+CREATE TRIGGER IF NOT EXISTS glance_insert AFTER INSERT ON app_data
+  BEGIN UPDATE glances SET fresh = 0, changes = changes + 1 WHERE app = NEW.app; END;
+CREATE TRIGGER IF NOT EXISTS glance_update AFTER UPDATE ON app_data
+  BEGIN UPDATE glances SET fresh = 0, changes = changes + 1 WHERE app = NEW.app; END;
+CREATE TRIGGER IF NOT EXISTS glance_delete AFTER DELETE ON app_data
+  BEGIN UPDATE glances SET fresh = 0, changes = changes + 1 WHERE app = OLD.app; END;
+-- 常用程度，和最近一次打开的时间，见 home.rs
+CREATE TABLE IF NOT EXISTS opened(app TEXT PRIMARY KEY, score REAL NOT NULL, last INTEGER NOT NULL);
 -- 到哪条记录为止属于已经卸载的那个应用、它保存的数据清除到哪条记录（0 是没有过），见 uninstall.rs
 CREATE TABLE IF NOT EXISTS removed(
   app TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', time INTEGER NOT NULL DEFAULT 0,
@@ -924,6 +936,7 @@ impl Store {
                 [],
             )?;
             tx.execute("DELETE FROM flags", [])?;
+            crate::ui::glance::forget(tx, None)?;
             tx.execute(
                 "DELETE FROM wishes WHERE json_extract(body, '$.updated') < ?1
                    AND json_extract(body, '$.status') <> 'working'",

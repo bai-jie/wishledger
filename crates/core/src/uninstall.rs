@@ -22,9 +22,11 @@ use crate::{
     command::{CommandError, CommandErrorCode, CommandResult, Plan},
     contents::{ContentScope, ContentsReport, erase_in, forget_input_switch},
     core::{Core, find_app, json_column},
+    home,
     ledger::{DbResult, LISTED, app_id},
     manifest::{Package, Scope},
     review::trigger_texts,
+    ui::glance,
     unanswered::forget_app,
     watching::forget_watches,
 };
@@ -259,6 +261,7 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
         "timers",
         "placed_files",
         "app_data",
+        "glances",
         "brought_data",
         "from_files",
         "seen_behaviors",
@@ -276,6 +279,7 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
         [format!("app:{app}")],
     )?;
     forget_input_switch(tx, app)?;
+    home::forget(tx, app)?;
     forget_app(tx, app)?;
     tx.execute(
         "UPDATE wishes SET body = json_set(body, '$.uninstalled', json('true'))
@@ -718,6 +722,7 @@ impl Core {
             } else {
                 tx.execute(&format!("DELETE FROM {table} WHERE app = ?1"), [app])?;
             }
+            glance::forget(tx, Some(app))?;
             // 按旧的数据预演出来的，要重新预演
             for id in plans_with(tx, app)? {
                 let sql = "DELETE FROM plans WHERE id = ?1 AND status <> 'executing'";

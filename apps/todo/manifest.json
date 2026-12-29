@@ -3,6 +3,8 @@
   "version": 1,
   "name": "待办",
   "description": "记下要做的事，做完了勾掉",
+  "icon": "checklist",
+  "color": "teal",
   "ui": { "actor": "main" },
   "permissions": {
     "state": true

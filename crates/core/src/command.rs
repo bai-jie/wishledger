@@ -23,6 +23,7 @@ use crate::{
     examples::ExampleResult,
     explain::{ExplainAsk, ExplainInfo, Explanation},
     failure::Failure,
+    home::{Home, HomeChange},
     ledger::Record,
     llm::{LlmConfig, LlmUse},
     manifest::{Config, Manifest, Package, PermissionItem, SettingSpec},
@@ -36,7 +37,10 @@ use crate::{
     timeline::{RunDetail, TimelineEntry},
     trial::{Trial, TrialInfo},
     types::Reply,
-    ui::view::View,
+    ui::{
+        look::{Color, Icon},
+        view::{Glance, View},
+    },
     unanswered::Unanswered,
     uninstall::{AppData, AppDataList, AppDataValue, UninstallCheck, UninstalledApp},
     wish::{Wish, WishNotice, fix::FixCheck},
@@ -204,6 +208,10 @@ pub enum Command {
         /// 看待启用的版本（要预演的应用，权限要确认过）；默认看正在用的
         #[serde(default)]
         preview: bool,
+    },
+    /// 应用现在的要点；存下的旧了才画一次界面。首页先用 `Apps` 里存下的，再对 `glance_stale` 的用它
+    Glance {
+        app: String,
     },
     /// 在应用的界面里做一次操作，等运行结束。不等于批准：应用发出的请求照常送审
     AppAct {
@@ -538,6 +546,16 @@ pub enum Command {
         #[serde(default)]
         contents: bool,
     },
+    /// 首页怎么摆、外观
+    Home {},
+    /// 不写的不变。只影响界面，不记账
+    SetHome {
+        change: HomeChange,
+    },
+    /// 用户打开了一个应用：常用的排在前面。不记账
+    Opened {
+        app: String,
+    },
     /// 内容保留多久、现在占了多少
     Storage {},
     /// 大块内容多少天后自动清理、一共最多多少 MB；不写表示不按它清理。马上按新的清理一次
@@ -654,6 +672,9 @@ pub struct AppInfo {
     pub app: String,
     pub name: String,
     pub description: String,
+    /// 清单里选的，没有选就是按 ID 配的
+    pub icon: Icon,
+    pub color: Color,
     pub status: AppStatus,
     pub paused_reason: Option<String>,
     pub active: Option<Config>,
@@ -662,6 +683,12 @@ pub struct AppInfo {
     pub triggers: Vec<String>,
     /// 有自己的界面：同一个版本
     pub ui: bool,
+    /// 应用上次说的最要紧的一条，不可信；没有启用、还没有画过就没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glance: Option<Glance>,
+    /// 数据变了、过了一阵，该用 `Command::Glance` 再算
+    #[serde(default)]
+    pub glance_stale: bool,
     /// 下一次定时（毫秒时间戳）；没有启用或没有定时则为空
     pub next_run: Option<i64>,
     /// 要看有没有新文件，但看不了文件夹的原因
@@ -806,6 +833,8 @@ pub struct VersionInfo {
 pub struct AppView {
     pub app: String,
     pub name: String,
+    pub icon: Icon,
+    pub color: Color,
     pub version: u32,
     /// 现在能不能操作
     pub enabled: bool,
@@ -865,6 +894,7 @@ pub enum Response {
     Imported(Box<ImportResult>),
     Triggered(Box<RunDetail>),
     AppView(Box<AppView>),
+    Glance(Option<Glance>),
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),
     Approvals(Vec<PendingApproval>),
@@ -921,6 +951,7 @@ pub enum Response {
     Versions(Vec<VersionInfo>),
     Problems(Vec<Problem>),
     Records(Vec<Record>),
+    Home(Home),
     Storage(StorageInfo),
     WishCalls(Vec<WishCallContent>),
     /// 会删掉的，什么也没有改

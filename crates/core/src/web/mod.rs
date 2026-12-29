@@ -107,6 +107,10 @@ fn hash(s: &str) -> Hash {
     Sha256::digest(s.as_bytes()).into()
 }
 
+fn css(body: &'static str) -> (&'static str, &'static [u8]) {
+    ("text/css; charset=utf-8", body.as_bytes())
+}
+
 fn js(body: &'static str) -> (&'static str, &'static [u8]) {
     ("text/javascript; charset=utf-8", body.as_bytes())
 }
@@ -120,16 +124,28 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     }
     Some(match path {
         "/" => ("text/html; charset=utf-8", file!("index.html").as_bytes()),
-        "/app.css" => ("text/css; charset=utf-8", file!("app.css").as_bytes()),
+        "/app.css" => css(file!("app.css")),
+        "/shell.css" => css(file!("shell.css")),
+        "/view.css" => css(file!("view.css")),
+        "/effects.css" => css(file!("effects.css")),
         "/icon.svg" => ("image/svg+xml", file!("icon.svg").as_bytes()),
         "/main.js" => js(file!("main.js")),
         "/api.js" => js(file!("api.js")),
         "/dom.js" => js(file!("dom.js")),
+        "/home.js" => js(file!("home.js")),
+        "/me.js" => js(file!("me.js")),
+        "/look.js" => js(file!("look.js")),
+        "/nav.js" => js(file!("nav.js")),
+        "/samples.js" => js(file!("samples.js")),
+        "/appbar.js" => js(file!("appbar.js")),
+        "/effects.js" => js(file!("effects.js")),
+        "/icons.js" => js(file!("icons.js")),
         "/secret.js" => js(file!("secret.js")),
         "/words.js" => js(file!("words.js")),
         "/apps.js" => js(file!("apps.js")),
         "/fix.js" => js(file!("fix.js")),
         "/view.js" => js(file!("view.js")),
+        "/widgets.js" => js(file!("widgets.js")),
         "/progress.js" => js(file!("progress.js")),
         "/wish.js" => js(file!("wish.js")),
         "/explain.js" => js(file!("explain.js")),
@@ -190,6 +206,8 @@ fn samples() -> Vec<Package> {
         sample!("page-digest"),
         sample!("expense"),
         sample!("todo"),
+        sample!("habits"),
+        sample!("focus"),
         sample!("docx-reader"),
         sample!("xlsx-reader"),
         sample!("quick-notes"),
@@ -245,6 +263,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | ExportApp { .. }
         | Trigger { .. }
         | AppView { .. }
+        | Glance { .. }
         | AppAct { .. }
         | UndoRun { .. }
         | UndoRequest { .. }
@@ -300,6 +319,9 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Rollback { .. }
         | Problems {}
         | Records { .. }
+        | Home {}
+        | SetHome { .. }
+        | Opened { .. }
         | Storage {}
         | SetContentRetention { .. }
         | SetRecordInput { .. }
@@ -651,17 +673,22 @@ impl Web {
         let Response::Approvals(approvals) = approvals else {
             return Err(invalid("内部错误"));
         };
+        let Response::Home(home) = self.system.execute(Command::Home {})? else {
+            return Err(invalid("内部错误"));
+        };
         let samples: Vec<_> = samples()
             .into_iter()
             .map(|p| {
                 let m = p.manifest;
-                json!({"id": m.id, "name": m.name, "description": m.description})
+                let (icon, color) = m.look();
+                json!({"id": m.id, "name": m.name, "description": m.description, "icon": icon, "color": color, "ui": m.ui.is_some()})
             })
             .collect();
         Ok(json!({
             "approvals": approvals,
             "last_record": self.system.last_record()?,
             "samples": samples,
+            "home": home,
         }))
     }
 

@@ -836,6 +836,8 @@ fn hostile_source_only_hurts_the_checker() {
         "page-digest",
         "expense",
         "todo",
+        "habits",
+        "focus",
         "quick-notes",
         "notes-digest",
         "word-digest",

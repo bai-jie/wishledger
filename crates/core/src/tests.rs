@@ -46,6 +46,8 @@ mod fix;
 mod hardening;
 /// 历史很长、系统时间不对、退出和中断时的账本。
 mod history;
+/// 首页的固定和排序、外观。
+mod home;
 /// 模型服务、模型配置和 `llm.ask`。
 mod models;
 /// 附带的“Word 读取”等读办公文件的应用。
@@ -697,6 +699,8 @@ fn samples_pass_their_examples() {
         "page-digest",
         "expense",
         "todo",
+        "habits",
+        "focus",
         "docx-reader",
         "xlsx-reader",
         "quick-notes",

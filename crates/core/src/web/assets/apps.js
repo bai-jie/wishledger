@@ -1,80 +1,25 @@
-// 我的应用：列表，和一个应用的详情（启用的各个步骤、权限、设置、版本、源码）。
+// 一个应用自己的一页：它做什么、最近做了什么，和启用的各个步骤、权限、设置、版本、源码。
 
-import { ApiError, installSample, run } from "/api.js";
+import { ApiError, run } from "/api.js";
+import { menu, turnOff } from "/appbar.js";
 import {
-  action, block, button, chooseFolder, confirm, empty, exact, failure, field, fill, h, list as ul, message, named, refill, thenGo,
+  action, block, button, chooseFolder, confirm, empty, exact, failure, field, fill, h, list as ul, message, refill, thenGo,
   toast, turns, u,
 } from "/dom.js";
 import { recordInput } from "/contents.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
-import { IN_RECORDS, arrival, importing } from "/saved.js";
+import { IN_RECORDS, arrival } from "/saved.js";
 import { leaving, missing } from "/uninstall.js";
 import { ARM_MS } from "/approvals.js";
 import { storing } from "/secret.js";
 import { abilities } from "/permissions.js";
+import { tile } from "/icons.js";
+import { isPinned, pin } from "/look.js";
 import { still } from "/view.js";
-import { appStatus, appTitle, nextStep, status, tag, time } from "/words.js";
+import { appStatus, flags, saidOrDid, status, tag, time } from "/words.js";
 
 export const explain = (app) => `#/explain/${encodeURIComponent(app)}`;
-const link = (app) => `#/app/${encodeURIComponent(app)}`;
 const opening = (app) => `#/open/${encodeURIComponent(app)}`;
-
-export async function list(root, { shared, reload }) {
-  let seen;
-  const begin = turns();
-  // 选好的文件，重画之后还在
-  const file = importing();
-  async function draw() {
-    const turn = begin();
-    const [apps, problems] = [await run("apps"), await run("problems")];
-    const now = JSON.stringify([apps, problems]);
-    if (now === seen || turn.late()) return;
-    const notice = apps.length === 0 && await run("wish_notice");
-    if (turn.late() || root.querySelector("button:disabled")) return;
-    seen = now;
-    const samples = shared.samples.filter((s) => !apps.some((a) => a.app === s.id));
-    fill(root, h("h1", {}, "我的应用"),
-      problems.length > 0 && h("section", { class: "attention", "aria-labelledby": "problems" },
-        h("h2", { id: "problems" }, "需要留意"),
-        ul(problems.map((p) => [
-          // 核对不出的那次运行，应用可能已经卸载
-          h("a", { href: apps.some((a) => a.app === p.app) ? link(p.app) : `#/timeline?run=${p.run_id}` }, u(p.app)), "：", u(p.text), " ",
-          lastFailure(p.failure, p.run_id, p.app),
-        ]))),
-      notice && (notice.no_model
-        ? empty("还没有应用",
-          h("p", {}, "用一句话说出你想要什么，模型就把它写成应用。先添加一个模型：要一个模型服务的接口地址和密钥。"),
-          h("p", {}, "没有的话，也可以先装下面的样例看看怎么用。"),
-          h("a", { class: "button primary", href: "#/resources" }, "添加模型"))
-        : empty("还没有应用",
-          h("p", {}, "用一句话说出你想要什么，让模型写出来；或者先装一个样例看看怎么用。"),
-          h("a", { class: "button primary", href: "#/wish" }, "去许愿"))),
-      apps.length > 0 && h("ul", { class: "rows apps" }, apps.map((a) => h("li", {}, row(a)))),
-      samples.length > 0 && h("section", { class: "samples", "aria-labelledby": "samples" },
-        h("h2", { id: "samples" }, "样例"),
-        h("p", { class: "hint" }, "安装后不会马上运行：先给你看权限和它打算做什么，你同意才启用。"),
-        h("ul", { class: "rows" }, samples.map((s) => h("li", {}, h("div", { class: "app-row" },
-          h("div", { class: "app-main" }, h("strong", {}, s.name), h("p", {}, s.description)),
-          action("安装", () => thenGo(() => installSample(s.id), () => link(s.id)), { "aria-label": `安装${s.name}` }, "正在检查代码、跑例子，要几秒…")))))), file);
-  }
-  const row = (a) => h("div", { class: "app-row" },
-    h("div", { class: "app-main" },
-      h("a", { class: "app-name", href: link(a.app) }, named(a.name, a.app)),
-      a.description && h("p", {}, u(a.description)),
-      h("p", { class: "meta" }, status(appStatus[a.status]), when(a),
-        a.from_file && tag(["从应用文件装的", "plain"]),
-        a.failures > 0 && h("span", { class: "error-text" }, `连续失败 ${a.failures} 次`))),
-    a.next_step
-      ? h("a", { class: "button primary", href: link(a.app) },
-        a.active ? "新版本：" : "继续：", nextStep[a.next_step])
-      : a.ui && a.active
-        ? h("a", { class: "button primary", href: opening(a.app), "aria-label": `打开${a.name}` }, "打开")
-      : a.status === "enabled"
-        ? action("运行一次", () => trigger(a.app), { "aria-label": `运行一次${a.name}` }, waiting())
-        : h("a", { class: "button", href: link(a.app) }, "查看"));
-  await draw();
-  return { changed: draw, title: "我的应用", reload };
-}
 
 const when = (a) => h("span", {},
   a.triggers.length ? a.triggers.map((t) => t.replace(/（.*）$/, "")).join("、") : a.ui ? "打开就能用" : "没有定时",
@@ -117,8 +62,9 @@ export async function one(root, { id }) {
     info.saved = data.items > 0;
     info.arrival = () => arrival(info, data);
     const review = await run("permissions", { app: id });
+    const entries = info.active ? await run("timeline", { app: id, limit: 5, attention_first: false }) : [];
     // 正等用户同意时不换掉他在看的；变了，同意时会说
-    const now = JSON.stringify([info, data, info.pending ? null : review]);
+    const now = JSON.stringify([info, data, entries, info.pending ? null : review]);
     if (!turn.must() && now === seen) return;
     const [settings, versions, secrets, models] = [
       await run("settings", { app: id }),
@@ -138,12 +84,13 @@ export async function one(root, { id }) {
     const redraw = () => draw(true);
     const ready = info.status !== "not_enabled_yet";
     const lost = refill(root,
-      h("a", { class: "back", href: "#/apps" }, "我的应用"),
+      h("a", { class: "back", href: "#/apps" }, "应用"),
       h("header", { class: "app-head" },
-        h("h1", {}, appTitle(info.name, info.app)),
-        info.description && h("p", {}, u(info.description)),
-        h("p", { class: "meta" }, status(appStatus[info.status]),
-          info.active && `版本 ${info.active.version}`, ready && when(info))),
+        h("div", { class: "app-top" }, tile(info, "big"), h("div", {},
+          h("h1", {}, u(info.name, "name"), " ", tag(["应用", "plain"])),
+          h("p", { class: "meta" }, status(appStatus[info.status]), ready && when(info))),
+        ready && more(info, redraw)),
+        info.description && h("p", {}, u(info.description))),
       ready && h("div", { class: "buttons" }, controls(info, redraw)),
       info.paused_reason && h("div", { class: "risk" }, h("strong", {}, "系统暂停了它："), u(info.paused_reason)),
       info.watch_problem && h("div", { class: "risk" }, h("strong", {}, "现在不会因新文件运行："), u(info.watch_problem)),
@@ -151,13 +98,16 @@ export async function one(root, { id }) {
         h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", failure(info.last_error ?? ""),
         h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
       results.has(id) && executed(results.get(id), info, redraw),
+      ready && !info.pending && lately(entries),
       info.next_step !== "add_model" && llmUses(info, models),
       info.pending ? (review.one_step ? together(info, review, settings, look, asks(info, models).length > 0, redraw)
         : steps(info, review, settings, redraw))
         : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review, info, redraw), settingsForm(info, settings, redraw, false, review.one_step)],
-      versionList(info, versions, redraw),
+      h("details", { class: "inner", open: !!info.pending && !!info.active }, h("summary", {}, "版本和代码"),
+        h("p", { class: "hint" }, "应用 ID：", u(info.app, "id"), info.active && `，正在用版本 ${info.active.version}`),
+        versionList(info, versions, redraw),
+        source(info)),
       info.pending && h("p", {}, "看不懂代码？", h("a", { href: explain(id) }, "让模型用大白话解释它")),
-      source(info),
       // 没有启用成，但数据已经放回了：也要看得到、清得掉
       (info.active || info.saved && data.exported_at == null) && leaving(info, data, () => forget(id), redraw));
     if (lost) toast("应用换了版本，没有保存的设置没有留下");
@@ -195,8 +145,8 @@ function llmUses(info, models) {
     ul(mine.map((x) => [u(x.title), "：", name(x), !x.chosen && h("span", { class: "hint" }, "（没有单独选）")]), "plain"),
     h("p", {}, h("a", { href: "#/resources" }, "换模型或参数")),
     recordInput(info.app, info.records_input,
-      ["平时只记大小，不记内容。打开后，在", h("a", { href: `#/timeline?app=${encodeURIComponent(info.app)}` }, "时间线"),
-        "里展开一次运行就能看到它发出去的全文，可能有隐私；会按", h("a", { href: "#/settings" }, "设置"), "里选的时间清理。密钥不会记。"]));
+      ["平时只记大小，不记内容。打开后，在", h("a", { href: `#/timeline?app=${encodeURIComponent(info.app)}` }, "动态"),
+        "里展开一次运行就能看到它发出去的全文，可能有隐私；会按", h("a", { href: "#/settings" }, "“我的 → 记录”"), "里选的时间清理。密钥不会记。"]));
 }
 
 function controls(info, redraw) {
@@ -206,25 +156,40 @@ function controls(info, redraw) {
     info.ui && info.active && h("a", { class: "button primary", href: opening(app) }, "打开"),
     on && info.triggers.length > 0 && acting("运行一次", () => trigger(app), { class: info.ui ? undefined : "primary" }, waiting()),
     on && info.triggers.length > 0 && !info.pending && acting("先看看会做什么", () => preview(app, redraw), {}, waiting()),
-    on ? action("停用", async () => {
-      const using = info.relied_on_by ?? [];
-      if (using.length > 0 && !await confirm({
-        title: `停用“${info.name}”？`,
-        body: [h("p", {}, "这些应用正在用它，停用后它们的请求会失败，不会自动换成别的应用："), ul(using.map((x) => u(x)), "plain dots")],
-        ok: "停用",
-      })) return;
-      await run("disable", { app });
+    !on && acting("启用", async () => {
+      await run("enable", { app });
       await redraw();
-    }, { title: "马上中止正在进行的运行；已经做完的不会退回" })
-      : acting("启用", async () => {
-        await run("enable", { app });
-        await redraw();
-      }, { class: "primary" }),
-    h("a", { class: "button", href: `#/wish?app=${encodeURIComponent(app)}` }, "修改它"),
-    h("a", { class: "button", href: `#/timeline?app=${encodeURIComponent(app)}` }, "它做过什么"),
-    h("a", { class: "button", href: explain(app) }, "解释它"),
+    }, { class: "primary" }),
   ];
 }
+
+/** 不常用的收在“⋯”里。 */
+const more = (info, redraw) => {
+  const { app } = info;
+  return menu("更多", [
+    [isPinned(app) ? "取消固定" : "固定到首页", "fasten", async () => {
+      await pin(app, !isPinned(app));
+      await redraw();
+    }],
+    ["它做过什么", "activity", `#/timeline?app=${encodeURIComponent(app)}`],
+    ["让模型修改它", "edit", `#/wish?app=${encodeURIComponent(app)}`],
+    ["它是怎么做的", "code", explain(app)],
+    info.status === "enabled" && ["停用", "stop", async () => {
+      if (!await turnOff(app)) return;
+      toast("停用了。正在进行的运行也中止了，已经做完的不会退回");
+      await redraw();
+    }],
+    ["卸载…", "trash", async () => document.querySelector("[data-uninstall]")?.click(), "bad"],
+  ].filter(Boolean));
+};
+
+/** 最近做了什么；点进去看细节，或撤销。 */
+const lately = (entries) => h("section", { "aria-labelledby": "lately" }, h("h2", { id: "lately" }, "最近做了什么"),
+  entries.length === 0 ? h("p", { class: "hint" }, "还没有运行过。")
+    : h("ul", { class: "rows" }, entries.map((e) => h("li", {}, h("a", { class: "row", href: e.run_id ? `#/timeline?run=${e.run_id}` : "#/timeline" },
+      h("span", { class: "row-main" }, h("strong", {}, saidOrDid(e)),
+        h("p", {}, time(e.time), e.undoable > 0 && "，可以撤销")),
+      e.flags.filter((f) => f !== "first_seen").map((f) => tag(flags[f])))))));
 
 /** 启用前画一次界面；画不出来时是原因，`its` 表示是应用的错。 */
 const drawn = (app) => run("app_view", { app, preview: true })
@@ -524,7 +489,7 @@ const firstLook = (app, v) => {
   let look;
   let can = !v.error;
   try {
-    look = v.its ? cannotDraw(app, v.error) : v.error ? h("div", { class: "risk" }, u(v.error)) : still(v.view);
+    look = v.its ? cannotDraw(app, v.error) : v.error ? h("div", { class: "risk" }, u(v.error)) : still(v);
   } catch (e) {
     look = cannotDraw(app, message(e));
     can = false;
@@ -538,7 +503,7 @@ function executed(r, info, redraw) {
     r.done.length > 0 && ul(r.done.map((x) => exact(x)), "plain"),
     skipped(r),
     r.enabled && info.ui && h("div", { class: "buttons" }, h("a", { class: "button primary", href: opening(info.app) }, "打开它")),
-    h("p", {}, r.done.length > 0 && [h("a", { href: `#/timeline?run=${r.run_id}` }, "在时间线里看，或撤销"), " "],
+    h("p", {}, r.done.length > 0 && [h("a", { href: `#/timeline?run=${r.run_id}` }, "在“动态”里看，或撤销"), " "],
       button("知道了", () => { results.delete(info.app); redraw(); }, { class: "link" })));
 }
 

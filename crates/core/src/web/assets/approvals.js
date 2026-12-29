@@ -6,6 +6,7 @@
 
 import { run, status } from "/api.js";
 import { button, empty, exact, exactLines, field, fill, h, inlineOrBlock, list, message, named, turns, u, verbatim } from "/dom.js";
+import { tile } from "/icons.js";
 import { contract } from "/permissions.js";
 import { appTitle, argument, asked, basis, capabilities, capability, time } from "/words.js";
 
@@ -20,7 +21,7 @@ export async function show(root, { id, shared }) {
     const now = await status().catch(() => null);
     if (now) shared.approvals = now.approvals;
   }
-  const names = new Map((await run("apps")).map((a) => [a.app, a.name]));
+  const apps = new Map((await run("apps")).map((a) => [a.app, a]));
   let late = await run("unanswered");
   const begin = turns();
   const cards = new Map();
@@ -68,7 +69,7 @@ export async function show(root, { id, shared }) {
     }
     for (const p of shared.approvals) {
       if (cards.has(key(p))) continue;
-      const c = card(p, names, rearm);
+      const c = card(p, apps, rearm);
       cards.set(key(p), c);
       box.append(c.element);
       moved = true;
@@ -80,7 +81,7 @@ export async function show(root, { id, shared }) {
     for (const x of late) {
       const old = lateCards.get(key(x.request));
       if (old?.same(x)) continue;
-      const c = lateCard(x, names, rearm);
+      const c = lateCard(x, apps, rearm);
       if (old) old.element.replaceWith(c.element);
       else lateBox.append(c.element);
       lateCards.set(key(x.request), c);
@@ -135,8 +136,9 @@ const shown = ({ lines, special }) => [
   verbatim(lines),
 ];
 
-function card(p, names, rearm) {
-  const called = (id) => named(names.get(id) ?? id, id);
+/** `apps`：各应用的名称、图标和颜色。 */
+function card(p, apps, rearm) {
+  const called = (id) => named(apps.get(id)?.name ?? id, id);
   const from = causedBy(p, called);
   let over = false;
   let locked = true;
@@ -185,10 +187,10 @@ function card(p, names, rearm) {
   const body = contents(p, from);
   const foot = h("div", { class: "card-foot" },
     p.truncated && h("p", { class: "warning" }, "内容太长，上面显示的不完整，所以不能批准，只能拒绝。"),
-    field("拒绝的理由（可以不填，会告诉对方）", note),
+    h("details", {}, h("summary", {}, "附上拒绝的理由"), field("会告诉对方；可以不填", note)),
     h("div", { class: "buttons decide" }, buttons));
   const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": title },
-    heading(p, names, h("span", { class: "meta" }, time(p.since), left)), body, foot, outcome);
+    heading(p, apps, h("span", { class: "meta" }, time(p.since), left)), body, foot, outcome);
 
   function finish(text) {
     over = true;
@@ -225,20 +227,21 @@ function causedBy(p, called) {
 }
 
 /** 谁想要做什么。 */
-const heading = (p, names, meta) => h("header", {}, h("h2", { id: `ask-${p.id}` },
-  (p.app === "agent" ? named : appTitle)(names.get(p.app) ?? p.app, p.app), " 想要", u(p.contract?.ours ? p.contract.title : capability(p.capability))), meta);
+const heading = (p, apps, meta) => h("header", {}, tile(p.app === "agent" ? { icon: "terminal" } : apps.get(p.app)),
+  h("div", {}, h("h2", { id: `ask-${p.id}` },
+    (p.app === "agent" ? named : appTitle)(apps.get(p.app)?.name ?? p.app, p.app), " 想要", u(p.contract?.ours ? p.contract.title : capability(p.capability))), meta));
 
-/** 请求的全部内容，和为什么问。 */
+/** 先一句话说清要做什么，再列请求的全部内容，和为什么问。 */
 function contents(p, from) {
   const c = p.command;
   return h("div", { class: "card-body" },
+    h("p", { class: "ask-summary" }, c ? c.lines.length === 1 ? "在你的电脑上执行这条命令" : `在你的电脑上执行这 ${c.lines.length} 行命令` : exact(p.summary)),
     from && h("p", {}, "由应用 ", from(), " 引起，不是它自己要做的。"),
     c ? [
-      h("h3", {}, `命令，共 ${c.lines.length} 行`), shown(c),
+      shown(c),
       facts([["执行目录", exact(c.dir)], c.dir !== c.workdir && ["能改的范围", exact(c.workdir)],
         ["最长", `${c.timeout_seconds} 秒`]]),
     ] : [
-      h("p", { class: "ask-summary" }, exact(p.summary)),
       facts(p.resources.map((r) => [r.kind === "secret" ? "带上密钥" : "实际位置", exact(r.value)])),
       p.detail ? [h("h3", {}, "改动"), diff(p.detail)]
         : p.fields?.length > 0 ? [h("h3", {}, "交出去的全部内容"), p.fields.map(handed)]
@@ -260,7 +263,7 @@ function handed(f) {
   const b = f.binary;
   return h("div", { class: "argument" },
     h("span", { class: "label" }, f.title ? [u(f.title), " "] : null, u(f.name, "id")),
-    b ? h("p", {}, `${b.bytes.toLocaleString("zh-CN")} 字节的二进制内容，校验和 `, u(b.sha256, "id"), "。", u(b.what), "。")
+    b ? [h("p", {}, u(b.what), "。"), h("p", { class: "hint" }, `${b.bytes.toLocaleString("zh-CN")} 字节的二进制内容，校验和 `, u(b.sha256, "id"), "。")]
       : [f.decoded && h("p", { class: "hint" }, "它交出的是二进制的写法，解开后是下面的文字。"), shown(exactLines(f.text))],
     h("p", { class: "hint" }, f.title ? ["约定里的意思：", u(f.meaning)] : "约定里没有写这一项。"));
 }
@@ -272,7 +275,7 @@ function diff(text) {
 }
 
 /** 没等到答复的一个：批准就重新运行一次。 */
-function lateCard(x, names, rearm) {
+function lateCard(x, apps, rearm) {
   const p = x.request;
   let over = false;
   let locked = true;
@@ -311,7 +314,7 @@ function lateCard(x, names, rearm) {
   const foot = h("div", { class: "card-foot" },
     facts([
       ["为什么没等到", u(x.why)],
-      x.run_id && ["那次运行", [x.app !== p.app && [appTitle(names.get(x.app) ?? x.app, x.app), "，"], u(x.cause), " ",
+      x.run_id && ["那次运行", [x.app !== p.app && [appTitle(apps.get(x.app)?.name ?? x.app, x.app), "，"], u(x.cause), " ",
         h("a", { href: `#/timeline?run=${x.run_id}` }, "看那次运行")]],
     ]),
     x.done_total > 0 && h("div", { class: "warning" },
@@ -321,8 +324,8 @@ function lateCard(x, names, rearm) {
       : x.ask_again && h("p", { class: "warning" }, "不能直接批准：", u(x.ask_again), "。可以重新运行，到时再问你。"),
     h("div", { class: "buttons decide" }, buttons));
   const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": `ask-${p.id}` },
-    heading(p, names, h("span", { class: "meta" }, time(p.since), "，留到 ", time(x.until))),
-    contents(p, causedBy(p, (id) => named(names.get(id) ?? id, id))), foot, outcome);
+    heading(p, apps, h("span", { class: "meta" }, time(p.since), h("span", {}, "留到 ", time(x.until)))),
+    contents(p, causedBy(p, (id) => named(apps.get(id)?.name ?? id, id))), foot, outcome);
 
   function finish(text) {
     over = true;

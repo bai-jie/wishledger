@@ -74,7 +74,7 @@ function entries(r, changed) {
     return h("li", { class: "permission" },
       h("div", {},
         h("p", {}, named(e), " ", e.added && tag(["新版本多要的", "new"])),
-        first && h("p", { class: "hint" }, u(e.about), " ", u(e.of.permission, "id"), " ",
+        first && h("p", { class: "hint" }, u(e.about), " ",
           e.contracts?.length > 0 && button("看约定", () => contract(e.contracts, r.app), { class: "link", "aria-label": `看约定：${e.title}` })),
         e.fixed && h("p", { class: "hint" }, "不能单独关：", u(e.fixed)),
         other(e),
@@ -124,8 +124,8 @@ function providers(r, redraw) {
           n.will_choose && h("span", { class: "hint" }, "（你同意以后就选用它）")),
         n.by && h("p", { class: "hint" }, u(n.by.powers)),
         n.denied ? h("p", { class: "hint" }, "你不允许它请求，所以不需要。") : n.problem && h("p", { class: "error-text" }, u(n.problem)),
-        others.length > 0 && h("ul", { class: "plain" }, others.map((x) => h("li", {},
-          link(x), h("span", { class: "hint" }, "：", u(x.powers), x.waiting && ["；现在用不了：", u(x.waiting)]), " ",
+        others.length > 0 && h("ul", { class: "plain candidates" }, others.map((x) => h("li", {},
+          h("div", {}, link(x), h("p", { class: "hint" }, u(x.powers), x.waiting && ["；现在用不了：", u(x.waiting)])),
           x.waiting ? h("a", { class: "button", href: `#/app/${encodeURIComponent(x.app)}` }, "去看看")
             : action(n.by ? "换成它" : "选用它", async () => { if (await choose(n, x)) await redraw(); }, { "aria-label": `选用${x.name}` })))));
     }))];
@@ -176,7 +176,7 @@ export function abilities(r, info, redraw) {
     }, h("summary", {}, `正在用的版本 ${info.active.version} 的权限`), using),
     part("什么时候运行", r.triggers.map((x) => u(x)), "自己不会运行。"),
     part("供其他应用请求的", r.provides.map((x) => u(x))),
-    h("p", { class: "hint" }, "超出这些的请求都会被拒绝，并记在时间线里。"));
+    h("p", { class: "hint" }, "超出这些的请求都会被拒绝，并记在“动态”里。"));
   return section;
 }
 

@@ -3,5 +3,7 @@
   "version": 1,
   "name": "Word 读取",
   "description": "读出 Word 文件（docx）里的文字，交给别的应用用。自己不读文件，也不联网",
+  "icon": "file",
+  "color": "blue",
   "provides": { "docx.text@1": { "actor": "main" } }
 }

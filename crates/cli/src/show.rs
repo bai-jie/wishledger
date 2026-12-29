@@ -1471,6 +1471,9 @@ pub fn response(r: &Response) -> String {
         Response::AppView(v) => {
             json_text(&serde_json::to_string_pretty(&v.view).unwrap_or_default())
         }
+        Response::Glance(g) => g.as_ref().map_or("没有".into(), |g| {
+            clean(&format!("{} {}", esc(&g.label), esc(&g.value)))
+        }),
         Response::Timeline(t) => lines(t, entry, "还没有历史"),
         Response::Rules(r) => lines(r, rule, "没有规则"),
         Response::RuleAdded { rule: r, notice } => clean(&match notice {
@@ -1557,6 +1560,11 @@ pub fn response(r: &Response) -> String {
             "没有需要留意的事",
         ),
         Response::Records(r) => format!("{} 条记录", r.len()),
+        Response::Home(h) => format!(
+            "固定的应用：{}\n常用的：{}",
+            esc(&h.pinned.join("、")),
+            esc(&h.used.join("、"))
+        ),
         Response::Storage(s) => contents::storage(s),
         Response::ContentsToDelete(r) => clean(&contents::report(r, false)),
         Response::ContentsDeleted(r) => clean(&contents::report(r, true)),

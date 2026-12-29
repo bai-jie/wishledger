@@ -17,7 +17,10 @@ use crate::{
     secrets::{self, SendAs},
     text::is_deceptive,
     types::Reply,
-    ui::view::Action,
+    ui::{
+        look::{self, Color, Icon},
+        view::Action,
+    },
 };
 
 /// 给人看的文字：限长，不含会伪造显示的字符。
@@ -43,6 +46,10 @@ pub struct Manifest {
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Icon>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Color>,
     /// 用户可以改的设置；权限范围可以引用它们
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, SettingSpec>,
@@ -517,6 +524,11 @@ pub fn valid_folder(s: &str) -> bool {
 }
 
 impl Manifest {
+    /// 图标和颜色；没有写的按 ID 固定配一个。
+    pub fn look(&self) -> (Icon, Color) {
+        look::look(&self.id, self.icon, self.color)
+    }
+
     /// 只有界面：不会自己运行，也不供别的应用请求，没有什么可预演的。
     /// 看过权限和打开时的样子后一步启用，不用分别确认权限、预演、确认计划。
     pub fn one_step(&self) -> bool {

@@ -24,6 +24,7 @@ pub mod examples;
 pub mod explain;
 pub mod failure;
 pub mod helper;
+pub mod home;
 pub mod keyring;
 pub mod ledger;
 pub mod llm;

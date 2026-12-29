@@ -336,20 +336,50 @@ declare class InputError extends Error {}
 /** 一个部件。整个界面也是一个部件。 */
 type View = {
   type: "column";
+  /** 首页的应用卡片上显示的一条；只能写在最外面的 column 上 */
+  glance?: Glance | null;
   children: View[];
 } | {
   type: "row";
   children: View[];
 } | {
+  type: "grid";
+  children: View[];
+} | {
   type: "card";
   title?: string | null;
+  icon?: Icon | null;
+  /** 写了就能收起、展开；true 是一开始收着，这时要有 `title` */
+  collapsed?: boolean | null;
   children: View[];
+} | {
+  type: "tabs";
+  tabs: Tab[];
 } | {
   type: "text";
   text: string;
   style?: TextStyle | null;
 } | {
+  type: "stat";
+  label: string;
+  /** 写好单位，如 "¥3,404.50" */
+  value: string;
+  /** 补充的一句 */
+  note?: string | null;
+  /** 0 到 1，画成进度条 */
+  progress?: number | null;
+  icon?: Icon | null;
+  style?: StatStyle | null;
+  /** 数字旁边的短评，如 "正常" */
+  tag?: Tag | null;
+  /** 最近的走势，最多 120 个数 */
+  mini?: Mini | null;
+} | {
   type: "list";
+  /** 这一组的标题，如日期 */
+  title?: string | null;
+  /** 标题右边的话，如这一天的合计 */
+  note?: string | null;
   items: ListItem[];
   /** 一条都没有时显示的话 */
   empty: string;
@@ -357,12 +387,20 @@ type View = {
   type: "button";
   label: string;
   action: Action;
+  icon?: Icon | null;
   style?: ButtonStyle | null;
+} | {
+  type: "popup";
+  label: string;
+  icon?: Icon | null;
+  style?: ButtonStyle | null;
+  children: View[];
 } | {
   type: "checkbox";
   label: string;
   checked: boolean;
   action: Action;
+  style?: CheckStyle | null;
 } | {
   type: "form";
   fields: Field[];
@@ -377,17 +415,111 @@ type View = {
   type: "chart";
   kind: ChartKind;
   title: string;
+  /** 有几组数时每组的名字，如 ["高压", "低压"]；柱状图和折线图能用 */
+  series?: string[];
+  /** 标出一段，如正常范围 [60, 140] 或一条线 [100, 100]；share 不能用 */
+  band?: number[] | null;
   points: Point[];
+} | {
+  type: "calendar";
+  /** "2026-12" */
+  month?: string | null;
+  /** 那一周里的任意一天，如 "2026-12-27" */
+  week?: string | null;
+  /** 只写有内容的那些天 */
+  days: Day[];
+} | {
+  type: "schedule";
+  /** "2026-12-27" */
+  date: string;
+  entries: Entry[];
+  /** 一件都没有时显示的话 */
+  empty: string;
+} | {
+  type: "timer";
+  label?: string | null;
+  from?: number | null;
+  to?: number | null;
+  /** 停在这个时刻不走了 */
+  paused_at?: number | null;
+  /** 到点后显示的话 */
+  done?: string | null;
 };
 
-type TextStyle = "title" | "strong" | "hint";
+/** 应用现在最要紧的一条，如 { label: "这个月", value: "¥3,404" }。`mini` 和 `todos` 只能写一样。 */
+type Glance = {
+  /** 最多 10 个字 */
+  label: string;
+  /** 写好单位，超过 14 个字会截短 */
+  value: string;
+  /** 最多 31 个数 */
+  mini?: Mini | null;
+  /** 最前面的几件事，最多 3 件 */
+  todos?: GlanceTodo[];
+};
+
+/** 不带说明的小图，看个大概。 */
+type Mini = {
+  kind: MiniKind;
+  /** 从旧到新 */
+  values: number[];
+};
+
+type MiniKind = "trend" | "days";
+
+/** 要点里的一件事，只能看。 */
+type GlanceTodo = {
+  text: string;
+  done?: boolean;
+};
+
+/** 图标，选最像应用用途的 */
+type Icon = "wallet" | "coins" | "chart" | "calculator" | "cart" | "tag" | "receipt" | "checklist" | "note" | "book" | "calendar" | "clock" | "hourglass" | "bell" | "repeat" | "file" | "folder" | "download" | "box" | "image" | "camera" | "music" | "video" | "mic" | "globe" | "news" | "mail" | "chat" | "link" | "search" | "translate" | "code" | "terminal" | "home" | "car" | "plane" | "pin" | "sun" | "rain" | "drop" | "leaf" | "paw" | "food" | "cup" | "heart" | "pill" | "sport" | "moon" | "scale" | "person" | "people" | "gift" | "star" | "game" | "bulb" | "wrench" | "briefcase" | "school" | "blocks" | "circles" | "diamond" | "hexagon" | "waves" | "petals";
+
+type Tab = {
+  label: string;
+  children: View[];
+};
+
+type TextStyle = "title" | "strong" | "hint" | "article";
+
+type StatStyle = "main";
+
+type Tag = {
+  text: string;
+  /** 是好事、坏事还是要留意；只是分类就不写 */
+  tone?: Tone | null;
+};
+
+type Tone = "good" | "bad" | "warn";
 
 type ListItem = {
   /** 每一条不同，而且不随位置变，如编号 */
   key: string;
-  /** 排成一行 */
-  children: View[];
+  icon?: Icon | null;
+  /** 属于哪一类，同一类用同一种颜色；不写就是应用的颜色 */
+  color?: Color | null;
+  title?: string | null;
+  subtitle?: string | null;
+  /** 右边突出的值，如金额 */
+  value?: string | null;
+  /** 对值的补充，如 "−¥100" */
+  value_note?: string | null;
+  tags?: Tag[];
+  /** 0 到 1 */
+  progress?: number | null;
+  /** 如每天有没有做到，最多 120 个数 */
+  mini?: Mini | null;
+  /** 直接放在这一行里的，如勾选框；和 `title` 至少写一样 */
+  children?: View[];
+  /** 点这一行做的操作；和 `detail` 只能写一样 */
+  action?: Action | null;
+  /** 点这一行弹出的内容：全部信息、改它的表单、删除按钮等 */
+  detail?: View[];
 };
+
+/** 图标的颜色 */
+type Color = "red" | "orange" | "amber" | "green" | "teal" | "blue" | "indigo" | "purple" | "pink" | "brown" | "gray";
 
 /** 点了之后交给 `act` 的内容。 */
 type Action = {
@@ -397,7 +529,9 @@ type Action = {
   data?: JsonValue;
 };
 
-type ButtonStyle = "primary" | "danger";
+type ButtonStyle = "primary" | "danger" | "main";
+
+type CheckStyle = "task" | "switch";
 
 /** 表单里的一项。 */
 type Field = {
@@ -408,17 +542,59 @@ type Field = {
   /** 一开始填着的 */
   value?: string | null;
   required?: boolean;
-  /** 只用于 select，而且必须写 */
+  /** 只用于 select 和 multi，而且必须写 */
   options?: string[] | null;
+  /** 只用于 number；两个都写就有加减按钮 */
+  min?: number | null;
+  max?: number | null;
+  /** 怎么填，一句话 */
+  hint?: string | null;
 };
 
-type FieldKind = "text" | "multiline" | "number" | "date" | "select";
+type FieldKind = "text" | "multiline" | "number" | "date" | "time" | "select" | "multi" | "toggle";
 
-type ChartKind = "bar" | "line";
+type ChartKind = "bar" | "line" | "share" | "range";
 
 type Point = {
   label: string;
-  value: number;
+  /** 图里有几组数时，按 `series` 的顺序写成一列，如 [128, 82] */
+  value: Values;
+};
+
+type Values = number | number[];
+
+/** 日历里的一天。 */
+type Day = {
+  /** "2026-12-27"，在 `month` 里 */
+  date: string;
+  /** 深浅，1 到 4 */
+  level?: number | null;
+  /** 正在看的那一天 */
+  selected?: boolean;
+  /** 日期下面的几个字 */
+  text?: string | null;
+  /** 点这一天做的操作；和 `detail` 只能写一样 */
+  action?: Action | null;
+  /** 点这一天弹出的内容 */
+  detail?: View[];
+};
+
+/** 日程里的一件事。 */
+type Entry = {
+  /** 每一件不同 */
+  key: string;
+  /** "09:30" */
+  start: string;
+  /** 不写就是只有开始的时刻 */
+  end?: string | null;
+  title: string;
+  note?: string | null;
+  /** 属于哪一类，同一类用同一种颜色 */
+  color?: Color | null;
+  /** 点它做的操作；和 `detail` 只能写一样 */
+  action?: Action | null;
+  /** 点它弹出的内容 */
+  detail?: View[];
 };
 
 /** 用户的一次操作，`act` 的第一个参数。 */
@@ -427,7 +603,7 @@ type UiAction = {
   name: string;
   /** 部件里写的 `data`，没写是 null */
   data: any;
-  /** 表单里填的，都是文字，没填的是空文字；勾选框是 `checked`："true" 或 "false"，勾选之后的样子 */
+  /** 表单里填的，都是文字，没填的是空文字；开关是 "true" 或 "false"，多选的一行一个； 勾选框是 `checked`："true" 或 "false"，勾选之后的样子 */
   values: Record<string, string>;
 };
 

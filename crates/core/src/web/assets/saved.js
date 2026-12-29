@@ -5,8 +5,9 @@ import { forget } from "/apps.js";
 import { deceptive } from "/characters.js";
 import { action, block, button, confirm, download, exact, field, fill, h, list as ul, message, thenGo, toast, u } from "/dom.js";
 import { size } from "/contents.js";
+import { tile } from "/icons.js";
 import { amount, clear } from "/uninstall.js";
-import { appTitle, time } from "/words.js";
+import { time } from "/words.js";
 
 const link = (page, app) => `#/${page}/${encodeURIComponent(app)}`;
 export const dataPage = (app) => link("data", app);
@@ -29,7 +30,7 @@ export function exporting(app) {
     fill(said);
     const f = await run("export_app", { app });
     download(`${app}-${f.exported_at.slice(0, 10)}.wishledger-app.json`, [fileText(f)], "application/json");
-    fill(said, `导出了代码、设置和 ${Object.keys(f.data).length} 条数据，以后在“应用”页里装回来。`,
+    fill(said, `导出了代码、设置和 ${Object.keys(f.data).length} 条数据，以后在“许愿”页最下面装回来。`,
       f.left_out.length > 0 && ["没有带上这些设置（密钥、文件夹），装回来时重新填：", u(f.left_out.join("、")), "。"],
       "里面可能有隐私，注意保管。");
   };
@@ -37,7 +38,7 @@ export function exporting(app) {
 }
 
 const MAX_FILE = 30 << 20;
-/** 应用列表最下面：选一个应用文件，装成待启用的。 */
+/** 现成的应用下面：选一个应用文件，装成待启用的。 */
 export function importing() {
   const file = h("input", { type: "file", name: "app-file", accept: ".json,application/json" });
   const install = () => thenGo(async () => {
@@ -48,7 +49,7 @@ export function importing() {
     file.value = "";
     return r.installed.review.app;
   }, (app) => link("app", app));
-  return h("details", { class: "importing" }, h("summary", {}, "装回导出的应用"),
+  return h("details", { class: "importing", "data-keep": "app-file" }, h("summary", {}, "装回导出的应用"),
     h("p", { class: "hint" }, "选以前导出的应用文件。和装新应用一样，先给你看权限和它打算做什么，你同意才启用；里面的数据也是启用时才放回。别人给的文件，要像陌生的应用一样看清楚。"),
     h("form", { onsubmit: (e) => e.preventDefault() }, field("应用文件", file),
       h("div", { class: "buttons" }, action("安装", install, { type: "submit" }, "正在检查代码、跑例子，要几秒…"))));
@@ -71,7 +72,7 @@ export function arrival(info, data) {
 }
 
 /** 删掉保存的数据，不会动账本。 */
-export const IN_RECORDS = "它运行或预演过的话，时间线的记录里还有这些数据的内容，要删就去“设置”里按应用删除。";
+export const IN_RECORDS = "它运行或预演过的话，“动态”里还有这些数据的内容，要删就去“我的 → 记录”里按应用删除。";
 
 /** 一条数据的内容，点开才取，长的一段段取。 */
 function content(app, item) {
@@ -151,7 +152,7 @@ export async function show(root, { id: app, reload }) {
   tools();
   draw();
   fill(root, h("a", { class: "back", href: link("app", app) }, "回到应用"),
-    h("h1", {}, appTitle(info?.name ?? app, app), " 保存的数据"),
+    h("header", { class: "app-head" }, h("div", { class: "app-top" }, tile(info, "big"), h("h1", {}, u(info?.name ?? app, "name"), " 保存的数据"))),
     news,
     all.items === 0 ? h("p", {}, "它没有保存数据。") : [
       h("p", { class: "lead" }, all.exported_at != null

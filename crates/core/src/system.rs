@@ -46,7 +46,7 @@ use crate::{
     text::clip,
     timeline::{Operation, OperationStatus, RunDetail},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
-    ui::view::UiAction,
+    ui::{look::look, view::UiAction},
     uninstall::{STATE_SET, is_cleared, is_gone},
     wish::fix::FixRequest,
 };
@@ -380,6 +380,7 @@ impl System {
             Command::AppView { app, preview } => {
                 Response::AppView(Box::new(c.app_view(&app, preview)?))
             }
+            Command::Glance { app } => Response::Glance(c.fresh_glance(&app)?),
             Command::AppAct {
                 app,
                 version,
@@ -678,6 +679,9 @@ impl System {
                 }
                 Response::Records(v)
             }
+            Command::Home {} => Response::Home(c.home_page()?),
+            Command::SetHome { change } => Response::Home(c.set_home(change)?),
+            Command::Opened { app } => Response::Home(c.note_opened(&app)?),
             Command::Storage {} => Response::Storage(c.storage()?),
             Command::SetContentRetention { days, max_mb } => {
                 Response::Storage(c.set_retention(days, max_mb)?)
@@ -1981,6 +1985,7 @@ impl Core {
         let config = a.pending.as_ref().map(|p| &p.config).or(a.active.as_ref());
         let manifest =
             |c: Option<&Config>| Some(self.package(&a.app, c?.version).ok()??.0.manifest);
+        let (icon, color) = manifest(config).map_or_else(|| look(&a.app, None, None), |m| m.look());
         let (name, description) =
             manifest(config).map_or((a.app.clone(), String::new()), |m| (m.name, m.description));
         let used = a.active.as_ref().or(config);
@@ -2033,13 +2038,18 @@ impl Core {
                 })
             }
         };
+        let (glance, glance_stale) = self.glance(&a, ui && a.active.is_some())?;
         Ok(AppInfo {
             name,
             description,
+            icon,
+            color,
             triggers: when,
             next_run,
             watch_problem,
             ui,
+            glance,
+            glance_stale,
             status: if a.active.is_none() {
                 AppStatus::NotEnabledYet
             } else if a.paused.is_some() {

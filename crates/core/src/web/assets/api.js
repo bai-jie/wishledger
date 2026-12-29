@@ -26,7 +26,7 @@ async function post(path, body, timeout = 60_000) {
     });
     if (r.ok) return await r.json();
   } catch {
-    throw new ApiError("offline", "连不上常驻进程，不知道操作有没有完成。恢复后先看时间线");
+    throw new ApiError("offline", "连不上后台，不知道操作有没有完成。恢复后先看“动态”");
   }
   if (r.status === 401) throw new ApiError("logged-out", "登录已失效");
   throw new ApiError("internal", `界面出错（${r.status}）`);
@@ -70,7 +70,11 @@ async function gone() {
 }
 
 /** 待批准的请求、最后一条记录的编号、随程序附带的样例。 */
-export const status = () => post("/api/status", {}, 8000);
+export async function status() {
+  const answer = await post("/api/status", {}, 8000);
+  if (answer.error) throw new ApiError(answer.error.code, answer.error.message);
+  return answer;
+}
 
 /** 执行一条用户命令，等到做完，返回结果的内容。 */
 export async function run(command, args = {}) {

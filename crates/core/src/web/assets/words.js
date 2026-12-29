@@ -7,16 +7,17 @@ export { capabilities };
 
 const pad = (n) => String(n).padStart(2, "0");
 
-/** 今天只写时间，其他写日期；完整时间放在提示里。 */
+/** 昨天、今天、明天直接这样写，其他写日期；完整时间放在提示里。 */
 export function time(ms) {
   const d = new Date(ms);
   const now = new Date();
   const clock = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const day = `${d.getMonth() + 1}月${d.getDate()}日`;
-  const same = d.toDateString() === now.toDateString();
+  const near = (days) => d.toDateString() === new Date(now.getFullYear(), now.getMonth(), now.getDate() + days).toDateString();
+  const word = near(0) ? "今天" : near(-1) ? "昨天" : near(1) ? "明天" : "";
   const year = d.getFullYear() === now.getFullYear() ? "" : `${d.getFullYear()}年`;
   return h("time", { datetime: d.toISOString(), title: d.toLocaleString("zh-CN") },
-    same ? `今天 ${clock}` : `${year}${day} ${clock}`);
+    word ? `${word} ${clock}` : `${year}${day} ${clock}`);
 }
 
 /** 花费，带单位；便宜的模型一次常常不到 0.001 美元，不要显示成 0。 */
@@ -110,6 +111,10 @@ export function permission(line) {
     change && h("strong", {}, change), what, scope && ["：", exact(scope)], " ", u(id, "id"),
   ];
 }
+
+/** 一行说完一次运行：应用自己说了什么就引它的话（加引号，不当成事实），没说就写记录里的事实。 */
+export const saidOrDid = (e, max = 120) => (e.app_says && !e.error && !e.input_error
+  ? ["“", u(e.app_says.split("\n")[0].slice(0, max)), "”"] : u(e.summary.split("\n")[0].slice(0, max)));
 
 /** 决定的依据。清单的权限是用户同意过的，照这样说。 */
 export function basis(text) {
