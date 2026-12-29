@@ -1,6 +1,11 @@
 /* 全部样式的底子。颜色、圆角、字号、间距都从这里的变量来，换样子只改变量。
    颜色只出现在小图标、图表和极少的强调上；红色只表示出错和危险，黄色只表示要留意。
    特效都在 effects.css，不靠它也要能用、好看。首页、导航、“我的”在 shell.css。 */
+/* 状态栏、手势条占的地方。安卓版由外壳告诉（Page.kt），别处浏览器自己知道 */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px); --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px); --safe-left: env(safe-area-inset-left, 0px);
+}
 :root {
   color-scheme: light dark;
   --font: .9375rem; --leading: 1.5;
@@ -383,14 +388,15 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog .buttons { justify-content: flex-end; }
 #notice { position: fixed; right: 24px; bottom: 24px; z-index: 5; }
 #notice p { background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: var(--radius-m); max-width: 420px; }
-#late { position: fixed; inset: 12px 12px auto auto; z-index: 4; width: min(420px, calc(100vw - 24px)); display: grid; gap: 8px; justify-items: start; background: var(--bad-soft); box-shadow: inset 0 0 0 1px var(--bad); border-radius: var(--radius-m); padding: 12px 16px; font-size: var(--text-m); overflow-wrap: anywhere; }
+#late { position: fixed; inset: calc(12px + var(--safe-top)) 12px auto auto; z-index: 4; width: min(420px, calc(100vw - 24px)); display: grid; gap: 8px; justify-items: start; background: var(--bad-soft); box-shadow: inset 0 0 0 1px var(--bad); border-radius: var(--radius-m); padding: 12px 16px; font-size: var(--text-m); overflow-wrap: anywhere; }
 #late ul { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; max-height: min(240px, 35vh); overflow-y: auto; }
-#too-fast { position: fixed; inset: 12px auto auto 50%; transform: translateX(-50%); z-index: 4; width: max-content; max-width: calc(100vw - 24px); background: var(--ink); color: var(--bg); border-radius: var(--radius-m); padding: 8px 14px; font-size: var(--text-m); pointer-events: none; }
+#too-fast { position: fixed; inset: calc(12px + var(--safe-top)) auto auto 50%; transform: translateX(-50%); z-index: 4; width: max-content; max-width: calc(100vw - 24px); background: var(--ink); color: var(--bg); border-radius: var(--radius-m); padding: 8px 14px; font-size: var(--text-m); pointer-events: none; }
 #offline { position: fixed; inset: auto 0 0 0; z-index: 4; background: var(--bad); color: var(--surface); padding: 10px 24px; font-size: var(--text-m); text-align: center; }
 
 @media (max-width: 760px) {
-  .page { padding: calc(14px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(112px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); gap: calc(var(--gap) * 1.4); }
+  .page { padding: calc(14px + var(--safe-top)) max(16px, var(--safe-right)) calc(112px + var(--safe-bottom)) max(16px, var(--safe-left)); gap: calc(var(--gap) * 1.4); }
   .loading { padding: 28px 16px; }
+  main > .loading { padding-top: calc(28px + var(--safe-top)); }
   button:not(.link), .button { min-height: 44px; }
   /* iOS 里小于 16px 的输入框一点就放大整页 */
   input:not([type=checkbox]), textarea, select { font-size: max(16px, var(--font)); min-height: 44px; }
@@ -416,9 +422,9 @@ dialog .buttons { justify-content: flex-end; }
   .inline, .pair, .resource { grid-template-columns: 1fr; }
   .use { grid-template-columns: minmax(0, 1fr) auto; }
   .use select { grid-column: 1 / -1; grid-row: 2; }
-  .picked, .ui-result { bottom: calc(88px + env(safe-area-inset-bottom)); }
-  #offline { bottom: calc(84px + env(safe-area-inset-bottom)); inset-inline: 12px; border-radius: var(--radius-m); padding: 10px 16px; text-align: left; }
-  #notice { left: 16px; right: 16px; bottom: calc(92px + env(safe-area-inset-bottom)); }
+  .picked, .ui-result { bottom: calc(88px + var(--safe-bottom)); }
+  #offline { bottom: calc(84px + var(--safe-bottom)); inset-inline: 12px; border-radius: var(--radius-m); padding: 10px 16px; text-align: left; }
+  #notice { left: 16px; right: 16px; bottom: calc(92px + var(--safe-bottom)); }
 }
 
 /* 让模型修 */
@@ -428,3 +434,5 @@ dialog .buttons { justify-content: flex-end; }
 .material { display: grid; gap: 6px; padding: 12px 16px; border-bottom: 1px solid var(--line); min-width: 0; }
 .material:last-child { border-bottom: 0; }
 .material-what { display: block; overflow-wrap: anywhere; }
+.phone-steps li + li, .phone-keep { margin-top: 12px; }
+.phone-steps .buttons, #offline .buttons { margin-top: 6px; }

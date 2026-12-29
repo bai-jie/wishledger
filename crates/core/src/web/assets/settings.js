@@ -1,8 +1,9 @@
 // 设置：内容保留多久，导出和删除，外部命令。
 
-import { run } from "/api.js";
+import { onPhone, run } from "/api.js";
 import { deleting, keeping } from "/contents.js";
 import { action, confirm, download, escape, exact, field, fill, h, toast, u, verbatim } from "/dom.js";
+import { create } from "/phone.js";
 
 export async function show(root) {
   const { uses, configs } = await run("models");
@@ -12,7 +13,8 @@ export async function show(root) {
     return h("p", {}, c ? ["现在没有用到：用的是模型配置 ", u(c.title, "name"), "。"] : "现在用的就是它。");
   };
   fill(root, h("h1", {}, "记录"), await history(),
-    h("section", {}, h("h2", {}, "外部命令"),
+    // 手机上没有别的程序可以执行
+    !onPhone() && h("section", {}, h("h2", {}, "外部命令"),
       h("p", { class: "lead" }, "许愿和“先问模型”的规则没有用模型配置时，才在本机执行这个程序，默认是你自己登录过的 claude，内容会发到云端。用哪个模型在",
         h("a", { href: "#/resources" }, "模型"), "页里选。"),
       await llm("wish", "许愿时用的", now), await llm("approval", "帮你审批时用的", now)));
@@ -66,6 +68,10 @@ async function history() {
   const contents = h("input", { type: "checkbox", name: "contents" });
   const progress = h("p", { class: "hint", role: "status" });
   const save = async () => {
+    const name = `wishledger-历史-${new Date().toISOString().slice(0, 10)}.jsonl`;
+    // 手机上先选好文件，读一段写一段
+    const file = onPhone() ? await create(name) : null;
+    if (file === undefined) return fill(progress, "没有导出。");
     const parts = [];
     let [after, n] = [0, 0];
     try {
@@ -73,16 +79,21 @@ async function history() {
         // 带大块内容时一次少取一些
         const records = await run("records", { after, limit: contents.checked ? 20 : 500, contents: contents.checked });
         if (records.length === 0) break;
-        for (const r of records) parts.push(JSON.stringify(r), "\n");
+        const lines = records.map((r) => `${JSON.stringify(r)}\n`);
+        if (file) await file.write(lines.join(""));
+        else parts.push(...lines);
         after = records.at(-1).id;
         n += records.length;
         fill(progress, `已读取 ${n} 条…`);
       }
+      await file?.end();
     } catch (e) {
       fill(progress);
+      // 不留下半份
+      await file?.drop();
       throw e;
     }
-    download(`wishledger-历史-${new Date().toISOString().slice(0, 10)}.jsonl`, parts, "application/x-ndjson");
+    if (!file) download(name, parts, "application/x-ndjson");
     fill(progress, `导出了 ${n} 条记录。文件里可能有隐私，注意保管。`);
   };
 

@@ -99,8 +99,10 @@ body:has(#look-bar) #notice { bottom: 100px; }
 .sk-nav .on { background: var(--primary); }
 
 @media (max-width: 760px) {
-  #look-bar { bottom: calc(88px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); }
-  body[data-page="open"] #look-bar { bottom: calc(14px + env(safe-area-inset-bottom)); }
+  #look-bar { bottom: calc(88px + var(--safe-bottom)); width: calc(100vw - 24px); }
+  body[data-page="open"] #look-bar { bottom: calc(14px + var(--safe-bottom)); }
+  body:has(#look-bar) .page { padding-bottom: calc(210px + var(--safe-bottom)); }
+  body:has(#look-bar) #notice { bottom: calc(210px + var(--safe-bottom)); }
   .look-compare { grid-template-columns: 1fr 1fr; }
   .look-compare .sketch.big { width: min(168px, 36vw); }
   .look-compare > div { grid-column: 1 / -1; }

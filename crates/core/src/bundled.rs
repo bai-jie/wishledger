@@ -43,10 +43,15 @@ fn read() -> Vec<Package> {
     ]
     .into_iter()
     .filter_map(|(manifest, source, examples)| {
+        // 安卓的下载文件夹叫 Download
+        let here = |s: &str| match cfg!(target_os = "android") {
+            true => s.replace("/Downloads", "/Download"),
+            false => s.into(),
+        };
         let mut p = Package {
-            manifest: serde_json::from_str(manifest).ok()?,
+            manifest: serde_json::from_str(&here(manifest)).ok()?,
             sources: [("main".to_string(), source.to_string())].into(),
-            examples: serde_json::from_str(examples).ok()?,
+            examples: serde_json::from_str(&here(examples)).ok()?,
             contracts: Default::default(),
         };
         p.fill(Catalog::bundled());

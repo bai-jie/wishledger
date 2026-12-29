@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 struct Env(tempfile::TempDir);
 
@@ -2162,6 +2162,93 @@ fn one_step_enabling_works_without_a_terminal() {
     assert!(out.contains(&format!("wishledger agree todo {seen}")));
     assert!(e.ok(&["agree", "todo", seen]).contains("已启用"));
     assert_eq!(e.json(&["apps"])[0]["active"]["version"], 1);
+}
+
+/// 安卓版的外壳那一头：说一句等一句。
+struct Phone(Desktop, Option<std::process::ChildStdin>);
+
+impl Phone {
+    fn start(e: &Env, files: bool) -> Self {
+        let mut p = Desktop::spawn(&mut e.command(&["__android"]));
+        let input = p.child.stdin.take();
+        let mut p = Self(p, input);
+        p.say(json!({"now": {"files": files, "looking": false, "reachable": true}}));
+        p.0.any("/ready");
+        p
+    }
+    fn say(&mut self, v: Value) {
+        writeln!(self.1.as_mut().unwrap(), "{v}").unwrap();
+    }
+    fn call(&mut self, id: u64, path: &str, body: Value) -> Value {
+        self.say(json!({"call": {"id": id, "path": path, "body": body.to_string()}}));
+        let r = self.0.wait("/reply", |r| r["id"] == id);
+        assert_eq!(r["status"], 200, "{r}");
+        serde_json::from_str(r["body"].as_str().unwrap()).unwrap()
+    }
+    fn run(&mut self, id: u64, c: Value) -> Value {
+        let mut r = self.call(id, "/api/command", c);
+        while let Some(job) = r.get("running").cloned() {
+            r = self.call(id, "/api/job", json!({"job": job}));
+        }
+        r
+    }
+}
+
+#[test]
+fn the_phone_app_talks_without_a_port() {
+    let e = Env::new();
+    let mut p = Phone::start(&e, false);
+    // 没有应用就没有下一次，也没有在做的
+    let idle = |s: &Value| s["busy"] == false && s["next"].is_null();
+    p.0.wait("/state", idle);
+    // 页面和 CSP
+    p.say(json!({"page": {"id": 1, "path": "/main.js"}}));
+    let r = p.0.wait("/reply", |r| r["id"] == 1);
+    assert!(r["kind"].as_str().unwrap().starts_with("text/javascript"));
+    let csp = r["headers"][0][1].as_str().unwrap();
+    assert!(csp.contains("default-src 'none'"), "{csp}");
+    p.say(json!({"page": {"id": 2, "path": "/../ledger.db"}}));
+    p.0.wait("/reply", |r| r["id"] == 2 && r["status"] == 404);
+    // 不监听，也不留 socket
+    assert!(!e.path("data/socket").exists());
+    // 白名单照样有效
+    let r = p.run(3, json!({"command": "types"}));
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("界面不提供")
+    );
+    let s = p.call(4, "/api/status", json!({}));
+    assert!(s["samples"].as_array().unwrap().len() > 3);
+    // 没有文件权限：说明原因，不当成空的
+    let folders = json!({"command": "folders", "folder": null});
+    let r = p.run(5, folders.clone());
+    assert!(r["error"]["message"].as_str().unwrap().contains("没有允许"));
+    p.say(json!({"now": {"files": true, "looking": false, "reachable": true}}));
+    let r = p.run(6, folders);
+    assert!(r["ok"].is_object(), "{r}");
+    // 标准输入关闭就退出
+    p.1 = None;
+    assert!(p.0.child.wait().unwrap().success());
+}
+
+#[test]
+fn the_phone_app_hears_when_the_next_timer_is() {
+    let e = Env::new();
+    fs::create_dir_all(e.path("Downloads")).unwrap();
+    e.ok(&["install", &sample("tidy-downloads")]);
+    e.ok(&["permissions", "tidy-downloads", "--confirm"]);
+    let plan = e.json(&["preview", "tidy-downloads"]);
+    e.ok(&["confirm", &plan["id"].to_string()]);
+    let next = e.json(&["apps"])[0]["next_run"].clone();
+    assert!(next.is_i64(), "{next}");
+    let mut p = Phone::start(&e, true);
+    let told = |s: &Value| s["busy"] == false && s["next"] == next;
+    p.0.wait("/state", told);
+    // 没有变化也再说一遍：手机改了时间后外壳要等它重新算
+    p.say(json!({"now": {"files": true, "looking": false, "reachable": true}}));
+    p.0.wait("/state", told);
 }
 
 /// 要用的附带应用没有装：看过两边，一起启用；再接着预演。

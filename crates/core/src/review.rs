@@ -438,6 +438,8 @@ fn leading(links: &Links, to: usize, avoid: impl Fn(usize) -> bool) -> Vec<Vec<u
     paths
 }
 
+const NO_SWAP: &str = "它要换掉整个文件，这部手机的存储做不到：做到那一步会失败，原来的文件不动。新建、在末尾加、移动不受影响";
+
 /// 一条风险。
 pub(crate) struct Risk {
     pub text: String,
@@ -899,6 +901,10 @@ impl Core {
             secrets: &secrets,
         };
         let (closed, left) = look.closed(&all_risks);
+        // 说的是这台设备，不是应用：不算进 `digest`
+        if !self.options.swaps_files && a.permissions.contains_key("fs.replace") {
+            risks.push(NO_SWAP.into());
+        }
         let (entries, unmatched) = (look.entries(), look.unmatched());
         let (permissions, triggers, provides) = lines(&a, &others, self.home(), &secrets);
         let mut changes = vec![];

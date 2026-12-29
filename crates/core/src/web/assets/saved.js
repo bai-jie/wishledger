@@ -1,6 +1,7 @@
 // 应用保存的数据：看有哪些、看内容、删掉几条；导出应用，装应用文件。
 
-import { importApp, run } from "/api.js";
+import { importApp, onPhone, run } from "/api.js";
+import { store } from "/phone.js";
 import { forget } from "/apps.js";
 import { deceptive } from "/characters.js";
 import { action, block, button, confirm, download, exact, field, fill, h, list as ul, message, thenGo, toast, u } from "/dom.js";
@@ -29,7 +30,9 @@ export function exporting(app) {
   const save = async () => {
     fill(said);
     const f = await run("export_app", { app });
-    download(`${app}-${f.exported_at.slice(0, 10)}.wishledger-app.json`, [fileText(f)], "application/json");
+    const name = `${app}-${f.exported_at.slice(0, 10)}.wishledger-app.json`;
+    if (!onPhone()) download(name, [fileText(f)], "application/json");
+    else if (!(await store(name, fileText(f)))) return fill(said, "没有导出。");
     fill(said, `导出了代码、设置和 ${Object.keys(f.data).length} 条数据，以后在“许愿”页最下面装回来。`,
       f.left_out.length > 0 && ["没有带上这些设置（密钥、文件夹），装回来时重新填：", u(f.left_out.join("、")), "。"],
       "里面可能有隐私，注意保管。");

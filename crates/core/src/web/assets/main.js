@@ -1,6 +1,6 @@
 // 导航：登录、每两秒问一次状态、按网址显示页面。
 
-import { login, run, status } from "/api.js";
+import { login, onPhone, run, status } from "/api.js";
 import { button, empty, fill, h, message, putOff } from "/dom.js";
 import * as effects from "/effects.js";
 import * as apps from "/apps.js";
@@ -12,6 +12,7 @@ import { ask, dressed, enter, hear, look, watch } from "/look.js";
 import * as looks from "/looks.js";
 import * as me from "/me.js";
 import { drawNav as draw } from "/nav.js";
+import * as phone from "/phone.js";
 import * as resources from "/resources.js";
 import * as saved from "/saved.js";
 import * as rules from "/rules.js";
@@ -34,6 +35,7 @@ const pages = [
   ["rules", "规则", rules.show],
   ["me", "我的", me.show],
   ["look", "外观", looks.show],
+  ["phone", "在手机上", phone.show],
   ["help", "帮助", me.help],
   ["resources", "模型", resources.show],
   ["settings", "记录", settings.show],
@@ -45,7 +47,7 @@ const main = document.getElementById("main");
 /** 页面共用的：最近一次状态。 */
 const shared = { approvals: [], last_record: 0, samples: [], online: true, apps: [] };
 /** 从“我的”点进去的。 */
-const inMe = ["approvals", "rules", "resources", "settings", "look", "help"];
+const inMe = ["approvals", "rules", "resources", "settings", "look", "phone", "help"];
 let current = {};
 let wishes = 0;
 
@@ -140,8 +142,8 @@ function online(yes) {
   document.getElementById("offline")?.remove();
   if (!yes) {
     document.body.append(h("div", { id: "offline", role: "alert" },
-      h("strong", {}, "连不上后台。"),
-      " 现在看到的可能已经过时。它如果停了，请在终端里运行 wishledger ui 重新打开（桌面版不用）；暂时断开会自动恢复。"));
+      onPhone() ? phone.down() : [h("strong", {}, "连不上后台。"),
+        " 现在看到的可能已经过时。它如果停了，请在终端里运行 wishledger ui 重新打开（桌面版不用）；暂时断开会自动恢复。"]));
   }
   // 刚断开时多半取不到数据；恢复后 poll 会再来一次
   Promise.resolve(current.changed?.(shared)).catch((e) => e.code || console.error(e));
@@ -221,6 +223,7 @@ async function start() {
   }
   ready = true;
   await show();
+  phone.matchBars();
   poll();
 }
 

@@ -1,0 +1,172 @@
+// 安卓版才有的：文件权限、在后台按时运行要用户打开的几样。外壳那一头在 android/ 里。
+
+import { ApiError, onPhone, shell } from "/api.js";
+import { action, exact, fill, h, message, toast } from "/dom.js";
+import { watch } from "/look.js";
+
+/** 这些厂家在系统设置里另有自启动、后台限制，应用问不到，也不能替用户打开。 */
+const STRICT = /xiaomi|redmi|poco|huawei|honor|oppo|realme|oneplus|vivo|iqoo|meizu|samsung/i;
+/** 系统的省电任务最短隔这么久。 */
+const SHORT = 15;
+
+/** 打开系统的设置页或权限框。 */
+const ask = (what) => async () => {
+  await shell("ask", { what });
+};
+
+const steps = {
+  files: ["读写文件", "没有它，文件夹看起来都是空的，应用会以为没有文件，所以 wishledger 直接报错。", "去打开“所有文件访问权限”"],
+  notifications: ["通知", "应用要你批准、有话说时才能告诉你。没有它，请求当时等不到答复，要等你下次打开再处理。", "允许通知"],
+  exact: ["准点", "没有它，手机会把定时推迟，可能晚几分钟到一小时以上。", "去打开“闹钟和提醒”"],
+  battery: ["不受电池优化限制", "没有它，手机放着不用时应用不能联网，还会推迟。", "去打开"],
+};
+
+function step(name, state) {
+  const [title, why, text] = steps[name];
+  return h("li", {}, h("strong", {}, title), state[name] ? "：已打开" : ["。", why,
+    h("div", { class: "buttons" }, action(text, ask(name)))]);
+}
+
+function keep(state, redraw) {
+  const box = h("input", { type: "checkbox", name: "keep-running", checked: state.keep });
+  const note = h("span", { class: "hint", role: "status" });
+  box.addEventListener("change", async () => {
+    box.disabled = true;
+    try {
+      await shell("keep", { on: box.checked });
+      toast(box.checked ? "会一直运行，通知栏里有一条" : "不再一直运行，到点由系统叫醒");
+      await redraw();
+    } catch (e) {
+      box.checked = !box.checked;
+      fill(note, h("span", { class: "error-text" }, message(e)));
+    }
+    box.disabled = false;
+  });
+  return h("div", { class: "phone-keep" }, h("label", { class: "check" }, box, "保持运行"), " ", note,
+    h("p", { class: "hint" }, "一直在后台开着，通知栏里有一条“wishledger 正在运行”，会多用一些电。隔几分钟就要运行，或常常要等你批准时才需要；不打开时，到点由系统叫醒，做完就退出。"),
+    state.stopped && h("p", { class: "error-text" }, "你上次在系统里停掉了它，所以没有再自己开着。还想要就重新打开。"));
+}
+
+const maker = (state) => STRICT.test(state.maker)
+  && h("p", { class: "hint" }, "这个牌子的手机可能还会自己停掉后台的应用：在系统设置里搜“自启动”“后台”或“省电”，允许 wishledger。每个型号的位置不同，wishledger 看不到打开了没有。");
+
+/** 页面的底色变了就告诉外壳：状态栏的字和图标要跟着换深浅。 */
+export function matchBars() {
+  if (!onPhone()) return;
+  const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  let said;
+  const tell = () => {
+    // 画一个点再读出来：不管颜色怎么写都认得
+    dot.fillStyle = getComputedStyle(document.body).backgroundColor;
+    dot.fillRect(0, 0, 1, 1);
+    const [red, green, blue] = dot.getImageData(0, 0, 1, 1).data;
+    const back = { red, green, blue, dark: red * 0.299 + green * 0.587 + blue * 0.114 < 128 };
+    if (said === (said = JSON.stringify(back))) return;
+    shell("bars", back).catch((e) => e.code || console.error(e));
+  };
+  watch(tell);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tell);
+  tell();
+}
+
+/** 从系统设置回来后重画。`draw(状态)` 返回内容。 */
+async function live(draw) {
+  const box = h("div", {});
+  const redraw = async () => fill(box, draw(await shell("status"), redraw));
+  await redraw();
+  const back = () => {
+    if (document.hidden) return;
+    if (!box.isConnected) return document.removeEventListener("visibilitychange", back);
+    redraw().catch((e) => e.code || console.error(e));
+  };
+  document.addEventListener("visibilitychange", back);
+  return box;
+}
+
+/** 断线提示：核心停了。外壳正在重新启动它，或不再试了，那时写原因。 */
+export function down() {
+  const box = h("div", {});
+  let shown;
+  const look = async () => {
+    const { failure } = await shell("status");
+    if (failure === shown) return;
+    shown = failure;
+    fill(box, h("strong", {}, "后台停了。"), " 现在看到的可能已经过时。", failure === null ? "正在重新启动…" : [
+      "它重新启动了几次都不行，过一会儿会再试。原因：", exact(failure),
+      h("div", { class: "buttons" }, action("重新启动", async () => { await shell("restart"); await look(); }))]);
+  };
+  const again = async () => {
+    await look().catch((e) => e.code || console.error(e));
+    // 恢复了，提示就去掉了
+    setTimeout(() => box.isConnected && again(), 1000);
+  };
+  again();
+  return box;
+}
+
+/** 应用页上：这个应用在手机上还缺什么；什么都不缺就没有。 */
+export function needs(info, review) {
+  if (!onPhone()) return null;
+  const timed = info.triggers.some((t) => /^每[天隔]/.test(t));
+  const often = info.triggers.some((t) => Number(/^每隔 (\d+) 分钟/.exec(t)?.[1]) < SHORT);
+  const exact = often || info.triggers.some((t) => t.startsWith("每天"));
+  const files = review.permissions.some((p) => p.startsWith("fs."));
+  const enabled = info.status === "enabled";
+  return live((state, redraw) => {
+    const lacks = files && !state.files;
+    const late = enabled && timed && [
+      "notifications", exact && "exact", "battery",
+    ].filter((n) => n && !state[n]);
+    const unkept = enabled && often && !state.keep;
+    return [
+      lacks && h("div", { class: "risk" }, h("strong", {}, "它要用你的文件，但 wishledger 还没有权限"),
+        h("ul", {}, step("files", state))),
+      (late?.length > 0 || unkept) && h("section", { "aria-labelledby": "on-time" },
+        h("h2", { id: "on-time" }, "让它按时运行"),
+        h("p", {}, often ? "它隔几分钟就要运行一次，手机平时不让应用这样做。" : "手机为了省电会推迟后台的应用。", "想让它准时，按顺序打开："),
+        h("ol", { class: "phone-steps" }, late.map((n) => step(n, state))),
+        often && keep(state, redraw), maker(state)),
+    ];
+  });
+}
+
+/** “我的”里的一页。 */
+export async function show(root) {
+  fill(root, h("h1", {}, "在手机上"), await live((state, redraw) => [
+    h("ul", { class: "phone-steps" }, Object.keys(steps).map((n) => step(n, state))), keep(state, redraw), maker(state)]));
+  return { title: "在手机上" };
+}
+
+/** 还有几样没打开。 */
+export async function lacking() {
+  const state = await shell("status");
+  return Object.keys(steps).filter((n) => !state[n]).length;
+}
+
+/** 让用户选好存到哪里，建一个文件，之后一段段写。没有选就没有返回。 */
+export async function create(name) {
+  if (!(await shell("save", { name })).saved) return undefined;
+  const tell = async (what, args) => {
+    if (!(await shell(what, args)).saved) throw new ApiError("internal", "写不进你选的文件，没有导出");
+  };
+  return {
+    write: (text) => tell("write", { text }),
+    end: () => tell("end", { ok: true }),
+    // 不留下半份
+    drop: () => shell("end", { ok: false }).catch(() => {}),
+  };
+}
+
+/** 存一整个文件；返回有没有存。 */
+export async function store(name, text) {
+  const file = await create(name);
+  if (!file) return false;
+  try {
+    await file.write(text);
+    await file.end();
+  } catch (e) {
+    await file.drop();
+    throw e;
+  }
+  return true;
+}

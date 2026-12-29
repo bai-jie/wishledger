@@ -169,6 +169,8 @@ pub struct Notification {
 
 /// 返回是否已交给系统。
 pub type Notifier = Arc<dyn Fn(&Notification) -> bool + Send + Sync>;
+/// 现在能不能碰用户的文件，不能时说明怎么办。安卓上没有权限时文件夹看起来是空的，不会报错，所以要另外问。
+pub type FileAccess = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 /// 当前时间（毫秒时间戳）。
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
@@ -187,6 +189,9 @@ pub struct SystemOptions {
     pub home: PathBuf,
     pub notifier: Notifier,
     pub clock: Clock,
+    pub file_access: FileAccess,
+    /// 用户的文件夹能不能一步换掉整个文件。不能时 `fs.replace` 做不成，启用前要说
+    pub swaps_files: bool,
     pub limits: Limits,
     pub net: NetPolicy,
     /// 有人能答复待批准的请求：常驻进程，或在终端里
@@ -217,6 +222,8 @@ impl SystemOptions {
             home: home.into(),
             notifier: Arc::new(|_| false),
             clock: system_clock(),
+            file_access: Arc::new(|| Ok(())),
+            swaps_files: true,
             limits: Limits::default(),
             net: NetPolicy::default(),
             can_answer: false,
@@ -703,6 +710,11 @@ impl Core {
         while *n > 0 {
             n = self.idle.wait(n).unwrap();
         }
+    }
+
+    /// 有没有正在进行的运行和用户命令；等批准、等模型也算。
+    pub(crate) fn is_busy(&self) -> bool {
+        *self.busy.lock().unwrap() > 0
     }
 
     /// 之后不再接受用户命令；已经开始的由 `wait_idle` 等到做完。

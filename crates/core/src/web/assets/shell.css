@@ -152,7 +152,14 @@ section > .heading + * { margin-top: -6px; }
 }
 @media (max-width: 1159px) { .home-side .just-now { display: none; } }
 @media (max-width: 760px) {
-  #nav { left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); }
+  /* 内容滚到状态栏下面时才有，边上淡出：平时背景光一直铺到最上面 */
+  html { scroll-padding-top: calc(var(--safe-top) + 12px); }
+  body::before {
+    content: ""; position: fixed; inset: 0 0 auto; height: calc(var(--safe-top) * 1.35); z-index: 3; pointer-events: none; opacity: 0; transition: opacity .2s;
+    background: linear-gradient(color-mix(in srgb, var(--bg) 90%, transparent), color-mix(in srgb, var(--bg) 78%, transparent) 65%, transparent);
+  }
+  [data-scrolled] body::before { opacity: 1; }
+  #nav { left: 50%; transform: translateX(-50%); bottom: calc(14px + var(--safe-bottom)); max-width: calc(100vw - 24px); }
   #nav .nav-main { display: flex; padding: 5px; border-radius: calc(var(--radius) * 1.6); background: var(--surface); box-shadow: 0 0 0 .5px var(--edge), 0 10px 30px -8px #00000047; }
   #nav a { position: relative; display: grid; justify-items: center; align-content: center; gap: 1px; min-width: 70px; min-height: 50px; border-radius: calc(var(--radius) * 1.3); font-size: calc(var(--font) * .72); font-weight: 550; }
   #nav .icon { width: 22px; height: 22px; }
@@ -161,9 +168,11 @@ section > .heading + * { margin-top: -6px; }
   .brand, .connection, #nav .nav-ask, .nav-pinned { display: none; }
   /* 打开应用时整个屏幕都给它；返回在左上角 */
   body[data-page="open"] #nav { display: none; }
-  body[data-page="open"] .page { padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
-  body[data-page="open"] .ui-result { bottom: calc(12px + env(safe-area-inset-bottom)); }
-  .up { padding: calc(12px + env(safe-area-inset-top)) 16px 0; margin-bottom: -14px; }
+  /* 安卓版的键盘弹出时，剩下的地方留给正在填的 */
+  [data-keyboard] #nav { display: none; }
+  body[data-page="open"] .page { padding-bottom: calc(28px + var(--safe-bottom)); }
+  body[data-page="open"] .ui-result { bottom: calc(12px + var(--safe-bottom)); }
+  .up { padding: calc(12px + var(--safe-top)) 16px 0; margin-bottom: -14px; }
   .up + .page { padding-top: 14px; }
   .home-main, .home-side { gap: calc(var(--gap) * 1.4); }
   .app-cards:not([data-columns]) { grid-template-columns: repeat(auto-fill, minmax(calc(var(--font) * 9.6), 1fr)); }

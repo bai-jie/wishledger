@@ -165,8 +165,12 @@ const SECURITY: &str = "Content-Security-Policy: default-src 'none'; script-src 
      Cache-Control: no-store\r\n\
      Cross-Origin-Resource-Policy: same-origin\r\n\
      Cross-Origin-Opener-Policy: same-origin\r\n\
-     Permissions-Policy: camera=(), microphone=(), geolocation=()\r\n\
-     Connection: close\r\n";
+     Permissions-Policy: camera=(), microphone=(), geolocation=()\r\n";
+
+/// 同样这些，一项一项的。
+pub fn security() -> impl Iterator<Item = (&'static str, &'static str)> {
+    SECURITY.lines().filter_map(|l| l.split_once(": "))
+}
 
 pub fn write(s: &mut TcpStream, r: &Reply, head_only: bool) -> io::Result<()> {
     let until = Instant::now() + WRITE_TIME;
@@ -175,7 +179,7 @@ pub fn write(s: &mut TcpStream, r: &Reply, head_only: bool) -> io::Result<()> {
         None => String::new(),
     };
     let head = format!(
-        "HTTP/1.1 {} -\r\nContent-Type: {}\r\nContent-Length: {}\r\n{SECURITY}{cookie}\r\n",
+        "HTTP/1.1 {} -\r\nContent-Type: {}\r\nContent-Length: {}\r\n{SECURITY}Connection: close\r\n{cookie}\r\n",
         r.status,
         r.content_type,
         r.body.len()

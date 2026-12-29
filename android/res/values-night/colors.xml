@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 和 app.css 的底色一样 -->
+<resources><color name="back">#0c0d0f</color></resources>

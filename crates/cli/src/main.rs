@@ -1,6 +1,7 @@
 //! 命令行界面：把参数变成 `Command`，再把 `Response` 显示出来。
 
 mod agent;
+mod android;
 mod autostart;
 mod contents;
 mod contracts;
@@ -10,6 +11,10 @@ mod explain;
 mod fix;
 mod looks;
 mod models;
+// 弹哪些通知，和桌面版同一份
+#[allow(dead_code)]
+#[path = "../../desktop/src/notices.rs"]
+mod notices;
 mod permissions;
 mod places;
 mod prompt;
@@ -283,6 +288,9 @@ enum Sub {
     /// 桌面版运行它，不是给人用的
     #[command(name = "__desktop", hide = true)]
     Desktop,
+    /// 安卓版运行它，不是给人用的
+    #[command(name = "__android", hide = true)]
+    Android,
 }
 
 #[derive(Subcommand)]
@@ -732,6 +740,7 @@ fn run(args: Args) -> Result<(), String> {
         } => return autostart::check(o, &program),
         Sub::Autostart { switch, .. } => return autostart::run(o, switch),
         Sub::Desktop => return desktop::run(o),
+        Sub::Android => return android::run(o),
         Sub::Ui { no_open } => return serve(o, Some(no_open)),
         Sub::Agent(a) => return agent::run(o, a),
         Sub::Mcp(a) => return agent::mcp(o, a),
@@ -751,6 +760,7 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Serve { .. }
         | Sub::Ui { .. }
         | Sub::Desktop
+        | Sub::Android
         | Sub::Autostart { .. }
         | Sub::Agent(_)
         | Sub::Mcp(_)

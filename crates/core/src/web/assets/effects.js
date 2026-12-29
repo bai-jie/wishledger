@@ -24,6 +24,8 @@ export const busy = (yes) => light.classList.toggle("busy", yes);
 // 滚动时光先停住：一边漂一边滚，没有显卡的电脑画不过来
 let settled;
 document.addEventListener("scroll", () => {
+  // 手机上状态栏下面的那条遮罩（shell.css）
+  document.documentElement.toggleAttribute("data-scrolled", scrollY > 2);
   light.classList.add("scrolling");
   if (!watching && !tired() && on() && document.body.hasAttribute("data-lit")) watch();
   clearTimeout(settled);
