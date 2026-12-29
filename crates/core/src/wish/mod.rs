@@ -834,6 +834,7 @@ impl Core {
             base,
             failure.as_deref(),
             feedback,
+            &self.options.contracts,
             &llm::nonce()?,
         );
         if text.len() > MAX_PROMPT {

@@ -1291,7 +1291,7 @@ fn running_calls_are_estimated_from_similar_ones() {
         assert!((0.01..=0.03).contains(&x), "{what} {x}");
         e.run(set_price(&service, "fast", Some((1000.0, 0.0))));
         let x = expected(&f, &e);
-        assert!(x > 0.005 && x < 20.0, "{what} {x}");
+        assert!(x > 0.005 && x < 40.0, "{what} {x}");
     }
 }
 
