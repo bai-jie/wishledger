@@ -567,6 +567,10 @@ impl Approver<'_> {
         if r.spec.app.as_ref() != Some(&q.app_id) {
             return None;
         }
+        // 关掉提醒以后，做完的事仍然要能取消，不然重新允许后会响（D590）
+        if q.capability == "remind.cancel" {
+            return None;
+        }
         let i = q.items.iter().find(|i| i.of == *of)?;
         // 收紧了读内容，换一种读法也算（D240）
         let other_way = of.permission == capability::FILE_CONTENT

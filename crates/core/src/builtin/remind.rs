@@ -2,7 +2,8 @@
 //!
 //! - 按系统时间。晚了一分钟以上才发的，写明原定时间；每天的错过几次只补一次。
 //! - 发出和“已处理”在同一个事务里，重启后不重复。
-//! - 停用、卸载、清除应用的数据、新版本不再要这项权限时，定好的都清掉；暂停期间不发，恢复后补。
+//! - 停用、暂停或不允许提醒时先留着，到时刻不响；恢复后还没到的照常，错过的合成一条说（`held`）。
+//! - 卸载、清除应用的数据、新版本不再要这项权限时，定好的都清掉。
 
 use chrono::{DateTime, Local, NaiveDateTime, NaiveTime, TimeZone};
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 use super::{BuiltinActor, Cx, Reconciled};
 use crate::{
     approver::{DecideRequest, Verdict},
-    capability::{RemindCancelArgs, RemindSetArgs, parse, to_value},
+    capability::{RemindCancelArgs, RemindSetArgs, parse, permission_title, to_value},
     clock::GRACE_MS,
     core::{Core, LoadedApp, find_app},
     ledger::{DbResult, NewRecord, RecordType, append},
@@ -28,6 +29,8 @@ const MAX: i64 = 200;
 /// 最多定到多久以后；每天的，第一次最多在多久以后。
 const FAR: i64 = 5 * 366 * DAY;
 const FIRST: i64 = 2 * DAY;
+/// 错过的合成一条通知时，列出几个。
+const LISTED: usize = 5;
 
 pub struct RemindActor;
 
@@ -309,16 +312,82 @@ pub(crate) fn forget_reminders(tx: &Transaction, app: &str) -> DbResult<()> {
         .map(|_| ())
 }
 
+/// 换上的版本不再要这项权限：清掉，并记下清了几个。
+pub(crate) fn drop_reminders(tx: &Transaction, app: &str, now: i64) -> DbResult<()> {
+    let n: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM reminders WHERE app = ?1",
+        [app],
+        |r| r.get(0),
+    )?;
+    if n == 0 {
+        return Ok(());
+    }
+    forget_reminders(tx, app)?;
+    let title = permission_title(REMIND);
+    let reason = format!("新版本不再要“{title}”这项权限，原来定好的 {n} 个提醒取消了");
+    let body = json!({"app_id": app, "reason": reason, "reminders_dropped": n});
+    append(tx, now, NewRecord::new(RecordType::Skip, body)).map(|_| ())
+}
+
+/// 停用、暂停后重新启用：这期间到了时刻的不逐条补，随后由 `remind` 合成一条说。
+pub(crate) fn hold_reminders(tx: &Transaction, app: &str, now: i64) -> DbResult<()> {
+    tx.prepare_cached(
+        "UPDATE reminders SET held = 'stopped' WHERE app = ?1 AND at <= ?2 AND held IS NULL",
+    )?
+    .execute(params![app, now])
+    .map(|_| ())
+}
+
+/// 不能提醒的时候错过的，合成一条通知。
+fn missed_text(missed: &[(&Reminder, &str)]) -> (String, String) {
+    let all = |why: &str| missed.iter().all(|(_, held)| *held == why);
+    let during = match (all("stopped"), all("refused")) {
+        (true, _) => "停用期间",
+        (_, true) => "不允许提醒期间",
+        _ => "停用或不允许提醒期间",
+    };
+    let mut lines: Vec<String> = (missed.iter().take(LISTED))
+        .map(|(r, _)| match &r.daily {
+            Some(t) => format!("每天 {t} {}", r.title),
+            None => format!("{} {}", shown(r.at), r.title),
+        })
+        .collect();
+    if missed.len() > LISTED {
+        lines.push(format!("还有 {} 个，见动态", missed.len() - LISTED));
+    }
+    let title = format!("{during}错过了 {} 个提醒", missed.len());
+    (title, lines.join("\n"))
+}
+
 impl Core {
-    /// 应用定好了几个，最近的一个是什么时候、写着什么。
+    /// 应用定好了几个，最近的一个是什么时候、写着什么。错过了、只等着说一声的不算。
     pub(crate) fn reminders(&self, app: &str) -> DbResult<Option<(u32, i64, String)>> {
         self.store.tx(|tx| {
             tx.prepare_cached(
-                "SELECT (SELECT COUNT(*) FROM reminders WHERE app = ?1), at, title
-                 FROM reminders WHERE app = ?1 ORDER BY at, id LIMIT 1",
+                "SELECT COUNT(*) OVER (), at, title FROM reminders
+                 WHERE app = ?1 AND (daily IS NOT NULL OR held IS NULL AND at > ?2)
+                 ORDER BY at, id LIMIT 1",
             )?
-            .query_row([app], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .query_row(params![app, self.now()], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
             .optional()
+        })
+    }
+
+    /// 到时刻也不会响：没有启用，或不允许它提醒。
+    pub(crate) fn reminders_silent(&self, app: &str) -> DbResult<bool> {
+        match self.load_enabled(app) {
+            Some(a) => Ok(self.may_not_remind(&a)?.is_some()),
+            None => Ok(true),
+        }
+    }
+
+    /// 下一次要为提醒醒来的时刻。
+    pub(crate) fn next_reminder(&self, app: &str) -> DbResult<Option<i64>> {
+        self.store.tx(|tx| {
+            tx.prepare_cached("SELECT MIN(at) FROM reminders WHERE app = ?1 AND held IS NULL")?
+                .query_row([app], |r| r.get(0))
         })
     }
 
@@ -363,43 +432,62 @@ impl Core {
     fn remind_for(&self, app: &LoadedApp, now: i64) -> DbResult<()> {
         let refused = self.may_not_remind(app)?;
         // 和“已处理”一起记下，然后才发：宁可在这中间断电时少一条，也不重复
-        let due: Vec<Reminder> = self.store.tx(|tx| {
+        let due: Vec<(Reminder, Option<String>)> = self.store.tx(|tx| {
             if !find_app(tx, app.id())?.is_some_and(|a| self.runs(&a)) {
                 return Ok(vec![]);
             }
-            let due: Vec<(String, i64, Reminder)> = tx
+            let due: Vec<(String, i64, Option<String>, Reminder)> = tx
                 .prepare_cached(
-                    "SELECT * FROM reminders WHERE app = ?1 AND at <= ?2 ORDER BY at, id",
+                    "SELECT * FROM reminders
+                     WHERE app = ?1 AND at <= ?2 AND (held IS NULL OR ?3) ORDER BY at, id",
                 )?
-                .query_map(params![app.id(), now], |r| {
-                    Ok((r.get("id")?, r.get("request")?, row(r)?))
+                .query_map(params![app.id(), now, refused.is_none()], |r| {
+                    Ok((r.get("id")?, r.get("request")?, r.get("held")?, row(r)?))
                 })?
                 .collect::<DbResult<_>>()?;
-            for (id, request, r) in &due {
-                match r.daily.as_deref().and_then(|t| next_daily(t, now)) {
-                    Some(at) => tx.execute(
-                        "UPDATE reminders SET at = ?3 WHERE app = ?1 AND id = ?2",
+            for (id, request, held, r) in &due {
+                let next = r.daily.as_deref().and_then(|t| next_daily(t, now));
+                match (&refused, next) {
+                    // 留着，重新允许后再说
+                    (Some(_), _) => tx.execute(
+                        "UPDATE reminders SET held = 'refused' WHERE app = ?1 AND id = ?2",
+                        [app.id(), id],
+                    )?,
+                    (None, Some(at)) => tx.execute(
+                        "UPDATE reminders SET at = ?3, held = NULL WHERE app = ?1 AND id = ?2",
                         params![app.id(), id, at],
                     )?,
-                    None => tx.execute(
+                    (None, None) => tx.execute(
                         "DELETE FROM reminders WHERE app = ?1 AND id = ?2",
                         [app.id(), id],
                     )?,
                 };
+                // 因为不允许没有发的，到时刻就记过了
+                if held.as_deref() == Some("refused") {
+                    continue;
+                }
                 let body = json!({"app_id": app.id(), "reminder": r.at, "refused": refused,
-                    "late": now - r.at > GRACE_MS, "title": r.title, "body": r.body});
+                    "late": now - r.at > GRACE_MS, "missed": held.is_some(),
+                    "title": r.title, "body": r.body});
                 append(
                     tx,
                     now,
                     NewRecord::new(RecordType::Skip, body).parent(*request),
                 )?;
             }
-            Ok(due.into_iter().map(|(_, _, r)| r).collect())
+            Ok(due.into_iter().map(|(_, _, held, r)| (r, held)).collect())
         })?;
         if refused.is_some() {
             return Ok(());
         }
-        for r in due {
+        let missed: Vec<(&Reminder, &str)> = (due.iter())
+            .filter_map(|(r, held)| Some((r, held.as_deref()?)))
+            .collect();
+        if !missed.is_empty() {
+            let (title, body) = missed_text(&missed);
+            self.notify(app.id(), &title, &body, "");
+        }
+        for (r, _) in due.iter().filter(|(_, held)| held.is_none()) {
             let late = match now - r.at > GRACE_MS {
                 true => format!("（原定 {}）", shown(r.at)),
                 false => String::new(),

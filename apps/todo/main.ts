@@ -63,6 +63,8 @@ async function put(key: string, old: Todo | null, todo: Todo | null, now: string
     }
     if (before && before > now) await remind.cancel({ id: key });
   } catch {
+    // 原来定的已经不对了，不能留着
+    if (before) await remind.cancel({ id: key }).catch(() => {});
     return at ? "。没有定上提醒，看看它的权限是不是关了" : "";
   }
   return at ? "。那个时刻已经过了，不会提醒" : "";

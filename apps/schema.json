@@ -13743,6 +13743,10 @@
                 "description": "现在能不能操作",
                 "type": "boolean"
               },
+              "reminds": {
+                "description": "定好了还会响的提醒",
+                "type": "boolean"
+              },
               "view": {
                 "description": "一个部件。整个界面也是一个部件。",
                 "oneOf": [
@@ -25493,12 +25497,22 @@
                     "title": {
                       "description": "最近的一个的标题，应用写的",
                       "type": "string"
+                    },
+                    "silent": {
+                      "description": "停用了，或不允许它提醒：先留着，到时刻不响",
+                      "type": "boolean"
+                    },
+                    "dropped_by_pending": {
+                      "description": "待启用的版本不再要这项权限：启用后都取消",
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "count",
                     "next",
-                    "title"
+                    "title",
+                    "silent",
+                    "dropped_by_pending"
                   ]
                 },
                 "watch_problem": {
@@ -26069,12 +26083,22 @@
                   "title": {
                     "description": "最近的一个的标题，应用写的",
                     "type": "string"
+                  },
+                  "silent": {
+                    "description": "停用了，或不允许它提醒：先留着，到时刻不响",
+                    "type": "boolean"
+                  },
+                  "dropped_by_pending": {
+                    "description": "待启用的版本不再要这项权限：启用后都取消",
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "count",
                   "next",
-                  "title"
+                  "title",
+                  "silent",
+                  "dropped_by_pending"
                 ]
               },
               "watch_problem": {
@@ -26656,12 +26680,22 @@
                       "title": {
                         "description": "最近的一个的标题，应用写的",
                         "type": "string"
+                      },
+                      "silent": {
+                        "description": "停用了，或不允许它提醒：先留着，到时刻不响",
+                        "type": "boolean"
+                      },
+                      "dropped_by_pending": {
+                        "description": "待启用的版本不再要这项权限：启用后都取消",
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "count",
                       "next",
-                      "title"
+                      "title",
+                      "silent",
+                      "dropped_by_pending"
                     ]
                   },
                   "watch_problem": {
