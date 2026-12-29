@@ -32,6 +32,7 @@ use crate::{
     examples::{ExampleResult, Tried, run_examples},
     failure::ASKER,
     ledger::{DbResult, NewRecord, RecordType, append, field},
+    locks::Guard,
     manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
     news::{Notice, Waiting},
@@ -1202,7 +1203,7 @@ impl Core {
         // 里面可能有别的应用代做的部分：它们也不能同时在运行
         let mut actors: BTreeSet<_> = plan.items.iter().map(|i| i.actor_id.clone()).collect();
         actors.insert(loaded.actor_id());
-        let _guards = self.locks.acquire_all(&actors, self.new_chain());
+        let _guards = self.hold(&actors)?;
         let claimed = self.store.tx(|tx| {
             tx.execute(
                 "UPDATE plans SET status = 'executing' WHERE id = ?1 AND status = 'ready'",
@@ -1617,12 +1618,24 @@ impl Core {
         Err(err(CommandErrorCode::Internal, "运行没有正常结束"))
     }
 
-    /// 一次运行，连同它请求引起的运行，是哪些 actor 做的。
+    /// 等这些 actor 都空下来，不让它们同时在运行。
+    fn hold(&self, actors: &BTreeSet<String>) -> CommandResult<Vec<Guard<'_>>> {
+        let stop = || self.closing_reason();
+        self.locks
+            .acquire_all(actors, self.new_chain(), &stop)
+            .map_err(not_ready)
+    }
+
+    /// 一次运行，连同它请求引起的运行，是哪些应用的 actor 做的。执行计划时，
+    /// 别的应用代做的部分没有自己的运行，只看得到它们的请求。
     fn actors_of(&self, run: i64) -> DbResult<BTreeSet<String>> {
         let mut out = BTreeSet::new();
         for id in self.run_tree(run)? {
-            let r = self.store.record(id)?;
-            out.extend(r.and_then(|r| r.body["actor_id"].as_str().map(Into::into)));
+            let of = "id = ?1 OR (run_id = ?1 AND type = 'request')";
+            for r in self.store.records(of, [id])? {
+                let actor = r.body["actor_id"].as_str();
+                out.extend(actor.filter(|a| self.builtin(a).is_none()).map(Into::into));
+            }
         }
         Ok(out)
     }
@@ -1657,7 +1670,7 @@ impl Core {
         // 等的时候它可能还在做，又请求了别的应用
         let mut actors = self.actors_of(start.id)?;
         let _guards = loop {
-            let guards = self.locks.acquire_all(&actors, self.new_chain());
+            let guards = self.hold(&actors)?;
             let now = self.actors_of(start.id)?;
             if now == actors {
                 break guards;

@@ -216,7 +216,9 @@ CREATE INDEX IF NOT EXISTS model_calls_time ON model_calls(time);
 CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_workdirs(path TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS timers(
-  app TEXT NOT NULL, timer TEXT NOT NULL, last INTEGER NOT NULL, PRIMARY KEY(app, timer));
+  app TEXT NOT NULL, timer TEXT NOT NULL, last INTEGER NOT NULL,
+  -- 系统时间往回改之前处理到哪里
+  was INTEGER, PRIMARY KEY(app, timer));
 CREATE TABLE IF NOT EXISTS app_data(
   app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(app, key));
 -- 到哪条记录为止属于已经卸载的那个应用、它保存的数据清除到哪条记录（0 是没有过），见 uninstall.rs
@@ -575,17 +577,18 @@ pub fn append(tx: &Transaction, time: i64, r: NewRecord) -> DbResult<i64> {
     let body = split(body, "", 0, &keep, &mut parts).to_string();
     let mut bytes = body.len();
     let mut refs = BTreeMap::new();
+    let steady = time + crate::clock::ahead(tx)?;
     for (i, (at, text)) in parts.into_iter().enumerate() {
         let hash = crate::builtin::changes::sha256(text.as_bytes());
         let size = text.len() as u64;
         let known = tx
             .prepare_cached("UPDATE contents SET time = ?2 WHERE hash = ?1")?
-            .execute(params![hash, time])?;
+            .execute(params![hash, steady])?;
         if known == 0 {
             tx.prepare_cached(
                 "INSERT INTO contents(hash, time, size, data) VALUES(?1, ?2, ?3, ?4)",
             )?
-            .execute(params![hash, time, size as i64, text])?;
+            .execute(params![hash, steady, size as i64, text])?;
             if i >= free {
                 bytes += text.len();
             }
@@ -613,7 +616,7 @@ pub fn append(tx: &Transaction, time: i64, r: NewRecord) -> DbResult<i64> {
         tx.prepare_cached(
             "INSERT INTO run_bytes(run_id, app, time, bytes) VALUES(?1, ?2, ?3, ?4)",
         )?
-        .execute(params![next, app, time, bytes as i64])?;
+        .execute(params![next, app, steady, bytes as i64])?;
     } else if let Some(run) = run_id {
         tx.prepare_cached("UPDATE run_bytes SET bytes = bytes + ?2 WHERE run_id = ?1")?
             .execute(params![run, bytes as i64])?;
@@ -754,11 +757,8 @@ impl Store {
     }
 
     /// 一个应用从 `since` 到 `now` 开始的运行一共写了多少。
-    pub fn app_bytes(&self, app: &str, since: i64, now: i64) -> DbResult<u64> {
-        self.sum_bytes(
-            "app = ?1 AND time BETWEEN ?2 AND ?3",
-            params![app, since, now],
-        )
+    pub fn app_bytes(&self, app: &str, since: i64) -> DbResult<u64> {
+        self.sum_bytes("app = ?1 AND time >= ?2", params![app, since])
     }
 
     fn sum_bytes(&self, filter: &str, args: impl rusqlite::Params) -> DbResult<u64> {
@@ -773,7 +773,7 @@ impl Store {
 
     /// 清理过期或超出总量的内容，并记账。返回清理的数量。进行中的运行用到的留着。
     /// `sure`：过没过期以什么时间为准，见 `clock.rs`。
-    pub fn purge(&self, now: i64, sure: i64, max_age_ms: i64, max_bytes: i64) -> DbResult<usize> {
+    pub fn purge(&self, now: i64, steady: i64, max_age_ms: i64, max_bytes: i64) -> DbResult<usize> {
         self.tx(|tx| {
             let mut stmt =
                 tx.prepare("SELECT hash, time, size FROM contents ORDER BY time DESC")?;
@@ -783,10 +783,10 @@ impl Store {
             // 只用来算最近一天的量
             tx.execute(
                 "DELETE FROM run_bytes WHERE time < ?1",
-                [sure - 7 * 86_400_000],
+                [steady - 7 * 86_400_000],
             )?;
             // 没有要清理的，就不用为找出还用得着的翻一遍历史
-            let oldest = sure.saturating_sub(max_age_ms);
+            let oldest = steady.saturating_sub(max_age_ms);
             let all = (rows.iter()).fold(0i64, |n, (.., size)| n.saturating_add(*size));
             if all <= max_bytes && rows.last().is_none_or(|(_, time, _)| *time >= oldest) {
                 return Ok(0);
@@ -874,7 +874,16 @@ impl Store {
                 |r| r.get(0),
             )?;
             let cut = [cut, open, waiting].into_iter().flatten().min();
-            let cut = cut.unwrap_or(i64::MAX);
+            let mut cut = cut.unwrap_or(i64::MAX);
+            // 跨越这里的运行整个保留，比如发出那个事件的
+            while let Some(run) = tx.query_row(
+                "SELECT MIN(run_id) FROM records WHERE id >= ?1 AND type <> 'trial'",
+                [cut],
+                |r| r.get::<_, Option<i64>>(0),
+            )? && run < cut
+            {
+                cut = run;
+            }
             let plans = waiting_plans(tx, now)?;
             tx.execute("INSERT INTO flags(name) VALUES('deleting_history')", [])?;
             let n = tx.execute(

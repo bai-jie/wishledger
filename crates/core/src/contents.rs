@@ -151,7 +151,7 @@ impl Core {
         let r = self.retention()?;
         self.store.purge(
             self.now(),
-            self.sure_now()?,
+            self.steady_now()?,
             r.days.map_or(i64::MAX, |d| d as i64 * DAY),
             r.max_mb.map_or(i64::MAX, |m| (m as i64) << 20),
         )
@@ -1201,7 +1201,7 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
             "/error/code",
         ],
     ),
-    ("skip", &["/app_id", "/reason"]),
+    ("skip", &["/app_id", "/reason", "/timers_restarted"]),
     ("pause", &["/app_id", "/reason"]),
     ("command", &["/command"]),
     ("command_result", &["/status"]),

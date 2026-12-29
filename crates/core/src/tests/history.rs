@@ -231,8 +231,9 @@ fn a_daily_timer_runs_at_the_real_time_too() {
         runs_of(&e, "daily", "event").len()
     };
     assert_eq!(at(local(21, 0)), 1);
-    assert_eq!(at(local(13, 5)), 1);
-    assert_eq!(at(local(20, 59)), 1);
+    for h in 13..21 {
+        assert_eq!((at(local(h, 5)), at(local(h, 59))), (1, 1));
+    }
     assert_eq!(at(local(21, 0)), 2);
 }
 
@@ -279,6 +280,133 @@ fn a_wrong_clock_does_not_purge() {
     jump(&mut e, T0 + 61 * DAY);
     let s = storage(&e);
     assert_eq!((s.contents, s.waits_until), (0, None));
+}
+
+/// 每天 21:00 运行一次，花 0.5 美元，存下一份大块内容。返回运行过几次、
+/// 内容还有几份、24 小时内花了多少。
+struct Clocked {
+    e: Env,
+    /// 第一天 0 点
+    day: i64,
+}
+
+impl Clocked {
+    fn new() -> Self {
+        use chrono::{Days, Local, NaiveTime, TimeZone};
+        let today = Local.timestamp_millis_opt(T0).unwrap().date_naive();
+        let day = (today + Days::new(1)).and_time(NaiveTime::MIN);
+        let day = day.and_local_timezone(Local).unwrap().timestamp_millis();
+        let e = Env::new();
+        e.days_pass(1);
+        e.clock.store(day + 20 * H, Ordering::SeqCst);
+        e.sys().tick().unwrap();
+        let body = "const old = (await state.get({ key: 'n' })).value as number ?? 0;
+            await state.set({ key: 'n', value: old + 1 });
+            await state.set({ key: 'v', value: String(old).repeat(5000) });";
+        let m = json!({"permissions": {"state": true},
+            "triggers": [{"event": "timer", "daily": "21:00", "actor": "main"}]});
+        e.enable(package("daily", 1, m, &actor(body)));
+        Self { e, day }
+    }
+
+    /// 第几天的几点（可以是很早以前），常驻进程看到了，清理了一次。
+    fn at(&self, day: i64, hour: i64) -> (usize, u64, f64) {
+        let e = &self.e;
+        let core = e.sys().core();
+        e.clock
+            .store(self.day + day * DAY + hour * H, Ordering::SeqCst);
+        let before = runs_of(e, "daily", "event").len();
+        e.sys().tick().unwrap();
+        e.sys().wait_idle();
+        core.purge().unwrap();
+        let runs = runs_of(e, "daily", "event").len();
+        for _ in before..runs {
+            let sql = "INSERT INTO model_calls(time, use, service, config, model, input, output, cost, unit, estimated, partial, ms, failed)
+                       VALUES(?1, 'u', 's', 'c', 'm', 1, 1, 0.5, '美元', 0, 0, 5, 0)";
+            let now = core.steady_now().unwrap();
+            core.store.tx(|tx| tx.execute(sql, [now])).unwrap();
+        }
+        let spent = core.model_usage("service", "s").unwrap();
+        let spent = spent.costs.first().map_or(0.0, |c| c.amount);
+        (runs, core.store.size().unwrap().0, spent)
+    }
+}
+
+/// 没对时就开机，过一会儿对了时。
+#[test]
+fn a_clock_once_far_too_early_loses_nothing() {
+    let mut c = Clocked::new();
+    let (runs, kept, spent) = c.at(0, 21);
+    assert_eq!((runs, spent), (1, 0.5));
+    assert!(kept > 0);
+    let past = -6000;
+    assert_eq!(c.at(past, 5), (1, kept, 0.5));
+    // 重启也记得
+    c.e.restart();
+    // 错的时间里也到点运行，记下的东西一样保留、计数
+    let (runs, more, spent) = c.at(past, 21);
+    assert_eq!((runs, spent), (2, 1.0));
+    assert!(more > kept);
+    // 对了时：昨晚那次不再运行，花的钱还算着，内容都在
+    assert_eq!(c.at(1, 14), (2, more, 1.0));
+    c.e.restart();
+    assert_eq!(c.at(1, 20), (2, more, 1.0));
+    // 过一天：照常到点运行，内容还没有到期
+    let (runs, all, _) = c.at(1, 21);
+    assert_eq!(runs, 3);
+    assert!(all > more);
+    assert_eq!(c.at(2, 20), (3, all, 0.5));
+    let said: Vec<_> = (c.e.timeline().into_iter())
+        .filter(|t| t.summary.starts_with("系统时间"))
+        .collect();
+    assert_eq!(said.len(), 2);
+    // 真到期了才清理
+    for day in 2..40 {
+        c.at(day, 20);
+    }
+    assert!(c.at(40, 20).1 < all + 38);
+}
+
+/// 错成很晚，又改回来。
+#[test]
+fn a_clock_once_far_too_late_loses_nothing() {
+    let c = Clocked::new();
+    let (_, kept, _) = c.at(0, 21);
+    // 错过的补一次
+    let (runs, more, spent) = c.at(60, 8);
+    assert_eq!((runs, spent), (2, 1.0));
+    assert!(more > kept);
+    assert_eq!(c.at(0, 22), (2, more, 1.0));
+    assert_eq!(c.at(1, 20), (2, more, 1.0));
+    assert_eq!(c.at(1, 21).0, 3);
+    assert_eq!(c.at(2, 20).2, 0.5);
+}
+
+#[test]
+fn a_clock_jumping_to_and_fro_loses_nothing() {
+    let c = Clocked::new();
+    let (_, kept, _) = c.at(0, 21);
+    for n in 0..3 {
+        assert_eq!(c.at(-6000, 5 + n), (1, kept, 0.5));
+        assert_eq!(c.at(0, 22 + n), (1, kept, 0.5));
+    }
+    let (runs, more, spent) = c.at(60, 8);
+    assert_eq!((runs, spent), (2, 1.0));
+    assert_eq!(c.at(-6000, 8), (2, more, 1.0));
+    assert_eq!(c.at(1, 14), (2, more, 1.0));
+    assert_eq!(c.at(1, 21).0, 3);
+}
+
+/// 只错几小时，运行过的不重复运行。
+#[test]
+fn a_clock_a_few_hours_off_does_not_run_twice() {
+    let c = Clocked::new();
+    let (_, kept, _) = c.at(0, 21);
+    assert_eq!(c.at(0, 16), (1, kept, 0.5));
+    assert_eq!(c.at(0, 17), (1, kept, 0.5));
+    assert_eq!(c.at(0, 23), (1, kept, 0.5));
+    assert_eq!(c.at(1, 20), (1, kept, 0.5));
+    assert_eq!(c.at(1, 21).0, 2);
 }
 
 // ---------- 等别的应用、撤销 ----------
@@ -367,8 +495,29 @@ fn undo_waits_for_every_app_it_touches() {
         let undo = s.spawn(|| e.undo(run));
         std::thread::sleep(Duration::from_millis(200));
         assert!(!undo.is_finished());
-        // 等的时候没有占着别的
-        assert!(core.locks.acquire("user/main", core.new_chain()).is_ok());
+        drop(held);
+        assert_eq!(undo.join().unwrap().done.len(), 1);
+    });
+}
+
+/// 执行计划时别的应用代做的部分没有自己的运行，撤销时也要等它。
+#[test]
+fn undoing_a_plan_waits_for_the_apps_that_did_its_parts() {
+    let e = Env::new();
+    e.enable(counter());
+    let mut user = asks("counter.add");
+    let code = user.sources.values_mut().next().unwrap();
+    *code = code.replace("if ((message as any).source !== 'manual/main') return;", "");
+    e.enable(user);
+    let plan = e.preview("user");
+    assert!(plan.items.iter().any(|i| i.actor_id == "counter/main"));
+    let run = e.confirm(plan.id).run_id;
+    let core = e.sys().core();
+    let held = core.locks.acquire("counter/main", core.new_chain()).ok();
+    std::thread::scope(|s| {
+        let undo = s.spawn(|| e.undo(run));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!undo.is_finished());
         drop(held);
         assert_eq!(undo.join().unwrap().done.len(), 1);
     });
@@ -436,6 +585,31 @@ fn deleting_all_history_keeps_events_not_handled_yet() {
         .map(|r| r.parent_id.unwrap())
         .collect();
     assert_eq!(done, events);
+}
+
+/// 事件是一次运行发出的：那次运行整个留着。
+#[test]
+fn deleting_history_keeps_the_run_that_sent_a_waiting_event() {
+    let e = Env::new();
+    e.enable(package("x", 1, json!({}), &actor("")));
+    let old = e.trigger("x").entry.run_id.unwrap();
+    let run = e.trigger("x").entry.run_id.unwrap();
+    let core = e.sys().core();
+    let add = |r| core.store.append(T0, r).unwrap();
+    let ask = json!({"app_id": "x", "capability": "events.publish", "args": {}});
+    let ask = add(NewRecord::new(RecordType::Request, ask)
+        .run(run)
+        .parent(run));
+    let event = json!({"type": "x.done", "source": "x/main", "payload": {}, "depth": 1, "deliver_to": ["x"]});
+    let event = add(NewRecord::new(RecordType::Event, event).parent(ask));
+    let reply = json!({"reply": {"ok": null}});
+    add(NewRecord::new(RecordType::Reply, reply)
+        .run(run)
+        .request(ask));
+    e.run(Command::DeleteHistory { before: T0 + 1 });
+    let there = |id| core.store.record(id).unwrap().is_some();
+    assert!(!there(old));
+    assert!(there(run) && there(ask) && there(event));
 }
 
 #[test]

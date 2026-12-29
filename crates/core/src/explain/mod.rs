@@ -463,10 +463,11 @@ impl Core {
             }
         }
         let limits = self.limits();
+        let since = self.steady_now()? - DAY;
         let used: i64 = self.store.tx(|tx| {
             tx.query_row(
                 "SELECT COUNT(*) FROM model_calls WHERE use = ?1 AND time > ?2",
-                params![EXPLAIN, self.now() - DAY],
+                params![EXPLAIN, since],
                 |r| r.get(0),
             )
         })?;

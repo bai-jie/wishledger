@@ -731,10 +731,9 @@ impl Core {
         pricing: &Pricing,
     ) -> RequestResult<Option<i64>> {
         let c = &m.config;
-        let now = self.now();
-        let sure = self.sure_now().map_err(RequestError::failed)?;
+        let now = self.steady_now().map_err(RequestError::failed)?;
         let r = self.store.tx(|tx| {
-            tx.execute("DELETE FROM model_calls WHERE time < ?1", [sure - 90 * DAY])?;
+            tx.execute("DELETE FROM model_calls WHERE time < ?1", [now - 90 * DAY])?;
             let u = usage_of(tx, "service", &c.service, now - DAY)?;
             // 改过单位的话，以前按别的单位花的不算
             let known = (u.costs.iter().find(|c| c.unit == s.unit)).map_or(0.0, |c| c.amount);
@@ -941,6 +940,7 @@ impl Core {
         };
         self.store
             .tx(|tx| {
+                let now = now + crate::clock::ahead(tx)?;
                 if !sent {
                     return tx.execute("DELETE FROM model_calls WHERE rowid = ?1", [call]);
                 }

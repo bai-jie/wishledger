@@ -552,18 +552,15 @@ impl Core {
 
     /// `rate_window` 内这个应用这样运行过几次。
     pub(crate) fn recent_runs(&self, app: &str, kind: RunKind) -> DbResult<i64> {
-        let now = self.now();
-        let since = now - self.limits().rate_window.as_millis() as i64;
+        let since = self.steady_now()? - self.limits().rate_window.as_millis() as i64;
         let kind = to_value(&kind);
         self.store.tx(|tx| {
             tx.prepare_cached(&format!(
                 "SELECT COUNT(*) FROM run_bytes b JOIN records r ON r.id = b.run_id
-                 WHERE b.app = ?1 AND b.time BETWEEN ?2 AND ?4 AND {} = ?3",
+                 WHERE b.app = ?1 AND b.time >= ?2 AND {} = ?3",
                 field("r", "$.kind"),
             ))?
-            .query_row(rusqlite::params![app, since, kind.as_str(), now], |r| {
-                r.get(0)
-            })
+            .query_row(rusqlite::params![app, since, kind.as_str()], |r| r.get(0))
         })
     }
 
