@@ -5,7 +5,7 @@ import { appBar } from "/appbar.js";
 import { colored } from "/effects.js";
 import { opened } from "/look.js";
 import { run } from "/api.js";
-import { action, button, empty, escape, fill, h, message, turns, u } from "/dom.js";
+import { action, button, empty, escape, feel, fill, h, message, turns, u } from "/dom.js";
 import { board } from "/widgets.js";
 import { skipped } from "/apps.js";
 import { cannotDraw, failedRun } from "/fix.js";
@@ -223,10 +223,12 @@ export async function show(root, { id, reload }) {
       await refresh(true);
     }, { class: "link" }, "正在撤销…");
     if (e.input_error || e.error) {
+      feel("error");
       return tell("bad", failure(e), " ",
         e.did && [h("span", {}, "账本里有：", u(e.summary.replace(/^没有变化，/, ""))), " ", e.undoable > 0 && undo],
         link(e.run_id, e.did ? "看做了什么" : "看详情"), " ", failedRun(e));
     }
+    feel("done");
     tell("", h("strong", {}, "✓ 做好了"), " ", e.app_says && [it(e.app_says), " "],
       e.flags.filter((f) => f !== "first_seen").map((f) => tag(flags[f])),
       e.undoable > 0 && undo, link(e.run_id, "看做了什么"));

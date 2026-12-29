@@ -5,6 +5,7 @@
 
 import { escape, fill, h } from "/dom.js";
 import { SVG, appIcon, hue, icon, tile } from "/icons.js";
+import { glide, pull } from "/touch.js";
 
 /** 列表先显示几条。 */
 const FIRST = 50;
@@ -404,6 +405,7 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
 
   const body = h("div", { class: "app-ui-body" });
   const over = h("div", { class: "app-ui-over" });
+  pull(over, (e) => e.closest(".ui-sheet"), (box) => glide(box, "translateY(110%)", 160).then(close));
   const root = h("section", { class: "app-ui", tabindex: "-1" },
     h("p", { class: "app-ui-note guard" }, "以下内容由这个应用提供"), body, over);
   root.addEventListener("keydown", (e) => {
@@ -847,7 +849,7 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
       const { start, started } = noteOf(e);
       if (!start || started) return;
       note(e, { started: true });
-      start(first && !calm());
+      start(first && !calm() && !document.querySelector("#main[data-again]"));
     });
     const moving = root.querySelectorAll(".ui-timer, .ui-schedule .now");
     moving.forEach(tick);

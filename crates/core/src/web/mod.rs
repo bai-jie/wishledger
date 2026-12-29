@@ -164,6 +164,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/resources.js" => js(file!("resources.js")),
         "/settings.js" => js(file!("settings.js")),
         "/phone.js" => js(file!("phone.js")),
+        "/moves.js" => js(file!("moves.js")),
+        "/touch.js" => js(file!("touch.js")),
         "/permissions.js" => js(file!("permissions.js")),
         "/characters.js" => js(&CHARACTERS),
         "/capabilities.js" => js(&NAMES),

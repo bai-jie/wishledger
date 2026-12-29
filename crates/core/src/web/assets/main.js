@@ -2,6 +2,8 @@
 
 import { login, onPhone, run, status } from "/api.js";
 import { button, empty, fill, h, message, putOff } from "/dom.js";
+import * as moves from "/moves.js";
+import { small } from "/touch.js";
 import * as effects from "/effects.js";
 import * as apps from "/apps.js";
 import * as approvals from "/approvals.js";
@@ -69,49 +71,74 @@ function parse() {
   } catch {
     id = undefined;
   }
-  return { page, id, query: new URLSearchParams(query) };
+  // 导航里的那几页，不是它们下面的
+  const tab = ["apps", "wish", "timeline", "me"].includes(page[0]) && !id && !query;
+  return { page, id, query: new URLSearchParams(query), tab };
 }
 
+/** 还没读完时先放的：手机上是几块空的，别处写着正在读取。 */
+const waiting = () => h("div", { class: "page waiting" }, h("p", { class: "loading", role: "status" }, "正在读取…"),
+  [0, 1, 2].map(() => h("p", { class: "blank", "aria-hidden": "true" })));
+
 async function show(focus = true) {
-  const { page: [name, text, f], id, query } = parse();
+  const { page: [name, text, f], id, query, tab } = parse();
   const root = h("div", { class: `page page-${name}` });
   const here = { name, id, title: text ?? "应用", root };
   const was = current.name;
+  const go = focus ? moves.arrive({ name, tab }, current.done) : { how: "none" };
+  let { how } = go;
+  if ([was, name].some((n) => moves.STILL.includes(n))) how = "none";
   current.stop?.();
   current = here;
   drawNav();
-  const slow = setTimeout(() => {
-    if (current === here) fill(main, h("p", { class: "loading", role: "status" }, "正在读取…"));
-  }, 250);
+  // 退回来的，图表不再从头画一遍
+  main.toggleAttribute("data-again", !!go.nodes);
+  const up = () => inMe.includes(name) && h("div", { class: "up" }, h("a", { class: "back", href: "#/me" }, "我的"));
+  /** 放上去，滚到 `y`；第一次放时才动。 */
+  const put = async (y, ...content) => {
+    await go.out;
+    if (current !== here) return;
+    const first = how;
+    how = "none";
+    await effects.swap({ how: first, was, now: name, app: id }, () => {
+      if (current !== here) return;
+      moves.drop();
+      enter(name, id);
+      effects.at(name, dressed(name, id));
+      fill(main, content);
+      if (y !== undefined) window.scrollTo(0, y);
+    });
+  };
   try {
-    const page = await f(root, { id, query, shared, reload: () => current === here && show(false) });
+    // 有的页面不用等
+    const drawing = Promise.resolve(f(root, { id, query, shared, reload: () => current === here && show(false) }));
+    drawing.catch(() => {});
+    let early = go.nodes;
+    if (!early && focus && await Promise.race([drawing.then(() => false), new Promise((r) => setTimeout(r, small() ? 100 : 250, true))])) {
+      early = [up(), waiting()];
+    }
+    if (early) await put(go.y ?? 0, early);
+    const page = await drawing;
     if (current !== here) {
       page?.stop?.();
       return;
     }
     Object.assign(here, page);
-    enter(name, id);
-    effects.at(name, dressed(name, id));
     drawNav();
-    await effects.swap(was, name, id, () => current === here
-      && fill(main, inMe.includes(name) && h("div", { class: "up" }, h("a", { class: "back", href: "#/me" }, "我的")), root));
+    // 先放的那一份可能已经滚过
+    await put(!focus ? undefined : go.nodes ? window.scrollY : go.y ?? 0, up(), root);
     if (current !== here) return;
+    here.done = true;
   } catch (e) {
     if (current !== here) return;
     if (e.code === "logged-out") return loggedOut();
     // 应用不在了：应用页会说明
-    if (e.code === "not_found" && ["open", "explain", "data"].includes(name)) return location.replace(`#/app/${encodeURIComponent(id)}`);
-    enter(name, id);
-    effects.at(name, dressed(name, id));
-    fill(main, h("div", { class: "page" }, empty("这一页没有打开",
+    if (e.code === "not_found" && ["open", "explain", "data"].includes(name)) return moves.replace(`#/app/${encodeURIComponent(id)}`);
+    await put(focus ? 0 : undefined, h("div", { class: "page" }, empty("这一页没有打开",
       h("p", {}, message(e)), button("再试一次", () => show()))));
-  } finally {
-    clearTimeout(slow);
+    if (current !== here) return;
   }
-  if (focus) {
-    window.scrollTo(0, 0);
-    if (!here.focus?.()) main.focus({ preventScroll: true });
-  }
+  if (focus && (go.y !== undefined || !here.focus?.())) main.focus({ preventScroll: true });
 }
 
 let ended = false;
@@ -123,6 +150,7 @@ let drawing;
 let counted = false;
 function loggedOut() {
   ended = true;
+  moves.drop();
   current.stop?.();
   current = { title: "需要重新打开" };
   enter("logged-out");
@@ -208,6 +236,7 @@ watch(async () => {
 });
 
 async function start() {
+  moves.listen();
   let ready = false;
   window.addEventListener("hashchange", () => {
     // 又用新的链接打开了同一个标签页
@@ -225,7 +254,7 @@ async function start() {
   }
   ready = true;
   await show();
-  phone.matchBars();
+  phone.settle();
   poll();
 }
 

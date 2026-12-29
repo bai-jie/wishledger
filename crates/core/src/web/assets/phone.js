@@ -28,7 +28,7 @@ function step(name, state) {
 }
 
 function keep(state, redraw) {
-  const box = h("input", { type: "checkbox", name: "keep-running", checked: state.keep });
+  const box = h("input", { type: "checkbox", role: "switch", name: "keep-running", checked: state.keep });
   const note = h("span", { class: "hint", role: "status" });
   box.addEventListener("change", async () => {
     box.disabled = true;
@@ -42,7 +42,7 @@ function keep(state, redraw) {
     }
     box.disabled = false;
   });
-  return h("div", { class: "phone-keep" }, h("label", { class: "check" }, box, "保持运行"), " ", note,
+  return h("div", { class: "phone-keep" }, h("label", { class: "check" }, h("strong", {}, "保持运行"), box), note,
     h("p", { class: "hint" }, "一直在后台开着，通知栏里有一条“wishledger 正在运行”，会多用一些电。隔几分钟就要运行，或常常要等你批准时才需要；不打开时，到点由系统叫醒，做完就退出。"),
     state.stopped && h("p", { class: "error-text" }, "你上次在系统里停掉了它，所以没有再自己开着。还想要就重新打开。"));
 }
@@ -50,9 +50,53 @@ function keep(state, redraw) {
 const maker = (state) => STRICT.test(state.maker)
   && h("p", { class: "hint" }, "这个牌子的手机可能还会自己停掉后台的应用：在系统设置里搜“自启动”“后台”或“省电”，允许 wishledger。每个型号的位置不同，wishledger 看不到打开了没有。");
 
-/** 页面的底色变了就告诉外壳：状态栏的字和图标要跟着换深浅。 */
-export function matchBars() {
+/** 第一屏画好了：外壳收起启动画面。以后手指按下、做完一件事都有回应。 */
+export function settle() {
   if (!onPhone()) return;
+  matchBars();
+  document.documentElement.toggleAttribute("data-phone", true);
+  press();
+  touch();
+  shell("ready").catch((e) => e.code || console.error(e));
+}
+
+/** 按下马上变色，不等浏览器认出这不是在滚动；手指一滚就算了。批准这些按钮不变大小，只变色。 */
+function press() {
+  let on;
+  let from;
+  const off = () => {
+    const e = on;
+    on = undefined;
+    // 点得很快也看得见
+    if (e) setTimeout(() => e !== on && e.removeAttribute("data-press"), 90);
+  };
+  document.addEventListener("touchstart", (e) => {
+    off();
+    if (e.touches.length !== 1) return;
+    const t = e.target.closest("button, a, summary, label.check, .choices label, .ui-check");
+    if (!t || t.disabled || t.closest("[inert]")) return;
+    from = e.touches[0];
+    on = t;
+    t.setAttribute("data-press", "");
+  }, { passive: true, capture: true });
+  document.addEventListener("touchmove", (e) => {
+    if (on && Math.hypot(e.touches[0].clientX - from.clientX, e.touches[0].clientY - from.clientY) > 8) off();
+  }, { passive: true, capture: true });
+  for (const type of ["touchend", "touchcancel"]) document.addEventListener(type, off, { passive: true, capture: true });
+}
+
+/** 轻轻震一下，种类固定，震不震、多重由系统设置决定：开关、选中、长按、做好了、没做成。 */
+function touch() {
+  const feel = (kind) => shell("feel", { kind }).catch((e) => e.code || console.error(e));
+  document.addEventListener("feel", (e) => feel(e.detail));
+  document.addEventListener("change", (e) => {
+    if (e.target.matches("input[type=checkbox]")) feel(e.target.checked ? "on" : "off");
+    else if (e.target.matches("input[type=radio], select")) feel("pick");
+  }, true);
+}
+
+/** 页面的底色变了就告诉外壳：状态栏的字和图标要跟着换深浅。 */
+function matchBars() {
   const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   let said;
   const tell = () => {
@@ -133,7 +177,10 @@ export function needs(info, review) {
 /** “我的”里的一页。 */
 export async function show(root) {
   fill(root, h("h1", {}, "在手机上"), await live((state, redraw) => [
-    h("ul", { class: "phone-steps" }, Object.keys(steps).map((n) => step(n, state))), keep(state, redraw), maker(state)]));
+    h("ul", { class: "rows" }, Object.entries(steps).map(([n, [title, why]]) => h("li", { class: "row" },
+      h("span", { class: "row-main" }, h("strong", {}, title), !state[n] && h("span", { class: "hint" }, why)),
+      state[n] ? h("span", { class: "row-value" }, "已打开") : action("打开", ask(n), { "aria-label": `打开“${title}”` })))),
+    h("div", { class: "rows" }, keep(state, redraw)), maker(state)]));
   return { title: "在手机上" };
 }
 

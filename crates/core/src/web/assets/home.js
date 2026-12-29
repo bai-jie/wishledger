@@ -1,8 +1,8 @@
 // 首页：要你处理的在最上面；输入框既找应用又能许愿；常用的是卡片，其余是列表。
 // 每个区块是一个函数，返回一个元素，有哪些、什么顺序由外观决定。要你处理的不在里面：它总在最上面。
 
-import { run } from "/api.js";
-import { button, h, fill, toast, turns, u } from "/dom.js";
+import { onPhone, run } from "/api.js";
+import { button, feel, h, fill, toast, turns, u } from "/dom.js";
 import { icon, tile, hue } from "/icons.js";
 import { arrange as setPinned, isPinned, look, pin, sorted, watch } from "/look.js";
 import { carry as restyle, choice } from "/looks.js";
@@ -315,6 +315,14 @@ export async function show(root, { shared }) {
       renewing = false;
     }
   }
+  // 手机上长按一个应用就开始整理，和手机桌面一样
+  root.addEventListener("contextmenu", (e) => {
+    if (!onPhone() || arranging || !e.target.closest("[data-app]")) return;
+    e.preventDefault();
+    arranging = true;
+    feel("hold");
+    draw(true).catch((e) => e.code || console.error(e));
+  });
   const visible = () => !document.hidden && renew();
   document.addEventListener("visibilitychange", visible);
   await draw(true);

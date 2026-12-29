@@ -56,6 +56,8 @@ export const onPhone = () => "phone_status" in answers;
 /** 准备了 `desktop_window` 的状态，就是在桌面版里看。 */
 export const onDesktop = () => "desktop_window" in answers;
 export const shell = tracked((what, args) => answer(`phone_${what}`, args));
+/** 外壳说的话，展示页里没有。 */
+export const hears = () => {};
 export const login = async () => {};
 export const run = tracked(answer);
 export const status = async () => ({

@@ -3,12 +3,10 @@
 
 import { h } from "/dom.js";
 import { hue } from "/icons.js";
+import { moving as on, small } from "/touch.js";
 
 const light = h("div", { id: "light", "aria-hidden": "true" }, h("i"), h("i"), h("i"));
 document.body.prepend(light);
-
-const calm = matchMedia("(prefers-reduced-motion: reduce)");
-const on = () => document.documentElement.dataset.effects !== "off" && !calm.matches;
 
 /** 换到哪一页了：光移到那一部分的位置。`lit`：不是的话实底，没有光（看清楚再决定的、要读长文字的）。 */
 export function at(page, lit) {
@@ -20,6 +18,9 @@ export function at(page, lit) {
 export const colored = (look) => { light.className = hue(look.color); };
 /** 正在等模型：光慢慢起伏，做完就停。 */
 export const busy = (yes) => light.classList.toggle("busy", yes);
+
+/** 返回手势里正被拖走的那一页，自己带着一份背后的光。 */
+export const glow = () => h("div", { class: "held-light", "aria-hidden": "true" }, document.body.hasAttribute("data-lit") && !tired() && light.cloneNode(true));
 
 // 滚动时光先停住：一边漂一边滚，没有显卡的电脑画不过来
 let settled;
@@ -82,14 +83,34 @@ document.addEventListener("click", (e) => { from = e.target.closest?.("[data-app
 const NAME = "opened-app";
 const mark = (e, name) => { if (e) e.style.viewTransitionName = name; };
 
+/** 手机上：进下一页从右边推入，返回往右退，同级的淡入。动的时候按不到东西，免得点到还在移动的。 */
+let going;
+async function slide(how, change) {
+  const root = document.documentElement;
+  root.dataset.go = how;
+  light.classList.add("scrolling");
+  if (!watching && !tired()) watch();
+  const t = document.startViewTransition(change);
+  going = t;
+  t.ready.catch(() => {});
+  t.finished.catch(() => {}).finally(() => {
+    if (going !== t) return;
+    delete root.dataset.go;
+    light.classList.remove("scrolling");
+  });
+  await t.updateCallbackDone;
+}
+
 /**
- * 换掉页面的内容。在首页和应用之间来去时，应用的图标从卡片变到顶上，再变回去；其他时候直接换。
- * 返回换好以后完成的 Promise。
+ * 换掉页面的内容。`how`：往哪边（见 moves.js），none 是直接换。宽屏上只有在首页和应用之间来去时动：
+ * 应用的图标从卡片变到顶上，再变回去。返回换好以后完成的 Promise。
  */
-export async function swap(was, now, app, change) {
+export async function swap({ how, was, now, app }, change) {
+  if (how === "none" || document.hidden || !on() || !document.startViewTransition) return change();
+  if (small()) return slide(how, change);
   const id = now === "apps" ? app : from;
   const between = [was, now].includes("apps") && [was, now].some((p) => ["open", "app"].includes(p)) && id;
-  if (!between || !on() || document.hidden || !document.startViewTransition) return change();
+  if (!between) return change();
   const find = () => document.querySelector(`main [data-app="${CSS.escape(id)}"] .tile, main .app-bar .tile, main .app-top .tile`);
   const before = find();
   mark(before, NAME);

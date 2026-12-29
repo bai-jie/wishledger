@@ -113,8 +113,8 @@ button.ui-fold { all: unset; box-sizing: border-box; display: flex; align-items:
 .ui-hit, button.ui-hit { all: unset; box-sizing: border-box; flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: var(--row); padding: 7px 0; }
 button.ui-hit { cursor: pointer; }
 /* 整行的灰底会露出方角 */
-button.ui-hit:hover:not(:disabled) { background: none; }
-button.ui-hit:hover:not(:disabled) .names > :first-child { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+@media (hover: hover) { button.ui-hit:hover:not(:disabled) { background: none; } }
+@media (hover: hover) { button.ui-hit:hover:not(:disabled) .names > :first-child { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; } }
 button.ui-hit:disabled { cursor: default; opacity: .6; }
 .ui-hit .names, .ui-row.head .names { flex: 1; min-width: 0; display: grid; gap: 1px; line-height: 1.35; }
 .ui-hit .s, .ui-row.head .s { font-size: var(--small); color: var(--muted); }
@@ -307,6 +307,7 @@ button.ui-day { cursor: pointer; }
   margin: 8px; border-radius: calc(var(--round) * 1.2); padding: 14px 16px 18px; display: grid; gap: 14px; align-content: start; background: var(--surface); box-shadow: 0 20px 50px -12px #00000066; animation: ui-up .26s cubic-bezier(.2, .9, .3, 1);
 }
 .app-ui .ui-sheet:focus-visible { outline: none; }
+.ui-sheet::before { content: none; }
 .ui-sheet-head { display: flex; align-items: center; gap: 12px; }
 .ui-sheet-head > div { flex: 1; min-width: 0; display: grid; line-height: 1.35; overflow-wrap: anywhere; }
 .ui-sheet-head small { color: var(--muted); font-size: var(--small); }
@@ -340,6 +341,7 @@ button.ui-day { cursor: pointer; }
   .wide .app-ui-body > .ui-column > :is(.ui-stat.main, .ui-text.title, .ui-text.strong) { break-after: avoid; }
 }
 @media (max-width: 760px) {
+  .ui-sheet::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--muted); opacity: .4; justify-self: center; margin-bottom: -6px; }
   .app-ui { --below: var(--safe-bottom); margin-inline: -8px; }
   body:not([data-page="open"]) .app-ui { --below: calc(80px + var(--safe-bottom)); }
   .app-ui-body { padding: 12px 14px 20px; }

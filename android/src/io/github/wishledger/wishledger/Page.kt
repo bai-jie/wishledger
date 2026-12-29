@@ -14,6 +14,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.window.BackEvent
 import org.json.JSONObject
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -111,6 +112,14 @@ class Page(
             "document.documentElement.style.setProperty('--safe-bottom','${bottom}px');" +
             "document.documentElement.toggleAttribute('data-keyboard',$keyboard)"
         if (port != null) web.evaluateJavascript(insets, null)
+    }
+
+    /** 告诉页面返回手势怎么样了：start、move、cancel、go。页面还没有来要通道就返回 `false`。 */
+    fun back(what: String, e: BackEvent? = null): Boolean {
+        val to = port ?: return false
+        val said = JSONObject().put("back", what)
+        if (e != null) said.put("progress", e.progress.toDouble()).put("left", e.swipeEdge == BackEvent.EDGE_LEFT)
+        return runCatching { to.postMessage(WebMessage(said.toString())) }.isSuccess
     }
 
     private fun connect() {
