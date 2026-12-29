@@ -1,0 +1,27 @@
+{
+  "title": "一起启用",
+  "templates": {
+    "offer.word": {"app": "docx-reader", "name": "Word 读取", "description": "读出 Word 文件（docx）里的文字，交给别的应用用。自己不读文件，也不联网", "version": 1, "installed": false, "powers": "没有任何权限：拿不到你的文件，不能联网，也留不下内容", "provides": ["读出 Word 文件里的文字"], "package": "c1c1"},
+    "need.plain": {"capability": "docx.text@1", "title": "读出 Word 文件里的文字", "sha256": "b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7", "state": "missing", "candidates": [], "problem": "docx.text@1 没有应用来做：没有装能做它的应用"},
+    "need.word": {"$like": "need.plain", "problem": "docx.text@1 没有应用来做：没有装能做它的应用；wishledger 附带的“Word 读取”能做", "offer": {"$like": "offer.word"}},
+    "review.word.plain": {"$like": "review", "app": "word-digest", "name": "Word 总结", "needs_confirmation": true, "needs": [{"$like": "need.word"}], "permissions": ["fs.list（列出目录里的文件）：~/合同（即 /home/me/合同）", "notify（给用户发通知）"], "items": [{"$like": "perm.fs.list", "of": {"permission": "fs.list", "item": {"setting": "folder"}}, "key": "fs.list:@folder", "scope": "~/合同（即 /home/me/合同）"}, {"$like": "perm.notify"}], "triggers": ["“~/合同”里出现新文件时（停止变化 10 秒后，一起处理）"], "risks": ["读到的文件内容会发给你选的模型服务；选本机的模型才不离开这台电脑"]},
+    "review.word": {"$like": "review.word.plain", "together": "t1"},
+    "app.word": {"$like": "app", "app": "word-digest", "name": "Word 总结", "description": "文件夹里有新的 Word 文件（docx）时，读出文字，总结成几句话通知你。读 Word 由“Word 读取”来做", "icon": "news", "status": "not_enabled_yet", "active": null, "pending": {"version": 1, "settings": {"folder": "~/合同"}}, "triggers": ["“~/合同”里出现新文件时（停止变化 10 秒后，一起处理）"], "next_run": null, "next_step": "confirm_permissions", "asks_models": true}
+  },
+  "answers": {
+    "apps": [{ "$like": "app.word" }],
+    "permissions": { "$like": "review.word" }
+  },
+  "states": [
+    {"id": "together", "title": "会自己运行的：附带的还没装", "page": "#/app/word-digest"},
+    {"id": "together-done", "title": "启用了附带的，接着预演", "page": "#/app/word-digest", "answers": {"enable_together": {"helpers": ["Word 读取"], "app": {"$like": "app.word", "next_step": "preview"}}}, "steps": [{"click": "同意，启用“Word 读取”", "answers": {"apps": [{"$like": "app.word", "next_step": "preview"}]}}]},
+    {"id": "together-stale", "title": "看过后变了，重新看", "page": "#/app/word-digest", "answers": {"enable_together": {"$error": "stale", "message": "看过之后，其中一个应用的版本、设置、权限或由谁来做变了，什么都没有做，请重新看"}}, "steps": [{"click": "同意，启用“Word 读取”"}]},
+    {"id": "together-failed", "title": "附带的装不了", "page": "#/app/word-digest", "answers": {"enable_together": {"$error": "invalid", "message": "“Word 读取”装不了，什么都没有做：例子“一段文字”不通过：读错了"}}, "steps": [{"click": "同意，启用“Word 读取”"}]},
+    {"id": "together-other", "title": "还装着别的能做的", "page": "#/app/word-digest", "answers": {"permissions": {"$like": "review.word", "needs": [{"$like": "need.word", "state": "choose", "candidates": [{"app": "cloud-word", "name": "云端 Word \u202e工具", "powers": "它的权限有 读取网页、保存自己的数据", "harmless": false}], "problem": "docx.text@1 还没有选用由谁来做，能做它的有“云端 Word \u202e工具”；wishledger 附带的“Word 读取”能做"}]}}},
+    {"id": "together-not-yet", "title": "还差附带的做不了的", "page": "#/app/word-digest", "answers": {"apps": [{"$like": "app.word", "next_step": "choose_provider"}], "permissions": {"$like": "review.word.plain", "needs": [{"$like": "need.word"}, {"$like": "need.plain", "capability": "photo.text@1", "title": "它自己说是：看图识字<b>", "problem": "photo.text@1 没有应用来做：没有装能做它的应用"}]}}},
+    {"id": "together-view", "title": "只有界面的：附带的装着、没有启用，还有别的应用也会用", "page": "#/app/expense", "answers": {"apps": [{"$like": "app.expense.new"}], "app_view expense": {"$like": "view.expense"}, "permissions expense": {"$like": "review.expense", "needs": [{"$like": "need.word", "state": "enable", "problem": "docx.text@1 选用的“Word 读取”已停用：启用它，或换一个；wishledger 附带的“Word 读取”能做", "offer": {"$like": "offer.word", "installed": true, "affected": ["合同总结", "周报\u202e"]}}], "together": "t2"}}},
+    {"id": "together-back", "title": "启用中，附带的被卸载了", "page": "#/app/word-digest", "answers": {"apps": [{"$like": "app.word", "status": "enabled", "active": {"version": 1, "settings": {"folder": "~/合同"}}, "pending": null, "next_step": null}], "permissions": {"$like": "review.word", "needs_confirmation": false}}},
+    {"id": "together-back-off", "title": "两个都停用着", "page": "#/app/word-digest", "answers": {"apps": [{"$like": "app.word", "status": "disabled", "active": {"version": 1, "settings": {"folder": "~/合同"}}, "pending": null, "next_step": null}], "permissions": {"$like": "review.word", "needs_confirmation": false, "needs": [{"$like": "need.word", "state": "enable", "offer": {"$like": "offer.word", "installed": true}}]}}},
+    {"id": "together-wish", "title": "许愿做好了，要和附带的一起启用", "page": "#/wish/88", "answers": {"wish_status": {"$like": "wish.done"}, "permissions": {"$like": "review", "needs_confirmation": true, "together": "t1", "needs": [{"$like": "need.word"}]}}}
+  ]
+}

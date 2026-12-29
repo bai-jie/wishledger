@@ -7,6 +7,7 @@ import { deleteContents, ERASED, recordInput, size } from "/contents.js";
 import { carry as restyle } from "/looks.js";
 import { follow, wishNow } from "/progress.js";
 import { busy } from "/effects.js";
+import { names as quoted, offered } from "/permissions.js";
 import { samples } from "/samples.js";
 import { importing } from "/saved.js";
 import { changesFrom, fixOf, fixResult } from "/fix.js";
@@ -233,6 +234,7 @@ function result(w, review, made) {
         h("p", {}, "原来"), example(c.before),
         c.after && [h("p", {}, "现在"), example(c.after)]))),
     !w.erased && !w.uninstalled && changesFrom(w),
+    current && review.together && h("p", {}, "它要用", quoted(offered(review)), "（wishledger 附带的），下一步看过权限，一起启用。"),
     !w.uninstalled && [h("p", { class: "buttons" }, h("a", { class: "button primary", href: `#/app/${encodeURIComponent(r.app)}` },
       current && review.one_step ? "去看权限和界面" : "去看权限和计划")),
     h("p", { class: "hint" }, "还没有启用。不是你想要的？",

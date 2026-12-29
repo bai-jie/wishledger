@@ -121,6 +121,13 @@ pub enum Command {
         /// 看到的那份权限的 `one_step`；之后版本、设置或权限变了则报错
         seen: String,
     },
+    /// 它要请求的能力没有应用来做、附带的应用能做时：看过两边的权限后，装好并启用附带的，
+    /// 选用它们来做，再启用它自己。要先预演的只确认权限，之后照常预演。要么都做成，要么都没做
+    EnableTogether {
+        app: String,
+        /// 看到的那份权限的 `together`；之后任何一边变了则报错
+        seen: String,
+    },
     /// 放弃待启用的版本和设置；从没启用过的应用就此卸载
     DiscardPending {
         app: String,
@@ -651,6 +658,7 @@ impl Command {
                 | Preview { .. }
                 | ConfirmPlan { .. }
                 | AgreeAndEnable { .. }
+                | EnableTogether { .. }
                 | DiscardPending { .. }
                 | SetSettings { .. }
                 | Enable { .. }
@@ -763,6 +771,15 @@ pub struct AppInfo {
     /// 由应用文件装的，还没启用过；可能是别人给的
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_file: Option<FromFile>,
+}
+
+/// 一起启用做了什么。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EnabledTogether {
+    /// 一起启用的附带应用的名称
+    pub helpers: Vec<String>,
+    /// 它自己：启用了，或还差哪一步
+    pub app: AppInfo,
 }
 
 /// 待启用的版本还差哪一步。
@@ -995,6 +1012,7 @@ pub enum Response {
     },
     Apps(Vec<AppInfo>),
     App(AppInfo),
+    EnabledTogether(Box<EnabledTogether>),
     Versions(Vec<VersionInfo>),
     Problems(Vec<Problem>),
     Records(Vec<Record>),

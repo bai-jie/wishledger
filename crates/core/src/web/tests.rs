@@ -449,7 +449,9 @@ fn characters_come_from_the_core() {
 
 #[test]
 fn samples_are_valid() {
-    let ids: Vec<_> = samples().into_iter().map(|p| p.manifest.id).collect();
+    let ids: Vec<_> = (crate::bundled::packages().iter())
+        .map(|p| p.manifest.id.clone())
+        .collect();
     assert_eq!(
         ids,
         [

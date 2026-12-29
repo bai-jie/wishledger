@@ -64,6 +64,8 @@ mod secrets;
 mod stream;
 /// 权限开关、看约定。
 mod switches;
+/// 和附带的应用一起启用。
+mod together;
 /// 试问：换个模型或参数，用同样的输入再问一次。
 mod trials;
 /// 按条存取的数据和应用界面。
@@ -1661,6 +1663,18 @@ fn crash_child() {
             .unwrap();
         *s.core().fault.lock().unwrap() = Some("put_back");
         let _ = s.execute(Command::ConfirmPlan { plan });
+    } else if let Some(point) = (["together_helpers", "together"].into_iter()).find(|x| *x == point)
+    {
+        let c = Command::Permissions {
+            app: app.clone(),
+            active: false,
+        };
+        let Ok(Response::Permissions(r)) = s.execute(c) else {
+            panic!()
+        };
+        let seen = r.together.unwrap();
+        *s.core().fault.lock().unwrap() = Some(point);
+        let _ = s.execute(Command::EnableTogether { app, seen });
     } else if let Some(point) = ["enabling", "enabled"].into_iter().find(|x| *x == point) {
         let c = Command::Permissions {
             app: app.clone(),

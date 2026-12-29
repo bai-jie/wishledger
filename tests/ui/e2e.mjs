@@ -514,6 +514,34 @@ async function flow() {
   await click("放弃", "dialog");
   await until("回到列表", () => page.url().endsWith("#/apps"));
 
+  step("Word 总结：看清两边的权限，和附带的“Word 读取”一起启用");
+  await install("Word 总结");
+  await type("input[name=folder]", "~/笔记");
+  await click("保存，下一步");
+  await see("还没有装");
+  await see("没有任何权限：拿不到你的文件");
+  await shot("一起启用", { only: ["", "-手机"] });
+  // 看的时候它的权限变了：什么都不做，重新看
+  await cli("permissions", "word-digest", "--set", "notify", "deny");
+  await click("同意，启用“Word 读取”");
+  await see("什么都没有做，请重新看");
+  assert.ok(!(await cli("apps")).includes("docx-reader"));
+  await click("同意，启用“Word 读取”");
+  await noticed("接着预演");
+  await click("开始预演");
+  await click("启用", ".plan");
+  await see("应用已启用");
+  // 单独停用它：从用它的应用这边能一起启用回来
+  await cli("disable", "docx-reader");
+  await go("#/apps");
+  await go("#/app/word-digest");
+  await see("它现在有一部分做不成");
+  await shot("附带的停用了", { only: ["-手机"] });
+  await click("启用“Word 读取”");
+  await until("不再说做不成", async () => !(await text()).includes("它现在有一部分做不成"));
+  await cli("uninstall", "word-digest", "--yes");
+  await cli("uninstall", "docx-reader", "--yes");
+
   step("密钥：粘贴一次，之后只见名字");
   await host.keyed();
   await go("#/app/keyed");
@@ -563,7 +591,7 @@ async function flow() {
   await shot("许愿提问");
   await type("textarea[name=reply]", "每小时吧");
   await click("回答");
-  await see("模型正在写", 3000);
+  await see("模型正在写");
   await shot("许愿进行中", { only: ["", "-深色"] });
   await see("去看权限和计划", 40000);
   assert.ok((await text()).includes("\\u{202e}"), "双向控制符要显示出来");

@@ -3941,6 +3941,29 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "enable_together"
+          },
+          "app": {
+            "type": "string"
+          },
+          "seen": {
+            "type": "string",
+            "description": "看到的那份权限的 `together`；之后任何一边变了则报错"
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "seen"
+        ],
+        "description": "它要请求的能力没有应用来做、附带的应用能做时：看过两边的权限后，装好并启用附带的，\n选用它们来做，再启用它自己。要先预演的只确认权限，之后照常预演。要么都做成，要么都没做"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "discard_pending"
           },
           "app": {
@@ -7966,6 +7989,65 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "offer": {
+                          "description": "差的可以由 wishledger 附带的应用来做，和它一起启用",
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "app": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "integer",
+                              "format": "uint32",
+                              "minimum": 0
+                            },
+                            "installed": {
+                              "description": "已经装着，只差启用；没有就是还要装",
+                              "type": "boolean"
+                            },
+                            "powers": {
+                              "description": "它有什么权限，一句话",
+                              "type": "string"
+                            },
+                            "provides": {
+                              "description": "实现哪些能力供别的应用请求",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "affected": {
+                              "description": "别的正在用的应用，以后也交给它",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "package": {
+                              "description": "标识它的应用包",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "app",
+                            "name",
+                            "description",
+                            "version",
+                            "installed",
+                            "powers",
+                            "provides",
+                            "package"
+                          ]
                         }
                       },
                       "required": [
@@ -8038,6 +8120,13 @@
                   },
                   "one_step": {
                     "description": "只有界面的应用才有：标识这份权限连同版本、代码和设置，同意并启用时要带上",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "together": {
+                    "description": "差的能力都可以由附带的应用来做（`needs` 里的 `offer`）时才有：\n标识这两边的版本和权限，一起启用时要带上",
                     "type": [
                       "string",
                       "null"
@@ -8448,6 +8537,65 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "offer": {
+                      "description": "差的可以由 wishledger 附带的应用来做，和它一起启用",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "app": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "installed": {
+                          "description": "已经装着，只差启用；没有就是还要装",
+                          "type": "boolean"
+                        },
+                        "powers": {
+                          "description": "它有什么权限，一句话",
+                          "type": "string"
+                        },
+                        "provides": {
+                          "description": "实现哪些能力供别的应用请求",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "affected": {
+                          "description": "别的正在用的应用，以后也交给它",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "package": {
+                          "description": "标识它的应用包",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "app",
+                        "name",
+                        "description",
+                        "version",
+                        "installed",
+                        "powers",
+                        "provides",
+                        "package"
+                      ]
                     }
                   },
                   "required": [
@@ -8520,6 +8668,13 @@
               },
               "one_step": {
                 "description": "只有界面的应用才有：标识这份权限连同版本、代码和设置，同意并启用时要带上",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "together": {
+                "description": "差的能力都可以由附带的应用来做（`needs` 里的 `offer`）时才有：\n标识这两边的版本和权限，一起启用时要带上",
                 "type": [
                   "string",
                   "null"
@@ -11716,6 +11871,65 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "offer": {
+                              "description": "差的可以由 wishledger 附带的应用来做，和它一起启用",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "app": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "description": {
+                                  "type": "string"
+                                },
+                                "version": {
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "minimum": 0
+                                },
+                                "installed": {
+                                  "description": "已经装着，只差启用；没有就是还要装",
+                                  "type": "boolean"
+                                },
+                                "powers": {
+                                  "description": "它有什么权限，一句话",
+                                  "type": "string"
+                                },
+                                "provides": {
+                                  "description": "实现哪些能力供别的应用请求",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "affected": {
+                                  "description": "别的正在用的应用，以后也交给它",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "package": {
+                                  "description": "标识它的应用包",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "app",
+                                "name",
+                                "description",
+                                "version",
+                                "installed",
+                                "powers",
+                                "provides",
+                                "package"
+                              ]
                             }
                           },
                           "required": [
@@ -11788,6 +12002,13 @@
                       },
                       "one_step": {
                         "description": "只有界面的应用才有：标识这份权限连同版本、代码和设置，同意并启用时要带上",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "together": {
+                        "description": "差的能力都可以由附带的应用来做（`needs` 里的 `offer`）时才有：\n标识这两边的版本和权限，一起启用时要带上",
                         "type": [
                           "string",
                           "null"
@@ -24269,6 +24490,555 @@
               "triggers",
               "ui",
               "failures"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "enabled_together"
+          },
+          "data": {
+            "description": "一起启用做了什么。",
+            "type": "object",
+            "properties": {
+              "helpers": {
+                "description": "一起启用的附带应用的名称",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "app": {
+                "description": "它自己：启用了，或还差哪一步",
+                "type": "object",
+                "properties": {
+                  "app": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "icon": {
+                    "description": "清单里选的，没有选就是按 ID 配的",
+                    "type": "string",
+                    "enum": [
+                      "wallet",
+                      "coins",
+                      "chart",
+                      "calculator",
+                      "cart",
+                      "tag",
+                      "receipt",
+                      "checklist",
+                      "note",
+                      "book",
+                      "calendar",
+                      "clock",
+                      "hourglass",
+                      "bell",
+                      "repeat",
+                      "file",
+                      "folder",
+                      "download",
+                      "box",
+                      "image",
+                      "camera",
+                      "music",
+                      "video",
+                      "mic",
+                      "globe",
+                      "news",
+                      "mail",
+                      "chat",
+                      "link",
+                      "search",
+                      "translate",
+                      "code",
+                      "terminal",
+                      "home",
+                      "car",
+                      "plane",
+                      "pin",
+                      "sun",
+                      "rain",
+                      "drop",
+                      "leaf",
+                      "paw",
+                      "food",
+                      "cup",
+                      "heart",
+                      "pill",
+                      "sport",
+                      "moon",
+                      "scale",
+                      "person",
+                      "people",
+                      "gift",
+                      "star",
+                      "game",
+                      "bulb",
+                      "wrench",
+                      "briefcase",
+                      "school",
+                      "baby",
+                      "bottle",
+                      "meal",
+                      "bath",
+                      "bed",
+                      "syringe",
+                      "tooth",
+                      "run",
+                      "bike",
+                      "bus",
+                      "plant",
+                      "smile",
+                      "clothes",
+                      "backpack",
+                      "blocks",
+                      "circles",
+                      "diamond",
+                      "hexagon",
+                      "waves",
+                      "petals"
+                    ]
+                  },
+                  "color": {
+                    "description": "图标的颜色",
+                    "type": "string",
+                    "enum": [
+                      "red",
+                      "orange",
+                      "amber",
+                      "green",
+                      "teal",
+                      "blue",
+                      "indigo",
+                      "purple",
+                      "pink",
+                      "brown",
+                      "gray"
+                    ]
+                  },
+                  "status": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "enabled",
+                          "disabled",
+                          "paused"
+                        ]
+                      },
+                      {
+                        "description": "装了但从没启用过",
+                        "type": "string",
+                        "const": "not_enabled_yet"
+                      }
+                    ]
+                  },
+                  "paused_reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "active": {
+                    "description": "应用实际使用的“版本 + 设置”。",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "version": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      },
+                      "settings": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "settings"
+                    ]
+                  },
+                  "pending": {
+                    "description": "应用实际使用的“版本 + 设置”。",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "version": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      },
+                      "settings": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "settings"
+                    ]
+                  },
+                  "triggers": {
+                    "description": "什么时候运行：正在用的（没有则为待启用的）版本",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "ui": {
+                    "description": "有自己的界面：同一个版本",
+                    "type": "boolean"
+                  },
+                  "glance": {
+                    "description": "应用上次说的最要紧的一条，不可信；没有启用、还没有画过就没有",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "label": {
+                        "description": "最多 10 个字",
+                        "type": "string"
+                      },
+                      "value": {
+                        "description": "写好单位，超过 14 个字会截短",
+                        "type": "string"
+                      },
+                      "mini": {
+                        "description": "最多 31 个数",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "oneOf": [
+                              {
+                                "description": "走势，如价格、体重",
+                                "type": "string",
+                                "const": "trend"
+                              },
+                              {
+                                "description": "每天做到了多少，0 到 1，如打卡",
+                                "type": "string",
+                                "const": "days"
+                              }
+                            ]
+                          },
+                          "values": {
+                            "description": "从旧到新",
+                            "type": "array",
+                            "items": {
+                              "type": "number",
+                              "format": "double"
+                            }
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "kind",
+                          "values"
+                        ]
+                      },
+                      "todos": {
+                        "description": "最前面的几件事，最多 3 件",
+                        "type": "array",
+                        "items": {
+                          "description": "要点里的一件事，只能看。",
+                          "type": "object",
+                          "properties": {
+                            "text": {
+                              "type": "string"
+                            },
+                            "done": {
+                              "type": "boolean",
+                              "default": false
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "text"
+                          ]
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "label",
+                      "value"
+                    ]
+                  },
+                  "glance_stale": {
+                    "description": "数据变了、过了一阵，该用 `Command::Glance` 再算",
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "next_run": {
+                    "description": "下一次定时（毫秒时间戳）；没有启用或没有定时则为空",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "int64"
+                  },
+                  "watch_problem": {
+                    "description": "要看有没有新文件，但看不了文件夹的原因",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "failures": {
+                    "description": "连续失败次数",
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "last_error": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "last_failure": {
+                    "description": "最近一次失败的原因，和是哪次运行",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "code": {
+                        "description": "多半是代码的错，可以让模型修",
+                        "type": "boolean"
+                      },
+                      "reason": {
+                        "type": "string"
+                      },
+                      "advice": {
+                        "description": "不是代码的错时，该做什么",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "go": {
+                        "description": "去哪里处理",
+                        "anyOf": [
+                          {
+                            "oneOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "rules"
+                                ]
+                              },
+                              {
+                                "description": "这个应用的设置",
+                                "type": "string",
+                                "const": "settings"
+                              },
+                              {
+                                "description": "模型服务和模型配置",
+                                "type": "string",
+                                "const": "models"
+                              },
+                              {
+                                "description": "这个应用的权限（权限开关）",
+                                "type": "object",
+                                "properties": {
+                                  "permissions": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "permissions"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "description": "没等到答复的请求",
+                                "type": "string",
+                                "const": "approvals"
+                              },
+                              {
+                                "description": "另一次运行",
+                                "type": "object",
+                                "properties": {
+                                  "run": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                  }
+                                },
+                                "required": [
+                                  "run"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "reason"
+                    ]
+                  },
+                  "last_failed_run": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "int64"
+                  },
+                  "next_step": {
+                    "description": "用户接下来该做什么；没有则为空",
+                    "anyOf": [
+                      {
+                        "description": "待启用的版本还差哪一步。",
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "fill_settings",
+                              "confirm_permissions",
+                              "preview",
+                              "confirm_plan"
+                            ]
+                          },
+                          {
+                            "description": "它要请求的能力还没有应用来做：选用一个，或先启用、安装",
+                            "type": "string",
+                            "const": "choose_provider"
+                          },
+                          {
+                            "description": "只有界面的应用：它要用模型，但还没有模型可用",
+                            "type": "string",
+                            "const": "add_model"
+                          },
+                          {
+                            "description": "只有界面的应用：看过权限和打开时的样子，一步启用",
+                            "type": "string",
+                            "const": "agree_and_enable"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "relied_on_by": {
+                    "description": "选用了它来做、正在用着它的应用和能力：停用它，这些就做不成",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "asks_models": {
+                    "description": "它会问模型（清单里有用途）",
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "records_input": {
+                    "description": "记录它发给模型的完整内容",
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "from_file": {
+                    "description": "由应用文件装的，还没启用过；可能是别人给的",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "exported_at": {
+                        "description": "文件里写的导出时间",
+                        "type": "integer",
+                        "format": "int64"
+                      },
+                      "to_fill": {
+                        "description": "原来填过、没有带来的设置：密钥、文件夹",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "skipped": {
+                        "description": "文件里的设置用不了的，和为什么；最多列出一部分",
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "summary": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "summary",
+                            "reason"
+                          ]
+                        }
+                      },
+                      "skipped_total": {
+                        "type": "integer",
+                        "format": "uint",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "exported_at",
+                      "to_fill",
+                      "skipped",
+                      "skipped_total"
+                    ]
+                  }
+                },
+                "required": [
+                  "app",
+                  "name",
+                  "description",
+                  "icon",
+                  "color",
+                  "status",
+                  "triggers",
+                  "ui",
+                  "failures"
+                ]
+              }
+            },
+            "required": [
+              "helpers",
+              "app"
             ]
           }
         },

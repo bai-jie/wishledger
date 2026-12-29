@@ -31,12 +31,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    app_file,
+    app_file, bundled,
     capability::CAPABILITIES,
     command::{Command, CommandError, CommandErrorCode, CommandResult, Response},
-    contract_file::Catalog,
     llm::{LlmConfig, LlmUse},
-    manifest::Package,
     system::System,
     text,
 };
@@ -192,44 +190,6 @@ static CHARACTERS: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-fn samples() -> Vec<Package> {
-    macro_rules! sample {
-        ($name:literal) => {
-            (
-                include_str!(concat!("../../../../apps/", $name, "/manifest.json")),
-                include_str!(concat!("../../../../apps/", $name, "/main.ts")),
-                include_str!(concat!("../../../../apps/", $name, "/examples.json")),
-            )
-        };
-    }
-    [
-        sample!("tidy-downloads"),
-        sample!("page-watch"),
-        sample!("page-digest"),
-        sample!("expense"),
-        sample!("todo"),
-        sample!("habits"),
-        sample!("focus"),
-        sample!("docx-reader"),
-        sample!("xlsx-reader"),
-        sample!("quick-notes"),
-        sample!("notes-digest"),
-        sample!("word-digest"),
-    ]
-    .into_iter()
-    .filter_map(|(manifest, source, examples)| {
-        let mut p = Package {
-            manifest: serde_json::from_str(manifest).ok()?,
-            sources: [("main".to_string(), source.to_string())].into(),
-            examples: serde_json::from_str(examples).ok()?,
-            contracts: Default::default(),
-        };
-        p.fill(Catalog::bundled());
-        Some(p)
-    })
-    .collect()
-}
-
 fn invalid(m: impl Into<String>) -> CommandError {
     CommandError::new(CommandErrorCode::Invalid, m)
 }
@@ -248,6 +208,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Preview { .. }
         | ConfirmPlan { .. }
         | AgreeAndEnable { .. }
+        | EnableTogether { .. }
         | DiscardPending { .. }
         | Settings { .. }
         | SetSettings { .. }
@@ -590,9 +551,9 @@ impl Web {
             },
             "/api/sample" => {
                 let find = |s: Sample| {
-                    samples()
-                        .into_iter()
+                    (bundled::packages().iter())
                         .find(|p| p.manifest.id == s.sample)
+                        .cloned()
                         .ok_or(invalid("没有这个样例"))
                 };
                 match body(r).and_then(find) {
@@ -687,10 +648,9 @@ impl Web {
         let Response::Home(home) = self.system.execute(Command::Home {})? else {
             return Err(invalid("内部错误"));
         };
-        let samples: Vec<_> = samples()
-            .into_iter()
+        let samples: Vec<_> = (bundled::packages().iter())
             .map(|p| {
-                let m = p.manifest;
+                let m = &p.manifest;
                 let (icon, color) = m.look();
                 json!({"id": m.id, "name": m.name, "description": m.description, "icon": icon, "color": color, "ui": m.ui.is_some()})
             })
