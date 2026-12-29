@@ -58,6 +58,8 @@ struct Output {
     used: BTreeSet<String>,
     /// 有用变量当能力名的请求，`used` 可能不全
     dynamic: bool,
+    /// 写了像是界面里的图片的东西。取图的是系统，代码里没有请求
+    pictures: bool,
 }
 
 /// 类型检查的结果。
@@ -131,6 +133,7 @@ pub fn check(
     let unused: Vec<String> = declared
         .into_iter()
         .filter(|d| !(watches && *d == "fs.list"))
+        .filter(|d| !(manifest.ui.is_some() && out.pictures && *d == "fs.read_image"))
         .filter(|d| problems.is_empty() && !out.used.contains(d.as_str()))
         .cloned()
         .collect();

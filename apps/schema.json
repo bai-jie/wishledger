@@ -4458,6 +4458,49 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "app_picture"
+          },
+          "app": {
+            "type": "string"
+          },
+          "drawing": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "`AppView` 给的编号"
+          },
+          "path": {
+            "type": "string",
+            "description": "照界面里写的"
+          },
+          "large": {
+            "type": "boolean",
+            "description": "点开看的大图；默认是缩略图",
+            "default": false
+          },
+          "have": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "已经有的那张的 `mark`",
+            "default": null
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "drawing",
+          "path"
+        ],
+        "description": "取界面里的一张图片，见 `ui/picture.rs`。应用拿不到它"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "glance"
           },
           "app": {
@@ -13254,6 +13297,15 @@
                 "format": "uint32",
                 "minimum": 0
               },
+              "drawing": {
+                "description": "取图片时说明是哪一次画的；没有图片、还没启用时为空",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "minimum": 0
+              },
               "enabled": {
                 "description": "现在能不能操作",
                 "type": "boolean"
@@ -13808,6 +13860,37 @@
                     ]
                   },
                   {
+                    "description": "用户文件夹里的一张图片，点了看大的；`grid` 里全是它就是相册。要有权限 `fs.read_image`",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "image"
+                      },
+                      "path": {
+                        "description": "绝对路径或以 `~/` 开头，不能写网址",
+                        "type": "string"
+                      },
+                      "alt": {
+                        "description": "图里是什么，看不见图的人靠它",
+                        "type": "string"
+                      },
+                      "caption": {
+                        "description": "图下面的话",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "path",
+                      "alt"
+                    ]
+                  },
+                  {
                     "type": "object",
                     "properties": {
                       "type": {
@@ -13923,6 +14006,13 @@
                                 "waves",
                                 "petals",
                                 null
+                              ]
+                            },
+                            "image": {
+                              "description": "代替图标的缩略图，写法和 `image` 的 `path` 一样；要有 `title`",
+                              "type": [
+                                "string",
+                                "null"
                               ]
                             },
                             "color": {
@@ -14972,6 +15062,118 @@
               "enabled",
               "view",
               "sends_to"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "app_picture"
+          },
+          "data": {
+            "description": "取界面里一张图片的结果。",
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "const": "ready"
+                  },
+                  "data": {
+                    "description": "JPEG，base64",
+                    "type": "string"
+                  },
+                  "width": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "height": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "mark": {
+                    "description": "下次带上它，没有变就不用再传一遍",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "data",
+                  "width",
+                  "height",
+                  "mark"
+                ]
+              },
+              {
+                "description": "和 `have` 那次的一样，现在也还能看",
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "const": "same"
+                  }
+                },
+                "required": [
+                  "state"
+                ]
+              },
+              {
+                "description": "应用没有权限，或用户收紧了",
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "const": "not_allowed"
+                  },
+                  "why": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "why"
+                ]
+              },
+              {
+                "description": "文件不在了",
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "const": "gone"
+                  }
+                },
+                "required": [
+                  "state"
+                ]
+              },
+              {
+                "description": "不是图片、坏了、太大、格式不支持",
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "const": "unreadable"
+                  },
+                  "why": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "why"
+                ]
+              }
             ]
           }
         },
@@ -31507,6 +31709,37 @@
             "properties": {
               "type": {
                 "type": "string",
+                "const": "image"
+              },
+              "path": {
+                "type": "string",
+                "description": "绝对路径或以 `~/` 开头，不能写网址"
+              },
+              "alt": {
+                "type": "string",
+                "description": "图里是什么，看不见图的人靠它"
+              },
+              "caption": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "图下面的话"
+              }
+            },
+            "required": [
+              "type",
+              "path",
+              "alt"
+            ],
+            "description": "用户文件夹里的一张图片，点了看大的；`grid` 里全是它就是相册。要有权限 `fs.read_image`"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
                 "const": "list"
               },
               "title": {
@@ -31618,6 +31851,13 @@
                         "waves",
                         "petals",
                         null
+                      ]
+                    },
+                    "image": {
+                      "description": "代替图标的缩略图，写法和 `image` 的 `path` 一样；要有 `title`",
+                      "type": [
+                        "string",
+                        "null"
                       ]
                     },
                     "color": {

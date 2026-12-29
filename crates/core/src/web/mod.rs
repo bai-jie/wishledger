@@ -151,6 +151,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/apps.js" => js(file!("apps.js")),
         "/fix.js" => js(file!("fix.js")),
         "/view.js" => js(file!("view.js")),
+        "/pictures.js" => js(file!("pictures.js")),
         "/widgets.js" => js(file!("widgets.js")),
         "/progress.js" => js(file!("progress.js")),
         "/wish.js" => js(file!("wish.js")),
@@ -235,6 +236,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | ShareApp { .. }
         | Trigger { .. }
         | AppView { .. }
+        | AppPicture { .. }
         | Glance { .. }
         | AppAct { .. }
         | UndoRun { .. }

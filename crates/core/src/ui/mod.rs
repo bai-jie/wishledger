@@ -6,6 +6,7 @@
 
 pub(crate) mod glance;
 pub mod look;
+pub mod picture;
 pub mod view;
 pub(crate) mod walk;
 
@@ -254,13 +255,20 @@ impl Core {
             let m = format!("界面画不出来：{}", clip(&e.reason, 2000));
             CommandError::new(code, m)
         })?;
+        let version = loaded.config.version;
+        let drawing = match preview {
+            // 还没启用，不给看用户的文件
+            true => None,
+            false => (self.pictures).remember(app, version, &view, self.now()),
+        };
         let (icon, color) = loaded.manifest.look();
         Ok(AppView {
             app: app.into(),
             icon,
             color,
             name: loaded.manifest.name.clone(),
-            version: loaded.config.version,
+            version,
+            drawing,
             enabled: !preview && row.enabled && row.paused.is_none(),
             view,
             sends_to: self.may_send_to(&loaded)?,

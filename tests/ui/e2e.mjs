@@ -498,6 +498,9 @@ async function flow() {
   step("应用的界面：先做了再说错、双击、断线、离开、换版本、古怪的字段名");
   await trickyUi();
 
+  step("应用的界面：图片");
+  await album();
+
   step("笔记总结：点着选文件夹，看清读到的会发给谁");
   await host.notes();
   await install("笔记总结");
@@ -1423,6 +1426,80 @@ async function enable(p, id) {
     await sleep(100);
   }
   throw new Error(`没有启用：\n${await text(p)}`);
+}
+
+async function album() {
+  await host.album();
+  await cli("settings", "album", "folder=~/照片");
+  await go("#/app/album");
+  await until("启用前的样子", () => page.$(".app-ui .ui-album .ui-pic"));
+  assert.ok((await text()).includes("启用后才显示"));
+  assert.equal(await page.$$eval(".app-ui img[src]", (all) => all.length), 0);
+  await shot("图片-启用前", { only: ["", "-手机"] });
+  await enable(page, "album");
+  await go("#/open/album");
+  const states = () => page.$$eval(".ui-album .ui-pic", (all) => all.map((e) => e.dataset.state));
+  await until("第一张出来了", async () => (await states())[0] === "ready");
+  // 只取看得见附近的；图都是核心给的，不是外来的地址
+  await until("附近的都出来了", async () => (await states()).filter((s) => s === "ready").length >= 6);
+  await sleep(500);
+  const few = (await states()).filter((s) => s === "ready").length;
+  assert.ok(few < 41, `一下子取了 ${few} 张`);
+  assert.deepEqual(await page.$$eval("#main img[src]", (all) => [...new Set(all.map((e) => new URL(e.src).protocol))]), ["blob:"]);
+  await shot("图片-相册", { only: ["", "-手机", "-深色"] });
+
+  // 看大图：上面写明是哪个应用的，能翻，返回只关掉它
+  await page.click(".ui-album figure:nth-child(2) .ui-look");
+  await until("大图", () => page.$eval(".ui-viewer .ui-pic", (e) => e.dataset.state === "ready"));
+  assert.ok((await page.$eval(".ui-viewer header", (e) => e.innerText)).startsWith("应用“相册<b>”提供的图片，第 2 张，共 41 张"));
+  await page.keyboard.press("ArrowRight");
+  await until("下一张", () => page.$eval(".ui-viewer strong", (e) => e.innerText.includes("3.png")));
+  await until("也出来了", () => page.$eval(".ui-viewer .ui-pic", (e) => e.dataset.state === "ready"));
+  await page.goBack();
+  await until("返回只关掉大图", () => page.evaluate(() => !document.querySelector(".ui-viewer") && location.hash === "#/open/album"));
+  assert.ok(await page.$(".ui-album"));
+
+  // 弹出的里面再看大图，Esc 一次只关一层
+  await click("一张竖的", ".app-ui");
+  await until("弹出的图", () => page.$eval(".ui-sheet .ui-image .ui-pic", (e) => e.dataset.state === "ready"));
+  await page.click(".ui-sheet .ui-image .ui-look");
+  await until("大图", () => page.$(".ui-viewer"));
+  await page.keyboard.press("Escape");
+  await until("关了大图，弹出的还在", () => page.evaluate(() => !document.querySelector(".ui-viewer") && !!document.querySelector(".ui-sheet")));
+  await page.keyboard.press("Escape");
+  await until("弹出的也关了", async () => !(await page.$(".ui-sheet")));
+
+  // 看不了的说清楚，位置还占着
+  const row = (t) => page.$$eval(".app-ui .ui-list li", (all, t) => all.find((e) => e.innerText.includes(t)).querySelector(".ui-pic").dataset.state, t);
+  await until("别处的不给看", async () => (await row("别处的")) === "not_allowed");
+  await until("没有了的", async () => (await row("没有了的")) === "gone");
+  await until("网页不收", async () => (await row("其实是网页")) === "unreadable");
+
+  // 不在界面里的路径取不到
+  const refused = await page.evaluate(async () => {
+    const { run } = await import("/api.js");
+    const { drawing } = await run("app_view", { app: "album" });
+    return Promise.all(["~/别处的.png", "~/照片/网页.png", "~/照片/../别处的.png"].map((path) =>
+      run("app_picture", { app: "album", drawing, path }).then((r) => r.state, (e) => e.code)));
+  });
+  assert.deepEqual(refused, ["not_allowed", "invalid", "invalid"]);
+
+  // 重画时已经有的不闪；换掉的换新的
+  await page.$eval(".ui-album figure:nth-child(2) img", (e) => { e.dataset.kept = "1"; });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await click("换第一张", ".app-ui");
+  await until("换了", () => page.$eval(".ui-album figcaption", (e) => e.innerText === "5.png"));
+  assert.equal(await page.$eval(".ui-album figure:nth-child(2) img", (e) => e.dataset.kept), "1");
+
+  // 关了权限，开着的页面也跟着没有
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await cli("permissions", "album", "--set", "fs.read_image:@folder", "deny");
+  await until("图都收起来了", async () => (await states()).slice(0, 3).every((s) => s === "not_allowed"));
+  await shot("图片-没有权限", { only: ["", "-手机"] });
+  const seen = (await cli("export")).split("\n").filter((l) => l.includes('"app_picture"'));
+  assert.equal(seen.length, 1, "一天只记一条");
+  // 后面的步骤要从没有收紧过的开始
+  await cli("permissions", "album", "--set", "fs.read_image:@folder", "allow", "--yes");
 }
 
 async function trickyUi() {
