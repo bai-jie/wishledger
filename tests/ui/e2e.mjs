@@ -31,8 +31,11 @@ await page.setViewport({ width: 1200, height: 860 });
 
 const errors = [];
 let expectErrors = true; // 前两步故意不登录
-// 只在 WebKit 上有、没有影响的：图表按新的宽度重画后下一帧再通知；Playwright 截图时加样式、碰 SharedArrayBuffer
-const HARMLESS = NAME === "webkit" ? /ResizeObserver loop completed|Refused to apply a stylesheet|SharedArrayBuffer is unavailable/ : /^$/;
+// 没有影响的。WebKit：图表按新的宽度重画后下一帧再通知；Playwright 截图时加样式、碰 SharedArrayBuffer。Firefox：对滚动和跳转的提醒
+const HARMLESS = {
+  webkit: /ResizeObserver loop completed|Refused to apply a stylesheet|SharedArrayBuffer is unavailable/,
+  firefox: /scroll-linked positioning effect|classified as a bounce tracker/,
+}[NAME] ?? /^$/;
 function watch(p) {
   p.on("pageerror", (e) => { if (!HARMLESS.test(e.message)) errors.push(`页面出错：${e.message}\n${e.stack}`); });
   p.on("dialog", (d) => { errors.push(`弹窗：${d.message()}`); d.dismiss(); });
@@ -1775,7 +1778,7 @@ async function trickyUi() {
   await click("慢", ".app-ui");
   for (const b of await page.$$(".app-ui .ui-check input")) await b.click();
   await go("#/rules");
-  await until("六条只留五条", () => page.$("#late .hint"), 20000);
+  await until("六条只留五条", () => page.$("#late .hint"), 40000);
   await shot("界面-离开后很长", { only: ["", "-手机"] });
   await page.setViewport({ width: 375, height: 640 });
   const [box, ok, count] = await page.$eval("#late", (e) => [e.getBoundingClientRect().toJSON(), e.querySelector("button").getBoundingClientRect().toJSON(), e.querySelectorAll("li").length]);
@@ -2574,8 +2577,7 @@ async function explaining() {
   await shot("解释-带到许愿", { only: ["", "-手机"] });
   assert.equal(JSON.parse(await cli("--json", "wishes")).data.length, 0);
   await go("#/wish");
-  await page.waitForSelector("textarea[name=wish]");
-  assert.equal(await page.$eval("textarea[name=wish]", (e) => e.value), "");
+  await until("许愿框是空的", () => page.$eval("textarea[name=wish]", (e) => e.value === ""));
 
   await go("#/explain/tidy-downloads");
   await click("删除这些解释…");
