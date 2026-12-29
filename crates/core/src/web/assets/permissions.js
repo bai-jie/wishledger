@@ -131,7 +131,7 @@ function providers(r, redraw) {
           n.will_choose && h("span", { class: "hint" }, "（你同意以后就选用它）"),
           n.offer && ["：可以由“", u(n.offer.name), "”来做"]),
         n.by && h("p", { class: "hint" }, u(n.by.powers)),
-        n.denied ? h("p", { class: "hint" }, "你不允许它请求，所以不需要。") : n.offer ? h("p", { class: "hint" }, r.together ? "wishledger 附带的，和它一起启用，见下面。" : "wishledger 附带的。先解决另外差的，再和它一起启用。", others.length > 0 && "也可以改用你装的：")
+        n.denied ? h("p", { class: "hint" }, "你不允许它请求，所以不需要。") : n.offer ? h("p", { class: "hint" }, r.together ? "wishledger 附带的，和它一起启用。" : "wishledger 附带的。先解决另外差的，再和它一起启用。", others.length > 0 && "也可以改用你装的：")
           : n.problem && h("p", { class: "error-text" }, u(n.problem)),
         others.length > 0 && h("ul", { class: "plain candidates" }, others.map((x) => h("li", {},
           h("div", {}, link(x), h("p", { class: "hint" }, u(x.powers), x.waiting && ["；现在用不了：", u(x.waiting)])),
