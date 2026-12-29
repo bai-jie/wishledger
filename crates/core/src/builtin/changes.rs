@@ -555,9 +555,11 @@ impl<'a> Scanner<'a> {
         let kind = meta.file_type();
         // overlay 用 0/0 字符设备表示“删掉了”
         if kind.is_char_device() && meta.rdev() == 0 {
-            // 命令开始时就没有的，删掉的是它自己建的
             if self.snapshot.get(rel).is_some() {
                 self.deleted(rel)?;
+            } else {
+                // 命令开始时没有：删掉的是它自己建的，或者用户刚放进来的，那就留着并告诉他
+                self.untouched(rel);
             }
             return Ok(());
         }
@@ -807,6 +809,8 @@ impl Seen {
 /// 临时文件的两种用途：准备好的新内容（交换之后是换下来的旧文件），和正要删除的旧文件。
 const NEW: &str = "new";
 const OLD: &str = "old";
+/// 崩溃后发现不是我们的，留给用户。
+const KEPT: &str = "kept";
 
 /// 名字由请求和路径决定，所以崩溃后找得到。
 fn temp_name(request: i64, role: &str, name: &OsStr) -> String {
@@ -1115,6 +1119,7 @@ impl<'a> Writer<'a> {
             e
         };
         self.prepare(&dir, temp, path, to)?;
+        let ours = self.stat(&dir, temp).map_err(fail)?;
         crate::core::apply_step();
         if let Some(placing) = self.keep {
             let look =
@@ -1141,6 +1146,15 @@ impl<'a> Writer<'a> {
             // 换下来的不是预期的：换回去
             self.rename(&dir, temp, name, RenameFlags::EXCHANGE, path)
                 .map_err(|_| self.stuck(path, temp))?;
+            let back = self.stat(&dir, temp).ok().flatten();
+            if ours
+                .zip(back)
+                .is_none_or(|(ours, back)| !ours.unmodified(&back))
+            {
+                // 两次交换之间又有人存过，换回来的不是我们的：新存的放原处，先存的留在旁边
+                let _ = self.rename(&dir, temp, name, RenameFlags::EXCHANGE, path);
+                return Err(self.stuck(path, temp));
+            }
             return Err(discard(changed("之后又被改过")));
         }
         // 先让交换落盘再删旧的，否则断电后可能两个都不对
@@ -1282,6 +1296,24 @@ impl<'a> Writer<'a> {
                         .zip(now.as_ref())
                         .is_some_and(|(to, now)| now.same(to))
                     {
+                        // 换过以后原处又变了，而这份既不是新的也不是旧的：是别人存的，
+                        // 改个名字留着，不让 `clean` 删掉
+                        let is = |n: Option<&Node>, x: &Node| n.is_some_and(|n| n.same(x));
+                        if same_kind.is_some()
+                            && !is(same_kind, &held)
+                            && !held.same(from)
+                            && !is(now.as_ref(), from)
+                        {
+                            let kept = temp_name(self.request, KEPT, name);
+                            self.rename(
+                                &dir,
+                                temp,
+                                OsStr::new(&kept),
+                                RenameFlags::NOREPLACE,
+                                path,
+                            )
+                            .map_err(|_| self.stuck(path, temp))?;
+                        }
                         continue;
                     }
                 }

@@ -18,13 +18,6 @@ use wishledger_core::{
 mod common;
 use common::*;
 
-fn after(ms: u64, f: impl FnOnce() + Send + 'static) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(ms));
-        f()
-    })
-}
-
 fn blocked(r: &Value) -> Vec<String> {
     paths(&r["blocked"])
 }
@@ -126,7 +119,7 @@ fn things_moved_in_during_a_command_survive() {
     fs::write(e.proj("gone/f"), "f").unwrap();
     fs::write(e.proj("del"), "d").unwrap();
     let (h, p) = (e.home(), e.proj(""));
-    let t = after(800, move || {
+    let t = during("61.7", move || {
         fs::rename(h.join("photos"), p.join("build/photos")).unwrap();
         fs::rename(p.join("lib"), h.join("lib-old")).unwrap();
         fs::rename(h.join("lib2"), p.join("lib")).unwrap();
@@ -137,7 +130,7 @@ fn things_moved_in_during_a_command_survive() {
     });
     let r = e.cmd(
         "rm -rf build; echo agent >> lib/a.c; echo x > lib/n; echo x >> gone/f; echo x >> del; \
-         mkdir new; echo x > new/agent; sleep 1.6; echo ok > ok",
+         mkdir new; echo x > new/agent; sleep 61.7; echo ok > ok",
     );
     t.join().unwrap();
     assert_eq!(e.read("build/photos/small").unwrap(), "mine");
@@ -152,11 +145,7 @@ fn things_moved_in_during_a_command_survive() {
     assert!(!e.proj("gone").exists() && !e.proj("del").exists());
     assert_eq!(e.read("ok").unwrap(), "ok\n");
     for p in ["build/photos", "build", "lib", "gone", "del", "new"] {
-        assert!(
-            blocked(&r).iter().any(|b| b == p),
-            "{p}：{:?}",
-            r["blocked"]
-        );
+        assert!(blocked(&r).iter().any(|b| b == p), "{p}：{r:#}",);
     }
     e.end();
     e.undo();
@@ -165,19 +154,38 @@ fn things_moved_in_during_a_command_survive() {
     assert_eq!(e.read("build/old/x.o").unwrap(), "x");
 }
 
+/// 命令正删到一半时放进来的：它没碰到，目录删不掉，留着就行，不算冲突。
+#[test]
+fn things_moved_into_a_half_deleted_directory_survive() {
+    let e = Env::new();
+    fs::create_dir_all(e.proj("build/old")).unwrap();
+    fs::create_dir_all(e.home().join("photos")).unwrap();
+    fs::write(e.home().join("photos/small"), "mine").unwrap();
+    let (h, p) = (e.home(), e.proj(""));
+    let t = during("63.7", move || {
+        fs::rename(h.join("photos"), p.join("build/photos")).unwrap();
+    });
+    let r = e.cmd("rm -r build/old; sleep 63.7; rmdir build");
+    t.join().unwrap();
+    assert_ne!(r["exit_code"], 0, "{r:#}");
+    assert_eq!(e.read("build/photos/small").unwrap(), "mine");
+    assert!(!e.proj("build/old").exists());
+    assert!(blocked(&r).is_empty(), "{r:#}");
+}
+
 #[test]
 fn a_replaced_workdir_is_left_alone() {
     let e = Env::new();
     fs::write(e.proj("a"), "old").unwrap();
     let h = e.home();
-    let t = after(700, move || {
+    let t = during("62.7", move || {
         fs::rename(h.join("proj"), h.join("proj-old")).unwrap();
         fs::create_dir(h.join("proj")).unwrap();
         fs::write(h.join("proj/a"), "other").unwrap();
     });
     let m = e.denied(
         "cmd.run",
-        json!({"command": "sleep 1.4; echo x > a; echo x > b"}),
+        json!({"command": "sleep 62.7; echo x > a; echo x > b"}),
     );
     t.join().unwrap();
     assert!(m.contains("换掉"), "{m}");
