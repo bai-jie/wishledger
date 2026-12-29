@@ -11,6 +11,7 @@ use wishledger_core::{
     Command, Response,
     approver::{Outcome, RuleSpec},
     asking::PendingApproval,
+    auto_allowed::FROM_APPROVAL,
 };
 
 use crate::{Client, UNEXPECTED, show, terminal};
@@ -65,7 +66,7 @@ fn ask(c: &Client, p: &PendingApproval, stop: &dyn Fn() -> bool) -> Result<(), S
             folders: vec![command.dir.clone()],
             domains: vec![],
             commands: vec![command.text.clone()],
-            note: "批准时选了以后都允许".into(),
+            note: FROM_APPROVAL.into(),
         };
         println!("{}", show::response(&c.run(Command::AddRule { rule })?));
     }

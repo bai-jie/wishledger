@@ -793,7 +793,28 @@ impl Core {
 pub static CRASH_AT_STEP: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
 
 #[cfg(test)]
+type Moment = Box<dyn FnMut(&str)>;
+#[cfg(test)]
+thread_local! {
+    /// 测试在这些时刻做点别的事，像用户正好在这时动了文件。只管本线程执行的命令。
+    pub static AT_MOMENT: std::cell::RefCell<Option<Moment>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 执行命令、写回途中，别人可能正好动了文件的时刻。
+#[cfg(test)]
+pub fn moment(name: &str) {
+    AT_MOMENT.with_borrow_mut(|f| {
+        if let Some(f) = f {
+            f(name);
+        }
+    });
+}
+#[cfg(not(test))]
+pub fn moment(_name: &str) {}
+
+#[cfg(test)]
 pub fn apply_step() {
+    moment("step");
     if CRASH_AT_STEP.fetch_sub(1, Ordering::Relaxed) == 0 {
         std::process::abort();
     }

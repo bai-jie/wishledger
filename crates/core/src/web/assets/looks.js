@@ -241,7 +241,7 @@ async function main(root) {
             s.current ? tag(["正在用", "on"]) : !s.used && tag(["没有用过", "off"]),
             (s.text || s.said) && action("删除这句话…", async () => {
               if (await deleteContents({ look: s.id }, "删除这句话？", "外观还在，仍然可以换上。")) await reload();
-            }, { class: "link" }))),
+            }, { class: "link bad" }))),
         !s.current && action("看看", async () => {
           const d = await run("preview_look", { look: s.look });
           preview({ look: d.look, paint: d.paint, changes: d.changes, saved: s.id });

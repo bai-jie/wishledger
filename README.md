@@ -88,7 +88,7 @@ wl next notes-digest
 wl install apps/word-digest && wl settings word-digest "folder=~/笔记" && wl next word-digest
 ```
 
-Excel 和 PDF 也有附带的“Excel 读取”“PDF 读取”，许愿时直接说要读什么就行。扫描成图片的 PDF 读不出字。照片、截图可以交给模型看（如“把收据照片整理成一张账单表”），要选一个能看图片的模型；苹果手机的 HEIC 要先转成 JPEG。
+Excel 和 PDF 也有附带的“Excel 读取”“PDF 读取”，许愿时直接说要读什么就行。扫描成图片的 PDF 没有字可读，但一页就是一整张图片的，可以和照片、截图一样交给模型看（如“把收据照片整理成一张账单表”），要选一个能看图片的模型；苹果手机的 HEIC 要先转成 JPEG。
 
 写文件也一样要你选文件夹，只能写几种纯文本，每次写了什么都能看到、能撤销。样例 `apps/quick-notes`（随手记）在文件末尾一行行地加。
 
@@ -170,6 +170,7 @@ wl check 收到的.wishledger               # 只看里面有什么，不装、�
 
 ```sh
 wl permissions tidy-downloads --set fs.move:@folder ask   # 收紧它的一条权限：每次问我；deny 不允许，allow 放回
+wl auto                      # 现在哪些情况不问你就会做，什么时候同意的、怎样收回
 wl contracts show fs.move                                 # 看约定：交出去什么、拿回来什么、哪些不记账
 wl contracts add <应用目录> docx.text@1                    # 写应用时：放一份约定和它的类型声明，要请求或实现它
 wl providers                                              # 别的应用实现的能力由谁来做；choose 换一个
@@ -266,7 +267,7 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 - 安卓版：外壳在 `android/`（Kotlin，不用 Gradle），和核心之间传什么写在 `crates/cli/src/android.rs`，做法见 [docs/android.md](docs/android.md)。先用 NDK（API 33）编译 `cargo build -p wishledger --target aarch64-linux-android`，再用 `android/build.sh arm64-v8a=…` 打安装包，要的工具见脚本开头。平时编译别的部分不需要这些。
 - 试用版：`release.yml` 在 `main` 的 CI 结束后运行，用 `package.yml` 打包；该不该发、说明怎么写、清理哪些旧的都在 `packaging/dev_release.py`。只改了文档的不发。
 - 许可证：各安装包里的 `THIRD-PARTY-LICENSES.txt` 由 `packaging/licenses.py` 在打包时生成；新的依赖许可证不认识或缺原文时会失败，照它说的补。
-- 展示页：`python3 tests/ui/showcase.py`，打开它给的网址，不用编译、不启动常驻进程，就能看每个界面的各种状态（换宽度、深浅色；网址 `#状态编号` 直接指到一个状态），改了前端刷新就行。`--shots 输出目录` 给全部状态截图、拼成一张，并列出脚本错误和横向溢出，约一分钟，要 Docker；再加 `--frames` 就不截图，改量滚动、换页每帧要多久。示意数据在 `tests/ui/showcase/states/`，由 `cargo test` 核对没有过时。
+- 展示页：`python3 tests/ui/showcase.py`，打开它给的网址，不用编译、不启动常驻进程，就能看每个界面的各种状态（换宽度、深浅色；网址 `#状态编号` 直接指到一个状态），改了前端刷新就行。`--shots 输出目录` 给全部状态截图、拼成一张，并列出脚本错误、横向溢出和不合布局约定的地方（见 `docs/interaction.md` 的“布局”），约一分钟，要 Docker；再加 `--frames` 就不截图，改量滚动、换页每帧要多久。示意数据在 `tests/ui/showcase/states/`，由 `cargo test` 核对没有过时。
 - 改了许愿的提示词或部件，想知道做出来的界面好不好看：`tests/ui/looks.py`，同样几句愿望用新旧两个程序各做一遍，截图并排放，会花模型的钱。
 - 界面的端到端测试要 Docker 和带 chromium、puppeteer-core 的镜像，不在 `cargo test` 里：`cargo build && python3 tests/ui/run.py [输出目录]`，分成几份同时跑，约 5 分钟，都花在真的等批准过期上（`UI_FAST=1` 跳过）；内存不够时一份接一份，约 14 分钟。`UI_PART=许愿` 只跑一份。加了一步，要放进 `e2e.mjs` 末尾 `PARTS` 的某一份里，没跑到的会报失败。说明见脚本开头。`UI_BROWSER=webkit`（或 `firefox`）用别的浏览器走同一遍，`showcase.py --shots` 也认；要先按 `tests/ui/browsers.Containerfile` 开头的命令做一个镜像。改了样式、焦点、滚动或很长的内容，三种都跑一遍。
 - 改了 `crates/engine` 要运行 `crates/engine/build.sh`，把新的 `engine.wasm` 一起提交（要 rustup，会下载约 100 MB 的 wasi-sdk）；平时构建不需要。`engine.yml` 会重新编译一遍，核对提交的文件逐字节相同。

@@ -1574,6 +1574,7 @@ pub fn response(r: &Response) -> String {
         Response::Home(h) => format!("常用的：{}", esc(&h.used.join("、"))),
         Response::Storage(s) => contents::storage(s),
         Response::DataPlace(p) => contents::place(p),
+        Response::AutoAllowed(a) => permissions::auto(a),
         Response::ContentsToDelete(r) => clean(&contents::report(r, false)),
         Response::ContentsDeleted(r) => clean(&contents::report(r, true)),
         Response::WishCalls(c) => lines(c, contents::wish_call, "还没有问过模型"),

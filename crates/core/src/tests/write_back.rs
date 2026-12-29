@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use super::*;
 use crate::{agent::AgentSpec, core::CRASH_AT_STEP, types::Reply};
 
-fn start(s: &System) -> i64 {
+pub(super) fn start(s: &System) -> i64 {
     let agent = AgentSpec {
         workdir: "~/proj".into(),
         task: "测试".into(),
@@ -17,7 +17,7 @@ fn start(s: &System) -> i64 {
     }
 }
 
-fn request(s: &System, run: i64, capability: &str, args: Value) -> Value {
+pub(super) fn request(s: &System, run: i64, capability: &str, args: Value) -> Value {
     let c = Command::AgentRequest {
         run,
         capability: capability.into(),
@@ -56,7 +56,7 @@ pub fn crash_child(s: &System, step: i64) {
 }
 
 /// 目录里的全部内容，按路径排好。
-fn tree(dir: &Path) -> BTreeMap<String, String> {
+pub(super) fn tree(dir: &Path) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let mut todo = vec![dir.to_path_buf()];
     while let Some(d) = todo.pop() {
@@ -96,7 +96,7 @@ fn crash_at(root: &Path, step: i64) -> bool {
     !out.status.success()
 }
 
-fn setup(big: bool) -> (tempfile::TempDir, PathBuf) {
+pub(super) fn setup(big: bool) -> (tempfile::TempDir, PathBuf) {
     let root = tempfile::tempdir().unwrap();
     let proj = root.path().join("home/proj");
     fs::create_dir_all(proj.join("d/e")).unwrap();
@@ -267,4 +267,32 @@ fn truncated_requests_cannot_be_approved() {
         e.run(answer(&p, false));
         t.join().unwrap();
     });
+}
+
+/// 崩溃前正好有人存过，旁边留着的那份不是我们的：崩溃后用户又存了一次，两份都不能删。
+#[test]
+fn a_users_copy_left_aside_by_a_crash_survives() {
+    for step in 0.. {
+        let (root, proj) = setup(false);
+        assert!(crash_at(root.path(), step), "没有停在刚换好的时候");
+        let aside = tree(&proj).into_keys().find(|k| k.contains("-new-"));
+        let Some(aside) = aside.filter(|_| fs::read_to_string(proj.join("a")).unwrap() == "new\n")
+        else {
+            continue;
+        };
+        if fs::read_to_string(proj.join(&aside)).ok().as_deref() != Some("1") {
+            continue;
+        }
+        fs::write(proj.join(&aside), "first").unwrap();
+        fs::write(proj.join("a"), "second").unwrap();
+        drop(reopened(root.path()));
+        let have: Vec<_> = (tree(&proj).keys())
+            .filter_map(|f| fs::read_to_string(proj.join(f)).ok())
+            .collect();
+        assert!(
+            have.contains(&"first".into()) && have.contains(&"second".into()),
+            "{have:?}"
+        );
+        return;
+    }
 }

@@ -67,7 +67,7 @@ function come(to) {
   location.hash = `#/${to}`;
 }
 
-const UNDER_ME = ["approvals", "rules", "resources", "settings", "place", "look", "phone", "help"];
+const UNDER_ME = ["approvals", "rules", "resources", "settings", "place", "look", "phone", "help", "auto"];
 /** 一页的上一层，直接进到它时用。 */
 function above(to) {
   const [path, query] = to.slice(2).split("?");
@@ -76,6 +76,7 @@ function above(to) {
   if (name === "app" || name === "open" || name === "received") return "#/apps";
   if (["explain", "data", "share"].includes(name)) return `#/app/${id}`;
   if (name === "fix") return "#/timeline";
+  if (["resources/secrets", "resources/costs"].includes(path)) return "#/me";
   if (id || query) return `#/${name}`;
   if (UNDER_ME.includes(name)) return "#/me";
   return name === "apps" ? undefined : "#/apps";

@@ -71,6 +71,17 @@ hold(nav, drop, {
   run: () => { nav.removeAttribute("data-small"); run(); },
 });
 
+// 四个第一页之间换页的动画里，浏览器把底栏当成画，按在上面会落到它后面：照位置找回按的那格
+document.addEventListener("click", (e) => {
+  if (!e.isTrusted || document.documentElement.dataset.go !== "side" || nav.contains(e.target)) return;
+  const on = (el) => { const r = el.getBoundingClientRect(); return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom; };
+  const a = row() && links().find(on);
+  if (!a) return;
+  e.preventDefault();
+  e.stopPropagation();
+  a.click();
+}, true);
+
 addEventListener("scroll", () => {
   const far = scrollY - y;
   y = scrollY;

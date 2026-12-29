@@ -115,7 +115,7 @@ function matchBars() {
 
 /** 从系统设置回来后重画。`draw(状态)` 返回内容。 */
 async function live(draw) {
-  const box = h("div", {});
+  const box = h("div", { class: "parted" });
   const redraw = async () => fill(box, draw(await shell("status"), redraw));
   await redraw();
   const back = () => {

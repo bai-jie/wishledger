@@ -30,6 +30,8 @@ use crate::{
 
 /// 导出应用、装应用文件，看和删它保存的数据。
 mod app_file;
+/// 不问就会做的，都列得到；收回以后马上会问。
+mod auto_allowed;
 /// 记录发给模型的内容、内容保留多久、删除内容。
 mod contents;
 /// 能力的约定。
@@ -54,6 +56,7 @@ mod home;
 mod looks;
 /// 模型服务、模型配置和 `llm.ask`。
 mod models;
+mod moved_in;
 /// 附带的“Word 读取”等读办公文件的应用。
 mod office;
 /// 只有界面的应用一步启用。

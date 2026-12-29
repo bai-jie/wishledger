@@ -5,6 +5,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
+    thread::JoinHandle,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
@@ -146,12 +148,36 @@ pub fn paths(v: &Value) -> Vec<String> {
         .collect()
 }
 
-pub fn running(mark: &str) -> bool {
-    fs::read_dir("/proc").unwrap().flatten().any(|p| {
+/// 命令执行到 `sleep <mark>` 时动手，做完就让它接着往下走，不靠猜要等多久。
+pub fn during(mark: &'static str, f: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
+    std::thread::spawn(move || {
+        let until = Instant::now() + Duration::from_secs(60);
+        let pid = loop {
+            if let Some(p) = sleeping(mark) {
+                break p;
+            }
+            assert!(Instant::now() < until, "命令没有执行到 sleep {mark}");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        f();
+        let mut kill = std::process::Command::new("kill");
+        assert!(kill.arg(pid).status().unwrap().success());
+    })
+}
+
+/// 正在 `sleep <mark>` 的进程。
+fn sleeping(mark: &str) -> Option<String> {
+    let mut all = fs::read_dir("/proc").unwrap().flatten();
+    let p = all.find(|p| {
         fs::read(p.path().join("cmdline")).is_ok_and(|c| {
             String::from_utf8_lossy(&c).split('\0').collect::<Vec<_>>() == ["sleep", mark, ""]
         })
-    })
+    })?;
+    p.file_name().into_string().ok()
+}
+
+pub fn running(mark: &str) -> bool {
+    sleeping(mark).is_some()
 }
 
 pub fn rule(outcome: Outcome, capability: &str, folder: &str) -> RuleSpec {

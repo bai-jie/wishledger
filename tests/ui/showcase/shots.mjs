@@ -1,5 +1,6 @@
-// 在容器里运行，由 showcase.py --shots 启动：给每个状态截图，查脚本错误和横向溢出，拼成一张。
+// 在容器里运行，由 showcase.py --shots 启动：给每个状态截图，查脚本错误、横向溢出和布局约定，拼成一张。
 import fs from "node:fs";
+import { layout } from "./layout.mjs";
 import { NAME, launch } from "/ui/browsers.mjs";
 
 const [base, ...words] = process.argv.slice(2);
@@ -18,6 +19,7 @@ const groups = await (await fetch(`${base}/showcase/states.json`)).json();
 const states = groups.flatMap((g) => g.states.map((s) => ({ ...s, group: g.id, groupTitle: g.title })))
   .filter((s) => only.length === 0 || only.includes(s.id) || only.includes(s.group));
 const problems = [];
+const worth = [];
 const browser = await launch();
 
 /** 比页面宽的元素；自己能横向滚动的里面不算。 */
@@ -59,6 +61,9 @@ async function worker() {
         if (large) document.documentElement.style.setProperty("--font", "1.25rem");
       }, look.has("simple"), look.has("large"));
       (await page.evaluate(overflow)).forEach((t) => say(`横向溢出：${t}`));
+      const { bad, look: listed } = await page.evaluate(layout);
+      bad.forEach((t) => say(`布局：${t}`));
+      worth.push(...listed.map((t) => `${s.id}（${size}）：${t}`));
       // 要整页时把窗口拉高，固定在底部的导航才不会盖在中间；有对话框、应用弹出东西时只看得到这一屏
       if (!(await page.$("dialog[open], .ui-layer"))) {
         const height = await page.evaluate(() => document.documentElement.scrollHeight);
@@ -112,5 +117,6 @@ for (const size of Object.keys(SIZES)) {
 }
 await browser.close();
 console.log(`${states.length} 个状态，${Object.keys(SIZES).length} 种宽度。拼图是输出目录里的 contact-desktop.png 和 contact-phone.png，放不下的在 -2、-3 里`);
+if (worth.length) console.log(`看看要不要改的 ${worth.length} 处，不算没通过：\n${worth.map((p) => `- ${p}`).join("\n")}`);
 if (problems.length) console.log(`有 ${problems.length} 个问题：\n${problems.map((p) => `- ${p}`).join("\n")}`);
 process.exit(problems.length ? 1 : 0);

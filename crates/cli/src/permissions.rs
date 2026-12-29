@@ -5,7 +5,8 @@ use std::{fmt::Write, io::IsTerminal};
 use wishledger_core::{
     Command, Response,
     agent::AGENT,
-    approver::Choice,
+    approver::{Choice, Outcome},
+    auto_allowed::{AgreedHow, AutoAllowed, AutoItem, AutoWhat},
     contract::{Contract, ContractField},
     manifest::PermissionItem,
     switches::PermissionEntry,
@@ -13,7 +14,7 @@ use wishledger_core::{
 
 use crate::{
     Client, UNEXPECTED,
-    show::{block, clean, esc, plain},
+    show::{self, block, clean, esc, plain},
     terminal,
 };
 
@@ -281,5 +282,118 @@ fn clip(s: &str) -> String {
     match s.char_indices().nth(2000) {
         Some((i, _)) => format!("{}\n……（后面还有 {} 字节）", &s[..i], s.len() - i),
         None => s.into(),
+    }
+}
+
+/// 不问就会做的一条，和怎样收回。
+fn auto_item(app: Option<&str>, i: &AutoItem) -> String {
+    let (what, undo) = match &i.what {
+        AutoWhat::Rule { rule } => {
+            let undo = match rule.spec.outcome {
+                Outcome::Allow => format!("wishledger rules remove {}", rule.id),
+                _ => format!("wishledger auto --ask {}", rule.id),
+            };
+            (show::rule(rule), undo)
+        }
+        AutoWhat::Files { dirs } => {
+            let at = match dirs.is_empty() {
+                true => String::new(),
+                false => format!("（现在是 {}）", esc(&dirs.join("、"))),
+            };
+            (format!("在工作目录里读写文件{at}"), String::new())
+        }
+        AutoWhat::Commands { run, dir, .. } => (
+            format!("agent（运行 {run}）在 {} 里执行任何命令", esc(dir)),
+            String::new(),
+        ),
+        AutoWhat::WholeRun {
+            request,
+            run,
+            name,
+            about,
+            ..
+        } => (
+            format!("{}（运行 {run}）：{}", esc(name), esc(about)),
+            format!("wishledger auto --end-run {request}"),
+        ),
+        AutoWhat::Permission {
+            key,
+            title,
+            scope,
+            choices,
+            ..
+        } => {
+            let to = match choices.contains(&Choice::Ask) {
+                true => "ask",
+                false => "deny",
+            };
+            let scope = scope.as_ref().map(|s| format!("：{}", esc(s)));
+            (
+                format!("{}{}", esc(title), scope.unwrap_or_default()),
+                format!(
+                    "wishledger permissions {} --set {} {to}",
+                    app.unwrap_or_default(),
+                    esc(key)
+                ),
+            )
+        }
+    };
+    let how = match i.how {
+        AgreedHow::Enabling => "启用时同意的",
+        AgreedHow::Permission => "在权限里改回来的",
+        AgreedHow::Rule => "你加的规则",
+        AgreedHow::Approving => "批准时选的",
+        AgreedHow::Starting => "启动 agent 时选的",
+    };
+    let since = match i.since {
+        Some(t) => format!("{}，{how}", show::time(t)),
+        None => format!("{how}，不知道是什么时候"),
+    };
+    let used = match (i.used.last, i.used.partial) {
+        (Some(t), p) => format!(
+            "最近 {}，24 小时内{} {} 次",
+            show::time(t),
+            if p { "至少" } else { "" },
+            i.used.day
+        ),
+        (None, true) => "最近没有用过".into(),
+        (None, false) => "还没有用过".into(),
+    };
+    let mut out = format!("  - {what}\n      {since}；{used}");
+    for w in i.why.iter().chain(&i.partly) {
+        out += &format!("\n      {}", esc(w));
+    }
+    out + &match &i.fixed {
+        Some(why) => format!("\n      不能单独收回：{}", esc(why)),
+        None => format!("\n      收回：{undo}"),
+    }
+}
+
+pub fn auto(a: &AutoAllowed) -> String {
+    let mut out = String::from("这些不问你就会做：");
+    let mut part = |title: String, app: Option<&str>, items: &[AutoItem]| {
+        if !items.is_empty() {
+            let items: Vec<_> = items.iter().map(|i| auto_item(app, i)).collect();
+            out += &format!("\n{title}\n{}", items.join("\n"));
+        }
+    };
+    part("agent".into(), None, &a.agent);
+    let decider = a.decider.as_deref().map(esc).unwrap_or_default();
+    part(
+        format!("交给模型决定的（由 {decider} 替你决定，它可能判断错；拿不准时才问你）"),
+        None,
+        &a.model,
+    );
+    part("只在这次运行里".into(), None, &a.running);
+    for x in &a.apps {
+        part(
+            format!("应用 {}", show::named(&x.name, &x.app)),
+            Some(&x.app),
+            &x.items,
+        );
+    }
+    match a.agent.is_empty() && a.model.is_empty() && a.running.is_empty() && a.apps.is_empty() {
+        true => "没有不问你就会做的".into(),
+        false => out,
     }
 }

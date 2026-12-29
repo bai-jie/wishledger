@@ -216,6 +216,15 @@ enum Sub {
         #[command(subcommand)]
         action: Option<contents::ContentsAction>,
     },
+    /// 现在哪些情况不问你就会做，什么时候同意的、最近用过没有
+    Auto {
+        /// 把这条“先问模型”的规则改成先问你
+        #[arg(long, value_name = "规则编号", conflicts_with = "end_run")]
+        ask: Option<i64>,
+        /// 收回一次“这次运行里都允许”
+        #[arg(long, value_name = "请求编号")]
+        end_run: Option<i64>,
+    },
     /// 数据存在哪、占多大，卸载程序后会留下什么
     Place,
     /// 删除多少天之前的历史，连记录一起（不能恢复）
@@ -1106,6 +1115,12 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Export { contents } => return export(&c, contents),
         Sub::Contents { action: None } => Command::Storage {},
         Sub::Place => Command::DataPlace {},
+        Sub::Auto { ask: Some(id), .. } => Command::AskInstead { id },
+        Sub::Auto {
+            end_run: Some(request),
+            ..
+        } => Command::EndWholeRun { request },
+        Sub::Auto { .. } => Command::AutoAllowed {},
         Sub::Contents { action: Some(a) } => match contents::command(&c, a, now, args.json)? {
             Some(c) => c,
             None => return Ok(()),
