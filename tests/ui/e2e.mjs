@@ -338,10 +338,12 @@ async function typingWhileSaving() {
   await until("后填的也存了", async () => (await stored()) === "6");
 }
 
+/** 用户自己点了保存引起的重画，按着别的也照样画，那一下就没有反应：先等它画完。 */
+const savedAndDrawn = () => until("存完也画完了", async () => !(await page.$("form[data-changed], section.settings button:disabled")));
+
 /** 按下去还没松开时正好要重画：等松开再画，这一下仍然有反应。 */
 async function pressedWhileRedrawing() {
-  // 用户自己点了保存引起的重画，按着也照样画：等它画完
-  await until("存完也画完了", async () => !(await page.$("form[data-changed], section.settings button:disabled")));
+  await savedAndDrawn();
   const opened = () => page.$eval("input[name=days]", (e) => e.checkVisibility());
   const before = await opened();
   await hold("permissions");
@@ -490,6 +492,7 @@ async function basics() {
   assert.equal(await page.$eval("input[name=url]", (e) => e.checkVisibility() && e.value), "https://example.com/new");
   await click("保存设置");
   await until("存好了", async () => JSON.parse(await cli("--json", "settings", "page-watch")).data.find((s) => s.key === "url").value === "https://example.com/new");
+  await savedAndDrawn();
   await click("同意这些权限");
   await see("开始预演");
   await click("放弃这个版本");
@@ -1495,7 +1498,9 @@ async function appUi() {
   await openIt();
   await page.waitForSelector(".app-ui");
   const inside = await page.$eval(".app-ui", (e) => e.innerText);
-  assert.ok(inside.startsWith("以下内容由这个应用提供") && inside.includes("<b>系统</b>：") && inside.includes("\\u{202e}"), inside);
+  // 打开时这一行只留给读屏的，WebKit 的 innerText 里没有
+  assert.equal(await page.$eval(".app-ui > :first-child", (e) => !e.hidden && e.textContent), "以下内容由这个应用提供");
+  assert.ok(inside.includes("<b>系统</b>：") && inside.includes("\\u{202e}"), inside);
   assert.equal(await page.$$eval("#main :is(img, script, iframe, a[href^=http], .app-ui a, .app-ui b)", (e) => e.length), 0);
   await shot("界面-冒充", { only: ["", "-手机"] });
   await click("批准", ".app-ui");
