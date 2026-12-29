@@ -98,6 +98,8 @@ pub struct AutoSends {
     pub per_day: PerDay,
     /// 24 小时内已经自动提交几次
     pub used: u32,
+    /// 24 小时内自动提交到多少次会通知用户
+    pub notice: u32,
 }
 
 /// 一条“注意”因为收紧了权限，现在走不通。
@@ -291,6 +293,7 @@ impl Look<'_> {
             per_day: rule.and_then(|r| r.per_day).unwrap_or_default(),
             // 只给用户看；数不了时发送也会失败
             used: self.core.auto_sent(id, of).unwrap_or_default(),
+            notice: self.core.limits().many_sends,
         })
     }
 
@@ -853,11 +856,11 @@ impl Core {
     }
 
     pub(crate) fn check_per_day(&self, n: Option<PerDay>) -> CommandResult<()> {
-        let most = self.limits().auto_sends;
         match n.and_then(|n| n.most) {
-            Some(n) if n == 0 || n > most => {
-                Err(invalid(format!("次数要写 1 到 {most}，或者选不限")))
-            }
+            Some(n) if n == 0 || n > PerDay::MOST => Err(invalid(format!(
+                "次数要写 1 到 {}，或者选不限",
+                PerDay::MOST
+            ))),
             _ => Ok(()),
         }
     }

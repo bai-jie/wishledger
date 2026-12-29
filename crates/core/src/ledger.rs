@@ -279,6 +279,8 @@ CREATE TABLE IF NOT EXISTS sends(
 CREATE TABLE IF NOT EXISTS auto_sends(
   app TEXT NOT NULL, item TEXT NOT NULL, time INTEGER NOT NULL, request INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS auto_sends_by_time ON auto_sends(app, item, time);
+-- 上次通知用户“自动提交得很多”是什么时候
+CREATE TABLE IF NOT EXISTS many_sends(app TEXT PRIMARY KEY, time INTEGER NOT NULL);
 -- 重新运行的事件、中断了的计划，原来是哪一次
 CREATE TABLE IF NOT EXISTS sent_from(
   what TEXT PRIMARY KEY, app TEXT NOT NULL, origin TEXT NOT NULL, time INTEGER NOT NULL);

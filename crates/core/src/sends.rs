@@ -7,7 +7,8 @@
 //!
 //! 提交成功的不再提交，直接给出那次的回复；不知道有没有成功的，再问过用户才能再来。
 //!
-//! 没有逐条问过用户的提交另外数次数（`auto_sends`），到了上限就回到每次都问。
+//! 没有逐条问过用户的提交另外数次数（`auto_sends`），到了用户定的上限就回到每次都问；
+//! 他选了不限就不问，特别多时通知他一声（`many_sends`）。
 //! 行里只有校验和，没有内容，所以清除应用的数据、删除内容时留着，卸载时删掉。
 
 use std::{collections::BTreeMap, sync::Mutex};
@@ -23,6 +24,7 @@ use crate::{
     core::Core,
     ledger::DbResult,
     manifest::{ItemNow, PermissionItem},
+    news::SYSTEM,
     review::hash,
     types::RequestResult,
 };
@@ -44,6 +46,11 @@ pub struct PerDay {
     #[serde(deserialize_with = "Option::deserialize")]
     #[schemars(required)]
     pub most: Option<u32>,
+}
+
+impl PerDay {
+    /// 能填的最大的数，只防填错
+    pub const MOST: u32 = 1_000_000;
 }
 
 impl Default for PerDay {
@@ -207,10 +214,9 @@ impl Core {
         request: i64,
     ) -> DbResult<Result<String, String>> {
         let now = self.steady_now()?;
-        let cap = self.limits().auto_sends;
         let approver = self.approver();
         let items = items(&approver, q);
-        self.store.tx(|tx| {
+        let (said, many) = self.store.tx(|tx| {
             let rules = rules_in(tx)?;
             let mut said = String::new();
             for i in &items {
@@ -219,19 +225,13 @@ impl Core {
                     .filter(|r| r.spec.app.as_ref() == Some(&q.app_id));
                 let rule = mine.find(|r| r.switch.as_ref() == Some(&i.of));
                 let Some(rule) = rule.filter(|r| r.choice_for(i) == Choice::Allow) else {
-                    return Ok(Err(ASKS.into()));
+                    return Ok((Err(ASKS.into()), None));
                 };
                 let most = rule.per_day.unwrap_or_default().most;
                 let used = auto_sent(tx, &q.app_id, &i.of, now)?;
-                if used >= most.unwrap_or(cap).min(cap) {
-                    return Ok(Err(match most {
-                        Some(_) => {
-                            format!("24 小时内已经自动提交 {used} 次，到了你定的上限，先问你")
-                        }
-                        None => {
-                            format!("24 小时内已经自动提交 {used} 次，虽然你选了不限，也先问你")
-                        }
-                    }));
+                if most.is_some_and(|most| used >= most) {
+                    let why = format!("24 小时内已经自动提交 {used} 次，到了你定的上限，先问你");
+                    return Ok((Err(why), None));
                 }
                 said = match most {
                     Some(n) => format!("（24 小时内第 {} 次，最多 {n} 次）", used + 1),
@@ -239,11 +239,13 @@ impl Core {
                 };
             }
             if items.is_empty() {
-                return Ok(Err(ASKS.into()));
+                return Ok((Err(ASKS.into()), None));
             }
-            note(tx, &q.app_id, &items, request, now)?;
-            Ok(Ok(said))
-        })
+            let many = self.note(tx, &q.app_id, &items, request, now)?;
+            Ok((Ok(said), many))
+        })?;
+        self.tell_many(&q.app_id, many);
+        Ok(said)
     }
 
     /// “这次运行里都允许”的也没有逐条问过，算在一起数。
@@ -251,8 +253,51 @@ impl Core {
         let now = self.steady_now()?;
         let approver = self.approver();
         let items = items(&approver, q);
-        self.store
-            .tx(|tx| note(tx, &q.app_id, &items, request, now))
+        let many = (self.store).tx(|tx| self.note(tx, &q.app_id, &items, request, now))?;
+        self.tell_many(&q.app_id, many);
+        Ok(())
+    }
+
+    /// 记下一次。24 小时内特别多、这 24 小时里又还没有说过的，返回多少次。
+    fn note(
+        &self,
+        tx: &Transaction,
+        app: &str,
+        items: &[&ItemNow],
+        request: i64,
+        now: i64,
+    ) -> DbResult<Option<u32>> {
+        let mut used = 0;
+        for i in items {
+            tx.execute(
+                "INSERT INTO auto_sends(app, item, time, request) VALUES(?1, ?2, ?3, ?4)",
+                params![app, i.of.to_string(), now, request],
+            )?;
+            used = used.max(auto_sent(tx, app, &i.of, now)?);
+        }
+        if used < self.limits().many_sends {
+            return Ok(None);
+        }
+        let new = tx.execute(
+            "INSERT INTO many_sends(app, time) VALUES(?1, ?2)
+             ON CONFLICT(app) DO UPDATE SET time = excluded.time WHERE time <= ?3",
+            params![app, now, now - DAY],
+        )?;
+        Ok((new > 0).then_some(used))
+    }
+
+    /// 只通知，不拦。
+    fn tell_many(&self, app: &str, many: Option<u32>) {
+        if let Some(n) = many {
+            self.notify(
+                SYSTEM,
+                &format!("{app} 自动提交了很多次"),
+                &format!(
+                    "24 小时内已经往网站自动提交 {n} 次，没有停下来。不对的话，可以把它改回“每次问我”，或停用它"
+                ),
+                &format!("app/{app}"),
+            );
+        }
     }
 
     /// 24 小时内自动提交了几次。
@@ -433,16 +478,6 @@ fn items<'a>(approver: &Approver, q: &'a DecideRequest) -> Vec<&'a ItemNow> {
 fn auto_sent(tx: &Transaction, app: &str, of: &PermissionItem, now: i64) -> DbResult<u32> {
     tx.prepare_cached("SELECT count(*) FROM auto_sends WHERE app = ?1 AND item = ?2 AND time > ?3")?
         .query_row(params![app, of.to_string(), now - DAY], |r| r.get(0))
-}
-
-fn note(tx: &Transaction, app: &str, items: &[&ItemNow], request: i64, now: i64) -> DbResult<()> {
-    for i in items {
-        tx.execute(
-            "INSERT INTO auto_sends(app, item, time, request) VALUES(?1, ?2, ?3, ?4)",
-            params![app, i.of.to_string(), now, request],
-        )?;
-    }
-    Ok(())
 }
 
 /// 已经提交过的，放进预演结果的 `data`。

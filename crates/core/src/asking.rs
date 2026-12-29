@@ -667,6 +667,7 @@ impl Core {
             auto: e.auto.unwrap_or(AutoSends {
                 per_day: PerDay::default(),
                 used: 0,
+                notice: self.limits().many_sends,
             }),
             notes: e.opens,
         }))

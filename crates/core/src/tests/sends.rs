@@ -721,7 +721,7 @@ fn agreeing_to_the_whole_run() {
 fn agreeing_from_now_on() {
     let s = site();
     page(&s, "/hook", &answer("200 OK", ""));
-    let mut e = online(&s, |o| o.limits.auto_sends = 9);
+    let mut e = online(&s, |o| o.limits.many_sends = 9);
     e.enable(many("post", 5));
     assert_eq!(auto(&e, "post").per_day.most, Some(20), "默认的");
     let (d, asked) = run_and_agree(&e, "post", &[always(Some(3)), ONCE]);
@@ -775,21 +775,99 @@ fn agreeing_from_now_on() {
     let (d, asked) = run_and_agree(&e, "post", &[always(None)]);
     assert_eq!(says(&d), "sent sent sent sent sent", "不限");
     assert_eq!((asked.len(), auto(&e, "post").used), (1, 8));
-    // 不限也有技术上的上限：到了是问，不是失败
-    let (d, asked) = run_and_agree(&e, "post", &[ONCE]);
-    assert_eq!(says(&d), "sent sent denied denied denied");
-    assert!(
-        asked[0].basis.contains("虽然你选了不限"),
-        "{}",
-        asked[0].basis
-    );
+    // 特别多时只通知、不拦；一天最多一次，重启了也是
+    let told = |e: &Env| {
+        let all = e.note_titles();
+        all.iter()
+            .filter(|t| t.contains("自动提交了很多次"))
+            .count()
+    };
+    assert_eq!(told(&e), 0);
+    for n in [13, 18] {
+        let (d, asked) = run_and_agree(&e, "post", &[]);
+        assert_eq!(says(&d), "sent sent sent sent sent");
+        assert_eq!((asked.len(), auto(&e, "post").used, told(&e)), (0, n, 1));
+        e.restart();
+    }
+    let note = e.notes.lock().unwrap().last().unwrap().clone();
+    assert_eq!(note.title, "post 自动提交了很多次");
+    assert!(note.body.contains("已经往网站自动提交 9 次"), "{note:?}");
+    e.days_pass(2);
+    for n in [1, 2] {
+        run_and_agree(&e, "post", &[]);
+        assert_eq!((auto(&e, "post").used, told(&e)), (n * 5, n as usize));
+    }
+    // 自己填的次数很大，也一样
+    e.fail(set(Some(1_000_001)));
+    e.run(set(Some(1_000_000)));
 
     // 改回每次问，马上有效；再放开时次数不会重新数
     choose(&e, "post", KEY, Choice::Ask);
     assert_eq!(run_and_agree(&e, "post", &[ONCE, ONCE]).1.len(), 5);
-    choose(&e, "post", KEY, Choice::Allow);
-    assert_eq!(auto(&e, "post").used, 9);
+    e.run(set(Some(10)));
+    assert_eq!(auto(&e, "post").used, 10);
     assert!(first_asked(&e));
+}
+
+/// 不限次数时，写错了不停地提交的应用，靠一般的限制停下来：一次运行的请求数、
+/// 10 分钟内由事件启动几次、写进账本多少。
+#[test]
+fn a_runaway_sender_is_stopped_by_the_general_limits() {
+    let s = site();
+    page(&s, "/hook", &answer("200 OK", ""));
+    let sender = |e: &Env, n| {
+        e.enable(many("post", n));
+        let seen = e.permissions("post").items;
+        let seen = seen.iter().find(|i| i.key == KEY).unwrap().seen.clone();
+        e.run(Command::SetPermission {
+            app: "post".into(),
+            of: KEY.into(),
+            choice: Choice::Allow,
+            seen,
+            per_day: Some(PerDay { most: None }),
+        });
+    };
+    // 停下来以后再启动会被拒绝，写着为什么
+    let start = |e: &Env| {
+        let c = Command::Trigger { app: "post".into() };
+        e.sys().execute(c).err().map(|e| e.message)
+    };
+
+    // 一次运行里不停地提交：到了请求数就中止
+    let e = online(&s, |o| o.limits.requests = 30);
+    sender(&e, 1000);
+    let d = e.trigger("post");
+    assert!(
+        d.entry.error.as_ref().unwrap().contains("请求超过 30 个"),
+        "{d:#?}"
+    );
+    assert_eq!(hits(&s), 30);
+
+    // 每次只提交几条、启动得很密
+    let e = online(&s, |o| o.limits.runs_per_window = 3);
+    sender(&e, 1);
+    let before = hits(&s);
+    let why = (0..50).find_map(|_| start(&e)).unwrap();
+    assert!(why.contains("超过 3 次"), "{why}");
+    assert_eq!(hits(&s) - before, 3);
+    assert_eq!(e.app("post").status, AppStatus::Paused);
+
+    // 启动得没那么密，一次提交很多：按写进账本的大小。每次提交再小，也要记这么多
+    let e = online(&s, |o| o.limits.app_bytes = 60_000);
+    sender(&e, 20);
+    let before = hits(&s);
+    let later = || {
+        e.clock.fetch_add(600_001, Ordering::SeqCst);
+        e.sys().core().check_clock().unwrap();
+        start(&e)
+    };
+    let why = (0..50).find_map(|_| later()).unwrap();
+    assert!(why.contains("写进账本的内容超过"), "{why}");
+    assert_eq!(e.app("post").status, AppStatus::Paused);
+    let bytes = e.sys().core().store.app_bytes("post", 0).unwrap();
+    let each = bytes / (hits(&s) - before) as u64;
+    println!("每次提交写进账本 {each} 字节");
+    assert!((500..5000).contains(&each), "{each}");
 }
 
 /// 不能选的时候。
@@ -811,7 +889,7 @@ fn what_cannot_be_agreed_to() {
         let mut bad = vec![
             agree(&p, (true, Some(PerDay { most: Some(1) }))),
             agree(&p, always(Some(0))),
-            agree(&p, always(Some(5001))),
+            agree(&p, always(Some(1_000_001))),
         ];
         let mut no = agree(&p, always(Some(1)));
         if let Command::Answer { allow, .. } = &mut no {

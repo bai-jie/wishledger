@@ -152,7 +152,16 @@ pub fn set(
         e.choice.title()
     );
     if let Some(a) = &e.auto {
-        let _ = write!(text, "\n{}。", limit(&per_day.unwrap_or(a.per_day)));
+        let n = per_day.unwrap_or(a.per_day);
+        let _ = write!(text, "\n{}。", limit(&n));
+        if n.most.is_none() {
+            let _ = write!(
+                text,
+                "提交多少次都不会再问你，发出去的收不回；24 小时内到了 {} 次会通知你一声，但不会停下来。\n\
+                 用 wishledger auto 看提交了几次、改回每次问你。",
+                a.notice
+            );
+        }
     }
     if let Some(s) = &e.other_scope {
         let _ = write!(text, "\n{OTHER}{}，也一起放开。", esc(s));

@@ -14,12 +14,21 @@ const other = (e) => e.other_scope && h("p", { class: "hint" }, "正在用的和
 
 /** 不逐条问时，24 小时内最多自动提交几次。`auto` 是现在的；`value()` 是填好的，填得不对就说明并返回 null。 */
 export function perDay(auto) {
-  const most = h("input", { type: "number", name: "per-day", min: 1, max: 5000, step: 1, value: auto.per_day.most ?? 20, disabled: auto.per_day.most === null });
-  const none = h("input", { type: "checkbox", name: "no-limit", checked: auto.per_day.most === null, onchange: () => { most.disabled = none.checked; } });
+  const about = h("div", { "aria-live": "polite" });
+  const explain = () => fill(about, none.checked
+    ? h("div", { class: "risk" },
+      h("p", {}, "不限的话，提交多少次都不会再问你，发出去的收不回。"),
+      h("p", {}, `24 小时内到了 ${auto.notice} 次会通知你一声（一天最多一次），但不会停下来。`),
+      h("p", {}, "在“我的”里的“自动同意”，能看到提交了几次，也能改回“每次问我”。"))
+    : h("p", { class: "hint" }, "到了次数就先问你，不会出错。"));
+  const most = h("input", { type: "number", name: "per-day", min: 1, max: 1000000, step: 1, value: auto.per_day.most ?? 20, disabled: auto.per_day.most === null });
+  const none = h("input", { type: "checkbox", name: "no-limit", checked: auto.per_day.most === null, onchange: () => { most.disabled = none.checked; explain(); } });
+  explain();
   const element = h("div", { class: "per-day" },
     h("label", { class: "check" }, "24 小时内最多自动提交", most, "次"),
     h("label", { class: "check" }, none, "不限次数"),
-    h("p", { class: "hint" }, "到了次数就先问你，不会出错。", auto.used > 0 && `24 小时内已经自动提交 ${auto.used} 次。`));
+    auto.used > 0 && h("p", { class: "hint" }, `24 小时内已经自动提交 ${auto.used} 次。`),
+    about);
   return { element, value: () => (none.checked ? { most: null } : most.reportValidity() && most.value !== "" ? { most: Number(most.value) } : null) };
 }
 const limit = (n) => (n.most === null ? "自动提交不限次数" : `24 小时内最多自动提交 ${n.most} 次，到了就先问你`);
