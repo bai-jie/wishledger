@@ -1,0 +1,21 @@
+#!/bin/sh
+# 在 arm64 上跑安卓的静态程序：安卓给堆指针打标记，x86_64 的模拟器上没有，见 docs/android.md
+# 用法：check.sh <wishledger> <wishledger_core 的单元测试程序> <附带应用的目录>
+set -eu
+cli=$1 tests=$2 apps=$3
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+bad=0
+# 类型检查，在沙箱里跑例子
+for a in "$apps"/*/; do
+  if "$cli" --data-dir "$t/data" --home "$t" check "$a" > "$t/out" 2>&1 < /dev/null; then
+    echo "通过 $(basename "$a")"
+  else
+    bad=1
+    echo "没通过 $(basename "$a")"
+    tail -5 "$t/out"
+  fi
+done
+# 解图片、WASM 引擎
+"$tests" --test-threads=2 picture:: sandbox::engine::tests::the_engine_can || bad=1
+exit $bad

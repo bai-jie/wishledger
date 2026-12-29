@@ -63,7 +63,7 @@ export async function show(root) {
   if (onPhone()) {
     fill(root, h("h1", {}, "占用空间"), total, sizes(p),
       h("section", {}, h("h2", {}, "卸载以后"),
-        h("p", {}, "卸载时系统会一起删掉，想留的应用先导出：在应用的页面里点“导出”。"),
+        h("p", {}, "卸载时系统会一起删掉，想留的应用先导出：在应用的页面里点“导出备份”。"),
         h("p", { class: "hint" }, "应用整理过、新建过的文件是你自己的，不受影响。")));
     return { title: "占用空间" };
   }

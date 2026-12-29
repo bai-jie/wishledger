@@ -63,7 +63,14 @@
 
 - **应用沙箱**：seccomp、内存和 CPU 上限和 Linux 上一样，超时、超内存都会中止。帮手程序也能用，但程序要以 `lib….so` 的名字随安装包带（`extractNativeLibs=true`），系统禁止运行数据目录里的程序。
 - WASM 引擎、类型检查、时区、读网页（根证书是程序自带的）。
-- 编译要用 NDK，最低 API 33（Android 13）：类型检查用到的 `backtrace()` 那时才有。aarch64 只编译过，没有运行。
+- 编译要用 NDK，最低 API 33（Android 13）：类型检查用到的 `backtrace()` 那时才有。arm64 见下一节。
+
+## arm64 上的指针标记
+
+- 安卓在 arm64 上给每个堆指针的最高字节打标记（`0xb4…`），x86_64 没有，所以模拟器上发现不了。类型检查的库（tsrs，`plain-ptrs`）把地址压进低 45、48 位，遇到就 panic：2026-12-29 的试用版在真手机上一个应用都装不了。
+- 沙箱的帮手进程一开始就用 `mallopt` 关掉标记（`sandbox/child.rs`），只影响它自己。API 31 起随时可以关，关了不能再开，之前分配的照常能释放（bionic 的 `malloc.h`、`heap_tagging.cpp`，也试过）。清单里的 `allowNativeHeapPointerTagging` 只管 app 自己的进程，管不到我们另外启动的程序。
+- 在模拟的 arm64 机器里（Linux 内核，静态链接的安卓程序，seccomp 是真的）：改之前附带的应用全都报“编译器出错”，改之后都通过；解图片、WASM 引擎改前改后都正常。依赖里没有查到别的地方这样压地址。**改好的版本还没有在真手机上试。**
+- 重跑：`tests/arm64/build.sh` 编译，有 arm64 机器用 `check.sh`，没有用 `qemu.sh`。CI 里也有（`android-arm64`），升级 tsrs、wasmtime 后要看它。
 
 ## 要改的
 

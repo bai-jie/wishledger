@@ -51,6 +51,7 @@ pub fn main() -> ! {
     unsafe {
         libc::mallopt(libc::M_ARENA_MAX, 1);
     }
+    let plain = plain_pointers();
     // SAFETY: 0 号 fd 是父进程给的 socket。两个 File 是同一个 fd（多开的会被 lock_down 关掉），
     // 都不会被丢弃：这个进程只用 _exit 结束
     let channel = unsafe {
@@ -67,7 +68,7 @@ pub fn main() -> ! {
             Err(e) => Err(system(format!("沙箱收到的内容看不懂：{e}"))),
             Ok(job) => {
                 drop(line);
-                perform(job, &channel)
+                plain.and_then(|()| perform(job, &channel))
             }
         };
         if let Err(e) = out {
@@ -82,6 +83,27 @@ pub fn main() -> ! {
         .spawn(work)
         .map(|t| t.join());
     exit()
+}
+
+/// 安卓在 arm64 上给堆指针的最高字节打标记，类型检查的库（tsrs）却把地址压进低 48 位，遇到就 panic。
+/// 只在这个进程里关掉；已经分配的照常能释放。见 docs/android.md。
+#[cfg(all(target_os = "android", target_arch = "aarch64"))]
+fn plain_pointers() -> Result<(), Stopped> {
+    // bionic 的 malloc.h，libc 包里没有
+    unsafe extern "C" {
+        fn mallopt(what: libc::c_int, value: libc::c_int) -> libc::c_int;
+    }
+    const SET_HEAP_TAGGING_LEVEL: libc::c_int = -204;
+    const NONE: libc::c_int = 0;
+    // SAFETY: 没有指针参数
+    if unsafe { mallopt(SET_HEAP_TAGGING_LEVEL, NONE) } == 1 {
+        return Ok(());
+    }
+    Err(system("沙箱建不起来：系统不让关掉内存指针的标记".into()))
+}
+#[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
+fn plain_pointers() -> Result<(), Stopped> {
+    Ok(())
 }
 
 fn system(reason: String) -> Stopped {
