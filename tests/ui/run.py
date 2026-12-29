@@ -41,6 +41,8 @@ def songs(source, permissions, *names):
     return {"outcome": "app", "message": "有的文件名里没有“ - ”，旧代码拿不到歌名就停了。\n现在跳过这样的文件，并说明跳过了几个。",
         "manifest": {"id": "songs", "name": "歌单", "triggers": [{"event": "manual", "actor": "main"}], "permissions": {"fs.list": ["~/Songs"], **permissions}},
         "source": source, "examples": [example("一首歌", ["甲 - 乙.mp3"]), example("文件名没有横线", ["甲.mp3"])]}
+if "你帮用户换 wishledger" in p:
+    out({"change": {"font_size": 19, "radius": 99, "css": "x"}, "message": "字大了<b>两号</b>", "cannot": "换不了<i>字体</i>"})
 if "## 要修的失败" in p:
     assert "trim" in p
     if "没有横线<b>.mp3" not in p: out({"outcome": "question", "message": "要看文件夹里有哪些文件。请回到那次运行，勾选第 1 个请求的回复。"})
