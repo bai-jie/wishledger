@@ -2163,3 +2163,47 @@ fn one_step_enabling_works_without_a_terminal() {
     assert!(e.ok(&["agree", "todo", seen]).contains("已启用"));
     assert_eq!(e.json(&["apps"])[0]["active"]["version"], 1);
 }
+
+/// 要用的附带应用没有装：看过两边，一起启用；再接着预演。
+#[test]
+fn a_bundled_app_is_enabled_together_with_the_one_that_needs_it() {
+    let e = Env::new();
+    let apps = |e: &Env| e.json(&["apps"]).as_array().unwrap().len();
+    fs::create_dir_all(e.path("home/合同")).unwrap();
+    e.ok(&["install", &sample("word-digest")]);
+    e.ok(&["settings", "word-digest", "folder=~/合同"]);
+    // 两边的权限分开写；分步确认的走不通，也不会装上什么
+    let out = e.ok(&["permissions", "word-digest"]);
+    assert!(
+        out.contains("可以一起启用的：")
+            && out.contains("Word 读取")
+            && out.contains("没有任何权限"),
+        "{out}"
+    );
+    let err = e.err(&["permissions", "word-digest", "--confirm"]);
+    assert!(err.contains("wishledger next word-digest"), "{err}");
+    assert!(e.err(&["agree", "word-digest", "0000"]).contains("重新看"));
+    assert_eq!(apps(&e), 1);
+    #[cfg(target_os = "linux")]
+    if let Some(mut t) = Tty::start(&e.command(&["next", "word-digest"])) {
+        t.answer("并启用“Word 读取”吗？ [y/n]", 1, "n\n");
+        assert!(t.finish().contains("没有确认"));
+        assert_eq!(apps(&e), 1);
+    }
+    let seen = e.json(&["permissions", "word-digest"])["together"].clone();
+    let seen = seen.as_str().unwrap();
+    assert!(
+        out.contains(&format!("wishledger agree word-digest {seen}")),
+        "{out}"
+    );
+    let out = e.ok(&["agree", "word-digest", seen]);
+    assert!(
+        out.contains("启用了“Word 读取”") && out.contains("wishledger preview word-digest"),
+        "{out}"
+    );
+    assert_eq!(apps(&e), 2);
+    // 单独停用：照常提醒谁在用它；从用它的那边能一起启用回来
+    e.ok(&["disable", "docx-reader"]);
+    let r = e.json(&["permissions", "word-digest"]);
+    assert_eq!(r["needs"][0]["offer"]["installed"], true);
+}

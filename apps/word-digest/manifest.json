@@ -2,7 +2,7 @@
   "id": "word-digest",
   "version": 1,
   "name": "Word 总结",
-  "description": "文件夹里有新的 Word 文件（docx）时，读出文字，总结成几句话通知你。要先装“Word 读取”",
+  "description": "文件夹里有新的 Word 文件（docx）时，读出文字，总结成几句话通知你。读 Word 由“Word 读取”来做",
   "icon": "news",
   "color": "blue",
   "settings": {

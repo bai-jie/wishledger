@@ -12,7 +12,7 @@ import { IN_RECORDS, arrival } from "/saved.js";
 import { leaving, missing } from "/uninstall.js";
 import { ARM_MS } from "/approvals.js";
 import { storing } from "/secret.js";
-import { abilities } from "/permissions.js";
+import { abilities, helpers, names as quoted, offered } from "/permissions.js";
 import { tile } from "/icons.js";
 import { isPinned, pin } from "/look.js";
 import { still } from "/view.js";
@@ -95,12 +95,13 @@ export async function one(root, { id }) {
           h("p", { class: "meta" }, status(appStatus[info.status]), ready && when(info))),
         ready && more(info, redraw)),
         info.description && h("p", {}, u(info.description))),
-      ready && h("div", { class: "buttons" }, controls(info, redraw)),
+      ready && h("div", { class: "buttons" }, controls(info, review, redraw)),
       info.paused_reason && h("div", { class: "risk" }, h("strong", {}, "系统暂停了它："), u(info.paused_reason)),
       info.watch_problem && h("div", { class: "risk" }, h("strong", {}, "现在不会因新文件运行："), u(info.watch_problem)),
       info.failures > 0 && h("div", { class: "risk" },
         h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", failure(info.last_error ?? ""),
         h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
+      !info.pending && review.together && bringBack(info, review, redraw),
       results.has(id) && executed(results.get(id), info, redraw),
       ready && !info.pending && lately(entries),
       info.next_step !== "add_model" && !info.pending && llmUses(info, models),
@@ -154,19 +155,58 @@ function llmUses(info, models) {
         "里看得到全文，可能有隐私；到", h("a", { href: "#/settings" }, "选的时间"), "就清理。密钥不会记。"]));
 }
 
-function controls(info, redraw) {
+function controls(info, review, redraw) {
   const app = info.app;
   const on = info.status === "enabled";
   return [
     info.ui && info.active && h("a", { class: "button primary", href: opening(app) }, "打开"),
     on && info.triggers.length > 0 && acting("运行一次", () => trigger(app), { class: info.ui ? undefined : "primary" }, waiting()),
     on && info.triggers.length > 0 && !info.pending && acting("先看看会做什么", () => preview(app, redraw), {}, waiting()),
-    !on && acting("启用", async () => {
+    // 差的那个一起启用：下面有，看过再点
+    !on && (info.pending || !review.together) && acting("启用", async () => {
       await run("enable", { app });
       await redraw();
     }, { class: "primary" }),
   ];
 }
+
+/** 差的能力由附带的应用来做：看过两边，一起启用。变了就重画，说明原因。 */
+async function enableTogether(info, review, redraw) {
+  const { app } = info;
+  try {
+    const r = await run("enable_together", { app, seen: review.together });
+    outdated.delete(app);
+    plans.delete(app);
+    const done = r.helpers.map((x) => `“${x}”`).join("、");
+    toast(r.app.next_step ? `${done}启用了，接着预演` : info.status === "enabled" && !info.pending ? `${done}启用了` : `${done}和“${info.name}”都启用了`);
+  } catch (e) {
+    if (e.code !== "stale") throw e;
+    outdated.set(app, message(e));
+  }
+  await redraw();
+  document.querySelector(":is(.steps, .bring-back) [role=alert]")?.scrollIntoView({ block: "center" });
+}
+
+const changedNote = (app) => outdated.has(app) && h("div", { class: "risk", role: "alert" }, u(outdated.get(app)));
+
+/** “它要请……，还没有装”，放在两边的权限前面。 */
+const why = (review) => {
+  const all = offered(review);
+  return all.length > 0 && h("p", {}, "它要用", quoted(all), "，", all.every((o) => o.installed) ? "现在没有启用" : "还没有装",
+    "。两边的权限都在下面，看过后一起同意。");
+};
+
+/** 启用过的，后来没有应用来做它要的了。 */
+const bringBack = (info, review, redraw) => {
+  const all = offered(review);
+  const on = info.status === "enabled";
+  return h("section", { class: "bring-back" },
+    changedNote(info.app),
+    h("div", { class: "risk" }, h("strong", {}, "它现在有一部分做不成"),
+      h("p", {}, "要用的", quoted(all), all.every((o) => o.installed) ? "停用了。" : "没有装。", "它自己的权限在下面。")),
+    helpers(review),
+    h("div", { class: "buttons" }, armed(acting(on ? `启用${quoted(all)}` : "两个一起启用", () => enableTogether(info, review, redraw), { class: "primary" }, waiting()))));
+};
 
 /** 不常用的收在“⋯”里。 */
 const more = (info, redraw) => {
@@ -221,16 +261,23 @@ function steps(info, review, settings, redraw) {
   // 上面已经有“让模型修”，不再放一个差不多的
   const broken = !!p?.error || !!views.get(info.app)?.its;
   if (!settings.length) delete names.fill_settings;
-  if (!review.needs?.length) delete names.choose_provider;
+  if (!review.needs?.length || review.together) delete names.choose_provider;
   const body = {
     fill_settings: () => fillSettings(info, review, settings, redraw),
     choose_provider: () => lacking(review, info, settings, redraw),
     confirm_permissions: () => [
+      changedNote(info.app),
+      why(review),
       abilities(review, info, redraw),
-      h("div", { class: "buttons" }, acting("同意这些权限", async () => {
-        await run("confirm_permissions", { app: info.app, digest: review.digest });
-        await redraw();
-      }, { class: "primary" })),
+      helpers(review),
+      review.together && h("p", { class: "hint" }, "先启用", quoted(offered(review)), "，再预演它；看过预演，它才会启用。"),
+      h("div", { class: "buttons" }, review.together
+        ? armed(acting(`同意，启用${quoted(offered(review))}`, () => enableTogether(info, review, redraw), { class: "primary" }, waiting()))
+        : acting("同意这些权限", async () => {
+          await run("confirm_permissions", { app: info.app, digest: review.digest });
+          outdated.delete(info.app);
+          await redraw();
+        }, { class: "primary" })),
       settings.length > 0 && h("details", {}, h("summary", {}, "先改设置"), settingsForm(info, settings, redraw)),
     ],
     preview: () => [
@@ -270,12 +317,13 @@ function together(info, review, settings, look, needsModel, redraw) {
   const names = { fill_settings: "设置", choose_provider: "由谁来做", add_model: "模型", agree_and_enable: "看一眼并启用" };
   if (!settings.length) delete names.fill_settings;
   if (!needsModel) delete names.add_model;
-  if (!review.needs?.length) delete names.choose_provider;
+  if (!review.needs?.length || review.together) delete names.choose_provider;
   const [picture, can] = look ? firstLook(app, look) : [];
   // 更新，而且权限没变
   const same = info.active && !review.needs_confirmation;
   const enable = async () => {
     try {
+      if (review.together) return await enableTogether(info, review, redraw);
       const before = info.active?.version;
       results.set(app, { ...await run("agree_and_enable", { app, seen: review.one_step }), before });
       outdated.delete(app);
@@ -296,11 +344,13 @@ function together(info, review, settings, look, needsModel, redraw) {
       abilities(review, info, redraw),
     ],
     agree_and_enable: () => [
-      outdated.has(app) && h("div", { class: "risk", role: "alert" }, u(outdated.get(app))),
+      changedNote(app),
+      why(review),
       abilities(review, info, redraw),
       same && h("p", {}, "权限和正在用的版本一样。"),
+      helpers(review),
       picture,
-      can ? h("div", { class: "buttons" }, armed(acting(same ? "启用" : "同意并启用", enable, { class: "primary" }, waiting())))
+      can ? h("div", { class: "buttons" }, armed(acting(review.together ? "同意，一起启用" : same ? "启用" : "同意并启用", enable, { class: "primary" }, waiting())))
         : look.its === false && h("div", { class: "buttons" }, action("再试一次", redraw)),
       settings.length > 0 && h("details", {}, h("summary", {}, "先改设置"), settingsForm(info, settings, redraw)),
     ],

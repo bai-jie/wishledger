@@ -15,6 +15,7 @@ use serde_json::json;
 
 use crate::{
     approver::{Choice, list_rules},
+    bundled,
     command::{CommandError, CommandErrorCode, CommandResult},
     contract_file::{Agreed, is_versioned},
     core::{AppRow, Core, LoadedApp},
@@ -78,6 +79,29 @@ pub struct Need {
     /// 还差什么；不差就没有
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// 差的可以由 wishledger 附带的应用来做，和它一起启用
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<Offer>,
+}
+
+/// 建议一起启用的附带应用。只有没有任何权限、只算数据的才建议。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Offer {
+    pub app: String,
+    pub name: String,
+    pub description: String,
+    pub version: u32,
+    /// 已经装着，只差启用；没有就是还要装
+    pub installed: bool,
+    /// 它有什么权限，一句话
+    pub powers: String,
+    /// 实现哪些能力供别的应用请求
+    pub provides: Vec<String>,
+    /// 别的正在用的应用，以后也交给它
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affected: Vec<String>,
+    /// 标识它的应用包
+    pub package: String,
 }
 
 /// 一份约定：谁能做、选用了谁、谁在用。
@@ -112,16 +136,34 @@ pub struct ProviderCheck {
     pub seen: String,
 }
 
+/// 建议一起启用的，各一次。
+pub(crate) fn offers(needs: &[Need]) -> impl Iterator<Item = &Offer> {
+    let one = |(i, n): (usize, &'_ Need)| -> bool {
+        let app = n.offer.as_ref().map(|o| &o.app);
+        !needs[..i]
+            .iter()
+            .any(|m| m.offer.as_ref().map(|o| &o.app) == app)
+    };
+    (needs.iter().enumerate())
+        .filter(move |x| one(*x))
+        .filter_map(|(_, n)| n.offer.as_ref())
+}
+
 /// 还没有选过时，记下看过的那个。
 pub(crate) fn remember(tx: &Transaction, needs: &[Need]) -> DbResult<()> {
     for n in needs.iter().filter(|n| n.will_choose) {
         if let Some(by) = &n.by {
-            tx.execute(
-                "INSERT OR IGNORE INTO selected(contract, app) VALUES(?1, ?2)",
-                params![n.sha256, by.app],
-            )?;
+            select(tx, &n.sha256, &by.app)?;
         }
     }
+    Ok(())
+}
+
+pub(crate) fn select(tx: &Transaction, sha256: &str, app: &str) -> DbResult<()> {
+    tx.execute(
+        "INSERT OR IGNORE INTO selected(contract, app) VALUES(?1, ?2)",
+        params![sha256, app],
+    )?;
     Ok(())
 }
 
@@ -301,11 +343,21 @@ impl Core {
                 }
             };
             let denied = denied.contains(name);
+            let selected_app = selected.get(&c.sha256).map(|s| &**s);
             // 互相请求的两个应用：总要有一个先启用
             let mutual = state == NeedState::Enable
                 && candidates
                     .iter()
                     .any(|x| chosen.is_none_or(|s| s.app == x.app) && mutual.contains(&*x.app));
+            let problem = problem.filter(|_| !denied && !mutual);
+            let offer = match &problem {
+                Some(_) => self.offer(&everyone, &c.sha256, selected_app)?,
+                None => None,
+            };
+            let problem = match (problem, &offer) {
+                (Some(m), Some(o)) => Some(format!("{m}；wishledger 附带的“{}”能做", o.name)),
+                (m, _) => m,
+            };
             out.push(Need {
                 capability: name.clone(),
                 title: c.title(),
@@ -314,19 +366,76 @@ impl Core {
                 will_choose: chosen.is_none() && by.is_some(),
                 by: by.cloned(),
                 denied,
-                problem: problem.filter(|_| !denied && !mutual),
+                problem,
+                offer,
                 candidates,
             });
         }
         Ok(out)
     }
 
-    /// 选用的，加上确认权限时会选用的。
+    /// 哪个附带的应用能来做。选用了别的、装着的同名应用不是这一份、被系统暂停了的，都不建议。
+    fn offer(
+        &self,
+        everyone: &[Everyone],
+        sha256: &str,
+        selected: Option<&str>,
+    ) -> DbResult<Option<Offer>> {
+        let all = bundled::helpers().iter();
+        for h in all.filter(|h| h.app.implements(sha256).is_some()) {
+            let id = h.app.id();
+            if selected.is_some_and(|s| s != id) || self.is_leaving(id) {
+                continue;
+            }
+            // 不看 `everyone`：里面没有正在看的这个应用自己
+            let installed = match self.app(id)? {
+                None => false,
+                Some(row) => {
+                    let one = match (&row.active, &row.pending) {
+                        (Some(c), None) => Some(c),
+                        (None, Some(p)) => Some(&p.config),
+                        _ => None,
+                    };
+                    let version = h.app.config.version;
+                    let same = one == Some(&h.app.config)
+                        && (self.package(id, version)?).is_some_and(|(p, _)| p == *h.package);
+                    if !same || row.paused.is_some() {
+                        continue;
+                    }
+                    true
+                }
+            };
+            let affected = everyone.iter().filter_map(|(all, r)| {
+                let active = all.iter().find(|b| Some(&b.config) == r.active.as_ref())?;
+                let asks = asked(active).any(|c| c.sha256 == sha256);
+                asks.then(|| active.manifest.name.clone())
+            });
+            return Ok(Some(Offer {
+                app: id.into(),
+                name: h.app.manifest.name.clone(),
+                description: h.app.manifest.description.clone(),
+                version: h.app.config.version,
+                installed,
+                powers: h.app.powers(),
+                provides: h.app.provided().iter().map(|c| c.title()).collect(),
+                affected: affected.collect(),
+                package: h.hash.clone(),
+            }));
+        }
+        Ok(None)
+    }
+
+    /// 选用的，加上确认权限时会选用的、会一起启用的。
     pub(crate) fn selections_with(&self, needs: &[Need]) -> DbResult<Arc<Selections>> {
         let mut all = self.selections()?;
         for n in needs.iter().filter(|n| n.will_choose) {
             if let Some(by) = &n.by {
                 all.insert(n.sha256.clone(), by.app.clone());
+            }
+        }
+        for n in needs {
+            if let Some(o) = &n.offer {
+                all.insert(n.sha256.clone(), o.app.clone());
             }
         }
         Ok(Arc::new(all))
