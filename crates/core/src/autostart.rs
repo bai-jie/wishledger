@@ -11,6 +11,10 @@ use std::{
 
 /// 用户的配置放在哪里（自动启动的文件在里面），和 `--home` 无关。
 pub fn config_dir() -> Result<PathBuf, String> {
+    if cfg!(target_os = "macos") {
+        let home = std::env::home_dir().ok_or("不知道个人文件夹在哪")?;
+        return Ok(home.join("Library"));
+    }
     let set = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
     set.filter(|p| p.is_absolute())
         .or_else(|| Some(std::env::home_dir()?.join(".config")))
@@ -76,14 +80,20 @@ pub fn check_place(program: &Path) -> Result<(), String> {
             .map_err(|e| format!("{}：{e}", p.display()))?;
         // 在用户 namespace 里，系统的文件看起来属于 nobody
         let owner = [0, uid, 65534].contains(&m.uid());
-        let group = m.mode() & 0o020 != 0 && ![0, gid].contains(&m.gid());
+        // macOS 上每个用户都在同一个组里；管理员的组（80）能写“应用程序”，他们本来就能管整台电脑
+        let trusted = if cfg!(target_os = "macos") { 80 } else { gid };
+        let group = m.mode() & 0o020 != 0 && ![0, trusted].contains(&m.gid());
         // 符号链接的权限位不起作用
         let writable = !m.is_symlink() && (group || m.mode() & 0o002 != 0);
         if !owner || writable {
             return Err(format!(
-                "{} 在别的用户也能写的地方（{}），可能被换掉，不能设成登录后自动启动。请先装到固定的地方，如 ~/.local/bin/",
+                "{} 在别的用户也能写的地方（{}），可能被换掉，不能设成登录后自动启动。请先装到固定的地方，如{}",
                 program.display(),
-                p.display()
+                p.display(),
+                match cfg!(target_os = "macos") {
+                    true => "“应用程序”文件夹",
+                    false => " ~/.local/bin/",
+                }
             ));
         }
     }
@@ -93,17 +103,27 @@ pub fn check_place(program: &Path) -> Result<(), String> {
 /// 现在设了登录后启动哪些程序：（哪个文件写的，程序）。不管是不是我们写的。
 pub fn programs(config: &Path) -> Vec<(PathBuf, PathBuf)> {
     let mut all = vec![];
-    for (dir, end) in [("autostart", ".desktop"), ("systemd/user", ".service")] {
+    for (dir, start, end) in [
+        ("autostart", "wishledger", ".desktop"),
+        ("systemd/user", "wishledger", ".service"),
+        ("LaunchAgents", LAUNCH_AGENT, ".plist"),
+    ] {
         let Ok(files) = std::fs::read_dir(config.join(dir)) else {
             continue;
         };
         for f in files.flatten() {
             let name = f.file_name().to_string_lossy().into_owned();
-            if !name.starts_with("wishledger") || !name.ends_with(end) {
+            if !name.starts_with(start) || !name.ends_with(end) {
                 continue;
             }
             let text = std::fs::read(f.path()).unwrap_or_default();
-            for l in String::from_utf8_lossy(&text).lines() {
+            let text = String::from_utf8_lossy(&text);
+            if end == ".plist" {
+                let words = launch_arguments(&text);
+                all.extend(absolute(&words).into_iter().map(|p| (f.path(), p)));
+                continue;
+            }
+            for l in text.lines() {
                 let Some((key, value)) = l.split_once('=') else {
                     continue;
                 };
@@ -132,9 +152,13 @@ fn commands(line: &str) -> Vec<PathBuf> {
             c => word.push(c),
         }
     }
+    absolute(&words)
+}
+
+fn absolute(words: &[String]) -> Vec<PathBuf> {
     let mut found = vec![];
     let mut before = "";
-    for w in &words {
+    for w in words {
         // systemd 的命令前面可以有这些字符
         let p = w.trim_start_matches(['@', '-', ':', '+', '!']);
         if p.starts_with('/') && !["--data-dir", "--home"].contains(&before) {
@@ -143,6 +167,25 @@ fn commands(line: &str) -> Vec<PathBuf> {
         before = w;
     }
     found
+}
+
+/// 桌面版在 macOS 上写的文件（LaunchAgent）叫什么。
+pub const LAUNCH_AGENT: &str = "io.github.bai-jie.wishledger";
+
+/// LaunchAgent 里写的启动命令，第一个是程序。只认 XML 的，我们写的就是。
+pub fn launch_arguments(text: &str) -> Vec<String> {
+    let list = (text.split_once("<key>ProgramArguments</key>"))
+        .and_then(|(_, rest)| rest.split_once("</array>"))
+        .map_or("", |(list, _)| list);
+    (list.split("<string>").skip(1))
+        .filter_map(|s| s.split_once("</string>"))
+        .map(|(s, _)| {
+            (s.replace("&lt;", "<").replace("&gt;", ">"))
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&amp;", "&")
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -188,7 +231,11 @@ mod tests {
         std::fs::write(&p, "").unwrap();
         assert!(check_place(&p).unwrap_err().contains("/tmp"));
         assert!(check_place(&t.path().join("没有")).is_err());
-        assert_eq!(check_place(Path::new("/proc/version")), Ok(()));
+        let system = match cfg!(target_os = "macos") {
+            true => "/bin/sh",
+            false => "/proc/version",
+        };
+        assert_eq!(check_place(Path::new(system)), Ok(()));
     }
 
     #[test]
@@ -209,11 +256,16 @@ mod tests {
             "[Service]\nExecStart=-\"/s\" --home /h serve\n",
         );
         write("autostart/other.desktop", "Exec=/x\n");
+        write(
+            "LaunchAgents/io.github.bai-jie.wishledger.plist",
+            "<key>ProgramArguments</key><array><string>/m &amp; n</string>\n\
+             <string>--data-dir</string><string>/data</string></array><string>/no</string>",
+        );
         let mut found: Vec<_> = (programs(t.path()).into_iter())
             .map(|(_, p)| p.display().to_string())
             .collect();
         found.sort();
         found.dedup();
-        assert_eq!(found, ["/a b/d", "/s", "/w"]);
+        assert_eq!(found, ["/a b/d", "/m & n", "/s", "/w"]);
     }
 }

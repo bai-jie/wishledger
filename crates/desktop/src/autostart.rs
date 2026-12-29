@@ -1,4 +1,5 @@
-//! 登录后自动启动：在用户的配置里写一个文件（XDG autostart），桌面登录后照它启动。
+//! 登录后自动启动：在用户的配置里写一个文件，桌面登录后照它启动。Linux 上是 XDG autostart，
+//! Mac 上是 launchd 的 LaunchAgent：不用签名也能用，在系统设置的“登录项”里看得到、关得掉。
 //! 默认没有；只有用户在托盘菜单、关窗口的询问框或命令行里打开才写。
 
 use std::{
@@ -7,10 +8,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::notices::markup;
+
 #[path = "../../core/src/autostart.rs"]
 #[allow(dead_code)]
 mod shared;
-use shared::{config_dir, quoted, this_program};
+use shared::{LAUNCH_AGENT, config_dir, launch_arguments, quoted, this_program};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Autostart {
@@ -22,11 +25,19 @@ pub enum Autostart {
     Foreign,
 }
 
-/// 我们写的文件里有这一行。
+/// 我们写的文件里有这个。
 const MARK: &str = "X-Wishledger-Autostart";
+
+/// 文件是哪一种。
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Xdg,
+    LaunchAgent,
+}
 
 /// 一个数据目录的登录后自动启动。
 pub struct Entry {
+    kind: Kind,
     file: PathBuf,
     program: PathBuf,
     args: Vec<String>,
@@ -37,16 +48,38 @@ pub struct Entry {
 impl Entry {
     /// `other`：不是默认的数据目录时，是哪个和它的编号，各写各的文件。
     pub fn new(other: Option<(&str, u64)>, args: Vec<String>) -> Result<Self, String> {
-        Ok(Self::at(&config_dir()?, this_program()?, other, args))
+        let program = this_program()?;
+        let (kind, dir) = match cfg!(target_os = "macos") {
+            true => (Kind::LaunchAgent, "LaunchAgents"),
+            false => (Kind::Xdg, "autostart"),
+        };
+        Ok(Self::at(
+            kind,
+            &config_dir()?.join(dir),
+            program,
+            other,
+            args,
+        ))
     }
 
-    fn at(config: &Path, program: PathBuf, other: Option<(&str, u64)>, args: Vec<String>) -> Self {
+    fn at(
+        kind: Kind,
+        dir: &Path,
+        program: PathBuf,
+        other: Option<(&str, u64)>,
+        args: Vec<String>,
+    ) -> Self {
+        let (start, end) = match kind {
+            Kind::Xdg => ("wishledger-desktop", "desktop"),
+            Kind::LaunchAgent => (LAUNCH_AGENT, "plist"),
+        };
         let file = match other {
-            None => "wishledger-desktop.desktop".into(),
-            Some((_, id)) => format!("wishledger-desktop-{id:016x}.desktop"),
+            None => format!("{start}.{end}"),
+            Some((_, id)) => format!("{start}-{id:016x}.{end}"),
         };
         Self {
-            file: config.join("autostart").join(file),
+            kind,
+            file: dir.join(file),
             program,
             args,
             other: other.map(|(which, _)| which.into()),
@@ -59,7 +92,7 @@ impl Entry {
     }
 
     pub fn state(&self) -> Autostart {
-        let f = parse(&fs::read_to_string(&self.file).unwrap_or_default());
+        let f = self.parse(&fs::read_to_string(&self.file).unwrap_or_default());
         match f.program {
             _ if !f.starts => Autostart::Off,
             Some(p) if f.ours && p == self.program => Autostart::On,
@@ -68,11 +101,18 @@ impl Entry {
         }
     }
 
+    fn parse(&self, text: &str) -> Parsed {
+        match self.kind {
+            Kind::Xdg => parse(text),
+            Kind::LaunchAgent => parse_agent(text),
+        }
+    }
+
     /// 打开之前要核对过 `program` 能不能自动运行。
     pub fn set(&self, on: bool) -> Result<(), String> {
         let failed = |e: std::io::Error| format!("{}：{e}", self.file.display());
         match fs::read(&self.file) {
-            Ok(t) if !parse(&String::from_utf8_lossy(&t)).ours => {
+            Ok(t) if !self.parse(&String::from_utf8_lossy(&t)).ours => {
                 return Err(format!(
                     "{} 不是 wishledger 写的，没有动它。不要它了就自己删掉再试",
                     self.file.display()
@@ -99,6 +139,9 @@ impl Entry {
 
     fn text(&self) -> Result<String, String> {
         let program = self.program.to_str().ok_or("路径不是有效的文字")?;
+        if self.kind == Kind::LaunchAgent {
+            return self.agent(program);
+        }
         let mut exec = quoted(program)?;
         for a in &self.args {
             exec.push(' ');
@@ -126,11 +169,51 @@ X-KDE-autostart-after=panel
         ))
     }
 
+    fn agent(&self, program: &str) -> Result<String, String> {
+        // 刚下载、还没移过地方的，系统从一个临时的位置运行它，下次就不在了
+        if program.contains("/AppTranslocation/") {
+            return Err("先把 wishledger.app 移到“应用程序”文件夹，重新打开再试".into());
+        }
+        let label = self.file.file_stem().unwrap_or_default().to_string_lossy();
+        let mut args = String::new();
+        let all = [program].into_iter().chain(self.args.iter().map(|a| &**a));
+        for a in all.chain(["--hidden"]) {
+            if a.chars().any(char::is_control) {
+                return Err(format!("路径里有控制字符，不能设成开机启动：{a:?}"));
+            }
+            args += &format!("\t\t<string>{}</string>\n", markup(a));
+        }
+        // AbandonProcessGroup：桌面版退出后，常驻进程还要做完手头的运行，不能一起杀掉
+        Ok(format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- {MARK} -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>{label}</string>
+	<key>ProgramArguments</key>
+	<array>
+{args}	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>AbandonProcessGroup</key>
+	<true/>
+</dict>
+</plist>
+"#
+        ))
+    }
+
     /// 先写好再换上：不会留下写了一半的。
     fn write(&self, text: &str) -> std::io::Result<()> {
         let dir = self.file.parent().expect("在 autostart 里");
         fs::create_dir_all(dir)?;
-        // 结尾不是 .desktop，桌面不认
+        // 结尾不对，桌面不认
         let new = self.file.with_extension("new");
         let done = fs::File::create(&new)
             .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()))
@@ -170,12 +253,64 @@ fn parse(text: &str) -> Parsed {
     f
 }
 
+/// 在系统设置里关掉的，记在别处，这里看不出来。
+fn parse_agent(text: &str) -> Parsed {
+    Parsed {
+        ours: text.contains(MARK),
+        starts: text.contains("<key>Program") && !text.contains("<key>Disabled</key>"),
+        program: launch_arguments(text).first().map(PathBuf::from),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn entry(config: &Path, program: &Path) -> Entry {
-        Entry::at(config, program.into(), None, vec![])
+        let dir = config.join("autostart");
+        Entry::at(Kind::Xdg, &dir, program.into(), None, vec![])
+    }
+
+    #[test]
+    fn a_launch_agent_is_written_and_read_back() {
+        let d = tempfile::tempdir().unwrap();
+        let program = d.path().join("a & <b>'s/wishledger-desktop");
+        let args = |s: &str| vec!["--data-dir".to_string(), s.to_string()];
+        let at = |program: &Path, other, args| {
+            Entry::at(Kind::LaunchAgent, d.path(), program.into(), other, args)
+        };
+        let e = at(&program, None, vec![]);
+        assert_eq!(e.state(), Autostart::Off);
+        e.set(true).unwrap();
+        assert_eq!(e.state(), Autostart::On);
+        let text = fs::read_to_string(&e.file).unwrap();
+        assert!(text.contains("<string>io.github.bai-jie.wishledger</string>"));
+        assert!(text.contains(
+            "a &amp; &lt;b&gt;&#39;s/wishledger-desktop</string>\n\t\t<string>--hidden<"
+        ));
+        // 换了位置，原来的不在了才改
+        let moved = at(Path::new("/new"), None, vec![]);
+        assert_eq!(moved.state(), Autostart::Other(program));
+        assert!(moved.is_outdated());
+        moved.set(true).unwrap();
+        assert_eq!(moved.state(), Autostart::On);
+        let other = at(Path::new("/new"), Some(("/d", 7)), args("/d"));
+        assert_eq!(other.state(), Autostart::Off);
+        other.set(true).unwrap();
+        moved.set(false).unwrap();
+        assert_eq!(moved.state(), Autostart::Off);
+        assert_eq!(other.state(), Autostart::On);
+        // 别的程序写的不动
+        let foreign = text.replace(MARK, "");
+        fs::write(&e.file, &foreign).unwrap();
+        assert_eq!(e.state(), Autostart::Foreign);
+        assert!(e.set(true).is_err() && e.set(false).is_err());
+        assert_eq!(fs::read_to_string(&e.file).unwrap(), foreign);
+        fs::remove_file(&e.file).unwrap();
+        // 临时的位置不写
+        let temporary = Path::new("/private/var/folders/x/AppTranslocation/y/wishledger-desktop");
+        assert!(at(temporary, None, vec![]).set(true).is_err());
+        assert_eq!(moved.state(), Autostart::Off);
     }
 
     #[test]
@@ -256,7 +391,13 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let args = |s: &str| vec!["--data-dir".to_string(), s.to_string()];
         let a = entry(d.path(), Path::new("/a"));
-        let b = Entry::at(d.path(), "/a".into(), Some(("/d 1", 7)), args("/d 1"));
+        let b = Entry::at(
+            Kind::Xdg,
+            &d.path().join("autostart"),
+            "/a".into(),
+            Some(("/d 1", 7)),
+            args("/d 1"),
+        );
         a.set(true).unwrap();
         assert_eq!(b.state(), Autostart::Off);
         b.set(true).unwrap();
@@ -268,7 +409,13 @@ mod tests {
         // 写不进命令的路径：不写，也不留下半个文件
         // 和经符号链接指到的目录名里有换行的
         for (which, arg) in [("/$x", "/$x"), ("/a\nHidden=true", "/link")] {
-            let bad = Entry::at(d.path(), "/a".into(), Some((which, 8)), args(arg));
+            let bad = Entry::at(
+                Kind::Xdg,
+                &d.path().join("autostart"),
+                "/a".into(),
+                Some((which, 8)),
+                args(arg),
+            );
             assert!(bad.set(true).is_err());
             assert!(!bad.file.exists());
         }

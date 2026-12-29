@@ -1,4 +1,4 @@
-//! 桌面版：一个窗口显示网页界面，关掉后留在托盘里，有请求等批准时发系统通知。
+//! 桌面版：一个窗口显示网页界面，关掉后留在托盘（Mac 上是菜单栏）里，有请求等批准时发系统通知。
 //!
 //! 界面和常驻进程都是原来的（`wishledger`，和这个程序放在一起）。网页拿不到桌面版的任何接口：
 //! 没有 Tauri 的命令，也没有给它权限；窗口只能停在常驻进程的地址上（`pages.rs`）。
@@ -7,15 +7,21 @@ mod autostart;
 #[path = "../../core/src/core_dump.rs"]
 #[allow(dead_code)]
 mod core_dump;
-mod linux;
 mod notices;
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+mod once;
 mod pages;
 #[path = "../../cli/src/places.rs"]
 mod places;
 mod server;
 mod shell;
+/// 和系统打交道的部分，各系统的接口一样。
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(target_os = "macos", path = "mac.rs")]
+mod sys;
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     process::ExitCode,
     sync::{
@@ -29,9 +35,9 @@ use clap::Parser;
 use tauri::{RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent, webview::DownloadEvent};
 
 use autostart::Entry;
-use linux::Instance;
 use pages::Go;
 use shell::{Event, Shared, Shell, Status, Tell};
+use sys::Instance;
 
 /// wishledger 的桌面版
 #[derive(Parser)]
@@ -107,7 +113,7 @@ fn run(a: Args) -> Result<(), String> {
         }
     }
     let other = (default_data_dir().as_ref() != Some(&which))
-        .then(|| (which.as_str(), linux::number(&which)));
+        .then(|| (which.as_str(), once::number(&which)));
     let autostart = Entry::new(other, [&args[..], &own].concat());
     if let Some(on) = a.autostart {
         let on = on == "on";
@@ -123,24 +129,29 @@ fn run(a: Args) -> Result<(), String> {
         .map_err(|e| eprintln!("设不了登录后自动启动：{e}"))
         .ok();
 
+    let shared = Arc::new(Shared::default());
     let (send, events) = channel();
     let send = Mutex::new(send);
     let quitting = Arc::new(AtomicBool::new(false));
-    let quits = quitting.clone();
+    let (quits, ending) = (quitting.clone(), shared.clone());
     let tell: Tell = Arc::new(move |e| {
-        if matches!(e, Event::Quit) {
+        let quit = matches!(e, Event::Quit);
+        if quit {
             quits.store(true, Ordering::Relaxed);
         }
-        let _ = send.lock().unwrap_or_else(|e| e.into_inner()).send(e);
+        let sent = send.lock().unwrap_or_else(|e| e.into_inner()).send(e);
+        // 总管崩溃了，没有人收尾：直接退出，常驻进程会自己跟着停
+        if quit && sent.is_err() && !ending.done.load(Ordering::Relaxed) {
+            std::process::exit(1);
+        }
     });
-    let bus = match linux::instance(&which, tell.clone(), quitting, hidden)? {
+    let hold = match sys::instance(&which, tell.clone(), quitting, hidden)? {
         Instance::First(c) => c,
         Instance::Already => return Ok(()),
     };
 
-    let shared = Arc::new(Shared::default());
     let page = shared.clone();
-    let app = tauri::Builder::default()
+    let app = sys::builder(hidden)
         .register_uri_scheme_protocol(pages::SCHEME, move |_, _| {
             tauri::http::Response::builder()
                 .header("content-type", "text/html; charset=utf-8")
@@ -152,10 +163,9 @@ fn run(a: Args) -> Result<(), String> {
         .build(tauri::generate_context!())
         .map_err(|e| format!("打不开窗口：{e}"))?;
 
-    linux::fix_resolution();
+    sys::prepare(&app, &tell)?;
     window(&app, &shared, &tell, !hidden).map_err(|e| format!("打不开窗口：{e}"))?;
-    let icon = app.default_window_icon().ok_or("没有图标")?;
-    let tray = linux::tray(tell.clone(), icon);
+    let tray = sys::tray(&app, tell.clone());
     let shell = Shell {
         app: app.handle().clone(),
         shared: shared.clone(),
@@ -163,7 +173,7 @@ fn run(a: Args) -> Result<(), String> {
         program,
         args,
         tray: tray.map_err(|e| eprintln!("没有托盘：{e}")).ok(),
-        notifier: linux::notifier(bus, tell.clone()),
+        notifier: sys::notifier(hold, tell.clone()),
         server: None,
         status: Status::Starting { own: true },
         notices: Default::default(),
@@ -181,8 +191,9 @@ fn run(a: Args) -> Result<(), String> {
         hidden,
     };
     std::thread::spawn(move || shell.run(events));
-    linux::quit_on_signals(&tell);
+    shell::quit_on_signals(&tell);
     app.run(move |_, e| {
+        sys::on_run_event(&e, &tell);
         // 窗口都没了也不退出，由总管决定
         if let RunEvent::ExitRequested { api, .. } = e
             && !shared.done.load(Ordering::Relaxed)
@@ -203,6 +214,8 @@ fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell, visible: bool) ->
         tell.clone(),
         tell.clone(),
     );
+    // macOS 存完后不说存到了哪里。可能同时存几个
+    let saved_to = Mutex::new(HashMap::new());
     let w = WebviewWindowBuilder::new(app, shell::WINDOW, WebviewUrl::External(own))
         .title(pages::title(0))
         .inner_size(1100.0, 800.0)
@@ -237,16 +250,21 @@ fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell, visible: bool) ->
                     if !pages::may_save(&url, save.origin().as_deref()) {
                         return false;
                     }
-                    let (downloads, home) = (linux::downloads(), std::env::home_dir());
+                    let (downloads, home) = (sys::downloads(), std::env::home_dir());
                     match pages::save_to(destination, downloads.as_deref(), home.as_deref()) {
-                        Some(to) => *destination = to,
+                        Some(to) => {
+                            saved_to.lock().unwrap().insert(url, to.clone());
+                            *destination = to;
+                        }
                         None => {
                             on_save(Event::Saved(None));
                             return false;
                         }
                     }
                 }
-                DownloadEvent::Finished { path, success, .. } => {
+                DownloadEvent::Finished { url, path, success } => {
+                    let known = saved_to.lock().unwrap().remove(&url);
+                    let path = path.or(known);
                     on_save(Event::Saved(path.filter(|_| success)));
                 }
                 _ => {}

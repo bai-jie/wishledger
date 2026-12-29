@@ -265,7 +265,16 @@ mod tests {
     /// 假的 wishledger。
     fn script(dir: &std::path::Path, script: &str) -> PathBuf {
         let program = dir.join("wishledger");
-        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+        // 不自己写：写的时候别的测试正好启动程序，会带走打开着的文件，这里就执行不了
+        let mut write = (Command::new("/bin/sh")
+            .args(["-c", "cat > \"$0\""])
+            .arg(&program))
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+        let text = format!("#!/bin/sh\n{script}\n");
+        (write.stdin.take().unwrap().write_all(text.as_bytes())).unwrap();
+        assert!(write.wait().unwrap().success());
         let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
         std::fs::set_permissions(&program, mode).unwrap();
         program
@@ -357,11 +366,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let program = script(dir.path(), "cat; sleep 0.3");
         let s = Server::start(&program, &[], |_| ()).unwrap();
-        let proc = PathBuf::from(format!("/proc/{}", s.child.id()));
+        let pid = s.child.id() as i32;
+        // 僵尸也算在；不看 /proc，Mac 上没有。SAFETY: 信号 0 只问在不在
+        let there = || unsafe { libc::kill(pid, 0) } == 0;
         s.end(Duration::ZERO);
-        assert!(proc.exists());
+        assert!(there());
         let until = Instant::now() + Duration::from_secs(10);
-        while proc.exists() {
+        while there() {
             assert!(Instant::now() < until, "还留着");
             std::thread::sleep(Duration::from_millis(20));
         }
