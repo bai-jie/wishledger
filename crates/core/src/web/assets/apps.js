@@ -10,7 +10,7 @@ import { cannotDraw, failedRun, lastFailure } from "/fix.js";
 import { IN_RECORDS, arrival } from "/saved.js";
 import { sharePage } from "/share.js";
 import { leaving, missing } from "/uninstall.js";
-import { ARM_MS } from "/approvals.js";
+import { afterSeen } from "/approvals.js";
 import { blind } from "/resources.js";
 import { storing } from "/secret.js";
 import { abilities, helpers, names as quoted, offered } from "/permissions.js";
@@ -401,7 +401,7 @@ function together(info, review, settings, look, needsModel, redraw) {
 /** 出现后过一会儿才点得了，免得点到刚换出来的按钮。`data-arming`：不算在忙，页面照样可以重画。 */
 export function armed(e) {
   const b = e.querySelector("button");
-  const wait = () => setTimeout(() => {
+  const wait = () => afterSeen(() => {
     if (!b.isConnected) return;
     if (document.hidden) {
       document.addEventListener("visibilitychange", wait, { once: true });
@@ -409,7 +409,7 @@ export function armed(e) {
     }
     b.disabled = false;
     b.removeAttribute("data-arming");
-  }, ARM_MS);
+  });
   b.disabled = true;
   b.setAttribute("data-arming", "");
   wait();

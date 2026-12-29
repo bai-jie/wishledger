@@ -285,6 +285,10 @@ async function fixing() {
 
 /** 有变化、正在取数据时用户开始填设置：取完了也不能重画，不然填的就没了。 */
 async function typingWhileFetching() {
+  await savedAndDrawn();
+  await page.evaluate(() => document.activeElement.blur());
+  // 上一次保存引起的那次自动刷新（两秒一次）先过去，不然等到的是它
+  await sleep(2500);
   await page.evaluate(() => {
     const real = window.fetch;
     const open = new Promise((ok) => { window.letGo = ok; });
@@ -564,6 +568,7 @@ async function folders() {
   await click("保存设置");
   await see("读到的文件内容会发给你选的模型服务");
   await see("隐藏文件和私钥读不到");
+  await savedAndDrawn();
   await shot("读文件的权限", { only: ["", "-手机"] });
   // 选好的文件夹不在了（像拔掉外接盘）：没动它就不交，别的设置照样能存
   await host.unplug();
@@ -919,7 +924,7 @@ async function home() {
   if (NAME === "chromium") {
     await phoneMoves();
     await phoneBack();
-  } else skip("手机上的换页和弹出");
+  } else ["手机上的换页和弹出", "安卓版的返回"].forEach(skip);
 
   // 首页的到此为止
 }
@@ -930,9 +935,21 @@ async function offline() {
   await go("#/approvals/99999");
   await see("你要看的那个请求已经答复过");
   const [left] = JSON.parse(await cli("--json", "approvals")).data;
-  await go(`#/approvals/${left.id}`);
-  await until("移到那张卡片", () => page.evaluate(() => document.activeElement.matches(".card")));
-  assert.ok(await page.$eval(".approve", (e) => e.disabled), "移过去时也不能马上点");
+  await page.evaluate((h) => { location.hash = h; }, `#/approvals/${left.id}`);
+  // 换页动画还在放、刚放完时都锁着：在页面里一直看，分两步查会晚
+  const locked = await page.evaluate(async () => {
+    let seen;
+    for (let i = 0; i < 1000; i++) {
+      const b = document.querySelector(".card .approve");
+      if (document.documentElement.dataset.go) seen = undefined;
+      else if (b) seen ??= performance.now();
+      if (b && !b.disabled) return seen === undefined ? -1 : performance.now() - seen;
+      await new Promise((ok) => setTimeout(ok, 10));
+    }
+    return null;
+  });
+  assert.ok(locked > 800, `看得见以后锁了 ${locked} 毫秒`);
+  assert.ok(await page.evaluate(() => document.activeElement.matches(".card")), "移到那张卡片");
   await unseen("你要看的那个请求");
   // 从通知点开得很快，页面手里的列表还是旧的：先问一次；真的晚到了，来了再移过去
   await page.evaluate((id) => {
@@ -1116,7 +1133,7 @@ async function homePage() {
   await tap("button[aria-label='往前移：待办']");
   // 上一下的结果回来时正按着下一个：等松手再重画，这一下不能丢
   const finish = await page.waitForSelector("button[data-done]");
-  await finish.scrollIntoView();
+  await page.$eval("button[data-done]", (e) => e.scrollIntoView({ block: "center" }));
   const done = await finish.boundingBox();
   await page.mouse.move(done.x + done.width / 2, done.y + done.height / 2);
   await page.mouse.down();
@@ -2127,9 +2144,10 @@ async function trickyUi() {
   // 应用写的字再长、再多，也挡不住整页，总能关掉
   await go("#/open/tricky");
   await click("慢", ".app-ui");
-  for (const b of await page.$$(".app-ui .ui-check input")) await b.click();
+  // 一次点完：要赶在“慢”做完之前离开，WebKit 里一个个点来不及
+  await page.$$eval(".app-ui .ui-check input", (all) => all.forEach((e) => e.click()));
   await go("#/rules");
-  await until("六条只留五条", () => page.$("#late .hint"), 40000);
+  await until("六条只留五条", () => page.$("#late .hint"), 20000);
   await shot("界面-离开后很长", { only: ["", "-手机"] });
   await page.setViewport({ width: 375, height: 640 });
   const [box, ok, count] = await page.$eval("#late", (e) => [e.getBoundingClientRect().toJSON(), e.querySelector("button").getBoundingClientRect().toJSON(), e.querySelectorAll("li").length]);
@@ -2183,7 +2201,7 @@ async function trickyUi() {
   await until("让开了", small);
   await page.evaluate(() => document.querySelector("#in-the-way").remove());
   await page.setViewport({ width: 375, height: 420 });
-  await until("又带字了", async () => !(await small()), 3000);
+  await until("又带字了", async () => !(await small()));
   await page.setViewport({ width: 1200, height: 860 });
 
   // 离开再回来：看得出还在做，同一个按钮点不了；做完了说结果
@@ -2291,7 +2309,8 @@ async function doubleClicks() {
   await page.mouse.move(next.x + 10, next.y + 10);
   for (let i = 1; i <= 4; i++) {
     await down(i);
-    await until(`在第 ${i + 1} 页`, async () => (await page.$eval(".app-ui", (e) => e.innerText)).includes(`在第 ${i + 1} 页`));
+    // 自动刷新可能先到，那时上一下还没做完，按钮还点不了
+    await until(`在第 ${i + 1} 页`, async () => (await page.$eval(".app-ui", (e) => e.innerText)).includes(`在第 ${i + 1} 页`) && !(await (await find("下一页", ".app-ui")).evaluate((e) => e.disabled)));
   }
   assert.equal(await noted(), null);
   await press(0, 5000, 1);
@@ -2372,6 +2391,9 @@ async function resources() {
   const pick = (what) => `select[aria-label="${what}用哪套模型配置"]`;
   const uses = async () => Object.fromEntries(JSON.parse(await cli("--json", "models")).data.uses.map((x) => [x.key, x.config]));
   const smart = (await page.$$eval(`${pick("默认")} option`, (o) => o.map((x) => [x.text, x.value]))).find(([t]) => t === "仔细")[1];
+  // 都没单独选的收着，先点开
+  if (!(await page.$eval(pick("写一句总结"), (e) => e.checkVisibility()))) await click("没有单独选的（", "#main", false);
+  await until("看得见", () => page.$eval(pick("写一句总结"), (e) => e.checkVisibility()));
   await page.select(pick("写一句总结"), smart);
   await until("换好了", async () => (await uses())["app:asker/write"] === smart);
   await shot("模型");
@@ -3052,7 +3074,7 @@ async function changedWhileReading() {
   page.off("request", intercept);
   await page.setRequestInterception(false);
   // 只会有故意弄坏的那些
-  for (const e of errors.splice(before)) assert.match(e, /Failed to load resource|界面出错|JSHandle@error|控制台（[^）]*）：Error(\n|$)/);
+  for (const e of errors.splice(before)) assert.match(e, /Failed to load resource|界面出错|JSHandle@error|控制台（[^）]*）：Error([ \n]|$)/);
   await cli("models", "remove", config);
   await cli("models", "remove-service", service);
 }

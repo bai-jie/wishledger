@@ -118,6 +118,10 @@ export function ease(box, change) {
 }
 
 let going;
+/** 上一次换页动画什么时候放完的。 */
+let ended = -Infinity;
+/** 换页动画放完多少毫秒了；还在放是 0。 */
+export const rested = () => (going ? 0 : performance.now() - ended);
 async function slide(how, change) {
   const root = document.documentElement;
   root.dataset.go = how;
@@ -128,6 +132,8 @@ async function slide(how, change) {
   t.ready.catch(() => {});
   t.finished.catch(() => {}).finally(() => {
     if (going !== t) return;
+    going = undefined;
+    ended = performance.now();
     delete root.dataset.go;
     light.classList.remove("scrolling");
   });
