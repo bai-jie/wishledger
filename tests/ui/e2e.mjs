@@ -1451,6 +1451,8 @@ async function album() {
   await shot("图片-没有权限", { only: ["", "-手机"] });
   const seen = (await cli("export")).split("\n").filter((l) => l.includes('"app_picture"'));
   assert.equal(seen.length, 1, "一天只记一条");
+  // 后面的步骤要从没有收紧过的开始
+  await cli("permissions", "album", "--set", "fs.read_image:@folder", "allow", "--yes");
 }
 
 async function trickyUi() {

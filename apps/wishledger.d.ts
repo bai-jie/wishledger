@@ -393,6 +393,14 @@ type View = {
   /** 最近的走势，最多 120 个数 */
   mini?: Mini | null;
 } | {
+  type: "image";
+  /** 绝对路径或以 `~/` 开头，不能写网址 */
+  path: string;
+  /** 图里是什么，看不见图的人靠它 */
+  alt: string;
+  /** 图下面的话 */
+  caption?: string | null;
+} | {
   type: "list";
   /** 这一组的标题，如日期 */
   title?: string | null;
@@ -515,6 +523,8 @@ type ListItem = {
   /** 每一条不同，而且不随位置变，如编号 */
   key: string;
   icon?: Icon | null;
+  /** 代替图标的缩略图，写法和 `image` 的 `path` 一样；要有 `title` */
+  image?: string | null;
   /** 属于哪一类，同一类用同一种颜色；不写就是应用的颜色 */
   color?: Color | null;
   title?: string | null;

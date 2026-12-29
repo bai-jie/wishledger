@@ -299,3 +299,37 @@ fn a_picture_needs_the_permission() {
     let said = format!("{r:?}");
     assert!(said.contains("没有写权限 fs.read_image"), "{said}");
 }
+
+/// 取图的是系统，代码里没有请求，不能说这项权限没有用到；真没用到的仍要说。
+#[test]
+fn showing_a_picture_counts_as_using_the_permission() {
+    let e = Env::with(|o| o.check_types = true);
+    let unused = |view: &str| {
+        let source = format!(
+            "export async function view(context: Context): Promise<View> {{ const path = context.settings.folder + '/a.png'; {view} }}\n\
+             export async function act(): Promise<void> {{}}"
+        );
+        let m = json!({"triggers": [], "ui": {"actor": "main"}, "permissions": {"fs.read_image": [{"setting": "folder"}]},
+            "settings": {"folder": {"title": "照片", "type": "folder", "required": true}}});
+        match e.run(Command::Check {
+            package: package("x", 1, m, &source).into(),
+        }) {
+            Response::Checked(c) => {
+                assert!(c.problems.is_empty(), "{:?}", c.problems);
+                c.unused_permissions
+            }
+            r => panic!("{r:?}"),
+        }
+    };
+    assert!(unused("return { type: 'image', path, alt: '图' };").is_empty());
+    assert!(
+        unused(
+            "return { type: 'list', empty: '', items: [{ key: 'a', title: '一', image: path }] };"
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        unused("return { type: 'text', text: 'image ' + path };"),
+        ["fs.read_image"]
+    );
+}
