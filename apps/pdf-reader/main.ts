@@ -620,7 +620,7 @@ function constants() {
       if (mid ** k <= big) low = mid;
       else high = mid;
     }
-    return [Number(BigInt.asIntN(32, low >> 32n)), Number(BigInt.asIntN(32, low))];
+    return [low >> 32n, low].map((n) => Number(n & 0xffffffffn) | 0);
   };
   const thirds = primes.map((p) => root(p, 3n));
   sha2 = {

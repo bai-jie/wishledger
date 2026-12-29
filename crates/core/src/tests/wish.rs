@@ -830,19 +830,9 @@ fn hostile_source_only_hurts_the_checker() {
             "{r:?}"
         );
     }
-    for s in [
-        "tidy-downloads",
-        "page-watch",
-        "page-digest",
-        "expense",
-        "todo",
-        "habits",
-        "focus",
-        "quick-notes",
-        "notes-digest",
-        "word-digest",
-    ] {
-        let r = e.install(sample(s));
+    // 附带的全部都要装得上，新加的也不会漏
+    for p in crate::bundled::packages() {
+        let r = e.install(p.clone());
         assert!(r.unused_permissions.is_empty());
     }
 }
