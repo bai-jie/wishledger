@@ -281,6 +281,7 @@ impl Core {
             version,
             drawing,
             enabled: !preview && row.enabled && row.paused.is_none(),
+            reminds: !preview && self.reminders(app)?.is_some() && !self.reminders_silent(app)?,
             view,
             sends_to: self.may_send_to(&loaded)?,
         })

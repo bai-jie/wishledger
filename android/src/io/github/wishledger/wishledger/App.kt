@@ -54,6 +54,10 @@ object Choices {
     fun setGround(c: Context, back: Int, dark: Boolean, night: Boolean) =
         all(c).edit().putInt("back", back).putBoolean("dark", dark).putBoolean("night", night).apply()
 
+    /** 说明过一次“不允许通知就看不到提醒”，不再弹。 */
+    fun explained(c: Context) = all(c).getBoolean("explained", false)
+    fun setExplained(c: Context) = all(c).edit().putBoolean("explained", true).apply()
+
     fun seenExit(c: Context) = all(c).getLong("seen_exit", 0)
     fun setSeenExit(c: Context, time: Long) = all(c).edit().putLong("seen_exit", time).apply()
 
