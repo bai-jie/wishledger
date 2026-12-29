@@ -1250,9 +1250,9 @@ async function phoneMoves() {
   await until("点外面也是取消", async () => (await say()) === false);
   // 应用弹出的用同一种
   await p.evaluate(() => { location.hash = "#/open/expense"; });
-  await at("到了记账", () => !!document.querySelector("#main > .page-open .ui-press[aria-haspopup=dialog]"));
+  await at("到了记账", () => !!document.querySelector("#main > .page-open .app-ui [aria-haspopup=dialog]"));
   await still();
-  await p.$eval(".ui-press[aria-haspopup=dialog]", (e) => e.click());
+  await p.$eval(".app-ui [aria-haspopup=dialog]", (e) => e.click());
   await at("弹出了", () => !!document.querySelector(".ui-sheet[open]"));
   await sleep(450);
   assert.ok(await covered(), "应用弹出的遮罩要盖满");
@@ -2456,6 +2456,7 @@ async function modelInput() {
   await click("删除这次运行的内容…");
   await click("删除内容", "dialog");
   await see("发生过什么、结果和花费的记录还在");
+  await unfold();
   await unseen("买牛奶");
   await see("美元");
   await shot("内容已删除", { only: ["", "-手机", "-深色"] });
