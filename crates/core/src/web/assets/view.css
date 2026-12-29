@@ -316,7 +316,4 @@ button.ui-day { cursor: pointer; }
   .app-ui { --below: env(safe-area-inset-bottom); margin-inline: -8px; }
   body:not([data-page="open"]) .app-ui { --below: calc(80px + env(safe-area-inset-bottom)); }
   .app-ui-body { padding: 12px 14px 20px; }
-  /* 手机上只留图标，字念给读屏 */
-  .app-ui button.ui-press.main { width: 56px; height: 56px; padding: 0; border-radius: 50%; }
-  .ui-press.main > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
