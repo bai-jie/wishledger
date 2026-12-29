@@ -876,6 +876,7 @@ async function home() {
   step("首页：找应用、固定、整理、外观");
   await homePage();
   if (NAME === "chromium") await phoneMoves();
+  else skip("手机上的换页和弹出");
 
   // 首页的到此为止
 }
