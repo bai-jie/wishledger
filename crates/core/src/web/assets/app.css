@@ -148,6 +148,11 @@ input[type=checkbox] { accent-color: var(--primary); }
 .folders li { padding: 5px 12px; overflow-wrap: anywhere; }
 .folders button { text-align: left; }
 .folder-here { margin: 0; overflow-wrap: anywhere; }
+.place-dir { background: var(--sunken); border-radius: var(--radius-s); padding: 10px 14px; overflow-wrap: anywhere; }
+.place-total { font-size: var(--text-title); }
+.place-size { display: flex; justify-content: space-between; gap: 16px; }
+.place-size > :last-child { flex: none; font-variant-numeric: tabular-nums; }
+.place-rows > li { display: grid; gap: 2px; padding: 12px 0; overflow-wrap: anywhere; }
 .pair { display: grid; align-items: start; grid-template-columns: 1fr 1fr; gap: 12px 16px; max-width: 560px; }
 .more { display: grid; gap: 12px; }
 .check { display: flex; gap: 8px; align-items: baseline; }

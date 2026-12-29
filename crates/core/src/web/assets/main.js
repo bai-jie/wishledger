@@ -17,6 +17,7 @@ import * as resources from "/resources.js";
 import * as saved from "/saved.js";
 import * as rules from "/rules.js";
 import * as settings from "/settings.js";
+import * as place from "/place.js";
 import * as timeline from "/timeline.js";
 import * as view from "/view.js";
 import * as wish from "/wish.js";
@@ -39,6 +40,7 @@ const pages = [
   ["help", "帮助", me.help],
   ["resources", "模型", resources.show],
   ["settings", "记录", settings.show],
+  ["place", "数据在哪", place.show],
 ];
 
 const nav = document.getElementById("nav");
@@ -47,7 +49,7 @@ const main = document.getElementById("main");
 /** 页面共用的：最近一次状态。 */
 const shared = { approvals: [], last_record: 0, samples: [], online: true, apps: [] };
 /** 从“我的”点进去的。 */
-const inMe = ["approvals", "rules", "resources", "settings", "look", "phone", "help"];
+const inMe = ["approvals", "rules", "resources", "settings", "place", "look", "phone", "help"];
 let current = {};
 let wishes = 0;
 

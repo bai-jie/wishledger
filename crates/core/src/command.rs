@@ -20,6 +20,7 @@ use crate::{
     broker::PlanItem,
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
     contract::{Contract, FoundContract},
+    data_place::DataPlace,
     examples::ExampleResult,
     explain::{ExplainAsk, ExplainInfo, Explanation},
     failure::Failure,
@@ -577,6 +578,8 @@ pub enum Command {
     },
     /// 内容保留多久、现在占了多少
     Storage {},
+    /// 数据存在哪、占多大，和不在那里的还有什么
+    DataPlace {},
     /// 大块内容多少天后自动清理、一共最多多少 MB；不写表示不按它清理。马上按新的清理一次
     SetContentRetention {
         #[serde(default)]
@@ -1054,6 +1057,7 @@ pub enum Response {
     Records(Vec<Record>),
     Home(Home),
     Storage(StorageInfo),
+    DataPlace(DataPlace),
     WishCalls(Vec<WishCallContent>),
     /// 会删掉的，什么也没有改
     ContentsToDelete(ContentsReport),
