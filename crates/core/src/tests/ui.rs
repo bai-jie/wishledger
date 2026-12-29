@@ -1140,6 +1140,36 @@ fn examples_touch_canvases() {
     }
 }
 
+/// 一步步操作时画布一直开着，记得前面做过的；例子查的是做完以后画的。
+#[test]
+fn canvases_stay_open_between_steps() {
+    let source = r#"
+        let n = 0;
+        export const pad: Canvas = {
+            draw(stage) {
+                stage.put("one", { x: 0, y: 0, w: 60, h: 60, tap: true, label: "点" }, (g) => g.text(`点了 ${n} 下`, 0, 0));
+            },
+            event(e, env) { if (e.type === "tap" && ++n === 3) env.send("three"); },
+        };
+        export async function view(): Promise<View> {
+            const done = (await state.get({ key: "done" })).value;
+            return { type: "column", children: [{ type: "text", text: done ? "存好了" : "还没有" }, { type: "canvas", name: "pad", label: "画布", data: done }] };
+        }
+        export async function act(a: UiAction) { await state.set({ key: "done", value: true }); }
+    "#;
+    let steps = json!([
+        {"canvas": [{"tap": "one"}], "shows": ["点了 1 下", "还没有"]},
+        {"canvas": [{"tap": "one"}], "shows": ["点了 2 下"]},
+        {"canvas": [{"tap": "one"}], "act": {"name": "three"}, "shows": ["点了 3 下", "存好了"]},
+        {"canvas": [{"tap": "one"}], "shows": ["点了 4 下"]},
+    ]);
+    let e = Env::new();
+    assert_eq!(
+        problems_of(&e, source, vec![walk("四下", steps)]),
+        Vec::<String>::new()
+    );
+}
+
 /// 画布写错了，不用写例子也说得出来。
 #[test]
 fn broken_canvases_are_told_before_enabling() {

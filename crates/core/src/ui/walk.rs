@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::{
     READS,
-    canvas::{self, Canvas, Looked},
+    canvas::{self, Canvas, Looked, Played},
     draw, not_in_view,
     view::{
         Action, Field, FieldKind, Found, FoundKind, UiAction, View, are_options, is_date, is_time,
@@ -64,6 +64,8 @@ pub(crate) struct World {
     now: DateTime<FixedOffset>,
     /// 取过几次随机数
     random: u64,
+    /// 在画布上做过的
+    played: Vec<Played>,
 }
 
 impl World {
@@ -73,6 +75,7 @@ impl World {
             data: Memory::new(e.map(|e| e.data.clone()).unwrap_or_default()),
             now: DateTime::parse_from_rfc3339(now).expect("核对过格式"),
             random: 0,
+            played: vec![],
         }
     }
 
@@ -312,7 +315,13 @@ impl Walker<'_> {
         let time = self.time_left().ok_or_else(|| self.too_long())?;
         let time = time.min(Duration::from_secs(5));
         let now = world.now.timestamp_millis();
-        let c = Canvas { name, data, now };
+        let past = world.played.iter().filter(|p| p.name == name).collect();
+        let c = Canvas {
+            name,
+            data,
+            past,
+            now,
+        };
         let r = canvas::look(
             self.helper,
             self.code,
@@ -333,7 +342,7 @@ impl Walker<'_> {
     /// 在画布上做这几下，它发出哪些操作。
     fn touched(
         &self,
-        world: &World,
+        world: &mut World,
         view: &Drawn,
         touches: &[Touch],
     ) -> Result<Vec<Action>, String> {
@@ -358,7 +367,13 @@ impl Walker<'_> {
                 );
             }
         }
-        Ok(self.canvas(world, name, data, touches)?.sends())
+        let sends = self.canvas(world, name, data, touches)?.sends();
+        world.played.push(Played {
+            name: name.to_string(),
+            data: (*data).clone(),
+            touches: touches.to_vec(),
+        });
+        Ok(sends)
     }
 
     /// 例子不碰真的文件，只看有没有写权限。
@@ -539,6 +554,12 @@ impl Walker<'_> {
                     break;
                 }
                 *stopped = None;
+                // 不在界面上了的画布就关了，再出现时从头来
+                view = draw(world, &format!("{at}做完之后，"))?;
+                let still: Vec<_> = view.view.canvases().iter().map(|c| c.0).collect();
+                world.played.retain(|p| still.contains(&&*p.name));
+            }
+            if many == 0 && !s.canvas.is_empty() {
                 view = draw(world, &format!("{at}做完之后，"))?;
             }
             if many > 0 || !s.canvas.is_empty() {

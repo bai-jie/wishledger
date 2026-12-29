@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
@@ -64,10 +64,21 @@ impl Looked {
     }
 }
 
+/// 一块画布得到过的数据，和之后在上面做的。
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Played {
+    #[serde(skip)]
+    pub name: String,
+    pub data: Value,
+    pub touches: Vec<Touch>,
+}
+
 /// 要试的一块画布。
 pub(crate) struct Canvas<'a> {
     pub name: &'a str,
     pub data: &'a Value,
+    /// 界面开着以来做过的
+    pub past: Vec<&'a Played>,
     /// 现在的毫秒数
     pub now: i64,
 }
@@ -84,6 +95,7 @@ pub(crate) fn look(
 ) -> Result<Looked, Stopped> {
     let job = json!({
         "data": c.data,
+        "past": c.past,
         "now": c.now,
         "widths": WIDTHS,
         "touches": touches,

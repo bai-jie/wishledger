@@ -12,7 +12,8 @@
   const name = (id) => `“${id}”`;
   const some = (ids) => [...ids].slice(0, 20).join("、") || "（一个都没有）";
 
-  function look(widget, { data, now, width, limits }) {
+  function look(widget, { past = [], data: last, now, width, limits }) {
+    let data = past[0]?.data ?? last;
     const handle = open(widget);
     const nodes = new Map();
     const problems = new Set();
@@ -92,13 +93,25 @@
         tell(["event", { type: "submit", id, value: t.input }]);
       } else pass(t.wait ?? 0);
     };
+    // 界面开着时画布一直开着：前几步做过的照做一遍。数据变了、发出的做完了，和网页里一样告诉它
+    const show = (next) => {
+      if (sends.length === 0 && stringify(next) === stringify(data)) return;
+      data = next;
+      sends.length = 0;
+      tell(env(true));
+    };
+    for (const p of past) {
+      show(p.data);
+      p.touches.forEach(touch);
+    }
+    show(last);
     return { nodes, problems, sends, touch };
   }
 
   globalThis.__canvas = (widget) => (job) => {
     const problems = new Set();
     // 窄的、宽的都画一遍
-    for (const width of job.widths.slice(1)) for (const p of look(widget, { ...job, width }).problems) problems.add(`宽 ${width} 时，${p}`);
+    for (const width of job.widths.slice(1)) for (const p of look(widget, { ...job, past: [], width }).problems) problems.add(`宽 ${width} 时，${p}`);
     const l = look(widget, { ...job, width: job.widths[0] });
     for (const t of job.touches) l.touch(t);
     for (const p of l.problems) problems.add(p);
