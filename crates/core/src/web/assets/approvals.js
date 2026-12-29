@@ -263,7 +263,7 @@ function handed(f) {
   const b = f.binary;
   return h("div", { class: "argument" },
     h("span", { class: "label" }, f.title ? [u(f.title), " "] : null, u(f.name, "id")),
-    b ? h("p", {}, `${b.bytes.toLocaleString("zh-CN")} 字节的二进制内容，校验和 `, u(b.sha256, "id"), "。", u(b.what), "。")
+    b ? [h("p", {}, u(b.what), "。"), h("p", { class: "hint" }, `${b.bytes.toLocaleString("zh-CN")} 字节的二进制内容，校验和 `, u(b.sha256, "id"), "。")]
       : [f.decoded && h("p", { class: "hint" }, "它交出的是二进制的写法，解开后是下面的文字。"), shown(exactLines(f.text))],
     h("p", { class: "hint" }, f.title ? ["约定里的意思：", u(f.meaning)] : "约定里没有写这一项。"));
 }

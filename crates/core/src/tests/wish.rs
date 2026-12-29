@@ -840,6 +840,7 @@ fn hostile_source_only_hurts_the_checker() {
         "focus",
         "quick-notes",
         "notes-digest",
+        "word-digest",
     ] {
         let r = e.install(sample(s));
         assert!(r.unused_permissions.is_empty());

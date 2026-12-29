@@ -453,7 +453,8 @@ fn samples_are_valid() {
             "docx-reader",
             "xlsx-reader",
             "quick-notes",
-            "notes-digest"
+            "notes-digest",
+            "word-digest"
         ]
     );
 }

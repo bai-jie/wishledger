@@ -14,7 +14,7 @@ use crate::{
     asking::PendingApproval,
     capability,
     command::{CommandError, CommandErrorCode, CommandResult},
-    contract_value::{self, for_ledger},
+    contract_value::{self, AskedField, for_ledger},
     core::{Core, json_column},
     ledger::{DbResult, Record, RecordType},
     news::SYSTEM,
@@ -159,8 +159,14 @@ impl Core {
         if let Some(c) = &q.agreed {
             let args = for_ledger(c, false, &q.args);
             if args != q.args {
-                let s = contract_value::shown(c, &args);
-                (view.args, view.fields) = (s.args, s.fields);
+                let s = contract_value::shown(c, &args, &q.raw_files);
+                view.args = s.args;
+                // 二进制的那几项里没有原文，照样留着，看得出是哪个文件
+                let kept = |f: AskedField| {
+                    let old = view.fields.iter().find(|o| o.name == f.name);
+                    old.filter(|o| o.binary.is_some()).cloned().unwrap_or(f)
+                };
+                view.fields = s.fields.into_iter().map(kept).collect();
                 partial = true;
             }
         }

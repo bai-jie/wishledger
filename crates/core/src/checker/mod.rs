@@ -123,8 +123,11 @@ pub fn check(
             false => format!("用到了 {}，但清单里没有这项权限", clip(u, 200)),
         });
     }
+    // 看新文件要写 `fs.list`，代码里不一定列文件夹
+    let watches = manifest.triggers.iter().any(|t| t.folder.is_some());
     let unused: Vec<String> = declared
         .into_iter()
+        .filter(|d| !(watches && *d == "fs.list"))
         .filter(|d| problems.is_empty() && !out.used.contains(d.as_str()))
         .cloned()
         .collect();

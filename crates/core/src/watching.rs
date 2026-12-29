@@ -290,6 +290,7 @@ impl Core {
             askers: vec![],
             contract: None,
             agreed: None,
+            raw_files: Default::default(),
         };
         Ok(match self.approver().check(&q)? {
             Verdict::Final(d) if d.allowed => None,

@@ -304,6 +304,7 @@ impl Core {
             app_ms: AtomicU64::new(0),
             idle_ms: AtomicU64::new(0),
             file_bytes: AtomicU64::new(0),
+            raw_files: Default::default(),
             events: AtomicU32::new(0),
             stops: 0,
             askers: vec![],

@@ -131,7 +131,8 @@ const EXCEL: (&str, &str) = ("xlsx-reader", "xlsx.cells@1");
 /// 装上 `with` 这个应用，再让另一个应用读出这些文件交给它；`more` 是另外的参数。
 /// 每个回复用 `each` 算出一小段，合在一起返回。
 fn run(with: (&str, &str), files: &[Vec<u8>], more: &str, each: &str) -> RunDetail {
-    let e = Env::new();
+    // 当作应用自己定的：回复原样记账，才看得到读出了什么
+    let e = Env::with(|o| o.contracts = Default::default());
     e.enable(sample(with.0));
     for (i, f) in files.iter().enumerate() {
         fs::write(e.dl(&format!("{i}.bin")), f).unwrap();
@@ -227,7 +228,7 @@ fn word_paragraphs_and_what_is_inside_them() {
     assert_eq!(
         text(r),
         "甲 & 乙 <中文> 😀\n左\t右\n下-尾\n一<二>三\n价格现在新处\n前半后半\n第 3 页完\n链接日期控件\n\
-         框外接着\n框里一\n框里二\n汉\n看得见\n☑☐☑\nab"
+         框外接着\n框里一\n框里二\n汉\n看得见\n☑☐☑\na/b"
     );
     let skipped: Vec<_> = r["skipped"]
         .as_array()
@@ -239,7 +240,7 @@ fn word_paragraphs_and_what_is_inside_them() {
         "2 处修订里删掉的文字",
         "1 处隐藏的文字",
         "1 个认不出的符号",
-        "1 处公式只读出了字符，没有上下标等结构",
+        "1 处公式写成了一行，复杂的可能不准",
         "1 张图片",
         "1 个图表",
         "1 个嵌入的文件",
@@ -346,6 +347,8 @@ fn word_list_numbers_are_counted() {
         item(1, 2, "止"),
         p(&t("不编号")),
         styled("Clause", "租金"),
+        // 跳过一层，那一层也算数过一个
+        item(1, 2, "先写"),
         styled("Sub", "金额"),
         // 编号为 0：样式带编号，这一段不要
         p(&format!(
@@ -369,12 +372,82 @@ fn word_list_numbers_are_counted() {
     let s = text(r);
     assert!(
         s.starts_with(
-            "第一条 总则\n1.1 范围\n1.2 期限\n①起\n②止\n不编号\n第二条 租金\n2.1 金额\n没有编号\n\
+            "第一条 总则\n1.1 范围\n1.2 期限\n①起\n②止\n不编号\n第二条 租金\n①先写\n2.2 金额\n没有编号\n\
              • 点\n  • 小点\n(a) 一\n(b) 二\n(z) 另起\n(aa) 再下一个\n第三条 x\n"
         ),
         "{s}"
     );
     assert!(s.ends_with("第十条 x\n第十一条 x\n第十二条 x"), "{s}");
+}
+
+/// LibreOffice、pandoc 存的文件里真的有的写法。
+#[test]
+fn word_files_made_by_other_programs() {
+    let bullet = |id: u8, mark: &str, font: &str| {
+        let more = format!("<w:rPr><w:rFonts w:ascii='{font}'/></w:rPr>");
+        format!(
+            "<w:abstractNum w:abstractNumId='{id}'>{}</w:abstractNum><w:num w:numId='{id}'><w:abstractNumId w:val='{id}'/></w:num>",
+            level(0, "bullet", mark, &more)
+        )
+    };
+    let numbering = w(
+        "numbering",
+        &[
+            bullet(1, " ", ""),
+            bullet(2, "☒", ""),
+            bullet(3, "\u{f0a8}", "Wingdings"),
+            bullet(4, "\u{f0b7}", "Symbol"),
+            bullet(5, "\u{f020}", "Symbol"),
+        ]
+        .concat(),
+    );
+    let item = |list: u8, s: &str| {
+        p(&format!(
+            "<w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='{list}'/></w:numPr></w:pPr>{}",
+            t(s)
+        ))
+    };
+    let x = |s: &str| format!("<m:r><m:rPr><m:sty m:val='p'/></m:rPr><m:t>{s}</m:t></m:r>");
+    let root = format!(
+        "<m:oMathPara><m:oMath>{}<m:f><m:fPr><m:type m:val='bar'/></m:fPr><m:num>{}<m:rad><m:radPr><m:degHide m:val='1'/></m:radPr><m:deg/><m:e><m:sSup><m:e>{}</m:e><m:sup>{}</m:sup></m:sSup>{}</m:e></m:rad></m:num><m:den>{}</m:den></m:f></m:oMath></m:oMathPara>",
+        x("x="),
+        x("-b±"),
+        x("b"),
+        x("2"),
+        x("-4ac"),
+        x("2a")
+    );
+    let sum = format!(
+        "<m:oMath><m:nary><m:naryPr><m:chr m:val='∑'/></m:naryPr><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e><m:d><m:e>{}</m:e></m:d></m:e></m:nary></m:oMath>",
+        x("i=1"),
+        x("n"),
+        x("i")
+    );
+    let control = "<w:control r:id='c' w:name='CheckBox1'/>";
+    let body = [
+        item(1, "接着上一项"),
+        item(2, "选了"),
+        item(3, "没选"),
+        item(4, "点"),
+        item(5, "LibreOffice 写的空白"),
+        p(&root),
+        p(&sum),
+        p("<m:oMath/>"),
+        p(&format!("<w:r><w:pict><v:shape/>{control}</w:pict></w:r><w:r><w:object><v:shape/>{control}</w:object></w:r>")),
+    ]
+    .concat();
+    let r = &read(&[docx(&body, &[("numbering", numbering)])])[0];
+    assert_eq!(
+        text(r),
+        "  接着上一项\n☒ 选了\n☐ 没选\n• 点\n  LibreOffice 写的空白\nx=(-b±√(b^2-4ac))/(2a)\n∑_(i=1)^n (i)"
+    );
+    assert_eq!(
+        r["skipped"],
+        json!([
+            "2 处公式写成了一行，复杂的可能不准",
+            "2 个表单控件（勾选框等）"
+        ])
+    );
 }
 
 #[test]
@@ -416,7 +489,7 @@ fn word_headers_and_notes() {
     assert_eq!(text(&r[0]), "正文[注1]\n第二段[注2][尾注1]");
     assert_eq!(
         r[0]["notes"],
-        "[注1] 后写的\n[注2]  先写的 footnote\n[尾注1]  先写的 endnote"
+        "[注1] 后写的\n[注2] 先写的 footnote\n[尾注1] 先写的 endnote"
     );
     assert_eq!(r[0]["headers"], "保密\n双数页\n首页页脚");
     assert_eq!(r[1]["headers"], "保密\n首页页脚");
@@ -635,7 +708,7 @@ fn excel_cells_come_back_as_shown() {
             "<row>{}{}{}{}{}{}</row>",
             n("A4", 1, "46037"), n("B4", 2, "46037.354166666664"), n("C4", 4, "59"), n("D4", 5, "1.5"), n("E4", 6, "0.75001157"), n("F4", 8, "46037.99999999")
         ),
-        r#"<row r="5"><c t="b"><v>1</v></c><c t="e"><v>#N/A</v></c><c t="str"><f>A1&amp;"x"</f><v>名称x</v></c><c t="inlineStr"><is><t>直接写</t></is></c><c><f>1+1</f></c></row>"#.to_string(),
+        r#"<row r="5"><c t="b"><v>1</v></c><c t="e"><v>#N/A</v></c><c t="str"><f>A1&amp;"x"</f><v>名称x</v></c><c t="inlineStr"><is><t>直接写</t></is></c><c><f>1+1</f></c><c><f>1+2</f><v></v></c><c t="str"><f>""</f><v></v></c></row>"#.to_string(),
         "<row r='6'><c r='A6' s='1'/></row>".into(),
     ]
     .concat();
@@ -643,7 +716,9 @@ fn excel_cells_come_back_as_shown() {
         (
             "甲 &amp; 乙",
             "",
-            format!("<sheetData>{rows}</sheetData><drawing r:id='d'/>"),
+            format!(
+                "<cols><col min='2' max='3' hidden='1'/><col min='5' max='5' width='9'/><col min='6' max='16384' hidden='true'/></cols><sheetData>{rows}</sheetData><drawing r:id='d'/>"
+            ),
         ),
         (
             "藏着的",
@@ -663,7 +738,7 @@ fn excel_cells_come_back_as_shown() {
     assert_eq!(
         r["sheets"],
         json!([
-            {"name": "甲 & 乙", "hidden": false, "rows": [
+            {"name": "甲 & 乙", "hidden": false, "hidden_columns": ["B", "C", "F"], "rows": [
                 {"row": 1, "cells": ["名称", "", "两种 字体", "第一行\n第二行"]},
                 {"row": 3, "hidden": true, "cells": ["0.3", "-1234.5", "12.5%"]},
                 {"row": 4, "cells": ["2026-01-15", "2026-01-15 08:30", "1900-02-28", "36:00", "18:00:01", "2026-01-16 00:00"]},
@@ -675,8 +750,8 @@ fn excel_cells_come_back_as_shown() {
     assert_eq!(
         r["skipped"],
         json!([
-            "1 个公式没有存下结果",
-            "1 张工作表里有图片或图表",
+            "2 个公式没有存下结果",
+            "1 张工作表里有图片、图表或文本框",
             "1 张工作表里有批注"
         ])
     );
@@ -715,6 +790,82 @@ fn excel_files_that_cannot_be_read_say_why() {
         assert!(problem.contains(why), "{why}：{problem}");
         assert_eq!(r["sheets"], json!([]));
     }
+}
+
+/// 从头走一遍：看到新的 Word 文件，交给“Word 读取”，总结后通知。文件和读出的文字不进账本；
+/// 要问你时，写明交出的是哪个文件。
+#[test]
+fn word_digest_reads_and_sums_up_without_recording_the_text() {
+    use super::models::Fake;
+    use crate::approver::Choice;
+    let (f, e) = (Fake::new(), Env::with(can_answer));
+    f.add(&e);
+    e.enable(sample(WORD.0));
+    let file = docx(&p(&t("zqrent 三千元")), &[]);
+    fs::write(e.dl("租房.docx"), &file).unwrap();
+    fs::write(e.dl("坏的.docx"), "zqbroken 不是 Word").unwrap();
+    e.install(sample("word-digest"));
+    e.run(Command::SetSettings {
+        app: "word-digest".into(),
+        values: [("folder".to_string(), "~/Downloads".to_string())].into(),
+    });
+    e.confirm_permissions("word-digest");
+    f.says("租金三千元。");
+    let plan = e.preview("word-digest");
+    assert_eq!(plan.error, None);
+    assert_eq!(plan.app_says.as_deref(), Some("总结了 1 份 Word 文件"));
+    let sent = f.asked()[0].body.to_string();
+    assert!(sent.contains("zqrent 三千元") && !sent.contains("zqbroken"));
+    e.confirm(plan.id);
+    let bodies: Vec<_> = plan
+        .items
+        .iter()
+        .map(|i| i.args["body"].as_str().unwrap())
+        .collect();
+    assert_eq!(bodies, ["不是 Word 文件（docx）", "租金三千元。"]);
+
+    e.run(Command::SetPermission {
+        app: "word-digest".into(),
+        of: WORD.1.into(),
+        choice: Choice::Ask,
+        seen: None,
+    });
+    let pending = std::thread::scope(|s| {
+        let run = s.spawn(|| e.trigger("word-digest"));
+        let p = wait_pending(&e);
+        e.run(answer(&p, false));
+        run.join().unwrap();
+        p
+    });
+    // “坏的.docx”排在前面，里面是文字，照样当文字给你看
+    assert!(pending.fields[0].decoded && pending.fields[0].binary.is_none());
+    fs::remove_file(e.dl("坏的.docx")).unwrap();
+    let pending = std::thread::scope(|s| {
+        let run = s.spawn(|| e.trigger("word-digest"));
+        let p = wait_pending(&e);
+        e.run(answer(&p, false));
+        run.join().unwrap();
+        p
+    });
+    let b = pending.fields[0].binary.as_ref().unwrap();
+    assert_eq!(b.bytes, file.len() as u64);
+    assert!(
+        b.what.contains("/Downloads/租房.docx 一模一样"),
+        "{}",
+        b.what
+    );
+
+    let mut disk = vec![];
+    for f in fs::read_dir(&e.options.data_dir).unwrap() {
+        let at = f.unwrap().path();
+        if at.is_file() {
+            disk.extend(fs::read(at).unwrap());
+        }
+    }
+    let has = |s: &str| disk.windows(s.len()).any(|w| w == s.as_bytes());
+    assert!(has(&b.sha256));
+    let base64 = crate::builtin::edit::base64(&file);
+    assert!(!has("zqrent") && !has("zqbroken") && !has(&base64[200..260]));
 }
 
 /// 应用不能引用别的文件，解压和 XML 的代码只好各放一份。

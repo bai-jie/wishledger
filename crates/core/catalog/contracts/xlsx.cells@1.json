@@ -1,0 +1,158 @@
+{
+  "id": "xlsx.cells@1",
+  "title": "读出 Excel 文件里的单元格",
+  "notes": [
+    "读出 Excel 文件（xlsx）里每张工作表的单元格。公式给存下的结果，不重新计算",
+    "隐藏的工作表、行、列也读，会标明。不含批注、图片、文本框、打印时的页眉页脚"
+  ],
+  "request": {
+    "type": "object",
+    "required": [
+      "file"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "file": {
+        "type": "string",
+        "title": "文件",
+        "description": "整个文件，base64，就是 fs.read_raw 返回的 data",
+        "contentEncoding": "base64",
+        "unrecorded": true
+      },
+      "sheet": {
+        "type": "string",
+        "title": "工作表",
+        "description": "只读叫这个名字的工作表；不写就全部读"
+      }
+    }
+  },
+  "reply": {
+    "type": "object",
+    "required": [
+      "sheets",
+      "skipped",
+      "problem"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "sheets": {
+        "type": "array",
+        "title": "全部工作表",
+        "description": "读到的工作表，按文件里的先后",
+        "items": {
+          "type": "object",
+          "required": [
+            "name",
+            "hidden",
+            "rows"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "title": "名字",
+              "description": "工作表的名字"
+            },
+            "hidden": {
+              "type": "boolean",
+              "title": "隐藏的",
+              "description": "在 Excel 里是隐藏的"
+            },
+            "hidden_columns": {
+              "type": "array",
+              "title": "隐藏的列",
+              "description": "有内容、但在 Excel 里隐藏的列，如 [\"B\"]；没有就不写",
+              "items": {
+                "type": "string"
+              }
+            },
+            "rows": {
+              "type": "array",
+              "title": "行",
+              "description": "只有有内容的行",
+              "items": {
+                "type": "object",
+                "required": [
+                  "row",
+                  "cells"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "row": {
+                    "type": "integer",
+                    "title": "行号",
+                    "description": "第几行，从 1 开始"
+                  },
+                  "hidden": {
+                    "type": "boolean",
+                    "title": "隐藏的",
+                    "description": "这一行是隐藏的；没有隐藏就不写"
+                  },
+                  "cells": {
+                    "type": "array",
+                    "title": "单元格",
+                    "description": "从 A 列起，空的是 \"\"。日期如 2026-01-15，百分比如 12.5%，其他数字是不带逗号和货币符号的原数",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "unrecorded": true
+      },
+      "skipped": {
+        "type": "array",
+        "title": "没读出来的",
+        "description": "没读出来的东西，如“1 张工作表里有批注”；给用户看结果时要一起说",
+        "items": {
+          "type": "string"
+        }
+      },
+      "problem": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "title": "读不了的原因",
+        "description": "整个文件读不了的原因，如有密码；读得了时为 null"
+      }
+    }
+  },
+  "examples": [
+    {
+      "name": "读一张两行的表",
+      "request": {
+        "file": "UEsDBBQAAAAIAAAAIVz+W4ZyigAAAPAAAAALAAAAX3JlbHMvLnJlbHONzzEOwjAMBdCrVD5AXRgYUNqJpSviAiZ12qpNHDlBlNuTsSAGRut/vS+bK6+UZwlpmmOqNr+G1MKUczwjJjuxp1RL5FASJ+opl1NHjGQXGhmPTXNC3RvQmb1Z9UML2g8HqG6vyP/Y4txs+SL24TnkHxNfjSKTjpxb2FZ8ii53kaUuKGBn8OPB7g1QSwMEFAAAAAgAAAAhXIhxYi6bAAAA5AAAAA8AAAB4bC93b3JrYm9vay54bWyNj0EOgkAMRa9CegALLlwQYOWGY4xQnAnMdNKO0aWH8B5ewOvoOSQge1ft/z99P62uLOOJecxufgpag00plojaWfJGdxwpzMnA4k2apZxRo5Dp1RIlP+E+zw/ojQuwEkr5h8HD4Do6cnfxFNIKEZpMchzUuqjQVEuD/mYWjKca3q/75/GEbPHavoYCMindvEjbF4BNhdsZbp81X1BLAwQUAAAACAAAACFctlSqz44AAADxAAAAGgAAAHhsL19yZWxzL3dvcmtib29rLnhtbC5yZWxzjc89DsIwDAXgq1Q5QN0yMKAmE0tXxAWi1G2iNj+yjYDbEzGgIjEwWX6WvicPF9yshJzYh8LNI26JtfIi5QTAzmO03OaCqV7mTNFKXWmBYt1qF4RD1x2B9oYyw95sxkkrGqdeNddnwX/sPM/B4Tm7W8QkPyrgnmlljygVtbSgaPWJGN6jb6uqwAzw9aF5AVBLAwQUAAAACAAAACFc3Q2FYdwAAACPAQAAGAAAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbI2RTYoCMRBGr9LkAJa2OAuJgRFv4AlCptoOdpImKX9uoJtZzFpczIBL3Xsgkb6FaZXGAQV3lS9871EUXzg/DTkiJUtT2DBgOVHZBwgqRyNDy5Vo40/mvJEUn34CofQov64lU0Dabn+AkdqyG6Hv32G4LNMKR07NDFq6QTwWkrSzIddlYIJfDSNJUnDvFknkdmKq6uGzwxIaMG0LbXFMPuY6CE6i+j2eNwcOJDjUCah7Y/iysfqp/rb/GxB9jTRtpOkLxOl7Xe32z6R1dy66aavHYf7IhofloLmBuABQSwECFAMUAAAACAAAACFc/luGcooAAADwAAAACwAAAAAAAAAAAAAAgAEAAAAAX3JlbHMvLnJlbHNQSwECFAMUAAAACAAAACFciHFiLpsAAADkAAAADwAAAAAAAAAAAAAAgAGzAAAAeGwvd29ya2Jvb2sueG1sUEsBAhQDFAAAAAgAAAAhXLZUqs+OAAAA8QAAABoAAAAAAAAAAAAAAIABewEAAHhsL19yZWxzL3dvcmtib29rLnhtbC5yZWxzUEsBAhQDFAAAAAgAAAAhXN0NhWHcAAAAjwEAABgAAAAAAAAAAAAAAIABQQIAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbFBLBQYAAAAABAAEAAQBAABTAwAAAAA="
+      },
+      "reply": {
+        "sheets": [
+          {
+            "name": "开支",
+            "hidden": false,
+            "rows": [
+              {
+                "row": 1,
+                "cells": [
+                  "项目",
+                  "金额"
+                ]
+              },
+              {
+                "row": 2,
+                "cells": [
+                  "午饭",
+                  "32.5"
+                ]
+              }
+            ]
+          }
+        ],
+        "skipped": [],
+        "problem": null
+      }
+    }
+  ]
+}

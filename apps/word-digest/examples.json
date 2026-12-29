@@ -1,0 +1,73 @@
+[
+  {
+    "name": "一份新合同：读出文字，总结后通知；临时文件和别的文件不管",
+    "settings": { "folder": "~/合同" },
+    "message": {
+      "kind": "event", "type": "fs.added", "source": "fs/main",
+      "payload": {
+        "folder": "/home/x/合同",
+        "files": [
+          { "name": "~$租房.docx", "path": "/home/x/合同/~$租房.docx", "size": 162, "modified_ms": 985000 },
+          { "name": "照片.jpg", "path": "/home/x/合同/照片.jpg", "size": 9, "modified_ms": 985000 },
+          { "name": "租房.docx", "path": "/home/x/合同/租房.docx", "size": 3, "modified_ms": 985000 }
+        ],
+        "remaining": 0
+      }
+    },
+    "requests": [
+      {
+        "capability": "fs.read_raw",
+        "args": { "path": "/home/x/合同/租房.docx" },
+        "reply": { "ok": { "data": "AAEC", "size": 3 } }
+      },
+      {
+        "capability": "docx.text@1",
+        "args": { "file": "AAEC" },
+        "reply": { "ok": { "text": "租金每月 3000 元[注1]", "headers": "", "notes": "[注1] 每月五日前付", "skipped": ["1 张图片"], "problem": null } }
+      },
+      {
+        "capability": "llm.ask",
+        "args": {
+          "use": "summarize",
+          "instructions": "这是一份 Word 文件里的文字。用中文总结成最多三句话，有金额、日期和期限的要写出来。",
+          "content": "租金每月 3000 元[注1]\n\n[注1] 每月五日前付"
+        },
+        "reply": { "ok": { "text": "租金每月 3000 元，五日前付。", "model": "某个模型", "input_tokens": 50, "output_tokens": 10 } }
+      },
+      {
+        "capability": "notify",
+        "args": { "title": "租房.docx", "body": "租金每月 3000 元，五日前付。\n没有读的：1 张图片" },
+        "reply": { "ok": { "delivered": true } }
+      }
+    ]
+  },
+  {
+    "name": "有密码的说明原因，不问模型",
+    "settings": { "folder": "~/合同" },
+    "message": {
+      "kind": "event", "type": "fs.added", "source": "fs/main",
+      "payload": {
+        "folder": "/home/x/合同",
+        "files": [{ "name": "工资.docx", "path": "/home/x/合同/工资.docx", "size": 3, "modified_ms": 985000 }],
+        "remaining": 0
+      }
+    },
+    "requests": [
+      {
+        "capability": "fs.read_raw",
+        "args": { "path": "/home/x/合同/工资.docx" },
+        "reply": { "ok": { "data": "AAEC", "size": 3 } }
+      },
+      {
+        "capability": "docx.text@1",
+        "args": { "file": "AAEC" },
+        "reply": { "ok": { "text": "", "headers": "", "notes": "", "skipped": [], "problem": "文件有密码，读不了" } }
+      },
+      {
+        "capability": "notify",
+        "args": { "title": "工资.docx", "body": "文件有密码，读不了" },
+        "reply": { "ok": { "delivered": true } }
+      }
+    ]
+  }
+]
