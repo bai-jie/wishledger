@@ -676,6 +676,9 @@ fn examples_walk_through_the_ui() {
     let good = json!([
         {"shows": ["还没有"]},
         {"act": {"name": "add"}, "values": {"text": " "}, "input_error": "写点什么"},
+        // 网页自己就不让交的，也算没有收
+        {"act": {"name": "add"}, "values": {"text": ""}, "input_error": "写点什么", "shows": ["还没有"]},
+        {"act": {"name": "add"}, "values": {"text": "a", "n": "多"}, "input_error": "个数"},
         {"act": {"name": "add"}, "values": {"text": "牛奶"}, "shows": ["牛奶"], "hides": ["还没有"]},
     ]);
     assert!(problems_of(&e, NOTES, vec![walk("记一条", good)]).is_empty());
@@ -719,9 +722,34 @@ fn examples_walk_through_the_ui() {
                 {"capability": "notify", "args": {"title": "a", "body": "b"}, "reply": {"ok": {"delivered": true}}}]}]),
             "没有发出请求：notify",
         ),
+        // 保存的数据不用列；列了又不对的要说
+        (
+            json!([{"act": {"name": "add"}, "values": {"text": "a"}, "requests": [
+                {"capability": "state.set", "args": {"key": "没有的", "value": 1}, "reply": {"ok": {}}}]}]),
+            "没有发出请求：state.set",
+        ),
     ] {
         let found = problems_of(&e, NOTES, vec![walk("例", steps.clone())]).join("\n");
         assert!(found.contains(want), "{steps} → {found}");
+    }
+}
+
+/// 提示里举例用的词和删掉的那条同名，不算没删掉；数据还在界面上的仍算。
+#[test]
+fn a_word_in_a_hint_is_not_something_left_on_the_screen() {
+    let e = Env::new();
+    let check = |rest: &str| {
+        let source = view_only(&format!(
+            "const kept = (await state.get({{ key: 'on' }})).value;
+             return {{ type: 'column', children: [{{ type: 'text', text: '写一件事，如 换工作' }}{rest}] }};"
+        ));
+        let v = json!({"name": "例", "data": {"on": "换工作"}, "steps": [{"hides": ["换工作"]}]});
+        problems_of(&e, &source, vec![serde_json::from_value(v).unwrap()]).join("\n")
+    };
+    assert_eq!(check(""), "");
+    for left in ["String(kept)", "`还有：${kept}`"] {
+        let found = check(&format!(", {{ type: 'text', text: {left} }}"));
+        assert!(found.contains("不应当有“换工作”"), "{found}");
     }
 }
 

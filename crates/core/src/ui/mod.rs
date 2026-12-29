@@ -43,7 +43,7 @@ use crate::{
 pub const ACTION: &str = "ui.action";
 
 /// `view` 里能用的能力。
-const READS: &[&str] = &["state.get", "state.list", "time.now"];
+pub(crate) const READS: &[&str] = &["state.get", "state.list", "time.now"];
 
 /// 一次操作带的内容。
 const MAX_INPUT: usize = 256 * 1024;

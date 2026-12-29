@@ -397,7 +397,7 @@ type View = {
 } | {
   type: "row";
   children: View[];
-} | {
+} | /** 按宽度自动分成几列 */ {
   type: "grid";
   children: View[];
 } | {
@@ -407,7 +407,7 @@ type View = {
   /** 写了就能收起、展开；true 是一开始收着，这时要有 `title` */
   collapsed?: boolean | null;
   children: View[];
-} | {
+} | /** 分页，切换时不运行应用 */ {
   type: "tabs";
   tabs: Tab[];
   style?: TabsStyle | null;
@@ -417,7 +417,7 @@ type View = {
   type: "text";
   text: string;
   style?: TextStyle | null;
-} | {
+} | /** 突出的一个数或一句话 */ {
   type: "stat";
   label: string;
   /** 写好单位，如 "¥3,404.50" */
@@ -432,7 +432,7 @@ type View = {
   tag?: Tag | null;
   /** 最近的走势，最多 120 个数 */
   mini?: Mini | null;
-} | {
+} | /** 用户文件夹里的一张图片，点了看大的；`grid` 里全是它就是相册。要有权限 `fs.read_image` */ {
   type: "image";
   /** 绝对路径或以 `~/` 开头，不能写网址 */
   path: string;
@@ -455,7 +455,7 @@ type View = {
   action: Action;
   icon?: Icon | null;
   style?: ButtonStyle | null;
-} | {
+} | /** 一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。 里面和各处的 `detail` 里都不能再放 `popup`、写了 `detail` 的条目和 `canvas` */ {
   type: "popup";
   label: string;
   icon?: Icon | null;
@@ -486,7 +486,7 @@ type View = {
   /** 标出一段，如正常范围 [60, 140] 或一条线 [100, 100]；share 不能用 */
   band?: number[] | null;
   points: Point[];
-} | {
+} | /** 一个月的日历，或一周的日期条；`month` 和 `week` 只写一样 */ {
   type: "calendar";
   /** "2026-12" */
   month?: string | null;
@@ -498,14 +498,14 @@ type View = {
   to?: string | null;
   /** 只写有内容的那些天 */
   days: Day[];
-} | {
+} | /** 一天的时间轴，从早到晚按时刻排；是今天就标出现在 */ {
   type: "schedule";
   /** "2026-12-27" */
   date: string;
   entries: Entry[];
   /** 一件都没有时显示的话 */
   empty: string;
-} | {
+} | /** 应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏。 不能放在 `popup` 和 `detail` 里 */ {
   type: "canvas";
   /** 用哪块画布：`main.ts` 里 `export const 名字: Canvas` 的名字 */
   name: string;
@@ -513,7 +513,7 @@ type View = {
   label: string;
   /** 交给它显示的内容 */
   data?: JsonValue;
-} | {
+} | /** 自己走动的时间：只写 `to` 是倒计时，只写 `from` 是从那时起过了多久，都写还有进度。 都是 `time.now` 那样的毫秒数。到点不会运行应用，也不会通知 */ {
   type: "timer";
   label?: string | null;
   from?: number | null;
@@ -566,6 +566,7 @@ type TextStyle = "title" | "strong" | "hint" | "article";
 type StatStyle = "main";
 
 type Tag = {
+  /** 最多 12 个字 */
   text: string;
   /** 是好事、坏事还是要留意；只是分类就不写 */
   tone?: Tone | null;

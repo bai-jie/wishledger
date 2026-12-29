@@ -19,7 +19,10 @@ use crate::{
     sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
     text::clip,
     types::{ErrorCode, Message, Reply, RequestError},
-    ui::walk::{Walker, World},
+    ui::{
+        READS,
+        walk::{Walker, World},
+    },
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -62,7 +65,7 @@ struct Mock<'a> {
 
 impl Host for Mock<'_> {
     fn request(&self, capability: &str, args: Value, _reason: Option<String>) -> Reply {
-        let problem = |p: String| self.problems.lock().unwrap().push(clip(&p, 300));
+        let problem = |p: String| self.problems.lock().unwrap().push(clip(&p, 1000));
         let mut left = self.left.lock().unwrap();
         let found = left.iter().position(|r| r.asks(capability, &args));
         if let Some(i) = found {
@@ -76,7 +79,7 @@ impl Host for Mock<'_> {
         if let Some(r) = self.world.lock().unwrap().read(capability, &args) {
             return r.into();
         }
-        let p = format!("多出的请求：{capability} {args}");
+        let p = unexpected(&left, capability, &args);
         problem(p.clone());
         Reply::Error(RequestError::new(ErrorCode::Unavailable, p))
     }
@@ -287,9 +290,83 @@ fn run_example(
         (Some(got), _) if problems.iter().any(|p| got.starts_with(p.as_str())) => {}
         (Some(got), _) => problems.push(format!("运行失败：{got}")),
     }
-    for r in mock.left.lock().unwrap().iter() {
-        let p = format!("没有发出请求：{} {}", r.capability, r.args);
-        problems.push(clip(&p, 300));
-    }
+    problems.extend(not_sent(&mock.left.lock().unwrap(), &problems));
     (problems, stopped)
+}
+
+/// 例子里没有这个请求。列了同一种、只是参数不同的，指出差在哪里：参数长时光看原文看不出。
+pub(crate) fn unexpected(left: &[ExampleRequest], capability: &str, args: &Value) -> String {
+    let near = (left.iter().filter(|r| r.capability == capability))
+        .map(|r| differences(&r.args, args))
+        .min_by_key(Vec::len);
+    match near.filter(|d| d.len() <= 3) {
+        Some(d) => format!("{DIFFERS}{capability}：{}", d.join("；")),
+        None => format!("多出的请求：{capability} {args}"),
+    }
+}
+
+const DIFFERS: &str = "请求和例子里列的不同：";
+
+/// 列了、代码却没有发出的。
+pub(crate) fn not_sent(left: &[ExampleRequest], problems: &[String]) -> Vec<String> {
+    (left.iter())
+        // 读数据、看时间、取随机数会自动回答，多列了没有关系
+        .filter(|r| !READS.contains(&r.capability.as_str()) && r.capability != "random.bytes")
+        // 上面已经说过差在哪里
+        .filter(|r| {
+            let said = format!("{DIFFERS}{}：", r.capability);
+            !problems.iter().any(|p| p.starts_with(&said))
+        })
+        .map(|r| clip(&format!("没有发出请求：{} {}", r.capability, r.args), 300))
+        .collect()
+}
+
+/// 两份参数不同的地方。
+fn differences(want: &Value, got: &Value) -> Vec<String> {
+    fn walk(at: &str, want: &Value, got: &Value, out: &mut Vec<String>) {
+        match (want, got) {
+            _ if want == got => {}
+            (Value::Object(a), Value::Object(b)) => {
+                let keys = a.keys().chain(b.keys().filter(|k| !a.contains_key(*k)));
+                for k in keys {
+                    let at = format!("{at}/{k}");
+                    match (a.get(k), b.get(k)) {
+                        (Some(x), Some(y)) => walk(&at, x, y, out),
+                        (Some(x), None) => {
+                            out.push(format!("例子写了 {at} 是 {}，代码没有发", short(x, x)));
+                        }
+                        (_, y) => {
+                            let y = y.unwrap_or(&Value::Null);
+                            out.push(format!("代码发了 {at} 是 {}，例子没有写", short(y, y)));
+                        }
+                    }
+                }
+            }
+            (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
+                for (i, (x, y)) in a.iter().zip(b).enumerate() {
+                    walk(&format!("{at}/{i}"), x, y, out);
+                }
+            }
+            _ => out.push(format!(
+                "{at} 例子写的是 {}，代码发的是 {}",
+                short(want, got),
+                short(got, want)
+            )),
+        }
+    }
+    /// 长的文字只留开始不同的地方前后。
+    fn short(v: &Value, other: &Value) -> String {
+        let (Some(a), Some(b)) = (v.as_str(), other.as_str()) else {
+            return clip(&v.to_string(), 120);
+        };
+        let same = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
+        let from = if a == b { 0 } else { same.saturating_sub(20) };
+        let part: String = a.chars().skip(from).take(80).collect();
+        let more = |yes| if yes { "…" } else { "" };
+        let end = a.chars().count() > from + 80;
+        format!("{}{}{}", more(from > 0), json!(part), more(end))
+    }
+    let mut out = vec![];
+    walk("", want, got, &mut out);
+    out
 }

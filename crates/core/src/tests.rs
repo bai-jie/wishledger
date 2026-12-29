@@ -663,7 +663,7 @@ fn examples_answer_reads_by_themselves() {
     missing["requests"].as_array_mut().unwrap().pop();
     assert!(problems(missing).contains("多出的请求：state.set"));
 
-    // 列出来的照列的回答，没列的第二次也一样；列了却没有发出的仍要说
+    // 列出来的照列的回答，没列的第二次也一样；多列了读的没有关系
     let mut listed = good.clone();
     let (list, get) = ("state.list", "state.get");
     listed["requests"] = effects(&format!("{now} 9 新 seen/1 2"));
@@ -674,7 +674,14 @@ fn examples_answer_reads_by_themselves() {
     assert_eq!(problems(listed.clone()), "");
     let more = listed["requests"].as_array_mut().unwrap();
     more.push(json!({"capability": list, "args": {"prefix": "x/"}, "reply": {"ok": {"items": [], "next": null}}}));
-    assert!(problems(listed).contains("没有发出请求：state.list"));
+    assert_eq!(problems(listed), "");
+    // 参数不同的，说出差在哪里，前面一样的省掉
+    let mut wrong = good.clone();
+    wrong["requests"][0]["args"]["body"] = json!(body.replace("seen/1", "seen/2"));
+    let said = problems(wrong);
+    let want = "请求和例子里列的不同：notify：/body 例子写的是 …\"0:00+08:00 9 旧 seen/2 2\"";
+    assert!(said.contains(want), "{said}");
+    assert!(!said.contains("没有发出请求：notify"), "{said}");
     let time = json!({"unix_ms": 1768440600000_i64, "iso": now, "local": {"year": 2026, "month": 1,
         "day": 15, "hour": 9, "minute": 30, "second": 0, "weekday": 4}});
     let mut only_listed = good.clone();
