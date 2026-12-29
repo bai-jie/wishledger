@@ -21,9 +21,11 @@ use super::{BuiltinActor, Cx, Reconciled};
 use crate::{
     agent::is_system_dir,
     capability::{
-        EntryType, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, parse, to_value,
+        EntryType, FILE_CONTENT, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, parse,
+        to_value,
     },
-    manifest::expand_home,
+    core::LoadedApp,
+    manifest::{Permissions, Scope, expand_home},
     text::{is_invisible, same_name},
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
@@ -246,6 +248,28 @@ fn private_in(real: &Path, home: &Path) -> Option<&'static str> {
     }
 }
 
+/// 应用能读内容的文件夹，都是用户选的。以后别的能力也能读到内容时，要算进来。
+pub fn readable(p: &Permissions) -> &[String] {
+    match p.get(FILE_CONTENT) {
+        Some(Scope::Folders(f)) => f,
+        _ => &[],
+    }
+}
+
+/// 把 `from` 放到 `to`，会不会让能读 `readable` 的应用读到用户没有选的文件（D330）。
+/// 都是实际路径。凡是能把已有文件换个地方放的能力，都要先问它。
+pub fn brings_in(readable: &[String], from: &Path, to: &Path, home: &Path) -> bool {
+    // 有的文件系统不分大小写：像在里面就算在里面，不像在里面就算在外面
+    let loose = |p: &Path| -> Vec<String> {
+        (p.components())
+            .map(|c| same_name(&c.as_os_str().to_string_lossy()))
+            .collect()
+    };
+    let places: Vec<_> = readable.iter().map(|f| chosen_place(f, home)).collect();
+    let to = loose(to);
+    places.iter().any(|p| to.starts_with(&loose(p))) && !places.iter().any(|p| from.starts_with(p))
+}
+
 /// 看名称像私钥或密码库。
 fn is_key_file(path: &Path) -> bool {
     let name = same_name(&path.file_name().unwrap_or_default().to_string_lossy());
@@ -258,13 +282,21 @@ fn is_key_file(path: &Path) -> bool {
         .contains(&end)
 }
 
+/// 应用和用户都看得到，不能带具体的路径。
+pub const BRINGS_IN: &str = "不能把别处的文件移进自己能读的文件夹：那样就能读到用户没有选的文件；先移到别处，或让用户选包含两边的文件夹";
+
 fn data_dir_error() -> RequestError {
     error(ErrorCode::Denied, "系统自己的数据目录不能访问")
 }
 
 impl FsActor {
     /// 只看位置，不看文件在不在：不然从错误就能试出私密位置里有什么。
-    fn keep_private(&self, capability: &str, resources: &[Resource]) -> RequestResult<()> {
+    fn keep_private(
+        &self,
+        app: Option<&LoadedApp>,
+        capability: &str,
+        resources: &[Resource],
+    ) -> RequestResult<()> {
         let paths: Vec<&Path> = (resources.iter())
             .filter_map(|r| match r {
                 Resource::Path(p) => Some(Path::new(p)),
@@ -288,6 +320,12 @@ impl FsActor {
             ("fs.list", [p]) if is_key_file(p) && !p.is_dir() => Err(deny(KEY)),
             // 可以整理它们，但不能改了名再读
             ("fs.move", [from, to]) if is_key_file(from) && !is_key_file(to) => Err(deny(KEY)),
+            ("fs.move", [from, to])
+                if app
+                    .is_some_and(|a| brings_in(readable(&a.permissions), from, to, &self.home)) =>
+            {
+                Err(error(ErrorCode::Denied, BRINGS_IN))
+            }
             _ => Ok(()),
         }
     }
@@ -651,7 +689,7 @@ impl BuiltinActor for FsActor {
         if cx.session.is_some() {
             return p;
         }
-        match self.keep_private(capability, &p.resources) {
+        match self.keep_private(cx.app, capability, &p.resources) {
             Ok(()) => p,
             Err(e) => Preview::failed(p.summary, e).resources(p.resources),
         }

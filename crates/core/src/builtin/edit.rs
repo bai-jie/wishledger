@@ -49,6 +49,31 @@ fn too_much(cx: &Cx) -> RequestError {
     )
 }
 
+/// 替换后的全文。先算出有多长再生成：原文很短、出现很多次时，结果可以大到用光内存。
+fn replaced(old: &str, a: &FsEditArgs) -> RequestResult<String> {
+    let n = match old.matches(&a.old_text).count() {
+        0 => return Err(error(ErrorCode::NotFound, "文件里没有这段原文")),
+        n if n > 1 && !a.replace_all => {
+            return Err(error(
+                ErrorCode::InvalidArgs,
+                format!("这段原文出现了 {n} 次，请多带一些上下文，或设 replace_all"),
+            ));
+        }
+        n => n,
+    };
+    // 换掉的几处互不重叠，加起来不会比原文长
+    let kept = old.len() - n * a.old_text.len();
+    let size = (n.checked_mul(a.new_text.len())).and_then(|x| x.checked_add(kept));
+    if size.is_none_or(|s| s as u64 > MAX_FILE) {
+        return Err(too_long());
+    }
+    Ok(old.replace(&a.old_text, &a.new_text))
+}
+
+fn too_long() -> RequestError {
+    error(ErrorCode::LimitExceeded, "文件不能超过 1 MB")
+}
+
 fn write_data(v: &Value) -> RequestResult<WriteData> {
     serde_json::from_value(v.clone()).map_err(RequestError::failed)
 }
@@ -201,20 +226,10 @@ impl FsActor {
         } else {
             let a: FsEditArgs = parse(args)?;
             let old = old.ok_or(error(ErrorCode::NotFound, "文件不存在，或不是文本文件"))?;
-            match old.matches(&a.old_text).count() {
-                1 => old.replacen(&a.old_text, &a.new_text, 1),
-                0 => return Err(error(ErrorCode::NotFound, "文件里没有这段原文")),
-                _ if a.replace_all => old.replace(&a.old_text, &a.new_text),
-                n => {
-                    return Err(error(
-                        ErrorCode::InvalidArgs,
-                        format!("这段原文出现了 {n} 次，请多带一些上下文，或设 replace_all"),
-                    ));
-                }
-            }
+            replaced(&old, &a)?
         };
         if new.len() as u64 > MAX_FILE {
-            return Err(error(ErrorCode::LimitExceeded, "文件不能超过 1 MB"));
+            return Err(too_long());
         }
         Ok((new, before))
     }
@@ -422,4 +437,40 @@ pub(super) fn restore(fs: &FsActor, request: i64, changes: &[Change]) -> Request
         restored: r.done.len() as u32,
         skipped: r.skipped,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn edit(old: &str, from: &str, to: &str, all: bool) -> RequestResult<String> {
+        let args = serde_json::json!({
+            "path": "f", "old_text": from, "new_text": to, "replace_all": all,
+        });
+        replaced(old, &parse(&args).unwrap())
+    }
+
+    /// 真的去生成的话要 1 TB：在算长度那一步就停下，测试才跑得完。
+    #[test]
+    fn the_size_is_known_before_replacing() {
+        let old = "a".repeat(MAX_FILE as usize);
+        let e = edit(&old, "a", &old, true).unwrap_err();
+        assert_eq!(e.code, ErrorCode::LimitExceeded, "{e:?}");
+        let e = edit(&old, "", &old, true).unwrap_err();
+        assert_eq!(e.code, ErrorCode::LimitExceeded, "{e:?}");
+    }
+
+    #[test]
+    fn a_result_of_exactly_the_limit_is_fine() {
+        let old = "ab".repeat(MAX_FILE as usize / 4);
+        let new = edit(&old, "a", "ccc", true).unwrap();
+        assert_eq!(new.len() as u64, MAX_FILE);
+        assert!(edit(&old, "a", "cccc", true).is_err());
+        assert_eq!(edit("aba", "b", "", false).unwrap(), "aa");
+        assert_eq!(edit("aba", "a", "x", true).unwrap(), "xbx");
+        let e = edit("aba", "a", "x", false).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgs);
+        let e = edit("aba", "c", "x", true).unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotFound);
+    }
 }

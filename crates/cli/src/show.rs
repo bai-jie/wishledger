@@ -500,6 +500,29 @@ pub fn approval(p: &PendingApproval) -> String {
     approval_in(p, crate::terminal::width())
 }
 
+/// 是哪个应用引起的，经过哪些；它自己要做的就没有。
+fn caused_by(p: &PendingApproval) -> Option<(String, String)> {
+    let (first, rest) = p.askers.split_first()?;
+    let rest: Vec<_> = rest.iter().map(|a| esc(a)).collect();
+    let through = match rest.is_empty() {
+        true => String::new(),
+        false => format!("（经过 {}）", rest.join("、")),
+    };
+    Some((esc(first), through))
+}
+
+/// “这次运行里都允许”具体管到哪里。
+pub fn whole_run(p: &PendingApproval) -> Option<String> {
+    let what = esc(p.whole_run.as_ref()?);
+    Some(match caused_by(p) {
+        Some((by, through)) => format!(
+            "{by} {through}这次运行引起的，{} 的“{what}”都允许",
+            esc(&p.app)
+        ),
+        None => format!("这次运行里，“{what}”都允许"),
+    })
+}
+
 fn approval_in(p: &PendingApproval, width: usize) -> String {
     let left = (p.expires - p.since) / 1000;
     let mut out = format!("{:>6}  {} 请求 {}", p.id, esc(&p.app), esc(&p.capability));
@@ -541,6 +564,9 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
             let _ = write!(out, "\n        改动，{}", text(detail));
         }
     }
+    if let Some((by, through)) = caused_by(p) {
+        let _ = write!(out, "\n        由应用 {by} 引起{through}");
+    }
     if p.truncated {
         out.push_str("\n        内容太长，上面的不完整，所以不能批准，只能拒绝");
     }
@@ -562,13 +588,11 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
             permissions::of_app(&p.app)
         );
     }
-    if let Some(what) = &p.whole_run {
+    if let Some(what) = whole_run(p) {
         let _ = write!(
             out,
-            "\n        这次运行里，“{}”都允许：wishledger approve {} {} --whole-run",
-            esc(what),
-            p.id,
-            p.digest
+            "\n        {what}：wishledger approve {} {} --whole-run",
+            p.id, p.digest
         );
     }
     let approve = if p.truncated {
@@ -1424,6 +1448,23 @@ mod tests {
                 "{t}"
             );
         }
+        // 别的应用引起的：写明是谁，“都允许”也说清楚管到哪里
+        let mut p = pending("x", "/w");
+        (p.app, p.whole_run) = ("bb".into(), Some("移动文件（~/a）".into()));
+        let t = approval_in(&p, 80);
+        assert!(
+            !t.contains("引起") && t.contains("这次运行里，“移动文件（~/a）”都允许"),
+            "{t}"
+        );
+        p.askers = vec!["aa".into()];
+        let t = approval_in(&p, 80);
+        assert!(t.contains("\n        由应用 aa 引起\n"), "{t}");
+        assert!(
+            t.contains("aa 这次运行引起的，bb 的“移动文件（~/a）”都允许"),
+            "{t}"
+        );
+        p.askers.push("cc".into());
+        assert!(approval_in(&p, 80).contains("由应用 aa 引起（经过 cc）"));
         assert!(show(&"a\n".repeat(61)).contains("共 62 行"));
         let mut p = pending("x", "/w");
         p.truncated = true;

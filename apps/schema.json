@@ -9533,6 +9533,13 @@
                 "digest": {
                   "description": "标识看到的这份内容，答复时要带上",
                   "type": "string"
+                },
+                "askers": {
+                  "description": "由哪些应用一层层请求出来的：第一个是引起它的，后面是经过的。没有就是 `app` 自己要做的",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
