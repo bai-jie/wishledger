@@ -126,6 +126,8 @@ async function shot(name, { only } = {}) {
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
     await sleep(200);
     const wide = await page.evaluate(() => {
+      // 换了宽度，底栏正滑到新的地方；机器忙时等不到它停
+      for (const a of document.querySelector("#nav")?.getAnimations() ?? []) a.finish();
       const w = document.documentElement.clientWidth;
       // 自己能左右滚的一排，和收在行外面、往左滑才出来的操作，不算
       return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *, .look-choice .look-presets *, .ui-pills *, .ui-form.with .ui-chips *, .ui-swipe, .ui-swipe *") && e.getBoundingClientRect().right > w + 1)
