@@ -4,7 +4,7 @@
 body[data-icons="mono"] [class*="hue-"]:not(#light), .sketch[data-icons="mono"] .sk-icon { --hue: var(--ink); --hue-soft: var(--sunken); --hue-ink: var(--ink); }
 body[data-glow="none"] #light { display: none !important; }
 body[data-glow="own"] .ask-box::before { background: conic-gradient(var(--glow-1), var(--accent), var(--glow-2), var(--glow-3), var(--glow-1)) !important; }
-body[data-edge="glow"][data-lit] .page .app-card { box-shadow: 0 0 0 1px var(--hue), 0 0 26px -6px var(--hue); }
+body[data-edge="glow"][data-lit] .page .app-card { box-shadow: 0 0 0 1px var(--hue), 0 0 26px -6px var(--hue) !important; }
 body[data-density="compact"] .row { min-height: 44px; padding: 3px 0; }
 body[data-density="roomy"] .row { min-height: 66px; padding: 12px 0; }
 
@@ -30,7 +30,8 @@ body:has(#look-bar) #notice { bottom: 100px; }
 .look-compare figure { margin: 0; display: grid; gap: 6px; justify-items: center; align-content: start; font-size: var(--text-s); color: var(--muted); }
 .look-compare > div { display: grid; gap: 8px; align-content: start; }
 .look-notes ul { padding-left: 20px; }
-.look-presets { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.look-presets { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.look-presets .hint { display: none; }
 .look-presets li { display: grid; }
 .look-preset { display: grid; gap: 3px; justify-items: start; align-content: start; white-space: normal; text-align: left; padding: 10px 10px 12px; border-radius: var(--radius); font-weight: 400; background: var(--surface); box-shadow: var(--shadow); }
 .look-choice .look-preset { background: none; box-shadow: none; padding: 0; }
@@ -104,7 +105,6 @@ body:has(#look-bar) #notice { bottom: 100px; }
   .look-compare .sketch.big { width: min(168px, 36vw); }
   .look-compare > div { grid-column: 1 / -1; }
   .look-presets { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-  .page-look .look-presets .hint { display: none; }
   .look-preset { padding: 8px 8px 10px; }
   .look-line { grid-template-columns: 1fr; padding-block: 5px; }
   .look-saved > li { grid-template-columns: auto minmax(0, 1fr); }

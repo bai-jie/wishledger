@@ -5244,7 +5244,7 @@
           "app",
           "version"
         ],
-        "description": "回退到旧版本。权限和正在用的相同则立即生效，否则要重新确认和预演"
+        "description": "换回旧版本。权限和正在用的相同则立即生效，否则要重新确认和预演"
       },
       {
         "type": "object",
@@ -5302,111 +5302,7 @@
         "required": [
           "command"
         ],
-        "description": "首页怎么摆、外观"
-      },
-      {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "command": {
-            "type": "string",
-            "const": "set_home"
-          },
-          "change": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "pinned": {
-                "type": [
-                  "array",
-                  "null"
-                ],
-                "items": {
-                  "type": "string"
-                },
-                "default": null
-              },
-              "theme": {
-                "anyOf": [
-                  {
-                    "oneOf": [
-                      {
-                        "type": "string",
-                        "enum": [
-                          "light",
-                          "dark"
-                        ]
-                      },
-                      {
-                        "type": "string",
-                        "const": "system",
-                        "description": "跟随系统"
-                      }
-                    ]
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "effects": {
-                "anyOf": [
-                  {
-                    "oneOf": [
-                      {
-                        "type": "string",
-                        "enum": [
-                          "off",
-                          "strong"
-                        ]
-                      },
-                      {
-                        "type": "string",
-                        "const": "light",
-                        "description": "淡淡的光和玻璃"
-                      }
-                    ],
-                    "description": "光、玻璃、展开的过渡等特效多强。"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "layout": {
-                "anyOf": [
-                  {
-                    "oneOf": [
-                      {
-                        "type": "string",
-                        "const": "cards",
-                        "description": "常用的是卡片，其余是列表"
-                      },
-                      {
-                        "type": "string",
-                        "const": "icons",
-                        "description": "全部是图标"
-                      }
-                    ],
-                    "description": "首页上的应用怎么摆。"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              }
-            },
-            "description": "只改写了的几项。"
-          }
-        },
-        "required": [
-          "command",
-          "change"
-        ],
-        "description": "不写的不变。只影响界面，不记账"
+        "description": "首页上哪些应用常用"
       },
       {
         "type": "object",
@@ -5602,6 +5498,20 @@
               {
                 "type": "object",
                 "properties": {
+                  "look": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "look"
+                ],
+                "additionalProperties": false,
+                "description": "为换外观说的一句话；得到的外观还在"
+              },
+              {
+                "type": "object",
+                "properties": {
                   "many": {
                     "type": "object",
                     "properties": {
@@ -5726,6 +5636,20 @@
               {
                 "type": "object",
                 "properties": {
+                  "look": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "look"
+                ],
+                "additionalProperties": false,
+                "description": "为换外观说的一句话；得到的外观还在"
+              },
+              {
+                "type": "object",
+                "properties": {
                   "many": {
                     "type": "object",
                     "properties": {
@@ -5782,6 +5706,968 @@
           "before"
         ],
         "description": "删除某个时间（毫秒时间戳）之前的历史，连记录一起"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "look"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "wishledger 自己的外观：现在用的、存着的、现成的"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "preview_look"
+          },
+          "look": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "light",
+                      "dark"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "system",
+                    "description": "跟随系统"
+                  }
+                ],
+                "default": "system"
+              },
+              "accent": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "description": "主题色；没有就用默认的",
+                "default": null
+              },
+              "background": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "description": "底色",
+                "default": null
+              },
+              "glow": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}$"
+                },
+                "description": "背景光，最多 3 种；空的列表是不要背景光",
+                "default": null
+              },
+              "effects": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "off",
+                    "description": "实底，不动"
+                  },
+                  {
+                    "type": "string",
+                    "const": "soft",
+                    "description": "淡淡的光和半透明，只在操作时动"
+                  },
+                  {
+                    "type": "string",
+                    "const": "strong",
+                    "description": "光更亮，一直在动"
+                  }
+                ],
+                "default": "soft"
+              },
+              "edge": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "plain"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "glow",
+                    "description": "按应用的颜色发光，深色时才明显"
+                  }
+                ],
+                "description": "首页卡片的边。",
+                "default": "plain"
+              },
+              "radius": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 28,
+                "description": "卡片的圆角，0～28 像素",
+                "default": 20
+              },
+              "font_size": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 13,
+                "maximum": 22,
+                "description": "正文的字号，13～22 像素，别的字跟着变",
+                "default": 15
+              },
+              "density": {
+                "type": "string",
+                "enum": [
+                  "compact",
+                  "normal",
+                  "roomy"
+                ],
+                "default": "normal"
+              },
+              "icons": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "mono"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "color",
+                    "description": "各用各的颜色"
+                  }
+                ],
+                "description": "应用图标的颜色。",
+                "default": "color"
+              },
+              "layout": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "cards",
+                    "description": "常用的是卡片，能看到应用的摘要；其余一行一个"
+                  },
+                  {
+                    "type": "string",
+                    "const": "rows",
+                    "description": "全部一行一个"
+                  },
+                  {
+                    "type": "string",
+                    "const": "icons",
+                    "description": "全部只有图标和名称"
+                  }
+                ],
+                "description": "首页上的应用怎么排。",
+                "default": "cards"
+              },
+              "columns": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 4,
+                "description": "首页的卡片分几列，0 是按宽度自动",
+                "default": 0
+              },
+              "sections": {
+                "type": "array",
+                "items": {
+                  "description": "首页的区块。待批准、出错之类的提示不在这里：它总在最上面。",
+                  "oneOf": [
+                    {
+                      "description": "找应用、许愿的输入框",
+                      "type": "string",
+                      "const": "ask"
+                    },
+                    {
+                      "description": "常用的应用",
+                      "type": "string",
+                      "const": "pinned"
+                    },
+                    {
+                      "description": "全部应用",
+                      "type": "string",
+                      "const": "all"
+                    },
+                    {
+                      "description": "最近的动态",
+                      "type": "string",
+                      "const": "recent"
+                    }
+                  ]
+                },
+                "description": "首页有哪些区块，从上到下；“全部应用”必须有",
+                "default": [
+                  "ask",
+                  "pinned",
+                  "all"
+                ]
+              },
+              "pinned": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "固定在“常用”里的应用，按顺序；空的就按最近用过的",
+                "default": []
+              },
+              "large": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "卡片放大的应用",
+                "default": []
+              },
+              "nav": {
+                "type": "array",
+                "items": {
+                  "description": "底栏（宽的窗口里是侧栏）的一项。",
+                  "type": "string",
+                  "enum": [
+                    "apps",
+                    "wish",
+                    "timeline",
+                    "me"
+                  ]
+                },
+                "description": "底栏从左到右；四项都要有",
+                "default": [
+                  "apps",
+                  "wish",
+                  "timeline",
+                  "me"
+                ]
+              }
+            },
+            "description": "一份外观。没写的项用默认的。"
+          }
+        },
+        "required": [
+          "command",
+          "look"
+        ],
+        "description": "一份外观画出来是什么样，不合格就报错；什么也不改"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "wish_look"
+          },
+          "text": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string",
+            "description": "看到的是发给谁"
+          },
+          "from": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "light",
+                      "dark"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "system",
+                    "description": "跟随系统"
+                  }
+                ],
+                "default": "system"
+              },
+              "accent": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "description": "主题色；没有就用默认的",
+                "default": null
+              },
+              "background": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "description": "底色",
+                "default": null
+              },
+              "glow": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}$"
+                },
+                "description": "背景光，最多 3 种；空的列表是不要背景光",
+                "default": null
+              },
+              "effects": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "off",
+                    "description": "实底，不动"
+                  },
+                  {
+                    "type": "string",
+                    "const": "soft",
+                    "description": "淡淡的光和半透明，只在操作时动"
+                  },
+                  {
+                    "type": "string",
+                    "const": "strong",
+                    "description": "光更亮，一直在动"
+                  }
+                ],
+                "default": "soft"
+              },
+              "edge": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "plain"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "glow",
+                    "description": "按应用的颜色发光，深色时才明显"
+                  }
+                ],
+                "description": "首页卡片的边。",
+                "default": "plain"
+              },
+              "radius": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 28,
+                "description": "卡片的圆角，0～28 像素",
+                "default": 20
+              },
+              "font_size": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 13,
+                "maximum": 22,
+                "description": "正文的字号，13～22 像素，别的字跟着变",
+                "default": 15
+              },
+              "density": {
+                "type": "string",
+                "enum": [
+                  "compact",
+                  "normal",
+                  "roomy"
+                ],
+                "default": "normal"
+              },
+              "icons": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "mono"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "color",
+                    "description": "各用各的颜色"
+                  }
+                ],
+                "description": "应用图标的颜色。",
+                "default": "color"
+              },
+              "layout": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "cards",
+                    "description": "常用的是卡片，能看到应用的摘要；其余一行一个"
+                  },
+                  {
+                    "type": "string",
+                    "const": "rows",
+                    "description": "全部一行一个"
+                  },
+                  {
+                    "type": "string",
+                    "const": "icons",
+                    "description": "全部只有图标和名称"
+                  }
+                ],
+                "description": "首页上的应用怎么排。",
+                "default": "cards"
+              },
+              "columns": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 4,
+                "description": "首页的卡片分几列，0 是按宽度自动",
+                "default": 0
+              },
+              "sections": {
+                "type": "array",
+                "items": {
+                  "description": "首页的区块。待批准、出错之类的提示不在这里：它总在最上面。",
+                  "oneOf": [
+                    {
+                      "description": "找应用、许愿的输入框",
+                      "type": "string",
+                      "const": "ask"
+                    },
+                    {
+                      "description": "常用的应用",
+                      "type": "string",
+                      "const": "pinned"
+                    },
+                    {
+                      "description": "全部应用",
+                      "type": "string",
+                      "const": "all"
+                    },
+                    {
+                      "description": "最近的动态",
+                      "type": "string",
+                      "const": "recent"
+                    }
+                  ]
+                },
+                "description": "首页有哪些区块，从上到下；“全部应用”必须有",
+                "default": [
+                  "ask",
+                  "pinned",
+                  "all"
+                ]
+              },
+              "pinned": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "固定在“常用”里的应用，按顺序；空的就按最近用过的",
+                "default": []
+              },
+              "large": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "卡片放大的应用",
+                "default": []
+              },
+              "nav": {
+                "type": "array",
+                "items": {
+                  "description": "底栏（宽的窗口里是侧栏）的一项。",
+                  "type": "string",
+                  "enum": [
+                    "apps",
+                    "wish",
+                    "timeline",
+                    "me"
+                  ]
+                },
+                "description": "底栏从左到右；四项都要有",
+                "default": [
+                  "apps",
+                  "wish",
+                  "timeline",
+                  "me"
+                ]
+              }
+            },
+            "description": "在哪份的基础上改；不写是现在用的",
+            "default": null
+          }
+        },
+        "required": [
+          "command",
+          "text",
+          "to"
+        ],
+        "description": "用一句话换外观：问一次模型，等到有结果，会花一点钱。得到的先给用户预览，不换上"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "cancel_look_wish"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "不再等 `WishLook` 的回答"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "use_look"
+          },
+          "look": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "light",
+                      "dark"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "system",
+                    "description": "跟随系统"
+                  }
+                ],
+                "default": "system"
+              },
+              "accent": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "description": "主题色；没有就用默认的",
+                "default": null
+              },
+              "background": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "description": "底色",
+                "default": null
+              },
+              "glow": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}$"
+                },
+                "description": "背景光，最多 3 种；空的列表是不要背景光",
+                "default": null
+              },
+              "effects": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "off",
+                    "description": "实底，不动"
+                  },
+                  {
+                    "type": "string",
+                    "const": "soft",
+                    "description": "淡淡的光和半透明，只在操作时动"
+                  },
+                  {
+                    "type": "string",
+                    "const": "strong",
+                    "description": "光更亮，一直在动"
+                  }
+                ],
+                "default": "soft"
+              },
+              "edge": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "plain"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "glow",
+                    "description": "按应用的颜色发光，深色时才明显"
+                  }
+                ],
+                "description": "首页卡片的边。",
+                "default": "plain"
+              },
+              "radius": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 28,
+                "description": "卡片的圆角，0～28 像素",
+                "default": 20
+              },
+              "font_size": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 13,
+                "maximum": 22,
+                "description": "正文的字号，13～22 像素，别的字跟着变",
+                "default": 15
+              },
+              "density": {
+                "type": "string",
+                "enum": [
+                  "compact",
+                  "normal",
+                  "roomy"
+                ],
+                "default": "normal"
+              },
+              "icons": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "mono"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "color",
+                    "description": "各用各的颜色"
+                  }
+                ],
+                "description": "应用图标的颜色。",
+                "default": "color"
+              },
+              "layout": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "cards",
+                    "description": "常用的是卡片，能看到应用的摘要；其余一行一个"
+                  },
+                  {
+                    "type": "string",
+                    "const": "rows",
+                    "description": "全部一行一个"
+                  },
+                  {
+                    "type": "string",
+                    "const": "icons",
+                    "description": "全部只有图标和名称"
+                  }
+                ],
+                "description": "首页上的应用怎么排。",
+                "default": "cards"
+              },
+              "columns": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 4,
+                "description": "首页的卡片分几列，0 是按宽度自动",
+                "default": 0
+              },
+              "sections": {
+                "type": "array",
+                "items": {
+                  "description": "首页的区块。待批准、出错之类的提示不在这里：它总在最上面。",
+                  "oneOf": [
+                    {
+                      "description": "找应用、许愿的输入框",
+                      "type": "string",
+                      "const": "ask"
+                    },
+                    {
+                      "description": "常用的应用",
+                      "type": "string",
+                      "const": "pinned"
+                    },
+                    {
+                      "description": "全部应用",
+                      "type": "string",
+                      "const": "all"
+                    },
+                    {
+                      "description": "最近的动态",
+                      "type": "string",
+                      "const": "recent"
+                    }
+                  ]
+                },
+                "description": "首页有哪些区块，从上到下；“全部应用”必须有",
+                "default": [
+                  "ask",
+                  "pinned",
+                  "all"
+                ]
+              },
+              "pinned": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "固定在“常用”里的应用，按顺序；空的就按最近用过的",
+                "default": []
+              },
+              "large": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "卡片放大的应用",
+                "default": []
+              },
+              "nav": {
+                "type": "array",
+                "items": {
+                  "description": "底栏（宽的窗口里是侧栏）的一项。",
+                  "type": "string",
+                  "enum": [
+                    "apps",
+                    "wish",
+                    "timeline",
+                    "me"
+                  ]
+                },
+                "description": "底栏从左到右；四项都要有",
+                "default": [
+                  "apps",
+                  "wish",
+                  "timeline",
+                  "me"
+                ]
+              }
+            },
+            "description": "一份外观。没写的项用默认的。"
+          },
+          "saved": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "是保存的哪一份；改过就不写",
+            "default": null
+          }
+        },
+        "required": [
+          "command",
+          "look"
+        ],
+        "description": "换上一份外观，开始试用：一分钟内没有 `KeepLook` 就自动换回上一次保留的"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "keep_look"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "id"
+        ],
+        "description": "保留正在试用的"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "back_look"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "id"
+        ],
+        "description": "不要正在试用的，换回去"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "reset_look"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "恢复默认的外观，立即生效，不用试用；第一次打开时跳过选择也用它"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "pin_apps"
+          },
+          "pinned": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "command",
+          "pinned"
+        ],
+        "description": "固定哪些应用，按顺序，立即生效；以前存着的外观也跟着改"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_app_look"
+          },
+          "app": {
+            "type": "string"
+          },
+          "look": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "accent": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              "glow": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}$"
+                }
+              },
+              "effects": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "const": "off",
+                        "description": "实底，不动"
+                      },
+                      {
+                        "type": "string",
+                        "const": "soft",
+                        "description": "淡淡的光和半透明，只在操作时动"
+                      },
+                      {
+                        "type": "string",
+                        "const": "strong",
+                        "description": "光更亮，一直在动"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "radius": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "font_size": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "density": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "compact",
+                  "normal",
+                  "roomy",
+                  null
+                ]
+              }
+            },
+            "description": "用户给一个应用单独调的；没写的跟随整体。属于用户，不属于应用：更新后还在，卸载时一起删。"
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "look"
+        ],
+        "description": "给一个应用的界面单独调，立即生效；没写的项跟随整体，都不写就是恢复跟随"
       },
       {
         "type": "object",
@@ -7610,6 +8496,13 @@
                     "format": "uint",
                     "minimum": 0
                   },
+                  "looks": {
+                    "description": "几次为换外观说的话",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0,
+                    "default": 0
+                  },
                   "records": {
                     "description": "动了多少条记录",
                     "type": "integer",
@@ -7747,6 +8640,13 @@
                     "type": "integer",
                     "format": "uint",
                     "minimum": 0
+                  },
+                  "looks": {
+                    "description": "几次为换外观说的话",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0,
+                    "default": 0
                   },
                   "records": {
                     "description": "动了多少条记录",
@@ -19759,6 +20659,11 @@
                       "const": "explain"
                     },
                     {
+                      "description": "改外观的一步：发给模型、它的回答、试用到时间自动换回去",
+                      "type": "string",
+                      "const": "look"
+                    },
+                    {
                       "description": "用户删除了一些记录里的内容，记录还在",
                       "type": "string",
                       "const": "contents_deleted"
@@ -19855,75 +20760,16 @@
           "data": {
             "type": "object",
             "properties": {
-              "pinned": {
-                "description": "用户固定的应用，按用户排的顺序",
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
               "used": {
                 "description": "打开过的应用，常用和最近用的在前",
                 "type": "array",
                 "items": {
                   "type": "string"
                 }
-              },
-              "theme": {
-                "oneOf": [
-                  {
-                    "type": "string",
-                    "enum": [
-                      "light",
-                      "dark"
-                    ]
-                  },
-                  {
-                    "description": "跟随系统",
-                    "type": "string",
-                    "const": "system"
-                  }
-                ]
-              },
-              "effects": {
-                "description": "光、玻璃、展开的过渡等特效多强。",
-                "oneOf": [
-                  {
-                    "type": "string",
-                    "enum": [
-                      "off",
-                      "strong"
-                    ]
-                  },
-                  {
-                    "description": "淡淡的光和玻璃",
-                    "type": "string",
-                    "const": "light"
-                  }
-                ]
-              },
-              "layout": {
-                "description": "首页上的应用怎么摆。",
-                "oneOf": [
-                  {
-                    "description": "常用的是卡片，其余是列表",
-                    "type": "string",
-                    "const": "cards"
-                  },
-                  {
-                    "description": "全部是图标",
-                    "type": "string",
-                    "const": "icons"
-                  }
-                ]
               }
             },
             "required": [
-              "pinned",
-              "used",
-              "theme",
-              "effects",
-              "layout"
+              "used"
             ]
           }
         },
@@ -20145,6 +20991,13 @@
                 "format": "uint",
                 "minimum": 0
               },
+              "looks": {
+                "description": "几次为换外观说的话",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0,
+                "default": 0
+              },
               "records": {
                 "description": "动了多少条记录",
                 "type": "integer",
@@ -20254,6 +21107,13 @@
                 "format": "uint",
                 "minimum": 0
               },
+              "looks": {
+                "description": "几次为换外观说的话",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0,
+                "default": 0
+              },
               "records": {
                 "description": "动了多少条记录",
                 "type": "integer",
@@ -20348,6 +21208,4001 @@
             },
             "required": [
               "records"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "look"
+          },
+          "data": {
+            "description": "“外观”页要的全部。",
+            "type": "object",
+            "properties": {
+              "now": {
+                "description": "现在用的外观；每个页面都要用，所以很小。",
+                "type": "object",
+                "properties": {
+                  "look": {
+                    "description": "一份外观。没写的项用默认的。",
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "light",
+                              "dark"
+                            ]
+                          },
+                          {
+                            "description": "跟随系统",
+                            "type": "string",
+                            "const": "system"
+                          }
+                        ],
+                        "default": "system"
+                      },
+                      "accent": {
+                        "description": "主题色；没有就用默认的",
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "pattern": "^#[0-9a-fA-F]{6}$",
+                        "default": null
+                      },
+                      "background": {
+                        "description": "底色",
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "pattern": "^#[0-9a-fA-F]{6}$",
+                        "default": null
+                      },
+                      "glow": {
+                        "description": "背景光，最多 3 种；空的列表是不要背景光",
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        },
+                        "default": null
+                      },
+                      "effects": {
+                        "oneOf": [
+                          {
+                            "description": "实底，不动",
+                            "type": "string",
+                            "const": "off"
+                          },
+                          {
+                            "description": "淡淡的光和半透明，只在操作时动",
+                            "type": "string",
+                            "const": "soft"
+                          },
+                          {
+                            "description": "光更亮，一直在动",
+                            "type": "string",
+                            "const": "strong"
+                          }
+                        ],
+                        "default": "soft"
+                      },
+                      "edge": {
+                        "description": "首页卡片的边。",
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "plain"
+                            ]
+                          },
+                          {
+                            "description": "按应用的颜色发光，深色时才明显",
+                            "type": "string",
+                            "const": "glow"
+                          }
+                        ],
+                        "default": "plain"
+                      },
+                      "radius": {
+                        "description": "卡片的圆角，0～28 像素",
+                        "type": "integer",
+                        "format": "uint8",
+                        "minimum": 0,
+                        "maximum": 28,
+                        "default": 20
+                      },
+                      "font_size": {
+                        "description": "正文的字号，13～22 像素，别的字跟着变",
+                        "type": "integer",
+                        "format": "uint8",
+                        "minimum": 13,
+                        "maximum": 22,
+                        "default": 15
+                      },
+                      "density": {
+                        "type": "string",
+                        "enum": [
+                          "compact",
+                          "normal",
+                          "roomy"
+                        ],
+                        "default": "normal"
+                      },
+                      "icons": {
+                        "description": "应用图标的颜色。",
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "mono"
+                            ]
+                          },
+                          {
+                            "description": "各用各的颜色",
+                            "type": "string",
+                            "const": "color"
+                          }
+                        ],
+                        "default": "color"
+                      },
+                      "layout": {
+                        "description": "首页上的应用怎么排。",
+                        "oneOf": [
+                          {
+                            "description": "常用的是卡片，能看到应用的摘要；其余一行一个",
+                            "type": "string",
+                            "const": "cards"
+                          },
+                          {
+                            "description": "全部一行一个",
+                            "type": "string",
+                            "const": "rows"
+                          },
+                          {
+                            "description": "全部只有图标和名称",
+                            "type": "string",
+                            "const": "icons"
+                          }
+                        ],
+                        "default": "cards"
+                      },
+                      "columns": {
+                        "description": "首页的卡片分几列，0 是按宽度自动",
+                        "type": "integer",
+                        "format": "uint8",
+                        "minimum": 0,
+                        "maximum": 4,
+                        "default": 0
+                      },
+                      "sections": {
+                        "description": "首页有哪些区块，从上到下；“全部应用”必须有",
+                        "type": "array",
+                        "items": {
+                          "description": "首页的区块。待批准、出错之类的提示不在这里：它总在最上面。",
+                          "oneOf": [
+                            {
+                              "description": "找应用、许愿的输入框",
+                              "type": "string",
+                              "const": "ask"
+                            },
+                            {
+                              "description": "常用的应用",
+                              "type": "string",
+                              "const": "pinned"
+                            },
+                            {
+                              "description": "全部应用",
+                              "type": "string",
+                              "const": "all"
+                            },
+                            {
+                              "description": "最近的动态",
+                              "type": "string",
+                              "const": "recent"
+                            }
+                          ]
+                        },
+                        "default": [
+                          "ask",
+                          "pinned",
+                          "all"
+                        ]
+                      },
+                      "pinned": {
+                        "description": "固定在“常用”里的应用，按顺序；空的就按最近用过的",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "default": []
+                      },
+                      "large": {
+                        "description": "卡片放大的应用",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "default": []
+                      },
+                      "nav": {
+                        "description": "底栏从左到右；四项都要有",
+                        "type": "array",
+                        "items": {
+                          "description": "底栏（宽的窗口里是侧栏）的一项。",
+                          "type": "string",
+                          "enum": [
+                            "apps",
+                            "wish",
+                            "timeline",
+                            "me"
+                          ]
+                        },
+                        "default": [
+                          "apps",
+                          "wish",
+                          "timeline",
+                          "me"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "paint": {
+                    "description": "实际用的颜色，和为了看得清调了什么。",
+                    "type": "object",
+                    "properties": {
+                      "light": {
+                        "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                        "type": "object",
+                        "properties": {
+                          "ground": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "bg": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "surface": {
+                                "description": "卡片",
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "sunken": {
+                                "description": "凹下去的底，如代码",
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "line": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "line_strong": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "ink": {
+                                "description": "正文和次要的字，带一点底色的色调",
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "muted": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              }
+                            },
+                            "required": [
+                              "bg",
+                              "surface",
+                              "sunken",
+                              "line",
+                              "line_strong",
+                              "ink",
+                              "muted"
+                            ]
+                          },
+                          "accent": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "accent": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "ink": {
+                                "description": "主题色上面的字",
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "soft": {
+                                "description": "选中时的浅底",
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              }
+                            },
+                            "required": [
+                              "accent",
+                              "ink",
+                              "soft"
+                            ]
+                          },
+                          "glow": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            }
+                          }
+                        }
+                      },
+                      "dark": {
+                        "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                        "type": "object",
+                        "properties": {
+                          "ground": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "bg": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "surface": {
+                                "description": "卡片",
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "sunken": {
+                                "description": "凹下去的底，如代码",
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "line": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "line_strong": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "ink": {
+                                "description": "正文和次要的字，带一点底色的色调",
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "muted": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              }
+                            },
+                            "required": [
+                              "bg",
+                              "surface",
+                              "sunken",
+                              "line",
+                              "line_strong",
+                              "ink",
+                              "muted"
+                            ]
+                          },
+                          "accent": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "accent": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "ink": {
+                                "description": "主题色上面的字",
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "soft": {
+                                "description": "选中时的浅底",
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              }
+                            },
+                            "required": [
+                              "accent",
+                              "ink",
+                              "soft"
+                            ]
+                          },
+                          "glow": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            }
+                          }
+                        }
+                      },
+                      "adjusted": {
+                        "description": "调过的，写给用户看",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "light",
+                      "dark",
+                      "adjusted"
+                    ]
+                  },
+                  "trying": {
+                    "description": "正在试用。",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "integer",
+                        "format": "int64"
+                      },
+                      "left_ms": {
+                        "description": "再过多少毫秒自动换回去",
+                        "type": "integer",
+                        "format": "int64"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "left_ms"
+                    ]
+                  },
+                  "apps": {
+                    "description": "单独调过的应用",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "一个应用的界面用的外观：整体的，加上单独调的。",
+                      "type": "object",
+                      "properties": {
+                        "own": {
+                          "description": "用户给一个应用单独调的；没写的跟随整体。属于用户，不属于应用：更新后还在，卸载时一起删。",
+                          "type": "object",
+                          "properties": {
+                            "accent": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "glow": {
+                              "type": [
+                                "array",
+                                "null"
+                              ],
+                              "items": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              }
+                            },
+                            "effects": {
+                              "anyOf": [
+                                {
+                                  "oneOf": [
+                                    {
+                                      "description": "实底，不动",
+                                      "type": "string",
+                                      "const": "off"
+                                    },
+                                    {
+                                      "description": "淡淡的光和半透明，只在操作时动",
+                                      "type": "string",
+                                      "const": "soft"
+                                    },
+                                    {
+                                      "description": "光更亮，一直在动",
+                                      "type": "string",
+                                      "const": "strong"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "radius": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "format": "uint8",
+                              "minimum": 0,
+                              "maximum": 255
+                            },
+                            "font_size": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "format": "uint8",
+                              "minimum": 0,
+                              "maximum": 255
+                            },
+                            "density": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "enum": [
+                                "compact",
+                                "normal",
+                                "roomy",
+                                null
+                              ]
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "look": {
+                          "description": "一份外观。没写的项用默认的。",
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "oneOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "light",
+                                    "dark"
+                                  ]
+                                },
+                                {
+                                  "description": "跟随系统",
+                                  "type": "string",
+                                  "const": "system"
+                                }
+                              ],
+                              "default": "system"
+                            },
+                            "accent": {
+                              "description": "主题色；没有就用默认的",
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "pattern": "^#[0-9a-fA-F]{6}$",
+                              "default": null
+                            },
+                            "background": {
+                              "description": "底色",
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "pattern": "^#[0-9a-fA-F]{6}$",
+                              "default": null
+                            },
+                            "glow": {
+                              "description": "背景光，最多 3 种；空的列表是不要背景光",
+                              "type": [
+                                "array",
+                                "null"
+                              ],
+                              "items": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "default": null
+                            },
+                            "effects": {
+                              "oneOf": [
+                                {
+                                  "description": "实底，不动",
+                                  "type": "string",
+                                  "const": "off"
+                                },
+                                {
+                                  "description": "淡淡的光和半透明，只在操作时动",
+                                  "type": "string",
+                                  "const": "soft"
+                                },
+                                {
+                                  "description": "光更亮，一直在动",
+                                  "type": "string",
+                                  "const": "strong"
+                                }
+                              ],
+                              "default": "soft"
+                            },
+                            "edge": {
+                              "description": "首页卡片的边。",
+                              "oneOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "plain"
+                                  ]
+                                },
+                                {
+                                  "description": "按应用的颜色发光，深色时才明显",
+                                  "type": "string",
+                                  "const": "glow"
+                                }
+                              ],
+                              "default": "plain"
+                            },
+                            "radius": {
+                              "description": "卡片的圆角，0～28 像素",
+                              "type": "integer",
+                              "format": "uint8",
+                              "minimum": 0,
+                              "maximum": 28,
+                              "default": 20
+                            },
+                            "font_size": {
+                              "description": "正文的字号，13～22 像素，别的字跟着变",
+                              "type": "integer",
+                              "format": "uint8",
+                              "minimum": 13,
+                              "maximum": 22,
+                              "default": 15
+                            },
+                            "density": {
+                              "type": "string",
+                              "enum": [
+                                "compact",
+                                "normal",
+                                "roomy"
+                              ],
+                              "default": "normal"
+                            },
+                            "icons": {
+                              "description": "应用图标的颜色。",
+                              "oneOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "mono"
+                                  ]
+                                },
+                                {
+                                  "description": "各用各的颜色",
+                                  "type": "string",
+                                  "const": "color"
+                                }
+                              ],
+                              "default": "color"
+                            },
+                            "layout": {
+                              "description": "首页上的应用怎么排。",
+                              "oneOf": [
+                                {
+                                  "description": "常用的是卡片，能看到应用的摘要；其余一行一个",
+                                  "type": "string",
+                                  "const": "cards"
+                                },
+                                {
+                                  "description": "全部一行一个",
+                                  "type": "string",
+                                  "const": "rows"
+                                },
+                                {
+                                  "description": "全部只有图标和名称",
+                                  "type": "string",
+                                  "const": "icons"
+                                }
+                              ],
+                              "default": "cards"
+                            },
+                            "columns": {
+                              "description": "首页的卡片分几列，0 是按宽度自动",
+                              "type": "integer",
+                              "format": "uint8",
+                              "minimum": 0,
+                              "maximum": 4,
+                              "default": 0
+                            },
+                            "sections": {
+                              "description": "首页有哪些区块，从上到下；“全部应用”必须有",
+                              "type": "array",
+                              "items": {
+                                "description": "首页的区块。待批准、出错之类的提示不在这里：它总在最上面。",
+                                "oneOf": [
+                                  {
+                                    "description": "找应用、许愿的输入框",
+                                    "type": "string",
+                                    "const": "ask"
+                                  },
+                                  {
+                                    "description": "常用的应用",
+                                    "type": "string",
+                                    "const": "pinned"
+                                  },
+                                  {
+                                    "description": "全部应用",
+                                    "type": "string",
+                                    "const": "all"
+                                  },
+                                  {
+                                    "description": "最近的动态",
+                                    "type": "string",
+                                    "const": "recent"
+                                  }
+                                ]
+                              },
+                              "default": [
+                                "ask",
+                                "pinned",
+                                "all"
+                              ]
+                            },
+                            "pinned": {
+                              "description": "固定在“常用”里的应用，按顺序；空的就按最近用过的",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              },
+                              "default": []
+                            },
+                            "large": {
+                              "description": "卡片放大的应用",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              },
+                              "default": []
+                            },
+                            "nav": {
+                              "description": "底栏从左到右；四项都要有",
+                              "type": "array",
+                              "items": {
+                                "description": "底栏（宽的窗口里是侧栏）的一项。",
+                                "type": "string",
+                                "enum": [
+                                  "apps",
+                                  "wish",
+                                  "timeline",
+                                  "me"
+                                ]
+                              },
+                              "default": [
+                                "apps",
+                                "wish",
+                                "timeline",
+                                "me"
+                              ]
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "paint": {
+                          "description": "实际用的颜色，和为了看得清调了什么。",
+                          "type": "object",
+                          "properties": {
+                            "light": {
+                              "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                              "type": "object",
+                              "properties": {
+                                "ground": {
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "bg": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "surface": {
+                                      "description": "卡片",
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "sunken": {
+                                      "description": "凹下去的底，如代码",
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "line": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "line_strong": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "ink": {
+                                      "description": "正文和次要的字，带一点底色的色调",
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "muted": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "bg",
+                                    "surface",
+                                    "sunken",
+                                    "line",
+                                    "line_strong",
+                                    "ink",
+                                    "muted"
+                                  ]
+                                },
+                                "accent": {
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "accent": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "ink": {
+                                      "description": "主题色上面的字",
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "soft": {
+                                      "description": "选中时的浅底",
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "accent",
+                                    "ink",
+                                    "soft"
+                                  ]
+                                },
+                                "glow": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-fA-F]{6}$"
+                                  }
+                                }
+                              }
+                            },
+                            "dark": {
+                              "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                              "type": "object",
+                              "properties": {
+                                "ground": {
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "bg": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "surface": {
+                                      "description": "卡片",
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "sunken": {
+                                      "description": "凹下去的底，如代码",
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "line": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "line_strong": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "ink": {
+                                      "description": "正文和次要的字，带一点底色的色调",
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "muted": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "bg",
+                                    "surface",
+                                    "sunken",
+                                    "line",
+                                    "line_strong",
+                                    "ink",
+                                    "muted"
+                                  ]
+                                },
+                                "accent": {
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "accent": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "ink": {
+                                      "description": "主题色上面的字",
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "soft": {
+                                      "description": "选中时的浅底",
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "accent",
+                                    "ink",
+                                    "soft"
+                                  ]
+                                },
+                                "glow": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-fA-F]{6}$"
+                                  }
+                                }
+                              }
+                            },
+                            "adjusted": {
+                              "description": "调过的，写给用户看",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "light",
+                            "dark",
+                            "adjusted"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "own",
+                        "look",
+                        "paint"
+                      ]
+                    }
+                  },
+                  "choose": {
+                    "description": "还没有选过，也没有跳过",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "look",
+                  "paint",
+                  "apps",
+                  "choose"
+                ]
+              },
+              "is_default": {
+                "type": "boolean"
+              },
+              "saved": {
+                "description": "最近用过的在前",
+                "type": "array",
+                "items": {
+                  "description": "保存的外观，给用户看的。",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "time": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "used": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    },
+                    "from": {
+                      "description": "一份外观是怎么来的。",
+                      "oneOf": [
+                        {
+                          "description": "用户自己调的",
+                          "type": "string",
+                          "const": "own"
+                        },
+                        {
+                          "description": "现成的，它的名称",
+                          "type": "object",
+                          "properties": {
+                            "preset": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "preset"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "description": "许愿得到的",
+                          "type": "string",
+                          "const": "wish"
+                        }
+                      ]
+                    },
+                    "text": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "said": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "changes": {
+                      "description": "当时改了什么，由系统比较得出",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "look": {
+                      "description": "一份外观。没写的项用默认的。",
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "light",
+                                "dark"
+                              ]
+                            },
+                            {
+                              "description": "跟随系统",
+                              "type": "string",
+                              "const": "system"
+                            }
+                          ],
+                          "default": "system"
+                        },
+                        "accent": {
+                          "description": "主题色；没有就用默认的",
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "pattern": "^#[0-9a-fA-F]{6}$",
+                          "default": null
+                        },
+                        "background": {
+                          "description": "底色",
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "pattern": "^#[0-9a-fA-F]{6}$",
+                          "default": null
+                        },
+                        "glow": {
+                          "description": "背景光，最多 3 种；空的列表是不要背景光",
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "default": null
+                        },
+                        "effects": {
+                          "oneOf": [
+                            {
+                              "description": "实底，不动",
+                              "type": "string",
+                              "const": "off"
+                            },
+                            {
+                              "description": "淡淡的光和半透明，只在操作时动",
+                              "type": "string",
+                              "const": "soft"
+                            },
+                            {
+                              "description": "光更亮，一直在动",
+                              "type": "string",
+                              "const": "strong"
+                            }
+                          ],
+                          "default": "soft"
+                        },
+                        "edge": {
+                          "description": "首页卡片的边。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "plain"
+                              ]
+                            },
+                            {
+                              "description": "按应用的颜色发光，深色时才明显",
+                              "type": "string",
+                              "const": "glow"
+                            }
+                          ],
+                          "default": "plain"
+                        },
+                        "radius": {
+                          "description": "卡片的圆角，0～28 像素",
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 28,
+                          "default": 20
+                        },
+                        "font_size": {
+                          "description": "正文的字号，13～22 像素，别的字跟着变",
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 13,
+                          "maximum": 22,
+                          "default": 15
+                        },
+                        "density": {
+                          "type": "string",
+                          "enum": [
+                            "compact",
+                            "normal",
+                            "roomy"
+                          ],
+                          "default": "normal"
+                        },
+                        "icons": {
+                          "description": "应用图标的颜色。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "mono"
+                              ]
+                            },
+                            {
+                              "description": "各用各的颜色",
+                              "type": "string",
+                              "const": "color"
+                            }
+                          ],
+                          "default": "color"
+                        },
+                        "layout": {
+                          "description": "首页上的应用怎么排。",
+                          "oneOf": [
+                            {
+                              "description": "常用的是卡片，能看到应用的摘要；其余一行一个",
+                              "type": "string",
+                              "const": "cards"
+                            },
+                            {
+                              "description": "全部一行一个",
+                              "type": "string",
+                              "const": "rows"
+                            },
+                            {
+                              "description": "全部只有图标和名称",
+                              "type": "string",
+                              "const": "icons"
+                            }
+                          ],
+                          "default": "cards"
+                        },
+                        "columns": {
+                          "description": "首页的卡片分几列，0 是按宽度自动",
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 4,
+                          "default": 0
+                        },
+                        "sections": {
+                          "description": "首页有哪些区块，从上到下；“全部应用”必须有",
+                          "type": "array",
+                          "items": {
+                            "description": "首页的区块。待批准、出错之类的提示不在这里：它总在最上面。",
+                            "oneOf": [
+                              {
+                                "description": "找应用、许愿的输入框",
+                                "type": "string",
+                                "const": "ask"
+                              },
+                              {
+                                "description": "常用的应用",
+                                "type": "string",
+                                "const": "pinned"
+                              },
+                              {
+                                "description": "全部应用",
+                                "type": "string",
+                                "const": "all"
+                              },
+                              {
+                                "description": "最近的动态",
+                                "type": "string",
+                                "const": "recent"
+                              }
+                            ]
+                          },
+                          "default": [
+                            "ask",
+                            "pinned",
+                            "all"
+                          ]
+                        },
+                        "pinned": {
+                          "description": "固定在“常用”里的应用，按顺序；空的就按最近用过的",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "default": []
+                        },
+                        "large": {
+                          "description": "卡片放大的应用",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "default": []
+                        },
+                        "nav": {
+                          "description": "底栏从左到右；四项都要有",
+                          "type": "array",
+                          "items": {
+                            "description": "底栏（宽的窗口里是侧栏）的一项。",
+                            "type": "string",
+                            "enum": [
+                              "apps",
+                              "wish",
+                              "timeline",
+                              "me"
+                            ]
+                          },
+                          "default": [
+                            "apps",
+                            "wish",
+                            "timeline",
+                            "me"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "paint": {
+                      "description": "实际用的颜色，和为了看得清调了什么。",
+                      "type": "object",
+                      "properties": {
+                        "light": {
+                          "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                          "type": "object",
+                          "properties": {
+                            "ground": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "bg": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "surface": {
+                                  "description": "卡片",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "sunken": {
+                                  "description": "凹下去的底，如代码",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "line": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "line_strong": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "ink": {
+                                  "description": "正文和次要的字，带一点底色的色调",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "muted": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                }
+                              },
+                              "required": [
+                                "bg",
+                                "surface",
+                                "sunken",
+                                "line",
+                                "line_strong",
+                                "ink",
+                                "muted"
+                              ]
+                            },
+                            "accent": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "accent": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "ink": {
+                                  "description": "主题色上面的字",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "soft": {
+                                  "description": "选中时的浅底",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                }
+                              },
+                              "required": [
+                                "accent",
+                                "ink",
+                                "soft"
+                              ]
+                            },
+                            "glow": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              }
+                            }
+                          }
+                        },
+                        "dark": {
+                          "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                          "type": "object",
+                          "properties": {
+                            "ground": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "bg": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "surface": {
+                                  "description": "卡片",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "sunken": {
+                                  "description": "凹下去的底，如代码",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "line": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "line_strong": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "ink": {
+                                  "description": "正文和次要的字，带一点底色的色调",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "muted": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                }
+                              },
+                              "required": [
+                                "bg",
+                                "surface",
+                                "sunken",
+                                "line",
+                                "line_strong",
+                                "ink",
+                                "muted"
+                              ]
+                            },
+                            "accent": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "accent": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "ink": {
+                                  "description": "主题色上面的字",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "soft": {
+                                  "description": "选中时的浅底",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                }
+                              },
+                              "required": [
+                                "accent",
+                                "ink",
+                                "soft"
+                              ]
+                            },
+                            "glow": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              }
+                            }
+                          }
+                        },
+                        "adjusted": {
+                          "description": "调过的，写给用户看",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "light",
+                        "dark",
+                        "adjusted"
+                      ]
+                    },
+                    "current": {
+                      "description": "现在用的就是它",
+                      "type": "boolean"
+                    },
+                    "erased": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "time",
+                    "from",
+                    "changes",
+                    "look",
+                    "paint",
+                    "current",
+                    "erased"
+                  ]
+                }
+              },
+              "presets": {
+                "type": "array",
+                "items": {
+                  "description": "一套现成的，已经放到现在的外观上。",
+                  "type": "object",
+                  "properties": {
+                    "title": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "look": {
+                      "description": "一份外观。没写的项用默认的。",
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "light",
+                                "dark"
+                              ]
+                            },
+                            {
+                              "description": "跟随系统",
+                              "type": "string",
+                              "const": "system"
+                            }
+                          ],
+                          "default": "system"
+                        },
+                        "accent": {
+                          "description": "主题色；没有就用默认的",
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "pattern": "^#[0-9a-fA-F]{6}$",
+                          "default": null
+                        },
+                        "background": {
+                          "description": "底色",
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "pattern": "^#[0-9a-fA-F]{6}$",
+                          "default": null
+                        },
+                        "glow": {
+                          "description": "背景光，最多 3 种；空的列表是不要背景光",
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "default": null
+                        },
+                        "effects": {
+                          "oneOf": [
+                            {
+                              "description": "实底，不动",
+                              "type": "string",
+                              "const": "off"
+                            },
+                            {
+                              "description": "淡淡的光和半透明，只在操作时动",
+                              "type": "string",
+                              "const": "soft"
+                            },
+                            {
+                              "description": "光更亮，一直在动",
+                              "type": "string",
+                              "const": "strong"
+                            }
+                          ],
+                          "default": "soft"
+                        },
+                        "edge": {
+                          "description": "首页卡片的边。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "plain"
+                              ]
+                            },
+                            {
+                              "description": "按应用的颜色发光，深色时才明显",
+                              "type": "string",
+                              "const": "glow"
+                            }
+                          ],
+                          "default": "plain"
+                        },
+                        "radius": {
+                          "description": "卡片的圆角，0～28 像素",
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 28,
+                          "default": 20
+                        },
+                        "font_size": {
+                          "description": "正文的字号，13～22 像素，别的字跟着变",
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 13,
+                          "maximum": 22,
+                          "default": 15
+                        },
+                        "density": {
+                          "type": "string",
+                          "enum": [
+                            "compact",
+                            "normal",
+                            "roomy"
+                          ],
+                          "default": "normal"
+                        },
+                        "icons": {
+                          "description": "应用图标的颜色。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "mono"
+                              ]
+                            },
+                            {
+                              "description": "各用各的颜色",
+                              "type": "string",
+                              "const": "color"
+                            }
+                          ],
+                          "default": "color"
+                        },
+                        "layout": {
+                          "description": "首页上的应用怎么排。",
+                          "oneOf": [
+                            {
+                              "description": "常用的是卡片，能看到应用的摘要；其余一行一个",
+                              "type": "string",
+                              "const": "cards"
+                            },
+                            {
+                              "description": "全部一行一个",
+                              "type": "string",
+                              "const": "rows"
+                            },
+                            {
+                              "description": "全部只有图标和名称",
+                              "type": "string",
+                              "const": "icons"
+                            }
+                          ],
+                          "default": "cards"
+                        },
+                        "columns": {
+                          "description": "首页的卡片分几列，0 是按宽度自动",
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 4,
+                          "default": 0
+                        },
+                        "sections": {
+                          "description": "首页有哪些区块，从上到下；“全部应用”必须有",
+                          "type": "array",
+                          "items": {
+                            "description": "首页的区块。待批准、出错之类的提示不在这里：它总在最上面。",
+                            "oneOf": [
+                              {
+                                "description": "找应用、许愿的输入框",
+                                "type": "string",
+                                "const": "ask"
+                              },
+                              {
+                                "description": "常用的应用",
+                                "type": "string",
+                                "const": "pinned"
+                              },
+                              {
+                                "description": "全部应用",
+                                "type": "string",
+                                "const": "all"
+                              },
+                              {
+                                "description": "最近的动态",
+                                "type": "string",
+                                "const": "recent"
+                              }
+                            ]
+                          },
+                          "default": [
+                            "ask",
+                            "pinned",
+                            "all"
+                          ]
+                        },
+                        "pinned": {
+                          "description": "固定在“常用”里的应用，按顺序；空的就按最近用过的",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "default": []
+                        },
+                        "large": {
+                          "description": "卡片放大的应用",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "default": []
+                        },
+                        "nav": {
+                          "description": "底栏从左到右；四项都要有",
+                          "type": "array",
+                          "items": {
+                            "description": "底栏（宽的窗口里是侧栏）的一项。",
+                            "type": "string",
+                            "enum": [
+                              "apps",
+                              "wish",
+                              "timeline",
+                              "me"
+                            ]
+                          },
+                          "default": [
+                            "apps",
+                            "wish",
+                            "timeline",
+                            "me"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "paint": {
+                      "description": "实际用的颜色，和为了看得清调了什么。",
+                      "type": "object",
+                      "properties": {
+                        "light": {
+                          "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                          "type": "object",
+                          "properties": {
+                            "ground": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "bg": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "surface": {
+                                  "description": "卡片",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "sunken": {
+                                  "description": "凹下去的底，如代码",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "line": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "line_strong": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "ink": {
+                                  "description": "正文和次要的字，带一点底色的色调",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "muted": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                }
+                              },
+                              "required": [
+                                "bg",
+                                "surface",
+                                "sunken",
+                                "line",
+                                "line_strong",
+                                "ink",
+                                "muted"
+                              ]
+                            },
+                            "accent": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "accent": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "ink": {
+                                  "description": "主题色上面的字",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "soft": {
+                                  "description": "选中时的浅底",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                }
+                              },
+                              "required": [
+                                "accent",
+                                "ink",
+                                "soft"
+                              ]
+                            },
+                            "glow": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              }
+                            }
+                          }
+                        },
+                        "dark": {
+                          "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                          "type": "object",
+                          "properties": {
+                            "ground": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "bg": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "surface": {
+                                  "description": "卡片",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "sunken": {
+                                  "description": "凹下去的底，如代码",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "line": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "line_strong": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "ink": {
+                                  "description": "正文和次要的字，带一点底色的色调",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "muted": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                }
+                              },
+                              "required": [
+                                "bg",
+                                "surface",
+                                "sunken",
+                                "line",
+                                "line_strong",
+                                "ink",
+                                "muted"
+                              ]
+                            },
+                            "accent": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "accent": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "ink": {
+                                  "description": "主题色上面的字",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "soft": {
+                                  "description": "选中时的浅底",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                }
+                              },
+                              "required": [
+                                "accent",
+                                "ink",
+                                "soft"
+                              ]
+                            },
+                            "glow": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              }
+                            }
+                          }
+                        },
+                        "adjusted": {
+                          "description": "调过的，写给用户看",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "light",
+                        "dark",
+                        "adjusted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "description",
+                    "look",
+                    "paint"
+                  ]
+                }
+              },
+              "wish": {
+                "description": "许愿之前要告诉用户的。",
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "description": "发给谁；开始时要带上，换了要重新看。没有表示还没有设置模型",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "working": {
+                    "description": "正在进行一次",
+                    "type": "boolean"
+                  },
+                  "records_input": {
+                    "description": "记录发给模型的完整内容",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "text",
+                  "working",
+                  "records_input"
+                ]
+              }
+            },
+            "required": [
+              "now",
+              "is_default",
+              "saved",
+              "presets",
+              "wish"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "look_preview"
+          },
+          "data": {
+            "description": "一份还没换上的外观画出来是什么样。",
+            "type": "object",
+            "properties": {
+              "look": {
+                "description": "一份外观。没写的项用默认的。",
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "light",
+                          "dark"
+                        ]
+                      },
+                      {
+                        "description": "跟随系统",
+                        "type": "string",
+                        "const": "system"
+                      }
+                    ],
+                    "default": "system"
+                  },
+                  "accent": {
+                    "description": "主题色；没有就用默认的",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^#[0-9a-fA-F]{6}$",
+                    "default": null
+                  },
+                  "background": {
+                    "description": "底色",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^#[0-9a-fA-F]{6}$",
+                    "default": null
+                  },
+                  "glow": {
+                    "description": "背景光，最多 3 种；空的列表是不要背景光",
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "default": null
+                  },
+                  "effects": {
+                    "oneOf": [
+                      {
+                        "description": "实底，不动",
+                        "type": "string",
+                        "const": "off"
+                      },
+                      {
+                        "description": "淡淡的光和半透明，只在操作时动",
+                        "type": "string",
+                        "const": "soft"
+                      },
+                      {
+                        "description": "光更亮，一直在动",
+                        "type": "string",
+                        "const": "strong"
+                      }
+                    ],
+                    "default": "soft"
+                  },
+                  "edge": {
+                    "description": "首页卡片的边。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "plain"
+                        ]
+                      },
+                      {
+                        "description": "按应用的颜色发光，深色时才明显",
+                        "type": "string",
+                        "const": "glow"
+                      }
+                    ],
+                    "default": "plain"
+                  },
+                  "radius": {
+                    "description": "卡片的圆角，0～28 像素",
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 28,
+                    "default": 20
+                  },
+                  "font_size": {
+                    "description": "正文的字号，13～22 像素，别的字跟着变",
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 13,
+                    "maximum": 22,
+                    "default": 15
+                  },
+                  "density": {
+                    "type": "string",
+                    "enum": [
+                      "compact",
+                      "normal",
+                      "roomy"
+                    ],
+                    "default": "normal"
+                  },
+                  "icons": {
+                    "description": "应用图标的颜色。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "mono"
+                        ]
+                      },
+                      {
+                        "description": "各用各的颜色",
+                        "type": "string",
+                        "const": "color"
+                      }
+                    ],
+                    "default": "color"
+                  },
+                  "layout": {
+                    "description": "首页上的应用怎么排。",
+                    "oneOf": [
+                      {
+                        "description": "常用的是卡片，能看到应用的摘要；其余一行一个",
+                        "type": "string",
+                        "const": "cards"
+                      },
+                      {
+                        "description": "全部一行一个",
+                        "type": "string",
+                        "const": "rows"
+                      },
+                      {
+                        "description": "全部只有图标和名称",
+                        "type": "string",
+                        "const": "icons"
+                      }
+                    ],
+                    "default": "cards"
+                  },
+                  "columns": {
+                    "description": "首页的卡片分几列，0 是按宽度自动",
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 4,
+                    "default": 0
+                  },
+                  "sections": {
+                    "description": "首页有哪些区块，从上到下；“全部应用”必须有",
+                    "type": "array",
+                    "items": {
+                      "description": "首页的区块。待批准、出错之类的提示不在这里：它总在最上面。",
+                      "oneOf": [
+                        {
+                          "description": "找应用、许愿的输入框",
+                          "type": "string",
+                          "const": "ask"
+                        },
+                        {
+                          "description": "常用的应用",
+                          "type": "string",
+                          "const": "pinned"
+                        },
+                        {
+                          "description": "全部应用",
+                          "type": "string",
+                          "const": "all"
+                        },
+                        {
+                          "description": "最近的动态",
+                          "type": "string",
+                          "const": "recent"
+                        }
+                      ]
+                    },
+                    "default": [
+                      "ask",
+                      "pinned",
+                      "all"
+                    ]
+                  },
+                  "pinned": {
+                    "description": "固定在“常用”里的应用，按顺序；空的就按最近用过的",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "default": []
+                  },
+                  "large": {
+                    "description": "卡片放大的应用",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "default": []
+                  },
+                  "nav": {
+                    "description": "底栏从左到右；四项都要有",
+                    "type": "array",
+                    "items": {
+                      "description": "底栏（宽的窗口里是侧栏）的一项。",
+                      "type": "string",
+                      "enum": [
+                        "apps",
+                        "wish",
+                        "timeline",
+                        "me"
+                      ]
+                    },
+                    "default": [
+                      "apps",
+                      "wish",
+                      "timeline",
+                      "me"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              "paint": {
+                "description": "实际用的颜色，和为了看得清调了什么。",
+                "type": "object",
+                "properties": {
+                  "light": {
+                    "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                    "type": "object",
+                    "properties": {
+                      "ground": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "bg": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "surface": {
+                            "description": "卡片",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "sunken": {
+                            "description": "凹下去的底，如代码",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "line": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "line_strong": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "ink": {
+                            "description": "正文和次要的字，带一点底色的色调",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "muted": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          }
+                        },
+                        "required": [
+                          "bg",
+                          "surface",
+                          "sunken",
+                          "line",
+                          "line_strong",
+                          "ink",
+                          "muted"
+                        ]
+                      },
+                      "accent": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "accent": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "ink": {
+                            "description": "主题色上面的字",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "soft": {
+                            "description": "选中时的浅底",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          }
+                        },
+                        "required": [
+                          "accent",
+                          "ink",
+                          "soft"
+                        ]
+                      },
+                      "glow": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        }
+                      }
+                    }
+                  },
+                  "dark": {
+                    "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                    "type": "object",
+                    "properties": {
+                      "ground": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "bg": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "surface": {
+                            "description": "卡片",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "sunken": {
+                            "description": "凹下去的底，如代码",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "line": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "line_strong": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "ink": {
+                            "description": "正文和次要的字，带一点底色的色调",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "muted": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          }
+                        },
+                        "required": [
+                          "bg",
+                          "surface",
+                          "sunken",
+                          "line",
+                          "line_strong",
+                          "ink",
+                          "muted"
+                        ]
+                      },
+                      "accent": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "accent": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "ink": {
+                            "description": "主题色上面的字",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "soft": {
+                            "description": "选中时的浅底",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          }
+                        },
+                        "required": [
+                          "accent",
+                          "ink",
+                          "soft"
+                        ]
+                      },
+                      "glow": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        }
+                      }
+                    }
+                  },
+                  "adjusted": {
+                    "description": "调过的，写给用户看",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "light",
+                  "dark",
+                  "adjusted"
+                ]
+              },
+              "changes": {
+                "description": "和现在用的比，改了什么",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "look",
+              "paint",
+              "changes"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "look_wish"
+          },
+          "data": {
+            "description": "许愿的结果，还没有换上。",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "look": {
+                "description": "改好的，也存着一份；什么都没改成时为空",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "mode": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "light",
+                          "dark"
+                        ]
+                      },
+                      {
+                        "description": "跟随系统",
+                        "type": "string",
+                        "const": "system"
+                      }
+                    ],
+                    "default": "system"
+                  },
+                  "accent": {
+                    "description": "主题色；没有就用默认的",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^#[0-9a-fA-F]{6}$",
+                    "default": null
+                  },
+                  "background": {
+                    "description": "底色",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^#[0-9a-fA-F]{6}$",
+                    "default": null
+                  },
+                  "glow": {
+                    "description": "背景光，最多 3 种；空的列表是不要背景光",
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "default": null
+                  },
+                  "effects": {
+                    "oneOf": [
+                      {
+                        "description": "实底，不动",
+                        "type": "string",
+                        "const": "off"
+                      },
+                      {
+                        "description": "淡淡的光和半透明，只在操作时动",
+                        "type": "string",
+                        "const": "soft"
+                      },
+                      {
+                        "description": "光更亮，一直在动",
+                        "type": "string",
+                        "const": "strong"
+                      }
+                    ],
+                    "default": "soft"
+                  },
+                  "edge": {
+                    "description": "首页卡片的边。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "plain"
+                        ]
+                      },
+                      {
+                        "description": "按应用的颜色发光，深色时才明显",
+                        "type": "string",
+                        "const": "glow"
+                      }
+                    ],
+                    "default": "plain"
+                  },
+                  "radius": {
+                    "description": "卡片的圆角，0～28 像素",
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 28,
+                    "default": 20
+                  },
+                  "font_size": {
+                    "description": "正文的字号，13～22 像素，别的字跟着变",
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 13,
+                    "maximum": 22,
+                    "default": 15
+                  },
+                  "density": {
+                    "type": "string",
+                    "enum": [
+                      "compact",
+                      "normal",
+                      "roomy"
+                    ],
+                    "default": "normal"
+                  },
+                  "icons": {
+                    "description": "应用图标的颜色。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "mono"
+                        ]
+                      },
+                      {
+                        "description": "各用各的颜色",
+                        "type": "string",
+                        "const": "color"
+                      }
+                    ],
+                    "default": "color"
+                  },
+                  "layout": {
+                    "description": "首页上的应用怎么排。",
+                    "oneOf": [
+                      {
+                        "description": "常用的是卡片，能看到应用的摘要；其余一行一个",
+                        "type": "string",
+                        "const": "cards"
+                      },
+                      {
+                        "description": "全部一行一个",
+                        "type": "string",
+                        "const": "rows"
+                      },
+                      {
+                        "description": "全部只有图标和名称",
+                        "type": "string",
+                        "const": "icons"
+                      }
+                    ],
+                    "default": "cards"
+                  },
+                  "columns": {
+                    "description": "首页的卡片分几列，0 是按宽度自动",
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 4,
+                    "default": 0
+                  },
+                  "sections": {
+                    "description": "首页有哪些区块，从上到下；“全部应用”必须有",
+                    "type": "array",
+                    "items": {
+                      "description": "首页的区块。待批准、出错之类的提示不在这里：它总在最上面。",
+                      "oneOf": [
+                        {
+                          "description": "找应用、许愿的输入框",
+                          "type": "string",
+                          "const": "ask"
+                        },
+                        {
+                          "description": "常用的应用",
+                          "type": "string",
+                          "const": "pinned"
+                        },
+                        {
+                          "description": "全部应用",
+                          "type": "string",
+                          "const": "all"
+                        },
+                        {
+                          "description": "最近的动态",
+                          "type": "string",
+                          "const": "recent"
+                        }
+                      ]
+                    },
+                    "default": [
+                      "ask",
+                      "pinned",
+                      "all"
+                    ]
+                  },
+                  "pinned": {
+                    "description": "固定在“常用”里的应用，按顺序；空的就按最近用过的",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "default": []
+                  },
+                  "large": {
+                    "description": "卡片放大的应用",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "default": []
+                  },
+                  "nav": {
+                    "description": "底栏从左到右；四项都要有",
+                    "type": "array",
+                    "items": {
+                      "description": "底栏（宽的窗口里是侧栏）的一项。",
+                      "type": "string",
+                      "enum": [
+                        "apps",
+                        "wish",
+                        "timeline",
+                        "me"
+                      ]
+                    },
+                    "default": [
+                      "apps",
+                      "wish",
+                      "timeline",
+                      "me"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              "paint": {
+                "description": "实际用的颜色，和为了看得清调了什么。",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "light": {
+                    "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                    "type": "object",
+                    "properties": {
+                      "ground": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "bg": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "surface": {
+                            "description": "卡片",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "sunken": {
+                            "description": "凹下去的底，如代码",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "line": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "line_strong": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "ink": {
+                            "description": "正文和次要的字，带一点底色的色调",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "muted": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          }
+                        },
+                        "required": [
+                          "bg",
+                          "surface",
+                          "sunken",
+                          "line",
+                          "line_strong",
+                          "ink",
+                          "muted"
+                        ]
+                      },
+                      "accent": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "accent": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "ink": {
+                            "description": "主题色上面的字",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "soft": {
+                            "description": "选中时的浅底",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          }
+                        },
+                        "required": [
+                          "accent",
+                          "ink",
+                          "soft"
+                        ]
+                      },
+                      "glow": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        }
+                      }
+                    }
+                  },
+                  "dark": {
+                    "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                    "type": "object",
+                    "properties": {
+                      "ground": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "bg": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "surface": {
+                            "description": "卡片",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "sunken": {
+                            "description": "凹下去的底，如代码",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "line": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "line_strong": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "ink": {
+                            "description": "正文和次要的字，带一点底色的色调",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "muted": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          }
+                        },
+                        "required": [
+                          "bg",
+                          "surface",
+                          "sunken",
+                          "line",
+                          "line_strong",
+                          "ink",
+                          "muted"
+                        ]
+                      },
+                      "accent": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "accent": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "ink": {
+                            "description": "主题色上面的字",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "soft": {
+                            "description": "选中时的浅底",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          }
+                        },
+                        "required": [
+                          "accent",
+                          "ink",
+                          "soft"
+                        ]
+                      },
+                      "glow": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        }
+                      }
+                    }
+                  },
+                  "adjusted": {
+                    "description": "调过的，写给用户看",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "light",
+                  "dark",
+                  "adjusted"
+                ]
+              },
+              "changes": {
+                "description": "和许愿时那份比，改了什么；由系统比较得出",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "ignored": {
+                "description": "模型给的不合格、没有采用的",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "said": {
+                "description": "模型的说明",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cannot": {
+                "description": "模型说做不到的部分",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "type": "string"
+              },
+              "model": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cost": {
+                "description": "花了多少。不同单位的不能相加，也不换算。",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "amount": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "unit": {
+                    "description": "单位，如 `美元`",
+                    "type": "string"
+                  },
+                  "estimated": {
+                    "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                    "type": "boolean"
+                  },
+                  "partial": {
+                    "description": "只知道一部分，实际不止这些",
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "amount",
+                  "unit",
+                  "estimated"
+                ]
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "changes",
+              "ignored",
+              "to"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "look_now"
+          },
+          "data": {
+            "description": "现在用的外观；每个页面都要用，所以很小。",
+            "type": "object",
+            "properties": {
+              "look": {
+                "description": "一份外观。没写的项用默认的。",
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "light",
+                          "dark"
+                        ]
+                      },
+                      {
+                        "description": "跟随系统",
+                        "type": "string",
+                        "const": "system"
+                      }
+                    ],
+                    "default": "system"
+                  },
+                  "accent": {
+                    "description": "主题色；没有就用默认的",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^#[0-9a-fA-F]{6}$",
+                    "default": null
+                  },
+                  "background": {
+                    "description": "底色",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^#[0-9a-fA-F]{6}$",
+                    "default": null
+                  },
+                  "glow": {
+                    "description": "背景光，最多 3 种；空的列表是不要背景光",
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "default": null
+                  },
+                  "effects": {
+                    "oneOf": [
+                      {
+                        "description": "实底，不动",
+                        "type": "string",
+                        "const": "off"
+                      },
+                      {
+                        "description": "淡淡的光和半透明，只在操作时动",
+                        "type": "string",
+                        "const": "soft"
+                      },
+                      {
+                        "description": "光更亮，一直在动",
+                        "type": "string",
+                        "const": "strong"
+                      }
+                    ],
+                    "default": "soft"
+                  },
+                  "edge": {
+                    "description": "首页卡片的边。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "plain"
+                        ]
+                      },
+                      {
+                        "description": "按应用的颜色发光，深色时才明显",
+                        "type": "string",
+                        "const": "glow"
+                      }
+                    ],
+                    "default": "plain"
+                  },
+                  "radius": {
+                    "description": "卡片的圆角，0～28 像素",
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 28,
+                    "default": 20
+                  },
+                  "font_size": {
+                    "description": "正文的字号，13～22 像素，别的字跟着变",
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 13,
+                    "maximum": 22,
+                    "default": 15
+                  },
+                  "density": {
+                    "type": "string",
+                    "enum": [
+                      "compact",
+                      "normal",
+                      "roomy"
+                    ],
+                    "default": "normal"
+                  },
+                  "icons": {
+                    "description": "应用图标的颜色。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "mono"
+                        ]
+                      },
+                      {
+                        "description": "各用各的颜色",
+                        "type": "string",
+                        "const": "color"
+                      }
+                    ],
+                    "default": "color"
+                  },
+                  "layout": {
+                    "description": "首页上的应用怎么排。",
+                    "oneOf": [
+                      {
+                        "description": "常用的是卡片，能看到应用的摘要；其余一行一个",
+                        "type": "string",
+                        "const": "cards"
+                      },
+                      {
+                        "description": "全部一行一个",
+                        "type": "string",
+                        "const": "rows"
+                      },
+                      {
+                        "description": "全部只有图标和名称",
+                        "type": "string",
+                        "const": "icons"
+                      }
+                    ],
+                    "default": "cards"
+                  },
+                  "columns": {
+                    "description": "首页的卡片分几列，0 是按宽度自动",
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 4,
+                    "default": 0
+                  },
+                  "sections": {
+                    "description": "首页有哪些区块，从上到下；“全部应用”必须有",
+                    "type": "array",
+                    "items": {
+                      "description": "首页的区块。待批准、出错之类的提示不在这里：它总在最上面。",
+                      "oneOf": [
+                        {
+                          "description": "找应用、许愿的输入框",
+                          "type": "string",
+                          "const": "ask"
+                        },
+                        {
+                          "description": "常用的应用",
+                          "type": "string",
+                          "const": "pinned"
+                        },
+                        {
+                          "description": "全部应用",
+                          "type": "string",
+                          "const": "all"
+                        },
+                        {
+                          "description": "最近的动态",
+                          "type": "string",
+                          "const": "recent"
+                        }
+                      ]
+                    },
+                    "default": [
+                      "ask",
+                      "pinned",
+                      "all"
+                    ]
+                  },
+                  "pinned": {
+                    "description": "固定在“常用”里的应用，按顺序；空的就按最近用过的",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "default": []
+                  },
+                  "large": {
+                    "description": "卡片放大的应用",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "default": []
+                  },
+                  "nav": {
+                    "description": "底栏从左到右；四项都要有",
+                    "type": "array",
+                    "items": {
+                      "description": "底栏（宽的窗口里是侧栏）的一项。",
+                      "type": "string",
+                      "enum": [
+                        "apps",
+                        "wish",
+                        "timeline",
+                        "me"
+                      ]
+                    },
+                    "default": [
+                      "apps",
+                      "wish",
+                      "timeline",
+                      "me"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              "paint": {
+                "description": "实际用的颜色，和为了看得清调了什么。",
+                "type": "object",
+                "properties": {
+                  "light": {
+                    "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                    "type": "object",
+                    "properties": {
+                      "ground": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "bg": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "surface": {
+                            "description": "卡片",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "sunken": {
+                            "description": "凹下去的底，如代码",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "line": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "line_strong": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "ink": {
+                            "description": "正文和次要的字，带一点底色的色调",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "muted": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          }
+                        },
+                        "required": [
+                          "bg",
+                          "surface",
+                          "sunken",
+                          "line",
+                          "line_strong",
+                          "ink",
+                          "muted"
+                        ]
+                      },
+                      "accent": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "accent": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "ink": {
+                            "description": "主题色上面的字",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "soft": {
+                            "description": "选中时的浅底",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          }
+                        },
+                        "required": [
+                          "accent",
+                          "ink",
+                          "soft"
+                        ]
+                      },
+                      "glow": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        }
+                      }
+                    }
+                  },
+                  "dark": {
+                    "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                    "type": "object",
+                    "properties": {
+                      "ground": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "bg": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "surface": {
+                            "description": "卡片",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "sunken": {
+                            "description": "凹下去的底，如代码",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "line": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "line_strong": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "ink": {
+                            "description": "正文和次要的字，带一点底色的色调",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "muted": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          }
+                        },
+                        "required": [
+                          "bg",
+                          "surface",
+                          "sunken",
+                          "line",
+                          "line_strong",
+                          "ink",
+                          "muted"
+                        ]
+                      },
+                      "accent": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "accent": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "ink": {
+                            "description": "主题色上面的字",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "soft": {
+                            "description": "选中时的浅底",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          }
+                        },
+                        "required": [
+                          "accent",
+                          "ink",
+                          "soft"
+                        ]
+                      },
+                      "glow": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        }
+                      }
+                    }
+                  },
+                  "adjusted": {
+                    "description": "调过的，写给用户看",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "light",
+                  "dark",
+                  "adjusted"
+                ]
+              },
+              "trying": {
+                "description": "正在试用。",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "left_ms": {
+                    "description": "再过多少毫秒自动换回去",
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "id",
+                  "left_ms"
+                ]
+              },
+              "apps": {
+                "description": "单独调过的应用",
+                "type": "object",
+                "additionalProperties": {
+                  "description": "一个应用的界面用的外观：整体的，加上单独调的。",
+                  "type": "object",
+                  "properties": {
+                    "own": {
+                      "description": "用户给一个应用单独调的；没写的跟随整体。属于用户，不属于应用：更新后还在，卸载时一起删。",
+                      "type": "object",
+                      "properties": {
+                        "accent": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        },
+                        "glow": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          }
+                        },
+                        "effects": {
+                          "anyOf": [
+                            {
+                              "oneOf": [
+                                {
+                                  "description": "实底，不动",
+                                  "type": "string",
+                                  "const": "off"
+                                },
+                                {
+                                  "description": "淡淡的光和半透明，只在操作时动",
+                                  "type": "string",
+                                  "const": "soft"
+                                },
+                                {
+                                  "description": "光更亮，一直在动",
+                                  "type": "string",
+                                  "const": "strong"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "radius": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
+                        "font_size": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
+                        "density": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "compact",
+                            "normal",
+                            "roomy",
+                            null
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "look": {
+                      "description": "一份外观。没写的项用默认的。",
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "light",
+                                "dark"
+                              ]
+                            },
+                            {
+                              "description": "跟随系统",
+                              "type": "string",
+                              "const": "system"
+                            }
+                          ],
+                          "default": "system"
+                        },
+                        "accent": {
+                          "description": "主题色；没有就用默认的",
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "pattern": "^#[0-9a-fA-F]{6}$",
+                          "default": null
+                        },
+                        "background": {
+                          "description": "底色",
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "pattern": "^#[0-9a-fA-F]{6}$",
+                          "default": null
+                        },
+                        "glow": {
+                          "description": "背景光，最多 3 种；空的列表是不要背景光",
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "default": null
+                        },
+                        "effects": {
+                          "oneOf": [
+                            {
+                              "description": "实底，不动",
+                              "type": "string",
+                              "const": "off"
+                            },
+                            {
+                              "description": "淡淡的光和半透明，只在操作时动",
+                              "type": "string",
+                              "const": "soft"
+                            },
+                            {
+                              "description": "光更亮，一直在动",
+                              "type": "string",
+                              "const": "strong"
+                            }
+                          ],
+                          "default": "soft"
+                        },
+                        "edge": {
+                          "description": "首页卡片的边。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "plain"
+                              ]
+                            },
+                            {
+                              "description": "按应用的颜色发光，深色时才明显",
+                              "type": "string",
+                              "const": "glow"
+                            }
+                          ],
+                          "default": "plain"
+                        },
+                        "radius": {
+                          "description": "卡片的圆角，0～28 像素",
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 28,
+                          "default": 20
+                        },
+                        "font_size": {
+                          "description": "正文的字号，13～22 像素，别的字跟着变",
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 13,
+                          "maximum": 22,
+                          "default": 15
+                        },
+                        "density": {
+                          "type": "string",
+                          "enum": [
+                            "compact",
+                            "normal",
+                            "roomy"
+                          ],
+                          "default": "normal"
+                        },
+                        "icons": {
+                          "description": "应用图标的颜色。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "mono"
+                              ]
+                            },
+                            {
+                              "description": "各用各的颜色",
+                              "type": "string",
+                              "const": "color"
+                            }
+                          ],
+                          "default": "color"
+                        },
+                        "layout": {
+                          "description": "首页上的应用怎么排。",
+                          "oneOf": [
+                            {
+                              "description": "常用的是卡片，能看到应用的摘要；其余一行一个",
+                              "type": "string",
+                              "const": "cards"
+                            },
+                            {
+                              "description": "全部一行一个",
+                              "type": "string",
+                              "const": "rows"
+                            },
+                            {
+                              "description": "全部只有图标和名称",
+                              "type": "string",
+                              "const": "icons"
+                            }
+                          ],
+                          "default": "cards"
+                        },
+                        "columns": {
+                          "description": "首页的卡片分几列，0 是按宽度自动",
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 4,
+                          "default": 0
+                        },
+                        "sections": {
+                          "description": "首页有哪些区块，从上到下；“全部应用”必须有",
+                          "type": "array",
+                          "items": {
+                            "description": "首页的区块。待批准、出错之类的提示不在这里：它总在最上面。",
+                            "oneOf": [
+                              {
+                                "description": "找应用、许愿的输入框",
+                                "type": "string",
+                                "const": "ask"
+                              },
+                              {
+                                "description": "常用的应用",
+                                "type": "string",
+                                "const": "pinned"
+                              },
+                              {
+                                "description": "全部应用",
+                                "type": "string",
+                                "const": "all"
+                              },
+                              {
+                                "description": "最近的动态",
+                                "type": "string",
+                                "const": "recent"
+                              }
+                            ]
+                          },
+                          "default": [
+                            "ask",
+                            "pinned",
+                            "all"
+                          ]
+                        },
+                        "pinned": {
+                          "description": "固定在“常用”里的应用，按顺序；空的就按最近用过的",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "default": []
+                        },
+                        "large": {
+                          "description": "卡片放大的应用",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "default": []
+                        },
+                        "nav": {
+                          "description": "底栏从左到右；四项都要有",
+                          "type": "array",
+                          "items": {
+                            "description": "底栏（宽的窗口里是侧栏）的一项。",
+                            "type": "string",
+                            "enum": [
+                              "apps",
+                              "wish",
+                              "timeline",
+                              "me"
+                            ]
+                          },
+                          "default": [
+                            "apps",
+                            "wish",
+                            "timeline",
+                            "me"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "paint": {
+                      "description": "实际用的颜色，和为了看得清调了什么。",
+                      "type": "object",
+                      "properties": {
+                        "light": {
+                          "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                          "type": "object",
+                          "properties": {
+                            "ground": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "bg": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "surface": {
+                                  "description": "卡片",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "sunken": {
+                                  "description": "凹下去的底，如代码",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "line": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "line_strong": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "ink": {
+                                  "description": "正文和次要的字，带一点底色的色调",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "muted": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                }
+                              },
+                              "required": [
+                                "bg",
+                                "surface",
+                                "sunken",
+                                "line",
+                                "line_strong",
+                                "ink",
+                                "muted"
+                              ]
+                            },
+                            "accent": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "accent": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "ink": {
+                                  "description": "主题色上面的字",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "soft": {
+                                  "description": "选中时的浅底",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                }
+                              },
+                              "required": [
+                                "accent",
+                                "ink",
+                                "soft"
+                              ]
+                            },
+                            "glow": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              }
+                            }
+                          }
+                        },
+                        "dark": {
+                          "description": "一种深浅下的颜色。没有的不用改，照 `app.css` 的。",
+                          "type": "object",
+                          "properties": {
+                            "ground": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "bg": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "surface": {
+                                  "description": "卡片",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "sunken": {
+                                  "description": "凹下去的底，如代码",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "line": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "line_strong": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "ink": {
+                                  "description": "正文和次要的字，带一点底色的色调",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "muted": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                }
+                              },
+                              "required": [
+                                "bg",
+                                "surface",
+                                "sunken",
+                                "line",
+                                "line_strong",
+                                "ink",
+                                "muted"
+                              ]
+                            },
+                            "accent": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "accent": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "ink": {
+                                  "description": "主题色上面的字",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "soft": {
+                                  "description": "选中时的浅底",
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                }
+                              },
+                              "required": [
+                                "accent",
+                                "ink",
+                                "soft"
+                              ]
+                            },
+                            "glow": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              }
+                            }
+                          }
+                        },
+                        "adjusted": {
+                          "description": "调过的，写给用户看",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "light",
+                        "dark",
+                        "adjusted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "own",
+                    "look",
+                    "paint"
+                  ]
+                }
+              },
+              "choose": {
+                "description": "还没有选过，也没有跳过",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "look",
+              "paint",
+              "apps",
+              "choose"
             ]
           }
         },

@@ -50,7 +50,7 @@ const ALL: &[Preset] = &[
                 Mode::Dark,
                 0xb98bff,
                 0x05030f,
-                &[0xb517ff, 0x00a0dc, 0xff2d92],
+                &[0x5d0187, 0x003c56, 0x70013b],
             );
             (l.effects, l.edge, l.icons) = (Effects::Strong, Edge::Glow, IconStyle::Color);
             (l.radius, l.layout) = (22, Layout::Cards);

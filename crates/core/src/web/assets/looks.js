@@ -333,7 +333,7 @@ function ordered(label, all, chosen, set, must = []) {
     set(next);
   };
   const rest = all.filter(([v]) => !chosen.includes(v));
-  return line(label, h("ol", { class: "look-order" }, chosen.map((v, i) => h("li", {}, u(name(v)),
+  return line(label, chosen.length > 0 && h("ol", { class: "look-order" }, chosen.map((v, i) => h("li", {}, u(name(v)),
     h("span", {},
       button("↑", () => move(i, -1), { disabled: i === 0, "aria-label": `${escape(name(v))} 往前` }),
       button("↓", () => move(i, 1), { disabled: i === chosen.length - 1, "aria-label": `${escape(name(v))} 往后` }),
@@ -424,6 +424,6 @@ async function one(root, id) {
   fill(root, h("a", { class: "back", href: back }, app ? u(app.name) : u(id)),
     h("h1", {}, "只调这一个应用的样子"),
     h("p", { class: "hint" }, "改了马上生效，只影响它的界面；没有调的跟随", h("a", { href: "#/look" }, "整体的外观"), "。应用看不到这些设置，更新以后还在。"),
-    app?.ui ? [picture, box, h("a", { class: "button primary", href: back }, "去看看")] : h("p", {}, "这个应用没有自己的界面。"));
+    app?.ui ? [picture, box, h("p", {}, h("a", { class: "button primary", href: back }, "去看看"))] : h("p", {}, "这个应用没有自己的界面。"));
   return { title: "应用的外观" };
 }

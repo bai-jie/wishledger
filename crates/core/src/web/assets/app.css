@@ -67,8 +67,9 @@
 .tile.big { width: 52px; height: 52px; border-radius: 16px; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { -webkit-text-size-adjust: 100%; background: var(--bg); }
+html { -webkit-text-size-adjust: 100%; }
 body {
+  background: var(--bg);
   margin: 0; color: var(--ink); min-height: 100vh; -webkit-tap-highlight-color: transparent;
   font: 400 var(--font)/var(--leading) Inter, system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
 }
