@@ -105,6 +105,25 @@ fn apps_write_append_and_replace_and_it_can_be_undone() {
 }
 
 /// 在末尾加时，账本里不另存原来的内容；差别的上下文除外。
+/// 手机的存储换不了整个文件：启用前就说，不用等到运行。
+#[test]
+fn a_device_that_cannot_swap_files_says_so_before_enabling() {
+    for (swaps, times) in [(false, 1), (true, 0)] {
+        let e = Env::with(|o| o.swaps_files = swaps);
+        e.install(writer("w", ""));
+        choose(&e, "w", "~/Downloads");
+        let said = |e: &Env| {
+            let r = e.permissions("w").risks;
+            r.iter().filter(|r| r.contains("换掉整个文件")).count()
+        };
+        assert_eq!(said(&e), times);
+        e.finish_pending("w");
+        // 同意过以后不会因为这一条要重新同意
+        assert_eq!(said(&e), times);
+        assert!(!e.permissions("w").needs_confirmation);
+    }
+}
+
 #[test]
 fn appending_does_not_copy_the_old_content() {
     let e = Env::new();

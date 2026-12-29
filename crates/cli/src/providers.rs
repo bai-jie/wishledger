@@ -6,6 +6,7 @@ use wishledger_core::{
     Command, Response,
     command::AppInfo,
     providers::{Implementer, Need, NeedState, ProviderCheck, Selection},
+    review::PermissionReview,
 };
 
 use crate::{
@@ -89,6 +90,13 @@ pub fn needs(all: &[Need]) -> Vec<String> {
                     };
                     format!("{} 由 {}{new}", n.capability, named(&by.name, &by.app))
                 }
+                _ if n.offer.is_some() && !n.denied => {
+                    let name = n.offer.as_ref().map_or("", |o| &o.name);
+                    format!(
+                        "{} 还没有应用来做；wishledger 附带的“{name}”能做，见“可以一起启用的”",
+                        n.capability
+                    )
+                }
                 _ if n.denied => format!("{} 你不允许它请求", n.capability),
                 _ => n.problem.clone().unwrap_or_default(),
             }];
@@ -106,6 +114,39 @@ pub fn needs(all: &[Need]) -> Vec<String> {
             lines
         })
         .collect()
+}
+
+/// 可以一起启用的附带应用，各能做什么。
+pub fn offered(r: &PermissionReview) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for o in r.needs.iter().filter_map(|n| n.offer.as_ref()) {
+        let now = match o.installed {
+            true => "装着，没有启用",
+            false => "还没有装",
+        };
+        let mut line = format!(
+            "{} 版本 {}（wishledger 附带的，{now}）：{}；供别的应用请求：{}",
+            named(&o.name, &o.app),
+            o.version,
+            o.powers,
+            o.provides.join("、")
+        );
+        if !o.affected.is_empty() {
+            line += &format!("；以后也交给它的应用：{}", o.affected.join("、"));
+        }
+        if !out.contains(&line) {
+            out.push(line);
+        }
+    }
+    out
+}
+
+/// “Word 读取”这样，用在问题里。
+pub fn offered_names(r: &PermissionReview) -> String {
+    let all = r.needs.iter().filter_map(|n| n.offer.as_ref());
+    let mut names: Vec<_> = all.map(|o| format!("“{}”", o.name)).collect();
+    names.dedup();
+    names.join("、")
 }
 
 pub fn check(p: &ProviderCheck) -> String {

@@ -73,10 +73,9 @@ wl settings notes-digest "folder=~/笔记"   # 引号不能省； 在界面里�
 wl next notes-digest
 ```
 
-读 Word 要另一个应用来做，先装它。样例“Word 总结”在文件夹里有新的 Word 文件时总结成几句话：
+样例“Word 总结”在文件夹里有新的 Word 文件时总结成几句话。读 Word 由附带的“Word 读取”来做，还没装的话会问你要不要一起启用：
 
 ```sh
-wl install apps/docx-reader && wl next docx-reader     # 照提示确认、启用
 wl install apps/word-digest && wl settings word-digest "folder=~/笔记" && wl next word-digest
 ```
 
@@ -242,7 +241,7 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 - 界面：服务在 `crates/core/src/web/`，前端在它的 `assets/`（原生 ES 模块，没有构建步骤，编译时内嵌）。改了要重新 `cargo build`。`home.js` 首页，`nav.js` 导航，`me.js`“我的”，`appbar.js` 打开应用时顶上的一条，`widgets.js` 应用界面的部件；样子在 `app.css`（颜色、字号等变量）、`shell.css`、`view.css` 和 `effects.css`（特效，可以整个关掉）。
 - 桌面版：检查和测试要在 nix 的 `desktop` 开发环境里（见“试用”），命令加上 `--manifest-path crates/desktop/Cargo.toml --target-dir target`；CI 是 `desktop.yml`（Linux 和 Mac）；打包是 `crates/desktop/packaging/linux.sh` 和 `flake.nix` 的 `desktop`，Mac 是 `crates/desktop/mac/bundle.sh`，由手动触发的 `package.yml` 试一遍。它和 `wishledger` 之间传什么在 `crates/cli/src/desktop.rs`。窗口、任务栏和通知的图标来自 `wishledger-desktop.desktop`，要看就把它和 `icons/icon.png`（改名 `wishledger-desktop.png`）放进 `~/.local/share` 的 `applications/`、`icons/hicolor/256x256/apps/`。
 - 安卓版：外壳在 `android/`（Kotlin，不用 Gradle），和核心之间传什么写在 `crates/cli/src/android.rs`，做法见 [docs/android.md](docs/android.md)。先用 NDK（API 33）编译 `cargo build -p wishledger --target aarch64-linux-android`，再用 `android/build.sh arm64-v8a=…` 打安装包，要的工具见脚本开头。平时编译别的部分不需要这些。
-- 展示页：`python3 tests/ui/showcase.py`，打开它给的网址，不用编译、不启动常驻进程，就能看每个界面的各种状态（换宽度、深浅色；网址 `#状态编号` 直接指到一个状态），改了前端刷新就行。`--shots 输出目录` 给全部状态截图、拼成一张，并列出脚本错误和横向溢出，约一分钟，要 Docker。示意数据在 `tests/ui/showcase/states/`，由 `cargo test` 核对没有过时。
+- 展示页：`python3 tests/ui/showcase.py`，打开它给的网址，不用编译、不启动常驻进程，就能看每个界面的各种状态（换宽度、深浅色；网址 `#状态编号` 直接指到一个状态），改了前端刷新就行。`--shots 输出目录` 给全部状态截图、拼成一张，并列出脚本错误和横向溢出，约一分钟，要 Docker；再加 `--frames` 就不截图，改量滚动、换页每帧要多久。示意数据在 `tests/ui/showcase/states/`，由 `cargo test` 核对没有过时。
 - 改了许愿的提示词或部件，想知道做出来的界面好不好看：`tests/ui/looks.py`，同样几句愿望用新旧两个程序各做一遍，截图并排放，会花模型的钱。
 - 界面的端到端测试要 Docker 和带 chromium、puppeteer-core 的镜像，不在 `cargo test` 里：`cargo build && python3 tests/ui/run.py [输出目录]`，约 7 分钟（`UI_FAST=1` 跳过等过期，约 2 分钟），说明见脚本开头。`UI_BROWSER=webkit`（或 `firefox`）用别的浏览器走同一遍，`showcase.py --shots` 也认；要先按 `tests/ui/browsers.Containerfile` 开头的命令做一个镜像。改了样式、焦点、滚动或很长的内容，三种都跑一遍。
 - 改了 `crates/engine` 要运行 `crates/engine/build.sh`，把新的 `engine.wasm` 一起提交（要 rustup，会下载约 100 MB 的 wasi-sdk）；平时构建不需要。`engine.yml` 会重新编译一遍，核对提交的文件逐字节相同。

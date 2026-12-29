@@ -1,10 +1,11 @@
 // 首页：要你处理的在最上面；输入框既找应用又能许愿；常用的是卡片，其余是列表。
-// 每个区块是一个函数，返回一个元素，顺序由 `order` 决定。要你处理的不在里面：它总在最上面。
+// 每个区块是一个函数，返回一个元素，有哪些、什么顺序由外观决定。要你处理的不在里面：它总在最上面。
 
 import { run } from "/api.js";
 import { button, h, fill, toast, turns, u } from "/dom.js";
 import { icon, tile, hue } from "/icons.js";
-import { isPinned, look, pin, save, sorted } from "/look.js";
+import { arrange as setPinned, isPinned, look, pin, sorted, watch } from "/look.js";
+import { carry as restyle, choice } from "/looks.js";
 import { placeOf } from "/nav.js";
 import { mini } from "/widgets.js";
 import { samples } from "/samples.js";
@@ -12,7 +13,6 @@ import { importing } from "/saved.js";
 import { nextStep, saidOrDid, time } from "/words.js";
 import { carry } from "/wish.js";
 
-const order = ["ask", "usual", "all"];
 /** 常用的放几张卡片；宽屏多放一行。 */
 const CARDS = () => (matchMedia("(min-width: 761px)").matches ? 6 : 4);
 /** 应用比这还少时，全部都是卡片，不分两处。 */
@@ -33,6 +33,8 @@ export async function show(root, { shared }) {
     type: "search", name: "ask", maxlength: "2000", autocomplete: "off", enterkeyhint: "go", role: "combobox",
     "aria-label": "找应用，或说说想要什么", placeholder: "找应用，或说说想要什么", "aria-controls": "found", "aria-expanded": "false",
   });
+  /** 第一次打开时挑一个样子；重画时不能丢 */
+  const first = await choice();
   const found = h("div", { id: "found", class: "found", hidden: true });
 
   const wish = () => {
@@ -57,7 +59,10 @@ export async function show(root, { shared }) {
     fill(found, said && h("ul", { class: "rows" }, matches().slice(0, 6).map((a) => h("li", {}, row(a))),
       h("li", {}, h("a", { class: "row found-wish", href: "#/wish", onclick: (e) => { e.preventDefault(); wish(); } },
         h("span", { class: "tile" }, icon("wish")),
-        h("span", { class: "row-main" }, h("strong", {}, "许愿：做一个这样的应用"), h("p", {}, u(short(said))))))));
+        h("span", { class: "row-main" }, h("strong", {}, "许愿：做一个这样的应用"), h("p", {}, u(short(said)))))),
+      h("li", {}, h("a", { class: "row", href: "#/look", onclick: (e) => { e.preventDefault(); restyle(said); } },
+        h("span", { class: "tile" }, icon("look")),
+        h("span", { class: "row-main" }, h("strong", {}, "换 wishledger 的样子"), h("p", {}, "颜色、字号、首页怎么排"))))));
   }
   text.addEventListener("input", find);
 
@@ -72,11 +77,12 @@ export async function show(root, { shared }) {
       },
     }, h("div", { class: "ask-box" }, text, h("button", { type: "submit", class: "primary round", "aria-label": "打开找到的，或许愿" }, icon("up"))), found),
 
-    usual: () => {
+    pinned: () => {
       const { cards } = split();
       return cards.length > 0 && h("section", { "aria-labelledby": "usual" },
         heading("usual", split().rest.length > 0 ? "常用" : "应用", split().rest.length === 0 && tools()),
-        h("ul", { class: "app-cards" }, cards.map((a) => h("li", {}, cardOf(a)))));
+        h("ul", { class: "app-cards", "data-columns": look().columns || undefined },
+          cards.map((a) => h("li", { class: look().large.includes(a.app) && "large" }, cardOf(a)))));
     },
 
     all: () => {
@@ -87,12 +93,14 @@ export async function show(root, { shared }) {
             marked(a, "big"), u(a.name)))))
           : h("ul", { class: "rows app-rows" }, rest.map((a) => h("li", {}, arranging ? arrange(a) : row(a)))));
     },
+
+    recent: () => recent(),
   };
 
   /** 哪些放卡片，哪些放下面。 */
   function split() {
     const all = sorted(data.apps);
-    if (arranging || look().layout === "icons") return { cards: [], rest: all };
+    if (arranging || look().layout !== "cards" || !look().sections.includes("pinned")) return { cards: [], rest: all };
     if (all.length <= FEW) return { cards: all, rest: [] };
     const known = all.filter((a) => isPinned(a.app) || look().used.includes(a.app));
     const cards = known.slice(0, Math.max(CARDS(), Math.min(look().pinned.length, 8)));
@@ -104,10 +112,7 @@ export async function show(root, { shared }) {
     ? button("整理好了", () => { arranging = false; draw(true); }, { class: "quiet" })
     : h("div", { class: "tools" },
       button("整理", () => { arranging = true; draw(true); }, { class: "quiet" }),
-      button(icon(look().layout === "icons" ? "cards" : "apps"), async () => {
-        await save({ layout: look().layout === "icons" ? "cards" : "icons" });
-        draw(true);
-      }, { class: "quiet round", "aria-label": look().layout === "icons" ? "换成卡片和列表" : "换成图标" })));
+      h("a", { class: "button quiet round", href: "#/look", "aria-label": "换外观" }, icon("look"))));
 
   /** 整理时的一行：固定，固定了的可以往前往后移。 */
   function arrange(a) {
@@ -124,7 +129,7 @@ export async function show(root, { shared }) {
     const move = (by) => change(() => {
       const pinned = look().pinned.filter((x) => x !== a.app);
       pinned.splice(at + by, 0, a.app);
-      return save({ pinned });
+      return setPinned(pinned);
     });
     const arrow = (by, sign, name) => button(icon(sign), move(by), {
       class: "quiet round", "aria-label": `${name}：${a.name}`, disabled: at + by < 0 || at + by >= look().pinned.length,
@@ -187,7 +192,7 @@ export async function show(root, { shared }) {
       const a = named.get(p.app);
       const same = out.find((x) => x.ask && x.app === p.app);
       if (same) same.count += 1;
-      else out.push({ ask: true, app: p.app, look: a, name: a?.name ?? p.app, count: 1, text: short(p.summary), href: "#/approvals", go: "去看看" });
+      else out.push({ ask: true, app: p.app, look: a, name: a?.name ?? p.app, count: 1, text: p.contract ? p.contract.ours ? p.contract.title : `它自己说是：${short(p.contract.title ?? "")}` : short(p.summary), href: "#/approvals", go: "去看看" });
     }
     if (data.late > 0) {
       out.push({ sign: "approve", name: `${data.late} 件事没等到你答复`, title: "", text: "那时没有做。看一眼，可以批准并重新运行", href: "#/approvals", go: "看看" });
@@ -245,7 +250,7 @@ export async function show(root, { shared }) {
         : h("div", { class: "result" }, h("h2", {}, "比如"),
           h("ul", { class: "ideas" }, ["记下每天的血压，高了提醒我", "这个网页降价了告诉我", "下载文件夹每晚自动整理"].map((x) => h("li", {}, button(x, () => carry("", x))))),
           h("div", { class: "buttons" }, h("a", { class: "button primary", href: "#/wish" }, "去许愿"))),
-      samples(shared.samples, [], noModel ? "还没有模型？先装一个现成的看看" : undefined), file);
+      first, samples(shared.samples, [], noModel ? "还没有模型？先装一个现成的看看" : undefined), file);
   }
 
   async function draw(force) {
@@ -270,8 +275,8 @@ export async function show(root, { shared }) {
     } else {
       fill(root, h("header", { class: "home-head" }, h("h1", {}, "应用"),
         h("a", { class: "button round", href: "#/wish", "aria-label": "添加应用" }, icon("plus"))),
-      h("div", { class: "home-side" }, attention(), recent()),
-      h("div", { class: "home-main" }, order.map((name) => blocks[name]())));
+      h("div", { class: "home-side" }, attention(), !look().sections.includes("recent") && recent()),
+      h("div", { class: "home-main" }, look().sections.map((name) => blocks[name]()), first));
       find();
     }
     if (typing) {
@@ -314,6 +319,7 @@ export async function show(root, { shared }) {
   const visible = () => !document.hidden && renew();
   document.addEventListener("visibilitychange", visible);
   await draw(true);
+  const unwatch = watch(() => !arranging && draw(true).catch((e) => e.code || console.error(e)));
   renew();
   return {
     title: "应用",
@@ -323,6 +329,7 @@ export async function show(root, { shared }) {
     },
     stop: () => {
       stopped = true;
+      unwatch();
       document.removeEventListener("visibilitychange", visible);
     },
   };

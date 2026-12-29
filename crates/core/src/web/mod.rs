@@ -35,12 +35,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    app_file,
+    app_file, bundled,
     capability::CAPABILITIES,
     command::{Command, CommandError, CommandErrorCode, CommandResult, Response},
-    contract_file::Catalog,
     llm::{LlmConfig, LlmUse},
-    manifest::Package,
     system::System,
     text,
 };
@@ -139,6 +137,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/home.js" => js(file!("home.js")),
         "/me.js" => js(file!("me.js")),
         "/look.js" => js(file!("look.js")),
+        "/looks.css" => css(file!("looks.css")),
+        "/looks.js" => js(file!("looks.js")),
         "/nav.js" => js(file!("nav.js")),
         "/samples.js" => js(file!("samples.js")),
         "/appbar.js" => js(file!("appbar.js")),
@@ -195,49 +195,6 @@ static CHARACTERS: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-fn samples() -> Vec<Package> {
-    macro_rules! sample {
-        ($name:literal) => {
-            (
-                include_str!(concat!("../../../../apps/", $name, "/manifest.json")),
-                include_str!(concat!("../../../../apps/", $name, "/main.ts")),
-                include_str!(concat!("../../../../apps/", $name, "/examples.json")),
-            )
-        };
-    }
-    [
-        sample!("tidy-downloads"),
-        sample!("page-watch"),
-        sample!("page-digest"),
-        sample!("expense"),
-        sample!("todo"),
-        sample!("habits"),
-        sample!("focus"),
-        sample!("docx-reader"),
-        sample!("xlsx-reader"),
-        sample!("quick-notes"),
-        sample!("notes-digest"),
-        sample!("word-digest"),
-    ]
-    .into_iter()
-    .filter_map(|(manifest, source, examples)| {
-        // 安卓的下载文件夹叫 Download
-        let here = |s: &str| match cfg!(target_os = "android") {
-            true => s.replace("/Downloads", "/Download"),
-            false => s.into(),
-        };
-        let mut p = Package {
-            manifest: serde_json::from_str(&here(manifest)).ok()?,
-            sources: [("main".to_string(), source.to_string())].into(),
-            examples: serde_json::from_str(&here(examples)).ok()?,
-            contracts: Default::default(),
-        };
-        p.fill(Catalog::bundled());
-        Some(p)
-    })
-    .collect()
-}
-
 fn invalid(m: impl Into<String>) -> CommandError {
     CommandError::new(CommandErrorCode::Invalid, m)
 }
@@ -256,6 +213,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Preview { .. }
         | ConfirmPlan { .. }
         | AgreeAndEnable { .. }
+        | EnableTogether { .. }
         | DiscardPending { .. }
         | Settings { .. }
         | SetSettings { .. }
@@ -330,7 +288,6 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Problems {}
         | Records { .. }
         | Home {}
-        | SetHome { .. }
         | Opened { .. }
         | Storage {}
         | SetContentRetention { .. }
@@ -338,7 +295,17 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | WishCalls { .. }
         | CheckDeleteContents { .. }
         | DeleteContents { .. }
-        | DeleteHistory { .. } => Ok(()),
+        | DeleteHistory { .. }
+        | Look {}
+        | PreviewLook { .. }
+        | WishLook { .. }
+        | CancelLookWish {}
+        | UseLook { .. }
+        | KeepLook { .. }
+        | BackLook { .. }
+        | ResetLook {}
+        | SetAppLook { .. }
+        | PinApps { .. } => Ok(()),
         SetLlmConfig { what, config } => match config {
             Some(c) if !is_default_but_model(*what, c) => Err(invalid(
                 "界面里只能换默认命令的模型和花费上限；换成别的程序要在终端里用 wishledger models external",
@@ -633,9 +600,9 @@ impl Web {
             },
             "/api/sample" => {
                 let find = |s: Sample| {
-                    samples()
-                        .into_iter()
+                    (bundled::packages().iter())
                         .find(|p| p.manifest.id == s.sample)
+                        .cloned()
                         .ok_or(invalid("没有这个样例"))
                 };
                 match body(content).and_then(find) {
@@ -730,10 +697,9 @@ impl Web {
         let Response::Home(home) = self.system.execute(Command::Home {})? else {
             return Err(invalid("内部错误"));
         };
-        let samples: Vec<_> = samples()
-            .into_iter()
+        let samples: Vec<_> = (bundled::packages().iter())
             .map(|p| {
-                let m = p.manifest;
+                let m = &p.manifest;
                 let (icon, color) = m.look();
                 json!({"id": m.id, "name": m.name, "description": m.description, "icon": icon, "color": color, "ui": m.ui.is_some()})
             })
@@ -742,7 +708,10 @@ impl Web {
             "approvals": approvals,
             "last_record": self.system.last_record()?,
             "samples": samples,
+            "look": self.system.look_now()?,
             "home": home,
+            // 待批准的页面用来看出“实际位置”和写的是不是同一处
+            "home_folder": self.system.home_folder(),
         }))
     }
 

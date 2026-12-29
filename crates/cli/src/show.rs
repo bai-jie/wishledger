@@ -27,7 +27,7 @@ use wishledger_core::{
 
 pub use wishledger_core::text::{escape as esc, json_text};
 
-use crate::{contents, data, explain, fix, models, permissions, providers, uninstall};
+use crate::{contents, data, explain, fix, looks, models, permissions, providers, uninstall};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -105,6 +105,7 @@ pub fn review(r: &PermissionReview) -> String {
         out += "没有任何权限：拿不到你的文件，不能联网，也留不下内容\n";
     }
     list(&mut out, "由谁来做", &providers::needs(&r.needs));
+    list(&mut out, "可以一起启用的", &providers::offered(r));
     list(&mut out, "以前选的对不上了", &r.unmatched);
     list(&mut out, "供其他应用请求的能力", &r.provides);
     list(&mut out, "和正在用的版本相比", &r.changes);
@@ -784,7 +785,9 @@ pub fn next_step(a: &AppInfo) -> String {
             "它要用的能力还没有应用来做：看 wishledger permissions {app} 里的“由谁来做”；选好后 wishledger next {app}"
         ),
         Some(NextStep::ConfirmPermissions) => {
-            format!("看过权限后确认：wishledger permissions {app} --confirm")
+            format!(
+                "看过权限后确认：wishledger next {app}，或 wishledger permissions {app} --confirm"
+            )
         }
         Some(NextStep::Preview) => format!("预演：wishledger preview {app}"),
         Some(NextStep::ConfirmPlan) => {
@@ -1333,6 +1336,10 @@ fn lines<T>(items: &[T], f: impl Fn(&T) -> String, empty: &str) -> String {
 pub fn response(r: &Response) -> String {
     match r {
         Response::Done => "好了".into(),
+        Response::EnabledTogether(t) => {
+            let names: Vec<_> = t.helpers.iter().map(|n| format!("“{}”", esc(n))).collect();
+            clean(&format!("启用了{}。\n{}", names.join("、"), app(&t.app)))
+        }
         Response::UninstallCheck(c) => uninstall::check(c),
         Response::Uninstalled { contents: None } => {
             "卸载了。做过的事还在时间线里：wishledger timeline --app 应用".into()
@@ -1560,16 +1567,16 @@ pub fn response(r: &Response) -> String {
             "没有需要留意的事",
         ),
         Response::Records(r) => format!("{} 条记录", r.len()),
-        Response::Home(h) => format!(
-            "固定的应用：{}\n常用的：{}",
-            esc(&h.pinned.join("、")),
-            esc(&h.used.join("、"))
-        ),
+        Response::Home(h) => format!("常用的：{}", esc(&h.used.join("、"))),
         Response::Storage(s) => contents::storage(s),
         Response::ContentsToDelete(r) => clean(&contents::report(r, false)),
         Response::ContentsDeleted(r) => clean(&contents::report(r, true)),
         Response::WishCalls(c) => lines(c, contents::wish_call, "还没有问过模型"),
         Response::HistoryDeleted { records } => format!("删除了 {records} 条记录"),
+        Response::Look(i) => looks::look(i),
+        Response::LookNow(_) => "换好了".into(),
+        Response::LookWish(w) => looks::wished(w),
+        Response::LookPreview(p) => clean(&p.changes.join("\n")),
         Response::Types { typescript, .. } => typescript.clone(),
     }
 }

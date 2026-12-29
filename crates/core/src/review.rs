@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     approver::{domain_matches, list_rules, moved_text},
     builtin::fs::{chosen_place, readable, resolve_scope},
+    bundled,
     capability::{self, FS_ADDED},
     contract::changes as contract_changes,
     core::{Core, LoadedApp},
@@ -21,7 +22,7 @@ use crate::{
         Config, IfMissed, ItemNow, Manifest, Package, PermissionSpec, SECRET, Scope, ScopeItem,
         Trigger,
     },
-    providers::Need,
+    providers::{Need, offers},
     secrets::SecretSpec,
     switches::{ClosedRisk, Look, PermissionEntry, choices_of, mismatches, with_choices},
 };
@@ -67,6 +68,10 @@ pub struct PermissionReview {
     /// 只有界面的应用才有：标识这份权限连同版本、代码和设置，同意并启用时要带上
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub one_step: Option<String>,
+    /// 差的能力都可以由附带的应用来做（`needs` 里的 `offer`）时才有：
+    /// 标识这两边的版本和权限，一起启用时要带上
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub together: Option<String>,
 }
 
 pub(crate) type Secrets = BTreeMap<String, SecretSpec>;
@@ -432,6 +437,8 @@ fn leading(links: &Links, to: usize, avoid: impl Fn(usize) -> bool) -> Vec<Vec<u
     paths.iter_mut().for_each(|p| p.reverse());
     paths
 }
+
+const NO_SWAP: &str = "它要换掉整个文件，这部手机的存储做不到：做到那一步会失败，原来的文件不动。新建、在末尾加、移动不受影响";
 
 /// 一条风险。
 pub(crate) struct Risk {
@@ -841,7 +848,18 @@ impl Core {
         };
         let active = row.active.as_ref().and_then(|c| self.load(app, c).ok());
         let active = active.map(as_seen);
-        let others: Vec<_> = self.other_apps(app).into_iter().map(as_seen).collect();
+        let mut others: Vec<_> = self.other_apps(app).into_iter().map(as_seen).collect();
+        // 会一起启用的，也当作已经装好了
+        for h in offers(&needs).filter_map(|o| bundled::helper(&o.app)) {
+            if !others.iter().any(|x| x.id() == h.app.id()) {
+                let selected = a.selected.clone();
+                others.push(LoadedApp {
+                    selected,
+                    ..h.app.clone()
+                });
+            }
+        }
+        others.sort_by(|x, y| x.id().cmp(y.id()));
         let others: Vec<&LoadedApp> = others.iter().collect();
         let text_of = |v: &[Risk]| -> Vec<String> { v.iter().map(|r| r.text.clone()).collect() };
         let rules = list_rules(&self.store).map_err(|e| e.to_string())?;
@@ -883,6 +901,10 @@ impl Core {
             secrets: &secrets,
         };
         let (closed, left) = look.closed(&all_risks);
+        // 说的是这台设备，不是应用：不算进 `digest`
+        if !self.options.swaps_files && a.permissions.contains_key("fs.replace") {
+            risks.push(NO_SWAP.into());
+        }
         let (entries, unmatched) = (look.entries(), look.unmatched());
         let (permissions, triggers, provides) = lines(&a, &others, self.home(), &secrets);
         let mut changes = vec![];
@@ -902,7 +924,33 @@ impl Core {
             }
             changes.extend(contract_changes(&old.contracts, &a.contracts));
         }
+        let package = self.package_hash(app, config.version);
+        let package = package.map_err(|e| e.to_string())?;
+        let one_step = match a.manifest.one_step() {
+            true => {
+                let brought = self.brought_mark(app).map_err(|e| e.to_string())?;
+                Some(hash(&json!([digest, config, package, brought])))
+            }
+            false => None,
+        };
+        let covered = needs
+            .iter()
+            .all(|n| n.problem.is_none() || n.offer.is_some());
+        let offered: Vec<_> = offers(&needs).collect();
+        let together = (covered && !offered.is_empty()).then(|| {
+            let pending = row.pending.is_some();
+            hash(&json!([
+                digest,
+                one_step,
+                config,
+                package,
+                pending,
+                self.runs(&row),
+                offered
+            ]))
+        });
         let review = PermissionReview {
+            together,
             pure: a.manifest.is_pure(),
             needs,
             items: entries,
@@ -914,15 +962,7 @@ impl Core {
             version: config.version,
             needs_confirmation: !same && confirmed != Some(digest.as_str()),
             missing_settings: missing,
-            one_step: match a.manifest.one_step() {
-                true => {
-                    let package = self.package_hash(app, config.version);
-                    let package = package.map_err(|e| e.to_string())?;
-                    let brought = self.brought_mark(app).map_err(|e| e.to_string())?;
-                    Some(hash(&json!([digest, config, package, brought])))
-                }
-                false => None,
-            },
+            one_step,
             risks,
             permissions,
             triggers,

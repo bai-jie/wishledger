@@ -1,4 +1,4 @@
-/* 特效都在这里，由 <html data-effects> 一处控制：off 没有，light 淡（默认），strong 强。
+/* 特效都在这里，由 <html data-effects> 一处控制：off 没有，soft 淡（默认），strong 强。
    没有这个文件，界面照样完整。看清楚再决定的页面（没有 body[data-lit]）一直是实底。
    动画只动 transform 和 opacity；背景模糊只给固定的几处；光用渐变画，不用 filter。 */
 #light { display: none; }
@@ -6,19 +6,16 @@
   display: block; position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .6s;
 }
 :root:not([data-effects="off"]) body[data-lit] #light { opacity: 1; }
+/* 各自单独成一层：不然 WebKit 滚动时每一帧都重画它们，没有显卡时一秒只有四十多帧 */
+:root:not([data-effects="off"]) #light, :root:not([data-effects="off"]) #light i { will-change: transform; }
 #light i { position: absolute; width: 90vmax; height: 90vmax; border-radius: 50%; transition: transform 1.4s cubic-bezier(.2, .7, .2, 1), opacity .8s; opacity: var(--glow); background: radial-gradient(closest-side, var(--tint), transparent); }
 :root { --glow: .5; }
 :root[data-effects="strong"] { --glow: .85; }
-#light i:nth-child(1) { left: -45vmax; top: -50vmax; --tint: #a9e8d9; }
-#light i:nth-child(2) { right: -50vmax; top: -30vmax; --tint: #bccfff; }
-#light i:nth-child(3) { left: -20vmax; bottom: -62vmax; --tint: #ffe0c8; }
-@supports (color: light-dark(#fff, #000)) {
-  #light i:nth-child(1) { --tint: light-dark(#a9e8d9, #0f4a3f); }
-  #light i:nth-child(2) { --tint: light-dark(#bccfff, #1f3177); }
-  #light i:nth-child(3) { --tint: light-dark(#ffe0c8, #3b1f66); }
-}
-/* 打开着应用：它自己的颜色 */
-#light[class*="hue-"] i:is(:nth-child(1), :nth-child(2)) { --tint: color-mix(in srgb, var(--own) 34%, var(--bg)); }
+#light i:nth-child(1) { left: -45vmax; top: -50vmax; --tint: var(--glow-1); }
+#light i:nth-child(2) { right: -50vmax; top: -30vmax; --tint: var(--glow-2); }
+#light i:nth-child(3) { left: -20vmax; bottom: -62vmax; --tint: var(--glow-3); }
+/* 打开着应用：它自己的颜色；用户选过背景光就用用户的 */
+body:not([data-glow]) #light[class*="hue-"] i:is(:nth-child(1), :nth-child(2)) { --tint: color-mix(in srgb, var(--own) 34%, var(--bg)); }
 /* 光在哪里，就在哪一部分：换页时移过去，平时不动 */
 [data-page="wish"] #light i:nth-child(1) { transform: translate(34vmax, 6vmax); }
 [data-page="timeline"] #light i:nth-child(2) { transform: translate(-28vmax, 4vmax); }
@@ -26,13 +23,15 @@
 [data-page="me"] #light i:nth-child(1) { transform: translate(-8vmax, -8vmax); }
 /* 连不上后台：光灭了 */
 body.offline #light { opacity: 0 !important; }
+/* 画不过来：没有光，别的照样 */
+[data-tired] #light { display: none !important; }
 /* 正在等模型：慢慢起伏 */
 #light.busy i { animation: breathe 5s ease-in-out infinite alternate; }
 @keyframes breathe { to { opacity: calc(var(--glow) * .45); } }
 
 /* 直接写在光上的字深一些：最浓的光、两团叠在一起时也够 4.5:1。改了光的颜色或浓淡要重算 */
 :root:not([data-effects="off"]) body[data-lit] { --muted-plain: var(--muted); --accent-plain: var(--accent); }
-:root:not([data-effects="off"]) body[data-lit] > * {
+:root:not([data-effects="off"]) body[data-lit] > :not(.guard, dialog) {
   --muted: color-mix(in srgb, var(--muted-plain) 70%, var(--ink)); --accent: color-mix(in srgb, var(--accent-plain) 70%, var(--ink));
 }
 
@@ -55,7 +54,8 @@ body.offline #light { opacity: 0 !important; }
   }
   @media (max-width: 760px) {
     :root:not([data-effects="off"]) #nav .nav-main {
-      background: color-mix(in srgb, var(--surface) 82%, transparent); -webkit-backdrop-filter: blur(18px) saturate(170%); backdrop-filter: blur(18px) saturate(170%);
+      /* WebKit、Firefox 没有显卡时说支持却不模糊，所以只透一点，不模糊也读得清 */
+      background: color-mix(in srgb, var(--surface) 95%, transparent); -webkit-backdrop-filter: blur(18px) saturate(170%); backdrop-filter: blur(18px) saturate(170%);
       box-shadow: var(--shine, 0 0), 0 0 0 .5px var(--edge), 0 12px 32px -8px #00000047;
     }
     /* 会从按钮、图标上面滑过去：同样要够 4.5:1 */
@@ -75,7 +75,7 @@ body.offline #light { opacity: 0 !important; }
   :root:not([data-effects="off"]) .ask-box:focus-within::before { animation: turn 5s linear infinite; }
   /* 只流动一会儿：一直动费电，也没有新的意思 */
   :root[data-effects="strong"] [data-lit] #light:not(.busy) i { animation: drift 18s ease-in-out 4 alternate; }
-  #light.paused i { animation-play-state: paused !important; }
+  #light:is(.paused, .scrolling) i { animation-play-state: paused !important; }
   :root:not([data-effects="off"]) :is(button, .button, .app-card, .app-icons a, #nav a) { transition: transform .22s cubic-bezier(.3, 1.6, .5, 1), background-color .12s; }
   :root:not([data-effects="off"]) :is(button:not(.link, .approve, .reject, .danger), .button, .app-card, .app-icons a, #nav a):active:not(:disabled) { transform: scale(.965); transition-duration: .07s; }
   /* 正在做的那一步 */

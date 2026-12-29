@@ -38,7 +38,7 @@ use crate::{
     model_call::Question,
     news::{Notice, Waiting},
     providers::{Need, forget_dropped, remember},
-    review::trigger_texts,
+    review::{PermissionReview, trigger_texts},
     runs::{RunKind, RunStart, end_record},
     sandbox::{self, Stop},
     secrets::HIDDEN,
@@ -156,6 +156,7 @@ impl System {
     pub fn tick(&self) -> CommandResult<()> {
         self.core.check_clock()?;
         self.core.tick()?;
+        self.core.settle_look()?;
         self.core.end_orphan_agents()?;
         let hour = (self.core.now() / 3_600_000) as u64;
         if self.last_purge.swap(hour, Ordering::Relaxed) != hour {
@@ -186,6 +187,16 @@ impl System {
             .core
             .store
             .tx(|tx| tx.query_row("SELECT COALESCE(MAX(id), 0) FROM records", [], |r| r.get(0)))?)
+    }
+
+    /// `~` 是哪个文件夹。
+    pub fn home_folder(&self) -> String {
+        self.core.home().to_string_lossy().into_owned()
+    }
+
+    /// 现在用的外观。每个页面打开时都要，不必经过用户命令。
+    pub fn look_now(&self) -> CommandResult<crate::looks::LookNow> {
+        Ok(self.core.look_now()?)
     }
 
     /// 等后台的运行都结束。退出前要调用。
@@ -333,6 +344,13 @@ impl System {
             Command::ConfirmPlan { plan } => Response::Executed(c.confirm_plan(plan, parent)?),
             Command::AgreeAndEnable { app, seen } => {
                 Response::Executed(c.agree_and_enable(&app, &seen, parent)?)
+            }
+            Command::EnableTogether { app, seen } => {
+                let helpers = c.enable_together(&app, &seen, parent)?;
+                Response::EnabledTogether(Box::new(EnabledTogether {
+                    helpers,
+                    app: c.app_info(c.known(&app)?)?,
+                }))
             }
             Command::DiscardPending { app, version } => {
                 c.discard(&app, version, parent)?;
@@ -690,7 +708,6 @@ impl System {
                 Response::Records(v)
             }
             Command::Home {} => Response::Home(c.home_page()?),
-            Command::SetHome { change } => Response::Home(c.set_home(change)?),
             Command::Opened { app } => Response::Home(c.note_opened(&app)?),
             Command::Storage {} => Response::Storage(c.storage()?),
             Command::SetContentRetention { days, max_mb } => {
@@ -714,6 +731,33 @@ impl System {
                 let records = c.store.delete_history(c.now(), before, parent)?;
                 c.store.checkpoint()?;
                 Response::HistoryDeleted { records }
+            }
+            Command::Look {} => Response::Look(Box::new(c.look_info()?)),
+            Command::PreviewLook { look } => {
+                Response::LookPreview(Box::new(c.preview_look(*look)?))
+            }
+            Command::WishLook { text, to, from } => Response::LookWish(Box::new(c.wish_look(
+                parent,
+                text,
+                &to,
+                from.map(|l| *l),
+            )?)),
+            Command::CancelLookWish {} => {
+                c.cancel_look_wish();
+                Response::Done
+            }
+            Command::UseLook { look, saved } => {
+                Response::Look(Box::new(c.use_look(parent, *look, saved)?))
+            }
+            Command::KeepLook { id } => Response::Look(Box::new(c.end_look_trying(id, true)?)),
+            Command::BackLook { id } => Response::Look(Box::new(c.end_look_trying(id, false)?)),
+            Command::ResetLook {} => {
+                c.reset_look()?;
+                Response::Look(Box::new(c.look_info()?))
+            }
+            Command::PinApps { pinned } => Response::LookNow(Box::new(c.pin_apps(pinned)?)),
+            Command::SetAppLook { app, look } => {
+                Response::LookNow(Box::new(c.set_app_look(&app, look)?))
             }
             Command::Types {} => Response::Types {
                 typescript: codegen::typescript(),
@@ -916,7 +960,7 @@ impl Core {
                     )
                 })?;
                 if let Some(l) = latest.filter(|l| *l > m.version) {
-                    return Err(invalid(format!("已有更新的版本 {l}；要用旧版本请回退")));
+                    return Err(invalid(format!("已有更新的版本 {l}；要用旧版本请换回")));
                 }
                 true
             }
@@ -930,14 +974,11 @@ impl Core {
                 None => self.carried(m, old.as_ref())?,
             },
         };
-        let (now, package) = (self.now(), to_value(&p).to_string());
+        let now = self.now();
         // 在一个事务里：只留下版本、没有应用的话，界面上看不到它，也换不了内容
         self.store.tx(|tx| {
             if new {
-                tx.execute(
-                    "INSERT INTO versions(app, version, time, package, code) VALUES(?1, ?2, ?3, ?4, ?5)",
-                    params![id, m.version, now, package, code],
-                )?;
+                add_version(tx, &p, &code, now)?;
                 self.fault_point("installing");
             }
             tx.execute("INSERT OR IGNORE INTO apps(app) VALUES(?1)", [&id])?;
@@ -991,7 +1032,10 @@ impl Core {
         }
     }
 
-    fn permissions(&self, app: &str) -> CommandResult<(crate::review::PermissionReview, AppRow)> {
+    pub(crate) fn permissions(
+        &self,
+        app: &str,
+    ) -> CommandResult<(crate::review::PermissionReview, AppRow)> {
         let a = self.known(app)?;
         let (config, _) = self.target(&a)?;
         let confirmed = a.pending.as_ref().and_then(|p| p.confirmed.clone());
@@ -1060,7 +1104,7 @@ impl Core {
     }
 
     /// 它要用模型，但有的用途没有模型可用。
-    fn lacks_model(&self, m: &Manifest) -> CommandResult<bool> {
+    pub(crate) fn lacks_model(&self, m: &Manifest) -> CommandResult<bool> {
         for what in m.llm_uses.keys() {
             if (self.model_for_app(&m.id, what)?).is_none_or(|x| x.service.is_none()) {
                 return Ok(true);
@@ -1119,21 +1163,11 @@ impl Core {
         };
         // 画界面、等它忙完要一会儿，期间可能又变了
         let (review, _) = looked(self)?;
-        let mut body = Self::start_body(&loaded, RunKind::Enable);
-        body["agreed"] = json!({"permissions": review.permissions, "risks": review.risks});
-        let chosen = chosen_lines(&review);
-        if !chosen.is_empty() {
-            body["agreed"]["switches"] = json!(chosen);
-        }
+        let body = agreed_body(&loaded, &review);
         let now = self.now();
         // 换上和记账是一件事：中途退出，要么都有，要么都没有
         let run = self.activate(app, &loaded, Some(&seen_now), |tx| {
-            if let Some(d) = put_back(tx, app, now)? {
-                body["brought"] = to_value(&d);
-            }
-            let start = NewRecord::new(RecordType::RunStart, body).parent(parent);
-            let id = append(tx, now, start)?;
-            append(tx, now, end_record(id, &Ok(Value::Null), String::new()))?;
+            let id = record_enabled(tx, app, body, now, parent)?;
             remember(tx, &review.needs)?;
             self.fault_point("enabling");
             Ok(id)
@@ -1431,28 +1465,40 @@ impl Core {
             {
                 return Ok(None);
             }
-            let was_running = a.enabled && a.paused.is_none();
-            a.active = Some(loaded.config.clone());
-            a.pending = None;
-            a.enabled = true;
-            a.paused = None;
-            a.failures = 0;
-            a.last_error = None;
-            a.last_failed_run = None;
-            tx.execute(
-                "INSERT OR IGNORE INTO used_versions(app, version) VALUES(?1, ?2)",
-                params![app, loaded.config.version],
-            )?;
-            forget_dropped(tx, loaded)?;
-            tx.execute("DELETE FROM from_files WHERE app = ?1", [app])?;
-            self.reset_timers(tx, app, &loaded.manifest.triggers, was_running)?;
-            self.reset_watches(tx, app, if was_running { &places } else { &[] })?;
+            self.activate_in(tx, a, loaded, &places)?;
             then(tx).map(Some)
         })?;
         if done.is_some() {
             self.start_watching(loaded);
         }
         Ok(done)
+    }
+
+    /// `places`：它看着的文件夹，在事务外面先找好。
+    pub(crate) fn activate_in(
+        &self,
+        tx: &Transaction,
+        a: &mut AppRow,
+        loaded: &LoadedApp,
+        places: &[String],
+    ) -> DbResult<()> {
+        let app = loaded.id();
+        let was_running = a.enabled && a.paused.is_none();
+        a.active = Some(loaded.config.clone());
+        a.pending = None;
+        a.enabled = true;
+        a.paused = None;
+        a.failures = 0;
+        a.last_error = None;
+        a.last_failed_run = None;
+        tx.execute(
+            "INSERT OR IGNORE INTO used_versions(app, version) VALUES(?1, ?2)",
+            params![app, loaded.config.version],
+        )?;
+        forget_dropped(tx, loaded)?;
+        tx.execute("DELETE FROM from_files WHERE app = ?1", [app])?;
+        self.reset_timers(tx, app, &loaded.manifest.triggers, was_running)?;
+        self.reset_watches(tx, app, if was_running { places } else { &[] })
     }
 
     /// 从没启用过的应用，放弃就是卸载：留下什么都会让以后装的同名应用沿用。
@@ -1638,7 +1684,7 @@ impl Core {
     }
 
     /// 启用要用文件的应用之前：看不到文件时它会以为文件夹是空的。
-    fn check_file_access(&self, m: &Manifest) -> CommandResult<()> {
+    pub(crate) fn check_file_access(&self, m: &Manifest) -> CommandResult<()> {
         match m.permissions.keys().any(|c| c.starts_with("fs.")) {
             true => (self.options.file_access)().map_err(not_ready),
             false => Ok(()),
@@ -1694,16 +1740,23 @@ impl Core {
             return Err(not_ready(m));
         }
         self.check_file_access(&loaded.manifest)?;
-        self.update_app(app, |tx, a| {
-            a.enabled = true;
-            a.paused = None;
-            a.failures = 0;
-            // 停用期间的定时不算错过，出现的文件不算新的
-            self.reset_watches(tx, app, &[])?;
-            self.reset_timers(tx, app, &loaded.manifest.triggers, false)
-        })?;
+        self.update_app(app, |tx, a| self.enable_in(tx, a, &loaded))?;
         self.start_watching(&loaded);
         Ok(())
+    }
+
+    pub(crate) fn enable_in(
+        &self,
+        tx: &Transaction,
+        a: &mut AppRow,
+        loaded: &LoadedApp,
+    ) -> DbResult<()> {
+        a.enabled = true;
+        a.paused = None;
+        a.failures = 0;
+        // 停用期间的定时不算错过，出现的文件不算新的
+        self.reset_watches(tx, loaded.id(), &[])?;
+        self.reset_timers(tx, loaded.id(), &loaded.manifest.triggers, false)
     }
 
     fn trigger(&self, app: &str, parent: i64) -> CommandResult<RunDetail> {
@@ -2045,14 +2098,14 @@ impl Core {
                 let one_step = manifest(Some(&p.config)).filter(|_| r.one_step.is_some());
                 Some(if !r.missing_settings.is_empty() {
                     NextStep::FillSettings
-                } else if lacking(&r.needs).is_some() {
+                } else if lacking(&r.needs).is_some() && r.together.is_none() {
                     NextStep::ChooseProvider
                 } else if let Some(m) = one_step {
                     match self.lacks_model(&m)? {
                         true => NextStep::AddModel,
                         false => NextStep::AgreeAndEnable,
                     }
-                } else if r.needs_confirmation {
+                } else if r.needs_confirmation || r.together.is_some() {
                     NextStep::ConfirmPermissions
                 } else if planned {
                     NextStep::ConfirmPlan
@@ -2259,6 +2312,44 @@ struct Seen {
     package: Option<String>,
 }
 
+/// 装上一个版本。
+pub(crate) fn add_version(tx: &Transaction, p: &Package, code: &str, now: i64) -> DbResult<()> {
+    let m = &p.manifest;
+    tx.execute(
+        "INSERT INTO versions(app, version, time, package, code) VALUES(?1, ?2, ?3, ?4, ?5)",
+        params![m.id, m.version, now, to_value(p).to_string(), code],
+    )?;
+    Ok(())
+}
+
+/// 一步启用的记录，写明同意了什么。
+pub(crate) fn agreed_body(a: &LoadedApp, review: &PermissionReview) -> Value {
+    let mut body = Core::start_body(a, RunKind::Enable);
+    body["agreed"] = json!({"permissions": review.permissions, "risks": review.risks});
+    let chosen = chosen_lines(review);
+    if !chosen.is_empty() {
+        body["agreed"]["switches"] = json!(chosen);
+    }
+    body
+}
+
+/// 记下一步启用；`put_back`：放回应用文件带来的数据。
+pub(crate) fn record_enabled(
+    tx: &Transaction,
+    app: &str,
+    mut body: Value,
+    now: i64,
+    parent: i64,
+) -> DbResult<i64> {
+    if let Some(d) = put_back(tx, app, now)? {
+        body["brought"] = to_value(&d);
+    }
+    let start = NewRecord::new(RecordType::RunStart, body).parent(parent);
+    let id = append(tx, now, start)?;
+    append(tx, now, end_record(id, &Ok(Value::Null), String::new()))?;
+    Ok(id)
+}
+
 fn together() -> CommandError {
     not_ready("这个应用只有界面，不用分步确认和预演：权限和打开时的样子一起看，看过后一步启用")
 }
@@ -2269,6 +2360,6 @@ fn lacking(needs: &[Need]) -> Option<String> {
     (!all.is_empty()).then(|| all.join("；"))
 }
 
-fn missing(settings: &[String]) -> CommandError {
+pub(crate) fn missing(settings: &[String]) -> CommandError {
     not_ready(format!("先填必填的设置：{}", settings.join("、")))
 }

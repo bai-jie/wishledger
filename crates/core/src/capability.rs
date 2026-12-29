@@ -1013,6 +1013,7 @@ pub const RESERVED: &[&str] = &[
     "wish",
     "ui",
     "explain",
+    "look",
     "wishledger",
 ];
 

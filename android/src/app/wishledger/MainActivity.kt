@@ -19,6 +19,8 @@ class MainActivity : Activity() {
     private val shell = Shell(this)
     private var title = ""
     private var resumed = false
+    /** 页面说的底色和深浅，可以和系统的不同；还没有说就照系统的。 */
+    private var ground: Pair<Int, Boolean>? = null
 
     override fun onCreate(old: Bundle?) {
         super.onCreate(old)
@@ -46,10 +48,17 @@ class MainActivity : Activity() {
         colours()
     }
 
+    /** 换了外观。 */
+    fun bars(back: Int, dark: Boolean) {
+        ground = Pair(back, dark)
+        colours()
+    }
+
     private fun colours() {
-        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        (web.parent as FrameLayout).setBackgroundColor(getColor(R.color.back))
-        web.setBackgroundColor(getColor(R.color.back))
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val (back, dark) = ground ?: Pair(getColor(R.color.back), night)
+        (web.parent as FrameLayout).setBackgroundColor(back)
+        web.setBackgroundColor(back)
         val light = APPEARANCE_LIGHT_STATUS_BARS or APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
     }

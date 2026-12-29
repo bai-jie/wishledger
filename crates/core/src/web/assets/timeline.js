@@ -156,7 +156,7 @@ function entryRow(e, detail) {
       e.task && h("span", { class: "entry-more" }, "任务：", u(e.task.split("\n")[0].slice(0, 80))),
       e.input_error && h("span", { class: "entry-more" }, `${notDone(e)}，它说：`, u(e.input_error.slice(0, 200))),
       e.error && h("span", { class: "entry-more error-text" }, u(e.error.split("\n")[0].slice(0, 200))),
-      says && h("span", { class: "entry-more" }, e.kind === "agent" ? "agent 说：" : "应用说：", u(says.split("\n")[0].slice(0, 100)))),
+      says && says.trim() !== e.summary.trim() && h("span", { class: "entry-more" }, e.kind === "agent" ? "agent 说：" : "应用说：", u(says.split("\n")[0].slice(0, 100)))),
     h("span", { class: "entry-tags" }, e.flags.map((f) => tag(flags[f])),
       e.in_progress && tag(["进行中", "new"]),
       e.undone > 0 && tag([e.undoable > 0 ? `已撤销 ${e.undone}` : "已撤销", "off"]),
@@ -208,11 +208,9 @@ function runDetail(d, renew, body, merged = 1) {
     result,
     e.erased && h("p", { class: "erased" }, `${ERASED}。发生过什么、结果和花费的记录还在。`),
     h("dl", { class: "facts" },
-      fact("应用", named(e.app_name, e.app_id)),
       fact("由什么引起", d.cause === "用户的命令" ? "你的操作" : e.kind === "action" ? [e.action && "在它的界面里，", clicked(e)] : u(d.cause)),
-      e.app_version && !agent && fact("应用版本", e.app_version),
       e.task && fact("你交给它的任务", inlineOrBlock(e.task)),
-      e.app_says && fact(agent ? "agent 说" : "应用说", inlineOrBlock(e.app_says)),
+      e.app_says && e.app_says.trim() !== e.summary.trim() && fact(agent ? "agent 说" : "应用说", inlineOrBlock(e.app_says)),
       e.input_error && fact(notDone(e), ["它说：", inlineOrBlock(e.input_error)]),
       e.error && fact("错误", failure(e.error))),
     fixing(d),
@@ -220,6 +218,8 @@ function runDetail(d, renew, body, merged = 1) {
       action(e.undoable > 1 ? `撤销全部 ${e.undoable} 项` : "撤销", undo({ run: e.run_id }, e.undoable), { "data-undo": true }, "正在撤销…")),
     ops.length === 0 ? h("p", { class: "hint" }, "没有发出任何请求。")
       : h("ol", { class: "operations" }, ops.map((o) => operation(o, e, undo, erase))),
+    !agent && h("details", {}, h("summary", {}, "应用的编号和版本"), h("dl", { class: "facts" },
+      fact("应用", named(e.app_name, e.app_id)), e.app_version && fact("版本", e.app_version))),
     d.logs && h("details", {}, h("summary", {}, agent ? "agent 说过的话" : "应用的日志"), block(d.logs, { max: 200 })),
     !e.erased && !e.in_progress && h("p", { class: "erase" }, action("删除这次运行的内容…",
       erase({ run: e.run_id }, "删除这次运行的内容？", merged > 1
@@ -253,6 +253,9 @@ function operation(o, e, undo, erase) {
       h("dl", { class: "facts" }, o.basis && fact("依据", basis(o.basis)),
         o.asked.map((a) => fact("询问", asked(a))), used(o), o.trials > 0 && fact("换模型试过", `${o.trials} 次`)));
   }
+  // 顺利做完的，为什么允许收起来；没做成的要看得到
+  const fine = o.status === "succeeded";
+  const why = [o.basis && fact("依据", basis(o.basis)), o.asked.map((a) => fact("询问", asked(a))), o.reason && fact("它说的原因", u(o.reason))];
   const command = o.capability === "cmd.run" && typeof o.args?.command === "string" && o.args.command;
   return h("li", {},
     h("div", { class: "operation-head" }, status(state), h("strong", {}, capability(o.capability)),
@@ -262,10 +265,7 @@ function operation(o, e, undo, erase) {
     command ? block(command, { max: 40 }) : h("p", { class: "operation-summary" }, exact(o.summary)),
     o.error && h("div", { class: "error-text" }, inlineOrBlock(o.error)),
     h("dl", { class: "facts" },
-      o.basis && fact("依据", basis(o.basis)),
-      o.asked.map((a) => fact("询问", asked(a))),
-      o.reason && fact("它说的原因", u(o.reason)),
-      r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
+      !fine && why, r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
       r.stopped && fact("被中止", u(r.stopped)),
       ["fs.read", "fs.read_raw"].includes(o.capability) && read(r)),
     question(o),
@@ -278,11 +278,12 @@ function operation(o, e, undo, erase) {
     o.purged?.length > 0 && h("p", { class: "hint" }, "内容已按“我的 → 记录”里选的保留时间清理：", parts(o.purged), "。"),
     o.omitted?.length > 0 && h("p", { class: "hint" }, "太大，没有显示：", parts(o.omitted), "。导出的历史里有。"),
     o.undoable && e.undoable > 1 && action("只撤销这一项", undo({ request: o.request_id }, 1), { class: "link" }, "正在撤销…"),
-    !e.in_progress && action("只删除这一项的内容…", erase({ request: o.request_id }, "删除这一项的内容？",
+    (fine || !e.in_progress) && h("details", {}, h("summary", {}, "细节"), fine && h("dl", { class: "facts" }, why),
+      !e.in_progress && action("只删除这一项的内容…", erase({ request: o.request_id }, "删除这一项的内容？",
       [o.trials > 0 && "换模型试过的回答也一起删。", e.kind === "action"
         ? "你在界面里填的和点的是哪一项不会删，这次运行的日志、应用说的话和别的请求里可能也还有同样的内容；要一起删就删除整次运行的。"
         : "这次运行的日志、应用说的话和别的请求里可能还有同样的内容；要一起删就删除整次运行的。"]),
-    { class: "link" }, "正在看有哪些内容…"));
+      { class: "link" }, "正在看有哪些内容…")));
 }
 
 const PARTS = {

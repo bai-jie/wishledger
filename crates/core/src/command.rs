@@ -23,9 +23,10 @@ use crate::{
     examples::ExampleResult,
     explain::{ExplainAsk, ExplainInfo, Explanation},
     failure::Failure,
-    home::{Home, HomeChange},
+    home::Home,
     ledger::Record,
     llm::{LlmConfig, LlmUse},
+    looks::{AppLook, Look, LookInfo, LookNow, LookPreview, wish::LookWish},
     manifest::{Config, Manifest, Package, PermissionItem, SettingSpec},
     models::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
@@ -118,6 +119,13 @@ pub enum Command {
     AgreeAndEnable {
         app: String,
         /// 看到的那份权限的 `one_step`；之后版本、设置或权限变了则报错
+        seen: String,
+    },
+    /// 它要请求的能力没有应用来做、附带的应用能做时：看过两边的权限后，装好并启用附带的，
+    /// 选用它们来做，再启用它自己。要先预演的只确认权限，之后照常预演。要么都做成，要么都没做
+    EnableTogether {
+        app: String,
+        /// 看到的那份权限的 `together`；之后任何一边变了则报错
         seen: String,
     },
     /// 放弃待启用的版本和设置；从没启用过的应用就此卸载
@@ -529,7 +537,7 @@ pub enum Command {
     Versions {
         app: String,
     },
-    /// 回退到旧版本。权限和正在用的相同则立即生效，否则要重新确认和预演
+    /// 换回旧版本。权限和正在用的相同则立即生效，否则要重新确认和预演
     Rollback {
         app: String,
         version: u32,
@@ -546,12 +554,8 @@ pub enum Command {
         #[serde(default)]
         contents: bool,
     },
-    /// 首页怎么摆、外观
+    /// 首页上哪些应用常用
     Home {},
-    /// 不写的不变。只影响界面，不记账
-    SetHome {
-        change: HomeChange,
-    },
     /// 用户打开了一个应用：常用的排在前面。不记账
     Opened {
         app: String,
@@ -587,6 +591,49 @@ pub enum Command {
     DeleteHistory {
         before: i64,
     },
+    /// wishledger 自己的外观：现在用的、存着的、现成的
+    Look {},
+    /// 一份外观画出来是什么样，不合格就报错；什么也不改
+    PreviewLook {
+        look: Box<Look>,
+    },
+    /// 用一句话换外观：问一次模型，等到有结果，会花一点钱。得到的先给用户预览，不换上
+    WishLook {
+        text: String,
+        /// 看到的是发给谁
+        to: String,
+        /// 在哪份的基础上改；不写是现在用的
+        #[serde(default)]
+        from: Option<Box<Look>>,
+    },
+    /// 不再等 `WishLook` 的回答
+    CancelLookWish {},
+    /// 换上一份外观，开始试用：一分钟内没有 `KeepLook` 就自动换回上一次保留的
+    UseLook {
+        look: Box<Look>,
+        /// 是保存的哪一份；改过就不写
+        #[serde(default)]
+        saved: Option<i64>,
+    },
+    /// 保留正在试用的
+    KeepLook {
+        id: i64,
+    },
+    /// 不要正在试用的，换回去
+    BackLook {
+        id: i64,
+    },
+    /// 恢复默认的外观，立即生效，不用试用；第一次打开时跳过选择也用它
+    ResetLook {},
+    /// 固定哪些应用，按顺序，立即生效；以前存着的外观也跟着改
+    PinApps {
+        pinned: Vec<String>,
+    },
+    /// 给一个应用的界面单独调，立即生效；没写的项跟随整体，都不写就是恢复跟随
+    SetAppLook {
+        app: String,
+        look: AppLook,
+    },
     /// 应用作者和 AI 用的类型声明
     Types {},
 }
@@ -611,6 +658,7 @@ impl Command {
                 | Preview { .. }
                 | ConfirmPlan { .. }
                 | AgreeAndEnable { .. }
+                | EnableTogether { .. }
                 | DiscardPending { .. }
                 | SetSettings { .. }
                 | Enable { .. }
@@ -653,6 +701,13 @@ impl Command {
                 | SetRecordInput { .. }
                 | DeleteContents { .. }
                 | DeleteHistory { .. }
+                | WishLook { .. }
+                | UseLook { .. }
+                | KeepLook { .. }
+                | BackLook { .. }
+                | ResetLook {}
+                | SetAppLook { .. }
+                | PinApps { .. }
         )
     }
 }
@@ -716,6 +771,15 @@ pub struct AppInfo {
     /// 由应用文件装的，还没启用过；可能是别人给的
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_file: Option<FromFile>,
+}
+
+/// 一起启用做了什么。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EnabledTogether {
+    /// 一起启用的附带应用的名称
+    pub helpers: Vec<String>,
+    /// 它自己：启用了，或还差哪一步
+    pub app: AppInfo,
 }
 
 /// 待启用的版本还差哪一步。
@@ -948,6 +1012,7 @@ pub enum Response {
     },
     Apps(Vec<AppInfo>),
     App(AppInfo),
+    EnabledTogether(Box<EnabledTogether>),
     Versions(Vec<VersionInfo>),
     Problems(Vec<Problem>),
     Records(Vec<Record>),
@@ -960,6 +1025,10 @@ pub enum Response {
     HistoryDeleted {
         records: usize,
     },
+    Look(Box<LookInfo>),
+    LookPreview(Box<LookPreview>),
+    LookWish(Box<LookWish>),
+    LookNow(Box<LookNow>),
     Types {
         typescript: String,
         json_schema: serde_json::Value,

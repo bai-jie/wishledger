@@ -8,20 +8,22 @@
 }
 :root {
   color-scheme: light dark;
-  --font: .9375rem; --leading: 1.5; --gap: 12px; --radius: 20px;
+  --font: .9375rem; --leading: 1.5;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Noto Sans Mono CJK SC", monospace;
-  /* 由上面几个算出来的 */
   --text-xs: calc(var(--font) * .78); --text-s: calc(var(--font) * .867); --text-m: calc(var(--font) * .933);
   --text-l: calc(var(--font) * 1.067); --text-figure: calc(var(--font) * 1.467); --text-title: calc(var(--font) * 1.6);
-  --radius-m: calc(var(--radius) * .7); --radius-s: calc(var(--radius) * .45); --radius-round: calc(var(--radius) * 1.3);
-  --shadow: 0 0 0 .5px var(--edge), 0 6px 20px -8px var(--shade);
-  /* 不认识 light-dark() 的旧浏览器只有浅色 */
+}
+/* 换过的外观写在 body 上（见 look.js）。对话框和带 guard 的不跟着换，所以在这里重新写成默认的。
+   不认识 light-dark() 的旧浏览器只有浅色 */
+:root, .guard, dialog, .sketch {
+  --gap: 12px; --radius: 20px;
   --bg: #f5f6f7; --surface: #ffffff; --sunken: #eef0f2; --ink: #131416; --muted: #5f636b; --faint: #9a9ea6; --line: #0000000f; --line-strong: #8e939b;
   --primary: #131416; --primary-ink: #ffffff; --accent: #0f6e53; --accent-ink: #ffffff; --accent-soft: #e2f2ec; --bad: #b0271d; --bad-soft: #fbe9e7;
   --warn: #7a5100; --warn-soft: #fdf1d8; --warn-line: #d9a63a; --add: #e3f3e8; --del: #fae6e3; --edge: #0000000f; --shade: #1a24301a;
+  --glow-1: #a9e8d9; --glow-2: #bccfff; --glow-3: #ffe0c8;
 }
 @supports (color: light-dark(#fff, #000)) {
-  :root {
+  :root, .guard, dialog, .sketch {
     --bg: light-dark(#f5f6f7, #0c0d0f); --surface: light-dark(#ffffff, #17181b); --sunken: light-dark(#eef0f2, #212327);
     --ink: light-dark(#131416, #f1f2f4); --muted: light-dark(#5f636b, #9ba0a8); --faint: light-dark(#9a9ea6, #656a72);
     --line: light-dark(#0000000f, #ffffff14); --line-strong: light-dark(#8e939b, #6a6f78); --primary: light-dark(#131416, #f1f2f4);
@@ -30,11 +32,18 @@
     --warn: light-dark(#7a5100, #efc567); --warn-soft: light-dark(#fdf1d8, #33290f); --warn-line: light-dark(#d9a63a, #a47c26);
     --add: light-dark(#e3f3e8, #1c3627); --del: light-dark(#fae6e3, #40241f); --edge: light-dark(#0000000f, #ffffff14);
     --shade: light-dark(#1a24301a, #00000080);
+    --glow-1: light-dark(#a9e8d9, #0f4a3f); --glow-2: light-dark(#bccfff, #1f3177); --glow-3: light-dark(#ffe0c8, #3b1f66);
   }
 }
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; }
-@media (prefers-contrast: more) { :root { --muted: var(--ink); --faint: var(--muted); --edge: var(--line-strong); --line: var(--line-strong); } }
+/* 由上面几个算出来的：在哪里换，就在哪里重新算 */
+:root, body, .guard, dialog, .sketch {
+  --radius-m: calc(var(--radius) * .7); --radius-s: calc(var(--radius) * .45); --radius-round: calc(var(--radius) * 1.3);
+  --shadow: 0 0 0 .5px var(--edge), 0 6px 20px -8px var(--shade);
+}
+.guard { color: var(--ink); }
+[data-theme="light"] { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
+@media (prefers-contrast: more) { :root, .guard, dialog { --muted: var(--ink); --faint: var(--muted); --edge: var(--line-strong); --line: var(--line-strong); } }
 /* 应用的颜色，名字同 ui/look.rs（有测试）。
    --hue：图标和图表的线，浅色时也能当白字的底；--hue-soft：图标的浅底；--hue-ink：浅底和卡片上的字，够 4.5:1 */
 .hue-red { --own: #d23c4f; --own-ink: #a3283a; }
@@ -63,8 +72,9 @@
 .tile.big { width: 52px; height: 52px; border-radius: 16px; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { -webkit-text-size-adjust: 100%; background: var(--bg); }
+html { -webkit-text-size-adjust: 100%; }
 body {
+  background: var(--bg);
   margin: 0; color: var(--ink); min-height: 100vh; -webkit-tap-highlight-color: transparent;
   font: 400 var(--font)/var(--leading) Inter, system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
 }
@@ -121,6 +131,11 @@ button:disabled { opacity: .5; cursor: default; }
 .required { color: var(--muted); font-weight: 400; }
 input:not([type=checkbox]), textarea, select {
   font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-s); padding: 8px 12px; width: 100%; max-width: 560px;
+}
+/* 各浏览器自己画的下拉框差很多（WebKitGTK 会带上系统的边框），所以箭头自己画 */
+select {
+  appearance: none; padding-right: 32px; background-repeat: no-repeat; background-size: 5px 5px; background-position: calc(100% - 18px) 55%, calc(100% - 13px) 55%;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
 }
 textarea { resize: vertical; max-width: none; }
 ::placeholder { color: var(--muted); opacity: 1; }
@@ -267,16 +282,20 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .card { display: grid; align-content: start; }
 .card > header { display: flex; gap: 12px; align-items: center; padding: 16px 20px 0; }
 .card > header > div { flex: 1; min-width: 0; }
-.card h2 { font-size: var(--font); }
-.ask-summary { font-size: calc(var(--font) * 1.27); font-weight: 600; line-height: 1.4; letter-spacing: -.01em; }
-.ask-summary .exact { font-family: inherit; font-size: inherit; }
+.card > header > div { display: grid; gap: 4px; }
+.card h2 { font-size: calc(var(--font) * 1.15); line-height: 1.4; overflow-wrap: anywhere; }
+.card h2 .tag { vertical-align: 2px; }
+.card .warning { font-size: var(--text-s); }
 .card-body { padding: 14px 20px 18px; }
 .card-foot { padding: 16px 20px 18px; border-top: .5px solid var(--line); display: grid; gap: 12px; }
 .card.over { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
 .outcome { padding: 0 20px 14px; font-weight: 600; }
 .outcome:empty { display: none; }
 .card.over .outcome { order: -1; padding-top: 14px; }
-.argument { display: grid; gap: 4px; }
+.argument { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.argument > .label { color: var(--muted); font-weight: 400; }
+.clipped { display: grid; gap: 6px; }
+.ask-details[open] { display: grid; gap: 10px; }
 .decide { gap: 12px 16px; }
 .reject { background: var(--sunken); box-shadow: none; }
 .approve, .reject { min-width: 110px; min-height: 42px; justify-content: center; font-weight: 600; }
@@ -296,6 +315,9 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .candidates > li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 0; }
 .candidates > li > div { min-width: 0; }
 .candidates .button, .candidates button { flex: none; }
+.helper { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: var(--radius-m); padding: 14px 16px; }
+.helper h2 { font-size: var(--text-l); }
+.bring-back { display: grid; gap: var(--gap); }
 .importing form { display: grid; gap: var(--gap); margin-top: 8px; }
 .llm-command { border-top: .5px solid var(--line); padding-top: 14px; display: grid; gap: 10px; }
 
@@ -321,6 +343,9 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .trial-form > :empty { display: none; }
 .says { border-left: 3px solid var(--accent); padding-left: 12px; }
 
+/* 换样子的更新，新旧并排 */
+.view-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; align-items: start; }
+.view-pair > section { min-width: 0; }
 /* 应用界面：框里是应用的内容，框外是系统的 */
 .ui-result:empty { display: none; }
 .ui-result { position: sticky; bottom: 8px; z-index: 2; margin-top: 12px; }

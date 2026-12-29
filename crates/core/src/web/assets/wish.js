@@ -4,8 +4,10 @@ import { run } from "/api.js";
 import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, named, refill, thenGo, toast, turns, u } from "/dom.js";
 import { example, explain, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size } from "/contents.js";
+import { carry as restyle } from "/looks.js";
 import { follow, wishNow } from "/progress.js";
 import { busy } from "/effects.js";
+import { names as quoted, offered } from "/permissions.js";
 import { samples } from "/samples.js";
 import { importing } from "/saved.js";
 import { changesFrom, fixOf, fixResult } from "/fix.js";
@@ -122,6 +124,7 @@ async function start(root, { query, shared }) {
       }, { class: "primary", type: "submit" })),
       h("p", { class: "hint" }, "需求会交给 ", u(notice.to), "，可能产生费用；",
         h("a", { href: "#/resources" }, "换一个"), "。做好后不会自己启用：先给你看权限和计划。"),
+      h("p", { class: "hint" }, "想换的是 wishledger 自己的样子？", button("到“外观”里说", () => restyle(text.value), { class: "link" })),
       h("details", {}, h("summary", {}, "记录"), recordInput(null, notice.records_input,
         "许愿和解释应用时，平时只记大小和模型写的，不记发出去的全文。打开后，在一次许愿的“每次发出去的和模型写的”、一次解释的“发出去的和模型写的”里能看到。"))),
     recent, !query.get("app") && samples(shared.samples, apps, "现成的应用"), !query.get("app") && importing());
@@ -231,6 +234,7 @@ function result(w, review, made) {
         h("p", {}, "原来"), example(c.before),
         c.after && [h("p", {}, "现在"), example(c.after)]))),
     !w.erased && !w.uninstalled && changesFrom(w),
+    current && review.together && h("p", {}, "它要用", quoted(offered(review)), "（wishledger 附带的），下一步看过权限，一起启用。"),
     !w.uninstalled && [h("p", { class: "buttons" }, h("a", { class: "button primary", href: `#/app/${encodeURIComponent(r.app)}` },
       current && review.one_step ? "去看权限和界面" : "去看权限和计划")),
     h("p", { class: "hint" }, "还没有启用。不是你想要的？",

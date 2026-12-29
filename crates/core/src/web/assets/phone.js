@@ -2,6 +2,7 @@
 
 import { ApiError, onPhone, shell } from "/api.js";
 import { action, exact, fill, h, message, toast } from "/dom.js";
+import { watch } from "/look.js";
 
 /** 这些厂家在系统设置里另有自启动、后台限制，应用问不到，也不能替用户打开。 */
 const STRICT = /xiaomi|redmi|poco|huawei|honor|oppo|realme|oneplus|vivo|iqoo|meizu|samsung/i;
@@ -48,6 +49,25 @@ function keep(state, redraw) {
 
 const maker = (state) => STRICT.test(state.maker)
   && h("p", { class: "hint" }, "这个牌子的手机可能还会自己停掉后台的应用：在系统设置里搜“自启动”“后台”或“省电”，允许 wishledger。每个型号的位置不同，wishledger 看不到打开了没有。");
+
+/** 页面的底色变了就告诉外壳：状态栏的字和图标要跟着换深浅。 */
+export function matchBars() {
+  if (!onPhone()) return;
+  const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  let said;
+  const tell = () => {
+    // 画一个点再读出来：不管颜色怎么写都认得
+    dot.fillStyle = getComputedStyle(document.body).backgroundColor;
+    dot.fillRect(0, 0, 1, 1);
+    const [red, green, blue] = dot.getImageData(0, 0, 1, 1).data;
+    const back = { red, green, blue, dark: red * 0.299 + green * 0.587 + blue * 0.114 < 128 };
+    if (said === (said = JSON.stringify(back))) return;
+    shell("bars", back).catch((e) => e.code || console.error(e));
+  };
+  watch(tell);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tell);
+  tell();
+}
 
 /** 从系统设置回来后重画。`draw(状态)` 返回内容。 */
 async function live(draw) {

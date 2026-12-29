@@ -144,7 +144,7 @@ const DEFAULT_TEXT: &str = "这次运行失败了，请找出原因并修好。"
 
 fn too_often(what: &str) -> String {
     format!(
-        "同样的{what}已经修了 {MAX_TRIES} 次还没有好，再修多半也是白花钱。可以回退到以前能用的版本，\
+        "同样的{what}已经修了 {MAX_TRIES} 次还没有好，再修多半也是白花钱。可以换回以前能用的版本，\
          或用“修改它”换个说法讲清楚要什么"
     )
 }
@@ -585,7 +585,7 @@ impl Core {
         let row = self.fixed_in_a_row(&app)?;
         let reminder = (row >= REMIND_AFTER).then(|| {
             format!(
-                "这个应用已经连续修了 {row} 次。一直修不好的话，回退到以前能用的版本，\
+                "这个应用已经连续修了 {row} 次。一直修不好的话，换回以前能用的版本，\
                  或用“修改它”换个说法讲清楚要什么，可能更省钱"
             )
         });

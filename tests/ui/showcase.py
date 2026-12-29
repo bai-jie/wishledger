@@ -7,6 +7,8 @@
       给每个状态截图（桌面、手机宽度），各拼成一张 contact-*.png，
       编号里加 dark 截深色的，加 simple 截不要动、不要透明的，加 large 截大字的；
       并列出脚本错误、横向溢出、没有准备的回复；要 Docker，镜像和 UI_BROWSER 都和 run.py 的一样
+  python3 tests/ui/showcase.py --shots 输出目录 --frames [状态…]
+      不截图，量不用显卡时滚动、换页每帧要多久（不写状态就量首页，约一分钟）
 
 用的就是真正的前端（crates/core/src/web/assets/），只把 api.js 换成 showcase/api.js。
 示意数据在 showcase/states/，写法见那里的 README.md；和 Rust 的类型由
@@ -81,14 +83,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def shots(url, out, only):
+def shots(url, out, only, script="shots.mjs"):
     out.mkdir(parents=True, exist_ok=True)
     name = f"wishledger-showcase-{os.getpid()}"
     try:
         return subprocess.run(
             ["docker", "run", "--rm", "--init", "--name", name, "--network", "host", "-u", f"{os.getuid()}:{os.getgid()}",
              "-e", "HOME=/tmp", "-e", "TZ=Asia/Shanghai", "-e", f"UI_BROWSER={BROWSER}", "-v", f"{HERE}:/ui:ro", "-v", f"{out}:/out", "-w", "/out",
-             IMAGE, "node", "/ui/showcase/shots.mjs", url, *only]).returncode
+             # 量帧时间时只给四个核，更像平常的电脑
+             *(["--cpus", "4"] if script != "shots.mjs" else []), IMAGE, "node", f"/ui/showcase/{script}", url, *only]).returncode
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 
@@ -97,6 +100,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", type=int)
     p.add_argument("--shots", type=pathlib.Path, metavar="输出目录")
+    p.add_argument("--frames", action="store_true", help="和 --shots 一起用：不截图，量滚动、换页时每帧的时间")
     p.add_argument("only", nargs="*", help="只截这些状态或组")
     a = p.parse_args()
     port = a.port if a.port is not None else 0 if a.shots else 8790
@@ -107,7 +111,7 @@ def main():
     url = f"http://127.0.0.1:{server.server_port}"
     if a.shots:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        sys.exit(shots(url, a.shots.resolve(), a.only))
+        sys.exit(shots(url, a.shots.resolve(), a.only, "frames.mjs" if a.frames else "shots.mjs"))
     print(f"展示页：{url}/showcase/  （Ctrl-C 结束）", flush=True)
     try:
         server.serve_forever()

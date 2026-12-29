@@ -827,7 +827,7 @@ fn it_follows_settings_and_mismatches_are_shown_again() {
     );
     e.finish_pending("ls");
     assert_eq!(says(&e.trigger("ls")), "0");
-    // 回退到以前用过的版本：比现在严，也要看一眼
+    // 换回以前用过的版本：比现在严，也要看一眼
     e.run(Command::Rollback {
         app: "ls".into(),
         version: 2,

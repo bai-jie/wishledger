@@ -190,6 +190,8 @@ pub struct SystemOptions {
     pub notifier: Notifier,
     pub clock: Clock,
     pub file_access: FileAccess,
+    /// 用户的文件夹能不能一步换掉整个文件。不能时 `fs.replace` 做不成，启用前要说
+    pub swaps_files: bool,
     pub limits: Limits,
     pub net: NetPolicy,
     /// 有人能答复待批准的请求：常驻进程，或在终端里
@@ -221,6 +223,7 @@ impl SystemOptions {
             notifier: Arc::new(|_| false),
             clock: system_clock(),
             file_access: Arc::new(|| Ok(())),
+            swaps_files: true,
             limits: Limits::default(),
             net: NetPolicy::default(),
             can_answer: false,
@@ -328,6 +331,7 @@ pub struct Core {
     pub(crate) sessions: Sessions,
     pub(crate) wishes: crate::wish::Running,
     pub(crate) explaining: crate::explain::Running,
+    pub(crate) look_wishing: crate::looks::wish::Wishing,
     /// 正在执行的用户命令（记录编号）：结果还没写进账本，删除内容时要绕开
     pub(crate) commands: Mutex<BTreeSet<i64>>,
     /// 许愿、解释正做到哪一步
@@ -458,6 +462,7 @@ impl Core {
             sessions: Sessions::default(),
             wishes: Default::default(),
             explaining: Default::default(),
+            look_wishing: Default::default(),
             commands: Mutex::default(),
             progress: Default::default(),
             trials: Mutex::default(),

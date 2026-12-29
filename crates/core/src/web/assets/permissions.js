@@ -74,15 +74,22 @@ function entries(r, changed) {
     return h("li", { class: "permission" },
       h("div", {},
         h("p", {}, named(e), " ", e.added && tag(["新版本多要的", "new"])),
-        first && h("p", { class: "hint" }, u(e.about), " ",
-          e.contracts?.length > 0 && button("看约定", () => contract(e.contracts, r.app), { class: "link", "aria-label": `看约定：${e.title}` })),
-        e.fixed && h("p", { class: "hint" }, "不能单独关：", u(e.fixed)),
+        first && h("p", { class: "hint" }, u(e.about)),
         other(e),
         (e.stricter ?? []).map((s) => h("p", { class: "hint" }, s.rule ? h("a", { href: "#/rules" }, u(s.text)) : u(s.text))),
         notes.map((n) => h("p", { class: "hint" }, u(n))),
         problem),
       pick || tag(choices.allow));
   }));
+}
+
+/** 不常看的：每一条的约定，和有的为什么不能单独关。 */
+function finePrint(r) {
+  const once = r.items.filter((e, i) => (e.contracts?.length > 0 || e.fixed) && r.items.findIndex((x) => x.of.permission === e.of.permission) === i);
+  return once.length > 0 && h("details", {}, h("summary", {}, "每一条的约定"),
+    ul(once.map((e) => [u(e.title), " ",
+      e.contracts?.length > 0 && button("看约定", () => contract(e.contracts, r.app), { class: "link", "aria-label": `看约定：${e.title}` }),
+      e.fixed && h("p", { class: "hint" }, "不能单独关：", u(e.fixed))]), "plain"));
 }
 
 /** “注意”：按清单算；因为收紧了，现在走不通的写明。 */
@@ -118,18 +125,33 @@ function providers(r, redraw) {
   const link = (x) => h("a", { href: `#/app/${encodeURIComponent(x.app)}` }, u(x.name));
   return [h("h3", {}, "由别的应用来做的"),
     h("ul", { class: "rows providers" }, r.needs.map((n) => {
-      const others = n.candidates.filter((x) => x.app !== n.by?.app || n.state !== "ready");
+      const others = n.candidates.filter((x) => (x.app !== n.by?.app || n.state !== "ready") && x.app !== n.offer?.app);
       return h("li", {},
         h("p", {}, u(n.title), " ", u(n.capability, "id"), n.by && ["：由“", link(n.by), "”来做"],
-          n.will_choose && h("span", { class: "hint" }, "（你同意以后就选用它）")),
+          n.will_choose && h("span", { class: "hint" }, "（你同意以后就选用它）"),
+          n.offer && ["：可以由“", u(n.offer.name), "”来做"]),
         n.by && h("p", { class: "hint" }, u(n.by.powers)),
-        n.denied ? h("p", { class: "hint" }, "你不允许它请求，所以不需要。") : n.problem && h("p", { class: "error-text" }, u(n.problem)),
+        n.denied ? h("p", { class: "hint" }, "你不允许它请求，所以不需要。") : n.offer ? h("p", { class: "hint" }, r.together ? "wishledger 附带的，和它一起启用。" : "wishledger 附带的。先解决另外差的，再和它一起启用。", others.length > 0 && "也可以改用你装的：")
+          : n.problem && h("p", { class: "error-text" }, u(n.problem)),
         others.length > 0 && h("ul", { class: "plain candidates" }, others.map((x) => h("li", {},
           h("div", {}, link(x), h("p", { class: "hint" }, u(x.powers), x.waiting && ["；现在用不了：", u(x.waiting)])),
           x.waiting ? h("a", { class: "button", href: `#/app/${encodeURIComponent(x.app)}` }, "去看看")
             : action(n.by ? "换成它" : "选用它", async () => { if (await choose(n, x)) await redraw(); }, { "aria-label": `选用${x.name}` })))));
     }))];
 }
+
+/** 可以一起启用的附带应用，各一次。 */
+export const offered = (r) => (r.together ? r.needs.map((n) => n.offer).filter((o, i, all) => o && all.findIndex((x) => x?.app === o.app) === i) : []);
+/** “Word 读取”。都是附带的应用，名称可以直接放进按钮。 */
+export const names = (all) => all.map((o) => `“${o.name}”`).join("、");
+
+/** 一起启用的附带应用各能做什么，和它自己的权限分开列。 */
+export const helpers = (r) => offered(r).map((o) => h("section", { class: "helper" },
+  h("h2", {}, "一起启用的“", u(o.name), "” ", tag(["wishledger 附带的", "plain"])),
+  h("p", {}, u(o.powers)),
+  h("p", { class: "hint" }, u(o.description)),
+  o.affected?.length > 0 && h("p", {}, "这些应用以后也交给它：", u(o.affected.join("、"))),
+  h("p", { class: "hint" }, `版本 ${o.version}，`, o.installed ? "装着，没有启用" : "还没有装", "。以后可以单独停用或卸载它。")));
 
 /** 收紧了哪些，一行一条。 */
 export const tightened = (r) => r.items.filter((e) => e.choice !== "allow").map((e) => [named(e), " ", tag(choices[e.choice])]);
@@ -158,10 +180,11 @@ export function abilities(r, info, redraw) {
       h("strong", {}, "你收紧过的，和现在对不上，请看一下"), ul(r.unmatched.map((x) => u(x)))),
     r.changes.length > 0 && h("div", { class: "changes" },
       h("strong", {}, "和正在用的版本相比"), ul(r.changes.map(permission))),
-    h("h3", {}, "允许它做的"),
-    r.items.some((e) => e.choices.length > 0) && h("p", { class: "hint" }, "每一条都可以单独收紧，选了马上生效",
-      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"),
+    r.needs?.length > 0 && h("h3", {}, "允许它做的"),
+    h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && ["每一条都可以单独收紧，选了马上生效",
+      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"]),
     entries(r, changed),
+    finePrint(r),
     both && h("details", {
       open: opened.has(info.app),
       ontoggle: async (event) => {
@@ -175,8 +198,7 @@ export function abilities(r, info, redraw) {
       },
     }, h("summary", {}, `正在用的版本 ${info.active.version} 的权限`), using),
     part("什么时候运行", r.triggers.map((x) => u(x)), "自己不会运行。"),
-    part("供其他应用请求的", r.provides.map((x) => u(x))),
-    h("p", { class: "hint" }, "超出这些的请求都会被拒绝，并记在“动态”里。"));
+    part("供其他应用请求的", r.provides.map((x) => u(x))));
   return section;
 }
 

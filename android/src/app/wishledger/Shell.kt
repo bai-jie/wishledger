@@ -3,6 +3,7 @@ package app.wishledger
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -38,6 +39,10 @@ class Shell(private val at: MainActivity) {
                 Choices.setKeep(at, args.getBoolean("on"))
                 // 关掉时也是它自己看：手头的做完才停
                 KeepService.start(at)
+                done(none)
+            }
+            "bars" -> {
+                at.bars(Color.rgb(args.getInt("red"), args.getInt("green"), args.getInt("blue")), args.getBoolean("dark"))
                 done(none)
             }
             "restart" -> {

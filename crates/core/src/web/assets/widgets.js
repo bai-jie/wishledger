@@ -17,6 +17,10 @@ const SLICE_COLORS = ["orange", "blue", "purple", "teal", "pink", "amber", "gree
 
 const short = (s, n) => ([...s].length > n ? `${[...s].slice(0, n - 1).join("")}…` : s);
 const number = (n) => n.toLocaleString("zh-CN", { maximumFractionDigits: 6 });
+/** 数和后面的单位连在一起，不在“31”和“日”之间断开。 */
+const tied = (s) => s.replace(/(\d) (?=\p{Script=Han})/gu, "$1\u00a0");
+/** 列表右边的字短到该放在一行里：日期、金额。汉字算两格。 */
+const brief = (s = "") => [...s].reduce((n, c) => n + (c > "\u2e7f" ? 2 : 1), 0) <= 20;
 const pad = (n) => String(n).padStart(2, "0");
 /** 用户不想要动态效果。 */
 export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.effects === "off";
@@ -165,6 +169,21 @@ function ticks(low, high) {
   return out;
 }
 
+/** 没有内容时：图标、第一句、其余的话。占大块还是小小一行，由 `roomy` 定。 */
+function blank(words, picture) {
+  const [, first, rest] = words.match(/^(.*?(?:[。！？!?\n]|$))([^]*)$/);
+  return h("div", { class: "ui-empty" }, h("span", { class: "tile" }, picture),
+    h("p", {}, h("strong", {}, first.trim().replace(/。$/, "")), rest.trim() && h("span", {}, rest.trim())));
+}
+
+/** 这一页除了数字和日期就只有一处空着的：画大些，最常做的事也放到这里，不再悬浮。返回放在哪里。 */
+function roomy(page) {
+  const all = page.querySelectorAll(".ui-empty");
+  if (all.length !== 1 || all[0].closest(".ui-card, .ui-chart") || page.querySelector(".ui-list, .ui-schedule, .ui-table, .ui-form, .ui-chart, .ui-timer")) return null;
+  all[0].classList.add("large");
+  return all[0];
+}
+
 const valuesOf = (p) => [p.value].flat();
 let gradients = 0;
 
@@ -175,7 +194,7 @@ function chart(v) {
 
 function shell(v, readout, picture, columns, rows) {
   return h("figure", { class: `ui-chart ${v.kind}` }, h("figcaption", {}, v.title),
-    v.points.length === 0 ? h("p", { class: "ui-empty" }, "还没有数据") : [readout, picture,
+    v.points.length === 0 ? blank("还没有数据", appIcon("chart")) : [readout, picture,
       h("details", {}, h("summary", {}, "看数字"), table(columns, rows))]);
 }
 
@@ -372,6 +391,12 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
   let sheetForms = new Set();
   let inSheet = false;
   let floating = null;
+  /** 悬浮的按钮：缩成只有图标、往左挪了多少、完全让开 */
+  let pose = { small: false, left: 0, away: false };
+  /** 正在往下看：只留图标。和“为了让开才缩成图标”分开记，不然让开过一次就再也不带字了 */
+  let down = false;
+  let scrolledTo = null;
+  let settling = 0;
   /** 正在画的部件在哪些列表的哪一条里 */
   let within = [];
   let info = null;
@@ -380,7 +405,7 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
   const body = h("div", { class: "app-ui-body" });
   const over = h("div", { class: "app-ui-over" });
   const root = h("section", { class: "app-ui", tabindex: "-1" },
-    h("p", { class: "app-ui-note" }, "以下内容由这个应用提供"), body, over);
+    h("p", { class: "app-ui-note guard" }, "以下内容由这个应用提供"), body, over);
   root.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && up && !e.isComposing) close();
   });
@@ -489,6 +514,8 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
   /** 最常做的事挪到右下角悬浮着，不留在原来的地方。 */
   function floats(v, e) {
     if (v.style !== "main") return e;
+    // 只留图标时字的宽度是 0，WebKit 就当作没有字
+    e.setAttribute("aria-label", escape(v.label));
     floating = e;
     return h("span", { hidden: true });
   }
@@ -501,6 +528,11 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
     inSheet = false;
   }
 
+  /** 一条的右边。 */
+  function aside({ value, value_note }, pulse = false) {
+    return h("span", { class: brief(value) && brief(value_note) ? "v short" : "v" }, value && note(h("b", {}, tied(value)), { pulse }), value_note && h("small", {}, tied(value_note)));
+  }
+
   function row(i, at) {
     const says = [i.title && h("span", { class: "t" }, i.title), i.subtitle && h("span", { class: "s" }, i.subtitle),
       i.tags?.length > 0 && h("span", { class: "tags" }, i.tags.map(pill))];
@@ -508,10 +540,10 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
       i.icon && tile({ icon: i.icon, color: i.color ?? info.color }),
       h("span", { class: "names" }, says),
       i.mini?.kind === "trend" && i.mini.values.length > 1 && mini(i.mini),
-      (i.value || i.value_note) && h("span", { class: "v" }, i.value && note(h("b", {}, i.value), { pulse: true }), i.value_note && h("small", {}, i.value_note))];
+      (i.value || i.value_note) && aside(i, true)];
     const detail = i.detail?.length > 0;
     const key = local("item");
-    if (detail) lift(key, i.title ?? "更多", () => [i.title !== undefined && h("div", { class: "ui-row head" }, i.icon && tile({ icon: i.icon, color: i.color ?? info.color }), h("span", { class: "names" }, i.subtitle && h("span", { class: "s" }, i.subtitle)), i.value && h("span", { class: "v" }, h("b", {}, i.value))), each(i.detail, `${at}/detail`)]);
+    if (detail) lift(key, i.title ?? "更多", () => [i.title !== undefined && h("div", { class: "ui-row head" }, i.icon && tile({ icon: i.icon, color: i.color ?? info.color }), h("span", { class: "names" }, i.subtitle && h("span", { class: "s" }, i.subtitle)), i.value && aside({ value: i.value })), each(i.detail, `${at}/detail`)]);
     const act_ = i.action && `b${keyOf(i.action)}`;
     let hit = main && h("div", { class: "ui-hit" }, main);
     if (main && detail) hit = note(el("button", { type: "button", class: "ui-hit", "aria-haspopup": "dialog", onclick: () => open(key) }, main), { spot: key });
@@ -523,7 +555,7 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
 
   function items(v, at) {
     const head = (v.title || v.note) && h("div", { class: "ui-head" }, h("span", {}, v.title), v.note && h("span", {}, v.note));
-    if (v.items.length === 0) return h("div", { class: "ui-group" }, head, h("p", { class: "ui-empty" }, v.empty));
+    if (v.items.length === 0) return h("div", { class: "ui-group" }, head, blank(v.empty, appIcon(info.icon)));
     const key = local("list", at);
     const all = opened.has(key) || v.items.length <= FIRST;
     return h("div", { class: "ui-group" }, head,
@@ -646,7 +678,7 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
 
   /** 一天的时间轴：同时的几件并排。单位是小时的几分之几，多高由样子定（--hour）。 */
   function schedule(v, at) {
-    if (v.entries.length === 0) return h("p", { class: "ui-empty" }, v.empty);
+    if (v.entries.length === 0) return blank(v.empty, appIcon("calendar"));
     const minute = (s) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
     const all = v.entries.map((e) => ({ e, from: minute(e.start), to: Math.max(minute(e.end ?? e.start), minute(e.start) + 40) }))
       .sort((a, b) => a.from - b.from || b.to - a.to);
@@ -720,14 +752,82 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
       h("div", { class: "ui-column" }, sheet.content)), { key: up }));
   }
 
+  // ---------- 悬浮的按钮不挡东西 ----------
+
+  const posed = (e) => {
+    e.className = `ui-float ${pose.small ? "small" : ""} ${pose.away ? "away" : ""}`;
+    return styled(e, { transform: pose.left ? `translateX(${-pose.left}px)` : "" });
+  };
+  const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  /** `box` 盖着 `e`，剩下的地方点不准。 */
+  const blocks = (box, e) => overlaps(box, e)
+    && Math.max(box.left - e.left, e.right - box.right) < Math.min(44, e.width)
+    && Math.max(box.top - e.top, e.bottom - box.bottom) < Math.min(24, e.height);
+
+  /** 停下来以后找个不碍事的地方：原样、只有图标、挪到中间、挪到左边。 */
+  function settle() {
+    const float = over.querySelector(".ui-float");
+    const label = float?.querySelector("span");
+    if (!label || !root.isConnected) return;
+    const { left, right, width } = over.getBoundingClientRect();
+    const { bottom, height } = float.getBoundingClientRect();
+    const [margin, small] = [18, 52];
+    const icon_ = float.querySelector(".icon").getBoundingClientRect().width;
+    const full = Math.min(label.scrollWidth, width * 0.6) + icon_ + 47;
+    const at = (wide, moved) => ({ left: right - margin - moved - wide, right: right - margin - moved, top: bottom - height, bottom });
+    const places = [...(down ? [] : [{ small: false, left: 0, box: at(full, 0) }]),
+      ...[0, (width - small) / 2 - margin, width - small - 2 * margin].map((moved) => ({ small: true, left: Math.round(moved), box: at(small, moved) }))]
+      .filter((p) => p.box.left >= left);
+    const near = [...body.querySelectorAll(inputs)].map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width > 0 && r.bottom > bottom - height && r.top < bottom);
+    // 键盘正停在上面的，一点都不能盖
+    const focus = near.find(([e]) => e === document.activeElement && e.matches(":focus-visible"))?.[1];
+    const free = places.filter((p) => !focus || !overlaps(p.box, focus));
+    const best = free.find((p) => !near.some(([, r]) => blocks(p.box, r))) ?? free[0];
+    pose = best ? { small: best.small, left: best.left, away: false } : { ...pose, away: true };
+    posed(float);
+  }
+  const soon = (wait = 120) => {
+    clearTimeout(settling);
+    settling = setTimeout(settle, wait);
+  };
+  function onScroll() {
+    if (!root.isConnected) return document.removeEventListener("scroll", onScroll, true);
+    if (!floating) return;
+    const { top } = root.getBoundingClientRect();
+    // 从最远到过的地方算起，往回一点就算，慢慢滚也一样
+    scrolledTo = scrolledTo === null ? top : down ? Math.min(scrolledTo, top) : Math.max(scrolledTo, top);
+    if (Math.abs(top - scrolledTo) > 6) {
+      down = !down;
+      scrolledTo = top;
+      pose = { small: down, left: 0, away: false };
+      const float = over.querySelector(".ui-float");
+      if (float) posed(float);
+    }
+    soon();
+  }
+  body.addEventListener("focusin", (e) => {
+    const float = over.querySelector(".ui-float");
+    if (!float || !e.target.matches(":focus-visible")) return;
+    // 先滚开；滚不动的（已经到底、东西太高）再由按钮让
+    if (overlaps(float.getBoundingClientRect(), e.target.getBoundingClientRect())) e.target.scrollIntoView({ block: "center" });
+    soon(0);
+  });
+  body.addEventListener("focusout", () => soon());
+  new ResizeObserver(() => soon()).observe(root);
+
   function again() {
     sheet = null;
     floating = null;
     sheetForms = new Set();
     const now = h("div", {}, one(info.view, "0"));
+    const space = roomy(now);
+    if (space && floating) {
+      space.append(floating);
+      floating = null;
+    }
     // 弹出它的那一条没有了
     if (!sheet) up = null;
-    const layers = h("div", {}, floating && h("div", { class: "ui-float" }, floating), paintSheet());
+    const layers = h("div", {}, floating && posed(h("div", {}, floating)), paintSheet());
     if (first) {
       fill(body, ...now.childNodes);
       fill(over, ...layers.childNodes);
@@ -737,6 +837,10 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
     }
     body.inert = !!sheet;
     root.classList.toggle("floats", !!floating);
+    if (floating) {
+      document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+      soon();
+    }
     // 大块的够多，宽屏上才分成两栏
     root.classList.toggle("wide", info.view.type === "column" && info.view.children.filter((v) => BLOCKS.includes(v.type)).length >= 3);
     root.querySelectorAll(".ui-plot").forEach((e) => {

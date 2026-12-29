@@ -142,6 +142,8 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
     o.can_answer = true;
     o.notifier = Arc::new(|_| false);
     o.file_access = Arc::new(file_access);
+    // 共享存储不支持交换两个文件
+    o.swaps_files = false;
     o.reachable = Arc::new(|| REACHABLE.load(Ordering::Relaxed));
     let system = Arc::new(open(o)?);
     let web = Web::inside(system.clone());

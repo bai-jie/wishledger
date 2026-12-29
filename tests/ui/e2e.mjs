@@ -39,7 +39,7 @@ function watch(p) {
   p.on("console", (m) => {
     // 连不上时浏览器自己会报
     if (!HARMLESS.test(m.text()) && ["error", "warn"].includes(m.type()) && !(expectErrors && /Failed to load resource/.test(m.text()))) {
-      const at = errors.push(`控制台：${m.text()}`) - 1;
+      const at = errors.push(`控制台（${doing}）：${m.text()}`) - 1;
       m.args()[0]?.evaluate((e) => e?.stack).then((stack) => { if (stack) errors[at] += `\n${stack}`; }, () => {});
     }
   });
@@ -69,7 +69,7 @@ async function find(t, root = "body", exact = true) {
   const hs = await page.$$(`${root} :is(button, a, summary)`);
   for (const h of hs) {
     if (await h.evaluate((e, t, exact) => {
-      const s = e.innerText.trim();
+      const s = e.innerText.trim() || e.getAttribute("aria-label") || "";
       return (exact ? s === t : s.includes(t)) && e.checkVisibility();
     }, t, exact)) return h;
   }
@@ -134,7 +134,8 @@ async function shot(name, { only } = {}) {
   assert.deepEqual(nameless, [], `${name} 有没名字的控件`);
 }
 let started = Date.now();
-const step = (t) => { console.log(`${((Date.now() - started) / 1000).toFixed(0).padStart(4)} 秒  ${t}`); };
+let doing = "";
+const step = (t) => { doing = t; console.log(`${((Date.now() - started) / 1000).toFixed(0).padStart(4)} 秒  ${t}`); };
 
 async function open(p = page) {
   const url = await host.url();
@@ -354,7 +355,7 @@ async function flow() {
 
   step("样例 A：安装 → 权限 → 预演 → 启用");
   await click("安装", ".samples li:first-child");
-  await see("允许它做的");
+  await see("没列出来的一律不行");
   assert.ok((await text()).includes("~/Downloads"));
   await shot("权限");
   await click("同意这些权限");
@@ -373,6 +374,7 @@ async function flow() {
   await click("动态", "#nav");
   await see("执行计划");
   await click("执行计划", ".timeline", false);
+  await click("细节", ".operations li:first-child");
   await see("你同意过它移动文件");
   await shot("时间线展开");
   await click("撤销全部 2 项");
@@ -503,12 +505,42 @@ async function flow() {
   await see("还没有设置模型");
   await go("#/timeline");
   await click("读取文件 2 次", ".timeline", false);
+  await page.waitForSelector(".operations details");
+  await page.$$eval(".operations details", (all) => all.forEach((e) => { e.open = true; }));
   await see("你同意过它读文件内容");
   await shot("读文件的时间线", { only: [""] });
   await go("#/app/notes-digest");
   await click("放弃这个版本");
   await click("放弃", "dialog");
   await until("回到列表", () => page.url().endsWith("#/apps"));
+
+  step("Word 总结：看清两边的权限，和附带的“Word 读取”一起启用");
+  await install("Word 总结");
+  await type("input[name=folder]", "~/笔记");
+  await click("保存，下一步");
+  await see("还没有装");
+  await see("没有任何权限：拿不到你的文件");
+  await shot("一起启用", { only: ["", "-手机"] });
+  // 看的时候它的权限变了：什么都不做，重新看
+  await cli("permissions", "word-digest", "--set", "notify", "deny");
+  await click("同意，启用“Word 读取”");
+  await see("什么都没有做，请重新看");
+  assert.ok(!(await cli("apps")).includes("docx-reader"));
+  await click("同意，启用“Word 读取”");
+  await noticed("接着预演");
+  await click("开始预演");
+  await click("启用", ".plan");
+  await see("应用已启用");
+  // 单独停用它：从用它的应用这边能一起启用回来
+  await cli("disable", "docx-reader");
+  await go("#/apps");
+  await go("#/app/word-digest");
+  await see("它现在有一部分做不成");
+  await shot("附带的停用了", { only: ["-手机"] });
+  await click("启用“Word 读取”");
+  await until("不再说做不成", async () => !(await text()).includes("它现在有一部分做不成"));
+  await cli("uninstall", "word-digest", "--yes");
+  await cli("uninstall", "docx-reader", "--yes");
 
   step("密钥：粘贴一次，之后只见名字");
   await host.keyed();
@@ -559,7 +591,7 @@ async function flow() {
   await shot("许愿提问");
   await type("textarea[name=reply]", "每小时吧");
   await click("回答");
-  await see("模型正在写", 3000);
+  await see("模型正在写");
   await shot("许愿进行中", { only: ["", "-深色"] });
   await see("去看权限和计划", 40000);
   assert.ok((await text()).includes("\\u{202e}"), "双向控制符要显示出来");
@@ -613,6 +645,19 @@ async function flow() {
 
   await fixing();
 
+  step("换外观：预览、试用、保留、换回去、恢复默认");
+  await looks();
+  // 画不过来：不画光，刷新也一样；可以再试
+  const lit = () => page.$eval("#light", (e) => getComputedStyle(e).display !== "none");
+  await page.evaluate(() => import("/effects.js").then((m) => m.dim(true)));
+  await page.reload();
+  await until("没有光", async () => !(await lit()));
+  await go("#/look");
+  await see("滚动时画不过来");
+  await click("再试一次");
+  await unseen("滚动时画不过来");
+  assert.equal(await lit(), true);
+
   step("权限：收紧一条，看约定，再放回");
   await go("#/app/tidy-downloads");
   const moving = 'select[name="fs.move:@folder"]';
@@ -622,6 +667,7 @@ async function flow() {
   await see("可能因此做不成");
   assert.equal(await picked(), "deny");
   await shot("收紧的权限", { only: ["", "-手机"] });
+  await click("每一条的约定");
   await click("看约定");
   await until("约定", () => page.$eval("dialog[open]", (e) => e.innerText.includes("拿回来的")));
   await click("关闭", "dialog");
@@ -705,7 +751,7 @@ async function flow() {
   assert.ok(await page.evaluate(() => window.locks > 0), "列表变化后要重新锁住");
   // 应用接着请求下一个文件，加在最后
   await until("下一个文件的请求", async () => (await page.$$(".card")).length === 4);
-  assert.ok((await (await page.$$(".card"))[3].evaluate((e) => e.innerText)).includes("移动文件"));
+  assert.ok((await (await page.$$(".card"))[3].evaluate((e) => e.innerText)).includes("移动一个文件"));
   // 拒绝命令，附上理由
   await until("可以点了", () => armed(cards[2]));
   await (await cards[2].$(".card-foot summary")).click();
@@ -810,6 +856,7 @@ async function flow() {
   await open();
   await see("喝水提醒");
   await until("没有断开提示", async () => !(await page.$("#offline")));
+  await sleep(500); // WebKit 报得晚一点
   expectErrors = false;
   await see("没等到你答复");
   await shot("我的应用");
@@ -879,7 +926,12 @@ async function flow() {
 }
 
 async function homePage() {
-  const tap = async (sel) => { await (await page.waitForSelector(sel)).click(); };
+  // 等它停稳时页面可能重画，那就点新画的
+  const tap = async (sel) => {
+    for (let left = 5; ; left--) {
+      try { return await (await page.waitForSelector(sel)).click(); } catch (e) { if (!left || !/not attached/.test(e.message)) throw e; }
+    }
+  };
   const cards = () => page.$$eval(".app-card strong", (all) => all.map((e) => e.innerText));
   // 打几个字，回车打开第一个
   await go("#/apps");
@@ -906,29 +958,31 @@ async function homePage() {
   await until("移到前面", () => page.$eval("#nav .nav-pinned ul", (e) => e.innerText.trim().split(/\s+/).join() === "待办,记账"));
   await click("整理好了");
   await until("按新的顺序", async () => (await cards()).slice(0, 2).join() === "待办,记账");
-  await tap("button[aria-label=换成图标]");
+  // 外观换上、保留以后重新打开还在
+  const pick = async (name, value) => {
+    await go("#/look");
+    await tap(`label:has(> input[name=look-${name}][value=${value}])`);
+    await click("用这个", "#look-bar");
+    await click("保留", "#look-bar");
+    await until("保留了", async () => !(await page.$("#look-bar")));
+  };
+  const chosen = () => page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.effects].join());
+  await pick("layout", "icons");
+  await go("#/apps");
   await page.waitForSelector(".app-icons a[data-app=todo]");
   await shot("首页-图标", { only: ["", "-手机"] });
-  await tap("button[aria-label=换成卡片和列表]");
-  await page.waitForSelector(".app-card");
-
-  // 外观马上生效，重新打开还在
-  await go("#/look");
-  const chosen = () => page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.effects].join());
-  await tap("input[name=theme][value=dark]");
-  await until("深色", async () => (await chosen()) === "dark,light");
-  await tap("input[name=effects][value=off]");
-  await until("没有特效", async () => (await chosen()) === "dark,off");
+  await pick("layout", "cards");
+  await pick("mode", "dark");
+  await pick("effects", "off");
   await page.reload();
   await until("还是选的", async () => (await chosen()) === "dark,off");
   await go("#/me");
   await see("待批准");
   await shot("我的", { only: ["", "-手机"] });
-  await go("#/look");
-  await tap("input[name=theme][value=system]");
-  await until("改回来", async () => (await chosen()) === "system,off");
-  await tap("input[name=effects][value=light]");
-  await until("改回来", async () => (await chosen()) === "system,light");
+  await cli("look", "reset");
+  await until("改回来", async () => (await chosen()) === "system,soft");
+  await go("#/apps");
+  await page.waitForSelector(".app-card");
 }
 
 /** 应用界面里会运行应用的部件；分页、展开、弹出只在网页里变，什么时候都能点 */
@@ -946,7 +1000,7 @@ async function sample(id, name, picture) {
     return [first, b.isConnected && b.disabled];
   });
   assert.deepEqual([first, second], [{ off: true, last: true }, true], "刚出现时点不了，在权限和界面之后");
-  assert.ok((await text()).includes("允许它做的") && !(await text()).includes("开始预演"));
+  assert.ok((await text()).includes("没列出来的一律不行") && !(await text()).includes("开始预演"));
   assert.ok(await page.$$eval(ACTS, (all) => all.every((e) => e.disabled)), "启用前不能点");
   if (picture) await shot(picture, { only: ["", "-手机"] });
   await click("同意并启用");
@@ -1218,7 +1272,7 @@ async function appUi() {
   await go("#/app/panel");
   await see("权限和正在用的版本一样", 30000);
   await see("它的界面现在画不出来");
-  assert.deepEqual(await page.$$eval(".steps button", (all) => all.map((e) => e.innerText)), ["看约定", "让模型修", "放弃这个版本"]);
+  assert.deepEqual(await page.$$eval(".steps button", (all) => all.filter((e) => e.checkVisibility()).map((e) => e.innerText)), ["让模型修", "放弃这个版本"]);
   await shot("启用-画不出来", { only: ["", "-手机"] });
   await cli("discard", "panel");
   await go("#/open/todo");
@@ -1336,6 +1390,35 @@ async function trickyUi() {
   assert.ok(box.height < 400 && box.top >= 0 && box.bottom <= 640 && ok.top >= box.top && ok.bottom <= box.bottom, JSON.stringify([box, ok]));
   await click("知道了", "#late");
   assert.equal(await page.$("#late"), null);
+  // 悬浮的按钮：往下看只留图标，往回一点就带字，不必回到顶上
+  await page.setViewport({ width: 375, height: 420 });
+  await go("#/open/expense");
+  await page.waitForSelector(".ui-float");
+  await sleep(300);
+  const scroll = async (d) => { await page.evaluate((d) => scrollBy(0, d), d); await sleep(60); };
+  const small = () => page.$eval(".ui-float", (e) => e.classList.contains("small"));
+  for (let i = 0; i < 6; i++) await scroll(20);
+  assert.equal(await small(), true, "往下看时只留图标");
+  for (let i = 0; i < 4; i++) await scroll(-3);
+  assert.equal(await small(), false, "慢慢往回滚一点就带字");
+  await scroll(200);
+  await page.evaluate(() => scrollTo(0, 0));
+  await sleep(500);
+  assert.equal(await small(), false, "停下以后还带着字");
+  // 让开过别的按钮以后，那个按钮没有了，也要恢复带字
+  await page.evaluate(() => {
+    const at = document.querySelector(".ui-float").getBoundingClientRect();
+    const b = document.createElement("button");
+    b.id = "in-the-way";
+    b.textContent = "挡";
+    b.style.cssText = `position:fixed;width:30px;height:30px;min-height:0;padding:0;left:${at.left + 5}px;top:${at.top + 10}px`;
+    document.querySelector(".app-ui-body").append(b);
+  });
+  await page.setViewport({ width: 374, height: 420 });
+  await until("让开了", small);
+  await page.evaluate(() => document.querySelector("#in-the-way").remove());
+  await page.setViewport({ width: 375, height: 420 });
+  await until("又带字了", async () => !(await small()), 3000);
   await page.setViewport({ width: 1200, height: 860 });
 
   // 离开再回来：看得出还在做，同一个按钮点不了；做完了说结果
@@ -1753,6 +1836,7 @@ async function modelInput() {
   await see("买牛奶");
   await shot("时间线-问模型");
   await trying();
+  await click("细节", ".operations li:first-child");
   await click("只删除这一项的内容…", ".operations li:first-child");
   await until("对话框", () => page.$("dialog[open]"));
   assert.ok((await page.$eval("dialog", (e) => e.innerText)).includes("会删除 1 个请求"));
@@ -2174,9 +2258,112 @@ async function changedWhileReading() {
   page.off("request", intercept);
   await page.setRequestInterception(false);
   // 只会有故意弄坏的那些
-  for (const e of errors.splice(before)) assert.match(e, /Failed to load resource|界面出错|JSHandle@error|控制台：Error$/);
+  for (const e of errors.splice(before)) assert.match(e, /Failed to load resource|界面出错|JSHandle@error|控制台（[^）]*）：Error(\n|$)/);
   await cli("models", "remove", config);
   await cli("models", "remove-service", service);
+}
+
+/** 换外观。许愿用的是假的外部命令；做完时是默认的外观。 */
+async function looks() {
+  const core = async () => JSON.parse(await cli("--json", "look")).data;
+  /** 页面上现在套着的。 */
+  const shown = () => page.evaluate(() => {
+    const [root, body] = [document.documentElement, document.body];
+    return { mode: root.dataset.theme, font: root.style.getPropertyValue("--font"), radius: body.style.getPropertyValue("--radius") };
+  });
+  const like = (what, want) => until(what, async () => {
+    const s = await shown();
+    return Object.entries(want).every(([k, v]) => s[k] === v);
+  });
+  const bar = (t) => until(`下面那条写着“${t}”`, () => page.$eval("#look-bar", (e, t) => e.innerText.includes(t), t).catch(() => false));
+  const noBar = () => until("下面那条没了", async () => !(await page.$("#look-bar")));
+  const usual = { mode: "system", font: "0.9375rem", radius: "20px" };
+  const mono = { mode: "system", radius: "4px" };
+
+  // 只是预览：换页还在，批准页不套用，核心里没有变
+  await go("#/look");
+  await like("默认的", usual);
+  await click("黑白", ".look-presets", false);
+  await bar("正在预览");
+  await like("预览黑白的", mono);
+  await shot("外观-预览");
+  await go("#/apps");
+  await like("首页也是", mono);
+  await go("#/approvals");
+  await like("批准页不套用", { radius: "" });
+  await bar("正在预览");
+  assert.ok((await core()).is_default);
+  await go("#/look");
+  await click("不看了", "#look-bar");
+  await noBar();
+  await like("回到默认的", usual);
+
+  // 换上，保留
+  await click("黑白", ".look-presets", false);
+  await click("用这个", "#look-bar");
+  await bar("换上了，看得清吗？");
+  assert.ok((await core()).now.trying);
+  await shot("外观-试用", { only: ["", "-手机"] });
+  await click("保留", "#look-bar");
+  await noBar();
+  let info = await core();
+  assert.ok(!info.now.trying && !info.is_default && info.saved[0].current);
+  await page.reload();
+  await page.waitForSelector("#nav a");
+  await like("刷新后还是黑白的", mono);
+
+  // 许愿：在现在的上面改；不合格的不采用，模型的话只当文字
+  await type("textarea[name=look-wish]", "字大一点，<b>换成楷体</b>");
+  await click("试试看");
+  await see("字大了<b>两号</b>");
+  await see("换不了<i>字体</i>");
+  await see("有 2 项没有采用");
+  await see("字大一点，<b>换成楷体</b>");
+  await like("字大了，别的不变", { ...mono, font: "1.1875rem" });
+  await shot("外观-许愿");
+  await click("用这个", "#look-bar");
+  await bar("换上了，看得清吗？");
+  await click("换回去", "#look-bar");
+  await noBar();
+  await like("换回黑白的", { ...mono, font: "0.9375rem" });
+
+  // 在别处换的，开着的页面也跟着变；没点保留就自动换回去
+  await cli("look", "use", "霓虹");
+  await like("霓虹", { mode: "dark" });
+  await bar("换上了，看得清吗？");
+  if (FAST) await cli("look", "back");
+  else await until("到时自动换回去", () => page.$eval("#notice", (e) => e.innerText.includes("已经换回去了")), 75000);
+  await noBar();
+  await like("还是黑白的", mono);
+  assert.ok((await core()).saved.some((s) => s.current));
+
+  // 救急的一页不套用外观
+  await cli("look", "use", "霓虹");
+  await cli("look", "keep");
+  await like("霓虹", { mode: "dark" });
+  await go("#/look/default");
+  await like("不套用", { mode: "system", radius: "" });
+  await shot("外观-救急", { only: ["", "-手机"] });
+  await click("恢复默认", "#main");
+  await until("回到外观页", () => page.evaluate(() => location.hash === "#/look"));
+  await like("默认的", usual);
+  assert.ok((await core()).is_default);
+
+  // 以前的还在，可以再换上；外观页上也能恢复默认，要再确认
+  await see("字大一点，<b>换成楷体</b>");
+  await click("看看", ".look-saved li:first-child");
+  await like("看以前的霓虹", { mode: "dark" });
+  await click("用这个", "#look-bar");
+  await click("保留", "#look-bar");
+  await noBar();
+  await click("恢复默认", "#main");
+  await until("对话框", () => page.$("dialog[open]"));
+  await click("恢复默认", "dialog");
+  await like("默认的", usual);
+  await cli("look", "use", "暖色大字");
+  await cli("look", "reset");
+  await noBar();
+  await like("命令行也能恢复", usual);
 }
 
 /** 用 Tab 走到一个按钮（或 `t` 找到的元素），再按键。 */

@@ -9,6 +9,7 @@ mod data;
 mod desktop;
 mod explain;
 mod fix;
+mod looks;
 mod models;
 // 弹哪些通知，和桌面版同一份
 #[allow(dead_code)]
@@ -122,7 +123,7 @@ enum Sub {
     Preview { app: String },
     /// 执行看过的计划（首次启用、升级时随后启用）
     Confirm { plan: i64 },
-    /// 同意权限并启用一个只有界面的应用。标识在 permissions 里，保证启用的就是看过的
+    /// 同意权限并启用一个只有界面的应用，或和它要用的附带应用一起启用。标识在 permissions 里，保证启用的就是看过的
     Agree { app: String, seen: String },
     /// 放弃待启用的版本和设置；从没启用过的应用就此卸载，不能恢复
     Discard(uninstall::DiscardArgs),
@@ -200,7 +201,7 @@ enum Sub {
     Versions { app: String },
     /// 两个版本的清单和代码差在哪里
     Changes { app: String, from: u32, to: u32 },
-    /// 回退到旧版本
+    /// 换回旧版本
     Rollback { app: String, version: u32 },
     /// 导出账本（每行一条 JSON 记录）
     Export {
@@ -258,6 +259,11 @@ enum Sub {
     Wishes { wish: Option<i64> },
     /// 让模型用大白话解释一个应用的代码，或回答关于它的问题
     Explain(explain::ExplainArgs),
+    /// 外观：wishledger 自己的界面长什么样。看、换、恢复
+    Look {
+        #[command(subcommand)]
+        action: Option<looks::LookAction>,
+    },
     /// 查看一个应用的清单、源码和例子
     Source { app: String, version: Option<u32> },
     /// 内嵌的第三方程序的许可证
@@ -446,6 +452,14 @@ impl Client {
         }
     }
 
+    /// 和附带的应用一起启用。
+    fn together(&self, app: &str, seen: String) -> Result<Response, String> {
+        self.run(Command::EnableTogether {
+            app: app.into(),
+            seen,
+        })
+    }
+
     fn agent_workdirs(&self) -> Result<Vec<PathBuf>, String> {
         match self.run(Command::AgentWorkdirs {})? {
             Response::AgentWorkdirs(d) => Ok(d.into_iter().map(PathBuf::from).collect()),
@@ -475,7 +489,17 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
         let from = (info.from_file.as_ref()).map_or(String::new(), data::from_file);
         match info.next_step {
             None => {
-                println!("{}", show::next_step(&info));
+                let r = c.permissions(app)?;
+                let Some(seen) = r.together.clone() else {
+                    println!("{}", show::next_step(&info));
+                    return Ok(());
+                };
+                let q = format!("它要用{}。一起启用吗？", providers::offered_names(&r));
+                if !terminal::ask_yes(&show::review(&r), &q) {
+                    println!("什么都没有做。以后可以运行 wishledger next {app} 继续");
+                    return Ok(());
+                }
+                println!("{}", show::response(&c.together(app, seen)?));
                 return Ok(());
             }
             Some(NextStep::FillSettings | NextStep::AddModel | NextStep::ChooseProvider) => {
@@ -484,10 +508,17 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
             }
             Some(NextStep::ConfirmPermissions) => {
                 let r = c.permissions(app)?;
-                if !terminal::ask_yes(&(from.clone() + &show::review(&r)), "允许这些权限吗？")
-                {
+                let question = match &r.together {
+                    Some(_) => format!("允许这些权限，并启用{}吗？", providers::offered_names(&r)),
+                    None => "允许这些权限吗？".into(),
+                };
+                if !terminal::ask_yes(&(from.clone() + &show::review(&r)), &question) {
                     println!("没有确认。以后可以运行 wishledger next {app} 继续");
                     return Ok(());
+                }
+                if let Some(seen) = r.together {
+                    c.together(app, seen)?;
+                    continue;
                 }
                 c.run(Command::ConfirmPermissions {
                     app: app.into(),
@@ -512,17 +543,25 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
                     }
                 };
                 let question = match info.active.is_some() && !r.needs_confirmation {
-                    true => "权限和正在用的版本一样。启用吗？",
-                    false => "同意这些权限并启用吗？",
+                    _ if r.together.is_some() => {
+                        let names = providers::offered_names(&r);
+                        format!("同意这些权限，和{names}一起启用吗？")
+                    }
+                    true => "权限和正在用的版本一样。启用吗？".into(),
+                    false => "同意这些权限并启用吗？".into(),
                 };
-                if !terminal::ask_yes(&text, question) {
+                if !terminal::ask_yes(&text, &question) {
                     println!("没有启用。以后可以运行 wishledger next {app} 继续");
                     return Ok(());
                 }
-                c.run(Command::AgreeAndEnable {
-                    app: app.into(),
-                    seen,
-                })?;
+                if let Some(seen) = r.together {
+                    c.together(app, seen)?;
+                } else {
+                    c.run(Command::AgreeAndEnable {
+                        app: app.into(),
+                        seen,
+                    })?;
+                }
                 println!("{}", show::enabled(app));
                 return Ok(());
             }
@@ -729,6 +768,7 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Wish(a) => return wish::run(&c, a, args.json),
         Sub::Fix(a) => return fix::run(&c, a, args.json),
         Sub::Changes { app, from, to } => Command::VersionChanges { app, from, to },
+        Sub::Look { action } => return looks::run(&c, action, args.json),
         Sub::Explain(a) => return explain::run(&c, a, args.json),
         Sub::Wishes { wish: Some(wish) } => Command::WishStatus { wish },
         Sub::Wishes { wish: None } => Command::Wishes { limit: 30 },
@@ -819,6 +859,9 @@ fn run(args: Args) -> Result<(), String> {
             ..
         } => {
             let r = c.permissions(&app)?;
+            let together = r.together.clone().filter(|_| guided);
+            let names = providers::offered_names(&r);
+            let look = r.one_step.is_some();
             let seen = (r.one_step.clone()).filter(|_| guided).filter(|_| {
                 c.app(&app)
                     .is_ok_and(|a| a.next_step == Some(NextStep::AgreeAndEnable))
@@ -827,7 +870,16 @@ fn run(args: Args) -> Result<(), String> {
             if guided && let Some(f) = c.app(&app)?.from_file {
                 println!("{}", show::clean(data::from_file(&f).trim_end()));
             }
-            if let Some(seen) = seen {
+            if let Some(seen) = together {
+                let look = match look {
+                    true => format!("（和打开时的样子：wishledger view {app} --preview）"),
+                    false => String::new(),
+                };
+                println!(
+                    "看过两边的权限{look}后，和{}一起启用：wishledger agree {app} {seen}",
+                    show::clean(&names)
+                );
+            } else if let Some(seen) = seen {
                 println!(
                     "看过打开时的样子（wishledger view {app} --preview）后，同意并启用：wishledger agree {app} {seen}"
                 );
@@ -837,6 +889,12 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Permissions { app, .. } => {
             not_together(&c, &app)?;
             let r = c.permissions(&app)?;
+            if r.together.is_some() {
+                return Err(format!(
+                    "它要和{}一起启用，两边的权限都要看：运行 wishledger next {app}；或看 wishledger permissions {app}，再运行 wishledger agree {app} 标识",
+                    providers::offered_names(&r)
+                ));
+            }
             if guided {
                 println!("{}", show::review(&r));
             }
@@ -850,6 +908,16 @@ fn run(args: Args) -> Result<(), String> {
             Command::Preview { app }
         }
         Sub::Agree { app, seen } => {
+            // 两种标识不会相同；要一起启用的，只有这一种走得通
+            if c.permissions(&app)?.together.is_some() {
+                let r = c.together(&app, seen)?;
+                if guided {
+                    println!("{}", show::response(&r));
+                    println!("{}", show::next_step(&c.app(&app)?));
+                    return Ok(());
+                }
+                return print(&r, true);
+            }
             let r = c.run(Command::AgreeAndEnable {
                 app: app.clone(),
                 seen,

@@ -57,6 +57,9 @@ pub struct DeleteArgs {
     /// 对这个应用的解释，全部版本的
     #[arg(long, value_name = "应用", conflicts_with_all = ["request", "run", "wish", "app", "days", "all"])]
     explanations: Option<String>,
+    /// 为换外观说的一句话；编号在 look 里
+    #[arg(long, value_name = "编号", conflicts_with_all = ["explanations", "request", "run", "wish", "app", "days", "all"])]
+    look: Option<i64>,
     /// 这个应用的；可以和 --days 一起用
     #[arg(long)]
     app: Option<String>,
@@ -114,6 +117,7 @@ pub fn command(
 
 fn delete(c: &Client, d: DeleteArgs, now: i64, json: bool) -> Result<Option<Command>, String> {
     let what = match (d.request, d.run, d.wish) {
+        _ if d.look.is_some() => ContentScope::Look(d.look.unwrap_or_default()),
         _ if d.explanations.is_some() => ContentScope::Explanations {
             app: d.explanations.unwrap_or_default(),
             version: None,
@@ -124,7 +128,7 @@ fn delete(c: &Client, d: DeleteArgs, now: i64, json: bool) -> Result<Option<Comm
         // 不能什么都没写就当成全部
         _ if d.app.is_none() && d.days.is_none() && !d.all => {
             return Err(
-                "要写删除哪些：--request、--run、--wish、--explanations，或 --app、--days（可以一起用），或 --all"
+                "要写删除哪些：--request、--run、--wish、--explanations、--look，或 --app、--days（可以一起用），或 --all"
                     .into(),
             );
         }
@@ -206,6 +210,7 @@ pub fn report(r: &ContentsReport, done: bool) -> String {
         (r.requests, "个请求"),
         (r.wishes, "次许愿"),
         (r.explanations, "次解释"),
+        (r.looks, "次换外观"),
     ] {
         if n > 0 {
             parts.push(format!("{n} {what}"));

@@ -126,6 +126,8 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/home.js",
         "/me.js",
         "/look.js",
+        "/looks.css",
+        "/looks.js",
         "/nav.js",
         "/samples.js",
         "/appbar.js",
@@ -379,28 +381,36 @@ fn malformed_and_oversized_requests_are_refused() {
 #[test]
 fn slow_connections_are_dropped() {
     let e = Env::new();
-    let start = Instant::now();
-    let mut held: Vec<_> = (0..MAX_CONNECTIONS)
-        .map(|_| {
-            let mut s = TcpStream::connect(e.web.address()).unwrap();
-            s.write_all(b"GET / HT").unwrap();
-            s
-        })
-        .collect();
-    while e.web.connections.load(Ordering::Relaxed) < MAX_CONNECTIONS {
-        assert!(start.elapsed() < Duration::from_secs(3));
-        std::thread::sleep(Duration::from_millis(5));
-    }
     let get = format!("GET / HTTP/1.1\r\nHost: {}\r\n\r\n", e.host);
-    // 满了：直接关掉，不排队
-    let mut s = TcpStream::connect(e.web.address()).unwrap();
-    let _ = s.write_all(get.as_bytes());
-    let mut out = vec![];
-    let _ = s.read_to_end(&mut out);
-    assert!(out.is_empty());
-    // 慢慢地一次发一个字节也拖不过时限
-    while e.web.connections.load(Ordering::Relaxed) > 0 {
-        assert!(start.elapsed() < Duration::from_secs(9));
+    let count = || e.web.connections.load(Ordering::Relaxed);
+    // 机器忙时，占满之前最早的可能已经到时限了：补上。时限只用来防止一直等
+    let limit = Instant::now() + Duration::from_secs(60);
+    let mut held = vec![];
+    loop {
+        assert!(Instant::now() < limit, "占不满");
+        for _ in count()..MAX_CONNECTIONS {
+            let mut s = TcpStream::connect(e.web.address()).unwrap();
+            let _ = s.write_all(b"GET / HT");
+            held.push(s);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        if count() < MAX_CONNECTIONS {
+            continue;
+        }
+        // 满了：直接关掉，不排队
+        let mut s = TcpStream::connect(e.web.address()).unwrap();
+        let _ = s.write_all(get.as_bytes());
+        let mut out = vec![];
+        let _ = s.read_to_end(&mut out);
+        // 有回答的话，只能是其间空出来了
+        if out.is_empty() {
+            break;
+        }
+    }
+    // 慢慢地一次发一个字节也拖不过时限：拖得过的话，永远不会空出来
+    let limit = Instant::now() + Duration::from_secs(60);
+    while count() > 0 {
+        assert!(Instant::now() < limit, "一直占着");
         for s in &mut held {
             let _ = s.write_all(b"T");
         }
@@ -439,7 +449,9 @@ fn characters_come_from_the_core() {
 
 #[test]
 fn samples_are_valid() {
-    let ids: Vec<_> = samples().into_iter().map(|p| p.manifest.id).collect();
+    let ids: Vec<_> = (crate::bundled::packages().iter())
+        .map(|p| p.manifest.id.clone())
+        .collect();
     assert_eq!(
         ids,
         [

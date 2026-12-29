@@ -7,7 +7,7 @@
   --round: var(--radius); --round-small: calc(var(--round) * .65);
   --row: calc(var(--text) * 3.6); --hour: calc(var(--row) * 1.12);
   --fill: color-mix(in srgb, var(--ink) 5%, transparent); --fill-2: color-mix(in srgb, var(--ink) 9%, transparent); --hair: color-mix(in srgb, var(--ink) 9%, transparent);
-  --pane: color-mix(in srgb, var(--surface) 80%, transparent); --blur: blur(26px) saturate(170%); --lit: light-dark(transparent, color-mix(in srgb, var(--hue) 55%, transparent));
+  --lit: light-dark(transparent, color-mix(in srgb, var(--hue) 55%, transparent));
   --good: light-dark(#176b41, #7fd8a6); --good-soft: light-dark(#e0f3e8, #16382a);
   position: relative; display: grid; isolation: isolate; border-radius: calc(var(--round) * 1.4); overflow: clip;
   background: var(--bg); box-shadow: 0 0 0 1px var(--hair); font-size: var(--text); line-height: 1.45;
@@ -17,7 +17,7 @@
 .app-ui:focus { outline: none; }
 /* 背后有应用自己颜色的光（effects.css）时让它透过来；启用前看的那一份没有光，是实底 */
 :root:not([data-effects="off"]) [data-lit] .app-ui { background: none; }
-.app-ui-note { font-size: var(--tiny); color: var(--muted); text-align: center; padding: 9px 18px 0; }
+.app-ui-note { font-size: var(--tiny); color: color-mix(in srgb, var(--muted) 80%, var(--ink)); text-align: center; padding: 9px 18px 0; }
 .app-ui-body, .app-ui-over { grid-column: 1; grid-row: 2; min-width: 0; }
 .app-ui-body { padding: 14px 18px 22px; overflow-wrap: anywhere; }
 .app-ui.floats .app-ui-body { padding-bottom: 92px; }
@@ -55,7 +55,15 @@ button.ui-fold { all: unset; box-sizing: border-box; display: flex; align-items:
 .ui-text.hint { font-size: var(--small); color: var(--muted); }
 .ui-text.article { font-size: calc(var(--text) * 1.07); line-height: 1.75; max-width: 40em; }
 .ui-text.article p { min-height: .6em; margin-bottom: .5em; }
-.ui-empty { color: var(--muted); text-align: center; padding: 22px 12px; }
+/* 没有内容：平时是一行，整页都空着时是一大块 */
+.ui-empty { display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); padding: 18px 12px; }
+.ui-empty .tile { width: 28px; height: 28px; border-radius: 9px; background: var(--fill); color: inherit; }
+.ui-empty strong { font-weight: inherit; } .ui-empty p > span { display: block; font-size: var(--small); }
+.ui-empty.large { flex-direction: column; gap: 14px; text-align: center; padding: clamp(28px, 9cqi, 64px) 20px; border-radius: var(--round); background: color-mix(in srgb, var(--surface) var(--solid, 100%), transparent); box-shadow: var(--shine, 0 0), var(--shadow); }
+.ui-empty.large .tile { width: 72px; height: 72px; border-radius: 24px; background: var(--hue-soft); color: var(--hue); }
+.ui-empty.large p { max-width: 26em; }
+.ui-empty.large strong { display: block; color: var(--ink); font-size: calc(var(--text) * 1.2); font-weight: 600; }
+.ui-empty.large p > span { margin-top: 4px; font-size: var(--text); }
 
 /* 数字 */
 .ui-stat { display: flex; flex-direction: column; gap: 3px; padding: 13px 15px 14px; }
@@ -109,7 +117,10 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .ui-hit .s, .ui-row.head .s { font-size: var(--small); color: var(--muted); }
 .ui-hit .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
 .ui-hit .ui-mini { width: 58px; height: 26px; flex: none; }
-.v { text-align: right; line-height: 1.35; flex: none; max-width: 45%; }
+.v { text-align: right; line-height: 1.35; flex: 0 1 auto; min-width: 0; max-width: 45%; }
+/* 日期、金额这样的短字不折行：左边先让，让到只剩几个字还放不下才折 */
+.v.short { max-width: none; word-break: keep-all; }
+.names:has(~ .v.short) { min-width: 4em; }
 .v b { font-weight: 550; display: block; }
 .v small { font-size: var(--small); color: var(--muted); }
 .ui-row.head { font-size: calc(var(--text) * 1.13); }
@@ -124,9 +135,15 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .app-ui .ui-line button.ui-press.danger { background: none; }
 .app-ui button.ui-more { width: 34px; height: 34px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: var(--fill-2); color: var(--ink); justify-content: center; flex: none; }
 .app-ui .ui-line > button.ui-more { background: none; margin-right: -8px; color: var(--muted); }
-.ui-float { align-self: end; justify-self: end; position: sticky; bottom: calc(var(--below, 0px) + var(--told, 0px) + 20px); margin: 0 18px 20px; pointer-events: auto; }
+.ui-float { align-self: end; justify-self: end; position: sticky; bottom: calc(var(--below, 0px) + var(--told, 0px) + 20px); margin: 0 18px 20px; pointer-events: auto; transition: transform .2s ease-out, opacity .15s; }
 .app-ui button.ui-press.main { min-height: 52px; padding: 0 22px 0 18px; box-shadow: 0 10px 26px -8px #0000006b; }
-.ui-press.main .icon { width: 1.45em; height: 1.45em; }
+.app-ui .ui-empty button.ui-press.main { min-height: 46px; margin-top: 4px; box-shadow: none; }
+.ui-press.main .icon { width: 1.45em; height: 1.45em; flex: none; }
+.ui-press.main span { max-width: 60cqi; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: max-width .2s ease-out, opacity .15s; }
+/* 往下看时只留图标；字还在，读屏照样念 */
+.app-ui .ui-float.small button.ui-press.main { width: 52px; padding: 0; gap: 0; }
+.ui-float.small .ui-press.main span { max-width: 0; opacity: 0; }
+.ui-float.away { opacity: 0; } .ui-float.away * { pointer-events: none !important; }
 .app-ui :is(button, summary, [tabindex]):focus-visible { outline: 2px solid var(--hue); outline-offset: 1px; }
 
 /* 勾选 */
@@ -163,9 +180,13 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .ui-field.toggle { grid-template-columns: 1fr auto; align-items: center; min-height: 40px; }
 .ui-field.toggle .label { font-size: var(--text); color: var(--ink); }
 .ui-field.toggle > .hint { grid-column: 1 / -1; }
-.app-ui :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { width: 100%; font: inherit; font-size: max(16px, var(--text)); color: var(--ink); background: var(--fill); border: 0; border-radius: var(--round-small); padding: 10px 13px; min-height: 44px; }
+.app-ui :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { width: 100%; font: inherit; font-size: max(16px, var(--text)); color: var(--ink); background-color: var(--fill); border: 0; border-radius: var(--round-small); padding: 10px 13px; min-height: 44px; }
+.app-ui select { padding-right: 32px; }
 .app-ui :is(input:not([type="checkbox"], [type="radio"]), select, textarea):focus-visible { outline: 2px solid var(--hue); outline-offset: 0; border-radius: var(--round-small); }
 .app-ui ::placeholder { color: var(--muted); opacity: 1; }
+/* 有自己的加减按钮；WebKit、Firefox 总是另外画一对小箭头 */
+.app-ui input[type="number"] { appearance: textfield; }
+.app-ui input[type="number"]::-webkit-inner-spin-button { appearance: none; margin: 0; }
 .app-ui select option { background: var(--surface); }
 .ui-chips { display: flex; flex-wrap: wrap; gap: 7px; }
 .ui-chips label { position: relative; cursor: pointer; }
@@ -238,6 +259,9 @@ button.ui-day { cursor: pointer; }
 .ui-day.l2 { background: color-mix(in srgb, var(--hue) 23%, transparent); }
 .ui-day.l3 { background: color-mix(in srgb, var(--hue) 33%, transparent); }
 .ui-day.l4 { background: color-mix(in srgb, var(--hue) 43%, transparent); }
+/* 单色时格子和字同色，浅一些字才看得清 */
+[data-icons="mono"] .ui-day.l4 { background: color-mix(in srgb, var(--hue) 32%, transparent); }
+[data-icons="mono"] .ui-day.l3 { background: color-mix(in srgb, var(--hue) 25%, transparent); }
 .ui-day.today { box-shadow: inset 0 0 0 1.5px var(--hue); }
 .ui-day.on { background: var(--ink); color: var(--bg); box-shadow: none; }
 .week .ui-day { width: 40px; justify-self: center; border-radius: 50%; }
@@ -277,7 +301,7 @@ button.ui-day { cursor: pointer; }
 .ui-dim { grid-area: 1 / 1; background: #0000003d; animation: ui-show .2s; }
 .ui-sheet {
   grid-area: 1 / 1; align-self: end; justify-self: center; position: sticky; bottom: calc(var(--below, 0px) + var(--told, 0px) + 8px); width: min(100% - 16px, 480px); max-height: min(72vh - var(--told, 0px), 620px); overflow: auto; overscroll-behavior: contain;
-  margin: 8px; border-radius: calc(var(--round) * 1.2); padding: 14px 16px 18px; display: grid; gap: 14px; align-content: start; background: var(--pane); backdrop-filter: var(--blur); box-shadow: 0 20px 50px -12px #00000066; animation: ui-up .26s cubic-bezier(.2, .9, .3, 1);
+  margin: 8px; border-radius: calc(var(--round) * 1.2); padding: 14px 16px 18px; display: grid; gap: 14px; align-content: start; background: var(--surface); box-shadow: 0 20px 50px -12px #00000066; animation: ui-up .26s cubic-bezier(.2, .9, .3, 1);
 }
 .app-ui .ui-sheet:focus-visible { outline: none; }
 .ui-sheet-head { display: flex; align-items: center; gap: 12px; }
@@ -295,9 +319,9 @@ button.ui-day { cursor: pointer; }
 .ui-plot .stroke.s0, .ui-mini polyline, .ui-timer .run { filter: drop-shadow(0 0 5px var(--lit)); }
 
 /* 用户不要动、不要透明，或选了简单的样子 */
-@media (prefers-reduced-transparency: reduce) { .app-ui { --pane: var(--surface); --blur: none; --solid: 100%; } }
+@media (prefers-reduced-transparency: reduce) { .app-ui { --solid: 100%; } }
 @media (prefers-reduced-motion: reduce) { .app-ui, .app-ui *, .app-ui *::after { animation: none !important; transition: none !important; } }
-:root[data-effects="off"] .app-ui { --pane: var(--surface); --blur: none; --lit: transparent; }
+:root[data-effects="off"] .app-ui { --lit: transparent; }
 :root[data-effects="off"] .app-ui :is(*, *::after) { animation: none !important; transition: none !important; filter: none !important; }
 
 @container (min-width: 700px) {

@@ -1,9 +1,10 @@
-// “我的”：待批准、规则、模型、花费、密钥、外观、记录、帮助的入口，和其中的外观、帮助两页。
+// “我的”：待批准、规则、模型、花费、密钥、外观、记录、帮助的入口，和其中的帮助一页。
 
 import { onPhone, run } from "/api.js";
 import { h, fill, u } from "/dom.js";
 import { icon } from "/icons.js";
-import { look, save } from "/look.js";
+import { look } from "/look.js";
+import { words } from "/looks.js";
 import { lacking } from "/phone.js";
 import { costsOf } from "/resources.js";
 import { total } from "/words.js";
@@ -24,35 +25,19 @@ export async function show(root, { shared }) {
     fill(root, h("h1", {}, "我的"),
       group(
         row("approve", "待批准", "#/approvals", n > 0 ? h("span", { class: "count" }, n) : "没有", n > 0 && "warn"),
-        row("rules", "规则：哪些直接允许，哪些先问我", "#/rules", rules.length > 0 ? `${rules.length} 条` : "")),
+        row("rules", "规则", "#/rules", rules.length > 0 ? `${rules.length} 条` : "")),
       group(
         row("model", "模型", "#/resources", ill > 0 ? "有服务用不了" : main ? u(models.configs.find((c) => c.id === main)?.title ?? "") : "还没有添加", ill > 0 || !main ? "warn" : ""),
         row("cost", "花费（24 小时内）", "#/resources", calls === 0 ? "没有用过" : costs.length > 0 ? total(costs) : `问了 ${calls} 次，不知道花费`),
         row("key", "密钥", "#/resources", lost > 0 ? `${lost} 个用不了` : `${secrets.length} 个`, lost > 0 && "warn")),
       group(
-        row("look", "外观", "#/look", themes.find(([v]) => v === look().theme)[1]),
-        row("history", "记录：保留多久、导出、删除", "#/settings", storage.days ? `内容留 ${storage.days} 天` : "内容一直留着")),
+        row("look", "外观", "#/look", words.mode.find(([v]) => v === look().mode)[1]),
+        row("history", "记录", "#/settings", storage.days ? `内容留 ${storage.days} 天` : "内容一直留着")),
       onPhone() && group(row("bell", "在手机上：权限、保持运行", "#/phone", off > 0 ? `${off} 样没打开` : "", off > 0 && "warn")),
       group(row("help", "帮助", "#/help", "")));
   }
   await draw();
   return { title: "我的", changed: draw };
-}
-
-const themes = [["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]];
-const effects = [["off", "关", "只有底色和卡片"], ["light", "淡", "淡淡的光，底栏半透明"], ["strong", "强", "光会流动，卡片也半透明"]];
-
-/** 外观。以后“说一句，换样子”也放在这里。 */
-export async function appearance(root) {
-  const pick = (title, name, options) => h("fieldset", { class: "choices" }, h("legend", {}, title),
-    options.map(([value, text, hint]) => h("label", {},
-      h("input", { type: "radio", name, value, checked: look()[name] === value, onchange: () => save({ [name]: value }) }),
-      h("span", {}, text, hint && h("span", { class: "hint" }, hint)))));
-  fill(root, h("h1", {}, "外观"),
-    pick("颜色", "theme", themes),
-    pick("光和透明的效果", "effects", effects),
-    h("p", { class: "hint" }, "系统里设置了“减少动态效果”或“降低透明度”时，会跟着减少。看清楚再决定的页面（待批准、权限、密钥等）一直没有效果。"));
-  return { title: "外观" };
 }
 
 const answers = [
