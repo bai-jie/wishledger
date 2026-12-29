@@ -1052,6 +1052,9 @@ async function removing() {
 async function homePage() {
   // 等它停稳时页面可能重画，那就点新画的
   const tap = async (sel) => {
+    // 各块滑到新的地方时点会落空
+    await until("滑完了", () => page.evaluate(() => document.getElementById("main").getAnimations({ subtree: true })
+      .every((a) => a.playState !== "running" || a.effect.getTiming().iterations === Infinity)));
     for (let left = 5; ; left--) {
       try { return await (await page.waitForSelector(sel)).click(); } catch (e) { if (!left || !/not attached|detached/.test(e.message)) throw e; }
     }
@@ -1210,6 +1213,23 @@ async function phoneMoves() {
   await at("回到动态", () => !!document.querySelector("#main > .page-timeline:not([inert]) .timeline"));
   await still();
   assert.deepEqual([await went(), await place()], ["back", placed], "回到原处");
+  // 转屏、分屏：底栏滑到新的地方时，页面不会被撑宽
+  await p.evaluate(() => { location.hash = "#/me"; });
+  await at("回到“我的”", () => !!document.querySelector("#main > .page-me:not([inert])"));
+  await still();
+  const widest = async (width, height) => {
+    await p.evaluate(() => {
+      window.widest = 0;
+      const look = () => { window.widest = Math.max(window.widest, document.documentElement.scrollWidth - innerWidth, visualViewport.width - innerWidth, Math.abs(scrollX)); window.looking = requestAnimationFrame(look); };
+      look();
+    });
+    await p.setViewport({ width, height, isMobile: true, hasTouch: true });
+    await sleep(700);
+    return p.evaluate(() => { cancelAnimationFrame(window.looking); return Math.round(window.widest); });
+  };
+  const wider = [await widest(700, 390), await widest(320, 500), await widest(390, 500)];
+  assert.deepEqual(wider, [0, 0, 0], "撑宽了几个像素");
+
   // 应用页上的约定、停用等都用同一种对话框
   await p.evaluate(async () => {
     const { confirm } = await import("/dom.js");
@@ -2074,12 +2094,24 @@ async function trickyUi() {
   await page.setViewport({ width: 375, height: 420 });
   await page.waitForSelector(".ui-float");
   await sleep(300);
-  const scroll = async (d) => { await page.evaluate((d) => scrollBy(0, d), d); await sleep(60); };
+  // 每一下都让页面看到：机器忙时几下并成一下，就看不出往回滚过
+  const scroll = async (d) => {
+    await page.evaluate(async (d) => {
+      scrollBy(0, d);
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+    }, d);
+    await sleep(60);
+  };
   const small = () => page.$eval(".ui-float", (e) => e.classList.contains("small"));
   for (let i = 0; i < 6; i++) await scroll(20);
   await until("往下看时只留图标", small);
+  // 停下以后，带着字会盖住输入框的地方又只留图标，所以看有没有带过
+  await page.$eval(".ui-float", (e) => {
+    window.worded = false;
+    new MutationObserver(() => { window.worded ||= !e.classList.contains("small"); }).observe(e, { attributes: true, attributeFilter: ["class"] });
+  });
   for (let i = 0; i < 4; i++) await scroll(-3);
-  await until("慢慢往回滚一点就带字", async () => !(await small()));
+  assert.ok(await page.evaluate(() => window.worded), "慢慢往回滚一点就带字");
   await scroll(200);
   await page.evaluate(() => scrollTo(0, 0));
   await sleep(500);
@@ -2739,7 +2771,9 @@ async function thinkingGrows() {
   await until("又想了一些", async () => step(await lines()) > from + 5);
   assert.ok((await state()).bottom < 9, "跟着滚到底");
   // 太长时去掉最前面的，留下的仍然接得上，看着的地方不动
-  await until("想了很多", async () => (await lines()).at(-1) === "长 3999");
+  // 只看最后一行：全部读一遍要很久，会错过
+  const last = () => page.$eval(box, (e) => e.lastElementChild.innerText.trimEnd());
+  await until("想了很多", async () => (await last()) === "长 3999");
   await page.$eval(box, (e) => {
     e.scrollTop = e.children[e.children.length - 50].offsetTop - e.offsetTop;
     getSelection().selectAllChildren(e.children[e.children.length - 50]);
@@ -2751,7 +2785,7 @@ async function thinkingGrows() {
     return li && Math.round(li.getBoundingClientRect().top - e.getBoundingClientRect().top);
   });
   const place = await seen();
-  await until("想完了", async () => (await lines()).at(-1) === "长 7999", 20000);
+  await until("想完了", async () => (await last()) === "长 7999", 20000);
   const rest = await lines();
   assert.ok(rest.length < 8000, "前面的去掉了");
   const first = Number(/\d+/.exec(rest[1])[0]);
