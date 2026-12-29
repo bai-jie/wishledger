@@ -1160,7 +1160,7 @@ async function sample(id, name, picture) {
   // 第一次启用就直接打开
   await click("同意并启用");
   await until("打开了", () => page.url().endsWith(`#/open/${id}`));
-  await page.waitForSelector(".app-ui");
+  await page.waitForSelector(".page-open .app-ui");
 }
 
 async function writing() {
@@ -1493,7 +1493,9 @@ const tells = (t, ms) => until(`结果里有“${t}”`, async () => (await told
 const items = () => page.$$eval(".app-ui .ui-list li:has(button)", (all) => all.map((e) => e.innerText.split("\n")[0]));
 
 /** 第一次启用时已经打开了；更新的要自己点。 */
-const openIt = () => until("打开了", async () => page.url().includes("#/open/") || (await find("打开它").then((b) => b?.click()), false));
+// 网址先变，旧的一页（里面有启用前的预览）过一会儿才换掉
+const openIt = () => until("打开了", async () => (await page.$(".page-open .app-ui")) !== null
+  || (page.url().includes("#/open/") || await find("打开它").then((b) => b?.click()), false));
 
 /** 走完启用前的各步；升级时权限没变就不用再确认。 */
 async function enable(p, id) {
