@@ -768,8 +768,8 @@ async function tightening() {
   assert.equal(await picked(), "allow");
 }
 
-/** 规则和待批准。最后留下一个没答复的请求，后面断开时还要用。 */
-async function approving() {
+/** 要有启用了的“整理下载文件夹”，权限都没有收紧。 */
+async function autoAllowed() {
   step("自动同意：看哪些不问就会做，收回一条");
   await go("#/me");
   await click("自动同意", "#main", false);
@@ -786,7 +786,10 @@ async function approving() {
   await page.select(moving, "allow");
   await click("放回“允许”", "dialog");
   await until("放回了", async () => await picked() === "allow");
+}
 
+/** 规则和待批准。最后留下一个没答复的请求，后面断开时还要用。 */
+async function approving() {
   step("规则：移动文件先问我");
   await go("#/rules");
   await page.waitForSelector("select[name=capability]");
@@ -2920,7 +2923,7 @@ const PARTS = {
   许愿: [open, someApps, wishes, removing],
   模型: [open, () => host.sample("tidy-downloads"), models],
   批准: [open, () => host.drink(), approving, offline, quitting],
-  基本: [basics, folders, tightening],
+  基本: [basics, folders, tightening, autoAllowed],
 };
 
 let code = 0;
