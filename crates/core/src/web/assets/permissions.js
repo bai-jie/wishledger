@@ -142,19 +142,16 @@ function providers(r, redraw) {
 
 /** 可以一起启用的附带应用，各一次。 */
 export const offered = (r) => (r.together ? r.needs.map((n) => n.offer).filter((o, i, all) => o && all.findIndex((x) => x?.app === o.app) === i) : []);
-export const names = (all) => all.map((o, i) => [i > 0 && "、", "“", u(o.name), "”"]);
+/** “Word 读取”。都是附带的应用，名称可以直接放进按钮。 */
+export const names = (all) => all.map((o) => `“${o.name}”`).join("、");
 
 /** 一起启用的附带应用各能做什么，和它自己的权限分开列。 */
 export const helpers = (r) => offered(r).map((o) => h("section", { class: "helper" },
   h("h2", {}, "一起启用的“", u(o.name), "” ", tag(["wishledger 附带的", "plain"])),
-  h("p", {}, u(o.description)),
-  h("dl", { class: "facts" },
-    h("dt", {}, "权限"), h("dd", {}, u(o.powers)),
-    h("dt", {}, "供别的应用请求"), h("dd", {}, o.provides.map((x, i) => [i > 0 && "、", u(x)])),
-    o.affected?.length > 0 && [h("dt", {}, "以后也交给它"), h("dd", {}, u(o.affected.join("、")))],
-    h("dt", {}, "现在"), h("dd", {}, o.installed ? "装着，没有启用" : "还没有装"),
-    h("dt", {}, "版本"), h("dd", {}, String(o.version))),
-  h("p", { class: "hint" }, "以后可以单独停用或卸载它。")));
+  h("p", {}, u(o.powers)),
+  h("p", { class: "hint" }, u(o.description)),
+  o.affected?.length > 0 && h("p", {}, "这些应用以后也交给它：", u(o.affected.join("、"))),
+  h("p", { class: "hint" }, `版本 ${o.version}，`, o.installed ? "装着，没有启用" : "还没有装", "。以后可以单独停用或卸载它。")));
 
 /** 收紧了哪些，一行一条。 */
 export const tightened = (r) => r.items.filter((e) => e.choice !== "allow").map((e) => [named(e), " ", tag(choices[e.choice])]);

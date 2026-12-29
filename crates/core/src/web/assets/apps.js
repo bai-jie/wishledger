@@ -193,7 +193,7 @@ const changedNote = (app) => outdated.has(app) && h("div", { class: "risk", role
 const why = (review) => {
   const all = offered(review);
   return all.length > 0 && h("p", {}, "它要用", quoted(all), "，", all.every((o) => o.installed) ? "现在没有启用" : "还没有装",
-    "。看过两边的权限，点一次就一起启用。");
+    "。两边的权限都在下面，看过后一起同意。");
 };
 
 /** 启用过的，后来没有应用来做它要的了。 */
@@ -205,7 +205,7 @@ const bringBack = (info, review, redraw) => {
     h("div", { class: "risk" }, h("strong", {}, "它现在有一部分做不成"),
       h("p", {}, "要用的", quoted(all), all.every((o) => o.installed) ? "停用了。" : "没有装。", "它自己的权限在下面。")),
     helpers(review),
-    h("div", { class: "buttons" }, armed(acting(["启用", quoted(all), !on && "和它"], () => enableTogether(info, review, redraw), { class: "primary" }, waiting()))));
+    h("div", { class: "buttons" }, armed(acting(on ? `启用${quoted(all)}` : "两个一起启用", () => enableTogether(info, review, redraw), { class: "primary" }, waiting()))));
 };
 
 /** 不常用的收在“⋯”里。 */
@@ -272,7 +272,7 @@ function steps(info, review, settings, redraw) {
       helpers(review),
       review.together && h("p", { class: "hint" }, "先启用", quoted(offered(review)), "，再预演它；看过预演，它才会启用。"),
       h("div", { class: "buttons" }, review.together
-        ? armed(acting(["同意，启用", quoted(offered(review))], () => enableTogether(info, review, redraw), { class: "primary" }, waiting()))
+        ? armed(acting(`同意，启用${quoted(offered(review))}`, () => enableTogether(info, review, redraw), { class: "primary" }, waiting()))
         : acting("同意这些权限", async () => {
           await run("confirm_permissions", { app: info.app, digest: review.digest });
           outdated.delete(info.app);

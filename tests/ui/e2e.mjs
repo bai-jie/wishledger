@@ -521,7 +521,7 @@ async function flow() {
   await see("没有任何权限：拿不到你的文件");
   await shot("一起启用", { only: ["", "-手机"] });
   // 看的时候它的权限变了：什么都不做，重新看
-  await cli("permissions", "word-digest", "--set", "notify", "ask");
+  await cli("permissions", "word-digest", "--set", "notify", "deny");
   await click("同意，启用“Word 读取”");
   await see("什么都没有做，请重新看");
   assert.ok(!(await cli("apps")).includes("docx-reader"));
