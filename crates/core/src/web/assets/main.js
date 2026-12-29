@@ -148,7 +148,7 @@ async function redraw(page) {
     behind = true;
     if (e.code === "logged-out") loggedOut();
     else if (e.code === "offline") online(false);
-    else console.error(e);
+    else if (e.code !== "not_ready") console.error(e);
   } finally {
     if (drawing === page) drawing = undefined;
   }
@@ -174,7 +174,8 @@ async function poll() {
   } catch (e) {
     if (e.code === "logged-out") return loggedOut();
     if (e.code === "offline") online(false);
-    else console.error(e);
+    // 正在退出：下次就连不上了
+    else if (e.code !== "not_ready") console.error(e);
   }
   setTimeout(poll, shared.online ? 2000 : 1500);
 }
