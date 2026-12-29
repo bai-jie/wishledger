@@ -674,13 +674,12 @@ impl Core {
 
     /// 常驻进程每秒调用一次：试用到时间就换回去。
     pub(crate) fn settle_look(&self) -> DbResult<()> {
-        let now = self.now();
-        self.store.tx(|tx| settle(tx, now).map(|_| ()))
+        self.store.tx(|tx| settle(tx, self.now()).map(|_| ()))
     }
 
     pub fn look_now(&self) -> DbResult<LookNow> {
-        let now = self.now();
         let (look, trying, choose, own) = self.store.tx(|tx| {
+            let now = self.now();
             let s = settle(tx, now)?;
             let trying = s.trying.map(|(id, since)| Trying {
                 id,
@@ -755,8 +754,8 @@ impl Core {
     /// 换上，开始试用。`saved`：是存着的哪一份；改过了就另存一份。
     pub fn use_look(&self, id: i64, look: Look, saved: Option<i64>) -> CommandResult<LookInfo> {
         let look = self.checked_look(look)?;
-        let now = self.now();
         self.store.tx(|tx| {
+            let now = self.now();
             let mut state = settle(tx, now)?;
             let base = state.look(tx)?;
             // 同一份不重复存；带着话的只在用户就是选了它时才算同一份
@@ -789,9 +788,8 @@ impl Core {
 
     /// 试用的留下（`keep`）或换回去。`id`：看到的是在试用哪一份。
     pub fn end_look_trying(&self, id: i64, keep: bool) -> CommandResult<LookInfo> {
-        let now = self.now();
         let done = self.store.tx(|tx| {
-            let mut state = settle(tx, now)?;
+            let mut state = settle(tx, self.now())?;
             if state.trying.is_none_or(|t| t.0 != id) {
                 return Ok(false);
             }
