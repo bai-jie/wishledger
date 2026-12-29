@@ -198,6 +198,7 @@ impl CmdActor {
         let late = deadline(Instant::now());
         let snapshot = Snapshot::take(&session.workdir, &|| ended().or_else(late))
             .map_err(|e| failed(format!("没有执行命令：{e}")))?;
+        crate::core::moment("snapshot");
         let mut limits = cx.core.limits().command.clone();
         let seconds = u64::from(a.timeout_seconds.unwrap_or(DEFAULT_SECONDS));
         let limits_free = limits.free_disk;
@@ -213,6 +214,7 @@ impl CmdActor {
         let done = os_sandbox::run(helper, &spec, &ended, None)
             .map_err(|e| RequestError::new(ErrorCode::Unavailable, e))?;
 
+        crate::core::moment("ran");
         let unwritten = |e: String| failed(format!("命令执行了，但没有写回任何改动：{e}"));
         session.check_workdir().map_err(unwritten)?;
         let upper = staging.0.join("upper");
@@ -245,6 +247,7 @@ impl CmdActor {
         // 先记下旧内容，再动工作目录
         record(&changes, &scan.blocked)?;
         cx.core.fault_point("before_apply");
+        crate::core::moment("scanned");
         session.check_workdir().map_err(unwritten)?;
         let source = Source::Upper {
             root: &session.workdir,
