@@ -4,13 +4,19 @@ import { run } from "/api.js";
 
 let now = { pinned: [], used: [], theme: "system", effects: "light", layout: "cards" };
 let told;
+let watcher = () => {};
+
+/** 固定的应用变了（这里点的，或别的窗口改的）就叫一声，左边的导航要跟着变。 */
+export const watchPinned = (f) => { watcher = f; };
 
 /** 现在的样子。 */
 export const look = () => now;
 
 export function apply(home) {
   if (!home) return;
+  const moved = home.pinned.join() !== now.pinned.join();
   now = home;
+  if (moved) watcher();
   document.documentElement.dataset.theme = home.theme;
   document.documentElement.dataset.effects = home.effects;
 }

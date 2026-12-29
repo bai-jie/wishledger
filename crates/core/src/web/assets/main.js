@@ -8,7 +8,7 @@ import * as approvals from "/approvals.js";
 import * as explain from "/explain.js";
 import * as fix from "/fix.js";
 import * as home from "/home.js";
-import { hear, look } from "/look.js";
+import { hear, look, watchPinned } from "/look.js";
 import * as me from "/me.js";
 import { drawNav as draw } from "/nav.js";
 import * as resources from "/resources.js";
@@ -137,6 +137,11 @@ function online(yes) {
   // 刚断开时多半取不到数据；恢复后 poll 会再来一次
   Promise.resolve(current.changed?.(shared)).catch((e) => e.code || console.error(e));
 }
+
+watchPinned(async () => {
+  if (look().pinned.some((id) => !shared.apps.some((a) => a.app === id))) shared.apps = await run("apps").catch(() => shared.apps);
+  drawNav();
+});
 
 async function poll() {
   if (ended) return;

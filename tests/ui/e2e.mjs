@@ -38,7 +38,10 @@ function watch(p) {
   p.on("dialog", (d) => { errors.push(`弹窗：${d.message()}`); d.dismiss(); });
   p.on("console", (m) => {
     // 连不上时浏览器自己会报
-    if (!HARMLESS.test(m.text()) && ["error", "warn"].includes(m.type()) && !(expectErrors && /Failed to load resource/.test(m.text()))) errors.push(`控制台：${m.text()}`);
+    if (!HARMLESS.test(m.text()) && ["error", "warn"].includes(m.type()) && !(expectErrors && /Failed to load resource/.test(m.text()))) {
+      const at = errors.push(`控制台：${m.text()}`) - 1;
+      m.args()[0]?.evaluate((e) => e?.stack).then((stack) => { if (stack) errors[at] += `\n${stack}`; }, () => {});
+    }
   });
   p.on("request", (r) => {
     if (!/^(http:\/\/127\.0\.0\.1:|blob:|data:|about:)/.test(r.url())) errors.push(`请求了外部地址：${r.url()}`);
@@ -716,6 +719,9 @@ async function flow() {
   await go("#/timeline");
   await shot("时间线");
 
+  step("首页：找应用、固定、整理、外观");
+  await homePage();
+
   step("断开：暂时没有响应会自己恢复");
   await go("#/approvals/99999");
   await see("你要看的那个请求已经答复过");
@@ -833,6 +839,59 @@ async function flow() {
   await go("#/app/drink-water");
   await see("启用版本 2");
   await shot("升级", { only: ["", "-手机"] });
+}
+
+async function homePage() {
+  const tap = async (sel) => { await (await page.waitForSelector(sel)).click(); };
+  const cards = () => page.$$eval(".app-card strong", (all) => all.map((e) => e.innerText));
+  // 打几个字，回车打开第一个
+  await go("#/apps");
+  await type("input[name=ask]", "记账");
+  await until("找到了", () => page.$eval("#found", (e) => !e.hidden && e.innerText.includes("记账") && !e.innerText.includes("待办")));
+  await page.keyboard.press("Enter");
+  await until("打开了", () => page.url().endsWith("#/open/expense"));
+  await page.waitForSelector(".app-ui");
+  // 没有这样的应用：带去许愿，不自动发
+  await go("#/apps");
+  await type("input[name=ask]", "提醒我浇花");
+  await page.keyboard.press("Enter");
+  await until("带到许愿里", () => page.$eval("textarea[name=wish]", (e) => e.value === "提醒我浇花"));
+
+  await go("#/open/expense");
+  await more("固定到首页");
+  await until("左边有了", () => page.$("#nav .nav-pinned a[href='#/open/expense']"));
+  await go("#/apps");
+  await until("排在最前", async () => (await cards())[0] === "记账");
+  await click("整理");
+  await tap("button[aria-label=固定待办]");
+  await page.waitForSelector("button[aria-label=取消固定待办]");
+  await tap("button[aria-label='往前移：待办']");
+  await until("移到前面", () => page.$eval("#nav .nav-pinned ul", (e) => e.innerText.trim().split(/\s+/).join() === "待办,记账"));
+  await click("整理好了");
+  await until("按新的顺序", async () => (await cards()).slice(0, 2).join() === "待办,记账");
+  await tap("button[aria-label=换成图标]");
+  await page.waitForSelector(".app-icons a[data-app=todo]");
+  await shot("首页-图标", { only: ["", "-手机"] });
+  await tap("button[aria-label=换成卡片和列表]");
+  await page.waitForSelector(".app-card");
+
+  // 外观马上生效，重新打开还在
+  await go("#/look");
+  const chosen = () => page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.effects].join());
+  await tap("input[name=theme][value=dark]");
+  await until("深色", async () => (await chosen()) === "dark,light");
+  await tap("input[name=effects][value=off]");
+  await until("没有特效", async () => (await chosen()) === "dark,off");
+  await page.reload();
+  await until("还是选的", async () => (await chosen()) === "dark,off");
+  await go("#/me");
+  await see("待批准");
+  await shot("我的", { only: ["", "-手机"] });
+  await go("#/look");
+  await tap("input[name=theme][value=system]");
+  await until("改回来", async () => (await chosen()) === "system,off");
+  await tap("input[name=effects][value=light]");
+  await until("改回来", async () => (await chosen()) === "system,light");
 }
 
 /** 应用界面里会运行应用的部件；分页、展开、弹出只在网页里变，什么时候都能点 */

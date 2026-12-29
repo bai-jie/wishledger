@@ -64,3 +64,29 @@ fn used_apps_come_first_and_pinned_ones_stay_in_order() {
             .is_err()
     );
 }
+
+/// 卸载固定了的应用：别的仍固定着，首页照样读得出来。
+#[test]
+fn uninstalling_a_pinned_app_leaves_the_others_pinned() {
+    let e = Env::new();
+    for id in ["a", "b", "c"] {
+        e.enable(package(id, 1, json!({}), &actor("return '';")));
+    }
+    let pinned = Some(vec!["c".into(), "a".into(), "b".into()]);
+    e.run(change(HomeChange {
+        pinned,
+        ..Default::default()
+    }));
+    for (gone, left) in [("a", vec!["c", "b"]), ("c", vec!["b"]), ("b", vec![])] {
+        let Response::UninstallCheck(c) = e.run(Command::CheckUninstall { app: gone.into() })
+        else {
+            panic!()
+        };
+        e.run(Command::Uninstall {
+            app: c.app,
+            digest: c.digest,
+            contents: false,
+        });
+        assert_eq!(home(&e, Command::Home {}).pinned, left);
+    }
+}

@@ -170,8 +170,9 @@ impl Core {
 pub(crate) fn forget(tx: &Transaction, app: &str) -> DbResult<()> {
     tx.execute("DELETE FROM opened WHERE app = ?1", [app])?;
     tx.execute(
-        "UPDATE config SET value = json_set(value, '$.pinned',
-           (SELECT json_group_array(value) FROM json_each(config.value, '$.pinned') WHERE value <> ?2))
+        // 子查询的结果只是文字，不套一层 json() 就会存成字符串，以后读不出来
+        "UPDATE config SET value = json_set(value, '$.pinned', json(
+           (SELECT json_group_array(value) FROM json_each(config.value, '$.pinned') WHERE value <> ?2)))
          WHERE key = ?1",
         [KEY, app],
     )

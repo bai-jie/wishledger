@@ -70,7 +70,11 @@ async function gone() {
 }
 
 /** 待批准的请求、最后一条记录的编号、随程序附带的样例。 */
-export const status = () => post("/api/status", {}, 8000);
+export async function status() {
+  const answer = await post("/api/status", {}, 8000);
+  if (answer.error) throw new ApiError(answer.error.code, answer.error.message);
+  return answer;
+}
 
 /** 执行一条用户命令，等到做完，返回结果的内容。 */
 export async function run(command, args = {}) {
