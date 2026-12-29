@@ -268,7 +268,8 @@ async function typingWhileFetching() {
   });
   await cli("settings", "notes-digest", "days=14");
   await until("正在取数据", () => page.evaluate(() => window.asking));
-  await click("先改设置");
+  // 重画时展开的照样展开，那就不用点
+  if (!(await page.$eval("input[name=days]", (e) => e.checkVisibility()))) await click("先改设置");
   await type("input[name=days]", "5");
   await page.evaluate(() => window.letGo());
   await until("取完了", () => page.evaluate(() => window.fetched));
