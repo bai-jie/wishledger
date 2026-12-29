@@ -209,6 +209,8 @@ tar -xzf dist/wishledger-*.tar.gz -C ~/.local --strip-components=1
 
 卸载安装包不会删你的数据。要全部删掉：先用上面的命令关掉自动启动，退出桌面版，再卸载，最后删 `~/.local/share/wishledger`。已经先卸载了的，自己删 `~/.config/autostart/wishledger-desktop*.desktop` 和 `~/.config/systemd/user/wishledger*.service`；留着也不会启动什么。应用动过的文件不受影响，但以后不能再撤销。
 
+密钥用钥匙串加密时，钥匙串里还有一条主密钥，不会自动删：在 KWalletManager 或“密码和密钥”里搜 `wishledger` 删掉。它只能解开 wishledger 自己存的密钥；数据目录还要用（或有备份）就别删。
+
 ### 安装（Mac）
 
 要 macOS 14 或更新。**还没有在 Mac 上试过。** 装好 Rust 和 Xcode 命令行工具（`xcode-select --install`），在 Mac 上编译、打包；或下载试用版（只有 Apple 芯片的，Intel 的要自己编译）：
@@ -224,6 +226,8 @@ crates/desktop/mac/bundle.sh target/release dist     # 得到 dist/wishledger.ap
 没有正式签名。自己编译的能直接打开；下载的第一次打开会被系统拦下，到“系统设置 → 隐私与安全性”，在下面点“仍要打开”。或者在终端里去掉下载标记：`xattr -dr com.apple.quarantine /Applications/wishledger.app`。只对你信得过的来源这样做。
 
 关掉窗口后它还在 Dock 和菜单栏里，应用接着定时运行；Cmd+Q 才是退出。登录后自动启动在菜单栏图标的菜单里打开，默认不开。
+
+把应用移到废纸篓不会删数据。要全部删掉：先在菜单里关掉自动启动，Cmd+Q 退出，再删应用、`~/Library/Application Support/` 里的 `wishledger` 和 `wishledger-desktop`，和“钥匙串访问”里名为 `wishledger` 的那条。忘了关自动启动的，再删 `~/Library/LaunchAgents/io.github.wishledger.wishledger*.plist`。
 
 要发给别人直接能打开，还需要（都没做）：
 
