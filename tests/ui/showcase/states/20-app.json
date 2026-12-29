@@ -127,7 +127,7 @@
     } }, "steps": [{ "click": "卸载…" }] },
     { "id": "app-uninstalled", "title": "已经卸载", "page": "#/app/page-watch", "answers": { "uninstalled_apps": [{ "app": "page-watch", "name": "网页更新提醒", "time": "@-2h" }] } },
     { "id": "app-reminders", "title": "定好了几个提醒", "page": "#/app/todo", "answers": { "apps": [{ "$like": "app", "app": "todo", "name": "待办", "icon": "checklist", "color": "teal", "description": "记下要做的事，排到哪天做，到点提醒你", "triggers": [], "next_run": null, "ui": true, "reminders": { "count": 3, "next": "@95m", "title": "交电费", "silent": false, "dropped_by_pending": false } }] } },
-    { "id": "app-reminders-held", "title": "停用了，提醒先留着", "page": "#/app/todo", "answers": { "apps": [{ "$like": "app", "app": "todo", "name": "待办", "icon": "checklist", "color": "teal", "description": "记下要做的事，排到哪天做，到点提醒你", "triggers": [], "next_run": null, "ui": true, "enabled": false, "status": "disabled", "reminders": { "count": 3, "next": "@95m", "title": "交电费", "silent": true, "dropped_by_pending": false } }] } },
+    { "id": "app-reminders-held", "title": "停用了，提醒先留着", "page": "#/app/todo", "answers": { "apps": [{ "$like": "app", "app": "todo", "name": "待办", "icon": "checklist", "color": "teal", "description": "记下要做的事，排到哪天做，到点提醒你", "triggers": [], "next_run": null, "ui": true, "status": "disabled", "reminders": { "count": 3, "next": "@95m", "title": "交电费", "silent": true, "dropped_by_pending": false } }] } },
     { "id": "app-missing", "title": "没有这个应用", "page": "#/app/nothing" }
   ]
 }
