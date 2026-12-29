@@ -232,7 +232,7 @@ fn one_run_keeps_one_request() {
     let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
         "permissions": {"fs.move": ["~/Downloads"]}});
     let body = "if ((message as any).source !== 'manual/main') return;
-        for (const n of ['a', 'b']) try { await fs.move({ from: `~/Downloads/${n}`, to: `~/Downloads/${n}.done` }); } catch {}";
+        for (const n of ['a', 'b']) try { await fs.move({ from: `~/Downloads/${n}`, to: `~/Downloads/done-${n}` }); } catch {}";
     e.enable(package("mv", 1, m, &actor(body)));
     ask_rule(&e, ASK_USER, "");
     e.trigger("mv");

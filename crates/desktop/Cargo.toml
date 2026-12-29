@@ -13,21 +13,40 @@ libc = "0.2.192"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tauri = { version = "2.13.1", default-features = false, features = ["wry"] }
+tokio = { version = "1", default-features = false, features = ["signal"] }
 
-# 只做了 Linux：托盘、通知都直接走 D-Bus
+# 托盘、通知都直接走 D-Bus
 [target.'cfg(target_os = "linux")'.dependencies]
 futures-util = { version = "0.3", default-features = false }
 gdkwayland-sys = "0.19.0"
 gtk = "0.19.0"
 ksni = { version = "0.4.0", features = ["blocking"] }
-tokio = { version = "1", default-features = false, features = ["signal"] }
 zbus = { version = "6.9.0", default-features = false, features = ["proxy", "service", "tokio"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std", "NSApplication", "NSResponder", "NSWindow", "NSWorkspace",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std", "block2", "NSArray", "NSBundle", "NSDictionary", "NSError", "NSNotification", "NSOperation",
+    "NSProcessInfo", "NSString",
+] }
+objc2-user-notifications = "0.3.2"
+tauri = { version = "2.13.1", default-features = false, features = ["wry", "tray-icon"] }
 
 [build-dependencies]
 tauri-build = { version = "2.8.1", default-features = false }
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+# 要在主线程上跑
+[[test]]
+name = "mac_quit"
+harness = false
 
 [profile.dev]
 debug = "line-tables-only"

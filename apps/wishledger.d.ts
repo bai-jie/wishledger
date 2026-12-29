@@ -44,7 +44,7 @@ declare namespace fs {
   function move(args: {
     /** 原路径（只能是普通文件） */
     from: string;
-    /** 目标路径（含文件名）；已存在时失败，不覆盖 */
+    /** 目标路径（含文件名）；已存在时失败，不覆盖。扩展名要和原来的一样 */
     to: string;
   }, options?: RequestOptions): Promise<{
     /** 实际目标路径 */
@@ -69,6 +69,52 @@ declare namespace fs {
     total_lines: number;
     /** 按什么编码读的 */
     encoding: "utf-8" | "utf-16le" | "utf-16be" | "gbk" | "big5" | "shift_jis" | "euc-jp" | "euc-kr" | "windows-1251" | "windows-1252";
+  }>;
+  /** 读取任何类型的文件原样的字节，最大 3 MB。只用来读 Word、图片这类不是文本的文件，文本用 fs.read。权限：目录。 */
+  function read_raw(args: {
+    /** 文件，绝对路径或以 `~/` 开头 */
+    path: string;
+  }, options?: RequestOptions): Promise<{
+    /** 原样的内容，用标准的 base64 写（账本里只记校验和） */
+    data: string;
+    /** 大小（字节） */
+    size: number;
+  }>;
+  /** 写新的文本文件，不覆盖已有的。权限：目录。 */
+  function create(args: {
+    /** 新文件，绝对路径或以 `~/` 开头；上级目录不存在就一起新建。已经有同名的就失败（`already_exists`） */
+    path: string;
+    /** 内容 */
+    content: string;
+  }, options?: RequestOptions): Promise<{
+    /** 实际路径 */
+    path: string;
+    /** 是否新建 */
+    created: boolean;
+  }>;
+  /** 在文本文件的末尾加内容，原有的不变；没有文件就新建。权限：目录。 */
+  function append(args: {
+    /** 文件；不存在就新建，连同上级目录 */
+    path: string;
+    /** 加在末尾的内容。原来最后一行没有换行时，先补上换行 */
+    content: string;
+  }, options?: RequestOptions): Promise<{
+    /** 实际路径 */
+    path: string;
+    /** 是否新建 */
+    created: boolean;
+  }>;
+  /** 把文本文件的内容整个换掉；没有文件就新建。权限：目录。 */
+  function replace(args: {
+    /** 文件；不存在就新建，连同上级目录 */
+    path: string;
+    /** 完整的新内容；原来的内容全部换掉 */
+    content: string;
+  }, options?: RequestOptions): Promise<{
+    /** 实际路径 */
+    path: string;
+    /** 是否新建 */
+    created: boolean;
   }>;
 }
 
@@ -243,6 +289,24 @@ type TimerPayload = {
   actual_ms: number;
   /** 之前错过、合并到这一次的次数 */
   missed: number;
+};
+
+/** 事件 fs.added 的内容 */
+type FsAddedPayload = {
+  /** 哪个文件夹：实际位置 */
+  folder: string;
+  /** 新出现的普通文件，一次最多 200 个，按名称排。看过后可能又被移走 */
+  files: {
+    name: string;
+    /** 实际位置，含文件名 */
+    path: string;
+    /** 字节数 */
+    size: number;
+    /** 最后修改时间（毫秒时间戳） */
+    modified_ms: number;
+  }[];
+  /** 还有几个没列出来，会在下一批里 */
+  remaining: number;
 };
 
 /** 交给 actor 的消息：事件，或其他应用的请求（返回值就是回复）。 */

@@ -34,7 +34,11 @@ fn result_of(command: &str) -> Option<&'static str> {
         "uninstall" => "uninstalled",
         "uninstalled_apps" => "uninstalled_apps",
         "app_data" => "app_data",
-        "clear_app_data" => "app_data_cleared",
+        "clear_app_data" | "remove_app_data" => "app_data_cleared",
+        "app_data_list" => "app_data_list",
+        "app_data_value" => "app_data_value",
+        "export_app" => "app_file",
+        "import_app" => "imported",
         "package" => "package",
         "preview" => "plan",
         "confirm_plan" | "agree_and_enable" | "undo_run" | "undo_request" => "executed",
@@ -57,6 +61,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "cancel_trials" => "trials_cancelled",
         "secrets" => "secrets",
         "set_secret" => "secret",
+        "secret_store" | "unlock_secrets" | "move_secrets" => "secret_store",
         "llm_config" => "llm_config",
         "wish_notice" => "wish_notice",
         "check_fix" => "fix_check",
@@ -163,11 +168,17 @@ fn check_operation(o: &Operation) -> Vec<String> {
             .map(|e| e.message)
             .collect();
     }
-    let reply =
+    let mut reply =
         (o.status == OperationStatus::Succeeded && o.omitted.is_empty() && o.purged.is_empty())
-            .then_some(o.reply.as_ref())
+            .then_some(o.reply.clone())
             .flatten();
-    capability::format_problems(&o.capability, &o.args, reply)
+    // 账本里另加的，应用拿到的回复里没有
+    if capability::SAVES.contains(&&*o.capability)
+        && let Some(Value::Object(r)) = &mut reply
+    {
+        r.remove("diff");
+    }
+    capability::format_problems(&o.capability, &o.args, reply.as_ref())
 }
 
 fn check(command: &str, data: &Value) -> Result<(), String> {

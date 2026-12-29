@@ -1157,6 +1157,7 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
             "/preview_run",
             "/undo_of_run",
             "/allow_commands",
+            "/brought",
         ],
     ),
     ("run_end", &["/status", "/stopped_by"]),
@@ -1278,6 +1279,7 @@ const COMMAND_FIELDS: &[&str] = &[
     "/choice",
     "/on",
     "/days",
+    "/keys",
     "/max_mb",
     "/before",
     "/contents",
@@ -1336,7 +1338,8 @@ fn kept(kind: &str, b: &Value, capability: &str) -> Value {
     let mut v = only(b, must);
     match kind {
         // 系统发的，里面只有时间和应用
-        "event" if ["time/main", "manual/main"].contains(&b["source"].as_str().unwrap_or("")) => {
+        // 手动运行时，也可能把文件夹里现有的文件交给它
+        "event" if ["timer", "manual"].contains(&b["type"].as_str().unwrap_or("")) => {
             v["payload"] = b["payload"].clone();
         }
         "request" => {

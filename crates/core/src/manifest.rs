@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::{
     bounds::check_value,
     builtin::fs::moved_to,
-    capability::{self, ScopeKind},
+    capability::{self, FS_ADDED, ScopeKind},
     contract_file::{self, Catalog, ContractFile, NAME_RULE, is_versioned},
     secrets::{self, SendAs},
     text::is_deceptive,
@@ -107,7 +107,12 @@ pub enum SettingKind {
     Folder,
     /// 密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身
     Secret,
+    /// 开关：开着是 "on"，关着是空的
+    Switch,
 }
+
+/// 开关开着时的值。
+pub const ON: &str = "on";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -121,7 +126,27 @@ pub struct Trigger {
     pub every: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub if_missed: Option<IfMissed>,
+    /// 只用于 fs.added：看哪个文件夹（不含子文件夹），如 {"setting": "folder"}；要和 fs.list 权限里的一项相同
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<ScopeItem>,
+    /// 只用于 fs.added：一个 "type": "switch" 的设置，开着才因新文件运行；不写就是一直开着
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_if: Option<String>,
     pub actor: String,
+}
+
+impl Trigger {
+    /// 因新文件运行的：现在看哪个文件夹（设置里写的样子）。用户关着、还没填的返回 None。
+    pub fn watches(&self, settings: &BTreeMap<String, String>) -> Option<String> {
+        let get = |k: &String| settings.get(k).filter(|v| !v.is_empty());
+        if self.event != FS_ADDED || self.only_if.as_ref().is_some_and(|k| get(k).is_none()) {
+            return None;
+        }
+        match self.folder.as_ref()? {
+            ScopeItem::Literal(f) => Some(f.clone()),
+            ScopeItem::Setting { setting } => get(setting).cloned(),
+        }
+    }
 }
 
 /// 错过定时事件后怎么办。
@@ -593,6 +618,11 @@ impl Manifest {
             check_label("llm_uses 的 title", &u.title, 40)?;
         }
         for t in &self.triggers {
+            if t.event == FS_ADDED {
+                self.check_watch(t)?;
+            } else if t.folder.is_some() || t.only_if.is_some() {
+                return Err(format!("{} 事件不能写 folder 和 only_if", t.event));
+            }
             if t.event == "timer" {
                 match (&t.daily, &t.every) {
                     (Some(d), None) if parse_daily(d).is_some() => {}
@@ -609,9 +639,6 @@ impl Manifest {
                 }
                 if t.event != "manual" && !is_dotted(&t.event) {
                     return Err(format!("不认识的事件类型 {:?}", t.event));
-                }
-                if t.event == "fs.added" {
-                    return Err("事件 fs.added 还没有实现".into());
                 }
                 if t.event == "ui.action" {
                     return Err("不能订阅 ui.action；清单里写 ui，由 act 处理".into());
@@ -638,7 +665,7 @@ impl Manifest {
             if key == capability::LLM {
                 return Err("不用写权限 llm.ask：写了 llm_uses 就行".into());
             }
-            if key == capability::FILE_CONTENT {
+            if capability::chosen().any(|c| c == key) {
                 self.check_chosen(key, spec)?;
             }
             match capability::permission_scope(key) {
@@ -683,6 +710,25 @@ impl Manifest {
         Ok(())
     }
 
+    /// 知道有哪些新文件，和列出这个文件夹看到的一样，所以要有 `fs.list` 的同一项权限。
+    fn check_watch(&self, t: &Trigger) -> Result<(), String> {
+        let folder = (t.folder.as_ref())
+            .ok_or("fs.added 要写 folder：看哪个文件夹，如 {\"setting\": \"folder\"}")?;
+        let may = self.permissions.get("fs.list");
+        if !matches!(may, Some(PermissionSpec::Scope(items)) if items.contains(folder)) {
+            return Err("fs.added 的 folder 要和 fs.list 权限里的一项相同".into());
+        }
+        let switch = |k: &String| {
+            (self.settings.get(k)).is_some_and(|s| s.kind == SettingKind::Switch && !s.required)
+        };
+        match &t.only_if {
+            Some(k) if !switch(k) => Err(format!(
+                "only_if 写的 {k} 要是一个 \"type\": \"switch\" 的设置，而且不是 required"
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// 范围只能由用户选：引用必填、没有默认值的文件夹设置。
     fn check_chosen(&self, key: &str, spec: &PermissionSpec) -> Result<(), String> {
         let chosen = |i: &ScopeItem| match i {
@@ -694,24 +740,33 @@ impl Manifest {
         match spec {
             PermissionSpec::Scope(items) if !items.is_empty() && items.iter().all(chosen) => Ok(()),
             _ => Err(format!(
-                "读哪个文件夹只能由用户选：权限 {key} 要写成 [{{\"setting\": \"设置名\"}}]，\
-                 那个设置写 \"type\": \"folder\"、\"required\": true，不写 default"
+                "{}哪个文件夹只能由用户选：权限 {key} 要写成 [{{\"setting\": \"设置名\"}}]，\
+                 那个设置写 \"type\": \"folder\"、\"required\": true，不写 default",
+                if capability::file_content(key).is_some() {
+                    "读"
+                } else {
+                    "写进"
+                }
             )),
         }
     }
 
-    /// 决定应用读哪些文件夹的设置。
+    /// 决定应用读、写哪些文件夹的设置。
     pub fn chosen_folders(&self) -> Vec<&str> {
-        match self.permissions.get(capability::FILE_CONTENT) {
-            Some(PermissionSpec::Scope(items)) => items
-                .iter()
-                .filter_map(|i| match i {
-                    ScopeItem::Setting { setting } => Some(setting.as_str()),
-                    ScopeItem::Literal(_) => None,
-                })
-                .collect(),
-            _ => vec![],
-        }
+        let mut out: Vec<_> = capability::chosen()
+            .filter_map(|c| match self.permissions.get(c) {
+                Some(PermissionSpec::Scope(items)) => Some(items),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|i| match i {
+                ScopeItem::Setting { setting } => Some(setting.as_str()),
+                ScopeItem::Literal(_) => None,
+            })
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// 选定的文件夹里，后来换成了指向别处的符号链接的：（文件夹，现在通到哪里）。
@@ -738,8 +793,8 @@ impl Manifest {
             .collect()
     }
 
-    /// 沿用旧版本的设置里仍有效的值，其余用默认值。读哪个文件夹只沿用用户选过的：
-    /// 旧版本没有用它申请读文件的话，那个值可能是默认值，也没说过会用来读。
+    /// 沿用旧版本的设置里仍有效的值，其余用默认值。读、写哪个文件夹只沿用用户
+    /// 选过的：旧版本没有用它申请读写文件的话，那个值可能是默认值，也没说过会用来读写。
     pub fn carry_settings(
         &self,
         old: Option<(&Manifest, &BTreeMap<String, String>)>,
@@ -932,6 +987,8 @@ pub fn check_setting(key: &str, spec: &SettingSpec, value: &str) -> Result<(), S
     }
     match spec.kind {
         SettingKind::Text => Ok(()),
+        SettingKind::Switch if value == ON => Ok(()),
+        SettingKind::Switch => Err(format!("设置 {key} 是开关，要写 {ON}，或留空表示关着")),
         SettingKind::Secret => secrets::check_id(value).map_err(|e| format!("设置 {key}：{e}")),
         SettingKind::Folder if valid_folder(value) => Ok(()),
         SettingKind::Folder => Err(format!(

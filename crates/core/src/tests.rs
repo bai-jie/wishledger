@@ -28,6 +28,8 @@ use crate::{
     timeline::{EntryKind, Flag, OperationStatus, RunDetail},
 };
 
+/// 导出应用、装应用文件，看和删它保存的数据。
+mod app_file;
 /// 记录发给模型的内容、内容保留多久、删除内容。
 mod contents;
 /// 能力的约定。
@@ -46,6 +48,8 @@ mod hardening;
 mod history;
 /// 模型服务、模型配置和 `llm.ask`。
 mod models;
+/// 附带的“Word 读取”等读办公文件的应用。
+mod office;
 /// 只有界面的应用一步启用。
 mod one_step;
 
@@ -64,11 +68,14 @@ mod ui;
 mod unanswered;
 /// 卸载应用，和清除它保存的数据。
 mod uninstall;
+/// 文件夹里出现新文件时运行。
+mod watching;
 /// 许愿和类型检查。
 mod wish;
 /// 命令写回途中崩溃。
 #[cfg(target_os = "linux")]
 mod write_back;
+mod write_files;
 
 struct Env {
     root: tempfile::TempDir,
@@ -690,6 +697,9 @@ fn samples_pass_their_examples() {
         "page-digest",
         "expense",
         "todo",
+        "docx-reader",
+        "xlsx-reader",
+        "quick-notes",
         "notes-digest",
     ] {
         let r = e.install(sample(s));
@@ -1636,6 +1646,14 @@ fn crash_child() {
             digest: c.digest,
             contents: true,
         });
+    } else if point == "put_back" {
+        s.execute(Command::Preview { app: app.clone() }).unwrap();
+        let sql = "SELECT id FROM plans WHERE status = 'ready'";
+        let plan = (s.core().store)
+            .tx(|tx| tx.query_row(sql, [], |r| r.get(0)))
+            .unwrap();
+        *s.core().fault.lock().unwrap() = Some("put_back");
+        let _ = s.execute(Command::ConfirmPlan { plan });
     } else if let Some(point) = ["enabling", "enabled"].into_iter().find(|x| *x == point) {
         let c = Command::Permissions {
             app: app.clone(),

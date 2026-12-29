@@ -159,6 +159,8 @@ h1 .tag { vertical-align: 4px; }
 .erase { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
 .discard { border-top: 1px solid var(--line); padding-top: 12px; }
 .abilities h3, .plan h3 { margin-top: 6px; }
+.data-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 14px; align-items: baseline; padding: 8px 0; }
+.data .content { padding-bottom: 12px; display: grid; gap: 6px; }
 .version { display: grid; grid-template-columns: 70px 130px 1fr auto; gap: 12px; align-items: center; padding: 8px 0; }
 details > summary { cursor: pointer; color: var(--accent); width: fit-content; }
 details[open] > summary { margin-bottom: 10px; }
@@ -394,6 +396,8 @@ dialog .buttons { justify-content: flex-end; }
   .filters .field { flex: 1 1 140px; }
   .wishes a { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; }
   .wishes time { grid-row: 2; }
+  .data-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 14px; }
+  .data-row .check { grid-column: 1 / -1; }
   .version { display: flex; flex-wrap: wrap; gap: 4px 12px; }
   .facts { grid-template-columns: 1fr; gap: 0; }
   .facts dd { margin-bottom: 6px; }

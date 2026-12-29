@@ -805,6 +805,12 @@ impl Core {
                 }
             }
         }
+        // 写文件时和旧内容的比较：应用自己都看不到，不交给模型
+        if crate::capability::SAVES.contains(&&*o.capability)
+            && let Some(Value::Object(r)) = &mut reply
+        {
+            r.remove("diff");
+        }
         part.text = format!("参数：{}", pretty(&args));
         if let Some(r) = reply.filter(|r| !r.is_null()) {
             part.text += &format!("\n回复：{}", pretty(&r));

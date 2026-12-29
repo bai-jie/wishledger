@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::{
     agent::{AgentSpec, AgentStarted},
+    app_file::{AppFile, FromFile, ImportResult},
     approver::{Choice, Rule, RuleSpec},
     asking::PendingApproval,
     broker::PlanItem,
@@ -31,13 +32,13 @@ use crate::{
     progress::{ExplainProgress, TrialProgress, WishProgress},
     providers::{ProviderCheck, Selection},
     review::PermissionReview,
-    secrets::{SecretInfo, SecretValue},
+    secrets::{SecretInfo, SecretPlace, SecretStore, SecretValue},
     timeline::{RunDetail, TimelineEntry},
     trial::{Trial, TrialInfo},
     types::Reply,
     ui::view::View,
     unanswered::Unanswered,
-    uninstall::{AppData, UninstallCheck, UninstalledApp},
+    uninstall::{AppData, AppDataList, AppDataValue, UninstallCheck, UninstalledApp},
     wish::{Wish, WishNotice, fix::FixCheck},
 };
 
@@ -164,6 +165,35 @@ pub enum Command {
     ClearAppData {
         app: String,
     },
+    /// 应用保存了哪些数据，按键排，一页一页列；不带内容
+    AppDataList {
+        app: String,
+        /// 从这个键之后接着列
+        #[serde(default)]
+        after: Option<String>,
+    },
+    /// 一条数据的内容，长的分段
+    AppDataValue {
+        app: String,
+        key: String,
+        /// 上一段的 `next`
+        #[serde(default)]
+        from: usize,
+    },
+    /// 只删这几条数据；和清除数据一样不能恢复，以前对它的数据的改动也都不能再撤销
+    RemoveAppData {
+        app: String,
+        keys: Vec<String>,
+    },
+    /// 把应用的代码、设置和它保存的数据导出成应用文件
+    ExportApp {
+        app: String,
+    },
+    /// 装应用文件，成为待启用版本；带来的数据启用时才放回。同一个应用装着时拒绝
+    ImportApp {
+        /// `AppFile`，由核心检查
+        file: Value,
+    },
     /// 手动触发，等运行结束
     Trigger {
         app: String,
@@ -238,6 +268,17 @@ pub enum Command {
     },
     RemoveSecret {
         id: String,
+    },
+    /// 密钥的值现在存在哪里
+    SecretStore {},
+    /// 再向系统的钥匙串要一次主密钥，可能弹窗
+    UnlockSecrets {},
+    /// 换一种存法，已有的也换过去
+    MoveSecrets {
+        to: SecretPlace,
+        /// 打不开的先加密着留下，不等解锁。不写时，有一条要等解锁就什么也不改
+        #[serde(default)]
+        leave_locked: bool,
     },
     /// 模型服务、模型配置，和各用途用哪套
     Models {},
@@ -558,6 +599,8 @@ impl Command {
                 | Disable { .. }
                 | Uninstall { .. }
                 | ClearAppData { .. }
+                | RemoveAppData { .. }
+                | ImportApp { .. }
                 | Trigger { .. }
                 | AppAct { .. }
                 | UndoRun { .. }
@@ -575,6 +618,7 @@ impl Command {
                 | RunTrial { .. }
                 | UseTrial { .. }
                 | RemoveSecret { .. }
+                | MoveSecrets { .. }
                 | Answer { .. }
                 | Rerun { .. }
                 | Dismiss { .. }
@@ -620,6 +664,9 @@ pub struct AppInfo {
     pub ui: bool,
     /// 下一次定时（毫秒时间戳）；没有启用或没有定时则为空
     pub next_run: Option<i64>,
+    /// 要看有没有新文件，但看不了文件夹的原因
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_problem: Option<String>,
     /// 连续失败次数
     pub failures: u32,
     pub last_error: Option<String>,
@@ -639,6 +686,9 @@ pub struct AppInfo {
     /// 记录它发给模型的完整内容
     #[serde(default)]
     pub records_input: bool,
+    /// 由应用文件装的，还没启用过；可能是别人给的
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_file: Option<FromFile>,
 }
 
 /// 待启用的版本还差哪一步。
@@ -809,6 +859,10 @@ pub enum Response {
     AppData(AppData),
     /// 清除了多少
     AppDataCleared(AppData),
+    AppDataList(AppDataList),
+    AppDataValue(AppDataValue),
+    AppFile(Box<AppFile>),
+    Imported(Box<ImportResult>),
     Triggered(Box<RunDetail>),
     AppView(Box<AppView>),
     Timeline(Vec<TimelineEntry>),
@@ -831,6 +885,7 @@ pub enum Response {
     },
     Secrets(Vec<SecretInfo>),
     Secret(SecretInfo),
+    SecretStore(SecretStore),
     WishNotice(WishNotice),
     Wish(Box<Wish>),
     Wishes(Vec<Wish>),
@@ -892,6 +947,8 @@ pub enum CommandErrorCode {
     Stale,
     /// 应用的代码画不出它的界面
     CannotDraw,
+    /// 钥匙串锁着、没有回应等，密钥没有存。可以解锁后再试，或改成存明文
+    KeyringUnavailable,
     Internal,
 }
 

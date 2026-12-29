@@ -5,6 +5,8 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+# 加密密钥库的值。rustls 已经带着它，不多编译什么
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
 chardetng = "1.0.0"
 chrono = "0.4.46"
 encoding_rs = "0.8.44"
@@ -42,12 +44,24 @@ url = "2.5.9"
 # 只带运行的部分；编译器在下面，只在构建时用。两处要用同一个版本
 wasmtime = { version = "=52.0.1", default-features = false, features = ["runtime", "std"] }
 
+# 系统的钥匙串：Linux 走 D-Bus（Secret Service），Mac 用系统的 Security 框架
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6.9.0", default-features = false, features = ["default-rt", "proxy"] }
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = { version = "3", default-features = false }
+
 [build-dependencies]
 # 只为打开 arm64：默认只支持本机的架构，不能从 Linux 给 Mac 构建。版本跟着 wasmtime
 cranelift-codegen = { version = "=0.139.1", default-features = false, features = ["arm64"] }
 wasmtime = { version = "=52.0.1", default-features = false, features = ["cranelift", "std"] }
 
 [dev-dependencies]
+# 测试里造 docx 用；锁文件里本来就有
+miniz_oxide = "0.9.1"
 rusqlite = { version = "0.44.0", features = ["trace"] }
 rustix = { version = "1.1.7", features = ["net"] }
 tempfile = "3.27.0"
+
+# 测试里假的 Secret Service
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "6.9.0", default-features = false, features = ["p2p", "service"] }

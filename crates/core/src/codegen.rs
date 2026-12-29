@@ -355,8 +355,10 @@ fn declarations(
     );
     for e in EVENTS {
         if let Some(p) = e.payload {
-            let mut name = e.name.to_string();
-            name[..1].make_ascii_uppercase();
+            // fs.added → FsAdded
+            let name: String = (e.name.split('.'))
+                .map(|p| p[..1].to_ascii_uppercase() + &p[1..])
+                .collect();
             let _ = writeln!(
                 out,
                 "/** 事件 {} 的内容 */\ntype {name}Payload = {};\n",

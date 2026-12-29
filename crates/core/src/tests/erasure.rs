@@ -199,7 +199,9 @@ impl World {
         w.missing(&here);
         w.agent();
         w.reading();
+        w.writing();
         w.clicking();
+        w.watching();
         w.wishing(&f);
         w.fixing(&f);
         w.explaining(&f);
@@ -308,7 +310,7 @@ impl World {
         e.file("ask.txt", "x");
         ask_rule(e, ASK_USER, "");
         self.todo(json!({"todo": [["fs.move",
-            {"from": "~/Downloads/ask.txt", "to": format!("~/Downloads/{}", mark("req-asked"))}, ""]]}));
+            {"from": "~/Downloads/ask.txt", "to": format!("~/Downloads/{}.txt", mark("req-asked"))}, ""]]}));
         std::thread::scope(|s| {
             let t = s.spawn(|| e.trigger("aa"));
             let p = wait_pending(e);
@@ -329,7 +331,7 @@ impl World {
     fn missing(&self, here: &AtomicBool) {
         let e = &self.e;
         self.todo(json!({"todo": [["fs.move",
-            {"from": "~/Downloads/ask.txt", "to": format!("~/Downloads/{}", mark("req-missed"))},
+            {"from": "~/Downloads/ask.txt", "to": format!("~/Downloads/{}.txt", mark("req-missed"))},
             mark("req-missed-reason")]]}));
         here.store(false, Ordering::SeqCst);
         e.trigger("aa");
@@ -475,6 +477,65 @@ impl World {
         assert!(r.risks.iter().any(|x| x.contains("可能经过它")), "{r:?}");
         e.confirm_permissions("mm");
         assert!(e.left("可能经过它").is_empty());
+    }
+
+    /// 文件夹里出现了新文件：事件里有文件名。
+    fn watching(&self) {
+        let e = &self.e;
+        let folder = "~/Downloads/新";
+        fs::create_dir(e.dl("新")).unwrap();
+        let m = json!({
+            "permissions": {"fs.list": [folder]},
+            "triggers": [{"event": "fs.added", "folder": folder, "actor": "main"}],
+        });
+        e.enable(package("vv", 1, m, &actor("return '好';")));
+        for n in 0..40 {
+            e.file(&format!("新/{}{n}.txt", mark("run-added")), "x");
+        }
+        for _ in 0..2 {
+            e.clock.fetch_add(11_000, Ordering::SeqCst);
+            e.sys().watch_files().unwrap();
+            e.sys().wait_idle();
+        }
+        // 手动运行时，把现有的都交给它
+        e.trigger("vv");
+    }
+
+    /// 应用写文件：写的内容，和换掉、加在后面的旧内容。写什么从文件里读，免得留在源码里。
+    fn writing(&self) {
+        let e = &self.e;
+        let dir = e.options.home.join("写");
+        fs::create_dir(&dir).unwrap();
+        for f in ["append", "replace"] {
+            fs::write(dir.join(format!("{f}.txt")), mark(&format!("req-old-{f}"))).unwrap();
+        }
+        let at = |f: String| format!("~/写/{f}.txt");
+        let todo = json!([
+            ["fs.create", {"path": at(mark("req-new-path")), "content": mark("req-new") + &big("req-new-big")}],
+            ["fs.append", {"path": at("append".into()), "content": mark("req-append")}],
+            ["fs.replace", {"path": at("replace".into()), "content": mark("req-replace")}],
+        ]);
+        fs::write(dir.join("todo.txt"), todo.to_string()).unwrap();
+        let folder = json!([{"setting": "folder"}]);
+        let body = "if ((message as any).source !== 'manual/main') return;
+            const { content } = await fs.read({ path: context.settings.folder + '/todo.txt' });
+            for (const [c, args] of JSON.parse(content)) await request(c, args);";
+        e.install(package(
+            "ww",
+            1,
+            json!({"settings": {"folder": {"title": "文件夹", "type": "folder", "required": true}},
+                "triggers": [{"event": "timer", "every": "30d", "actor": "main"}],
+                "permissions": {"fs.read": folder, "fs.create": folder, "fs.append": folder, "fs.replace": folder}}),
+            &actor(body),
+        ));
+        e.run(Command::SetSettings {
+            app: "ww".into(),
+            values: [("folder".to_string(), "~/写".to_string())].into(),
+        });
+        e.finish_pending("ww");
+        let d = e.trigger("ww");
+        assert_eq!(d.entry.error, None);
+        assert_eq!(d.operations.len(), 4);
     }
 
     /// 在应用界面里操作：做成、填错、出错、版本不对，和换了版本就没有处理的。
@@ -878,6 +939,7 @@ fn nothing_is_left_after_deleting_everything() {
         "run-act-fix-question",
         "run-act-fix-text",
         "cmd-skipped-click",
+        "run-added",
         "run-task",
         "run-task-big",
         "run-conversation",
@@ -1008,7 +1070,7 @@ fn nothing_is_left_after_deleting_one_by_one() {
 
     // 逐个应用
     let w = World::new();
-    for app in ["ss", "bb", "aa", "rr", "uu", "agent"] {
+    for app in ["ss", "bb", "aa", "rr", "uu", "vv", "ww", "agent"] {
         w.e.delete(ContentScope::Many {
             app: Some(app.into()),
             before: None,
@@ -1026,8 +1088,8 @@ fn nothing_is_left_after_deleting_one_by_one() {
 #[test]
 fn nothing_is_left_after_deleting_history() {
     let w = World::new();
-    w.e.clock.fetch_add(1000, Ordering::SeqCst);
-    w.e.run(Command::DeleteHistory { before: T0 + 500 });
+    let now = w.e.clock.fetch_add(1000, Ordering::SeqCst);
+    w.e.run(Command::DeleteHistory { before: now + 500 });
     assert!(w.runs().is_empty());
     w.assert_only(&[]);
 }
@@ -1795,6 +1857,30 @@ fn nothing_is_left_after_uninstalling_with_the_contents() {
     assert!(d.items > 0 && d.bytes > 4000);
     for a in e.sys().core().apps().unwrap() {
         super::uninstall::uninstall(e, &a.app, true);
+    }
+    // 装应用文件带来的，启用过和没有启用就放弃的，都一样
+    for enabled in [true, false] {
+        let mut m = json!({"id": "ff", "version": 1, "name": "ff", "ui": {"actor": "main"}});
+        m["permissions"] = json!({"state": true});
+        m["settings"] = json!({"s": {"title": "设置"}});
+        let file = json!({"wishledger_app": 2, "exported_at": "2026-01-01T00:00:00Z",
+            "about": [mark("file-about")], "manifest": m, "code": {"main": [view]},
+            "settings": {"s": mark("file-setting"), mark("file-unknown"): "x"},
+            "data": {mark("file-key"): big("file-data"), mark("file-removed"): mark("file-value")}});
+        e.run(Command::ImportApp { file });
+        let left = w.left();
+        assert!(left.contains_key("file-data") && !left.contains_key("file-about"));
+        if enabled {
+            e.finish_pending("ff");
+        }
+        let c = Command::RemoveAppData {
+            app: "ff".into(),
+            keys: vec![mark("file-removed")],
+        };
+        e.run(c);
+        let left = w.left();
+        assert!(!left.contains_key("file-removed") && !left.contains_key("file-value"));
+        super::uninstall::uninstall(e, "ff", true);
     }
     // agent 会话不是应用的，卸载不管
     w.e.delete(ContentScope::Many {

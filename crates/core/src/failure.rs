@@ -307,6 +307,11 @@ impl Core {
             ErrorCode::InvalidArgs | ErrorCode::AlreadyExists | ErrorCode::Deadlock => {
                 code(format!("它要{what}，但代码里的请求写得不对。"))
             }
+            _ if error.contains(crate::secrets::CANNOT_OPEN) => other(
+                "它要用的密钥现在打不开，不是应用的错。",
+                "到“模型”页的“密钥”那里解锁，或重新填。",
+                Some(Place::Models),
+            ),
             _ if model && error.starts_with("模型没有按要求的格式回答") => {
                 code("模型没有按代码要求的格式回答；要求可能写得不清楚或太严。")
             }
@@ -329,6 +334,21 @@ impl Core {
             ErrorCode::Network | ErrorCode::Timeout => other(
                 "网断了，或者网站连不上。",
                 AGAIN.to_string() + "一直这样，就看看设置里的网址对不对、网站还在不在。",
+                None,
+            ),
+            // 要改的是用户的文件，改代码没有用
+            ErrorCode::LimitExceeded
+                if capability::SAVES.contains(&&*o.capability) && error.contains("1 MB") =>
+            {
+                other(
+                    "它写的那个文件太大了，最多 1 MB。",
+                    "把那个文件改名或移走，它可以从新的文件写起；或在设置里换一个文件夹。",
+                    Some(Place::Settings),
+                )
+            }
+            ErrorCode::Unsupported if capability::SAVES.contains(&&*o.capability) => other(
+                format!("那个文件它改不了：{error}。"),
+                "看看是不是你想让它写的那个；想让它写，就把原来的改名、移走，或按上面说的改好。",
                 None,
             ),
             ErrorCode::NotFound if file && self.is_chosen(start, error) => other(

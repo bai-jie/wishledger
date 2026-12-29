@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -14,11 +14,12 @@ use sha2::{Digest, Sha256};
 use crate::{
     approver::{domain_matches, list_rules, moved_text},
     builtin::fs::{chosen_place, readable, resolve_scope},
-    capability,
+    capability::{self, FS_ADDED},
     contract::changes as contract_changes,
     core::{Core, LoadedApp},
     manifest::{
-        Config, IfMissed, ItemNow, Package, PermissionSpec, SECRET, Scope, ScopeItem, Trigger,
+        Config, IfMissed, ItemNow, Manifest, Package, PermissionSpec, SECRET, Scope, ScopeItem,
+        Trigger,
     },
     providers::Need,
     secrets::SecretSpec,
@@ -102,7 +103,42 @@ pub(crate) fn scope_text(s: &Scope, home: &Path, secrets: &Secrets) -> String {
     }
 }
 
-pub(crate) fn trigger_text(t: &Trigger) -> String {
+/// 什么时候运行。`settings` 不给时，不说现在开没开、看哪里。
+pub(crate) fn trigger_texts(
+    m: &Manifest,
+    settings: Option<&BTreeMap<String, String>>,
+) -> Vec<String> {
+    let one = |t: &Trigger| match t.event == FS_ADDED {
+        true => added_text(t, m, settings),
+        false => trigger_text(t),
+    };
+    m.triggers.iter().map(one).collect()
+}
+
+fn added_text(t: &Trigger, m: &Manifest, settings: Option<&BTreeMap<String, String>>) -> String {
+    const HOW: &str = "里出现新文件时（停止变化 10 秒后，一起处理）";
+    let title = |k: &String| m.settings.get(k).map_or(k.clone(), |s| s.title.clone());
+    if let Some(f) = settings.and_then(|s| t.watches(s)) {
+        return format!("“{f}”{HOW}");
+    }
+    let off = |s: &BTreeMap<_, String>, k| s.get(k).is_none_or(String::is_empty);
+    let switch = match &t.only_if {
+        Some(k) if settings.is_some_and(|s| off(s, k)) => {
+            return format!("出现新文件时不运行：设置“{}”关着", title(k));
+        }
+        Some(k) => format!("设置“{}”开着，", title(k)),
+        None => String::new(),
+    };
+    match &t.folder {
+        Some(ScopeItem::Setting { setting }) => {
+            format!("{switch}设置“{}”选的文件夹{HOW}", title(setting))
+        }
+        Some(ScopeItem::Literal(f)) => format!("{switch}“{f}”{HOW}"),
+        None => format!("{switch}文件夹{HOW}"),
+    }
+}
+
+fn trigger_text(t: &Trigger) -> String {
     // "30m" → "30 分钟"
     let every = |e: &str| {
         let (n, unit) = e.split_at(e.len().saturating_sub(1));
@@ -135,9 +171,8 @@ pub(crate) fn about(key: &str) -> &'static str {
     {
         _ if key == SECRET => "使用密钥，但看不到密钥本身",
         _ if key == capability::LLM => "问模型，内容会发给你选的模型服务；下面的用途是应用自己写的",
-        _ if key == capability::FILE_CONTENT => capability::FILE_CONTENT_IS,
         Some(_) if key == "state" => "读写本应用自己的数据",
-        Some(c) => c.description,
+        Some(c) => capability::file_content(key).unwrap_or(c.description),
         None => "请求其他应用实现的能力",
     }
 }
@@ -188,7 +223,7 @@ fn lines(
             format!("{}：{}（{by}）", c.file.id, c.file.title)
         })
         .collect();
-    let mut triggers: Vec<_> = a.manifest.triggers.iter().map(trigger_text).collect();
+    let mut triggers: Vec<_> = trigger_texts(&a.manifest, Some(&a.config.settings));
     triggers.extend(a.manifest.ui.iter().map(|_| HAS_UI.into()));
     (permissions, triggers, provides)
 }
@@ -234,6 +269,12 @@ fn digest(a: &LoadedApp, risks: &[String]) -> String {
     if a.manifest.ui.is_some() {
         v["ui"] = json!(true);
     }
+    // 看哪个文件夹、开没开着，由设置决定
+    let watched = |t: &Trigger| t.watches(&a.config.settings);
+    let watches: Vec<_> = a.manifest.triggers.iter().filter_map(watched).collect();
+    if !watches.is_empty() {
+        v["watches"] = json!(watches);
+    }
     hash(&v)
 }
 
@@ -246,11 +287,11 @@ pub(crate) fn hash(v: &Value) -> String {
 }
 
 fn reads_files(a: &LoadedApp) -> bool {
-    a.permissions.keys().any(|k| k.starts_with("fs."))
+    (a.permissions.keys()).any(|k| k.starts_with("fs.") && !capability::SAVES.contains(&&**k))
 }
 
 fn reads_content(a: &LoadedApp) -> bool {
-    a.permissions.contains_key(capability::FILE_CONTENT)
+    (a.permissions.keys()).any(|k| capability::file_content(k).is_some())
 }
 
 fn uses_model(a: &LoadedApp) -> bool {
@@ -272,13 +313,18 @@ fn feeds(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
         return false;
     };
     let moves: Vec<_> = moves.iter().map(|f| resolve_scope(f, home)).collect();
-    let reads: Vec<_> = (readable(&b.permissions).iter())
-        .map(|f| chosen_place(f, home))
-        .collect();
-    let within = |m: &Path| reads.iter().any(|r| m.starts_with(r));
-    a.id() != b.id()
-        && (moves.iter()).any(|m| within(m) || reads.iter().any(|r| r.starts_with(m)))
-        && !moves.iter().all(|m| within(m))
+    // 两种读法各选各的文件夹，分开看
+    let into = |reads: &[String]| {
+        let reads: Vec<_> = reads.iter().map(|f| chosen_place(f, home)).collect();
+        let within = |m: &Path| reads.iter().any(|r| m.starts_with(r));
+        (moves.iter()).any(|m| within(m) || reads.iter().any(|r| r.starts_with(m)))
+            && !moves.iter().all(|m| within(m))
+    };
+    a.id() != b.id() && readable(&b.permissions).any(into)
+}
+
+fn writes_files(a: &LoadedApp) -> bool {
+    (capability::SAVES.iter()).any(|c| a.permissions.contains_key(*c))
 }
 
 /// a 能请求 b 实现的能力。选用了别的应用来做的不算；还没有选的，谁都可能。
@@ -289,20 +335,58 @@ fn requests(a: &LoadedApp, b: &LoadedApp) -> bool {
         .any(|c| b.implements(&c.sha256).is_some())
 }
 
-/// a 能让 b 运行，并决定交给它什么内容：请求 b，或发出 b 订阅的事件。
-fn starts(a: &LoadedApp, b: &LoadedApp) -> bool {
+/// x 的这些权限管到的文件夹（实际位置）。
+fn folders(x: &LoadedApp, keys: &[&str], home: &Path) -> Vec<PathBuf> {
+    (keys.iter())
+        .filter_map(|k| match x.permissions.get(*k) {
+            Some(Scope::Folders(f)) => Some(f),
+            _ => None,
+        })
+        .flatten()
+        .map(|f| resolve_scope(f, home))
+        .collect()
+}
+
+/// a 能往 b 看着的文件夹里放文件，b 就会因新文件运行。只看文件夹的第一层，放进子文件夹的不算。
+fn fills_watched(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
+    let puts = [&["fs.move"], capability::SAVES].concat();
+    let puts = folders(a, &puts, home);
+    let may_list = folders(b, &["fs.list"], home);
+    (b.manifest.triggers.iter())
+        .filter_map(|t| t.watches(&b.config.settings))
+        .map(|f| resolve_scope(&f, home))
+        .any(|f| may_list.iter().any(|l| f.starts_with(l)) && puts.iter().any(|p| f.starts_with(p)))
+}
+
+/// a 能让 b 运行，并决定交给它什么内容：请求 b，发出 b 订阅的事件，或往 b 看着的文件夹里放文件。
+fn starts(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
     a.id() != b.id()
         && !b.manifest.is_pure()
         && (requests(a, b)
             || matches!(a.permissions.get("event.emit"), Some(Scope::Events(e))
-                if b.manifest.triggers.iter().any(|t| e.contains(&t.event))))
+                if b.manifest.triggers.iter().any(|t| e.contains(&t.event)))
+            || fills_watched(a, b, home))
+}
+
+/// a 能写文件的文件夹和 b 能读、能列出的重叠：内容和文件名都能用来交数据。
+fn leaves_files(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
+    let from = folders(a, capability::SAVES, home);
+    if from.is_empty() {
+        return false;
+    }
+    let to = folders(
+        b,
+        &[capability::FILE_CONTENT, capability::RAW_CONTENT, "fs.list"],
+        home,
+    );
+    (from.iter()).any(|x| to.iter().any(|y| x.starts_with(y) || y.starts_with(x)))
 }
 
 /// a 能把数据交给 b。请求是双向的：参数交给对方，回复交回来。
 /// 只算数据的应用不算：它每次都从头开始，这次收到的，下次交不给别人。
-pub(crate) fn sends_to(a: &LoadedApp, b: &LoadedApp) -> bool {
+pub(crate) fn sends_to(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
     let pure = a.manifest.is_pure() || b.manifest.is_pure();
-    a.id() != b.id() && !pure && (starts(a, b) || requests(b, a))
+    a.id() != b.id() && !pure && (starts(a, b, home) || requests(b, a) || leaves_files(a, b, home))
 }
 
 type Is = fn(&LoadedApp) -> bool;
@@ -310,7 +394,7 @@ type Is = fn(&LoadedApp) -> bool;
 /// 谁能到谁：`[a][b]`。先一次算好，应用多时找路才快。
 type Links = Vec<Vec<bool>>;
 
-fn links(apps: &[&LoadedApp], next: fn(&LoadedApp, &LoadedApp) -> bool) -> Links {
+fn links(apps: &[&LoadedApp], next: impl Fn(&LoadedApp, &LoadedApp) -> bool) -> Links {
     apps.iter()
         .map(|a| apps.iter().map(|b| next(a, b)).collect())
         .collect()
@@ -422,7 +506,8 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
     }
     let mut all = vec![app];
     all.extend(others);
-    let (sending, starting) = (links(&all, sends_to), links(&all, starts));
+    let sending = links(&all, |a, b| sends_to(a, b, home));
+    let starting = links(&all, |a, b| starts(a, b, home));
     let name = |i: usize| {
         let m = &all[i].manifest;
         match m.name == m.id {
@@ -486,12 +571,20 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
         let v = to(&sending, uses_model);
         add("它读到的文件内容可能经这些应用发给模型服务", &v, last);
     }
-    if moves_files(app) {
-        let v = from(&starting, &|a| !moves_files(a));
-        add("这些应用能让它移动文件", &v, first);
-    } else {
-        let v = to(&starting, moves_files);
-        add("它能让这些应用移动文件", &v, last);
+    let changes: [(Is, _, _); 2] = [
+        (
+            moves_files,
+            "这些应用能让它移动文件",
+            "它能让这些应用移动文件",
+        ),
+        (writes_files, "这些应用能让它写文件", "它能让这些应用写文件"),
+    ];
+    for (does, by, through) in changes {
+        if does(app) {
+            add(by, &from(&starting, &|a| !does(a)), first);
+        } else {
+            add(through, &to(&starting, does), last);
+        }
     }
     let pairs = |has: &dyn Fn(&LoadedApp) -> bool| -> Vec<Vec<usize>> {
         let hit = (1..all.len()).filter(|i| has(all[*i]));
@@ -825,7 +918,8 @@ impl Core {
                 true => {
                     let package = self.package_hash(app, config.version);
                     let package = package.map_err(|e| e.to_string())?;
-                    Some(hash(&json!([digest, config, package])))
+                    let brought = self.brought_mark(app).map_err(|e| e.to_string())?;
+                    Some(hash(&json!([digest, config, package, brought])))
                 }
                 false => None,
             },

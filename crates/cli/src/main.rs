@@ -1,8 +1,10 @@
 //! 命令行界面：把参数变成 `Command`，再把 `Response` 显示出来。
 
 mod agent;
+mod autostart;
 mod contents;
 mod contracts;
+mod data;
 mod desktop;
 mod explain;
 mod fix;
@@ -36,12 +38,13 @@ use wishledger_core::{
     command::{AppInfo, CommandErrorCode, NextStep, Plan},
     core_dump,
     helper::Helper,
+    keyring,
     llm::{Place, find_program},
     manifest::Package,
     os_sandbox,
     review::PermissionReview,
     sandbox,
-    secrets::SecretValue,
+    secrets::{SecretPlace, SecretValue},
     server,
     web::Opening,
 };
@@ -78,7 +81,10 @@ enum Sub {
     /// 检查一个应用目录（清单、语法、例子），不安装
     Check { dir: PathBuf },
     /// 安装或升级一个应用目录；在终端里会接着引导完成确认
-    Install { dir: PathBuf },
+    Install {
+        /// 应用目录，或用 export-app 导出的应用文件
+        dir: PathBuf,
+    },
     /// 接着做待启用版本的下一步：确认权限、预演、确认计划；只有界面的应用一步启用
     Next { app: String },
     /// 列出应用
@@ -130,6 +136,13 @@ enum Sub {
     Uninstall(uninstall::UninstallArgs),
     /// 清除应用保存的数据，应用还在
     ClearData(uninstall::ClearArgs),
+    /// 应用保存了哪些数据：列出、看内容、删掉几条
+    Data {
+        #[command(subcommand)]
+        action: data::DataAction,
+    },
+    /// 把应用的代码、设置和它保存的数据导出成一个文件，以后用 install 装回来
+    ExportApp(data::ExportArgs),
     /// 手动触发一次
     Trigger { app: String },
     /// 看应用的界面里有什么（JSON）。要操作就用网页界面
@@ -249,7 +262,18 @@ enum Sub {
     /// 在标准输入输出上提供 MCP server，给别的 agent 用；权限只有这个工作目录
     Mcp(agent::McpArgs),
     /// 常驻：按时运行应用，并为其他命令服务
-    Serve,
+    Serve {
+        /// 不打印应用的通知：标准错误会进系统日志时用
+        #[arg(long, hide = true)]
+        no_notifications: bool,
+    },
+    /// 登录后自动启动常驻进程（systemd 用户服务）；不写 on 或 off 就看现在开着没有。桌面版在托盘菜单里设
+    Autostart {
+        switch: Option<autostart::Switch>,
+        /// 只核对这个程序能不能设成登录后自动启动，桌面版用
+        #[arg(long, hide = true, conflicts_with = "switch")]
+        check: Option<PathBuf>,
+    },
     /// 桌面版运行它，不是给人用的
     #[command(name = "__desktop", hide = true)]
     Desktop,
@@ -272,6 +296,25 @@ enum SecretAction {
     Remove {
         id: String,
     },
+    /// 看密钥的值存在哪里：系统的钥匙串，还是明文的文件
+    Where,
+    /// 再向系统的钥匙串要一次（取消过解锁之后用）
+    Unlock,
+    /// 换一种存法，已有的也换过去。没有桌面的机器上用 file
+    Move {
+        to: MoveTo,
+        /// 还没解锁的先加密着留下，不去问钥匙串；以后可以再换一次，或重新填
+        #[arg(long)]
+        leave_locked: bool,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum MoveTo {
+    /// 加密，主密钥放进系统的钥匙串
+    Keyring,
+    /// 明文，存在数据目录里，只有你的账号能读
+    File,
 }
 
 #[derive(Subcommand)]
@@ -313,7 +356,11 @@ fn print_notification(n: &Notification) -> bool {
 
 fn options(args: &Args) -> Result<SystemOptions, String> {
     let (data, home) = places::places(args.data_dir.as_deref(), args.home.as_deref())?;
+    // 只有平常用的那个数据目录才自动用钥匙串：试用和测试的不往里面放东西
+    let usual = places::places(None, None).is_ok_and(|(d, _)| d == data);
     let mut o = SystemOptions::new(data, home);
+    o.keyring = keyring::system();
+    o.keyring_first = usual;
     o.notifier = Arc::new(print_notification);
     o.can_answer = std::io::stdin().is_terminal();
     o.helper = Some(Helper::current().map_err(|e| format!("打不开自己的可执行文件：{e}"))?);
@@ -356,6 +403,10 @@ impl Client {
         r.map_err(|e| match e.code {
             CommandErrorCode::CannotDraw => format!(
                 "{}\n让模型修：wishledger wish --app 应用，把上面的错误写进去",
+                e.message
+            ),
+            CommandErrorCode::KeyringUnavailable => format!(
+                "{}\n解锁后再试一次；不用钥匙串的话，先改成存明文：wishledger secrets move file --leave-locked",
                 e.message
             ),
             _ => e.message,
@@ -412,6 +463,8 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
     }
     loop {
         let info = c.app(app)?;
+        // 每个要点头的地方都先说明是文件里来的
+        let from = (info.from_file.as_ref()).map_or(String::new(), data::from_file);
         match info.next_step {
             None => {
                 println!("{}", show::next_step(&info));
@@ -423,7 +476,8 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
             }
             Some(NextStep::ConfirmPermissions) => {
                 let r = c.permissions(app)?;
-                if !terminal::ask_yes(&show::review(&r), "允许这些权限吗？") {
+                if !terminal::ask_yes(&(from.clone() + &show::review(&r)), "允许这些权限吗？")
+                {
                     println!("没有确认。以后可以运行 wishledger next {app} 继续");
                     return Ok(());
                 }
@@ -440,7 +494,7 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
                     preview: true,
                 });
                 let text = match view {
-                    Ok(Response::AppView(v)) => show::look(&v, &r),
+                    Ok(Response::AppView(v)) => from + &show::look(&v, &r),
                     Ok(_) => return Err(UNEXPECTED.into()),
                     Err(e) => {
                         let e = show::clean(&e);
@@ -466,7 +520,7 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
             }
             Some(NextStep::Preview | NextStep::ConfirmPlan) => {
                 let p = c.preview(app)?;
-                let text = show::plan(&p);
+                let text = from + &show::plan(&p);
                 if p.error.is_some() {
                     println!("{text}");
                 }
@@ -626,7 +680,18 @@ impl Drop for Finish<'_> {
 fn run(args: Args) -> Result<(), String> {
     let o = options(&args)?;
     let args = match args.command {
-        Sub::Serve => return serve(o, None),
+        Sub::Serve { no_notifications } => {
+            let mut o = o;
+            if no_notifications {
+                o.notifier = Arc::new(|_| false);
+            }
+            return serve(o, None);
+        }
+        Sub::Autostart {
+            check: Some(program),
+            ..
+        } => return autostart::check(o, &program),
+        Sub::Autostart { switch, .. } => return autostart::run(o, switch),
         Sub::Desktop => return desktop::run(o),
         Sub::Ui { no_open } => return serve(o, Some(no_open)),
         Sub::Agent(a) => return agent::run(o, a),
@@ -644,9 +709,10 @@ fn run(args: Args) -> Result<(), String> {
     // 只显示名字里有它的模型
     let mut find = None;
     let command = match args.command {
-        Sub::Serve
+        Sub::Serve { .. }
         | Sub::Ui { .. }
         | Sub::Desktop
+        | Sub::Autostart { .. }
         | Sub::Agent(_)
         | Sub::Mcp(_)
         | Sub::Licenses => unreachable!(),
@@ -693,6 +759,14 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Check { dir } => Command::Check {
             package: read_package(&dir)?,
         },
+        Sub::Install { dir } if dir.is_file() => {
+            let r = c.run(data::read_file(&dir)?)?;
+            if guided && let Response::Imported(i) = &r {
+                println!("{}", show::response(&r));
+                return guide(&c, &i.installed.review.app);
+            }
+            return print(&r, true);
+        }
         Sub::Install { dir } => {
             let package = read_package(&dir)?;
             let app = package.manifest.id.clone();
@@ -740,6 +814,9 @@ fn run(args: Args) -> Result<(), String> {
                     .is_ok_and(|a| a.next_step == Some(NextStep::AgreeAndEnable))
             });
             print(&Response::Permissions(r), args.json)?;
+            if guided && let Some(f) = c.app(&app)?.from_file {
+                println!("{}", show::clean(data::from_file(&f).trim_end()));
+            }
             if let Some(seen) = seen {
                 println!(
                     "看过打开时的样子（wishledger view {app} --preview）后，同意并启用：wishledger agree {app} {seen}"
@@ -808,6 +885,11 @@ fn run(args: Args) -> Result<(), String> {
             Some(c) => c,
             None => return Ok(()),
         },
+        Sub::Data { action } => match data::command(&c, action, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
+        Sub::ExportApp(a) => return data::export(&c, a, args.json),
         Sub::Trigger { app } => Command::Trigger { app },
         Sub::View { app, preview } => Command::AppView { app, preview },
         Sub::Undo { run, request } => match (run, request) {
@@ -900,6 +982,21 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Secrets {
             action: Some(SecretAction::Remove { id }),
         } => Command::RemoveSecret { id },
+        Sub::Secrets {
+            action: Some(SecretAction::Where),
+        } => Command::SecretStore {},
+        Sub::Secrets {
+            action: Some(SecretAction::Unlock),
+        } => Command::UnlockSecrets {},
+        Sub::Secrets {
+            action: Some(SecretAction::Move { to, leave_locked }),
+        } => Command::MoveSecrets {
+            to: match to {
+                MoveTo::Keyring => SecretPlace::Keyring,
+                MoveTo::File => SecretPlace::File,
+            },
+            leave_locked,
+        },
         Sub::Models { action: None } => Command::Models {},
         Sub::Models {
             action:

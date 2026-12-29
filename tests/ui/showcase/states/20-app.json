@@ -25,6 +25,16 @@
       "data": { "items": 2, "bytes": 3480 }, "rules": [], "models": 0, "wishes": [], "explaining": false, "needed_by": [], "digest": "0a1b2c3d4e5f6071",
       "contents": { "$like": "erased", "runs": 212, "records": 1290, "bytes": 482000 }
     },
+    "saved": {
+      "all": { "items": 2, "bytes": 3480 }, "next": null,
+      "items": [{ "key": "last", "bytes": 3400, "time": "@-1h" }, { "key": "很长的名字/averyveryverylongkeyname/averyveryverylongkeyname/averyveryverylongkeyname/\u202egpj", "bytes": 80, "time": "@-3d" }]
+    },
+    "saved.text": { "item": { "key": "last", "bytes": 3400, "time": "@-1h" }, "text": "今日特价 12.80 元\n库存 3 件", "is_text": true, "next": null },
+    "file": {
+      "wishledger_app": 2, "about": ["这是 wishledger 导出的一个应用。"], "exported_at": "2026-12-27T14:30:00+08:00",
+      "manifest": { "id": "page-watch", "version": 2, "name": "网页更新提醒", "triggers": [{ "event": "manual", "actor": "main" }] },
+      "code": { "main": ["export default async function main() {}"] }, "examples": [], "settings": { "url": "https://example.com/" }, "left_out": ["key"], "data": { "last": "今日特价 12.80 元" }
+    },
     "erased": { "runs": 0, "requests": 0, "wishes": 0, "explanations": 0, "records": 0, "bytes": 0, "undoable": 0, "event_runs": 0, "requested": 0, "skipped": [], "skipped_total": 0 },
     "executed": { "run_id": 202, "done": ["把 ~/Downloads/setup.dmg 移动到 ~/Downloads/安装包/setup.dmg", "通知“整理下载文件夹”：移动了 2 个文件"], "skipped": [{ "summary": "把 ~/Downloads/旅行.jpg 移动到 ~/Downloads/图片/旅行.jpg", "reason": "~/Downloads/旅行.jpg 不存在" }], "removed_dirs": [], "enabled": true }
   },
@@ -55,6 +65,10 @@
     { "id": "app-done", "title": "启用：做完了", "page": "#/app/tidy-downloads", "answers": { "apps": [{ "$like": "app.new", "next_step": "confirm_plan" }], "preview": { "$like": "plan" }, "confirm_plan": { "$like": "executed" } }, "steps": [{ "click": "开始预演" }, { "answers": { "apps": [{ "$like": "app.tidy" }] }, "click": "执行这 3 项并启用" }] },
     { "id": "app-discard", "title": "放弃这个版本（对话框）", "page": "#/app/tidy-downloads", "answers": { "apps": [{ "$like": "app.new" }] }, "steps": [{ "click": "放弃这个版本" }] },
     { "id": "app-enabled", "title": "启用中", "page": "#/app/tidy-downloads" },
+    { "id": "app-watching", "title": "有新文件就整理，但看不了文件夹", "page": "#/app/tidy-downloads", "answers": {
+      "apps": [{ "$like": "app.tidy", "triggers": ["每天 21:00（错过了补一次）", "“~/Downloads”里出现新文件时（停止变化 10 秒后，一起处理）"], "watch_problem": "~/Downloads 不存在" }],
+      "permissions tidy-downloads": { "$like": "review.tidy", "triggers": ["每天 21:00（错过了补一次）", "“~/Downloads”里出现新文件时（停止变化 10 秒后，一起处理）"] },
+      "settings tidy-downloads": [{ "$like": "setting.folder" }, { "$like": "setting.auto", "value": "on", "active_value": "on" }] } },
     { "id": "app-models", "title": "启用中，用到模型", "page": "#/app/page-digest" },
     { "id": "app-no-model", "title": "要用模型但还没有设置", "page": "#/app/page-digest", "answers": { "models": { "$like": "no-models" } } },
     { "id": "app-update", "title": "有新版本", "page": "#/app/drink-water", "answers": {
@@ -83,6 +97,26 @@
       "permissions": { "$like": "review", "app": "evil", "name": "<img src=x onerror=alert(1)>已停用", "permissions": ["fs.move（移动或重命名文件，不覆盖已有文件，自动新建目标目录）：~/Inbox（即 /home/me/averyveryverylongfoldername/averyveryverylongfoldername/averyveryverylongfoldername/Inbox）", "fs.read（读文件内容）：~/照片\\u{202e}gpj"], "items": [{"$like": "perm.fs.move", "of": {"permission": "fs.move", "item": "~/Inbox"}, "key": "fs.move:~/Inbox", "scope": "~/Inbox（即 /home/me/averyveryverylongfoldername/averyveryverylongfoldername/averyveryverylongfoldername/Inbox）"}, {"$like": "perm.fs.read", "of": {"permission": "fs.read", "item": "~/照片\\u{202e}gpj"}, "key": "fs.read:~/照片\\u{202e}gpj", "scope": "~/照片\\u{202e}gpj"}], "triggers": ["手动触发时"] },
       "settings": [], "versions": [{ "$like": "version", "wish": null }] } },
     { "id": "app-clear", "title": "清除它保存的数据（对话框）", "page": "#/app/page-watch", "answers": { "apps": [{ "$like": "app.watch" }] }, "steps": [{ "click": "清除它保存的数据…" }] },
+    { "id": "app-brought", "title": "启用：装的是应用文件", "page": "#/app/page-watch", "answers": {
+      "apps": [{ "$like": "app.watch", "status": "not_enabled_yet", "active": null, "pending": { "version": 2, "settings": {} }, "next_run": null, "next_step": "confirm_permissions",
+        "from_file": { "exported_at": "@-9d", "to_fill": [], "skipped": [], "skipped_total": 0 } }],
+      "app_data page-watch": { "items": 2, "bytes": 3480, "exported_at": "@-9d" } } },
+    { "id": "app-brought-settings", "title": "启用：应用文件里的设置有的用不了", "page": "#/app/page-digest", "answers": {
+      "apps": [{ "$like": "app.digest", "status": "not_enabled_yet", "active": null, "pending": { "version": 1, "settings": {} }, "next_run": null, "next_step": "confirm_permissions",
+        "from_file": { "exported_at": "@-9d", "to_fill": ["key（这个网站的密钥）", "folder（笔记在哪个文件夹）"], "skipped": [{ "summary": "很长的名字\u202egpj", "reason": "清单里没有这个设置" }, { "summary": "url", "reason": "设置 url 要写 https:// 开头的网址" }], "skipped_total": 45 } }] } },
+    { "id": "app-put-back", "title": "启用：数据放回了，但没有启用成", "page": "#/app/page-watch", "answers": {
+      "apps": [{ "$like": "app.watch", "status": "not_enabled_yet", "active": null, "pending": { "version": 2, "settings": {} }, "next_run": null, "next_step": "preview",
+        "from_file": { "exported_at": "@-9d", "to_fill": [], "skipped": [], "skipped_total": 0 } }] } },
+    { "id": "app-discard-data", "title": "放弃应用文件装的（对话框）", "page": "#/app/page-watch", "answers": {
+      "apps": [{ "$like": "app.watch", "status": "not_enabled_yet", "active": null, "pending": { "version": 2, "settings": {} }, "next_run": null, "next_step": "confirm_permissions",
+        "from_file": { "exported_at": "@-9d", "to_fill": [], "skipped": [], "skipped_total": 0 } }],
+      "app_data page-watch": { "items": 2, "bytes": 3480, "exported_at": "@-9d" } }, "steps": [{ "click": "放弃这个版本" }] },
+    { "id": "app-exported", "title": "导出了", "page": "#/app/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "export_app": { "$like": "file" } }, "steps": [{ "click": "导出应用" }] },
+    { "id": "data", "title": "它保存的数据", "page": "#/data/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "app_data_list": { "$like": "saved" }, "app_data_value": { "$like": "saved.text" } }, "steps": [{ "click": "看 last 的内容" }] },
+    { "id": "data-long", "title": "它保存的数据：内容很长", "page": "#/data/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "app_data_list": { "$like": "saved", "next": "last" }, "app_data_value": { "$like": "saved.text", "is_text": false, "text": "{\n  \"标题\": \"<b>x</b>\u202egpj\",\n  \"价格\": [1, 2]", "next": 60000 } }, "steps": [{ "click": "看 last 的内容" }] },
+    { "id": "data-remove", "title": "删掉选中的数据（对话框）", "page": "#/data/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "app_data_list": { "$like": "saved" } }, "steps": [{ "click": "last" }, { "click": "删掉选中的 1 条…" }] },
+    { "id": "data-brought", "title": "应用文件带来、还没启用的数据", "page": "#/data/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "app_data page-watch": { "items": 2, "bytes": 3480, "exported_at": "@-9d" }, "app_data_list": { "$like": "saved", "all": { "items": 2, "bytes": 3480, "exported_at": "@-9d" } } } },
+    { "id": "data-empty", "title": "没有保存数据", "page": "#/data/drink-water", "answers": { "app_data_list": { "all": { "items": 0, "bytes": 0 }, "items": [], "next": null } } },
     { "id": "app-uninstall", "title": "卸载（对话框）", "page": "#/app/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "check_uninstall": { "$like": "uninstall" } }, "steps": [{ "click": "卸载…" }] },
     { "id": "app-uninstall-all", "title": "卸载：什么都有（对话框）", "page": "#/app/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "check_uninstall": {
       "$like": "uninstall", "running": 1, "approvals": 2, "plans": 1, "models": 1, "wishes": [88, 91], "explaining": true,

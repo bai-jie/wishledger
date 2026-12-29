@@ -690,7 +690,7 @@ impl Core {
         }
         done.updated = self.now();
         // 和装上一起存：这时系统中途退出，也不会说没有做完、让用户再花一次钱
-        self.install_checked(ready.package, ready.checked, |tx| {
+        self.install_checked(ready.package, ready.checked, None, |tx| {
             let end = json!({"status": done.status, "error": done.error});
             for (step, body) in [("installed", installed), ("end", end)] {
                 append(tx, done.updated, record(done.id, step, body))?;

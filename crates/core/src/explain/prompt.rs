@@ -9,7 +9,7 @@ use crate::{
     bounds::{MAX_DEPTH, check_text},
     capability::{self, to_value},
     manifest::Package,
-    review::trigger_text,
+    review::trigger_texts,
     text::{clip, is_deceptive, is_invisible},
     wish::prompt::fence,
 };
@@ -96,7 +96,7 @@ const BASICS: &str = "## 关于 wishledger
 
 - 应用只能做清单的权限里写明的事，超出的会被拒绝。它做的每件事都会记下来，用户在“时间线”里看得到。
 - 应用自己不能上网、读写文件或执行程序，都要通过权限去请求；`llm.ask` 会把 `content` 发给用户选的模型服务。
-- 启用前用户先看权限，再“预演”：移动文件、发通知等不会真的做。
+- 启用前用户先看权限，再“预演”：移动和写文件、发通知等不会真的做。
 - 时间线里可以点“撤销”。哪些能撤销只按下面“系统确认的事实”说，不要自己判断。文件之后被改过或移走的，撤销不了，会列出来。
 - 一个请求出错或被拒绝，而代码没有接住（`try`）时，这次运行就停在那里，标为失败；之前已经做了的不会退回，下次到时间照常再运行。
 - `context.settings` 是用户填的设置，你看不到填了什么。
@@ -121,8 +121,8 @@ pub fn prompt(
 ) -> String {
     let mut out = String::from(BASICS);
     out += "\n## 系统确认的事实\n\n";
-    for t in &p.manifest.triggers {
-        let _ = writeln!(out, "- 什么时候运行：{}", trigger_text(t));
+    for t in trigger_texts(&p.manifest, None) {
+        let _ = writeln!(out, "- 什么时候运行：{t}");
     }
     if p.manifest.ui.is_some() {
         out += "- 有自己的界面：用户打开时由 `view` 描述样子，只能看它自己存的数据；用户在里面点按钮、勾选、提交表单时，才由 `act` 做事\n\

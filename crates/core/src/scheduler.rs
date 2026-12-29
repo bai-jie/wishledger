@@ -245,6 +245,8 @@ mod tests {
             daily: daily.map(Into::into),
             every: every.map(Into::into),
             if_missed: None,
+            folder: None,
+            only_if: None,
             actor: "main".into(),
         }
     }

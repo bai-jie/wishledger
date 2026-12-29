@@ -13,21 +13,21 @@ use wishledger_core::{
     examples::ExampleResult,
     failure::Failure,
     llm::LlmUse,
-    manifest::{Example, ExampleRequest, Package},
+    manifest::{Example, ExampleRequest, ON, Package, SettingKind},
     progress::{StepKind, WishProgress},
     review::PermissionReview,
-    secrets::SecretInfo,
+    secrets::{SecretInfo, SecretPlace, SecretStore},
     switches::item_text,
-    text::{exact, is_deceptive},
+    text::exact,
     timeline::{EntryKind, Flag, Operation, OperationStatus, RunDetail, TimelineEntry},
     types::Resource,
     unanswered::Unanswered,
     wish::{ExampleChange, Speaker, Wish, WishStage, WishStatus, fix::FixResult},
 };
 
-pub use wishledger_core::text::escape as esc;
+pub use wishledger_core::text::{escape as esc, json_text};
 
-use crate::{contents, explain, fix, models, permissions, providers, uninstall};
+use crate::{contents, data, explain, fix, models, permissions, providers, uninstall};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -84,22 +84,6 @@ pub fn named(name: &str, id: &str) -> String {
     }
 }
 
-/// JSON 输出：危险字符写成 `\\uXXXX`，解析出来还是原样。
-pub fn json_text(json: &str) -> String {
-    let mut out = String::with_capacity(json.len());
-    let mut units = [0; 2];
-    for c in json.chars() {
-        if c != '\n' && is_deceptive(c) {
-            for u in c.encode_utf16(&mut units) {
-                let _ = write!(out, "\\u{u:04x}");
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
 pub fn time(ms: i64) -> String {
     local(ms).format("%m-%d %H:%M").to_string()
 }
@@ -154,6 +138,17 @@ pub fn plan(p: &Plan) -> String {
             format!("[{}] ", esc(&i.app_id))
         };
         let _ = writeln!(out, "  - {by}{}{undo}", esc(&i.preview.summary));
+        // 写文件的：和原来哪里不同；太长时另外给出要写的全部内容
+        if !i.preview.detail.is_empty() {
+            let _ = writeln!(out, "    改动：{}", block(&i.preview.detail));
+        }
+        if let (true, Some(s)) = (i.preview.truncated, i.args["content"].as_str()) {
+            let _ = writeln!(
+                out,
+                "    改动太长，上面不完整。要写的全部内容：{}",
+                block(s)
+            );
+        }
     }
     if !p.starts.is_empty() {
         let _ = writeln!(
@@ -401,11 +396,11 @@ fn effects(o: &Operation) -> String {
         let _ = write!(out, "\n        被中止：{}", esc(s));
     }
     // 读到的文件内容不记，这里只有大小和校验和
-    if o.capability == "fs.read" {
+    if capability::file_content(&o.capability).is_some() {
         if let Ok(e) = serde_json::from_value::<TextEncoding>(r["encoding"].clone()) {
             let _ = write!(out, "\n        编码 {}", e.title());
         }
-        if let Some(s) = r["content"].as_str() {
+        if let Some(s) = r["content"].as_str().or(r["data"].as_str()) {
             let _ = write!(out, "\n        内容{}", esc(s));
         }
     }
@@ -804,7 +799,8 @@ pub fn next_step(a: &AppInfo) -> String {
              或者看 wishledger permissions {app} 和 wishledger view {app} --preview，再运行 wishledger agree {app} 标识"
         ),
     };
-    clean(&format!("下一步：{step}"))
+    let from = a.from_file.as_ref().map(data::from_file);
+    clean(&format!("{}下一步：{step}", from.unwrap_or_default()))
 }
 
 fn app(a: &AppInfo) -> String {
@@ -817,6 +813,12 @@ fn app(a: &AppInfo) -> String {
     let mut out = format!("{}：{status}", named(&a.name, &a.app));
     if let Some(c) = &a.active {
         let _ = write!(out, "，版本 {}", c.version);
+    }
+    if a.from_file.is_some() {
+        out += "，从应用文件装的";
+    }
+    if let Some(p) = &a.watch_problem {
+        let _ = write!(out, "\n  现在不会因新文件运行：{}", esc(p));
     }
     if let Some(r) = &a.paused_reason {
         let _ = write!(
@@ -1275,6 +1277,49 @@ fn secret(s: &SecretInfo) -> String {
         let all: Vec<_> = s.services.iter().map(|a| esc(a)).collect();
         let _ = write!(out, "；在用它的模型服务：{}", all.join("、"));
     }
+    if let Some(n) = &s.notice {
+        let _ = write!(out, "\n注意：{}", esc(n));
+    }
+    out
+}
+
+fn secret_store(s: &SecretStore) -> String {
+    let mut out = match s.place {
+        None => "还没有存过密钥。第一次存时，能用系统的钥匙串就用".into(),
+        Some(SecretPlace::Keyring) => "加密后存在数据目录里，主密钥在系统的钥匙串里".to_string(),
+        Some(SecretPlace::File) => {
+            "明文存在数据目录的 secrets.json 里，只有你的账号能读".to_string()
+        }
+    };
+    if let Some(w) = &s.why {
+        let _ = write!(
+            out,
+            "\n没有用系统的钥匙串：{}\n要改用它：wishledger secrets move keyring",
+            esc(w)
+        );
+    }
+    if let Some(t) = &s.trouble {
+        let _ = write!(
+            out,
+            "\n现在打不开：{}\n再试一次：wishledger secrets unlock",
+            esc(t)
+        );
+    }
+    let ids = |all: &[String]| all.iter().map(|i| esc(i)).collect::<Vec<_>>().join("、");
+    if !s.lost.is_empty() {
+        let _ = write!(
+            out,
+            "\n钥匙串里没有它们的主密钥，或内容对不上：{}\n重新填：wishledger secrets replace <名字>；找回主密钥后再试一次：wishledger secrets unlock",
+            ids(&s.lost)
+        );
+    }
+    if !s.sealed.is_empty() {
+        let _ = write!(
+            out,
+            "\n还加密着，没有换成明文：{}\n解锁后再换一次：wishledger secrets move file",
+            ids(&s.sealed)
+        );
+    }
     out
 }
 
@@ -1301,6 +1346,14 @@ pub fn response(r: &Response) -> String {
             "没有卸载过应用",
         ),
         Response::AppData(d) => uninstall::data(d),
+        Response::AppDataList(l) => data::list(l),
+        Response::AppDataValue(v) => data::value(v),
+        Response::AppFile(f) => json_text(&f.to_text()),
+        Response::Imported(r) => clean(&format!(
+            "{}\n{}",
+            response(&Response::Installed(r.installed.clone())),
+            data::imported(r)
+        )),
         Response::AppDataCleared(d) => match d.items {
             0 => "它没有保存数据".into(),
             n => format!("清除了 {n} 条数据，{}", contents::size(d.bytes)),
@@ -1377,6 +1430,15 @@ pub fn response(r: &Response) -> String {
                 if !s.spec.description.is_empty() {
                     let _ = write!(out, "。{}", esc(&s.spec.description));
                 }
+                if s.spec.kind == SettingKind::Switch {
+                    let on = s.value.as_deref().is_some_and(|v| !v.is_empty());
+                    let _ = write!(
+                        out,
+                        "\n  开关，现在{}：{k}={ON} 打开，{k}= 关掉",
+                        if on { "开着" } else { "关着" },
+                        k = s.key
+                    );
+                }
                 if let Some(site) = &s.spec.send_to {
                     let _ = write!(
                         out,
@@ -1428,6 +1490,7 @@ pub fn response(r: &Response) -> String {
         Response::TrialsCancelled { count } => format!("停了 {count} 个"),
         Response::Secrets(s) => lines(s, secret, "密钥库是空的"),
         Response::Secret(s) => secret(s),
+        Response::SecretStore(s) => secret_store(s),
         Response::Approvals(a) => lines(a, approval, "没有等你批准的请求"),
         Response::Unanswered(a) => lines(a, unanswered, "没有没等到答复的请求"),
         Response::LlmConfig {

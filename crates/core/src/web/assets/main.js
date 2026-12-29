@@ -7,6 +7,7 @@ import * as approvals from "/approvals.js";
 import * as explain from "/explain.js";
 import * as fix from "/fix.js";
 import * as resources from "/resources.js";
+import * as saved from "/saved.js";
 import * as rules from "/rules.js";
 import * as settings from "/settings.js";
 import * as timeline from "/timeline.js";
@@ -17,6 +18,7 @@ const pages = [
   ["apps", "应用", apps.list],
   ["app", null, apps.one],
   ["open", null, view.show],
+  ["data", null, saved.show],
   ["explain", null, explain.show],
   ["wish", "许愿", wish.show],
   ["fix", null, fix.one],
@@ -38,7 +40,7 @@ let wishes = 0;
 function drawNav() {
   const n = shared.approvals.length;
   const counts = { approvals: [n, `${n} 个请求等你批准`], wish: [wishes, `${wishes} 个问题等你回答`] };
-  const at = { app: "apps", open: "apps", explain: "apps", fix: "timeline" }[current.name] ?? current.name;
+  const at = { app: "apps", open: "apps", explain: "apps", data: "apps", fix: "timeline" }[current.name] ?? current.name;
   const focused = nav.contains(document.activeElement) && document.activeElement.getAttribute("href");
   fill(nav,
     h("p", { class: "brand" }, "wishledger"),
@@ -89,7 +91,7 @@ async function show(focus = true) {
     if (current !== here) return;
     if (e.code === "logged-out") return loggedOut();
     // 应用不在了：应用页会说明
-    if (e.code === "not_found" && ["open", "explain"].includes(name)) return location.replace(`#/app/${encodeURIComponent(id)}`);
+    if (e.code === "not_found" && ["open", "explain", "data"].includes(name)) return location.replace(`#/app/${encodeURIComponent(id)}`);
     fill(main, h("div", { class: "page" }, empty("这一页没有打开",
       h("p", {}, message(e)), button("再试一次", () => show()))));
   } finally {

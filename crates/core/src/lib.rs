@@ -2,8 +2,10 @@
 //! 入口是 `System::execute(Command)`。概念见 docs/glossary.md。
 
 pub mod agent;
+pub mod app_file;
 pub mod approver;
 pub mod asking;
+pub mod autostart;
 pub mod bounds;
 pub mod broker;
 pub mod builtin;
@@ -22,6 +24,7 @@ pub mod examples;
 pub mod explain;
 pub mod failure;
 pub mod helper;
+pub mod keyring;
 pub mod ledger;
 pub mod llm;
 pub mod locks;
@@ -54,6 +57,7 @@ mod typescript;
 pub mod ui;
 pub mod unanswered;
 pub mod uninstall;
+mod watching;
 pub mod web;
 pub mod wish;
 

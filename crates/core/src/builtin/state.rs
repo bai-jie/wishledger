@@ -8,9 +8,10 @@ use serde_json::{Value, json};
 
 use super::{BuiltinActor, Cx, Reconciled, brief};
 use crate::{
+    bounds::check_value,
     capability::{
-        StateGetArgs, StateGetReply, StateItem, StateListArgs, StateListReply, StateSetArgs, parse,
-        to_value,
+        StateGetArgs, StateGetReply, StateItem, StateListArgs, StateListReply, StateSetArgs,
+        check_request, parse, to_value,
     },
     core::json_column,
     ledger::{DbResult, Store},
@@ -216,9 +217,29 @@ fn full() -> RequestError {
     RequestError::new(ErrorCode::LimitExceeded, "应用保存的数据超过 20 MB")
 }
 
+/// 应用文件里的数据和应用自己存的一样要合格。
+pub(crate) fn check_data(data: &BTreeMap<String, Value>) -> Result<(), String> {
+    let mut all = 0;
+    for (key, value) in data {
+        let wrong = |m: String| format!("数据 {}：{m}", brief(&json!(key)));
+        if value.is_null() {
+            return Err(wrong("没有值".into()));
+        }
+        check_value(value).map_err(wrong)?;
+        check_request("state.set", &json!({"key": key, "value": value}))
+            .and_then(|()| check_size(value))
+            .map_err(|e| wrong(e.message))?;
+        all += size(key, value);
+    }
+    match all > MAX_APP {
+        true => Err(full().message),
+        false => Ok(()),
+    }
+}
+
 /// 只有当前值等于 `old` 时才改成 `new`。`request`：要改的那个请求的编号。
 /// 比较和写入在一个事务里：撤销、执行计划时，这个应用可能正在自己运行。
-fn swap(store: &Store, request: i64, d: &SetData) -> RequestResult<()> {
+fn swap(store: &Store, now: i64, request: i64, d: &SetData) -> RequestResult<()> {
     let changed = |m: String| Ok(Err(RequestError::new(ErrorCode::Changed, m)));
     let done = store.tx(|tx| {
         if stored(tx, &d.app, &d.key)? != d.old {
@@ -246,8 +267,8 @@ fn swap(store: &Store, request: i64, d: &SetData) -> RequestResult<()> {
             return Ok(Err(full()));
         }
         tx.execute(
-            "INSERT OR REPLACE INTO app_data(app, key, value) VALUES(?1, ?2, ?3)",
-            params![d.app, d.key, text],
+            "INSERT OR REPLACE INTO app_data(app, key, value, time) VALUES(?1, ?2, ?3, ?4)",
+            params![d.app, d.key, text, now],
         )?;
         Ok(Ok(()))
     });
@@ -295,6 +316,16 @@ impl BuiltinActor for StateActor {
         }
     }
 
+    fn planned(&self, cx: &Cx, capability: &str, args: &Value, _preview: &Preview) -> usize {
+        if capability == "state.set"
+            && let Some(o) = cx.overlay
+        {
+            let key = args["key"].as_str().unwrap_or_default().to_string();
+            (o.0.lock().unwrap()).insert((cx.app_id.into(), key), args["value"].clone());
+        }
+        0
+    }
+
     fn execute(
         &self,
         cx: &Cx,
@@ -310,7 +341,12 @@ impl BuiltinActor for StateActor {
         if capability == "state.list" {
             return Ok(to_value(&list(cx, &parse(args)?)?));
         }
-        swap(&cx.core.store, cx.request_id, &set_data(&approved.data)?)?;
+        swap(
+            &cx.core.store,
+            cx.core.now(),
+            cx.request_id,
+            &set_data(&approved.data)?,
+        )?;
         Ok(json!({}))
     }
 
@@ -327,7 +363,12 @@ impl BuiltinActor for StateActor {
     }
 
     fn execute_undo(&self, cx: &Cx, _capability: &str, undo: &Preview) -> RequestResult {
-        swap(&cx.core.store, cx.request_id, &set_data(&undo.data)?)?;
+        swap(
+            &cx.core.store,
+            cx.core.now(),
+            cx.request_id,
+            &set_data(&undo.data)?,
+        )?;
         Ok(json!({}))
     }
 
@@ -384,7 +425,7 @@ mod tests {
                     let (store, start) = (&store, &start);
                     t.spawn(move || {
                         start.wait();
-                        (swap(store, 1, &d), d.new)
+                        (swap(store, 0, 1, &d), d.new)
                     })
                 };
                 let all: Vec<_> = (0..8).map(one).collect();

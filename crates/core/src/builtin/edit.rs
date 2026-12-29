@@ -1,4 +1,5 @@
-//! `fs/main` 的另一部分：读、写、改工作目录里的文本文件。写和改只有 agent 能用。
+//! `fs/main` 的另一部分：读、写、改工作目录里的文本文件。写和改只有 agent 能用，
+//! 应用写文件在 `save.rs`。
 
 use std::{
     path::{Path, PathBuf},
@@ -10,34 +11,36 @@ use serde_json::Value;
 
 use super::{
     Cx, FileRead, Reconciled,
-    changes::{Change, Content, Node, Source, Writer, bytes, diff, protected, sha256},
+    changes::{Change, Content, Node, Placing, Source, Writer, bytes, diff, protected, sha256},
     encoding,
     fs::{FsActor, absolute, aimed, resolve, text},
     repository,
 };
 use crate::{
     capability::{
-        FsEditArgs, FsReadArgs, FsReadReply, FsRestoreReply, FsWriteArgs, FsWriteReply,
-        TextEncoding, parse, to_value,
+        FsEditArgs, FsReadArgs, FsReadRawReply, FsReadReply, FsRestoreReply, FsWriteArgs,
+        FsWriteReply, TextEncoding, file_content, parse, to_value,
     },
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
 
 /// 能读写的文件大小。
-const MAX_FILE: u64 = 1 << 20;
+pub(super) const MAX_FILE: u64 = 1 << 20;
+/// 能原样读的文件大小：写成 base64 会大三分之一，要放得进一条 4 MB 的消息。
+const MAX_RAW: u64 = 3_000_000;
 
 /// 执行、撤销和核对都用它。
 #[derive(Serialize, Deserialize)]
-struct WriteData {
+pub(super) struct WriteData {
     /// 先是新建的目录，最后是文件
-    changes: Vec<Change>,
-    diff: String,
+    pub changes: Vec<Change>,
+    pub diff: String,
     /// 这是在撤销
     #[serde(default)]
-    undo: bool,
+    pub undo: bool,
 }
 
-fn error(code: ErrorCode, m: impl Into<String>) -> RequestError {
+pub(super) fn error(code: ErrorCode, m: impl Into<String>) -> RequestError {
     RequestError::new(code, m)
 }
 
@@ -74,13 +77,13 @@ fn too_long() -> RequestError {
     error(ErrorCode::LimitExceeded, "文件不能超过 1 MB")
 }
 
-fn write_data(v: &Value) -> RequestResult<WriteData> {
+pub(super) fn write_data(v: &Value) -> RequestResult<WriteData> {
     serde_json::from_value(v.clone()).map_err(RequestError::failed)
 }
 
 impl FsActor {
     /// 实际路径（跟随符号链接）和末尾不存在的级数。
-    fn real(&self, path: &str) -> RequestResult<(PathBuf, usize)> {
+    pub(super) fn real(&self, path: &str) -> RequestResult<(PathBuf, usize)> {
         let p = absolute(path, &self.home)?;
         resolve(&p).map_err(|e| {
             error(
@@ -94,6 +97,7 @@ impl FsActor {
         let path = args["path"].as_str().unwrap_or_default();
         let verb = match capability {
             "fs.read" => "读取",
+            "fs.read_raw" => "原样读取",
             "fs.write" => "写入",
             _ => "修改",
         };
@@ -104,13 +108,13 @@ impl FsActor {
             Err(_) => aimed(path, &self.home).to_string_lossy().into_owned(),
         };
         let r = real.and_then(|(real, missing)| {
-            if capability == "fs.read" {
-                if missing > 0 {
+            if file_content(capability).is_some() {
+                if missing > 0 && !self.is_planned(cx, &real) {
                     return Err(error(ErrorCode::NotFound, format!("{path} 不存在")));
                 }
                 // agent 本来就在工作目录里到处读，不标“第一次出现”
                 let behavior = match (cx.session, real.parent()) {
-                    (None, Some(d)) => format!("fs.read {}", d.display()),
+                    (None, Some(d)) => format!("{capability} {}", d.display()),
                     _ => String::new(),
                 };
                 let mut p = Preview::ok(&summary, behavior, Value::Null);
@@ -245,30 +249,9 @@ impl FsActor {
             return self.read(cx, args, approved.data.as_str().unwrap_or_default());
         }
         let d = write_data(&approved.data)?;
-        let (file, dirs) = d
-            .changes
-            .split_last()
-            .ok_or(RequestError::failed("没有内容"))?;
-        let path = Path::new(&file.path);
-        let after = file
-            .after
-            .as_ref()
-            .ok_or(RequestError::failed("没有内容"))?;
-        // 按现在的文件重新算一次内容；批准之后变过的话，校验和对不上
-        let (new, _) = self.new_content(cx, capability, args, path)?;
-        if !matches!(after, Node::File { sha256: s, .. } if *s == sha256(new.as_bytes())) {
-            return Err(error(
-                ErrorCode::Changed,
-                format!("{} 之后又被改过", file.path),
-            ));
-        }
-        let writer = Writer::new(self, cx.request_id, Source::Bytes(new.as_bytes()));
-        let made = writer.apply(dirs, false);
-        // 目录可能刚被别的请求建好；真有问题时下面打开会失败
-        if let Err(e) = writer.put(path, file.before.as_ref(), after) {
-            self.remove_empty_dirs(&made.done);
-            return Err(e);
-        }
+        let make = |path: &Path| Ok(self.new_content(cx, capability, args, path)?.0);
+        self.write_new(cx.request_id, &d.changes, &make, None)?;
+        let file = d.changes.last().ok_or(RequestError::failed("没有内容"))?;
         Ok(to_value(&FsWriteReply {
             path: file.path.clone(),
             created: file.before.is_none(),
@@ -276,22 +259,65 @@ impl FsActor {
         }))
     }
 
-    fn read(&self, cx: &Cx, args: &Value, real: &str) -> RequestResult {
-        let a: FsReadArgs = parse(args)?;
-        let node = self.small_node(Path::new(real), MAX_FILE, cx.cancelled)?;
-        let (size, sum, raw) = match node {
+    /// 写一个文件，连同要新建的目录。`make`：按现在的文件重新算一次内容；`keep` 见 `Writer`。
+    pub(super) fn write_new(
+        &self,
+        request: i64,
+        changes: &[Change],
+        make: &dyn Fn(&Path) -> RequestResult<String>,
+        keep: Option<Placing>,
+    ) -> RequestResult<()> {
+        let (file, dirs) = changes
+            .split_last()
+            .ok_or(RequestError::failed("没有内容"))?;
+        let path = Path::new(&file.path);
+        let after = file
+            .after
+            .as_ref()
+            .ok_or(RequestError::failed("没有内容"))?;
+        // 批准之后变过的话，校验和对不上
+        let new = make(path)?;
+        if !matches!(after, Node::File { sha256: s, .. } if *s == sha256(new.as_bytes())) {
+            return Err(error(
+                ErrorCode::Changed,
+                format!("{} 之后又被改过", file.path),
+            ));
+        }
+        let mut writer = Writer::new(self, request, Source::Bytes(new.as_bytes()));
+        writer.keep = keep;
+        let made = writer.apply(dirs, false);
+        // 目录可能刚被别的请求建好；真有问题时下面打开会失败
+        if let Err(e) = writer.put(path, file.before.as_ref(), after) {
+            self.remove_empty_dirs(&made.done);
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// 整个文件的大小、校验和、内容。`fs.read` 和 `fs.read_raw` 都只从这里读。
+    fn whole(
+        &self,
+        cx: &Cx,
+        real: &str,
+        max: u64,
+        too_big: &str,
+    ) -> RequestResult<(u64, String, Content)> {
+        match self.current(cx, Path::new(real), max)? {
             Some(Node::File {
                 size,
                 sha256,
                 content: Some(c),
                 ..
-            }) => (size, sha256, c),
-            Some(Node::File { .. }) => {
-                return Err(error(ErrorCode::LimitExceeded, "文件超过 1 MB"));
-            }
-            Some(_) => return Err(error(ErrorCode::Unsupported, "不是普通文件")),
-            None => return Err(error(ErrorCode::NotFound, "文件不存在")),
-        };
+            }) => Ok((size, sha256, c)),
+            Some(Node::File { .. }) => Err(error(ErrorCode::LimitExceeded, too_big)),
+            Some(_) => Err(error(ErrorCode::Unsupported, "不是普通文件")),
+            None => Err(error(ErrorCode::NotFound, "文件不存在")),
+        }
+    }
+
+    fn read(&self, cx: &Cx, args: &Value, real: &str) -> RequestResult {
+        let a: FsReadArgs = parse(args)?;
+        let (size, sum, raw) = self.whole(cx, real, MAX_FILE, "文件超过 1 MB")?;
         // agent 会接着改文件，写回去的是 UTF-8，所以只让它读 UTF-8 的
         let (content, encoding) = if cx.session.is_some() {
             if a.encoding.is_some() {
@@ -347,10 +373,29 @@ impl FsActor {
         }))
     }
 
+    /// 只给应用用；agent 没有这种能力。
+    pub(super) fn read_raw(&self, cx: &Cx, real: &str) -> RequestResult {
+        if cx.file_bytes.load(Ordering::Relaxed) > cx.core.limits().file_bytes {
+            return Err(too_much(cx));
+        }
+        let (size, sum, raw) = self.whole(cx, real, MAX_RAW, "文件超过 3 MB")?;
+        let raw = bytes(&raw).ok_or(RequestError::failed("读到的内容不完整"))?;
+        if cx.file_bytes.fetch_add(size, Ordering::Relaxed) + size > cx.core.limits().file_bytes {
+            return Err(too_much(cx));
+        }
+        let _ = cx.read.set(FileRead { size, sha256: sum });
+        Ok(to_value(&FsReadRawReply {
+            data: base64(&raw),
+            size,
+        }))
+    }
+
     pub(super) fn preview_restore(&self, done: &Value) -> RequestResult<Preview> {
         let d = write_data(done)?;
         let file = d.changes.last().ok_or(RequestError::failed("没有内容"))?;
-        let what = if file.before.is_some() {
+        let what = if file.lost() {
+            format!("去掉加在 {} 末尾的内容", file.path)
+        } else if file.before.is_some() {
             format!("把 {} 恢复成原来的内容", file.path)
         } else {
             format!("删除新建的 {}", file.path)
@@ -362,8 +407,13 @@ impl FsActor {
         Ok(p)
     }
 
-    pub(super) fn execute_restore(&self, request: i64, undo: &Preview) -> RequestResult {
-        restore(self, request, &write_data(&undo.data)?.changes)
+    pub(super) fn execute_restore(&self, cx: &Cx, undo: &Preview, app: bool) -> RequestResult {
+        let changes = write_data(&undo.data)?.changes;
+        if let Some(r) = changes.last().and_then(|c| self.cut_back(cx, c)) {
+            return r;
+        }
+        let noted = self.noting(cx);
+        restore(self, cx.request_id, &changes, app.then_some(&noted))
     }
 
     pub(super) fn reconcile_file(
@@ -372,7 +422,7 @@ impl FsActor {
         capability: &str,
         data: &Value,
     ) -> Reconciled {
-        if capability == "fs.read" {
+        if file_content(capability).is_some() {
             return Reconciled::NotExecuted;
         }
         let Ok(d) = write_data(data) else {
@@ -395,8 +445,16 @@ impl FsActor {
             (Some(a), Some(b)) => a.same(b),
             _ => false,
         };
+        // 崩溃在建好目录之后、写文件之前，或撤销时删了文件、还没删目录
+        let remove_dirs = || {
+            if file.before.is_none() {
+                let dirs = d.changes.iter().filter(|c| c.before.is_none());
+                self.remove_empty_dirs(&dirs.map(|c| c.path.clone()).collect::<Vec<_>>());
+            }
+        };
         if d.undo {
             return if is(&file.before) {
+                remove_dirs();
                 Reconciled::Succeeded(serde_json::json!({"restored": 1, "skipped": []}))
             } else if is(&file.after) {
                 Reconciled::NotExecuted
@@ -411,6 +469,7 @@ impl FsActor {
                 diff: d.diff,
             }))
         } else if is(&file.before) {
+            remove_dirs();
             Reconciled::NotExecuted
         } else {
             Reconciled::Unknown
@@ -418,9 +477,33 @@ impl FsActor {
     }
 }
 
+/// 标准的 base64，末尾补 `=`。
+pub(crate) fn base64(b: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = c.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - c.len()));
+        for i in 0..4 {
+            out.push(match i > c.len() {
+                true => '=',
+                false => LETTERS[(n >> (18 - 6 * i) & 63) as usize] as char,
+            });
+        }
+    }
+    out
+}
+
 /// 撤销一组改动。全都做不了时算失败，否则列出跳过的。
-pub(super) fn restore(fs: &FsActor, request: i64, changes: &[Change]) -> RequestResult {
-    let r = Writer::new(fs, request, Source::Saved).apply(changes, true);
+/// `keep` 见 `Writer`。
+pub(super) fn restore(
+    fs: &FsActor,
+    request: i64,
+    changes: &[Change],
+    keep: Option<Placing>,
+) -> RequestResult {
+    let mut writer = Writer::new(fs, request, Source::Saved);
+    writer.keep = keep;
+    let r = writer.apply(changes, true);
     if r.done.is_empty()
         && let Some(first) = r.skipped.first()
     {

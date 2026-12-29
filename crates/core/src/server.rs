@@ -14,6 +14,7 @@ use std::{
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     time::{Duration, Instant},
 };
@@ -134,11 +135,45 @@ pub fn listen(system: Arc<System>, ui: Arc<Ui>) -> io::Result<Listening> {
     Ok(Listening(path))
 }
 
+/// 看新文件的线程。单独一个：断开的网络盘会卡很久，不能耽误定时和退出。
+struct Watcher {
+    running: Sender<()>,
+    done: Receiver<()>,
+}
+
+fn watch_files(system: &Arc<System>) -> Watcher {
+    let ((running, stopped), (alive, done)) = (channel::<()>(), channel::<()>());
+    let system = Arc::downgrade(system);
+    std::thread::spawn(move || {
+        let _alive = alive;
+        while let Some(s) = system.upgrade() {
+            if let Err(e) = s.watch_files() {
+                eprintln!("看新文件出错：{e}");
+            }
+            drop(s);
+            let wait = stopped.recv_timeout(Duration::from_secs(2));
+            if wait != Err(RecvTimeoutError::Timeout) {
+                break;
+            }
+        }
+    });
+    Watcher { running, done }
+}
+
+impl Watcher {
+    /// 正看着的看完；卡住的不等。
+    fn stop(self) {
+        drop(self.running);
+        let _ = self.done.recv_timeout(Duration::from_secs(1));
+    }
+}
+
 /// 一直运行到 `stop` 变为 true。`ready` 在可以接受命令时调用一次。
 pub fn serve(system: Arc<System>, stop: &AtomicBool, ready: impl FnOnce(&Ui)) -> io::Result<()> {
     let ui = Arc::new(Ui::new());
     let listening = listen(system.clone(), ui.clone())?;
     ready(&ui);
+    let watcher = watch_files(&system);
     let mut last: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) {
         if last.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
@@ -150,6 +185,7 @@ pub fn serve(system: Arc<System>, stop: &AtomicBool, ready: impl FnOnce(&Ui)) ->
         std::thread::sleep(Duration::from_millis(100));
     }
     drop(listening);
+    watcher.stop();
     system.shut_down();
     Ok(())
 }

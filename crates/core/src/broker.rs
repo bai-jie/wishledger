@@ -60,6 +60,8 @@ pub struct Collector {
     /// 预演中失败或被拒绝的请求
     pub problems: Mutex<Vec<String>>,
     pub overlay: Overlay,
+    /// 计划里的改动，和写过的文件的内容，一共多少字节
+    pub bytes: Mutex<usize>,
 }
 
 /// 一次进行中的运行。
@@ -192,7 +194,7 @@ struct Step<'a> {
     file_bytes: &'a AtomicU64,
     /// 得到允许时，哪些规则要求过询问；还没有决定时为空
     asked_by: OnceLock<BTreeSet<i64>>,
-    /// 应用读了哪个文件，`fs.read` 执行后才有
+    /// 应用读了哪个文件，`fs.read`、`fs.read_raw` 执行后才有
     read: OnceLock<FileRead>,
 }
 
@@ -362,15 +364,31 @@ impl Core {
         if let Reply::Error(e) = preview.outcome {
             return self.finish(step, Err(e), None);
         }
-        if let (Some(c), Handler::Builtin(spec, _)) = (collector, handler)
+        if let (Some(c), Handler::Builtin(spec, actor)) = (collector, handler)
             && spec.effect == Effect::Mutating
         {
-            if step.capability == "state.set" {
-                let key = step.args["key"].as_str().unwrap_or_default().to_string();
-                let mut o = c.overlay.0.lock().unwrap();
-                o.insert((step.app.id().into(), key), step.args["value"].clone());
+            let (approve, record) = (|_: String, _: Vec<Resource>| Ok(()), |_: &Value| Ok(()));
+            let cx = self.cx(step, collector, &approve, &record, &|| None);
+            let kept = actor.planned(&cx, step.capability, step.args, &preview);
+            let most = self.limits().run_bytes;
+            let mut bytes = c.bytes.lock().unwrap();
+            *bytes += kept + preview.detail.len();
+            if *bytes as u64 > most {
+                let r = format!("预演里要写的内容和改动超过 {} MB，已中止", most >> 20);
+                run.budget.abort(StoppedBy::Limit, &r);
+                return self.finish(
+                    step,
+                    Err(RequestError::new(ErrorCode::LimitExceeded, r)),
+                    None,
+                );
             }
+            drop(bytes);
             let reply = preview.outcome.clone().into_result();
+            // 执行时重新预演，不用它；里面有旧内容，不存进计划
+            let preview = Preview {
+                data: Value::Null,
+                ..preview
+            };
             c.items.lock().unwrap().push(PlanItem {
                 app_id: step.app.id().into(),
                 askers: step.askers.iter().map(|a| a.by.clone()).collect(),
@@ -768,6 +786,12 @@ impl Core {
             body["reply"].get_mut("ok"),
         ) {
             *ok = for_ledger(c, true, ok);
+        }
+        // 给用户看的比较；应用拿到的回复里没有
+        if capability::SAVES.contains(&step.capability)
+            && let (Ok(_), Some(p)) = (r, done)
+        {
+            body["reply"]["ok"]["diff"] = p.data["diff"].clone();
         }
         let read = step.read.get();
         capability::shorten_for_ledger(step.capability, step.action, &mut body["reply"], read);
