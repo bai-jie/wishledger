@@ -394,6 +394,29 @@ types! {
         /// 是否已交给系统
         delivered: bool,
     }
+    RemindSetArgs {
+        /// 编号，由应用起，如 `todo/12`；同一个编号再定一次就是改
+        #[schemars(length(min = 1, max = 200))]
+        id: String,
+        /// 当地时间，如 `2026-01-15 08:30`，要到秒就写 `2026-01-15 08:30:15`；必须在现在以后
+        #[schemars(length(max = 20))]
+        at: String,
+        /// 以后每天这个时刻都提醒；`at` 是第一次，已经过了就从下一个这个时刻开始
+        #[serde(default)]
+        daily: bool,
+        /// 标题
+        #[schemars(length(min = 1, max = 100))]
+        title: String,
+        /// 正文
+        #[serde(default)]
+        #[schemars(length(max = 500))]
+        body: String,
+    }
+    RemindCancelArgs {
+        /// 定的时候用的编号；没有这个提醒也算成功
+        #[schemars(length(min = 1, max = 200))]
+        id: String,
+    }
     NetGetArgs {
         /// 网址，只支持 `https://`
         url: String,
@@ -868,6 +891,36 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         unrecorded: &[],
     },
     CapabilitySpec {
+        name: "remind.set",
+        title: "定提醒",
+        actor: "remind/main",
+        description: "定好时刻，到时给你发通知，那时应用不用运行",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Switch,
+        permission: "remind",
+        done: "定了 {n} 个提醒",
+        milestone: "7 之后",
+        request: schema::<RemindSetArgs>,
+        reply: schema::<NoReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
+        name: "remind.cancel",
+        title: "取消提醒",
+        actor: "remind/main",
+        description: "取消自己定好的提醒",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Switch,
+        permission: "remind",
+        done: "取消了 {n} 个提醒",
+        milestone: "7 之后",
+        request: schema::<RemindCancelArgs>,
+        reply: schema::<NoReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
         name: "event.emit",
         title: "发出事件",
         actor: "event/main",
@@ -1080,6 +1133,7 @@ pub const RESERVED: &[&str] = &[
     "time",
     "random",
     "notify",
+    "remind",
     "net",
     "state",
     "event",
@@ -1117,6 +1171,7 @@ pub fn permission_title(key: &str) -> &str {
     match key {
         SECRET => "用密钥",
         "state" => "保存自己的数据",
+        "remind" => "定时提醒你",
         _ => find(key).map_or(key, |c| c.title),
     }
 }

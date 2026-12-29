@@ -10,7 +10,7 @@ import { cannotDraw, failedRun, lastFailure } from "/fix.js";
 import { IN_RECORDS, arrival } from "/saved.js";
 import { sharePage } from "/share.js";
 import { leaving, missing } from "/uninstall.js";
-import { ARM_MS } from "/approvals.js";
+import { afterSeen } from "/approvals.js";
 import { blind } from "/resources.js";
 import { storing } from "/secret.js";
 import { abilities, helpers, names as quoted, offered } from "/permissions.js";
@@ -79,6 +79,7 @@ export async function one(root, { id }) {
     // 改样子的，和正在用的比着看；正在用的画不出来就只看新的
     if (look && info.active) look.now = await run("app_view", { app: id }).catch(() => undefined);
     const phone = await needs(info, review);
+    await turn.free();
     // 取数据、画界面时可能又取了一次，或开始填了
     if (turn.late() || !turn.must() && busy()) return;
     turn.drawn();
@@ -97,26 +98,28 @@ export async function one(root, { id }) {
           h("p", { class: "meta" }, status(appStatus[info.status]), ready && when(info))),
         ready && more(info, redraw)),
         info.description && h("p", {}, u(info.description))),
-      ready && h("div", { class: "buttons" }, controls(info, review, redraw)),
+      ready && h("div", { class: "buttons wide" }, controls(info, review, redraw)),
       info.paused_reason && h("div", { class: "risk" }, h("strong", {}, "系统暂停了它："), u(info.paused_reason)),
       info.watch_problem && h("div", { class: "risk" }, h("strong", {}, "现在不会因新文件运行："), u(info.watch_problem)),
       info.failures > 0 && h("div", { class: "risk" },
         h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", failure(info.last_error ?? ""),
         h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
+      info.reminders && reminders(info.reminders, info.status === "enabled"),
       phone,
       !info.pending && review.together && bringBack(info, review, redraw),
       results.has(id) && executed(results.get(id), info, redraw),
-      ready && !info.pending && lately(entries),
+      ready && !info.pending && entries.length > 0 && lately(entries),
       info.next_step !== "add_model" && !info.pending && llmUses(info, models),
       info.pending ? (review.one_step ? together(info, review, settings, look, asks(info, models).length > 0, redraw)
         : steps(info, review, settings, redraw))
         : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review, info, redraw), settingsForm(info, settings, redraw, false, review.one_step)],
       info.next_step !== "add_model" && info.pending && llmUses(info, models),
-      h("details", { class: "inner", open: !!info.pending && !!info.active }, h("summary", {}, "版本和代码"),
+      h("div", { class: "folds" },
+        h("details", { class: "inner", open: !!info.pending && !!info.active }, h("summary", {}, "版本和代码"),
         h("p", { class: "hint" }, "应用 ID：", u(info.app, "id"), info.active && `，正在用版本 ${info.active.version}`),
         versionList(info, versions, redraw),
         source(info)),
-      info.pending && h("p", {}, "看不懂代码？", h("a", { href: explain(id) }, "让模型用大白话解释它")),
+        h("a", { class: "fold", href: explain(id) }, "让模型用大白话解释它")),
       // 没有启用成，但数据已经放回了：也要看得到、清得掉
       (info.active || info.saved && data.exported_at == null) && leaving(info, data, () => forget(id), redraw));
     if (lost) toast("应用换了版本，没有保存的设置没有留下");
@@ -129,6 +132,14 @@ export async function one(root, { id }) {
  * 按设置行事的按钮。设置改了还没保存就先不做：做的不会是用户以为的那样，做完换了一步，填的也没了。
  * 停用、收紧权限这类要马上能做的不用它，重画时填的留着（`refill`）。
  */
+/** 它定好的提醒：会不会响，新版本还留不留。 */
+const reminders = (r, on) => [
+  h("p", { class: "hint" }, `它定了 ${r.count} 个提醒，`, !r.silent
+    ? ["最近的：", time(r.next), " “", u(r.title), "”"]
+    : on ? "现在不允许提醒，先留着；重新允许后，还没到的照常提醒" : "停用期间先留着，不会响；再启用后，还没到的照常提醒"),
+  r.dropped_by_pending && h("div", { class: "risk" }, `新版本不再要“定时提醒你”这项权限，启用它以后，这 ${r.count} 个提醒会取消。`),
+];
+
 const acting = (text, f, ...more) => action(text, () => {
   const form = document.querySelector("section.settings form[data-changed]");
   if (!form) return f();
@@ -226,7 +237,7 @@ const more = (info, redraw) => {
     ["分享…", "file", sharePage(app)],
     info.status === "enabled" && ["停用", "stop", async () => {
       if (!await turnOff(app)) return;
-      toast("停用了。正在进行的运行也中止了，已经做完的不会退回");
+      toast(`停用了。正在进行的运行也中止了，已经做完的不会退回${info.reminders ? "；它定的提醒先留着，不会响，再启用就恢复" : ""}`);
       await redraw();
     }],
     ["卸载…", "trash", async () => document.querySelector("[data-uninstall]")?.click(), "bad"],
@@ -235,8 +246,7 @@ const more = (info, redraw) => {
 
 /** 最近做了什么；点进去看细节，或撤销。 */
 const lately = (entries) => h("section", { "aria-labelledby": "lately" }, h("h2", { id: "lately" }, "最近做了什么"),
-  entries.length === 0 ? h("p", { class: "hint" }, "还没有运行过。")
-    : h("ul", { class: "rows" }, entries.map((e) => h("li", {}, h("a", { class: "row", href: e.run_id ? `#/timeline?run=${e.run_id}` : "#/timeline" },
+  h("ul", { class: "rows" }, entries.map((e) => h("li", {}, h("a", { class: "row", href: e.run_id ? `#/timeline?run=${e.run_id}` : "#/timeline" },
       h("span", { class: "row-main" }, h("strong", {}, saidOrDid(e)),
         h("p", {}, time(e.time), e.undoable > 0 && "，可以撤销")),
       e.flags.filter((f) => f !== "first_seen").map((f) => tag(flags[f])))))));
@@ -276,7 +286,7 @@ function steps(info, review, settings, redraw) {
       abilities(review, info, redraw),
       helpers(review),
       review.together && h("p", { class: "hint" }, "先启用", quoted(offered(review)), "，再预演它；看过预演，它才会启用。"),
-      h("div", { class: "buttons" }, review.together
+      h("div", { class: "buttons wide" }, review.together
         ? armed(acting(`同意，启用${quoted(offered(review))}`, () => enableTogether(info, review, redraw), { class: "primary" }, waiting()))
         : acting("同意这些权限", async () => {
           await run("confirm_permissions", { app: info.app, digest: review.digest });
@@ -290,7 +300,7 @@ function steps(info, review, settings, redraw) {
         review.permissions.some((x) => x.startsWith("net.get")) && "网页会真的去读。",
         review.permissions.some((x) => x.startsWith("llm.ask")) && "模型会真的去问，可能花一点钱。"),
       p?.error && at === "preview" && plan(p, info, redraw),
-      h("div", { class: "buttons" }, acting(p ? "重新预演" : "开始预演",
+      h("div", { class: "buttons wide" }, acting(p ? "重新预演" : "开始预演",
         () => preview(info.app, redraw), { class: "primary" }, waiting())),
       h("details", { open: !!p?.error && settings.length > 0 }, h("summary", {}, "权限和设置"), abilities(review, info, redraw), settingsForm(info, settings, redraw)),
     ],
@@ -359,11 +369,11 @@ function together(info, review, settings, look, needsModel, redraw) {
     agree_and_enable: () => [
       changedNote(app),
       why(review),
+      picture,
       abilities(review, info, redraw),
       same && h("p", {}, "权限和正在用的版本一样。"),
       helpers(review),
-      picture,
-      can ? h("div", { class: "buttons" }, armed(acting(review.together ? "同意，一起启用" : same ? "启用" : "同意并启用", enable, { class: "primary" }, "正在启用…")))
+      can ? h("div", { class: "buttons wide" }, armed(acting(review.together ? "同意，一起启用" : same ? "启用" : "同意并启用", enable, { class: "primary" }, "正在启用…")))
         : look.its === false && h("div", { class: "buttons" }, action("再试一次", redraw)),
       settings.length > 0 && h("details", {}, h("summary", {}, "先改设置"), settingsForm(info, settings, redraw)),
     ],
@@ -374,7 +384,7 @@ function together(info, review, settings, look, needsModel, redraw) {
 /** 出现后过一会儿才点得了，免得点到刚换出来的按钮。`data-arming`：不算在忙，页面照样可以重画。 */
 export function armed(e) {
   const b = e.querySelector("button");
-  const wait = () => setTimeout(() => {
+  const wait = () => afterSeen(() => {
     if (!b.isConnected) return;
     if (document.hidden) {
       document.addEventListener("visibilitychange", wait, { once: true });
@@ -382,7 +392,7 @@ export function armed(e) {
     }
     b.disabled = false;
     b.removeAttribute("data-arming");
-  }, ARM_MS);
+  });
   b.disabled = true;
   b.setAttribute("data-arming", "");
   wait();
@@ -419,8 +429,8 @@ function pending(info, names, now, body, broken, redraw) {
     }, names[s]))),
     info.arrival(),
     body,
-    h("p", { class: "discard" }, !broken && ["不是你想要的？", h("a", { href: `#/wish?app=${encodeURIComponent(info.app)}` }, "让模型接着改"), "，或 "],
-      action("放弃这个版本", discard, { class: "link" })));
+    h("div", { class: "discard" }, !broken && h("a", { class: "button", href: `#/wish?app=${encodeURIComponent(info.app)}` }, "让模型接着改"),
+      action("放弃这个版本", discard, { class: "danger-outline" })));
 }
 
 const checkbox = (label, control, hint) =>
@@ -577,7 +587,7 @@ const firstLook = (app, v) => {
   }
   if (can && v.now) {
     try {
-      const old = still(v.now);
+      const old = still(v.now, false);
       return [h("div", { class: "view-pair" },
         h("section", {}, h("h3", {}, "现在的样子"), old), h("section", {}, h("h3", {}, "新的样子（启用后才能点）"), look)), can];
     } catch {

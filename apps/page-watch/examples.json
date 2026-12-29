@@ -115,6 +115,21 @@
       {
         "capability": "state.set",
         "args": {
+          "key": "changes",
+          "value": [
+            {
+              "at": "2026-01-15 20:00",
+              "text": "公告 乙"
+            }
+          ]
+        },
+        "reply": {
+          "ok": {}
+        }
+      },
+      {
+        "capability": "state.set",
+        "args": {
           "key": "snapshot",
           "value": {
             "url": "https://example.com/news",
@@ -127,7 +142,8 @@
           "ok": {}
         }
       }
-    ]
+    ],
+    "now": "2026-01-15T20:00:00+08:00"
   },
   {
     "name": "找不到目标内容：算失败",
@@ -201,5 +217,85 @@
       }
     ],
     "fails_with": "读取超时"
+  },
+  {
+    "name": "在界面里点“现在看一次”，有更新的列在下面",
+    "now": "2026-01-15T20:00:00+08:00",
+    "settings": {
+      "url": "https://example.com/news"
+    },
+    "steps": [
+      {
+        "shows": [
+          "还没有看过",
+          "还没有过"
+        ]
+      },
+      {
+        "act": {
+          "name": "run"
+        },
+        "requests": [
+          {
+            "capability": "net.get",
+            "args": {
+              "url": "https://example.com/news"
+            },
+            "reply": {
+              "ok": {
+                "status": 200,
+                "url": "https://example.com/news",
+                "content_type": "text/html",
+                "body": "<p>甲</p>"
+              }
+            }
+          }
+        ],
+        "shows": [
+          "记下了当前内容"
+        ]
+      },
+      {
+        "act": {
+          "name": "run"
+        },
+        "requests": [
+          {
+            "capability": "net.get",
+            "args": {
+              "url": "https://example.com/news"
+            },
+            "reply": {
+              "ok": {
+                "status": 200,
+                "url": "https://example.com/news",
+                "content_type": "text/html",
+                "body": "<p>乙</p>"
+              }
+            }
+          },
+          {
+            "capability": "notify",
+            "args": {
+              "title": "网页有更新",
+              "body": "https://example.com/news\n乙"
+            },
+            "reply": {
+              "ok": {
+                "delivered": true
+              }
+            }
+          }
+        ],
+        "shows": [
+          "有更新，已通知",
+          "今天 20:00",
+          "乙"
+        ],
+        "hides": [
+          "还没有过"
+        ]
+      }
+    ]
   }
 ]

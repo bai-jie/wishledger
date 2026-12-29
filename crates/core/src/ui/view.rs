@@ -26,9 +26,17 @@ const MAX_FIELDS: usize = 30;
 const MAX_NUMBER: f64 = 1e15;
 const MAX_OPTIONS: usize = 200;
 const MAX_TABS: usize = 8;
+/// 前后翻的分页最多几页，日历最多翻几个月。
+const MAX_PAGES: usize = 60;
+const MAX_MONTHS: usize = 36;
+/// 列表的一条最多几个常用操作。
+const MAX_QUICK: usize = 3;
 const MAX_TAGS: usize = 6;
 const MAX_MINI: usize = 120;
 const MAX_ENTRIES: usize = 100;
+/// 画布有几块，每块的 data 多大。
+const MAX_CANVASES: usize = 4;
+const MAX_CANVAS_DATA: usize = 256 * 1024;
 /// 整个界面的图片，同一张出现几次算几张。
 const MAX_PICTURES: usize = 200;
 const MAX_PATH: usize = 4096;
@@ -172,6 +180,58 @@ pub struct Tab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+pub enum TabsStyle {
+    /// 前后翻的，如一个月一页，从早到晚写；不写就是并列的几块
+    Pages,
+}
+
+/// 一个选项：只有字就直接写文字；分类配上图标和颜色，更好认。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    untagged,
+    expecting = "选项要写成文字，或 { label: \"吃饭\", icon: \"food\", color: \"orange\" }"
+)]
+pub enum Choice {
+    Plain(String),
+    Look(ChoiceLook),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChoiceLook {
+    /// 显示的字，选了它 `values` 里就是这个
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Icon>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Color>,
+}
+
+impl Choice {
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Plain(s) => s,
+            Self::Look(c) => &c.label,
+        }
+    }
+}
+
+/// 对列表里一条常做的操作，如“明天再做”。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QuickAction {
+    /// 最多 12 个字
+    pub label: String,
+    pub action: Action,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Icon>,
+    /// 不能写 main
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<ButtonStyle>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum ChartKind {
     Bar,
     Line,
@@ -214,7 +274,7 @@ pub struct Field {
     pub required: bool,
     /// 只用于 select 和 multi，而且必须写
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub options: Option<Vec<String>>,
+    pub options: Option<Vec<Choice>>,
     /// 只用于 number；两个都写就有加减按钮
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<f64>,
@@ -238,6 +298,9 @@ pub struct ListItem {
     /// 属于哪一类，同一类用同一种颜色；不写就是应用的颜色
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<Color>,
+    /// 类别的名字，最多 12 个字。外面的 column 写了 `search`，就能按它筛
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -256,7 +319,8 @@ pub struct ListItem {
     /// 如每天有没有做到，最多 120 个数
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mini: Option<Mini>,
-    /// 直接放在这一行里的，如勾选框；和 `title` 至少写一样
+    /// 直接放在这一行里的，如勾选框；和 `title` 至少写一样。
+    /// 要做的事：写 `title`、`tags` 等，这里放一个 `"style": "task"` 的勾选框，它就在最前面
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<View>,
     /// 点这一行做的操作；和 `detail` 只能写一样
@@ -265,6 +329,9 @@ pub struct ListItem {
     /// 点这一行弹出的内容：全部信息、改它的表单、删除按钮等
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub detail: Vec<View>,
+    /// 对这一条常做的操作，最多 3 个：手机上往左滑这一行就露出来，也总在弹出的内容里，`detail` 里不要重复写
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quick: Vec<QuickAction>,
 }
 
 /// 日程里的一件事。
@@ -296,7 +363,7 @@ pub struct Entry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Day {
-    /// "2026-12-27"，在 `month` 里
+    /// "2026-12-27"，在 `month` 里；写了 `from`、`to` 的，在它们之间
     pub date: String,
     /// 深浅，1 到 4
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -347,6 +414,10 @@ pub enum View {
         /// 首页的应用卡片上显示的一条；只能写在最外面的 column 上
         #[serde(default, skip_serializing_if = "Option::is_none")]
         glance: Option<Glance>,
+        /// 能搜索里面全部 `list` 的条目，条目写了 `category` 的还能按类别筛；在网页里筛，不运行应用。
+        /// 只包住要搜的那几个列表，条目少时不显示
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        search: bool,
         children: Vec<View>,
     },
     Row {
@@ -369,6 +440,11 @@ pub enum View {
     /// 分页，切换时不运行应用
     Tabs {
         tabs: Vec<Tab>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style: Option<TabsStyle>,
+        /// 一开始看哪一页，写它的 `label`；不写就是第一页
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<String>,
     },
     Text {
         text: String,
@@ -471,6 +547,12 @@ pub enum View {
         /// 那一周里的任意一天，如 "2026-12-27"
         #[serde(default, skip_serializing_if = "Option::is_none")]
         week: Option<String>,
+        /// 最早能翻到哪个月，如 "2026-07"；和 `month` 一起写，翻的时候不运行应用
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        /// 最晚能翻到哪个月；不写就是 `month`
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
         /// 只写有内容的那些天
         days: Vec<Day>,
     },
@@ -481,6 +563,16 @@ pub enum View {
         entries: Vec<Entry>,
         /// 一件都没有时显示的话
         empty: String,
+    },
+    /// 应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏
+    Canvas {
+        /// 用哪块画布：`main.ts` 里 `export const 名字: Canvas` 的名字
+        name: String,
+        /// 是什么，如 "看板"；看不见屏幕的人靠它，时间线里也写它
+        label: String,
+        /// 交给它显示的内容
+        #[serde(default)]
+        data: Value,
     },
     /// 自己走动的时间：只写 `to` 是倒计时，只写 `from` 是从那时起过了多久，都写还有进度。
     /// 都是 `time.now` 那样的毫秒数。到点不会运行应用，也不会通知
@@ -517,9 +609,11 @@ pub fn check(v: &Value) -> Result<View, String> {
         nodes: 0,
         parts: 0,
         pictures: 0,
+        canvases: BTreeSet::new(),
         forms: BTreeSet::new(),
         main: false,
         popped: false,
+        searching: false,
     };
     w.node(v, "界面", 1)?;
     serde_json::from_value(v.clone()).map_err(|e| format!("界面不合格：{e}"))
@@ -529,12 +623,16 @@ struct Walk {
     nodes: usize,
     parts: usize,
     pictures: usize,
+    /// 已经有的画布
+    canvases: BTreeSet<String>,
     /// 已经有的表单：操作名 + 数据
     forms: BTreeSet<String>,
     /// 已经有最常做的事
     main: bool,
     /// 正在看弹出的内容
     popped: bool,
+    /// 在能搜索的 column 里
+    searching: bool,
 }
 
 fn label(at: &str, what: &str, s: &str, max: usize) -> Result<(), String> {
@@ -575,10 +673,21 @@ pub fn is_date(s: &str) -> bool {
     s.len() == 10 && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
 }
 
+fn is_month(s: &str) -> bool {
+    s.len() == 7 && is_date(&format!("{s}-01"))
+}
+
+/// 从公元 0 年起第几个月，只用在核对过的上。
+fn month_no(s: &str) -> usize {
+    let n = |s: &str| s.parse::<usize>().unwrap_or_default();
+    n(&s[..4]) * 12 + n(&s[5..])
+}
+
 /// 日历画的是哪些天。
 #[derive(Clone, Copy)]
 enum Span<'a> {
-    Month(&'a String),
+    /// 从哪个月到哪个月
+    Months(&'a String, &'a String),
     Week(Option<chrono::IsoWeek>),
 }
 
@@ -641,9 +750,8 @@ fn check_field(at: &str, f: &Field) -> Result<(), String> {
     }
     match (f.kind, &f.options) {
         (FieldKind::Multi, Some(o)) if !o.is_empty() => {
-            count(at, "个选项", o.len(), MAX_OPTIONS)?;
-            for x in o {
-                label(at, "选项", x, 100)?;
+            check_choices(at, o)?;
+            for x in o.iter().map(Choice::label) {
                 if x.contains('\n') {
                     return Err(format!("{at} 的选项里不能换行"));
                 }
@@ -653,11 +761,8 @@ fn check_field(at: &str, f: &Field) -> Result<(), String> {
             }
         }
         (FieldKind::Select, Some(o)) if !o.is_empty() => {
-            count(at, "个选项", o.len(), MAX_OPTIONS)?;
-            for x in o {
-                label(at, "选项", x, 100)?;
-            }
-            if !value.is_empty() && !o.iter().any(|x| x == value) {
+            check_choices(at, o)?;
+            if !value.is_empty() && !o.iter().any(|x| x.label() == value) {
                 return Err(format!("{at} 的 value 不在 options 里"));
             }
         }
@@ -682,11 +787,17 @@ fn check_field(at: &str, f: &Field) -> Result<(), String> {
     Ok(())
 }
 
+fn check_choices(at: &str, all: &[Choice]) -> Result<(), String> {
+    count(at, "个选项", all.len(), MAX_OPTIONS)?;
+    all.iter()
+        .try_for_each(|x| label(at, "选项", x.label(), 100))
+}
+
 /// 一行一个，都在选项里，没有重复。
-pub fn are_options(options: &[String], value: &str) -> bool {
+pub fn are_options(options: &[Choice], value: &str) -> bool {
     let mut seen = BTreeSet::new();
     value.is_empty()
-        || (value.split('\n')).all(|v| options.iter().any(|o| o == v) && seen.insert(v))
+        || (value.split('\n')).all(|v| options.iter().any(|o| o.label() == v) && seen.insert(v))
 }
 
 /// 在哪里、它自己、原来写的。
@@ -826,7 +937,7 @@ impl Walk {
             _ => "children",
         };
         match shallow::<View>(o, &[nested], at)? {
-            View::Column { glance, .. } => {
+            View::Column { glance, search, .. } => {
                 if let Some(g) = glance {
                     if self.nodes > 1 {
                         return Err(format!("{at} 的 glance 只能写在最外面的 column 上"));
@@ -842,7 +953,13 @@ impl Walk {
                         return Err(format!("{at} 的 glance 里 mini 和 todos 只能写一样"));
                     }
                 }
+                if search && std::mem::replace(&mut self.searching, true) {
+                    return Err(format!("{at}：写了 search 的 column 里面不能再写 search"));
+                }
                 self.nodes(array(o, nested), at, level + 1)?;
+                if search {
+                    self.searching = false;
+                }
             }
             View::Row { .. } | View::Grid { .. } => {
                 self.nodes(array(o, nested), at, level + 1)?;
@@ -859,13 +976,22 @@ impl Walk {
                 }
                 self.nodes(array(o, nested), at, level + 1)?;
             }
-            View::Tabs { .. } => {
+            View::Tabs { style, start, .. } => {
                 let tabs =
                     self.each::<Tab>(o, nested, at, "{ label: \"…\", children: [部件…] }")?;
-                if tabs.len() < 2 {
-                    return Err(format!("{at} 至少要有两页"));
+                let (says, least, most) = match style {
+                    Some(TabsStyle::Pages) => ("一", 1, MAX_PAGES),
+                    None => ("两", 2, MAX_TABS),
+                };
+                if tabs.len() < least {
+                    return Err(format!("{at} 至少要有{says}页"));
                 }
-                count(at, "页", tabs.len(), MAX_TABS)?;
+                count(at, "页", tabs.len(), most)?;
+                if let Some(x) = &start
+                    && !tabs.iter().any(|(_, t, _)| t.label == *x)
+                {
+                    return Err(format!("{at} 的 start 要是其中一页的 label，没有 {x:?}"));
+                }
                 let mut names = BTreeSet::new();
                 for (at, t, o) in &tabs {
                     label(at, "label", &t.label, MAX_LABEL)?;
@@ -958,6 +1084,23 @@ impl Walk {
                     check_mini(&at, &item.mini, MAX_MINI)?;
                     self.parts(item.mini.as_ref().map_or(0, |m| m.values.len()))?;
                     one_way(&at, &item.action, !detail.is_empty())?;
+                    if let Some(c) = &item.category {
+                        label(&at, "category", c, MAX_SHORT)?;
+                    }
+                    count(&at, "个 quick", item.quick.len(), MAX_QUICK)?;
+                    for q in &item.quick {
+                        label(&at, "quick 的 label", &q.label, MAX_SHORT)?;
+                        check_action(&at, &q.action)?;
+                        if q.style == Some(ButtonStyle::Main) {
+                            return Err(format!("{at} 的 quick 不能写 main"));
+                        }
+                    }
+                    self.parts(item.quick.len())?;
+                    if !item.quick.is_empty() && self.popped {
+                        return Err(format!(
+                            "{at}：弹出的内容里，列表不能写 quick，把按钮写进 children"
+                        ));
+                    }
                     count(&at, "个标签", item.tags.len(), MAX_TAGS)?;
                     for t in &item.tags {
                         label(&at, "标签", &t.text, MAX_SHORT)?;
@@ -967,16 +1110,33 @@ impl Walk {
                     self.popped(detail, &format!("{at}.detail"), level + 1)?;
                 }
             }
-            View::Calendar { month, week, .. } => {
+            View::Calendar {
+                month,
+                week,
+                from,
+                to,
+                ..
+            } => {
                 let days = self.each::<Day>(o, nested, at, "{ date: \"2026-12-27\", … }")?;
                 let days_of = match (&month, &week) {
-                    (Some(m), None) if m.len() == 7 && is_date(&format!("{m}-01")) => {
-                        Span::Month(m)
+                    (Some(m), None) if is_month(m) => {
+                        let (from, to) = (from.as_ref().unwrap_or(m), to.as_ref().unwrap_or(m));
+                        if !is_month(from) || !is_month(to) || from > m || m > to {
+                            return Err(format!(
+                                "{at} 的 from、to 要写成 \"2026-07\" 这样，month 在它们之间"
+                            ));
+                        }
+                        let months = month_no(to) - month_no(from) + 1;
+                        count(at, "个月", months, MAX_MONTHS)?;
+                        self.parts(42 * (months - 1))?;
+                        Span::Months(from, to)
                     }
-                    (None, Some(w)) if is_date(w) => Span::Week(week_of(w)),
+                    (None, Some(w)) if is_date(w) && from.is_none() && to.is_none() => {
+                        Span::Week(week_of(w))
+                    }
                     _ => {
                         return Err(format!(
-                            "{at} 要写 month（如 \"2026-12\"）或 week（如 \"2026-12-27\"）中的一样"
+                            "{at} 要写 month（如 \"2026-12\"）或 week（如 \"2026-12-27\"）中的一样，from、to 只能和 month 一起写"
                         ));
                     }
                 };
@@ -984,12 +1144,13 @@ impl Walk {
                 let mut dates = BTreeSet::new();
                 for (at, d, o) in &days {
                     let inside = match days_of {
-                        Span::Month(m) => d.date.starts_with(m.as_str()),
+                        Span::Months(from, to) => (d.date.get(..7))
+                            .is_some_and(|m| from.as_str() <= m && m <= to.as_str()),
                         Span::Week(w) => week_of(&d.date) == w,
                     };
                     if !is_date(&d.date) || !inside {
                         return Err(format!(
-                            "{at} 的 date 要写成 \"2026-12-01\" 这样，而且在这个月或这一周里"
+                            "{at} 的 date 要写成 \"2026-12-01\" 这样，而且在这个月（或 from 到 to 之间）、这一周里"
                         ));
                     }
                     if !dates.insert(&d.date) {
@@ -1030,6 +1191,37 @@ impl Walk {
                     self.parts(1)?;
                     self.popped(detail, &format!("{at}.detail"), level + 1)?;
                 }
+            }
+            View::Canvas {
+                name,
+                label: l,
+                data,
+            } => {
+                let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
+                if name.is_empty()
+                    || name.len() > 40
+                    || !name.chars().all(plain)
+                    || ["view", "act", "default"].contains(&name.as_str())
+                {
+                    return Err(format!(
+                        "{at} 的 name 要写 main.ts 里 export const 的名字，得到的是 {:?}",
+                        clip(&name, 40)
+                    ));
+                }
+                label(at, "label", &l, MAX_LABEL)?;
+                if self.popped {
+                    return Err(format!("{at}：画布不能放在弹出的内容里"));
+                }
+                if data.to_string().len() > MAX_CANVAS_DATA {
+                    return Err(format!(
+                        "{at} 的 data 超过 {} KB；只给要显示的",
+                        MAX_CANVAS_DATA / 1024
+                    ));
+                }
+                if !self.canvases.insert(name.clone()) {
+                    return Err(format!("{at} 的 name 和前面的重复：{name}"));
+                }
+                count(at, "块画布", self.canvases.len(), MAX_CANVASES)?;
             }
             View::Timer {
                 label: l,
@@ -1208,7 +1400,7 @@ impl View {
             | View::Grid { children }
             | View::Popup { children, .. }
             | View::Card { children, .. } => children.iter().for_each(|c| c.visit(f)),
-            View::Tabs { tabs } => {
+            View::Tabs { tabs, .. } => {
                 (tabs.iter().flat_map(|t| &t.children)).for_each(|c| c.visit(f));
             }
             View::List { items, .. } => {
@@ -1232,6 +1424,17 @@ impl View {
             View::Column { glance, .. } => glance.as_ref(),
             _ => None,
         }
+    }
+
+    /// 里面的画布：名字、是什么、交给它的内容。
+    pub fn canvases(&self) -> Vec<(&str, &str, &Value)> {
+        let mut out = vec![];
+        self.visit(&mut |v| {
+            if let View::Canvas { name, label, data } = v {
+                out.push((name.as_str(), label.as_str(), data));
+            }
+        });
+        out
     }
 
     /// 里面全部图片的路径，照应用写的。
@@ -1281,6 +1484,7 @@ impl View {
                     out.extend(i.subtitle.clone());
                     out.extend(i.value.iter().chain(&i.value_note).cloned());
                     out.extend(i.tags.iter().map(|t| t.text.clone()));
+                    out.extend(i.quick.iter().map(|q| q.label.clone()));
                 }
             }
             View::Column {
@@ -1289,7 +1493,7 @@ impl View {
                 out.push(format!("{} {}", g.label, g.value));
                 out.extend(g.todos.iter().map(|t| t.text.clone()));
             }
-            View::Tabs { tabs } => out.extend(tabs.iter().map(|t| t.label.clone())),
+            View::Tabs { tabs, .. } => out.extend(tabs.iter().map(|t| t.label.clone())),
             View::Stat {
                 label,
                 value,
@@ -1323,6 +1527,7 @@ impl View {
             }
             View::Timer { label, done, .. } => out.extend(label.iter().chain(done).cloned()),
             View::Button { label, .. }
+            | View::Canvas { label, .. }
             | View::Popup { label, .. }
             | View::Checkbox { label, .. } => out.push(label.clone()),
             View::Form { fields, submit, .. } => {
@@ -1331,7 +1536,7 @@ impl View {
                     out.extend(f.hint.clone());
                     out.extend(f.value.clone().filter(|_| f.kind != FieldKind::Toggle));
                     if options {
-                        out.extend(f.options.iter().flatten().cloned());
+                        out.extend(f.options.iter().flatten().map(|o| o.label().into()));
                     }
                 }
                 out.push(submit.clone());
@@ -1386,6 +1591,9 @@ impl View {
                     for i in items {
                         if let (Some(a), Some(t)) = (&i.action, &i.title) {
                             found(a, t, FoundKind::Button);
+                        }
+                        for q in &i.quick {
+                            found(&q.action, &q.label, FoundKind::Button);
                         }
                     }
                 }
@@ -1464,6 +1672,24 @@ mod tests {
     }
 
     #[test]
+    fn finds_quick_actions_and_labels_of_choices() {
+        let v = json!({"type": "column", "search": true, "children": [
+            {"type": "list", "empty": "", "items": [{"key": "1", "title": "交房租", "category": "家里",
+                "quick": [{"label": "明天再做", "action": {"name": "tomorrow", "data": 1}}]}]},
+            {"type": "tabs", "style": "pages", "start": "12 月", "tabs": [{"label": "12 月", "children": []}]},
+            {"type": "calendar", "month": "2026-12", "from": "2026-10", "to": "2027-01",
+                "days": [{"date": "2026-10-31"}, {"date": "2027-01-01"}]},
+            form(json!([{"name": "k", "label": "类别", "kind": "select", "value": "吃饭",
+                "options": [{"label": "吃饭", "icon": "food", "color": "orange"}, "其他"]}])),
+        ]});
+        let v = check(&v).unwrap();
+        let a = v.actions();
+        assert_eq!((a[0].label, &a[0].action.data), ("明天再做", &json!(1)));
+        assert!(v.text().contains("明天再做"));
+        assert!(!v.text_without_options().contains("其他"));
+    }
+
+    #[test]
     fn says_where_the_problem_is() {
         let column = |c: Value| json!({"type": "column", "children": c});
         for (v, want) in [
@@ -1494,6 +1720,41 @@ mod tests {
             (
                 json!({"type": "table", "columns": ["a"], "rows": [["1", "2"]]}),
                 "rows[0] 有 2 格",
+            ),
+            (
+                json!({"type": "column", "search": true, "children": [{"type": "column", "search": true, "children": []}]}),
+                "里面不能再写 search",
+            ),
+            (
+                json!({"type": "tabs", "start": "三月", "tabs": [{"label": "一月", "children": []}, {"label": "二月", "children": []}]}),
+                "start 要是其中一页的 label",
+            ),
+            (
+                json!({"type": "tabs", "tabs": [{"label": "一月", "children": []}]}),
+                "至少要有两页",
+            ),
+            (
+                json!({"type": "calendar", "month": "2026-12", "from": "2027-01", "days": []}),
+                "month 在它们之间",
+            ),
+            (
+                json!({"type": "calendar", "month": "2026-12", "from": "2020-01", "days": []}),
+                "最多 36",
+            ),
+            (
+                json!({"type": "calendar", "month": "2026-12", "from": "2026-11", "days": [{"date": "2026-10-31"}]}),
+                "在这个月（或 from 到 to",
+            ),
+            (
+                json!({"type": "list", "empty": "", "items": [{"key": "a", "title": "a", "quick": [
+                    {"label": "好", "style": "main", "action": {"name": "x"}}]}]}),
+                "quick 不能写 main",
+            ),
+            (
+                form(
+                    json!([{"name": "a", "label": "a", "kind": "select", "options": [{"name": "x"}]}]),
+                ),
+                "选项要写成文字",
             ),
             (form(json!([])), "没有字段"),
             (

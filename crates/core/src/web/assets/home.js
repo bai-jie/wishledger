@@ -3,6 +3,7 @@
 
 import { onPhone, run } from "/api.js";
 import { button, feel, h, fill, toast, turns, u } from "/dom.js";
+import { ease } from "/effects.js";
 import { icon, tile, hue } from "/icons.js";
 import { arrange as setPinned, isPinned, look, pin, sorted, watch } from "/look.js";
 import { carry as restyle, choice } from "/looks.js";
@@ -109,7 +110,7 @@ export async function show(root, { shared }) {
 
   const heading = (id, title, more) => h("div", { class: "heading" }, h("h2", { id }, title), more);
   const tools = () => (arranging
-    ? button("整理好了", () => { arranging = false; draw(true); }, { class: "quiet" })
+    ? button("整理好了", () => { arranging = false; draw(true); }, { class: "quiet", "data-done": "" })
     : h("div", { class: "tools" },
       button("整理", () => { arranging = true; draw(true); }, { class: "quiet" }),
       h("a", { class: "button quiet round", href: "#/look", "aria-label": "换外观" }, icon("look"))));
@@ -127,8 +128,10 @@ export async function show(root, { shared }) {
       }
     };
     const move = (by) => change(() => {
+      // 画好以后可能又动过别的，按现在的位置算
+      const here = look().pinned.indexOf(a.app);
       const pinned = look().pinned.filter((x) => x !== a.app);
-      pinned.splice(at + by, 0, a.app);
+      pinned.splice(Math.max(0, here + by), 0, a.app);
       return setPinned(pinned);
     });
     const arrow = (by, sign, name) => button(icon(sign), move(by), {
@@ -261,6 +264,7 @@ export async function show(root, { shared }) {
     for (const e of entries) if (!last.has(e.app_id) && !e.uninstalled) last.set(e.app_id, e);
     const next = { apps, problems, recent: entries, last, wishes: wishes.filter((w) => w.status === "question" && !w.uninstalled && !w.stuck),
       notice: apps.length === 0 ? await run("wish_notice") : null };
+    await turn.free();
     // 正在整理时不挪动
     if (turn.late() || !turn.must() && arranging) return;
     const now = JSON.stringify([next, [...last], shared.approvals.map((p) => p.digest)]);
@@ -270,15 +274,17 @@ export async function show(root, { shared }) {
     data = next;
     shared.apps = apps;
     const typing = document.activeElement === text && [text.selectionStart, text.selectionEnd];
-    if (apps.length === 0) {
-      fill(root, attention(), welcome());
-    } else {
-      fill(root, h("header", { class: "home-head" }, h("h1", {}, "应用"),
-        h("a", { class: "button round", href: "#/wish", "aria-label": "添加应用" }, icon("plus"))),
-      h("div", { class: "home-side" }, attention(), !look().sections.includes("recent") && recent()),
-      h("div", { class: "home-main" }, look().sections.map((name) => blocks[name]()), first));
-      find();
-    }
+    ease(root, () => {
+      if (apps.length === 0) {
+        fill(root, attention(), welcome());
+      } else {
+        fill(root, h("header", { class: "home-head" }, h("h1", {}, "应用"),
+          h("a", { class: "button round", href: "#/wish", "aria-label": "添加应用" }, icon("plus"))),
+        h("div", { class: "home-side" }, attention(), !look().sections.includes("recent") && recent()),
+        h("div", { class: "home-main" }, look().sections.map((name) => blocks[name]()), first));
+        find();
+      }
+    });
     if (typing) {
       text.focus({ preventScroll: true });
       text.setSelectionRange(...typing);

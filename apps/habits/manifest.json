@@ -2,11 +2,12 @@
   "id": "habits",
   "version": 1,
   "name": "习惯",
-  "description": "每天要坚持的事，做到了打个卡，看连续了多少天",
+  "description": "每天要坚持的事，做到了打个卡，没做完提醒你，看连续了多少天",
   "icon": "leaf",
   "color": "purple",
   "ui": { "actor": "main" },
   "permissions": {
-    "state": true
+    "state": true,
+    "remind": true
   }
 }

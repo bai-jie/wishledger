@@ -17,7 +17,7 @@ export const onPhone = () => location.hostname === "wishledger.invalid";
 export const onDesktop = () => globalThis.wishledgerDesktop === true;
 
 let port;
-/** 外壳自己说的：返回手势到哪里了。 */
+/** 外壳自己说的：返回手势到哪里了，或点了通知要打开哪一页。 */
 let hearing = () => {};
 export const hears = (f) => { hearing = f; };
 const asked = new Map();
@@ -30,7 +30,7 @@ const connected = new Promise((done) => {
     [port] = e.ports;
     port.onmessage = ({ data }) => {
       const answer = JSON.parse(data);
-      if (answer.back) return hearing(answer);
+      if (answer.back || answer.open) return hearing(answer);
       // 外壳说：别的 app 交来了文件
       if (answer.received) return void window.dispatchEvent(new CustomEvent("wishledger-received"));
       asked.get(answer.id)?.(answer);

@@ -13,6 +13,7 @@
   "triggers": [
     { "event": "timer", "every": "1h", "if_missed": "run_once", "actor": "main" }
   ],
+  "ui": { "actor": "main" },
   "permissions": {
     "net.get": [{ "setting": "url" }],
     "state": true,

@@ -6,9 +6,11 @@ import { colored } from "/effects.js";
 import { opened } from "/look.js";
 import { run } from "/api.js";
 import { action, button, empty, escape, feel, fill, h, message, turns, u } from "/dom.js";
+import { firstReminder, hearing } from "/phone.js";
 import { board } from "/widgets.js";
 import { skipped } from "/apps.js";
 import { cannotDraw, failedRun } from "/fix.js";
+import { flick, moving } from "/touch.js";
 import { appTitle, flags, notDone, tag } from "/words.js";
 
 /** 两次自动重画至少隔多久。 */
@@ -19,6 +21,10 @@ const DOUBLE = 350;
 const LABEL = 40;
 const SAYS = 100;
 const LATE = 5;
+/** 顺利做完的那一行停多久；手指、鼠标或键盘停在上面，或没在看这个网页时不收。 */
+const BRIEF = 8000;
+/** 做成了也没有要撤销的；别的能力撤销不了时都要说出来，新加的也是。 */
+const NOTHING_TO_UNDO = ["fs.list", "fs.read", "fs.read_raw", "fs.read_image", "time.now", "random.bytes", "net.get", "llm.ask", "state.get", "state.list"];
 /** 这几种错误是还没开始就拒绝了；其余的（断线、出错、找不到结果）不知道做没做。 */
 const REFUSED = ["not_ready", "invalid", "stale"];
 
@@ -63,9 +69,9 @@ function tooFast() {
   setTimeout(() => box.remove(), 4000);
 }
 
-/** 只看、不能操作的一份，启用前看。`info`：命令 `app_view` 的结果。 */
-export function still(info) {
-  const b = board({});
+/** 只看、不能操作的一份，启用前看。`info`：命令 `app_view` 的结果；`preview`：是不是待启用的那个版本。 */
+export function still(info, preview = true) {
+  const b = board({ code: () => run("app_canvas", { app: info.app, version: info.version, preview }) });
   b.draw(info);
   return b.root;
 }
@@ -120,6 +126,8 @@ export async function show(root, { id, reload }) {
   let timer;
   let stopped = false;
   let composing = false;
+  /** 做过操作，还没看它定没定提醒 */
+  let acted = false;
   /** 正显示着的那一份；`info` 可能更新，但还没画出来 */
   let drawn;
   /** 正显示着的是哪一次画的，取图片时要说明 */
@@ -127,13 +135,19 @@ export async function show(root, { id, reload }) {
   // 放在最后，贴着窗口底边：出现时不推动别的东西，接着点才不会点歪
   const result = h("div", { class: "ui-result", role: "status", tabindex: "-1" });
   const head = h("div", { class: "app-head-stick" });
+  const heard = h("div", {});
   const body = h("div", {});
   const foot = h("div", {});
   const queue = queueOf(id);
   const begin = turns();
-  const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing, stale: later, picture: (which) => run("app_picture", { app: id, drawing, ...which }) });
+  const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing, stale: later, code: () => run("app_canvas", { app: id, version: drawn.version }), picture: (which) => run("app_picture", { app: id, drawing, ...which }),
+    // 面板弹出时，下面的都点不了：没做成的要在面板里说
+    onsheet: (place) => {
+      if (place && result.querySelector(".brief")) say();
+      (place ?? root).append(result);
+    } });
   // 说结果时，弹出的和悬浮的往上让，不被它盖住
-  const lifting = new ResizeObserver(() => paint.root.style.setProperty("--told", `${result.offsetHeight}px`));
+  const lifting = new ResizeObserver(() => requestAnimationFrame(() => paint.root.style.setProperty("--told", `${result.offsetHeight}px`)));
   lifting.observe(result);
   const unguard = guardDoubleClicks(root, paint.placeOf);
 
@@ -151,6 +165,19 @@ export async function show(root, { id, reload }) {
       !info.enabled && h("p", { class: "risk" }, "它没有在启用，现在只能看，不能操作。"));
   }
 
+  /** 定了提醒却没打开通知，由系统说，不靠应用。 */
+  async function hear() {
+    const box = info.reminds && await hearing();
+    if (!stopped) fill(heard, box);
+  }
+
+  /** 用户刚做了什么、它因此定了提醒。操作后的那次刷新可能被更晚的取代，所以每次拿到新的都看。 */
+  function askOnce() {
+    if (!acted || !info.reminds) return;
+    acted = false;
+    firstReminder().catch((e) => e.code || console.error(e));
+  }
+
   function redraw(now) {
     const before = seen && drawn;
     seen = now;
@@ -158,6 +185,7 @@ export async function show(root, { id, reload }) {
     if (before?.enabled !== info.enabled || before?.name !== info.name) {
       top();
     }
+    if (!!before?.reminds !== !!info.reminds) hear().catch((e) => e.code || console.error(e));
     const y = window.scrollY;
     try {
       paint.draw(info);
@@ -179,6 +207,7 @@ export async function show(root, { id, reload }) {
     const turn = begin(own);
     try {
       const next = await run("app_view", { app: id });
+      await turn.free();
       if (stopped || turn.late()) return;
       info = next;
       const was = broken;
@@ -186,6 +215,7 @@ export async function show(root, { id, reload }) {
       if (!turn.must() && picking()) return later();
       draw(turn.must() || was);
       turn.drawn();
+      askOnce();
     } catch (e) {
       if (stopped || turn.late() || e.code === "offline" || e.code === "logged-out") return;
       cannot(message(e), e.code === "cannot_draw");
@@ -211,8 +241,31 @@ export async function show(root, { id, reload }) {
 
   const link = (run_id, text) => h("a", { href: `#/timeline?run=${run_id}` }, text);
   const it = (text) => h("span", {}, "它说：", line(text, SAYS));
-  const tell = (kind, ...content) => fill(result, h("div", { class: `ui-told ${kind}` }, content,
-    button("知道了", () => fill(result), { class: "link" })));
+  let gone;
+  /** 换成新的一条，不叠起来。 */
+  const say = (box) => {
+    clearTimeout(gone);
+    fill(result, box);
+  };
+  /** 停在那里，等用户说知道了。 */
+  const tell = (kind, ...content) => say(h("div", { class: `ui-told ${kind}` }, content,
+    button("知道了", () => say(), { class: "link" })));
+  /** 一行，过几秒自己收走，也能划掉。`run_id`：点开看哪一次。 */
+  function brief(run_id, text, undo) {
+    const box = h("div", { class: `ui-told brief${result.firstChild ? "" : " fresh"}` },
+      h("a", { href: `#/timeline?run=${run_id}`, title: "看做了什么" }, h("span", { "aria-hidden": "true" }, "✓ "), text), undo);
+    const close = () => box.isConnected && say();
+    flick(box, close);
+    say(box);
+    const wait = (ms) => {
+      gone = setTimeout(async () => {
+        if (document.hidden || box.matches(`${matchMedia("(hover: hover)").matches ? ":hover, " : ""}:active, :has(:focus-visible, [disabled])`)) return wait(1500);
+        if (moving()) await box.animate([{}, { opacity: 0 }], { duration: 180 }).finished.catch(() => {});
+        close();
+      }, ms);
+    };
+    wait(BRIEF);
+  }
   /** 没有正常做完时怎么说。 */
   const failure = (e) => (e.input_error
     ? [h("strong", {}, `${notDone(e)}：`), it(e.input_error)]
@@ -224,7 +277,8 @@ export async function show(root, { id, reload }) {
     const e = d.entry;
     const undo = action("撤销", async () => {
       const r = await run("undo_run", { run: e.run_id });
-      tell(r.done.length > 0 ? "" : "bad", h("strong", {}, r.done.length > 0 ? "已撤销。" : "没有撤销成。"), skipped(r));
+      if (r.done.length > 0 && r.skipped.length === 0) brief(r.run_id, "已撤销");
+      else tell(r.done.length > 0 ? "" : "bad", h("strong", {}, r.done.length > 0 ? "已撤销。" : "没有撤销成。"), skipped(r));
       await refresh(true);
     }, { class: "link" }, "正在撤销…");
     if (e.input_error || e.error) {
@@ -234,15 +288,20 @@ export async function show(root, { id, reload }) {
         link(e.run_id, e.did ? "看做了什么" : "看详情"), " ", failedRun(e));
     }
     feel("done");
-    tell("", h("strong", {}, "✓ 做好了"), " ", e.app_says && [it(e.app_says), " "],
-      e.flags.filter((f) => f !== "first_seen").map((f) => tag(flags[f])),
+    const odd = e.flags.filter((f) => f !== "first_seen");
+    const lasting = d.operations.filter((o) => o.status === "succeeded" && !o.undoable && !NOTHING_TO_UNDO.includes(o.capability));
+    if (odd.length === 0 && lasting.length === 0) {
+      return brief(e.run_id, e.app_says ? it(e.app_says) : ["做好了：", u(e.summary)], e.undoable > 0 && undo);
+    }
+    tell("", h("strong", {}, "✓ 做好了"), " ", e.app_says && [it(e.app_says), " "], odd.map((f) => tag(flags[f])),
+      lasting.length > 0 && h("span", {}, "不能撤销：", line(lasting[0].summary, SAYS), lasting.length > 1 && ` 等 ${lasting.length} 项`),
       e.undoable > 0 && undo, link(e.run_id, "看做了什么"));
   }
 
   /** 正在做哪个，后面还排着几个。 */
   function working() {
     const [first, ...more] = queue.doing.values();
-    fill(result, h("div", { class: "ui-told" }, h("p", {}, "正在处理“", line(first, LABEL), "”",
+    say(h("div", { class: "ui-told" }, h("p", {}, "正在处理“", line(first, LABEL), "”",
       more.length > 0 && `，后面还排着 ${more.length} 个`, "…如果停住了，看看",
       h("a", { href: "#/approvals" }, "有没有等你批准的请求"))));
   }
@@ -253,7 +312,10 @@ export async function show(root, { id, reload }) {
     async renew(back) {
       await refresh(true);
       // 按钮禁用时焦点会丢
-      if (!stopped) back?.();
+      if (stopped) return;
+      back?.();
+      acted = true;
+      askOnce();
     },
   };
 
@@ -291,7 +353,7 @@ export async function show(root, { id, reload }) {
   root.addEventListener("compositionend", () => { composing = false; });
   const visible = () => !document.hidden && later();
   document.addEventListener("visibilitychange", visible);
-  fill(root, head, body, foot, result);
+  fill(root, head, heard, body, foot, result);
   queue.page = page;
   if (info.enabled) opened(id);
   draw(true);
@@ -306,6 +368,7 @@ export async function show(root, { id, reload }) {
       unguard();
       lifting.disconnect();
       clearTimeout(timer);
+      clearTimeout(gone);
       document.removeEventListener("visibilitychange", visible);
     },
   };

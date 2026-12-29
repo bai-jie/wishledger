@@ -116,13 +116,13 @@ async function history() {
     const r = await run("delete_history", { before });
     fill(outcome, `删除了 ${r.records} 条记录。`);
   };
-  return h("section", {}, h("h2", {}, "历史和内容"),
+  return h("section", { class: "parts" }, h("h2", {}, "历史和内容"),
     h("h3", {}, "内容保留多久"), await keeping(),
     h("h3", {}, "导出"), h("p", {}, "存成一个文件，每行一条 JSON 记录。"),
     h("label", { class: "check" }, contents, "连同网页正文、命令输出等大块内容（文件会大很多）"),
     h("div", { class: "buttons" }, action("导出", save, {}, "正在读取…")), progress,
     h("h3", {}, "删除内容，留下记录"),
-    h("p", {}, "删掉参数、回复、日志、说过的话等，仍然知道什么时候、哪个应用做了哪种事、花了多少。只想删一次的，在“动态”或许愿里展开它。"),
+    h("p", {}, "删掉参数、回复、日志、说过的话等，仍然知道什么时候、哪个应用做了哪种事、花了多少。只想删一次的，在“动态”或许愿里点开它。"),
     await deleting(AGES),
     h("h3", {}, "连记录一起删除"), h("p", {}, "平时不需要：历史一直保留在本机。删了就查不到做过什么了。"),
     field("删除多久以前的", days),

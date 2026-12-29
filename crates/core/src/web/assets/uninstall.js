@@ -106,8 +106,8 @@ export function leaving(info, data, forget, redraw) {
   const file = exporting(info.app);
   return h("section", { class: "leaving", "aria-labelledby": "leaving" }, h("h2", { id: "leaving" }, "数据和卸载"),
     h("p", {}, data.items > 0 ? [`它保存了 ${amount(data)}。`, h("a", { href: dataPage(info.app) }, "看看有哪些")] : "它没有保存数据。"),
-    h("p", { class: "hint" }, "备份是给自己留的，带着设置和数据，以后能装回来。要给别人用，就", h("a", { href: sharePage(info.app) }, "分享"), "，那里不带这些。"),
-    h("div", { class: "buttons" }, file.button,
+    h("p", { class: "hint" }, "备份带着设置和数据，以后能装回来。给别人用就", h("a", { href: sharePage(info.app) }, "分享"), "，不带这些。"),
+    h("div", { class: "buttons as-rows" }, file.button,
       data.items > 0 && action("清除它保存的数据…", () => clear(info, forget, redraw), { class: "danger-outline" }, ""),
       action("卸载…", () => {
         fill(doing, "正在看会删掉什么…");

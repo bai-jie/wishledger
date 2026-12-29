@@ -31,7 +31,8 @@ use crate::{
 /// 17：应用包的 `contracts`，清单的 `provides` 只剩 `actor`，请求记的 `contract`、`provider`。
 /// 19：外观单独存，首页的固定、深浅、特效并进去。
 /// 20：`from_files` 多记应用文件是哪种（分享、备份）。
-pub const FORMAT_VERSION: u32 = 20;
+/// 21：例子的步骤里可以有 `canvas`。
+pub const FORMAT_VERSION: u32 = 21;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -232,6 +233,12 @@ CREATE TABLE IF NOT EXISTS timers(
   app TEXT NOT NULL, timer TEXT NOT NULL, last INTEGER NOT NULL,
   -- 系统时间往回改之前处理到哪里
   was INTEGER, PRIMARY KEY(app, timer));
+-- 应用定好的提醒，见 builtin/remind.rs。`daily` 是每天的几点；`request` 是定它的请求；
+-- `held`：到了时刻却因为停用（stopped）或不允许（refused）没有发，等恢复后一起说
+CREATE TABLE IF NOT EXISTS reminders(
+  app TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, daily TEXT, title TEXT NOT NULL, body TEXT NOT NULL,
+  request INTEGER NOT NULL, held TEXT, PRIMARY KEY(app, id));
+CREATE INDEX IF NOT EXISTS reminders_at ON reminders(at);
 -- 因新文件运行的应用在看哪些文件夹（实际位置），和已经见过的文件，见 watching.rs
 CREATE TABLE IF NOT EXISTS watches(
   id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, folder TEXT NOT NULL, dir INTEGER NOT NULL,

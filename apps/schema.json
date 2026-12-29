@@ -906,6 +906,82 @@
         ]
       }
     },
+    "remind.set": {
+      "description": "定好时刻，到时给你发通知，那时应用不用运行",
+      "actor": "remind/main",
+      "permission": "remind",
+      "scope": "开 / 关",
+      "undoable": true,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "编号，由应用起，如 `todo/12`；同一个编号再定一次就是改",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "at": {
+            "type": "string",
+            "description": "当地时间，如 `2026-01-15 08:30`，要到秒就写 `2026-01-15 08:30:15`；必须在现在以后",
+            "maxLength": 20
+          },
+          "daily": {
+            "type": "boolean",
+            "description": "以后每天这个时刻都提醒；`at` 是第一次，已经过了就从下一个这个时刻开始",
+            "default": false
+          },
+          "title": {
+            "type": "string",
+            "description": "标题",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "body": {
+            "type": "string",
+            "description": "正文",
+            "maxLength": 500,
+            "default": ""
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "title"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "remind.cancel": {
+      "description": "取消自己定好的提醒",
+      "actor": "remind/main",
+      "permission": "remind",
+      "scope": "开 / 关",
+      "undoable": true,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "定的时候用的编号；没有这个提醒也算成功",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
     "event.emit": {
       "description": "发出事件，启动订阅了它的应用",
       "actor": "event/main",
@@ -1937,6 +2013,75 @@
                   "name"
                 ]
               },
+              "canvas": {
+                "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                "type": "array",
+                "items": {
+                  "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "description": "界面里有几块画布时，写是哪一块的 `name`",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "tap": {
+                      "description": "点哪个图形",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "drag": {
+                      "description": "拖哪个图形",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "to": {
+                      "description": "拖到哪个图形的中间",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "key": {
+                      "description": "按一下哪个键",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "input": {
+                      "description": "在输入框里填好这些字，按回车",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "on": {
+                      "description": "按键、填字时，在哪个图形上",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "wait": {
+                      "description": "等多少毫秒",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
               "values": {
                 "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
                 "type": "object",
@@ -2677,6 +2822,75 @@
                             "required": [
                               "name"
                             ]
+                          },
+                          "canvas": {
+                            "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                            "type": "array",
+                            "items": {
+                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "tap": {
+                                  "description": "点哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "drag": {
+                                  "description": "拖哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "to": {
+                                  "description": "拖到哪个图形的中间",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "key": {
+                                  "description": "按一下哪个键",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "input": {
+                                  "description": "在输入框里填好这些字，按回车",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "on": {
+                                  "description": "按键、填字时，在哪个图形上",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "wait": {
+                                  "description": "等多少毫秒",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "additionalProperties": false
+                            }
                           },
                           "values": {
                             "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
@@ -3493,6 +3707,75 @@
                             "required": [
                               "name"
                             ]
+                          },
+                          "canvas": {
+                            "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                            "type": "array",
+                            "items": {
+                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "tap": {
+                                  "description": "点哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "drag": {
+                                  "description": "拖哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "to": {
+                                  "description": "拖到哪个图形的中间",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "key": {
+                                  "description": "按一下哪个键",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "input": {
+                                  "description": "在输入框里填好这些字，按回车",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "on": {
+                                  "description": "按键、填字时，在哪个图形上",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "wait": {
+                                  "description": "等多少毫秒",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "additionalProperties": false
+                            }
                           },
                           "values": {
                             "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
@@ -4494,6 +4777,35 @@
           "path"
         ],
         "description": "取界面里的一张图片，见 `ui/picture.rs`。应用拿不到它"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "app_canvas"
+          },
+          "app": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "`AppView` 给的版本；已经换了就报错"
+          },
+          "preview": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "version"
+        ],
+        "description": "应用的代码，画布在界面里跑它，见 `ui/canvas.rs`"
       },
       {
         "type": "object",
@@ -11408,6 +11720,75 @@
                               "name"
                             ]
                           },
+                          "canvas": {
+                            "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                            "type": "array",
+                            "items": {
+                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "tap": {
+                                  "description": "点哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "drag": {
+                                  "description": "拖哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "to": {
+                                  "description": "拖到哪个图形的中间",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "key": {
+                                  "description": "按一下哪个键",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "input": {
+                                  "description": "在输入框里填好这些字，按回车",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "on": {
+                                  "description": "按键、填字时，在哪个图形上",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "wait": {
+                                  "description": "等多少毫秒",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
                           "values": {
                             "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
                             "type": "object",
@@ -13310,6 +13691,10 @@
                 "description": "现在能不能操作",
                 "type": "boolean"
               },
+              "reminds": {
+                "description": "定好了还会响的提醒",
+                "type": "boolean"
+              },
               "view": {
                 "description": "一个部件。整个界面也是一个部件。",
                 "oneOf": [
@@ -13398,6 +13783,10 @@
                           "label",
                           "value"
                         ]
+                      },
+                      "search": {
+                        "description": "能搜索里面全部 `list` 的条目，条目写了 `category` 的还能按类别筛；在网页里筛，不运行应用。\n只包住要搜的那几个列表，条目少时不显示",
+                        "type": "boolean"
                       },
                       "children": {
                         "type": "array",
@@ -13603,6 +13992,29 @@
                             "children"
                           ]
                         }
+                      },
+                      "style": {
+                        "anyOf": [
+                          {
+                            "oneOf": [
+                              {
+                                "description": "前后翻的，如一个月一页，从早到晚写；不写就是并列的几块",
+                                "type": "string",
+                                "const": "pages"
+                              }
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "start": {
+                        "description": "一开始看哪一页，写它的 `label`；不写就是第一页",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       }
                     },
                     "additionalProperties": false,
@@ -14036,6 +14448,13 @@
                                 null
                               ]
                             },
+                            "category": {
+                              "description": "类别的名字，最多 12 个字。外面的 column 写了 `search`，就能按它筛",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
                             "title": {
                               "type": [
                                 "string",
@@ -14135,7 +14554,7 @@
                               ]
                             },
                             "children": {
-                              "description": "直接放在这一行里的，如勾选框；和 `title` 至少写一样",
+                              "description": "直接放在这一行里的，如勾选框；和 `title` 至少写一样。\n要做的事：写 `title`、`tags` 等，这里放一个 `\"style\": \"task\"` 的勾选框，它就在最前面",
                               "type": "array",
                               "items": {
                                 "$ref": "#/$defs/View"
@@ -14166,6 +14585,154 @@
                               "type": "array",
                               "items": {
                                 "$ref": "#/$defs/View"
+                              }
+                            },
+                            "quick": {
+                              "description": "对这一条常做的操作，最多 3 个：手机上往左滑这一行就露出来，也总在弹出的内容里，`detail` 里不要重复写",
+                              "type": "array",
+                              "items": {
+                                "description": "对列表里一条常做的操作，如“明天再做”。",
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "description": "最多 12 个字",
+                                    "type": "string"
+                                  },
+                                  "action": {
+                                    "description": "点了之后交给 `act` 的内容。",
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "description": "操作名，由你自己起，如 \"add\"",
+                                        "type": "string"
+                                      },
+                                      "data": {
+                                        "description": "带给 `act` 的数据，如这一条的编号"
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "name"
+                                    ]
+                                  },
+                                  "icon": {
+                                    "description": "图标，选最像应用用途的",
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "enum": [
+                                      "wallet",
+                                      "coins",
+                                      "chart",
+                                      "calculator",
+                                      "cart",
+                                      "tag",
+                                      "receipt",
+                                      "checklist",
+                                      "note",
+                                      "book",
+                                      "calendar",
+                                      "clock",
+                                      "hourglass",
+                                      "bell",
+                                      "repeat",
+                                      "file",
+                                      "folder",
+                                      "download",
+                                      "box",
+                                      "image",
+                                      "camera",
+                                      "music",
+                                      "video",
+                                      "mic",
+                                      "globe",
+                                      "news",
+                                      "mail",
+                                      "chat",
+                                      "link",
+                                      "search",
+                                      "translate",
+                                      "code",
+                                      "terminal",
+                                      "home",
+                                      "car",
+                                      "plane",
+                                      "pin",
+                                      "sun",
+                                      "rain",
+                                      "drop",
+                                      "leaf",
+                                      "paw",
+                                      "food",
+                                      "cup",
+                                      "heart",
+                                      "pill",
+                                      "sport",
+                                      "moon",
+                                      "scale",
+                                      "person",
+                                      "people",
+                                      "gift",
+                                      "star",
+                                      "game",
+                                      "bulb",
+                                      "wrench",
+                                      "briefcase",
+                                      "school",
+                                      "baby",
+                                      "bottle",
+                                      "meal",
+                                      "bath",
+                                      "bed",
+                                      "syringe",
+                                      "tooth",
+                                      "run",
+                                      "bike",
+                                      "bus",
+                                      "plant",
+                                      "smile",
+                                      "clothes",
+                                      "backpack",
+                                      "blocks",
+                                      "circles",
+                                      "diamond",
+                                      "hexagon",
+                                      "waves",
+                                      "petals",
+                                      null
+                                    ]
+                                  },
+                                  "style": {
+                                    "description": "不能写 main",
+                                    "anyOf": [
+                                      {
+                                        "oneOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "primary",
+                                              "danger"
+                                            ]
+                                          },
+                                          {
+                                            "description": "整个应用最常做的事，如“记一笔”；最多一个，总是够得着",
+                                            "type": "string",
+                                            "const": "main"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                  "label",
+                                  "action"
+                                ]
                               }
                             }
                           },
@@ -14603,7 +15170,134 @@
                                 "null"
                               ],
                               "items": {
-                                "type": "string"
+                                "description": "一个选项：只有字就直接写文字；分类配上图标和颜色，更好认。",
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "label": {
+                                        "description": "显示的字，选了它 `values` 里就是这个",
+                                        "type": "string"
+                                      },
+                                      "icon": {
+                                        "description": "图标，选最像应用用途的",
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ],
+                                        "enum": [
+                                          "wallet",
+                                          "coins",
+                                          "chart",
+                                          "calculator",
+                                          "cart",
+                                          "tag",
+                                          "receipt",
+                                          "checklist",
+                                          "note",
+                                          "book",
+                                          "calendar",
+                                          "clock",
+                                          "hourglass",
+                                          "bell",
+                                          "repeat",
+                                          "file",
+                                          "folder",
+                                          "download",
+                                          "box",
+                                          "image",
+                                          "camera",
+                                          "music",
+                                          "video",
+                                          "mic",
+                                          "globe",
+                                          "news",
+                                          "mail",
+                                          "chat",
+                                          "link",
+                                          "search",
+                                          "translate",
+                                          "code",
+                                          "terminal",
+                                          "home",
+                                          "car",
+                                          "plane",
+                                          "pin",
+                                          "sun",
+                                          "rain",
+                                          "drop",
+                                          "leaf",
+                                          "paw",
+                                          "food",
+                                          "cup",
+                                          "heart",
+                                          "pill",
+                                          "sport",
+                                          "moon",
+                                          "scale",
+                                          "person",
+                                          "people",
+                                          "gift",
+                                          "star",
+                                          "game",
+                                          "bulb",
+                                          "wrench",
+                                          "briefcase",
+                                          "school",
+                                          "baby",
+                                          "bottle",
+                                          "meal",
+                                          "bath",
+                                          "bed",
+                                          "syringe",
+                                          "tooth",
+                                          "run",
+                                          "bike",
+                                          "bus",
+                                          "plant",
+                                          "smile",
+                                          "clothes",
+                                          "backpack",
+                                          "blocks",
+                                          "circles",
+                                          "diamond",
+                                          "hexagon",
+                                          "waves",
+                                          "petals",
+                                          null
+                                        ]
+                                      },
+                                      "color": {
+                                        "description": "图标的颜色",
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ],
+                                        "enum": [
+                                          "red",
+                                          "orange",
+                                          "amber",
+                                          "green",
+                                          "teal",
+                                          "blue",
+                                          "indigo",
+                                          "purple",
+                                          "pink",
+                                          "brown",
+                                          "gray",
+                                          null
+                                        ]
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "label"
+                                    ]
+                                  }
+                                ]
                               }
                             },
                             "min": {
@@ -14809,6 +15503,20 @@
                           "null"
                         ]
                       },
+                      "from": {
+                        "description": "最早能翻到哪个月，如 \"2026-07\"；和 `month` 一起写，翻的时候不运行应用",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "to": {
+                        "description": "最晚能翻到哪个月；不写就是 `month`",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "days": {
                         "description": "只写有内容的那些天",
                         "type": "array",
@@ -14817,7 +15525,7 @@
                           "type": "object",
                           "properties": {
                             "date": {
-                              "description": "\"2026-12-27\"，在 `month` 里",
+                              "description": "\"2026-12-27\"，在 `month` 里；写了 `from`、`to` 的，在它们之间",
                               "type": "string"
                             },
                             "level": {
@@ -14992,6 +15700,34 @@
                       "date",
                       "entries",
                       "empty"
+                    ]
+                  },
+                  {
+                    "description": "应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "canvas"
+                      },
+                      "name": {
+                        "description": "用哪块画布：`main.ts` 里 `export const 名字: Canvas` 的名字",
+                        "type": "string"
+                      },
+                      "label": {
+                        "description": "是什么，如 \"看板\"；看不见屏幕的人靠它，时间线里也写它",
+                        "type": "string"
+                      },
+                      "data": {
+                        "description": "交给它显示的内容",
+                        "default": null
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "name",
+                      "label"
                     ]
                   },
                   {
@@ -15175,6 +15911,22 @@
                 ]
               }
             ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "app_canvas"
+          },
+          "data": {
+            "type": "string"
           }
         },
         "required": [
@@ -19289,6 +20041,75 @@
                                       "name"
                                     ]
                                   },
+                                  "canvas": {
+                                    "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                                    "type": "array",
+                                    "items": {
+                                      "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "tap": {
+                                          "description": "点哪个图形",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "drag": {
+                                          "description": "拖哪个图形",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "to": {
+                                          "description": "拖到哪个图形的中间",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "key": {
+                                          "description": "按一下哪个键",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "input": {
+                                          "description": "在输入框里填好这些字，按回车",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "on": {
+                                          "description": "按键、填字时，在哪个图形上",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "wait": {
+                                          "description": "等多少毫秒",
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ],
+                                          "format": "uint32",
+                                          "minimum": 0
+                                        }
+                                      },
+                                      "additionalProperties": false
+                                    }
+                                  },
                                   "values": {
                                     "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
                                     "type": "object",
@@ -19591,6 +20412,75 @@
                                     "required": [
                                       "name"
                                     ]
+                                  },
+                                  "canvas": {
+                                    "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                                    "type": "array",
+                                    "items": {
+                                      "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "tap": {
+                                          "description": "点哪个图形",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "drag": {
+                                          "description": "拖哪个图形",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "to": {
+                                          "description": "拖到哪个图形的中间",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "key": {
+                                          "description": "按一下哪个键",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "input": {
+                                          "description": "在输入框里填好这些字，按回车",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "on": {
+                                          "description": "按键、填字时，在哪个图形上",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "wait": {
+                                          "description": "等多少毫秒",
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ],
+                                          "format": "uint32",
+                                          "minimum": 0
+                                        }
+                                      },
+                                      "additionalProperties": false
+                                    }
                                   },
                                   "values": {
                                     "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
@@ -20405,6 +21295,75 @@
                                         "name"
                                       ]
                                     },
+                                    "canvas": {
+                                      "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                                      "type": "array",
+                                      "items": {
+                                        "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                                        "type": "object",
+                                        "properties": {
+                                          "name": {
+                                            "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "tap": {
+                                            "description": "点哪个图形",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "drag": {
+                                            "description": "拖哪个图形",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "to": {
+                                            "description": "拖到哪个图形的中间",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "key": {
+                                            "description": "按一下哪个键",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "input": {
+                                            "description": "在输入框里填好这些字，按回车",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "on": {
+                                            "description": "按键、填字时，在哪个图形上",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "wait": {
+                                            "description": "等多少毫秒",
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint32",
+                                            "minimum": 0
+                                          }
+                                        },
+                                        "additionalProperties": false
+                                      }
+                                    },
                                     "values": {
                                       "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
                                       "type": "object",
@@ -20707,6 +21666,75 @@
                                       "required": [
                                         "name"
                                       ]
+                                    },
+                                    "canvas": {
+                                      "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                                      "type": "array",
+                                      "items": {
+                                        "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                                        "type": "object",
+                                        "properties": {
+                                          "name": {
+                                            "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "tap": {
+                                            "description": "点哪个图形",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "drag": {
+                                            "description": "拖哪个图形",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "to": {
+                                            "description": "拖到哪个图形的中间",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "key": {
+                                            "description": "按一下哪个键",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "input": {
+                                            "description": "在输入框里填好这些字，按回车",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "on": {
+                                            "description": "按键、填字时，在哪个图形上",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "wait": {
+                                            "description": "等多少毫秒",
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint32",
+                                            "minimum": 0
+                                          }
+                                        },
+                                        "additionalProperties": false
+                                      }
                                     },
                                     "values": {
                                       "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
@@ -23322,6 +24350,75 @@
                               "name"
                             ]
                           },
+                          "canvas": {
+                            "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                            "type": "array",
+                            "items": {
+                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "tap": {
+                                  "description": "点哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "drag": {
+                                  "description": "拖哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "to": {
+                                  "description": "拖到哪个图形的中间",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "key": {
+                                  "description": "按一下哪个键",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "input": {
+                                  "description": "在输入框里填好这些字，按回车",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "on": {
+                                  "description": "按键、填字时，在哪个图形上",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "wait": {
+                                  "description": "等多少毫秒",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
                           "values": {
                             "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
                             "type": "object",
@@ -24328,6 +25425,44 @@
                   ],
                   "format": "int64"
                 },
+                "reminders": {
+                  "description": "它定好的提醒",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "count": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    },
+                    "next": {
+                      "description": "最近的一个是什么时候（毫秒时间戳）",
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "title": {
+                      "description": "最近的一个的标题，应用写的",
+                      "type": "string"
+                    },
+                    "silent": {
+                      "description": "停用了，或不允许它提醒：先留着，到时刻不响",
+                      "type": "boolean"
+                    },
+                    "dropped_by_pending": {
+                      "description": "待启用的版本不再要这项权限：启用后都取消",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "count",
+                    "next",
+                    "title",
+                    "silent",
+                    "dropped_by_pending"
+                  ]
+                },
                 "watch_problem": {
                   "description": "要看有没有新文件，但看不了文件夹的原因",
                   "type": [
@@ -24875,6 +26010,44 @@
                   "null"
                 ],
                 "format": "int64"
+              },
+              "reminders": {
+                "description": "它定好的提醒",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "next": {
+                    "description": "最近的一个是什么时候（毫秒时间戳）",
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "title": {
+                    "description": "最近的一个的标题，应用写的",
+                    "type": "string"
+                  },
+                  "silent": {
+                    "description": "停用了，或不允许它提醒：先留着，到时刻不响",
+                    "type": "boolean"
+                  },
+                  "dropped_by_pending": {
+                    "description": "待启用的版本不再要这项权限：启用后都取消",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "count",
+                  "next",
+                  "title",
+                  "silent",
+                  "dropped_by_pending"
+                ]
               },
               "watch_problem": {
                 "description": "要看有没有新文件，但看不了文件夹的原因",
@@ -25434,6 +26607,44 @@
                       "null"
                     ],
                     "format": "int64"
+                  },
+                  "reminders": {
+                    "description": "它定好的提醒",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      },
+                      "next": {
+                        "description": "最近的一个是什么时候（毫秒时间戳）",
+                        "type": "integer",
+                        "format": "int64"
+                      },
+                      "title": {
+                        "description": "最近的一个的标题，应用写的",
+                        "type": "string"
+                      },
+                      "silent": {
+                        "description": "停用了，或不允许它提醒：先留着，到时刻不响",
+                        "type": "boolean"
+                      },
+                      "dropped_by_pending": {
+                        "description": "待启用的版本不再要这项权限：启用后都取消",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "count",
+                      "next",
+                      "title",
+                      "silent",
+                      "dropped_by_pending"
+                    ]
                   },
                   "watch_problem": {
                     "description": "要看有没有新文件，但看不了文件夹的原因",
@@ -31244,6 +32455,10 @@
                 ],
                 "description": "首页的应用卡片上显示的一条；只能写在最外面的 column 上"
               },
+              "search": {
+                "type": "boolean",
+                "description": "能搜索里面全部 `list` 的条目，条目写了 `category` 的还能按类别筛；在网页里筛，不运行应用。\n只包住要搜的那几个列表，条目少时不显示"
+              },
               "children": {
                 "type": "array",
                 "items": {
@@ -31447,6 +32662,29 @@
                     "children"
                   ]
                 }
+              },
+              "style": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "const": "pages",
+                        "description": "前后翻的，如一个月一页，从早到晚写；不写就是并列的几块"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "start": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "一开始看哪一页，写它的 `label`；不写就是第一页"
               }
             },
             "required": [
@@ -31881,6 +33119,13 @@
                         null
                       ]
                     },
+                    "category": {
+                      "description": "类别的名字，最多 12 个字。外面的 column 写了 `search`，就能按它筛",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "title": {
                       "type": [
                         "string",
@@ -31980,7 +33225,7 @@
                       ]
                     },
                     "children": {
-                      "description": "直接放在这一行里的，如勾选框；和 `title` 至少写一样",
+                      "description": "直接放在这一行里的，如勾选框；和 `title` 至少写一样。\n要做的事：写 `title`、`tags` 等，这里放一个 `\"style\": \"task\"` 的勾选框，它就在最前面",
                       "type": "array",
                       "items": {
                         "$ref": "#/$defs/View"
@@ -32011,6 +33256,154 @@
                       "type": "array",
                       "items": {
                         "$ref": "#/$defs/View"
+                      }
+                    },
+                    "quick": {
+                      "description": "对这一条常做的操作，最多 3 个：手机上往左滑这一行就露出来，也总在弹出的内容里，`detail` 里不要重复写",
+                      "type": "array",
+                      "items": {
+                        "description": "对列表里一条常做的操作，如“明天再做”。",
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "description": "最多 12 个字",
+                            "type": "string"
+                          },
+                          "action": {
+                            "description": "点了之后交给 `act` 的内容。",
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "description": "操作名，由你自己起，如 \"add\"",
+                                "type": "string"
+                              },
+                              "data": {
+                                "description": "带给 `act` 的数据，如这一条的编号"
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "name"
+                            ]
+                          },
+                          "icon": {
+                            "description": "图标，选最像应用用途的",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "wallet",
+                              "coins",
+                              "chart",
+                              "calculator",
+                              "cart",
+                              "tag",
+                              "receipt",
+                              "checklist",
+                              "note",
+                              "book",
+                              "calendar",
+                              "clock",
+                              "hourglass",
+                              "bell",
+                              "repeat",
+                              "file",
+                              "folder",
+                              "download",
+                              "box",
+                              "image",
+                              "camera",
+                              "music",
+                              "video",
+                              "mic",
+                              "globe",
+                              "news",
+                              "mail",
+                              "chat",
+                              "link",
+                              "search",
+                              "translate",
+                              "code",
+                              "terminal",
+                              "home",
+                              "car",
+                              "plane",
+                              "pin",
+                              "sun",
+                              "rain",
+                              "drop",
+                              "leaf",
+                              "paw",
+                              "food",
+                              "cup",
+                              "heart",
+                              "pill",
+                              "sport",
+                              "moon",
+                              "scale",
+                              "person",
+                              "people",
+                              "gift",
+                              "star",
+                              "game",
+                              "bulb",
+                              "wrench",
+                              "briefcase",
+                              "school",
+                              "baby",
+                              "bottle",
+                              "meal",
+                              "bath",
+                              "bed",
+                              "syringe",
+                              "tooth",
+                              "run",
+                              "bike",
+                              "bus",
+                              "plant",
+                              "smile",
+                              "clothes",
+                              "backpack",
+                              "blocks",
+                              "circles",
+                              "diamond",
+                              "hexagon",
+                              "waves",
+                              "petals",
+                              null
+                            ]
+                          },
+                          "style": {
+                            "description": "不能写 main",
+                            "anyOf": [
+                              {
+                                "oneOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "primary",
+                                      "danger"
+                                    ]
+                                  },
+                                  {
+                                    "description": "整个应用最常做的事，如“记一笔”；最多一个，总是够得着",
+                                    "type": "string",
+                                    "const": "main"
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "label",
+                          "action"
+                        ]
                       }
                     }
                   },
@@ -32448,7 +33841,134 @@
                         "null"
                       ],
                       "items": {
-                        "type": "string"
+                        "description": "一个选项：只有字就直接写文字；分类配上图标和颜色，更好认。",
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "description": "显示的字，选了它 `values` 里就是这个",
+                                "type": "string"
+                              },
+                              "icon": {
+                                "description": "图标，选最像应用用途的",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "enum": [
+                                  "wallet",
+                                  "coins",
+                                  "chart",
+                                  "calculator",
+                                  "cart",
+                                  "tag",
+                                  "receipt",
+                                  "checklist",
+                                  "note",
+                                  "book",
+                                  "calendar",
+                                  "clock",
+                                  "hourglass",
+                                  "bell",
+                                  "repeat",
+                                  "file",
+                                  "folder",
+                                  "download",
+                                  "box",
+                                  "image",
+                                  "camera",
+                                  "music",
+                                  "video",
+                                  "mic",
+                                  "globe",
+                                  "news",
+                                  "mail",
+                                  "chat",
+                                  "link",
+                                  "search",
+                                  "translate",
+                                  "code",
+                                  "terminal",
+                                  "home",
+                                  "car",
+                                  "plane",
+                                  "pin",
+                                  "sun",
+                                  "rain",
+                                  "drop",
+                                  "leaf",
+                                  "paw",
+                                  "food",
+                                  "cup",
+                                  "heart",
+                                  "pill",
+                                  "sport",
+                                  "moon",
+                                  "scale",
+                                  "person",
+                                  "people",
+                                  "gift",
+                                  "star",
+                                  "game",
+                                  "bulb",
+                                  "wrench",
+                                  "briefcase",
+                                  "school",
+                                  "baby",
+                                  "bottle",
+                                  "meal",
+                                  "bath",
+                                  "bed",
+                                  "syringe",
+                                  "tooth",
+                                  "run",
+                                  "bike",
+                                  "bus",
+                                  "plant",
+                                  "smile",
+                                  "clothes",
+                                  "backpack",
+                                  "blocks",
+                                  "circles",
+                                  "diamond",
+                                  "hexagon",
+                                  "waves",
+                                  "petals",
+                                  null
+                                ]
+                              },
+                              "color": {
+                                "description": "图标的颜色",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "enum": [
+                                  "red",
+                                  "orange",
+                                  "amber",
+                                  "green",
+                                  "teal",
+                                  "blue",
+                                  "indigo",
+                                  "purple",
+                                  "pink",
+                                  "brown",
+                                  "gray",
+                                  null
+                                ]
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "label"
+                            ]
+                          }
+                        ]
                       }
                     },
                     "min": {
@@ -32653,6 +34173,20 @@
                 ],
                 "description": "那一周里的任意一天，如 \"2026-12-27\""
               },
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "最早能翻到哪个月，如 \"2026-07\"；和 `month` 一起写，翻的时候不运行应用"
+              },
+              "to": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "最晚能翻到哪个月；不写就是 `month`"
+              },
               "days": {
                 "type": "array",
                 "items": {
@@ -32660,7 +34194,7 @@
                   "type": "object",
                   "properties": {
                     "date": {
-                      "description": "\"2026-12-27\"，在 `month` 里",
+                      "description": "\"2026-12-27\"，在 `month` 里；写了 `from`、`to` 的，在它们之间",
                       "type": "string"
                     },
                     "level": {
@@ -32837,6 +34371,34 @@
               "empty"
             ],
             "description": "一天的时间轴，从早到晚按时刻排；是今天就标出现在"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "canvas"
+              },
+              "name": {
+                "type": "string",
+                "description": "用哪块画布：`main.ts` 里 `export const 名字: Canvas` 的名字"
+              },
+              "label": {
+                "type": "string",
+                "description": "是什么，如 \"看板\"；看不见屏幕的人靠它，时间线里也写它"
+              },
+              "data": {
+                "description": "交给它显示的内容",
+                "default": null
+              }
+            },
+            "required": [
+              "type",
+              "name",
+              "label"
+            ],
+            "description": "应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏"
           },
           {
             "type": "object",

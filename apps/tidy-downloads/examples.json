@@ -87,5 +87,14 @@
         "reply": { "ok": { "delivered": true } }
       }
     ]
+  },
+  {
+    "name": "在界面里点“现在整理”，结果列在下面",
+    "now": "2026-01-15T20:00:00+08:00",
+    "steps": [
+      {"shows": ["还没有整理过"]},
+      {"act": {"name": "run"}, "requests": [{"capability": "fs.list", "args": {"dir": "~/Downloads"}, "reply": {"ok": {"skipped": 0, "hidden": 0, "entries": [{"name": "a.jpg", "type": "file", "size": 1, "modified_ms": 1000}]}}}, {"capability": "fs.move", "args": {"from": "~/Downloads/a.jpg", "to": "~/Downloads/图片/a.jpg"}, "reply": {"ok": {"to": "/home/x/Downloads/图片/a.jpg", "created_dirs": []}}}, {"capability": "notify", "args": {"title": "整理下载文件夹", "body": "移动了 1 个文件"}, "reply": {"ok": {"delivered": true}}}], "shows": ["移动了 1 个文件", "最近几次", "今天 20:00"], "hides": ["还没有整理过"]},
+      {"act": {"name": "run"}, "requests": [{"capability": "fs.list", "args": {"dir": "~/Downloads"}, "reply": {"ok": {"skipped": 0, "hidden": 0, "entries": []}}}], "shows": ["没有要整理的文件", "移动了 1 个文件"]}
+    ]
   }
 ]

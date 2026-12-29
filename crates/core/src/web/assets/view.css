@@ -25,7 +25,7 @@
 .page-open .app-ui-note { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .app-ui-body, .app-ui-over { grid-column: 1; grid-row: 2; min-width: 0; }
 .app-ui-body { padding: 14px 18px 22px; overflow-wrap: anywhere; }
-.app-ui.floats .app-ui-body { padding-bottom: 92px; }
+.app-ui.floats .app-ui-body { padding-bottom: calc(92px + var(--told, 0px)); }
 .app-ui-over { display: grid; pointer-events: none; }
 .app-ui-over > * { grid-area: 1 / 1; }
 /* 只给读屏的字 */
@@ -100,10 +100,25 @@ button.ui-fold { all: unset; box-sizing: border-box; display: flex; align-items:
 /* 分页 */
 .ui-tabs { display: grid; gap: var(--gap); }
 .ui-pills { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; padding: 3px; margin: -3px; }
-.app-ui .ui-pills button, .ui-chips span {
+.app-ui .ui-pills button, .ui-chips label > span {
   border: 0; background: none; color: var(--muted); font-size: calc(var(--text) * .9); font-weight: 500; line-height: 1.45; min-height: 34px; padding: 7px 14px; border-radius: 99px; white-space: nowrap; transition: background .18s, color .18s;
 }
 .app-ui .ui-pills button[aria-selected="true"] { background: var(--fill-2); color: var(--ink); font-weight: 600; }
+/* 前后翻：月份、日期 */
+.ui-turn { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; }
+.ui-turn > strong:only-child { flex: 1; }
+.ui-turn button[aria-disabled="true"] { opacity: .35; cursor: default; }
+/* 搜索和只看一类 */
+.ui-find { display: grid; gap: 8px; min-width: 0; }
+.ui-find > label { display: flex; align-items: center; gap: 9px; padding: 0 5px 0 14px; border-radius: 99px; background: var(--fill); color: var(--muted); }
+.ui-find > label:focus-within { box-shadow: 0 0 0 2px var(--hue); }
+.ui-find > label > .icon { width: 1.1em; height: 1.1em; flex: none; }
+.app-ui .ui-find > label input { flex: 1; min-width: 0; background: none; padding: 0; min-height: 42px; appearance: none; }
+.app-ui .ui-find input:focus-visible { outline: none; }
+.app-ui .ui-find input::-webkit-search-cancel-button { appearance: none; }
+.app-ui .ui-find .ui-pills button { display: flex; align-items: center; gap: 6px; flex: none; }
+.app-ui .ui-find .ui-pills button[aria-pressed="true"] { background: var(--fill-2); color: var(--ink); font-weight: 600; }
+.ui-found { font-size: var(--small); color: var(--muted); padding: 0 4px; } .ui-found:empty { display: none; }
 
 /* 列表 */
 .ui-group { display: grid; gap: 8px; }
@@ -115,6 +130,16 @@ button.ui-fold { all: unset; box-sizing: border-box; display: flex; align-items:
 .ui-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: calc(var(--row) - 4px); padding: 6px 0; }
 .ui-line.titled { flex-wrap: nowrap; padding: 0; }
 .ui-line > :first-child:not(.ui-press) { flex: 1 1 0; min-width: min(100%, 8em); }
+/* 往左滑，右边的按钮跟着出来；平时在框外面 */
+.ui-item.slides { overflow-x: clip; margin-right: -14px; padding-right: 14px; touch-action: pan-y; }
+.slides > .ui-line { position: relative; transition: transform .22s cubic-bezier(.2, .8, .2, 1); }
+.ui-swipe { position: absolute; left: calc(100% + 14px); top: 0; bottom: 0; display: flex; width: max-content; }
+.app-ui .ui-swipe button { all: unset; box-sizing: border-box; min-width: 68px; max-width: 7.5em; text-wrap: balance; padding: 4px 12px; display: grid; place-content: center; justify-items: center; gap: 2px; text-align: center; font-size: var(--small); font-weight: 550; line-height: 1.25; background: var(--fill-2); color: var(--ink); cursor: pointer; }
+.app-ui .ui-swipe button + button { border-left: .5px solid var(--hair); }
+.app-ui .ui-swipe button.danger { background: var(--bad-soft); color: var(--bad); }
+.ui-swipe .icon { width: 1.35em; height: 1.35em; }
+.ui-line.task:has(> .ui-check input:checked) .t { color: var(--muted); text-decoration: line-through; }
+.ui-line.titled.task > .ui-check { flex: none; min-width: 0; }
 .ui-hit, button.ui-hit { all: unset; box-sizing: border-box; flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: var(--row); padding: 7px 0; }
 button.ui-hit { cursor: pointer; }
 /* 整行的灰底会露出方角 */
@@ -182,6 +207,27 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .app-ui .ui-form.quick input { background: none; padding: 0; min-height: 40px; }
 .app-ui .ui-form.quick input:focus-visible { outline: none; }
 .ui-form.quick:focus-within { box-shadow: 0 0 0 2px var(--hue); }
+/* 下面附带日期、类别 */
+.ui-form.quick.with { flex-wrap: wrap; gap: 8px 7px; padding: 6px 6px 8px 8px; border-radius: var(--round); }
+.ui-form.with > .ui-field:first-child { flex: 1 1 0; padding-left: 9px; }
+.ui-form.with > .ui-press { order: 1; }
+.ui-form.with > :is(.ui-pick, .ui-field:not(:first-child)) { order: 2; flex: 0 1 auto; }
+.ui-form.with > :is(.ui-pick, .ui-field:not(:first-child, fieldset)) { border-radius: 99px; background: var(--fill-2); font-size: var(--small); }
+.ui-form.with::after { content: ""; order: 1; width: 100%; height: 0; margin-top: -8px; }
+.ui-form.with > label.ui-field:not(:first-child) { flex: 1 1 8em; padding: 0 12px; }
+.app-ui .ui-form.quick.with > label.ui-field:not(:first-child) :is(input, select) { min-height: 34px; border: 0; background-color: transparent; }
+.ui-form.with > label.ui-field:not(:first-child):focus-within { box-shadow: 0 0 0 2px var(--hue); }
+.ui-form.with > fieldset { flex: 1 0 100%; order: 2; }
+.ui-form.with > fieldset .ui-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 3px; margin: -3px; }
+.ui-form.with > fieldset legend { padding: 0; margin: 0; }
+.ui-pick { display: flex; align-items: center; min-height: 34px; }
+.ui-pick label { position: relative; display: flex; align-items: center; gap: 6px; padding: 5px 13px 5px 11px; min-height: 34px; cursor: pointer; color: var(--muted); }
+.ui-pick.on label { color: var(--ink); }
+.ui-pick b { font-weight: 550; white-space: nowrap; }
+.ui-pick .icon { width: 1.15em; height: 1.15em; }
+.app-ui .ui-form.quick .ui-pick input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; cursor: pointer; }
+.ui-pick:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--hue); }
+.app-ui .ui-pick button.ui-more { width: 28px; height: 28px; margin: 0 3px 0 -9px; background: none; color: var(--muted); }
 .ui-field { display: grid; gap: 6px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .ui-field legend { padding: 0; margin-bottom: 6px; }
 .ui-field .label, .ui-field .hint { font-size: var(--small); color: var(--muted); }
@@ -199,7 +245,8 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .ui-chips { display: flex; flex-wrap: wrap; gap: 7px; }
 .ui-chips label { position: relative; cursor: pointer; }
 .app-ui .ui-chips input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
-.ui-chips span { display: block; background: var(--fill-2); color: var(--ink); }
+.ui-chips label > span { display: block; background: var(--fill-2); color: var(--ink); }
+.ui-chips label > span:has(> .tile) { display: flex; align-items: center; gap: 7px; padding: 5px 13px 5px 6px; }
 .ui-chips input:checked + span { background: var(--ink); color: var(--bg); }
 .ui-chips input:focus-visible + span { outline: 2px solid var(--hue); outline-offset: 2px; }
 .ui-stepper { display: flex; align-items: center; gap: 8px; }
@@ -224,7 +271,8 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .ui-legend i { width: 14px; border-top: 2.5px solid var(--hue); }
 .ui-legend .s1 i { border-top-style: dashed; border-color: var(--muted); }
 .ui-plot { min-height: 168px; overflow: hidden; }
-.ui-plot svg { display: block; overflow: visible; }
+/* 换了宽度、还没按新的画好时，先跟着缩小，不被切掉（WebKit 忙时会晚） */
+.ui-plot svg { display: block; overflow: visible; max-width: 100%; }
 .ui-plot text { fill: var(--muted); font-size: 11.5px; }
 .ui-plot .grid { stroke: var(--hair); }
 .ui-plot .stroke { fill: none; stroke: var(--hue); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
@@ -288,6 +336,16 @@ button.ui-day { cursor: pointer; }
 .ui-schedule .entry small { font-size: calc(var(--text) * .8); display: block; }
 .ui-schedule .now { position: absolute; top: calc(var(--from) * var(--hour)); left: 2.9em; right: 0; height: 1.5px; background: var(--bad); opacity: .7; z-index: 1; }
 .ui-schedule .now::before { content: ""; position: absolute; left: -4px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: inherit; }
+
+/* 应用自己画的一块：画不到框外，也盖不住别的 */
+.ui-canvas { position: relative; isolation: isolate; contain: paint; overflow: hidden; min-height: 40px; border-radius: var(--radius); }
+.ui-canvas > canvas { display: block; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.ui-canvas-over { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.app-ui .ui-canvas-over > .ui-canvas-form { display: contents; }
+.app-ui .ui-canvas-over > :not(form), .app-ui .ui-canvas-input { position: absolute; margin: 0; padding: 0; min-width: 0; min-height: 0; border: 0; background: none; box-shadow: none; color: transparent; }
+.app-ui .ui-canvas-over .ui-canvas-input { pointer-events: auto; padding: 0 10px; border-radius: 10px; background: var(--surface); color: var(--ink); font-size: max(16px, var(--text)); }
+.ui-canvas:focus-visible, .ui-canvas-over :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-small, 10px); }
+.ui-canvas-stopped { display: grid; gap: 6px; justify-items: center; padding: 28px 16px; text-align: center; background: var(--sunken); }
 
 /* 走动的时间 */
 .ui-timer { text-align: center; padding: 6px 0; }
@@ -359,15 +417,11 @@ dialog.ui-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) 
 .app-ui button.ui-viewer-button.left { justify-self: start; } .app-ui button.ui-viewer-button.right { justify-self: end; }
 .app-ui button.ui-viewer-button:disabled { opacity: 0; pointer-events: none; }
 
-/* 弹出：在框里面，盖不住系统的外框 */
-.ui-layer { display: grid; pointer-events: auto; z-index: 1; min-width: 0; }
-.ui-dim { grid-area: 1 / 1; background: #0000003d; animation: ui-show .2s; }
-.ui-sheet {
-  grid-area: 1 / 1; align-self: end; justify-self: center; position: sticky; bottom: calc(var(--below, 0px) + var(--told, 0px) + 8px); width: min(100% - 16px, 480px); max-height: min(72vh - var(--told, 0px), 620px); overflow: auto; overscroll-behavior: contain;
-  margin: 8px; border-radius: calc(var(--round) * 1.2); padding: 14px 16px 18px; display: grid; gap: 14px; align-content: start; background: var(--surface); box-shadow: 0 20px 50px -12px #00000066; animation: ui-up .26s cubic-bezier(.2, .9, .3, 1);
-}
+/* 弹出的面板：系统的对话框，样子和遮罩同 app.css 的 dialog；应用只给里面的内容，画不到它外面 */
+.ui-sheet { width: min(100vw - 32px, 480px); max-height: min(86vh, 620px); overflow: auto; overscroll-behavior: contain; padding: 14px 16px 18px; align-content: start; pointer-events: auto; }
+.ui-sheet-told:not(:has(.ui-told)) { display: none; }
+.ui-sheet .ui-result { position: static; margin: 0; }
 .app-ui .ui-sheet:focus-visible { outline: none; }
-.ui-sheet::before { content: none; }
 .ui-sheet-head { display: flex; align-items: center; gap: 12px; }
 .ui-sheet-head > div { flex: 1; min-width: 0; display: grid; line-height: 1.35; overflow-wrap: anywhere; }
 .ui-sheet-head small { color: var(--muted); font-size: var(--small); }
@@ -392,7 +446,6 @@ dialog.ui-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) 
 @container (min-width: 700px) {
   .app-ui-body { padding: 18px 26px 28px; }
   .ui-album { gap: 8px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
-  .ui-sheet { margin-bottom: 40px; }
 }
 /* 宽屏：从上到下分到两栏，一块不拆开；最要紧的数和说明它的图在一起 */
 .page-open:not(:has(.app-ui.wide)) { max-width: 780px; }
@@ -403,12 +456,13 @@ dialog.ui-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) 
   .wide .app-ui-body > .ui-column > :is(.ui-stat.main, .ui-text.title, .ui-text.strong) { break-after: avoid; }
 }
 @media (max-width: 760px) {
-  .ui-sheet::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--muted); opacity: .4; justify-self: center; margin-bottom: -6px; }
+  .ui-sheet { width: 100%; max-height: 86vh; padding: 10px 16px calc(18px + var(--safe-bottom)); }
   .app-ui { --below: var(--safe-bottom); margin-inline: -8px; }
   .page-open .app-ui { margin-inline: -16px; }
   .page-open .app-ui-body { padding-inline: 16px; }
+  .page-open .app-ui.floats .app-ui-body { padding-bottom: calc(92px + var(--below) + var(--told, 0px)); }
   /* 启用前只是看一眼，不用拉得很长，按钮在它下面 */
   .steps .app-ui { max-height: 340px; -webkit-mask-image: linear-gradient(#000 82%, transparent); mask-image: linear-gradient(#000 82%, transparent); }
-  body:not([data-page="open"]) .app-ui { --below: calc(80px + var(--safe-bottom)); }
+  body:not([data-page="open"]) .app-ui { --below: calc(6px + var(--bar) + var(--safe-bottom)); }
   .app-ui-body { padding: 12px 14px 20px; }
 }

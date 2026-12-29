@@ -177,6 +177,27 @@ declare function notify(args: {
   delivered: boolean;
 }>;
 
+declare namespace remind {
+  /** 定好时刻，到时给你发通知，那时应用不用运行。权限：开 / 关。 */
+  function set(args: {
+    /** 编号，由应用起，如 `todo/12`；同一个编号再定一次就是改 */
+    id: string;
+    /** 当地时间，如 `2026-01-15 08:30`，要到秒就写 `2026-01-15 08:30:15`；必须在现在以后 */
+    at: string;
+    /** 以后每天这个时刻都提醒；`at` 是第一次，已经过了就从下一个这个时刻开始 */
+    daily?: boolean;
+    /** 标题 */
+    title: string;
+    /** 正文 */
+    body?: string;
+  }, options?: RequestOptions): Promise<{}>;
+  /** 取消自己定好的提醒。权限：开 / 关。 */
+  function cancel(args: {
+    /** 定的时候用的编号；没有这个提醒也算成功 */
+    id: string;
+  }, options?: RequestOptions): Promise<{}>;
+}
+
 declare namespace event {
   /** 发出事件，启动订阅了它的应用。权限：事件类型。 */
   function emit(args: {
@@ -342,10 +363,24 @@ type Message = {
   from: string;
 };
 
+/** 应用以前的一次运行 */
+type PastRun = {
+  /** 什么时候开始的，当地时间，如 `2026-01-15 21:00` */
+  at: string;
+  /** 那次返回的文字，太长的只有开头；没有返回、失败了、已经清理了就是空的 */
+  says: string;
+  /** 没有做成 */
+  failed: boolean;
+};
+
 /** actor 的第二个参数 */
 type Context = {
   /** 设置的当前值 */
   settings: Record<string, string>;
+  /** 下一次定时运行的当地时间，如 `2026-01-15 21:00`；没有定时就没有，例子里也总是没有 */
+  next_run?: string | null;
+  /** 最近 10 次有结果的运行，新的在前，不含正在进行的。只有 view 和 act 里有 */
+  runs?: PastRun[];
 };
 
 /** 用户填的内容不对时在 act 里抛出，如 throw new InputError("金额要大于 0")：只提示用户，填的内容还在，不算运行失败。先检查，再开始做：已经做了的不会退回 */
@@ -356,6 +391,8 @@ type View = {
   type: "column";
   /** 首页的应用卡片上显示的一条；只能写在最外面的 column 上 */
   glance?: Glance | null;
+  /** 能搜索里面全部 `list` 的条目，条目写了 `category` 的还能按类别筛；在网页里筛，不运行应用。 只包住要搜的那几个列表，条目少时不显示 */
+  search?: boolean;
   children: View[];
 } | {
   type: "row";
@@ -373,6 +410,9 @@ type View = {
 } | {
   type: "tabs";
   tabs: Tab[];
+  style?: TabsStyle | null;
+  /** 一开始看哪一页，写它的 `label`；不写就是第一页 */
+  start?: string | null;
 } | {
   type: "text";
   text: string;
@@ -452,6 +492,10 @@ type View = {
   month?: string | null;
   /** 那一周里的任意一天，如 "2026-12-27" */
   week?: string | null;
+  /** 最早能翻到哪个月，如 "2026-07"；和 `month` 一起写，翻的时候不运行应用 */
+  from?: string | null;
+  /** 最晚能翻到哪个月；不写就是 `month` */
+  to?: string | null;
   /** 只写有内容的那些天 */
   days: Day[];
 } | {
@@ -461,6 +505,14 @@ type View = {
   entries: Entry[];
   /** 一件都没有时显示的话 */
   empty: string;
+} | {
+  type: "canvas";
+  /** 用哪块画布：`main.ts` 里 `export const 名字: Canvas` 的名字 */
+  name: string;
+  /** 是什么，如 "看板"；看不见屏幕的人靠它，时间线里也写它 */
+  label: string;
+  /** 交给它显示的内容 */
+  data?: JsonValue;
 } | {
   type: "timer";
   label?: string | null;
@@ -507,6 +559,8 @@ type Tab = {
   children: View[];
 };
 
+type TabsStyle = "pages";
+
 type TextStyle = "title" | "strong" | "hint" | "article";
 
 type StatStyle = "main";
@@ -527,6 +581,8 @@ type ListItem = {
   image?: string | null;
   /** 属于哪一类，同一类用同一种颜色；不写就是应用的颜色 */
   color?: Color | null;
+  /** 类别的名字，最多 12 个字。外面的 column 写了 `search`，就能按它筛 */
+  category?: string | null;
   title?: string | null;
   subtitle?: string | null;
   /** 右边突出的值，如金额 */
@@ -538,12 +594,14 @@ type ListItem = {
   progress?: number | null;
   /** 如每天有没有做到，最多 120 个数 */
   mini?: Mini | null;
-  /** 直接放在这一行里的，如勾选框；和 `title` 至少写一样 */
+  /** 直接放在这一行里的，如勾选框；和 `title` 至少写一样。 要做的事：写 `title`、`tags` 等，这里放一个 `"style": "task"` 的勾选框，它就在最前面 */
   children?: View[];
   /** 点这一行做的操作；和 `detail` 只能写一样 */
   action?: Action | null;
   /** 点这一行弹出的内容：全部信息、改它的表单、删除按钮等 */
   detail?: View[];
+  /** 对这一条常做的操作，最多 3 个：手机上往左滑这一行就露出来，也总在弹出的内容里，`detail` 里不要重复写 */
+  quick?: QuickAction[];
 };
 
 /** 图标的颜色 */
@@ -555,6 +613,16 @@ type Action = {
   name: string;
   /** 带给 `act` 的数据，如这一条的编号 */
   data?: JsonValue;
+};
+
+/** 对列表里一条常做的操作，如“明天再做”。 */
+type QuickAction = {
+  /** 最多 12 个字 */
+  label: string;
+  action: Action;
+  icon?: Icon | null;
+  /** 不能写 main */
+  style?: ButtonStyle | null;
 };
 
 type ButtonStyle = "primary" | "danger" | "main";
@@ -571,7 +639,7 @@ type Field = {
   value?: string | null;
   required?: boolean;
   /** 只用于 select 和 multi，而且必须写 */
-  options?: string[] | null;
+  options?: Choice[] | null;
   /** 只用于 number；两个都写就有加减按钮 */
   min?: number | null;
   max?: number | null;
@@ -580,6 +648,16 @@ type Field = {
 };
 
 type FieldKind = "text" | "multiline" | "number" | "date" | "time" | "select" | "multi" | "toggle";
+
+/** 一个选项：只有字就直接写文字；分类配上图标和颜色，更好认。 */
+type Choice = string | ChoiceLook;
+
+type ChoiceLook = {
+  /** 显示的字，选了它 `values` 里就是这个 */
+  label: string;
+  icon?: Icon | null;
+  color?: Color | null;
+};
 
 type ChartKind = "bar" | "line" | "share" | "range";
 
@@ -593,7 +671,7 @@ type Values = number | number[];
 
 /** 日历里的一天。 */
 type Day = {
-  /** "2026-12-27"，在 `month` 里 */
+  /** "2026-12-27"，在 `month` 里；写了 `from`、`to` 的，在它们之间 */
   date: string;
   /** 深浅，1 到 4 */
   level?: number | null;
@@ -634,6 +712,167 @@ type UiAction = {
   /** 表单里填的，都是文字，没填的是空文字；开关是 "true" 或 "false"，多选的一行一个； 勾选框是 `checked`："true" 或 "false"，勾选之后的样子 */
   values: Record<string, string>;
 };
+
+/** 画布：应用自己画的一块，能动、能拖。写法：export const board: Canvas = { draw(stage, env) { … }, … }，
+ * 再在 view 里放 { type: "canvas", name: "board", … }。它在打开着的界面里一直开着，状态放在模块的变量里；
+ * 不能用任何能力（state、time 等），要显示的从 data 来，用户做了什么用 env.send 交给 act */
+interface Canvas {
+  /** 把现在该有的图形全部摆一遍。每次有事件、数据变了之后都会自动再叫；没再摆的图形会消失 */
+  draw(stage: Stage, env: CanvasEnv): void;
+  /** 用户做了什么 */
+  event?(e: CanvasEvent, env: CanvasEnv): void;
+  /** 打开时、数据变了、发出的操作做完后叫：照它重设自己的状态 */
+  data?(data: any, env: CanvasEnv): void;
+}
+
+interface CanvasEnv {
+  /** 部件里写的 data */
+  data: any;
+  theme: CanvasTheme;
+  /** 有多宽（像素），不能改；手机上约 340，宽的到 900。高度用 stage.height 定 */
+  width: number;
+  /** 现在的毫秒数 */
+  now: number;
+  /** 告诉应用用户做完了一件事，会调用 act：name 是操作名，data 是带的数据。拖动时不发，松手才发 */
+  send(name: string, data?: JsonValue): void;
+  /** true：以后每一帧叫一次 event（type 是 "frame"），只给游戏用，不玩时关掉 */
+  frames(on: boolean): void;
+  /** 0 到 1 的随机数 */
+  random(): number;
+  /** 一段字大约多宽 */
+  textWidth(text: string, size?: number, weight?: number): number;
+}
+
+/** 都是能直接用的颜色，跟着用户的外观和深浅变；不要写死别的底色和字的颜色 */
+interface CanvasTheme {
+  bg: string;
+  /** 卡片的底 */
+  surface: string;
+  /** 凹下去的底，如一栏 */
+  sunken: string;
+  ink: string;
+  /** 次要的字 */
+  muted: string;
+  faint: string;
+  line: string;
+  /** 突出的颜色，和放在它上面的字 */
+  accent: string;
+  accentInk: string;
+  accentSoft: string;
+  bad: string;
+  badSoft: string;
+  /** 每种颜色有实色、浅底、浅底上的字 */
+  hues: Record<Color, { solid: string; soft: string; ink: string }>;
+  dark: boolean;
+  /** 用户要减少动态 */
+  reduced: boolean;
+  /** 圆角 */
+  radius: number;
+}
+
+interface Stage {
+  /** 整块多高 */
+  height(n: number): void;
+  /** 放一个图形。id 每个不同，同一样东西一直用同一个 id，它才会滑过去。paint 里左上角是 (0, 0)；影子可以画出框外 36 像素 */
+  put(id: string, props: ShapeProps, paint?: (g: Pen, w: number, h: number) => void): void;
+}
+
+interface ShapeProps {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** 谁在上面 */
+  z?: number;
+  /** 绕中心缩放 */
+  scale?: number;
+  /** 绕中心转，弧度 */
+  rotate?: number;
+  opacity?: number;
+  /** 上面这些数变了会自己动过去：用多少毫秒，默认 220；0 是马上（用了 frames 时默认 0） */
+  ease?: number;
+  curve?: "out" | "linear" | "inout" | "spring";
+  /** 动到了，发一个 arrived */
+  told?: boolean;
+  /** 是什么，给看不见屏幕的人；能按、能拖的一定要写 */
+  label?: string;
+  /** 能点，点了收到 tap。按下的样子由系统画 */
+  tap?: boolean;
+  /** 能拖：true 是手指按住一会儿拿起来（不妨碍滚动页面），"now" 是马上。拖的时候系统让它跟手，松手收到 drop，再滑到 put 里写的位置 */
+  drag?: boolean | "now";
+  axis?: "x" | "y";
+  /** 拖的时候不出画布 */
+  inside?: boolean;
+  /** 收到 down、move、up：要一直知道手指在哪时用，如画画、滑着选 */
+  pointer?: boolean;
+  /** 自己跟着手指或鼠标，如游戏的挡板；位置从 follow 事件得到；手指没在动时也听 put 里写的 */
+  follow?: "x" | "y";
+  /** 在这里放一个真的输入框 */
+  input?: { value?: string; placeholder?: string; focus?: boolean };
+}
+
+type CanvasEvent =
+  | { type: "tap"; id: string; x: number; y: number }
+  /** move 的 over 是手指现在在哪个图形上 */
+  | { type: "down" | "move" | "up"; id: string; x: number; y: number; over: string | null }
+  /** cx、cy 是它的中心现在在哪；back 是拖到一半取消了 */
+  | { type: "grab" | "drag" | "drop" | "back" | "follow"; id: string; x: number; y: number; cx: number; cy: number }
+  /** id 是焦点在哪个图形上，没有就是 null */
+  | { type: "key"; key: string; down: boolean; repeat: boolean; id: string | null }
+  | { type: "input" | "submit" | "blur"; id: string; value: string }
+  | { type: "cancel" | "arrived"; id: string }
+  /** 刚才看不见，停过；游戏这时该先暂停 */
+  | { type: "resume" }
+  /** dt 是离上一帧多少秒 */
+  | { type: "frame"; dt: number };
+
+interface CanvasGradient {
+  addColorStop(at: number, color: string): void;
+}
+
+/** 和网页的 Canvas 2D 一样，只有这些；没有 drawImage。写字用 text，画图标用 path */
+interface Pen {
+  /** y 是字的上边，middle 时是中间。给了 width：太长就换行（最多 lines 行，默认 1）再省略，align 是在 x 到 x+width 之间怎么排 */
+  text(text: string, x: number, y: number, o?: { size?: number; weight?: number; color?: string; align?: "left" | "center" | "right"; width?: number; lines?: number; middle?: boolean }): void;
+  /** SVG 的路径 */
+  path(d: string, o: { fill?: string; stroke?: string; width?: number }): void;
+  fillStyle: string | CanvasGradient;
+  strokeStyle: string | CanvasGradient;
+  lineWidth: number;
+  lineCap: "butt" | "round" | "square";
+  lineJoin: "bevel" | "round" | "miter";
+  lineDashOffset: number;
+  globalAlpha: number;
+  shadowColor: string;
+  shadowBlur: number;
+  shadowOffsetX: number;
+  shadowOffsetY: number;
+  beginPath(): void;
+  closePath(): void;
+  moveTo(x: number, y: number): void;
+  lineTo(x: number, y: number): void;
+  quadraticCurveTo(cx: number, cy: number, x: number, y: number): void;
+  bezierCurveTo(ax: number, ay: number, bx: number, by: number, x: number, y: number): void;
+  arc(x: number, y: number, r: number, from: number, to: number, back?: boolean): void;
+  arcTo(ax: number, ay: number, bx: number, by: number, r: number): void;
+  ellipse(x: number, y: number, rx: number, ry: number, turn: number, from: number, to: number): void;
+  rect(x: number, y: number, w: number, h: number): void;
+  roundRect(x: number, y: number, w: number, h: number, r: number | number[]): void;
+  fill(): void;
+  stroke(): void;
+  clip(): void;
+  fillRect(x: number, y: number, w: number, h: number): void;
+  strokeRect(x: number, y: number, w: number, h: number): void;
+  clearRect(x: number, y: number, w: number, h: number): void;
+  save(): void;
+  restore(): void;
+  translate(x: number, y: number): void;
+  rotate(a: number): void;
+  scale(x: number, y: number): void;
+  setLineDash(dash: number[]): void;
+  createLinearGradient(ax: number, ay: number, bx: number, by: number): CanvasGradient;
+  createRadialGradient(ax: number, ay: number, ar: number, bx: number, by: number, br: number): CanvasGradient;
+}
 
 /** 写法：export async function view(context: Context): Promise<View> { ... }。描述现在的界面，打开和每次变化后都会调用。
  * 只能用 state.get、state.list、time.now */

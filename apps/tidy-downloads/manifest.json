@@ -13,6 +13,7 @@
     { "event": "timer", "daily": "21:00", "if_missed": "run_once", "actor": "main" },
     { "event": "fs.added", "folder": { "setting": "folder" }, "only_if": "auto", "actor": "main" }
   ],
+  "ui": { "actor": "main" },
   "permissions": {
     "fs.list": [{ "setting": "folder" }],
     "fs.move": [{ "setting": "folder" }],

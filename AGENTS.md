@@ -8,7 +8,8 @@
 5. `docs/capabilities.md`：具体的 actor、能力和事件类型
 6. `docs/status.md`：还没实现的部分；`docs/decisions.md`：代用户做的决定
 7. 做能力的约定、按需装的应用、权限开关时：`docs/capability-contracts.md`（第 1～5 步已实现；用户同意先按它试试）
-8. 做 Android 相关的，或写 `cfg(target_os = "linux")` 时：`docs/android.md`
+8. 改界面时：`docs/interaction.md`（怎么动、怎么分层、什么放卡片）
+9. 做 Android 相关的，或写 `cfg(target_os = "linux")` 时：`docs/android.md`
 
 ## 现状（2026-12-29）
 
@@ -21,6 +22,7 @@
 - 界面显示任何字段都要转义，约定见 `command.rs` 开头；网页里只用 `dom.js` 的 `h`、`u`、`exact`、`block` 放文字，不用 `innerHTML`、内联脚本和样式。
 - 会自己重画的页面用 `turns` 只认最后一次回答，用 `refill` 留下没保存的表单；保存后要清空的输入框用 `handIn`，等结果时又填的不能丢。
 - 新增 `Command` 要在 `web/mod.rs` 的白名单里表态。
+- 换页、弹出、展开和列表照 `docs/interaction.md`，不另做一种。
 - 改界面后跑 `tests/ui/run.py` 并看截图。
 - 界面多了一种状态，或 `Response` 里的类型变了，要在展示页（`tests/ui/showcase/states/`，写法见那里的 `README.md`）里加上，再用 `tests/ui/showcase.py --shots` 看一遍。
 - 数据的上限在 `core.rs` 的 `Limits` 和 `bounds.rs`。
@@ -33,6 +35,7 @@
 
 - 加用户操作：`crates/core/src/command.rs` 和 `system.rs`。
 - 加能力：`capability.rs` 和 `builtin/`（应用写文件在 `builtin/save.rs`，能写的类型也在那里）。
+- 到时刻提醒：`builtin/remind.rs`（定、改、撤销和到时发出都在这里，由 `scheduler.rs` 的 `tick` 调用）。
 - 有新文件时运行：`watching.rs`（应用往文件夹里放文件的能力，都要像 `fs.move` 那样先调用 `note_placed`，不然会循环）。
 - 导出备份、分享、看和装应用文件：`app_file.rs`，看和删它保存的数据：`uninstall.rs`，网页在 `saved.js`、`share.js`（分享、收到的）。外面来的文件只能到“看一看”那一页，不能直接装。
 - 内容的记录开关、保留时间、删除：`contents.rs`。
@@ -67,8 +70,9 @@
 
 ## 代码在哪：界面
 
-- 网页界面：`web/`（`http.rs` 收发，`mod.rs` 登录和白名单，`assets/` 前端；首页 `home.js`，导航 `nav.js`，来回换页和返回手势 `moves.js`，手机上的拖动 `touch.js`，“我的” `me.js`，图标 `icons.js`）。
+- 网页界面：`web/`（`http.rs` 收发，`mod.rs` 登录和白名单，`assets/` 前端；首页 `home.js`，导航 `nav.js`，来回换页和返回手势 `moves.js`，手机上的拖动 `touch.js`，手机底栏 `bar.js`、玻璃 `glass.js`，弹性的参数只在 `motion.js`，“我的” `me.js`，图标 `icons.js`）。
 - 应用界面：`ui/`（`mod.rs` 画界面和界面操作，`view.rs` 部件的格式和检查，`walk.rs` 界面的例子，`glance.rs` 首页的要点，`picture.rs` 查权限、取图片），前端在 `web/assets/`（`view.js` 外框和操作，`widgets.js` 部件，`pictures.js` 取图片和看大图，`view.css` 样子）；加部件要一起改 `view.rs`、`widgets.js`、展示页和提示词。部件的字段只说意思，不写外观。
+- 画布：`ui/canvas.rs`（把代码交给网页、启用前试一遍），`ui/canvas_js/`（引擎里先执行的 `prelude.js`、没有浏览器时检查的 `check.js`、给应用看的声明），网页里 `canvas.js` 核对单子并画、`canvas-worker.js` 开引擎；单子不可信，加一种画法要三处一起改；上限写在 `canvas.rs` 和 `canvas.js` 两处，有测试核对。
 - 首页的常用：`home.rs`。
 - 外观和固定的应用：`looks/`（可选项在 `mod.rs`，算颜色在 `paint.rs`，现成的在 `presets.rs`，提示词在 `looks/prompt.rs`，改了要用真实模型试几句），网页只经 `look.js` 套用和保存（哪些页面套用是白名单），外观页在 `looks.js`；图标和颜色的名字在 `ui/look.rs`，改了要一起改 `icons.js` 和 `app.css`。
 - 特效只写在 `effects.css`、`effects.js`，批准、权限、卸载、密钥这些页面不加。

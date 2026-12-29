@@ -720,10 +720,10 @@ fn ids(tx: &Transaction, sql: &str, id: i64) -> DbResult<Vec<i64>> {
         .collect()
 }
 
-/// 请求发出的事件（CROSS JOIN：从请求找起，不从全部事件找起）；`by` 是 `q.id`（一个请求）或 `q.run_id`（一次运行的全部请求）。
+/// 请求发出的事件，和它定的提醒到时发出的记录（CROSS JOIN：从请求找起，不从全部事件找起）；`by` 是 `q.id`（一个请求）或 `q.run_id`（一次运行的全部请求）。
 fn events_of(tx: &Transaction, by: &str, id: i64) -> DbResult<Vec<i64>> {
     let sql = format!(
-        "SELECT e.id FROM records q CROSS JOIN records e ON e.parent_id = q.id AND e.type = 'event'
+        "SELECT e.id FROM records q CROSS JOIN records e ON e.parent_id = q.id AND e.type IN ('event', 'skip')
          WHERE {by} = ?1 AND q.type = 'request'"
     );
     ids(tx, &sql, id)
@@ -1238,7 +1238,19 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
             "/error/code",
         ],
     ),
-    ("skip", &["/app_id", "/reason", "/timers_restarted"]),
+    (
+        "skip",
+        &[
+            "/app_id",
+            "/reason",
+            "/timers_restarted",
+            "/reminder",
+            "/refused",
+            "/late",
+            "/missed",
+            "/reminders_dropped",
+        ],
+    ),
     ("pause", &["/app_id", "/reason"]),
     ("command", &["/command"]),
     ("command_result", &["/status"]),

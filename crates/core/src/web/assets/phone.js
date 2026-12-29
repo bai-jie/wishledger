@@ -1,7 +1,7 @@
 // 安卓版才有的：文件权限、在后台按时运行要用户打开的几样。外壳那一头在 android/ 里。
 
 import { ApiError, onPhone, shell } from "/api.js";
-import { action, exact, fill, h, message, toast } from "/dom.js";
+import { action, confirm, exact, fill, h, message, toast } from "/dom.js";
 import { watch } from "/look.js";
 
 /** 这些厂家在系统设置里另有自启动、后台限制，应用问不到，也不能替用户打开。 */
@@ -148,6 +148,28 @@ export function down() {
   return box;
 }
 
+const LATE = "手机为了省电会推迟提醒，可能晚几分钟到一小时以上。";
+
+/** 定了提醒，通知却没打开。应用自己的界面里、应用页上都一直看得到。 */
+const unheard = () => h("div", { class: "risk", role: "status" }, h("strong", {}, "通知没打开，它的提醒不会弹出。"),
+  h("div", { class: "buttons" }, action("允许通知", ask("notifications"))));
+
+/** 应用自己的界面上面：它定了提醒，用户却看不到时才有。不在手机上就没有。 */
+export const hearing = () => (onPhone() ? live((state) => !state.notifications && unheard()) : null);
+
+/** 用户刚让一个应用定了提醒：通知没打开就说明一次再请求。只问一次，不管答了什么。 */
+export async function firstReminder() {
+  if (!onPhone()) return;
+  const state = await shell("status");
+  if (state.notifications || state.explained) return;
+  await shell("explained");
+  const yes = await confirm({
+    title: "允许 wishledger 发通知吗？", ok: "允许通知",
+    body: [h("p", {}, "提醒定好了，但不允许通知就看不到提醒。"), !state.exact && h("p", { class: "hint" }, LATE, "想准时，可以在“我的”里的“在手机上”打开“准点”。")],
+  });
+  if (yes) await shell("ask", { what: "notifications" });
+}
+
 /** 应用页上：这个应用在手机上还缺什么；什么都不缺就没有。 */
 export function needs(info, review) {
   if (!onPhone()) return null;
@@ -156,13 +178,20 @@ export function needs(info, review) {
   const exact = often || info.triggers.some((t) => t.startsWith("每天"));
   const files = review.permissions.some((p) => p.startsWith("fs."));
   const enabled = info.status === "enabled";
+  const reminds = enabled && info.reminders && !info.reminders.silent;
   return live((state, redraw) => {
     const lacks = files && !state.files;
     const late = enabled && timed && [
       "notifications", exact && "exact", "battery",
     ].filter((n) => n && !state[n]);
     const unkept = enabled && often && !state.keep;
+    // 只有提醒的：不联网，用不着不受电池优化限制
+    const remindLate = reminds && !timed && !state.exact;
     return [
+      reminds && !state.notifications && unheard(),
+      remindLate && h("section", { "aria-labelledby": "in-time" }, h("h2", { id: "in-time" }, "让提醒准时"),
+        h("p", {}, LATE, "想准时，打开“闹钟和提醒”；不打开也会提醒，晚了会写明原定时间。"),
+        h("div", { class: "buttons" }, action(steps.exact[2], ask("exact"))), maker(state)),
       lacks && h("div", { class: "risk" }, h("strong", {}, "它要用你的文件，但 wishledger 还没有权限"),
         h("ul", {}, step("files", state))),
       (late?.length > 0 || unkept) && h("section", { "aria-labelledby": "on-time" },
