@@ -414,7 +414,7 @@ async function basics() {
 
   step("账本还是空的时候，别处做的事也会马上出现");
   await go("#/rules");
-  await page.waitForSelector("select[name=capability]");
+  await see("还没有规则");
   await cli("rules", "add", "ask-user", "--capability", "notify");
   await until("别处加的规则", () => page.$("li.rule"));
   await cli("rules", "remove", "1");
@@ -779,18 +779,16 @@ async function tightening() {
 async function approving() {
   step("规则：移动文件先问我");
   await go("#/rules");
+  await click("添加规则");
   await page.waitForSelector("select[name=capability]");
   await page.select("select[name=capability]", "fs.move");
   await page.select("select[name=outcome]", "user");
+  await click("只在某些地方、说明（可以不填）");
   await type("input[name=note]", "先填的");
-  await hold("add_rule");
+  await shot("规则-添加", { only: ["", "-手机"] });
   await click("添加规则", "form");
-  await asked();
-  await type("input[name=note]", "后填的");
-  await letGo();
   await until("规则加上了", () => page.$("li.rule"));
-  assert.ok((await text()).includes("先填的"));
-  assert.equal(await page.$eval("input[name=note]", (e) => e.value), "后填的", "添加好以后不能清掉后填的");
+  assert.ok(page.url().endsWith("#/rules") && (await text()).includes("先填的"));
   await shot("规则");
 
   step("名称、文件名、日志里的注入");
@@ -876,8 +874,11 @@ async function approving() {
   await see("个请求被拒绝");
 
   step("需要留意、设置、导出");
-  await go("#/settings");
+  await go("#/settings/command");
   await see("许愿时用的");
+  await shot("设置-外部命令", { only: ["", "-手机"] });
+  await go("#/settings");
+  await see("单独存放");
   await shot("设置页");
   await downloads();
   await go("#/timeline");
@@ -1010,6 +1011,8 @@ async function quitting() {
   await until("对话框", () => page.$("dialog[open]"));
   await click("保存并清理", "dialog");
   await until("存下了", async () => (await cli("contents")).includes("7 天后自动清理，总量不限"));
+  await click("删除内容，留下记录", "#main", false);
+  await page.waitForSelector("select[name=erase-app]");
   await page.select("select[name=erase-app]", "evil");
   await page.select("select[name=erase-days]", "0");
   await click("删除内容…");
@@ -1032,7 +1035,7 @@ async function removing() {
   await leaving();
 
   step("删除历史要再确认");
-  await go("#/settings");
+  await go("#/settings/history");
   await page.waitForSelector("select[name=days]");
   await page.select("select[name=days]", "0");
   await click("删除…");
@@ -2291,10 +2294,10 @@ async function resources() {
   await see("我是 fake/quick，强度 low<b>粗</b>");
   await shot("模型-第三步", { only: ["", "-手机"] });
   await click("看全部设置");
-  await see("没有单独选的都用 快速");
+  await until("默认用快速", () => page.$eval(`select[aria-label="默认用哪套模型配置"]`, (e) => e.selectedOptions[0].text === "快速"));
 
   // 再加一套，给应用的一个用途
-  await click("添加模型配置");
+  await page.click("a[aria-label=添加模型配置]");
   await type("input[name=model]", "fake/smart");
   await page.waitForSelector("select[name=effort]"); // 模型列表回来后才有
   await page.select("select[name=effort]", "high");
@@ -2342,12 +2345,10 @@ async function resources() {
 
   // 共用的：只给一个用途改；再改全部
   await go("#/resources");
-  await page.waitForSelector(`a[aria-label="改给想法分类用的模型和参数"]`);
-  // 没有单独选的收在一起，展开才看得到
-  await page.evaluate(() => [...document.querySelectorAll("#main summary")].find((e) => e.innerText.startsWith("没有单独选的")).click());
-  await page.click(`a[aria-label="改给想法分类用的模型和参数"]`);
+  await page.waitForSelector("a[aria-label=修改快速]");
+  await page.click("a[aria-label=修改快速]");
   await see("改了会一起变");
-  assert.equal(await page.$eval("select[name=scope]", (e) => e.value), "app:asker/sort");
+  await page.select("select[name=scope]", "app:asker/sort");
   await until("现在没有指定", () => page.$eval("select[name=effort]", (e) => e.textContent.includes("由模型服务决定")));
   await page.select("select[name=effort]", "none");
   await shot("模型-改共用的", { only: ["", "-手机"] });
@@ -2357,10 +2358,13 @@ async function resources() {
   assert.ok(after["app:asker/sort"] !== after.default && after.wish === after.default, JSON.stringify(after));
 
   // 换花费单位：填过的单价去掉，以前花的分开算
-  await go("#/resources");
+  await go("#/resources/costs");
   await see("（含估算）");
   // 测试的数据目录不是默认的那个，不碰系统的钥匙串，并写明原因
+  await go("#/resources/secrets");
   await see("没有用系统的钥匙串：数据目录不是默认的那个");
+  await go("#/resources");
+  await page.waitForSelector(`a[aria-label^="修改127.0.0.1"]`);
   await page.click(`a[aria-label^="修改127.0.0.1"]`);
   await page.waitForSelector("input[name=unit]");
   // 写法不同的美元不算换单位
@@ -2380,23 +2384,32 @@ async function resources() {
   await click("保存");
   await until("提醒", () => page.$("dialog[open]"));
   await click("换单位", "dialog");
-  await see("上限 500 <b>积分</b>");
+  const config = async (name) => {
+    await go("#/resources");
+    await page.waitForSelector(`a[aria-label="修改${name}"]`);
+    await page.click(`a[aria-label="修改${name}"]`);
+    await page.waitForSelector(`button[aria-label="删除${name}"]`);
+  };
+  await config("快速");
   await page.click(`button[aria-label="用快速试一句"]`);
-  // 取消的那次许愿只知道一部分花费
-  await see("0.012 <b>积分</b>、至少");
+  await see("能用。");
+  await config("仔细");
   await page.click(`button[aria-label="用仔细试一句"]`);
   await see("花费不明");
-  await see("1 次不知道花费，填单价");
-  await shot("模型-两种单位", { only: ["", "-手机"] });
+  await go("#/resources/costs");
+  await see("上限 500 <b>积分</b>");
+  // 取消的那次许愿只知道一部分花费
+  await see("0.012 <b>积分</b>、至少");
+  await see("1 次不知道花费，点开填单价");
+  await shot("花费-两种单位", { only: ["", "-手机"] });
   // 单价写错了：展开那一栏，看得到是哪里
-  // 取消的那次许愿不知道全部花费，所以“快速”也有这个链接；这里要“仔细”的，在最后
-  await page.evaluate(() => [...document.querySelectorAll("#main a")].filter((a) => a.innerText === "填单价").at(-1).click());
+  await page.click("a[aria-label=修改仔细]");
   await until("预填", () => page.$eval("input[name=price_input]", (e) => e.value === "3"));
   await page.$eval("input[name=price_input]", (e) => { e.value = "9999999"; });
   await click("保存");
   await see("0 到 1000000 之间");
   assert.ok(await page.$eval("input[name=price_input]", (e) => e.checkVisibility()));
-  await click("取消");
+  await click("模型", "#main");
   // 命令行也替用户填单价
   const at = JSON.parse(await cli("--json", "models")).data.services[0].id;
   await cli("models", "add", at, "other/model-7", "--title", "命令行加的");
@@ -2405,12 +2418,14 @@ async function resources() {
   await cli("models", "remove", filled.configs.find((c) => c.title === "命令行加的").id);
 
   // 换成云端的：先问；拿不到模型列表时直接填名字
-  await click("添加模型服务");
+  await go("#/resources");
+  await page.waitForSelector("a[aria-label=添加模型服务]");
+  await page.click("a[aria-label=添加模型服务]");
   await type("input[name=base_url]", "https://cloud.invalid/v1");
   await page.select("select[name=secret]", "none");
   await click("保存");
   await see("cloud.invalid");
-  await click("添加模型配置");
+  await page.click("a[aria-label=添加模型配置]");
   await page.waitForSelector("select[name=service]");
   await page.select("select[name=service]", "cloud-invalid");
   await see("拿不到模型列表", 30000);
@@ -2435,16 +2450,17 @@ async function resources() {
     await click("删除", "dialog");
     await until("删掉了", async () => !(await page.$(`button[aria-label="删除${label}"]`)));
   };
+  await config("快速");
   await remove("快速", async () => {
     await page.select("dialog select", smart);
     await shot("模型-删除", { only: ["", "-手机"] });
   });
   assert.equal((await uses()).default, smart);
-  await remove("快速 · 给想法分类");
-  await remove("big-one");
-  await page.click(`button[aria-label="删除cloud.invalid"]`);
-  await click("删除", "dialog");
-  await unseen("cloud.invalid");
+  for (const name of ["快速 · 给想法分类", "big-one", "cloud.invalid"]) {
+    await config(name);
+    await remove(name);
+  }
+  await config("仔细");
   await remove("仔细", () => shot("模型-删除最后一套", { only: [""] }));
   await see("选一个模型");
   await click("改接口或密钥");
@@ -2454,7 +2470,8 @@ async function resources() {
   await see("接口：我的服务");
   await cli("models", "remove-service", JSON.parse(await cli("--json", "models")).data.services[0].id);
   await see("先填接口地址和密钥");
-  await go("#/resources");
+  await go("#/resources/secrets");
+  await page.waitForSelector("button[aria-label^=换掉]");
   const secret = JSON.parse(await cli("--json", "secrets")).data.find((s) => s.title.includes("127.0.0.1"));
   await page.click(`button[aria-label="换掉${secret.title}的值"]`);
   await page.type("dialog input", "sk-other");

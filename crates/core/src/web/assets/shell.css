@@ -23,7 +23,7 @@
 .home-head { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
 .home-main, .home-side { display: grid; gap: var(--s8); align-content: start; min-width: 0; }
 .home-side:empty, .home-main > :empty { display: none; }
-.heading { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 32px; padding-inline: var(--s1); }
+.heading { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 32px; }
 .heading > a { color: var(--muted); font-size: var(--text-s); text-decoration: none; }
 .tools { display: flex; align-items: center; }
 .ask { position: relative; }

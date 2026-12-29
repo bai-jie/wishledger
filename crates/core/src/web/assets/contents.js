@@ -109,7 +109,7 @@ export async function keeping() {
       else Object.assign(s, next);
     };
     fill(box,
-      h("p", {}, `网页正文、命令输出、文件的旧内容、记录下来的模型输入等大块内容单独存放，现在有 ${s.contents} 份，占 ${size(s.bytes)}。整个账本文件 ${size(s.file_bytes)}。`),
+      h("p", {}, `网页正文、命令输出、文件的旧内容等大块内容单独存放，现在有 ${s.contents} 份，占 ${size(s.bytes)}。整个账本文件 ${size(s.file_bytes)}。`),
       h("p", { class: "hint" }, "清理之后，用到它们的操作不能再撤销；做过什么的记录和小段的内容一直留着。"),
       field("多久以后自动清理", days), field("一共最多占", most), note,
       s.waits_until && s.days !== null && h("p", { class: "hint" },

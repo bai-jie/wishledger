@@ -76,6 +76,7 @@ function above(to) {
   if (name === "app" || name === "open" || name === "received") return "#/apps";
   if (["explain", "data", "share"].includes(name)) return `#/app/${id}`;
   if (name === "fix") return "#/timeline";
+  if (["resources/secrets", "resources/costs"].includes(path)) return "#/me";
   if (id || query) return `#/${name}`;
   if (UNDER_ME.includes(name)) return "#/me";
   return name === "apps" ? undefined : "#/apps";
