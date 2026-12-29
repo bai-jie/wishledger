@@ -1516,7 +1516,7 @@ async function enable(p, id) {
 
 /** 画布上叫这个名字的图形，正中间在哪里。 */
 const spot = (label) => page.evaluate((l) => {
-  const e = [...document.querySelectorAll(".ui-canvas-over > *")].find((x) => x.getAttribute("aria-label").startsWith(l));
+  const e = [...document.querySelectorAll(".ui-canvas-over [aria-label]")].find((x) => x.getAttribute("aria-label").startsWith(l));
   const r = e?.getBoundingClientRect();
   return r && [r.x + r.width / 2, r.y + r.height / 2];
 }, label);

@@ -85,27 +85,27 @@ class Page(
 
     /** 在 WebView 的线程上，可以等。 */
     private fun file(r: WebResourceRequest): WebResourceResponse {
-        if (!ours(r.url) || r.method != "GET") return answer(404, "text/plain", emptyMap(), "")
+        if (!ours(r.url) || r.method != "GET") return answer(404, "text/plain", emptyMap(), byteArrayOf())
         // 页面已经在等了，由它来要；别的来源的页面到不了这里
         if (r.url.path == "/channel") {
             main.post(::connect)
-            return answer(200, "text/plain", emptyMap(), "")
+            return answer(200, "text/plain", emptyMap(), byteArrayOf())
         }
         val got = CompletableFuture<Reply?>()
         Core.page(r.url.path ?: "/") { got.complete(it) }
         // 核心刚启动时要先打开账本
         val reply = runCatching { got.get(60, TimeUnit.SECONDS) }.getOrNull()
-        if (reply != null) return answer(reply.status, reply.kind, reply.headers, reply.body)
+        if (reply != null) return answer(reply.status, reply.kind, reply.headers, reply.bytes())
         failed = true
         // 说明写在页面上，不让启动画面挡着
         main.post { (web.context as? MainActivity)?.shown() }
         // 开头空几行，让开状态栏
-        return answer(503, "text/plain", emptyMap(), "\n\n\n\nwishledger 没有在运行。\n\n" + (Core.failure?.let { "$it\n\n回到桌面再打开，会再试一次。" } ?: "正在重新启动…"))
+        return answer(503, "text/plain", emptyMap(), ("\n\n\n\nwishledger 没有在运行。\n\n" + (Core.failure?.let { "$it\n\n回到桌面再打开，会再试一次。" } ?: "正在重新启动…")).toByteArray())
     }
 
-    private fun answer(status: Int, kind: String, headers: Map<String, String>, body: String) = WebResourceResponse(
+    private fun answer(status: Int, kind: String, headers: Map<String, String>, body: ByteArray) = WebResourceResponse(
         kind.substringBefore(';'), "utf-8", status, if (status == 200) "OK" else "Error", headers,
-        body.byteInputStream(),
+        body.inputStream(),
     )
 
     /** 状态栏、手势条占了上下多少，用网页的像素；换了页面要再说一次。 */

@@ -466,6 +466,8 @@ fn samples_are_valid() {
             "todo",
             "habits",
             "focus",
+            "board",
+            "breakout",
             "docx-reader",
             "xlsx-reader",
             "pdf-reader",
@@ -509,4 +511,30 @@ fn app_files_go_through_their_own_path() {
     // 这里没有帮手程序：查过文件，到了要运行代码才停下
     let a = e.post("/api/import", &headers, &big);
     assert!(a.body.contains("沙箱"), "{}", a.body);
+}
+
+/// 画布的引擎在自己的 Worker 里，那里不能联网；别的页面不许编译 WASM。
+#[test]
+fn only_the_canvas_worker_runs_wasm() {
+    let csp = |path| {
+        let headers = page(path).unwrap().headers;
+        let found = headers
+            .iter()
+            .find(|(k, _)| *k == "Content-Security-Policy");
+        found.unwrap().1
+    };
+    assert_eq!(
+        csp("/canvas-worker.js"),
+        "default-src 'none'; script-src 'wasm-unsafe-eval'"
+    );
+    assert!(!csp("/").contains("wasm") && csp("/").contains("worker-src 'self'"));
+}
+
+/// 安卓的外壳只收文字，引擎要写成 base64。
+#[test]
+fn files_that_are_not_text_are_marked() {
+    let (body, base64) = page("/engine.wasm").unwrap().text();
+    assert!(base64 && body.starts_with("AGFzbQ"));
+    let (body, base64) = page("/").unwrap().text();
+    assert!(!base64 && body.contains("<html"));
 }

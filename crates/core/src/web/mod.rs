@@ -35,7 +35,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    app_file, bundled,
+    app_file,
+    builtin::edit::base64,
+    bundled,
     capability::CAPABILITIES,
     command::{Command, CommandError, CommandErrorCode, CommandResult, Response},
     llm::{LlmConfig, LlmUse},
@@ -440,6 +442,16 @@ pub struct Page {
     pub body: &'static [u8],
     /// 要一起给的头：CSP 等
     pub headers: Vec<(&'static str, &'static str)>,
+}
+
+impl Page {
+    /// 当成文字给出来；不是文字的（画布的引擎）写成 base64，第二项为真。
+    pub fn text(&self) -> (std::borrow::Cow<'static, str>, bool) {
+        match std::str::from_utf8(self.body) {
+            Ok(s) => (s.into(), false),
+            Err(_) => (base64(self.body).into(), true),
+        }
+    }
 }
 
 pub fn page(path: &str) -> Option<Page> {

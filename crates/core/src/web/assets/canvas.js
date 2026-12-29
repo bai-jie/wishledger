@@ -177,11 +177,16 @@ function themeAt(e, calm) {
 
 // ---------- 一块画布 ----------
 
+const file = async (path) => {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error("现在取不到画布的引擎");
+  return r;
+};
 /** 引擎和 prelude 只取一次。 */
 let engine;
 const load = () => (engine ??= Promise.all([
-  fetch("/engine.wasm").then((r) => r.arrayBuffer()),
-  fetch("/canvas-prelude.js").then((r) => r.text()),
+  file("/engine.wasm").then((r) => r.arrayBuffer()),
+  file("/canvas-prelude.js").then((r) => r.text()),
 ]).catch((e) => {
   engine = undefined;
   throw e;
@@ -269,20 +274,26 @@ function start(box, { name, data, code, theme, send, ended }) {
     flush();
   };
 
+  const drop = (id) => {
+    const e = controls.get(id);
+    controls.delete(id);
+    (e?.localName === "input" ? e.form : e)?.remove();
+  };
+
   function access(n) {
     const p = n.p;
     const kind = isObject(p.input) ? "input" : p.label ? (p.tap || p.drag || p.pointer ? "button" : "span") : null;
     let e = controls.get(n.id);
     if (e && e.localName !== kind) {
-      e.remove();
-      controls.delete(n.id);
+      drop(n.id);
       e = undefined;
     }
     if (!kind) return;
     if (!e) {
       e = h(kind, kind === "button" ? { type: "button" } : kind === "span" ? { role: "img" } : { class: "ui-canvas-input", maxlength: String(MAX.text) });
       controls.set(n.id, e);
-      over.append(e);
+      // 回车算不算提交由浏览器判断：选字时的不算，而手机键盘上写英文时一直像在选字
+      over.append(kind === "input" ? h("form", { class: "ui-canvas-form" }, e) : e);
       if (kind === "button") {
         // 看不见屏幕的人和键盘用它；鼠标、手指点的是画布
         e.addEventListener("click", () => {
@@ -299,12 +310,12 @@ function start(box, { name, data, code, theme, send, ended }) {
         });
         e.addEventListener("keydown", (x) => {
           x.stopPropagation();
-          // 选字时的回车不算
-          if (x.isComposing || x.keyCode === 229) return;
-          if (x.key === "Enter") {
-            touched();
-            say("submit");
-          } else if (x.key === "Escape") tell({ type: "cancel", id: n.id });
+          if (!x.isComposing && x.key === "Escape") tell({ type: "cancel", id: n.id });
+        });
+        e.form.addEventListener("submit", (x) => {
+          x.preventDefault();
+          touched();
+          say("submit");
         });
         e.addEventListener("blur", () => !dead && e.isConnected && say("blur"));
       }
@@ -396,8 +407,7 @@ function start(box, { name, data, code, theme, send, ended }) {
       if (!n) continue;
       forget(n);
       nodes.delete(id);
-      controls.get(id)?.remove();
-      controls.delete(id);
+      drop(id);
       order = null;
       dirty = true;
     }
@@ -437,7 +447,7 @@ function start(box, { name, data, code, theme, send, ended }) {
     if (hidden) tell({ type: "resume" });
     hidden = false;
     last = 0;
-    since = performance.now();
+    if (running) since = performance.now();
     want();
   };
 
@@ -707,8 +717,9 @@ function start(box, { name, data, code, theme, send, ended }) {
     if (waiting && !paused() && now - since > (ready ? PATIENCE : OPENING)) stop("它没有回应，已经停下");
   }, 250);
 
+  // 取文件、取代码要多久不算它的
   waiting = ++seq;
-  since = performance.now();
+  since = Infinity;
   Promise.all([load(), code()]).then(([[wasm, prelude], source]) => {
     if (dead) return;
     since = performance.now();
