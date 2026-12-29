@@ -591,7 +591,7 @@ async function flow() {
   await shot("许愿提问");
   await type("textarea[name=reply]", "每小时吧");
   await click("回答");
-  await see("模型正在写", 3000);
+  await see("模型正在写");
   await shot("许愿进行中", { only: ["", "-深色"] });
   await see("去看权限和计划", 40000);
   assert.ok((await text()).includes("\\u{202e}"), "双向控制符要显示出来");
