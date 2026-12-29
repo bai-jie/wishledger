@@ -952,6 +952,9 @@ pub struct AppView {
     pub drawing: Option<u64>,
     /// 现在能不能操作
     pub enabled: bool,
+    /// 定好了还会响的提醒
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reminds: bool,
     pub view: View,
     /// 在界面里填的内容可能会发给谁
     pub sends_to: Vec<String>,

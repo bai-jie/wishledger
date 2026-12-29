@@ -6,6 +6,7 @@ import { colored } from "/effects.js";
 import { opened } from "/look.js";
 import { run } from "/api.js";
 import { action, button, empty, escape, feel, fill, h, message, turns, u } from "/dom.js";
+import { firstReminder, hearing } from "/phone.js";
 import { board } from "/widgets.js";
 import { skipped } from "/apps.js";
 import { cannotDraw, failedRun } from "/fix.js";
@@ -127,6 +128,7 @@ export async function show(root, { id, reload }) {
   // 放在最后，贴着窗口底边：出现时不推动别的东西，接着点才不会点歪
   const result = h("div", { class: "ui-result", role: "status", tabindex: "-1" });
   const head = h("div", { class: "app-head-stick" });
+  const heard = h("div", {});
   const body = h("div", {});
   const foot = h("div", {});
   const queue = queueOf(id);
@@ -151,6 +153,12 @@ export async function show(root, { id, reload }) {
       !info.enabled && h("p", { class: "risk" }, "它没有在启用，现在只能看，不能操作。"));
   }
 
+  /** 定了提醒却没打开通知，由系统说，不靠应用。 */
+  async function hear() {
+    const box = info.reminds && await hearing();
+    if (!stopped) fill(heard, box);
+  }
+
   function redraw(now) {
     const before = seen && drawn;
     seen = now;
@@ -158,6 +166,7 @@ export async function show(root, { id, reload }) {
     if (before?.enabled !== info.enabled || before?.name !== info.name) {
       top();
     }
+    if (!!before?.reminds !== !!info.reminds) hear().catch((e) => e.code || console.error(e));
     const y = window.scrollY;
     try {
       paint.draw(info);
@@ -253,7 +262,9 @@ export async function show(root, { id, reload }) {
     async renew(back) {
       await refresh(true);
       // 按钮禁用时焦点会丢
-      if (!stopped) back?.();
+      if (stopped) return;
+      back?.();
+      if (info.reminds) firstReminder().catch((e) => e.code || console.error(e));
     },
   };
 
@@ -291,7 +302,7 @@ export async function show(root, { id, reload }) {
   root.addEventListener("compositionend", () => { composing = false; });
   const visible = () => !document.hidden && later();
   document.addEventListener("visibilitychange", visible);
-  fill(root, head, body, foot, result);
+  fill(root, head, heard, body, foot, result);
   queue.page = page;
   if (info.enabled) opened(id);
   draw(true);

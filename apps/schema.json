@@ -13386,6 +13386,10 @@
                 "description": "现在能不能操作",
                 "type": "boolean"
               },
+              "reminds": {
+                "description": "定好了还会响的提醒",
+                "type": "boolean"
+              },
               "view": {
                 "description": "一个部件。整个界面也是一个部件。",
                 "oneOf": [

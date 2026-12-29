@@ -181,7 +181,19 @@ fn stopping_keeps_them_silent_and_starting_tells_what_was_missed() {
     set(&e, "a", "二", at + MIN, false);
     set(&e, "a", "天天", at + 2 * MIN, true);
     set(&e, "a", "以后", at + 9 * MIN, false);
+    let reminds = |e: &Env| {
+        let c = Command::AppView {
+            app: "a".into(),
+            preview: false,
+        };
+        let Response::AppView(v) = e.run(c) else {
+            panic!()
+        };
+        v.reminds
+    };
+    assert!(reminds(&e));
     stop(&e);
+    assert!(!reminds(&e));
     let r = e.app("a").reminders.unwrap();
     assert_eq!((r.count, r.silent), (4, true));
     assert_eq!(e.sys().next_timer().unwrap(), None);
