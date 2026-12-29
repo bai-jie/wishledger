@@ -12397,6 +12397,13 @@
               "uninstalled": {
                 "description": "它修改或做出来的应用后来卸载了；现在就算有同名的，也不是那一个",
                 "type": "boolean"
+              },
+              "stuck": {
+                "description": "不能再回答、不能接着做的原因，如应用换了版本。读的时候算出来，不存",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -13506,6 +13513,13 @@
                 "uninstalled": {
                   "description": "它修改或做出来的应用后来卸载了；现在就算有同名的，也不是那一个",
                   "type": "boolean"
+                },
+                "stuck": {
+                  "description": "不能再回答、不能接着做的原因，如应用换了版本。读的时候算出来，不存",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [

@@ -1009,7 +1009,7 @@ async function appUi() {
   await go("#/app/panel");
   await see("权限和正在用的版本一样", 30000);
   await see("它的界面现在画不出来");
-  assert.deepEqual(await page.$$eval(".steps button", (all) => all.map((e) => e.innerText)), ["让模型修", "放弃这个版本"]);
+  assert.deepEqual(await page.$$eval(".steps button", (all) => all.map((e) => e.innerText)), ["看约定", "让模型修", "放弃这个版本"]);
   await shot("启用-画不出来", { only: ["", "-手机"] });
   await cli("discard", "panel");
   await go("#/open/todo");
