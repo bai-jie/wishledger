@@ -47,6 +47,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "confirm_plan" | "agree_and_enable" | "undo_run" | "undo_request" => "executed",
         "app_view" => "app_view",
         "app_picture" => "app_picture",
+        "app_canvas" => "app_canvas",
         "glance" => "glance",
         "trigger" | "app_act" | "rerun" => "triggered",
         "timeline" => "timeline",
@@ -212,8 +213,8 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
         // 安卓版的外壳给的，见 `android/` 里的 Shell.kt
         "phone_received" => return Ok(()),
         // `desktop_window`：在桌面版的窗口里
-        "desktop_window" | "phone_ask" | "phone_keep" | "phone_restart" | "phone_bars"
-        | "phone_back" | "phone_feel" | "phone_ready" => {
+        "desktop_window" | "phone_ask" | "phone_explained" | "phone_keep" | "phone_restart"
+        | "phone_bars" | "phone_back" | "phone_feel" | "phone_ready" => {
             return data
                 .is_null()
                 .then_some(())
@@ -226,6 +227,7 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
                 keys == [
                     "battery",
                     "exact",
+                    "explained",
                     "failure",
                     "files",
                     "keep",
@@ -240,7 +242,7 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
             });
             return ok
                 .then_some(())
-                .ok_or("手机的状态有 maker、failure 和六个是否".into());
+                .ok_or("手机的状态有 maker、failure 和七个是否".into());
         }
         // `Web::status` 里拼出来的
         "samples" => {

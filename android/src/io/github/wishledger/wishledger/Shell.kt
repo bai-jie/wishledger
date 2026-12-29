@@ -37,6 +37,10 @@ class Shell(private val at: MainActivity) {
                 ask(args.getString("what"))
                 done(none)
             }
+            "explained" -> {
+                Choices.setExplained(at)
+                done(none)
+            }
             "keep" -> {
                 Choices.setKeep(at, args.getBoolean("on"))
                 // 关掉时也是它自己看：手头的做完才停
@@ -97,6 +101,7 @@ class Shell(private val at: MainActivity) {
         .put("exact", Alarms.exact(at))
         .put("battery", at.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(at.packageName))
         .put("keep", Choices.keep(at))
+        .put("explained", Choices.explained(at))
         .put("stopped", Choices.stopped(at))
         .put("maker", Build.MANUFACTURER)
         .put("failure", Core.failure ?: JSONObject.NULL)

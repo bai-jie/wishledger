@@ -9,7 +9,7 @@
 //! 由这一侧决定。找不到帮手程序就报错，不会退回在本进程里执行。
 
 mod child;
-mod engine;
+pub(crate) mod engine;
 
 use std::{
     io::{ErrorKind, Read, Write},
@@ -23,7 +23,7 @@ use std::{
     process::{Child, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -165,6 +165,9 @@ enum Work {
         code: String,
         export: String,
         args: Vec<Value>,
+        /// 跑的是一块画布（ui/canvas.rs），`export` 是它的名字
+        #[serde(default)]
+        canvas: bool,
     },
     StripTypes {
         name: String,
@@ -269,8 +272,48 @@ pub fn run(
         code: js.into(),
         export: export.name().into(),
         args,
+        canvas: false,
     };
     exchange(helper, work, host, budget, limits)
+}
+
+/// 在没有浏览器的沙箱里试一块画布，见 ui/canvas.rs。
+pub(crate) fn try_canvas(
+    helper: Option<&Helper>,
+    js: &str,
+    name: &str,
+    job: Value,
+    budget: &Budget,
+    limits: &SandboxLimits,
+    stop: Stop,
+) -> Result<Value, Stopped> {
+    let work = Work::Run {
+        code: js.into(),
+        export: name.into(),
+        args: vec![job],
+        canvas: true,
+    };
+    let host = Drawing(stop, AtomicBool::new(false));
+    let r = exchange(helper, work, &host, budget, limits)?;
+    // 应用没有等它的结果时，不会出错
+    match host.1.into_inner() {
+        true => Err(Stopped::new(StoppedBy::App, NO_CAPABILITIES)),
+        false => Ok(r),
+    }
+}
+
+/// 画布里的代码不能用能力。
+struct Drawing<'a>(Stop<'a>, AtomicBool);
+const NO_CAPABILITIES: &str = "画布里不能用能力；要显示的从 data 来，要做的用 env.send 交给 act";
+impl Host for Drawing<'_> {
+    fn request(&self, _: &str, _: Value, _: Option<String>) -> Reply {
+        self.1.store(true, Ordering::Relaxed);
+        Reply::Error(RequestError::failed(NO_CAPABILITIES))
+    }
+    fn log(&self, _: &str) {}
+    fn cancelled(&self) -> Option<Stopped> {
+        Nothing(self.0).cancelled()
+    }
 }
 
 /// 要马上停下的原因；会频繁调用。

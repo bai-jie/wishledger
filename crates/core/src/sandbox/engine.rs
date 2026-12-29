@@ -16,11 +16,13 @@ use crate::capability::for_apps;
 
 include!("engine_config.rs");
 
+/// 引擎本身。网页里的画布也用它。
+pub(crate) static WASM: &[u8] = include_bytes!("engine.wasm");
 /// build.rs 编译出来的机器码。
 static CODE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/engine.cwasm"));
 
 /// 屏蔽时钟和随机数，并把能力包装成函数。能力列表来自唯一的定义。
-fn prelude() -> String {
+pub(crate) fn prelude() -> String {
     let names: Vec<_> = for_apps().map(|c| c.name).collect();
     PRELUDE.replace("/*NAMES*/[]", &serde_json::to_string(&names).unwrap())
 }
@@ -112,23 +114,40 @@ pub fn load(memory: usize, channel: Arc<Mutex<Channel>>) -> Result<Loaded> {
 
 impl Loaded {
     /// 运行应用的代码。结果由引擎自己发出去；引擎崩溃时返回原因。
-    pub fn run(mut self, job: Job) -> std::result::Result<(), String> {
-        let Work::Run { code, export, args } = job.work else {
+    pub(super) fn run(mut self, job: Job) -> std::result::Result<(), String> {
+        let Work::Run {
+            code,
+            export,
+            args,
+            canvas,
+        } = job.work
+        else {
             return Err("不是要运行应用".into());
+        };
+        let prelude = match canvas {
+            true => crate::ui::canvas::prelude_to_check(),
+            false => prelude(),
         };
         self.store.data_mut().received = json!({
             "memory": job.memory,
             "message_bytes": job.message_bytes,
             "max_log": MAX_LOG,
             "max_log_line": MAX_LOG_LINE,
-            "prelude": prelude(),
+            "prelude": prelude,
             "code": code,
             "export": export,
             "args": args,
         })
         .to_string();
+        // 引擎是一份库：先让它自己准备好
+        if let Ok(f) = self
+            .instance
+            .get_typed_func::<(), ()>(&mut self.store, "_initialize")
+        {
+            f.call(&mut self.store, ()).map_err(|e| e.to_string())?;
+        }
         self.instance
-            .get_typed_func::<(), ()>(&mut self.store, "_start")
+            .get_typed_func::<(), ()>(&mut self.store, "run")
             .and_then(|f| f.call(&mut self.store, ()))
             .map_err(|e| match e.downcast_ref::<Trap>() {
                 Some(Trap::StackOverflow) => "嵌套太深，已中止".into(),
@@ -266,7 +285,7 @@ mod tests {
     #[test]
     fn the_engine_is_up_to_date() {
         let mut h = Sha256::new();
-        for f in ["Cargo.toml", "Cargo.lock", "build.sh", "src/main.rs"] {
+        for f in ["Cargo.toml", "Cargo.lock", "build.sh", "src/lib.rs"] {
             let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/");
             h.update(std::fs::read(format!("{dir}{f}")).unwrap());
         }

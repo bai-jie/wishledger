@@ -35,12 +35,15 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    app_file, bundled,
+    app_file,
+    builtin::edit::base64,
+    bundled,
     capability::CAPABILITIES,
     command::{Command, CommandError, CommandErrorCode, CommandResult, Response},
     llm::{LlmConfig, LlmUse},
+    sandbox::engine,
     system::System,
-    text,
+    text, ui,
 };
 use http::{Reply, Request};
 
@@ -151,6 +154,10 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/apps.js" => js(file!("apps.js")),
         "/fix.js" => js(file!("fix.js")),
         "/view.js" => js(file!("view.js")),
+        "/canvas.js" => js(file!("canvas.js")),
+        http::WORKER => js(file!("canvas-worker.js")),
+        "/canvas-prelude.js" => js(&CANVAS),
+        "/engine.wasm" => ("application/wasm", engine::WASM),
         "/pictures.js" => js(file!("pictures.js")),
         "/widgets.js" => js(file!("widgets.js")),
         "/progress.js" => js(file!("progress.js")),
@@ -184,6 +191,9 @@ static NAMES: LazyLock<String> = LazyLock::new(|| {
     let all: BTreeMap<_, _> = (CAPABILITIES.iter()).map(|c| (c.name, c.title)).collect();
     format!("export const capabilities = {};\n", json!(all))
 });
+
+/// 画布的代码跑起来之前先执行的，和启用前检查时用的一样。
+static CANVAS: LazyLock<String> = LazyLock::new(ui::canvas::prelude);
 
 /// 哪些字符要显式写出来：由 text.rs 生成，前端不另写一份。
 static CHARACTERS: LazyLock<String> = LazyLock::new(|| {
@@ -242,6 +252,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Trigger { .. }
         | AppView { .. }
         | AppPicture { .. }
+        | AppCanvas { .. }
         | Glance { .. }
         | AppAct { .. }
         | UndoRun { .. }
@@ -436,12 +447,22 @@ pub struct Page {
     pub headers: Vec<(&'static str, &'static str)>,
 }
 
+impl Page {
+    /// 当成文字给出来；不是文字的（画布的引擎）写成 base64，第二项为真。
+    pub fn text(&self) -> (std::borrow::Cow<'static, str>, bool) {
+        match std::str::from_utf8(self.body) {
+            Ok(s) => (s.into(), false),
+            Err(_) => (base64(self.body).into(), true),
+        }
+    }
+}
+
 pub fn page(path: &str) -> Option<Page> {
     let (kind, body) = asset(path)?;
     Some(Page {
         kind,
         body,
-        headers: http::security().collect(),
+        headers: http::security(path).collect(),
     })
 }
 
@@ -570,7 +591,14 @@ impl Web {
         if matches!(r.method.as_str(), "GET" | "HEAD") {
             // 页面本身没有秘密，数据都要登录后才能取
             return match asset(&r.path) {
-                Some((kind, body)) => Reply::new(200, kind, body),
+                Some((kind, body)) => Reply {
+                    path: if r.path == http::WORKER {
+                        http::WORKER
+                    } else {
+                        ""
+                    },
+                    ..Reply::new(200, kind, body)
+                },
                 None => Reply::text(404, "没有这个页面"),
             };
         }

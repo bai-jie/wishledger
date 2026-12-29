@@ -3,6 +3,7 @@
 // 重画时先照描述做一棵新的，再和旧的逐个对上（morph）：对得上的留旧元素，只改不同的地方，
 // 所以焦点、滚动位置、填了一半的都不丢。处理函数因此不能引用自己建的元素，要用 event.currentTarget。
 
+import { canvases } from "/canvas.js";
 import { dismissable, escape, fill, h } from "/dom.js";
 import { SVG, appIcon, hue, icon, tile } from "/icons.js";
 import { frame, pictures, viewer } from "/pictures.js";
@@ -87,6 +88,8 @@ function morph(old, now) {
   }
   // 不能用 style 属性（CSP），经 CSSOM 可以
   if (old.style.cssText !== now.style.cssText) old.style.cssText = now.style.cssText;
+  // 画布里面的由它自己管
+  if (is.canvas) return;
   const changed = is.pulse && old.textContent !== now.textContent;
   morphChildren(old, now);
   if (changed && !calm()) old.animate([{ opacity: 0.2, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 260, easing: "ease-out" });
@@ -187,7 +190,7 @@ function blank(words, picture) {
 /** 这一页除了数字和日期就只有一处空着的：画大些，最常做的事也放到这里，不再悬浮。返回放在哪里。 */
 function roomy(page) {
   const all = page.querySelectorAll(".ui-empty");
-  if (all.length !== 1 || all[0].closest(".ui-card, .ui-chart") || page.querySelector(".ui-list, .ui-schedule, .ui-table, .ui-form, .ui-chart, .ui-timer, .ui-image, .ui-album")) return null;
+  if (all.length !== 1 || all[0].closest(".ui-card, .ui-chart") || page.querySelector(".ui-list, .ui-schedule, .ui-table, .ui-form, .ui-chart, .ui-timer, .ui-image, .ui-album, .ui-canvas")) return null;
   all[0].classList.add("large");
   return all[0];
 }
@@ -395,7 +398,7 @@ function keepTicking() {
 // ---------- 日历 ----------
 
 /** 自己就占一大块的部件。 */
-const BLOCKS = ["stat", "card", "grid", "tabs", "list", "table", "chart", "calendar", "schedule", "timer", "image"];
+const BLOCKS = ["stat", "card", "grid", "tabs", "list", "table", "chart", "calendar", "schedule", "timer", "image", "canvas"];
 const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 const dateOf = (s) => new Date(`${s}T12:00:00`);
 const nameOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -415,8 +418,9 @@ const monday = (d) => later(d, -((d.getDay() + 6) % 7));
  * `act(action, values, label, key)` 做一次操作，没有就是只看；`enabled()` 现在能不能操作；
  * `onsheet(放结果的地方)`：面板弹出了，关上时是 null；`picture` 向核心取一张图，`stale` 图已经换了一批，见 pictures.js；`busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
  */
-export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, onsheet = () => {} }) {
+export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, onsheet = () => {} }) {
   const pics = pictures(picture, stale);
+  const drawn = canvases({ code, act, enabled, busy, calm });
   const drafts = new Map();
   const opened = new Set();
   const tabs = new Map();
@@ -503,6 +507,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       case "chart": return chart(v);
       case "calendar": return calendar(v, at);
       case "schedule": return schedule(v, at);
+      case "canvas": return note(h("div", { class: "ui-canvas", role: "group", tabindex: "0", "aria-label": v.label }), { key: `canvas ${v.name}`, canvas: v });
       case "timer": return timer(v);
       case "image": return image(v);
       default: return h("p", { class: "error-text" }, "不认识的部件，请刷新页面");
@@ -1058,6 +1063,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       start(first && !calm() && !document.querySelector("#main[data-again]"));
     });
     pics.settle(root);
+    drawn.settle([...root.querySelectorAll(".ui-canvas")].map((e) => [e, noteOf(e).canvas, noteOf(e).key]));
     const moving = root.querySelectorAll(".ui-timer, .ui-schedule .now");
     moving.forEach(tick);
     if (moving.length > 0) keepTicking();
@@ -1079,7 +1085,10 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     /** 核心又画了一次，图片都再问一遍还能不能看。 */
     renew: pics.renew,
     /** 不再显示了：放掉图片。 */
-    stop: pics.stop,
+    stop() {
+      pics.stop();
+      drawn.stop();
+    },
     /** 焦点在哪，重画后放回去。 */
     remember() {
       const key = noteOf(document.activeElement ?? document.body).spot;

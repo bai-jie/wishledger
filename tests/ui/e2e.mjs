@@ -517,6 +517,8 @@ async function appPages() {
 
   step("应用的界面：图片");
   await album();
+  step("应用自己画的");
+  await canvases();
 }
 
 /** 读文件、和附带的应用一起启用、密钥。接着 basics。 */
@@ -1049,7 +1051,7 @@ async function homePage() {
   // 等它停稳时页面可能重画，那就点新画的
   const tap = async (sel) => {
     for (let left = 5; ; left--) {
-      try { return await (await page.waitForSelector(sel)).click(); } catch (e) { if (!left || !/not attached/.test(e.message)) throw e; }
+      try { return await (await page.waitForSelector(sel)).click(); } catch (e) { if (!left || !/not attached|detached/.test(e.message)) throw e; }
     }
   };
   const cards = () => page.$$eval(".app-card strong", (all) => all.map((e) => e.innerText));
@@ -1438,7 +1440,7 @@ async function phoneBack() {
 }
 
 /** 应用界面里会运行应用的部件；分页、展开、弹出只在网页里变，什么时候都能点 */
-const ACTS = ".app-ui :is(input, select, textarea, button:not([aria-haspopup], [role=tab], .ui-fold, .ui-more, .link))";
+const ACTS = ".app-ui :is(input, select, textarea, button:not([aria-haspopup], [role=tab], .ui-fold, .ui-more, .link):not([inert] *))";
 
 /** 装上附带的样例，看它打开时的样子，启用后打开。 */
 async function sample(id, name, picture) {
@@ -1834,6 +1836,71 @@ async function enable(p, id) {
     await sleep(100);
   }
   throw new Error(`没有启用：\n${await text(p)}`);
+}
+
+/** 画布上叫这个名字的图形，正中间在哪里。 */
+const spot = (label) => page.evaluate((l) => {
+  const e = [...document.querySelectorAll(".ui-canvas-over [aria-label]")].find((x) => x.getAttribute("aria-label").startsWith(l));
+  const r = e?.getBoundingClientRect();
+  return r && [r.x + r.width / 2, r.y + r.height / 2];
+}, label);
+const painted = () => page.waitForSelector(".page-open .ui-canvas > canvas[data-drawn]");
+
+/** 应用自己画的：点、拖、键盘都和真的操作一样；停不下来的拆掉，页面不受影响。 */
+async function canvases() {
+  await sample("board", "看板", "画布-启用前");
+  await painted();
+  const tap = async (label) => {
+    await until(`有“${label}”`, () => spot(label));
+    await sleep(300); // 等它滑到位
+    await page.mouse.click(...await spot(label));
+  };
+  const told = (t) => until(t, () => page.$eval(".ui-result", (e, t) => e.innerText.includes(t), t));
+  await tap("在“要做”里加");
+  for (const t of ["买牛奶", "照片\u202egpj.exe"]) {
+    await until("输入框有焦点", () => page.evaluate(() => document.activeElement.matches(".ui-canvas-input") && !document.activeElement.value));
+    await page.keyboard.type(t);
+    await page.keyboard.press("Enter");
+    await until(`加上 ${t}`, () => spot(t.slice(0, 2)));
+  }
+  await page.keyboard.press("Escape");
+  assert.ok(await spot("照片\\u{202e}gpj.exe"), "双向控制符要显示出来");
+  await sleep(400);
+  // 拖到另一栏，再撤销
+  const [from, to] = [await spot("买牛奶"), await spot("在“做完”里加")];
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  await page.mouse.move((from[0] + to[0]) / 2, to[1] + 30, { steps: 5 });
+  await page.mouse.move(...to, { steps: 5 });
+  await page.mouse.up();
+  await told("挪到“做完”：买牛奶");
+  await see("清掉“做完”的 1 张");
+  await sleep(400);
+  await shot("画布-看板");
+  await click("撤销", ".ui-result");
+  await see("已撤销");
+  await until("退回原来的一栏", async () => { const [a, b] = [await spot("买牛奶"), await spot("在“要做”里加")]; return a && Math.abs(a[0] - b[0]) < 2; });
+  // 只用键盘
+  await page.evaluate(() => [...document.querySelectorAll(".ui-canvas-over > button")].find((e) => e.getAttribute("aria-label").startsWith("买牛奶")).focus());
+  await page.keyboard.press("ArrowRight");
+  await told("挪到“在做”：买牛奶");
+
+  await sample("breakout", "打砖块");
+  await painted();
+  await tap("开始");
+  await tap("发球");
+  await until("球在飞", () => spot("正在玩"));
+  await until("没接住，回到发球", () => spot("发球"), 30000);
+  await shot("画布-打砖块", { only: ["", "-手机"] });
+
+  await host.stuck();
+  await enable(page, "stuck");
+  await painted();
+  await page.focus(".ui-canvas");
+  await page.keyboard.press("x");
+  await until("拆掉了", () => page.evaluate(() => document.querySelector(".ui-canvas-stopped")?.innerText.includes("没有回应")));
+  await click("好的按钮", ".app-ui");
+  await told("收到了");
 }
 
 async function album() {

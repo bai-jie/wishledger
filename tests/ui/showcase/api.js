@@ -84,11 +84,13 @@ export const importApp = () => run("import_app");
 export const inspectApp = () => run("inspect_app_file");
 export const installSample = (sample) => run("install_sample", { sample });
 
+/** 画布都画出来了，或停下了。 */
+const drawn = () => [...document.querySelectorAll(".ui-canvas")].every((e) => e.querySelector("canvas[data-drawn], .ui-canvas-stopped"));
 /** 等到没有在问的，页面也画完了。 */
 async function settled() {
   for (let quiet = 0; quiet < 3;) {
     await sleep(40);
-    quiet = asking === 0 || forever ? quiet + 1 : 0;
+    quiet = (asking === 0 && drawn()) || forever ? quiet + 1 : 0;
   }
   // “正在读取…”过一会儿才出现
   if (forever) await sleep(500);

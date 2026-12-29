@@ -245,6 +245,14 @@ pub enum Command {
         #[serde(default)]
         have: Option<String>,
     },
+    /// 应用的代码，画布在界面里跑它，见 `ui/canvas.rs`
+    AppCanvas {
+        app: String,
+        /// `AppView` 给的版本；已经换了就报错
+        version: u32,
+        #[serde(default)]
+        preview: bool,
+    },
     /// 应用现在的要点；存下的旧了才画一次界面。首页先用 `Apps` 里存下的，再对 `glance_stale` 的用它
     Glance {
         app: String,
@@ -752,7 +760,7 @@ pub enum AppStatus {
     NotEnabledYet,
 }
 
-/// 应用定好、还没到时刻的提醒。
+/// 应用定好、还会响的提醒。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Reminders {
     pub count: u32,
@@ -760,6 +768,10 @@ pub struct Reminders {
     pub next: i64,
     /// 最近的一个的标题，应用写的
     pub title: String,
+    /// 停用了，或不允许它提醒：先留着，到时刻不响
+    pub silent: bool,
+    /// 待启用的版本不再要这项权限：启用后都取消
+    pub dropped_by_pending: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -948,6 +960,9 @@ pub struct AppView {
     pub drawing: Option<u64>,
     /// 现在能不能操作
     pub enabled: bool,
+    /// 定好了还会响的提醒
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reminds: bool,
     pub view: View,
     /// 在界面里填的内容可能会发给谁
     pub sends_to: Vec<String>,
@@ -1023,6 +1038,7 @@ pub enum Response {
     Triggered(Box<RunDetail>),
     AppView(Box<AppView>),
     AppPicture(AppPicture),
+    AppCanvas(String),
     Glance(Option<Glance>),
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),

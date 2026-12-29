@@ -4,6 +4,7 @@
 //! 也不等应用正在进行的运行。界面操作（`AppAct`）走平常的路：一个 `ui.action` 事件，
 //! 一次运行，应用发出的请求照常送审、记账、可以撤销。点按钮不等于批准。
 
+pub(crate) mod canvas;
 pub(crate) mod glance;
 pub mod look;
 pub mod picture;
@@ -13,7 +14,7 @@ pub(crate) mod walk;
 use std::{
     collections::HashSet,
     sync::{
-        Condvar, Mutex, OnceLock,
+        Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicU32, AtomicU64, Ordering},
     },
     time::Duration,
@@ -197,18 +198,20 @@ fn invalid(m: impl Into<String>) -> CommandError {
 }
 
 impl Core {
+    /// 界面用的是哪个版本。`preview`：待启用的，见 `to_look_at`。
+    fn shown_version(&self, app: &str, preview: bool) -> CommandResult<Arc<LoadedApp>> {
+        if preview {
+            return self.to_look_at(app);
+        }
+        let row = self.known(app)?;
+        let config = (row.active.as_ref()).ok_or(not_ready("这个应用还没有启用过"))?;
+        self.load(app, config).map_err(invalid)
+    }
+
     /// 画出应用的界面。`preview`：看待启用的版本，见 `to_look_at`。
     pub(crate) fn app_view(&self, app: &str, preview: bool) -> CommandResult<AppView> {
         let row = self.known(app)?;
-        let loaded = if preview {
-            self.to_look_at(app)?
-        } else {
-            let config = row
-                .active
-                .as_ref()
-                .ok_or(not_ready("这个应用还没有启用过"))?;
-            self.load(app, config).map_err(invalid)?
-        };
+        let loaded = self.shown_version(app, preview)?;
         if loaded.manifest.ui.is_none() {
             return Err(not_ready("这个应用没有自己的界面"));
         }
@@ -278,6 +281,7 @@ impl Core {
             version,
             drawing,
             enabled: !preview && row.enabled && row.paused.is_none(),
+            reminds: !preview && self.reminders(app)?.is_some() && !self.reminders_silent(app)?,
             view,
             sends_to: self.may_send_to(&loaded)?,
         })
