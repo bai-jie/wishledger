@@ -125,18 +125,14 @@ async function shot(name, { only } = {}) {
     await page.setViewport({ width, height: width === 375 ? 780 : 860, deviceScaleFactor: width === 375 ? 2 : 1 });
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
     await sleep(200);
-    const over = () => page.evaluate(() => {
+    const wide = await page.evaluate(() => {
+      // 换了宽度，底栏正滑到新的地方；机器忙时等不到它停
+      for (const a of document.querySelector("#nav")?.getAnimations() ?? []) a.finish();
       const w = document.documentElement.clientWidth;
       // 自己能左右滚的一排，和收在行外面、往左滑才出来的操作，不算
       return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *, .look-choice .look-presets *, .ui-pills *, .ui-form.with .ui-chips *, .ui-swipe, .ui-swipe *") && e.getBoundingClientRect().right > w + 1)
         .slice(0, 5).map((e) => `${e.tagName}.${e.className} ${e.innerText?.slice(0, 40)}`);
     });
-    // 刚换了宽度，机器忙时还没重新排好
-    let wide = await over();
-    for (let i = 0; wide.length > 0 && i < 10; i++) {
-      await sleep(200);
-      wide = await over();
-    }
     assert.deepEqual(wide, [], `${name}${suffix} 横向溢出`);
     await page.screenshot({ path: `/box/shots/${name}${suffix}.png`, fullPage: width !== 375 });
   }
@@ -1056,6 +1052,9 @@ async function removing() {
 async function homePage() {
   // 等它停稳时页面可能重画，那就点新画的
   const tap = async (sel) => {
+    // 各块滑到新的地方时点会落空
+    await until("滑完了", () => page.evaluate(() => document.getElementById("main").getAnimations({ subtree: true })
+      .every((a) => a.playState !== "running" || a.effect.getTiming().iterations === Infinity)));
     for (let left = 5; ; left--) {
       try { return await (await page.waitForSelector(sel)).click(); } catch (e) { if (!left || !/not attached|detached/.test(e.message)) throw e; }
     }
@@ -1214,6 +1213,23 @@ async function phoneMoves() {
   await at("回到动态", () => !!document.querySelector("#main > .page-timeline:not([inert]) .timeline"));
   await still();
   assert.deepEqual([await went(), await place()], ["back", placed], "回到原处");
+  // 转屏、分屏：底栏滑到新的地方时，页面不会被撑宽
+  await p.evaluate(() => { location.hash = "#/me"; });
+  await at("回到“我的”", () => !!document.querySelector("#main > .page-me:not([inert])"));
+  await still();
+  const widest = async (width, height) => {
+    await p.evaluate(() => {
+      window.widest = 0;
+      const look = () => { window.widest = Math.max(window.widest, document.documentElement.scrollWidth - innerWidth, visualViewport.width - innerWidth, Math.abs(scrollX)); window.looking = requestAnimationFrame(look); };
+      look();
+    });
+    await p.setViewport({ width, height, isMobile: true, hasTouch: true });
+    await sleep(700);
+    return p.evaluate(() => { cancelAnimationFrame(window.looking); return Math.round(window.widest); });
+  };
+  const wider = [await widest(700, 390), await widest(320, 500), await widest(390, 500)];
+  assert.deepEqual(wider, [0, 0, 0], "撑宽了几个像素");
+
   // 应用页上的约定、停用等都用同一种对话框
   await p.evaluate(async () => {
     const { confirm } = await import("/dom.js");

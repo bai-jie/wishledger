@@ -1,13 +1,14 @@
 // 玻璃：把后面的东西弯一点、放大一点，边上有光；还有会拉长、收窄的水滴。
 // 只管样子，不管怎么动；样子在 effects.css。平时和滚动时不弯，只有正碰着时才弯：弯折很费，滚动时会掉帧。
 
+import { SVG } from "/icons.js";
 import { LOOK } from "/motion.js";
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const px = (n) => n.toFixed(2);
 
 function svg(tag, attributes = {}, ...children) {
-  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  const e = document.createElementNS(SVG, tag);
   for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v);
   e.append(...children);
   return e;
