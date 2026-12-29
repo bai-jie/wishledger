@@ -30,7 +30,7 @@ use crate::{
     },
     progress::{ExplainProgress, TrialProgress, WishProgress},
     review::PermissionReview,
-    secrets::{SecretInfo, SecretValue},
+    secrets::{SecretInfo, SecretPlace, SecretStore, SecretValue},
     timeline::{RunDetail, TimelineEntry},
     trial::{Trial, TrialInfo},
     types::Reply,
@@ -217,6 +217,17 @@ pub enum Command {
     },
     RemoveSecret {
         id: String,
+    },
+    /// 密钥的值现在存在哪里
+    SecretStore {},
+    /// 再向系统的钥匙串要一次主密钥，可能弹窗
+    UnlockSecrets {},
+    /// 换一种存法，已有的也换过去
+    MoveSecrets {
+        to: SecretPlace,
+        /// 打不开的先加密着留下，不等解锁。不写时，有一条要等解锁就什么也不改
+        #[serde(default)]
+        leave_locked: bool,
     },
     /// 模型服务、模型配置，和各用途用哪套
     Models {},
@@ -540,6 +551,7 @@ impl Command {
                 | RunTrial { .. }
                 | UseTrial { .. }
                 | RemoveSecret { .. }
+                | MoveSecrets { .. }
                 | Answer { .. }
                 | SetLlmConfig { .. }
                 | StartAgent { .. }
@@ -785,6 +797,7 @@ pub enum Response {
     },
     Secrets(Vec<SecretInfo>),
     Secret(SecretInfo),
+    SecretStore(SecretStore),
     WishNotice(WishNotice),
     Wish(Box<Wish>),
     Wishes(Vec<Wish>),
@@ -846,6 +859,8 @@ pub enum CommandErrorCode {
     Stale,
     /// 应用的代码画不出它的界面
     CannotDraw,
+    /// 钥匙串锁着、没有回应等，密钥没有存。可以解锁后再试，或改成存明文
+    KeyringUnavailable,
     Internal,
 }
 

@@ -131,6 +131,7 @@ impl System {
         let core = Core::new(options, id).map_err(fail)?;
         core.recover().map_err(fail)?;
         core.settle_calls().map_err(fail)?;
+        core.clean_secrets();
         Ok(Self {
             core,
             lock,
@@ -457,6 +458,11 @@ impl System {
                 send_to,
                 value,
             } => Response::Secret(c.set_secret(id, title, &send_to, value)?),
+            Command::SecretStore {} => Response::SecretStore(c.secret_store()?),
+            Command::UnlockSecrets {} => Response::SecretStore(c.unlock_secrets()?),
+            Command::MoveSecrets { to, leave_locked } => {
+                Response::SecretStore(c.move_secrets(to, leave_locked)?)
+            }
             Command::RemoveSecret { id } => {
                 c.remove_secret(&id)?;
                 Response::Done
