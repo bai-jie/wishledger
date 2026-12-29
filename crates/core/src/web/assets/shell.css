@@ -141,6 +141,7 @@ section > .heading + * { margin-top: -6px; }
 @media (max-width: 1159px) { .just-now { display: none; } }
 @media (max-width: 760px) {
   /* 内容滚到状态栏下面时，时间和图标还看得清 */
+  html { scroll-padding-top: calc(var(--safe-top) + 12px); }
   body::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--safe-top); z-index: 3; pointer-events: none; background: color-mix(in srgb, var(--bg) 45%, transparent); backdrop-filter: blur(12px); }
   #nav { left: 50%; transform: translateX(-50%); bottom: calc(14px + var(--safe-bottom)); max-width: calc(100vw - 24px); }
   #nav .nav-main { display: flex; padding: 5px; border-radius: calc(var(--radius) * 1.6); background: var(--surface); box-shadow: 0 0 0 .5px var(--edge), 0 10px 30px -8px #00000047; }

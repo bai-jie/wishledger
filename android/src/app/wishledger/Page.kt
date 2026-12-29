@@ -96,7 +96,8 @@ class Page(
         val reply = runCatching { got.get(60, TimeUnit.SECONDS) }.getOrNull()
         if (reply != null) return answer(reply.status, reply.kind, reply.headers, reply.body)
         failed = true
-        return answer(503, "text/plain", emptyMap(), "wishledger 没有在运行。\n\n" + (Core.failure?.let { "$it\n\n回到桌面再打开，会再试一次。" } ?: "正在重新启动…"))
+        // 开头空几行，让开状态栏
+        return answer(503, "text/plain", emptyMap(), "\n\n\n\nwishledger 没有在运行。\n\n" + (Core.failure?.let { "$it\n\n回到桌面再打开，会再试一次。" } ?: "正在重新启动…"))
     }
 
     private fun answer(status: Int, kind: String, headers: Map<String, String>, body: String) = WebResourceResponse(

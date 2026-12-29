@@ -371,6 +371,7 @@ dialog .buttons { justify-content: flex-end; }
 @media (max-width: 760px) {
   .page { padding: calc(14px + var(--safe-top)) max(16px, var(--safe-right)) calc(112px + var(--safe-bottom)) max(16px, var(--safe-left)); gap: calc(var(--gap) * 1.4); }
   .loading { padding: 28px 16px; }
+  main > .loading { padding-top: calc(28px + var(--safe-top)); }
   button:not(.link), .button { min-height: 44px; }
   /* iOS 里小于 16px 的输入框一点就放大整页 */
   input:not([type=checkbox]), textarea, select { font-size: max(16px, var(--font)); min-height: 44px; }
