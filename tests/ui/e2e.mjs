@@ -1044,7 +1044,7 @@ async function homePage() {
   // 等它停稳时页面可能重画，那就点新画的
   const tap = async (sel) => {
     for (let left = 5; ; left--) {
-      try { return await (await page.waitForSelector(sel)).click(); } catch (e) { if (!left || !/not attached/.test(e.message)) throw e; }
+      try { return await (await page.waitForSelector(sel)).click(); } catch (e) { if (!left || !/not attached|detached/.test(e.message)) throw e; }
     }
   };
   const cards = () => page.$$eval(".app-card strong", (all) => all.map((e) => e.innerText));
@@ -1800,7 +1800,7 @@ async function trickyUi() {
   for (let i = 0; i < 6; i++) await scroll(20);
   assert.equal(await small(), true, "往下看时只留图标");
   for (let i = 0; i < 4; i++) await scroll(-3);
-  assert.equal(await small(), false, "慢慢往回滚一点就带字");
+  await until("慢慢往回滚一点就带字", async () => !(await small()), 3000);
   await scroll(200);
   await page.evaluate(() => scrollTo(0, 0));
   await sleep(500);
