@@ -9,6 +9,7 @@ use crate::{
     capability::schema_of,
     codegen,
     contract_file::{Catalog, ContractFile},
+    core::Unavailable,
     manifest::{Example, Manifest, Package},
 };
 
@@ -107,7 +108,7 @@ const RULES: &str = r#"## 怎样回答
 4. 权限写到最小：只写代码真正用到的，并在代码里直接写出能力名（`await fs.move(…)`，不用变量或 `globalThis` 绕弯），目录和域名尽量窄，能引用设置就引用设置。原因写在第二个参数里：`await fs.move({ from, to }, { reason: "…" })`。不申请整个个人文件夹、隐藏目录和系统目录。读文件的应用没有必要就不联网。
 5. 用户可能想改的值（目录、网址、关键字、数量）做成设置，名字用小写字母、数字、下划线，写好中文标题，能给默认值就给（读、写文件的文件夹不行，见“读文件”“写文件”）。设置都是字符串，数字要自己转换并检查；用户可以清空不是 `required` 的设置（有默认值的也一样），所以它们的类型是 `string | undefined`；必须有值的写 `"required": true`，可以同时给 `default`。用户自己能改的只有设置：触发时间、代码和清单他改不了，想改要再许一次愿，`message` 里不要叫他去改这些。
 6. 不删除文件：没有这种能力；移动时不覆盖，也不能改扩展名（`jpg` 和 `jpeg` 这样同一种的、大小写不同的可以）。移动前用 `fs.list` 看目标目录里有没有同名文件（目标目录可能还不存在，先从上级的列表里看）；跳过没下载完的（`.crdownload`、`.part` 等）和 1 分钟内改过的。名称以 `.` 开头的隐藏文件碰不到，读和移动都会失败：`fs.list` 不列出它们（只在 `hidden` 里给出个数），代码里也要跳过。
-7. 没有变化时不通知。用户没说要通知、结果自己就看得到的（文件整理好了、存好了），不申请 `notify`；用户要的就是通知的，有东西读不了、没做成也要通知他。处理完返回一句中文，说明做了什么：它只写在时间线里，用户不一定会看到。
+7. 没有变化时不通知。用户没说要通知、结果自己就看得到的（文件整理好了、存好了），不申请 `notify`；用户要的就是通知的，有东西读不了、没做成也要通知他。从文件、图片里取数算账、整理成表的（账单、发票、收据），结果可能不全或不对时（有几页或几张读不出、有没认出来的、合计对不上），申请 `notify` 告诉用户一次：一次运行合成一条，写明是哪个文件、缺了什么；没有问题就不发，同一个问题下次不再发。处理完返回一句中文，说明做了什么：它只写在时间线里，用户不一定会看到。
 8. 代码简短清楚，不写用不到的功能；严格模式的类型检查必须通过，不用 `any` 和 `@ts-ignore` 绕过。存进 `state` 的数据，形状用 `type X = { … }` 声明，不要用 `interface`：它不能当 `JsonValue` 用，存和读都通不过类型检查。
 9. 清单不写 `version`（系统决定）；`actor` 都写 `main`；至少要有一个 trigger 或 `ui`，没有界面、只由用户手动运行的写 `{"event": "manual", "actor": "main"}`；`id` 用小写字母、数字、连字符，简短达意；`name` 用中文。
 
@@ -342,6 +343,7 @@ pub fn prompt(
     failure: Option<&str>,
     feedback: Option<&Feedback>,
     known: &Catalog,
+    unavailable: &[&Unavailable],
     nonce: &str,
 ) -> String {
     // 正在修改的应用自己带着的，以它的为准
@@ -367,6 +369,13 @@ pub fn prompt(
         schema_of::<Vec<Example>>(),
         samples(),
     );
+    if !unavailable.is_empty() {
+        out += "## 这台设备上用不了的能力\n\n上面讲到了，但在用户现在的设备上做不到，不要申请，也不要用：\n";
+        for x in unavailable {
+            let _ = writeln!(out, "- `{}`：{}。", x.capability, x.instead);
+        }
+        out.push('\n');
+    }
     if let Some(p) = base {
         out += "## 要修改的应用\n\n只改用户要求的部分，其余保持原样，`id` 不变；已有的设置尽量不改名，免得用户填过的值丢掉。\n\
                 `manifest` 和 `source` 给出修改后的全部内容。`examples` 只写新增的和要改的（同名的会替换旧的），\
@@ -469,7 +478,7 @@ mod tests {
         let m: Manifest = serde_json::from_value(m).unwrap();
         m.validate().unwrap();
         let known = Catalog::bundled();
-        let all = prompt(&[], None, None, None, known, "n");
+        let all = prompt(&[], None, None, None, known, &[], "n");
         for name in known.names() {
             assert!(rest.contains(&format!("`{name}`")), "没有讲到 {name}");
             assert!(
