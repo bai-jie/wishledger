@@ -12,7 +12,7 @@ type NoArgs = Record<string, never>;
   reason?: string;
 }
 
-type ErrorCode = "not_found" | "already_exists" | "unsupported" | "deadlock" | "limit_exceeded" | "network" | "timeout" | "failed" | "denied" | "invalid_args" | "changed" | "cross_device" | "unavailable";
+type ErrorCode = "not_found" | "already_exists" | "unsupported" | "deadlock" | "limit_exceeded" | "network" | "timeout" | "failed" | "denied" | "invalid_args" | "changed" | "cross_device" | "unavailable" | "uncertain";
 
 declare class RequestError extends Error {
   code: ErrorCode;
@@ -187,6 +187,38 @@ declare namespace net {
     content_type?: string | null;
     /** 正文，按声明的字符集转成文本 */
     body: string;
+  }>;
+  /** 往网站或服务提交内容（POST、PUT、PATCH、DELETE）；收不回。默认每次问用户，不跟随重定向。权限：域名。 */
+  function send(args: {
+    /** 网址，只支持 `https://`；网站要写在清单里 */
+    url: string;
+    /** POST、PUT、PATCH 或 DELETE；DELETE 不能带正文 */
+    method: "POST" | "PUT" | "PATCH" | "DELETE";
+    /** 正文是 JSON。`json`、`form`、`text` 最多写一个，不超过 100 KB */
+    json?: unknown;
+    /** 正文是表单（application/x-www-form-urlencoded） */
+    form?: Record<string, string> | null;
+    /** 正文是纯文字 */
+    text?: string | null;
+    /** 要带上的密钥：直接写“密钥”类型设置的值；放在哪里由清单的 `send_as` 决定 */
+    secret?: string | null;
+    /** 服务要求的请求头，只能是 Accept、Notion-Version、X-GitHub-Api-Version、Api-Version、X-Api-Version、Stripe-Version；Content-Type 由正文的格式决定 */
+    headers?: Record<string, string> | null;
+    /** 这件事的固定编号，如 "2026-12-29 的待办"：同一个网址、同一个编号只提交一次，以后的运行也算，内容改了也不再提交。会给服务带上 Idempotency-Key */
+    once?: string | null;
+  }, options?: RequestOptions): Promise<{
+    /** 状态码（非 2xx 也算成功的回复，由应用判断） */
+    status: number;
+    /** sent：提交了；already_sent：以前提交过一样的，这次没有提交，内容是那次的回复（可能已经清理，`body` 就是空的）；preview：在预演，没有提交，`status` 是假设的 */
+    result: "sent" | "already_sent" | "preview";
+    /** 服务要转到哪个网址；不会跟着去 */
+    location?: string | null;
+    /** Content-Type */
+    content_type?: string | null;
+    /** 正文，按声明的字符集转成文本 */
+    body: string;
+    /** 回复的正文没有收全：提交成功没有看 `status` */
+    incomplete?: boolean;
   }>;
 }
 

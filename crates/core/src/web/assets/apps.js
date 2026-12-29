@@ -284,7 +284,7 @@ function steps(info, review, settings, redraw) {
       settings.length > 0 && h("details", {}, h("summary", {}, "先改设置"), settingsForm(info, settings, redraw)),
     ],
     preview: () => [
-      h("p", {}, info.ui && "先看一眼它的界面，启用后才能点。", "预演只看它打算做什么：移动文件、发通知等都不会真的做。",
+      h("p", {}, info.ui && "先看一眼它的界面，启用后才能点。", "预演只看它打算做什么：移动文件、发通知、往网站提交内容等都不会真的做。",
         review.permissions.some((x) => x.startsWith("net.get")) && "网页会真的去读。",
         review.permissions.some((x) => x.startsWith("llm.ask")) && "模型会真的去问，可能花一点钱。"),
       p?.error && at === "preview" && plan(p, info, redraw),
@@ -522,8 +522,10 @@ function secretInput(s, changed) {
 }
 
 /** 写文件的：和原来哪里不同。太长显示不全的，另外列出要写的全部内容。 */
-const written = ({ args, preview: { detail, truncated } }) => detail && [
-  h("details", { open: detail.length < 2000 }, h("summary", {}, "改动内容"), block(detail, { diff: true, max: 200 })),
+const written = ({ capability, args, preview: { detail, truncated } }) => detail && [
+  capability === "net.send"
+    ? h("details", { open: detail.length < 2000 }, h("summary", {}, "要发出去的全部内容"), block(detail, { max: 200 }))
+    : h("details", { open: detail.length < 2000 }, h("summary", {}, "改动内容"), block(detail, { diff: true, max: 200 })),
   truncated && typeof args.content === "string"
     && h("details", {}, h("summary", {}, "改动太长，上面不完整；看要写的全部内容"), block(args.content, { max: 200 })),
 ];

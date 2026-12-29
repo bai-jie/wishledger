@@ -3,7 +3,7 @@
 
 import { run } from "/api.js";
 import { action, block, button, confirm, exact, fill, h, list as ul, message, toast, u } from "/dom.js";
-import { choices, permission, tag } from "/words.js";
+import { choices, permission, tag, unset } from "/words.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -15,14 +15,17 @@ const other = (e) => e.other_scope && h("p", { class: "hint" }, "正在用的和
 /** 改一条；返回新的权限，没有改就是 null。`e` 是看着的那一条，没有时由核心核对。 */
 async function set(app, of, choice, e) {
   if (choice === "allow" && e && e.choice !== "allow") {
+    // 本来就不是“允许”的，谈不上放回
+    const back = unset(of.permission) === "allow" ? "放回" : "改成";
     const yes = await confirm({
-      title: "放回“允许”？",
+      title: `${back}“允许”？`,
       body: [
-        h("p", {}, named(e), "，现在是“", choices[e.choice][0], "”。放回以后，它能直接做，不再问你。"),
+        h("p", {}, named(e), "，现在是“", choices[e.choice][0], `”。${back}以后，它能直接做，不再问你。`),
         other(e),
-        e.opens?.length > 0 && h("div", { class: "risk" }, h("strong", {}, "注意，放回以后可能会"), ul(e.opens.map((x) => u(x)))),
+        e.opens?.length > 0 && h("div", { class: "risk" }, h("strong", {}, back === "放回" ? "注意，放回以后可能会" : "注意"), ul(e.opens.map((x) => u(x)))),
       ],
-      ok: "放回“允许”",
+      ok: `${back}“允许”`,
+      danger: back === "改成",
     });
     if (!yes) return null;
   }
@@ -154,7 +157,7 @@ export const helpers = (r) => offered(r).map((o) => h("section", { class: "helpe
   h("p", { class: "hint" }, `版本 ${o.version}，`, o.installed ? "装着，没有启用" : "还没有装", "。以后可以单独停用或卸载它。")));
 
 /** 收紧了哪些，一行一条。 */
-export const tightened = (r) => r.items.filter((e) => e.choice !== "allow").map((e) => [named(e), " ", tag(choices[e.choice])]);
+export const tightened = (r) => r.items.filter((e) => e.choice !== "allow" && e.choice !== unset(e.of.permission)).map((e) => [named(e), " ", tag(choices[e.choice])]);
 
 /** 展开着“正在用的版本”的应用：改过以后重画时照样展开。 */
 const opened = new Set();

@@ -934,6 +934,135 @@
         ]
       }
     },
+    "net.send": {
+      "description": "往网站或服务提交内容（POST、PUT、PATCH、DELETE）；收不回。默认每次问用户，不跟随重定向",
+      "actor": "net/main",
+      "permission": "net.send",
+      "scope": "域名",
+      "undoable": false,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "网址，只支持 `https://`；网站要写在清单里"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ],
+            "description": "POST、PUT、PATCH 或 DELETE；DELETE 不能带正文"
+          },
+          "json": {
+            "description": "正文是 JSON。`json`、`form`、`text` 最多写一个，不超过 100 KB"
+          },
+          "form": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "正文是表单（application/x-www-form-urlencoded）"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "正文是纯文字"
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "要带上的密钥：直接写“密钥”类型设置的值；放在哪里由清单的 `send_as` 决定",
+            "default": null
+          },
+          "headers": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "服务要求的请求头，只能是 Accept、Notion-Version、X-GitHub-Api-Version、Api-Version、X-Api-Version、Stripe-Version；Content-Type 由正文的格式决定",
+            "default": null
+          },
+          "once": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "这件事的固定编号，如 \"2026-12-29 的待办\"：同一个网址、同一个编号只提交一次，以后的运行也算，内容改了也不再提交。会给服务带上 Idempotency-Key",
+            "minLength": 1,
+            "maxLength": 200,
+            "default": null
+          }
+        },
+        "required": [
+          "url",
+          "method"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535,
+            "description": "状态码（非 2xx 也算成功的回复，由应用判断）"
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "sent",
+              "already_sent",
+              "preview"
+            ],
+            "description": "sent：提交了；already_sent：以前提交过一样的，这次没有提交，内容是那次的回复（可能已经清理，`body` 就是空的）；preview：在预演，没有提交，`status` 是假设的"
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "服务要转到哪个网址；不会跟着去"
+          },
+          "content_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Content-Type"
+          },
+          "body": {
+            "type": "string",
+            "description": "正文，按声明的字符集转成文本"
+          },
+          "incomplete": {
+            "type": "boolean",
+            "description": "回复的正文没有收全：提交成功没有看 `status`"
+          }
+        },
+        "required": [
+          "status",
+          "result",
+          "body"
+        ]
+      }
+    },
     "llm.ask": {
       "description": "问模型；用哪个模型由用户决定",
       "actor": "llm/main",
@@ -1436,7 +1565,7 @@
                 {
                   "type": "string",
                   "const": "url",
-                  "description": "用在 net.get 的权限里时，范围是它的域名"
+                  "description": "用在 net.get、net.send 的权限里时，范围是它的域名"
                 },
                 {
                   "type": "string",
@@ -1789,6 +1918,11 @@
                                 "description": "没有应用实现这种能力，或实现它的应用已停用",
                                 "type": "string",
                                 "const": "unavailable"
+                              },
+                              {
+                                "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                "type": "string",
+                                "const": "uncertain"
                               }
                             ]
                           },
@@ -1942,6 +2076,11 @@
                                       "description": "没有应用实现这种能力，或实现它的应用已停用",
                                       "type": "string",
                                       "const": "unavailable"
+                                    },
+                                    {
+                                      "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                      "type": "string",
+                                      "const": "uncertain"
                                     }
                                   ]
                                 },
@@ -2170,7 +2309,7 @@
                             {
                               "type": "string",
                               "const": "url",
-                              "description": "用在 net.get 的权限里时，范围是它的域名"
+                              "description": "用在 net.get、net.send 的权限里时，范围是它的域名"
                             },
                             {
                               "type": "string",
@@ -2530,6 +2669,11 @@
                                             "description": "没有应用实现这种能力，或实现它的应用已停用",
                                             "type": "string",
                                             "const": "unavailable"
+                                          },
+                                          {
+                                            "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                            "type": "string",
+                                            "const": "uncertain"
                                           }
                                         ]
                                       },
@@ -2683,6 +2827,11 @@
                                                   "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                   "type": "string",
                                                   "const": "unavailable"
+                                                },
+                                                {
+                                                  "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                  "type": "string",
+                                                  "const": "uncertain"
                                                 }
                                               ]
                                             },
@@ -2986,7 +3135,7 @@
                             {
                               "type": "string",
                               "const": "url",
-                              "description": "用在 net.get 的权限里时，范围是它的域名"
+                              "description": "用在 net.get、net.send 的权限里时，范围是它的域名"
                             },
                             {
                               "type": "string",
@@ -3346,6 +3495,11 @@
                                             "description": "没有应用实现这种能力，或实现它的应用已停用",
                                             "type": "string",
                                             "const": "unavailable"
+                                          },
+                                          {
+                                            "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                            "type": "string",
+                                            "const": "uncertain"
                                           }
                                         ]
                                       },
@@ -3499,6 +3653,11 @@
                                                   "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                   "type": "string",
                                                   "const": "unavailable"
+                                                },
+                                                {
+                                                  "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                  "type": "string",
+                                                  "const": "uncertain"
                                                 }
                                               ]
                                             },
@@ -3726,7 +3885,7 @@
                 "description": "每次问我"
               }
             ],
-            "description": "一条权限选了什么（权限开关）。"
+            "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。"
           },
           "seen": {
             "type": [
@@ -7718,7 +7877,7 @@
                           "type": "boolean"
                         },
                         "choice": {
-                          "description": "一条权限选了什么（权限开关）。",
+                          "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                           "oneOf": [
                             {
                               "type": "string",
@@ -7738,7 +7897,7 @@
                           "description": "可以选哪些；空的不能单独关，原因在 `fixed`",
                           "type": "array",
                           "items": {
-                            "description": "一条权限选了什么（权限开关）。",
+                            "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                             "oneOf": [
                               {
                                 "type": "string",
@@ -8266,7 +8425,7 @@
                       "type": "boolean"
                     },
                     "choice": {
-                      "description": "一条权限选了什么（权限开关）。",
+                      "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                       "oneOf": [
                         {
                           "type": "string",
@@ -8286,7 +8445,7 @@
                       "description": "可以选哪些；空的不能单独关，原因在 `fixed`",
                       "type": "array",
                       "items": {
-                        "description": "一条权限选了什么（权限开关）。",
+                        "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                         "oneOf": [
                           {
                             "type": "string",
@@ -9432,6 +9591,11 @@
                                           "description": "没有应用实现这种能力，或实现它的应用已停用",
                                           "type": "string",
                                           "const": "unavailable"
+                                        },
+                                        {
+                                          "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                          "type": "string",
+                                          "const": "uncertain"
                                         }
                                       ]
                                     },
@@ -9647,7 +9811,7 @@
                           ]
                         },
                         {
-                          "description": "用在 net.get 的权限里时，范围是它的域名",
+                          "description": "用在 net.get、net.send 的权限里时，范围是它的域名",
                           "type": "string",
                           "const": "url"
                         },
@@ -10779,7 +10943,7 @@
                               ]
                             },
                             {
-                              "description": "用在 net.get 的权限里时，范围是它的域名",
+                              "description": "用在 net.get、net.send 的权限里时，范围是它的域名",
                               "type": "string",
                               "const": "url"
                             },
@@ -11144,6 +11308,11 @@
                                             "description": "没有应用实现这种能力，或实现它的应用已停用",
                                             "type": "string",
                                             "const": "unavailable"
+                                          },
+                                          {
+                                            "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                            "type": "string",
+                                            "const": "uncertain"
                                           }
                                         ]
                                       },
@@ -11297,6 +11466,11 @@
                                                   "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                   "type": "string",
                                                   "const": "unavailable"
+                                                },
+                                                {
+                                                  "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                  "type": "string",
+                                                  "const": "uncertain"
                                                 }
                                               ]
                                             },
@@ -11600,7 +11774,7 @@
                               "type": "boolean"
                             },
                             "choice": {
-                              "description": "一条权限选了什么（权限开关）。",
+                              "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                               "oneOf": [
                                 {
                                   "type": "string",
@@ -11620,7 +11794,7 @@
                               "description": "可以选哪些；空的不能单独关，原因在 `fixed`",
                               "type": "array",
                               "items": {
-                                "description": "一条权限选了什么（权限开关）。",
+                                "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                                 "oneOf": [
                                   {
                                     "type": "string",
@@ -18614,6 +18788,11 @@
                                                     "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                     "type": "string",
                                                     "const": "unavailable"
+                                                  },
+                                                  {
+                                                    "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                    "type": "string",
+                                                    "const": "uncertain"
                                                   }
                                                 ]
                                               },
@@ -18767,6 +18946,11 @@
                                                           "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                           "type": "string",
                                                           "const": "unavailable"
+                                                        },
+                                                        {
+                                                          "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                          "type": "string",
+                                                          "const": "uncertain"
                                                         }
                                                       ]
                                                     },
@@ -18917,6 +19101,11 @@
                                                     "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                     "type": "string",
                                                     "const": "unavailable"
+                                                  },
+                                                  {
+                                                    "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                    "type": "string",
+                                                    "const": "uncertain"
                                                   }
                                                 ]
                                               },
@@ -19070,6 +19259,11 @@
                                                           "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                           "type": "string",
                                                           "const": "unavailable"
+                                                        },
+                                                        {
+                                                          "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                          "type": "string",
+                                                          "const": "uncertain"
                                                         }
                                                       ]
                                                     },
@@ -19730,6 +19924,11 @@
                                                       "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                       "type": "string",
                                                       "const": "unavailable"
+                                                    },
+                                                    {
+                                                      "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                      "type": "string",
+                                                      "const": "uncertain"
                                                     }
                                                   ]
                                                 },
@@ -19883,6 +20082,11 @@
                                                             "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                             "type": "string",
                                                             "const": "unavailable"
+                                                          },
+                                                          {
+                                                            "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                            "type": "string",
+                                                            "const": "uncertain"
                                                           }
                                                         ]
                                                       },
@@ -20033,6 +20237,11 @@
                                                       "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                       "type": "string",
                                                       "const": "unavailable"
+                                                    },
+                                                    {
+                                                      "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                      "type": "string",
+                                                      "const": "uncertain"
                                                     }
                                                   ]
                                                 },
@@ -20186,6 +20395,11 @@
                                                             "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                             "type": "string",
                                                             "const": "unavailable"
+                                                          },
+                                                          {
+                                                            "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                            "type": "string",
+                                                            "const": "uncertain"
                                                           }
                                                         ]
                                                       },
@@ -22285,7 +22499,7 @@
                               ]
                             },
                             {
-                              "description": "用在 net.get 的权限里时，范围是它的域名",
+                              "description": "用在 net.get、net.send 的权限里时，范围是它的域名",
                               "type": "string",
                               "const": "url"
                             },
@@ -22647,6 +22861,11 @@
                                             "description": "没有应用实现这种能力，或实现它的应用已停用",
                                             "type": "string",
                                             "const": "unavailable"
+                                          },
+                                          {
+                                            "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                            "type": "string",
+                                            "const": "uncertain"
                                           }
                                         ]
                                       },
@@ -22800,6 +23019,11 @@
                                                   "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                   "type": "string",
                                                   "const": "unavailable"
+                                                },
+                                                {
+                                                  "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                  "type": "string",
+                                                  "const": "uncertain"
                                                 }
                                               ]
                                             },
@@ -23110,6 +23334,11 @@
                             "description": "没有应用实现这种能力，或实现它的应用已停用",
                             "type": "string",
                             "const": "unavailable"
+                          },
+                          {
+                            "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                            "type": "string",
+                            "const": "uncertain"
                           }
                         ]
                       },
@@ -25234,7 +25463,7 @@
                                 ]
                               },
                               {
-                                "description": "用在 net.get 的权限里时，范围是它的域名",
+                                "description": "用在 net.get、net.send 的权限里时，范围是它的域名",
                                 "type": "string",
                                 "const": "url"
                               },

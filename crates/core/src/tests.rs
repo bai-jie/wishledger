@@ -61,6 +61,8 @@ mod pdf;
 mod providers;
 /// 密钥库和带密钥的请求。
 mod secrets;
+/// 往网站提交内容：不经同意不发，不发两次。
+mod sends;
 /// 边出边收模型的回答，和进度。
 mod stream;
 /// 权限开关、看约定。
@@ -1407,6 +1409,26 @@ struct Site {
     raw: Arc<Mutex<Vec<String>>>,
 }
 
+/// 请求头，和 content-length 说的那么长的正文。
+fn read_request(s: &mut impl Read) -> String {
+    let mut all = vec![];
+    let mut buf = [0; 65536];
+    loop {
+        let n = s.read(&mut buf).unwrap_or(0);
+        all.extend_from_slice(&buf[..n]);
+        let text = String::from_utf8_lossy(&all).to_string();
+        let whole = text.split_once("\r\n\r\n").is_some_and(|(head, _)| {
+            let head = head.to_lowercase();
+            let long = head.split("content-length: ").nth(1);
+            let long = long.and_then(|l| l.split("\r\n").next()?.parse().ok());
+            all.len() >= head.len() + 4 + long.unwrap_or(0)
+        });
+        if n == 0 || whole {
+            return text;
+        }
+    }
+}
+
 /// 本机网站：路径 → 完整的 HTTP 响应。
 fn site() -> Site {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1420,9 +1442,7 @@ fn site() -> Site {
             let (p, h, w) = (p.clone(), h.clone(), w.clone());
             std::thread::spawn(move || {
                 let mut s = s.unwrap();
-                let mut buf = [0; 4096];
-                let n = s.read(&mut buf).unwrap_or(0);
-                let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                let text = read_request(&mut s);
                 let path = text.split(' ').nth(1).unwrap_or("").to_string();
                 let host = text.to_lowercase();
                 let host = host
@@ -1439,6 +1459,10 @@ fn site() -> Site {
                 drop(all);
                 if body.as_deref() == Some("hang") {
                     std::thread::sleep(Duration::from_secs(30));
+                    return;
+                }
+                // 收下了，不回答就断开
+                if body.as_deref() == Some("close") {
                     return;
                 }
                 let r =

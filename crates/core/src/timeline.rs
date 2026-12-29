@@ -106,7 +106,11 @@ impl Operation {
     }
 
     pub fn changes(&self) -> bool {
+        // 以前提交过、这次没有再提交的不算
+        let already = self.capability == capability::SEND
+            && (self.reply.as_ref()).is_some_and(|r| r["result"] == "already_sent");
         self.status == OperationStatus::Succeeded
+            && !already
             && capability::find(&self.capability).is_some_and(|c| c.effect == Effect::Mutating)
     }
 }
@@ -826,6 +830,8 @@ impl Core {
                         o.error = Some(m.unwrap_or_default());
                         if denied {
                             OperationStatus::Denied
+                        } else if o.code == Some(ErrorCode::Uncertain) {
+                            OperationStatus::Unknown
                         } else {
                             OperationStatus::Failed
                         }

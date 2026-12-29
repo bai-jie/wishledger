@@ -1,7 +1,8 @@
 //! 权限开关：清单里的每一条权限，用户可以单独收紧成“每次问我”或“不允许”，马上生效。
 //!
 //! 开关就是规则表里的一条规则（`Rule::switch`），记的是清单的哪一条，不是哪里：设置换了，
-//! 它管的范围跟着换。“允许”就是没有这条规则。查的时候见 approver.rs；这里是给用户看的
+//! 它管的范围跟着换。“允许”就是没有这条规则；往网站提交的相反，没有规则是“每次问我”，
+//! “允许”是一条规则，记着当时管到哪些网站（见 `Rule::choice_for`）。查的时候见 approver.rs；这里是给用户看的
 //! 那一份，和改开关。
 
 use std::{
@@ -95,7 +96,15 @@ pub struct ClosedRisk {
 
 type Choices = BTreeMap<PermissionItem, Choice>;
 
-/// 一个应用收紧了哪些；“允许”的不在里面。
+/// 一条权限现在选的是什么。
+pub(crate) fn choice_now(rules: &[Rule], app: &str, i: &ItemNow) -> Choice {
+    (rules.iter())
+        .filter(|r| r.spec.app.as_deref() == Some(app))
+        .find(|r| r.switch.as_ref() == Some(&i.of))
+        .map_or(Choice::unset(&i.of.permission), |r| r.choice_for(i))
+}
+
+/// 一个应用选过哪些；和没选过时一样的不在里面。
 pub(crate) fn choices_of(rules: &[Rule], app: &str) -> Choices {
     (rules.iter())
         .filter(|r| r.spec.app.as_deref() == Some(app))
@@ -256,7 +265,6 @@ impl Look<'_> {
     }
 
     pub fn entries(&self) -> Vec<PermissionEntry> {
-        let choices = self.choices();
         let items = self.app.manifest.items(&self.app.config.settings);
         let in_active = |of: &PermissionItem| {
             (self.active).map(|a| {
@@ -266,7 +274,7 @@ impl Look<'_> {
         };
         (items.iter())
             .map(|i| {
-                let choice = choices.get(&i.of).copied().unwrap_or_default();
+                let choice = choice_now(self.rules, self.app.id(), i);
                 let (allowed, fixed) = self.can_choose(&i.of);
                 let opens = match choice {
                     Choice::Allow => vec![],
@@ -289,7 +297,7 @@ impl Look<'_> {
                     choice,
                     choices: allowed,
                     fixed,
-                    stricter: self.stricter(i, choice, &items, &choices),
+                    stricter: self.stricter(i, choice, &items),
                     added: active == Some(false),
                     in_use: active == Some(true),
                     if_ask: self.if_ask(&i.of),
@@ -387,6 +395,9 @@ impl Look<'_> {
         if capability::SAVES.contains(&&*of.permission) {
             out.push("一次改动超过 64 KB 时看不全，只能拒绝。".into());
         }
+        if of.permission == capability::SEND {
+            out.push("往网站提交的本来就是每次都问；你批准的是看到的那一份，内容不会再变。".into());
+        }
         if of.permission == capability::LLM {
             out.push("发给模型的内容超过 100 KB 时看不全，只能拒绝。".into());
         }
@@ -395,6 +406,14 @@ impl Look<'_> {
 
     fn opens(&self, of: &PermissionItem) -> Vec<String> {
         let mut out: Vec<String> = vec![];
+        if of.permission == capability::SEND {
+            out.push("以后它往这里提交什么、提交几次，都不再问你，发出去的收不回。".into());
+            if !self.app.manifest.provides.is_empty() {
+                out.push(
+                    "别的应用请求它时也一样：别的应用交给它的内容，也可能不经你看就提交。".into(),
+                );
+            }
+        }
         for a in [Some(self.app), self.active, self.pending]
             .into_iter()
             .flatten()
@@ -421,13 +440,7 @@ impl Look<'_> {
         Some(m.site()).filter(|s| !s.is_empty())
     }
 
-    fn stricter(
-        &self,
-        i: &ItemNow,
-        choice: Choice,
-        items: &[ItemNow],
-        choices: &Choices,
-    ) -> Vec<Stricter> {
+    fn stricter(&self, i: &ItemNow, choice: Choice, items: &[ItemNow]) -> Vec<Stricter> {
         let (Some(scope), home) = (&i.scope, self.home()) else {
             return vec![];
         };
@@ -471,7 +484,7 @@ impl Look<'_> {
             }
         }
         for o in items.iter().filter(|o| o.of != i.of) {
-            let theirs = choices.get(&o.of).copied().unwrap_or_default();
+            let theirs = choice_now(self.rules, self.app.id(), o);
             let both = [&*o.of.permission, &*i.of.permission];
             let other_way = both == [capability::FILE_CONTENT, capability::RAW_CONTENT];
             if o.of.permission != i.of.permission && !other_way || theirs <= choice {
@@ -620,9 +633,10 @@ fn shifted(c: Choice, old: &ItemNow, new: &ItemNow, home: &Path) -> String {
 
 fn lost(of: &PermissionItem, c: Choice) -> String {
     format!(
-        "“{}”以前选的是“{}”，这个版本里没有这一条了。如果是换了写法，新的那条现在是“允许”",
+        "“{}”以前选的是“{}”，这个版本里没有这一条了。如果是换了写法，新的那条现在是“{}”",
         item_text(of),
-        c.title()
+        c.title(),
+        Choice::unset(&of.permission).title()
     )
 }
 
@@ -643,25 +657,27 @@ fn stale(m: &str) -> CommandError {
     CommandError::new(CommandErrorCode::Stale, m)
 }
 
+/// `sites`：往网站提交的选“允许”时，看到的是哪些网站。
 fn replace(
     tx: &Transaction,
     rules: &[Rule],
     app: &str,
     of: &PermissionItem,
     choice: Choice,
+    sites: Vec<String>,
 ) -> DbResult<()> {
     for r in rules {
         if r.spec.app.as_deref() == Some(app) && r.switch.as_ref() == Some(of) {
             tx.execute("DELETE FROM rules WHERE id = ?1", [r.id])?;
         }
     }
-    if choice != Choice::Allow {
+    if choice != Choice::unset(&of.permission) {
         let spec = RuleSpec {
             outcome: choice.outcome(),
             app: Some(app.into()),
             capability: None,
             folders: vec![],
-            domains: vec![],
+            domains: sites,
             commands: vec![],
             note: String::new(),
         };
@@ -688,7 +704,7 @@ impl Core {
                 }
                 let rules = rules_in(tx)?;
                 let there = choices_of(&rules, app).contains_key(of);
-                replace(tx, &rules, app, of, choice)?;
+                replace(tx, &rules, app, of, Choice::unset(&of.permission), vec![])?;
                 Ok(there)
             })?;
             if there {
@@ -698,20 +714,31 @@ impl Core {
         let row = self.known(app)?;
         let pending = row.pending.as_ref().map(|p| &p.config);
         let mut found: Vec<PermissionEntry> = vec![];
+        let mut sites = BTreeSet::new();
         // 待启用的版本确认权限时的标识，不含开关
         let mut confirming: Option<(Config, String, Vec<ItemNow>)> = None;
         for (config, waits) in [(row.active.as_ref(), false), (pending, true)] {
             let Some(config) = config else { continue };
             let looked = self.look_at(app, config, None).map_err(invalid)?;
+            for i in looked.items.iter().filter(|i| i.of == *of) {
+                if let Some(Scope::Domains(d)) = &i.scope {
+                    sites.extend(d.iter().cloned());
+                }
+            }
             found.extend(looked.review.items.into_iter().filter(|e| e.of == *of));
             if waits {
                 confirming = Some((config.clone(), looked.base, looked.items));
             }
         }
-        let before = choices_of(&list_rules(&self.store)?, app)
-            .get(of)
-            .copied()
-            .unwrap_or_default();
+        let mine = |rules: &[Rule]| {
+            let mut r = rules.iter().filter(|r| r.spec.app.as_deref() == Some(app));
+            r.find(|r| r.switch.as_ref() == Some(of)).cloned()
+        };
+        let old_rule = mine(&list_rules(&self.store)?);
+        // 两个版本里不一样时按严的算；都没有这一条的看规则
+        let before = (found.iter().map(|e| e.choice).max())
+            .or(old_rule.as_ref().map(Rule::choice))
+            .unwrap_or(Choice::unset(&of.permission));
         if choice != Choice::Allow {
             let Some(e) = found.first() else {
                 return Err(CommandError::new(
@@ -727,7 +754,7 @@ impl Core {
                 return Err(invalid(why));
             }
         }
-        if before == choice {
+        if before == choice && found.iter().all(|e| e.choice == choice) {
             return Ok(());
         }
         // 不在任何一个版本里的，放回去什么也不会放开
@@ -745,10 +772,14 @@ impl Core {
             let Some(mut a) = find_app(tx, app)? else {
                 return Ok(false);
             };
-            if old.get(of).copied().unwrap_or_default() != before {
+            if mine(&rules) != old_rule {
                 return Ok(false);
             }
-            replace(tx, &rules, app, of, choice)?;
+            let sites = match of.permission == capability::SEND && choice == Choice::Allow {
+                true => sites.iter().cloned().collect(),
+                false => vec![],
+            };
+            replace(tx, &rules, app, of, choice, sites)?;
             // 收紧的不用再确认一遍：确认过的比现在宽
             if choice > before
                 && let (Some(p), Some((config, base, items))) = (&mut a.pending, &confirming)
@@ -771,7 +802,7 @@ impl Core {
 /// 收紧了的各条，写进启用的依据。
 pub fn chosen_lines(r: &PermissionReview) -> Vec<String> {
     (r.items.iter())
-        .filter(|e| e.choice != Choice::Allow)
+        .filter(|e| e.choice != Choice::unset(&e.of.permission))
         .map(|e| {
             let scope = e.scope.as_ref().map(|s| format!("（{s}）"));
             let scope = scope.unwrap_or_default();

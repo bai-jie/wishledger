@@ -248,6 +248,7 @@ const plainly = {
   "fs.create": (a) => `新建 ${a.path}`, "fs.append": (a) => `在 ${a.path} 末尾加内容`, "fs.replace": (a) => `把 ${a.path} 整个换成新的内容`,
   "fs.write": (a) => `写入 ${a.path}`, "fs.edit": (a) => `修改 ${a.path}`,
   "net.get": (a) => `读取 ${a.url}${a.secret ? `，带上密钥 ${a.secret}` : ""}`,
+  "net.send": (a) => URL.canParse(a.url) && `向 ${new URL(a.url).hostname} 提交内容：${a.method} ${a.url}${a.secret ? `，带上密钥 ${a.secret}` : ""}`,
   "notify": (a) => `通知“${a.title}”：${a.body}`,
 };
 function told(p, apps) {
@@ -266,7 +267,7 @@ function elsewhere(p, home) {
     if (r.kind === "path") return r.value !== written[n++];
     if (r.kind === "secret") return r.value !== a.secret;
     if (r.kind === "event") return r.value !== a.type;
-    return !(p.capability === "net.get" ? URL.canParse(a.url) && new URL(a.url).hostname === r.value : p.summary.includes(`（${r.value}）`));
+    return !(["net.get", "net.send"].includes(p.capability) ? URL.canParse(a.url) && new URL(a.url).hostname === r.value : p.summary.includes(`（${r.value}）`));
   });
 }
 const places = { path: "实际位置", domain: "网站", event: "事件类型", secret: "带上密钥" };
@@ -286,7 +287,11 @@ function contents(p, apps, from, home) {
         !k.ours && h("p", {}, "这件事是应用自己定的，不是 wishledger 定的。它自己说是：“", u(k.title ?? ""), "”"),
         k.by_app ? object("交给", handler(k, apps)) : h("p", { class: "warning" }, "现在没有应用来做它。"),
       ],
-      p.detail ? [given("path", p.args?.path), h("h3", {}, "改动（+ 加上，- 去掉）"), diff(p.detail, !!p.args?.path)]
+      p.capability === "net.send" ? [
+        h("h3", {}, "要发出去的全部内容"), words(p.detail.replace(/\n+$/, "")),
+        h("p", { class: "hint" }, "批准以后发出的就是这一份，发出去收不回。"),
+      ]
+        : p.detail ? [given("path", p.args?.path), h("h3", {}, "改动（+ 加上，- 去掉）"), diff(p.detail, !!p.args?.path)]
         : p.fields?.length > 0 ? p.fields.map(handed)
         : Object.entries(p.args ?? {}).map(([name, v]) => given(name, v)),
       elsewhere(p, home).map((r) => object(places[r.kind], exact(r.value))),

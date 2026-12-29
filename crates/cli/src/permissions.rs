@@ -119,8 +119,13 @@ pub fn set(
     if e.choice == Choice::Allow || yes {
         return Ok(Some(command));
     }
+    // 本来就不是“允许”的，谈不上放回
+    let back = match Choice::unset(&e.of.permission) {
+        Choice::Allow => "放回",
+        _ => "改成",
+    };
     let mut text = format!(
-        "“{}”现在是“{}”。放回“允许”，它就能直接做，不再问你。",
+        "“{}”现在是“{}”。{back}“允许”，它就能直接做，不再问你。",
         name(&e),
         e.choice.title()
     );
@@ -128,7 +133,7 @@ pub fn set(
         let _ = write!(text, "\n{OTHER}{}，也一起放开。", esc(s));
     }
     if !e.opens.is_empty() {
-        text += "\n注意，放回以后可能会：";
+        text += "\n注意：";
         for o in &e.opens {
             let _ = write!(text, "\n  - {}", esc(o));
         }
@@ -138,7 +143,7 @@ pub fn set(
         eprintln!("{text}\n还没有改。确定的话加上 --yes 再运行一次");
         return Ok(None);
     }
-    Ok(terminal::ask_yes(&text, "放回“允许”吗？").then_some(command))
+    Ok(terminal::ask_yes(&text, &format!("{back}“允许”吗？")).then_some(command))
 }
 
 const OTHER: &str = "正在用的和待启用的版本里，这一条管的地方不一样，另一处是：";

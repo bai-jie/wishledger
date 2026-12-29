@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::{
     app_file::{Brought, put_back},
     approver::{BasisKind, Decision, Rule, RuleSpec, add_rule, covers, list_rules, moved_text},
+    asking::AskedInRun,
     broker::{Asker, Collector, PlanItem},
     builtin::{
         Cx,
@@ -42,6 +43,7 @@ use crate::{
     runs::{RunKind, RunStart, end_record},
     sandbox::{self, Stop},
     secrets::HIDDEN,
+    sends,
     switches::{chosen_lines, item_text},
     text::clip,
     timeline::{Operation, OperationStatus, RunDetail},
@@ -1224,7 +1226,7 @@ impl Core {
                 preview: Some(collector.clone()),
                 stops,
                 askers: vec![],
-                asked: Arc::default(),
+                asked: Arc::new(AskedInRun::preview(self.origin_of_plan(app, parent)?)),
             })?;
             (done.id, done.result.map_err(|e| e.reason))
         };
@@ -1393,7 +1395,8 @@ impl Core {
             tx.execute(
                 "UPDATE plans SET status = 'done', body = ?2 WHERE id = ?1",
                 params![id, to_value(&plan).to_string()],
-            )
+            )?;
+            sends::plan_done(tx, &plan.app)
         })?;
         // 执行时又停用、换了版本、改了设置的，新的没有启用
         result.enabled = if enables {
@@ -2017,6 +2020,7 @@ impl Core {
             cancelled: &|| None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            sending: None,
             read: &OnceLock::new(),
             session: None,
             record_data: &|_| Ok(()),

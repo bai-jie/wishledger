@@ -34,6 +34,7 @@ use crate::{
     llm::{self, LlmConfig, LlmUse},
     manifest::{ItemNow, PermissionItem},
     models::Chosen,
+    sends::InRun,
     text::{clip, exact},
     types::{RequestError, RequestResult, Resource},
     unanswered::fingerprint,
@@ -139,6 +140,8 @@ pub struct AskedInRun {
     event: Option<i64>,
     /// 重新运行时，用户已经批准的那个请求（校验和，见 unanswered.rs），只用一次
     granted: Mutex<Option<String>>,
+    /// 往网站提交了什么
+    pub(crate) sends: InRun,
 }
 
 /// 用户说过这次运行里都允许的一条。
@@ -152,10 +155,19 @@ struct Allowed {
 }
 
 impl AskedInRun {
-    pub fn of(event: i64, granted: Option<String>) -> Self {
+    /// `origin`：重新运行时，原来是哪一次，见 sends.rs。
+    pub(crate) fn of(event: i64, granted: Option<String>, origin: String) -> Self {
         Self {
             event: Some(event),
             granted: Mutex::new(granted),
+            sends: InRun::of(origin),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn preview(origin: String) -> Self {
+        Self {
+            sends: InRun::of(origin),
             ..Self::default()
         }
     }
@@ -438,7 +450,9 @@ impl Core {
             reason: a.reason.map(|r| r.chars().take(500).collect()),
             task: q.task.clone(),
             asked: asked.to_vec(),
-            whole_run: (a.in_run.is_some() && !truncated).then(|| about(q, &touched)),
+            // 往网站提交的，每一次都要看
+            whole_run: (a.in_run.is_some() && !truncated && q.capability != capability::SEND)
+                .then(|| about(q, &touched)),
             since: now,
             expires: now + limit.as_millis() as i64,
             digest: String::new(),

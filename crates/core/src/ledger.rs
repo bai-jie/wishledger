@@ -270,6 +270,15 @@ CREATE TABLE IF NOT EXISTS removed(
 CREATE TABLE IF NOT EXISTS unanswered(
   request_id INTEGER PRIMARY KEY, event INTEGER NOT NULL, apps TEXT NOT NULL, fingerprint TEXT NOT NULL,
   until INTEGER NOT NULL, partial INTEGER NOT NULL, why TEXT, rerun INTEGER, view TEXT NOT NULL);
+-- 往网站提交过什么，见 sends.rs。只有校验和，没有内容。`state`：unknown（不知道有没有成功）、done、no（没有提交成，可以再来）
+CREATE TABLE IF NOT EXISTS sends(
+  app TEXT NOT NULL, key TEXT NOT NULL, request INTEGER NOT NULL, time INTEGER NOT NULL,
+  tries INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL, status INTEGER, service_key TEXT NOT NULL,
+  PRIMARY KEY(app, key)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS sends_by_time ON sends(app, time);
+-- 重新运行的事件、中断了的计划，原来是哪一次
+CREATE TABLE IF NOT EXISTS sent_from(
+  what TEXT PRIMARY KEY, app TEXT NOT NULL, origin TEXT NOT NULL, time INTEGER NOT NULL);
 "#;
 
 /// 不许改记录。例外是用户删除内容（有标志时）：只能去掉东西，不能新增键、改值，

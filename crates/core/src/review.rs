@@ -307,6 +307,17 @@ fn uses_net(a: &LoadedApp) -> bool {
     a.permissions.keys().any(|k| k.starts_with("net."))
 }
 
+fn sends(a: &LoadedApp) -> bool {
+    a.permissions.contains_key(capability::SEND)
+}
+
+fn domains(a: &LoadedApp, permission: &str) -> Vec<String> {
+    match a.permissions.get(permission) {
+        Some(Scope::Domains(d)) => d.clone(),
+        _ => vec![],
+    }
+}
+
 fn moves_files(a: &LoadedApp) -> bool {
     a.permissions.contains_key("fs.move")
 }
@@ -464,20 +475,23 @@ impl Risk {
 pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<Risk> {
     let mut out = vec![];
     if reads_files(app) && uses_net(app) {
-        let to = match app.permissions.get("net.get") {
-            Some(Scope::Domains(d)) => d.clone(),
-            _ => vec![],
-        };
+        let mut to = [domains(app, "net.get"), domains(app, capability::SEND)].concat();
+        to.sort();
+        to.dedup();
         out.push(match reads_content(app) {
             true => Risk::with(
                 format!(
-                    "既能读文件内容又能联网：读到的内容可能放在网址里发给 {}",
+                    "既能读文件内容又能联网：读到的内容可能{}发给 {}",
+                    if sends(app) { "" } else { "放在网址里" },
                     to.join("、")
                 ),
                 "内容",
                 to,
             ),
-            false => Risk::new("既能看到文件又能联网：文件名等信息可能放在网址里发出去"),
+            false => Risk::new(match sends(app) {
+                true => "既能看到文件又能联网：文件名等信息可能发出去",
+                false => "既能看到文件又能联网：文件名等信息可能放在网址里发出去",
+            }),
         });
     }
     if reads_files(app) && uses_model(app) {
@@ -485,6 +499,27 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
             true => "读到的文件内容会发给你选的模型服务；选本机的模型才不离开这台电脑",
             false => "既能看到文件又能问模型：文件名等信息可能发给你选的模型服务",
         }));
+    }
+    if sends(app) {
+        let to = domains(app, capability::SEND);
+        // 别人写的内容可能带着给模型的指令，也可能就是冲着这里来的
+        let from: Vec<_> = (domains(app, "net.get").into_iter())
+            .filter(|d| !to.contains(d))
+            .collect();
+        let mut what = vec![];
+        if !from.is_empty() {
+            what.push(format!("从 {} 读到的内容", from.join("、")));
+        }
+        if uses_model(app) {
+            what.push("模型的回答".into());
+        }
+        if !what.is_empty() {
+            let text = format!("{}可能提交给 {}", what.join("和"), to.join("、"));
+            let ways = what
+                .iter()
+                .flat_map(|w| to.iter().map(move |t| format!("{w} {t}")));
+            out.push(Risk::with(text, "提交", ways.collect::<Vec<_>>()));
+        }
     }
     if app.manifest.ui.is_some() {
         let mut ways = vec![];

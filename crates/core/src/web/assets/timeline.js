@@ -270,6 +270,7 @@ function operation(o, e, undo, erase) {
       ["fs.read", "fs.read_raw"].includes(o.capability) && read(r)),
     question(o),
     o.capability === "llm.ask" && o.status !== "in_progress" && trying(o),
+    o.capability === "net.send" && submitted(o),
     changes(r),
     typeof r.diff === "string" && r.diff && h("details", { open: r.diff.length < 4000 }, h("summary", {}, "改动内容"), block(r.diff, { diff: true, max: 200 })),
     [["stdout", "标准输出"], ["stderr", "标准错误"]].map(([k, name]) => typeof r[k] === "string" && r[k]
@@ -284,6 +285,21 @@ function operation(o, e, undo, erase) {
         ? "你在界面里填的和点的是哪一项不会删，这次运行的日志、应用说的话和别的请求里可能也还有同样的内容；要一起删就删除整次运行的。"
         : "这次运行的日志、应用说的话和别的请求里可能还有同样的内容；要一起删就删除整次运行的。"]),
       { class: "link" }, "正在看有哪些内容…")));
+}
+
+const RESULTS = { sent: "提交了", already_sent: "以前提交过一样的，这次没有再提交", preview: "只预演，没有提交" };
+/** 往网站提交：发出去的正文，和对方的回复。 */
+function submitted(o) {
+  const a = o.args ?? {};
+  const r = o.reply;
+  const body = a.text ?? (a.json === undefined ? a.form && Object.entries(a.form).map(([k, v]) => `${k} = ${v}`).join("\n") : JSON.stringify(a.json, null, 2));
+  const text = (name, value) => typeof value === "string" && value
+    && h("details", { open: value.length < 1000 }, h("summary", {}, name), block(value, { max: 200 }));
+  return h("div", {},
+    r && h("dl", { class: "facts" }, fact("结果", RESULTS[r.result] ?? "？"),
+      r.result !== "preview" && fact("状态码", [String(r.status), r.status >= 400 && "，对方没有收下", r.location && ["，要转到 ", exact(r.location), "，没有跟着去"]])),
+    text("提交的内容", body), text("对方的回复", r?.body),
+    r?.incomplete && h("p", { class: "hint" }, "对方的回复没有收全。"));
 }
 
 const PARTS = {

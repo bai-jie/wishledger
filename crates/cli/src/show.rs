@@ -121,6 +121,14 @@ pub fn review(r: &PermissionReview) -> String {
     clean(out.trim_end())
 }
 
+/// 预演给出的细节是什么。
+fn detail_title(capability: &str) -> &'static str {
+    match capability {
+        capability::SEND => "要发出去的全部内容",
+        _ => "改动",
+    }
+}
+
 pub fn plan(p: &Plan) -> String {
     let mut out = format!(
         "计划 {}（{} 版本 {}）\n",
@@ -141,7 +149,12 @@ pub fn plan(p: &Plan) -> String {
         let _ = writeln!(out, "  - {by}{}{undo}", esc(&i.preview.summary));
         // 写文件的：和原来哪里不同；太长时另外给出要写的全部内容
         if !i.preview.detail.is_empty() {
-            let _ = writeln!(out, "    改动：{}", block(&i.preview.detail));
+            let _ = writeln!(
+                out,
+                "    {}：{}",
+                detail_title(&i.capability),
+                block(&i.preview.detail)
+            );
         }
         if let (true, Some(s)) = (i.preview.truncated, i.args["content"].as_str()) {
             let _ = writeln!(
@@ -395,6 +408,17 @@ fn effects(o: &Operation) -> String {
     }
     if let Some(s) = r["stopped"].as_str() {
         let _ = write!(out, "\n        被中止：{}", esc(s));
+    }
+    if o.capability == capability::SEND {
+        let what = match r["result"].as_str() {
+            Some("already_sent") => "以前提交过一样的，这次没有再提交；那次的状态码",
+            Some("preview") => return out,
+            _ => "状态码",
+        };
+        let _ = write!(out, "\n        {what} {}", r["status"]);
+        if let Some(to) = r["location"].as_str() {
+            let _ = write!(out, "，要转到 {}，没有跟着去", esc(to));
+        }
     }
     // 读到的文件内容不记，这里只有大小和校验和
     if capability::file_content(&o.capability).is_some() {
@@ -684,7 +708,15 @@ fn asked_for(p: &PendingApproval) -> String {
             }
         } else if !p.detail.is_empty() {
             let detail = p.detail.trim_end_matches('\n');
-            let _ = write!(out, "\n        改动，{}", text(detail));
+            let _ = write!(
+                out,
+                "\n        {}，{}",
+                detail_title(&p.capability),
+                text(detail)
+            );
+            if p.capability == capability::SEND {
+                out += "\n        批准以后发出的就是这一份，发出去收不回";
+            }
         }
     }
     if let Some((by, through)) = caused_by(p) {

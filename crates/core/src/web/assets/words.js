@@ -80,6 +80,9 @@ export const operationStatus = {
 /** 一条权限的三档。 */
 export const choices = { allow: ["允许", "on"], ask: ["每次问我", "warn"], deny: ["不允许", "bad"] };
 
+/** 没有选过时是哪一档；和核心的 `Choice::unset` 一样。 */
+export const unset = (permission) => (permission === "net.send" ? "ask" : "allow");
+
 /** 清单 `permissions` 里的名字；和能力不完全一样。 */
 export const permissionTitle = (key) => ({ secret: "用密钥", state: "保存自己的数据" })[key] ?? capability(key);
 
@@ -125,6 +128,10 @@ const wants = {
 export const want = (p) => {
   if (p.command) return p.command.lines.length === 1 ? "在你的电脑上执行这条命令" : `在你的电脑上执行这 ${p.command.lines.length} 行命令`;
   if (p.capability === "net.get" && p.resources.some((r) => r.kind === "secret")) return "带上你的密钥读取一个网页";
+  if (p.capability === "net.send") {
+    const to = p.resources.find((r) => r.kind === "domain")?.value;
+    return [p.resources.some((r) => r.kind === "secret") && "带上你的密钥", "往 ", u(to ?? "?"), " 提交内容"];
+  }
   return wants[p.capability] ?? capability(p.capability);
 };
 

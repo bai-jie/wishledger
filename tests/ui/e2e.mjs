@@ -728,13 +728,13 @@ async function flow() {
   await until("约定", () => page.$eval("dialog[open]", (e) => e.innerText.includes("拿回来的")));
   await click("关闭", "dialog");
   await go("#/rules");
-  await see("你收紧的");
+  await see("你改过的");
   await click("改回允许");
   await click("取消", "dialog");
   await see("改回允许");
   await click("改回允许");
   await click("放回“允许”", "dialog");
-  await unseen("你收紧的");
+  await unseen("你改过的");
   await go("#/app/tidy-downloads");
   await page.waitForSelector(moving);
   assert.equal(await picked(), "allow");

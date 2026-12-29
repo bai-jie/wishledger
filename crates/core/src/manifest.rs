@@ -109,7 +109,7 @@ pub struct SettingSpec {
 pub enum SettingKind {
     #[default]
     Text,
-    /// 用在 net.get 的权限里时，范围是它的域名
+    /// 用在 net.get、net.send 的权限里时，范围是它的域名
     Url,
     Folder,
     /// 密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身
@@ -593,7 +593,7 @@ impl Manifest {
             }
             match (s.kind, &s.send_to, &s.send_as) {
                 (SettingKind::Secret, Some(to), Some(how)) => {
-                    // net.get 只能访问默认端口的域名
+                    // net.get、net.send 只能访问默认端口的域名
                     if !valid_domain(to) || to.starts_with("*.") {
                         return Err(format!(
                             "设置 {key} 的 send_to 要写一个域名，如 api.example.com"
@@ -676,6 +676,14 @@ impl Manifest {
             }
             if key == capability::LLM {
                 return Err("不用写权限 llm.ask：写了 llm_uses 就行".into());
+            }
+            if key == capability::SEND
+                && let PermissionSpec::Scope(items) = spec
+                && items
+                    .iter()
+                    .any(|i| matches!(i, ScopeItem::Literal(d) if d.starts_with("*.")))
+            {
+                return Err(format!("权限 {key} 要写明是哪个网站，不能用 *."));
             }
             if capability::chosen().any(|c| c == key) {
                 self.check_chosen(key, spec)?;
