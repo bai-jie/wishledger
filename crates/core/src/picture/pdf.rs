@@ -372,6 +372,8 @@ enum Entry {
     In(u32, usize),
 }
 
+type Group = (Vec<u8>, usize);
+
 struct Pdf<'a> {
     b: &'a [u8],
     table: HashMap<u32, Entry>,
@@ -379,7 +381,7 @@ struct Pdf<'a> {
     unpacked: Cell<usize>,
     depth: Cell<usize>,
     /// 解压过的一批对象，和第一个从哪里开始
-    groups: RefCell<HashMap<u32, Rc<(Vec<u8>, usize)>>>,
+    groups: RefCell<HashMap<u32, Rc<Group>>>,
 }
 
 fn find(b: &[u8], what: &[u8], from: usize) -> Option<usize> {
@@ -491,7 +493,7 @@ impl<'a> Pdf<'a> {
         let long = w.iter().sum::<usize>().max(1);
         let mut rows = data.chunks_exact(long);
         let big = |b: &[u8]| b.iter().fold(0usize, |n, b| n << 8 | usize::from(*b));
-        for p in index.chunks_exact(2) {
+        for p in index.as_chunks::<2>().0 {
             for i in 0..p[1] {
                 let Some(r) = rows.next() else {
                     return no(BROKEN);
@@ -591,7 +593,8 @@ impl<'a> Pdf<'a> {
         };
         let mut x = Lexer::new(&g.0, 0, false);
         for _ in 0..i {
-            (x.number()?, x.number()?);
+            x.number()?;
+            x.number()?;
         }
         if x.number()? != want as usize {
             return no(BROKEN);
