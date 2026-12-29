@@ -143,6 +143,25 @@ pub fn run_examples(
         });
     }
     out.extend(first_open);
+    // 没有一个例子走过界面：从各个例子的数据开始，把界面上的操作都试一遍
+    let walked = package.examples.iter().any(|e| !e.steps.is_empty());
+    if package.manifest.ui.is_some() && !walked {
+        for e in package.examples.iter().take(3) {
+            if stop().is_some() || walker.time_left().is_none() {
+                break;
+            }
+            let e = Example {
+                name: format!("自动检查：在“{}”的数据上打开界面", e.name),
+                now: e.now.clone(),
+                data: e.data.clone(),
+                settings: e.settings.clone(),
+                steps: vec![Default::default()],
+                ..Default::default()
+            };
+            let wrong = |t: &Tried| !t.result.problems.is_empty();
+            out.extend(walker.example(&e).into_iter().filter(wrong));
+        }
+    }
     out
 }
 

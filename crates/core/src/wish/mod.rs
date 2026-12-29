@@ -1330,8 +1330,9 @@ fn review_output(p: &Package, base: Option<&Package>) -> Vec<String> {
     if p.examples.iter().all(|e| e.requests.is_empty() && !acts(e)) {
         out.push("至少要有一个例子会发出请求，或在界面上做一次操作".into());
     }
-    if m.ui.is_some() && !p.examples.iter().any(acts) {
-        out.push("有界面的应用，至少要有一个例子写 steps，在界面上做一次操作".into());
+    // 还会定时运行的，界面多半只是看结果和“现在运行”，由系统自动试（examples.rs）
+    if m.ui.is_some() && m.triggers.is_empty() && !p.examples.iter().any(acts) {
+        out.push("只有界面的应用，至少要有一个例子写 steps，在界面上做一次操作".into());
     }
     for (key, spec) in &m.permissions {
         let (Some(ScopeKind::Folders), PermissionSpec::Scope(items)) =

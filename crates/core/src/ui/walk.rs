@@ -530,6 +530,7 @@ impl Walker<'_> {
             let wrong = |p: String| vec![format!("{at}{p}")];
             let mut acts = vec![];
             let mut stopped_early = false;
+            let mut said = String::new();
             if !s.canvas.is_empty() {
                 let sends = (self.touched(world, &view, &s.canvas)).map_err(wrong)?;
                 if let Some(want) = &s.act
@@ -589,6 +590,9 @@ impl Walker<'_> {
                 let s = if last { s } else { &plain };
                 let done = self.act(world, context, a, &s.requests);
                 let end = done.result.as_ref().err().cloned();
+                said = (done.result.as_ref().ok())
+                    .and_then(|v| v.as_str().map(String::from))
+                    .unwrap_or_default();
                 *stopped = end.map(|e| (e, s.input_error.is_some()));
                 problems = check_act(s, done);
                 if !problems.is_empty() {
@@ -609,8 +613,12 @@ impl Walker<'_> {
                 problems.push("没有写 act，不能写 values、requests、input_error".into());
             }
             if problems.is_empty() {
-                let text = view.text();
-                for t in s.shows.iter().filter(|t| !text.contains(*t)) {
+                // 做完后说的那句也显示在界面上
+                let text = [view.text(), said].join("\n");
+                // 差几个空格看不出来，不算
+                let tight = |t: &str| t.split_whitespace().collect::<String>();
+                let all = tight(&text);
+                for t in s.shows.iter().filter(|t| !all.contains(&tight(t))) {
                     problems.push(format!("界面上应当有“{t}”，但没有"));
                 }
                 // 如记账时可选的类别：没有这一类的账，它也在下拉框里
@@ -630,7 +638,7 @@ impl Walker<'_> {
                 if !problems.is_empty() {
                     problems.push(format!(
                         "这时界面上的文字：{}",
-                        clip(&text.replace('\n', " / "), 600)
+                        clip(text.trim_end().replace('\n', " / ").as_str(), 600)
                     ));
                 }
             }

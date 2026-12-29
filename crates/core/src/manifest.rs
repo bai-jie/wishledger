@@ -339,13 +339,31 @@ pub struct ExampleRequest {
     pub reply: Reply,
 }
 
+/// 两个当地时刻（`2026-01-15 08:30`，可以带秒）差不到 10 秒。
+fn close(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    let read = |v: &serde_json::Value| {
+        let v = v.as_str()?;
+        ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"]
+            .iter()
+            .find_map(|f| chrono::NaiveDateTime::parse_from_str(v, f).ok())
+    };
+    match (read(a), read(b)) {
+        (Some(a), Some(b)) => (a - b).num_seconds().abs() < 10,
+        _ => false,
+    }
+}
+
 impl ExampleRequest {
-    /// 列的就是这个请求。提醒的编号不核对：新加的那条键里有随机数，例子里写不出来。
+    /// 列的就是这个请求。提醒的编号不核对：新加的那条键里有随机数，例子里写不出来；
+    /// 时刻差几秒也算对：例子里每走一步，钟就走一秒。
     pub(crate) fn asks(&self, capability: &str, args: &Value) -> bool {
         let same = |a: &Value, b: &Value| match capability.starts_with("remind.") {
             true => {
                 let mut a = a.clone();
                 a["id"] = b["id"].clone();
+                if close(&a["at"], &b["at"]) {
+                    a["at"] = b["at"].clone();
+                }
                 a == *b
             }
             false => a == b,
