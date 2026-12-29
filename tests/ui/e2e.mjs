@@ -1069,6 +1069,8 @@ async function sending() {
   let ran;
   const over = async () => {
     await ran;
+    // 还停在应用页的，等它带走；机器忙时会晚一会儿
+    await until("去了动态", () => page.evaluate(() => location.hash !== "#/app/poster"));
     await sleep(200);
   };
   const start = async () => {
