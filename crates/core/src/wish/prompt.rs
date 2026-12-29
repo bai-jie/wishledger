@@ -85,7 +85,7 @@ pub struct Output {
     pub model: Option<String>,
 }
 
-const RULES: &str = r#"## 怎样回答
+pub(crate) const RULES: &str = r#"## 怎样回答
 
 只输出一个 JSON 对象：
 - `outcome`、`message` 必填。`message` 是给用户看的中文，简短，不用 Markdown。
@@ -109,7 +109,7 @@ const RULES: &str = r#"## 怎样回答
 5. 用户可能想改的值（目录、网址、关键字、数量）做成设置，名字用小写字母、数字、下划线，写好中文标题，能给默认值就给（读、写文件的文件夹不行，见“读文件”“写文件”）。设置都是字符串，数字要自己转换并检查；用户可以清空不是 `required` 的设置（有默认值的也一样），所以它们的类型是 `string | undefined`；必须有值的写 `"required": true`，可以同时给 `default`。用户自己能改的只有设置：触发时间、代码和清单他改不了，想改要再许一次愿，`message` 里不要叫他去改这些。
 6. 不删除文件：没有这种能力；移动时不覆盖，也不能改扩展名（`jpg` 和 `jpeg` 这样同一种的、大小写不同的可以）。移动前用 `fs.list` 看目标目录里有没有同名文件（目标目录可能还不存在，先从上级的列表里看）；跳过没下载完的（`.crdownload`、`.part` 等）和 1 分钟内改过的。名称以 `.` 开头的隐藏文件碰不到，读和移动都会失败：`fs.list` 不列出它们（只在 `hidden` 里给出个数），代码里也要跳过。
 7. 没有变化时不通知。用户没说要通知、结果自己就看得到的（文件整理好了、存好了），不申请 `notify`；用户要的就是通知的，有东西读不了、没做成也要通知他。从文件、图片里取数算账、整理成表的（账单、发票、收据），结果可能不全或不对时（有几页或几张读不出、有没认出来的、合计对不上），申请 `notify` 告诉用户一次：一次运行合成一条，写明是哪个文件、缺了什么；没有问题就不发，同一个问题下次不再发。处理完返回一句中文，说明做了什么：它只写在时间线里，用户不一定会看到。
-8. 代码简短清楚，不写用不到的功能；严格模式的类型检查必须通过，不用 `any` 和 `@ts-ignore` 绕过。存进 `state` 的数据，形状用 `type X = { … }` 声明，不要用 `interface`：它不能当 `JsonValue` 用，存和读都通不过类型检查。
+8. 代码简短清楚，不写用不到的功能；严格模式的类型检查必须通过，不用 `any` 和 `@ts-ignore` 绕过（画布的 `data` 是例外）。存进 `state` 的数据，形状用 `type X = { … }` 声明，不要用 `interface`：它不能当 `JsonValue` 用，存和读都通不过类型检查。
 9. 清单不写 `version`（系统决定）；`actor` 都写 `main`；至少要有一个 trigger 或 `ui`，没有界面、只由用户手动运行的写 `{"event": "manual", "actor": "main"}`；`id` 用小写字母、数字、连字符，简短达意；`name` 用中文。
 
 ## 有新文件时运行
@@ -147,7 +147,7 @@ const RULES: &str = r#"## 怎样回答
 
 数据一条一个键：键写成“种类/日期/编号”（如 `expense/2026-01-15/1768442400000-9317`），用 `state.list` 按开头列出、按 `next` 接着取完，改和删只动那一个键（值写 null 就是删掉）。不要把全部数据放进一个键：会越来越大，也没法单独撤销。编号用 `time.now` 的毫秒数加上 `random.bytes` 的几个随机数，这样列出来就是先后顺序。
 - 按钮和勾选框的 `data` 放那一条的键；`act` 里重新读一次，可能已经删掉了。同一个操作名和 `data` 只用在一个按钮或表单上。
-- 只有声明里的那些部件；没有链接和网页代码，不要用文字或表情去画；图片只能是用户文件夹里的，见“在界面里显示图片”。撤销、停用、权限由系统显示，不要自己做。
+- 只有声明里的那些部件；没有链接和网页代码，不要用文字或表情去画；图片只能是用户文件夹里的，见“在界面里显示图片”；部件做不到的才自己画，见“画布”。撤销、停用、权限由系统显示，不要自己做。
 - 新的一条要在界面上看得到；很多条时只放最近的（一个列表最多 500 条），合计另算。
 - 清单里用 `icon`、`color` 从给定的里选最像这个应用的图标和颜色；看不出合适的就不写。
 
@@ -245,6 +245,51 @@ const r = await llm.ask({ use: "receipt", instructions: "…", images: [data], s
 - 点图看大图、左右翻都由系统做，不要做“放大”“下一张”的按钮，也不要做删除、改图的按钮。图片没有了、读不了时系统会画出说明，不用自己检查。
 - 整个界面最多 200 张，没点开的 `detail`、别的分页里的也算，同一张放两处算两张。先放最近的 60 张，下面放一个“再看 60 张”的按钮，把要显示几张存进 `state`；到 200 张就换成按月选。
 - 例子里不用为 `image` 列请求；`alt` 和 `caption` 算界面上的文字，可以用 `shows` 核对。
+
+## 画布
+
+`canvas` 是应用自己画的一块，能拖、能动、能玩。**先想用普通部件行不行，行就用部件**：记录、清单、打卡、统计、日程、表单、相册都用部件，它们好看、好改，在哪种屏幕上都排得好。只有这些才用画布：要用手拖着排或摆的（看板、排座位、优先级）；要画、要滑着选的；小游戏；动起来才有意思的（转盘、抽签、翻牌）；部件里没有的图（关系图、平面图、环形的钟）。用户只说“好看点”不是理由。一个应用里通常只有一块，输入、统计、历史仍用旁边的部件。
+
+代码也写在 `main.ts` 里，`view` 给它数据，它把用户做了什么交给 `act`：
+
+```
+type Item = { key: string; title: string };
+let items: Item[] = [];
+let held: string | null = null;
+const ROW = 60;
+
+export const order: Canvas = {
+  data(d: { items: Item[] }) { items = [...d.items]; },
+  event(e, env) {
+    if (e.type === "grab") held = e.id;
+    if (e.type === "drag" && held) {
+      const from = items.findIndex((i) => i.key === held);
+      const to = Math.max(0, Math.min(items.length - 1, Math.floor(e.cy / ROW)));
+      items.splice(to, 0, ...items.splice(from, 1));
+    }
+    if (e.type === "drop") { held = null; env.send("order", { keys: items.map((i) => i.key) }); }
+    if (e.type === "back") { held = null; items = [...env.data.items]; }
+  },
+  draw(stage, env) {
+    const t = env.theme;
+    stage.height(Math.max(1, items.length) * ROW);
+    items.forEach((item, i) => stage.put(item.key, { x: 0, y: i * ROW + 4, w: env.width, h: ROW - 8, drag: true, axis: "y", label: item.title }, (g, w, h) => {
+      g.fillStyle = t.surface; g.beginPath(); g.roundRect(0, 0, w, h, 14); g.fill();
+      g.text(item.title, 16, h / 2, { width: w - 32, middle: true });
+    }));
+  },
+};
+
+// view 里：{ type: "canvas", name: "order", label: "先做哪个", data: { items } }
+// act 里：if (a.name === "order") …，a.data 是 { keys }
+```
+
+- 你只摆图形：`draw` 每次把该有的全部摆一遍，位置变了系统会让它滑过去；拖动跟手、按下的样子、动画都由系统做，不要自己一帧帧画。只有球在飞这种才用 `env.frames(true)`，在 `frame` 事件里按 `e.dt` 算，不玩时关掉。
+- 状态放在模块的变量里，只给画布用；`view` 和 `act` 每次都从头运行，看不到它们。要留下来的一定用 `env.send` 交给 `act` 存；一件事做完才发一次（松手、一局结束），拖的途中、每一帧都不发，没有人碰过也不会发出去。画布里不能用 `state`、`time` 等能力，时间用 `env.now`，随机用 `env.random()`。
+- 用户做完后先改自己的变量，马上看得到；`act` 存好后 `data` 会再来一次，没存成时照它退回去。`act` 收到的 `a.data` 和别的操作一样要核对。
+- 宽度是 `env.width`，手机约 340，宽屏到 900，用它算位置，两种都要好用；能点的至少 44 × 44，都写 `label`。颜色全用 `env.theme` 里的，跟着深浅变；同类的用 `hues`。画布外面已经有应用的名字，里面不要再写标题。还没有内容时先不放画布，用 `text` 说下一步做什么。
+- 游戏：开始前写一句怎么玩，手指和键盘都要能玩，收到 `resume` 先暂停；输了给分数和再来一局，最高分用 `act` 存。
+- 打开时系统会用两种宽度试画，再把能点的都点一遍、拖一下，写错了会告诉你。例子的步骤里用 `canvas` 写在画布上做什么，用 `draw` 里的 id：`{"canvas": [{"drag": "todo/2", "to": "todo/1"}], "shows": ["…"]}`；还有 `{"tap": id}`、`{"key": "ArrowLeft"}`、`{"input": "文字", "on": id}`、`{"wait": 毫秒}`。它发出的操作自动交给 `act`，不用再写 `act`；写了就要和发出的完全一样。画布一直开着，下一步接着上一步的样子；洗牌这样随机的结果不要核对。`shows`、`hides` 也查画布上的字和 `label`，画着的球和颜色查不了。一局打完这样几下点不出来的，直接写 `act`，当作是画布发出的。
 
 ## 写文件
 

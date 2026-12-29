@@ -578,7 +578,7 @@ const firstLook = (app, v) => {
   }
   if (can && v.now) {
     try {
-      const old = still(v.now);
+      const old = still(v.now, false);
       return [h("div", { class: "view-pair" },
         h("section", {}, h("h3", {}, "现在的样子"), old), h("section", {}, h("h3", {}, "新的样子（启用后才能点）"), look)), can];
     } catch {

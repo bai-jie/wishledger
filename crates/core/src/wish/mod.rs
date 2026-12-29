@@ -1312,7 +1312,11 @@ fn review_output(p: &Package, base: Option<&Package>) -> Vec<String> {
     if p.examples.len() < need {
         out.push(format!("至少要有 {need} 个例子"));
     }
-    let acts = |e: &Example| e.steps.iter().any(|s| s.act.is_some());
+    let acts = |e: &Example| {
+        e.steps
+            .iter()
+            .any(|s| s.act.is_some() || !s.canvas.is_empty())
+    };
     if p.examples.iter().all(|e| e.requests.is_empty() && !acts(e)) {
         out.push("至少要有一个例子会发出请求，或在界面上做一次操作".into());
     }

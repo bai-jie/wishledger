@@ -1,0 +1,12 @@
+{
+  "id": "board",
+  "version": 1,
+  "name": "看板",
+  "description": "把事情写成卡片，拖着排先后、换栏目",
+  "icon": "checklist",
+  "color": "indigo",
+  "ui": { "actor": "main" },
+  "permissions": {
+    "state": true
+  }
+}
