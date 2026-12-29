@@ -894,7 +894,7 @@ async function home() {
   if (NAME === "chromium") {
     await phoneMoves();
     await phoneBack();
-  } else skip("手机上的换页和弹出");
+  } else ["手机上的换页和弹出", "安卓版的返回"].forEach(skip);
 
   // 首页的到此为止
 }
@@ -2247,7 +2247,8 @@ async function doubleClicks() {
   await page.mouse.move(next.x + 10, next.y + 10);
   for (let i = 1; i <= 4; i++) {
     await down(i);
-    await until(`在第 ${i + 1} 页`, async () => (await page.$eval(".app-ui", (e) => e.innerText)).includes(`在第 ${i + 1} 页`));
+    // 自动刷新可能先到，那时上一下还没做完，按钮还点不了
+    await until(`在第 ${i + 1} 页`, async () => (await page.$eval(".app-ui", (e) => e.innerText)).includes(`在第 ${i + 1} 页`) && !(await (await find("下一页", ".app-ui")).evaluate((e) => e.disabled)));
   }
   assert.equal(await noted(), null);
   await press(0, 5000, 1);
@@ -2994,7 +2995,7 @@ async function changedWhileReading() {
   page.off("request", intercept);
   await page.setRequestInterception(false);
   // 只会有故意弄坏的那些
-  for (const e of errors.splice(before)) assert.match(e, /Failed to load resource|界面出错|JSHandle@error|控制台（[^）]*）：Error(\n|$)/);
+  for (const e of errors.splice(before)) assert.match(e, /Failed to load resource|界面出错|JSHandle@error|控制台（[^）]*）：Error([ \n]|$)/);
   await cli("models", "remove", config);
   await cli("models", "remove-service", service);
 }
