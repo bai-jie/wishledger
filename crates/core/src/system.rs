@@ -820,7 +820,8 @@ pub(crate) struct Checked {
     pub unused_permissions: Vec<String>,
     /// 看不出有没有用到的权限
     pub unclear_permissions: Vec<String>,
-    /// 代码有问题时为空
+    /// 类型检查自己出错，没有查成的原因
+    pub crashed: Option<String>,
     pub examples: Vec<ExampleResult>,
 }
 
@@ -856,7 +857,7 @@ impl Core {
         Ok((!out.is_empty()).then(|| out.join("；")))
     }
 
-    /// 检查应用包：清单、语法、类型，都没有问题再跑例子。`stop` 要求停下时杀掉正在做的，返回错误。
+    /// 检查应用包：清单、语法、类型，再跑例子。`stop` 要求停下时杀掉正在做的，返回错误。
     pub(crate) fn check(&self, p: &Package, stop: Stop) -> CommandResult<Checked> {
         self.check_steps(p, stop, &|| {})
     }
@@ -888,14 +889,10 @@ impl Core {
             false => Default::default(),
         };
         let code = code.remove(&actors[0]).unwrap_or_default();
-        let examples = match types.problems.is_empty() {
-            true => {
-                examples();
-                let all = self.try_examples(p, &code, stop).into_iter();
-                all.map(|t| t.result).collect()
-            }
-            false => vec![],
-        };
+        // 类型不对也跑：两边的问题一次都说出来，不用改两遍
+        examples();
+        let all = self.try_examples(p, &code, stop).into_iter();
+        let examples = all.map(|t| t.result).collect();
         // 例子可能没有跑完
         if let Some(reason) = stop() {
             return Err(not_ready(reason));
@@ -905,6 +902,7 @@ impl Core {
             problems: types.problems,
             unused_permissions: types.unused_permissions,
             unclear_permissions: types.unclear_permissions,
+            crashed: types.crashed,
             examples,
         })
     }

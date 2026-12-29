@@ -60,6 +60,8 @@ struct Output {
     dynamic: bool,
     /// 写了像是界面里的图片的东西。取图的是系统，代码里没有请求
     pictures: bool,
+    /// 编译器自己出错了，什么都没有查到
+    crashed: Option<String>,
 }
 
 /// 类型检查的结果。
@@ -70,6 +72,8 @@ pub struct TypeCheck {
     pub unused_permissions: Vec<String>,
     /// 清单里写了、没看到代码用到，但代码的写法让人没法确定的权限
     pub unclear_permissions: Vec<String>,
+    /// 编译器自己出错，没有查成。这不是代码的错，只能靠例子
+    pub crashed: Option<String>,
 }
 
 /// 清单要求导出什么，就用一下什么。
@@ -113,6 +117,12 @@ pub fn check(
         .map_err(|e| format!("类型检查没有做成：{e}"))?;
     let out: Output =
         serde_json::from_value(out).map_err(|e| format!("类型检查的结果看不懂：{e}"))?;
+    if out.crashed.is_some() {
+        return Ok(TypeCheck {
+            crashed: out.crashed,
+            ..Default::default()
+        });
+    }
     let llm = crate::capability::LLM.to_string();
     let declared: Vec<&String> = manifest
         .permissions
@@ -145,6 +155,7 @@ pub fn check(
         problems,
         unused_permissions,
         unclear_permissions,
+        crashed: None,
     })
 }
 
@@ -164,11 +175,16 @@ pub(crate) fn run(job: &CheckJob) -> Result<String, String> {
             *why = format!("{}{}", clip(line, 200), place.unwrap_or_default());
         }
     }));
-    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| child::check(job)))
-        .map_err(|_| match why.lock() {
-            Ok(why) if !why.is_empty() => format!("编译器出错：{why}"),
-            _ => "编译器出错".into(),
-        })??;
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| child::check(job)));
+    let out = out.unwrap_or_else(|_| {
+        Ok(Output {
+            problems: vec![],
+            used: BTreeSet::new(),
+            dynamic: false,
+            pictures: false,
+            crashed: Some(why.lock().map(|w| w.clone()).unwrap_or_default()),
+        })
+    })?;
     serde_json::to_string(&out).map_err(|e| e.to_string())
 }
 
