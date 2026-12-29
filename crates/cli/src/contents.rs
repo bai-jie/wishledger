@@ -5,6 +5,7 @@ use std::{fmt::Write, io::IsTerminal};
 use wishledger_core::{
     Command, Response,
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
+    data_place::{DataPlace, Elsewhere},
 };
 
 use crate::{
@@ -176,6 +177,34 @@ fn limits(s: &StorageInfo) -> String {
         (None, Some(m)) => format!("不按时间清理；总量超过 {m} MB 时仍会清理最旧的"),
         (Some(d), Some(m)) => format!("{d} 天后自动清理；总量超过 {m} MB 时提前清理最旧的"),
     }
+}
+
+pub fn place(p: &DataPlace) -> String {
+    let total = size(p.ledger + p.secrets + p.other);
+    let mut out = format!(
+        "数据目录：{}\n占 {}{total}：账本 {}（其中大块内容 {}），密钥文件 {}，其余 {}",
+        show::esc(&p.dir),
+        if p.partial { "至少 " } else { "" },
+        size(p.ledger),
+        size(p.contents),
+        size(p.secrets),
+        size(p.other)
+    );
+    for e in &p.elsewhere {
+        out += &match e {
+            Elsewhere::MasterKey { name } => format!(
+                "\n钥匙串里：“wishledger 的主密钥”，编号 {}",
+                show::esc(name)
+            ),
+            Elsewhere::Autostart { file } => {
+                format!("\n登录后自动启动的设置：{}", show::esc(file))
+            }
+            Elsewhere::Desktop { dir } => {
+                format!("\n保证桌面版只开一个的文件夹：{}", show::esc(dir))
+            }
+        };
+    }
+    out + "\n卸载程序不会删这些，见 README 的“卸载”。应用整理过的文件是你自己的，不受影响"
 }
 
 pub fn storage(s: &StorageInfo) -> String {

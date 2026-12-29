@@ -34,6 +34,8 @@ mod app_file;
 mod contents;
 /// 能力的约定。
 mod contracts;
+/// 数据在哪、占多大。
+mod data_place;
 /// 删除内容之后，哪里都找不到原文。
 mod erasure;
 /// 解释应用。

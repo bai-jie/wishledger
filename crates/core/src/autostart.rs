@@ -100,8 +100,8 @@ pub fn check_place(program: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 现在设了登录后启动哪些程序：（哪个文件写的，程序）。不管是不是我们写的。
-pub fn programs(config: &Path) -> Vec<(PathBuf, PathBuf)> {
+/// 名字像是我们写的那些文件：（文件，内容，是不是 plist）。
+fn written(config: &Path) -> Vec<(PathBuf, String, bool)> {
     let mut all = vec![];
     for (dir, start, end) in [
         ("autostart", "wishledger", ".desktop"),
@@ -117,30 +117,82 @@ pub fn programs(config: &Path) -> Vec<(PathBuf, PathBuf)> {
                 continue;
             }
             let text = std::fs::read(f.path()).unwrap_or_default();
-            let text = String::from_utf8_lossy(&text);
-            if end == ".plist" {
-                let words = launch_arguments(&text);
-                all.extend(absolute(&words).into_iter().map(|p| (f.path(), p)));
-                continue;
-            }
-            for l in text.lines() {
-                let Some((key, value)) = l.split_once('=') else {
-                    continue;
-                };
-                let found = match key.trim() {
-                    "TryExec" => vec![value.trim().into()],
-                    "Exec" | "ExecStart" => commands(value),
-                    _ => continue,
-                };
-                all.extend(found.into_iter().map(|p| (f.path(), p)));
-            }
+            let text = String::from_utf8_lossy(&text).into_owned();
+            all.push((f.path(), text, end == ".plist"));
         }
     }
     all
 }
 
+/// 现在设了登录后启动哪些程序：（哪个文件写的，程序）。不管是不是我们写的。
+pub fn programs(config: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let mut all = vec![];
+    for (file, text, plist) in written(config) {
+        if plist {
+            let words = launch_arguments(&text);
+            all.extend(absolute(&words).into_iter().map(|p| (file.clone(), p)));
+            continue;
+        }
+        for l in text.lines() {
+            let Some((key, value)) = l.split_once('=') else {
+                continue;
+            };
+            let found = match key.trim() {
+                "TryExec" => vec![value.trim().into()],
+                "Exec" | "ExecStart" => commands(value),
+                _ => continue,
+            };
+            all.extend(found.into_iter().map(|p| (file.clone(), p)));
+        }
+    }
+    all
+}
+
+/// 哪个数据目录。
+pub struct Of<'a> {
+    pub data_dir: &'a Path,
+    pub home: &'a Path,
+    /// 是平常用的那个：没有写明数据目录的就是它
+    pub usual: bool,
+}
+
+/// 登录后启动这个数据目录的，写在哪些文件里。
+pub fn files_of(config: &Path, of: &Of) -> Vec<PathBuf> {
+    let same = |a: &str, b: &Path| {
+        let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.into());
+        real(Path::new(a)) == real(b)
+    };
+    let mut found: Vec<_> = (written(config).into_iter())
+        .filter(|(_, text, plist)| {
+            let words = match plist {
+                true => launch_arguments(text),
+                false => (text.lines())
+                    .filter_map(|l| l.split_once('='))
+                    .find(|(key, _)| ["Exec", "ExecStart"].contains(&key.trim()))
+                    .map_or(vec![], |(_, value)| words(value)),
+            };
+            let after = |name: &str| {
+                let at = words.iter().position(|w| w == name)?;
+                words.get(at + 1)
+            };
+            match (after("--data-dir"), after("--home")) {
+                (Some(d), _) => same(d, of.data_dir),
+                (None, Some(h)) => same(h, of.home),
+                (None, None) => of.usual,
+            }
+        })
+        .map(|(file, ..)| file)
+        .collect();
+    found.sort();
+    found
+}
+
 /// 启动命令里写了绝对路径的程序；数据目录和 `~` 不算。
 fn commands(line: &str) -> Vec<PathBuf> {
+    absolute(&words(line))
+}
+
+fn words(line: &str) -> Vec<String> {
     let mut words = vec![String::new()];
     let (mut quote, mut chars) = (false, line.trim().chars());
     while let Some(c) = chars.next() {
@@ -152,7 +204,7 @@ fn commands(line: &str) -> Vec<PathBuf> {
             c => word.push(c),
         }
     }
-    absolute(&words)
+    words
 }
 
 fn absolute(words: &[String]) -> Vec<PathBuf> {
@@ -267,5 +319,33 @@ mod tests {
         found.sort();
         found.dedup();
         assert_eq!(found, ["/a b/d", "/m & n", "/s", "/w"]);
+        // 只列这个数据目录的
+        write(
+            "autostart/wishledger-desktop-1.desktop",
+            "Exec=\"/a b/d\" --hidden\n",
+        );
+        let of = |data_dir: &str, home: &str, usual| {
+            let (data_dir, home) = (Path::new(data_dir), Path::new(home));
+            let of = Of {
+                data_dir,
+                home,
+                usual,
+            };
+            (files_of(t.path(), &of).iter())
+                .map(|f| f.strip_prefix(t.path()).unwrap().display().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            of("/data", "/other", false),
+            [
+                "LaunchAgents/io.github.wishledger.wishledger.plist",
+                "autostart/wishledger-desktop.desktop"
+            ]
+        );
+        assert_eq!(of("/x", "/h", false), ["systemd/user/wishledger-1.service"]);
+        assert_eq!(
+            of("/x", "/other", true),
+            ["autostart/wishledger-desktop-1.desktop"]
+        );
     }
 }

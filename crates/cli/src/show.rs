@@ -1610,6 +1610,7 @@ pub fn response(r: &Response) -> String {
         Response::Records(r) => format!("{} 条记录", r.len()),
         Response::Home(h) => format!("常用的：{}", esc(&h.used.join("、"))),
         Response::Storage(s) => contents::storage(s),
+        Response::DataPlace(p) => contents::place(p),
         Response::ContentsToDelete(r) => clean(&contents::report(r, false)),
         Response::ContentsDeleted(r) => clean(&contents::report(r, true)),
         Response::WishCalls(c) => lines(c, contents::wish_call, "还没有问过模型"),

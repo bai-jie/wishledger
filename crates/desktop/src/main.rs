@@ -225,6 +225,8 @@ fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell, visible: bool) ->
         .visible(visible)
         // 登录只留在内存里
         .incognito(true)
+        // 界面看到它才显示“打开文件夹”
+        .initialization_script("window.wishledgerDesktop = true")
         .devtools(cfg!(debug_assertions))
         .on_navigation(move |u| match pages::check(u, go.origin().as_deref()) {
             Go::Yes => true,
@@ -235,6 +237,10 @@ fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell, visible: bool) ->
             }
             Go::Quit => {
                 on_go(Event::Quit);
+                false
+            }
+            Go::Folder => {
+                on_go(Event::Folder);
                 false
             }
         })

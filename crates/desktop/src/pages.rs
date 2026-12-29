@@ -16,6 +16,8 @@ pub enum Go {
     No,
     Retry,
     Quit,
+    /// 打开数据目录
+    Folder,
 }
 
 /// 窗口只能停在常驻进程给的地址（`origin`）和说明页上。
@@ -26,6 +28,8 @@ pub fn check(url: &Url, origin: Option<&str>) -> Go {
             "/" => Go::Yes,
             "/retry" => Go::Retry,
             "/quit" => Go::Quit,
+            // 界面里的按钮。只说“打开”，打开哪个由总管决定；说明页上没有它
+            "/open-data" if origin.is_some() && url.query().is_none() => Go::Folder,
             _ => Go::No,
         };
     }
@@ -230,6 +234,9 @@ mod tests {
         assert_eq!(go(OWN), Go::Yes);
         assert_eq!(go("desktop://localhost/retry"), Go::Retry);
         assert_eq!(go("desktop://localhost/quit"), Go::Quit);
+        let folder = "desktop://localhost/open-data";
+        assert_eq!(go(folder), Go::Folder);
+        assert_eq!(check(&folder.parse().unwrap(), None), Go::No);
         for u in [
             "http://127.0.0.1:4001/",
             "https://127.0.0.1:4000/",
@@ -246,6 +253,8 @@ mod tests {
             "ipc://localhost/x",
             "desktop://other/",
             "desktop://localhost/x",
+            "desktop://localhost/open-data/etc",
+            "desktop://localhost/open-data?/etc",
         ] {
             assert_eq!(go(u), Go::No, "{u}");
             assert_eq!(check(&u.parse().unwrap(), None), Go::No, "{u}");

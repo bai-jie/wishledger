@@ -132,7 +132,11 @@ const EXCEL: (&str, &str) = ("xlsx-reader", "xlsx.cells@1");
 /// 每个回复用 `each` 算出一小段，合在一起返回。
 pub(super) fn run(with: (&str, &str), files: &[Vec<u8>], more: &str, each: &str) -> RunDetail {
     // 当作应用自己定的：回复原样记账，才看得到读出了什么
-    let e = Env::with(|o| o.contracts = Default::default());
+    let e = Env::with(|o| {
+        o.contracts = Default::default();
+        // 这里看读出了什么，不看多快：机器忙时，几个故意做坏的文件就会超过平时的上限
+        o.limits.run_time = Duration::from_secs(600);
+    });
     e.enable(sample(with.0));
     for (i, f) in files.iter().enumerate() {
         fs::write(e.dl(&format!("{i}.bin")), f).unwrap();
