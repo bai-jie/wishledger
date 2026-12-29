@@ -2,11 +2,9 @@
 
 import { ApiError, run } from "/api.js";
 import { menu, turnOff } from "/appbar.js";
-import {
-  action, block, button, chooseFolder, confirm, empty, exact, failure, field, fill, h, handIn, list as ul, message, refill, thenGo,
-  toast, turns, u,
-} from "/dom.js";
+import { action, block, button, chooseFolder, confirm, empty, escape, exact, failure, field, fill, h, handIn, list as ul, message, refill, thenGo, toast, turns, u, untilNext } from "/dom.js";
 import { recordInput } from "/contents.js";
+import { replace } from "/moves.js";
 import { needs } from "/phone.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
 import { IN_RECORDS, arrival } from "/saved.js";
@@ -332,8 +330,16 @@ function together(info, review, settings, look, needsModel, redraw) {
     try {
       if (review.together) return await enableTogether(info, review, redraw);
       const before = info.active?.version;
-      results.set(app, { ...await run("agree_and_enable", { app, seen: review.one_step }), before });
+      const here = location.hash;
+      const done = await run("agree_and_enable", { app, seen: review.one_step });
       outdated.delete(app);
+      // 第一次启用就是为了用它：直接打开，返回时回到装它之前的地方
+      if (!before && done.enabled && done.skipped.length === 0 && location.hash === here) {
+        toast(`“${escape(info.name)}”启用了`);
+        replace(opening(app));
+        return await untilNext();
+      }
+      results.set(app, { ...done, before });
     } catch (e) {
       if (e.code !== "stale") throw e;
       outdated.set(app, message(e));
@@ -357,7 +363,7 @@ function together(info, review, settings, look, needsModel, redraw) {
       same && h("p", {}, "权限和正在用的版本一样。"),
       helpers(review),
       picture,
-      can ? h("div", { class: "buttons" }, armed(acting(review.together ? "同意，一起启用" : same ? "启用" : "同意并启用", enable, { class: "primary" }, waiting())))
+      can ? h("div", { class: "buttons" }, armed(acting(review.together ? "同意，一起启用" : same ? "启用" : "同意并启用", enable, { class: "primary" }, "正在启用…")))
         : look.its === false && h("div", { class: "buttons" }, action("再试一次", redraw)),
       settings.length > 0 && h("details", {}, h("summary", {}, "先改设置"), settingsForm(info, settings, redraw)),
     ],

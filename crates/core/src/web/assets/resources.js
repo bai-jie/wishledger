@@ -729,7 +729,7 @@ function keyInput(old, all, site) {
   return {
     draw,
     node: h("div", { class: "field" }, h("span", { class: "label" }, "密钥（API key）"), h("div", { class: "secret" }, pick, paste),
-      h("span", { class: "hint" }, "存进这台电脑的密钥库，只会发给这个网站；保存后不再显示。")),
+      h("span", { class: "hint" }, "存进这台设备的密钥库，只会发给这个网站；保存后不再显示。")),
     clear: () => { paste.value = ""; },
     choice() {
       if (pick.value === "none") return { secret: null, key: null };

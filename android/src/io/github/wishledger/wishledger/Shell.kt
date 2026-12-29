@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.util.Log
+import android.view.HapticFeedbackConstants
 import org.json.JSONObject
 import java.io.Writer
 import java.util.concurrent.Executors
@@ -46,6 +47,18 @@ class Shell(private val at: MainActivity) {
                 at.bars(Color.rgb(args.getInt("red"), args.getInt("green"), args.getInt("blue")), args.getBoolean("dark"))
                 done(none)
             }
+            "back" -> {
+                at.backs(args.getBoolean("on"))
+                done(none)
+            }
+            "feel" -> {
+                feel(args.getString("kind"))
+                done(none)
+            }
+            "ready" -> {
+                at.shown()
+                done(none)
+            }
             "restart" -> {
                 Core.restart()
                 done(none)
@@ -60,6 +73,21 @@ class Shell(private val at: MainActivity) {
             "received" -> done(Received.take())
             else -> Log.w("wishledger", "页面要的事做不了：$what")
         }
+    }
+
+    /** 只有这几种，用系统的触感：用户在系统里关了就不震，也不用要权限。 */
+    private fun feel(kind: String) {
+        val switches = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        val how = when (kind) {
+            "on" -> if (switches) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.CLOCK_TICK
+            "off" -> if (switches) HapticFeedbackConstants.TOGGLE_OFF else HapticFeedbackConstants.CLOCK_TICK
+            "pick" -> HapticFeedbackConstants.CLOCK_TICK
+            "hold" -> HapticFeedbackConstants.LONG_PRESS
+            "done" -> HapticFeedbackConstants.CONFIRM
+            "error" -> HapticFeedbackConstants.REJECT
+            else -> return
+        }
+        at.window.decorView.performHapticFeedback(how)
     }
 
     private fun status() = JSONObject()

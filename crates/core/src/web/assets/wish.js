@@ -111,7 +111,7 @@ async function start(root, { query, shared }) {
     h("a", { class: "button primary", href: "#/resources" }, "去添加模型")) :
     h("form", { class: "wish-form", onsubmit: (e) => e.preventDefault() },
       field("你想要什么？", text, h("span", { id: "wish-hint" },
-        carried ? "这句话是替你带过来的，看看是不是你的意思，改好再点“许愿”。" : "要一个能打开来填和点的小工具，或者让它定时、在你点一下时替你做事，都行。写清楚对什么做、什么时候做、做成什么样。不要写密码。")),
+        carried ? "这句话是替你带过来的，看看是不是你的意思，改好再点“许愿”。" : "写清楚对什么做、什么时候做、做成什么样。不要写密码。")),
       apps.length > 0 && field("做新的，还是改已有的", target),
       h("div", { class: "buttons" }, action("许愿", async () => {
         if (!text.value.trim()) {
@@ -124,8 +124,9 @@ async function start(root, { query, shared }) {
       }, { class: "primary", type: "submit" })),
       h("p", { class: "hint" }, "需求会交给 ", u(notice.to), "，可能产生费用；",
         h("a", { href: "#/resources" }, "换一个"), "。做好后不会自己启用：先给你看权限和计划。"),
-      h("p", { class: "hint" }, "想换的是 wishledger 自己的样子？", button("到“外观”里说", () => restyle(text.value), { class: "link" })),
-      h("details", {}, h("summary", {}, "记录"), recordInput(null, notice.records_input,
+      h("details", {}, h("summary", {}, "更多"),
+        h("p", { class: "hint" }, "想换的是 wishledger 自己的样子？", button("到“外观”里说", () => restyle(text.value), { class: "link" })),
+        recordInput(null, notice.records_input,
         "许愿和解释应用时，平时只记大小和模型写的，不记发出去的全文。打开后，在一次许愿的“每次发出去的和模型写的”、一次解释的“发出去的和模型写的”里能看到。"))),
     recent, !query.get("app") && samples(shared.samples, apps, "现成的应用"), !query.get("app") && importing());
   return { changed: draw, title: "许愿" };

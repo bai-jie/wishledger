@@ -134,6 +134,8 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/samples.js",
         "/appbar.js",
         "/effects.js",
+        "/moves.js",
+        "/touch.js",
         "/apps.js",
         "/wish.js",
         "/timeline.js",
