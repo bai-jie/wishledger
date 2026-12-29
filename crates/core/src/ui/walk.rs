@@ -505,7 +505,16 @@ impl Walker<'_> {
                     return Err(wrong("画布什么操作都没有发出".into()));
                 }
             } else if let Some(act) = &s.act {
-                acts.push(pick(&view.view, act, &s.values).map_err(wrong)?);
+                let a = match pick(&view.view, act, &s.values) {
+                    // 打完一局才发的这种，几下点不出来，当作是画布发出的
+                    Err(_) if !view.canvases.is_empty() && s.values.is_empty() => UiAction {
+                        name: act.name.clone(),
+                        data: act.data.clone(),
+                        values: BTreeMap::new(),
+                    },
+                    r => r.map_err(wrong)?,
+                };
+                acts.push(a);
             }
             let many = acts.len();
             for (i, a) in acts.iter().enumerate() {

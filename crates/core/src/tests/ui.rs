@@ -1179,3 +1179,35 @@ fn the_page_gets_the_code_of_the_version_it_shows() {
     assert!(code.contains("画布上的字"));
     assert_eq!(get(version + 1).unwrap_err().code, CommandErrorCode::Stale);
 }
+
+/// 提示词里教的写法真的能用。
+#[test]
+fn the_canvas_in_the_prompt_works() {
+    let rules = crate::wish::prompt::RULES;
+    let from = rules.find("## 画布").unwrap();
+    let code = rules[from..].split("```").nth(1).unwrap();
+    let source = format!(
+        r#"{code}
+        export async function view(): Promise<View> {{
+            const items = ((await state.get({{ key: "items" }})).value ?? []) as Item[];
+            return {{ type: "canvas", name: "order", label: "先做哪个", data: {{ items }} }};
+        }}
+        export async function act(a: UiAction) {{
+            const items = (a.data.keys as string[]).map((key) => ({{ key, title: key }}));
+            await state.set({{ key: "items", value: items }});
+        }}"#
+    );
+    let example = json!({
+        "name": "拖一下",
+        "data": {"items": [{"key": "a", "title": "甲"}, {"key": "b", "title": "乙"}]},
+        "steps": [{
+            "canvas": [{"drag": "a", "to": "b"}],
+            "act": {"name": "order", "data": {"keys": ["b", "a"]}},
+        }],
+    });
+    let example = serde_json::from_value(example).unwrap();
+    assert_eq!(
+        problems_of(&Env::new(), &source, vec![example]),
+        Vec::<String>::new()
+    );
+}

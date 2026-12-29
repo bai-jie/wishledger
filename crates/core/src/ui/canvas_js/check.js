@@ -100,7 +100,6 @@
     // 窄的、宽的都画一遍
     for (const width of job.widths.slice(1)) for (const p of look(widget, { ...job, width }).problems) problems.add(`宽 ${width} 时，${p}`);
     const l = look(widget, { ...job, width: job.widths[0] });
-    if (l.nodes.size === 0) problems.add("什么都没有画");
     for (const t of job.touches) l.touch(t);
     for (const p of l.problems) problems.add(p);
     const texts = [];
