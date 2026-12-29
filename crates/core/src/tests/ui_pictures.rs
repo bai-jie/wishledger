@@ -251,11 +251,12 @@ fn bad_files_say_what_is_wrong() {
 #[test]
 fn nothing_to_fetch_before_it_is_enabled() {
     let e = Env::new();
-    let body = "return { type: 'image', path: '~/Downloads/a.png', alt: 'a' };";
+    // 装的时候还没选文件夹，自动检查也画得出来
+    let body = "return { type: 'image', path: context.settings.folder + '/a.png', alt: 'a' };";
     let m = json!({"triggers": [], "ui": {"actor": "main"}, "settings": {"folder": {"title": "文件夹", "type": "folder", "required": true}},
         "permissions": {"fs.read_image": [{"setting": "folder"}]}});
     let code = format!(
-        "export async function view(): Promise<View> {{ {body} }} export async function act() {{}}"
+        "export async function view(context: Context): Promise<View> {{ {body} }} export async function act() {{}}"
     );
     e.install(package("p", 1, m, &code));
     choose(&e, "p", "~/Downloads").unwrap();

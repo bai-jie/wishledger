@@ -24,7 +24,7 @@ use crate::{
     capability::{self, to_value},
     examples::Tried,
     helper::Helper,
-    manifest::{Example, ExampleRequest, ExampleStep, Package},
+    manifest::{Example, ExampleRequest, ExampleStep, Package, SettingKind},
     runs::Context,
     sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
     text::clip,
@@ -325,6 +325,14 @@ impl Walker<'_> {
 
     fn context(&self, e: Option<&Example>) -> Context {
         let mut settings = self.package.manifest.default_settings();
+        // 用户打开界面时，必填的文件夹总是选过了；例子没有写的，先当作选了一个
+        for (k, x) in &self.package.manifest.settings {
+            if x.required && x.kind == SettingKind::Folder {
+                settings
+                    .entry(k.clone())
+                    .or_insert_with(|| "~/选的文件夹".into());
+            }
+        }
         settings.extend(e.map(|e| e.settings.clone()).unwrap_or_default());
         Context { settings }
     }

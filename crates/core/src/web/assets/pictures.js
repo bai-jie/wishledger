@@ -11,6 +11,8 @@ const AT_ONCE = 2;
 const KEEP = 30_000_000;
 /** 离看得见的地方多远就开始取。 */
 const AHEAD = "400px";
+/** 没有取到，多久以后再试。 */
+const AGAIN = 5000;
 
 const WORDS = {
   later: "启用后才显示",
@@ -137,8 +139,10 @@ export function pictures(ask, stale = () => {}) {
       const blob = new Blob([bytes(r.data)], { type: "image/jpeg" });
       Object.assign(p, { url: URL.createObjectURL(blob), size: blob.size, mark: r.mark });
       makeRoom();
-    } else if (r?.state === "failed" && p.url) {
-      // 断线时先留着已经有的
+    } else if (r?.state === "failed") {
+      // 断线、太忙：已经有的先留着，过一会儿再试
+      if (!p.url) drop(p, "failed");
+      setTimeout(() => { p.fresh = false; next(); }, AGAIN);
     } else if (r && r.state !== "same") {
       drop(p, r.state, r.why);
     }
