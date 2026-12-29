@@ -130,7 +130,7 @@ wl contents delete --run <编号>                  # 删除内容，留下记录
 wl uninstall tidy-downloads              # 做过的事还在时间线里，也还能撤销；--contents 把记录里的内容也一起删
 wl clear-data page-watch                 # 只清除应用保存的数据
 wl data list page-watch                  # 它保存了哪些；data show 看内容，data remove 只删几条
-wl export-app page-watch 网页.json       # 导出代码、设置和数据（不含密钥、选定的文件夹）；以后 wl install 网页.json 装回来
+wl export-app page-watch 网页.json       # 导出代码、设置和数据（不含密钥和选过的文件夹）；以后 wl install 网页.json 装回来
 wl apps --uninstalled                    # 卸载过的
 ```
 

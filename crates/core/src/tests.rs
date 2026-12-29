@@ -1477,6 +1477,14 @@ fn crash_child() {
             digest: c.digest,
             contents: true,
         });
+    } else if point == "put_back" {
+        s.execute(Command::Preview { app: app.clone() }).unwrap();
+        let sql = "SELECT id FROM plans WHERE status = 'ready'";
+        let plan = (s.core().store)
+            .tx(|tx| tx.query_row(sql, [], |r| r.get(0)))
+            .unwrap();
+        *s.core().fault.lock().unwrap() = Some("put_back");
+        let _ = s.execute(Command::ConfirmPlan { plan });
     } else if let Some(point) = ["enabling", "enabled"].into_iter().find(|x| *x == point) {
         let c = Command::Permissions { app: app.clone() };
         let Ok(Response::Permissions(r)) = s.execute(c) else {

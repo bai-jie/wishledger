@@ -6,7 +6,7 @@ import {
 } from "/dom.js";
 import { recordInput } from "/contents.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
-import { arrival, importing } from "/saved.js";
+import { IN_RECORDS, arrival, importing } from "/saved.js";
 import { leaving, missing } from "/uninstall.js";
 import { ARM_MS } from "/approvals.js";
 import { still } from "/view.js";
@@ -55,6 +55,7 @@ export async function list(root, { shared, reload }) {
       h("a", { class: "app-name", href: link(a.app) }, named(a.name, a.app)),
       a.description && h("p", {}, u(a.description)),
       h("p", { class: "meta" }, status(appStatus[a.status]), when(a),
+        a.from_file && tag(["从应用文件装的", "plain"]),
         a.failures > 0 && h("span", { class: "error-text" }, `连续失败 ${a.failures} 次`))),
     a.next_step
       ? h("a", { class: "button primary", href: link(a.app) },
@@ -100,7 +101,7 @@ export async function one(root, { id }) {
     const busy = () => root.querySelector("button:disabled:not([data-arming]), form[data-changed]");
     if (force !== true && busy()) return;
     const data = await run("app_data", { app: id });
-    info.brought = data.exported_at != null;
+    info.saved = data.items > 0;
     info.arrival = () => arrival(info, data);
     const now = JSON.stringify([info, data]);
     if (force !== true && (now === seen || busy())) return;
@@ -144,7 +145,8 @@ export async function one(root, { id }) {
       versionList(info, versions, redraw),
       info.pending && h("p", {}, "看不懂代码？", h("a", { href: explain(id) }, "让模型用大白话解释它")),
       source(info),
-      info.active && leaving(info, data, () => forget(id), redraw));
+      // 没有启用成，但数据已经放回了：也要看得到、清得掉
+      (info.active || info.saved && data.exported_at == null) && leaving(info, data, () => forget(id), redraw));
   }
   await draw(true);
   return { changed: () => draw(), title: "应用", stop: () => { results.delete(id); outdated.delete(id); } };
@@ -321,9 +323,10 @@ function pending(info, names, now, body, broken, redraw) {
     const seen = { app: info.app, version: info.pending.version };
     const yes = await confirm({
       title: "放弃待启用的版本？",
-      body: h("p", {}, info.active
+      body: [h("p", {}, info.active
         ? "正在用的版本不受影响。放弃的版本仍留在版本列表里。"
-        : `它从没启用过，放弃就是卸载：代码、设置${info.brought ? "、应用文件带来的数据" : ""}和只针对它的规则都会删掉，不能恢复；正在改它的许愿也会取消。`),
+        : `它从没启用过，放弃就是卸载：代码、设置${info.saved ? "、它的数据" : ""}和只针对它的规则都会删掉，不能恢复；正在改它的许愿也会取消。`),
+        !info.active && info.saved && h("p", {}, IN_RECORDS)],
       ok: "放弃", danger: !info.active,
     });
     if (!yes) return;

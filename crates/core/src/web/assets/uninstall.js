@@ -2,7 +2,7 @@
 
 import { run } from "/api.js";
 import { action, confirm, empty, fill, h, list as ul, named, thenGo, toast, u } from "/dom.js";
-import { dataPage, exporting } from "/saved.js";
+import { IN_RECORDS, dataPage, exporting } from "/saved.js";
 import { size } from "/contents.js";
 import { time } from "/words.js";
 
@@ -86,7 +86,7 @@ export async function clear(info, forget, redraw) {
       body: [
         h("p", {}, `会清除 ${amount(d)}。它会像刚装上时一样，没有保存过东西；设置和权限不变。`),
         h("p", {}, "等着确认的计划会作废，要重新预演。"),
-        h("p", {}, "时间线的记录里还有它保存过的内容，要删就去“设置”里按应用删除。"),
+        h("p", {}, IN_RECORDS),
         h("p", {}, h("strong", {}, "不能恢复。"), "以前对这些数据的改动也不能再撤销。"),
       ],
       ok: "清除数据", danger: true,

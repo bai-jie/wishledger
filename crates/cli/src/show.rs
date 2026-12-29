@@ -17,13 +17,13 @@ use wishledger_core::{
     progress::{StepKind, WishProgress},
     review::PermissionReview,
     secrets::SecretInfo,
-    text::{exact, is_deceptive},
+    text::exact,
     timeline::{EntryKind, Flag, Operation, OperationStatus, RunDetail, TimelineEntry},
     types::Resource,
     wish::{ExampleChange, Speaker, Wish, WishStage, WishStatus, fix::FixResult},
 };
 
-pub use wishledger_core::text::escape as esc;
+pub use wishledger_core::text::{escape as esc, json_text};
 
 use crate::{contents, data, explain, fix, models, uninstall};
 
@@ -80,22 +80,6 @@ pub fn named(name: &str, id: &str) -> String {
     } else {
         format!("{}（{}）", esc(name), esc(id))
     }
-}
-
-/// JSON 输出：危险字符写成 `\\uXXXX`，解析出来还是原样。
-pub fn json_text(json: &str) -> String {
-    let mut out = String::with_capacity(json.len());
-    let mut units = [0; 2];
-    for c in json.chars() {
-        if c != '\n' && is_deceptive(c) {
-            for u in c.encode_utf16(&mut units) {
-                let _ = write!(out, "\\u{u:04x}");
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 pub fn time(ms: i64) -> String {
@@ -633,7 +617,8 @@ pub fn next_step(a: &AppInfo) -> String {
              或者看 wishledger permissions {app} 和 wishledger view {app} --preview，再运行 wishledger agree {app} 标识"
         ),
     };
-    clean(&format!("下一步：{step}"))
+    let from = a.from_file.as_ref().map(data::from_file);
+    clean(&format!("{}下一步：{step}", from.unwrap_or_default()))
 }
 
 fn app(a: &AppInfo) -> String {
@@ -646,6 +631,9 @@ fn app(a: &AppInfo) -> String {
     let mut out = format!("{}：{status}", named(&a.name, &a.app));
     if let Some(c) = &a.active {
         let _ = write!(out, "，版本 {}", c.version);
+    }
+    if a.from_file.is_some() {
+        out += "，从应用文件装的";
     }
     if let Some(r) = &a.paused_reason {
         let _ = write!(

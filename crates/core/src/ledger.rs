@@ -222,6 +222,8 @@ CREATE TABLE IF NOT EXISTS app_data(
 -- 应用文件带来、还没启用的数据，time 是导出的时间，见 app_file.rs
 CREATE TABLE IF NOT EXISTS brought_data(
   app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(app, key));
+-- 由应用文件装的、还没启用过的应用，见 app_file.rs 的 FromFile
+CREATE TABLE IF NOT EXISTS from_files(app TEXT PRIMARY KEY, body TEXT NOT NULL);
 -- 到哪条记录为止属于已经卸载的那个应用、它保存的数据清除到哪条记录（0 是没有过），见 uninstall.rs
 CREATE TABLE IF NOT EXISTS removed(
   app TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', time INTEGER NOT NULL DEFAULT 0,

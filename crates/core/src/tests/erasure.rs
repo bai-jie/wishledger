@@ -1759,7 +1759,7 @@ fn nothing_is_left_after_uninstalling_with_the_contents() {
         m["settings"] = json!({"s": {"title": "设置"}});
         let file = json!({"wishledger_app": 1, "exported_at": "2026-01-01T00:00:00Z",
             "about": [mark("file-about")], "manifest": m, "code": {"main": [view]},
-            "settings": {"s": mark("file-setting")},
+            "settings": {"s": mark("file-setting"), mark("file-unknown"): "x"},
             "data": {mark("file-key"): big("file-data"), mark("file-removed"): mark("file-value")}});
         e.run(Command::ImportApp { file });
         let left = w.left();

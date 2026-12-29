@@ -255,6 +255,7 @@ fn remove(tx: &Transaction, app: &str, name: &str, rules: &[Rule], now: i64) -> 
         "timers",
         "app_data",
         "brought_data",
+        "from_files",
         "seen_behaviors",
         "explanations",
     ] {

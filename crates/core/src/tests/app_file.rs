@@ -6,7 +6,7 @@ use super::{
     *,
 };
 use crate::{
-    app_file::{AppFile, ImportResult},
+    app_file::{self, AppFile, ImportResult},
     uninstall::{AppData, AppDataList, AppDataValue},
 };
 
@@ -67,12 +67,14 @@ fn counter() -> Package {
             "settings": {
                 "step": {"title": "一次加几", "default": "1"},
                 "note": {"title": "备注", "default": "默认的"},
+                "to": {"title": "放哪里", "type": "folder", "default": "~/Downloads"},
                 "from": {"title": "读哪里", "type": "folder", "required": true},
                 "key": {"title": "密钥", "type": "secret", "send_to": "api.example.com", "send_as": {"query": "key"}},
             },
             "permissions": {
                 "state": true,
                 "fs.read": [{"setting": "from"}],
+                "fs.move": [{"setting": "to"}],
             },
         }),
         &format!(
@@ -106,7 +108,8 @@ fn used(e: &Env) -> String {
         panic!()
     };
     e.install(counter());
-    let v = json!({"step": "3", "note": "", "from": "~/Documents/a", "key": s.id});
+    let v = json!({"step": "3", "note": "", "from": "~/Documents/a",
+        "to": "~/Documents/b", "key": s.id});
     set(e, "counter", v);
     e.finish_pending("counter");
     e.trigger("counter");
@@ -123,9 +126,9 @@ fn an_exported_app_comes_back_with_its_settings_and_data() {
     assert_eq!(f.package(), counter());
     assert_eq!(f.code["main"][0], "// 第一行");
     assert_eq!(f.settings, BTreeMap::from([("step".into(), "3".into())]));
-    assert_eq!(f.left_out, ["from", "key"]);
+    assert_eq!(f.left_out, ["from", "key", "to"]);
     let text = f.to_text();
-    for hidden in ["sk-very-secret", secret.as_str(), "Documents/a"] {
+    for hidden in ["sk-very-secret", secret.as_str(), "Documents/"] {
         assert!(!text.contains(hidden), "{hidden}\n{text}");
     }
     assert!(text.contains("\n    \"n\": 9\n"), "{text}");
@@ -138,8 +141,12 @@ fn an_exported_app_comes_back_with_its_settings_and_data() {
     let before = e.timeline().len();
     uninstall(&e, "counter", false);
     let r = import(&e, &f).unwrap();
-    assert!(r.skipped.is_empty());
-    assert_eq!(r.to_fill, ["from（读哪里）", "key（密钥）"]);
+    assert_eq!(
+        (r.from_file.skipped.len(), r.from_file.skipped_total),
+        (0, 0)
+    );
+    let to_fill = ["from（读哪里）", "key（密钥）", "to（放哪里）"];
+    assert_eq!(r.from_file.to_fill, to_fill);
     assert_eq!(r.data.items, 1);
     // 只是待启用，一步也没有省
     let a = e.app("counter");
@@ -147,7 +154,9 @@ fn an_exported_app_comes_back_with_its_settings_and_data() {
     assert_eq!(a.next_step, Some(NextStep::FillSettings));
     let settings = a.pending.unwrap();
     assert_eq!(settings.version, 3);
-    assert_eq!(settings.settings, f.settings, "清空过的不会变回默认值");
+    // 文件夹回到默认的；清空过的文字不会变回默认值
+    let want = json!({"step": "3", "to": "~/Downloads"});
+    assert_eq!(serde_json::to_value(settings.settings).unwrap(), want);
     let stored = |table: &str| -> i64 {
         let sql = format!("SELECT COUNT(*) FROM {table}");
         let store = &e.sys().core().store;
@@ -157,10 +166,10 @@ fn an_exported_app_comes_back_with_its_settings_and_data() {
     assert_eq!(e.timeline().len(), before);
 
     set(&e, "counter", json!({"from": "~/Documents/a"}));
-    assert_eq!(
-        e.app("counter").next_step,
-        Some(NextStep::ConfirmPermissions)
-    );
+    // 启用之前一直说明它是文件里来的
+    let a = e.app("counter");
+    assert_eq!(a.next_step, Some(NextStep::ConfirmPermissions));
+    assert_eq!(a.from_file, Some(r.from_file));
     e.confirm_permissions("counter");
     // 预演看得到带来的数据，但还没有放进去
     let plan = e.preview("counter");
@@ -171,6 +180,7 @@ fn an_exported_app_comes_back_with_its_settings_and_data() {
     assert_eq!((stored("app_data"), stored("brought_data")), (1, 0));
     assert_eq!(value(&e, "counter", "n", 0).text, "12");
     assert_eq!(data(&e, "counter").exported_at, None);
+    assert_eq!(e.app("counter").from_file, None);
     // 时间线里看得到
     let Response::Run(d) = e.run(Command::Run { run: done.run_id }) else {
         panic!()
@@ -314,16 +324,18 @@ fn settings_in_a_file_cannot_choose_for_the_user() {
     for (k, v) in [
         ("key", secret.as_str()),
         ("from", "~/Documents/a"),
+        ("to", "~/Documents/b"),
         ("note", &"长".repeat(5000)),
         ("other", "x"),
     ] {
         f.settings.insert(k.into(), v.into());
     }
     let r = import(&e, &f).unwrap();
-    let skipped: Vec<_> = r.skipped.iter().map(|s| s.summary.as_str()).collect();
-    assert_eq!(skipped, ["from", "key", "note", "other"]);
+    let skipped = &r.from_file.skipped;
+    let skipped: Vec<_> = skipped.iter().map(|s| s.summary.as_str()).collect();
+    assert_eq!(skipped, ["from", "key", "note", "other", "to"]);
     let a = e.app("counter").pending.unwrap();
-    let want = json!({"step": "3", "note": "默认的"});
+    let want = json!({"step": "3", "note": "默认的", "to": "~/Downloads"});
     assert_eq!(serde_json::to_value(a.settings).unwrap(), want);
 }
 
@@ -465,4 +477,87 @@ fn the_ledger_does_not_keep_the_file() {
         c,
         json!({"command": "import_app", "package": {"id": "counter", "version": 3}})
     );
+}
+
+/// 有计划要执行的，先放回再执行：中途退出，数据还在、看得到，再走一遍不会放回两次。
+#[test]
+fn a_crash_after_putting_back_loses_nothing() {
+    let e = Env::new();
+    let m = json!({"permissions": {"state": true}});
+    let code = "const n = Number((await state.get({ key: 'n' })).value ?? 0);
+        await state.set({ key: 'n', value: n + 1 });";
+    e.enable(package("k", 1, m, &actor(code)));
+    let f = export(&e, "k");
+    let root = tempfile::tempdir().unwrap();
+    {
+        let e = reopened(root.path());
+        import(&e, &f).unwrap();
+        e.confirm_permissions("k");
+    }
+    crash(root.path(), "put_back");
+    let e = reopened(root.path());
+    let a = e.app("k");
+    assert!(a.active.is_none() && a.from_file.is_some());
+    assert_eq!(value(&e, "k", "n", 0).text, "1");
+    assert_eq!(data(&e, "k").exported_at, None);
+    e.finish_pending("k");
+    assert_eq!(value(&e, "k", "n", 0).text, "2");
+    assert!(e.app("k").from_file.is_none());
+}
+
+/// 很小的文件也不能占满内存；导出用同样的上限。
+#[test]
+fn files_with_too_many_values_are_refused() {
+    let many = format!("[{}0]", "0,".repeat(1_000_000));
+    assert!(app_file::read(many.as_bytes()).unwrap_err().contains("个"));
+    let deep = format!("{}{}", "[".repeat(100), "]".repeat(100));
+    assert!(app_file::read(deep.as_bytes()).unwrap_err().contains("层"));
+    assert!(app_file::read(b"{").unwrap_err().contains("不完整"));
+
+    let e = Env::new();
+    e.enable(ui_package("notes", json!({"state": true}), NOTES));
+    let mut f = export(&e, "notes");
+    let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i <= 100000)
+        INSERT INTO app_data(app, key, value, time) SELECT 'notes', 'k' || i, '1', 1 FROM n";
+    e.sys().core().store.tx(|tx| tx.execute(sql, [])).unwrap();
+    let c = Command::ExportApp {
+        app: "notes".into(),
+    };
+    assert!(e.fail(c).message.contains("条"));
+    uninstall(&e, "notes", false);
+    f.data = (0..=100_000).map(|i| (format!("k{i}"), json!(1))).collect();
+    assert!(import(&e, &f).unwrap_err().message.contains("条"));
+
+    // 用不了的设置只列出一部分
+    f.data.clear();
+    f.settings = (0..100).map(|i| (format!("s{i}"), String::new())).collect();
+    let r = import(&e, &f).unwrap().from_file;
+    assert_eq!((r.skipped.len(), r.skipped_total), (20, 100));
+}
+
+/// 会看错的字符写成 \\u：直接打开看不会上当，大小也按这样算，读回来不变。
+#[test]
+fn deceptive_characters_are_written_out() {
+    let e = Env::new();
+    e.enable(ui_package("notes", json!({"state": true}), NOTES));
+    let mut f = export(&e, "notes");
+    f.data.insert("k".into(), json!("a\u{202e}b\u{200b}"));
+    let text = f.to_text();
+    assert!(text.contains(r#""a\u202eb\u200b""#), "{text}");
+    let back = app_file::read(text.as_bytes()).unwrap();
+    assert_eq!(AppFile::parse(back).unwrap(), f);
+}
+
+/// 数据的键不会随着错误说明进账本，用户看得到。
+#[test]
+fn a_failed_import_leaves_no_contents_in_the_ledger() {
+    let e = Env::new();
+    e.enable(ui_package("notes", json!({"state": true}), NOTES));
+    let mut f = export(&e, "notes");
+    uninstall(&e, "notes", false);
+    f.data.insert("张三".into(), Value::Null);
+    assert!(import(&e, &f).unwrap_err().message.contains("张三"));
+    let last = e.records(RecordType::CommandResult).pop().unwrap().body;
+    assert_eq!(last["status"], "failed");
+    assert!(!last.to_string().contains("张三"), "{last}");
 }

@@ -7,9 +7,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use serde_json::json;
 use wishledger_core::{
     Command, Response,
-    app_file::{ImportResult, MAX_FILE},
+    app_file::{self, FromFile, ImportResult, MAX_FILE},
     builtin::time::local,
     uninstall::{AppData, AppDataList, AppDataValue},
 };
@@ -148,8 +149,10 @@ pub fn export(c: &Client, a: ExportArgs, json: bool) -> Result<(), String> {
     let Response::AppFile(f) = &r else {
         return Err(UNEXPECTED.into());
     };
-    if json {
-        return print(&r, true);
+    // 没说存到哪里：输出文件的内容，也能存下来装回去
+    if json && a.file.is_none() {
+        print!("{}", f.to_text());
+        return Ok(());
     }
     let day = f.exported_at.get(..10).unwrap_or_default();
     let name = format!("{}-{day}.wishledger-app.json", f.manifest.id);
@@ -160,9 +163,18 @@ pub fn export(c: &Client, a: ExportArgs, json: bool) -> Result<(), String> {
         .mode(0o600)
         .open(&path)
         .map_err(|e| format!("不能新建 {shown}：{e}"))?;
-    let text = show::json_text(&f.to_text());
-    (out.write_all(text.as_bytes()).and_then(|()| out.sync_all()))
-        .map_err(|e| format!("没有写完 {shown}：{e}"))?;
+    let text = f.to_text();
+    if let Err(e) = out.write_all(text.as_bytes()).and_then(|()| out.sync_all()) {
+        // 刚才自己新建的，不留下残缺的
+        let _ = std::fs::remove_file(&path);
+        return Err(format!("没有写完 {shown}：{e}"));
+    }
+    if json {
+        let said = json!({"result": "exported", "data": {
+            "file": path.display().to_string(), "items": f.data.len(), "left_out": f.left_out}});
+        println!("{}", show::json_text(&said.to_string()));
+        return Ok(());
+    }
     let mut said = format!(
         "导出到 {shown}：代码、设置和 {} 条数据，用文本编辑器就能看。\n\
          装回来：先卸载它（如果还装着），再运行 wishledger install 加上这个文件。\n\
@@ -172,7 +184,7 @@ pub fn export(c: &Client, a: ExportArgs, json: bool) -> Result<(), String> {
     if !f.left_out.is_empty() {
         let _ = write!(
             said,
-            "\n没有带上这些设置（密钥、选定的文件夹），装回来时要重新填：{}",
+            "\n没有带上这些设置（密钥、文件夹），装回来时要重新填：{}",
             esc(&f.left_out.join("、"))
         );
     }
@@ -190,8 +202,7 @@ pub fn read_file(path: &Path) -> Result<Command, String> {
     if text.len() > MAX_FILE {
         return Err(format!("{shown} 超过 {} MB，不是应用文件", MAX_FILE >> 20));
     }
-    let file = serde_json::from_slice(&text)
-        .map_err(|e| format!("{shown} 不是应用文件，或文件不完整：{e}"))?;
+    let file = app_file::read(&text).map_err(|e| format!("{shown}：{e}"))?;
     Ok(Command::ImportApp { file })
 }
 
@@ -200,6 +211,16 @@ pub fn imported(r: &ImportResult) -> String {
     if r.data.items > 0 {
         let _ = writeln!(out, "{}", super::uninstall::data(&r.data));
     }
+    // 从哪里来、哪些设置没有用上，接着的“下一步”里会说
+    clean(out.trim_end())
+}
+
+/// 启用之前一直说明：它是文件里来的，哪些设置没有用上。
+pub fn from_file(r: &FromFile) -> String {
+    let mut out = format!(
+        "它是从应用文件装的（文件里写着 {} 导出）；别人给的文件，要像陌生的应用一样看清楚。\n",
+        local(r.exported_at).format("%Y-%m-%d %H:%M")
+    );
     for s in &r.skipped {
         let _ = writeln!(
             out,
@@ -208,8 +229,15 @@ pub fn imported(r: &ImportResult) -> String {
             esc(&s.reason)
         );
     }
+    if r.skipped_total > r.skipped.len() {
+        let _ = writeln!(out, "……一共 {} 项设置用不了", r.skipped_total);
+    }
     if !r.to_fill.is_empty() {
-        let _ = writeln!(out, "要重新填的设置：{}", esc(&r.to_fill.join("、")));
+        let _ = writeln!(
+            out,
+            "没有带来、要重新填的设置：{}",
+            esc(&r.to_fill.join("、"))
+        );
     }
     clean(out.trim_end())
 }

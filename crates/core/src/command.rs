@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::{
     agent::{AgentSpec, AgentStarted},
-    app_file::{AppFile, ImportResult},
+    app_file::{AppFile, FromFile, ImportResult},
     approver::{Rule, RuleSpec},
     asking::PendingApproval,
     broker::PlanItem,
@@ -607,6 +607,9 @@ pub struct AppInfo {
     /// 记录它发给模型的完整内容
     #[serde(default)]
     pub records_input: bool,
+    /// 由应用文件装的，还没启用过；可能是别人给的
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_file: Option<FromFile>,
 }
 
 /// 待启用的版本还差哪一步。

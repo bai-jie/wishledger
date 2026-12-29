@@ -6,18 +6,20 @@
 use std::{collections::BTreeMap, fmt::Write};
 
 use chrono::DateTime;
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    bounds::{MAX_DEPTH, check_text_up_to},
     builtin::{Overlay, state::check_data},
     capability::to_value,
     command::{CommandError, CommandErrorCode, CommandResult, InstallResult, ItemProblem},
     core::Core,
     ledger::DbResult,
     manifest::{Config, Example, Manifest, Package, SettingKind, check_setting},
+    text::json_text,
     uninstall::{AppData, data_of},
 };
 
@@ -25,11 +27,16 @@ use crate::{
 const FORMAT: u32 = 1;
 /// 应用文件最多多少字节：应用包和数据的上限加起来再宽一点。
 pub const MAX_FILE: usize = 30 << 20;
+/// 最多几个值（代码每行算一个）、几条数据：字节数不大，也可以很占内存。
+const MAX_VALUES: usize = 1_000_000;
+const MAX_ITEMS: usize = 100_000;
+/// 用不了的设置最多列出几项。
+const MAX_SKIPPED: usize = 20;
 
 const ABOUT: &[&str] = &[
     "这是 wishledger 导出的一个应用。以后可以用它把应用装回来，也可以装到别的电脑上。",
     "里面有：清单（manifest）、代码（code）、例子（examples）、设置（settings）、它保存的数据（data）。",
-    "里面没有：密钥、选定的文件夹（left_out 列出了要重新填的设置）、同意过的权限、规则、选的模型、时间线。",
+    "里面没有：密钥、选过的文件夹（left_out 列出了要重新填的设置）、同意过的权限、规则、选的模型、时间线。",
     "设置和数据里可能有隐私，交给别人之前先看一遍。",
 ];
 
@@ -51,7 +58,7 @@ pub struct AppFile {
     pub examples: Vec<Example>,
     #[serde(default)]
     pub settings: BTreeMap<String, String>,
-    /// 填过但没有带上的设置：密钥、选定的文件夹
+    /// 填过但没有带上的设置：密钥、文件夹
     #[serde(default)]
     pub left_out: Vec<String>,
     /// 它保存的数据
@@ -63,24 +70,55 @@ pub struct AppFile {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ImportResult {
     pub installed: InstallResult,
-    /// 文件里的设置用不了的，和为什么
-    pub skipped: Vec<ItemProblem>,
-    /// 原来填过、要重新填的设置：密钥、选定的文件夹
-    pub to_fill: Vec<String>,
+    pub from_file: FromFile,
     /// 带来的数据，启用时才放回
     pub data: AppData,
 }
 
+/// 应用是由应用文件装的，还没有启用过。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FromFile {
+    /// 文件里写的导出时间
+    pub exported_at: i64,
+    /// 原来填过、没有带来的设置：密钥、文件夹
+    pub to_fill: Vec<String>,
+    /// 文件里的设置用不了的，和为什么；最多列出一部分
+    pub skipped: Vec<ItemProblem>,
+    pub skipped_total: usize,
+}
+
 /// 装的时候一起带来的。
 pub(crate) struct Brought {
-    /// 没有带来的密钥、选定的文件夹留空，用不了的换成默认值
+    /// 没有带来的密钥、文件夹和用不了的，是默认值
     pub settings: BTreeMap<String, String>,
     data: BTreeMap<String, Value>,
-    exported_at: i64,
+    from_file: FromFile,
 }
 
 fn invalid(m: impl Into<String>) -> CommandError {
     CommandError::new(CommandErrorCode::Invalid, m)
+}
+
+/// 读应用文件。解析之前先看个数和层数，免得很小的文件占满内存；内容由 `ImportApp` 检查。
+pub fn read(file: &[u8]) -> Result<Value, String> {
+    let text = std::str::from_utf8(file).map_err(|_| "这不是应用文件")?;
+    check_file(text).map_err(|e| format!("应用文件太大：{e}"))?;
+    serde_json::from_str(text).map_err(|e| format!("这不是应用文件，或文件不完整：{e}"))
+}
+
+/// 导出时也要合格，不然装不回来。
+fn check_file(text: &str) -> Result<(), String> {
+    if text.len() > MAX_FILE {
+        return Err(format!("超过 {} MB", MAX_FILE >> 20));
+    }
+    check_text_up_to(text, MAX_DEPTH + 8, MAX_VALUES)
+}
+
+fn check_items(n: usize) -> Result<(), String> {
+    match n > MAX_ITEMS {
+        true => Err(format!("数据超过 {MAX_ITEMS} 条")),
+        false => Ok(()),
+    }
 }
 
 impl AppFile {
@@ -119,7 +157,7 @@ impl AppFile {
         }
         out += if self.data.is_empty() { "}" } else { "\n  }" };
         out += "\n}\n";
-        out
+        json_text(&out)
     }
 }
 
@@ -154,16 +192,21 @@ impl Brought {
         let mut insert =
             tx.prepare("INSERT INTO brought_data(app, key, value, time) VALUES(?1, ?2, ?3, ?4)")?;
         for (k, v) in &self.data {
-            insert.execute(params![app, k, v.to_string(), self.exported_at])?;
+            let at = self.from_file.exported_at;
+            insert.execute(params![app, k, v.to_string(), at])?;
         }
+        tx.execute(
+            "INSERT OR REPLACE INTO from_files(app, body) VALUES(?1, ?2)",
+            params![app, to_value(&self.from_file).to_string()],
+        )?;
         Ok(())
     }
 }
 
-/// 不随应用文件走的设置。
+/// 不随应用文件走的设置：能用哪个密钥、碰哪个文件夹，要在这台机器上重新选。
 fn stays(m: &Manifest, key: &str) -> bool {
-    (m.settings.get(key)).is_some_and(|s| s.kind == SettingKind::Secret)
-        || m.chosen_folders().contains(&key)
+    let kind = m.settings.get(key).map(|s| s.kind);
+    matches!(kind, Some(SettingKind::Secret | SettingKind::Folder))
 }
 
 /// 文件里的设置，用得了的和用不了的。
@@ -179,7 +222,7 @@ fn sort_settings(
     for (k, v) in &from {
         let problem = match m.settings.get(k) {
             None => Some("清单里没有这个设置".to_string()),
-            Some(_) if stays(m, k) => Some("密钥和选定的文件夹要自己重新填".into()),
+            Some(_) if stays(m, k) => Some("密钥和文件夹要自己重新填".into()),
             Some(spec) => check_setting(k, spec, v).err(),
         };
         match problem {
@@ -235,12 +278,9 @@ impl Core {
             left_out: left_out.into_keys().collect(),
             data,
         };
-        if f.to_text().len() > MAX_FILE {
-            return Err(invalid(format!(
-                "导出的文件会超过 {} MB，装不回来，没有导出",
-                MAX_FILE >> 20
-            )));
-        }
+        check_items(f.data.len())
+            .and_then(|()| check_file(&f.to_text()))
+            .map_err(|e| invalid(format!("没有导出，因为装不回来：{e}")))?;
         Ok(f)
     }
 
@@ -253,29 +293,47 @@ impl Core {
             .map_err(|_| invalid("应用文件里的导出时间不合格"))?
             .timestamp_millis()
             .clamp(0, self.now());
-        check_data(&f.data).map_err(|e| invalid(format!("应用文件里的数据不合格：{e}")))?;
+        check_items(f.data.len())
+            .and_then(|()| check_data(&f.data))
+            .map_err(|e| invalid(format!("应用文件里的数据不合格：{e}")))?;
         let p = f.package();
         let checked = self.check(&p, &|| self.closing_reason())?;
         // 清单检查过了，才按它看设置
         let m = &p.manifest;
-        let to_fill = (f.left_out.iter())
-            .filter(|k| stays(m, k))
-            .map(|k| format!("{k}（{}）", m.settings[k].title))
+        let to_fill = (m.settings.iter())
+            .filter(|(k, _)| stays(m, k) && f.left_out.contains(k))
+            .map(|(k, s)| format!("{k}（{}）", s.title))
             .collect();
-        let (settings, skipped) = sort_settings(m, f.settings);
+        let (settings, mut skipped) = sort_settings(m, f.settings);
         m.effective_permissions(&settings, true)
             .map_err(|e| invalid(format!("应用文件里的设置和它的权限对不上：{e}")))?;
+        let skipped_total = skipped.len();
+        skipped.truncate(MAX_SKIPPED);
         let brought = Brought {
             settings,
             data: f.data,
-            exported_at,
+            from_file: FromFile {
+                exported_at,
+                to_fill,
+                skipped,
+                skipped_total,
+            },
         };
         let installed = self.install_with(p, checked, Some(&brought))?;
         Ok(ImportResult {
             installed,
-            skipped,
-            to_fill,
+            from_file: brought.from_file,
             data: self.app_data(&app)?,
+        })
+    }
+
+    /// 由应用文件装的，还没启用过。
+    pub(crate) fn came_from_file(&self, app: &str) -> DbResult<Option<FromFile>> {
+        self.store.tx(|tx| {
+            tx.query_row("SELECT body FROM from_files WHERE app = ?1", [app], |r| {
+                crate::core::json_column(&r.get::<_, String>(0)?)
+            })
+            .optional()
         })
     }
 

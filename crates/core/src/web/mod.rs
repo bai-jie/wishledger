@@ -40,6 +40,8 @@ use crate::{
 };
 use http::{Reply, Request};
 
+/// 装应用文件的接口：内容就是文件。
+const IMPORT: &str = "/api/import";
 /// 同时处理几个连接，多的直接关掉。
 const MAX_CONNECTIONS: usize = 32;
 /// 一次性口令多久没用就作废。
@@ -195,9 +197,6 @@ fn invalid(m: impl Into<String>) -> CommandError {
 }
 
 /// 界面能用哪些命令。新增的命令必须在这里表态。
-/// 装应用文件的接口：内容就是文件。
-const IMPORT: &str = "/api/import";
-
 fn check_allowed(c: &Command) -> CommandResult<()> {
     use Command::*;
     match c {
@@ -541,9 +540,9 @@ impl Web {
                 }
             }
             // 装应用文件：和装样例一样只到待启用，之后每一步都要用户确认
-            IMPORT => match serde_json::from_slice(&r.body) {
+            IMPORT => match app_file::read(&r.body) {
                 Ok(file) => self.run(Command::ImportApp { file }),
-                Err(_) => error(invalid("这不是应用文件，或文件不完整")),
+                Err(e) => error(invalid(e)),
             },
             "/api/job" => match body::<Job>(r) {
                 Ok(j) => self.job(j.job, Duration::from_millis(300)),

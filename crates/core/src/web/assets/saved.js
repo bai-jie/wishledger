@@ -30,16 +30,13 @@ export function exporting(app) {
     const f = await run("export_app", { app });
     download(`${app}-${f.exported_at.slice(0, 10)}.wishledger-app.json`, [fileText(f)], "application/json");
     fill(said, `导出了代码、设置和 ${Object.keys(f.data).length} 条数据，以后在“应用”页里装回来。`,
-      f.left_out.length > 0 && ["没有带上这些设置（密钥、选定的文件夹），装回来时重新填：", u(f.left_out.join("、")), "。"],
+      f.left_out.length > 0 && ["没有带上这些设置（密钥、文件夹），装回来时重新填：", u(f.left_out.join("、")), "。"],
       "里面可能有隐私，注意保管。");
   };
   return { button: action("导出应用", save, {}, "正在读取…"), said };
 }
 
 const MAX_FILE = 30 << 20;
-/** 刚装的应用文件里没有用上的，应用 → 结果；刷新后就不说了。 */
-const arrived = new Map();
-
 /** 应用列表最下面：选一个应用文件，装成待启用的。 */
 export function importing() {
   const file = h("input", { type: "file", name: "app-file", accept: ".json,application/json" });
@@ -49,7 +46,6 @@ export function importing() {
     if (f.size > MAX_FILE) throw Object.assign(new Error("文件太大，不是应用文件"), { code: "invalid" });
     const r = await importApp(f);
     file.value = "";
-    arrived.set(r.installed.review.app, r);
     return r.installed.review.app;
   }, (app) => link("app", app));
   return h("details", { class: "importing" }, h("summary", {}, "装回导出的应用"),
@@ -60,16 +56,22 @@ export function importing() {
 
 /** 从没启用过的应用：应用文件带来了什么，哪些没有用上。 */
 export function arrival(info, data) {
-  const r = arrived.get(info.app);
-  const has = data.exported_at != null;
-  if (info.active || !(has || r?.to_fill.length || r?.skipped.length)) return null;
+  const r = info.from_file;
+  if (!r) return null;
+  const see = h("a", { href: dataPage(info.app) }, "看看有哪些，或删掉不要的");
   return h("div", { class: "changes" }, h("strong", {}, "装的是应用文件"),
-    has && h("p", {}, `带来了 ${amount(data)}，`, time(data.exported_at), " 导出的。启用时才放回；预演和打开时的样子用的就是它。",
-      h("a", { href: dataPage(info.app) }, "看看有哪些，或删掉不要的")),
-    r?.to_fill.length > 0 && h("p", {}, "这些设置没有带来，要重新填：", u(r.to_fill.join("、")), "。"),
-    r?.skipped.length > 0 && [h("p", {}, "文件里的这些设置用不了："),
-      ul(r.skipped.map((s) => [u(s.summary), "：", u(s.reason)]), "plain dots")]);
+    h("p", {}, "文件里写着 ", time(r.exported_at), " 导出。别人给的文件，要像陌生的应用一样看清楚。"),
+    data.items > 0 && (data.exported_at != null
+      ? h("p", {}, `带来了 ${amount(data)}。启用时才放回；预演和打开时的样子用的就是它。`, see)
+      : h("p", {}, `带来的数据已经放回（${amount(data)}），但上次没有启用成。`, see)),
+    r.to_fill.length > 0 && h("p", {}, "这些设置没有带来，现在是空的或默认值，请重新填：", u(r.to_fill.join("、")), "。"),
+    r.skipped.length > 0 && [h("p", {}, "文件里的这些设置用不了："),
+      ul([...r.skipped.map((s) => [u(s.summary), "：", u(s.reason)]),
+        r.skipped_total > r.skipped.length && `……一共 ${r.skipped_total} 项`].filter(Boolean), "plain dots")]);
 }
+
+/** 删掉保存的数据，不会动账本。 */
+export const IN_RECORDS = "它运行或预演过的话，时间线的记录里还有这些数据的内容，要删就去“设置”里按应用删除。";
 
 /** 一条数据的内容，点开才取，长的一段段取。 */
 function content(app, item) {
@@ -104,7 +106,8 @@ export async function show(root, { id: app, reload }) {
       body: [
         h("ul", { class: "plain dots" }, keys.slice(0, 10).map((k) => h("li", {}, exact(k))), keys.length > 10 && h("li", {}, "……")),
         h("p", {}, "应用可能少了它们就不正常：不确定的话，先导出应用。"),
-        all.exported_at == null && h("p", {}, "以前对它的数据的改动都不能再撤销，包括没有选的那些。时间线的记录里还有它保存过的内容，要删就去“设置”里按应用删除。"),
+        all.exported_at == null && h("p", {}, "以前对它的数据的改动都不能再撤销，包括没有选的那些。"),
+        h("p", {}, IN_RECORDS),
         h("p", {}, "等着确认的计划会作废，要重新预演。", h("strong", {}, "不能恢复。")),
       ],
       ok: "删掉", danger: true,

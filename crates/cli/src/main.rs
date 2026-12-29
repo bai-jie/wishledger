@@ -380,6 +380,8 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
     }
     loop {
         let info = c.app(app)?;
+        // 每个要点头的地方都先说明是文件里来的
+        let from = (info.from_file.as_ref()).map_or(String::new(), data::from_file);
         match info.next_step {
             None => {
                 println!("{}", show::next_step(&info));
@@ -391,7 +393,8 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
             }
             Some(NextStep::ConfirmPermissions) => {
                 let r = c.permissions(app)?;
-                if !terminal::ask_yes(&show::permissions(&r), "允许这些权限吗？") {
+                if !terminal::ask_yes(&(from.clone() + &show::permissions(&r)), "允许这些权限吗？")
+                {
                     println!("没有确认。以后可以运行 wishledger next {app} 继续");
                     return Ok(());
                 }
@@ -408,7 +411,7 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
                     preview: true,
                 });
                 let text = match view {
-                    Ok(Response::AppView(v)) => show::look(&v, &r),
+                    Ok(Response::AppView(v)) => from + &show::look(&v, &r),
                     Ok(_) => return Err(UNEXPECTED.into()),
                     Err(e) => {
                         let e = show::clean(&e);
@@ -434,7 +437,7 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
             }
             Some(NextStep::Preview | NextStep::ConfirmPlan) => {
                 let p = c.preview(app)?;
-                let text = show::plan(&p);
+                let text = from + &show::plan(&p);
                 if p.error.is_some() {
                     println!("{text}");
                 }
@@ -675,6 +678,9 @@ fn run(args: Args) -> Result<(), String> {
                     .is_ok_and(|a| a.next_step == Some(NextStep::AgreeAndEnable))
             });
             print(&Response::Permissions(r), args.json)?;
+            if guided && let Some(f) = c.app(&app)?.from_file {
+                println!("{}", show::clean(data::from_file(&f).trim_end()));
+            }
             if let Some(seen) = seen {
                 println!(
                     "看过打开时的样子（wishledger view {app} --preview）后，同意并启用：wishledger agree {app} {seen}"

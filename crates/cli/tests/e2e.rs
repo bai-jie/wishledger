@@ -325,6 +325,16 @@ fn an_exported_app_can_be_installed_again() {
     let saved = fs::read_to_string(file).unwrap();
     assert!(saved.contains("\n    \"n\": 5"), "{saved}");
     assert!(e.err(&["install", file]).contains("已经装着"));
+    // --json 也照样写文件；不给文件名就输出文件的内容
+    let (again, out) = (e.path("again.json"), e.path("out.json"));
+    let said = e.json(&["export-app", "counter", again.to_str().unwrap()]);
+    assert_eq!((&said["items"], again.is_file()), (&2.into(), true));
+    let text = e.ok(&["--json", "export-app", "counter"]);
+    fs::write(&out, text).unwrap();
+    assert!(
+        e.err(&["install", out.to_str().unwrap()])
+            .contains("已经装着")
+    );
     e.ok(&["uninstall", "counter", "--yes"]);
 
     let text = e.ok(&["install", file]);
@@ -332,6 +342,9 @@ fn an_exported_app_can_be_installed_again() {
         text.contains("2 条数据") && text.contains("启用时才放回"),
         "{text}"
     );
+    for args in [["next", "counter"], ["permissions", "counter"]] {
+        assert!(e.ok(&args).contains("从应用文件装的"));
+    }
     // 不要其中一条
     let o = e.output(&["data", "remove", "counter", "备注"]);
     assert!(String::from_utf8_lossy(&o.stderr).contains("还没有删除"));
@@ -341,6 +354,7 @@ fn an_exported_app_can_be_installed_again() {
     assert_eq!(plan["app_says"], "数到 10");
     assert!(e.ok(&["timeline"]).contains("放回了应用文件里的 1 条数据"));
     assert!(e.ok(&["trigger", "counter"]).contains("数到 15"));
+    assert!(!e.ok(&["next", "counter"]).contains("从应用文件装的"));
 
     fs::write(e.path("bad.json"), &saved[..saved.len() / 2]).unwrap();
     let bad = e.path("bad.json");

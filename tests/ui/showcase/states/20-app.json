@@ -78,8 +78,19 @@
       "settings": [], "versions": [{ "$like": "version", "wish": null }] } },
     { "id": "app-clear", "title": "清除它保存的数据（对话框）", "page": "#/app/page-watch", "answers": { "apps": [{ "$like": "app.watch" }] }, "steps": [{ "click": "清除它保存的数据…" }] },
     { "id": "app-brought", "title": "启用：装的是应用文件", "page": "#/app/page-watch", "answers": {
-      "apps": [{ "$like": "app.watch", "status": "not_enabled_yet", "active": null, "pending": { "version": 2, "settings": {} }, "next_run": null, "next_step": "confirm_permissions" }],
+      "apps": [{ "$like": "app.watch", "status": "not_enabled_yet", "active": null, "pending": { "version": 2, "settings": {} }, "next_run": null, "next_step": "confirm_permissions",
+        "from_file": { "exported_at": "@-9d", "to_fill": [], "skipped": [], "skipped_total": 0 } }],
       "app_data page-watch": { "items": 2, "bytes": 3480, "exported_at": "@-9d" } } },
+    { "id": "app-brought-settings", "title": "启用：应用文件里的设置有的用不了", "page": "#/app/page-digest", "answers": {
+      "apps": [{ "$like": "app.digest", "status": "not_enabled_yet", "active": null, "pending": { "version": 1, "settings": {} }, "next_run": null, "next_step": "confirm_permissions",
+        "from_file": { "exported_at": "@-9d", "to_fill": ["key（这个网站的密钥）", "folder（笔记在哪个文件夹）"], "skipped": [{ "summary": "很长的名字\u202egpj", "reason": "清单里没有这个设置" }, { "summary": "url", "reason": "设置 url 要写 https:// 开头的网址" }], "skipped_total": 45 } }] } },
+    { "id": "app-put-back", "title": "启用：数据放回了，但没有启用成", "page": "#/app/page-watch", "answers": {
+      "apps": [{ "$like": "app.watch", "status": "not_enabled_yet", "active": null, "pending": { "version": 2, "settings": {} }, "next_run": null, "next_step": "preview",
+        "from_file": { "exported_at": "@-9d", "to_fill": [], "skipped": [], "skipped_total": 0 } }] } },
+    { "id": "app-discard-data", "title": "放弃应用文件装的（对话框）", "page": "#/app/page-watch", "answers": {
+      "apps": [{ "$like": "app.watch", "status": "not_enabled_yet", "active": null, "pending": { "version": 2, "settings": {} }, "next_run": null, "next_step": "confirm_permissions",
+        "from_file": { "exported_at": "@-9d", "to_fill": [], "skipped": [], "skipped_total": 0 } }],
+      "app_data page-watch": { "items": 2, "bytes": 3480, "exported_at": "@-9d" } }, "steps": [{ "click": "放弃这个版本" }] },
     { "id": "app-exported", "title": "导出了", "page": "#/app/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "export_app": { "$like": "file" } }, "steps": [{ "click": "导出应用" }] },
     { "id": "data", "title": "它保存的数据", "page": "#/data/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "app_data_list": { "$like": "saved" }, "app_data_value": { "$like": "saved.text" } }, "steps": [{ "click": "看 last 的内容" }] },
     { "id": "data-long", "title": "它保存的数据：内容很长", "page": "#/data/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "app_data_list": { "$like": "saved", "next": "last" }, "app_data_value": { "$like": "saved.text", "is_text": false, "text": "{\n  \"标题\": \"<b>x</b>\u202egpj\",\n  \"价格\": [1, 2]", "next": 60000 } }, "steps": [{ "click": "看 last 的内容" }] },
