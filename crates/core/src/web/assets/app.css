@@ -507,7 +507,7 @@ a.entry-head { color: inherit; text-decoration: none; }
 .answers:empty { display: none; }
 .explain-text > section, .explain-text > form { gap: var(--s2); }
 /* 范围要看得全，不截短 */
-.facts-known .row-main > p { display: block; }
+.facts-known .row-main > p, .rows.whole .row-main > p { display: block; }
 .facts-known .row { align-items: flex-start; }
 .facts-known .tag { margin-top: 2px; }
 .says-model .rows { counter-reset: part; }

@@ -86,8 +86,8 @@ function one(a, id, redraw) {
   return [
     h("h1", {}, u(x.name)),
     h("p", { class: "lead" }, "它做这些不会先问你。改了马上生效，想放回“允许”去", page, "。"),
-    list(x.items, redraw, id),
-    x.tightened > 0 && h("p", { class: "hint" }, `另有 ${x.tightened} 条你收紧了，不在这里。`),
+    h("section", {}, list(x.items, redraw, id),
+      x.tightened > 0 && h("p", { class: "hint" }, `另有 ${x.tightened} 条你收紧了，不在这里。`)),
   ];
 }
 

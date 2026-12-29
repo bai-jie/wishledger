@@ -63,8 +63,8 @@ async function overview(root) {
 
   await draw();
   fill(root, h("h1", {}, "规则"),
-    h("p", { class: "lead" }, "对应用，规则只会让限制更严；对 agent，“允许”可以让它不再逐条问你。"),
-    h("p", {}, h("a", { href: "#/auto" }, "看现在哪些不问你就会做")), box);
+    h("p", { class: "lead" }, "对应用，规则只会让限制更严；对 agent，“允许”可以让它不再逐条问你。",
+      h("a", { href: "#/auto" }, "看现在哪些不问你就会做")), box);
   return { title: "规则", changed: draw };
 }
 

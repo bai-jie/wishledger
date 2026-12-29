@@ -23,7 +23,7 @@ async function overview(root) {
     exporting(),
     // 手机上没有别的程序可以执行
     !onPhone() && h("section", {}, h("h2", {}, "外部命令"),
-      h("ul", { class: "rows" }, to("本机的程序", await handedTo(), "command"))),
+      h("ul", { class: "rows whole" }, to("本机的程序", await handedTo(), "command"))),
     h("section", {}, h("h2", {}, "删除"),
       h("ul", { class: "rows" },
         to("删除内容，留下记录", "仍然知道什么时候、哪个应用做了哪种事", "erase", true),
@@ -32,13 +32,13 @@ async function overview(root) {
 }
 
 /** 内容交给这个程序以后会去哪里：只有 claude 说得准。 */
-const beyond = (program) => (program === "claude" ? "内容会发到云端" : "内容交给它，通常也会发到云端");
+const beyond = (program) => (program === "claude" ? "内容会发到云端" : "内容通常会发到云端");
 
 /** 没有用模型配置时，两样各交给哪个程序，和内容会去哪里。 */
 async function handedTo() {
   const [wish, approval] = (await Promise.all(["wish", "approval"].map((use) => run("llm_config", { use })))).map((c) => c.config.command[0]);
-  const to = (program) => [exact(program), `，${beyond(program)}`];
-  return ["没有用模型配置时，", wish === approval ? ["许愿和帮你审批交给 ", to(wish)] : ["许愿交给 ", to(wish), "；帮你审批交给 ", to(approval)], "。"];
+  if (wish === approval) return ["没有用模型配置时，许愿和帮你审批交给 ", exact(wish), `，${beyond(wish)}。`];
+  return ["没有用模型配置时，许愿交给 ", exact(wish), "，帮你审批交给 ", exact(approval), "。内容通常会发到云端。"];
 }
 
 /** 下一层的一页。 */

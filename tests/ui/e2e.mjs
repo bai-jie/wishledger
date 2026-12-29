@@ -1262,6 +1262,18 @@ async function phoneMoves() {
     await until(`按 ${ms} 毫秒，点到了 ${name}`, () => p.evaluate((name) => location.hash === `#/${name}` && !!document.querySelector(`#main > .page-${name}`), name));
     await still();
   }
+  // 换页的动画还没放完就点下一个：浏览器那时把底栏当作画，不认按在它上面
+  await p.evaluate(() => {
+    const slow = new CSSStyleSheet();
+    slow.replaceSync(":root[data-go]::view-transition-new(root) { animation-duration: 1s !important; }");
+    document.adoptedStyleSheets = [slow];
+  });
+  await p.touchscreen.tap(...await middle("wish"));
+  await at("正在换到许愿", () => document.documentElement.dataset.go === "side" && !!document.querySelector("#main > .page-wish"));
+  await p.touchscreen.tap(...await middle("timeline"));
+  await at("动画里点到了动态", () => location.hash === "#/timeline" && !!document.querySelector("#main > .page-timeline"));
+  await p.evaluate(() => { document.adoptedStyleSheets = []; });
+  await still();
   await went();
   await p.focus("#nav .nav-main a[href='#/me']");
   await p.keyboard.press("Enter");

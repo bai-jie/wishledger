@@ -84,6 +84,20 @@ fn reminds_once_even_after_a_restart() {
 }
 
 #[test]
+fn a_notice_opens_the_apps_own_screen() {
+    let e = enabled("a");
+    let news = e.sys().core().listeners.add();
+    let at = from(10 * MIN);
+    set(&e, "a", "交费", at, false);
+    sent_at(&e, at);
+    assert_eq!(news.try_recv().unwrap().page, "open/a");
+    // 停用以后界面不能用
+    e.run(Command::Disable { app: "a".into() });
+    e.sys().core().notify("a", "在吗", "", "");
+    assert_eq!(news.try_recv().unwrap().page, "app/a");
+}
+
+#[test]
 fn moves_and_cancels() {
     let e = enabled("a");
     let at = from(10 * MIN);

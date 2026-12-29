@@ -96,14 +96,24 @@ impl Core {
         called(package.as_ref().map_or(app, |(p, _)| &p.manifest.name), app)
     }
 
+    /// 点了应用的通知打开哪一页：能用的界面，没有就是它自己的一页。
+    fn page_of(&self, app: &str) -> String {
+        let row = self.app(app).ok().flatten();
+        let on = row.filter(|a| a.enabled && a.paused.is_none());
+        let package = on
+            .and_then(|a| a.active)
+            .and_then(|c| self.package(app, c.version).ok().flatten());
+        match package.is_some_and(|(p, _)| p.manifest.ui.is_some()) {
+            true => format!("open/{app}"),
+            false => format!("app/{app}"),
+        }
+    }
+
     pub(crate) fn news_of_notice(&self, app: &str, title: &str, body: &str, page: &str) -> bool {
         let title = clip(&escape(title.trim()), 80);
         let (title, page) = match app {
             SYSTEM => (title, page.to_string()),
-            _ => (
-                format!("{}：{title}", self.called(app)),
-                format!("app/{app}"),
-            ),
+            _ => (format!("{}：{title}", self.called(app)), self.page_of(app)),
         };
         self.listeners.send(&Notice {
             app: app.into(),
