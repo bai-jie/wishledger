@@ -758,8 +758,7 @@ async function tightening() {
   await see("可能因此做不成");
   assert.equal(await picked(), "deny");
   await shot("收紧的权限", { only: ["", "-手机"] });
-  await click("每一条的约定");
-  await click("看约定");
+  await click("移动文件");
   await until("约定", () => page.$eval("dialog[open]", (e) => e.innerText.includes("拿回来的")));
   await click("关闭", "dialog");
   await go("#/rules");
@@ -1535,7 +1534,7 @@ async function leaving() {
   assert.match(await open("卸载…"), /删掉它保存的 \d+ 条数据/);
   await shot("卸载", { only: ["", "-手机", "-深色"] });
   await click("取消", "dialog");
-  await see("数据和卸载");
+  await see("卸载…");
   await click("看看有哪些");
   await see("名字和内容都是应用自己存的");
   await click("看内容");
@@ -1545,7 +1544,7 @@ async function leaving() {
   const saved = async () => JSON.parse(await cli("--json", "data", "list", "expense")).data.all;
   const before = await saved();
   await go("#/app/expense");
-  await see("数据和卸载");
+  await see("卸载…");
   await open("卸载…");
   const file = exported();
   await click("导出备份", "dialog");
@@ -2317,6 +2316,7 @@ async function resources() {
   await until("换好了", async () => (await uses())["app:asker/write"] === smart);
   await shot("模型");
   await go("#/app/asker");
+  await click("用的模型", undefined, false);
   await see("写一句总结：仔细");
   await shot("应用-用的模型", { only: ["", "-手机"] });
   await click("同意这些权限");
@@ -2921,7 +2921,7 @@ async function explaining() {
 
 /** 换了模型服务，而页面只取到一半、或取不到：屏幕写着发给谁，就只会要求发给谁。 */
 async function changedWhileReading() {
-  const notice = () => page.$eval(".says-model .hint", (e) => e.innerText);
+  const notice = () => page.$eval(".to-whom", (e) => e.innerText);
   const question = () => page.$eval("textarea[name=question]", (e) => e.value);
   const [here, port] = /127\.0\.0\.1:(\d+)/.exec(await notice());
   const there = `localhost:${port}`;

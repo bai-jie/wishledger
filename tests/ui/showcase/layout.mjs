@@ -29,7 +29,7 @@ export function layout() {
     if (c.fontFamily.includes("monospace")) continue;
     const allowed = SIZES.some((s) => Math.abs(s - size) < .15) || (Math.abs(size - 16) < .15 && e.closest(".app-bar"));
     if (!allowed) bad.add(`字号 ${size} 不在约定里：${say(e)}`);
-    if (![400, 500, 600].includes(text.weight)) bad.add(`字重 ${text.weight} 不在约定里：${say(e)}`);
+    if (![400, 600].includes(text.weight)) bad.add(`字重 ${text.weight} 不在约定里：${say(e)}`);
   }
 
   // 2 一级比一级小，标题下的粗体不比标题大

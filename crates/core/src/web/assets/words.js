@@ -133,8 +133,14 @@ export const notDone = (e) => (e.did ? "没有做完" : "没有做");
 export const status = ([text, kind]) => h("span", { class: `status ${kind}` }, text);
 
 /** 核心给的权限写成“代号（说明）：范围”，代号放到后面。 */
+const LINE = /^(新增 |去掉 )?([a-z0-9.-]+)（([^（）]*(?:（[^（）]*）[^（）]*)*)）(?:：(.*))?$/su;
+/** 同一行拆成做什么和在哪里，分两处显示时用。 */
+export function permissionParts(line) {
+  const m = LINE.exec(line);
+  return m ? { what: m[3], scope: m[4] } : { what: line };
+}
 export function permission(line) {
-  const m = /^(新增 |去掉 )?([a-z0-9.-]+)（([^（）]*(?:（[^（）]*）[^（）]*)*)）(?:：(.*))?$/su.exec(line);
+  const m = LINE.exec(line);
   if (!m) {
     const [, change, rest] = /^(新增 |去掉 )?(.*)$/su.exec(line);
     return [change && h("strong", {}, change), u(rest)];
@@ -144,6 +150,12 @@ export function permission(line) {
     change && h("strong", {}, change), what, scope && ["：", exact(scope)], " ", u(id, "id"),
   ];
 }
+
+/** 走到第几步：几条横线，和一句写明这是什么、后面还有什么的话。`names` 按次序。 */
+export const stepLine = (names, at) => names.length > 1 && h("div", { class: "step-line" },
+  h("div", { class: "bars", "aria-hidden": "true" }, names.map((_, i) => h("i", { class: i < at ? "done" : i === at ? "now" : undefined }))),
+  h("p", { class: "hint" }, `第 ${at + 1} 步，共 ${names.length} 步：`, h("strong", {}, names[at]), "。",
+    at + 1 < names.length ? `接下来是${names.slice(at + 1).join("、")}。` : "这是最后一步。"));
 
 /** 一行说完一次运行：应用自己说了什么就引它的话（加引号，不当成事实），没说就写记录里的事实。 */
 export const saidOrDid = (e, max = 120) => (e.app_says && !e.error && !e.input_error
