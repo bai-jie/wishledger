@@ -395,11 +395,11 @@ export async function thenGo(f, where) {
   const to = where(await f());
   if (location.hash !== at || to === at) return;
   location.hash = to;
-  await leaving();
+  await untilNext();
 }
 
 /** 等新的一页换上来：其间按钮一直转着，不变回能点的样子。一直没换上就不等了。 */
-export const leaving = () => new Promise((done) => setTimeout(done, 3000));
+export const untilNext = () => new Promise((done) => setTimeout(done, 3000));
 
 /** 让浏览器存成文件。 */
 export function download(name, parts, type) {

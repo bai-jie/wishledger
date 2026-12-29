@@ -2,7 +2,7 @@
 
 import { ApiError, run } from "/api.js";
 import { menu, turnOff } from "/appbar.js";
-import { action, block, button, chooseFolder, confirm, empty, escape, exact, failure, field, fill, h, handIn, leaving, list as ul, message, refill, thenGo, toast, turns, u } from "/dom.js";
+import { action, block, button, chooseFolder, confirm, empty, escape, exact, failure, field, fill, h, handIn, list as ul, message, refill, thenGo, toast, turns, u, untilNext } from "/dom.js";
 import { recordInput } from "/contents.js";
 import { replace } from "/moves.js";
 import { needs } from "/phone.js";
@@ -337,7 +337,7 @@ function together(info, review, settings, look, needsModel, redraw) {
       if (!before && done.enabled && done.skipped.length === 0 && location.hash === here) {
         toast(`“${escape(info.name)}”启用了`);
         replace(opening(app));
-        return await leaving();
+        return await untilNext();
       }
       results.set(app, { ...done, before });
     } catch (e) {
