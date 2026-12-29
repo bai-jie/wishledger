@@ -269,6 +269,10 @@ impl System {
                 seen,
             } => {
                 c.set_permission(&app, &of, choice, seen.as_deref())?;
+                // 去掉的是卸载以后留下的：没有权限可列
+                if c.app(&app)?.is_none() {
+                    return Ok(Response::Done);
+                }
                 Response::Permissions(c.permissions(&app)?.0)
             }
             Command::Contract { capability, app } => {
@@ -385,7 +389,9 @@ impl System {
                 let rule = rules.into_iter().find(|r| r.id == id);
                 let rule = rule.ok_or(not_found("没有这条规则"))?;
                 // 放开要先看“注意”；编号不会重用，查过之后不会变成别的
-                if let (Some(of), Some(app)) = (&rule.switch, &rule.spec.app) {
+                if let (Some(of), Some(app)) = (&rule.switch, &rule.spec.app)
+                    && c.app(app)?.is_some()
+                {
                     return Err(invalid(format!(
                         "规则 {id} 来自应用 {app} 的权限“{}”，要到它的权限里改回“允许”",
                         item_text(of)
