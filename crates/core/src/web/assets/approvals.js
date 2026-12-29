@@ -251,7 +251,7 @@ function contents(p, from) {
       p.reason && ["它说的原因", u(p.reason)],
       ...p.asked.map((a) => ["询问", asked(a)]),
     ]),
-    p.contract && facts([["约定", [p.contract.ours ? "wishledger 定的：" : "应用自己定的，它自己说是：", u(p.contract.title ?? "")]], ["交给", u(p.contract.handled_by ?? "现在没有应用实现它")]]),
+    p.contract && facts([["约定", [p.contract.ours ? "wishledger 定的：" : "应用自己定的，它自己说是：", u(p.contract.title ?? "")]], ["交给", p.contract.by_app ? [u(p.contract.handled_by), " ", u(p.contract.by_app, "id"), ` 版本 ${p.contract.by_version}`] : "现在没有应用实现它"]]),
     (p.contract || p.capability in capabilities) && h("p", {}, button("看约定", () => contract([p.capability], p.app === "agent" ? null : p.app), { class: "link" })));
 }
 

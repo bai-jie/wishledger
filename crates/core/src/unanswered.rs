@@ -86,7 +86,7 @@ pub(crate) fn fingerprint(q: &DecideRequest, need: &ToAsk) -> String {
         q.actor_id,
         q.askers,
         q.capability,
-        // 换了约定，或换了应用来做，就不是同一个请求
+        // 换了约定，换了应用来做，或它换了版本，就不是同一个请求
         q.contract,
         q.args,
         q.preview.summary,

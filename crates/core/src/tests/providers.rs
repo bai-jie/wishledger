@@ -169,6 +169,40 @@ fn nothing_is_swapped_in_when_the_chosen_one_is_gone() {
     assert!(says(&e.trigger("a")).contains("没有装能做它的应用"));
 }
 
+/// 选用对所有应用生效：确认 b 时，不能顺便替正在用的 a 选。
+#[test]
+fn confirming_one_app_does_not_choose_for_the_others() {
+    let e = Env::new();
+    let c = upper(json!({}));
+    e.enable(maker("one", 1, &c, UPPER));
+    e.enable(user("a", 1, &c));
+    e.enable(online("web", &c, LOWER));
+    let Response::UninstallCheck(u) = e.run(Command::CheckUninstall { app: "one".into() }) else {
+        panic!()
+    };
+    e.run(Command::Uninstall {
+        app: "one".into(),
+        digest: u.digest,
+        contents: false,
+    });
+    let r = e.install(user("b", 1, &c)).review;
+    let n = &r.needs[0];
+    assert_eq!((n.state, n.will_choose), (NeedState::Choose, false));
+    let confirm = Command::ConfirmPermissions {
+        app: "b".into(),
+        digest: r.digest.clone(),
+    };
+    assert_eq!(e.fail(confirm).code, CommandErrorCode::NotReady);
+    assert!(all(&e).iter().all(|s| s.chosen.is_none()));
+    assert!(says(&e.trigger("a")).contains("还没有选用"));
+    // 另外去选，会看到 a 也交给它
+    let p = check(&e, &c, "web");
+    assert_eq!(p.affected, ["a"]);
+    e.run(choose(&p));
+    e.finish_pending("b");
+    assert_eq!(says(&e.trigger("a")), "第二个");
+}
+
 /// wishledger 定的，做它的应用有权限：不默认选用，选的时候写明多出来的“注意”。
 #[test]
 fn one_with_permissions_is_never_the_default() {

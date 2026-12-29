@@ -231,6 +231,12 @@ pub struct RequestedContract {
     /// 交给了哪个应用；那时没有应用实现它就没有
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handled_by: Option<String>,
+    /// 那个应用的 ID：名称由应用自己写，可能一样
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_app: Option<String>,
+    /// 它的版本；账本里没有记，看历史时没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_version: Option<u32>,
 }
 
 impl RequestedContract {

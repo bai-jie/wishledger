@@ -706,12 +706,18 @@ fn asked_for(p: &PendingApproval) -> String {
     }
     if let Some(c) = &p.contract {
         let by = if c.ours { "wishledger" } else { "应用自己" };
-        let to = c.handled_by.as_deref().unwrap_or("现在没有应用实现它");
+        let to = match (&c.handled_by, &c.by_app) {
+            (Some(to), Some(id)) => {
+                let version = c.by_version.map(|v| format!(" 版本 {v}"));
+                format!("{to}（{id}{}）", version.unwrap_or_default())
+            }
+            _ => "现在没有应用实现它".into(),
+        };
         let _ = write!(
             out,
             "\n        约定：{by}定的，{}\n        交给：{}",
             esc(&c.title()),
-            esc(to)
+            esc(&to)
         );
     }
     if p.contract.is_some() || capability::find(&p.capability).is_some() {

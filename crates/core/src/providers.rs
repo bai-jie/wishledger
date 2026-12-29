@@ -250,9 +250,14 @@ impl Core {
             let chosen = selected.get(&c.sha256);
             let chosen = chosen.and_then(|s| candidates.iter().find(|x| x.app == *s));
             let usable: Vec<_> = candidates.iter().filter(|x| x.waiting.is_none()).collect();
+            // 选用对所有应用生效：别的应用正在用，就不能只看着这一个应用替它们选
+            let shared = (everyone.iter()).any(|(all, r)| {
+                let active = all.iter().find(|b| Some(&b.config) == r.active.as_ref());
+                active.is_some_and(|b| asked(b).any(|x| x.sha256 == c.sha256))
+            });
             // wishledger 定的，做它的会越来越多，有权限的要用户看清楚再选
             let only = match usable[..] {
-                [one] if fresh && (one.harmless || !c.ours) => Some(one),
+                [one] if fresh && !shared && (one.harmless || !c.ours) => Some(one),
                 _ => None,
             };
             let name = &c.file.id;

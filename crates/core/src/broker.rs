@@ -506,6 +506,8 @@ impl Core {
                 handled_by: step
                     .to
                     .map(|a| format!("{}：{}", a.manifest.name, a.powers())),
+                by_app: step.to.map(|a| a.id().into()),
+                by_version: step.to.map(|a| a.config.version),
             }),
         }
     }

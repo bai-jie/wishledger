@@ -8624,6 +8624,22 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "by_app": {
+                          "description": "那个应用的 ID：名称由应用自己写，可能一样",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "by_version": {
+                          "description": "它的版本；账本里没有记，看历史时没有",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "minimum": 0
                         }
                       },
                       "required": [
@@ -9895,6 +9911,22 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "by_app": {
+                          "description": "那个应用的 ID：名称由应用自己写，可能一样",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "by_version": {
+                          "description": "它的版本；账本里没有记，看历史时没有",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "minimum": 0
                         }
                       },
                       "required": [
@@ -10289,6 +10321,22 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "by_app": {
+                      "description": "那个应用的 ID：名称由应用自己写，可能一样",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "by_version": {
+                      "description": "它的版本；账本里没有记，看历史时没有",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint32",
+                      "minimum": 0
                     }
                   },
                   "required": [
@@ -10667,6 +10715,22 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "by_app": {
+                          "description": "那个应用的 ID：名称由应用自己写，可能一样",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "by_version": {
+                          "description": "它的版本；账本里没有记，看历史时没有",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "minimum": 0
                         }
                       },
                       "required": [

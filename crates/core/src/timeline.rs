@@ -731,6 +731,8 @@ impl Core {
                         ours: b["contract"]["ours"] == true,
                         sha256,
                         handled_by: text(&b["provider"]["name"]),
+                        by_app: text(&b["provider"]["id"]),
+                        by_version: None,
                     }),
                     args: b["args"].clone(),
                     reason: text(&b["reason"]),

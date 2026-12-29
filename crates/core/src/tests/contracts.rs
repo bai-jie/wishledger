@@ -609,14 +609,30 @@ fn a_late_answer_follows_the_contract_too() {
     }
     assert_eq!(e.fail(rerun(&x)).code, CommandErrorCode::Invalid);
 
-    // 应用自己的约定照样存，可以批准；换了应用来做就再问
-    let x = miss("own-user", &own);
+    // 应用自己的约定照样存，可以批准；它换了版本、换了应用来做就再问，哪怕名称、权限都一样
+    let mut x = miss("own-user", &own);
     assert_eq!(x.ask_again, None);
-    e.enable(maker("other", 1, &own, reply));
+    let mut asked_again = |id: &str, version: u32| {
+        let by = x.request.contract.clone().unwrap();
+        e.run(rerun(&x));
+        let y = late(&e).into_iter().find(|x| x.app == "own-user").unwrap();
+        assert_ne!(y.request.id, x.request.id);
+        let now = y.request.contract.clone().unwrap();
+        assert_eq!(
+            (now.by_app.as_deref(), now.by_version),
+            (Some(id), Some(version))
+        );
+        assert_eq!(now.handled_by, by.handled_by);
+        x = y;
+    };
+    e.enable(maker("own-maker", 2, &own, reply));
+    asked_again("own-maker", 2);
+    let mut other = maker("other", 1, &own, reply);
+    other.manifest.name = "own-maker".into();
+    e.enable(other);
     super::providers::select(&e, &own, "other");
-    e.run(rerun(&x));
-    let y = late(&e).into_iter().find(|x| x.app == "own-user").unwrap();
-    assert_ne!(y.request.id, x.request.id);
+    asked_again("other", 1);
+    let y = x;
     let Response::Triggered(d) = e.run(rerun(&y)) else {
         panic!()
     };
