@@ -83,7 +83,7 @@ export async function choice() {
     box.remove();
   };
   const draw = () => fill(box, h("h2", { id: "look-choice" }, "先挑个样子？"),
-    h("p", { class: "hint" }, "点一个就换上，不合适再点别的。以后在“我的 → 外观”里随时能换，也能用一句话说想换成什么样。"),
+    h("p", { class: "hint" }, "点一个就换上。以后在“我的 → 外观”里随时能换。"),
     choices(presets, async (p) => {
       await use(p);
       draw();

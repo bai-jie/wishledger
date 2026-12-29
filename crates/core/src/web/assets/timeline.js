@@ -100,11 +100,12 @@ export async function show(root, { query }) {
   await refresh();
   const wanted = Number(query.get("run")) || null;
   const single = h("div", {});
+  let found;
   if (wanted) {
     const row = rows.querySelector(`[data-run="${wanted}"]`);
     if (row) {
       row.querySelector("button").click();
-      requestAnimationFrame(() => row.scrollIntoView({ block: "start" }));
+      found = row;
     } else {
       const d = await run("run", { run: wanted }).catch(() => null);
       fill(single, h("h2", {}, `运行 ${wanted}`), d
@@ -116,6 +117,7 @@ export async function show(root, { query }) {
     h("div", { class: "filters" }, field("应用", filter), field("顺序", order)), single, news, rows);
   return {
     title: "动态",
+    focus: () => { found?.scrollIntoView({ block: "start" }); },
     // 正在看明细时不挪动页面，只提示有新的
     changed: () => (reading() ? hint() : refresh(true)),
   };

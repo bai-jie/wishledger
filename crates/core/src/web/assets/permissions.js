@@ -2,7 +2,7 @@
 // 收紧马上生效，不再问一次；放回“允许”先说清楚会放开什么。
 
 import { run } from "/api.js";
-import { action, block, button, confirm, exact, fill, h, list as ul, message, toast, u } from "/dom.js";
+import { action, block, button, confirm, exact, fill, h, list as ul, message, raise, toast, u } from "/dom.js";
 import { choices, permission, tag } from "/words.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -221,9 +221,7 @@ export async function contract(names, app) {
   const d = h("dialog", { "aria-labelledby": "contract-title" },
     h("h2", { id: "contract-title" }, "约定"), body,
     h("div", { class: "buttons" }, button("关闭", () => d.close(), { autofocus: true })));
-  d.addEventListener("close", () => d.remove());
-  document.body.append(d);
-  d.showModal();
+  raise(d);
   try {
     const all = [];
     for (const capability of names) all.push(await run("contract", { capability, ...(app ? { app } : {}) }));
