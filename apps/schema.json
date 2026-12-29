@@ -2013,6 +2013,75 @@
                   "name"
                 ]
               },
+              "canvas": {
+                "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                "type": "array",
+                "items": {
+                  "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "description": "界面里有几块画布时，写是哪一块的 `name`",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "tap": {
+                      "description": "点哪个图形",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "drag": {
+                      "description": "拖哪个图形",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "to": {
+                      "description": "拖到哪个图形的中间",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "key": {
+                      "description": "按一下哪个键",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "input": {
+                      "description": "在输入框里填好这些字，按回车",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "on": {
+                      "description": "按键、填字时，在哪个图形上",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "wait": {
+                      "description": "等多少毫秒",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
               "values": {
                 "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
                 "type": "object",
@@ -2753,6 +2822,75 @@
                             "required": [
                               "name"
                             ]
+                          },
+                          "canvas": {
+                            "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                            "type": "array",
+                            "items": {
+                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "tap": {
+                                  "description": "点哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "drag": {
+                                  "description": "拖哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "to": {
+                                  "description": "拖到哪个图形的中间",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "key": {
+                                  "description": "按一下哪个键",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "input": {
+                                  "description": "在输入框里填好这些字，按回车",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "on": {
+                                  "description": "按键、填字时，在哪个图形上",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "wait": {
+                                  "description": "等多少毫秒",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "additionalProperties": false
+                            }
                           },
                           "values": {
                             "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
@@ -3569,6 +3707,75 @@
                             "required": [
                               "name"
                             ]
+                          },
+                          "canvas": {
+                            "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                            "type": "array",
+                            "items": {
+                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "tap": {
+                                  "description": "点哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "drag": {
+                                  "description": "拖哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "to": {
+                                  "description": "拖到哪个图形的中间",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "key": {
+                                  "description": "按一下哪个键",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "input": {
+                                  "description": "在输入框里填好这些字，按回车",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "on": {
+                                  "description": "按键、填字时，在哪个图形上",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "wait": {
+                                  "description": "等多少毫秒",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "additionalProperties": false
+                            }
                           },
                           "values": {
                             "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
@@ -4570,6 +4777,35 @@
           "path"
         ],
         "description": "取界面里的一张图片，见 `ui/picture.rs`。应用拿不到它"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "app_canvas"
+          },
+          "app": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "`AppView` 给的版本；已经换了就报错"
+          },
+          "preview": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "version"
+        ],
+        "description": "应用的代码，画布在界面里跑它，见 `ui/canvas.rs`"
       },
       {
         "type": "object",
@@ -11484,6 +11720,75 @@
                               "name"
                             ]
                           },
+                          "canvas": {
+                            "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                            "type": "array",
+                            "items": {
+                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "tap": {
+                                  "description": "点哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "drag": {
+                                  "description": "拖哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "to": {
+                                  "description": "拖到哪个图形的中间",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "key": {
+                                  "description": "按一下哪个键",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "input": {
+                                  "description": "在输入框里填好这些字，按回车",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "on": {
+                                  "description": "按键、填字时，在哪个图形上",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "wait": {
+                                  "description": "等多少毫秒",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
                           "values": {
                             "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
                             "type": "object",
@@ -15398,6 +15703,34 @@
                     ]
                   },
                   {
+                    "description": "应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "canvas"
+                      },
+                      "name": {
+                        "description": "用哪块画布：`main.ts` 里 `export const 名字: Canvas` 的名字",
+                        "type": "string"
+                      },
+                      "label": {
+                        "description": "是什么，如 \"看板\"；看不见屏幕的人靠它，时间线里也写它",
+                        "type": "string"
+                      },
+                      "data": {
+                        "description": "交给它显示的内容",
+                        "default": null
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "name",
+                      "label"
+                    ]
+                  },
+                  {
                     "description": "自己走动的时间：只写 `to` 是倒计时，只写 `from` 是从那时起过了多久，都写还有进度。\n都是 `time.now` 那样的毫秒数。到点不会运行应用，也不会通知",
                     "type": "object",
                     "properties": {
@@ -15578,6 +15911,22 @@
                 ]
               }
             ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "app_canvas"
+          },
+          "data": {
+            "type": "string"
           }
         },
         "required": [
@@ -19692,6 +20041,75 @@
                                       "name"
                                     ]
                                   },
+                                  "canvas": {
+                                    "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                                    "type": "array",
+                                    "items": {
+                                      "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "tap": {
+                                          "description": "点哪个图形",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "drag": {
+                                          "description": "拖哪个图形",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "to": {
+                                          "description": "拖到哪个图形的中间",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "key": {
+                                          "description": "按一下哪个键",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "input": {
+                                          "description": "在输入框里填好这些字，按回车",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "on": {
+                                          "description": "按键、填字时，在哪个图形上",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "wait": {
+                                          "description": "等多少毫秒",
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ],
+                                          "format": "uint32",
+                                          "minimum": 0
+                                        }
+                                      },
+                                      "additionalProperties": false
+                                    }
+                                  },
                                   "values": {
                                     "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
                                     "type": "object",
@@ -19994,6 +20412,75 @@
                                     "required": [
                                       "name"
                                     ]
+                                  },
+                                  "canvas": {
+                                    "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                                    "type": "array",
+                                    "items": {
+                                      "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "tap": {
+                                          "description": "点哪个图形",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "drag": {
+                                          "description": "拖哪个图形",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "to": {
+                                          "description": "拖到哪个图形的中间",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "key": {
+                                          "description": "按一下哪个键",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "input": {
+                                          "description": "在输入框里填好这些字，按回车",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "on": {
+                                          "description": "按键、填字时，在哪个图形上",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "wait": {
+                                          "description": "等多少毫秒",
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ],
+                                          "format": "uint32",
+                                          "minimum": 0
+                                        }
+                                      },
+                                      "additionalProperties": false
+                                    }
                                   },
                                   "values": {
                                     "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
@@ -20808,6 +21295,75 @@
                                         "name"
                                       ]
                                     },
+                                    "canvas": {
+                                      "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                                      "type": "array",
+                                      "items": {
+                                        "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                                        "type": "object",
+                                        "properties": {
+                                          "name": {
+                                            "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "tap": {
+                                            "description": "点哪个图形",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "drag": {
+                                            "description": "拖哪个图形",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "to": {
+                                            "description": "拖到哪个图形的中间",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "key": {
+                                            "description": "按一下哪个键",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "input": {
+                                            "description": "在输入框里填好这些字，按回车",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "on": {
+                                            "description": "按键、填字时，在哪个图形上",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "wait": {
+                                            "description": "等多少毫秒",
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint32",
+                                            "minimum": 0
+                                          }
+                                        },
+                                        "additionalProperties": false
+                                      }
+                                    },
                                     "values": {
                                       "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
                                       "type": "object",
@@ -21110,6 +21666,75 @@
                                       "required": [
                                         "name"
                                       ]
+                                    },
+                                    "canvas": {
+                                      "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                                      "type": "array",
+                                      "items": {
+                                        "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                                        "type": "object",
+                                        "properties": {
+                                          "name": {
+                                            "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "tap": {
+                                            "description": "点哪个图形",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "drag": {
+                                            "description": "拖哪个图形",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "to": {
+                                            "description": "拖到哪个图形的中间",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "key": {
+                                            "description": "按一下哪个键",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "input": {
+                                            "description": "在输入框里填好这些字，按回车",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "on": {
+                                            "description": "按键、填字时，在哪个图形上",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "wait": {
+                                            "description": "等多少毫秒",
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint32",
+                                            "minimum": 0
+                                          }
+                                        },
+                                        "additionalProperties": false
+                                      }
                                     },
                                     "values": {
                                       "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
@@ -23724,6 +24349,75 @@
                             "required": [
                               "name"
                             ]
+                          },
+                          "canvas": {
+                            "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                            "type": "array",
+                            "items": {
+                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "tap": {
+                                  "description": "点哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "drag": {
+                                  "description": "拖哪个图形",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "to": {
+                                  "description": "拖到哪个图形的中间",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "key": {
+                                  "description": "按一下哪个键",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "input": {
+                                  "description": "在输入框里填好这些字，按回车",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "on": {
+                                  "description": "按键、填字时，在哪个图形上",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "wait": {
+                                  "description": "等多少毫秒",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "additionalProperties": false
+                            }
                           },
                           "values": {
                             "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
@@ -33677,6 +34371,34 @@
               "empty"
             ],
             "description": "一天的时间轴，从早到晚按时刻排；是今天就标出现在"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "canvas"
+              },
+              "name": {
+                "type": "string",
+                "description": "用哪块画布：`main.ts` 里 `export const 名字: Canvas` 的名字"
+              },
+              "label": {
+                "type": "string",
+                "description": "是什么，如 \"看板\"；看不见屏幕的人靠它，时间线里也写它"
+              },
+              "data": {
+                "description": "交给它显示的内容",
+                "default": null
+              }
+            },
+            "required": [
+              "type",
+              "name",
+              "label"
+            ],
+            "description": "应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏"
           },
           {
             "type": "object",

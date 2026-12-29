@@ -47,6 +47,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "confirm_plan" | "agree_and_enable" | "undo_run" | "undo_request" => "executed",
         "app_view" => "app_view",
         "app_picture" => "app_picture",
+        "app_canvas" => "app_canvas",
         "glance" => "glance",
         "trigger" | "app_act" | "rerun" => "triggered",
         "timeline" => "timeline",

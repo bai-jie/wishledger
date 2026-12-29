@@ -5,6 +5,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Base64
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,7 +27,10 @@ inline fun quietly(f: () -> Unit) {
 }
 
 /** 核心对一个请求的回答。 */
-class Reply(val status: Int, val kind: String, val headers: Map<String, String>, val body: String)
+class Reply(val status: Int, val kind: String, val headers: Map<String, String>, val body: String, private val base64: Boolean) {
+    /** 页面的文件不都是文字，如画布的引擎。 */
+    fun bytes(): ByteArray = if (base64) Base64.decode(body, Base64.DEFAULT) else body.toByteArray()
+}
 
 /** 有没有在做的，和下一次定时。 */
 class CoreState(val busy: Boolean, val next: Long?) {
@@ -211,7 +215,7 @@ object Core {
             val h = headers.getJSONArray(it)
             h.getString(0) to h.getString(1)
         }
-        return Reply(v.getInt("status"), v.optString("kind"), all, v.getString("body"))
+        return Reply(v.getInt("status"), v.optString("kind"), all, v.getString("body"), v.optBoolean("base64"))
     }
 
     /** 写不进去就是它停了，读它的线程会知道。 */

@@ -64,9 +64,9 @@ function tooFast() {
   setTimeout(() => box.remove(), 4000);
 }
 
-/** 只看、不能操作的一份，启用前看。`info`：命令 `app_view` 的结果。 */
-export function still(info) {
-  const b = board({});
+/** 只看、不能操作的一份，启用前看。`info`：命令 `app_view` 的结果；`preview`：是不是待启用的那个版本。 */
+export function still(info, preview = true) {
+  const b = board({ code: () => run("app_canvas", { app: info.app, version: info.version, preview }) });
   b.draw(info);
   return b.root;
 }
@@ -135,7 +135,7 @@ export async function show(root, { id, reload }) {
   const foot = h("div", {});
   const queue = queueOf(id);
   const begin = turns();
-  const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing, stale: later, picture: (which) => run("app_picture", { app: id, drawing, ...which }) });
+  const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing, stale: later, code: () => run("app_canvas", { app: id, version: drawn.version }), picture: (which) => run("app_picture", { app: id, drawing, ...which }) });
   // 说结果时，弹出的和悬浮的往上让，不被它盖住
   const lifting = new ResizeObserver(() => paint.root.style.setProperty("--told", `${result.offsetHeight}px`));
   lifting.observe(result);

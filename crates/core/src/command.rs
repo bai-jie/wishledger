@@ -245,6 +245,14 @@ pub enum Command {
         #[serde(default)]
         have: Option<String>,
     },
+    /// 应用的代码，画布在界面里跑它，见 `ui/canvas.rs`
+    AppCanvas {
+        app: String,
+        /// `AppView` 给的版本；已经换了就报错
+        version: u32,
+        #[serde(default)]
+        preview: bool,
+    },
     /// 应用现在的要点；存下的旧了才画一次界面。首页先用 `Apps` 里存下的，再对 `glance_stale` 的用它
     Glance {
         app: String,
@@ -1030,6 +1038,7 @@ pub enum Response {
     Triggered(Box<RunDetail>),
     AppView(Box<AppView>),
     AppPicture(AppPicture),
+    AppCanvas(String),
     Glance(Option<Glance>),
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),

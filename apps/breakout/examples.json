@@ -1,0 +1,20 @@
+[
+  {
+    "name": "开一局，不接球，三条命用完",
+    "steps": [
+      { "shows": ["点一下开始"], "hides": ["最近几局的分数"] },
+      {
+        "canvas": [
+          { "tap": "field" },
+          { "tap": "field" }, { "wait": 9000 },
+          { "tap": "field" }, { "wait": 9000 },
+          { "tap": "field" }, { "wait": 9000 }
+        ],
+        "shows": ["1 局", "第 1 关", "最近几局的分数"]
+      },
+      { "act": { "name": "over", "data": { "score": 4210, "level": 3 } }, "shows": ["4210", "第 3 关", "2 局"] },
+      { "act": { "name": "over", "data": { "score": 90, "level": 1 } }, "shows": ["4210", "第 3 关", "3 局"] },
+      { "act": { "name": "over", "data": { "score": -5, "level": 1 } }, "input_error": "看不懂", "shows": ["3 局"] }
+    ]
+  }
+]

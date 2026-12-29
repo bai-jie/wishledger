@@ -153,6 +153,22 @@ export async function act(a: UiAction): Promise<string> {
 """,
 }
 # 各种边角情况的应用；第二版只改了说法
+# 按了键就停不下来的画布。启用前的检查不按键，看不出来
+STUCK = {
+    "manifest.json": json.dumps({"id": "stuck", "version": 1, "name": "停不下来", "triggers": [], "ui": {"actor": "main"}, "permissions": {"state": True}}),
+    "main.ts": """export const pad: Canvas = {
+  event(e) { while (e.type === "key"); },
+  draw(stage, env) { stage.height(100); stage.put("a", { x: 0, y: 0, w: env.width, h: 100 }, (g, w, h) => g.fillRect(0, 0, w, h)); },
+};
+export async function view(): Promise<View> {
+  return { type: "column", children: [
+    { type: "canvas", name: "pad", label: "一块画布" },
+    { type: "button", label: "好的按钮", action: { name: "ok" } },
+  ] };
+}
+export async function act(): Promise<string> { return "收到了"; }
+""",
+}
 # 界面里有相册、单独一张和列表里的缩略图；有的打不开。点按钮换掉第一张
 ALBUM = {
     "manifest.json": json.dumps({
@@ -455,6 +471,9 @@ class Host:
 
     def tricky(self, version):
         self.install(f"tricky{version}", tricky(version))
+
+    def stuck(self):
+        self.install("stuck", STUCK)
 
     def album(self):
         d = HOME / "照片"
