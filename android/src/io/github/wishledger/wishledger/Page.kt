@@ -71,8 +71,14 @@ class Page(
         }
     }
 
-    /** 打开一页，`null` 是首页。已经装好的只换网址里 # 后面的。 */
-    fun open(page: String?) = web.loadUrl(if (page == null) "$ORIGIN/" else "$ORIGIN/#/$page")
+    /** 打开一页，`null` 是首页。已经装好的由页面自己换，它才知道返回去哪里。 */
+    fun open(page: String?) {
+        val to = port
+        if (to == null || page == null) return load(page)
+        if (runCatching { to.postMessage(WebMessage(JSONObject().put("open", page).toString())) }.isFailure) load(page)
+    }
+
+    private fun load(page: String?) = web.loadUrl(if (page == null) "$ORIGIN/" else "$ORIGIN/#/$page")
 
     /** 核心又能用了，或知道了为什么不能用：装的时候没有装上就重新装。 */
     fun retry() {

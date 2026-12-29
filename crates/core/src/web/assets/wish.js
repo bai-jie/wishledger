@@ -11,6 +11,7 @@ import { names as quoted, offered } from "/permissions.js";
 import { samples } from "/samples.js";
 import { importing } from "/saved.js";
 import { changesFrom, fixOf, fixResult } from "/fix.js";
+import { replace } from "/moves.js";
 import { permission, tag, time, total } from "/words.js";
 
 const statuses = {
@@ -120,7 +121,9 @@ async function start(root, { query, shared }) {
           return;
         }
         if (!(await agree(notice.to))) return;
-        await thenGo(() => run("wish", { text: text.value, app: target.value || null }), (w) => `#/wish/${w.id}`);
+        await thenGo(() => run("wish", { text: text.value, app: target.value || null }), (w) => `#/wish/${w.id}`,
+          // 从别的页带过来的表单，交了就没有用了
+          query.get("app") ? replace : undefined);
       }, { class: "primary", type: "submit" })),
       h("p", { class: "hint" }, "需求会交给 ", u(notice.to), "，可能产生费用；",
         h("a", { href: "#/resources" }, "换一个"), "。做好后不会自己启用：先给你看权限和计划。"),

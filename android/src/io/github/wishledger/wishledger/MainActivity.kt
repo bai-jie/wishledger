@@ -96,8 +96,8 @@ class MainActivity : Activity() {
     }
 
     private fun goBack() {
-        if (page.back("go")) return
-        if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
+        // 返回去哪里只有页面知道；它还没好就回到桌面
+        if (!page.back("go")) moveTaskToBack(true)
     }
 
     /** 换了外观。 */

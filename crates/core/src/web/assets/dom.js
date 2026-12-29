@@ -389,12 +389,12 @@ export const field = (label, control, hint) =>
 
 export const empty = (title, ...rest) => h("div", { class: "empty" }, h("p", { class: "empty-title" }, title), rest);
 
-/** 做完一件事后跳到结果；其间用户去了别的页面就不打扰，免得他正要点的东西被换掉。 */
-export async function thenGo(f, where) {
+/** 做完一件事后跳到结果，`jump`：怎么跳，做完就不该再退回来的用 moves.js 的 `replace`；其间用户去了别的页面就不打扰，免得他正要点的东西被换掉。 */
+export async function thenGo(f, where, jump = (to) => { location.hash = to; }) {
   const at = location.hash;
   const to = where(await f());
   if (location.hash !== at || to === at) return;
-  location.hash = to;
+  jump(to);
   await untilNext();
 }
 
