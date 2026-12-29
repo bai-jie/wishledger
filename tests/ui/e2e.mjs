@@ -1079,7 +1079,13 @@ async function homePage() {
   // 外观换上、保留以后重新打开还在
   const pick = async (name, value) => {
     await go("#/look");
-    await tap(`label:has(> input[name=look-${name}][value=${value}])`);
+    // 刚保留过的页面会重画一次，正好碰上就没点到
+    await until("试上了", async () => {
+      if (await page.$("#look-bar")) return true;
+      await tap(`label:has(> input[name=look-${name}][value=${value}])`);
+      await sleep(300);
+      return page.$("#look-bar");
+    });
     await click("用这个", "#look-bar");
     await click("保留", "#look-bar");
     await until("保留了", async () => !(await page.$("#look-bar")));
