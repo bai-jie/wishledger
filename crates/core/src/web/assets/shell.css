@@ -135,7 +135,7 @@ section > .heading + * { margin-top: -6px; }
 }
 @media (min-width: 1160px) {
   /* 右边一栏：要处理的和刚发生的。没有就不留空 */
-  .page-apps:has(> .home-side:not(:empty)) { grid-template-columns: minmax(0, 1fr) 330px; column-gap: 28px; }
+  .page-apps:has(> .home-side:not(:empty)) { grid-template-columns: minmax(0, 1fr) 330px; grid-template-rows: auto 1fr; column-gap: 28px; }
   .page-apps > * { grid-column: 1 / -1; }
   .page-apps > .home-main { grid-column: 1; }
   .page-apps > .home-side:not(:empty) { grid-column: 2; grid-row: 1 / span 2; }
@@ -144,7 +144,9 @@ section > .heading + * { margin-top: -6px; }
   .home-side .need { flex-wrap: wrap; }
   .home-side .need .button { width: 100%; justify-content: center; margin-bottom: 6px; }
   .app-rows { display: grid; grid-template-columns: 1fr 1fr; column-gap: 32px; }
-  .app-rows > li:nth-child(2) { border: 0; }
+  .app-rows:not(:has([data-arrange])) > li:nth-child(2) { border: 0; }
+  /* 整理时每条右边有几个按钮，一行一个才放得下 */
+  .app-rows:has([data-arrange]) { grid-template-columns: 1fr; }
 }
 @media (max-width: 1159px) { .home-side .just-now { display: none; } }
 @media (max-width: 760px) {
