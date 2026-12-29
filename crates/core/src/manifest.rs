@@ -305,6 +305,21 @@ pub struct ExampleRequest {
     pub reply: Reply,
 }
 
+impl ExampleRequest {
+    /// 列的就是这个请求。提醒的编号不核对：新加的那条键里有随机数，例子里写不出来。
+    pub(crate) fn asks(&self, capability: &str, args: &Value) -> bool {
+        let same = |a: &Value, b: &Value| match capability.starts_with("remind.") {
+            true => {
+                let mut a = a.clone();
+                a["id"] = b["id"].clone();
+                a == *b
+            }
+            false => a == b,
+        };
+        self.capability == capability && same(&self.args, args)
+    }
+}
+
 /// 安装一个版本所需的全部内容，不依赖文件系统。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

@@ -25,7 +25,7 @@ use crate::{
     examples::Tried,
     helper::Helper,
     manifest::{Example, ExampleRequest, ExampleStep, Package, SettingKind},
-    runs::Context,
+    runs::{Context, PastRun},
     sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
     text::clip,
     types::{ErrorCode, Reply, RequestError, RequestResult},
@@ -62,6 +62,8 @@ pub(crate) struct World {
     now: DateTime<FixedOffset>,
     /// 取过几次随机数
     random: u64,
+    /// 做过的操作，新的在前
+    runs: Vec<PastRun>,
 }
 
 impl World {
@@ -71,6 +73,7 @@ impl World {
             data: Memory::new(e.map(|e| e.data.clone()).unwrap_or_default()),
             now: DateTime::parse_from_rfc3339(now).expect("核对过格式"),
             random: 0,
+            runs: vec![],
         }
     }
 
@@ -107,6 +110,14 @@ impl World {
             w.now = t;
         }
         w
+    }
+
+    /// 现在的 `Context`。
+    fn seen(&self, context: &Context) -> Context {
+        Context {
+            runs: self.runs.iter().take(10).cloned().collect(),
+            ..context.clone()
+        }
     }
 
     /// 保存数据，只改内存里的。
@@ -189,7 +200,7 @@ impl Stage<'_> {
             return r;
         }
         let mut left = self.left.lock().unwrap();
-        let found = (left.iter()).position(|r| r.capability == capability && r.args == args);
+        let found = (left.iter()).position(|r| r.asks(capability, &args));
         if let Some(i) = found {
             return left.remove(i).reply.into_result();
         }
@@ -260,6 +271,7 @@ impl Walker<'_> {
         let time = self.time_left().ok_or_else(|| self.too_long())?;
         let time = time.min(Duration::from_secs(5));
         let s = self.stage(world, true, &[]);
+        let context = &world.seen(context);
         let v = draw(self.helper, self.code, context, &s, time, self.limits);
         if self.time_left().is_none() {
             return Err(self.too_long());
@@ -299,7 +311,7 @@ impl Walker<'_> {
             return failed(self.too_long());
         };
         let s = self.stage(world, false, requests);
-        let args = vec![to_value(a), to_value(context)];
+        let args = vec![to_value(a), to_value(&world.seen(context))];
         let budget = Budget::new(time);
         let result = sandbox::run(
             self.helper,
@@ -314,6 +326,14 @@ impl Walker<'_> {
             return failed(self.too_long());
         }
         *world = s.world.into_inner().unwrap();
+        if let Ok(v) = &result {
+            let past = PastRun {
+                at: world.now.format("%Y-%m-%d %H:%M").to_string(),
+                says: v.as_str().unwrap_or_default().into(),
+                failed: false,
+            };
+            world.runs.insert(0, past);
+        }
         // 不同的操作不在同一刻
         world.now += TimeDelta::seconds(1);
         Acted {
@@ -337,6 +357,7 @@ impl Walker<'_> {
         Context {
             settings,
             next_run: None,
+            runs: vec![],
         }
     }
 

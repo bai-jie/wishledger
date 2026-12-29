@@ -817,7 +817,10 @@ fn word_digest_reads_and_sums_up_without_recording_the_text() {
     f.says("租金三千元。");
     let plan = e.preview("word-digest");
     assert_eq!(plan.error, None);
-    assert_eq!(plan.app_says.as_deref(), Some("总结了 1 份 Word 文件"));
+    assert_eq!(
+        plan.app_says.as_deref(),
+        Some("坏的.docx\n不是 Word 文件（docx）\n\n租房.docx\n租金三千元。")
+    );
     let sent = f.asked()[0].body.to_string();
     assert!(sent.contains("zqrent 三千元") && !sent.contains("zqbroken"));
     e.confirm(plan.id);

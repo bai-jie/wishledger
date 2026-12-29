@@ -64,9 +64,7 @@ impl Host for Mock<'_> {
     fn request(&self, capability: &str, args: Value, _reason: Option<String>) -> Reply {
         let problem = |p: String| self.problems.lock().unwrap().push(clip(&p, 300));
         let mut left = self.left.lock().unwrap();
-        let found = left
-            .iter()
-            .position(|r| r.capability == capability && r.args == args);
+        let found = left.iter().position(|r| r.asks(capability, &args));
         if let Some(i) = found {
             let r = left.remove(i);
             if capability == "state.set" && matches!(r.reply, Reply::Ok(_)) {
@@ -264,10 +262,14 @@ fn run_example(
         helper,
         code,
         Export::Default,
-        vec![message, to_value(&Context {
+        vec![
+            message,
+            to_value(&Context {
                 settings,
                 next_run: None,
-            })],
+                runs: vec![],
+            }),
+        ],
         &mock,
         &Budget::new(time),
         limits,

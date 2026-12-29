@@ -722,9 +722,13 @@ fn samples_pass_their_examples() {
     ] {
         let r = e.install(sample(s));
         assert!(r.examples.len() >= 2);
-        // 只有这两个会把文件内容发给模型
-        let risky = ["notes-digest", "word-digest"].contains(&s);
-        assert_eq!(r.review.risks.len(), risky as usize, "{:?}", r.review.risks);
+        // 把文件内容发给模型；有界面，又能联网或问模型
+        let risks = match s {
+            "notes-digest" | "word-digest" => 2,
+            "page-watch" | "page-digest" => 1,
+            _ => 0,
+        };
+        assert_eq!(r.review.risks.len(), risks, "{s} {:?}", r.review.risks);
     }
 }
 
@@ -1579,7 +1583,7 @@ fn page_watch_notifies_and_reports_failures() {
     let d = e.trigger("page-watch");
     assert_eq!(
         d.entry.summary,
-        "发了 1 条通知，更新数据 1 次，读取网页 1 次"
+        "发了 1 条通知，更新数据 2 次，读取网页 1 次"
     );
     assert!(e.notes.lock().unwrap()[0].body.contains("公告 乙"));
     // 改版：失败，不当作没更新；第三次提醒

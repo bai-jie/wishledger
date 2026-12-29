@@ -2096,11 +2096,8 @@ impl Core {
             true => self.next_run(&a.app, &triggers)?,
             false => None,
         };
-        let reminders = (self.reminders(&a.app)?).map(|(count, next, title)| Reminders {
-            count,
-            next,
-            title,
-        });
+        let reminders =
+            (self.reminders(&a.app)?).map(|(count, next, title)| Reminders { count, next, title });
         let watch_problem = match a.enabled && a.paused.is_none() {
             true => self.watching.problem(&a.app),
             false => None,

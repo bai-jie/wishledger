@@ -17,9 +17,9 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    builtin::remind::forget_reminders,
     approver::{Rule, list_rules, rules_in},
     broker::PlanItem,
+    builtin::remind::forget_reminders,
     command::{CommandError, CommandErrorCode, CommandResult, Plan},
     contents::{ContentScope, ContentsReport, erase_in, forget_input_switch},
     core::{Core, find_app, json_column},

@@ -13,6 +13,7 @@ use crate::{
     command::{Command, Response},
     contract_file::ContractFile,
     manifest::{Example, Manifest, Package},
+    runs::{Context, PastRun},
     types::{ErrorCode, Message},
     ui::view::UiTypes,
 };
@@ -205,6 +206,16 @@ pub fn typescript_contracts<'a>(all: impl IntoIterator<Item = &'a ContractFile>)
     )
 }
 
+/// `settings`：设置的类型，不写就是任意的名字。
+fn context_type(settings: Option<&str>) -> String {
+    let past = ts(&schema_of::<PastRun>(), 1);
+    let all = ts(&schema_of::<Context>(), 0).replace(&past, "PastRun");
+    match settings {
+        Some(s) => all.replace("Record<string, string>", s),
+        None => all,
+    }
+}
+
 /// 应用代码能用的全部东西，不含别的应用实现的能力。
 pub fn typescript() -> String {
     typescript_with(&[])
@@ -212,8 +223,7 @@ pub fn typescript() -> String {
 
 /// 同上，加上能请求的别的应用实现的能力：许愿时还没有清单，先都给出来。
 pub fn typescript_with(contracts: &[&ContractFile]) -> String {
-    let context = ts(&schema_of::<crate::runs::Context>(), 0);
-    declarations(&context, true, contracts, &[])
+    declarations(&context_type(None), true, contracts, &[])
 }
 
 /// 给一个应用的声明：设置的名字按它的清单写死，别的应用实现的能力按它带的约定写。
@@ -235,7 +245,7 @@ pub fn typescript_for(p: &Package) -> String {
         true => "never".into(),
         false => uses.join(" | "),
     };
-    let context = format!("{{\n  settings: {{\n{settings}  }};\n}}");
+    let context = context_type(Some(&format!("{{\n{settings}  }}")));
     let contracts: Vec<_> = p.contracts.values().collect();
     let provides: Vec<_> = m.provides.keys().collect();
     declarations(&context, m.ui.is_some(), &contracts, &provides)
@@ -380,7 +390,9 @@ fn declarations(
     );
     let _ = writeln!(
         out,
-        "/** actor 的第二个参数 */\ntype Context = {context};\n",
+        "/** 应用以前的一次运行 */\ntype PastRun = {};\n\n\
+         /** actor 的第二个参数 */\ntype Context = {context};\n",
+        ts(&schema_of::<PastRun>(), 0)
     );
     if ui {
         out.push_str(&ui_types());

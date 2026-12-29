@@ -15,6 +15,7 @@
   "triggers": [
     { "event": "timer", "every": "7d", "if_missed": "run_once", "actor": "main" }
   ],
+  "ui": { "actor": "main" },
   "permissions": {
     "fs.list": [{ "setting": "folder" }],
     "fs.read": [{ "setting": "folder" }],

@@ -24,12 +24,17 @@ use crate::{
     contract_file::Agreed,
     contract_value::for_ledger,
     core::{Core, LoadedApp, find_app, update_app},
-    ledger::{DbResult, NewRecord, Record, RecordType, WAITING_EVENT, append, field},
+    ledger::{
+        DbResult, LISTED, NewRecord, Record, RecordType, WAITING_EVENT, app_id, append, field,
+    },
     locks::{Guard, Refused},
     news::SYSTEM,
     sandbox::{self, Budget, Export, Host, SandboxLimits, Stopped, StoppedBy},
+    scheduler::shown,
+    text::clip,
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
     ui,
+    uninstall::is_cleared,
 };
 
 /// 已发出的事件。
@@ -85,10 +90,28 @@ pub enum RunStatus {
 pub struct Context {
     /// 设置的当前值
     pub settings: std::collections::BTreeMap<String, String>,
-    /// 下一次定时运行的当地时间，如 `2026-01-15 21:00`；没有定时就没有。例子里也没有
+    /// 下一次定时运行的当地时间，如 `2026-01-15 21:00`；没有定时就没有，例子里也总是没有
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_run: Option<String>,
+    /// 最近 10 次有结果的运行，新的在前，不含正在进行的。只有 view 和 act 里有
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<PastRun>,
 }
+
+/// 应用以前的一次运行。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PastRun {
+    /// 什么时候开始的，当地时间，如 `2026-01-15 21:00`
+    pub at: String,
+    /// 那次返回的文字，太长的只有开头；没有返回、失败了、已经清理了就是空的
+    pub says: String,
+    /// 没有做成
+    pub failed: bool,
+}
+
+/// 给应用看以前几次运行、每次说的话最多几个字。
+const PAST_RUNS: usize = 10;
+const PAST_SAYS: usize = 1000;
 
 pub struct RunStart {
     pub app: Arc<LoadedApp>,
@@ -144,6 +167,8 @@ fn count_failures(tx: &Transaction, app: &str, run: i64, error: Option<&str>) ->
     if find_app(tx, app)?.is_none() {
         return Ok(0);
     }
+    // 要点里可能有上次运行的结果
+    crate::ui::glance::outdate(tx, app)?;
     update_app(tx, app, |a| {
         a.failures = if error.is_some() { a.failures + 1 } else { 0 };
         a.last_error = error.map(str::to_string);
@@ -158,6 +183,48 @@ fn is_action(m: &Message) -> bool {
 }
 
 impl Core {
+    /// 应用自己的运行：清除过数据的，只有那以后的。
+    pub(crate) fn past_runs(&self, app: &str) -> DbResult<Vec<PastRun>> {
+        let starts = self.store.records(
+            &format!(
+                "{LISTED} AND {} = ?1 AND type = 'run_start' ORDER BY id DESC LIMIT 30",
+                app_id("records")
+            ),
+            [app],
+        )?;
+        let mut out = vec![];
+        for s in starts {
+            let ours = matches!(
+                serde_json::from_value(s.body["kind"].clone()),
+                Ok(RunKind::Event | RunKind::Action)
+            );
+            if self.store.tx(|tx| is_cleared(tx, app, s.id))? {
+                break;
+            }
+            if !ours {
+                continue;
+            }
+            let end = (self.store)
+                .records("run_id = ?1 AND type = 'run_end' LIMIT 1", [s.id])?
+                .pop();
+            let Some(end) = end.filter(|e| !e.erased() && e.body.get("input_error").is_none())
+            else {
+                continue;
+            };
+            let says = self.store.resolve(&end, "/result").ok();
+            let says = says.as_ref().and_then(Value::as_str).unwrap_or_default();
+            out.push(PastRun {
+                at: shown(s.time),
+                says: clip(says, PAST_SAYS),
+                failed: end.body["status"] != to_value(&RunStatus::Succeeded),
+            });
+            if out.len() == PAST_RUNS {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
     pub fn start_body(app: &LoadedApp, kind: RunKind) -> Value {
         json!({
             "app_id": app.id(),
@@ -217,6 +284,10 @@ impl Core {
         let context = to_value(&Context {
             settings: r.app.config.settings.clone(),
             next_run: self.next_run_shown(&r.app)?,
+            runs: match export {
+                Some(_) => self.past_runs(r.app.id())?,
+                None => vec![],
+            },
         });
         let (export, input) = match export {
             Some(a) => (Export::Act, a),

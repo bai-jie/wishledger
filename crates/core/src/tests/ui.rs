@@ -1089,3 +1089,40 @@ fn glances_cannot_look_like_the_system() {
     let todos = glance(&e, "h").unwrap().todos;
     assert_eq!(json!(todos), json!([{"text": "买菜", "done": true}]));
 }
+
+/// 界面看得到以前几次运行说了什么；删了内容、清除了数据，就看不到了。
+#[test]
+fn a_view_sees_what_past_runs_said() {
+    let e = Env::new();
+    let code = r#"
+export default async function (m: Message): Promise<string> {
+  if (((await state.get({ key: "bad" })).value)) throw new Error("坏了");
+  return "定时的";
+}
+export async function view(context: Context): Promise<View> {
+  const said = (context.runs ?? []).map((r) => (r.failed ? "败" : r.says)).join();
+  return { type: "text", text: `${said}|${context.next_run ?? "没有"}` };
+}
+export async function act(a: UiAction, context: Context): Promise<string> {
+  if (a.name === "wrong") throw new InputError("不对");
+  await state.set({ key: "bad", value: 1 });
+  return `点的${(context.runs ?? []).length}`;
+}"#;
+    let m = json!({"permissions": {"state": true}, "ui": {"actor": "main"},
+        "triggers": [{"event": "timer", "every": "1h", "actor": "main"}, {"event": "manual", "actor": "main"}]});
+    e.enable(package("a", 1, m, code));
+    let text = || see(&e, "a").unwrap().view.text();
+    let next = crate::scheduler::shown(T0 + 3_600_000);
+    assert_eq!(text(), format!("|{next}"), "预演不算");
+    let run = e.trigger("a").entry.run_id.unwrap();
+    act(&e, "a", "wrong", Value::Null, json!({})).unwrap();
+    act(&e, "a", "go", Value::Null, json!({})).unwrap();
+    e.trigger("a");
+    assert_eq!(text(), format!("败,点的1,定时的|{next}"));
+    e.run(Command::DeleteContents {
+        what: crate::contents::ContentScope::Run(run),
+    });
+    assert_eq!(text(), format!("败,点的1|{next}"));
+    e.run(Command::ClearAppData { app: "a".into() });
+    assert_eq!(text(), format!("|{next}"));
+}

@@ -235,6 +235,10 @@ impl Core {
                 true => None,
                 false => self.next_run_shown(&loaded)?,
             },
+            runs: match preview {
+                true => vec![],
+                false => self.past_runs(app)?,
+            },
         };
         let drawn = draw(
             self.options.helper.as_ref(),
