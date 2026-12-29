@@ -9,6 +9,7 @@ use super::{
 use crate::{
     approver::{ASK_LLM, ASK_USER, Choice},
     asking::PendingApproval,
+    auto_allowed::{AgreedHow, AutoWhat, Really},
     secrets::SecretValue,
     sends::PerDay,
     switches::AutoSends,
@@ -804,6 +805,7 @@ fn agreeing_from_now_on() {
     // 改回每次问，马上有效；再放开时次数不会重新数
     choose(&e, "post", KEY, Choice::Ask);
     assert_eq!(run_and_agree(&e, "post", &[ONCE, ONCE]).1.len(), 5);
+    choose(&e, "post", KEY, Choice::Allow);
     e.run(set(Some(10)));
     assert_eq!(auto(&e, "post").used, 10);
     assert!(first_asked(&e));
@@ -1187,4 +1189,151 @@ fn risks_name_where_contents_may_go() {
     // 收紧以后走不通；它本来就先问，也算在“会放开什么”里
     let i = r.items.iter().find(|i| i.key == KEY).unwrap();
     assert!(i.opens.iter().any(|o| o.contains("可能提交给")), "{i:?}");
+}
+
+/// “自动同意”：选了以后都允许的列得到；到了次数、换了网站、收回以后不再算。
+#[test]
+fn sends_agreed_to_are_listed() {
+    let s = site();
+    page(&s, "/hook", &answer("200 OK", ""));
+    let (e, f) = (online(&s, |_| {}), Fake::new());
+    f.add(&e);
+    let list = |e: &Env| match e.run(Command::AutoAllowed {}) {
+        Response::AutoAllowed(a) => a,
+        r => panic!("{r:?}"),
+    };
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+        "settings": {"to": {"title": "地址", "type": "url", "required": true}},
+        "permissions": {"net.send": [{"setting": "to"}]}});
+    let body = format!(
+        "{TELL} return (await tell(() => net.send({{ url: context.settings.to.replace('https', 'http'), method: 'POST' }}))).split(/[ :]/)[0];"
+    );
+    e.install(package("post", 1, m, &actor(&only_by_hand(&body))));
+    let to = |site: &str| {
+        e.run(Command::SetSettings {
+            app: "post".into(),
+            values: [("to".to_string(), format!("https://{site}/hook"))].into(),
+        });
+        e.finish_pending("post");
+    };
+    to("a.example.com");
+    // 默认每次都问：不列，也不算用户收紧的
+    let a = list(&e);
+    assert!(a.sends.is_empty() && a.apps.is_empty(), "{a:?}");
+
+    e.clock.fetch_add(1000, Ordering::SeqCst);
+    let (d, asked) = run_and_agree(&e, "post", &[always(Some(2))]);
+    assert_eq!((says(&d), asked.len()), ("sent", 1));
+    let one = |e: &Env| {
+        let mut a = list(e);
+        assert_eq!(a.sends.len(), 1, "{a:?}");
+        a.sends.remove(0)
+    };
+    let i = one(&e);
+    let AutoWhat::Send { site: at, auto, .. } = &i.what else {
+        panic!()
+    };
+    assert_eq!((&**at, auto.per_day.most), ("a.example.com", Some(2)));
+    assert_eq!((i.really, i.how), (Really::Auto, AgreedHow::Approving));
+    let now = e.clock.load(Ordering::SeqCst);
+    assert_eq!((i.since, i.used.last, i.used.day), (Some(now), None, 0));
+    for n in [1, 2] {
+        e.clock.fetch_add(1000, Ordering::SeqCst);
+        assert!(run_and_agree(&e, "post", &[]).1.is_empty());
+        let i = one(&e);
+        let last = Some(now + 1000 * n);
+        assert_eq!((i.used.last, i.used.day), (last, n as u32));
+    }
+    // 到了次数：说明其实会问，也真的会问
+    let i = one(&e);
+    assert_eq!(i.really, Really::Ask);
+    assert!(i.why.unwrap().contains("到了你定的上限"));
+    assert_eq!(run_and_agree(&e, "post", &[]).1.len(), 1);
+
+    let key = "net.send:@to";
+    let set = |choice, most: Option<Option<u32>>| Command::SetPermission {
+        app: "post".into(),
+        of: key.into(),
+        choice,
+        seen: None,
+        per_day: most.map(|most| PerDay { most }),
+    };
+    e.clock.fetch_add(1000, Ordering::SeqCst);
+    e.run(set(Choice::Allow, Some(None)));
+    let i = one(&e);
+    assert_eq!((i.really, i.how), (Really::Auto, AgreedHow::Permission));
+    assert_eq!(i.since, Some(now + 3000));
+
+    // 交给模型决定的规则，对选过“允许”的提交才有用
+    let rule = |who: &str| RuleSpec {
+        outcome: Outcome::Ask {
+            capability: who.into(),
+        },
+        app: None,
+        capability: Some("net.send".into()),
+        folders: vec![],
+        domains: vec![],
+        commands: vec![],
+        note: String::new(),
+    };
+    let add = |who| match e.run(Command::AddRule { rule: rule(who) }) {
+        Response::RuleAdded { rule, .. } => rule.id,
+        r => panic!("{r:?}"),
+    };
+    let id = add(ASK_LLM);
+    let a = list(&e);
+    assert_eq!(
+        (a.model[0].really, a.sends[0].really),
+        (Really::Model, Really::Model)
+    );
+    e.run(Command::RemoveRule { id });
+    let id = add(ASK_USER);
+    assert_eq!(one(&e).really, Really::Ask);
+    e.run(Command::RemoveRule { id });
+
+    // 换了网站：不再列，也真的会问；换回来又算
+    to("b.example.com");
+    assert!(list(&e).sends.is_empty());
+    assert_eq!(run_and_agree(&e, "post", &[]).1.len(), 1);
+    to("a.example.com");
+    assert_eq!(one(&e).really, Really::Auto);
+
+    // 收回以后马上会问
+    e.run(set(Choice::Ask, None));
+    assert!(list(&e).sends.is_empty());
+    assert_eq!(run_and_agree(&e, "post", &[]).1.len(), 1);
+}
+
+/// 正在进行的“这次运行里都允许”，写明还剩几次。
+#[test]
+fn a_whole_run_of_sends_is_listed_with_what_is_left() {
+    let s = site();
+    page(&s, "/hook", &answer("200 OK", ""));
+    let e = online(&s, |_| {});
+    e.enable(many("post", 22));
+    let running = || match e.run(Command::AutoAllowed {}) {
+        Response::AutoAllowed(a) => a.running,
+        r => panic!("{r:?}"),
+    };
+    std::thread::scope(|t| {
+        let run = t.spawn(|| e.trigger("post"));
+        let p = wait_pending(&e);
+        e.run(agree(&p, RUN));
+        // 用完 20 次后又来问：这时已经不算自动同意
+        let p = loop {
+            if let Some(x) = pending(&e).into_iter().find(|x| x.id != p.id) {
+                break x;
+            }
+            for i in running() {
+                let AutoWhat::WholeRun { left, .. } = i.what else {
+                    panic!()
+                };
+                assert_eq!(left.unwrap() + i.used.day, 20);
+            }
+        };
+        assert!(running().is_empty());
+        e.run(agree(&p, RUN));
+        run.join().unwrap();
+    });
+    assert_eq!(hits(&s), 22);
 }

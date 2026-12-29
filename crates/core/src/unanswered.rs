@@ -279,8 +279,8 @@ impl Core {
 
     /// 取走用户给这个事件的批准（校验和）。
     pub(crate) fn take_grant(&self, event: i64) -> DbResult<Option<String>> {
-        let now = self.now();
         self.store.tx(|tx| {
+            let now = self.now();
             tx.prepare_cached(
                 "DELETE FROM unanswered WHERE rerun = ?1 RETURNING fingerprint, until",
             )?
@@ -305,8 +305,8 @@ impl Core {
 
     /// 这个应用因这个事件而运行的那次，有没有留着没等到答复的请求。
     pub(crate) fn has_unanswered(&self, event: i64, app: &str) -> DbResult<bool> {
-        let now = self.now();
         self.store.tx(|tx| {
+            let now = self.now();
             tx.prepare_cached(
                 "SELECT 1 FROM unanswered WHERE event = ?1 AND why IS NOT NULL
                    AND rerun IS NULL AND until > ?2 AND json_extract(apps, '$[0]') = ?3",
@@ -317,8 +317,8 @@ impl Core {
 
     /// 一个（不写是全部），新的在前。
     fn unanswered_rows(&self, request: Option<i64>) -> DbResult<Vec<Row>> {
-        let now = self.now();
         self.store.tx(|tx| {
+            let now = self.now();
             tx.prepare_cached(
                 "SELECT event, why, until, apps, partial, view FROM unanswered
                  WHERE why IS NOT NULL AND rerun IS NULL AND until > ?1

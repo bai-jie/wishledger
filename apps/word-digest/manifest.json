@@ -14,6 +14,7 @@
   "triggers": [
     { "event": "fs.added", "folder": { "setting": "folder" }, "actor": "main" }
   ],
+  "ui": { "actor": "main" },
   "permissions": {
     "fs.list": [{ "setting": "folder" }],
     "fs.read_raw": [{ "setting": "folder" }],

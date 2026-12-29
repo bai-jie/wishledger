@@ -155,14 +155,22 @@ wl contents delete --run <编号>                  # 删除内容，留下记录
 wl uninstall tidy-downloads              # 做过的事还在“动态”里，也还能撤销；--contents 把记录里的内容也一起删
 wl clear-data page-watch                 # 只清除应用保存的数据
 wl data list page-watch                  # 它保存了哪些；data show 看内容，data remove 只删几条
-wl export-app page-watch 网页.json       # 导出代码、设置和数据（不含密钥和选过的文件夹）；以后 wl install 网页.json 装回来
+wl export-app page-watch 网页.wishledger  # 备份代码、设置和数据（不含密钥和选过的文件夹）；以后 wl install 网页.wishledger 装回来
 wl apps --uninstalled                    # 卸载过的
+```
+
+把应用发给别人（界面里在应用页的“⋯”里）。文件里没有保存的数据和设置，发出去之前自己看一遍：
+
+```sh
+wl share page-watch                      # 做成一个文件；--with url 带上这项设置现在的值
+wl check 收到的.wishledger               # 只看里面有什么，不装、不运行；要装用 wl install
 ```
 
 让某类操作先问你或问模型：
 
 ```sh
 wl permissions tidy-downloads --set fs.move:@folder ask   # 收紧它的一条权限：每次问我；deny 不允许，allow 放回
+wl auto                      # 现在哪些情况不问你就会做，什么时候同意的、怎样收回
 wl contracts show fs.move                                 # 看约定：交出去什么、拿回来什么、哪些不记账
 wl contracts add <应用目录> docx.text@1                    # 写应用时：放一份约定和它的类型声明，要请求或实现它
 wl providers                                              # 别的应用实现的能力由谁来做；choose 换一个
@@ -198,6 +206,7 @@ sudo apt install ./dist/wishledger_*.deb
 
 # 别的发行版：解开到 ~/.local（它的 bin 要在 PATH 里）
 tar -xzf dist/wishledger-*.tar.gz -C ~/.local --strip-components=1
+update-mime-database ~/.local/share/mime; update-desktop-database ~/.local/share/applications   # 双击 .wishledger 文件就用它打开
 ```
 
 登录后自动启动只认固定的地方：谁都能写的目录（如 `/tmp`）和 agent 用过的工作目录里的程序不行，所以上面“试用”里的那份设不了。
@@ -254,14 +263,14 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 - 测试联网的应用：调试版（不含发布的程序）认 `WISHLEDGER_TEST_SITE=127.0.0.1:端口`，应用要去的网站全都换成本机这个假的，`tests/ui/run.py` 用它。
 - 崩溃时默认不留核心转储，里面可能有密钥和用户的内容。要查崩溃就用 `WISHLEDGER_CORE_DUMPS=1` 启动，用完删掉转储；沙箱里仍然不留。
 - 推送到 `main` 或开 PR 时，GitHub Actions（`.github/workflows/ci.yml`）在 Linux 和 macOS 上跑同样的检查，通过后构建 release 版（Linux x64、macOS arm64，未签名），在那次运行页面的 Artifacts 里下载，保留 14 天。界面的端到端测试不在里面。`nix.yml` 只在相关文件变动时构建 flake，并在 NixOS 虚拟机里试一遍（`tests/nix/smoke.sh`）。
-- 界面：服务在 `crates/core/src/web/`，前端在它的 `assets/`（原生 ES 模块，没有构建步骤，编译时内嵌）。改了要重新 `cargo build`。`home.js` 首页，`nav.js` 导航，`me.js`“我的”，`place.js`“数据在哪”，`appbar.js` 打开应用时顶上的一条，`widgets.js` 应用界面的部件；样子在 `app.css`（颜色、字号等变量）、`shell.css`、`view.css` 和 `effects.css`（特效，可以整个关掉）。
+- 界面：服务在 `crates/core/src/web/`，前端在它的 `assets/`（原生 ES 模块，没有构建步骤，编译时内嵌）。改了要重新 `cargo build`。`home.js` 首页，`nav.js` 导航，`me.js`“我的”，`place.js`“数据在哪”，`appbar.js` 打开应用时顶上的一条，`widgets.js` 应用界面的部件，`canvas.js` 其中的画布；样子在 `app.css`（颜色、字号等变量）、`shell.css`、`view.css` 和 `effects.css`（特效，可以整个关掉）。
 - 桌面版：检查和测试要在 nix 的 `desktop` 开发环境里（见“试用”），命令加上 `--manifest-path crates/desktop/Cargo.toml --target-dir target`；CI 是 `desktop.yml`（Linux 和 Mac）；打包是 `crates/desktop/packaging/linux.sh` 和 `flake.nix` 的 `desktop`，Mac 是 `crates/desktop/mac/bundle.sh`，由 `package.yml` 试一遍（发试用版时，或手动运行）。它和 `wishledger` 之间传什么在 `crates/cli/src/desktop.rs`。窗口、任务栏和通知的图标来自 `wishledger-desktop.desktop`，要看就把它和 `icons/icon.png`（改名 `wishledger-desktop.png`）放进 `~/.local/share` 的 `applications/`、`icons/hicolor/256x256/apps/`。
 - 安卓版：外壳在 `android/`（Kotlin，不用 Gradle），和核心之间传什么写在 `crates/cli/src/android.rs`，做法见 [docs/android.md](docs/android.md)。先用 NDK（API 33）编译 `cargo build -p wishledger --target aarch64-linux-android`，再用 `android/build.sh arm64-v8a=…` 打安装包，要的工具见脚本开头。平时编译别的部分不需要这些。
 - 试用版：`release.yml` 在 `main` 的 CI 结束后运行，用 `package.yml` 打包；该不该发、说明怎么写、清理哪些旧的都在 `packaging/dev_release.py`。只改了文档的不发。
 - 许可证：各安装包里的 `THIRD-PARTY-LICENSES.txt` 由 `packaging/licenses.py` 在打包时生成；新的依赖许可证不认识或缺原文时会失败，照它说的补。
 - 展示页：`python3 tests/ui/showcase.py`，打开它给的网址，不用编译、不启动常驻进程，就能看每个界面的各种状态（换宽度、深浅色；网址 `#状态编号` 直接指到一个状态），改了前端刷新就行。`--shots 输出目录` 给全部状态截图、拼成一张，并列出脚本错误和横向溢出，约一分钟，要 Docker；再加 `--frames` 就不截图，改量滚动、换页每帧要多久。示意数据在 `tests/ui/showcase/states/`，由 `cargo test` 核对没有过时。
 - 改了许愿的提示词或部件，想知道做出来的界面好不好看：`tests/ui/looks.py`，同样几句愿望用新旧两个程序各做一遍，截图并排放，会花模型的钱。
-- 界面的端到端测试要 Docker 和带 chromium、puppeteer-core 的镜像，不在 `cargo test` 里：`cargo build && python3 tests/ui/run.py [输出目录]`，约 7 分钟（`UI_FAST=1` 跳过等过期，约 2 分钟），说明见脚本开头。`UI_BROWSER=webkit`（或 `firefox`）用别的浏览器走同一遍，`showcase.py --shots` 也认；要先按 `tests/ui/browsers.Containerfile` 开头的命令做一个镜像。改了样式、焦点、滚动或很长的内容，三种都跑一遍。
+- 界面的端到端测试要 Docker 和带 chromium、puppeteer-core 的镜像，不在 `cargo test` 里：`cargo build && python3 tests/ui/run.py [输出目录]`，分成几份同时跑，约 5 分钟，都花在真的等批准过期上（`UI_FAST=1` 跳过）；内存不够时一份接一份，约 14 分钟。`UI_PART=许愿` 只跑一份。加了一步，要放进 `e2e.mjs` 末尾 `PARTS` 的某一份里，没跑到的会报失败。说明见脚本开头。`UI_BROWSER=webkit`（或 `firefox`）用别的浏览器走同一遍，`showcase.py --shots` 也认；要先按 `tests/ui/browsers.Containerfile` 开头的命令做一个镜像。改了样式、焦点、滚动或很长的内容，三种都跑一遍。
 - 改了 `crates/engine` 要运行 `crates/engine/build.sh`，把新的 `engine.wasm` 一起提交（要 rustup，会下载约 100 MB 的 wasi-sdk）；平时构建不需要。`engine.yml` 会重新编译一遍，核对提交的文件逐字节相同。
 - 类型检查用 tsrs（TypeScript 7 的 Rust 移植）。升级时各个 `tsrs_*` 一起改，并从 `tsrs_core` 的包里重新复制 `crates/core/licenses/tsrs/`。
 - “PDF 读取”里的中文编码表：Adobe-GB1 的编号整理自 Adobe 的 [cmap-resources](https://github.com/adobe-type-tools/cmap-resources)（`UniGB-UTF16-H`、`GBK-EUC-H`，BSD-3-Clause，许可证在 `crates/core/licenses/adobe-cmap/`），GB 2312 和 GBK 的字是照国家标准排的。不要用 poppler-data 的 `cidToUnicode`，那是 GPL 的。

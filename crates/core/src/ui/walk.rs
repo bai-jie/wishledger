@@ -14,7 +14,9 @@ use chrono::{DateTime, FixedOffset, TimeDelta};
 use serde_json::{Value, json};
 
 use super::{
-    READS, draw, not_in_view,
+    READS,
+    canvas::{self, Canvas, Looked, Played},
+    draw, not_in_view,
     view::{
         Action, Field, FieldKind, Found, FoundKind, UiAction, View, are_options, is_date, is_time,
     },
@@ -24,8 +26,8 @@ use crate::{
     capability::{self, to_value},
     examples::Tried,
     helper::Helper,
-    manifest::{Example, ExampleRequest, ExampleStep, Package},
-    runs::Context,
+    manifest::{Example, ExampleRequest, ExampleStep, Package, SettingKind, Touch},
+    runs::{Context, PastRun},
     sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
     text::clip,
     types::{ErrorCode, Reply, RequestError, RequestResult},
@@ -62,6 +64,10 @@ pub(crate) struct World {
     now: DateTime<FixedOffset>,
     /// 取过几次随机数
     random: u64,
+    /// 做过的操作，新的在前
+    runs: Vec<PastRun>,
+    /// 在画布上做过的
+    played: Vec<Played>,
 }
 
 impl World {
@@ -71,6 +77,8 @@ impl World {
             data: Memory::new(e.map(|e| e.data.clone()).unwrap_or_default()),
             now: DateTime::parse_from_rfc3339(now).expect("核对过格式"),
             random: 0,
+            runs: vec![],
+            played: vec![],
         }
     }
 
@@ -107,6 +115,14 @@ impl World {
             w.now = t;
         }
         w
+    }
+
+    /// 现在的 `Context`。
+    fn seen(&self, context: &Context) -> Context {
+        Context {
+            runs: self.runs.iter().take(10).cloned().collect(),
+            ..context.clone()
+        }
     }
 
     /// 保存数据，只改内存里的。
@@ -189,7 +205,7 @@ impl Stage<'_> {
             return r;
         }
         let mut left = self.left.lock().unwrap();
-        let found = (left.iter()).position(|r| r.capability == capability && r.args == args);
+        let found = (left.iter()).position(|r| r.asks(capability, &args));
         if let Some(i) = found {
             return left.remove(i).reply.into_result();
         }
@@ -220,6 +236,29 @@ impl Host for Stage<'_> {
         let why = many.then(|| "不符的地方太多".into());
         let why = why.or_else(|| (self.stop)())?;
         Some(Stopped::new(StoppedBy::System, why))
+    }
+}
+
+/// 画出来的界面。
+struct Drawn {
+    view: View,
+    /// 每块画布试出来的，照 `View::canvases` 的顺序
+    canvases: Vec<Looked>,
+}
+
+impl Drawn {
+    fn text(&self) -> String {
+        self.with_canvases(self.view.text())
+    }
+    fn text_without_options(&self) -> String {
+        self.with_canvases(self.view.text_without_options())
+    }
+    fn with_canvases(&self, text: String) -> String {
+        let drawn = self.canvases.iter().flat_map(|c| c.texts.iter().cloned());
+        std::iter::once(text)
+            .chain(drawn)
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 
@@ -256,18 +295,108 @@ impl Walker<'_> {
         }
     }
 
-    fn view(&self, world: &World, context: &Context) -> Result<View, String> {
+    fn view(&self, world: &World, context: &Context) -> Result<Drawn, String> {
         let time = self.time_left().ok_or_else(|| self.too_long())?;
         let time = time.min(Duration::from_secs(5));
         let s = self.stage(world, true, &[]);
+        let context = &world.seen(context);
         let v = draw(self.helper, self.code, context, &s, time, self.limits);
         if self.time_left().is_none() {
             return Err(self.too_long());
         }
         // 应用可能把错误接住了
-        match s.problems.into_inner().unwrap().pop() {
-            Some(p) => Err(p),
-            None => v.map_err(|e| e.reason),
+        if let Some(p) = s.problems.into_inner().unwrap().pop() {
+            return Err(p);
+        }
+        let view = self.pictures(v.map_err(|e| e.reason)?)?;
+        let mut canvases = vec![];
+        for (name, _, data) in view.canvases() {
+            canvases.push(self.canvas(world, name, data, &[])?);
+        }
+        Ok(Drawn { view, canvases })
+    }
+
+    /// 试一块画布，在上面做这几下。
+    fn canvas(
+        &self,
+        world: &World,
+        name: &str,
+        data: &Value,
+        touches: &[Touch],
+    ) -> Result<Looked, String> {
+        let time = self.time_left().ok_or_else(|| self.too_long())?;
+        let time = time.min(Duration::from_secs(5));
+        let now = world.now.timestamp_millis();
+        let past = world.played.iter().filter(|p| p.name == name).collect();
+        let c = Canvas {
+            name,
+            data,
+            past,
+            now,
+        };
+        let r = canvas::look(
+            self.helper,
+            self.code,
+            &c,
+            touches,
+            time,
+            self.limits,
+            self.stop,
+        );
+        let at = format!("画布 {name}");
+        let r = r.map_err(|e| format!("{at} 出错：{}", clip(&e.reason, 1000)))?;
+        match r.problems.is_empty() {
+            true => Ok(r),
+            false => Err(format!("{at}：{}", r.problems.join("；"))),
+        }
+    }
+
+    /// 在画布上做这几下，它发出哪些操作。
+    fn touched(
+        &self,
+        world: &mut World,
+        view: &Drawn,
+        touches: &[Touch],
+    ) -> Result<Vec<Action>, String> {
+        let all = view.view.canvases();
+        let wanted = touches.iter().find_map(|t| t.name.as_deref());
+        let found = match wanted {
+            Some(n) => all.iter().find(|(name, ..)| *name == n),
+            None => all.first(),
+        };
+        let Some((name, _, data)) = found else {
+            return Err(match wanted {
+                Some(n) => format!("界面里没有画布 {}", clip(n, 40)),
+                None => "界面里没有画布，不能写 canvas".into(),
+            });
+        };
+        for t in touches {
+            let what = [&t.tap, &t.drag, &t.key, &t.input];
+            let n = what.iter().filter(|x| x.is_some()).count() + usize::from(t.wait.is_some());
+            if n != 1 || t.drag.is_some() != t.to.is_some() {
+                return Err(
+                    "canvas 的每一项只写 tap、drag（和 to）、key、input、wait 中的一样".into(),
+                );
+            }
+        }
+        let sends = self.canvas(world, name, data, touches)?.sends();
+        world.played.push(Played {
+            name: name.to_string(),
+            data: (*data).clone(),
+            touches: touches.to_vec(),
+        });
+        Ok(sends)
+    }
+
+    /// 例子不碰真的文件，只看有没有写权限。
+    fn pictures(&self, v: View) -> Result<View, String> {
+        let may = (self.package.manifest.permissions).contains_key(capability::IMAGE_CONTENT);
+        match may || v.pictures().is_empty() {
+            true => Ok(v),
+            false => Err(format!(
+                "界面里有图片，但清单里没有写权限 {}，会显示不出来",
+                capability::IMAGE_CONTENT
+            )),
         }
     }
 
@@ -287,7 +416,7 @@ impl Walker<'_> {
             return failed(self.too_long());
         };
         let s = self.stage(world, false, requests);
-        let args = vec![to_value(a), to_value(context)];
+        let args = vec![to_value(a), to_value(&world.seen(context))];
         let budget = Budget::new(time);
         let result = sandbox::run(
             self.helper,
@@ -302,6 +431,14 @@ impl Walker<'_> {
             return failed(self.too_long());
         }
         *world = s.world.into_inner().unwrap();
+        if let Ok(v) = &result {
+            let past = PastRun {
+                at: world.now.format("%Y-%m-%d %H:%M").to_string(),
+                says: v.as_str().unwrap_or_default().into(),
+                failed: false,
+            };
+            world.runs.insert(0, past);
+        }
         // 不同的操作不在同一刻
         world.now += TimeDelta::seconds(1);
         Acted {
@@ -313,8 +450,20 @@ impl Walker<'_> {
 
     fn context(&self, e: Option<&Example>) -> Context {
         let mut settings = self.package.manifest.default_settings();
+        // 用户打开界面时，必填的文件夹总是选过了；例子没有写的，先当作选了一个
+        for (k, x) in &self.package.manifest.settings {
+            if x.required && x.kind == SettingKind::Folder {
+                settings
+                    .entry(k.clone())
+                    .or_insert_with(|| "~/选的文件夹".into());
+            }
+        }
         settings.extend(e.map(|e| e.settings.clone()).unwrap_or_default());
-        Context { settings }
+        Context {
+            settings,
+            next_run: None,
+            runs: vec![],
+        }
     }
 
     /// 刚装好、什么数据都没有时，界面要画得出来。没有问题时返回空。
@@ -363,7 +512,7 @@ impl Walker<'_> {
         context: &Context,
         world: &mut World,
         stopped: &mut Option<(Stopped, bool)>,
-    ) -> Result<View, Vec<String>> {
+    ) -> Result<Drawn, Vec<String>> {
         let draw = |world: &World, at: &str| {
             self.view(world, context)
                 .map_err(|p| vec![format!("{at}界面画不出来：{}", clip(&p, 1000))])
@@ -372,18 +521,73 @@ impl Walker<'_> {
         for (i, s) in e.steps.iter().enumerate() {
             let at = format!("第 {} 步：", i + 1);
             let mut problems = vec![];
-            if let Some(act) = &s.act {
-                let a = pick(&view, act, &s.values).map_err(|p| vec![format!("{at}{p}")])?;
-                let done = self.act(world, context, &a, &s.requests);
+            let wrong = |p: String| vec![format!("{at}{p}")];
+            let mut acts = vec![];
+            if !s.canvas.is_empty() {
+                let sends = (self.touched(world, &view, &s.canvas)).map_err(wrong)?;
+                if let Some(want) = &s.act
+                    && sends != [want.clone()]
+                {
+                    let got = match sends.is_empty() {
+                        true => "什么都没有发".into(),
+                        false => json!(sends).to_string(),
+                    };
+                    let p = format!("画布应当发出 {}，实际是：{}", json!(want), clip(&got, 600));
+                    return Err(wrong(p));
+                }
+                acts.extend(sends.into_iter().map(|a| UiAction {
+                    name: a.name,
+                    data: a.data,
+                    values: BTreeMap::new(),
+                }));
+                if acts.is_empty() && (!s.requests.is_empty() || s.input_error.is_some()) {
+                    return Err(wrong("画布什么操作都没有发出".into()));
+                }
+            } else if let Some(act) = &s.act {
+                let a = match pick(&view.view, act, &s.values) {
+                    // 打完一局才发的这种，几下点不出来，当作是画布发出的
+                    Err(_) if !view.canvases.is_empty() && s.values.is_empty() => UiAction {
+                        name: act.name.clone(),
+                        data: act.data.clone(),
+                        values: BTreeMap::new(),
+                    },
+                    r => r.map_err(wrong)?,
+                };
+                acts.push(a);
+            }
+            let many = acts.len();
+            for (i, a) in acts.iter().enumerate() {
+                if let Err(p) = super::view::check_action(
+                    "画布发出的操作",
+                    &Action {
+                        name: a.name.clone(),
+                        data: a.data.clone(),
+                    },
+                ) {
+                    return Err(wrong(p));
+                }
+                // 画布一次发了几个时，请求和预期的错误算在最后一个上
+                let last = i + 1 == many;
+                let plain = ExampleStep::default();
+                let s = if last { s } else { &plain };
+                let done = self.act(world, context, a, &s.requests);
                 let end = done.result.as_ref().err().cloned();
                 *stopped = end.map(|e| (e, s.input_error.is_some()));
                 problems = check_act(s, done);
-                if problems.is_empty() {
-                    *stopped = None;
+                if !problems.is_empty() {
+                    break;
                 }
-                if problems.is_empty() {
-                    view = draw(world, &format!("{at}做完之后，"))?;
-                }
+                *stopped = None;
+                // 不在界面上了的画布就关了，再出现时从头来
+                view = draw(world, &format!("{at}做完之后，"))?;
+                let still: Vec<_> = view.view.canvases().iter().map(|c| c.0).collect();
+                world.played.retain(|p| still.contains(&&*p.name));
+            }
+            if many == 0 && !s.canvas.is_empty() {
+                view = draw(world, &format!("{at}做完之后，"))?;
+            }
+            if many > 0 || !s.canvas.is_empty() {
+                // 做过了，下面只核对界面
             } else if !s.values.is_empty() || !s.requests.is_empty() || s.input_error.is_some() {
                 problems.push("没有写 act，不能写 values、requests、input_error".into());
             }
@@ -413,7 +617,7 @@ impl Walker<'_> {
 
     /// 从走完的样子开始，每个操作各在一份数据上试：不能出错，做完界面还画得出来。
     /// 应用说填得不对，或发了例子里没有回复的请求而失败，都不算错。
-    fn try_all(&self, view: &View, context: &Context, world: &World) -> Vec<String> {
+    fn try_all(&self, drawn: &Drawn, context: &Context, world: &World) -> Vec<String> {
         // 自动试的另有时限；到时候就停，不算问题
         let limited = Self {
             deadline: self.deadline.min(Instant::now() + TRY_TIME),
@@ -421,7 +625,7 @@ impl Walker<'_> {
         };
         let mut seen = HashSet::new();
         let mut tries = vec![];
-        for f in view.actions() {
+        for f in drawn.view.actions() {
             if !seen.insert(format!("{} {}", f.action.name, f.action.data)) {
                 continue;
             }
@@ -437,6 +641,7 @@ impl Walker<'_> {
         // 先让每个操作都试到一次
         tries.sort_by_key(|t| t.1 as u8);
         let mut problems = vec![];
+        self.try_canvases(&limited, drawn, context, world, &mut problems);
         for (f, _, values) in tries.into_iter().take(MAX_TRIES) {
             if (self.stop)().is_some() || problems.len() >= 5 {
                 break;
@@ -472,6 +677,75 @@ impl Walker<'_> {
             }
         }
         problems
+    }
+}
+
+/// 画布上自动试几下。
+const MAX_TOUCHES: usize = 8;
+
+impl Walker<'_> {
+    /// 画布上能点的各点一下，再拖一个到最远的地方：发出的操作不能让应用出错。
+    fn try_canvases(
+        &self,
+        limited: &Self,
+        drawn: &Drawn,
+        context: &Context,
+        world: &World,
+        problems: &mut Vec<String>,
+    ) {
+        for ((name, _, data), l) in drawn.view.canvases().into_iter().zip(&drawn.canvases) {
+            let mut tries: Vec<Touch> = (l.taps.iter().take(MAX_TOUCHES))
+                .map(|id| Touch {
+                    tap: Some(id.clone()),
+                    ..Default::default()
+                })
+                .collect();
+            if let [a, b] = &l.far[..] {
+                tries.push(Touch {
+                    drag: Some(a.clone()),
+                    to: Some(b.clone()),
+                    ..Default::default()
+                });
+            }
+            for t in tries {
+                if (self.stop)().is_some() || limited.time_left().is_none() {
+                    return;
+                }
+                let at = match (&t.tap, &t.drag) {
+                    (Some(id), _) => format!("在画布 {name} 上点“{}”", clip(id, 60)),
+                    (_, id) => format!(
+                        "在画布 {name} 上拖“{}”",
+                        clip(id.as_deref().unwrap_or_default(), 60)
+                    ),
+                };
+                let sends = match limited.canvas(world, name, data, &[t]) {
+                    Ok(l) => l.sends(),
+                    Err(_) if limited.time_left().is_none() => return,
+                    Err(p) => {
+                        problems.push(format!("{at}：{p}"));
+                        continue;
+                    }
+                };
+                let mut world = world.clone();
+                for a in sends {
+                    let a = UiAction {
+                        name: a.name,
+                        data: a.data,
+                        values: BTreeMap::new(),
+                    };
+                    let done = limited.act(&mut world, context, &a, &[]);
+                    let failed = done.result.err().filter(|e| {
+                        e.by != StoppedBy::Input
+                            && done.problems.is_empty()
+                            && limited.time_left().is_some()
+                    });
+                    if let Some(e) = failed {
+                        let sent = clip(&json!({"name": a.name, "data": a.data}).to_string(), 200);
+                        problems.push(format!("{at}，发出 {sent}，出错：{}", clip(&e.reason, 600)));
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -572,7 +846,7 @@ fn check_value(f: &Field, v: &str) -> Result<(), String> {
             FieldKind::Toggle => ["true", "false"].contains(&v),
             FieldKind::Multi => are_options(f.options.as_deref().unwrap_or_default(), v),
             FieldKind::Date => is_date(v),
-            FieldKind::Select => f.options.iter().flatten().any(|o| o == v),
+            FieldKind::Select => f.options.iter().flatten().any(|o| o.label() == v),
             FieldKind::Text => !v.contains('\n'),
             FieldKind::Multiline => true,
         };
@@ -598,7 +872,9 @@ fn fill(fields: &[Field], how: Sample, world: &World) -> BTreeMap<String, String
             (Sample::Empty, FieldKind::Toggle) => "false".into(),
             (_, FieldKind::Toggle) => "true".into(),
             (Sample::Empty, _) if !f.required => String::new(),
-            (_, FieldKind::Select | FieldKind::Multi) => first.cloned().unwrap_or_default(),
+            (_, FieldKind::Select | FieldKind::Multi) => {
+                first.map(|o| o.label().into()).unwrap_or_default()
+            }
             (Sample::Odd, FieldKind::Time) => "23:59".into(),
             (_, FieldKind::Time) => "09:30".into(),
             // 填得进去的最小的数

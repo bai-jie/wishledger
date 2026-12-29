@@ -110,6 +110,32 @@ impl Session {
 #[derive(Default)]
 pub struct Sessions(Mutex<HashMap<i64, Arc<Run>>>);
 
+/// 一次进行中的会话，给用户看。
+pub(crate) struct Going {
+    pub run: i64,
+    pub workdir: PathBuf,
+    pub task: String,
+    pub allow_commands: bool,
+}
+
+impl Core {
+    pub(crate) fn sessions_now(&self) -> Vec<Going> {
+        let all = self.sessions.0.lock().unwrap();
+        let mut out: Vec<_> = (all.values())
+            .filter_map(|r| Some((r.id, r.session.as_ref()?)))
+            .filter(|(_, s)| !s.ended())
+            .map(|(run, s)| Going {
+                run,
+                workdir: s.workdir.clone(),
+                task: s.task.clone(),
+                allow_commands: s.allow_commands,
+            })
+            .collect();
+        out.sort_by_key(|s| s.run);
+        out
+    }
+}
+
 fn invalid(m: impl Into<String>) -> CommandError {
     CommandError::new(CommandErrorCode::Invalid, m)
 }
@@ -208,7 +234,7 @@ pub fn check_autostart(workdir: &Path, config: Option<&Path>) -> Result<(), Stri
     }
 }
 
-fn app(workdir: &str) -> LoadedApp {
+pub(crate) fn app(workdir: &str) -> LoadedApp {
     let permissions: Permissions = CAPABILITIES
         .iter()
         .map(|c| (c.to_string(), Scope::Folders(vec![workdir.into()])))

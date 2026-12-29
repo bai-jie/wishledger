@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     approver::{Rule, list_rules, rules_in},
     broker::PlanItem,
+    builtin::remind::forget_reminders,
     command::{CommandError, CommandErrorCode, CommandResult, Plan},
     contents::{ContentScope, ContentsReport, erase_in, forget_input_switch},
     core::{Core, find_app, json_column},
@@ -259,6 +260,7 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
         "versions",
         "used_versions",
         "timers",
+        "reminders",
         "placed_files",
         "app_data",
         "glances",
@@ -631,6 +633,7 @@ impl Core {
         })?;
         if by.is_some() {
             self.fault_point("uninstalled");
+            self.pictures.forget(&c.app);
         }
         r
     }
@@ -727,6 +730,7 @@ impl Core {
                 }
             } else {
                 tx.execute(&format!("DELETE FROM {table} WHERE app = ?1"), [app])?;
+                forget_reminders(tx, app)?;
             }
             glance::forget(tx, Some(app))?;
             // 按旧的数据预演出来的，要重新预演

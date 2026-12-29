@@ -4,12 +4,15 @@
 用法：cargo build && python3 tests/ui/run.py [输出目录]
 镜像要有 node、chromium 和 /tools/node_modules/puppeteer-core，用 UI_IMAGE 指定。
 UI_BROWSER=webkit 或 firefox 换别的浏览器，要另一个镜像，做法见 browsers.Containerfile。
-输出目录要是空的或不存在；截图在它的 shots/ 里。UI_FAST=1 跳过要等五分钟的过期测试。
+输出目录要是空的或不存在；截图在它的 box/shots/ 里。UI_FAST=1 跳过要等五分钟的过期测试。
+分成几份（PARTS）同时跑，每份有自己的数据目录、端口和容器，在输出目录的 份名/ 里；内存不够时一份接一份，跑到一半不够了就停掉几份，过后从头再跑。
+任何一份没通过，或有一步没跑到、跑了两次，都算失败。UI_PART=许愿 只跑这一份，几份用逗号隔开；
+UI_JOBS=2 最多同时跑两份，1 就是一份接一份。
 容器只看得到输出目录里的 box/；要在本机做的事（运行命令行、停掉常驻进程等）由这个脚本代做，
 两边经标准输入输出各写一行 JSON。
 """
 
-import http.server, json, os, pathlib, shutil, signal, subprocess, sys, tempfile, threading, time
+import collections, http.server, json, os, pathlib, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, zlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BIN = ROOT / "target/debug/wishledger"
@@ -168,6 +171,56 @@ export async function act(a: UiAction): Promise<string> {
 """,
 }
 # 各种边角情况的应用；第二版只改了说法
+# 按了键就停不下来的画布。启用前的检查不按键，看不出来
+STUCK = {
+    "manifest.json": json.dumps({"id": "stuck", "version": 1, "name": "停不下来", "triggers": [], "ui": {"actor": "main"}, "permissions": {"state": True}}),
+    "main.ts": """export const pad: Canvas = {
+  event(e) { while (e.type === "key"); },
+  draw(stage, env) { stage.height(100); stage.put("a", { x: 0, y: 0, w: env.width, h: 100 }, (g, w, h) => g.fillRect(0, 0, w, h)); },
+};
+export async function view(): Promise<View> {
+  return { type: "column", children: [
+    { type: "canvas", name: "pad", label: "一块画布" },
+    { type: "button", label: "好的按钮", action: { name: "ok" } },
+  ] };
+}
+export async function act(): Promise<string> { return "收到了"; }
+""",
+}
+# 界面里有相册、单独一张和列表里的缩略图；有的打不开。点按钮换掉第一张
+ALBUM = {
+    "manifest.json": json.dumps({
+        "id": "album", "version": 1, "name": "相册<b>", "icon": "camera", "triggers": [], "ui": {"actor": "main"},
+        "settings": {"folder": {"title": "照片在哪里", "type": "folder", "required": True}},
+        "permissions": {"fs.read_image": [{"setting": "folder"}], "state": True}}),
+    "main.ts": """export async function view(context: Context): Promise<View> {
+  const at = (n: string) => context.settings.folder + '/' + n;
+  const first = (await state.get({ key: 'first' })).value ?? '1.png';
+  const image = (n: string): View => ({ type: 'image', path: at(n), alt: '第 ' + n + ' 张', caption: n });
+  return { type: 'column', children: [
+    { type: 'grid', children: [String(first), ...Array.from({ length: 40 }, (_, i) => (i + 2) + '.png')].map(image) },
+    { type: 'list', empty: '', items: [
+      { key: 'a', title: '一张竖的', image: at('3.png'), detail: [image('3.png')] },
+      { key: 'b', title: '没有了的', image: at('没有.png') },
+      { key: 'c', title: '别处的', image: '~/别处的.png' },
+      { key: 'd', title: '其实是网页', image: at('网页.svg') },
+    ] },
+    { type: 'button', label: '换第一张', action: { name: 'swap' } },
+  ] };
+}
+export async function act(): Promise<void> { await state.set({ key: 'first', value: '5.png' }); }
+""",
+}
+
+
+def picture(w, h, n):
+    """一张 PNG：不同的 n 颜色不同。"""
+    row = lambda y: b"\0" + b"".join(bytes(((n * 37 + x * 90 // w) % 256, (n * 91 + y * 120 // h) % 256, (n * 53 + 80) % 256)) for x in range(w))
+    part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + part(b"IDAT", zlib.compress(b"".join(row(y) for y in range(h)))) + part(b"IEND", b""))
+
+
 def tricky(version):
     names = ["append", "replaceChildren", "submit", "elements", "children", "name", "id", "action", "method", "length",
              "addEventListener", "querySelectorAll", "contains", "remove", "setAttribute", "__proto__", "constructor", "innerHTML"]
@@ -358,6 +411,13 @@ def command(*args):
     return [str(BIN), "--home", str(HOME), "--data-dir", str(DATA), *args]
 
 
+# 每份大约要几秒，久的先跑。名字和 e2e.mjs 的 PARTS 一样
+PARTS = {"过期": 320, "许愿": 150, "界面": 150, "模型": 120, "批准": 90, "基本": 80}
+# 一份最多用约 700 MB 内存（2026-12-29 量的）。多开一份之前要有 ROOM MB 可用：别人编译一个最多约 5 GB。
+# 跑到一半只剩不到 LOW，就停掉最后开始的，过后从头再跑
+ROOM, LOW = 5700, 2000
+
+
 class Host:
     server = None
     mcps = []
@@ -416,6 +476,32 @@ class Host:
         r = self.cli("install", str(d))
         assert r["code"] == 0, r
 
+    def sample(self, *apps):
+        """装上附带的样例并启用。"""
+        for app in apps:
+            r = self.cli("install", str(ROOT / "apps" / app))
+            assert r["code"] == 0, r
+            self.enable(app)
+
+    def drink(self):
+        """许愿做出“喝水提醒”并启用。"""
+        self.wish_command()
+        r = self.cli("--json", "wish", "提醒我喝水，每小时吧", "--agree")
+        assert r["code"] == 0, r
+        self.enable("drink-water")
+
+    def enable(self, app):
+        """不看就启用：别处已经测过怎么看、怎么确认。"""
+        def ask(*args):
+            r = self.cli("--json", *args)
+            assert r["code"] == 0, r
+            return json.loads(r["out"])["data"]
+        seen = ask("permissions", app).get("one_step")
+        if seen:
+            return ask("agree", app, seen) and None
+        ask("permissions", app, "--confirm")
+        ask("confirm", str(ask("preview", app)["id"]))
+
     def evil(self):
         for f in EVIL_FILES:
             old(HOME / "Inbox" / f)
@@ -427,6 +513,19 @@ class Host:
 
     def tricky(self, version):
         self.install(f"tricky{version}", tricky(version))
+
+    def stuck(self):
+        self.install("stuck", STUCK)
+
+    def album(self):
+        d = HOME / "照片"
+        d.mkdir()
+        for n in range(1, 42):
+            (d / f"{n}.png").write_bytes(picture(*((90, 120) if n % 3 == 0 else (120, 90)), n))
+        (d / "网页.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+        (HOME / "别处的.png").write_bytes(picture(60, 60, 99))
+        self.install("album", ALBUM)
+
     def notes(self):
         for f in ["笔记/周会.md", "笔记/家里/装修.txt", "笔记/<b>粗/x.jpg", "笔记/末尾有空格 /x.jpg", ".ssh/config"]:
             old(HOME / f)
@@ -528,9 +627,109 @@ class Host:
                 p.wait()
 
 
+def available():
+    """还有多少 MB 内存可用；不知道就当够用。"""
+    try:
+        return int(re.search(r"MemAvailable:\s+(\d+)", pathlib.Path("/proc/meminfo").read_text())[1]) // 1024
+    except OSError:
+        return 1 << 20
+
+
+def every(names):
+    """同时跑几份，合成一份报告。返回结束状态。"""
+    start = time.time()
+    jobs = int(os.environ.get("UI_JOBS") or max(1, min(len(PARTS), (os.cpu_count() or 2) // 3)))
+    todo = sorted(names, key=lambda n: -PARTS[n])
+    running, at, code, took, stopped = {}, {}, {}, {}, []
+    most = changed = 0
+    OUT.mkdir(parents=True, exist_ok=True)
+    try:
+        while todo or running:
+            for n, (since, p) in list(running.items()):
+                if p.poll() is not None:
+                    del running[n]
+                    code[n], took[n] = p.returncode, time.time() - since
+                    print(f"{'失败' if code[n] else '通过'}  {n}，{took[n]:.0f} 秒", flush=True)
+            # 开始或停掉一份，要过几秒才看得出内存变了多少
+            settled = time.time() - changed > 10
+            if settled and len(running) > 1 and available() < LOW:
+                n = list(running)[-1]
+                since, p = running.pop(n)
+                p.terminate()
+                # 停掉之前就已经失败了的，算失败，不重跑
+                if p.wait() != 143 or "\n    at " in at[n].with_suffix(".log").read_text():
+                    code[n], took[n] = 1, time.time() - since
+                else:
+                    todo.append(n)
+                stopped.append(n)
+                changed = time.time()
+                print(f"内存不够，停掉 {n}", flush=True)
+            elif todo and len(running) < jobs and (not running or settled and available() >= ROOM):
+                n = todo.pop(0)
+                at[n] = OUT / f"{n}{stopped.count(n) or ''}"
+                with open(at[n].with_suffix(".log"), "w") as log:
+                    running[n] = time.time(), subprocess.Popen([sys.executable, __file__, str(at[n])], stdin=subprocess.DEVNULL,
+                                                               stdout=log, stderr=log, env={**os.environ, "UI_ONE": n})
+                most = max(most, len(running))
+                changed = time.time()
+                print(f"开始  {n}，可用内存 {available() / 1000:.1f} GB", flush=True)
+            time.sleep(0.5)
+    finally:
+        for _, p in running.values():
+            p.terminate()
+        for _, p in running.values():
+            p.wait()
+
+    bad = [f"{n} 没有通过" for n in names if code[n] != 0]
+    shots, done = BOX / "shots", collections.Counter()
+    shots.mkdir(parents=True)
+    with open(OUT / "serve.log", "w") as serve:
+        for n in names:
+            log = at[n].with_suffix(".log").read_text()
+            print(f"\n== {n}\n{log}", end="")
+            ran = re.findall(r"^ *(?:\d+ 秒|跳过)  (.+)$", log, re.M)
+            if code[n] == 0 and ran[-1:] != ["全部通过"]:
+                bad.append(f"{n} 没有跑到最后")
+            done.update(ran)
+            if (at[n] / "serve.log").exists():
+                serve.write(f"== {n}\n{(at[n] / 'serve.log').read_text()}")
+            for f in sorted((at[n] / "box/shots").glob("*")):
+                # 没通过时留下的，几份都可能有
+                to = shots / (f"{f.stem}-{n}{f.suffix}" if f.stem in ["failed", "timeout"] else f.name)
+                if to.exists():
+                    bad.append(f"有两份都截了 {f.name}")
+                shutil.copy(f, to)
+    want = set(re.findall(r'\bstep\("([^"]+)"\)', (ROOT / "tests/ui/e2e.mjs").read_text())) - {"全部通过"}
+    del done["全部通过"]
+    if set(names) == set(PARTS):
+        bad += [f"没跑到：{t}" for t in sorted(want - set(done))]
+    bad += [f"跑了 {k} 次：{t}" for t, k in done.items() if k > 1]
+    print()
+    # 没通过的放在最后，再写一遍
+    for n in names:
+        if code[n] != 0:
+            print(f"== {n} 的最后\n" + "\n".join(at[n].with_suffix(".log").read_text().splitlines()[-25:]))
+    print("；".join(f"{n} {took[n]:.0f} 秒" for n in names))
+    print(f"{len(done)} 步，{len(list(shots.iterdir()))} 张截图，最多同时 {most} 份，一共 {time.time() - start:.0f} 秒，截图在 {shots}")
+    if stopped:
+        print(f"内存不够停掉过，后来从头再跑：{'、'.join(stopped)}（停掉之前就失败的不重跑，算失败）")
+    if set(names) != set(PARTS):
+        print(f"只跑了：{'、'.join(names)}")
+    print("\n".join(["有失败：", *bad]) if bad else "全部通过")
+    return 1 if bad else 0
+
+
 def main():
+    # 被停掉时也要收拾：停掉常驻进程，删掉容器
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     if OUT.exists() and any(OUT.iterdir()):
         sys.exit(f"{OUT} 不是空的")
+    part = os.environ.get("UI_ONE")
+    if not part:
+        names = [n for n in (os.environ.get("UI_PART") or "").replace("，", ",").split(",") if n] or list(PARTS)
+        if set(names) - set(PARTS) or len(set(names)) < len(names):
+            sys.exit(f"UI_PART 只能从这些里选：{'、'.join(PARTS)}")
+        sys.exit(every(names))
     for d in [DOWNLOADS, HOME / "proj", BOX / "shots"]:
         d.mkdir(parents=True)
     for f in ["旅行.jpg", "setup.dmg", "notes.txt"]:
@@ -544,7 +743,7 @@ def main():
         host.serve()
         box = subprocess.Popen(
             ["docker", "run", "--rm", "-i", "--init", "--name", name, "--network", "host", "-u", f"{os.getuid()}:{os.getgid()}",
-             "-e", "HOME=/tmp", "-e", f"UI_FAST={os.environ.get('UI_FAST', '')}", "-e", f"UI_BROWSER={BROWSER}",
+             "-e", "HOME=/tmp", "-e", f"UI_FAST={os.environ.get('UI_FAST', '')}", "-e", f"UI_BROWSER={BROWSER}", "-e", f"UI_PART={part}",
              "-v", f"{BOX}:/box", "-w", "/box", IMAGE, "node", "/box/e2e.mjs"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         for line in box.stdout:
@@ -562,7 +761,6 @@ def main():
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
         host.stop()
-    print(f"截图在 {BOX / 'shots'}")
     sys.exit(code)
 
 

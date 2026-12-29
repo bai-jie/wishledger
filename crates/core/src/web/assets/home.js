@@ -1,8 +1,8 @@
 // 首页：要你处理的在最上面；输入框既找应用又能许愿；常用的是卡片，其余是列表。
 // 每个区块是一个函数，返回一个元素，有哪些、什么顺序由外观决定。要你处理的不在里面：它总在最上面。
 
-import { run } from "/api.js";
-import { button, h, fill, toast, turns, u } from "/dom.js";
+import { onPhone, run } from "/api.js";
+import { button, feel, h, fill, toast, turns, u } from "/dom.js";
 import { icon, tile, hue } from "/icons.js";
 import { arrange as setPinned, isPinned, look, pin, sorted, watch } from "/look.js";
 import { carry as restyle, choice } from "/looks.js";
@@ -26,7 +26,7 @@ export async function show(root, { shared }) {
   let seen;
   const begin = turns();
   let arranging = false;
-  /** 选好的应用文件，重画之后还在 */
+  /** 重画之后还开着 */
   const file = importing();
   /** 正在输入的，重画时不能丢 */
   const text = h("input", {
@@ -237,19 +237,20 @@ export async function show(root, { shared }) {
         h("span", { class: "row-main" }, h("strong", {}, saidOrDid(e, 80)),
           h("p", {}, u(e.app_name), "，", time(e.time))))))));
 
-  /** 第一次用：说清楚这是什么，从哪里开始。 */
+  /** 第一次用：两条路，装一个现成的马上能用，或接上模型说一句做一个。挑样子不急，放在最后。 */
   function welcome() {
     const noModel = data.notice.no_model;
     return h("div", { class: "welcome" },
-      h("h1", {}, "说一句，", h("br"), "就有一个应用"),
-      h("p", { class: "lead" }, "把想要的写成一句话，模型帮你做成应用。它能做什么由你决定，做过的都记着，大多能撤销。"),
-      noModel ? h("div", { class: "result" }, h("h2", {}, "先接上一个模型"),
-        h("p", {}, "填上模型服务的接口地址和密钥就行。密钥只存在这台设备上，应用看不到。"),
-        h("div", { class: "buttons" }, h("a", { class: "button primary", href: "#/resources" }, "添加模型")))
+      h("header", { class: "hello" }, h("div", { class: "orb", "aria-hidden": "true" }, h("i")),
+        h("h1", {}, "说一句，就有一个应用"),
+        h("p", { class: "lead" }, "能做什么由你决定，做过的大多能撤销。")),
+      noModel ? h("ul", { class: "rows" }, h("li", {}, h("a", { class: "row", href: "#/resources" },
+        h("span", { class: "tile store" }, icon("wish")),
+        h("span", { class: "row-main" }, h("strong", {}, "用自己的话做一个"), h("p", {}, "先接上一个模型：要它的接口地址和密钥")), icon("next"))))
         : h("div", { class: "result" }, h("h2", {}, "比如"),
           h("ul", { class: "ideas" }, ["记下每天的血压，高了提醒我", "这个网页降价了告诉我", "下载文件夹每晚自动整理"].map((x) => h("li", {}, button(x, () => carry("", x))))),
           h("div", { class: "buttons" }, h("a", { class: "button primary", href: "#/wish" }, "去许愿"))),
-      first, samples(shared.samples, [], noModel ? "还没有模型？先装一个现成的看看" : undefined), file);
+      samples(shared.samples, [], "先装一个试试"), first, file);
   }
 
   async function draw(force) {
@@ -315,6 +316,14 @@ export async function show(root, { shared }) {
       renewing = false;
     }
   }
+  // 手机上长按一个应用就开始整理，和手机桌面一样
+  root.addEventListener("contextmenu", (e) => {
+    if (!onPhone() || arranging || !e.target.closest("[data-app]")) return;
+    e.preventDefault();
+    arranging = true;
+    feel("hold");
+    draw(true).catch((e) => e.code || console.error(e));
+  });
   const visible = () => !document.hidden && renew();
   document.addEventListener("visibilitychange", visible);
   await draw(true);

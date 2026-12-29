@@ -10,6 +10,8 @@ const KINDS: { [name: string]: { icon: Icon; color: Color } } = {
   其他: { icon: "tag", color: "gray" },
 };
 const names = Object.keys(KINDS);
+/** 往前能翻到多久以前。 */
+const MONTHS = 12;
 
 const yuan = (cents: number) => `¥${(cents / 100).toFixed(2).replace(/\B(?=(\d{3})+\.)/g, ",")}`;
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -36,6 +38,19 @@ const sum = (all: Entry[]) => all.reduce((n, e) => n + e.value.cents, 0);
 /** 到这个月的几号为止一共花了多少。 */
 const until = (all: Entry[], day: number) => sum(all.filter((e) => Number(e.date.slice(8)) <= day));
 
+/** 记一笔和改一笔用同一张表单。 */
+const form = (submit: string, action: Action, e: { amount?: string; kind: string; note?: string; date: string }): View => ({
+  type: "form",
+  submit,
+  action,
+  fields: [
+    { name: "amount", label: "金额（元）", kind: "number", value: e.amount, required: true },
+    { name: "kind", label: "类别", kind: "select", options: names.map((label) => ({ label, ...KINDS[label] })), value: e.kind, required: true },
+    { name: "note", label: "备注", kind: "text", value: e.note },
+    { name: "date", label: "日期", kind: "date", value: e.date, required: true },
+  ],
+});
+
 /** 按天分组，一天一个列表。 */
 function days(all: Entry[], today: string): View[] {
   const dates = [...new Set(all.map((e) => e.date))];
@@ -52,121 +67,186 @@ function days(all: Entry[], today: string): View[] {
         title: e.value.note || e.value.kind,
         subtitle: e.value.note ? e.value.kind : undefined,
         value: yuan(e.value.cents),
-        detail: [{ type: "button", label: "删除这一笔", style: "danger", action: { name: "remove", data: e.key } }],
+        category: KINDS[e.value.kind] ? e.value.kind : "其他",
+        detail: [
+          form("保存", { name: "edit", data: e.key }, { amount: String(e.value.cents / 100), kind: e.value.kind, note: e.value.note, date: e.date }),
+        ],
+        quick: [
+          { label: "今天又花", icon: "repeat", action: { name: "again", data: e.key } },
+          { label: "删除", style: "danger", action: { name: "remove", data: e.key } },
+        ],
       })),
     };
   });
 }
 
+/** 各类花了多少，多的在前。 */
+function byKind(all: Entry[]): ListItem[] {
+  const total = sum(all);
+  return names
+    .map((name) => ({ name, cents: sum(all.filter((e) => e.value.kind === name)) }))
+    .filter((k) => k.cents > 0)
+    .sort((a, b) => b.cents - a.cents)
+    .map((k) => ({
+      key: k.name,
+      ...KINDS[k.name],
+      title: k.name,
+      subtitle: `${Math.round((k.cents / total) * 100)}%`,
+      value: yuan(k.cents),
+      progress: k.cents / total,
+    }));
+}
+
+/** 一天天加起来，有前一个月的就一起比。 */
+function pace(all: Entry[], last: Entry[], days: number): View {
+  const both = last.length > 0;
+  return {
+    type: "chart",
+    kind: "line",
+    title: "一天天加起来（元）",
+    series: both ? ["这个月", "前一个月"] : undefined,
+    points: Array.from({ length: days }, (_, i) => ({ label: `${i + 1} 日`, value: both ? [until(all, i + 1) / 100, until(last, i + 1) / 100] : until(all, i + 1) / 100 })),
+  };
+}
+
 export async function view(): Promise<View> {
   const today = (await time.now()).iso.slice(0, 10);
   const day = Number(today.slice(8));
-  const months: { name: string; all: Entry[] }[] = [];
-  for (let n = 5; n >= 0; n--) {
+  let months: { name: string; all: Entry[] }[] = [];
+  for (let n = MONTHS - 1; n >= 0; n--) {
     const name = back(today.slice(0, 7), n);
     months.push({ name, all: await month(name) });
   }
-  const [last, now] = [months[4].all, months[5].all];
+  // 从第一个记过账的月开始
+  const begin = months.findIndex((m) => m.all.length > 0);
+  months = months.slice(begin < 0 ? -1 : begin);
+  const now = months[months.length - 1].all;
+  const add = form("记下", { name: "add" }, { kind: names[0], date: today });
+  if (begin < 0) return { type: "column", children: [add, { type: "list", empty: "这个月还没有记账。先记下刚花的一笔", items: [] }] };
   const total = sum(now);
-  const less = until(last, day) - total;
-  const running = Array.from({ length: day }, (_, i) => until(now, i + 1) / 100);
-  const kinds = names
-    .map((name) => ({ name, cents: sum(now.filter((e) => e.value.kind === name)) }))
-    .filter((k) => k.cents > 0)
-    .sort((a, b) => b.cents - a.cents);
-  const shown = now.slice(0, 300);
+  const plan = (await state.get({ key: "plan" })).value as number | null;
+  const says = (m: Entry[], last: Entry[], current: boolean) => {
+    if (last.length === 0) return undefined;
+    const less = (current ? until(last, day) : sum(last)) - sum(m);
+    return `比${current ? "上月同期" : "前一个月"}${less >= 0 ? "少" : "多"} ${yuan(Math.abs(less))}`;
+  };
+  // 整个界面有上限，从新的往旧的放，太早的只看合计
+  let room = 400;
+  const pages = months.map((m, i) => {
+    const current = i === months.length - 1;
+    const last = months[i - 1]?.all ?? [];
+    const spent = sum(m.all);
+    const compare = says(m.all, last, current);
+    return { ...m, current, last, spent, compare };
+  });
+  const shown = new Map<string, Entry[]>();
+  for (const p of [...pages].reverse()) {
+    shown.set(p.name, p.all.slice(0, room));
+    room -= Math.min(room, p.all.length);
+  }
+  const label = (name: string) => `${Number(name.slice(5))} 月`;
+  const recent = months.slice(-6);
   return {
     type: "column",
-    glance: { label: "这个月", value: yuan(total).replace(/\.\d+$/, ""), mini: { kind: "trend", values: running } },
+    glance: { label: "这个月", value: yuan(total).replace(/\.\d+$/, ""), mini: { kind: "trend", values: Array.from({ length: day }, (_, i) => until(now, i + 1) / 100) } },
     children: [
+      add,
       {
-        type: "stat",
-        style: "main",
-        label: `${Number(today.slice(5, 7))} 月支出`,
-        value: yuan(total),
-        note: last.length > 0 ? `比上月同期${less >= 0 ? "少" : "多"} ${yuan(Math.abs(less))}` : undefined,
-      },
-      ...(now.length > 0
-        ? [
+        type: "tabs",
+        style: "pages",
+        start: label(today.slice(0, 7)),
+        tabs: pages.map(({ name, all, current, last, spent, compare }) => ({
+          label: label(name),
+          children: [
             {
-              type: "chart" as const,
-              kind: "line" as const,
-              title: "一天天加起来（元）",
-              series: last.length > 0 ? ["这个月", "上个月"] : undefined,
-              points: running.map((v, i) => ({ label: `${i + 1} 日`, value: last.length > 0 ? [v, until(last, i + 1) / 100] : v })),
+              type: "stat",
+              style: "main",
+              label: "支出",
+              value: yuan(spent),
+              note: current && plan ? (spent <= plan ? `预算 ${yuan(plan)}，还能花 ${yuan(plan - spent)}` : `预算 ${yuan(plan)}，超了 ${yuan(spent - plan)}`) : compare,
+              progress: current && plan ? Math.min(1, spent / plan) : undefined,
             },
             {
-              type: "tabs" as const,
+              type: "tabs",
               tabs: [
-                { label: "明细", children: days(shown, today) },
                 {
-                  label: "分类",
+                  label: "明细",
                   children: [
-                    {
-                      type: "list" as const,
-                      empty: "",
-                      items: kinds.map((k) => ({
-                        key: k.name,
-                        ...KINDS[k.name],
-                        title: k.name,
-                        subtitle: `${Math.round((k.cents / total) * 100)}%`,
-                        value: yuan(k.cents),
-                        progress: k.cents / total,
-                      })),
-                    },
+                    all.length > 0 ? { type: "column", search: true, children: days(shown.get(name) ?? [], today) } : { type: "list", empty: "这个月没有记账", items: [] },
+                    ...((shown.get(name) ?? []).length < all.length ? [{ type: "text" as const, style: "hint" as const, text: `这个月有 ${all.length} 笔，太多了，这里没有列全` }] : []),
                   ],
                 },
+                { label: "分类", children: [{ type: "list", empty: "记了账，这里会按类别加起来", items: byKind(all) }] },
                 {
-                  label: "每月",
+                  label: "走势",
                   children: [
-                    {
-                      type: "chart" as const,
-                      kind: "bar" as const,
-                      title: "半年来每月花了多少（元）",
-                      points: months.map((m) => ({ label: `${Number(m.name.slice(5))} 月`, value: sum(m.all) / 100 })),
-                    },
+                    ...(all.length > 0 ? [pace(all, last, current ? day : 31)] : []),
+                    ...(current && plan && compare ? [{ type: "text" as const, style: "hint" as const, text: compare }] : []),
+                    ...(current && recent.length > 1
+                      ? [{ type: "chart" as const, kind: "bar" as const, title: "每月花了多少（元）", points: recent.map((m) => ({ label: label(m.name), value: sum(m.all) / 100 })) }]
+                      : []),
+                    ...(current
+                      ? [{
+                          type: "card" as const,
+                          title: "每月预算",
+                          icon: "coins" as const,
+                          collapsed: true,
+                          children: [
+                            {
+                              type: "form" as const,
+                              submit: "定下",
+                              action: { name: "plan" },
+                              fields: [{ name: "amount", label: "一个月打算花多少（元）", kind: "number" as const, value: plan ? String(plan / 100) : undefined, hint: "空着就是不定" }],
+                            },
+                          ],
+                        }]
+                      : []),
                   ],
                 },
               ],
             },
-          ]
-        : [{ type: "list" as const, empty: "这个月还没有记账", items: [] }]),
-      {
-        type: "popup",
-        label: "记一笔",
-        style: "main",
-        children: [
-          {
-            type: "form",
-            submit: "记下",
-            action: { name: "add" },
-            fields: [
-              { name: "amount", label: "金额（元）", kind: "number", required: true },
-              { name: "kind", label: "类别", kind: "select", options: names, value: names[0], required: true },
-              { name: "note", label: "备注", kind: "text" },
-              { name: "date", label: "日期", kind: "date", value: today, required: true },
-            ],
-          },
-        ],
+          ],
+        })),
       },
     ],
   };
 }
 
 export async function act(a: UiAction): Promise<string> {
-  if (a.name === "remove") {
-    const old = (await state.get({ key: a.data })).value as Expense | null;
-    if (!old) throw new InputError("这一笔已经删掉了");
+  const money = (text: string) => {
+    const cents = Math.round(Number(text) * 100);
+    if (!(cents > 0 && cents <= 100_000_000)) throw new InputError("金额要大于 0，最多一百万元");
+    return cents;
+  };
+  if (a.name === "plan") {
+    const cents = a.values.amount.trim() ? money(a.values.amount) : null;
+    await state.set({ key: "plan", value: cents });
+    return cents ? `每月预算 ${yuan(cents)}` : "不定预算了";
+  }
+  const { iso, unix_ms } = await time.now();
+  const put = async (date: string, value: Expense) => {
+    const { bytes } = await random.bytes({ length: 4 });
+    await state.set({ key: `expense/${date}/${unix_ms}-${bytes.join("")}`, value });
+  };
+  const old = a.name === "add" ? null : ((await state.get({ key: a.data })).value as Expense | null);
+  if (a.name !== "add" && !old) throw new InputError("这一笔已经删掉了");
+  if (old && a.name === "remove") {
     await state.set({ key: a.data, value: null });
     return `删掉了 ${old.kind} ${yuan(old.cents)}`;
   }
+  if (old && a.name === "again") {
+    await put(iso.slice(0, 10), old);
+    return `又记下一笔 ${old.kind} ${yuan(old.cents)}`;
+  }
   const { amount, kind, note, date } = a.values;
-  const cents = Math.round(Number(amount) * 100);
-  if (!(cents > 0 && cents <= 100_000_000)) throw new InputError("金额要大于 0，最多一百万元");
+  const cents = money(amount);
   if (!names.includes(kind)) throw new InputError("请选一个类别");
   if (note.length > 200) throw new InputError("备注太长了，最多 200 个字");
-  const { unix_ms } = await time.now();
-  const { bytes } = await random.bytes({ length: 4 });
-  await state.set({ key: `expense/${date}/${unix_ms}-${bytes.join("")}`, value: { cents, kind, note: note.trim() } });
-  return `记下了 ${kind} ${yuan(cents)}`;
+  const value = { cents, kind, note: note.trim() };
+  if (old && a.data.split("/")[1] === date) await state.set({ key: a.data, value });
+  else {
+    await put(date, value);
+    if (old) await state.set({ key: a.data, value: null });
+  }
+  return `${old ? "改成了" : "记下了"} ${kind} ${yuan(cents)}`;
 }

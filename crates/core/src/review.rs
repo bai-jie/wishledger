@@ -166,7 +166,7 @@ fn trigger_text(t: &Trigger) -> String {
     }
 }
 
-const HAS_UI: &str = "打开它的界面时；在里面点按钮、勾选、提交表单时，填的内容会交给它";
+pub(crate) const HAS_UI: &str = "打开它的界面时；在里面点按钮、勾选、提交表单时，填的内容会交给它";
 
 /// 一项权限能做什么。
 pub(crate) fn about(key: &str) -> &'static str {

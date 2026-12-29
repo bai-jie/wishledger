@@ -25,8 +25,8 @@ pub(crate) use child::run;
 
 /// 能读的原文件多大。写成 base64 后要放得进发给子进程的一行。
 pub(crate) const MAX_FILE: u64 = 20 << 20;
-/// 缩小到长边不超过这么多：一般的字还看得清，多数模型也会缩到差不多大。
-const LONGEST: u32 = 1600;
+/// 给应用、模型看的，长边不超过这么多：一般的字还看得清，多数模型也会缩到差不多大。
+pub(crate) const LONGEST: u32 = 1600;
 /// 最多多少像素（宽乘高）：手机常见的最大约五千万。
 const MAX_PIXELS: u64 = 64_000_000;
 /// 解开以后最多占多少内存。先按图片自己说的大小算，超过就不解。
@@ -40,6 +40,8 @@ const TIME: Duration = Duration::from_secs(20);
 pub(crate) struct ShrinkJob {
     /// 整个文件，base64
     data: String,
+    /// 缩小到长边不超过这么多
+    longest: u32,
     /// 缩小后的文件最多多大
     most: u64,
 }
@@ -95,10 +97,11 @@ fn readable(raw: &[u8]) -> bool {
         || raw.starts_with(b"RIFF") && raw.get(8..12) == Some(b"WEBP")
 }
 
-/// 缩小一张图片。`most`：缩小后最多多大。
+/// 缩小一张图片。`longest`：长边最多多少像素；`most`：缩小后最多多大。
 pub(crate) fn shrink(
     helper: Option<&Helper>,
     raw: &[u8],
+    longest: u32,
     most: u64,
     stop: Stop,
 ) -> RequestResult<Shrunk> {
@@ -112,6 +115,7 @@ pub(crate) fn shrink(
     }
     let job = ShrinkJob {
         data: base64(raw),
+        longest,
         most,
     };
     let limits = SandboxLimits {

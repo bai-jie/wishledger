@@ -14,9 +14,10 @@ use serde_json::Value;
 
 use crate::{
     agent::{AgentSpec, AgentStarted},
-    app_file::{AppFile, FromFile, ImportResult},
+    app_file::{AppFile, FileInfo, FromFile, ImportResult},
     approver::{Choice, Rule, RuleSpec},
     asking::PendingApproval,
+    auto_allowed::AutoAllowed,
     broker::PlanItem,
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
     contract::{Contract, FoundContract},
@@ -42,6 +43,7 @@ use crate::{
     types::Reply,
     ui::{
         look::{Color, Icon},
+        picture::AppPicture,
         view::{Glance, View},
     },
     unanswered::Unanswered,
@@ -202,9 +204,21 @@ pub enum Command {
         app: String,
         keys: Vec<String>,
     },
-    /// 把应用的代码、设置和它保存的数据导出成应用文件
+    /// 把应用的代码、设置和它保存的数据导出成应用文件，给自己备份
     ExportApp {
         app: String,
+    },
+    /// 做一个发给别人的应用文件：只有清单、代码、例子和选了的设置，没有保存的数据
+    ShareApp {
+        app: String,
+        /// 带上哪几项设置现在的值；密钥、文件夹不能带
+        #[serde(default)]
+        settings: Vec<String>,
+    },
+    /// 看应用文件里有什么，不装，也不运行里面的代码
+    InspectAppFile {
+        /// `AppFile`，由核心检查
+        file: Value,
     },
     /// 装应用文件，成为待启用版本；带来的数据启用时才放回。同一个应用装着时拒绝
     ImportApp {
@@ -219,6 +233,28 @@ pub enum Command {
     AppView {
         app: String,
         /// 看待启用的版本（要预演的应用，权限要确认过）；默认看正在用的
+        #[serde(default)]
+        preview: bool,
+    },
+    /// 取界面里的一张图片，见 `ui/picture.rs`。应用拿不到它
+    AppPicture {
+        app: String,
+        /// `AppView` 给的编号
+        drawing: u64,
+        /// 照界面里写的
+        path: String,
+        /// 点开看的大图；默认是缩略图
+        #[serde(default)]
+        large: bool,
+        /// 已经有的那张的 `mark`
+        #[serde(default)]
+        have: Option<String>,
+    },
+    /// 应用的代码，画布在界面里跑它，见 `ui/canvas.rs`
+    AppCanvas {
+        app: String,
+        /// `AppView` 给的版本；已经换了就报错
+        version: u32,
         #[serde(default)]
         preview: bool,
     },
@@ -271,6 +307,16 @@ pub enum Command {
     },
     RemoveRule {
         id: i64,
+    },
+    /// 现在哪些情况不问用户就会做
+    AutoAllowed {},
+    /// 把一条“先问模型”的规则改成先问用户。编号会变
+    AskInstead {
+        id: i64,
+    },
+    /// 收回一次“这次运行里都允许”。`request`：当时批准的那个请求
+    EndWholeRun {
+        request: i64,
     },
     /// 密钥库里有哪些密钥，不含值
     Secrets {},
@@ -683,6 +729,8 @@ impl Command {
                 | UndoRequest { .. }
                 | AddRule { .. }
                 | RemoveRule { .. }
+                | AskInstead { .. }
+                | EndWholeRun { .. }
                 | SetSecret { .. }
                 | SetModelService { .. }
                 | RemoveModelService { .. }
@@ -732,6 +780,20 @@ pub enum AppStatus {
     NotEnabledYet,
 }
 
+/// 应用定好、还会响的提醒。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Reminders {
+    pub count: u32,
+    /// 最近的一个是什么时候（毫秒时间戳）
+    pub next: i64,
+    /// 最近的一个的标题，应用写的
+    pub title: String,
+    /// 停用了，或不允许它提醒：先留着，到时刻不响
+    pub silent: bool,
+    /// 待启用的版本不再要这项权限：启用后都取消
+    pub dropped_by_pending: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AppInfo {
     pub app: String,
@@ -756,6 +818,9 @@ pub struct AppInfo {
     pub glance_stale: bool,
     /// 下一次定时（毫秒时间戳）；没有启用或没有定时则为空
     pub next_run: Option<i64>,
+    /// 它定好的提醒
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminders: Option<Reminders>,
     /// 要看有没有新文件，但看不了文件夹的原因
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watch_problem: Option<String>,
@@ -910,8 +975,14 @@ pub struct AppView {
     pub icon: Icon,
     pub color: Color,
     pub version: u32,
+    /// 取图片时说明是哪一次画的；没有图片、还没启用时为空
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing: Option<u64>,
     /// 现在能不能操作
     pub enabled: bool,
+    /// 定好了还会响的提醒
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reminds: bool,
     pub view: View,
     /// 在界面里填的内容可能会发给谁
     pub sends_to: Vec<String>,
@@ -982,9 +1053,12 @@ pub enum Response {
     AppDataList(AppDataList),
     AppDataValue(AppDataValue),
     AppFile(Box<AppFile>),
+    AppFileInfo(Box<FileInfo>),
     Imported(Box<ImportResult>),
     Triggered(Box<RunDetail>),
     AppView(Box<AppView>),
+    AppPicture(AppPicture),
+    AppCanvas(String),
     Glance(Option<Glance>),
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),
@@ -1046,6 +1120,7 @@ pub enum Response {
     Home(Home),
     Storage(StorageInfo),
     DataPlace(DataPlace),
+    AutoAllowed(AutoAllowed),
     WishCalls(Vec<WishCallContent>),
     /// 会删掉的，什么也没有改
     ContentsToDelete(ContentsReport),

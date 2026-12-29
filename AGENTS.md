@@ -34,8 +34,9 @@
 - 加用户操作：`crates/core/src/command.rs` 和 `system.rs`。
 - 加能力：`capability.rs` 和 `builtin/`（应用写文件在 `builtin/save.rs`，能写的类型也在那里）。
 - 往网站提交：`builtin/net/send.rs`，同一件事不提交两次在 `sends.rs`，谁能同意在 `approver.rs` 的 `check_send`。
+- 到时刻提醒：`builtin/remind.rs`（定、改、撤销和到时发出都在这里，由 `scheduler.rs` 的 `tick` 调用）。
 - 有新文件时运行：`watching.rs`（应用往文件夹里放文件的能力，都要像 `fs.move` 那样先调用 `note_placed`，不然会循环）。
-- 导出应用、装应用文件：`app_file.rs`，看和删它保存的数据：`uninstall.rs`，网页在 `saved.js`。
+- 导出备份、分享、看和装应用文件：`app_file.rs`，看和删它保存的数据：`uninstall.rs`，网页在 `saved.js`、`share.js`（分享、收到的）。外面来的文件只能到“看一看”那一页，不能直接装。
 - 内容的记录开关、保留时间、删除：`contents.rs`。
 - 数据在哪、占多大：`data_place.rs`，网页在 `place.js`；在数据目录以外新留下东西时，要在这里列出来。
 - 卸载、清除应用保存的数据：`uninstall.rs`（新加按应用存的东西，在它的 `remove` 里也要删；按应用 ID 找以前的运行、许愿时，用 `is_gone` 排除已经卸载的）。
@@ -47,6 +48,7 @@
 
 - 权限开关：`switches.rs`。
 - 审批：`approver.rs`（查规则）、`asking.rs`（询问和待批准）、`unanswered.rs`（没等到答复的，重新运行）、`llm.rs`（含外部命令）。
+- 自动同意：`auto_allowed.rs`，网页在 `auto.js`。新加一种不问用户就会做的办法，要在这里列出来，并在 `tests/auto_allowed.rs` 里加上。
 - 看约定：`contract.rs`，由 `capability.rs` 的定义拼出来。两样的网页都在 `permissions.js`。
 - 能力的约定：`contract_file.rs`（格式、校验和、`crates/core/catalog/` 里附带的），`contract.rs`（看约定、比不同），`contract_value.rs`（不记账的字段、待批准里逐项显示），由谁来做在 `providers.rs`（只能经 `Core::provider` 找，不自动换），和附带的应用一起启用在 `together.rs`（附带哪些在 `bundled.rs`；全在一个事务里）。
 - 密钥库：`secrets.rs`，值只能经 `Core::credential` 取，不能进回复、错误信息、账本；系统的钥匙串在 `keyring/`，测试只用假的（`keyring.rs` 里的 `Fake`），绝不碰真的；网页里存密钥都经过 `secret.js` 的 `storing`。
@@ -68,16 +70,17 @@
 
 ## 代码在哪：界面
 
-- 网页界面：`web/`（`http.rs` 收发，`mod.rs` 登录和白名单，`assets/` 前端；首页 `home.js`，导航 `nav.js`，“我的” `me.js`，图标 `icons.js`）。
-- 应用界面：`ui/`（`mod.rs` 画界面和界面操作，`view.rs` 部件的格式和检查，`walk.rs` 界面的例子，`glance.rs` 首页的要点），前端在 `web/assets/`（`view.js` 外框和操作，`widgets.js` 部件，`view.css` 样子）；加部件要一起改 `view.rs`、`widgets.js`、展示页和提示词。部件的字段只说意思，不写外观。
+- 网页界面：`web/`（`http.rs` 收发，`mod.rs` 登录和白名单，`assets/` 前端；首页 `home.js`，导航 `nav.js`，来回换页和返回手势 `moves.js`，手机上的拖动 `touch.js`，“我的” `me.js`，图标 `icons.js`）。
+- 应用界面：`ui/`（`mod.rs` 画界面和界面操作，`view.rs` 部件的格式和检查，`walk.rs` 界面的例子，`glance.rs` 首页的要点，`picture.rs` 查权限、取图片），前端在 `web/assets/`（`view.js` 外框和操作，`widgets.js` 部件，`pictures.js` 取图片和看大图，`view.css` 样子）；加部件要一起改 `view.rs`、`widgets.js`、展示页和提示词。部件的字段只说意思，不写外观。
+- 画布：`ui/canvas.rs`（把代码交给网页、启用前试一遍），`ui/canvas_js/`（引擎里先执行的 `prelude.js`、没有浏览器时检查的 `check.js`、给应用看的声明），网页里 `canvas.js` 核对单子并画、`canvas-worker.js` 开引擎；单子不可信，加一种画法要三处一起改；上限写在 `canvas.rs` 和 `canvas.js` 两处，有测试核对。
 - 首页的常用：`home.rs`。
 - 外观和固定的应用：`looks/`（可选项在 `mod.rs`，算颜色在 `paint.rs`，现成的在 `presets.rs`，提示词在 `looks/prompt.rs`，改了要用真实模型试几句），网页只经 `look.js` 套用和保存（哪些页面套用是白名单），外观页在 `looks.js`；图标和颜色的名字在 `ui/look.rs`，改了要一起改 `icons.js` 和 `app.css`。
 - 特效只写在 `effects.css`、`effects.js`，批准、权限、卸载、密钥这些页面不加。
 
 ## 代码在哪：桌面版、安卓版
 
-- 桌面版：`crates/desktop/src/`（`shell.rs` 总管，`server.rs` 启动 `wishledger`，`pages.rs` 窗口能去哪里，`notices.rs` 弹哪些通知，`linux.rs` 和 `mac.rs` 各管一个系统的托盘、通知、退出等，函数要一样；`once.rs` 只开一个（Mac 用），`autostart.rs` 登录后自动启动（和命令行共用核心的 `autostart.rs`），`packaging/`、`mac/` 打包），它要的消息从核心的 `news.rs` 来；不要给网页 Tauri 的权限。
-- 安卓版：外壳 `android/`，核心那一头 `crates/cli/src/android.rs`，网页里只有手机才有的在 `phone.js`；通知弹哪些和桌面版共用 `crates/desktop/src/notices.rs`。
+- 桌面版：`crates/desktop/src/`（`shell.rs` 总管，`server.rs` 启动 `wishledger`，`pages.rs` 窗口能去哪里，`notices.rs` 弹哪些通知，`linux.rs` 和 `mac.rs` 各管一个系统的托盘、通知、退出等，函数要一样；`once.rs` 只开一个（Mac 用），`received.rs` 读用户打开的应用文件，`autostart.rs` 登录后自动启动（和命令行共用核心的 `autostart.rs`），`packaging/`、`mac/` 打包），它要的消息从核心的 `news.rs` 来；不要给网页 Tauri 的权限。
+- 安卓版：外壳 `android/`，核心那一头 `crates/cli/src/android.rs`，网页里只有手机才有的在 `phone.js`；分享出去和别的 app 交来的文件在 `Files.kt`；通知弹哪些和桌面版共用 `crates/desktop/src/notices.rs`。
 
 ## 约定
 

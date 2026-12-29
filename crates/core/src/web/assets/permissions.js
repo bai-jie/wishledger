@@ -2,7 +2,7 @@
 // 收紧马上生效，不再问一次；放回“允许”先说清楚会放开什么。
 
 import { run } from "/api.js";
-import { action, block, button, confirm, exact, fill, h, list as ul, message, toast, u } from "/dom.js";
+import { action, block, button, confirm, exact, fill, h, list as ul, message, raise, toast, u } from "/dom.js";
 import { choices, permission, tag, unset } from "/words.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -31,7 +31,7 @@ export function perDay(auto) {
     about);
   return { element, value: () => (none.checked ? { most: null } : most.reportValidity() && most.value !== "" ? { most: Number(most.value) } : null) };
 }
-const limit = (n) => (n.most === null ? "自动提交不限次数" : `24 小时内最多自动提交 ${n.most} 次，到了就先问你`);
+export const limit = (n) => (n.most === null ? "自动提交不限次数" : `24 小时内最多自动提交 ${n.most} 次，到了就先问你`);
 export const limited = (n) => n && `，${limit(n)}`;
 
 /** 改一条；返回新的权限，没有改就是 null。`e` 是看着的那一条，没有时由核心核对。 */
@@ -217,7 +217,8 @@ export function abilities(r, info, redraw) {
       h("strong", {}, "和正在用的版本相比"), ul(r.changes.map(permission))),
     r.needs?.length > 0 && h("h3", {}, "允许它做的"),
     h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && ["每一条都可以单独收紧，选了马上生效",
-      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"]),
+      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"],
+      info.status === "enabled" && h("a", { href: `#/auto/${encodeURIComponent(info.app)}` }, "哪些不问你就会做、用过几次")),
     entries(r, changed),
     finePrint(r),
     both && h("details", {
@@ -256,9 +257,7 @@ export async function contract(names, app) {
   const d = h("dialog", { "aria-labelledby": "contract-title" },
     h("h2", { id: "contract-title" }, "约定"), body,
     h("div", { class: "buttons" }, button("关闭", () => d.close(), { autofocus: true })));
-  d.addEventListener("close", () => d.remove());
-  document.body.append(d);
-  d.showModal();
+  raise(d);
   try {
     const all = [];
     for (const capability of names) all.push(await run("contract", { capability, ...(app ? { app } : {}) }));

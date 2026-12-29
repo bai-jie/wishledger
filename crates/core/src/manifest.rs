@@ -274,12 +274,15 @@ pub struct Example {
 }
 
 /// 界面上的一步。读写数据、时间、随机数自动模拟，不用写。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExampleStep {
     /// 点哪个按钮、勾选框或提交哪个表单：和界面里写的 `action` 相同。不写就只看界面
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub act: Option<Action>,
+    /// 在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub canvas: Vec<Touch>,
     /// 表单里填的；没写的字段用原来的值。勾选框不用写
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: BTreeMap<String, String>,
@@ -297,12 +300,58 @@ pub struct ExampleStep {
     pub input_error: Option<String>,
 }
 
+/// 在画布上做的一下，写一样，如 {"tap": "card/1"}、{"drag": "card/1", "to": "column/done"}、{"key": "ArrowLeft"}、
+/// {"input": "买菜"}、{"wait": 500}。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Touch {
+    /// 界面里有几块画布时，写是哪一块的 `name`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// 点哪个图形
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tap: Option<String>,
+    /// 拖哪个图形
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drag: Option<String>,
+    /// 拖到哪个图形的中间
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// 按一下哪个键
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// 在输入框里填好这些字，按回车
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+    /// 按键、填字时，在哪个图形上
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
+    /// 等多少毫秒
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExampleRequest {
     pub capability: String,
     pub args: Value,
     pub reply: Reply,
+}
+
+impl ExampleRequest {
+    /// 列的就是这个请求。提醒的编号不核对：新加的那条键里有随机数，例子里写不出来。
+    pub(crate) fn asks(&self, capability: &str, args: &Value) -> bool {
+        let same = |a: &Value, b: &Value| match capability.starts_with("remind.") {
+            true => {
+                let mut a = a.clone();
+                a["id"] = b["id"].clone();
+                a == *b
+            }
+            false => a == b,
+        };
+        self.capability == capability && same(&self.args, args)
+    }
 }
 
 /// 安装一个版本所需的全部内容，不依赖文件系统。

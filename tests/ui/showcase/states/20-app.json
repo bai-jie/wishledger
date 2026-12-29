@@ -31,7 +31,7 @@
     },
     "saved.text": { "item": { "key": "last", "bytes": 3400, "time": "@-1h" }, "text": "今日特价 12.80 元\n库存 3 件", "is_text": true, "next": null },
     "file": {
-      "wishledger_app": 2, "about": ["这是 wishledger 导出的一个应用。"], "exported_at": "2026-12-27T14:30:00+08:00",
+      "wishledger_app": 3, "kind": "backup", "about": ["这是 wishledger 导出的一个应用。"], "exported_at": "2026-12-27T14:30:00+08:00",
       "manifest": { "id": "page-watch", "version": 2, "name": "网页更新提醒", "triggers": [{ "event": "manual", "actor": "main" }] },
       "code": { "main": ["export default async function main() {}"] }, "examples": [], "settings": { "url": "https://example.com/" }, "left_out": ["key"], "data": { "last": "今日特价 12.80 元" }
     },
@@ -103,19 +103,19 @@
     { "id": "app-clear", "title": "清除它保存的数据（对话框）", "page": "#/app/page-watch", "answers": { "apps": [{ "$like": "app.watch" }] }, "steps": [{ "click": "清除它保存的数据…" }] },
     { "id": "app-brought", "title": "启用：装的是应用文件", "page": "#/app/page-watch", "answers": {
       "apps": [{ "$like": "app.watch", "status": "not_enabled_yet", "active": null, "pending": { "version": 2, "settings": {} }, "next_run": null, "next_step": "confirm_permissions",
-        "from_file": { "exported_at": "@-9d", "to_fill": [], "skipped": [], "skipped_total": 0 } }],
+        "from_file": { "kind": "backup", "exported_at": "@-9d", "to_fill": [], "skipped": [], "skipped_total": 0 } }],
       "app_data page-watch": { "items": 2, "bytes": 3480, "exported_at": "@-9d" } } },
     { "id": "app-brought-settings", "title": "启用：应用文件里的设置有的用不了", "page": "#/app/page-digest", "answers": {
       "apps": [{ "$like": "app.digest", "status": "not_enabled_yet", "active": null, "pending": { "version": 1, "settings": {} }, "next_run": null, "next_step": "confirm_permissions",
-        "from_file": { "exported_at": "@-9d", "to_fill": ["key（这个网站的密钥）", "folder（笔记在哪个文件夹）"], "skipped": [{ "summary": "很长的名字\u202egpj", "reason": "清单里没有这个设置" }, { "summary": "url", "reason": "设置 url 要写 https:// 开头的网址" }], "skipped_total": 45 } }] } },
+        "from_file": { "kind": "backup", "exported_at": "@-9d", "to_fill": ["key（这个网站的密钥）", "folder（笔记在哪个文件夹）"], "skipped": [{ "summary": "很长的名字\u202egpj", "reason": "清单里没有这个设置" }, { "summary": "url", "reason": "设置 url 要写 https:// 开头的网址" }], "skipped_total": 45 } }] } },
     { "id": "app-put-back", "title": "启用：数据放回了，但没有启用成", "page": "#/app/page-watch", "answers": {
       "apps": [{ "$like": "app.watch", "status": "not_enabled_yet", "active": null, "pending": { "version": 2, "settings": {} }, "next_run": null, "next_step": "preview",
-        "from_file": { "exported_at": "@-9d", "to_fill": [], "skipped": [], "skipped_total": 0 } }] } },
+        "from_file": { "kind": "backup", "exported_at": "@-9d", "to_fill": [], "skipped": [], "skipped_total": 0 } }] } },
     { "id": "app-discard-data", "title": "放弃应用文件装的（对话框）", "page": "#/app/page-watch", "answers": {
       "apps": [{ "$like": "app.watch", "status": "not_enabled_yet", "active": null, "pending": { "version": 2, "settings": {} }, "next_run": null, "next_step": "confirm_permissions",
-        "from_file": { "exported_at": "@-9d", "to_fill": [], "skipped": [], "skipped_total": 0 } }],
+        "from_file": { "kind": "backup", "exported_at": "@-9d", "to_fill": [], "skipped": [], "skipped_total": 0 } }],
       "app_data page-watch": { "items": 2, "bytes": 3480, "exported_at": "@-9d" } }, "steps": [{ "click": "放弃这个版本" }] },
-    { "id": "app-exported", "title": "导出了", "page": "#/app/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "export_app": { "$like": "file" } }, "steps": [{ "click": "导出应用" }] },
+    { "id": "app-exported", "title": "导出了", "page": "#/app/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "export_app": { "$like": "file" } }, "steps": [{ "click": "导出备份" }] },
     { "id": "data", "title": "它保存的数据", "page": "#/data/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "app_data_list": { "$like": "saved" }, "app_data_value": { "$like": "saved.text" } }, "steps": [{ "click": "看 last 的内容" }] },
     { "id": "data-long", "title": "它保存的数据：内容很长", "page": "#/data/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "app_data_list": { "$like": "saved", "next": "last" }, "app_data_value": { "$like": "saved.text", "is_text": false, "text": "{\n  \"标题\": \"<b>x</b>\u202egpj\",\n  \"价格\": [1, 2]", "next": 60000 } }, "steps": [{ "click": "看 last 的内容" }] },
     { "id": "data-remove", "title": "删掉选中的数据（对话框）", "page": "#/data/page-watch", "answers": { "apps": [{ "$like": "app.watch" }], "app_data_list": { "$like": "saved" } }, "steps": [{ "click": "last" }, { "click": "删掉选中的 1 条…" }] },
@@ -129,6 +129,8 @@
       "contents": { "$like": "erased", "runs": 212, "wishes": 2, "records": 1290, "bytes": 482000, "undoable": 3, "skipped_total": 1 }
     } }, "steps": [{ "click": "卸载…" }] },
     { "id": "app-uninstalled", "title": "已经卸载", "page": "#/app/page-watch", "answers": { "uninstalled_apps": [{ "app": "page-watch", "name": "网页更新提醒", "time": "@-2h" }] } },
+    { "id": "app-reminders", "title": "定好了几个提醒", "page": "#/app/todo", "answers": { "apps": [{ "$like": "app", "app": "todo", "name": "待办", "icon": "checklist", "color": "teal", "description": "记下要做的事，排到哪天做，到点提醒你", "triggers": [], "next_run": null, "ui": true, "reminders": { "count": 3, "next": "@95m", "title": "交电费", "silent": false, "dropped_by_pending": false } }] } },
+    { "id": "app-reminders-held", "title": "停用了，提醒先留着", "page": "#/app/todo", "answers": { "apps": [{ "$like": "app", "app": "todo", "name": "待办", "icon": "checklist", "color": "teal", "description": "记下要做的事，排到哪天做，到点提醒你", "triggers": [], "next_run": null, "ui": true, "status": "disabled", "reminders": { "count": 3, "next": "@95m", "title": "交电费", "silent": true, "dropped_by_pending": false } }] } },
     { "id": "app-missing", "title": "没有这个应用", "page": "#/app/nothing" }
   ]
 }

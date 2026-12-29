@@ -5,7 +5,8 @@ import { appBar } from "/appbar.js";
 import { colored } from "/effects.js";
 import { opened } from "/look.js";
 import { run } from "/api.js";
-import { action, button, empty, escape, fill, h, message, turns, u } from "/dom.js";
+import { action, button, empty, escape, feel, fill, h, message, turns, u } from "/dom.js";
+import { firstReminder, hearing } from "/phone.js";
 import { board } from "/widgets.js";
 import { skipped } from "/apps.js";
 import { cannotDraw, failedRun } from "/fix.js";
@@ -63,9 +64,9 @@ function tooFast() {
   setTimeout(() => box.remove(), 4000);
 }
 
-/** 只看、不能操作的一份，启用前看。`info`：命令 `app_view` 的结果。 */
-export function still(info) {
-  const b = board({});
+/** 只看、不能操作的一份，启用前看。`info`：命令 `app_view` 的结果；`preview`：是不是待启用的那个版本。 */
+export function still(info, preview = true) {
+  const b = board({ code: () => run("app_canvas", { app: info.app, version: info.version, preview }) });
   b.draw(info);
   return b.root;
 }
@@ -120,30 +121,51 @@ export async function show(root, { id, reload }) {
   let timer;
   let stopped = false;
   let composing = false;
+  /** 做过操作，还没看它定没定提醒 */
+  let acted = false;
   /** 正显示着的那一份；`info` 可能更新，但还没画出来 */
   let drawn;
+  /** 正显示着的是哪一次画的，取图片时要说明 */
+  let drawing;
   // 放在最后，贴着窗口底边：出现时不推动别的东西，接着点才不会点歪
   const result = h("div", { class: "ui-result", role: "status", tabindex: "-1" });
-  const head = h("div", {});
+  const head = h("div", { class: "app-head-stick" });
+  const heard = h("div", {});
   const body = h("div", {});
   const foot = h("div", {});
   const queue = queueOf(id);
   const begin = turns();
-  const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing });
+  const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing, stale: later, code: () => run("app_canvas", { app: id, version: drawn.version }), picture: (which) => run("app_picture", { app: id, drawing, ...which }) });
   // 说结果时，弹出的和悬浮的往上让，不被它盖住
   const lifting = new ResizeObserver(() => paint.root.style.setProperty("--told", `${result.offsetHeight}px`));
   lifting.observe(result);
   const unguard = guardDoubleClicks(root, paint.placeOf);
 
   function draw(force) {
-    const now = JSON.stringify(info);
+    // 每次画的编号都不同，不算变了
+    const now = JSON.stringify({ ...info, drawing: null });
+    drawing = info.drawing ?? 0;
     if (force || now !== seen) redraw(now);
+    paint.renew();
   }
 
   function top() {
     colored(info);
     fill(head, appBar(info, { again: top, disabled: () => refresh(true) }),
       !info.enabled && h("p", { class: "risk" }, "它没有在启用，现在只能看，不能操作。"));
+  }
+
+  /** 定了提醒却没打开通知，由系统说，不靠应用。 */
+  async function hear() {
+    const box = info.reminds && await hearing();
+    if (!stopped) fill(heard, box);
+  }
+
+  /** 用户刚做了什么、它因此定了提醒。操作后的那次刷新可能被更晚的取代，所以每次拿到新的都看。 */
+  function askOnce() {
+    if (!acted || !info.reminds) return;
+    acted = false;
+    firstReminder().catch((e) => e.code || console.error(e));
   }
 
   function redraw(now) {
@@ -153,6 +175,7 @@ export async function show(root, { id, reload }) {
     if (before?.enabled !== info.enabled || before?.name !== info.name) {
       top();
     }
+    if (!!before?.reminds !== !!info.reminds) hear().catch((e) => e.code || console.error(e));
     const y = window.scrollY;
     try {
       paint.draw(info);
@@ -181,6 +204,7 @@ export async function show(root, { id, reload }) {
       if (!turn.must() && picking()) return later();
       draw(turn.must() || was);
       turn.drawn();
+      askOnce();
     } catch (e) {
       if (stopped || turn.late() || e.code === "offline" || e.code === "logged-out") return;
       cannot(message(e), e.code === "cannot_draw");
@@ -223,10 +247,12 @@ export async function show(root, { id, reload }) {
       await refresh(true);
     }, { class: "link" }, "正在撤销…");
     if (e.input_error || e.error) {
+      feel("error");
       return tell("bad", failure(e), " ",
         e.did && [h("span", {}, "账本里有：", u(e.summary.replace(/^没有变化，/, ""))), " ", e.undoable > 0 && undo],
         link(e.run_id, e.did ? "看做了什么" : "看详情"), " ", failedRun(e));
     }
+    feel("done");
     tell("", h("strong", {}, "✓ 做好了"), " ", e.app_says && [it(e.app_says), " "],
       e.flags.filter((f) => f !== "first_seen").map((f) => tag(flags[f])),
       e.undoable > 0 && undo, link(e.run_id, "看做了什么"));
@@ -246,7 +272,10 @@ export async function show(root, { id, reload }) {
     async renew(back) {
       await refresh(true);
       // 按钮禁用时焦点会丢
-      if (!stopped) back?.();
+      if (stopped) return;
+      back?.();
+      acted = true;
+      askOnce();
     },
   };
 
@@ -284,7 +313,7 @@ export async function show(root, { id, reload }) {
   root.addEventListener("compositionend", () => { composing = false; });
   const visible = () => !document.hidden && later();
   document.addEventListener("visibilitychange", visible);
-  fill(root, head, body, foot, result);
+  fill(root, head, heard, body, foot, result);
   queue.page = page;
   if (info.enabled) opened(id);
   draw(true);
@@ -295,6 +324,7 @@ export async function show(root, { id, reload }) {
     stop: () => {
       stopped = true;
       if (queue.page === page) queue.page = null;
+      paint.stop();
       unguard();
       lifting.disconnect();
       clearTimeout(timer);

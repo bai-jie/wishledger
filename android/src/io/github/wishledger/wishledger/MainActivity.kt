@@ -4,13 +4,18 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowInsets
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import android.webkit.WebView
 import android.widget.FrameLayout
+import android.window.BackEvent
+import android.window.OnBackAnimationCallback
+import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import android.window.SplashScreenView
 
 /** 唯一的界面：网页铺满，状态栏和手势条由页面避开。 */
 class MainActivity : Activity() {
@@ -21,6 +26,11 @@ class MainActivity : Activity() {
     private var resumed = false
     /** 页面说的底色和深浅，可以和系统的不同；还没有说就照系统的。 */
     private var ground: Pair<Int, Boolean>? = null
+    /** 第一屏画好了，启动画面可以收起来。 */
+    private var drawn = false
+    private var splash: SplashScreenView? = null
+    /** 装着时返回由页面来做；没装时系统自己回到桌面，也有它的预览。 */
+    private var back: OnBackInvokedCallback? = null
 
     override fun onCreate(old: Bundle?) {
         super.onCreate(old)
@@ -30,16 +40,28 @@ class MainActivity : Activity() {
         val box = FrameLayout(this)
         box.addView(web)
         setContentView(box)
+        ground = Choices.ground(this, night())
+        // 启动画面留在最上面，网页在它下面画好了再淡出，中间没有空白
+        splashScreen.setOnExitAnimationListener {
+            splash = it
+            if (drawn) ready()
+        }
+        // 核心起不来、页面没有说话时也不能一直停在启动画面
+        box.postDelayed(::ready, 12_000)
         page = Page(web, shell::asked, shell::choose) {
             title = it
             look()
         }
         frame(box)
-        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
-            if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
-        }
         Core.need(this, page::retry)
         if (old == null || web.restoreState(old) == null) page.open(asked(intent))
+        // 重建界面时已经收过了
+        if (old == null) receive(intent)
+    }
+
+    /** 别的 app 交来一个文件：读出来，叫页面来拿。 */
+    private fun receive(i: Intent) {
+        Received.of(this, i)?.let { Received.read(this, it, page::received) }
     }
 
     /** 换深浅色、转屏时不重建界面，没填完的才留得住。 */
@@ -48,15 +70,48 @@ class MainActivity : Activity() {
         colours()
     }
 
+    /** 页面的第一屏好了；等它真的画出来再收起启动画面，不闪一下底色。 */
+    fun shown() {
+        web.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+            override fun onComplete(id: Long) = ready()
+        })
+    }
+
+    private fun ready() {
+        drawn = true
+        val s = splash ?: return
+        splash = null
+        s.animate().alpha(0f).setDuration(180).withEndAction(s::remove)
+    }
+
+    /** 页面说的：返回由它来做（还有上一页，或开着弹出的），还是回到桌面。 */
+    fun backs(on: Boolean) {
+        if (on == (back != null)) return
+        val d = onBackInvokedDispatcher
+        back?.let(d::unregisterOnBackInvokedCallback)
+        back = if (!on) null
+        else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) Following(page, ::goBack)
+        else OnBackInvokedCallback(::goBack)
+        back?.let { d.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it) }
+    }
+
+    private fun goBack() {
+        if (page.back("go")) return
+        if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
+    }
+
     /** 换了外观。 */
     fun bars(back: Int, dark: Boolean) {
         ground = Pair(back, dark)
+        Choices.setGround(this, back, dark, night())
         colours()
     }
 
+    private fun night() =
+        resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
     private fun colours() {
-        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        val (back, dark) = ground ?: Pair(getColor(R.color.back), night)
+        val (back, dark) = ground ?: Pair(getColor(R.color.back), night())
         (web.parent as FrameLayout).setBackgroundColor(back)
         web.setBackgroundColor(back)
         val light = APPEARANCE_LIGHT_STATUS_BARS or APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -93,6 +148,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
         asked(i)?.let(page::open)
+        receive(i)
     }
 
     override fun onSaveInstanceState(b: Bundle) {
@@ -154,4 +210,18 @@ class MainActivity : Activity() {
     companion object {
         const val PAGE = "page"
     }
+}
+
+/** 返回手势跟着手指走，告诉页面到哪里了；Android 14 起才有。 */
+private class Following(private val page: Page, private val go: () -> Unit) : OnBackAnimationCallback {
+    override fun onBackStarted(e: BackEvent) {
+        page.back("start", e)
+    }
+    override fun onBackProgressed(e: BackEvent) {
+        page.back("move", e)
+    }
+    override fun onBackCancelled() {
+        page.back("cancel")
+    }
+    override fun onBackInvoked() = go()
 }

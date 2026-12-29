@@ -647,6 +647,18 @@ impl World {
         let skip = json!({"app_id": "uu", "reason": "应用已更新"});
         core.append(NewRecord::new(RecordType::Skip, skip).parent(id))
             .unwrap();
+        // 发过的提醒
+        let rung = json!({"app_id": "uu", "reminder": 1, "late": false, "refused": null,
+            "title": mark("cmd-rung-title"), "body": mark("cmd-rung-body")});
+        core.append(NewRecord::new(RecordType::Skip, rung)).unwrap();
+        // 界面里显示过哪个文件夹的图片
+        let shown = json!({"command": "app_picture", "app": "uu", "folder": mark("cmd-picture")});
+        let id = core
+            .append(NewRecord::new(RecordType::Command, shown))
+            .unwrap();
+        let done = json!({"status": "succeeded"});
+        core.append(NewRecord::new(RecordType::CommandResult, done).parent(id))
+            .unwrap();
     }
 
     fn wishing(&mut self, f: &Fake) {
@@ -1022,6 +1034,7 @@ fn nothing_is_left_after_deleting_everything() {
         "run-act-fix-question",
         "run-act-fix-text",
         "cmd-skipped-click",
+        "cmd-picture",
         "run-g",
         "run-added",
         "run-task",
@@ -1980,7 +1993,7 @@ fn nothing_is_left_after_uninstalling_with_the_contents() {
         let mut m = json!({"id": "ff", "version": 1, "name": "ff", "ui": {"actor": "main"}});
         m["permissions"] = json!({"state": true});
         m["settings"] = json!({"s": {"title": "设置"}});
-        let file = json!({"wishledger_app": 2, "exported_at": "2026-01-01T00:00:00Z",
+        let file = json!({"wishledger_app": 3, "kind": "backup", "exported_at": "2026-01-01T00:00:00Z",
             "about": [mark("file-about")], "manifest": m, "code": {"main": [view]},
             "settings": {"s": mark("file-setting"), mark("file-unknown"): "x"},
             "data": {mark("file-key"): big("file-data"), mark("file-removed"): mark("file-value")}});

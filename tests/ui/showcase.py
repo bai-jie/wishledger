@@ -15,18 +15,21 @@
 `cargo test -p wishledger-core showcase` 核对。
 """
 
-import argparse, http.server, json, os, pathlib, subprocess, sys, threading
+import argparse, http.server, json, os, pathlib, re, subprocess, sys, threading
 
 HERE = pathlib.Path(__file__).resolve().parent
 PAGES = HERE / "showcase"
 ASSETS = HERE.parents[1] / "crates/core/src/web/assets"
+SANDBOX = HERE.parents[1] / "crates/core/src/sandbox"
 BROWSER = os.environ.get("UI_BROWSER") or "chromium"
 IMAGE = os.environ.get("UI_IMAGE") or ("filestore-ui-check:latest" if BROWSER == "chromium" else "wishledger-ui-browsers:latest")
-TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json"}
+TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json", ".wasm": "application/wasm"}
 # 和 http.rs 的相同，只多允许展示页自己把界面嵌进来
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; worker-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-src 'self'; frame-ancestors 'self'; "
-       "require-trusted-types-for 'script'; trusted-types 'none'")
+       "require-trusted-types-for 'script'; trusted-types canvas")
+WORKER = "/canvas-worker.js"
+WORKER_CSP = "default-src 'none'; script-src 'wasm-unsafe-eval'"
 
 
 def states():
@@ -51,6 +54,12 @@ def page(path):
         return html.replace(before, '<script src="/showcase/page.js"></script>\n' + before).encode(), "text/html"
     if path == "/showcase/":
         path = "/showcase/index.html"
+    if path == "/engine.wasm":
+        return (SANDBOX / "engine.wasm").read_bytes(), TYPES[".wasm"]
+    if path == "/canvas-prelude.js":
+        # 和 ui/canvas.rs 的 prelude() 一样，只是不列能力的名字
+        base = re.search(r'const PRELUDE: &str = r#"(.*?)"#;', (SANDBOX / "engine.rs").read_text(), re.S)[1]
+        return (base + "\n" + (SANDBOX.parent / "ui/canvas_js/prelude.js").read_text()).encode(), TYPES[".js"]
     folder, name = (PAGES, path[len("/showcase/"):]) if path.startswith("/showcase/") else (ASSETS, path[1:])
     if path in ("/api.js", "/characters.js", "/capabilities.js"):
         folder = PAGES
@@ -73,7 +82,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", f"{kind}; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", WORKER_CSP if path == WORKER else CSP)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()

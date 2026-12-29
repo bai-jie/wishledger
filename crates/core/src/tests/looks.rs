@@ -75,6 +75,28 @@ fn a_look_goes_back_unless_kept() {
     assert_eq!(e.look().now.look.font_size, 18);
 }
 
+/// 每秒的检查、页面的查询在排队时，刚开始的试用不能被当成到时间了。
+#[test]
+fn a_look_just_put_on_outlives_checks_that_were_waiting() {
+    let checks: [fn(&Core); 2] = [
+        |c| c.settle_look().unwrap(),
+        |c| drop(c.look_now().unwrap()),
+    ];
+    for check in checks {
+        let e = Env::new();
+        let id = e.use_look(big(18), None).now.trying.unwrap().id;
+        let begin = |tx: &rusqlite::Transaction, now: i64| {
+            let sql =
+                "UPDATE config SET value = json_set(value, '$.trying[1]', ?1) WHERE key = 'look'";
+            assert_eq!(tx.execute(sql, [now]).unwrap(), 1);
+        };
+        e.queued(1000, begin, check);
+        let t = e.look().now.trying.unwrap();
+        assert_eq!((t.id, t.left_ms), (id, TRY_TIME));
+        assert!(e.records(RecordType::Look).is_empty());
+    }
+}
+
 #[test]
 fn default_always_comes_back() {
     let e = Env::new();

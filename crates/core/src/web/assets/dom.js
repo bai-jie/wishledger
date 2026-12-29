@@ -2,6 +2,7 @@
 // 文件名、网页、模型或 agent（约定见 crates/core/src/command.rs 开头）。
 
 import { deceptive, invisible } from "/characters.js";
+import { moving, pull, small } from "/touch.js";
 
 const within = (ranges, c) => {
   let lo = 0;
@@ -259,6 +260,7 @@ export function action(text, f, props = {}, waiting = "正在执行…") {
   const b = button(text, async (event) => {
     if (b.disabled || event.detail > 1) return;
     b.disabled = true;
+    b.setAttribute("aria-busy", "true");
     fill(note);
     const timer = setTimeout(() => fill(note, waiting), 400);
     try {
@@ -268,8 +270,10 @@ export function action(text, f, props = {}, waiting = "正在执行…") {
     } catch (e) {
       clearTimeout(timer);
       fill(note, h("span", { class: "error-text" }, message(e)));
+      feel("error");
     } finally {
       b.disabled = false;
+      b.removeAttribute("aria-busy");
     }
   }, props);
   return h("span", { class: "action" }, b, note);
@@ -279,6 +283,38 @@ export const message = (e) => {
   if (!e.code) console.error(e);
   return e.code ? e.message : "界面出错了，请刷新页面";
 };
+
+/** 弹出后这么久才能点，免得连点两下时第二下正好点在刚升起来的按钮上；不靠动画计时。 */
+const RISE_MS = 350;
+/** 弹出对话框，关掉后调用 `closed`。手机上从底部升起，可以往下拖着、或点外面关掉，都等于取消。 */
+export function raise(d, closed) {
+  const since = performance.now();
+  const sheet = small();
+  d.addEventListener("close", () => {
+    closed?.();
+    if (!sheet || !moving()) return d.remove();
+    // 退下去的时候还看得见，但已经点不到
+    d.inert = true;
+    setTimeout(() => d.remove(), 240);
+  });
+  if (sheet) {
+    d.addEventListener("click", (e) => {
+      if (e.detail > 0 && performance.now() - since < RISE_MS) {
+        e.preventDefault();
+        e.stopPropagation();
+      } else if (e.target === d && e.clientY < d.getBoundingClientRect().top) d.close();
+    }, true);
+    pull(d, () => d, () => {
+      d.style.transform = "";
+      d.close();
+    });
+  }
+  document.body.append(d);
+  d.showModal();
+}
+
+/** 说给手指听（phone.js）：done 做好了，error 没做成。 */
+export const feel = (kind) => document.dispatchEvent(new CustomEvent("feel", { detail: kind }));
 
 /** 要用户再确认一次的对话框。`body` 说清后果；返回是否同意。 */
 export function confirm({ title, body, ok, danger = false, check, ready = () => true }) {
@@ -290,12 +326,20 @@ export function confirm({ title, body, ok, danger = false, check, ready = () => 
       h("div", { class: "dialog-body" }, body),
       check && h("label", { class: "check" }, agreed, check),
       h("div", { class: "buttons" }, button("取消", () => d.close(), { autofocus: true }), yes));
-    d.addEventListener("close", () => {
-      d.remove();
-      resolve(d.returnValue === "yes");
-    });
-    document.body.append(d);
-    d.showModal();
+    raise(d, () => resolve(d.returnValue === "yes"));
+  });
+}
+
+/** 一件事没做成，用户正等着它：弹出来说清楚怎么了、现在怎样、能做什么。原来的错误信息收着，能抄下来。返回要不要再试。 */
+export function failed({ title, say, detail }) {
+  feel("error");
+  return new Promise((resolve) => {
+    const d = h("dialog", { "aria-labelledby": "failed-title" },
+      h("h2", { id: "failed-title" }, title),
+      h("div", { class: "dialog-body" }, say.map((x) => h("p", {}, x)),
+        detail && h("details", {}, h("summary", {}, "错误信息"), block(detail))),
+      h("div", { class: "buttons" }, button("先不管", () => d.close()), button("再试一次", () => d.close("yes"), { class: "primary", autofocus: true })));
+    raise(d, () => resolve(d.returnValue === "yes"));
   });
 }
 
@@ -332,12 +376,7 @@ export function chooseFolder(title, start, list) {
       where, rows,
       h("p", { class: "hint" }, "隐藏的文件夹和系统文件夹不列出来，应用也读不到。"),
       h("div", { class: "buttons" }, button("取消", () => d.close()), yes));
-    d.addEventListener("close", () => {
-      d.remove();
-      resolve(d.returnValue === "yes" && here ? here.folder : null);
-    });
-    document.body.append(d);
-    d.showModal();
+    raise(d, () => resolve(d.returnValue === "yes" && here ? here.folder : null));
     open(start || null);
   });
 }
@@ -357,11 +396,16 @@ export async function thenGo(f, where) {
   addEventListener("hashchange", left);
   try {
     const to = where(await f());
-    if (stayed) location.hash = to;
+    if (!stayed || to === location.hash) return;
+    location.hash = to;
   } finally {
     removeEventListener("hashchange", left);
   }
+  await untilNext();
 }
+
+/** 等新的一页换上来：其间按钮一直转着，不变回能点的样子。一直没换上就不等了。 */
+export const untilNext = () => new Promise((done) => setTimeout(done, 3000));
 
 /** 让浏览器存成文件。 */
 export function download(name, parts, type) {
@@ -376,5 +420,6 @@ export function toast(text) {
   const box = document.getElementById("notice");
   clearTimeout(timer);
   fill(box, h("p", {}, text));
+  feel("done");
   timer = setTimeout(() => fill(box), 6000);
 }

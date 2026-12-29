@@ -9,14 +9,14 @@ use serde_json::{Value, json};
 use crate::{
     capability::{TimerEvent, to_value},
     clock::{GRACE_MS, ahead},
-    core::Core,
+    core::{Core, LoadedApp},
     ledger::{DbResult, NewRecord, RecordType, append},
     manifest::{IfMissed, Trigger, parse_daily, parse_every},
     types::Event,
 };
 
 /// 当地某天的某个时刻。夏令时跳过的时刻顺延一小时，重复的取第一次。
-fn at(day: chrono::NaiveDate, time: NaiveTime) -> Option<DateTime<Local>> {
+pub(crate) fn at(day: chrono::NaiveDate, time: NaiveTime) -> Option<DateTime<Local>> {
     let t = day.and_time(time);
     match Local.from_local_datetime(&t) {
         LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => Some(t),
@@ -24,6 +24,12 @@ fn at(day: chrono::NaiveDate, time: NaiveTime) -> Option<DateTime<Local>> {
             .from_local_datetime(&(t + chrono::Duration::hours(1)))
             .earliest(),
     }
+}
+
+/// 当地时间，精确到分。
+pub(crate) fn shown(ms: i64) -> String {
+    let t = Local.timestamp_millis_opt(ms).single();
+    t.map_or_else(String::new, |t| t.format("%Y-%m-%d %H:%M").to_string())
 }
 
 /// `(last, now]` 之间最后一个预定时间，以及共有几个。
@@ -123,12 +129,19 @@ impl Core {
         Ok(out)
     }
 
-    /// 全部启用中的应用里最早的下一次定时。
+    /// 给应用看的下一次定时。
+    pub(crate) fn next_run_shown(&self, app: &LoadedApp) -> DbResult<Option<String>> {
+        let next = self.next_run(app.id(), &app.manifest.triggers)?;
+        Ok(next.map(shown))
+    }
+
+    /// 全部启用中的应用里最早的下一次定时或提醒。
     pub fn next_timer(&self) -> DbResult<Option<i64>> {
         let mut out = None;
         for app in self.enabled_apps()? {
             let n = self.next_run(app.id(), &app.manifest.triggers)?;
-            out = out.into_iter().chain(n).min();
+            let reminder = self.next_reminder(app.id())?;
+            out = out.into_iter().chain(n).chain(reminder).min();
         }
         Ok(out)
     }
@@ -156,7 +169,7 @@ impl Core {
                 self.fire(app.id(), t, &key, scheduled, n, now)?;
             }
         }
-        Ok(())
+        self.remind(now)
     }
 
     /// 系统时间往回改了：定时从现在重新计，否则到那时才会再运行；原来处理到哪里另外记下。

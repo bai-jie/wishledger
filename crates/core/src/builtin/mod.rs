@@ -11,6 +11,7 @@ pub mod llm;
 pub mod net;
 pub mod notify;
 pub mod random;
+pub mod remind;
 pub mod repository;
 pub mod save;
 pub mod snapshot;
@@ -135,6 +136,7 @@ pub fn all(
         Box::new(time::TimeActor),
         Box::new(random::RandomActor),
         Box::new(notify::NotifyActor),
+        Box::new(remind::RemindActor),
         Box::new(event::EventActor),
         Box::new(state::StateActor),
         Box::new(net::NetActor::new(core_options)),

@@ -36,7 +36,7 @@ fn entry(e: &Env, app: &str, key: &str) -> PermissionEntry {
     entry_in(e, app, key, false).unwrap_or_else(|| panic!("{app} 没有 {key}"))
 }
 
-fn change(app: &str, key: &str, choice: Choice, seen: Option<String>) -> Command {
+pub fn change(app: &str, key: &str, choice: Choice, seen: Option<String>) -> Command {
     Command::SetPermission {
         app: app.into(),
         of: PermissionItem::from(key),
@@ -566,7 +566,7 @@ fn undoing_and_agents_are_not_affected() {
     assert!(!dir.join("h").exists());
 }
 
-fn whole_run(p: &crate::asking::PendingApproval) -> Command {
+pub fn whole_run(p: &crate::asking::PendingApproval) -> Command {
     let mut c = answer(p, true);
     if let Command::Answer { whole_run, .. } = &mut c {
         *whole_run = true;

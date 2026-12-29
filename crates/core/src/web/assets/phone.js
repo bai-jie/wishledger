@@ -1,7 +1,7 @@
 // 安卓版才有的：文件权限、在后台按时运行要用户打开的几样。外壳那一头在 android/ 里。
 
 import { ApiError, onPhone, shell } from "/api.js";
-import { action, exact, fill, h, message, toast } from "/dom.js";
+import { action, confirm, exact, fill, h, message, toast } from "/dom.js";
 import { watch } from "/look.js";
 
 /** 这些厂家在系统设置里另有自启动、后台限制，应用问不到，也不能替用户打开。 */
@@ -28,7 +28,7 @@ function step(name, state) {
 }
 
 function keep(state, redraw) {
-  const box = h("input", { type: "checkbox", name: "keep-running", checked: state.keep });
+  const box = h("input", { type: "checkbox", role: "switch", name: "keep-running", checked: state.keep });
   const note = h("span", { class: "hint", role: "status" });
   box.addEventListener("change", async () => {
     box.disabled = true;
@@ -42,7 +42,7 @@ function keep(state, redraw) {
     }
     box.disabled = false;
   });
-  return h("div", { class: "phone-keep" }, h("label", { class: "check" }, box, "保持运行"), " ", note,
+  return h("div", { class: "phone-keep" }, h("label", { class: "check" }, h("strong", {}, "保持运行"), box), note,
     h("p", { class: "hint" }, "一直在后台开着，通知栏里有一条“wishledger 正在运行”，会多用一些电。隔几分钟就要运行，或常常要等你批准时才需要；不打开时，到点由系统叫醒，做完就退出。"),
     state.stopped && h("p", { class: "error-text" }, "你上次在系统里停掉了它，所以没有再自己开着。还想要就重新打开。"));
 }
@@ -50,9 +50,53 @@ function keep(state, redraw) {
 const maker = (state) => STRICT.test(state.maker)
   && h("p", { class: "hint" }, "这个牌子的手机可能还会自己停掉后台的应用：在系统设置里搜“自启动”“后台”或“省电”，允许 wishledger。每个型号的位置不同，wishledger 看不到打开了没有。");
 
-/** 页面的底色变了就告诉外壳：状态栏的字和图标要跟着换深浅。 */
-export function matchBars() {
+/** 第一屏画好了：外壳收起启动画面。以后手指按下、做完一件事都有回应。 */
+export function settle() {
   if (!onPhone()) return;
+  matchBars();
+  document.documentElement.toggleAttribute("data-phone", true);
+  press();
+  touch();
+  shell("ready").catch((e) => e.code || console.error(e));
+}
+
+/** 按下马上变色，不等浏览器认出这不是在滚动；手指一滚就算了。批准这些按钮不变大小，只变色。 */
+function press() {
+  let on;
+  let from;
+  const off = () => {
+    const e = on;
+    on = undefined;
+    // 点得很快也看得见
+    if (e) setTimeout(() => e !== on && e.removeAttribute("data-press"), 90);
+  };
+  document.addEventListener("touchstart", (e) => {
+    off();
+    if (e.touches.length !== 1) return;
+    const t = e.target.closest("button, a, summary, label.check, .choices label, .ui-check");
+    if (!t || t.disabled || t.closest("[inert]")) return;
+    from = e.touches[0];
+    on = t;
+    t.setAttribute("data-press", "");
+  }, { passive: true, capture: true });
+  document.addEventListener("touchmove", (e) => {
+    if (on && Math.hypot(e.touches[0].clientX - from.clientX, e.touches[0].clientY - from.clientY) > 8) off();
+  }, { passive: true, capture: true });
+  for (const type of ["touchend", "touchcancel"]) document.addEventListener(type, off, { passive: true, capture: true });
+}
+
+/** 轻轻震一下，种类固定，震不震、多重由系统设置决定：开关、选中、长按、做好了、没做成。 */
+function touch() {
+  const feel = (kind) => shell("feel", { kind }).catch((e) => e.code || console.error(e));
+  document.addEventListener("feel", (e) => feel(e.detail));
+  document.addEventListener("change", (e) => {
+    if (e.target.matches("input[type=checkbox]")) feel(e.target.checked ? "on" : "off");
+    else if (e.target.matches("input[type=radio], select")) feel("pick");
+  }, true);
+}
+
+/** 页面的底色变了就告诉外壳：状态栏的字和图标要跟着换深浅。 */
+function matchBars() {
   const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   let said;
   const tell = () => {
@@ -104,6 +148,28 @@ export function down() {
   return box;
 }
 
+const LATE = "手机为了省电会推迟提醒，可能晚几分钟到一小时以上。";
+
+/** 定了提醒，通知却没打开。应用自己的界面里、应用页上都一直看得到。 */
+const unheard = () => h("div", { class: "risk", role: "status" }, h("strong", {}, "通知没打开，它的提醒不会弹出。"),
+  h("div", { class: "buttons" }, action("允许通知", ask("notifications"))));
+
+/** 应用自己的界面上面：它定了提醒，用户却看不到时才有。不在手机上就没有。 */
+export const hearing = () => (onPhone() ? live((state) => !state.notifications && unheard()) : null);
+
+/** 用户刚让一个应用定了提醒：通知没打开就说明一次再请求。只问一次，不管答了什么。 */
+export async function firstReminder() {
+  if (!onPhone()) return;
+  const state = await shell("status");
+  if (state.notifications || state.explained) return;
+  await shell("explained");
+  const yes = await confirm({
+    title: "允许 wishledger 发通知吗？", ok: "允许通知",
+    body: [h("p", {}, "提醒定好了，但不允许通知就看不到提醒。"), !state.exact && h("p", { class: "hint" }, LATE, "想准时，可以在“我的”里的“在手机上”打开“准点”。")],
+  });
+  if (yes) await shell("ask", { what: "notifications" });
+}
+
 /** 应用页上：这个应用在手机上还缺什么；什么都不缺就没有。 */
 export function needs(info, review) {
   if (!onPhone()) return null;
@@ -112,13 +178,20 @@ export function needs(info, review) {
   const exact = often || info.triggers.some((t) => t.startsWith("每天"));
   const files = review.permissions.some((p) => p.startsWith("fs."));
   const enabled = info.status === "enabled";
+  const reminds = enabled && info.reminders && !info.reminders.silent;
   return live((state, redraw) => {
     const lacks = files && !state.files;
     const late = enabled && timed && [
       "notifications", exact && "exact", "battery",
     ].filter((n) => n && !state[n]);
     const unkept = enabled && often && !state.keep;
+    // 只有提醒的：不联网，用不着不受电池优化限制
+    const remindLate = reminds && !timed && !state.exact;
     return [
+      reminds && !state.notifications && unheard(),
+      remindLate && h("section", { "aria-labelledby": "in-time" }, h("h2", { id: "in-time" }, "让提醒准时"),
+        h("p", {}, LATE, "想准时，打开“闹钟和提醒”；不打开也会提醒，晚了会写明原定时间。"),
+        h("div", { class: "buttons" }, action(steps.exact[2], ask("exact"))), maker(state)),
       lacks && h("div", { class: "risk" }, h("strong", {}, "它要用你的文件，但 wishledger 还没有权限"),
         h("ul", {}, step("files", state))),
       (late?.length > 0 || unkept) && h("section", { "aria-labelledby": "on-time" },
@@ -133,7 +206,10 @@ export function needs(info, review) {
 /** “我的”里的一页。 */
 export async function show(root) {
   fill(root, h("h1", {}, "在手机上"), await live((state, redraw) => [
-    h("ul", { class: "phone-steps" }, Object.keys(steps).map((n) => step(n, state))), keep(state, redraw), maker(state)]));
+    h("ul", { class: "rows" }, Object.entries(steps).map(([n, [title, why]]) => h("li", { class: "row" },
+      h("span", { class: "row-main" }, h("strong", {}, title), !state[n] && h("span", { class: "hint" }, why)),
+      state[n] ? h("span", { class: "row-value" }, "已打开") : action("打开", ask(n), { "aria-label": `打开“${title}”` })))),
+    h("div", { class: "rows" }, keep(state, redraw)), maker(state)]));
   return { title: "在手机上" };
 }
 
@@ -155,6 +231,18 @@ export async function create(name) {
     // 不留下半份
     drop: () => shell("end", { ok: false }).catch(() => {}),
   };
+}
+
+/** 打开系统的分享面板，把文件交给用户选的 app。 */
+export async function hand(name, text) {
+  if (!(await shell("share", { name, text })).shared) throw new ApiError("internal", "打不开分享面板，可以先存成文件");
+}
+
+/** 别的 app 交来、还没有看的文件；没有就是 undefined。 */
+export async function received() {
+  const { name, text, error } = await shell("received");
+  if (name === undefined) return undefined;
+  return error === undefined ? { name, file: new Blob([text]) } : { name, error };
 }
 
 /** 存一整个文件；返回有没有存。 */

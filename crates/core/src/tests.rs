@@ -20,7 +20,7 @@ use crate::{
     approver::{Outcome, RuleSpec},
     command::*,
     contract_file::ContractFile,
-    core::{Limits, Notification, SystemOptions},
+    core::{Core, Limits, Notification, SystemOptions},
     ledger::{Record, RecordType},
     manifest::{Example, Package},
     review::PermissionReview,
@@ -30,6 +30,8 @@ use crate::{
 
 /// 导出应用、装应用文件，看和删它保存的数据。
 mod app_file;
+/// 不问就会做的，都列得到；收回以后马上会问。
+mod auto_allowed;
 /// 记录发给模型的内容、内容保留多久、删除内容。
 mod contents;
 /// 能力的约定。
@@ -63,6 +65,7 @@ mod pdf;
 mod pictures;
 
 mod providers;
+mod remind;
 /// 密钥库和带密钥的请求。
 mod secrets;
 /// 往网站提交内容：不经同意不发，不发两次。
@@ -77,6 +80,8 @@ mod together;
 mod trials;
 /// 按条存取的数据和应用界面。
 mod ui;
+/// 应用界面里的图片。
+mod ui_pictures;
 /// 没等到答复的请求，和重新运行一次。
 mod unanswered;
 /// 卸载应用，和清除它保存的数据。
@@ -171,6 +176,31 @@ impl Env {
             self.clock.fetch_add(86_400_000, Ordering::SeqCst);
             self.sys().core().check_clock().unwrap();
         }
+    }
+    /// `f` 排队等数据库的时候，先拿到的那个做完了 `first`，时间也走了 `ms`。
+    fn queued<T: Send>(
+        &self,
+        ms: i64,
+        first: impl FnOnce(&rusqlite::Transaction, i64),
+        f: impl FnOnce(&Core) -> T + Send,
+    ) -> T {
+        let core = self.sys().core();
+        std::thread::scope(|s| {
+            let waiting = core.store.tx(|tx| {
+                let (started, start) = mpsc::channel();
+                let waiting = s.spawn(move || {
+                    started.send(()).unwrap();
+                    f(core)
+                });
+                start.recv().unwrap();
+                // 让它走到排队的地方；还没走到的话，这次只是测不出来，不会误报
+                std::thread::sleep(Duration::from_millis(200));
+                let now = self.clock.fetch_add(ms, Ordering::SeqCst) + ms;
+                first(tx, now);
+                Ok(waiting)
+            });
+            waiting.unwrap().join().unwrap()
+        })
     }
     fn dl(&self, name: &str) -> PathBuf {
         self.root.path().join("home/Downloads").join(name)
@@ -721,9 +751,13 @@ fn samples_pass_their_examples() {
     ] {
         let r = e.install(sample(s));
         assert!(r.examples.len() >= 2);
-        // 只有这两个会把文件内容发给模型
-        let risky = ["notes-digest", "word-digest"].contains(&s);
-        assert_eq!(r.review.risks.len(), risky as usize, "{:?}", r.review.risks);
+        // 把文件内容发给模型；有界面，又能联网或问模型
+        let risks = match s {
+            "notes-digest" | "word-digest" => 2,
+            "page-watch" | "page-digest" => 1,
+            _ => 0,
+        };
+        assert_eq!(r.review.risks.len(), risks, "{s} {:?}", r.review.risks);
     }
 }
 
@@ -1600,7 +1634,7 @@ fn page_watch_notifies_and_reports_failures() {
     let d = e.trigger("page-watch");
     assert_eq!(
         d.entry.summary,
-        "发了 1 条通知，更新数据 1 次，读取网页 1 次"
+        "发了 1 条通知，更新数据 2 次，读取网页 1 次"
     );
     assert!(e.notes.lock().unwrap()[0].body.contains("公告 乙"));
     // 改版：失败，不当作没更新；第三次提醒

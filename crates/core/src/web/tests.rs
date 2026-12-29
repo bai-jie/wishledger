@@ -117,6 +117,7 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/app.css",
         "/view.css",
         "/view.js",
+        "/pictures.js",
         "/widgets.js",
         "/main.js",
         "/api.js",
@@ -133,10 +134,13 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/samples.js",
         "/appbar.js",
         "/effects.js",
+        "/moves.js",
+        "/touch.js",
         "/apps.js",
         "/wish.js",
         "/timeline.js",
         "/approvals.js",
+        "/auto.js",
         "/rules.js",
         "/settings.js",
         "/uninstall.js",
@@ -463,6 +467,8 @@ fn samples_are_valid() {
             "todo",
             "habits",
             "focus",
+            "board",
+            "breakout",
             "docx-reader",
             "xlsx-reader",
             "pdf-reader",
@@ -480,7 +486,7 @@ fn app_files_go_through_their_own_path() {
     let s = e.login();
     let headers = [("Cookie", s.0.as_str()), ("X-Wishledger-Token", &*s.1)];
     let file = |data: usize| {
-        json!({"wishledger_app": 2, "exported_at": "2026-01-01T00:00:00Z",
+        json!({"wishledger_app": 3, "kind": "backup", "exported_at": "2026-01-01T00:00:00Z",
             "manifest": {"id": "aa", "version": 1, "name": "甲", "ui": {"actor": "main"},
                 "permissions": {"state": true}},
             "code": {"main": ["export async function view(): Promise<View> { return { type: 'text', text: '' }; }",
@@ -493,9 +499,43 @@ fn app_files_go_through_their_own_path() {
     assert_eq!(e.post("/api/import", &[], &file(1).to_string()).status, 401);
     let r = e.command(&s, json!({"command": "import_app", "file": file(1)}));
     assert_eq!(r["error"]["code"], "invalid");
-    let a = e.post("/api/import", &headers, "{\"wishledger_app\": 2");
+    // 装之前看：不运行代码，所以这里也行；没登录、内容大时一样
+    assert_eq!(e.post("/api/inspect", &[], &big).status, 413);
+    let small = file(1).to_string();
+    assert_eq!(e.post("/api/inspect", &[], &small).status, 401);
+    let r = e.command(&s, json!({"command": "inspect_app_file", "file": file(1)}));
+    assert_eq!(r["error"]["code"], "invalid");
+    let a = e.post("/api/inspect", &headers, &big);
+    assert!(a.body.contains("\"items\":2"), "{}", a.body);
+    let a = e.post("/api/import", &headers, "{\"wishledger_app\": 3");
     assert!(a.body.contains("不完整"), "{}", a.body);
     // 这里没有帮手程序：查过文件，到了要运行代码才停下
     let a = e.post("/api/import", &headers, &big);
     assert!(a.body.contains("沙箱"), "{}", a.body);
+}
+
+/// 画布的引擎在自己的 Worker 里，那里不能联网；别的页面不许编译 WASM。
+#[test]
+fn only_the_canvas_worker_runs_wasm() {
+    let csp = |path| {
+        let headers = page(path).unwrap().headers;
+        let found = headers
+            .iter()
+            .find(|(k, _)| *k == "Content-Security-Policy");
+        found.unwrap().1
+    };
+    assert_eq!(
+        csp("/canvas-worker.js"),
+        "default-src 'none'; script-src 'wasm-unsafe-eval'"
+    );
+    assert!(!csp("/").contains("wasm") && csp("/").contains("worker-src 'self'"));
+}
+
+/// 安卓的外壳只收文字，引擎要写成 base64。
+#[test]
+fn files_that_are_not_text_are_marked() {
+    let (body, base64) = page("/engine.wasm").unwrap().text();
+    assert!(base64 && body.starts_with("AGFzbQ"));
+    let (body, base64) = page("/").unwrap().text();
+    assert!(!base64 && body.contains("<html"));
 }

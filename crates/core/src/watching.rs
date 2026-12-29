@@ -20,6 +20,7 @@ use crate::{
         fs::{Fingerprint, Listing, resolve_scope},
     },
     capability::{AddedFile, EntryType, FS_ADDED, FsAddedEvent, FsListArgs, to_value},
+    clock::ahead,
     core::{Core, LoadedApp, find_app},
     ledger::{DbResult, NewRecord, RecordType, append},
     types::{Event, Preview, Resource},
@@ -214,8 +215,9 @@ impl Core {
         request: i64,
         depth: u32,
     ) -> DbResult<()> {
-        let now = self.steady_now()?;
+        self.check_clock()?;
         self.store.tx(|tx| {
+            let now = self.now() + ahead(tx)?;
             tx.execute(
                 "DELETE FROM placed_files WHERE time NOT BETWEEN ?1 AND ?2",
                 [now - PLACED_MS, now],

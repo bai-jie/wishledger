@@ -583,7 +583,7 @@ impl Approver<'_> {
     }
 
     /// 请求碰到了清单里的这一条权限。有一处碰到就算，如移动的一头。
-    fn touches(&self, i: &ItemNow, q: &DecideRequest) -> bool {
+    pub(crate) fn touches(&self, i: &ItemNow, q: &DecideRequest) -> bool {
         let secret = i.of.permission == SECRET;
         if !secret && i.of.permission != capability::permission_of(&q.capability) {
             return false;
@@ -616,6 +616,10 @@ impl Approver<'_> {
             return self.rule_matches(&r.spec, q).then_some(None);
         };
         if r.spec.app.as_ref() != Some(&q.app_id) {
+            return None;
+        }
+        // 关掉提醒以后，做完的事仍然要能取消，不然重新允许后会响（D590）
+        if q.capability == "remind.cancel" {
             return None;
         }
         let i = q.items.iter().find(|i| i.of == *of)?;
@@ -664,7 +668,7 @@ impl Approver<'_> {
         })
     }
 
-    fn rule_matches(&self, r: &RuleSpec, q: &DecideRequest) -> bool {
+    pub(crate) fn rule_matches(&self, r: &RuleSpec, q: &DecideRequest) -> bool {
         let one = |res: &Resource| match res {
             // 允许过一条命令，不等于在 agent 自己建的子目录里也允许
             Resource::Path(p) if r.outcome == Outcome::Allow && !r.commands.is_empty() => r

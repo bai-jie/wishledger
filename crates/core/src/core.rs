@@ -394,6 +394,8 @@ pub struct Core {
     pub(crate) queues: Mutex<HashMap<String, VecDeque<crate::runs::Delivery>>>,
     /// 正在画界面的应用：一个应用同时只画一次
     pub(crate) drawing: crate::ui::Drawing,
+    /// 界面里的图片
+    pub(crate) pictures: crate::ui::picture::Pictures,
     pub(crate) files: FsActor,
     pub(crate) watching: crate::watching::Watching,
     /// 每个应用被停用、暂停过几次：开始时记下，之后变了就说明中途被停过
@@ -516,6 +518,7 @@ impl Core {
             closing: AtomicBool::new(false),
             queues: Mutex::default(),
             drawing: Default::default(),
+            pictures: Default::default(),
             files,
             watching: Default::default(),
             stops: Mutex::default(),

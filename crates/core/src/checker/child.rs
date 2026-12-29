@@ -168,6 +168,7 @@ pub(super) fn check(job: &CheckJob) -> Result<Output, String> {
         reported: HashSet::new(),
         used: BTreeSet::new(),
         dynamic: false,
+        pictures: false,
         refers: HashMap::new(),
         promises: vec![],
     };
@@ -352,6 +353,7 @@ struct Walk<'a> {
     reported: HashSet<u32>,
     used: BTreeSet<String>,
     dynamic: bool,
+    pictures: bool,
     refers: HashMap<usize, usize>,
     promises: Vec<P<Node>>,
 }
@@ -446,6 +448,7 @@ impl Walk<'_> {
             problems,
             used: self.used,
             dynamic: self.dynamic,
+            pictures: self.pictures,
         }
     }
     fn diagnostic(&mut self, d: P<Diagnostic>, hint: Option<String>) {
@@ -590,6 +593,20 @@ impl Walk<'_> {
                         self.promises.push(name);
                     }
                 }
+            }
+            // 部件写 `type: "image"`，列表的条目写 `image`
+            Kind::PropertyAssignment | Kind::ShorthandPropertyAssignment => {
+                let name = node.name().unwrap();
+                let named = |want| {
+                    (name.kind() == Kind::Identifier || ast::is_string_literal_like(name))
+                        && name.text() == want
+                };
+                self.pictures |= named("image")
+                    || (named("type")
+                        && node.initializer().is_some_and(|v| {
+                            let v = unwrap(v);
+                            ast::is_string_literal_like(v) && v.text() == "image"
+                        }));
             }
             Kind::CallExpression => self.call(c, node),
             Kind::NewExpression => {

@@ -60,6 +60,9 @@ enum Say<'a> {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         headers: Vec<(&'a str, &'a str)>,
         body: &'a str,
+        /// `body` 是 base64
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        base64: bool,
     },
     /// 弹出一条通知；`quiet` 是换掉还在的那条的字，已经没有了就不管
     Show {
@@ -217,28 +220,32 @@ fn keep_time(system: &System) {
 }
 
 fn answer(web: &Arc<Web>, a: Ask) {
-    let reply = |id, status, kind: &str, headers, body: &[u8]| {
-        let body = std::str::from_utf8(body).expect("都是文字");
+    let reply = |id, status, kind: &str, headers, (body, base64): (&str, bool)| {
         let _ = say(&Say::Reply {
             id,
             status,
             kind,
             headers,
             body,
+            base64,
         });
     };
     match a {
         Ask::Now(n) => now(n),
         Ask::Page { id, path } => match page(&path) {
-            Some(p) => reply(id, 200, p.kind, p.headers, p.body),
-            None => reply(id, 404, "text/plain; charset=utf-8", vec![], b""),
+            Some(p) => {
+                let (body, base64) = p.text();
+                reply(id, 200, p.kind, p.headers, (&body, base64));
+            }
+            None => reply(id, 404, "text/plain; charset=utf-8", vec![], ("", false)),
         },
         Ask::Call { id, path, body } => {
             // 等做完最多占一两秒，别的请求不等它
             let web = web.clone();
             std::thread::spawn(move || {
                 let (status, body) = web.call(&path, body.as_bytes());
-                reply(id, status, "", vec![], &body);
+                let body = std::str::from_utf8(&body).expect("回答都是 JSON");
+                reply(id, status, "", vec![], (body, false));
             });
         }
     }

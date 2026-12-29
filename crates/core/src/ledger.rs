@@ -30,7 +30,10 @@ use crate::{
 /// 16：`timers` 多一列。
 /// 17：应用包的 `contracts`，清单的 `provides` 只剩 `actor`，请求记的 `contract`、`provider`。
 /// 19：外观单独存，首页的固定、深浅、特效并进去。
-pub const FORMAT_VERSION: u32 = 20;
+/// 20：`from_files` 多记应用文件是哪种（分享、备份）。
+/// 21：例子的步骤里可以有 `canvas`。
+/// 22：规则的 `per_day`，`auto_sends` 等往网站提交的几张表。
+pub const FORMAT_VERSION: u32 = 22;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -231,6 +234,12 @@ CREATE TABLE IF NOT EXISTS timers(
   app TEXT NOT NULL, timer TEXT NOT NULL, last INTEGER NOT NULL,
   -- 系统时间往回改之前处理到哪里
   was INTEGER, PRIMARY KEY(app, timer));
+-- 应用定好的提醒，见 builtin/remind.rs。`daily` 是每天的几点；`request` 是定它的请求；
+-- `held`：到了时刻却因为停用（stopped）或不允许（refused）没有发，等恢复后一起说
+CREATE TABLE IF NOT EXISTS reminders(
+  app TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, daily TEXT, title TEXT NOT NULL, body TEXT NOT NULL,
+  request INTEGER NOT NULL, held TEXT, PRIMARY KEY(app, id));
+CREATE INDEX IF NOT EXISTS reminders_at ON reminders(at);
 -- 因新文件运行的应用在看哪些文件夹（实际位置），和已经见过的文件，见 watching.rs
 CREATE TABLE IF NOT EXISTS watches(
   id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, folder TEXT NOT NULL, dir INTEGER NOT NULL,
@@ -454,6 +463,23 @@ pub(crate) const LISTED: &str = "type IN ('run_start', 'skip', 'pause')";
 /// SQL 里取记录 `table` 是哪个应用的。
 pub(crate) fn app_id(table: &str) -> String {
     field(table, "$.app_id")
+}
+
+/// 用户同意了什么的命令，见 auto_allowed.rs。照这样写才用得上 `records_agreed` 索引。
+pub(crate) fn agreed_commands(table: &str) -> String {
+    let (command, always) = (field(table, "$.command"), field(table, "$.always"));
+    format!(
+        "type = 'command' AND ({command} IN ('add_rule', 'set_permission', 'confirm_permissions') \
+         OR {always} IS NOT NULL)"
+    )
+}
+
+/// 换成了哪个版本、哪些设置：执行计划，和一步启用。照这样写才用得上 `records_activated` 索引。
+pub(crate) fn activations(table: &str) -> String {
+    format!(
+        "type = 'run_start' AND {} IN ('plan', 'enable')",
+        field(table, "$.kind")
+    )
 }
 
 /// SQL 里判断 `body` 中有没有这一项（null 也算有）。
@@ -714,6 +740,17 @@ impl Store {
             "CREATE INDEX IF NOT EXISTS records_app ON records({}, id) WHERE {LISTED}",
             app_id("records").replace("records.", "")
         ))?;
+        for (name, on, which) in [
+            ("agreed", "id".into(), agreed_commands("records")),
+            ("activated", app_id("records"), activations("records")),
+        ] {
+            conn.execute_batch(
+                &format!(
+                    "CREATE INDEX IF NOT EXISTS records_{name} ON records({on}) WHERE {which}"
+                )
+                .replace("records.", ""),
+            )?;
+        }
         conn.execute_batch("COMMIT")?;
         conn.pragma_update(None, "user_version", FORMAT_VERSION)?;
         conn.execute("DELETE FROM flags", [])?;
@@ -722,7 +759,8 @@ impl Store {
         })
     }
 
-    /// 在一个事务里执行。不要在里面等待任何东西。
+    /// 在一个事务里执行。不要在里面等待任何东西。前面可能要排队：判断有没有到期用的时间在 `f` 里取，
+    /// 不然会比先做完的那个存下的还早。
     pub fn tx<T>(&self, f: impl FnOnce(&Transaction) -> DbResult<T>) -> DbResult<T> {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction()?;

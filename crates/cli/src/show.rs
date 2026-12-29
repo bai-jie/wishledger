@@ -1397,6 +1397,7 @@ pub fn response(r: &Response) -> String {
         Response::AppDataList(l) => data::list(l),
         Response::AppDataValue(v) => data::value(v),
         Response::AppFile(f) => json_text(&f.to_text()),
+        Response::AppFileInfo(i) => data::info(i),
         Response::Imported(r) => clean(&format!(
             "{}\n{}",
             response(&Response::Installed(r.installed.clone())),
@@ -1519,6 +1520,9 @@ pub fn response(r: &Response) -> String {
         Response::AppView(v) => {
             json_text(&serde_json::to_string_pretty(&v.view).unwrap_or_default())
         }
+        // 只有网页会取
+        Response::AppPicture(_) => "图片".into(),
+        Response::AppCanvas(_) => "画布的代码".into(),
         Response::Glance(g) => g.as_ref().map_or("没有".into(), |g| {
             clean(&format!("{} {}", esc(&g.label), esc(&g.value)))
         }),
@@ -1611,6 +1615,7 @@ pub fn response(r: &Response) -> String {
         Response::Home(h) => format!("常用的：{}", esc(&h.used.join("、"))),
         Response::Storage(s) => contents::storage(s),
         Response::DataPlace(p) => contents::place(p),
+        Response::AutoAllowed(a) => permissions::auto(a),
         Response::ContentsToDelete(r) => clean(&contents::report(r, false)),
         Response::ContentsDeleted(r) => clean(&contents::report(r, true)),
         Response::WishCalls(c) => lines(c, contents::wish_call, "还没有问过模型"),

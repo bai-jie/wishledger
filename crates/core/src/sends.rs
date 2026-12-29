@@ -306,6 +306,14 @@ impl Core {
         self.store.tx(|tx| auto_sent(tx, app, of, now))
     }
 
+    /// 最近一次自动提交是什么时候；只查得到 24 小时内的。
+    pub(crate) fn last_auto(&self, app: &str, of: &PermissionItem) -> DbResult<Option<i64>> {
+        self.store.tx(|tx| {
+            tx.prepare_cached("SELECT max(time) FROM auto_sends WHERE app = ?1 AND item = ?2")?
+                .query_row(params![app, of.to_string()], |r| r.get(0))
+        })
+    }
+
     pub(crate) fn sent_before(&self, app: &str, key: String) -> DbResult<Sending> {
         let before = self.store.tx(|tx| row(tx, app, &key))?;
         Ok(Sending {

@@ -1089,3 +1089,192 @@ fn glances_cannot_look_like_the_system() {
     let todos = glance(&e, "h").unwrap().todos;
     assert_eq!(json!(todos), json!([{"text": "买菜", "done": true}]));
 }
+
+/// 界面看得到以前几次运行说了什么；删了内容、清除了数据，就看不到了。
+#[test]
+fn a_view_sees_what_past_runs_said() {
+    let e = Env::new();
+    let code = r#"
+export default async function (m: Message): Promise<string> {
+  if (((await state.get({ key: "bad" })).value)) throw new Error("坏了");
+  return "定时的";
+}
+export async function view(context: Context): Promise<View> {
+  const said = (context.runs ?? []).map((r) => (r.failed ? "败" : r.says)).join();
+  return { type: "text", text: `${said}|${context.next_run ?? "没有"}` };
+}
+export async function act(a: UiAction, context: Context): Promise<string> {
+  if (a.name === "wrong") throw new InputError("不对");
+  await state.set({ key: "bad", value: 1 });
+  return `点的${(context.runs ?? []).length}`;
+}"#;
+    let m = json!({"permissions": {"state": true}, "ui": {"actor": "main"},
+        "triggers": [{"event": "timer", "every": "1h", "actor": "main"}, {"event": "manual", "actor": "main"}]});
+    e.enable(package("a", 1, m, code));
+    let text = || see(&e, "a").unwrap().view.text();
+    let next = crate::scheduler::shown(T0 + 3_600_000);
+    assert_eq!(text(), format!("|{next}"), "预演不算");
+    let run = e.trigger("a").entry.run_id.unwrap();
+    act(&e, "a", "wrong", Value::Null, json!({})).unwrap();
+    act(&e, "a", "go", Value::Null, json!({})).unwrap();
+    e.trigger("a");
+    assert_eq!(text(), format!("败,点的1,定时的|{next}"));
+    e.run(Command::DeleteContents {
+        what: crate::contents::ContentScope::Run(run),
+    });
+    assert_eq!(text(), format!("败,点的1|{next}"));
+    e.run(Command::ClearAppData { app: "a".into() });
+    assert_eq!(text(), format!("|{next}"));
+}
+
+const DRAWN: &str = r#"
+    export const pad: Canvas = {
+        draw(stage, env) {
+            stage.height(200);
+            stage.put("one", { x: 0, y: 0, w: 60, h: 60, tap: true, drag: true, label: "一号" }, (g) => g.text("画布上的字", 0, 0));
+            stage.put("two", { x: 200, y: 100, w: 60, h: 60 });
+        },
+        event(e, env) {
+            if (e.type === "tap") env.send("add", { from: "tap" });
+            if (e.type === "drop") env.send("add", { from: Math.round(e.cx) + "," + Math.round(e.cy) });
+        },
+    };
+    export async function view(): Promise<View> {
+        const n = (await state.get({ key: "n" })).value;
+        return { type: "canvas", name: "pad", label: "一块画布", data: { n } };
+    }
+    export async function act(a: UiAction) {
+        if (a.data.from !== "tap" && a.data.from !== "230,130") throw new Error("不对：" + a.data.from);
+        await state.set({ key: "n", value: a.data.from });
+    }
+"#;
+
+/// 例子里在画布上点、拖，发出的操作照常交给应用。
+#[test]
+fn examples_touch_canvases() {
+    let e = Env::new();
+    let good = json!([
+        {"shows": ["画布上的字", "一号"], "hides": ["没有的字"]},
+        {"canvas": [{"tap": "one"}], "act": {"name": "add", "data": {"from": "tap"}}},
+        {"canvas": [{"drag": "one", "to": "two"}]},
+    ]);
+    assert_eq!(
+        problems_of(&e, DRAWN, vec![walk("好的", good)]),
+        Vec::<String>::new()
+    );
+    for (step, want) in [
+        (json!({"canvas": [{"tap": "three"}]}), "没有图形“three”"),
+        (json!({"canvas": [{"tap": "two"}]}), "点不动"),
+        (
+            json!({"canvas": [{"tap": "one"}], "act": {"name": "add"}}),
+            "画布应当发出",
+        ),
+        (json!({"canvas": [{"tap": "one", "wait": 5}]}), "中的一样"),
+        (json!({"canvas": [{"tap": "one", "name": "x"}]}), "没有画布"),
+    ] {
+        let p = problems_of(&e, DRAWN, vec![walk("错的", json!([step]))]);
+        assert!(p.iter().any(|p| p.contains(want)), "{want}：{p:?}");
+    }
+}
+
+/// 一步步操作时画布一直开着，记得前面做过的；例子查的是做完以后画的。
+#[test]
+fn canvases_stay_open_between_steps() {
+    let source = r#"
+        let n = 0;
+        export const pad: Canvas = {
+            draw(stage) {
+                stage.put("one", { x: 0, y: 0, w: 60, h: 60, tap: true, label: "点" }, (g) => g.text(`点了 ${n} 下`, 0, 0));
+            },
+            event(e, env) { if (e.type === "tap" && ++n === 3) env.send("three"); },
+        };
+        export async function view(): Promise<View> {
+            const done = (await state.get({ key: "done" })).value;
+            return { type: "column", children: [{ type: "text", text: done ? "存好了" : "还没有" }, { type: "canvas", name: "pad", label: "画布", data: done }] };
+        }
+        export async function act(a: UiAction) { await state.set({ key: "done", value: true }); }
+    "#;
+    let steps = json!([
+        {"canvas": [{"tap": "one"}], "shows": ["点了 1 下", "还没有"]},
+        {"canvas": [{"tap": "one"}], "shows": ["点了 2 下"]},
+        {"canvas": [{"tap": "one"}], "act": {"name": "three"}, "shows": ["点了 3 下", "存好了"]},
+        {"canvas": [{"tap": "one"}], "shows": ["点了 4 下"]},
+    ]);
+    let e = Env::new();
+    assert_eq!(
+        problems_of(&e, source, vec![walk("四下", steps)]),
+        Vec::<String>::new()
+    );
+}
+
+/// 画布写错了，不用写例子也说得出来。
+#[test]
+fn broken_canvases_are_told_before_enabling() {
+    let e = Env::new();
+    for (from, to, want) in [
+        ("x: 0, y: 0, w: 60", "x: NaN, y: 0, w: 60", "不是数"),
+        (r#", label: "一号""#, "", "label"),
+        ("stage.height(200)", "while (true);", "超过 5 秒"),
+        ("stage.height(200)", r#"env.send("add")"#, "没有人碰它"),
+        ("stage.height(200)", "state.get({ key: 'n' })", "画布"),
+        ("export const pad", "export const pat", "pad"),
+    ] {
+        let source = DRAWN.replace(from, to);
+        assert_ne!(source, DRAWN);
+        let p = problems_of(&e, &source, vec![walk("看一眼", json!([{"shows": []}]))]);
+        assert!(p.iter().any(|p| p.contains(want)), "{want}：{p:?}");
+    }
+}
+
+/// 网页取到的代码，和看着的界面是同一个版本。
+#[test]
+fn the_page_gets_the_code_of_the_version_it_shows() {
+    let e = Env::new();
+    e.enable(ui_package("notes", json!({"state": true}), DRAWN));
+    let version = see(&e, "notes").unwrap().version;
+    let get = |version| {
+        let app = "notes".into();
+        e.sys().execute(Command::AppCanvas {
+            app,
+            version,
+            preview: false,
+        })
+    };
+    let Ok(Response::AppCanvas(code)) = get(version) else {
+        panic!()
+    };
+    assert!(code.contains("画布上的字"));
+    assert_eq!(get(version + 1).unwrap_err().code, CommandErrorCode::Stale);
+}
+
+/// 提示词里教的写法真的能用。
+#[test]
+fn the_canvas_in_the_prompt_works() {
+    let rules = crate::wish::prompt::RULES;
+    let from = rules.find("## 画布").unwrap();
+    let code = rules[from..].split("```").nth(1).unwrap();
+    let source = format!(
+        r#"{code}
+        export async function view(): Promise<View> {{
+            const items = ((await state.get({{ key: "items" }})).value ?? []) as Item[];
+            return {{ type: "canvas", name: "order", label: "先做哪个", data: {{ items }} }};
+        }}
+        export async function act(a: UiAction) {{
+            const items = (a.data.keys as string[]).map((key) => ({{ key, title: key }}));
+            await state.set({{ key: "items", value: items }});
+        }}"#
+    );
+    let example = json!({
+        "name": "拖一下",
+        "data": {"items": [{"key": "a", "title": "甲"}, {"key": "b", "title": "乙"}]},
+        "steps": [{
+            "canvas": [{"drag": "a", "to": "b"}],
+            "act": {"name": "order", "data": {"keys": ["b", "a"]}},
+        }],
+    });
+    let example = serde_json::from_value(example).unwrap();
+    assert_eq!(
+        problems_of(&Env::new(), &source, vec![example]),
+        Vec::<String>::new()
+    );
+}

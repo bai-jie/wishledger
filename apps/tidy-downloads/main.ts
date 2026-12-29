@@ -16,14 +16,17 @@ function categoryOf(name: string): string | undefined {
 }
 
 export default async function main(message: Message, context: Context) {
-  const folder = context.settings.folder;
+  // 因新文件运行的，列出来的都已经写完了
+  const event = message.kind === "event" && message.type === "fs.added";
+  return await tidy(context.settings.folder, event ? (message.payload as FsAddedPayload).files.map((f) => f.name) : []);
+}
+
+/** `written`：知道已经写完的文件，刚改过也可以动。 */
+async function tidy(folder: string, written: string[]) {
   const { entries } = await fs.list({ dir: folder });
   const { unix_ms: now } = await time.now();
   const names = new Set(entries.map((e) => e.name));
-  // 因新文件运行的，列出来的都已经写完了
-  const event = message.kind === "event" && message.type === "fs.added";
-  const added = event ? (message.payload as FsAddedPayload).files : [];
-  const complete = new Set(added.map((f) => f.name));
+  const complete = new Set(written);
 
   // 目标文件夹里已有的文件，避免同名冲突
   const taken = new Map<string, Set<string>>();
@@ -61,3 +64,37 @@ export default async function main(message: Message, context: Context) {
   const left = conflicts.length > 0 ? `；${conflicts.length} 个因为已有同名文件没有动` : "";
   return moved > 0 || left ? `移动了 ${moved} 个文件${left}` : "没有要整理的文件";
 }
+
+/** 当地时间“2026-01-15 21:00”，离今天近的说昨天、今天。 */
+function near(at: string, today: string) {
+  const n = Math.round((Date.parse(at.slice(0, 10)) - Date.parse(today)) / 86_400_000);
+  return `${["昨天", "今天", "明天"][n + 1] ?? `${Number(at.slice(5, 7))} 月 ${Number(at.slice(8, 10))} 日`} ${at.slice(11)}`;
+}
+
+/** 以前的运行，连着几次结果一样的只留最近的。 */
+const past = (runs: PastRun[], today: string): ListItem[] => runs
+  .filter((r, i) => i === 0 || r.says !== runs[i - 1].says || r.failed !== runs[i - 1].failed)
+  .map((r, i) => ({
+    key: `${r.at}/${i}`, title: r.failed ? "没有做成" : r.says || "做完了", subtitle: near(r.at, today),
+    tags: r.failed ? [{ text: "失败", tone: "bad" }] : [],
+  }));
+
+export async function view(context: Context): Promise<View> {
+  const today = (await time.now()).iso.slice(0, 10);
+  const { runs = [], next_run, settings } = context;
+  const last = runs[0];
+  return {
+    type: "column",
+    glance: last && !last.failed ? { label: "上次整理", value: last.says } : undefined,
+    children: [
+      last
+        ? { type: "stat", style: "main", label: "上次整理", value: near(last.at, today), note: last.failed ? "没有做成" : last.says }
+        : { type: "text", style: "title", text: "还没有整理过" },
+      { type: "text", style: "hint", text: `图片移到“图片”，安装包移到“安装包”。${next_run ? `下次 ${near(next_run, today)}` : ""}${settings.auto === "on" ? "，有新文件时也会整理" : ""}` },
+      { type: "button", label: "现在整理", icon: "folder", style: "primary", action: { name: "run" } },
+      ...(runs.length > 0 ? [{ type: "list" as const, title: "最近几次", empty: "", items: past(runs, today) }] : []),
+    ],
+  };
+}
+
+export const act = (_: UiAction, context: Context): Promise<string> => tidy(context.settings.folder, []);

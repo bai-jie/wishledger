@@ -1,6 +1,7 @@
 package io.github.wishledger.wishledger
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -12,6 +13,7 @@ import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.util.Log
+import android.view.HapticFeedbackConstants
 import org.json.JSONObject
 import java.io.Writer
 import java.util.concurrent.Executors
@@ -35,6 +37,10 @@ class Shell(private val at: MainActivity) {
                 ask(args.getString("what"))
                 done(none)
             }
+            "explained" -> {
+                Choices.setExplained(at)
+                done(none)
+            }
             "keep" -> {
                 Choices.setKeep(at, args.getBoolean("on"))
                 // 关掉时也是它自己看：手头的做完才停
@@ -43,6 +49,18 @@ class Shell(private val at: MainActivity) {
             }
             "bars" -> {
                 at.bars(Color.rgb(args.getInt("red"), args.getInt("green"), args.getInt("blue")), args.getBoolean("dark"))
+                done(none)
+            }
+            "back" -> {
+                at.backs(args.getBoolean("on"))
+                done(none)
+            }
+            "feel" -> {
+                feel(args.getString("kind"))
+                done(none)
+            }
+            "ready" -> {
+                at.shown()
                 done(none)
             }
             "restart" -> {
@@ -55,8 +73,25 @@ class Shell(private val at: MainActivity) {
                 done(saved(works { checkNotNull(out) { "没有打开的文件" }.second.write(args.getString("text")) }))
             }
             "end" -> writer.execute { done(saved(end(args.getBoolean("ok")))) }
+            "share" -> share(args.getString("name"), args.getString("text"), done)
+            "received" -> done(Received.take())
             else -> Log.w("wishledger", "页面要的事做不了：$what")
         }
+    }
+
+    /** 只有这几种，用系统的触感：用户在系统里关了就不震，也不用要权限。 */
+    private fun feel(kind: String) {
+        val switches = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        val how = when (kind) {
+            "on" -> if (switches) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.CLOCK_TICK
+            "off" -> if (switches) HapticFeedbackConstants.TOGGLE_OFF else HapticFeedbackConstants.CLOCK_TICK
+            "pick" -> HapticFeedbackConstants.CLOCK_TICK
+            "hold" -> HapticFeedbackConstants.LONG_PRESS
+            "done" -> HapticFeedbackConstants.CONFIRM
+            "error" -> HapticFeedbackConstants.REJECT
+            else -> return
+        }
+        at.window.decorView.performHapticFeedback(how)
     }
 
     private fun status() = JSONObject()
@@ -65,6 +100,7 @@ class Shell(private val at: MainActivity) {
         .put("exact", Alarms.exact(at))
         .put("battery", at.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(at.packageName))
         .put("keep", Choices.keep(at))
+        .put("explained", Choices.explained(at))
         .put("stopped", Choices.stopped(at))
         .put("maker", Build.MANUFACTURER)
         .put("failure", Core.failure ?: JSONObject.NULL)
@@ -102,6 +138,16 @@ class Shell(private val at: MainActivity) {
     private fun open(vararg pages: Intent) {
         val last = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", at.packageName, null))
         for (page in pages.toList() + last) if (runCatching { at.startActivity(page) }.isSuccess) return
+    }
+
+    /** 打开系统的分享面板，交给谁由用户选。 */
+    private fun share(name: String, text: String, done: (JSONObject) -> Unit) = writer.execute {
+        val offer = runCatching { SharedFiles.offer(at, name, text) }.onFailure { Log.w("wishledger", "分享不了", it) }.getOrNull()
+        // 收件的也有我们自己，不用列出来
+        offer?.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(at, MainActivity::class.java)))
+        at.runOnUiThread {
+            done(JSONObject().put("shared", offer != null && runCatching { at.startActivity(offer) }.isSuccess))
+        }
     }
 
     private fun pick(name: String, done: (JSONObject) -> Unit) {

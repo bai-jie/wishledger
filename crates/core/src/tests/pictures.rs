@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// 每张不一样，压缩后也有几千字节。
-fn photo(seed: u32) -> Vec<u8> {
+pub(super) fn photo(seed: u32) -> Vec<u8> {
     let i = RgbImage::from_fn(320, 240, |x, y| {
         let n = (x * 31 + y * 17 + x * y * seed) % 251;
         Rgb([n as u8, (n * seed % 256) as u8, 90])

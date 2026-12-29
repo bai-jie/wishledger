@@ -26,7 +26,8 @@ export async function show(root, { shared }) {
     fill(root, h("h1", {}, "我的"),
       group(
         row("approve", "待批准", "#/approvals", n > 0 ? h("span", { class: "count" }, n) : "没有", n > 0 && "warn"),
-        row("rules", "规则", "#/rules", rules.length > 0 ? `${rules.length} 条` : "")),
+        row("rules", "规则", "#/rules", rules.length > 0 ? `${rules.length} 条` : ""),
+        row("auto", "自动同意", "#/auto", "")),
       group(
         row("model", "模型", "#/resources", ill > 0 ? "有服务用不了" : main ? u(models.configs.find((c) => c.id === main)?.title ?? "") : "还没有添加", ill > 0 || !main ? "warn" : ""),
         row("cost", "花费（24 小时内）", "#/resources", calls === 0 ? "没有用过" : costs.length > 0 ? total(costs) : `问了 ${calls} 次，不知道花费`),
@@ -45,7 +46,7 @@ export async function show(root, { shared }) {
 const answers = [
   ["它是做什么的？", ["用一句话说出你想要什么，模型把它写成一个小应用。应用能打开来填和点，也能到时间自己做事。"]],
   ["应用会不会乱动我的东西？", ["应用只能做你同意过的事。启用前会列出它能读哪里、写哪里、把内容发给谁；超出的一律不行。",
-    "不放心的，可以在它的页面里把某一条改成“每次问我”，或在“我的 → 规则”里加规则。"]],
+    "不放心的，可以在它的页面里把某一条改成“每次问我”，或在“我的 → 规则”里加规则。哪些不会先问你，在“我的 → 自动同意”里看。"]],
   ["做错了能撤销吗？", ["移动文件、改文件、保存数据都能撤销：在“动态”里点开那一次。发出去的通知和网络请求收不回来，启用前会标明“不能撤销”。"]],
   ["我的内容会发到哪里？", ["许愿时写的话、应用要模型处理的内容，会发给你自己添加的那个模型服务，可能产生费用。应用要联网时，只能连你同意过的网站。别的都只留在这台设备上。"]],
   ["怎么找到一个应用？", ["在首页上面的框里打几个字。常用的会自己排到前面；也可以点“整理”把它固定住。"]],
