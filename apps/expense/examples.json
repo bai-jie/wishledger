@@ -3,40 +3,43 @@
     "name": "记两笔，再补记上个月的",
     "now": "2026-01-15T20:00:00+08:00",
     "steps": [
-      { "shows": ["这个月还没有记账", "¥0.00"] },
-      {
-        "act": { "name": "add" },
-        "values": { "amount": "32.5", "note": "午饭" },
-        "shows": ["午饭", "今天", "这个月 ¥32"],
-        "hides": ["这个月还没有记账"]
-      },
-      {
-        "act": { "name": "add" },
-        "values": { "amount": "6", "kind": "交通", "date": "2026-01-14" },
-        "shows": ["1 月 14 日", "¥38.50"]
-      },
-      {
-        "act": { "name": "add" },
-        "values": { "amount": "3000", "kind": "住房", "date": "2025-12-10" },
-        "shows": ["¥38.50", "比上月同期少 ¥2,961.50", "12 月 3000"]
-      }
+      {"shows": ["这个月还没有记账"]},
+      {"act": {"name": "add"}, "values": {"amount": "32.5", "note": "午饭"}, "shows": ["午饭", "今天", "这个月 ¥32"], "hides": ["这个月还没有记账"]},
+      {"act": {"name": "add"}, "values": {"amount": "6", "kind": "交通", "date": "2026-01-14"}, "shows": ["1 月 14 日", "¥38.50"]},
+      {"act": {"name": "add"}, "values": {"amount": "3000", "kind": "住房", "date": "2025-12-10"}, "shows": ["¥38.50", "比上月同期少 ¥2,961.50", "12 月 3000"]}
     ]
   },
   {
-    "name": "删除，只删那一笔",
+    "name": "改一笔、照样再记一笔、删除",
     "now": "2026-01-15T20:00:00+08:00",
     "data": {
-      "expense/2026-01-02/a": { "cents": 1000, "kind": "吃饭", "note": "早饭" },
-      "expense/2026-01-03/b": { "cents": 2000, "kind": "购物", "note": "" }
+      "expense/2026-01-02/a": {"cents": 1000, "kind": "吃饭", "note": "早饭"},
+      "expense/2026-01-03/b": {"cents": 2000, "kind": "购物", "note": ""}
     },
     "steps": [
-      { "act": { "name": "remove", "data": "expense/2026-01-02/a" }, "shows": ["¥20.00"], "hides": ["早饭"] }
+      {"act": {"name": "edit", "data": "expense/2026-01-03/b"}, "values": {"amount": "25", "kind": "购物", "note": "台灯", "date": "2026-01-03"}, "shows": ["台灯", "¥35.00"]},
+      {"act": {"name": "again", "data": "expense/2026-01-02/a"}, "shows": ["今天", "¥45.00"]},
+      {"act": {"name": "remove", "data": "expense/2026-01-02/a"}, "shows": ["¥35.00"], "hides": ["1 月 2 日"]}
+    ]
+  },
+  {
+    "name": "定预算，看还能花多少；超了也说",
+    "now": "2026-01-15T20:00:00+08:00",
+    "data": {
+      "expense/2026-01-02/a": {"cents": 30000, "kind": "购物", "note": "鞋"},
+      "expense/2025-12-02/a": {"cents": 50000, "kind": "住房", "note": ""}
+    },
+    "steps": [
+      {"shows": ["比上月同期少 ¥200.00", "以前的月份"]},
+      {"act": {"name": "plan"}, "values": {"amount": "1000"}, "shows": ["还能花 ¥700.00"]},
+      {"act": {"name": "plan"}, "values": {"amount": "200"}, "shows": ["超了 ¥100.00"]},
+      {"act": {"name": "plan"}, "values": {"amount": ""}, "hides": ["超了"]}
     ]
   },
   {
     "name": "金额不对时提示",
     "steps": [
-      { "act": { "name": "add" }, "values": { "amount": "-5" }, "input_error": "金额要大于 0", "shows": ["这个月还没有记账"] }
+      {"act": {"name": "add"}, "values": {"amount": "-5"}, "input_error": "金额要大于 0", "shows": ["这个月还没有记账"]}
     ]
   }
 ]

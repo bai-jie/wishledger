@@ -1,23 +1,47 @@
 [
   {
     "name": "加一件，再加一件空的",
+    "now": "2026-01-15T20:00:00+08:00",
     "steps": [
       { "shows": ["没有要做的事"] },
-      { "act": { "name": "add" }, "values": { "title": "买牛奶" }, "shows": ["买牛奶", "还有 1 件"] },
+      { "act": { "name": "add" }, "values": { "title": "买牛奶" }, "shows": ["买牛奶", "还有 1 件"], "hides": ["没定日子"] },
       { "act": { "name": "add" }, "values": { "title": "  " }, "input_error": "写点什么", "shows": ["还有 1 件"] }
+    ]
+  },
+  {
+    "name": "开头写日子，就排到那天",
+    "now": "2026-01-15T20:00:00+08:00",
+    "steps": [
+      { "act": { "name": "add" }, "values": { "title": "明天 交房租" }, "shows": ["交房租", "接下来", "明天"], "hides": ["明天 交房租"] },
+      { "act": { "name": "add" }, "values": { "title": "周一 开会" }, "shows": ["1 月 19 日 周一"] },
+      { "act": { "name": "add" }, "values": { "title": "下周四 体检" }, "shows": ["1 月 22 日 周四"] },
+      { "act": { "name": "add" }, "values": { "title": "今天的菜谱" }, "shows": ["今天的菜谱", "没定日子"] }
+    ]
+  },
+  {
+    "name": "过期的排在最前，能改、能挪到明天",
+    "now": "2026-01-15T20:00:00+08:00",
+    "data": {
+      "todo/1": { "title": "约牙医", "done": false, "due": "2026-01-14" },
+      "todo/2": { "title": "取快递", "done": false }
+    },
+    "steps": [
+      { "shows": ["过期的", "昨天", "今天要做 1 件"] },
+      { "act": { "name": "tomorrow", "data": "todo/1" }, "shows": ["接下来"], "hides": ["过期的"] },
+      { "act": { "name": "edit", "data": "todo/2" }, "values": { "title": "取两个快递", "due": "2026-01-15" }, "shows": ["取两个快递", "今天要做 1 件"], "hides": ["没定日子"] }
     ]
   },
   {
     "name": "勾掉、放回去、清掉、删除",
     "data": {
       "todo/1": { "title": "买牛奶", "done": false },
-      "todo/2": { "title": "交电费", "done": false }
+      "todo/2": { "title": "交水费", "done": false }
     },
     "steps": [
       { "act": { "name": "check", "data": "todo/1" }, "shows": ["还有 1 件", "做完的 1 件"] },
       { "act": { "name": "check", "data": "todo/1" }, "shows": ["还有 2 件"], "hides": ["做完的"] },
       { "act": { "name": "check", "data": "todo/2" }, "shows": ["做完的 1 件"] },
-      { "act": { "name": "clear" }, "shows": ["买牛奶"], "hides": ["交电费", "做完的"] },
+      { "act": { "name": "clear" }, "shows": ["买牛奶"], "hides": ["交水费", "做完的"] },
       { "act": { "name": "remove", "data": "todo/1" }, "shows": ["没有要做的事"] }
     ]
   }

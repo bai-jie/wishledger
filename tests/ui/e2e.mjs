@@ -1346,6 +1346,7 @@ async function appUi() {
   }
   assert.equal(await page.$eval(".ui-stat.main strong", (e) => e.innerText), "¥3,404.50");
   assert.ok((await lines())[0].includes("和朋友吃面"), "刚记的在最前面");
+  await click("走势", ".app-ui");
   await until("画出图", () => page.$(".ui-chart svg .mark"));
   await page.hover(".ui-chart svg .area");
   await until("指着看数字", async () => (await page.$eval(".ui-readout", (e) => e.innerText)).startsWith("1 日："));
