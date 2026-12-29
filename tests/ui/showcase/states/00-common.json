@@ -143,6 +143,7 @@
     ],
     "apps": [{ "$like": "app" }, { "$like": "app.tidy" }, { "$like": "app.digest" }],
     "home": { "used": ["drink-water", "tidy-downloads"] },
+    "app_picture": {"state": "ready", "data": "", "width": 480, "height": 360, "mark": "1"},
     "opened": { "used": [] },
     "problems": [],
     "uninstalled_apps": [],

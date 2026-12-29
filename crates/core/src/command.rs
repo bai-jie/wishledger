@@ -40,6 +40,7 @@ use crate::{
     types::Reply,
     ui::{
         look::{Color, Icon},
+        picture::AppPicture,
         view::{Glance, View},
     },
     unanswered::Unanswered,
@@ -216,6 +217,20 @@ pub enum Command {
         /// 看待启用的版本（要预演的应用，权限要确认过）；默认看正在用的
         #[serde(default)]
         preview: bool,
+    },
+    /// 取界面里的一张图片，见 `ui/picture.rs`。应用拿不到它
+    AppPicture {
+        app: String,
+        /// `AppView` 给的编号
+        drawing: u64,
+        /// 照界面里写的
+        path: String,
+        /// 点开看的大图；默认是缩略图
+        #[serde(default)]
+        large: bool,
+        /// 已经有的那张的 `mark`
+        #[serde(default)]
+        have: Option<String>,
     },
     /// 应用现在的要点；存下的旧了才画一次界面。首页先用 `Apps` 里存下的，再对 `glance_stale` 的用它
     Glance {
@@ -900,6 +915,9 @@ pub struct AppView {
     pub icon: Icon,
     pub color: Color,
     pub version: u32,
+    /// 取图片时说明是哪一次画的；没有图片、还没启用时为空
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing: Option<u64>,
     /// 现在能不能操作
     pub enabled: bool,
     pub view: View,
@@ -975,6 +993,7 @@ pub enum Response {
     Imported(Box<ImportResult>),
     Triggered(Box<RunDetail>),
     AppView(Box<AppView>),
+    AppPicture(AppPicture),
     Glance(Option<Glance>),
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),

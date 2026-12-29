@@ -122,6 +122,8 @@ export async function show(root, { id, reload }) {
   let composing = false;
   /** 正显示着的那一份；`info` 可能更新，但还没画出来 */
   let drawn;
+  /** 正显示着的是哪一次画的，取图片时要说明 */
+  let drawing;
   // 放在最后，贴着窗口底边：出现时不推动别的东西，接着点才不会点歪
   const result = h("div", { class: "ui-result", role: "status", tabindex: "-1" });
   const head = h("div", {});
@@ -129,15 +131,18 @@ export async function show(root, { id, reload }) {
   const foot = h("div", {});
   const queue = queueOf(id);
   const begin = turns();
-  const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing });
+  const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing, stale: later, picture: (which) => run("app_picture", { app: id, drawing, ...which }) });
   // 说结果时，弹出的和悬浮的往上让，不被它盖住
   const lifting = new ResizeObserver(() => paint.root.style.setProperty("--told", `${result.offsetHeight}px`));
   lifting.observe(result);
   const unguard = guardDoubleClicks(root, paint.placeOf);
 
   function draw(force) {
-    const now = JSON.stringify(info);
+    // 每次画的编号都不同，不算变了
+    const now = JSON.stringify({ ...info, drawing: null });
+    drawing = info.drawing ?? 0;
     if (force || now !== seen) redraw(now);
+    paint.renew();
   }
 
   function top() {
@@ -295,6 +300,7 @@ export async function show(root, { id, reload }) {
     stop: () => {
       stopped = true;
       if (queue.page === page) queue.page = null;
+      paint.stop();
       unguard();
       lifting.disconnect();
       clearTimeout(timer);

@@ -408,6 +408,15 @@ impl System {
             Command::AppView { app, preview } => {
                 Response::AppView(Box::new(c.app_view(&app, preview)?))
             }
+            Command::AppPicture {
+                app,
+                drawing,
+                path,
+                large,
+                have,
+            } => {
+                Response::AppPicture(c.app_picture(&app, drawing, &path, large, have.as_deref())?)
+            }
             Command::Glance { app } => Response::Glance(c.fresh_glance(&app)?),
             Command::AppAct {
                 app,

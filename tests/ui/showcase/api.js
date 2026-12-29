@@ -1,6 +1,7 @@
 // 代替前端的 api.js：不连常驻进程，用示意数据回答；页面打开后照 `steps` 点到要看的样子。
 
 import { find, load, resolve } from "/showcase/data.js";
+import { photo } from "/showcase/photos.js";
 
 const { problems, now } = window.showcase;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -38,6 +39,8 @@ async function answer(command, args = {}) {
     forever = true;
     await new Promise(() => {});
   }
+  // 图片现画，不放进仓库
+  if (command === "app_picture" && v.state === "ready") return { ...v, ...(await photo(args.path, args.large)) };
   if (v?.$error) throw new ApiError(v.$error, v.message);
   return v;
 }

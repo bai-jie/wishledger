@@ -267,7 +267,19 @@ impl Walker<'_> {
         // 应用可能把错误接住了
         match s.problems.into_inner().unwrap().pop() {
             Some(p) => Err(p),
-            None => v.map_err(|e| e.reason),
+            None => v.map_err(|e| e.reason).and_then(|v| self.pictures(v)),
+        }
+    }
+
+    /// 例子不碰真的文件，只看有没有写权限。
+    fn pictures(&self, v: View) -> Result<View, String> {
+        let may = (self.package.manifest.permissions).contains_key(capability::IMAGE_CONTENT);
+        match may || v.pictures().is_empty() {
+            true => Ok(v),
+            false => Err(format!(
+                "界面里有图片，但清单里没有写权限 {}，会显示不出来",
+                capability::IMAGE_CONTENT
+            )),
         }
     }
 

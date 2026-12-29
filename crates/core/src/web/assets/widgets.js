@@ -5,6 +5,7 @@
 
 import { escape, fill, h } from "/dom.js";
 import { SVG, appIcon, hue, icon, tile } from "/icons.js";
+import { frame, pictures, viewer } from "/pictures.js";
 
 /** 列表先显示几条。 */
 const FIRST = 50;
@@ -179,7 +180,7 @@ function blank(words, picture) {
 /** 这一页除了数字和日期就只有一处空着的：画大些，最常做的事也放到这里，不再悬浮。返回放在哪里。 */
 function roomy(page) {
   const all = page.querySelectorAll(".ui-empty");
-  if (all.length !== 1 || all[0].closest(".ui-card, .ui-chart") || page.querySelector(".ui-list, .ui-schedule, .ui-table, .ui-form, .ui-chart, .ui-timer")) return null;
+  if (all.length !== 1 || all[0].closest(".ui-card, .ui-chart") || page.querySelector(".ui-list, .ui-schedule, .ui-table, .ui-form, .ui-chart, .ui-timer, .ui-image, .ui-album")) return null;
   all[0].classList.add("large");
   return all[0];
 }
@@ -366,7 +367,7 @@ function keepTicking() {
 // ---------- 日历 ----------
 
 /** 自己就占一大块的部件。 */
-const BLOCKS = ["stat", "card", "grid", "tabs", "list", "table", "chart", "calendar", "schedule", "timer"];
+const BLOCKS = ["stat", "card", "grid", "tabs", "list", "table", "chart", "calendar", "schedule", "timer", "image"];
 const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 const dateOf = (s) => new Date(`${s}T12:00:00`);
 const nameOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -378,9 +379,10 @@ const monday = (d) => later(d, -((d.getDay() + 6) % 7));
 /**
  * 应用的框：上面写明是应用提供的，部件、悬浮按钮和弹出的内容都在框里面。
  * `act(action, values, label, key)` 做一次操作，没有就是只看；`enabled()` 现在能不能操作；
- * `busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
+ * `picture` 向核心取一张图，`stale` 图已经换了一批，见 pictures.js；`busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
  */
-export function board({ act, enabled = () => !!act, busy = new Map() }) {
+export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale }) {
+  const pics = pictures(picture, stale);
   const drafts = new Map();
   const opened = new Set();
   const tabs = new Map();
@@ -437,7 +439,7 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
     switch (v.type) {
       case "column": return h("div", { class: "ui-column" }, each(v.children, at));
       case "row": return h("div", { class: "ui-row" }, each(v.children, at));
-      case "grid": return h("div", { class: v.children.every((c) => ["stat", "button", "popup", "text", "checkbox"].includes(c.type)) ? "ui-grid" : "ui-grid wide" }, each(v.children, at));
+      case "grid": return v.children.length > 0 && v.children.every((c) => c.type === "image") ? album(v) : h("div", { class: v.children.every((c) => ["stat", "button", "popup", "text", "checkbox"].includes(c.type)) ? "ui-grid" : "ui-grid wide" }, each(v.children, at));
       case "card": return card(v, at);
       case "tabs": return pages(v, at);
       case "text": return text(v.text, v.style);
@@ -452,8 +454,28 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
       case "calendar": return calendar(v, at);
       case "schedule": return schedule(v, at);
       case "timer": return timer(v);
+      case "image": return image(v);
       default: return h("p", { class: "error-text" }, "不认识的部件，请刷新页面");
     }
+  }
+
+  // ---------- 图片 ----------
+
+  /** 同一张就留着原来的位置，不重新取。 */
+  const pic = (v, how) => note(frame(v, how), { key: v.path, same: JSON.stringify([v.path, v.alt, how]) });
+  /** 点了看大的；`all` 是能前后翻的几张。 */
+  const view = (v, all, spot, content, cls = "") => note(el("button", {
+    type: "button", class: `ui-look ${cls}`, "aria-label": `看大图：${v.alt}`, "aria-haspopup": "dialog",
+    onclick: () => viewer(root, info.name ?? "", all, Math.max(0, all.indexOf(v)), pics.settle),
+  }, content), { spot });
+
+  function image(v) {
+    return note(h("figure", { class: "ui-image" }, view(v, [v], local("image", v.path), pic(v, { large: true })), v.caption && h("figcaption", {}, v.caption)), { key: `i${v.path}` });
+  }
+
+  /** 相册：一样大的方格。 */
+  function album({ children: all }) {
+    return h("div", { class: "ui-album" }, all.map((v) => note(h("figure", {}, view(v, all, local("album", v.path), pic(v, {})), v.caption && h("figcaption", {}, v.caption)), { key: v.path })));
   }
 
   const pill = (t) => h("span", { class: `ui-tag ${t.tone ?? ""}` }, t.text);
@@ -533,17 +555,25 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
     return h("span", { class: brief(value) && brief(value_note) ? "v short" : "v" }, value && note(h("b", {}, tied(value)), { pulse }), value_note && h("small", {}, tied(value_note)));
   }
 
-  function row(i, at) {
+  /** 一条前面的缩略图或图标。这一条自己点了有别的事时，缩略图不另外点。`all`：列表里能前后翻的。 */
+  function mark(i, all) {
+    if (!i.image) return i.icon && tile({ icon: i.icon, color: i.color ?? info.color });
+    const v = all?.find((x) => x.path === i.image) ?? { path: i.image, alt: i.title };
+    const small = pic(v, { says: false });
+    return !all || i.action || i.detail?.length > 0 ? h("span", { class: "ui-look small" }, small) : view(v, all, local("image"), small, "small");
+  }
+
+  function row(i, at, all) {
     const says = [i.title && h("span", { class: "t" }, i.title), i.subtitle && h("span", { class: "s" }, i.subtitle),
       i.tags?.length > 0 && h("span", { class: "tags" }, i.tags.map(pill))];
     const main = i.title !== undefined && [
-      i.icon && tile({ icon: i.icon, color: i.color ?? info.color }),
+      mark(i, all),
       h("span", { class: "names" }, says),
       i.mini?.kind === "trend" && i.mini.values.length > 1 && mini(i.mini),
       (i.value || i.value_note) && aside(i, true)];
     const detail = i.detail?.length > 0;
     const key = local("item");
-    if (detail) lift(key, i.title ?? "更多", () => [i.title !== undefined && h("div", { class: "ui-row head" }, i.icon && tile({ icon: i.icon, color: i.color ?? info.color }), h("span", { class: "names" }, i.subtitle && h("span", { class: "s" }, i.subtitle)), i.value && aside({ value: i.value })), each(i.detail, `${at}/detail`)]);
+    if (detail) lift(key, i.title ?? "更多", () => [i.title !== undefined && h("div", { class: "ui-row head" }, mark(i), h("span", { class: "names" }, i.subtitle && h("span", { class: "s" }, i.subtitle)), i.value && aside({ value: i.value })), each(i.detail, `${at}/detail`)]);
     const act_ = i.action && `b${keyOf(i.action)}`;
     let hit = main && h("div", { class: "ui-hit" }, main);
     if (main && detail) hit = note(el("button", { type: "button", class: "ui-hit", "aria-haspopup": "dialog", onclick: () => open(key) }, main), { spot: key });
@@ -557,9 +587,10 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
     const head = (v.title || v.note) && h("div", { class: "ui-head" }, h("span", {}, v.title), v.note && h("span", {}, v.note));
     if (v.items.length === 0) return h("div", { class: "ui-group" }, head, blank(v.empty, appIcon(info.icon)));
     const key = local("list", at);
+    const images = v.items.filter((i) => i.image).map((i) => ({ path: i.image, alt: i.title, caption: i.subtitle }));
     const all = opened.has(key) || v.items.length <= FIRST;
     return h("div", { class: "ui-group" }, head,
-      h("ul", { class: "ui-list" }, (all ? v.items : v.items.slice(0, FIRST)).map((i) => inside(i.key, () => note(row(i, `${at}/`), { key: i.key })))),
+      h("ul", { class: "ui-list" }, (all ? v.items : v.items.slice(0, FIRST)).map((i) => inside(i.key, () => note(row(i, `${at}/`, images), { key: i.key })))),
       !all && note(el("button", { type: "button", class: "link", onclick: (e) => {
         const list = e.currentTarget.previousElementSibling;
         opened.add(key);
@@ -849,6 +880,7 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
       note(e, { started: true });
       start(first && !calm());
     });
+    pics.settle(root);
     const moving = root.querySelectorAll(".ui-timer, .ui-schedule .now");
     moving.forEach(tick);
     if (moving.length > 0) keepTicking();
@@ -867,6 +899,10 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
     reset() {
       first = true;
     },
+    /** 核心又画了一次，图片都再问一遍还能不能看。 */
+    renew: pics.renew,
+    /** 不再显示了：放掉图片。 */
+    stop: pics.stop,
     /** 焦点在哪，重画后放回去。 */
     remember() {
       const key = noteOf(document.activeElement ?? document.body).spot;

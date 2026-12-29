@@ -73,6 +73,8 @@ mod together;
 mod trials;
 /// 按条存取的数据和应用界面。
 mod ui;
+/// 应用界面里的图片。
+mod ui_pictures;
 /// 没等到答复的请求，和重新运行一次。
 mod unanswered;
 /// 卸载应用，和清除它保存的数据。

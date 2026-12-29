@@ -401,17 +401,29 @@ impl FsActor {
         }))
     }
 
+    /// 原文件的大小、校验和，和缩小后的。应用读图片、在界面里显示图片都经过这里。
+    pub(crate) fn shrunk(
+        &self,
+        cx: &Cx,
+        real: &str,
+        longest: u32,
+        most: u64,
+    ) -> RequestResult<(u64, String, picture::Shrunk)> {
+        let _turn = picture::turn(cx.cancelled)?;
+        let (size, sum, raw) = self.whole(cx, real, picture::MAX_FILE, "图片超过 20 MB")?;
+        let raw = bytes(&raw).ok_or(RequestError::failed("读到的内容不完整"))?;
+        let helper = cx.core.options.helper.as_ref();
+        let r = picture::shrink(helper, &raw, longest, most, cx.cancelled)?;
+        Ok((size, sum, r))
+    }
+
     /// 只给应用用。合计按应用拿到的算，不按原文件：手机照片一张就有几 MB。
     pub(super) fn read_image(&self, cx: &Cx, real: &str) -> RequestResult {
         let limits = cx.core.limits();
         if cx.file_bytes.load(Ordering::Relaxed) > limits.file_bytes {
             return Err(too_much(cx));
         }
-        let _turn = picture::turn(cx.cancelled)?;
-        let (size, sum, raw) = self.whole(cx, real, picture::MAX_FILE, "图片超过 20 MB")?;
-        let raw = bytes(&raw).ok_or(RequestError::failed("读到的内容不完整"))?;
-        let helper = cx.core.options.helper.as_ref();
-        let r = picture::shrink(helper, &raw, limits.picture_bytes, cx.cancelled)?;
+        let (size, sum, r) = self.shrunk(cx, real, picture::LONGEST, limits.picture_bytes)?;
         let small = unbase64(&r.data).ok_or(RequestError::failed("读到的内容不完整"))?;
         let new = small.len() as u64;
         if cx.file_bytes.fetch_add(new, Ordering::Relaxed) + new > limits.file_bytes {
