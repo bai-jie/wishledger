@@ -1,6 +1,6 @@
 {
   "title": "安卓版",
-  "answers": { "phone_status": { "$like": "phone" }, "phone_ask": null, "phone_keep": null, "phone_restart": null, "phone_bars": null, "phone_received": {} },
+  "answers": { "phone_status": { "$like": "phone" }, "phone_ask": null, "phone_keep": null, "phone_restart": null, "phone_bars": null, "phone_back": null, "phone_feel": null, "phone_ready": null, "phone_received": {} },
   "templates": {
     "phone": { "files": true, "notifications": true, "exact": true, "battery": true, "keep": false, "stopped": false, "maker": "Google", "failure": null },
     "app.often": { "$like": "app", "triggers": ["每隔 5 分钟（错过了补一次）"], "next_run": "@3m" }

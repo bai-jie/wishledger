@@ -9,7 +9,7 @@
 .row-main { flex: 1; min-width: 0; display: block; line-height: 1.35; }
 .row-main > strong { display: block; font-weight: 550; overflow-wrap: anywhere; }
 .row-main > p { color: var(--muted); font-size: var(--text-s); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-a.row:hover .row-main > strong { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+@media (hover: hover) { a.row:hover .row-main > strong { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; } }
 .row-value { color: var(--muted); font-size: var(--text-s); text-align: right; max-width: 45%; overflow-wrap: anywhere; }
 .row-value.warn:not(:has(.count)) { color: var(--warn); }
 .row > .icon { color: var(--faint); width: 1em; height: 1em; }
@@ -69,8 +69,15 @@ section > .heading + * { margin-top: -6px; }
 .app-icons a { display: grid; justify-items: center; gap: 6px; padding: 6px 2px; color: inherit; text-decoration: none; font-size: var(--text-s); line-height: 1.3; text-align: center; border-radius: var(--radius-m); }
 .app-icons bdi { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 
-.welcome { display: grid; gap: calc(var(--gap) * 1.8); padding-top: 6vh; }
-.welcome h1 { font-size: calc(var(--font) * 2.4); line-height: 1.2; letter-spacing: -.03em; }
+.welcome { display: grid; gap: calc(var(--gap) * 1.8); padding-top: 3vh; }
+.hello { display: grid; gap: 8px; justify-items: center; text-align: center; }
+.hello .lead { max-width: 24em; }
+.welcome h1 { font-size: calc(var(--font) * 1.95); line-height: 1.25; letter-spacing: -.03em; text-wrap: balance; }
+.tile.store { width: 48px; height: 48px; border-radius: 13px; }
+.samples .row, .welcome > .rows .row { min-height: 72px; gap: 14px; }
+.samples .action-note:not(:has(.error-text)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.samples .action > button { background: var(--sunken); box-shadow: none; color: var(--accent); min-width: 72px; justify-content: center; }
+.found-wish .tile, .welcome > .rows .tile { color: var(--accent); background: var(--accent-soft); }
 .ideas { display: grid; gap: 8px; justify-items: start; }
 .ideas button { background: var(--sunken); box-shadow: none; font-weight: 400; white-space: normal; text-align: left; }
 
@@ -92,6 +99,11 @@ section > .heading + * { margin-top: -6px; }
 
 /* 应用顶上的一条 */
 .app-bar { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+/* 打开着应用时一直贴在顶上：下面的内容是应用画的，这一条说明是哪个应用、怎么离开 */
+.page-open { display: flex; flex-direction: column; min-height: 100vh; }
+.page-open > .app-head-stick { position: sticky; top: 0; z-index: 2; margin-top: -12px; padding: 12px 0 8px; }
+.page-open > .app-head-stick .risk { margin-top: 8px; }
+[data-scrolled] .page-open > .app-head-stick { background: color-mix(in srgb, var(--bg) 94%, transparent); box-shadow: 0 .5px 0 var(--line); }
 .app-bar h1 { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px 8px; font-size: var(--text-l); letter-spacing: 0; }
 .app-bar .name { overflow-wrap: anywhere; }
 .menu { position: relative; }
@@ -100,7 +112,7 @@ section > .heading + * { margin-top: -6px; }
 .menu[open] > summary { margin: 0; }
 .menu-items { position: absolute; right: 0; top: calc(100% + 8px); z-index: 6; min-width: 200px; padding: 6px; display: grid; background: var(--surface); border-radius: var(--radius-m); box-shadow: 0 0 0 .5px var(--edge), 0 18px 50px -12px #0006; }
 .menu-items > * { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 6px 12px; border-radius: calc(var(--radius-m) * .7); background: none; box-shadow: none; color: var(--ink); font-weight: 400; font-size: var(--font); text-decoration: none; }
-.menu-items > :hover { background: var(--sunken); }
+@media (hover: hover) { .menu-items > :hover { background: var(--sunken); } }
 .menu-items > .bad { color: var(--bad); }
 /* 应用自己的一页 */
 .app-top { display: flex; gap: 14px; align-items: center; }
@@ -118,7 +130,7 @@ section > .heading + * { margin-top: -6px; }
   #nav:not([hidden]) ~ #main { margin-left: 224px; }
   .brand { font-weight: 600; font-size: var(--text-l); padding: 0 12px 14px; }
   #nav a { display: flex; align-items: center; gap: 11px; min-height: 42px; padding: 6px 12px; border-radius: var(--radius-m); overflow-wrap: anywhere; line-height: 1.3; }
-  #nav a:hover { background: var(--sunken); }
+  @media (hover: hover) { #nav a:hover { background: var(--sunken); } }
   #nav a[aria-current] { background: var(--surface); box-shadow: var(--shadow); font-weight: 550; }
   /* 待批准单独有一条，就不用同时点亮“我的” */
   #nav:has(.nav-ask[aria-current]) .nav-main a[aria-current] { background: none; box-shadow: none; color: var(--muted); font-weight: inherit; }
@@ -170,7 +182,9 @@ section > .heading + * { margin-top: -6px; }
   body[data-page="open"] #nav { display: none; }
   /* 安卓版的键盘弹出时，剩下的地方留给正在填的 */
   [data-keyboard] #nav { display: none; }
-  body[data-page="open"] .page { padding-bottom: calc(28px + var(--safe-bottom)); }
+  body[data-page="open"] .page { padding-bottom: calc(12px + var(--safe-bottom)); gap: 8px; }
+  .page-open > .app-head-stick { margin: calc(-14px - var(--safe-top)) -16px 0; padding: calc(8px + var(--safe-top)) 16px 8px; }
+  body[data-page="open"]::before { content: none; }
   body[data-page="open"] .ui-result { bottom: calc(12px + var(--safe-bottom)); }
   .up { padding: calc(12px + var(--safe-top)) 16px 0; margin-bottom: -14px; }
   .up + .page { padding-top: 14px; }

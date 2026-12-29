@@ -46,6 +46,14 @@ object Choices {
     fun setKeep(c: Context, on: Boolean, stopped: Boolean = false) =
         all(c).edit().putBoolean("keep", on).putBoolean("stopped", stopped).apply()
 
+    /** 页面上次的底色和深浅，第一屏出来前先用，免得闪一下别的颜色；系统换过深浅就不算。 */
+    fun ground(c: Context, night: Boolean): Pair<Int, Boolean>? = all(c).run {
+        if (!contains("back") || getBoolean("night", false) != night) null
+        else Pair(getInt("back", 0), getBoolean("dark", false))
+    }
+    fun setGround(c: Context, back: Int, dark: Boolean, night: Boolean) =
+        all(c).edit().putInt("back", back).putBoolean("dark", dark).putBoolean("night", night).apply()
+
     fun seenExit(c: Context) = all(c).getLong("seen_exit", 0)
     fun setSeenExit(c: Context, time: Long) = all(c).edit().putLong("seen_exit", time).apply()
 

@@ -106,3 +106,52 @@ body.offline #light { opacity: 0 !important; }
     background-color: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
   }
 }
+
+/* 手机上来回换页（moves.js 决定往哪边）：整页从右边推进来，返回时往右退，底部导航不动 */
+@media (max-width: 760px) {
+  :root[data-go] #nav { view-transition-name: nav; }
+  :root[data-go="side"]::view-transition-new(root) { animation: ui-show .16s ease-out both; }
+  :root[data-go="side"]::view-transition-old(root) { animation: none; }
+  :root:is([data-go="forward"], [data-go="back"]) {
+    &::view-transition { pointer-events: auto; }
+    &::view-transition-old(root), &::view-transition-new(root) { mix-blend-mode: normal; animation: .3s cubic-bezier(.2, 0, 0, 1) both; }
+  }
+  :root[data-go="forward"]::view-transition-old(root) { animation-name: go-under; }
+  :root[data-go="forward"]::view-transition-new(root) { animation-name: go-in; }
+  :root[data-go="back"]::view-transition-old(root) { animation-name: go-in; animation-direction: reverse; animation-timing-function: cubic-bezier(.8, 0, 1, 1); animation-duration: .24s; z-index: 1; }
+  :root[data-go="back"]::view-transition-new(root) { animation-name: go-under; animation-direction: reverse; animation-duration: .24s; }
+}
+@keyframes go-in { from { transform: translateX(100%); } }
+@keyframes go-under { to { transform: translateX(-24%); opacity: .6; } }
+
+/* 返回手势：当前页缩小、跟着手指，下面露出上一页 */
+#behind { position: fixed; inset: 0; z-index: -1; overflow: hidden; }
+/* 往右移出去的不能把页面撑宽，不然底部导航会跟着挪 */
+body:has(#main.held) { overflow-x: clip; }
+#main.held { position: relative; min-height: 100vh; background: var(--bg); will-change: transform; }
+.held-light { position: absolute; left: 0; width: 100%; height: 100vh; z-index: -1; overflow: hidden; transform: translateZ(0); pointer-events: none; }
+
+/* 从底部升起、退下去 */
+@media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
+  :root:not([data-effects="off"]) dialog { transition: transform .22s cubic-bezier(.3, 0, .8, .4), display .22s allow-discrete, overlay .22s allow-discrete; }
+  :root:not([data-effects="off"]) dialog[open] { animation: rise .28s cubic-bezier(.2, 0, 0, 1); transition: none; }
+  :root:not([data-effects="off"]) dialog:not([open]) { transform: translateY(100%); }
+  :root:not([data-effects="off"]) dialog::backdrop { transition: opacity .22s, display .22s allow-discrete, overlay .22s allow-discrete; opacity: 0; }
+  :root:not([data-effects="off"]) dialog[open]::backdrop { opacity: 1; animation: ui-show .2s; }
+  :root:not([data-effects="off"]) .app-ui .ui-sheet { animation: rise .28s cubic-bezier(.2, 0, 0, 1); }
+}
+@keyframes rise { from { transform: translateY(100%); } }
+
+/* 还在读：几块空的，轻轻一明一暗，一秒一次 */
+@media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
+  :root:not([data-effects="off"]) .waiting .blank { animation: breathe-blank 1s ease-in-out infinite alternate; }
+}
+@keyframes breathe-blank { to { opacity: .45; } }
+
+/* 画不过来：底栏也不模糊 */
+[data-tired]:root #nav .nav-main { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+
+/* 手机上按下：等不到 :active 就先有 */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-effects="off"]) :is(button:not(.link, .approve, .reject, .danger, .entry-head, .ui-hit), .button, .app-card, .app-icons a, #nav a)[data-press] { transform: scale(.965); transition-duration: .07s; }
+}

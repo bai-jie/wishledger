@@ -17,6 +17,9 @@ export const onPhone = () => location.hostname === "wishledger.invalid";
 export const onDesktop = () => globalThis.wishledgerDesktop === true;
 
 let port;
+/** 外壳自己说的：返回手势到哪里了。 */
+let hearing = () => {};
+export const hears = (f) => { hearing = f; };
 const asked = new Map();
 /** 在等了才向 app 要通道，免得给早了收不到。 */
 const connected = new Promise((done) => {
@@ -27,6 +30,7 @@ const connected = new Promise((done) => {
     [port] = e.ports;
     port.onmessage = ({ data }) => {
       const answer = JSON.parse(data);
+      if (answer.back) return hearing(answer);
       // 外壳说：别的 app 交来了文件
       if (answer.received) return void window.dispatchEvent(new CustomEvent("wishledger-received"));
       asked.get(answer.id)?.(answer);
@@ -139,7 +143,8 @@ export async function run(command, args = {}) {
 
 /**
  * 问安卓版的外壳：`status` 手机上打开了哪些、`ask` 去系统里打开、`keep` 保持运行、
- * `restart` 重新启动核心；`save` 选一个文件，再用 `write` 一段段写，最后 `end`；
+ * `restart` 重新启动核心、`bars` 底色、`back` 返回由谁做、`feel` 轻轻震一下、`ready` 第一屏画好了；
+ * `save` 选一个文件，再用 `write` 一段段写，最后 `end`；
  * `share` 打开系统的分享面板；`received` 取别的 app 交来的文件。
  */
 export const shell = (what, args = {}) => post(`/shell/${what}`, args, 600_000);

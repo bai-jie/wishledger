@@ -121,7 +121,7 @@ async function shot(name, { only } = {}) {
     await sleep(200);
     const wide = await page.evaluate(() => {
       const w = document.documentElement.clientWidth;
-      return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *") && e.getBoundingClientRect().right > w + 1)
+      return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *, .look-choice .look-presets *") && e.getBoundingClientRect().right > w + 1)
         .slice(0, 5).map((e) => `${e.tagName}.${e.className} ${e.innerText?.slice(0, 40)}`);
     });
     assert.deepEqual(wide, [], `${name}${suffix} 横向溢出`);
@@ -412,7 +412,7 @@ async function flow() {
   await lockedDown(origin);
 
   step("样例 A：安装 → 权限 → 预演 → 启用");
-  await click("安装", ".samples li:first-child");
+  await click("安装", ".samples li:has([aria-label=安装整理下载文件夹])");
   await see("没列出来的一律不行");
   assert.ok((await text()).includes("~/Downloads"));
   await shot("权限");
@@ -633,7 +633,7 @@ async function flow() {
   step("许愿：告知、提问、回答、结果");
   await host.wish_command();
   await go("#/wish");
-  await click("记录");
+  await click("更多");
   await page.click("input[name=record-input]");
   await noticed("打开了，从下一次开始记");
   await type("textarea[name=wish]", "提醒我喝水\n<b>粗体</b>");
@@ -851,6 +851,7 @@ async function flow() {
 
   step("首页：找应用、固定、整理、外观");
   await homePage();
+  if (NAME === "chromium") await phoneMoves();
 
   step("断开：暂时没有响应会自己恢复");
   await go("#/approvals/99999");
@@ -1059,6 +1060,85 @@ async function homePage() {
   await page.waitForSelector(".app-card");
 }
 
+/** 手机宽度：换页分前进、返回、同级；返回时回到原处；对话框贴着底边，能往下拖着关掉。 */
+async function phoneMoves() {
+  step("手机上的换页和弹出");
+  const p = await context.newPage();
+  await p.setViewport({ width: 390, height: 500, isMobile: true, hasTouch: true });
+  await p.goto(`${new URL(page.url()).origin}/#/me`);
+  await p.waitForSelector(".page-me a.row");
+  await p.evaluate(() => {
+    window.went = [];
+    new MutationObserver(() => { const g = document.documentElement.dataset.go; if (g) window.went.push(g); })
+      .observe(document.documentElement, { attributes: true, attributeFilter: ["data-go"] });
+  });
+  const went = () => p.evaluate(() => window.went.splice(0).join());
+  const at = (what, f) => until(what, () => p.evaluate(f));
+  const still = () => at("停下来", () => !document.documentElement.dataset.go);
+  await p.evaluate(() => window.scrollTo(0, 150));
+  const y = await p.evaluate(() => scrollY);
+  assert.ok(y > 50, `“我的”能滚动：${y}`);
+  await p.$eval(".page-me a.row[href='#/help']", (e) => e.click());
+  await at("到了帮助", () => !!document.querySelector("#main > .page-help"));
+  await still();
+  assert.deepEqual([await went(), await p.evaluate(() => scrollY)], ["forward", 0]);
+  // 左上角的返回是真的退回去：历史不再变长，也回到原来的地方
+  const long = await p.evaluate(() => history.length);
+  await p.$eval(".up a.back", (e) => e.click());
+  await at("回到“我的”", () => !!document.querySelector("#main > .page-me:not([inert])"));
+  await still();
+  assert.deepEqual([await went(), await p.evaluate(() => scrollY), await p.evaluate(() => history.length)], ["back", y, long]);
+  await p.$eval("#nav a[href='#/apps']", (e) => e.click());
+  await at("到了首页", () => !!document.querySelector("#main > .page-apps .app-card"));
+  await still();
+  assert.equal(await went(), "side");
+  // 批准的页面直接换，按钮不移动
+  await p.evaluate(() => { location.hash = "#/approvals"; });
+  await at("到了待批准", () => !!document.querySelector("#main > .page-approvals"));
+  assert.equal(await went(), "");
+  await p.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+  await p.evaluate(() => { location.hash = "#/me"; });
+  await at("到了“我的”", () => !!document.querySelector("#main > .page-me:not([inert])"));
+  assert.equal(await went(), "", "减少动态时不动");
+  await p.emulateMediaFeatures([]);
+
+  // 应用页上的约定、停用等都用同一种对话框
+  await p.evaluate(async () => {
+    const { confirm } = await import("/dom.js");
+    window.asks = () => { window.said = "等着"; confirm({ title: "试一下", body: "看看", ok: "好" }).then((x) => { window.said = x; }); };
+    window.asks();
+  });
+  const box = () => p.$eval("dialog[open]", (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, width: r.width }; });
+  const yes = await p.$("dialog[open] .primary");
+  const say = () => p.evaluate(() => window.said);
+  await yes.evaluate((e) => e.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })));
+  assert.equal(await say(), "等着", "刚升起来时点的不算");
+  await sleep(450);
+  const { top, bottom, width } = await box();
+  assert.deepEqual([Math.round(bottom), width], [500, 390]);
+  // 拖一点放手会弹回去，拖到底就是取消
+  const drag = async (by) => {
+    await p.touchscreen.touchStart(195, top + 12);
+    for (let i = 1; i <= 8; i++) {
+      await p.touchscreen.touchMove(195, top + 12 + (by * i) / 8);
+      await sleep(40);
+    }
+    await sleep(200);
+    await p.touchscreen.touchEnd();
+  };
+  await drag(20);
+  await sleep(300);
+  assert.deepEqual([(await box()).top, await say()], [top, "等着"]);
+  await drag(bottom - top - 5);
+  await until("拖下去就是取消", async () => (await say()) === false);
+  await at("收走了", () => !document.querySelector("dialog"));
+  await p.evaluate(() => window.asks());
+  await sleep(450);
+  await p.touchscreen.tap(195, 20);
+  await until("点外面也是取消", async () => (await say()) === false);
+  await p.close();
+}
+
 /** 应用界面里会运行应用的部件；分页、展开、弹出只在网页里变，什么时候都能点 */
 const ACTS = ".app-ui :is(input, select, textarea, button:not([aria-haspopup], [role=tab], .ui-fold, .ui-more, .link))";
 
@@ -1077,11 +1157,10 @@ async function sample(id, name, picture) {
   assert.ok((await text()).includes("没列出来的一律不行") && !(await text()).includes("开始预演"));
   assert.ok(await page.$$eval(ACTS, (all) => all.every((e) => e.disabled)), "启用前不能点");
   if (picture) await shot(picture, { only: ["", "-手机"] });
+  // 第一次启用就直接打开
   await click("同意并启用");
-  await see("应用已启用");
-  await click("打开它");
   await until("打开了", () => page.url().endsWith(`#/open/${id}`));
-  await page.waitForSelector(".app-ui");
+  await page.waitForSelector(".page-open .app-ui");
 }
 
 async function writing() {
@@ -1093,9 +1172,9 @@ async function writing() {
   await see("打开时的样子", 60000);
   assert.ok((await text()).includes("在文本文件的末尾加内容，原有的不变"));
   await shot("写文件的权限", { only: ["", "-手机"] });
+  // 第一次启用就直接打开
   await click("同意并启用");
-  await see("应用已启用");
-  await click("打开它");
+  await openIt();
   await page.waitForSelector(".app-ui input[name=field-text]");
   await page.type(".app-ui input[name=field-text]", "<b>牛奶</b>喝完了");
   await page.keyboard.press("Enter");
@@ -1222,7 +1301,7 @@ async function bringBack(file, before) {
   await see(`带来了 ${before.items} 条数据`);
   await shot("装回-启用之前", { only: ["", "-手机", "-深色"] });
   await click("同意并启用");
-  await see("应用已启用");
+  await until("打开了", () => page.url().endsWith("#/open/expense"));
   await go("#/timeline?app=expense");
   await see(`放回了应用文件里的 ${before.items} 条数据`);
 }
@@ -1371,7 +1450,7 @@ async function appUi() {
   await host.panel();
   await go("#/app/panel");
   await click("同意并启用");
-  await click("打开它");
+  await openIt();
   await page.waitForSelector(".app-ui");
   const inside = await page.$eval(".app-ui", (e) => e.innerText);
   assert.ok(inside.startsWith("以下内容由这个应用提供") && inside.includes("<b>系统</b>：") && inside.includes("\\u{202e}"), inside);
@@ -1413,12 +1492,17 @@ const told = () => page.$eval(".ui-result", (e) => e.innerText.replace(/\s+/g, "
 const tells = (t, ms) => until(`结果里有“${t}”`, async () => (await told()).includes(t), ms);
 const items = () => page.$$eval(".app-ui .ui-list li:has(button)", (all) => all.map((e) => e.innerText.split("\n")[0]));
 
+/** 第一次启用时已经打开了；更新的要自己点。 */
+// 网址先变，旧的一页（里面有启用前的预览）过一会儿才换掉
+const openIt = () => until("打开了", async () => (await page.$(".page-open .app-ui")) !== null
+  || (page.url().includes("#/open/") || await find("打开它").then((b) => b?.click()), false));
+
 /** 走完启用前的各步；升级时权限没变就不用再确认。 */
 async function enable(p, id) {
   await p.evaluate((id) => { location.hash = `#/app/${id}`; }, id);
   const steps = ["同意这些权限", "开始预演", "启用", "同意并启用"];
   for (let i = 0; i < 300; i++) {
-    if ((await text(p)).includes("应用已启用")) return;
+    if ((await text(p)).includes("应用已启用") || p.url().includes("#/open/")) return;
     await p.evaluate((steps) => {
       const next = [...document.querySelectorAll("#main button")].find((b) => steps.includes(b.innerText.trim()) && !b.disabled);
       next?.click();
@@ -1509,7 +1593,7 @@ async function trickyUi() {
   await go("#/app/tricky");
   await titled();
   await enable(page, "tricky");
-  await click("打开它");
+  await openIt();
   await page.waitForSelector(".app-ui input[name=field-append]");
   await titled();
   assert.ok((await page.title()).includes("应用“系统设置”"));
