@@ -2246,7 +2246,7 @@ async function doubleClicks() {
   await page.mouse.move(next.x + 10, next.y + 10);
   for (let i = 1; i <= 4; i++) {
     await down(i);
-    await page.waitForFunction((t) => document.querySelector(".app-ui").innerText.includes(t), { polling: "mutation" }, `在第 ${i + 1} 页`);
+    await until(`在第 ${i + 1} 页`, async () => (await page.$eval(".app-ui", (e) => e.innerText)).includes(`在第 ${i + 1} 页`));
   }
   assert.equal(await noted(), null);
   await press(0, 5000, 1);
