@@ -39,7 +39,7 @@ function watch(p) {
   p.on("console", (m) => {
     // 连不上时浏览器自己会报
     if (!HARMLESS.test(m.text()) && ["error", "warn"].includes(m.type()) && !(expectErrors && /Failed to load resource/.test(m.text()))) {
-      const at = errors.push(`控制台（${doing}）：${m.text()}`) - 1;
+      const at = errors.push(`控制台（${doing}）：${m.text()} ${m.location()?.url ?? ""}`) - 1;
       m.args()[0]?.evaluate((e) => e?.stack).then((stack) => { if (stack) errors[at] += `\n${stack}`; }, () => {});
     }
   });
@@ -1290,6 +1290,7 @@ async function phoneShell(at = "") {
   });
   await p.setRequestInterception(true);
   p.on("request", async (r) => {
+    if (r.url().startsWith("data:")) return r.continue();
     const path = new URL(r.url()).pathname;
     if (path !== "/channel") {
       const { headers, body } = await page.evaluate(async (path) => {
@@ -1321,6 +1322,9 @@ async function phoneBack() {
   /** 到了，路也对：没有重复的，外壳也知道还有没有上一页。 */
   const on = async (...want) => {
     await until(`在 ${want.at(-1)}`, () => p.evaluate((h) => history.state?.trail?.at(-1) === h, want.at(-1)));
+    // 内容也画出来了：没画完就离开的那一页，不留样子
+    const name = want.at(-1).slice(2).split(/[/?]/)[0];
+    await until(`画出 ${name}`, () => p.evaluate((n) => !!document.querySelector(`#main > .page-${n}:not([inert])`), name));
     await still();
     assert.deepEqual(await way(), want);
     assert.equal(new Set(want).size, want.length);
@@ -1338,6 +1342,8 @@ async function phoneBack() {
 
   // 刚打开就点三下“应用”：没有多记，再返回就是桌面
   await on(APPS);
+  // 浏览器过一会儿才数进刚打开的这一页
+  await sleep(300);
   const long = await p.evaluate(() => history.length);
   for (let i = 0; i < 3; i++) await tap("apps");
   await on(APPS);
@@ -2002,9 +2008,9 @@ async function trickyUi() {
   const scroll = async (d) => { await page.evaluate((d) => scrollBy(0, d), d); await sleep(60); };
   const small = () => page.$eval(".ui-float", (e) => e.classList.contains("small"));
   for (let i = 0; i < 6; i++) await scroll(20);
-  assert.equal(await small(), true, "往下看时只留图标");
+  await until("往下看时只留图标", small);
   for (let i = 0; i < 4; i++) await scroll(-3);
-  assert.equal(await small(), false, "慢慢往回滚一点就带字");
+  await until("慢慢往回滚一点就带字", async () => !(await small()));
   await scroll(200);
   await page.evaluate(() => scrollTo(0, 0));
   await sleep(500);
