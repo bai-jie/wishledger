@@ -1,7 +1,7 @@
 //! 打开系统，执行用户命令。
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
@@ -16,13 +16,14 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
 use crate::{
+    app_file::{Brought, put_back},
     approver::{BasisKind, Decision, Rule, RuleSpec, add_rule, covers, list_rules, moved_text},
     broker::{Asker, Collector, PlanItem},
     builtin::{
         Cx,
         fs::{FsActor, private_place},
     },
-    capability::{self, FsRestoreReply, ManualEvent, to_value},
+    capability::{self, FS_ADDED, FsRestoreReply, ManualEvent, to_value},
     checker, codegen,
     command::*,
     core::{
@@ -32,10 +33,12 @@ use crate::{
     examples::{ExampleResult, Tried, run_examples},
     failure::ASKER,
     ledger::{DbResult, NewRecord, RecordType, append, field},
+    locks::Guard,
     manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
     news::{Notice, Waiting},
-    review::trigger_text,
+    providers::{Need, forget_dropped, remember},
+    review::trigger_texts,
     runs::{RunKind, RunStart, end_record},
     sandbox::{self, Stop},
     secrets::HIDDEN,
@@ -129,8 +132,10 @@ impl System {
         let (lock, id) = lock_data_dir(&mut options)?;
         let fail = |e: rusqlite::Error| OpenError::Other(format!("打不开账本：{e}"));
         let core = Core::new(options, id).map_err(fail)?;
+        core.check_clock().map_err(fail)?;
         core.recover().map_err(fail)?;
         core.settle_calls().map_err(fail)?;
+        core.clean_secrets();
         Ok(Self {
             core,
             lock,
@@ -149,6 +154,7 @@ impl System {
 
     /// 常驻进程每秒调用一次：发出到期的定时事件，每小时清理一次过期内容。
     pub fn tick(&self) -> CommandResult<()> {
+        self.core.check_clock()?;
         self.core.tick()?;
         self.core.end_orphan_agents()?;
         let hour = (self.core.now() / 3_600_000) as u64;
@@ -156,6 +162,12 @@ impl System {
             self.core.purge()?;
         }
         Ok(())
+    }
+
+    /// 看各应用要看的文件夹里有没有新文件。常驻进程每两秒在单独的线程里调用一次：
+    /// 网络盘断开时会卡很久，不能耽误定时。
+    pub fn watch_files(&self) -> CommandResult<()> {
+        Ok(self.core.watch_files()?)
     }
 
     /// 最后一条记录的编号；变了说明有新的历史，界面用它决定要不要刷新。
@@ -210,13 +222,27 @@ impl System {
             return self.perform(command, 0);
         }
         let c = &*self.core;
-        let mut body = to_value(&command);
-        if let Some(p) = body.get_mut("package") {
+        let import = matches!(command, Command::ImportApp { .. });
+        let mut body = match &command {
+            // 只留下是哪个应用；代码另存在版本表里，数据是用户的内容。文件很大，不先整个转换一遍
+            Command::ImportApp { file } => {
+                let m = &file["manifest"];
+                let id = m["id"].as_str().unwrap_or_default();
+                json!({"command": "import_app",
+                    "package": {"id": clip(id, 100), "version": m["version"].as_u64()}})
+            }
+            c => to_value(c),
+        };
+        if let Command::Check { .. } | Command::Install { .. } = &command
+            && let Some(p) = body.get_mut("package")
+        {
             // 源码另存在版本表里
             let id = p["manifest"]["id"].as_str().unwrap_or_default();
             *p = json!({"id": clip(id, 100), "version": p["manifest"]["version"]});
         }
         match &command {
+            // 键可能也是内容，如人名
+            Command::RemoveAppData { keys, .. } => body["keys"] = json!(keys.len()),
             // 在事件的记录里
             Command::AppAct { .. } => {
                 for k in ["action", "data", "values", "label"] {
@@ -237,6 +263,8 @@ impl System {
         let r = self.perform(command, id);
         let body = match &r {
             Ok(_) => json!({"status": "succeeded"}),
+            // 说明里可能有文件里的内容，如数据的键
+            Err(_) if import => json!({"status": "failed", "error": "应用文件没有装上"}),
             Err(e) => json!({"status": "failed", "error": clip(&e.message, 1000)}),
         };
         c.append(NewRecord::new(RecordType::CommandResult, body).parent(id))?;
@@ -275,8 +303,17 @@ impl System {
                 }
                 Response::Permissions(c.permissions(&app)?.0)
             }
+            Command::FindContracts { name } => Response::FoundContracts(c.find_contracts(&name)?),
             Command::Contract { capability, app } => {
                 Response::Contract(Box::new(c.contract(&capability, app.as_deref())?))
+            }
+            Command::Providers {} => Response::Providers(c.list_providers()?),
+            Command::CheckProvider { sha256, app } => {
+                Response::ProviderCheck(Box::new(c.check_provider(&sha256, &app)?))
+            }
+            Command::ChooseProvider { sha256, app, seen } => {
+                c.choose_provider(&sha256, &app, &seen)?;
+                Response::Done
             }
             Command::ConfirmPermissions { app, digest } => {
                 c.confirm_permissions(&app, &digest)?;
@@ -325,7 +362,20 @@ impl System {
                 c.known(&app)?;
                 Response::AppData(c.app_data(&app)?)
             }
-            Command::ClearAppData { app } => Response::AppDataCleared(c.clear_app_data(&app)?),
+            Command::ClearAppData { app } => {
+                Response::AppDataCleared(c.clear_app_data(&app, None)?)
+            }
+            Command::AppDataList { app, after } => {
+                Response::AppDataList(c.app_data_list(&app, after.as_deref())?)
+            }
+            Command::AppDataValue { app, key, from } => {
+                Response::AppDataValue(c.app_data_value(&app, &key, from)?)
+            }
+            Command::RemoveAppData { app, keys } => {
+                Response::AppDataCleared(c.clear_app_data(&app, Some(&keys))?)
+            }
+            Command::ExportApp { app } => Response::AppFile(Box::new(c.export_app(&app)?)),
+            Command::ImportApp { file } => Response::Imported(Box::new(c.import_app(file)?)),
             Command::Trigger { app } => Response::Triggered(Box::new(c.trigger(&app, parent)?)),
             Command::AppView { app, preview } => {
                 Response::AppView(Box::new(c.app_view(&app, preview)?))
@@ -458,6 +508,11 @@ impl System {
                 send_to,
                 value,
             } => Response::Secret(c.set_secret(id, title, &send_to, value)?),
+            Command::SecretStore {} => Response::SecretStore(c.secret_store()?),
+            Command::UnlockSecrets {} => Response::SecretStore(c.unlock_secrets()?),
+            Command::MoveSecrets { to, leave_locked } => {
+                Response::SecretStore(c.move_secrets(to, leave_locked)?)
+            }
             Command::RemoveSecret { id } => {
                 c.remove_secret(&id)?;
                 Response::Done
@@ -471,6 +526,16 @@ impl System {
                 whole_run,
             } => {
                 c.answer(id, &digest, allow, note, whole_run)?;
+                Response::Done
+            }
+            Command::Unanswered {} => Response::Unanswered(c.unanswered()?),
+            Command::Rerun {
+                request,
+                digest,
+                allow,
+            } => Response::Triggered(Box::new(c.rerun(request, &digest, allow, parent)?)),
+            Command::Dismiss { request } => {
+                c.dismiss_unanswered(request)?;
                 Response::Done
             }
             Command::LlmConfig { what } => Response::LlmConfig {
@@ -743,8 +808,7 @@ impl Core {
             code.insert(name.clone(), js);
         }
         let types = match self.options.check_types {
-            true => checker::check(helper, &p.manifest, &p.sources[&actors[0]], stop)
-                .map_err(invalid)?,
+            true => checker::check(helper, p, &p.sources[&actors[0]], stop).map_err(invalid)?,
             false => Default::default(),
         };
         let code = code.remove(&actors[0]).unwrap_or_default();
@@ -776,9 +840,18 @@ impl Core {
 
     fn install(&self, p: Package) -> CommandResult<InstallResult> {
         let checked = self.check(&p, &|| self.closing_reason())?;
+        self.install_with(p, checked, None)
+    }
+
+    pub(crate) fn install_with(
+        &self,
+        p: Package,
+        checked: Checked,
+        brought: Option<&Brought>,
+    ) -> CommandResult<InstallResult> {
         let id = p.manifest.id.clone();
         let unused_permissions = checked.unused_permissions.clone();
-        let examples = self.install_checked(p, checked, |_| Ok(()))?;
+        let examples = self.install_checked(p, checked, brought, |_| Ok(()))?;
         Ok(InstallResult {
             examples,
             unused_permissions,
@@ -787,11 +860,13 @@ impl Core {
     }
 
     /// 成为待启用版本；不确认任何东西。返回例子的结果。
+    /// `brought`：装的是应用文件，里面带来的设置和数据。
     /// `also`：和装上在同一个事务里做，系统中途退出时要么都有，要么都没有。
     pub(crate) fn install_checked(
         &self,
         p: Package,
         c: Checked,
+        brought: Option<&Brought>,
         also: impl FnOnce(&Transaction) -> DbResult<()>,
     ) -> CommandResult<Vec<ExampleResult>> {
         if !c.problems.is_empty() {
@@ -811,10 +886,11 @@ impl Core {
         if self.is_leaving(&id) {
             return Err(not_ready(format!("正在卸载应用 {id}，等它卸载完再装")));
         }
-        // 每种能力同一时间只由一个应用实现
-        self.check_providers(&id, m.provides.keys())?;
-        match self.package(&id, m.version)? {
-            Some((old, _)) if old == p => {}
+        if brought.is_some() {
+            self.check_not_installed(&id)?;
+        }
+        let new = match self.package(&id, m.version)? {
+            Some((old, _)) if old == p => false,
             Some(_) => {
                 return Err(invalid(format!(
                     "版本 {} 已安装过且内容不同，修改后要把 version 加 1",
@@ -832,22 +908,32 @@ impl Core {
                 if let Some(l) = latest.filter(|l| *l > m.version) {
                     return Err(invalid(format!("已有更新的版本 {l}；要用旧版本请回退")));
                 }
-                self.store.tx(|tx| {
-                    tx.execute(
-                        "INSERT INTO versions(app, version, time, package, code) VALUES(?1, ?2, ?3, ?4, ?5)",
-                        params![id, m.version, self.now(), to_value(&p).to_string(), code],
-                    )
-                })?;
+                true
             }
-        }
+        };
         let old = self.app(&id)?;
         let old = old.and_then(|a| a.pending.map(|p| p.config).or(a.active));
         let config = Config {
             version: m.version,
-            settings: self.carried(m, old.as_ref())?,
+            settings: match brought {
+                Some(b) => b.settings.clone(),
+                None => self.carried(m, old.as_ref())?,
+            },
         };
+        let (now, package) = (self.now(), to_value(&p).to_string());
+        // 在一个事务里：只留下版本、没有应用的话，界面上看不到它，也换不了内容
         self.store.tx(|tx| {
+            if new {
+                tx.execute(
+                    "INSERT INTO versions(app, version, time, package, code) VALUES(?1, ?2, ?3, ?4, ?5)",
+                    params![id, m.version, now, package, code],
+                )?;
+                self.fault_point("installing");
+            }
             tx.execute("INSERT OR IGNORE INTO apps(app) VALUES(?1)", [&id])?;
+            if let Some(b) = brought {
+                b.save(tx, &id)?;
+            }
             update_app(tx, &id, |a| {
                 a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
                     config,
@@ -886,29 +972,6 @@ impl Core {
         Ok(out)
     }
 
-    pub(crate) fn check_providers<'a>(
-        &self,
-        app: &str,
-        provides: impl Iterator<Item = &'a String>,
-    ) -> CommandResult<()> {
-        let provides: Vec<_> = provides.collect();
-        for a in self.apps()?.iter().filter(|a| a.app != app) {
-            let Some(o) = a.active.as_ref().and_then(|c| self.load(&a.app, c).ok()) else {
-                continue;
-            };
-            if let Some(c) = provides
-                .iter()
-                .find(|c| o.manifest.provides.contains_key(**c))
-            {
-                return Err(invalid(format!(
-                    "能力 {c} 已由应用 {} 实现",
-                    o.manifest.name
-                )));
-            }
-        }
-        Ok(())
-    }
-
     /// 待启用的配置，没有则为正在用的。
     pub(crate) fn target(&self, a: &AppRow) -> CommandResult<(Config, bool)> {
         match (&a.pending, &a.active) {
@@ -936,15 +999,19 @@ impl Core {
         if a.pending.is_some() && review.one_step.is_some() {
             return Err(together());
         }
+        if let Some(m) = lacking(&review.needs) {
+            return Err(not_ready(m));
+        }
         if review.digest != digest {
             return Err(err(
                 CommandErrorCode::Stale,
                 "权限和你看到的不一样了，请重新查看",
             ));
         }
-        self.update_app(app, |_, a| {
+        self.update_app(app, |tx, a| {
             if let Some(p) = &mut a.pending {
                 p.confirmed = Some(digest.into());
+                remember(tx, &review.needs)?;
             }
             Ok(())
         })?;
@@ -956,6 +1023,9 @@ impl Core {
         let (review, a) = self.permissions(app)?;
         if !review.missing_settings.is_empty() {
             return Err(missing(&review.missing_settings));
+        }
+        if let Some(m) = lacking(&review.needs) {
+            return Err(not_ready(m));
         }
         if review.needs_confirmation {
             return Err(not_ready(
@@ -1011,6 +1081,9 @@ impl Core {
             if !review.missing_settings.is_empty() {
                 return Err(missing(&review.missing_settings));
             }
+            if let Some(m) = lacking(&review.needs) {
+                return Err(not_ready(m));
+            }
             if now != seen {
                 return Err(err(
                     CommandErrorCode::Stale,
@@ -1041,12 +1114,16 @@ impl Core {
         if !chosen.is_empty() {
             body["agreed"]["switches"] = json!(chosen);
         }
-        let start = NewRecord::new(RecordType::RunStart, body).parent(parent);
         let now = self.now();
         // 换上和记账是一件事：中途退出，要么都有，要么都没有
         let run = self.activate(app, &loaded, Some(&seen_now), |tx| {
+            if let Some(d) = put_back(tx, app, now)? {
+                body["brought"] = to_value(&d);
+            }
+            let start = NewRecord::new(RecordType::RunStart, body).parent(parent);
             let id = append(tx, now, start)?;
             append(tx, now, end_record(id, &Ok(Value::Null), String::new()))?;
+            remember(tx, &review.needs)?;
             self.fault_point("enabling");
             Ok(id)
         })?;
@@ -1069,11 +1146,10 @@ impl Core {
             return Err(together());
         }
         let (loaded, enables) = self.ready(app)?;
-        self.check_providers(app, loaded.manifest.provides.keys())?;
         if let Some(r) = self.wrote_too_much(app)? {
             return Err(not_ready(r));
         }
-        let collector = Arc::new(Collector::default());
+        let mut collector = Arc::new(Collector::default());
         // 没有 trigger、只提供能力或只有界面的应用没什么可预演的
         let (run_id, result) = if loaded.manifest.triggers.is_empty() {
             let body = Self::start_body(&loaded, RunKind::Preview);
@@ -1086,9 +1162,14 @@ impl Core {
             let Ok(_guard) = self.locks.acquire(&loaded.actor_id(), chain) else {
                 return Err(not_ready("应用正忙"));
             };
-            // 等的时候可能卸载了
+            // 等的时候可能卸载了，也可能删了带来的数据
             self.known(app)?;
+            collector = Arc::new(Collector {
+                overlay: self.brought_overlay(app)?,
+                ..Default::default()
+            });
             let done = self.run_actor(RunStart {
+                contract: None,
                 app: loaded.clone(),
                 kind: RunKind::Preview,
                 message: self.preview_message(&loaded),
@@ -1168,6 +1249,8 @@ impl Core {
         let (event_type, payload, source) = if timer {
             let p = json!({"scheduled_ms": now, "actual_ms": now, "missed": 0});
             ("timer", p, "time/main")
+        } else if let Some(p) = self.files_there(a) {
+            (FS_ADDED, to_value(&p), "fs/main")
         } else {
             ("manual", json!({"app": a.id()}), "manual/main")
         };
@@ -1206,11 +1289,10 @@ impl Core {
         if !enables && !self.is_enabled(&plan.app) {
             return Err(not_ready("应用已停用，请先启用"));
         }
-        self.check_providers(&plan.app, loaded.manifest.provides.keys())?;
-        let chain = self.new_chain();
-        let Ok(_guard) = self.locks.acquire(&loaded.actor_id(), chain) else {
-            return Err(not_ready("应用正忙"));
-        };
+        // 里面可能有别的应用代做的部分：它们也不能同时在运行
+        let mut actors: BTreeSet<_> = plan.items.iter().map(|i| i.actor_id.clone()).collect();
+        actors.insert(loaded.actor_id());
+        let _guards = self.hold(&actors)?;
         let claimed = self.store.tx(|tx| {
             tx.execute(
                 "UPDATE plans SET status = 'executing' WHERE id = ?1 AND status = 'ready'",
@@ -1223,7 +1305,16 @@ impl Core {
         let mut body = Self::start_body(&loaded, RunKind::Plan);
         body["plan"] = json!(id);
         body["preview_run"] = json!(plan.run_id);
-        let run_id = self.append(NewRecord::new(RecordType::RunStart, body).parent(parent))?;
+        let now = self.now();
+        // 计划就是按带来的数据做的，所以先放回
+        let run_id = self.store.tx(|tx| {
+            if enables && let Some(d) = put_back(tx, &plan.app, now)? {
+                body["brought"] = to_value(&d);
+            }
+            let start = NewRecord::new(RecordType::RunStart, body).parent(parent);
+            append(tx, now, start)
+        })?;
+        self.fault_point("put_back");
         let mut result = ExecutionResult {
             run_id,
             done: vec![],
@@ -1246,8 +1337,18 @@ impl Core {
             }
         }
         self.end_run(run_id, &Ok(Value::Null), String::new())?;
-        self.store
-            .tx(|tx| tx.execute("UPDATE plans SET status = 'done' WHERE id = ?1", [id]))?;
+        // 做完了就不留改动的内容：账本里有，按保留时间清理
+        let mut plan = plan;
+        for i in &mut plan.items {
+            i.preview.detail.clear();
+            i.preview.check = Value::Null;
+        }
+        self.store.tx(|tx| {
+            tx.execute(
+                "UPDATE plans SET status = 'done', body = ?2 WHERE id = ?1",
+                params![id, to_value(&plan).to_string()],
+            )
+        })?;
         // 执行时又停用、换了版本、改了设置的，新的没有启用
         result.enabled = if enables {
             let seen = Seen { stops, package };
@@ -1309,7 +1410,8 @@ impl Core {
         seen: Option<&Seen>,
         then: impl FnOnce(&Transaction) -> DbResult<T>,
     ) -> CommandResult<Option<T>> {
-        Ok(self.update_app(app, |tx, a| {
+        let places = self.watched_places(loaded);
+        let done = self.update_app(app, |tx, a| {
             if let Some(seen) = seen
                 && (seen.stops != self.stops(app)
                     || a.pending.as_ref().map(|p| &p.config) != Some(&loaded.config)
@@ -1329,9 +1431,16 @@ impl Core {
                 "INSERT OR IGNORE INTO used_versions(app, version) VALUES(?1, ?2)",
                 params![app, loaded.config.version],
             )?;
+            forget_dropped(tx, loaded)?;
+            tx.execute("DELETE FROM from_files WHERE app = ?1", [app])?;
             self.reset_timers(tx, app, &loaded.manifest.triggers, was_running)?;
+            self.reset_watches(tx, app, if was_running { &places } else { &[] })?;
             then(tx).map(Some)
-        })?)
+        })?;
+        if done.is_some() {
+            self.start_watching(loaded);
+        }
+        Ok(done)
     }
 
     /// 从没启用过的应用，放弃就是卸载：留下什么都会让以后装的同名应用沿用。
@@ -1560,14 +1669,18 @@ impl Core {
             return Ok(());
         }
         let loaded = self.load(app, config).map_err(invalid)?;
-        self.check_providers(app, loaded.manifest.provides.keys())?;
+        if let Some(m) = lacking(&self.needs(&loaded, false)?) {
+            return Err(not_ready(m));
+        }
         self.update_app(app, |tx, a| {
             a.enabled = true;
             a.paused = None;
             a.failures = 0;
-            // 停用期间的定时不算错过
+            // 停用期间的定时不算错过，出现的文件不算新的
+            self.reset_watches(tx, app, &[])?;
             self.reset_timers(tx, app, &loaded.manifest.triggers, false)
         })?;
+        self.start_watching(&loaded);
         Ok(())
     }
 
@@ -1579,26 +1692,38 @@ impl Core {
                 None => "应用没有启用".into(),
             }));
         }
-        if let Some(l) = self.load_enabled(app)
+        let loaded = self.load_enabled(app);
+        if let Some(l) = &loaded
             && l.manifest.triggers.is_empty()
         {
-            return Err(not_ready(match l.manifest.ui {
+            return Err(not_ready(match &l.manifest.ui {
                 Some(_) => "这个应用要打开它的界面来用，不能手动触发",
                 None => "这个应用只处理其他应用的请求，不能手动触发",
             }));
         }
-        let event = Event {
+        let mut event = Event {
             event_type: "manual".into(),
             payload: to_value(&ManualEvent { app: app.into() }),
             source: "manual/main".into(),
             target: Some(app.into()),
         };
-        self.publish_and_wait(event, parent)
+        // 只会处理新文件的：把现在有的都交给它
+        if let Some(p) = loaded.and_then(|l| self.files_there(&l)) {
+            event.event_type = FS_ADDED.into();
+            event.payload = to_value(&p);
+        }
+        self.publish_and_wait(event, parent, 0, |_, _| Ok(()))
     }
 
-    /// 发出只交给一个应用的事件，等它处理完。
-    pub(crate) fn publish_and_wait(&self, event: Event, parent: i64) -> CommandResult<RunDetail> {
-        let published = self.publish(event, Some(parent), 0)?;
+    /// 发出只交给一个应用的事件，等它处理完。`also` 见 `publish_with`。
+    pub(crate) fn publish_and_wait(
+        &self,
+        event: Event,
+        parent: i64,
+        depth: u32,
+        also: impl FnOnce(&rusqlite::Transaction, i64) -> DbResult<()>,
+    ) -> CommandResult<RunDetail> {
+        let published = self.publish_with(event, Some(parent), depth, also)?;
         // 只等这一次运行，不等它引起的其他应用
         for done in published.done {
             let _ = done.recv();
@@ -1619,7 +1744,32 @@ impl Core {
                 _ => {}
             }
         }
+        if self.is_closing() {
+            return Err(not_ready("系统正在退出，还没有运行；下次启动后会补上"));
+        }
         Err(err(CommandErrorCode::Internal, "运行没有正常结束"))
+    }
+
+    /// 等这些 actor 都空下来，不让它们同时在运行。
+    fn hold(&self, actors: &BTreeSet<String>) -> CommandResult<Vec<Guard<'_>>> {
+        let stop = || self.closing_reason();
+        self.locks
+            .acquire_all(actors, self.new_chain(), &stop)
+            .map_err(not_ready)
+    }
+
+    /// 一次运行，连同它请求引起的运行，是哪些应用的 actor 做的。执行计划时，
+    /// 别的应用代做的部分没有自己的运行，只看得到它们的请求。
+    fn actors_of(&self, run: i64) -> DbResult<BTreeSet<String>> {
+        let mut out = BTreeSet::new();
+        for id in self.run_tree(run)? {
+            let of = "id = ?1 OR (run_id = ?1 AND type = 'request')";
+            for r in self.store.records(of, [id])? {
+                let actor = r.body["actor_id"].as_str();
+                out.extend(actor.filter(|a| self.builtin(a).is_none()).map(Into::into));
+            }
+        }
+        Ok(out)
     }
 
     fn undo(&self, run: i64, only: Option<i64>, parent: i64) -> CommandResult<ExecutionResult> {
@@ -1648,12 +1798,16 @@ impl Core {
             .as_str()
             .unwrap_or_default()
             .to_string();
-        let actor = start.body["actor_id"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-        let Ok(_guard) = self.locks.acquire(&actor, self.new_chain()) else {
-            return Err(not_ready("应用正忙"));
+        // 它请求的别的应用也改了东西，撤销时它们也不能同时在运行。
+        // 等的时候它可能还在做，又请求了别的应用
+        let mut actors = self.actors_of(start.id)?;
+        let _guards = loop {
+            let guards = self.hold(&actors)?;
+            let now = self.actors_of(start.id)?;
+            if now == actors {
+                break guards;
+            }
+            actors = now;
         };
         // 拿到锁之后再看，避免同时撤销两次
         let all = self.operations(start.id)?;
@@ -1834,11 +1988,18 @@ impl Core {
         let (icon, color) = manifest(config).map_or_else(|| look(&a.app, None, None), |m| m.look());
         let (name, description) =
             manifest(config).map_or((a.app.clone(), String::new()), |m| (m.name, m.description));
-        let (triggers, ui) = manifest(a.active.as_ref().or(config))
-            .map_or((vec![], false), |m| (m.triggers, m.ui.is_some()));
+        let used = a.active.as_ref().or(config);
+        let (when, triggers, ui) = manifest(used).map_or((vec![], vec![], false), |m| {
+            let when = used.map(|c| trigger_texts(&m, Some(&c.settings)));
+            (when.unwrap_or_default(), m.triggers, m.ui.is_some())
+        });
         let asks_models = manifest(config).is_some_and(|m| !m.llm_uses.is_empty());
         let next_run = match a.enabled && a.paused.is_none() {
             true => self.next_run(&a.app, &triggers)?,
+            false => None,
+        };
+        let watch_problem = match a.enabled && a.paused.is_none() {
+            true => self.watching.problem(&a.app),
             false => None,
         };
         let next_step = match &a.pending {
@@ -1861,6 +2022,8 @@ impl Core {
                 let one_step = manifest(Some(&p.config)).filter(|_| r.one_step.is_some());
                 Some(if !r.missing_settings.is_empty() {
                     NextStep::FillSettings
+                } else if lacking(&r.needs).is_some() {
+                    NextStep::ChooseProvider
                 } else if let Some(m) = one_step {
                     match self.lacks_model(&m)? {
                         true => NextStep::AddModel,
@@ -1881,8 +2044,9 @@ impl Core {
             description,
             icon,
             color,
-            triggers: triggers.iter().map(trigger_text).collect(),
+            triggers: when,
             next_run,
+            watch_problem,
             ui,
             glance,
             glance_stale,
@@ -1906,8 +2070,10 @@ impl Core {
             },
             last_failed_run: a.last_failed_run,
             next_step,
+            relied_on_by: self.relying_on(&a.app, &self.selections()?, None)?,
             asks_models,
             records_input: self.records_input(Some(&a.app))?,
+            from_file: self.came_from_file(&a.app)?,
             app: a.app,
         })
     }
@@ -1961,7 +2127,11 @@ impl Core {
                 |r| r.get(0),
             )
         })?;
-        if used && !review.needs_confirmation && review.missing_settings.is_empty() && a.enabled {
+        let settled = !review.needs_confirmation
+            && review.missing_settings.is_empty()
+            && lacking(&review.needs).is_none()
+            && !review.needs.iter().any(|n| n.will_choose);
+        if used && settled && a.enabled {
             let loaded = self.load(app, &config).map_err(invalid)?;
             self.activate(app, &loaded, None, |_| Ok(()))?;
             return Ok(());
@@ -2001,6 +2171,17 @@ impl Core {
                     failure: None,
                 });
             }
+            if self.runs(&a)
+                && let Some(loaded) = self.load_enabled(&a.app)
+                && let Some(text) = lacking(&self.needs(&loaded, false)?)
+            {
+                out.push(Problem {
+                    app: a.app.clone(),
+                    text,
+                    run_id: None,
+                    failure: None,
+                });
+            }
             if a.failures > 0 {
                 let e = a.last_error.as_deref().unwrap_or_default();
                 let e = e.lines().next().unwrap_or_default();
@@ -2014,6 +2195,14 @@ impl Core {
                     },
                 });
             }
+        }
+        for (app, n) in self.unanswered_count()? {
+            out.push(Problem {
+                app,
+                text: format!("有 {n} 个请求没等到你答复，可以在“待批准”里答复，让它重新运行一次"),
+                run_id: None,
+                failure: None,
+            });
         }
         let week = self.now() - 7 * 86_400_000;
         for r in self.store.records(
@@ -2049,6 +2238,12 @@ struct Seen {
 
 fn together() -> CommandError {
     not_ready("这个应用只有界面，不用分步确认和预演：权限和打开时的样子一起看，看过后一步启用")
+}
+
+/// 要请求的能力还差什么。
+fn lacking(needs: &[Need]) -> Option<String> {
+    let all: Vec<_> = needs.iter().filter_map(|n| n.problem.clone()).collect();
+    (!all.is_empty()).then(|| all.join("；"))
 }
 
 fn missing(settings: &[String]) -> CommandError {

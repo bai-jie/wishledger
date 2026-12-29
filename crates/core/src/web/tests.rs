@@ -121,6 +121,7 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/main.js",
         "/api.js",
         "/dom.js",
+        "/secret.js",
         "/words.js",
         "/home.js",
         "/me.js",
@@ -449,7 +450,37 @@ fn samples_are_valid() {
             "todo",
             "habits",
             "focus",
+            "docx-reader",
+            "xlsx-reader",
+            "quick-notes",
             "notes-digest"
         ]
     );
+}
+
+/// 应用文件可以大，但只有登录后、只在这一个接口。
+#[test]
+fn app_files_go_through_their_own_path() {
+    let e = Env::new();
+    let s = e.login();
+    let headers = [("Cookie", s.0.as_str()), ("X-Wishledger-Token", &*s.1)];
+    let file = |data: usize| {
+        json!({"wishledger_app": 2, "exported_at": "2026-01-01T00:00:00Z",
+            "manifest": {"id": "aa", "version": 1, "name": "甲", "ui": {"actor": "main"},
+                "permissions": {"state": true}},
+            "code": {"main": ["export async function view(): Promise<View> { return { type: 'text', text: '' }; }",
+                "export async function act() {}"]},
+            "data": {"k": "a".repeat(data), "l": "a".repeat(data)}})
+    };
+    let big = file(700_000).to_string();
+    assert_eq!(e.post("/api/import", &[], &big).status, 413);
+    assert_eq!(e.post("/api/command", &headers, &big).status, 413);
+    assert_eq!(e.post("/api/import", &[], &file(1).to_string()).status, 401);
+    let r = e.command(&s, json!({"command": "import_app", "file": file(1)}));
+    assert_eq!(r["error"]["code"], "invalid");
+    let a = e.post("/api/import", &headers, "{\"wishledger_app\": 2");
+    assert!(a.body.contains("不完整"), "{}", a.body);
+    // 这里没有帮手程序：查过文件，到了要运行代码才停下
+    let a = e.post("/api/import", &headers, &big);
+    assert!(a.body.contains("沙箱"), "{}", a.body);
 }

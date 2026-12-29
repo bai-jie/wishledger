@@ -12,6 +12,7 @@ pub mod net;
 pub mod notify;
 pub mod random;
 pub mod repository;
+pub mod save;
 pub mod snapshot;
 pub mod state;
 pub mod time;
@@ -66,7 +67,7 @@ pub struct Cx<'a> {
     pub model_time: Duration,
     /// 这次运行读到的文件内容有多少字节
     pub file_bytes: &'a AtomicU64,
-    /// 应用读了哪个文件，由 `fs.read` 填，记账时用
+    /// 应用读了哪个文件，由 `fs.read`、`fs.read_raw` 填，记账时用
     pub read: &'a OnceLock<FileRead>,
     /// 由 agent 发出时有值
     pub session: Option<&'a Session>,
@@ -87,6 +88,11 @@ pub trait BuiltinActor: Send + Sync {
     fn id(&self) -> &'static str;
     /// 会发生什么。不能有任何副作用；涉及的资源必须填全，审批只看它。
     fn preview(&self, cx: &Cx, capability: &str, args: &Value) -> Preview;
+    /// 预演里算是做过了：让同一次预演后面的请求看得到，写进 `Cx::overlay`。
+    /// 返回为此在内存里放了多少字节（请求的参数另外算过）。
+    fn planned(&self, _cx: &Cx, _capability: &str, _args: &Value, _preview: &Preview) -> usize {
+        0
+    }
     /// 按批准过的预演结果执行；现状和预演不同时必须失败。
     fn execute(&self, cx: &Cx, capability: &str, args: &Value, approved: &Preview)
     -> RequestResult;
@@ -111,12 +117,8 @@ pub trait BuiltinActor: Send + Sync {
 
 pub fn all(
     core_options: &crate::core::SystemOptions,
-    data_dir_id: (u64, u64),
+    fs: fs::FsActor,
 ) -> Vec<Box<dyn BuiltinActor>> {
-    let fs = fs::FsActor {
-        home: core_options.home.clone(),
-        data_dir: data_dir_id,
-    };
     vec![
         Box::new(fs.clone()),
         Box::new(cmd::CmdActor {

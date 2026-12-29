@@ -676,7 +676,12 @@ fn type_errors_and_lost_promises_are_found() {
          if (message.kind === 'event') await request('expense.add', { old });
          return later(1);",
     );
-    assert_eq!(found, ["用到了 expense.add，但清单里没有这项权限"]);
+    // 没有写进清单，也就没有约定，类型上也过不去
+    assert!(
+        found[0].contains("'\"expense.add\"' is not assignable"),
+        "{found:?}"
+    );
+    assert_eq!(found[1..], ["用到了 expense.add，但清单里没有这项权限"]);
     assert!(unused.is_empty());
     let (found, unused) = problems(
         &e,
@@ -833,6 +838,7 @@ fn hostile_source_only_hurts_the_checker() {
         "todo",
         "habits",
         "focus",
+        "quick-notes",
         "notes-digest",
     ] {
         let r = e.install(sample(s));

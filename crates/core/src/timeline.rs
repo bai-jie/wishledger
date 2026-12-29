@@ -2,17 +2,17 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    approver::{Asked, Basis, BasisKind},
-    capability::{self, Effect},
+    approver::{Asked, Basis, BasisKind, RequestedContract},
+    capability::{self, Effect, FS_ADDED},
     core::Core,
     failure::Failure,
-    ledger::{DbResult, ERASED, Record, RecordType, field, has_field},
+    ledger::{DbResult, ERASED, LISTED, Record, RecordType, app_id, field, has_field},
     runs::{RunKind, RunStatus},
     sandbox::StoppedBy,
     text::clip,
@@ -46,6 +46,8 @@ pub struct Operation {
     pub time: i64,
     pub app_id: String,
     pub capability: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract: Option<RequestedContract>,
     pub args: Value,
     /// 请求方说的原因，仅供参考
     pub reason: Option<String>,
@@ -95,7 +97,7 @@ pub struct Operation {
 impl Operation {
     /// 做成了会留下影响的事，或不知道做没做成。对外的请求只要开始发了就算，后来出错也收不回来。
     /// 请求别的应用不算：那个应用做的事另有记录。
-    fn did(&self) -> bool {
+    pub(crate) fn did(&self) -> bool {
         match capability::find(&self.capability).map(|c| c.effect) {
             _ if self.status == OperationStatus::Unknown => true,
             Some(Effect::Outbound) => self.start.is_some(),
@@ -221,20 +223,42 @@ fn text(v: &Value) -> Option<String> {
     v.as_str().map(str::to_string)
 }
 
+/// SQL 条件：时间线上从 `?1` 往前的 100 条。三种记录分别用索引从新的找起，再合起来；
+/// 写成 `type IN (…)` 会先把更早的全部取出来排序。
+fn newest() -> String {
+    let of = |kind: &str, more: &str| {
+        format!(
+            "SELECT * FROM (SELECT id FROM records WHERE type = '{kind}' AND id < ?1 {more}
+               ORDER BY id DESC LIMIT 100)"
+        )
+    };
+    let run = format!(
+        "AND COALESCE({}, '') <> 'request'",
+        field("records", "$.kind")
+    );
+    format!(
+        "id IN ({} UNION ALL {} UNION ALL {}) ORDER BY id DESC LIMIT 100",
+        of("run_start", &run),
+        of("skip", ""),
+        of("pause", ""),
+    )
+}
+
 /// 展开时，一次运行里分开存的回复最多取回多少字节，单个多大以内才取。
 const DETAIL_BYTES: u64 = 2 << 20;
 const DETAIL_PART: u64 = 96 << 10;
 
 impl Core {
     /// 一次运行，以及它的请求引起的其他应用的运行。
-    fn run_tree(&self, run: i64) -> DbResult<Vec<i64>> {
+    pub(crate) fn run_tree(&self, run: i64) -> DbResult<Vec<i64>> {
         self.store.tx(|tx| {
+            // CROSS JOIN 让 SQLite 按这个顺序找；它自己选的话会从全部运行找起
             tx.prepare_cached(
                 "WITH RECURSIVE tree(id) AS (
                    SELECT ?1 UNION
                    SELECT s.id FROM tree
-                     JOIN records q ON q.run_id = tree.id AND q.type = 'request'
-                     JOIN records s ON s.parent_id = q.id AND s.type = 'run_start')
+                     CROSS JOIN records q ON q.run_id = tree.id AND q.type = 'request'
+                     CROSS JOIN records s ON s.parent_id = q.id AND s.type = 'run_start')
                  SELECT id FROM tree ORDER BY id",
             )?
             .query_map([run], |r| r.get(0))?
@@ -243,13 +267,13 @@ impl Core {
     }
 
     pub fn operations(&self, run: i64) -> DbResult<Vec<Operation>> {
-        self.operations_with(run, 0)
+        self.operations_with(&self.run_tree(run)?, 0)
     }
 
-    /// `room`：分开存的回复最多取回多少字节。
-    fn operations_with(&self, run: i64, mut room: u64) -> DbResult<Vec<Operation>> {
+    /// `runs`：见 `run_tree`。`room`：分开存的回复最多取回多少字节。
+    fn operations_with(&self, runs: &[i64], mut room: u64) -> DbResult<Vec<Operation>> {
         let mut ops: BTreeMap<i64, Operation> = BTreeMap::new();
-        for id in self.run_tree(run)? {
+        for id in runs {
             for r in self
                 .store
                 .records("run_id = ?1 AND request_id IS NOT NULL ORDER BY id", [id])?
@@ -257,29 +281,23 @@ impl Core {
                 self.collect(&mut ops, r, &mut room);
             }
         }
-        let undone: Vec<(i64, i64)> = self.store.tx(|tx| {
-            tx.prepare_cached(&format!(
-                "SELECT {}, q.id FROM records s
-                 JOIN records q ON q.run_id = s.id AND q.type = 'request'
-                 WHERE s.type = 'run_start' AND {} = ?1
+        // 撤销的请求的 `parent_id` 就是它撤销的那个
+        self.store.tx(|tx| {
+            let mut stmt = tx.prepare_cached(&format!(
+                "SELECT q.id FROM records q
+                 WHERE q.parent_id = ?1 AND q.type = 'request' AND {} = ?1
                  AND EXISTS(SELECT 1 FROM records r WHERE r.request_id = q.id AND (
                    (r.type = 'reply' AND {}) OR
                    (r.type = 'reconcile' AND {} = 'succeeded')))",
                 field("q", "$.undo_of"),
-                field("s", "$.undo_of_run"),
                 has_field("r", "$.reply.ok"),
                 field("r", "$.status"),
-            ))?
-            .query_map([run], |r| {
-                Ok((r.get::<_, Option<i64>>(0)?.unwrap_or_default(), r.get(1)?))
-            })?
-            .collect()
-        })?;
-        for (of, by) in undone {
-            if let Some(o) = ops.get_mut(&of) {
-                o.undone_by = Some(by);
+            ))?;
+            for o in ops.values_mut().filter(|o| o.changes()) {
+                o.undone_by = stmt.query_row([o.request_id], |r| r.get(0)).optional()?;
             }
-        }
+            Ok(())
+        })?;
         let mut ops: Vec<_> = ops.into_values().collect();
         let removed = self.removed()?;
         for o in &mut ops {
@@ -296,7 +314,8 @@ impl Core {
     }
 
     fn entry(&self, start: &Record, room: u64) -> DbResult<(TimelineEntry, Vec<Operation>)> {
-        let ops = self.operations_with(start.id, room)?;
+        let runs = self.run_tree(start.id)?;
+        let ops = self.operations_with(&runs, room)?;
         let end = self
             .store
             .records("run_id = ?1 AND type = 'run_end' LIMIT 1", [start.id])?
@@ -319,7 +338,7 @@ impl Core {
                 flags.push(f);
             }
         }
-        if self.first_seen(start.id)? {
+        if self.first_seen(&runs)? {
             flags.push(Flag::FirstSeen);
         }
         if start.damaged.is_some() {
@@ -366,7 +385,7 @@ impl Core {
                     format!("启用版本 {}", body["app_version"].as_u64().unwrap_or(0))
                 }
                 None => summarize(kind, &ops, end.is_none()),
-            },
+            } + &brought(body),
             app_says: part("/result").map(|v| match v {
                 Value::String(s) => clip(&s, 300),
                 v => clip(&v.to_string(), 300),
@@ -391,7 +410,7 @@ impl Core {
             error: part("/error")
                 .and_then(|v| text(&v))
                 .map(|e| clip(&e, 4000)),
-            did: ops.iter().any(Operation::did),
+            did: ops.iter().any(Operation::did) || body.get("brought").is_some(),
             flags,
             undoable: ops.iter().filter(|o| o.undoable).count(),
             undone: ops.iter().filter(|o| o.undone_by.is_some()).count(),
@@ -409,8 +428,8 @@ impl Core {
         Ok((entry, ops))
     }
 
-    fn first_seen(&self, run: i64) -> DbResult<bool> {
-        for id in self.run_tree(run)? {
+    fn first_seen(&self, runs: &[i64]) -> DbResult<bool> {
+        for id in runs {
             let n: i64 = self.store.tx(|tx| {
                 tx.prepare_cached("SELECT COUNT(*) FROM seen_behaviors WHERE run_id = ?1")?
                     .query_row([id], |r| r.get(0))
@@ -435,17 +454,16 @@ impl Core {
         // 无变化的会合并，所以多读一些；总量有上限
         for _ in 0..20 {
             // 应别的应用请求的运行平时算在对方那一行里；只看一个应用时单独列出
-            let batch = self.store.records(
-                &format!(
-                    "type IN ('run_start', 'skip', 'pause') AND id < ?1
-                     AND (?2 IS NULL OR {} = ?2)
-                     AND (?2 IS NOT NULL OR COALESCE({}, '') <> 'request')
-                     ORDER BY id DESC LIMIT 100",
-                    field("records", "$.app_id"),
-                    field("records", "$.kind"),
-                ),
-                params![cursor, app],
-            )?;
+            let batch = match app {
+                Some(a) => self.store.records(
+                    &format!(
+                        "{LISTED} AND {} = ?2 AND id < ?1 ORDER BY id DESC LIMIT 100",
+                        app_id("records"),
+                    ),
+                    params![cursor, a],
+                )?,
+                None => self.store.records(&newest(), [cursor])?,
+            };
             let done = batch.len() < 100;
             for r in batch {
                 cursor = r.id;
@@ -520,17 +538,36 @@ impl Core {
         {
             Some(p) if p.kind == RecordType::Event => {
                 let payload = &p.body["payload"];
-                match p.body["type"].as_str().unwrap_or_default() {
+                let cause = match p.body["type"].as_str().unwrap_or_default() {
                     "timer" => match payload["missed"].as_u64().unwrap_or(0) {
                         0 => "定时".into(),
                         n => format!("定时（之前错过 {n} 次，补这一次）"),
                     },
                     "manual" => "手动触发".into(),
+                    // 从账本里删掉内容后就没有数目了
+                    FS_ADDED if p.body["source"] == "manual/main" => {
+                        "手动触发（文件夹里现有的文件）".into()
+                    }
+                    FS_ADDED => match self.store.resolve(&p, "/payload") {
+                        Ok(Value::Object(p)) if p.contains_key("files") => format!(
+                            "文件夹里出现了 {} 个新文件",
+                            p["files"].as_array().map_or(0, Vec::len)
+                        ),
+                        _ => "文件夹里出现了新文件".into(),
+                    },
                     ui::ACTION => "你在它的界面里的操作".into(),
                     t => format!(
                         "事件 {t}（来自 {}）",
                         p.body["source"].as_str().unwrap_or("?")
                     ),
+                };
+                let by = p.parent_id.map(|c| self.store.record(c)).transpose()?;
+                match by.flatten().filter(|c| c.body["command"] == "rerun") {
+                    Some(c) => format!(
+                        "你让它重新运行一次（请求 {} 当时没等到答复）；原来的原因：{cause}",
+                        c.body["request"]
+                    ),
+                    None => cause,
                 }
             }
             Some(p) if p.kind == RecordType::Request => {
@@ -572,6 +609,14 @@ impl Core {
     }
 }
 
+/// 启用时放回了应用文件带来的数据。
+fn brought(start: &Value) -> String {
+    match start["brought"]["items"].as_u64() {
+        Some(n) => format!("，放回了应用文件里的 {n} 条数据"),
+        None => String::new(),
+    }
+}
+
 fn is_quiet(e: &TimelineEntry) -> bool {
     matches!(e.kind, EntryKind::Run)
         && !e.in_progress
@@ -602,6 +647,8 @@ fn notice(r: &Record) -> TimelineEntry {
         requested_by: None,
         summary: if paused {
             format!("系统暂停了这个应用：{reason}")
+        } else if r.body["timers_restarted"] == true {
+            reason
         } else {
             match r.body["detail"].as_str() {
                 Some(d) => format!("没有运行：{reason}：{d}"),
@@ -661,7 +708,9 @@ fn summarize(kind: RunKind, ops: &[Operation], running: bool) -> String {
         parts.push(format!("读取网页 {reads} 次"));
     }
     // agent 读文件是平常事，次数多；应用读到的可能接着发给模型
-    let files = count(&|o| o.capability == "fs.read" && o.status == OperationStatus::Succeeded);
+    let files = count(&|o| {
+        capability::file_content(&o.capability).is_some() && o.status == OperationStatus::Succeeded
+    });
     if files > 0 && kind != RunKind::Agent {
         parts.push(format!("读取文件 {files} 次"));
     }
@@ -698,6 +747,14 @@ impl Core {
                     run_id: r.run_id.unwrap_or_default(),
                     time: r.time,
                     app_id: text(&b["app_id"]).unwrap_or_default(),
+                    contract: text(&b["contract"]["sha256"]).map(|sha256| RequestedContract {
+                        title: text(&b["contract"]["title"]),
+                        ours: b["contract"]["ours"] == true,
+                        sha256,
+                        handled_by: text(&b["provider"]["name"]),
+                        by_app: text(&b["provider"]["id"]),
+                        by_version: None,
+                    }),
                     args: b["args"].clone(),
                     reason: text(&b["reason"]),
                     summary,

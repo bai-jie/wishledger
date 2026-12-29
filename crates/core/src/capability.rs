@@ -192,7 +192,7 @@ types! {
     FsMoveArgs {
         /// 原路径（只能是普通文件）
         from: String,
-        /// 目标路径（含文件名）；已存在时失败，不覆盖
+        /// 目标路径（含文件名）；已存在时失败，不覆盖。扩展名要和原来的一样
         to: String,
     }
     FsMoveReply {
@@ -222,6 +222,16 @@ types! {
         /// 按什么编码读的
         encoding: TextEncoding,
     }
+    FsReadRawArgs {
+        /// 文件，绝对路径或以 `~/` 开头
+        path: String,
+    }
+    FsReadRawReply {
+        /// 原样的内容，用标准的 base64 写（账本里只记校验和）
+        data: String,
+        /// 大小（字节）
+        size: u64,
+    }
     FsWriteArgs {
         /// 文件；不存在就新建，连同上级目录
         path: String,
@@ -247,6 +257,31 @@ types! {
         created: bool,
         /// 文本改动
         diff: String,
+    }
+    FsCreateArgs {
+        /// 新文件，绝对路径或以 `~/` 开头；上级目录不存在就一起新建。已经有同名的就失败（`already_exists`）
+        path: String,
+        /// 内容
+        content: String,
+    }
+    FsAppendArgs {
+        /// 文件；不存在就新建，连同上级目录
+        path: String,
+        /// 加在末尾的内容。原来最后一行没有换行时，先补上换行
+        #[schemars(length(min = 1))]
+        content: String,
+    }
+    FsReplaceArgs {
+        /// 文件；不存在就新建，连同上级目录
+        path: String,
+        /// 完整的新内容；原来的内容全部换掉
+        content: String,
+    }
+    FsSaveReply {
+        /// 实际路径
+        path: String,
+        /// 是否新建
+        created: bool,
     }
     CmdRunArgs {
         /// 交给 `/bin/sh -c` 的命令
@@ -448,6 +483,23 @@ types! {
         /// 之前错过、合并到这一次的次数
         missed: u32,
     }
+    FsAddedEvent {
+        /// 哪个文件夹：实际位置
+        folder: String,
+        /// 新出现的普通文件，一次最多 200 个，按名称排。看过后可能又被移走
+        files: Vec<AddedFile>,
+        /// 还有几个没列出来，会在下一批里
+        remaining: u32,
+    }
+    AddedFile {
+        name: String,
+        /// 实际位置，含文件名
+        path: String,
+        /// 字节数
+        size: u64,
+        /// 最后修改时间（毫秒时间戳）
+        modified_ms: i64,
+    }
 }
 
 /// 撤销一组文件改动的结果。
@@ -513,8 +565,28 @@ pub const LLM: &str = "llm.ask";
 
 /// 读文件内容的权限。应用只能引用由用户填的设置，不能自己写读哪里。
 pub const FILE_CONTENT: &str = "fs.read";
-/// 确认权限和解释应用时怎么说它。
-pub const FILE_CONTENT_IS: &str = "读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到";
+/// 读文件原样的字节的权限，范围的规定和 `FILE_CONTENT` 一样。
+pub const RAW_CONTENT: &str = "fs.read_raw";
+
+/// 能读到文件内容的权限；确认权限和解释应用时怎么说它。
+pub fn file_content(permission: &str) -> Option<&'static str> {
+    match permission {
+        FILE_CONTENT => Some("读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到"),
+        RAW_CONTENT => Some(
+            "读任何类型的文件（如 Word、图片）原样的内容，含子文件夹里的；隐藏文件和私钥读不到",
+        ),
+        _ => None,
+    }
+}
+/// 应用写文件的权限。写到哪里也只能引用由用户填的设置。
+pub const SAVES: &[&str] = &["fs.create", "fs.append", "fs.replace"];
+
+/// 范围只能由用户选的权限。
+pub fn chosen() -> impl Iterator<Item = &'static str> {
+    [FILE_CONTENT, RAW_CONTENT]
+        .into_iter()
+        .chain(SAVES.iter().copied())
+}
 
 /// 已实现的能力。范围是工作目录的只有 agent 能请求。
 pub static CAPABILITIES: &[CapabilitySpec] = &[
@@ -566,6 +638,70 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
             field: "content",
             how: Instead::Digest,
         }],
+    },
+    CapabilitySpec {
+        name: RAW_CONTENT,
+        title: "读文件原样内容",
+        actor: "fs/main",
+        description: "读取任何类型的文件原样的字节，最大 3 MB。只用来读 Word、图片这类不是文本的文件，文本用 fs.read",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::Folders,
+        permission: RAW_CONTENT,
+        done: "原样读取文件 {n} 次",
+        milestone: "—",
+        request: schema::<FsReadRawArgs>,
+        reply: schema::<FsReadRawReply>,
+        unrecorded: &[Unrecorded {
+            reply: true,
+            field: "data",
+            how: Instead::Digest,
+        }],
+    },
+    CapabilitySpec {
+        name: "fs.create",
+        title: "写新文件",
+        actor: "fs/main",
+        description: "写新的文本文件，不覆盖已有的",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Folders,
+        permission: "fs.create",
+        done: "写了 {n} 个新文件",
+        milestone: "6",
+        request: schema::<FsCreateArgs>,
+        reply: schema::<FsSaveReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
+        name: "fs.append",
+        title: "在文件末尾加内容",
+        actor: "fs/main",
+        description: "在文本文件的末尾加内容，原有的不变；没有文件就新建",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Folders,
+        permission: "fs.append",
+        done: "在文件末尾加了 {n} 次",
+        milestone: "6",
+        request: schema::<FsAppendArgs>,
+        reply: schema::<FsSaveReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
+        name: "fs.replace",
+        title: "换掉文件内容",
+        actor: "fs/main",
+        description: "把文本文件的内容整个换掉；没有文件就新建",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Folders,
+        permission: "fs.replace",
+        done: "换掉了 {n} 次文件内容",
+        milestone: "6",
+        request: schema::<FsReplaceArgs>,
+        reply: schema::<FsSaveReply>,
+        unrecorded: &[],
     },
     CapabilitySpec {
         name: "fs.write",
@@ -809,6 +945,9 @@ pub static OTHER_CAPABILITIES: &[OtherCapability] = &[
     },
 ];
 
+/// 文件夹里出现了新文件。
+pub const FS_ADDED: &str = "fs.added";
+
 pub struct EventSpec {
     pub name: &'static str,
     pub actor: &'static str,
@@ -847,11 +986,11 @@ pub static EVENTS: &[EventSpec] = &[
         milestone: "7",
     },
     EventSpec {
-        name: "fs.added",
+        name: FS_ADDED,
         actor: "fs/main",
-        payload: None,
-        content: "新文件的路径",
-        milestone: "以后（未实现）",
+        payload: Some(schema::<FsAddedEvent>),
+        content: "",
+        milestone: "7 之后",
     },
 ];
 
@@ -958,18 +1097,51 @@ fn describe(e: &jsonschema::ValidationError, what: &str) -> String {
 
 /// 一个请求和它的回复里全部不符合格式的地方，每样最多 10 处。
 pub fn format_problems(name: &str, args: &Value, reply: Option<&Value>) -> Vec<String> {
-    let Some(v) = validators(name) else {
-        return vec![];
-    };
+    match validators(name) {
+        Some(v) => problems_in(name, (&v.request, &v.reply), args, reply),
+        None => vec![],
+    }
+}
+
+/// 同上，格式由约定给出。
+pub fn problems_of(
+    name: &str,
+    (request, replies): (&Value, &Value),
+    args: &Value,
+    reply: Option<&Value>,
+) -> Vec<String> {
+    match (
+        jsonschema::validator_for(request),
+        jsonschema::validator_for(replies),
+    ) {
+        (Ok(a), Ok(b)) => problems_in(name, (&a, &b), args, reply),
+        _ => vec![format!("{name} 的格式不是有效的 JSON Schema")],
+    }
+}
+
+fn problems_in(
+    name: &str,
+    (request, replies): (&jsonschema::Validator, &jsonschema::Validator),
+    args: &Value,
+    reply: Option<&Value>,
+) -> Vec<String> {
     let find = |v: &jsonschema::Validator, value: &Value, what: &str| {
         v.iter_errors(value)
             .take(10)
             .map(|e| format!("{name}：{}", describe(&e, what)))
             .collect::<Vec<_>>()
     };
-    let mut out = find(&v.request, args, "请求的参数");
-    out.extend(reply.into_iter().flat_map(|r| find(&v.reply, r, "回复")));
+    let mut out = find(request, args, "请求的参数");
+    out.extend(reply.into_iter().flat_map(|r| find(replies, r, "回复")));
     out
+}
+
+/// 事件的内容不符合格式的地方；不认识的事件由发出它的应用决定格式。
+pub fn event_problem(event: &str, payload: &Value) -> Option<String> {
+    let schema = (EVENTS.iter().find(|e| e.name == event)?.payload?)();
+    let v = jsonschema::validator_for(&schema).expect("内置事件的格式");
+    let e = v.validate(payload).err()?;
+    Some(describe(&e, &format!("事件 {event} 的内容")))
 }
 
 pub fn check_request(name: &str, args: &Value) -> RequestResult<()> {

@@ -31,8 +31,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    app_file,
     capability::CAPABILITIES,
     command::{Command, CommandError, CommandErrorCode, CommandResult, Response},
+    contract_file::ContractFile,
     llm::{LlmConfig, LlmUse},
     manifest::Package,
     system::System,
@@ -40,6 +42,8 @@ use crate::{
 };
 use http::{Reply, Request};
 
+/// 装应用文件的接口：内容就是文件。
+const IMPORT: &str = "/api/import";
 /// 同时处理几个连接，多的直接关掉。
 const MAX_CONNECTIONS: usize = 32;
 /// 一次性口令多久没用就作废。
@@ -136,6 +140,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/appbar.js" => js(file!("appbar.js")),
         "/effects.js" => js(file!("effects.js")),
         "/icons.js" => js(file!("icons.js")),
+        "/secret.js" => js(file!("secret.js")),
         "/words.js" => js(file!("words.js")),
         "/apps.js" => js(file!("apps.js")),
         "/fix.js" => js(file!("fix.js")),
@@ -149,6 +154,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/rules.js" => js(file!("rules.js")),
         "/contents.js" => js(file!("contents.js")),
         "/trial.js" => js(file!("trial.js")),
+        "/saved.js" => js(file!("saved.js")),
         "/uninstall.js" => js(file!("uninstall.js")),
         "/resources.js" => js(file!("resources.js")),
         "/settings.js" => js(file!("settings.js")),
@@ -186,11 +192,12 @@ static CHARACTERS: LazyLock<String> = LazyLock::new(|| {
 
 fn samples() -> Vec<Package> {
     macro_rules! sample {
-        ($name:literal) => {
+        ($name:literal $(, $contract:literal)?) => {
             (
                 include_str!(concat!("../../../../apps/", $name, "/manifest.json")),
                 include_str!(concat!("../../../../apps/", $name, "/main.ts")),
                 include_str!(concat!("../../../../apps/", $name, "/examples.json")),
+                [$(include_str!(concat!("../../../../apps/", $name, "/contracts/", $contract, ".json")))?].as_slice(),
             )
         };
     }
@@ -202,14 +209,22 @@ fn samples() -> Vec<Package> {
         sample!("todo"),
         sample!("habits"),
         sample!("focus"),
+        sample!("docx-reader", "docx.text@1"),
+        sample!("xlsx-reader", "xlsx.cells@1"),
+        sample!("quick-notes"),
         sample!("notes-digest"),
     ]
     .into_iter()
-    .filter_map(|(manifest, source, examples)| {
+    .filter_map(|(manifest, source, examples, contracts)| {
+        let contracts = contracts
+            .iter()
+            .map(|c| serde_json::from_str::<ContractFile>(c).ok());
+        let contracts = contracts.map(|c| c.map(|c| (c.id.clone(), c)));
         Some(Package {
             manifest: serde_json::from_str(manifest).ok()?,
             sources: [("main".to_string(), source.to_string())].into(),
             examples: serde_json::from_str(examples).ok()?,
+            contracts: contracts.collect::<Option<_>>()?,
         })
     })
     .collect()
@@ -226,6 +241,9 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         Permissions { .. }
         | SetPermission { .. }
         | Contract { .. }
+        | Providers {}
+        | CheckProvider { .. }
+        | ChooseProvider { .. }
         | ConfirmPermissions { .. }
         | Preview { .. }
         | ConfirmPlan { .. }
@@ -241,6 +259,10 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | UninstalledApps {}
         | AppData { .. }
         | ClearAppData { .. }
+        | AppDataList { .. }
+        | AppDataValue { .. }
+        | RemoveAppData { .. }
+        | ExportApp { .. }
         | Trigger { .. }
         | AppView { .. }
         | Glance { .. }
@@ -255,6 +277,9 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Secrets {}
         | SetSecret { .. }
         | RemoveSecret { .. }
+        | SecretStore {}
+        | UnlockSecrets {}
+        | MoveSecrets { .. }
         | Models {}
         | SetModelService { .. }
         | RemoveModelService { .. }
@@ -270,6 +295,9 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | CancelTrials { .. }
         | Approvals {}
         | Answer { .. }
+        | Unanswered {}
+        | Rerun { .. }
+        | Dismiss { .. }
         | LlmConfig { .. }
         | WishNotice {}
         | AcceptWishNotice { .. }
@@ -309,6 +337,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
             )),
             _ => Ok(()),
         },
+        // 内容大，另有接口
+        ImportApp { .. } => Err(invalid("要用 /api/import")),
         // 装任意代码、开 agent 会话、冒充 agent 都不给
         Check { .. }
         | Install { .. }
@@ -316,6 +346,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | AgentRequest { .. }
         | EndAgent { .. }
         | AgentWorkdirs {}
+        | FindContracts { .. }
         | Types {} => Err(invalid("界面不提供这个命令")),
     }
 }
@@ -487,13 +518,21 @@ impl Web {
         let me = Count(self.clone());
         let _ = std::thread::Builder::new().spawn(move || {
             let me = me;
-            let (reply, head) = match http::read(&mut s) {
+            let (reply, head) = match http::read(&mut s, |r| me.0.accepts(r)) {
                 Ok(Ok(r)) => (me.0.handle(&r), r.method == "HEAD"),
                 Ok(Err(e)) => (e, false),
                 Err(_) => return,
             };
             let _ = http::write(&mut s, &reply, head);
         });
+    }
+
+    /// 内容最多收多大、收多久；只有登录后装应用文件的可以大。
+    fn accepts(&self, r: &Request) -> (usize, Duration) {
+        match r.path == IMPORT && self.logged_in(r) {
+            true => (app_file::MAX_FILE, Duration::from_secs(60)),
+            false => (http::MAX_BODY, http::READ_TIME),
+        }
     }
 
     fn handle(self: &Arc<Self>, r: &Request) -> Reply {
@@ -554,6 +593,11 @@ impl Web {
                     Err(e) => error(e),
                 }
             }
+            // 装应用文件：和装样例一样只到待启用，之后每一步都要用户确认
+            IMPORT => match app_file::read(&r.body) {
+                Ok(file) => self.run(Command::ImportApp { file }),
+                Err(e) => error(invalid(e)),
+            },
             "/api/job" => match body::<Job>(r) {
                 Ok(j) => self.job(j.job, Duration::from_millis(300)),
                 Err(e) => error(e),

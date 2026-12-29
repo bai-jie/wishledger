@@ -7,6 +7,7 @@ import { deleteContents, ERASED, recordInput, size } from "/contents.js";
 import { follow, wishNow } from "/progress.js";
 import { busy } from "/effects.js";
 import { samples } from "/samples.js";
+import { importing } from "/saved.js";
 import { changesFrom, fixOf, fixResult } from "/fix.js";
 import { permission, tag, time, total } from "/words.js";
 
@@ -123,7 +124,7 @@ async function start(root, { query, shared }) {
         h("a", { href: "#/resources" }, "换一个"), "。做好后不会自己启用：先给你看权限和计划。"),
       h("details", {}, h("summary", {}, "记录"), recordInput(null, notice.records_input,
         "许愿和解释应用时，平时只记大小和模型写的，不记发出去的全文。打开后，在一次许愿的“每次发出去的和模型写的”、一次解释的“发出去的和模型写的”里能看到。"))),
-    recent, !query.get("app") && samples(shared.samples, apps, "现成的应用"));
+    recent, !query.get("app") && samples(shared.samples, apps, "现成的应用"), !query.get("app") && importing());
   return { changed: draw, title: "许愿" };
 }
 

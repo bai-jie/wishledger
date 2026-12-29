@@ -525,8 +525,7 @@ fn spending_is_limited_per_day() {
     limit(1.0, 2);
     let error = e.trigger("notes").entry.error.unwrap();
     assert!(error.contains("2 次"), "{error}");
-    e.clock
-        .fetch_add(crate::models::DAY + 1000, Ordering::SeqCst);
+    e.days_pass(1);
     f.says("好");
     assert_eq!(says(&e.trigger("notes")), "好");
     assert_eq!(f.asked().len(), 3);

@@ -1,12 +1,25 @@
 // 打开应用时顶上的那一条：返回、名称、“⋯”。由系统画，应用画不到这里来。
 
 import { run } from "/api.js";
-import { button, h, toast, u } from "/dom.js";
+import { button, confirm, h, list as ul, toast, u } from "/dom.js";
 import { icon, tile } from "/icons.js";
 import { isPinned, pin } from "/look.js";
 import { appStatus, status, tag } from "/words.js";
 
 const at = (page, app) => `#/${page}/${encodeURIComponent(app)}`;
+
+/** 停用；别的应用正在用它时先问。返回停了没有。 */
+export async function turnOff(app) {
+  const info = (await run("apps")).find((a) => a.app === app);
+  const using = info?.relied_on_by ?? [];
+  if (using.length > 0 && !await confirm({
+    title: `停用“${info.name}”？`,
+    body: [h("p", {}, "这些应用正在用它，停用后它们的请求会失败，不会自动换成别的应用："), ul(using.map((x) => u(x)), "plain dots")],
+    ok: "停用",
+  })) return false;
+  await run("disable", { app });
+  return true;
+}
 
 /** `info`：`app`、`name`、`icon`、`color`、`enabled`。`again`：重画这一条；`disabled`：停用以后。 */
 export function appBar(info, { again, disabled }) {
@@ -26,7 +39,7 @@ export function appBar(info, { again, disabled }) {
       ["权限和设置", "rules", at("app", app)],
       ["它是怎么做的", "code", at("explain", app)],
       info.enabled && ["停用", "stop", async () => {
-        await run("disable", { app });
+        if (!await turnOff(app)) return;
         toast("停用了。在“权限和设置”里可以再启用");
         await disabled();
       }],

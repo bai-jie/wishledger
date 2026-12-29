@@ -1,0 +1,112 @@
+{
+  "id": "xlsx.cells@1",
+  "title": "读出 Excel 文件里的单元格",
+  "notes": [
+    "读出 Excel 文件（xlsx）里每张工作表的单元格。公式给存下的结果，不重新计算"
+  ],
+  "request": {
+    "type": "object",
+    "required": [
+      "file"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "file": {
+        "type": "string",
+        "title": "文件",
+        "description": "整个文件，base64，就是 fs.read_raw 返回的 data"
+      },
+      "sheet": {
+        "type": "string",
+        "title": "工作表",
+        "description": "只读叫这个名字的工作表；不写就全部读"
+      }
+    }
+  },
+  "reply": {
+    "type": "object",
+    "required": [
+      "sheets",
+      "skipped",
+      "problem"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "sheets": {
+        "type": "array",
+        "title": "全部工作表",
+        "description": "读到的工作表，按文件里的先后",
+        "items": {
+          "type": "object",
+          "required": [
+            "name",
+            "hidden",
+            "rows"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "title": "名字",
+              "description": "工作表的名字"
+            },
+            "hidden": {
+              "type": "boolean",
+              "title": "隐藏的",
+              "description": "在 Excel 里是隐藏的"
+            },
+            "rows": {
+              "type": "array",
+              "title": "行",
+              "description": "只有有内容的行",
+              "items": {
+                "type": "object",
+                "required": [
+                  "row",
+                  "cells"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "row": {
+                    "type": "integer",
+                    "title": "行号",
+                    "description": "第几行，从 1 开始"
+                  },
+                  "hidden": {
+                    "type": "boolean",
+                    "title": "隐藏的",
+                    "description": "这一行是隐藏的；没有隐藏就不写"
+                  },
+                  "cells": {
+                    "type": "array",
+                    "title": "单元格",
+                    "description": "从 A 列起，空的是 \"\"。日期如 2026-01-15，百分比如 12.5%，其他数字是不带逗号和货币符号的原数",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "skipped": {
+        "type": "array",
+        "title": "没读出来的",
+        "description": "没读出来的东西，如“1 张工作表里有图片或图表”；给用户看结果时要一起说",
+        "items": {
+          "type": "string"
+        }
+      },
+      "problem": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "title": "读不了的原因",
+        "description": "整个文件读不了的原因，如有密码；读得了时为 null"
+      }
+    }
+  }
+}

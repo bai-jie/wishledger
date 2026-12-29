@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use crate::{
     approver::{DecideRequest, Verdict},
     bounds::check_value,
-    builtin::Cx,
+    builtin::{Cx, Overlay},
     capability::{self, to_value},
     command::{AppView, CommandError, CommandErrorCode, CommandResult},
     core::{Core, LoadedApp},
@@ -102,6 +102,8 @@ impl Drop for Turn<'_> {
 struct Reader<'a> {
     core: &'a Core,
     app: &'a LoadedApp,
+    /// 启用前看的时候：应用文件带来的数据
+    brought: Option<Overlay>,
     requests: AtomicU32,
     stop: Stop<'a>,
 }
@@ -140,7 +142,7 @@ impl Reader<'_> {
             app: Some(self.app),
             request_id: 0,
             depth: 0,
-            overlay: None,
+            overlay: self.brought.as_ref(),
             approve: &approve,
             cancelled: &|| None,
             model_time: Duration::ZERO,
@@ -165,6 +167,8 @@ impl Reader<'_> {
             // 只读自己的数据和时间，没有能收紧的权限
             items: vec![],
             askers: vec![],
+            contract: None,
+            agreed: None,
         };
         // 要询问的也不行：没有记账，也不能为画界面打扰用户
         match core.approver().check(&q).map_err(RequestError::failed)? {
@@ -212,6 +216,10 @@ impl Core {
         let host = Reader {
             core: self,
             app: &loaded,
+            brought: match preview {
+                true => Some(self.brought_overlay(app)?),
+                false => None,
+            },
             requests: AtomicU32::new(0),
             stop: &|| self.closing_reason(),
         };
@@ -278,7 +286,7 @@ impl Core {
             }
         }
         for b in self.enabled_apps()? {
-            if sends_to(a, &b) {
+            if sends_to(a, &b, self.home()) {
                 out.push(format!("应用 {}", b.manifest.name));
             }
         }
@@ -357,6 +365,6 @@ impl Core {
             source: "ui/main".into(),
             target: Some(app.into()),
         };
-        self.publish_and_wait(event, parent)
+        self.publish_and_wait(event, parent, 0, |_, _| Ok(()))
     }
 }

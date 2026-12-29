@@ -296,6 +296,24 @@ async function typingWhileFetching() {
   await page.evaluate(() => window.putBack());
 }
 
+/** 时间线重画很慢时，也马上看到新的待批准。 */
+async function whileRedrawing(ask) {
+  await go("#/timeline");
+  await see("动态");
+  await page.evaluate(() => {
+    const real = window.fetch;
+    const open = new Promise((ok) => { window.letGo = ok; });
+    window.fetch = async (path, o) => {
+      if (o?.body?.includes('"timeline"')) await open;
+      return real(path, o);
+    };
+    window.putBack = () => { window.letGo(); window.fetch = real; };
+  });
+  await ask();
+  await until("菜单上的数字", () => page.$eval("#nav", (e) => /待批准\D*1/.test(e.innerText)));
+  await page.evaluate(() => window.putBack());
+}
+
 async function flow() {
   step("没有口令打不开");
   const url = await host.url();
@@ -649,7 +667,7 @@ async function flow() {
   assert.equal(await page.$$eval("#main :is(img, script, b.x, h1 + h1)", (e) => e.length), 0);
 
   step("待批准：批准、拒绝、位置不动、刚出现时点不了");
-  await host.agent("true"); // 一直不答复，最后看它过期
+  await whileRedrawing(() => host.agent("true")); // 一直不答复，最后看它过期
   const since = Date.now();
   await go("#/approvals");
   await until("第一张卡片", () => page.$(".card"));
@@ -778,6 +796,9 @@ async function flow() {
 
   step("断开：常驻进程退出，重新打开");
   await host.agents_leave();
+  await go("#/app/evil"); // 刚才拒绝了一个，再运行会再问
+  await click("运行一次");
+  await until("又在等批准", async () => JSON.parse(await cli("--json", "approvals")).data.some((p) => p.app === "evil"));
   await go("#/wish"); // 这一页有变化时要重新取数据
   await host.terminate();
   await until("断开提示", () => page.$("#offline"), 20000);
@@ -790,7 +811,20 @@ async function flow() {
   await see("喝水提醒");
   await until("没有断开提示", async () => !(await page.$("#offline")));
   expectErrors = false;
+  await see("没等到你答复");
   await shot("我的应用");
+
+  step("待批准：没等到答复的，批准后重新运行");
+  await go("#/approvals");
+  await see("那次运行也已经结束");
+  assert.ok(await page.$eval(".approve", (e) => e.disabled), "刚出现时不能点");
+  await shot("没等到答复", { only: ["", "-手机"] });
+  await until("可以点了", () => page.$eval(".approve", (e) => !e.disabled));
+  await click("批准，重新运行一次");
+  await see("重新运行了");
+  assert.equal((await host.files("Inbox")).filter((f) => f.startsWith("好/")).length, 4);
+  await go("#/approvals");
+  await see("没有等你批准的请求");
 
   step("内容保留多久、批量删除内容");
   await go("#/settings");
@@ -819,6 +853,9 @@ async function flow() {
   await go("#/timeline?app=evil");
   await see("内容已删除");
   await shot("时间线-内容已删除", { only: ["", "-手机"] });
+
+  step("写文件：选文件夹、写一句、看写了什么、撤销");
+  await writing();
 
   step("清除保存的数据、卸载、再装");
   await leaving();
@@ -919,6 +956,36 @@ async function sample(id, name, picture) {
   await page.waitForSelector(".app-ui");
 }
 
+async function writing() {
+  const before = await host.files("Downloads");
+  await install("随手记");
+  await see("记在哪个文件夹");
+  await type("input[name=folder]", "~/Downloads");
+  await click("保存，下一步");
+  await see("打开时的样子", 60000);
+  assert.ok((await text()).includes("在文本文件的末尾加内容，原有的不变"));
+  await shot("写文件的权限", { only: ["", "-手机"] });
+  await click("同意并启用");
+  await see("应用已启用");
+  await click("打开它");
+  await page.waitForSelector(".app-ui input[name=field-text]");
+  await page.type(".app-ui input[name=field-text]", "<b>牛奶</b>喝完了");
+  await page.keyboard.press("Enter");
+  await see("记下了");
+  const added = (await host.files("Downloads")).filter((f) => !before.includes(f));
+  assert.equal(added.length, 1);
+  assert.match(added[0], /^随手记-\d{4}-\d{2}\.md$/);
+  await go("#/timeline");
+  await click("你点了“记下”", ".timeline", false);
+  await see("改动内容");
+  await see("<b>牛奶</b>喝完了");
+  await shot("时间线-写文件", { only: ["", "-手机"] });
+  await click("撤销全部 2 项");
+  await click("撤销", "dialog");
+  await see("撤销了 2 项");
+  assert.deepEqual(await host.files("Downloads"), before);
+}
+
 async function leaving() {
   const open = async (button) => {
     await click(button);
@@ -939,7 +1006,21 @@ async function leaving() {
   await shot("卸载", { only: ["", "-手机", "-深色"] });
   await click("取消", "dialog");
   await see("数据和卸载");
+  await click("看看有哪些");
+  await see("名字和内容都是应用自己存的");
+  await click("看内容");
+  await until("看到内容", () => page.$(".data .content .verbatim"));
+  await shot("保存的数据", { only: ["", "-手机", "-深色"] });
+  assert.equal(await page.$eval("#main button.danger-outline", (e) => e.disabled), true, "没选不能删");
+  const saved = async () => JSON.parse(await cli("--json", "data", "list", "expense")).data.all;
+  const before = await saved();
+  await go("#/app/expense");
+  await see("数据和卸载");
   await open("卸载…");
+  const file = exported();
+  await click("导出应用", "dialog");
+  const text1 = await file;
+  await until("说明导出了什么", () => page.$eval("dialog[open]", (e) => e.innerText.includes("里面可能有隐私")));
   await click("卸载", "dialog");
   await until("回到列表", () => page.url().endsWith("#/apps"));
   await go("#/wish");
@@ -954,6 +1035,9 @@ async function leaving() {
   await see("应用已卸载");
   assert.equal(await page.$eval("select[name=app]", (e) => e.selectedOptions[0].textContent), "记账（expense），已卸载");
   await shot("时间线-应用已卸载", { only: ["", "-手机"] });
+  await bringBack(text1, before);
+  assert.deepEqual(await saved(), before);
+  await cli("uninstall", "expense", "--yes");
   await sample("expense", "记账");
   await see("这个月还没有记账");
 
@@ -975,6 +1059,40 @@ async function leaving() {
 }
 
 const yuan = (n) => Number(n).toLocaleString("en-US", { minimumFractionDigits: 2 });
+/** 接下来导出的文件的内容。 */
+const exported = () => page.evaluate(() => new Promise((r) => {
+  const make = URL.createObjectURL;
+  URL.createObjectURL = (b) => { URL.createObjectURL = make; b.text().then(r); return make.call(URL, b); };
+}));
+
+/** 装回导出的“记账”，数据还在。 */
+async function bringBack(file, before) {
+  assert.equal(JSON.parse(file).manifest.id, "expense");
+  assert.equal(Object.keys(JSON.parse(file).data).length, before.items);
+  const choose = async (t) => {
+    await go("#/wish");
+    await click("装回导出的应用");
+    await page.evaluate((t) => {
+      const d = new DataTransfer();
+      d.items.add(new File([t], "expense.json", { type: "application/json" }));
+      document.querySelector("input[name=app-file]").files = d.files;
+    }, t);
+    await click("安装", ".importing");
+  };
+  await choose("{}");
+  await see("不是 wishledger 导出的应用文件");
+  await shot("装回-文件不对", { only: ["", "-手机"] });
+  await go("#/settings");
+  await choose(file);
+  await see("装的是应用文件", 60000);
+  await see(`带来了 ${before.items} 条数据`);
+  await shot("装回-启用之前", { only: ["", "-手机", "-深色"] });
+  await click("同意并启用");
+  await see("应用已启用");
+  await go("#/timeline?app=expense");
+  await see(`放回了应用文件里的 ${before.items} 条数据`);
+}
+
 const lines = () => page.$$eval(".app-ui .ui-list li", (all) => all.map((e) => e.innerText));
 
 async function appUi() {
@@ -1444,6 +1562,8 @@ async function resources() {
   // 换花费单位：填过的单价去掉，以前花的分开算
   await go("#/resources");
   await see("（含估算）");
+  // 测试的数据目录不是默认的那个，不碰系统的钥匙串，并写明原因
+  await see("没有用系统的钥匙串：数据目录不是默认的那个");
   await page.click(`a[aria-label^="修改127.0.0.1"]`);
   await page.waitForSelector("input[name=unit]");
   // 写法不同的美元不算换单位

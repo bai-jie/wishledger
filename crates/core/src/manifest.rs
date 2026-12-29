@@ -12,7 +12,8 @@ use serde_json::Value;
 use crate::{
     bounds::check_value,
     builtin::fs::moved_to,
-    capability::{self, ScopeKind},
+    capability::{self, FS_ADDED, ScopeKind},
+    contract_file::{self, Catalog, ContractFile, NAME_RULE, is_versioned},
     secrets::{self, SendAs},
     text::is_deceptive,
     types::Reply,
@@ -23,7 +24,7 @@ use crate::{
 };
 
 /// 给人看的文字：限长，不含会伪造显示的字符。
-fn check_label(what: &str, s: &str, max: usize) -> Result<(), String> {
+pub(crate) fn check_label(what: &str, s: &str, max: usize) -> Result<(), String> {
     if s.chars().count() > max {
         return Err(format!("{what}不能超过 {max} 个字"));
     }
@@ -62,7 +63,7 @@ pub struct Manifest {
     /// 用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub llm_uses: BTreeMap<String, LlmUseSpec>,
-    /// 实现的能力
+    /// 实现的能力，如 `docx.text@1`；包里要有它的约定
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub provides: BTreeMap<String, Provided>,
 }
@@ -113,7 +114,12 @@ pub enum SettingKind {
     Folder,
     /// 密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身
     Secret,
+    /// 开关：开着是 "on"，关着是空的
+    Switch,
 }
+
+/// 开关开着时的值。
+pub const ON: &str = "on";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -127,7 +133,27 @@ pub struct Trigger {
     pub every: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub if_missed: Option<IfMissed>,
+    /// 只用于 fs.added：看哪个文件夹（不含子文件夹），如 {"setting": "folder"}；要和 fs.list 权限里的一项相同
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<ScopeItem>,
+    /// 只用于 fs.added：一个 "type": "switch" 的设置，开着才因新文件运行；不写就是一直开着
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_if: Option<String>,
     pub actor: String,
+}
+
+impl Trigger {
+    /// 因新文件运行的：现在看哪个文件夹（设置里写的样子）。用户关着、还没填的返回 None。
+    pub fn watches(&self, settings: &BTreeMap<String, String>) -> Option<String> {
+        let get = |k: &String| settings.get(k).filter(|v| !v.is_empty());
+        if self.event != FS_ADDED || self.only_if.as_ref().is_some_and(|k| get(k).is_none()) {
+            return None;
+        }
+        match self.folder.as_ref()? {
+            ScopeItem::Literal(f) => Some(f.clone()),
+            ScopeItem::Setting { setting } => get(setting).cloned(),
+        }
+    }
 }
 
 /// 错过定时事件后怎么办。
@@ -210,16 +236,12 @@ pub struct ItemNow {
     pub shown: Option<String>,
 }
 
-/// 应用实现的一种能力。
+/// 应用实现的一种能力。格式和说明在应用包的约定里。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Provided {
+    /// 由哪个 actor 处理
     pub actor: String,
-    pub description: String,
-    /// 请求参数的 JSON Schema
-    pub request: Value,
-    /// 回复的 JSON Schema
-    pub reply: Value,
 }
 
 /// 例子有两种写法。处理事件或请求的：给定输入、时间、保存着的数据和各请求的回复，actor 应该发出哪些请求。
@@ -292,10 +314,14 @@ pub struct Package {
     pub sources: BTreeMap<String, String>,
     #[serde(default)]
     pub examples: Vec<Example>,
+    /// 清单里写的、不是内置能力的那些的约定：名字 → 全文
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub contracts: BTreeMap<String, ContractFile>,
 }
 
 impl Package {
-    /// 读一个目录：manifest.json、<actor>.ts、examples.json（可选）。
+    /// 读一个目录：manifest.json、<actor>.ts、examples.json（可选）、contracts/（用到时）。
+    /// 目录里没有的约定只补 wishledger 定的，否则同一份源码在两台机器上会变成两个应用。
     pub fn read_dir(dir: &Path) -> Result<Self, String> {
         let read = |name: &str| {
             std::fs::read_to_string(dir.join(name))
@@ -316,11 +342,21 @@ impl Package {
         } else {
             vec![]
         };
-        Ok(Self {
+        let mut p = Self {
+            contracts: contract_file::read_dir(dir)?,
             manifest,
             sources,
             examples,
-        })
+        };
+        p.fill(Catalog::bundled());
+        if let Some(name) = p.manifest.needs().find(|n| !p.contracts.contains_key(*n)) {
+            let dir = dir.display();
+            return Err(format!(
+                "缺少 {name} 的约定。运行 wishledger contracts add {dir} {name} 找一份放进来，或自己写在 {dir}/{}/{name}.json",
+                contract_file::DIR
+            ));
+        }
+        Ok(p)
     }
 }
 
@@ -331,9 +367,37 @@ const MAX_EXAMPLES: usize = 100;
 const MAX_STEPS: usize = 50;
 
 impl Package {
-    /// 清单、例子和总大小；不看代码。
+    /// 包里没有、`from` 里有的约定，补进来。
+    pub fn fill(&mut self, from: &Catalog) {
+        for name in self.manifest.needs() {
+            if !self.contracts.contains_key(name)
+                && let Some(a) = from.get(name)
+            {
+                self.contracts.insert(name.clone(), a.file.clone());
+            }
+        }
+    }
+
+    /// 清单里的名字都有约定，约定都用得到、都合格。
+    fn check_contracts(&self) -> Result<(), String> {
+        for name in self.manifest.needs() {
+            if !self.contracts.contains_key(name) {
+                return Err(format!("应用包里缺少 {name} 的约定"));
+            }
+        }
+        for (name, c) in &self.contracts {
+            if !self.manifest.needs().any(|n| n == name) {
+                return Err(format!("应用包里有清单没有用到的约定 {name:?}"));
+            }
+            c.check(name)?;
+        }
+        Ok(())
+    }
+
+    /// 清单、约定、例子和总大小；不看代码。
     pub fn validate(&self) -> Result<(), String> {
         self.manifest.validate()?;
+        self.check_contracts()?;
         if self.examples.len() > MAX_EXAMPLES {
             return Err(format!("例子超过 {MAX_EXAMPLES} 个"));
         }
@@ -419,7 +483,7 @@ pub(crate) fn is_name(s: &str) -> bool {
 }
 
 /// "a.b" 形式：至少两段，每段是合格的名字（允许下划线）。
-fn is_dotted(s: &str) -> bool {
+pub(crate) fn is_dotted(s: &str) -> bool {
     s.contains('.') && s.len() <= 128 && s.split('.').all(|p| is_name(&p.replace('_', "-")))
 }
 
@@ -469,6 +533,23 @@ impl Manifest {
     /// 看过权限和打开时的样子后一步启用，不用分别确认权限、预演、确认计划。
     pub fn one_step(&self) -> bool {
         self.ui.is_some() && self.triggers.is_empty() && self.provides.is_empty()
+    }
+
+    /// 只算数据的应用：别的应用交给它的内容，它送不出去，也留不下。由清单判断，不能自称。
+    pub fn is_pure(&self) -> bool {
+        !self.provides.is_empty()
+            && self.permissions.is_empty()
+            && self.triggers.is_empty()
+            && self.ui.is_none()
+            && self.settings.is_empty()
+            && self.llm_uses.is_empty()
+    }
+
+    /// 要有约定的名字：实现的，和要请求的不是内置的能力。
+    pub fn needs(&self) -> impl Iterator<Item = &String> {
+        let asked = self.permissions.keys().filter(|k| is_versioned(k));
+        let both = asked.filter(|k| !self.provides.contains_key(*k));
+        self.provides.keys().chain(both)
     }
 
     pub fn actors(&self) -> Vec<String> {
@@ -549,6 +630,11 @@ impl Manifest {
             check_label("llm_uses 的 title", &u.title, 40)?;
         }
         for t in &self.triggers {
+            if t.event == FS_ADDED {
+                self.check_watch(t)?;
+            } else if t.folder.is_some() || t.only_if.is_some() {
+                return Err(format!("{} 事件不能写 folder 和 only_if", t.event));
+            }
             if t.event == "timer" {
                 match (&t.daily, &t.every) {
                     (Some(d), None) if parse_daily(d).is_some() => {}
@@ -566,9 +652,6 @@ impl Manifest {
                 if t.event != "manual" && !is_dotted(&t.event) {
                     return Err(format!("不认识的事件类型 {:?}", t.event));
                 }
-                if t.event == "fs.added" {
-                    return Err("事件 fs.added 还没有实现".into());
-                }
                 if t.event == "ui.action" {
                     return Err("不能订阅 ui.action；清单里写 ui，由 act 处理".into());
                 }
@@ -582,19 +665,9 @@ impl Manifest {
                 return Err(format!("同一个事件只能写一个 trigger：{}", t.event));
             }
         }
-        for (cap, p) in &self.provides {
-            let ns = cap.split('.').next().unwrap_or("");
-            if !is_dotted(cap) || capability::RESERVED.contains(&ns) {
-                return Err(format!(
-                    "实现的能力 {cap:?} 不合格：要写成“名字.操作”，且不能用内置应用的名字"
-                ));
-            }
-            check_label("能力的说明", &p.description, 200)?;
-            for s in [&p.request, &p.reply] {
-                check_value(s).map_err(|e| format!("{cap} 的请求或回复格式：{e}"))?;
-                if !(s.is_object() || s.is_boolean()) || jsonschema::validator_for(s).is_err() {
-                    return Err(format!("{cap} 的请求或回复格式不是有效的 JSON Schema"));
-                }
+        for cap in self.provides.keys() {
+            if !is_versioned(cap) {
+                return Err(format!("实现的能力 {cap:?} 不合格：{NAME_RULE}"));
             }
         }
         for (key, spec) in &self.permissions {
@@ -604,7 +677,7 @@ impl Manifest {
             if key == capability::LLM {
                 return Err("不用写权限 llm.ask：写了 llm_uses 就行".into());
             }
-            if key == capability::FILE_CONTENT {
+            if capability::chosen().any(|c| c == key) {
                 self.check_chosen(key, spec)?;
             }
             match capability::permission_scope(key) {
@@ -629,9 +702,14 @@ impl Manifest {
                     _ => return Err(format!("权限 {key} 要写明范围列表")),
                 },
                 None => {
-                    let ns = key.split('.').next().unwrap_or("");
-                    if capability::RESERVED.contains(&ns) || !is_dotted(key) {
-                        return Err(format!("不认识的权限 {key:?}"));
+                    if !is_versioned(key) {
+                        let ns = key.split('.').next().unwrap_or("");
+                        let other = !capability::RESERVED.contains(&ns);
+                        let hint = match other {
+                            true => format!("；别的应用的能力{NAME_RULE}"),
+                            false => String::new(),
+                        };
+                        return Err(format!("不认识的权限 {key:?}{hint}"));
                     }
                     if !matches!(spec, PermissionSpec::Switch(_)) {
                         return Err(format!("权限 {key} 只能写 true 或 false"));
@@ -642,6 +720,25 @@ impl Manifest {
         // 用默认设置试算一次，尽早发现写错的范围
         self.effective_permissions(&self.default_settings(), true)?;
         Ok(())
+    }
+
+    /// 知道有哪些新文件，和列出这个文件夹看到的一样，所以要有 `fs.list` 的同一项权限。
+    fn check_watch(&self, t: &Trigger) -> Result<(), String> {
+        let folder = (t.folder.as_ref())
+            .ok_or("fs.added 要写 folder：看哪个文件夹，如 {\"setting\": \"folder\"}")?;
+        let may = self.permissions.get("fs.list");
+        if !matches!(may, Some(PermissionSpec::Scope(items)) if items.contains(folder)) {
+            return Err("fs.added 的 folder 要和 fs.list 权限里的一项相同".into());
+        }
+        let switch = |k: &String| {
+            (self.settings.get(k)).is_some_and(|s| s.kind == SettingKind::Switch && !s.required)
+        };
+        match &t.only_if {
+            Some(k) if !switch(k) => Err(format!(
+                "only_if 写的 {k} 要是一个 \"type\": \"switch\" 的设置，而且不是 required"
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// 范围只能由用户选：引用必填、没有默认值的文件夹设置。
@@ -655,24 +752,33 @@ impl Manifest {
         match spec {
             PermissionSpec::Scope(items) if !items.is_empty() && items.iter().all(chosen) => Ok(()),
             _ => Err(format!(
-                "读哪个文件夹只能由用户选：权限 {key} 要写成 [{{\"setting\": \"设置名\"}}]，\
-                 那个设置写 \"type\": \"folder\"、\"required\": true，不写 default"
+                "{}哪个文件夹只能由用户选：权限 {key} 要写成 [{{\"setting\": \"设置名\"}}]，\
+                 那个设置写 \"type\": \"folder\"、\"required\": true，不写 default",
+                if capability::file_content(key).is_some() {
+                    "读"
+                } else {
+                    "写进"
+                }
             )),
         }
     }
 
-    /// 决定应用读哪些文件夹的设置。
+    /// 决定应用读、写哪些文件夹的设置。
     pub fn chosen_folders(&self) -> Vec<&str> {
-        match self.permissions.get(capability::FILE_CONTENT) {
-            Some(PermissionSpec::Scope(items)) => items
-                .iter()
-                .filter_map(|i| match i {
-                    ScopeItem::Setting { setting } => Some(setting.as_str()),
-                    ScopeItem::Literal(_) => None,
-                })
-                .collect(),
-            _ => vec![],
-        }
+        let mut out: Vec<_> = capability::chosen()
+            .filter_map(|c| match self.permissions.get(c) {
+                Some(PermissionSpec::Scope(items)) => Some(items),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|i| match i {
+                ScopeItem::Setting { setting } => Some(setting.as_str()),
+                ScopeItem::Literal(_) => None,
+            })
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// 选定的文件夹里，后来换成了指向别处的符号链接的：（文件夹，现在通到哪里）。
@@ -699,8 +805,8 @@ impl Manifest {
             .collect()
     }
 
-    /// 沿用旧版本的设置里仍有效的值，其余用默认值。读哪个文件夹只沿用用户选过的：
-    /// 旧版本没有用它申请读文件的话，那个值可能是默认值，也没说过会用来读。
+    /// 沿用旧版本的设置里仍有效的值，其余用默认值。读、写哪个文件夹只沿用用户
+    /// 选过的：旧版本没有用它申请读写文件的话，那个值可能是默认值，也没说过会用来读写。
     pub fn carry_settings(
         &self,
         old: Option<(&Manifest, &BTreeMap<String, String>)>,
@@ -893,6 +999,8 @@ pub fn check_setting(key: &str, spec: &SettingSpec, value: &str) -> Result<(), S
     }
     match spec.kind {
         SettingKind::Text => Ok(()),
+        SettingKind::Switch if value == ON => Ok(()),
+        SettingKind::Switch => Err(format!("设置 {key} 是开关，要写 {ON}，或留空表示关着")),
         SettingKind::Secret => secrets::check_id(value).map_err(|e| format!("设置 {key}：{e}")),
         SettingKind::Folder if valid_folder(value) => Ok(()),
         SettingKind::Folder => Err(format!(

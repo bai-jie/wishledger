@@ -14,8 +14,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    builtin::fs::{chosen_place, moved_to, readable, resolve_scope},
+    builtin::fs::{chosen_place, moved_to, resolve_scope},
     capability::{self, ScopeKind},
+    contract_file::{Agreed, is_versioned},
+    contract_value::{self, Shown},
     failure::ASKER,
     ledger::{DbResult, Store},
     manifest::{
@@ -150,12 +152,16 @@ impl RuleSpec {
             let known = |n: &str| capability::find(n).is_some();
             let ns = c.split('.').next().unwrap_or("");
             let builtin = capability::RESERVED.contains(&ns);
-            let wildcard = c
-                .strip_suffix(".*")
-                .is_some_and(|p| !p.is_empty() && !p.contains('*'));
+            let wildcard = (c.strip_suffix(".*").or(c.strip_suffix("@*")))
+                .is_some_and(|p| !p.is_empty() && !p.contains(['*', '@']));
             if c.is_empty() || (builtin && !known(c) && !wildcard) || (c.contains('*') && !wildcard)
             {
                 return Err(format!("不认识的能力 {c:?}"));
+            }
+            if !builtin && !wildcard && !is_versioned(c) {
+                return Err(format!(
+                    "{c:?} 管不到任何请求：别的应用的能力要写上号，如 {c}@1，或用 {c}@* 管全部"
+                ));
             }
             // 否则规则看起来有，其实管不到任何请求
             if builtin && !capability::CAPABILITIES.iter().any(|k| covers(c, k.name)) {
@@ -197,6 +203,51 @@ pub struct DecideRequest {
     /// 由哪些应用一层层请求出来的，和它们请求的能力。那边收紧了，这里也不能做
     #[serde(default)]
     pub askers: Vec<AskedBy>,
+    /// 请求别的应用实现的能力时，约定说的，和交给谁
+    #[serde(skip)]
+    pub contract: Option<RequestedContract>,
+    /// 约定的全文，用来说明每一项参数
+    #[serde(skip)]
+    pub agreed: Option<std::sync::Arc<Agreed>>,
+}
+
+impl DecideRequest {
+    /// 照约定列出交出的内容；内置能力没有。
+    pub(crate) fn shown(&self) -> Option<Shown> {
+        let c = self.agreed.as_ref()?;
+        Some(contract_value::shown(c, &self.args))
+    }
+}
+
+/// 请求的是别的应用实现的能力时，按请求那时的约定：它是什么、谁定的、交给了谁。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RequestedContract {
+    /// 内容删除后没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// 是 wishledger 定的；否则是应用自己定的，`title` 是它自己说的
+    pub ours: bool,
+    pub sha256: String,
+    /// 交给了哪个应用；那时没有应用实现它就没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handled_by: Option<String>,
+    /// 那个应用的 ID：名称由应用自己写，可能一样
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_app: Option<String>,
+    /// 它的版本；账本里没有记，看历史时没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_version: Option<u32>,
+}
+
+impl RequestedContract {
+    /// 应用自己定的要说明是它自己说的。
+    pub fn title(&self) -> String {
+        let title = self.title.as_deref().unwrap_or("（内容已删除）");
+        match self.ours {
+            true => title.into(),
+            false => format!("它自己说是：{title}"),
+        }
+    }
 }
 
 /// 一个应用请求了别的应用的一种能力。
@@ -443,7 +494,7 @@ impl Approver<'_> {
         if *scope == Scope::On && matches!(kind, ScopeKind::Switch | ScopeKind::OwnData) {
             return allow(format!("清单的 {key} 权限"));
         }
-        let chosen = self.chosen(q);
+        let chosen = &self.chosen(q)[..];
         let moved = |p: &str| match scope {
             Scope::Folders(f) => (f.iter().filter(|f| chosen.contains(f))).find_map(|f| {
                 let now = moved_to(f, self.home).filter(|now| Path::new(p).starts_with(now))?;
@@ -463,8 +514,15 @@ impl Approver<'_> {
     }
 
     /// 选定的文件夹：只认选的时候的实际位置。
-    fn chosen<'q>(&self, q: &'q DecideRequest) -> &'q [String] {
-        readable(&q.permissions)
+    fn chosen(&self, q: &DecideRequest) -> Vec<String> {
+        capability::chosen()
+            .filter_map(|c| match q.permissions.get(c) {
+                Some(Scope::Folders(f)) => Some(f),
+                _ => None,
+            })
+            .flatten()
+            .cloned()
+            .collect()
     }
 
     /// 请求碰到了清单里的这一条权限。有一处碰到就算，如移动的一头。
@@ -473,6 +531,12 @@ impl Approver<'_> {
         if !secret && i.of.permission != capability::permission_of(&q.capability) {
             return false;
         }
+        self.reaches(i, q)
+    }
+
+    /// 只看资源在不在这一条的范围里。
+    fn reaches(&self, i: &ItemNow, q: &DecideRequest) -> bool {
+        let chosen = &self.chosen(q);
         match (&i.scope, &i.of.item) {
             (None, _) => false,
             // 问模型的一个用途
@@ -480,7 +544,7 @@ impl Approver<'_> {
             (Some(Scope::On), _) => true,
             // 选定的文件夹换了位置时，原来的和现在的都算
             (Some(s), _) => (q.preview.resources.iter())
-                .any(|r| self.in_scope(s, self.chosen(q), r) || self.in_scope(s, &[], r)),
+                .any(|r| self.in_scope(s, chosen, r) || self.in_scope(s, &[], r)),
         }
     }
 
@@ -498,7 +562,10 @@ impl Approver<'_> {
             return None;
         }
         let i = q.items.iter().find(|i| i.of == *of)?;
-        self.touches(i, q).then_some(Some(i))
+        // 收紧了读内容，换一种读法也算（D240）
+        let other_way =
+            of.permission == capability::FILE_CONTENT && q.capability == capability::RAW_CONTENT;
+        (self.touches(i, q) || other_way && self.reaches(i, q)).then_some(Some(i))
     }
 
     /// 请求出这次运行的应用，现在是不是已经不能请求那种能力了。
@@ -733,8 +800,15 @@ impl Approver<'_> {
     }
 }
 
-const READS: &[&str] = &["fs.read", "fs.list"];
-const WRITES: &[&str] = &["fs.write", "fs.edit", "fs.move"];
+const READS: &[&str] = &[capability::FILE_CONTENT, capability::RAW_CONTENT, "fs.list"];
+const WRITES: &[&str] = &[
+    "fs.write",
+    "fs.edit",
+    "fs.move",
+    "fs.create",
+    "fs.append",
+    "fs.replace",
+];
 
 struct Reach {
     /// 管读；否则只管写
@@ -774,7 +848,14 @@ impl Denials {
 }
 
 fn capability_matches(r: &RuleSpec, name: &str) -> bool {
-    r.capability.as_deref().is_none_or(|c| covers(c, name))
+    r.capability.as_deref().is_none_or(|c| rule_covers(c, name))
+}
+
+/// 规则里写的能力管不管 `name`。
+pub(crate) fn rule_covers(c: &str, name: &str) -> bool {
+    covers(c, name)
+        // 不许读内容的地方，换一种读法也不许
+        || name == capability::RAW_CONTENT && covers(c, capability::FILE_CONTENT)
 }
 
 /// 规则里写的能力（可以是 "fs.*"）包不包括 `name`。

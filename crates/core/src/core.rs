@@ -18,13 +18,17 @@ use serde_json::{Value, json};
 use crate::{
     agent::Sessions,
     asking::Approvals,
-    builtin::{self, BuiltinActor, net::NetPolicy},
+    builtin::{self, BuiltinActor, fs::FsActor, net::NetPolicy},
+    capability,
+    contract_file::{Agreed, Catalog, Contracts},
     helper::Helper,
+    keyring::{self, Keyring, Keys, NoKeyring},
     ledger::{DbResult, NewRecord, RecordType, Store, append},
     locks::ActorLocks,
-    manifest::{Config, Manifest, Package, Permissions, Provided},
+    manifest::{Config, Manifest, Package, Permissions},
     news::SYSTEM,
     os_sandbox,
+    providers::Selections,
     types::RequestResult,
 };
 
@@ -80,6 +84,8 @@ pub struct Limits {
     pub model_queue_time: Duration,
     /// 一次运行里等模型一共最多多久；不算在 `run_time` 里
     pub model_run_time: Duration,
+    /// 请求别的应用时，一次运行里一共最多等它们多久，见 `Run::app_ms`；不算在 `run_time` 里
+    pub app_run_time: Duration,
     /// 许愿：用户说一次话，最多让模型写几次（第一次加改错）
     pub wish_calls: u32,
     /// 等模型写一次最多多久
@@ -130,6 +136,7 @@ impl Default for Limits {
             model_quiet_time: Duration::from_secs(90),
             model_queue_time: Duration::from_secs(30),
             model_run_time: Duration::from_secs(600),
+            app_run_time: Duration::from_secs(600),
             wish_calls: 4,
             wish_call_time: Duration::from_secs(600),
             wish_cost_usd: 1.0,
@@ -184,11 +191,23 @@ pub struct SystemOptions {
     pub net: NetPolicy,
     /// 有人能答复待批准的请求：常驻进程，或在终端里
     pub can_answer: bool,
+    /// 由外壳判断：现在问，用户能不能看到。不能就不等，存下来以后再答复。默认能
+    pub reachable: Arc<dyn Fn() -> bool + Send + Sync>,
     /// 沙箱的帮手程序：main 开头认得 `sandbox::HELPER` 和 `os_sandbox::HELPER` 的可执行文件，
     /// 一般就是自己（`Helper::current`）。没有它就不能运行应用、检查例子和执行命令
     pub helper: Option<Helper>,
     /// 检查应用时做类型检查（约 3 秒）。只有测试会关掉
     pub check_types: bool,
+    /// wishledger 定的约定
+    pub contracts: Arc<Catalog>,
+    /// 用户的配置在哪里：里面写着登录后自动启动什么，不能让 agent 换掉
+    pub config_dir: Option<PathBuf>,
+    /// 主密钥存在哪个钥匙串里。默认没有；程序自己的 main 用 `keyring::system()`
+    pub keyring: Arc<dyn Keyring>,
+    /// 第一次存密钥时就试着用钥匙串。用户随时可以换
+    pub keyring_first: bool,
+    /// 等钥匙串多久
+    pub keyring_wait: Duration,
 }
 
 impl SystemOptions {
@@ -201,25 +220,67 @@ impl SystemOptions {
             limits: Limits::default(),
             net: NetPolicy::default(),
             can_answer: false,
+            reachable: Arc::new(|| true),
             helper: None,
             check_types: true,
+            contracts: Catalog::bundled().clone(),
+            config_dir: crate::autostart::config_dir().ok(),
+            keyring: Arc::new(NoKeyring),
+            keyring_first: false,
+            keyring_wait: keyring::WAIT,
         }
     }
 }
 
 /// 一次运行所用的应用版本。升级不影响正在进行的运行。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LoadedApp {
     pub manifest: Manifest,
     pub config: Config,
     pub permissions: Permissions,
     /// 去掉类型后的代码
     pub code: String,
+    /// 清单里写的、不是内置能力的那些的约定
+    pub contracts: Contracts,
+    /// 每份约定选用了谁来做：算谁能把内容交给谁时用
+    pub(crate) selected: Arc<Selections>,
 }
 
 impl LoadedApp {
     pub fn id(&self) -> &str {
         &self.manifest.id
+    }
+    /// 实现的是不是这份约定，不看名字。
+    pub fn implements(&self, sha256: &str) -> Option<&Arc<Agreed>> {
+        (self.manifest.provides.keys())
+            .filter_map(|k| self.contracts.get(k))
+            .find(|a| a.sha256 == sha256)
+    }
+    /// 它有什么权限，一句话。
+    pub fn powers(&self) -> String {
+        let mut all: Vec<_> = (self.permissions.keys())
+            .map(|k| self.permission_title(k))
+            .collect();
+        all.dedup();
+        match all.is_empty() {
+            true if self.manifest.is_pure() => {
+                "没有任何权限：拿不到你的文件，不能联网，也留不下内容".into()
+            }
+            true => "没有任何权限".into(),
+            false => format!("它的权限有 {}", all.join("、")),
+        }
+    }
+    /// 实现的能力的约定。
+    pub fn provided(&self) -> Vec<Arc<Agreed>> {
+        let all = self.manifest.provides.keys();
+        all.filter_map(|k| self.contracts.get(k)).cloned().collect()
+    }
+    /// 一项权限给用户看的短名字。
+    pub fn permission_title(&self, key: &str) -> String {
+        match self.contracts.get(key) {
+            Some(c) => c.title(),
+            None => capability::permission_title(key).into(),
+        }
     }
     /// 第一版一个应用只有一个 actor。
     pub fn actor_id(&self) -> String {
@@ -256,6 +317,7 @@ pub struct Core {
     pub store: Store,
     pub builtins: Vec<Box<dyn BuiltinActor>>,
     pub locks: ActorLocks,
+    pub(crate) clock: Mutex<crate::clock::Watch>,
     pub(crate) approvals: Approvals,
     pub(crate) answering: AtomicBool,
     pub(crate) listeners: crate::news::Listeners,
@@ -270,8 +332,12 @@ pub struct Core {
     pub(crate) trials: Mutex<Vec<crate::trial::Running>>,
     /// 换用试过的一套，一次一个
     pub(crate) adopting: Mutex<()>,
-    /// 改 secrets.json 时一次一个
+    /// 改密钥时一次一个。可能要等钥匙串很久，只看的不等它
     pub(crate) secrets: Mutex<()>,
+    /// 读写 secrets.json 的那一下
+    pub(crate) secrets_file: Mutex<()>,
+    /// 从钥匙串取到的主密钥
+    pub(crate) keys: Keys,
     /// 各模型服务的模型列表，和取来的时间
     pub(crate) model_lists: Mutex<HashMap<String, (i64, RequestResult<ModelList>)>>,
     next_chain: AtomicU64,
@@ -284,6 +350,8 @@ pub struct Core {
     pub(crate) queues: Mutex<HashMap<String, VecDeque<crate::runs::Delivery>>>,
     /// 正在画界面的应用：一个应用同时只画一次
     pub(crate) drawing: crate::ui::Drawing,
+    pub(crate) files: FsActor,
+    pub(crate) watching: crate::watching::Watching,
     /// 每个应用被停用、暂停过几次：开始时记下，之后变了就说明中途被停过
     stops: Mutex<HashMap<String, u64>>,
     /// 正在卸载的应用：不算启用，也不能对它做别的
@@ -375,7 +443,8 @@ pub fn package_hash(tx: &Transaction, app: &str, version: u32) -> DbResult<Optio
 impl Core {
     pub fn new(options: SystemOptions, data_dir_id: (u64, u64)) -> DbResult<Arc<Self>> {
         let store = Store::open(&options.data_dir.join("ledger.db"))?;
-        let builtins = builtin::all(&options, data_dir_id);
+        let files = FsActor::new(&options, data_dir_id);
+        let builtins = builtin::all(&options, files.clone());
         Ok(Arc::new_cyclic(|me| Self {
             store,
             builtins,
@@ -390,15 +459,20 @@ impl Core {
             trials: Mutex::default(),
             adopting: Mutex::default(),
             secrets: Mutex::new(()),
+            secrets_file: Mutex::new(()),
+            keys: Keys::new(options.keyring.clone(), options.keyring_wait),
             model_lists: Mutex::default(),
             options,
             locks: ActorLocks::default(),
+            clock: Mutex::default(),
             next_chain: AtomicU64::new(1),
             busy: Mutex::new(0),
             idle: Condvar::new(),
             closing: AtomicBool::new(false),
             queues: Mutex::default(),
             drawing: Default::default(),
+            files,
+            watching: Default::default(),
             stops: Mutex::default(),
             leaving: Mutex::default(),
             installing: Mutex::default(),
@@ -468,7 +542,7 @@ impl Core {
     }
 
     /// 能运行：启用中，没有暂停，也不是正在卸载。
-    fn runs(&self, a: &AppRow) -> bool {
+    pub(crate) fn runs(&self, a: &AppRow) -> bool {
         a.enabled && a.paused.is_none() && !self.is_leaving(&a.app)
     }
 
@@ -549,6 +623,8 @@ impl Core {
             .effective_permissions(&config.settings, lenient)?;
         Ok(Arc::new(LoadedApp {
             permissions,
+            contracts: self.options.contracts.all(&package.contracts),
+            selected: Arc::new(self.selections().map_err(|e| e.to_string())?),
             manifest: package.manifest,
             config: config.clone(),
             code,
@@ -577,14 +653,6 @@ impl Core {
             .collect())
     }
 
-    /// 哪个启用中的应用实现了这种能力。
-    pub fn provider(&self, capability: &str) -> DbResult<Option<(Arc<LoadedApp>, Provided)>> {
-        Ok(self.enabled_apps()?.into_iter().find_map(|a| {
-            let p = a.manifest.provides.get(capability)?.clone();
-            Some((a, p))
-        }))
-    }
-
     /// 被停用、暂停过几次。
     pub fn stops(&self, app: &str) -> u64 {
         self.stops.lock().unwrap().get(app).copied().unwrap_or(0)
@@ -598,7 +666,8 @@ impl Core {
     /// 最近 24 小时往账本里写得太多的原因。
     pub fn wrote_too_much(&self, app: &str) -> DbResult<Option<String>> {
         let limit = self.limits().app_bytes;
-        let n = self.store.app_bytes(app, self.now() - 86_400_000)?;
+        let since = self.steady_now()? - 86_400_000;
+        let n = self.store.app_bytes(app, since)?;
         Ok((n > limit).then(|| format!("24 小时内写进账本的内容超过 {} MB", limit >> 20)))
     }
 
@@ -638,6 +707,7 @@ impl Core {
     pub fn close(&self) {
         let _n = self.busy.lock().unwrap();
         self.closing.store(true, Ordering::Relaxed);
+        self.keys.close();
     }
 
     pub fn is_closing(&self) -> bool {
@@ -646,7 +716,7 @@ impl Core {
 
     /// 正在退出时，说明没有做完的原因。
     pub(crate) fn closing_reason(&self) -> Option<String> {
-        self.is_closing().then(|| "系统正在退出".into())
+        self.is_closing().then(|| crate::failure::CLOSING.into())
     }
 
     /// 开始处理一个用户命令，持有期间计入 `wait_idle`。正在退出时返回 None。

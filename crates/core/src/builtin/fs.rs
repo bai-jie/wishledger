@@ -17,14 +17,14 @@ use rustix::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{BuiltinActor, Cx, Reconciled};
+use super::{BuiltinActor, Cx, Reconciled, save::check_move};
 use crate::{
     agent::is_system_dir,
     capability::{
-        EntryType, FILE_CONTENT, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, parse,
-        to_value,
+        EntryType, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, SAVES, file_content,
+        parse, to_value,
     },
-    core::LoadedApp,
+    core::{LoadedApp, SystemOptions},
     manifest::{Permissions, Scope, expand_home},
     text::{is_invisible, same_name},
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
@@ -39,10 +39,19 @@ pub struct FsActor {
 
 /// 认出“还是那个文件，而且没被改过”。不含设备号：btrfs、外接盘、网络盘重新挂载后会变。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Fingerprint {
-    ino: u64,
-    size: u64,
-    mtime_ns: i64,
+pub(crate) struct Fingerprint {
+    pub ino: u64,
+    pub size: u64,
+    pub mtime_ns: i64,
+}
+
+/// 一个目录里能列出的东西。
+pub(crate) struct Listing {
+    /// 列出之前目录的样子：再有变化就和它不同
+    pub dir: Fingerprint,
+    pub items: Vec<(FsEntry, Fingerprint)>,
+    skipped: u32,
+    hidden: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -248,12 +257,15 @@ fn private_in(real: &Path, home: &Path) -> Option<&'static str> {
     }
 }
 
-/// 应用能读内容的文件夹，都是用户选的。以后别的能力也能读到内容时，要算进来。
-pub fn readable(p: &Permissions) -> &[String] {
-    match p.get(FILE_CONTENT) {
-        Some(Scope::Folders(f)) => f,
-        _ => &[],
-    }
+/// 应用能读内容的文件夹，都是用户选的，每种读法（`capability::file_content`）一份：
+/// 只选给一种读法的文件夹，不能靠移动文件让另一种也读到。
+pub fn readable(p: &Permissions) -> impl Iterator<Item = &[String]> {
+    p.iter()
+        .filter(|(k, _)| file_content(k).is_some())
+        .filter_map(|(_, s)| match s {
+            Scope::Folders(f) => Some(&f[..]),
+            _ => None,
+        })
 }
 
 /// 把 `from` 放到 `to`，会不会让能读 `readable` 的应用读到用户没有选的文件（D330）。
@@ -290,6 +302,24 @@ fn data_dir_error() -> RequestError {
 }
 
 impl FsActor {
+    pub fn new(options: &SystemOptions, data_dir: (u64, u64)) -> Self {
+        Self {
+            home: options.home.clone(),
+            data_dir,
+        }
+    }
+
+    /// 应用能列出的文件夹，和它现在的样子；和请求 `fs.list` 的检查一样。
+    pub(crate) fn watchable(&self, place: &str) -> RequestResult<(Resource, Fingerprint)> {
+        let p = self.preview_list(&FsListArgs { dir: place.into() });
+        self.keep_private(None, "fs.list", &p.resources)?;
+        p.outcome.into_result()?;
+        let real = p.data.as_str().unwrap_or_default();
+        let path = Path::new(real);
+        let dir = self.check_dir(&self.open_dir(path)?, path)?;
+        Ok((Resource::Path(real.into()), fingerprint(&dir)))
+    }
+
     /// 只看位置，不看文件在不在：不然从错误就能试出私密位置里有什么。
     fn keep_private(
         &self,
@@ -315,14 +345,15 @@ impl FsActor {
         }
         const KEY: &str = "看名称像私钥或密码库";
         match (capability, paths.as_slice()) {
-            ("fs.read", [p]) if is_key_file(p) => Err(deny(KEY)),
+            ("fs.read" | "fs.read_raw", [p]) if is_key_file(p) => Err(deny(KEY)),
             // 真是文件夹的可以列；是文件和不存在的，报同样的错
             ("fs.list", [p]) if is_key_file(p) && !p.is_dir() => Err(deny(KEY)),
             // 可以整理它们，但不能改了名再读
             ("fs.move", [from, to]) if is_key_file(from) && !is_key_file(to) => Err(deny(KEY)),
             ("fs.move", [from, to])
-                if app
-                    .is_some_and(|a| brings_in(readable(&a.permissions), from, to, &self.home)) =>
+                if app.is_some_and(|a| {
+                    readable(&a.permissions).any(|r| brings_in(r, from, to, &self.home))
+                }) =>
             {
                 Err(error(ErrorCode::Denied, BRINGS_IN))
             }
@@ -391,12 +422,22 @@ impl FsActor {
         }
     }
 
-    /// `all`：隐藏的和私密的也列出来。应用碰不到它们，列出来只会让它白白失败。
     fn list(&self, real: &str, all: bool) -> RequestResult<FsListReply> {
+        let l = self.listing(real, all)?;
+        Ok(FsListReply {
+            entries: l.items.into_iter().map(|(e, _)| e).collect(),
+            skipped: l.skipped,
+            hidden: l.hidden,
+        })
+    }
+
+    /// `all`：隐藏的和私密的也列出来。应用碰不到它们，列出来只会让它白白失败。
+    pub(crate) fn listing(&self, real: &str, all: bool) -> RequestResult<Listing> {
         let path = Path::new(real);
         let home = self.home.canonicalize().unwrap_or(self.home.clone());
         let fail = |e| io_error("列出", path, e);
         let walk = self.open_dir(path)?;
+        let dir = fingerprint(&self.check_dir(&walk, path)?);
         let fd = rustix::fs::openat(
             &walk,
             ".",
@@ -404,7 +445,7 @@ impl FsActor {
             Mode::empty(),
         )
         .map_err(fail)?;
-        let mut entries = vec![];
+        let mut items: Vec<(FsEntry, Fingerprint)> = vec![];
         let (mut skipped, mut hidden) = (0, 0);
         for item in Dir::read_from(&fd).map_err(fail)? {
             let item = item.map_err(fail)?;
@@ -421,7 +462,7 @@ impl FsActor {
                 hidden += 1;
                 continue;
             }
-            if entries.len() >= 20_000 {
+            if items.len() >= 20_000 {
                 return Err(error(ErrorCode::LimitExceeded, "目录里超过 20000 项"));
             }
             let s = match rustix::fs::statat(&fd, name, AtFlags::SYMLINK_NOFOLLOW) {
@@ -434,7 +475,7 @@ impl FsActor {
                 hidden += 1;
                 continue;
             }
-            entries.push(FsEntry {
+            let entry = FsEntry {
                 name: utf8.into(),
                 r#type: match file_type(&s) {
                     FileType::RegularFile => EntryType::File,
@@ -444,11 +485,13 @@ impl FsActor {
                 },
                 size: fingerprint(&s).size,
                 modified_ms: mtime_ns(&s).div_euclid(1_000_000),
-            });
+            };
+            items.push((entry, fingerprint(&s)));
         }
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(FsListReply {
-            entries,
+        items.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+        Ok(Listing {
+            dir,
+            items,
             skipped,
             hidden,
         })
@@ -510,6 +553,7 @@ impl FsActor {
         };
         let (from, to) = (real(&args.from), real(&args.to));
         let ((from, from_missing), (to, to_missing)) = (from?, to?);
+        check_move(&from, &to)?;
         if from_missing > 0 {
             return Err(io_error("移动", &from, Errno::NOENT));
         }
@@ -601,6 +645,40 @@ impl FsActor {
         Ok(created)
     }
 
+    /// 先记下要把哪个文件放到哪里，再移动：看着那个文件夹的应用由此知道它是谁放的。
+    fn placing<T>(
+        &self,
+        cx: &Cx,
+        by: &str,
+        d: &MoveData,
+        f: impl FnOnce() -> RequestResult<T>,
+    ) -> RequestResult<T> {
+        let (folder, _) = split(Path::new(&d.to))?;
+        let folder = text(folder)?;
+        cx.core
+            .note_placed(&folder, &d.file, by, cx.request_id, cx.depth)
+            .map_err(RequestError::failed)?;
+        let r = f();
+        if r.is_err() {
+            let _ = cx.core.forget_placed(&folder, &d.file);
+        }
+        r
+    }
+
+    /// 写文件时的 `placing`，见 `Writer::keep`。
+    pub(super) fn noting(
+        &self,
+        cx: &Cx,
+    ) -> impl Fn(&Path, &Stat, Option<&Stat>) -> RequestResult<()> {
+        |path, new, old| {
+            let (folder, _) = split(path)?;
+            let old = old.map(fingerprint);
+            cx.core
+                .note_written(&text(folder)?, &fingerprint(new), old.as_ref(), cx)
+                .map_err(RequestError::failed)
+        }
+    }
+
     fn open_or_create(
         &self,
         dir: &Path,
@@ -658,7 +736,7 @@ impl FsActor {
 }
 
 /// 尽力让目录项落盘（O_PATH 打开的不能直接 fsync）。
-fn sync_dir(fd: &OwnedFd) {
+pub(super) fn sync_dir(fd: &OwnedFd) {
     if let Ok(f) = rustix::fs::openat(
         fd,
         ".",
@@ -681,7 +759,10 @@ impl BuiltinActor for FsActor {
     fn preview(&self, cx: &Cx, capability: &str, args: &Value) -> Preview {
         let bad = |e| Preview::failed(capability, e);
         let p = match capability {
-            "fs.read" | "fs.write" | "fs.edit" => self.preview_file(cx, capability, args),
+            "fs.read" | "fs.read_raw" | "fs.write" | "fs.edit" => {
+                self.preview_file(cx, capability, args)
+            }
+            c if SAVES.contains(&c) => self.preview_save(cx, capability, args),
             "fs.list" => parse(args).map_or_else(bad, |a| self.preview_list(&a)),
             _ => parse(args).map_or_else(bad, |a| self.preview_move(&a)),
         };
@@ -695,6 +776,13 @@ impl BuiltinActor for FsActor {
         }
     }
 
+    fn planned(&self, cx: &Cx, capability: &str, args: &Value, preview: &Preview) -> usize {
+        match SAVES.contains(&capability) {
+            true => self.planned_save(cx, capability, args, preview),
+            false => 0,
+        }
+    }
+
     fn execute(
         &self,
         cx: &Cx,
@@ -703,7 +791,9 @@ impl BuiltinActor for FsActor {
         approved: &Preview,
     ) -> RequestResult {
         match capability {
+            "fs.read_raw" => self.read_raw(cx, approved.data.as_str().unwrap_or_default()),
             "fs.read" | "fs.write" | "fs.edit" => self.execute_file(cx, capability, args, approved),
+            c if SAVES.contains(&c) => self.execute_save(cx, capability, args, approved),
             "fs.list" => self
                 .list(
                     approved.data.as_str().unwrap_or_default(),
@@ -712,7 +802,7 @@ impl BuiltinActor for FsActor {
                 .map(|r| to_value(&r)),
             _ => {
                 let d = move_data(&approved.data)?;
-                let created_dirs = self.do_move(&d, true)?;
+                let created_dirs = self.placing(cx, cx.app_id, &d, || self.do_move(&d, true))?;
                 Ok(to_value(&FsMoveReply {
                     to: d.to,
                     created_dirs,
@@ -747,10 +837,11 @@ impl BuiltinActor for FsActor {
 
     fn execute_undo(&self, cx: &Cx, capability: &str, undo: &Preview) -> RequestResult {
         if capability != "fs.move" {
-            return self.execute_restore(cx.request_id, undo);
+            return self.execute_restore(cx, undo, SAVES.contains(&capability));
         }
         let d = move_data(&undo.data)?;
-        self.do_move(&d, false)?;
+        // 撤销放回来的，对谁都不算新文件
+        self.placing(cx, "", &d, || self.do_move(&d, false))?;
         Ok(to_value(&FsMoveReply {
             to: d.to,
             created_dirs: vec![],
@@ -760,6 +851,9 @@ impl BuiltinActor for FsActor {
     fn reconcile(&self, cx: &Cx, capability: &str, data: &Value) -> Reconciled {
         if capability == "fs.list" {
             return Reconciled::NotExecuted;
+        }
+        if SAVES.contains(&capability) {
+            self.drop_partial(cx, data);
         }
         if capability != "fs.move" {
             return self.reconcile_file(cx.request_id, capability, data);

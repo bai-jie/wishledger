@@ -89,6 +89,7 @@
         { "app": "tidy-downloads", "text": "核对不出是否已执行：把 ~/Downloads/旅行.jpg 移动到 ~/Downloads/图片/旅行.jpg", "run_id": 101 }
       ] } },
     { "id": "apps-empty", "title": "还没有应用", "page": "#/apps", "answers": { "apps": [] } },
+    { "id": "apps-import", "title": "装回导出的应用", "page": "#/apps", "steps": [{ "click": "装回导出的应用" }] },
     { "id": "apps-first", "title": "第一次打开，还没有模型", "page": "#/apps", "answers": { "apps": [], "wish_notice": { "text": "", "to": "claude", "accepted": false, "no_model": true, "records_input": false } } },
     { "id": "apps-odd", "title": "很长和带特殊字符的文字", "page": "#/apps", "answers": {
       "apps": [

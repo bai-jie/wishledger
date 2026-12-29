@@ -257,6 +257,8 @@ function operation(o, e, undo, erase) {
   return h("li", {},
     h("div", { class: "operation-head" }, status(state), h("strong", {}, capability(o.capability)),
       o.app_id !== e.app_id && u(o.app_id, "id")),
+    o.contract && h("p", { class: "hint" }, o.contract.ours ? "wishledger 定的约定：" : "应用自己定的约定，它自己说是：",
+      u(o.contract.title ?? "（内容已删除）"), o.contract.handled_by && ["，交给了 ", u(o.contract.handled_by)]),
     command ? block(command, { max: 40 }) : h("p", { class: "operation-summary" }, exact(o.summary)),
     o.error && h("div", { class: "error-text" }, inlineOrBlock(o.error)),
     h("dl", { class: "facts" },
@@ -265,7 +267,7 @@ function operation(o, e, undo, erase) {
       o.reason && fact("它说的原因", u(o.reason)),
       r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
       r.stopped && fact("被中止", u(r.stopped)),
-      o.capability === "fs.read" && read(r)),
+      ["fs.read", "fs.read_raw"].includes(o.capability) && read(r)),
     question(o),
     o.capability === "llm.ask" && o.status !== "in_progress" && trying(o),
     changes(r),
@@ -284,13 +286,13 @@ function operation(o, e, undo, erase) {
 }
 
 const PARTS = {
-  args: "请求的内容", reply: "回复", "reply.body": "网页正文", "reply.content": "文件内容", "reply.diff": "改动内容",
+  args: "请求的内容", reply: "回复", "reply.body": "网页正文", "reply.content": "文件内容", "reply.data": "文件内容", "reply.diff": "改动内容",
   "reply.stdout": "标准输出", "reply.stderr": "标准错误", "reply.text": "模型的回答", "args.instructions": "发给模型的要求",
 };
 const parts = (names) => u(names.map((n) => PARTS[n] ?? (n === "args.content" ? "发出去的内容" : n)).join("、"));
 
-/** 读到的文件：内容不记，只有编码、大小和校验和。 */
-const read = (r) => [r.encoding && fact("编码", encoding(r.encoding)), r.content && fact("内容", u(r.content))];
+/** 读到的文件：内容不记，只有大小和校验和，文本还有编码。 */
+const read = (r) => [r.encoding && fact("编码", encoding(r.encoding)), (r.content ?? r.data) && fact("内容", u(r.content ?? r.data))];
 
 /** 用的模型、词元数和花费。 */
 function used(o) {

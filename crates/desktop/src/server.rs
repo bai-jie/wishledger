@@ -5,7 +5,7 @@ use std::{
     collections::VecDeque,
     io::{BufRead, BufReader, Read, Write},
     os::unix::process::CommandExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     time::{Duration, Instant},
 };
@@ -129,6 +129,25 @@ impl Server {
     }
 }
 
+/// 登录后自动运行这些程序安不安全：由 `wishledger` 核对，它知道 agent 用过哪些工作目录。
+/// `args`：数据目录和 `~`。
+pub fn may_autostart(wishledger: &Path, args: &[String], desktop: &Path) -> Result<(), String> {
+    for p in [desktop, wishledger] {
+        let out = core_dump::as_user(&mut Command::new(wishledger))
+            .args(args)
+            .args(["autostart", "--check"])
+            .arg(p)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("启动不了 {}：{e}", wishledger.display()))?;
+        if !out.status.success() {
+            let said = String::from_utf8_lossy(&out.stderr);
+            return Err(said.trim().chars().take(MAX_ERROR).collect());
+        }
+    }
+    Ok(())
+}
+
 /// 照样显示在终端里，留下最后一段。
 fn last_words(err: impl Read) -> String {
     let mut last = VecDeque::new();
@@ -246,7 +265,16 @@ mod tests {
     /// 假的 wishledger。
     fn script(dir: &std::path::Path, script: &str) -> PathBuf {
         let program = dir.join("wishledger");
-        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+        // 不自己写：写的时候别的测试正好启动程序，会带走打开着的文件，这里就执行不了
+        let mut write = (Command::new("/bin/sh")
+            .args(["-c", "cat > \"$0\""])
+            .arg(&program))
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+        let text = format!("#!/bin/sh\n{script}\n");
+        (write.stdin.take().unwrap().write_all(text.as_bytes())).unwrap();
+        assert!(write.wait().unwrap().success());
         let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
         std::fs::set_permissions(&program, mode).unwrap();
         program
@@ -322,15 +350,29 @@ mod tests {
     }
 
     #[test]
+    fn asks_wishledger_before_starting_at_login() {
+        let dir = tempfile::tempdir().unwrap();
+        // 桌面版在 agent 用过的目录里
+        let text = r#"[ "$1 $2 $3 $4" = "--home /h autostart --check" ] || exit 2
+            case $5 in /work/*) echo "$5 可能被改过" >&2; exit 1;; esac"#;
+        let program = script(dir.path(), text);
+        let ask = |p: &str| may_autostart(&program, &["--home".into(), "/h".into()], Path::new(p));
+        assert_eq!(ask("/usr/bin/x"), Ok(()));
+        assert_eq!(ask("/work/x").unwrap_err(), "/work/x 可能被改过");
+    }
+
+    #[test]
     fn leaves_no_zombies_when_not_waiting() {
         let dir = tempfile::tempdir().unwrap();
         let program = script(dir.path(), "cat; sleep 0.3");
         let s = Server::start(&program, &[], |_| ()).unwrap();
-        let proc = PathBuf::from(format!("/proc/{}", s.child.id()));
+        let pid = s.child.id() as i32;
+        // 僵尸也算在；不看 /proc，Mac 上没有。SAFETY: 信号 0 只问在不在
+        let there = || unsafe { libc::kill(pid, 0) } == 0;
         s.end(Duration::ZERO);
-        assert!(proc.exists());
+        assert!(there());
         let until = Instant::now() + Duration::from_secs(10);
-        while proc.exists() {
+        while there() {
             assert!(Instant::now() < until, "还留着");
             std::thread::sleep(Duration::from_millis(20));
         }

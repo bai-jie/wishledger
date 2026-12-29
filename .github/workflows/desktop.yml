@@ -1,11 +1,12 @@
 name: Desktop
 
-# 桌面版在自己的工作区里，要 GTK 和 WebKitGTK，只在它变动时跑。启动和传话的那一半由 ci.yml 测
+# 桌面版在自己的工作区里，Linux 上要 GTK 和 WebKitGTK，只在它变动时跑。启动和传话的那一半由 ci.yml 测
 on:
   push:
     branches: [main]
     paths: &paths
       - crates/desktop/**
+      - crates/core/src/autostart.rs
       - crates/core/src/core_dump.rs
       - crates/cli/src/places.rs
       - .github/workflows/desktop.yml
@@ -21,19 +22,36 @@ defaults:
     working-directory: crates/desktop
 
 jobs:
-  check:
+  linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev dbus
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev dbus xvfb xauth
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: crates/desktop
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      # 只开一个的测试要会话的 D-Bus
-      - run: dbus-run-session -- cargo test --locked
+      # 只开一个的测试要会话的 D-Bus，窗口的要显示器
+      - run: xvfb-run dbus-run-session -- cargo test --locked
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: crates/desktop
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      # 窗口、菜单、通知没有自动测试，这里只确认编译出来的能启动
+      - run: cargo build --locked
+      - run: target/debug/wishledger-desktop --version

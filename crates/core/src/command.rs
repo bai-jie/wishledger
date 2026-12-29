@@ -14,11 +14,12 @@ use serde_json::Value;
 
 use crate::{
     agent::{AgentSpec, AgentStarted},
+    app_file::{AppFile, FromFile, ImportResult},
     approver::{Choice, Rule, RuleSpec},
     asking::PendingApproval,
     broker::PlanItem,
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
-    contract::Contract,
+    contract::{Contract, FoundContract},
     examples::ExampleResult,
     explain::{ExplainAsk, ExplainInfo, Explanation},
     failure::Failure,
@@ -30,8 +31,9 @@ use crate::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
     },
     progress::{ExplainProgress, TrialProgress, WishProgress},
+    providers::{ProviderCheck, Selection},
     review::PermissionReview,
-    secrets::{SecretInfo, SecretValue},
+    secrets::{SecretInfo, SecretPlace, SecretStore, SecretValue},
     timeline::{RunDetail, TimelineEntry},
     trial::{Trial, TrialInfo},
     types::Reply,
@@ -39,7 +41,8 @@ use crate::{
         look::{Color, Icon},
         view::{Glance, View},
     },
-    uninstall::{AppData, UninstallCheck, UninstalledApp},
+    unanswered::Unanswered,
+    uninstall::{AppData, AppDataList, AppDataValue, UninstallCheck, UninstalledApp},
     wish::{Wish, WishNotice, fix::FixCheck},
 };
 
@@ -71,12 +74,31 @@ pub enum Command {
         #[serde(default)]
         seen: Option<String>,
     },
-    /// 看内置能力的约定：交出去什么、拿回来什么、哪些不记账
+    /// 看约定：交出去什么、拿回来什么、哪些不记账
     Contract {
         capability: String,
-        /// 对哪个应用来说：问模型记不记内容，每个应用可以不同
+        /// 对哪个应用来说：问模型记不记内容，每个应用可以不同；别的应用实现的能力，看它带的那一份
         #[serde(default)]
         app: Option<String>,
+    },
+    /// 按名字找约定的全文：wishledger 定的，和装着的应用带着的
+    FindContracts {
+        name: String,
+    },
+    /// 别的应用实现的能力，各由谁来做
+    Providers {},
+    /// 一份约定改由另一个应用来做会怎样；什么也不改
+    CheckProvider {
+        /// 约定的校验和
+        sha256: String,
+        app: String,
+    },
+    /// 选用：以后请求这份约定的都交给它
+    ChooseProvider {
+        sha256: String,
+        app: String,
+        /// 看到的那份 `ProviderCheck` 的标识；期间变了就不做
+        seen: String,
     },
     /// 确认看过的权限
     ConfirmPermissions {
@@ -146,6 +168,35 @@ pub enum Command {
     /// 清除应用保存的数据，应用还在；不能恢复
     ClearAppData {
         app: String,
+    },
+    /// 应用保存了哪些数据，按键排，一页一页列；不带内容
+    AppDataList {
+        app: String,
+        /// 从这个键之后接着列
+        #[serde(default)]
+        after: Option<String>,
+    },
+    /// 一条数据的内容，长的分段
+    AppDataValue {
+        app: String,
+        key: String,
+        /// 上一段的 `next`
+        #[serde(default)]
+        from: usize,
+    },
+    /// 只删这几条数据；和清除数据一样不能恢复，以前对它的数据的改动也都不能再撤销
+    RemoveAppData {
+        app: String,
+        keys: Vec<String>,
+    },
+    /// 把应用的代码、设置和它保存的数据导出成应用文件
+    ExportApp {
+        app: String,
+    },
+    /// 装应用文件，成为待启用版本；带来的数据启用时才放回。同一个应用装着时拒绝
+    ImportApp {
+        /// `AppFile`，由核心检查
+        file: Value,
     },
     /// 手动触发，等运行结束
     Trigger {
@@ -225,6 +276,17 @@ pub enum Command {
     },
     RemoveSecret {
         id: String,
+    },
+    /// 密钥的值现在存在哪里
+    SecretStore {},
+    /// 再向系统的钥匙串要一次主密钥，可能弹窗
+    UnlockSecrets {},
+    /// 换一种存法，已有的也换过去
+    MoveSecrets {
+        to: SecretPlace,
+        /// 打不开的先加密着留下，不等解锁。不写时，有一条要等解锁就什么也不改
+        #[serde(default)]
+        leave_locked: bool,
     },
     /// 模型服务、模型配置，和各用途用哪套
     Models {},
@@ -316,6 +378,19 @@ pub enum Command {
         /// 批准时：这次运行里，这一条都允许。只有应用的请求能选
         #[serde(default)]
         whole_run: bool,
+    },
+    /// 没等到答复的请求
+    Unanswered {},
+    /// 重新运行一次没等到答复的那次运行，等它结束。`request` 是请求的编号，`digest` 是看到的那份的标识
+    Rerun {
+        request: i64,
+        digest: String,
+        /// 批准这个请求：遇到完全相同的不再问，只算一次。否则到时再问
+        allow: bool,
+    },
+    /// 不允许一个没等到答复的请求：从列表里去掉，不重新运行
+    Dismiss {
+        request: i64,
     },
     /// 审批和许愿不用模型配置时，使用模型的外部命令是什么
     LlmConfig {
@@ -531,6 +606,7 @@ impl Command {
             self,
             Install { .. }
                 | SetPermission { .. }
+                | ChooseProvider { .. }
                 | ConfirmPermissions { .. }
                 | Preview { .. }
                 | ConfirmPlan { .. }
@@ -541,6 +617,8 @@ impl Command {
                 | Disable { .. }
                 | Uninstall { .. }
                 | ClearAppData { .. }
+                | RemoveAppData { .. }
+                | ImportApp { .. }
                 | Trigger { .. }
                 | AppAct { .. }
                 | UndoRun { .. }
@@ -558,7 +636,10 @@ impl Command {
                 | RunTrial { .. }
                 | UseTrial { .. }
                 | RemoveSecret { .. }
+                | MoveSecrets { .. }
                 | Answer { .. }
+                | Rerun { .. }
+                | Dismiss { .. }
                 | SetLlmConfig { .. }
                 | StartAgent { .. }
                 | AcceptWishNotice { .. }
@@ -610,6 +691,9 @@ pub struct AppInfo {
     pub glance_stale: bool,
     /// 下一次定时（毫秒时间戳）；没有启用或没有定时则为空
     pub next_run: Option<i64>,
+    /// 要看有没有新文件，但看不了文件夹的原因
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_problem: Option<String>,
     /// 连续失败次数
     pub failures: u32,
     pub last_error: Option<String>,
@@ -620,12 +704,18 @@ pub struct AppInfo {
     pub last_failed_run: Option<i64>,
     /// 用户接下来该做什么；没有则为空
     pub next_step: Option<NextStep>,
+    /// 选用了它来做、正在用着它的应用和能力：停用它，这些就做不成
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relied_on_by: Vec<String>,
     /// 它会问模型（清单里有用途）
     #[serde(default)]
     pub asks_models: bool,
     /// 记录它发给模型的完整内容
     #[serde(default)]
     pub records_input: bool,
+    /// 由应用文件装的，还没启用过；可能是别人给的
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_file: Option<FromFile>,
 }
 
 /// 待启用的版本还差哪一步。
@@ -633,6 +723,8 @@ pub struct AppInfo {
 #[serde(rename_all = "snake_case")]
 pub enum NextStep {
     FillSettings,
+    /// 它要请求的能力还没有应用来做：选用一个，或先启用、安装
+    ChooseProvider,
     ConfirmPermissions,
     Preview,
     ConfirmPlan,
@@ -780,6 +872,9 @@ pub enum Response {
     Installed(InstallResult),
     Permissions(PermissionReview),
     Contract(Box<Contract>),
+    FoundContracts(Vec<FoundContract>),
+    Providers(Vec<Selection>),
+    ProviderCheck(Box<ProviderCheck>),
     Plan(Plan),
     Executed(ExecutionResult),
     Settings(Vec<SettingInfo>),
@@ -793,12 +888,17 @@ pub enum Response {
     AppData(AppData),
     /// 清除了多少
     AppDataCleared(AppData),
+    AppDataList(AppDataList),
+    AppDataValue(AppDataValue),
+    AppFile(Box<AppFile>),
+    Imported(Box<ImportResult>),
     Triggered(Box<RunDetail>),
     AppView(Box<AppView>),
     Glance(Option<Glance>),
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),
     Approvals(Vec<PendingApproval>),
+    Unanswered(Vec<Unanswered>),
     Models(ModelsInfo),
     ModelService(ServiceInfo),
     ModelConfig {
@@ -815,6 +915,7 @@ pub enum Response {
     },
     Secrets(Vec<SecretInfo>),
     Secret(SecretInfo),
+    SecretStore(SecretStore),
     WishNotice(WishNotice),
     Wish(Box<Wish>),
     Wishes(Vec<Wish>),
@@ -877,6 +978,8 @@ pub enum CommandErrorCode {
     Stale,
     /// 应用的代码画不出它的界面
     CannotDraw,
+    /// 钥匙串锁着、没有回应等，密钥没有存。可以解锁后再试，或改成存明文
+    KeyringUnavailable,
     Internal,
 }
 

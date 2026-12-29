@@ -116,5 +116,13 @@ pub fn answer_all(c: &Client) -> Result<(), String> {
             println!("{}", show::clean(&e));
         }
     }
+    if let Response::Unanswered(v) = c.run(Command::Unanswered {})?
+        && !v.is_empty()
+    {
+        println!(
+            "另有 {} 个没等到你答复的，可以批准并重新运行：wishledger unanswered",
+            v.len()
+        );
+    }
     Ok(())
 }

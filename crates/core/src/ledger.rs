@@ -24,7 +24,12 @@ use crate::{
 /// 目前没有需要保留的旧数据，所以只认这一版，其他的拒绝打开，不写转换。
 /// TODO：有真用户之前，要改成升级旧数据，见 `README.md` 开头的 TODO。
 /// 12：规则的 `switch`（权限开关），计划里每一项的 `askers`。
-pub const FORMAT_VERSION: u32 = 12;
+/// 13：`secrets.json` 写明怎么存，值可以是加密的。
+/// 14：应用保存的数据最后改的时间，`brought_data` 表（应用文件带来的数据）。
+/// 15：清单里 trigger 的 `folder`、`only_if`，设置的类型 `switch`。
+/// 16：`timers` 多一列。
+/// 17：应用包的 `contracts`，清单的 `provides` 只剩 `actor`，请求记的 `contract`、`provider`。
+pub const FORMAT_VERSION: u32 = 18;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -194,6 +199,8 @@ CREATE TABLE IF NOT EXISTS apps(
   app TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0, paused TEXT,
   active TEXT, pending TEXT, failures INTEGER NOT NULL DEFAULT 0, last_error TEXT,
   last_failed_run INTEGER);
+-- 一份约定（校验和）选用由哪个应用来做，见 providers.rs
+CREATE TABLE IF NOT EXISTS selected(contract TEXT PRIMARY KEY, app TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS plans(
   id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, status TEXT NOT NULL, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);
@@ -216,9 +223,28 @@ CREATE INDEX IF NOT EXISTS model_calls_time ON model_calls(time);
 CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_workdirs(path TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS timers(
-  app TEXT NOT NULL, timer TEXT NOT NULL, last INTEGER NOT NULL, PRIMARY KEY(app, timer));
+  app TEXT NOT NULL, timer TEXT NOT NULL, last INTEGER NOT NULL,
+  -- 系统时间往回改之前处理到哪里
+  was INTEGER, PRIMARY KEY(app, timer));
+-- 因新文件运行的应用在看哪些文件夹（实际位置），和已经见过的文件，见 watching.rs
+CREATE TABLE IF NOT EXISTS watches(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, folder TEXT NOT NULL, dir INTEGER NOT NULL,
+  UNIQUE(app, folder));
+CREATE TABLE IF NOT EXISTS watched_files(
+  watch INTEGER NOT NULL, name TEXT NOT NULL, ino INTEGER NOT NULL, mtime INTEGER NOT NULL,
+  PRIMARY KEY(watch, name)) WITHOUT ROWID;
+-- 应用和撤销移动到哪里的哪个文件：看到它时知道不是外面来的。app 为空是撤销
+CREATE TABLE IF NOT EXISTS placed_files(
+  folder TEXT NOT NULL, ino INTEGER NOT NULL, mtime INTEGER NOT NULL, app TEXT NOT NULL,
+  request INTEGER NOT NULL, depth INTEGER NOT NULL, time INTEGER NOT NULL,
+  PRIMARY KEY(folder, ino)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS app_data(
-  app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(app, key));
+  app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(app, key));
+-- 应用文件带来、还没启用的数据，time 是导出的时间，见 app_file.rs
+CREATE TABLE IF NOT EXISTS brought_data(
+  app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(app, key));
+-- 由应用文件装的、还没启用过的应用，见 app_file.rs 的 FromFile
+CREATE TABLE IF NOT EXISTS from_files(app TEXT PRIMARY KEY, body TEXT NOT NULL);
 -- 应用的要点，见 ui/glance.rs。`changes` 随它的数据变，画的途中变了就不存
 CREATE TABLE IF NOT EXISTS glances(
   app TEXT PRIMARY KEY, changes INTEGER NOT NULL, fresh INTEGER NOT NULL DEFAULT 0,
@@ -235,6 +261,10 @@ CREATE TABLE IF NOT EXISTS opened(app TEXT PRIMARY KEY, score REAL NOT NULL, las
 CREATE TABLE IF NOT EXISTS removed(
   app TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', time INTEGER NOT NULL DEFAULT 0,
   uninstalled INTEGER NOT NULL DEFAULT 0, cleared INTEGER NOT NULL DEFAULT 0);
+-- 没等到答复的请求，见 unanswered.rs。`why` 为空是还在等；`rerun` 是批准后重新运行的事件
+CREATE TABLE IF NOT EXISTS unanswered(
+  request_id INTEGER PRIMARY KEY, event INTEGER NOT NULL, apps TEXT NOT NULL, fingerprint TEXT NOT NULL,
+  until INTEGER NOT NULL, partial INTEGER NOT NULL, why TEXT, rerun INTEGER, view TEXT NOT NULL);
 "#;
 
 /// 不许改记录。例外是用户删除内容（有标志时）：只能去掉东西，不能新增键、改值，
@@ -302,21 +332,49 @@ fn in_use(tx: &Transaction) -> DbResult<HashSet<String>> {
              SELECT 1 FROM records e WHERE e.run_id = s.id AND e.type = 'run_end')),
          used(id) AS (
            SELECT id FROM open UNION SELECT undoing FROM open WHERE undoing IS NOT NULL UNION
-           SELECT s.id FROM used JOIN records q ON q.run_id = used.id AND q.type = 'request'
-             JOIN records s ON s.parent_id = q.id AND s.type = 'run_start')
+           SELECT s.id FROM used CROSS JOIN records q ON q.run_id = used.id AND q.type = 'request'
+             CROSS JOIN records s ON s.parent_id = q.id AND s.type = 'run_start')
          SELECT refs FROM records WHERE refs IS NOT NULL AND (
            run_id IN (SELECT id FROM used) OR id IN (SELECT parent FROM open) OR {WAITING_EVENT})",
         field("s", "$.undo_of_run")
     );
     let mut out = HashSet::new();
-    let mut stmt = tx.prepare_cached(&sql)?;
+    each_ref(tx, &sql, |hash| {
+        out.insert(hash);
+    })?;
+    Ok(out)
+}
+
+/// `sql` 取出一些记录的 `refs`，逐个说出里面的哈希。
+fn each_ref(tx: &Transaction, sql: &str, mut f: impl FnMut(String)) -> DbResult<()> {
+    let mut stmt = tx.prepare_cached(sql)?;
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         let refs: BTreeMap<String, ContentRef> =
             serde_json::from_str(&r.get::<_, String>(0)?).unwrap_or_default();
-        out.extend(refs.into_values().map(|c| c.hash));
+        refs.into_values().for_each(|c| f(c.hash));
     }
-    Ok(out)
+    Ok(())
+}
+
+/// 这些内容里，删掉没有记录在用的：同样的内容只存一份，别的记录可能还在用。
+/// 只把记录读一遍；逐份去记录里找，历史长了要几分钟，这期间别的都要等。
+pub(crate) fn delete_unused(tx: &Transaction, mut hashes: HashSet<String>) -> DbResult<()> {
+    if hashes.is_empty() {
+        return Ok(());
+    }
+    each_ref(
+        tx,
+        "SELECT refs FROM records WHERE refs IS NOT NULL",
+        |hash| {
+            hashes.remove(&hash);
+        },
+    )?;
+    for h in hashes {
+        tx.prepare_cached("DELETE FROM contents WHERE hash = ?1")?
+            .execute([h])?;
+    }
+    Ok(())
 }
 
 pub struct Store {
@@ -369,6 +427,14 @@ pub(crate) const COLUMNS: &str =
 /// SQL 里取记录 `table` 的 `body` 中的一项；坏记录得到 NULL，不会让查询失败。
 pub fn field(table: &str, path: &str) -> String {
     format!("(CASE WHEN json_valid({table}.body) THEN json_extract({table}.body, '{path}') END)")
+}
+
+/// 时间线上单独成行的记录。查一个应用的要同时写上它和 `app_id`，才用得上 `records_app` 索引。
+pub(crate) const LISTED: &str = "type IN ('run_start', 'skip', 'pause')";
+
+/// SQL 里取记录 `table` 是哪个应用的。
+pub(crate) fn app_id(table: &str) -> String {
+    field(table, "$.app_id")
 }
 
 /// SQL 里判断 `body` 中有没有这一项（null 也算有）。
@@ -551,17 +617,18 @@ pub fn append(tx: &Transaction, time: i64, r: NewRecord) -> DbResult<i64> {
     let body = split(body, "", 0, &keep, &mut parts).to_string();
     let mut bytes = body.len();
     let mut refs = BTreeMap::new();
+    let steady = time + crate::clock::ahead(tx)?;
     for (i, (at, text)) in parts.into_iter().enumerate() {
         let hash = crate::builtin::changes::sha256(text.as_bytes());
         let size = text.len() as u64;
         let known = tx
             .prepare_cached("UPDATE contents SET time = ?2 WHERE hash = ?1")?
-            .execute(params![hash, time])?;
+            .execute(params![hash, steady])?;
         if known == 0 {
             tx.prepare_cached(
                 "INSERT INTO contents(hash, time, size, data) VALUES(?1, ?2, ?3, ?4)",
             )?
-            .execute(params![hash, time, size as i64, text])?;
+            .execute(params![hash, steady, size as i64, text])?;
             if i >= free {
                 bytes += text.len();
             }
@@ -589,7 +656,7 @@ pub fn append(tx: &Transaction, time: i64, r: NewRecord) -> DbResult<i64> {
         tx.prepare_cached(
             "INSERT INTO run_bytes(run_id, app, time, bytes) VALUES(?1, ?2, ?3, ?4)",
         )?
-        .execute(params![next, app, time, bytes as i64])?;
+        .execute(params![next, app, steady, bytes as i64])?;
     } else if let Some(run) = run_id {
         tx.prepare_cached("UPDATE run_bytes SET bytes = bytes + ?2 WHERE run_id = ?1")?
             .execute(params![run, bytes as i64])?;
@@ -624,6 +691,10 @@ impl Store {
         conn.execute_batch("BEGIN IMMEDIATE")?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(&no_update_trigger())?;
+        conn.execute_batch(&format!(
+            "CREATE INDEX IF NOT EXISTS records_app ON records({}, id) WHERE {LISTED}",
+            app_id("records").replace("records.", "")
+        ))?;
         conn.execute_batch("COMMIT")?;
         conn.pragma_update(None, "user_version", FORMAT_VERSION)?;
         conn.execute("DELETE FROM flags", [])?;
@@ -639,6 +710,36 @@ impl Store {
         let v = f(&tx)?;
         tx.commit()?;
         Ok(v)
+    }
+
+    /// `f` 里执行的 SQL（去掉重复的），和 SQLite 打算怎么找。
+    #[cfg(test)]
+    pub fn plans<T>(&self, f: impl FnOnce() -> T) -> (T, Vec<(String, Vec<String>)>) {
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+        let seen = std::sync::Arc::new(Mutex::new(std::collections::BTreeSet::new()));
+        let add = seen.clone();
+        let note = move |e: TraceEvent<'_>| {
+            if let TraceEvent::Stmt(s, _) = e {
+                add.lock().unwrap().insert(s.sql().to_string());
+            }
+        };
+        let codes = TraceEventCodes::SQLITE_TRACE_STMT;
+        (self.conn.lock().unwrap().trace_v2(codes, Some(note))).unwrap();
+        let out = f();
+        let mut conn = self.conn.lock().unwrap();
+        conn.trace_v2(codes, None::<fn(TraceEvent<'_>)>).unwrap();
+        let all = std::mem::take(&mut *seen.lock().unwrap());
+        let plan = |sql: String| {
+            let mut s = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let (mut rows, mut out) = (s.raw_query(), vec![]);
+            while let Some(r) = rows.next().unwrap() {
+                out.push(r.get(3).unwrap());
+            }
+            drop(rows);
+            (sql, out)
+        };
+        let all = all.into_iter().filter(|s| s.contains("records"));
+        (out, all.map(plan).collect())
     }
 
     pub fn append(&self, time: i64, r: NewRecord) -> DbResult<i64> {
@@ -695,7 +796,7 @@ impl Store {
         self.sum_bytes("run_id = ?1", [run])
     }
 
-    /// 一个应用从 `since` 起开始的运行一共写了多少。
+    /// 一个应用从 `since` 到 `now` 开始的运行一共写了多少。
     pub fn app_bytes(&self, app: &str, since: i64) -> DbResult<u64> {
         self.sum_bytes("app = ?1 AND time >= ?2", params![app, since])
     }
@@ -711,7 +812,8 @@ impl Store {
     }
 
     /// 清理过期或超出总量的内容，并记账。返回清理的数量。进行中的运行用到的留着。
-    pub fn purge(&self, now: i64, max_age_ms: i64, max_bytes: i64) -> DbResult<usize> {
+    /// `sure`：过没过期以什么时间为准，见 `clock.rs`。
+    pub fn purge(&self, now: i64, steady: i64, max_age_ms: i64, max_bytes: i64) -> DbResult<usize> {
         self.tx(|tx| {
             let mut stmt =
                 tx.prepare("SELECT hash, time, size FROM contents ORDER BY time DESC")?;
@@ -721,8 +823,14 @@ impl Store {
             // 只用来算最近一天的量
             tx.execute(
                 "DELETE FROM run_bytes WHERE time < ?1",
-                [now - 7 * 86_400_000],
+                [steady - 7 * 86_400_000],
             )?;
+            // 没有要清理的，就不用为找出还用得着的翻一遍历史
+            let oldest = steady.saturating_sub(max_age_ms);
+            let all = (rows.iter()).fold(0i64, |n, (.., size)| n.saturating_add(*size));
+            if all <= max_bytes && rows.last().is_none_or(|(_, time, _)| *time >= oldest) {
+                return Ok(0);
+            }
             let used = in_use(tx)?;
             // 只累计留下来的：一份放不下，不连累比它旧但放得下的
             let mut total: i64 = (rows.iter())
@@ -734,7 +842,7 @@ impl Store {
                 if used.contains(&hash) {
                     continue;
                 }
-                if time < now.saturating_sub(max_age_ms) || total.saturating_add(size) > max_bytes {
+                if time < oldest || total.saturating_add(size) > max_bytes {
                     tx.execute("DELETE FROM contents WHERE hash = ?1", [&hash])?;
                     gone += 1;
                     bytes += size;
@@ -799,7 +907,23 @@ impl Store {
                 [],
                 |r| r.get(0),
             )?;
-            let cut = cut.unwrap_or(i64::MAX).min(open.unwrap_or(i64::MAX));
+            // 还没处理的事件也是：删了，重启后就不会补上
+            let waiting: Option<i64> = tx.query_row(
+                &format!("SELECT MIN(id) FROM records WHERE {WAITING_EVENT}"),
+                [],
+                |r| r.get(0),
+            )?;
+            let cut = [cut, open, waiting].into_iter().flatten().min();
+            let mut cut = cut.unwrap_or(i64::MAX);
+            // 跨越这里的运行整个保留，比如发出那个事件的
+            while let Some(run) = tx.query_row(
+                "SELECT MIN(run_id) FROM records WHERE id >= ?1 AND type <> 'trial'",
+                [cut],
+                |r| r.get::<_, Option<i64>>(0),
+            )? && run < cut
+            {
+                cut = run;
+            }
             let plans = waiting_plans(tx, now)?;
             tx.execute("INSERT INTO flags(name) VALUES('deleting_history')", [])?;
             let n = tx.execute(
@@ -826,11 +950,11 @@ impl Store {
                      WHERE type = 'explain' AND parent_id = explanations.id)",
                 [before],
             )?;
-            tx.execute(
-                "DELETE FROM contents WHERE NOT EXISTS(
-                   SELECT 1 FROM records WHERE instr(refs, contents.hash) > 0)",
-                [],
-            )?;
+            let all = tx
+                .prepare("SELECT hash FROM contents")?
+                .query_map([], |r| r.get(0))?
+                .collect::<DbResult<_>>()?;
+            delete_unused(tx, all)?;
             // 等着确认的计划留着，其他的跟着它的预演走
             for (_, p) in plans.iter().filter(|(_, p)| !p.waiting) {
                 tx.execute(

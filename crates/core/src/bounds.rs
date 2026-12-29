@@ -11,13 +11,18 @@ pub const MAX_VALUES: usize = 200_000;
 fn too_deep() -> String {
     format!("数据嵌套超过 {MAX_DEPTH} 层")
 }
-fn too_many() -> String {
-    format!("数据里的值超过 {MAX_VALUES} 个")
+fn too_many(max: usize) -> String {
+    format!("数据里的值超过 {max} 个")
 }
 
 /// 解析之前只看文字：不合格的不会变成占内存的对象。不检查是否是有效的 JSON。
 /// `max_depth`：外面包了几层就在 `MAX_DEPTH` 上加几。
 pub fn check_text(text: &str, max_depth: usize) -> Result<(), String> {
+    check_text_up_to(text, max_depth, MAX_VALUES)
+}
+
+/// 同上，自己定最多几个值。
+pub fn check_text_up_to(text: &str, max_depth: usize, max_values: usize) -> Result<(), String> {
     let (mut depth, mut values, mut in_string, mut escaped) = (0usize, 1usize, false, false);
     for b in text.bytes() {
         if in_string {
@@ -42,8 +47,8 @@ pub fn check_text(text: &str, max_depth: usize) -> Result<(), String> {
         if depth > max_depth {
             return Err(too_deep());
         }
-        if values > MAX_VALUES {
-            return Err(too_many());
+        if values > max_values {
+            return Err(too_many(max_values));
         }
     }
     Ok(())
@@ -53,7 +58,7 @@ pub fn check_text(text: &str, max_depth: usize) -> Result<(), String> {
 pub fn check_value(v: &Value) -> Result<(), String> {
     fn walk(v: &Value, depth: usize, left: &mut usize) -> Result<(), String> {
         if *left == 0 {
-            return Err(too_many());
+            return Err(too_many(MAX_VALUES));
         }
         *left -= 1;
         let children: Box<dyn Iterator<Item = &Value>> = match v {

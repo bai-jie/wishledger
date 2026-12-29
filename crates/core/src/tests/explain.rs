@@ -308,7 +308,7 @@ fn limits() {
     }
     let x = explain(&e, "n", ExplainAsk::Overview).unwrap_err();
     assert!(x.message.contains("到了上限"), "{x}");
-    e.clock.fetch_add(86_400_001, Ordering::SeqCst);
+    e.days_pass(1);
     f.says(&good());
     explain(&e, "n", ExplainAsk::Overview).unwrap();
 }

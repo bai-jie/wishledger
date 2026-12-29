@@ -2,12 +2,13 @@
 
 import { ApiError, run } from "/api.js";
 import { action, button, confirm, empty, exact, field, fill, h, message, named, refill, thenGo, toast, turns, u } from "/dom.js";
+import { kept, storing } from "/secret.js";
 import { money, tag, total } from "/words.js";
 
 const COMMAND = "command";
 const page = (path, query) => `#/resources${path ? `/${path}` : ""}${query ? `?${new URLSearchParams(query)}` : ""}`;
 const invalid = (text) => new ApiError("invalid", text);
-const load = async () => ({ ...(await run("models")), secrets: await run("secrets") });
+const load = async () => ({ ...(await run("models")), secrets: await run("secrets"), store: await run("secret_store") });
 
 /** 试过的结果，和刚添加的第一套配置；只在这次打开时留着。 */
 const tried = new Map();
@@ -24,11 +25,19 @@ export function show(root, p) {
 
 async function overview(root) {
   let seen;
+  let timer;
+  let gone = false;
+  // 用户可能过一会儿才在系统的窗口里解锁，那不会留下新的记录，要自己来看
+  const watch = (store) => {
+    clearTimeout(timer);
+    if (store.trouble && !gone) timer = setTimeout(() => draw().catch(() => watch(store)), 3000);
+  };
   const begin = turns();
   async function draw(force) {
     const turn = begin(force === true);
     const data = await load();
-    if (turn.late()) return;
+    if (gone || turn.late()) return;
+    watch(data.store);
     const now = JSON.stringify(data);
     // 正在填或等结果时不重画
     const busy = root.querySelector("button:disabled, form[data-changed]") || root.querySelector("select:focus, input:focus");
@@ -46,11 +55,15 @@ async function overview(root) {
         uses(data, redraw), configs(data, redraw), services(data, redraw)];
     refill(root, h("h1", {}, "模型和密钥"),
       h("p", { class: "lead" }, summary(data)), body,
-      // 还在一步步填时不摆出来，免得和上面要填的密钥弄混
-      (data.configs.length > 0 && !fresh || data.secrets.length > data.services.length) && secrets(data, redraw));
+      // 还在一步步填时不摆出来，免得和上面要填的密钥弄混；打不开时要能解锁
+      (data.configs.length > 0 && !fresh || data.secrets.length > data.services.length || data.store.trouble || data.store.lost.length > 0) && secrets(data, redraw));
   }
   await draw(true);
-  return { changed: () => draw(), title: "模型", stop: () => { fresh = undefined; } };
+  return { changed: () => draw(), title: "模型", stop: () => {
+    gone = true;
+    clearTimeout(timer);
+    fresh = undefined;
+  } };
 }
 
 /** 别处引起重画时，填了一半的留下。 */
@@ -633,12 +646,11 @@ function serviceForm({ data, old, done }) {
     }))) return;
     // 名称还是原来的网站时，跟着新的地址变
     const same = old && name.value.trim() === host(old.base_url);
-    await run("set_model_service", {
+    await storing("set_model_service", {
       id: old?.id ?? null, key: chosen.key, change_unit: change,
       service: { title: same ? "" : name.value.trim(), base_url: url.value.trim(), secret: chosen.secret, unit: unit.value.trim(), daily_cost, daily_calls },
-    });
+    }, "保存了");
     key.clear();
-    toast("保存了");
     saved(form);
     await done();
   };
@@ -720,7 +732,7 @@ function secrets(data, redraw) {
       h("p", { class: "meta" }, usedBy(s) ?? "没有用到")),
     h("div", { class: "buttons" },
       action("换值", async () => {
-        const value = input("value", { type: "password", autocomplete: "new-password", placeholder: "粘贴到这里" });
+        const value = input("new_value", { type: "password", autocomplete: "new-password", placeholder: "粘贴到这里" });
         const yes = await confirm({
           title: `换掉“${s.title}”的值`,
           body: [h("p", {}, "用它的地方不用改，马上改用新的值。旧的值找不回来。"), field("新的密钥", value)], ok: "换掉",
@@ -729,8 +741,7 @@ function secrets(data, redraw) {
         value.value = "";
         if (!yes) return;
         if (!pasted) throw invalid("没有填新的值，没有改");
-        await run("set_secret", { id: s.id, title: s.title, send_to: s.send_to, value: pasted });
-        toast("换好了");
+        await storing("set_secret", { id: s.id, title: s.title, send_to: s.send_to, value: pasted }, "换好了");
         await redraw();
       }, { "aria-label": `换掉${s.title}的值` }),
       action("删除", async () => {
@@ -754,7 +765,7 @@ function secrets(data, redraw) {
     if (!value.value.trim()) throw invalid("还没有粘贴密钥");
     // 常有人贴来整个网址
     const to = host(site.value) || site.value.trim();
-    await run("set_secret", { title: name.value.trim() || `${to} 的密钥`, send_to: to, value: value.value.trim() });
+    await storing("set_secret", { title: name.value.trim() || `${to} 的密钥`, send_to: to, value: value.value.trim() });
     value.value = "";
     saved(form);
     await redraw();
@@ -765,6 +776,7 @@ function secrets(data, redraw) {
     h("div", { class: "buttons" }, action("添加", add, { type: "submit" })));
   return h("section", { "aria-labelledby": "secrets" }, h("h2", { id: "secrets" }, "密钥"),
     h("p", { class: "hint" }, "应用、历史和这个界面都只看得到名字。每条只会发给它登记的那个网站。"),
+    kept(data.store, redraw),
     data.secrets.length > 0 && h("ul", { class: "rows" }, data.secrets.map((s) => h("li", {}, row(s)))),
     h("details", {}, h("summary", {}, "添加密钥"), keep("secret", form)));
 }
