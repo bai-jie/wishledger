@@ -103,6 +103,10 @@ section > h3, form + h3 { margin-top: 8px; }
 .back { justify-self: start; text-decoration: none; display: inline-flex; align-items: center; min-height: 32px; }
 .back::before { content: ""; width: 7px; height: 7px; margin: 0 8px 0 3px; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(45deg); }
 .loading { color: var(--muted); padding: 36px 32px; }
+/* 整个还没好。多半马上就好，过一会儿才露出来，免得闪一下 */
+.opening { min-height: 82vh; display: grid; place-content: center; justify-items: center; gap: 18px; color: var(--muted); animation: opening .3s .4s both; }
+.opening img { width: 72px; height: 72px; border-radius: 18px; }
+@keyframes opening { from { opacity: 0; } }
 .detail .loading, .source .loading { padding: 0; }
 .exact { font-family: var(--mono); font-size: .92em; white-space: break-spaces; }
 time, .left { font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -430,7 +434,6 @@ dialog .buttons { justify-content: flex-end; }
   details[open]:not(.menu) > summary::after { margin-top: 4px; transform: rotate(-135deg); }
   .page { padding: calc(14px + var(--safe-top)) max(16px, var(--safe-right)) calc(112px + var(--safe-bottom)) max(16px, var(--safe-left)); gap: calc(var(--gap) * 1.4); }
   .loading { padding: 28px 16px; }
-  main > .loading { padding-top: calc(28px + var(--safe-top)); }
   button:not(.link), .button { min-height: 44px; }
   /* iOS 里小于 16px 的输入框一点就放大整页 */
   input:not([type=checkbox]), textarea, select { font-size: max(16px, var(--font)); min-height: 44px; }

@@ -27,6 +27,8 @@ const hash = () => (location.hash.length > 2 ? location.hash : "#/apps");
 
 document.addEventListener("click", (e) => {
   const a = e.target.closest?.("a[href^='#']");
+  // 在底栏上拖着松手，跟着来的那一下不算
+  if (!a && e.target.id === "nav") return;
   via = !a ? undefined : a.closest("#nav") ? "side" : a.matches(".back, .app-bar > a") ? "back" : undefined;
   if (via !== "back" || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   // 正是从那里来的：真的退回去，不在历史里再加一页

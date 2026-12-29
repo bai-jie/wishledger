@@ -1102,6 +1102,34 @@ async function phoneMoves() {
   assert.equal(await went(), "", "减少动态时不动");
   await p.emulateMediaFeatures([]);
 
+  // 底栏：点、拖到哪格松手就去哪页，键盘照旧；待批准那页是普通的
+  await at("有水滴", () => document.getElementById("nav").hasAttribute("data-drop"));
+  const middle = (name) => p.$eval(`#nav .nav-main a[href='#/${name}']`, (e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+  const [from, over] = [await middle("me"), await middle("wish")];
+  await p.touchscreen.touchStart(...from);
+  for (let i = 1; i <= 8; i++) {
+    await p.touchscreen.touchMove(from[0] + ((over[0] - from[0]) * i) / 8, from[1]);
+    await sleep(30);
+  }
+  await sleep(150);
+  assert.equal(await p.evaluate(() => location.hash), "#/me", "没松手不换");
+  await p.touchscreen.touchEnd();
+  await at("拖到了许愿", () => location.hash === "#/wish" && !!document.querySelector("#main > .page-wish"));
+  await still();
+  assert.equal(await went(), "side");
+  await p.touchscreen.tap(...await middle("timeline"));
+  await at("点到了动态", () => location.hash === "#/timeline" && !!document.querySelector("#main > .page-timeline"));
+  await still();
+  await p.focus("#nav .nav-main a[href='#/me']");
+  await p.keyboard.press("Enter");
+  await at("键盘到了“我的”", () => location.hash === "#/me" && !!document.querySelector("#main > .page-me:not([inert])"));
+  assert.equal(await p.$$eval("#nav .glass-lit", (all) => all.filter((e) => !e.inert || e.ariaHidden !== "true").length), 0, "抄的那份不给读屏");
+  await still();
+  await p.evaluate(() => { location.hash = "#/approvals"; });
+  await at("待批准那页是普通的", () => !!document.querySelector("#main > .page-approvals") && !document.getElementById("nav").hasAttribute("data-drop"));
+  await p.touchscreen.tap(...await middle("me"));
+  await at("普通的也能点", () => !!document.querySelector("#main > .page-me:not([inert])"));
+
   // 应用页上的约定、停用等都用同一种对话框
   await p.evaluate(async () => {
     const { confirm } = await import("/dom.js");

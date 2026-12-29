@@ -1,5 +1,7 @@
 // 手指：屏幕窄不窄、能不能动、把弹出的往下拖着关掉。
 
+import { LOOK, easing } from "/motion.js";
+
 const narrow = matchMedia("(max-width: 760px)");
 const less = matchMedia("(prefers-reduced-motion: reduce)");
 /** 按手机的样子排。 */
@@ -7,10 +9,18 @@ export const small = () => narrow.matches;
 /** 系统和用户都没有要减少动态。 */
 export const moving = () => document.documentElement.dataset.effects !== "off" && !less.matches;
 
+/** 全部动作共用的两条曲线：--spring 稍微过头（按下、弹回），--sheet 不过头（换页、弹出）。 */
+const curves = { spring: easing(LOOK.x), sheet: easing(LOOK.sheet) };
+for (const [name, c] of Object.entries(curves)) {
+  if (!c) continue;
+  document.documentElement.style.setProperty(`--${name}`, c.curve);
+  document.documentElement.style.setProperty(`--${name}-ms`, `${c.ms}ms`);
+}
+
 /** 从现在的位置动到 `to`。中途被停掉也算完。 */
-export async function glide(e, to, duration = 200) {
+export async function glide(e, to, duration = curves.sheet?.ms ?? 200) {
   if (moving()) {
-    await e.animate([{ transform: e.style.transform || "none" }, { transform: to }], { duration, easing: "cubic-bezier(.2, 0, 0, 1)" })
+    await e.animate([{ transform: e.style.transform || "none" }, { transform: to }], { duration, easing: curves.sheet?.curve ?? "cubic-bezier(.2, 0, 0, 1)" })
       .finished.catch(() => {});
   }
   e.style.transform = "";

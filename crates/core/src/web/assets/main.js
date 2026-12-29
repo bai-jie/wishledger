@@ -2,6 +2,7 @@
 
 import { login, onPhone, run, status } from "/api.js";
 import { button, empty, fill, h, message, putOff } from "/dom.js";
+import { seat } from "/bar.js";
 import * as moves from "/moves.js";
 import { small } from "/touch.js";
 import * as effects from "/effects.js";
@@ -61,6 +62,7 @@ let wishes = 0;
 function drawNav() {
   const n = shared.approvals.length;
   draw(nav, { page: current, approvals: n, wishes, online: shared.online, apps: shared.apps });
+  seat();
   document.title = `${n > 0 ? `（${n} 个待批准）` : ""}${current.title ?? "wishledger"}`;
 }
 
