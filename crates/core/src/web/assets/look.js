@@ -141,8 +141,8 @@ export function dress(e, shown) {
     put(`glow-${i + 1}`, pair(at(light), at(dark)));
   }
   put("radius", l && `${l.radius}px`);
-  put("gap", l && `${{ compact: 8, normal: 12, roomy: 17 }[l.density]}px`);
-  put("space", l && { compact: 0.7, normal: 1, roomy: 1.4 }[l.density]);
+  // 疏密：全部间距一起乘（app.css 的 --s1 到 --s8）
+  put("space", l && { compact: 0.75, normal: 1, roomy: 1.25 }[l.density]);
   const data = {
     edge: l?.edge, icons: l?.icons, density: l?.density, glow: l?.glow && (l.glow.length > 0 ? "own" : "none"),
   };

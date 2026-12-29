@@ -585,7 +585,7 @@ const firstLook = (app, v) => {
       // 旧的画不出来，只看新的
     }
   }
-  return [[h("h3", {}, "打开时的样子（启用后才能点）"), look], can];
+  return [h("section", {}, h("h3", {}, "打开时的样子（启用后才能点）"), look), can];
 };
 
 function executed(r, info, redraw) {

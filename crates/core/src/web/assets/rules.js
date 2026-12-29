@@ -15,7 +15,7 @@ const kind = (o) => (typeof o === "string" ? o : o.ask.capability === "approval.
 
 export async function show(root) {
   const apps = await run("apps");
-  const box = h("div", {});
+  const box = h("div", { class: "parted" });
 
   let seen;
   const begin = turns();
@@ -42,7 +42,7 @@ export async function show(root) {
           if (!yes) return;
           await run("remove_rule", { id: r.id });
           await draw();
-        }, { class: "link", "aria-label": `删除规则 ${r.id}` })))),
+        }, { class: "link bad", "aria-label": `删除规则 ${r.id}` })))),
     switches.length > 0 && h("section", {}, h("h2", {}, "应用的权限里，你收紧的"),
       h("p", { class: "hint" }, "在应用页的权限旁边改；卸载应用时会一起删掉。"),
       h("ul", { class: "rows" }, switches.map((r) => h("li", { class: "rule" },

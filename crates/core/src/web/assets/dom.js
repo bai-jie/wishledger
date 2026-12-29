@@ -391,7 +391,7 @@ export const field = (label, control, hint) =>
   h("label", { class: "field" }, h("span", { class: "label" }, label), control,
     hint && h("span", { class: "hint" }, hint));
 
-export const empty = (title, ...rest) => h("div", { class: "empty" }, h("p", { class: "empty-title" }, title), rest);
+export const empty = (title, ...rest) => h("div", { class: "empty" }, h("h2", {}, title), rest);
 
 /** 做完一件事后跳到结果，`jump`：怎么跳，做完就不该再退回来的用 moves.js 的 `replace`；其间用户去了别的页面就不打扰，免得他正要点的东西被换掉。 */
 export async function thenGo(f, where, jump = (to) => { location.hash = to; }) {

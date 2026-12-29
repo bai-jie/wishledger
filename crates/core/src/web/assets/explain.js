@@ -137,7 +137,7 @@ export async function show(root, { id: app, reload }) {
         info.from !== null && !changes.shown && start("changes", `只说和版本 ${info.from} 比改了哪里`),
         info.explanations.length > 0 && action("删除这些解释…", async () => {
           if (await deleteContents({ explanations: { app, version: info.version } }, "删除对这个版本的解释？", "问过的问题也一起删。应用不受影响。")) await draw(true);
-        }, { class: "link" }, "正在看有哪些内容…")),
+        }, { class: "link bad" }, "正在看有哪些内容…")),
       changes.shown && [h("h3", {}, `和版本 ${info.from} 比改了哪里`), shown(changes),
         h("div", { class: "buttons" }, start("changes", "重新比较", { class: "link" }))]);
     const asked = info.explanations.filter((x) => kind(x) === "question");

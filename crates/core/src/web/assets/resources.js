@@ -286,7 +286,7 @@ function configs(data, redraw) {
         c.id !== fresh && outcome(c.id)),
       h("div", { class: "buttons" }, tryButton(c, redraw, {}),
         h("a", { class: "button", href: page(`config/${c.id}`), "aria-label": `修改${c.title}` }, "修改"),
-        action("删除", () => removeConfig(data, c, redraw), { class: "link", "aria-label": `删除${c.title}` })));
+        action("删除", () => removeConfig(data, c, redraw), { class: "link bad", "aria-label": `删除${c.title}` })));
   };
   return h("section", { "aria-labelledby": "configs" }, h("h2", { id: "configs" }, "模型配置"),
     h("p", { class: "hint" }, "一套是一个模型加它的参数，可以给许多用途共用。"),
@@ -612,7 +612,7 @@ function services(data, redraw) {
         if (!yes) return;
         await run("remove_model_service", { id: s.id });
         await redraw();
-      }, { class: "link", "aria-label": `删除${s.title}` })));
+      }, { class: "link bad", "aria-label": `删除${s.title}` })));
   return h("section", { "aria-labelledby": "services" }, h("h2", { id: "services" }, "模型服务"),
     h("p", { class: "hint" }, "到了 24 小时的上限就不再请求。"),
     h("ul", { class: "rows" }, data.services.map((s) => h("li", {}, row(s)))),
@@ -785,7 +785,7 @@ function secrets(data, redraw) {
         if (!yes) return;
         await run("remove_secret", { id: s.id });
         await redraw();
-      }, { class: "link", "aria-label": `删除${s.title}` })));
+      }, { class: "link bad", "aria-label": `删除${s.title}` })));
 
   const site = input("send_to", { placeholder: "api.example.com" });
   const name = input("secret_title", { maxlength: "100" });

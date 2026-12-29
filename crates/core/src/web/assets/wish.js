@@ -198,7 +198,7 @@ async function one(root, { id }) {
       w.status !== "working" && !w.erased && h("p", { class: "erase" }, action("删除这次许愿的内容…", async () => {
         const also = here && "做出来的应用不受影响。";
         if (await deleteContents({ wish }, "删除这次许愿的内容？", also)) await draw();
-      }, { class: "link" }, "正在看有哪些内容…")));
+      }, { class: "link bad" }, "正在看有哪些内容…")));
   }
 
   function again(w) {
