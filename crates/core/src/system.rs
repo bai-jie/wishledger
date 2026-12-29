@@ -179,6 +179,11 @@ impl System {
             .tx(|tx| tx.query_row("SELECT COALESCE(MAX(id), 0) FROM records", [], |r| r.get(0)))?)
     }
 
+    /// `~` 是哪个文件夹。
+    pub fn home_folder(&self) -> String {
+        self.core.home().to_string_lossy().into_owned()
+    }
+
     /// 现在用的外观。每个页面打开时都要，不必经过用户命令。
     pub fn look_now(&self) -> CommandResult<crate::looks::LookNow> {
         Ok(self.core.look_now()?)

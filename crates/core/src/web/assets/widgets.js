@@ -393,6 +393,8 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
   let floating = null;
   /** 悬浮的按钮：缩成只有图标、往左挪了多少、完全让开 */
   let pose = { small: false, left: 0, away: false };
+  /** 正在往下看：只留图标。和“为了让开才缩成图标”分开记，不然让开过一次就再也不带字了 */
+  let down = false;
   let scrolledTo = null;
   let settling = 0;
   /** 正在画的部件在哪些列表的哪一条里 */
@@ -771,7 +773,7 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
     const icon_ = float.querySelector(".icon").getBoundingClientRect().width;
     const full = Math.min(label.scrollWidth, width * 0.6) + icon_ + 47;
     const at = (wide, moved) => ({ left: right - margin - moved - wide, right: right - margin - moved, top: bottom - height, bottom });
-    const places = [...(pose.small ? [] : [{ small: false, left: 0, box: at(full, 0) }]),
+    const places = [...(down ? [] : [{ small: false, left: 0, box: at(full, 0) }]),
       ...[0, (width - small) / 2 - margin, width - small - 2 * margin].map((moved) => ({ small: true, left: Math.round(moved), box: at(small, moved) }))]
       .filter((p) => p.box.left >= left);
     const near = [...body.querySelectorAll(inputs)].map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width > 0 && r.bottom > bottom - height && r.top < bottom);
@@ -790,10 +792,12 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
     if (!root.isConnected) return document.removeEventListener("scroll", onScroll, true);
     if (!floating) return;
     const { top } = root.getBoundingClientRect();
-    const moved = top - (scrolledTo ?? top);
-    if (scrolledTo === null || Math.abs(moved) > 6) scrolledTo = top;
-    if (Math.abs(moved) > 6 && pose.small !== moved < 0) {
-      pose = { small: moved < 0, left: 0, away: false };
+    // 从最远到过的地方算起，往回一点就算，慢慢滚也一样
+    scrolledTo = scrolledTo === null ? top : down ? Math.min(scrolledTo, top) : Math.max(scrolledTo, top);
+    if (Math.abs(top - scrolledTo) > 6) {
+      down = !down;
+      scrolledTo = top;
+      pose = { small: down, left: 0, away: false };
       const float = over.querySelector(".ui-float");
       if (float) posed(float);
     }

@@ -147,14 +147,42 @@ export function block(text, { diff = false, max = Infinity } = {}) {
 
 /** 已经转义好的各行。 */
 export function verbatim(lines, diff = false) {
-  const kind = (l) => {
+  // 开头的“--- 文件”“+++ 文件”不是改动
+  const head = diff && lines[0]?.startsWith("--- ") && lines[1]?.startsWith("+++ ") ? 2 : 0;
+  const kind = (l, i) => {
     if (!diff) return undefined;
+    if (i < head) return "hunk";
     if (l.startsWith("+")) return "added";
     if (l.startsWith("-")) return "removed";
     return l.startsWith("@@") ? "hunk" : undefined;
   };
   return h("ol", { class: "verbatim", tabindex: "0", "aria-label": `内容，共 ${lines.length} 行` },
-    lines.map((l) => h("li", { class: kind(l) }, h("span", {}, withSpaces(l)))));
+    lines.map((l, i) => h("li", { class: kind(l, i) }, h("span", {}, withSpaces(l)))));
+}
+
+/** 已经转义好的各行，太长就先放开头，写明还有多少没显示。 */
+export function clipped(lines, diff = false) {
+  const LINES = 12, CHARS = 300;
+  const size = (all) => all.reduce((n, l) => n + l.length, 0);
+  const total = size(lines);
+  // 只多一点就不收
+  if (lines.length <= LINES + 4 && total <= CHARS * 1.5) return verbatim(lines, diff);
+  const head = [];
+  let room = CHARS;
+  for (const l of lines.slice(0, LINES)) {
+    if (room <= 0) break;
+    head.push(l.length > room ? [...l].slice(0, room).join("") : l);
+    room -= l.length;
+  }
+  const wrap = h("div", { class: "clipped" }, verbatim(head, diff),
+    h("p", { class: "warning" }, "上面只是开头，还有 ", lines.length > head.length && `${lines.length - head.length} 行、`,
+      `${(total - size(head)).toLocaleString("zh-CN")} 个字没有显示。`,
+      button(`看全部${lines.length > 1 ? ` ${lines.length} 行` : ""}`, () => {
+        const all = verbatim(lines, diff);
+        wrap.replaceWith(all);
+        all.focus({ preventScroll: true });
+      }, { class: "link" })));
+  return wrap;
 }
 
 /** 外来的话：只有一行就接在后面；多行的每行一段，左边有竖线，看得出从哪到哪都是对方说的。 */

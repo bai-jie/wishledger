@@ -1,14 +1,16 @@
 // 待批准。这里点错的后果最重：
-// - 请求的全部内容都在按钮上方，逐字显示，不截断；核心标为不完整的没有批准按钮。
+// - 先一句话说清哪个应用想做什么，这句话由系统写。真正会发生的事、交出去的内容、看不出里面是什么、
+//   名称会认错，都在按钮上方，不收起来。命令总是全部显示；别的内容太长时先放开头，写明还有多少。
+//   为什么问、模型的看法、约定、校验和在按钮下面的“细节”里。核心标为不完整的没有批准按钮。
 // - 每张卡片固定对应一份请求，答复带着它的标识。新来的加在最后；处理完、过期的留在原位，
 //   下面的不会移上来。卡片出现、列表变化、切回这个标签页之后，按钮有一小段时间点不了。
 // 下面另有一栏是没等到答复的：那次运行已经结束，批准就是让应用从头再运行一次。
 
 import { run, status } from "/api.js";
-import { button, empty, exact, exactLines, field, fill, h, inlineOrBlock, list, message, named, turns, u, verbatim } from "/dom.js";
+import { button, clipped, empty, exact, exactLines, field, fill, h, inlineOrBlock, list, message, named, turns, u, verbatim, withSpaces } from "/dom.js";
 import { tile } from "/icons.js";
 import { contract } from "/permissions.js";
-import { appTitle, argument, asked, basis, capabilities, capability, time } from "/words.js";
+import { argument, asked, basis, called, capabilities, mistakable, tag, time, want } from "/words.js";
 
 /** 要用户同意的按钮，出现后多久才点得了。 */
 export const ARM_MS = 1000;
@@ -29,7 +31,7 @@ export async function show(root, { id, shared }) {
   const box = h("div", { class: "cards" });
   const lateBox = h("div", { class: "cards" });
   const lateSection = h("section", { hidden: true, "aria-labelledby": "unanswered" }, h("h2", { id: "unanswered" }, "没等到你答复的"),
-    h("p", { class: "hint" }, "那时没有做，那次运行也已经结束。现在批准，应用会用原来的事件从头再运行一次，遇到完全相同的请求就不再问；内容、应用的版本或规则变了，会重新问你。"),
+    h("p", { class: "hint" }, "当时没有做，那次运行也已经结束。批准就让应用从头再运行一次；内容、版本或规则变了，会重新问你。"),
     lateBox);
   const none = h("div", {});
   const found = () => shared.approvals.some(here) || late.some((x) => here(x.request));
@@ -69,7 +71,7 @@ export async function show(root, { id, shared }) {
     }
     for (const p of shared.approvals) {
       if (cards.has(key(p))) continue;
-      const c = card(p, apps, rearm);
+      const c = card(p, apps, shared.home_folder, rearm);
       cards.set(key(p), c);
       box.append(c.element);
       moved = true;
@@ -81,7 +83,7 @@ export async function show(root, { id, shared }) {
     for (const x of late) {
       const old = lateCards.get(key(x.request));
       if (old?.same(x)) continue;
-      const c = lateCard(x, apps, rearm);
+      const c = lateCard(x, apps, shared.home_folder, rearm);
       if (old) old.element.replaceWith(c.element);
       else lateBox.append(c.element);
       lateCards.set(key(x.request), c);
@@ -113,7 +115,7 @@ export async function show(root, { id, shared }) {
   window.addEventListener("focus", visible);
   const clock = setInterval(() => cards.forEach((c) => c.tick()), 1000);
   fill(root, h("h1", {}, "待批准"),
-    h("p", { class: "hint" }, "看清楚再决定。到时间没有答复就算拒绝；应用的请求，之后还可以在这一页批准并重新运行。"),
+    h("p", { class: "hint" }, "到时间没有答复就算拒绝。应用的请求，之后还能在这里重新运行。"),
     warning, none, box, lateSection);
   draw();
   return {
@@ -131,15 +133,11 @@ export async function show(root, { id, shared }) {
 
 const key = (p) => `${p.id} ${p.digest}`;
 
-const shown = ({ lines, special }) => [
-  special && h("p", { class: "warning" }, "里面有看不见的字符，已写成 \\u{…} 的样子；原有的 \\ 写成两个。"),
-  verbatim(lines),
-];
+const hidden = (special) => special && h("p", { class: "warning" }, "里面有看不见的字符，已写成 \\u{…} 的样子；原有的 \\ 写成两个。");
 
 /** `apps`：各应用的名称、图标和颜色。 */
-function card(p, apps, rearm) {
-  const called = (id) => named(apps.get(id)?.name ?? id, id);
-  const from = causedBy(p, called);
+function card(p, apps, home, rearm) {
+  const from = causedBy(p, apps);
   let over = false;
   let locked = true;
   let sending = false;
@@ -177,18 +175,19 @@ function card(p, apps, rearm) {
   const approve = button("批准", answer(true), { class: "approve" });
   const reject = button("拒绝", answer(false), { class: "reject" });
   const always = button("批准，以后在这个目录都允许完全相同的命令", answer(true, { always: true }), { class: "link" });
-  const whole = button(from
-    ? ["批准，", from(), " 这次运行引起的，", called(p.app), " 的这一条都允许：", u(p.whole_run)]
-    : ["批准，这次运行里都允许：", u(p.whole_run)], answer(true, { whole_run: true }), { class: "link" });
+  const whole = button(h("span", {}, from
+    ? ["批准，", from(), "这次运行引起的，", called(p.app, apps), "的这一条都允许：", u(p.whole_run)]
+    : ["批准，这次运行里都允许：", u(p.whole_run)]), answer(true, { whole_run: true }), { class: "link" });
   const buttons = [reject, ...(p.truncated ? [] : [approve]), ...(p.command && !p.truncated ? [always] : []),
     ...(p.whole_run && !p.truncated ? [whole] : [])];
   const update = () => buttons.forEach((b) => { b.disabled = locked || over || sending; });
 
-  const body = contents(p, from);
+  const body = contents(p, apps, from, home);
   const foot = h("div", { class: "card-foot" },
     p.truncated && h("p", { class: "warning" }, "内容太长，上面显示的不完整，所以不能批准，只能拒绝。"),
+    h("div", { class: "buttons decide" }, buttons),
     h("details", {}, h("summary", {}, "附上拒绝的理由"), field("会告诉对方；可以不填", note)),
-    h("div", { class: "buttons decide" }, buttons));
+    details(p, apps));
   const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": title },
     heading(p, apps, h("span", { class: "meta" }, time(p.since), left)), body, foot, outcome);
 
@@ -221,61 +220,140 @@ function card(p, apps, rearm) {
 }
 
 /** 别的应用请求它做的：第一个是引起的，后面是经过的。每次调用都新画一份。 */
-function causedBy(p, called) {
+function causedBy(p, apps) {
   const [by, ...through] = p.askers ?? [];
-  return by && (() => [called(by), through.length > 0 && ["（经过 ", through.map((a, i) => [i > 0 && "、", called(a)]), "）"]]);
+  return by && (() => [called(by, apps), through.length > 0 && ["（经过 ", through.map((a, i) => [i > 0 && "、", called(a, apps)]), "）"]]);
 }
 
-/** 谁想要做什么。 */
-const heading = (p, apps, meta) => h("header", {}, tile(p.app === "agent" ? { icon: "terminal" } : apps.get(p.app)),
-  h("div", {}, h("h2", { id: `ask-${p.id}` },
-    (p.app === "agent" ? named : appTitle)(apps.get(p.app)?.name ?? p.app, p.app), " 想要", u(p.contract?.ours ? p.contract.title : capability(p.capability))), meta));
+/** 一句话：谁想做什么。应用自己定的约定，标题是它自己说的，不放进这句话。 */
+function heading(p, apps, meta) {
+  const app = p.app !== "agent" && apps.get(p.app);
+  const c = p.contract;
+  const by = c?.by_app && called(c.by_app, apps);
+  return h("header", {}, tile(p.app === "agent" ? { icon: "terminal" } : app),
+    h("div", {}, h("h2", { id: `ask-${p.id}` },
+      p.app === "agent" ? "agent" : [tag(["应用", "plain"]), " ", called(p.app, apps)], p.app === "agent" ? " 想" : "想",
+      c ? ["请", by ?? "别的应用", c.ours ? ["做：", u(c.title ?? "")] : "做一件事"] : want(p)), meta,
+    app && warnOf(app.name, p.app, apps)));
+}
+const warnOf = (name, id, apps) => {
+  const why = mistakable(name, id, apps);
+  return why && h("p", { class: "warning" }, why, "。看清编号：", u(id, "id"));
+};
 
-/** 先一句话说清要做什么，再列请求的全部内容，和为什么问。 */
-function contents(p, from) {
+/** 参数原样写出来时，核心给的那句话是什么样。一样就不重复；不一样（如重定向）要显示。 */
+const plainly = {
+  "fs.list": (a) => `列出 ${a.dir}`, "fs.move": (a) => `把 ${a.from} 移动到 ${a.to}`,
+  "fs.read": (a) => `读取 ${a.path}`, "fs.read_raw": (a) => `原样读取 ${a.path}`,
+  "fs.create": (a) => `新建 ${a.path}`, "fs.append": (a) => `在 ${a.path} 末尾加内容`, "fs.replace": (a) => `把 ${a.path} 整个换成新的内容`,
+  "fs.write": (a) => `写入 ${a.path}`, "fs.edit": (a) => `修改 ${a.path}`,
+  "net.get": (a) => `读取 ${a.url}${a.secret ? `，带上密钥 ${a.secret}` : ""}`,
+  "notify": (a) => `通知“${a.title}”：${a.body}`,
+};
+function told(p, apps) {
+  const c = p.contract;
+  const same = c ? `请求 ${apps.get(c.by_app)?.name} ${p.capability}：${c.title}` : plainly[p.capability]?.(p.args ?? {});
+  return p.summary !== same && h("p", {}, exact(p.summary));
+}
+
+/** 实际涉及的位置里，从参数看不出来的：路径经过符号链接、相对路径、别的网站。 */
+function elsewhere(p, home) {
+  const a = p.args ?? {};
+  const written = (p.capability === "fs.move" ? [a.from, a.to] : [a.path ?? a.dir])
+    .map((x) => (typeof x === "string" && home ? x.replace(/^~(?=\/|$)/, home) : x));
+  let n = 0;
+  return p.resources.filter((r) => {
+    if (r.kind === "path") return r.value !== written[n++];
+    if (r.kind === "secret") return r.value !== a.secret;
+    if (r.kind === "event") return r.value !== a.type;
+    return !(p.capability === "net.get" ? URL.canParse(a.url) && new URL(a.url).hostname === r.value : p.summary.includes(`（${r.value}）`));
+  });
+}
+const places = { path: "实际位置", domain: "网站", event: "事件类型", secret: "带上密钥" };
+
+/** 批准前一定要看到的：对象、交出去的全部内容、交给谁。`home`：`~` 是哪里。 */
+function contents(p, apps, from, home) {
   const c = p.command;
+  const k = p.contract;
   return h("div", { class: "card-body" },
-    h("p", { class: "ask-summary" }, c ? c.lines.length === 1 ? "在你的电脑上执行这条命令" : `在你的电脑上执行这 ${c.lines.length} 行命令` : exact(p.summary)),
-    from && h("p", {}, "由应用 ", from(), " 引起，不是它自己要做的。"),
+    from && h("p", {}, "由应用", from(), "引起，不是它自己要做的。"),
     c ? [
-      shown(c),
-      facts([["执行目录", exact(c.dir)], c.dir !== c.workdir && ["能改的范围", exact(c.workdir)],
-        ["最长", `${c.timeout_seconds} 秒`]]),
+      hidden(c.special), verbatim(c.lines),
+      object("在这个文件夹里执行", exact(c.dir)), c.dir !== c.workdir && object("能改的范围", exact(c.workdir)),
     ] : [
-      facts(p.resources.map((r) => [r.kind === "secret" ? "带上密钥" : "实际位置", exact(r.value)])),
-      p.detail ? [h("h3", {}, "改动"), diff(p.detail)]
-        : p.fields?.length > 0 ? [h("h3", {}, "交出去的全部内容"), p.fields.map(handed)]
-        : [h("h3", {}, "请求的全部内容"), Object.entries(p.args ?? {}).map(([k, v]) =>
-          h("div", { class: "argument" }, h("span", { class: "label" }, argument[k] ?? u(k)), shown(exactLines(typeof v === "string" ? v : JSON.stringify(v)))))],
+      told(p, apps),
+      k && [
+        !k.ours && h("p", {}, "这件事是应用自己定的，不是 wishledger 定的。它自己说是：“", u(k.title ?? ""), "”"),
+        k.by_app ? object("交给", handler(k, apps)) : h("p", { class: "warning" }, "现在没有应用来做它。"),
+      ],
+      p.detail ? [given("path", p.args?.path), h("h3", {}, "改动（+ 加上，- 去掉）"), diff(p.detail, !!p.args?.path)]
+        : p.fields?.length > 0 ? p.fields.map(handed)
+        : Object.entries(p.args ?? {}).map(([name, v]) => given(name, v)),
+      elsewhere(p, home).map((r) => object(places[r.kind], exact(r.value))),
     ],
-    facts([
-      ["为什么问你", basis(p.basis)],
-      p.task && ["你交给它的任务", inlineOrBlock(p.task)],
-      p.reason && ["它说的原因", u(p.reason)],
-      ...p.asked.map((a) => ["询问", asked(a)]),
-    ]),
-    p.contract && facts([["约定", [p.contract.ours ? "wishledger 定的：" : "应用自己定的，它自己说是：", u(p.contract.title ?? "")]], ["交给", p.contract.by_app ? [u(p.contract.handled_by), " ", u(p.contract.by_app, "id"), ` 版本 ${p.contract.by_version}`] : "现在没有应用实现它"]]),
-    (p.contract || p.capability in capabilities) && h("p", {}, button("看约定", () => contract([p.capability], p.app === "agent" ? null : p.app), { class: "link" })));
+    p.reason && h("p", { class: "hint" }, "它说的原因：“", u(p.reason), "”"));
 }
 
-/** 照约定列出的一项：它的意思，和这一次实际交出的内容。 */
+const object = (label, ...value) => h("div", { class: "argument" }, h("span", { class: "label" }, label), h("p", {}, value));
+
+/** 交给哪个应用做，和它能把内容带去哪里。 */
+function handler(k, apps) {
+  const name = apps.get(k.by_app)?.name;
+  const powers = name && k.handled_by?.startsWith(`${name}：`) ? k.handled_by.slice(name.length + 1) : k.handled_by;
+  return [tag(["应用", "plain"]), " ", called(k.by_app, apps), h("span", { class: "hint" }, " ", u(powers ?? "")), name && warnOf(name, k.by_app, apps)];
+}
+
+/** 一个参数：短的一行，长的一块。 */
+const given = (name, v) => (v === undefined ? null
+  : h("div", { class: "argument" }, h("span", { class: "label" }, argument[name] ?? u(name)), v === null ? h("p", { class: "hint" }, "没有写") : words(typeof v === "string" ? v : JSON.stringify(v))));
+
+function words(text) {
+  const { lines, special } = exactLines(text);
+  return [hidden(special), lines.length === 1 && text.length <= 300 ? h("p", {}, h("bdi", { class: "exact" }, withSpaces(lines[0]))) : clipped(lines)];
+}
+
+/** 照约定列出的一项：这一次实际交出的内容。 */
 function handed(f) {
   const b = f.binary;
   return h("div", { class: "argument" },
-    h("span", { class: "label" }, f.title ? [u(f.title), " "] : null, u(f.name, "id")),
-    b ? [h("p", {}, u(b.what), "。"), h("p", { class: "hint" }, `${b.bytes.toLocaleString("zh-CN")} 字节的二进制内容，校验和 `, u(b.sha256, "id"), "。")]
-      : [f.decoded && h("p", { class: "hint" }, "它交出的是二进制的写法，解开后是下面的文字。"), shown(exactLines(f.text))],
-    h("p", { class: "hint" }, f.title ? ["约定里的意思：", u(f.meaning)] : "约定里没有写这一项。"));
+    h("span", { class: "label" }, f.title ? u(f.title) : [u(f.name, "id"), "（约定里没有写这一项）"]),
+    b ? h("p", {}, u(b.what), `。大小 ${size(b.bytes)}。`)
+      : [f.decoded && h("p", { class: "hint" }, "它交出的是二进制的写法，解开后是下面的文字。"), words(f.text)]);
+}
+const size = (n) => (n < 1024 ? `${n} 字节` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
+
+function diff(text, named) {
+  const { lines, special } = exactLines(text.replace(/\n+$/, ""));
+  // 开头两行是文件名，上面有了
+  const head = named && lines[0].startsWith("--- ") && lines[1]?.startsWith("+++ ");
+  return [hidden(special), clipped(head ? lines.slice(2) : lines, true)];
 }
 
-function diff(text) {
-  const { lines, special } = exactLines(text.replace(/\n+$/, ""));
-  return [special && h("p", { class: "warning" }, "里面有看不见的字符，已写成 \\u{…} 的样子；原有的 \\ 写成两个。"),
-    verbatim(lines, true)];
+/** 不看也能决定的：为什么问、模型的看法、约定、编号、校验和。 */
+function details(p, apps, ...more) {
+  const k = p.contract;
+  const agent = p.app === "agent";
+  return h("details", { class: "ask-details" }, h("summary", {}, "细节"),
+    facts([
+      ["为什么问你", basis(p.basis)],
+      ...p.asked.map((a) => ["询问", asked(a)]),
+      p.task && ["你交给它的任务", inlineOrBlock(p.task)],
+      p.command && ["最长", `${p.command.timeout_seconds} 秒`],
+      !agent && ["应用", named(apps.get(p.app)?.name ?? p.app, p.app)],
+      k?.by_app && ["由谁来做", [named(apps.get(k.by_app)?.name ?? k.by_app, k.by_app), ` 版本 ${k.by_version}`]],
+      k && ["约定", [k.ours ? "wishledger 定的 " : "应用自己定的 ", u(p.capability, "id")]],
+      ...(p.fields ?? []).flatMap((f) => [
+        f.title && f.meaning && [["“", u(f.title), "”在约定里的意思"], u(f.meaning)],
+        f.binary && [["“", u(f.title ?? f.name), "”的校验和"], [`${f.binary.bytes.toLocaleString("zh-CN")} 字节，`, u(f.binary.sha256, "id")]],
+      ]),
+      ...p.resources.filter((r) => r.kind === "path").map((r) => ["实际位置", exact(r.value)]),
+      ...more,
+    ]),
+    (k || p.capability in capabilities) && h("p", {}, button("看约定", () => contract([p.capability], agent ? null : p.app), { class: "link" })));
 }
 
 /** 没等到答复的一个：批准就重新运行一次。 */
-function lateCard(x, apps, rearm) {
+function lateCard(x, apps, home, rearm) {
   const p = x.request;
   let over = false;
   let locked = true;
@@ -312,20 +390,17 @@ function lateCard(x, apps, rearm) {
   const update = () => buttons.forEach((b) => { b.disabled = locked || over || sending; });
 
   const foot = h("div", { class: "card-foot" },
-    facts([
-      ["为什么没等到", u(x.why)],
-      x.run_id && ["那次运行", [x.app !== p.app && [appTitle(apps.get(x.app)?.name ?? x.app, x.app), "，"], u(x.cause), " ",
-        h("a", { href: `#/timeline?run=${x.run_id}` }, "看那次运行")]],
-    ]),
+    h("p", { class: "hint" }, "没等到的原因：", u(x.why), "。", x.run_id && h("a", { href: `#/timeline?run=${x.run_id}` }, "看那次运行")),
     x.done_total > 0 && h("div", { class: "warning" },
       `那次运行已经做了 ${x.done_total} 件事，重新运行会从头再来，可能再做一遍：`,
       list([...x.done.map((t) => u(t)), ...(x.done_total > x.done.length ? ["…"] : [])], "plain")),
     x.blocked ? h("p", { class: "warning" }, "现在不能重新运行：", u(x.blocked), "。")
       : x.ask_again && h("p", { class: "warning" }, "不能直接批准：", u(x.ask_again), "。可以重新运行，到时再问你。"),
-    h("div", { class: "buttons decide" }, buttons));
+    h("div", { class: "buttons decide" }, buttons),
+    details(p, apps, x.run_id && ["那次运行", [x.app !== p.app && ["应用", called(x.app, apps), "，"], u(x.cause)]]));
   const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": `ask-${p.id}` },
     heading(p, apps, h("span", { class: "meta" }, time(p.since), h("span", {}, "留到 ", time(x.until)))),
-    contents(p, causedBy(p, (id) => named(apps.get(id)?.name ?? id, id))), foot, outcome);
+    contents(p, apps, causedBy(p, apps), home), foot, outcome);
 
   function finish(text) {
     over = true;

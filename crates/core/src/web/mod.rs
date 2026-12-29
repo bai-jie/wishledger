@@ -701,6 +701,8 @@ impl Web {
             "samples": samples,
             "look": self.system.look_now()?,
             "home": home,
+            // 待批准的页面用来看出“实际位置”和写的是不是同一处
+            "home_folder": self.system.home_folder(),
         }))
     }
 
