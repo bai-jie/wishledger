@@ -474,7 +474,7 @@ type GlanceTodo = {
 };
 
 /** 图标，选最像应用用途的 */
-type Icon = "wallet" | "coins" | "chart" | "calculator" | "cart" | "tag" | "receipt" | "checklist" | "note" | "book" | "calendar" | "clock" | "hourglass" | "bell" | "repeat" | "file" | "folder" | "download" | "box" | "image" | "camera" | "music" | "video" | "mic" | "globe" | "news" | "mail" | "chat" | "link" | "search" | "translate" | "code" | "terminal" | "home" | "car" | "plane" | "pin" | "sun" | "rain" | "drop" | "leaf" | "paw" | "food" | "cup" | "heart" | "pill" | "sport" | "moon" | "scale" | "person" | "people" | "gift" | "star" | "game" | "bulb" | "wrench" | "briefcase" | "school" | "blocks" | "circles" | "diamond" | "hexagon" | "waves" | "petals";
+type Icon = "wallet" | "coins" | "chart" | "calculator" | "cart" | "tag" | "receipt" | "checklist" | "note" | "book" | "calendar" | "clock" | "hourglass" | "bell" | "repeat" | "file" | "folder" | "download" | "box" | "image" | "camera" | "music" | "video" | "mic" | "globe" | "news" | "mail" | "chat" | "link" | "search" | "translate" | "code" | "terminal" | "home" | "car" | "plane" | "pin" | "sun" | "rain" | "drop" | "leaf" | "paw" | "food" | "cup" | "heart" | "pill" | "sport" | "moon" | "scale" | "person" | "people" | "gift" | "star" | "game" | "bulb" | "wrench" | "briefcase" | "school" | "baby" | "bottle" | "meal" | "bath" | "bed" | "syringe" | "tooth" | "run" | "bike" | "bus" | "plant" | "smile" | "clothes" | "backpack" | "blocks" | "circles" | "diamond" | "hexagon" | "waves" | "petals";
 
 type Tab = {
   label: string;

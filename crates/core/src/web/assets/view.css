@@ -109,7 +109,10 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .ui-hit .s, .ui-row.head .s { font-size: var(--small); color: var(--muted); }
 .ui-hit .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
 .ui-hit .ui-mini { width: 58px; height: 26px; flex: none; }
-.v { text-align: right; line-height: 1.35; flex: none; max-width: 45%; }
+.v { text-align: right; line-height: 1.35; flex: 0 1 auto; min-width: 0; max-width: 45%; }
+/* 日期、金额这样的短字不折行：左边先让，让到只剩几个字还放不下才折 */
+.v.short { max-width: none; word-break: keep-all; }
+.names:has(~ .v.short) { min-width: 4em; }
 .v b { font-weight: 550; display: block; }
 .v small { font-size: var(--small); color: var(--muted); }
 .ui-row.head { font-size: calc(var(--text) * 1.13); }
@@ -124,9 +127,14 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .app-ui .ui-line button.ui-press.danger { background: none; }
 .app-ui button.ui-more { width: 34px; height: 34px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: var(--fill-2); color: var(--ink); justify-content: center; flex: none; }
 .app-ui .ui-line > button.ui-more { background: none; margin-right: -8px; color: var(--muted); }
-.ui-float { align-self: end; justify-self: end; position: sticky; bottom: calc(var(--below, 0px) + var(--told, 0px) + 20px); margin: 0 18px 20px; pointer-events: auto; }
+.ui-float { align-self: end; justify-self: end; position: sticky; bottom: calc(var(--below, 0px) + var(--told, 0px) + 20px); margin: 0 18px 20px; pointer-events: auto; transition: transform .2s ease-out, opacity .15s; }
 .app-ui button.ui-press.main { min-height: 52px; padding: 0 22px 0 18px; box-shadow: 0 10px 26px -8px #0000006b; }
-.ui-press.main .icon { width: 1.45em; height: 1.45em; }
+.ui-press.main .icon { width: 1.45em; height: 1.45em; flex: none; }
+.ui-press.main span { max-width: 60cqi; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: max-width .2s ease-out, opacity .15s; }
+/* 往下看时只留图标；字还在，读屏照样念 */
+.app-ui .ui-float.small button.ui-press.main { width: 52px; padding: 0; gap: 0; }
+.ui-float.small .ui-press.main span { max-width: 0; opacity: 0; }
+.ui-float.away { opacity: 0; } .ui-float.away * { pointer-events: none !important; }
 .app-ui :is(button, summary, [tabindex]):focus-visible { outline: 2px solid var(--hue); outline-offset: 1px; }
 
 /* 勾选 */
