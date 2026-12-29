@@ -2081,9 +2081,10 @@ async function trickyUi() {
   // 应用写的字再长、再多，也挡不住整页，总能关掉
   await go("#/open/tricky");
   await click("慢", ".app-ui");
-  for (const b of await page.$$(".app-ui .ui-check input")) await b.click();
+  // 一次点完：要赶在“慢”做完之前离开，WebKit 里一个个点来不及
+  await page.$$eval(".app-ui .ui-check input", (all) => all.forEach((e) => e.click()));
   await go("#/rules");
-  await until("六条只留五条", () => page.$("#late .hint"), 40000);
+  await until("六条只留五条", () => page.$("#late .hint"), 20000);
   await shot("界面-离开后很长", { only: ["", "-手机"] });
   await page.setViewport({ width: 375, height: 640 });
   const [box, ok, count] = await page.$eval("#late", (e) => [e.getBoundingClientRect().toJSON(), e.querySelector("button").getBoundingClientRect().toJSON(), e.querySelectorAll("li").length]);
