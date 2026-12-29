@@ -317,10 +317,15 @@ fn bad_secrets_and_manifests_are_rejected() {
     e.fail(set(&e, None, "a.example.com", None));
     e.fail(set(&e, Some("none"), "a.example.com", Some(KEY)));
     let id = save(&e, "a.example.com", KEY);
-    // 只改名称可以；换网站必须重新填值
+    // 只改名称可以；换网站不行，填了新值也不行
     e.run(set(&e, Some(&id), "a.example.com", None));
-    e.fail(set(&e, Some(&id), "evil.test", None));
-    assert!(all(&e)[0].spec.send_to == "a.example.com");
+    let before = (stored(&e), all(&e));
+    for value in [None, Some("new-value-123456")] {
+        let err = e.fail(set(&e, Some(&id), "evil.test", value));
+        assert_eq!(err.code, CommandErrorCode::Invalid);
+        assert!(err.message.contains("新建"), "{err}");
+    }
+    assert_eq!((stored(&e), all(&e)), before);
 
     let setting = |v: Value| {
         let mut p = app("app", 1, json!({"query": "k"}), "return 1;");
@@ -670,6 +675,39 @@ fn unlocking_says_so_only_when_it_is_open() {
     std::thread::sleep(Duration::from_millis(1200));
     assert_eq!(store(&e, Command::SecretStore {}).trouble, None);
     assert_eq!(open(&e, &id).unwrap(), KEY);
+}
+
+#[test]
+fn an_answered_prompt_is_enough() {
+    let f = Arc::new(Fake::default());
+    let g = f.clone();
+    let mut e = Env::with(move |o| {
+        o.keyring = g;
+        o.keyring_first = true;
+        o.keyring_wait = Duration::from_millis(400);
+    });
+    let id = save(&e, "a.example.com", KEY);
+    e.restart();
+    // 第一个窗口晾着，又点一次，第二个窗口一直没人理
+    *f.slow.lock().unwrap() = Duration::from_millis(1500);
+    assert!(store(&e, Command::UnlockSecrets {}).trouble.is_some());
+    *f.slow.lock().unwrap() = Duration::from_secs(6);
+    assert!(store(&e, Command::UnlockSecrets {}).trouble.is_some());
+    // 在第一个里解锁了
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(store(&e, Command::SecretStore {}).trouble, None);
+    assert_eq!(open(&e, &id).unwrap(), KEY);
+}
+
+#[test]
+fn leaving_locked_values_asks_nobody() {
+    let f = Arc::new(Fake::default());
+    let mut e = with_keyring(&f, true);
+    let id = save(&e, "a.example.com", KEY);
+    e.restart();
+    let asked = f.asked.load(Ordering::SeqCst);
+    assert_eq!(store(&e, to(SecretPlace::File, true)).sealed, vec![id]);
+    assert_eq!(f.asked.load(Ordering::SeqCst), asked);
 }
 
 #[test]

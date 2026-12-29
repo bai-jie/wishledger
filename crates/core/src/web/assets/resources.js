@@ -52,8 +52,8 @@ async function overview(root) {
         uses(data, redraw), configs(data, redraw), services(data, redraw)];
     fill(root, h("h1", {}, "模型和密钥"),
       h("p", { class: "lead" }, summary(data)), body,
-      // 还在一步步填时不摆出来，免得和上面要填的密钥弄混
-      (data.configs.length > 0 && !fresh || data.secrets.length > data.services.length) && secrets(data, redraw));
+      // 还在一步步填时不摆出来，免得和上面要填的密钥弄混；打不开时要能解锁
+      (data.configs.length > 0 && !fresh || data.secrets.length > data.services.length || data.store.trouble || data.store.lost.length > 0) && secrets(data, redraw));
   }
   await draw(true);
   return { changed: () => draw(), title: "模型", stop: () => {

@@ -465,13 +465,15 @@ impl Core {
     pub fn secret_store(&self) -> CommandResult<SecretStore> {
         let kept = self.read_kept().map_err(failed)?;
         let specs = self.secret_specs()?;
-        let (mut any, mut lost, mut sealed) = (false, vec![], vec![]);
+        let (mut waiting, mut lost, mut sealed) = (false, vec![], vec![]);
         for (id, v) in &kept.values {
             let (KeptValue::Sealed { master, sealed: s }, Some(spec)) = (v, specs.get(id)) else {
                 continue;
             };
-            any = true;
-            match self.keys.peek(master) {
+            let key = self.keys.peek(master);
+            // 已经取到的就能用，别的弹窗还没有答复也不要紧
+            waiting |= !matches!(key, Some(Some(_)));
+            match key {
                 Some(k)
                     if k.as_ref()
                         .and_then(|k| unseal(k, id, &spec.send_to, s))
@@ -486,7 +488,7 @@ impl Core {
         Ok(SecretStore {
             place: kept.place,
             why: kept.why,
-            trouble: any
+            trouble: waiting
                 .then(|| self.keys.trouble().map(|t| t.to_string()))
                 .flatten(),
             lost,
@@ -513,7 +515,7 @@ impl Core {
     }
 
     /// 换一种存法，已有的也换过去。主密钥不在了的原样留着，等找回来或用户重新填；
-    /// `leave_locked` 时，还没解锁的也留着，不再问用户。
+    /// `leave_locked` 时，还没取到主密钥的也留着，不去问钥匙串。
     pub fn move_secrets(&self, to: SecretPlace, leave_locked: bool) -> CommandResult<SecretStore> {
         let one = self.secrets.lock().unwrap();
         self.move_kept(to, leave_locked).map_err(|e| match e.code {
@@ -536,11 +538,14 @@ impl Core {
         let mut open = vec![];
         for (id, v) in &kept.values {
             let site = &specs[id].send_to;
-            match self.open_value(id, site, v, !leave_locked) {
-                Ok(Some(value)) => open.push((id.clone(), site, value)),
-                Ok(None) => {}
-                Err(_) if leave_locked => {}
-                Err(t) => return Err(not_open(t)),
+            if let KeptValue::Sealed { master, .. } = v
+                && leave_locked
+                && self.keys.peek(master).flatten().is_none()
+            {
+                continue;
+            }
+            if let Some(value) = self.open_value(id, site, v, true).map_err(not_open)? {
+                open.push((id.clone(), site, value));
             }
         }
         kept.place = Some(to);
@@ -614,8 +619,8 @@ impl Core {
             .collect())
     }
 
-    /// 新建（`id` 为空）或修改一条密钥。不写值表示保持原来的；换网站必须重新填值，
-    /// 免得只改一个字段就把已有的密钥发到别处。
+    /// 新建（`id` 为空）或修改一条密钥。不写值表示保持原来的。
+    /// 已有的不能换网站：只发给登记的那个，中途退出也不会让新值配上旧网站。
     pub fn set_secret(
         &self,
         id: Option<String>,
@@ -647,8 +652,11 @@ impl Core {
                     CommandErrorCode::NotFound,
                     "没有这条密钥",
                 ))?;
-                if old.send_to != spec.send_to && value.is_none() {
-                    return Err(invalid("换网站时要重新填密钥"));
+                if old.send_to != spec.send_to {
+                    return Err(invalid(format!(
+                        "这条密钥只能发给 {}，不能换网站；请新建一条",
+                        old.send_to
+                    )));
                 }
                 id
             }
