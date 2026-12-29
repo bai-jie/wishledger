@@ -35,8 +35,9 @@ document.addEventListener("click", (e) => {
   history.back();
 }, true);
 
-/** 换掉这一页，不能再退回来。 */
+/** 换掉这一页，不能再退回来。多半是刚做成了什么，以前留的样子已经不对了，也不要。 */
 export function replace(to) {
+  for (const x of left.values()) x.nodes = undefined;
   replacing = true;
   location.replace(to);
 }
