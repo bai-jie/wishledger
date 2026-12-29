@@ -73,10 +73,9 @@ wl settings notes-digest "folder=~/笔记"   # 引号不能省； 在界面里�
 wl next notes-digest
 ```
 
-读 Word 要另一个应用来做，先装它。样例“Word 总结”在文件夹里有新的 Word 文件时总结成几句话：
+样例“Word 总结”在文件夹里有新的 Word 文件时总结成几句话。读 Word 由附带的“Word 读取”来做，还没装的话会问你要不要一起启用：
 
 ```sh
-wl install apps/docx-reader && wl next docx-reader     # 照提示确认、启用
 wl install apps/word-digest && wl settings word-digest "folder=~/笔记" && wl next word-digest
 ```
 

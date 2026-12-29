@@ -305,6 +305,9 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .candidates > li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 0; }
 .candidates > li > div { min-width: 0; }
 .candidates .button, .candidates button { flex: none; }
+.helper { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: var(--radius-m); padding: 14px 16px; }
+.helper h2 { font-size: var(--text-l); }
+.bring-back { display: grid; gap: var(--gap); }
 .importing form { display: grid; gap: var(--gap); margin-top: 8px; }
 .llm-command { border-top: .5px solid var(--line); padding-top: 14px; display: grid; gap: 10px; }
 

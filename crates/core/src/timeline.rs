@@ -502,7 +502,11 @@ impl Core {
 
     /// 一步启用时同意了什么。
     fn agreed(&self, start: &Record) -> String {
-        let out = "你看过权限和打开时的样子，同意并启用了它";
+        let with = self.store.resolve(start, "/agreed/with").ok();
+        let out = match with.as_ref().and_then(Value::as_str) {
+            Some(app) => format!("你启用“{app}”时看过它的权限，一起启用了它"),
+            None => "你看过权限和打开时的样子，同意并启用了它".into(),
+        };
         let agreed = match self.store.resolve(start, "/agreed") {
             Ok(v) => v,
             Err(e) => return format!("{out}。同意了哪些权限：{}", e.message),
@@ -511,8 +515,12 @@ impl Core {
             let v = agreed[k].as_array().into_iter().flatten();
             v.filter_map(Value::as_str).collect::<Vec<_>>().join("；")
         };
-        let mut out = out.to_string();
-        for (what, k) in [("权限", "permissions"), ("要留意的", "risks")] {
+        let mut out = out;
+        for (what, k) in [
+            ("权限", "permissions"),
+            ("要留意的", "risks"),
+            ("一起启用的", "together"),
+        ] {
             let v = lines(k);
             if !v.is_empty() {
                 out += &format!("。{what}：{v}");

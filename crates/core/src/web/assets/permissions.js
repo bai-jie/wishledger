@@ -125,18 +125,36 @@ function providers(r, redraw) {
   const link = (x) => h("a", { href: `#/app/${encodeURIComponent(x.app)}` }, u(x.name));
   return [h("h3", {}, "由别的应用来做的"),
     h("ul", { class: "rows providers" }, r.needs.map((n) => {
-      const others = n.candidates.filter((x) => x.app !== n.by?.app || n.state !== "ready");
+      const others = n.candidates.filter((x) => (x.app !== n.by?.app || n.state !== "ready") && x.app !== n.offer?.app);
       return h("li", {},
         h("p", {}, u(n.title), " ", u(n.capability, "id"), n.by && ["：由“", link(n.by), "”来做"],
-          n.will_choose && h("span", { class: "hint" }, "（你同意以后就选用它）")),
+          n.will_choose && h("span", { class: "hint" }, "（你同意以后就选用它）"),
+          n.offer && ["：可以由“", u(n.offer.name), "”来做"]),
         n.by && h("p", { class: "hint" }, u(n.by.powers)),
-        n.denied ? h("p", { class: "hint" }, "你不允许它请求，所以不需要。") : n.problem && h("p", { class: "error-text" }, u(n.problem)),
+        n.denied ? h("p", { class: "hint" }, "你不允许它请求，所以不需要。") : n.offer ? h("p", { class: "hint" }, r.together ? "wishledger 附带的，和它一起启用，见下面。" : "wishledger 附带的。先解决另外差的，再和它一起启用。", others.length > 0 && "也可以改用你装的：")
+          : n.problem && h("p", { class: "error-text" }, u(n.problem)),
         others.length > 0 && h("ul", { class: "plain candidates" }, others.map((x) => h("li", {},
           h("div", {}, link(x), h("p", { class: "hint" }, u(x.powers), x.waiting && ["；现在用不了：", u(x.waiting)])),
           x.waiting ? h("a", { class: "button", href: `#/app/${encodeURIComponent(x.app)}` }, "去看看")
             : action(n.by ? "换成它" : "选用它", async () => { if (await choose(n, x)) await redraw(); }, { "aria-label": `选用${x.name}` })))));
     }))];
 }
+
+/** 可以一起启用的附带应用，各一次。 */
+export const offered = (r) => (r.together ? r.needs.map((n) => n.offer).filter((o, i, all) => o && all.findIndex((x) => x?.app === o.app) === i) : []);
+export const names = (all) => all.map((o, i) => [i > 0 && "、", "“", u(o.name), "”"]);
+
+/** 一起启用的附带应用各能做什么，和它自己的权限分开列。 */
+export const helpers = (r) => offered(r).map((o) => h("section", { class: "helper" },
+  h("h2", {}, "一起启用的“", u(o.name), "” ", tag(["wishledger 附带的", "plain"])),
+  h("p", {}, u(o.description)),
+  h("dl", { class: "facts" },
+    h("dt", {}, "权限"), h("dd", {}, u(o.powers)),
+    h("dt", {}, "供别的应用请求"), h("dd", {}, o.provides.map((x, i) => [i > 0 && "、", u(x)])),
+    o.affected?.length > 0 && [h("dt", {}, "以后也交给它"), h("dd", {}, u(o.affected.join("、")))],
+    h("dt", {}, "现在"), h("dd", {}, o.installed ? "装着，没有启用" : "还没有装"),
+    h("dt", {}, "版本"), h("dd", {}, String(o.version))),
+  h("p", { class: "hint" }, "以后可以单独停用或卸载它。")));
 
 /** 收紧了哪些，一行一条。 */
 export const tightened = (r) => r.items.filter((e) => e.choice !== "allow").map((e) => [named(e), " ", tag(choices[e.choice])]);
