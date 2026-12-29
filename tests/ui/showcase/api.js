@@ -116,6 +116,7 @@ async function steps() {
   await settled();
   for (const s of shown.state.steps ?? []) {
     if (s.answers) answers = { ...answers, ...s.answers };
+    if (s.wide && innerWidth <= 760) continue;
     if (s.wait) await sleep(s.wait);
     if (s.go) location.hash = s.go;
     if (s.gesture) await gesture(s.gesture);

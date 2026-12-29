@@ -88,6 +88,11 @@ export function under(name, tab) {
   floor = tab ? name : known ?? floor;
   return floor;
 }
+/** 来的那一页，正是 `page` 或它带着筛选的；不是就没有。左上角的返回回到用户离开时的样子。 */
+export function before(page) {
+  const from = trail ? trail.at(-2) : history.state?.from;
+  return from === page || from?.startsWith(`${page}?`) && !from.includes("run=") ? from : undefined;
+}
 function wayTo(to) {
   const way = [to];
   for (let up = above(to); up; up = above(up)) way.unshift(up);
