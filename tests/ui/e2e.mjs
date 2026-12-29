@@ -766,10 +766,7 @@ async function tightening() {
   await go("#/app/tidy-downloads");
   await page.waitForSelector(moving);
   assert.equal(await picked(), "allow");
-}
 
-/** 要有启用了的“整理下载文件夹”，权限都没有收紧。 */
-async function autoAllowed() {
   step("自动同意：看哪些不问就会做，收回一条");
   await go("#/me");
   await click("自动同意", "#main", false);
@@ -2923,7 +2920,7 @@ const PARTS = {
   许愿: [open, someApps, wishes, removing],
   模型: [open, () => host.sample("tidy-downloads"), models],
   批准: [open, () => host.drink(), approving, offline, quitting],
-  基本: [basics, folders, tightening, autoAllowed],
+  基本: [basics, folders, tightening],
 };
 
 let code = 0;
