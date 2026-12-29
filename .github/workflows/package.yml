@@ -121,9 +121,16 @@ jobs:
       - run: cargo build --locked --release -p wishledger --target aarch64-linux-android --target x86_64-linux-android
       # 这里只有临时的测试签名；固定的签名在 release.yml 里另一个任务换上，编译时碰不到密钥
       - run: |
-          android/build.sh {arm64-v8a=target/aarch64,x86_64=target/x86_64}-linux-android/release/wishledger
           mkdir dist
-          cp android/build/wishledger.apk "dist/wishledger-$WISHLEDGER_VERSION-$WISHLEDGER_BUILD-android-test-signed.apk"
+          package() { # 名字 架构=程序…
+            android/build.sh "${@:2}"
+            cp android/build/wishledger.apk "dist/wishledger-$WISHLEDGER_VERSION-$WISHLEDGER_BUILD-android-$1-test-signed.apk"
+          }
+          arm=arm64-v8a=target/aarch64-linux-android/release/wishledger
+          x86=x86_64=target/x86_64-linux-android/release/wishledger
+          package arm64 $arm
+          package x86_64 $x86
+          package universal $arm $x86
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-test-signed
