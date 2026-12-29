@@ -53,6 +53,8 @@ mod switches;
 mod trials;
 /// 按条存取的数据和应用界面。
 mod ui;
+/// 没等到答复的请求，和重新运行一次。
+mod unanswered;
 /// 卸载应用，和清除它保存的数据。
 mod uninstall;
 /// 许愿和类型检查。

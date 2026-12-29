@@ -10,6 +10,11 @@
       "id": 502, "run_id": 101, "app": "tidy-downloads", "capability": "fs.move", "args": { "from": "~/Downloads/合同.pdf", "to": "~/Downloads/文档/合同.pdf" }, "summary": "把 ~/Downloads/合同.pdf 移动到 ~/Downloads/文档/合同.pdf", "detail": "",
       "resources": [{ "kind": "path", "value": "/home/me/Downloads/合同.pdf" }, { "kind": "path", "value": "/home/me/Downloads/文档/合同.pdf" }],
       "truncated": false, "basis": "规则 3 （工作文件先问我）", "reason": null, "task": null, "asked": [{ "capability": "approval.ask_llm", "answer": "unsure", "reason": "像是工作文件", "model": "acme/quick-4" }], "since": "@-2m", "expires": "@3m", "digest": "d2"
+    },
+    "unanswered": {
+      "request": { "$like": "approval.move", "id": 480, "run_id": 98, "asked": [], "since": "@-9h", "expires": "@-535m", "digest": "d6" },
+      "why": "300 秒内没有答复", "until": "@6d", "app": "tidy-downloads", "run_id": 98, "cause": "定时",
+      "done": ["通知“开始整理”：找到 3 个文件", "把 ~/Downloads/旅行.jpg 移动到 ~/Downloads/图片/旅行.jpg"], "done_total": 2
     }
   },
   "states": [
@@ -27,6 +32,13 @@
     { "id": "approvals-no-rule", "title": "批准了，但规则没有加上", "page": "#/approvals", "answers": { "approvals": [{ "$like": "approval" }], "answer": null, "add_rule": { "$error": "invalid", "message": "规则太多了，最多 200 条" } }, "steps": [{ "click": "批准，以后在这个目录都允许完全相同的命令" }] },
     { "id": "approvals-one", "title": "从系统通知点开第二个", "page": "#/approvals/502", "answers": { "approvals": [{ "$like": "approval" }, { "$like": "approval.move" }] } },
     { "id": "approvals-gone", "title": "从系统通知点开的已经没有了", "page": "#/approvals/9", "answers": { "approvals": [{ "$like": "approval" }] } },
+    { "id": "approvals-late", "title": "没等到你答复的", "page": "#/approvals", "answers": { "approvals": [{ "$like": "approval" }], "unanswered": [
+      { "$like": "unanswered" },
+      { "$like": "unanswered", "request": { "$like": "approval.move", "id": 470, "run_id": 97, "app": "page-digest", "capability": "llm.ask", "args": { "use": "summarize", "instructions": "（42 字节，没有记入账本，sha256 5f3a）", "content": "（8210 字节，没有记入账本，sha256 90bc）" }, "summary": "问模型（总结网页内容）", "resources": [], "asked": [], "since": "@-1d", "digest": "d7" },
+        "app": "photo-names", "run_id": 96, "cause": "你在它的界面里的操作", "why": "等你答复时系统停了", "done": [], "done_total": 0, "ask_again": "没有打开“记录发给模型的完整内容”，所以没有存下来" },
+      { "$like": "unanswered", "request": { "$like": "approval.move", "id": 460, "run_id": 95, "asked": [], "since": "@-2d", "digest": "d8", "app": "photo-names", "askers": ["tidy-downloads", "page-digest"] }, "run_id": 95, "done": ["写 1", "写 2", "写 3"], "done_total": 25, "blocked": "应用没有启用，或已暂停：先启用它" }] } },
+    { "id": "approvals-rerunning", "title": "正在重新运行", "page": "#/approvals", "answers": { "unanswered": [{ "$like": "unanswered" }], "rerun": "$pending" }, "steps": [{ "click": "批准，重新运行一次" }] },
+    { "id": "approvals-rerun", "title": "重新运行之后", "page": "#/approvals", "answers": { "unanswered": [{ "$like": "unanswered" }], "rerun": { "entry": { "$like": "entry.files" }, "cause": "你让它重新运行一次（请求 480 当时没等到答复）；原来的原因：定时", "operations": [], "logs": null } }, "steps": [{ "click": "批准，重新运行一次" }] },
     { "id": "approvals-empty", "title": "没有要批准的", "page": "#/approvals" }
   ]
 }

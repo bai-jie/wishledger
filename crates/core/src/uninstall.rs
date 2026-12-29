@@ -25,6 +25,7 @@ use crate::{
     ledger::{DbResult, field},
     manifest::{Package, Scope},
     review::trigger_text,
+    unanswered::forget_app,
 };
 
 pub(crate) const STATE_SET: &str = "state.set";
@@ -201,6 +202,7 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
         [format!("app:{app}")],
     )?;
     forget_input_switch(tx, app)?;
+    forget_app(tx, app)?;
     tx.execute(
         "UPDATE wishes SET body = json_set(body, '$.uninstalled', json('true'))
          WHERE json_extract(body, '$.base.app') = ?1 OR json_extract(body, '$.result.app') = ?1",

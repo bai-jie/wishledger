@@ -95,7 +95,7 @@ pub struct Operation {
 impl Operation {
     /// 做成了会留下影响的事，或不知道做没做成。对外的请求只要开始发了就算，后来出错也收不回来。
     /// 请求别的应用不算：那个应用做的事另有记录。
-    fn did(&self) -> bool {
+    pub(crate) fn did(&self) -> bool {
         match capability::find(&self.capability).map(|c| c.effect) {
             _ if self.status == OperationStatus::Unknown => true,
             Some(Effect::Outbound) => self.start.is_some(),
@@ -520,7 +520,7 @@ impl Core {
         {
             Some(p) if p.kind == RecordType::Event => {
                 let payload = &p.body["payload"];
-                match p.body["type"].as_str().unwrap_or_default() {
+                let cause = match p.body["type"].as_str().unwrap_or_default() {
                     "timer" => match payload["missed"].as_u64().unwrap_or(0) {
                         0 => "定时".into(),
                         n => format!("定时（之前错过 {n} 次，补这一次）"),
@@ -531,6 +531,14 @@ impl Core {
                         "事件 {t}（来自 {}）",
                         p.body["source"].as_str().unwrap_or("?")
                     ),
+                };
+                let by = p.parent_id.map(|c| self.store.record(c)).transpose()?;
+                match by.flatten().filter(|c| c.body["command"] == "rerun") {
+                    Some(c) => format!(
+                        "你让它重新运行一次（请求 {} 当时没等到答复）；原来的原因：{cause}",
+                        c.body["request"]
+                    ),
+                    None => cause,
                 }
             }
             Some(p) if p.kind == RecordType::Request => {

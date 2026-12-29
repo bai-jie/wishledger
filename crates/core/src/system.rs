@@ -472,6 +472,16 @@ impl System {
                 c.answer(id, &digest, allow, note, whole_run)?;
                 Response::Done
             }
+            Command::Unanswered {} => Response::Unanswered(c.unanswered()?),
+            Command::Rerun {
+                request,
+                digest,
+                allow,
+            } => Response::Triggered(Box::new(c.rerun(request, &digest, allow, parent)?)),
+            Command::Dismiss { request } => {
+                c.dismiss_unanswered(request)?;
+                Response::Done
+            }
             Command::LlmConfig { what } => Response::LlmConfig {
                 what,
                 is_default: c.config::<Value>(what.key())?.is_none(),
@@ -1589,12 +1599,18 @@ impl Core {
             source: "manual/main".into(),
             target: Some(app.into()),
         };
-        self.publish_and_wait(event, parent)
+        self.publish_and_wait(event, parent, 0, |_, _| Ok(()))
     }
 
-    /// 发出只交给一个应用的事件，等它处理完。
-    pub(crate) fn publish_and_wait(&self, event: Event, parent: i64) -> CommandResult<RunDetail> {
-        let published = self.publish(event, Some(parent), 0)?;
+    /// 发出只交给一个应用的事件，等它处理完。`also` 见 `publish_with`。
+    pub(crate) fn publish_and_wait(
+        &self,
+        event: Event,
+        parent: i64,
+        depth: u32,
+        also: impl FnOnce(&rusqlite::Transaction, i64) -> DbResult<()>,
+    ) -> CommandResult<RunDetail> {
+        let published = self.publish_with(event, Some(parent), depth, also)?;
         // 只等这一次运行，不等它引起的其他应用
         for done in published.done {
             let _ = done.recv();
@@ -2004,6 +2020,14 @@ impl Core {
                     },
                 });
             }
+        }
+        for (app, n) in self.unanswered_count()? {
+            out.push(Problem {
+                app,
+                text: format!("有 {n} 个请求没等到你答复，可以在“待批准”里答复，让它重新运行一次"),
+                run_id: None,
+                failure: None,
+            });
         }
         let week = self.now() - 7 * 86_400_000;
         for r in self.store.records(

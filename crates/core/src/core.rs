@@ -184,6 +184,8 @@ pub struct SystemOptions {
     pub net: NetPolicy,
     /// 有人能答复待批准的请求：常驻进程，或在终端里
     pub can_answer: bool,
+    /// 由外壳判断：现在问，用户能不能看到。不能就不等，存下来以后再答复。默认能
+    pub reachable: Arc<dyn Fn() -> bool + Send + Sync>,
     /// 沙箱的帮手程序：main 开头认得 `sandbox::HELPER` 和 `os_sandbox::HELPER` 的可执行文件，
     /// 一般就是自己（`Helper::current`）。没有它就不能运行应用、检查例子和执行命令
     pub helper: Option<Helper>,
@@ -201,6 +203,7 @@ impl SystemOptions {
             limits: Limits::default(),
             net: NetPolicy::default(),
             can_answer: false,
+            reachable: Arc::new(|| true),
             helper: None,
             check_types: true,
         }

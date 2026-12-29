@@ -39,6 +39,8 @@ pub enum Place {
     Rules,
     /// 这个应用的权限（权限开关）
     Permissions(String),
+    /// 没等到答复的请求
+    Approvals,
     /// 另一次运行
     Run(i64),
 }
@@ -135,6 +137,21 @@ pub(crate) fn engine_error(e: &str) -> bool {
 impl Core {
     /// 做完了的不说是代码的错：请求没做成可能是应用料到的，结果对不对只有用户知道。
     pub(crate) fn failure_of(&self, start: &Record, d: &RunDetail) -> DbResult<Option<Failure>> {
+        let mut found = self.find_failure(start, d)?;
+        if let Some(f) = found.as_mut().filter(|f| !f.code)
+            && let Some(event) = start.parent_id
+            && self.has_unanswered(event, &d.entry.app_id)?
+        {
+            f.advice = Some(
+                "想让它做，就到“待批准”里答复，它会重新运行一次；不想让它做，就在那里选“不允许”。"
+                    .into(),
+            );
+            f.go = Some(Place::Approvals);
+        }
+        Ok(found)
+    }
+
+    fn find_failure(&self, start: &Record, d: &RunDetail) -> DbResult<Option<Failure>> {
         let e: &TimelineEntry = &d.entry;
         let ours = matches!(
             e.kind,

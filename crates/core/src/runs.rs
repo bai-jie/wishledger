@@ -341,16 +341,16 @@ impl Core {
 
     /// 发出事件：先记账，再在后台启动订阅者。
     pub fn publish(&self, e: Event, parent: Option<i64>, depth: u32) -> DbResult<Published> {
-        self.publish_with(e, parent, depth, |_| Ok(()))
+        self.publish_with(e, parent, depth, |_, _| Ok(()))
     }
 
-    /// `also`：和事件记录在同一个事务里做的事。
+    /// `also`：和事件记录在同一个事务里做的事，给它事件的编号。
     pub fn publish_with(
         &self,
         e: Event,
         parent: Option<i64>,
         depth: u32,
-        also: impl FnOnce(&rusqlite::Transaction) -> DbResult<()>,
+        also: impl FnOnce(&Transaction, i64) -> DbResult<()>,
     ) -> DbResult<Published> {
         let to: Vec<String> = match &e.target {
             Some(app) => vec![app.clone()],
@@ -361,12 +361,13 @@ impl Core {
         body["deliver_to"] = json!(to);
         let now = self.now();
         let id = self.store.tx(|tx| {
-            also(tx)?;
-            append(
+            let id = append(
                 tx,
                 now,
                 NewRecord::new(RecordType::Event, body).parent(parent),
-            )
+            )?;
+            also(tx, id)?;
+            Ok(id)
         })?;
         let e = Arc::new(e);
         let done = to
@@ -434,6 +435,8 @@ impl Core {
             self.append(NewRecord::new(RecordType::Skip, body).parent(event))?;
             Ok(())
         };
+        // 不管运行没运行，批准都用掉了
+        let asked = Arc::new(AskedInRun::of(event, self.take_grant(event)?));
         let off = || match self.app(app) {
             Ok(None) => skip("应用已卸载".into()),
             _ => skip("应用已停用或暂停".into()),
@@ -481,7 +484,7 @@ impl Core {
                 preview: None,
                 stops,
                 askers: vec![],
-                asked: Arc::default(),
+                asked,
             })?;
             return Ok(());
         }
@@ -509,7 +512,7 @@ impl Core {
             preview: None,
             stops,
             askers: vec![],
-            asked: Arc::default(),
+            asked,
         })?;
         Ok(())
     }
@@ -547,6 +550,7 @@ impl Core {
     /// 启动时：核对上次没做完的操作，结束中断的运行，处理还没处理的事件。
     pub fn recover(&self) -> DbResult<()> {
         self.void_asks()?;
+        self.miss_open()?;
         self.interrupt_wishes()?;
         self.interrupt_explanations()?;
         // 一个请求可能有几条“开始”，以最后一条为准

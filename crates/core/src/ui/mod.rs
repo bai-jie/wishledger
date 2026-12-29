@@ -338,6 +338,6 @@ impl Core {
             source: "ui/main".into(),
             target: Some(app.into()),
         };
-        self.publish_and_wait(event, parent)
+        self.publish_and_wait(event, parent, 0, |_, _| Ok(()))
     }
 }

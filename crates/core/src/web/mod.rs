@@ -251,6 +251,9 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | CancelTrials { .. }
         | Approvals {}
         | Answer { .. }
+        | Unanswered {}
+        | Rerun { .. }
+        | Dismiss { .. }
         | LlmConfig { .. }
         | WishNotice {}
         | AcceptWishNotice { .. }

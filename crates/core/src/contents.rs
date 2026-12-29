@@ -145,6 +145,7 @@ impl Core {
 
     /// 按用户选的时间和总量清理大块内容。
     pub fn purge(&self) -> DbResult<usize> {
+        self.purge_unanswered()?;
         let r = self.retention()?;
         self.store.purge(
             self.now(),
@@ -1555,13 +1556,14 @@ fn erase(tx: &Transaction, id: i64, body: &mut Value, by: i64, bytes: u64) -> Db
     }
 }
 
-/// 账本以外跟着历史走的：来处已经不在的“出现过的行为”，和“最近一次失败”里的话。
+/// 账本以外跟着历史走的：来处已经不在的“出现过的行为”、没等到答复的请求，和“最近一次失败”里的话。
 pub(crate) fn forget_rest(tx: &Transaction) -> DbResult<()> {
     tx.execute(
         "DELETE FROM seen_behaviors WHERE NOT EXISTS(
            SELECT 1 FROM records WHERE id = seen_behaviors.run_id)",
         [],
     )?;
+    crate::unanswered::forget_erased(tx)?;
     let erased = format!("（{ERASED}）");
     let errors: Vec<(String, String)> = tx
         .prepare("SELECT app, last_error FROM apps WHERE last_error IS NOT NULL")?
