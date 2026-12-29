@@ -73,10 +73,12 @@ jobs:
           (umask 077 && base64 -d <<< "$KEYSTORE" > "$key")
           unset KEYSTORE
           tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          old=$(echo dist/*-test-signed.apk) new=${old%-test-signed.apk}.apk
-          "$tools/apksigner" sign --ks "$key" --ks-pass env:PASSWORD --out "$new" "$old"
-          "$tools/apksigner" verify --print-certs "$new"
-          rm "$old"
+          for old in dist/*-test-signed.apk; do
+            new=${old%-test-signed.apk}.apk
+            "$tools/apksigner" sign --ks "$key" --ks-pass env:PASSWORD --out "$new" "$old"
+            "$tools/apksigner" verify --print-certs "$new"
+            rm "$old"
+          done
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
           PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

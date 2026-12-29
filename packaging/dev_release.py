@@ -19,7 +19,9 @@ PACKAGES = [
     (".deb", "Linux（Ubuntu 22.04、Debian 12 或更新，x86_64）", "`sudo apt install ./文件名`，带桌面版。"),
     (".tar.gz", "别的 Linux（x86_64）", "解开到 `~/.local`：`tar -xzf 文件名 -C ~/.local --strip-components=1`。桌面版要系统里有 WebKitGTK 4.1。"),
     ("-macos-arm64.zip", "Mac（Apple 芯片，macOS 14 或更新）", "解压后把 `wishledger.app` 移到“应用程序”。**没有签名，第一次打开会被拦下**：到“系统设置 → 隐私与安全性”，在下面点“仍要打开”；或者运行 `xattr -dr com.apple.quarantine /Applications/wishledger.app`。"),
-    ("-android", "安卓（Android 13 或更新，arm64 和 x86_64）", "在手机上打开它，允许安装未知来源的应用。"),
+    ("-android-arm64", "安卓手机、平板（arm64，Android 13 或更新）", "差不多都是这种。在手机上打开它，允许安装未知来源的应用。"),
+    ("-android-x86_64", "安卓（x86_64）", "模拟器，和少数用 Intel、AMD 处理器的设备。"),
+    ("-android-universal", "安卓（两种都能用）", "不知道选哪个时用它，下载大一倍。三个装的是同一个应用，可以互相覆盖。"),
 ]
 TEST_SIGNED = "-test-signed.apk"
 
