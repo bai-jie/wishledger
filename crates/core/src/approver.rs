@@ -209,14 +209,17 @@ pub struct DecideRequest {
     /// 约定的全文，用来说明每一项参数
     #[serde(skip)]
     pub agreed: Option<std::sync::Arc<Agreed>>,
-    /// 这次运行里原样读过的文件，用来认出交出的是哪一个
+    /// 这次运行里原样读过的文件、看过的图片，用来认出交出的是哪一个
     #[serde(skip)]
     pub raw_files: RawFiles,
 }
 
 impl DecideRequest {
-    /// 照约定列出交出的内容；内置能力没有。
+    /// 照约定列出交出的内容；内置能力只有发图片给模型时有。
     pub(crate) fn shown(&self) -> Option<Shown> {
+        if self.capability == capability::LLM {
+            return contract_value::shown_pictures(&self.args, &self.raw_files);
+        }
         let c = self.agreed.as_ref()?;
         Some(contract_value::shown(c, &self.args, &self.raw_files))
     }
@@ -566,8 +569,8 @@ impl Approver<'_> {
         }
         let i = q.items.iter().find(|i| i.of == *of)?;
         // 收紧了读内容，换一种读法也算（D240）
-        let other_way =
-            of.permission == capability::FILE_CONTENT && q.capability == capability::RAW_CONTENT;
+        let other_way = of.permission == capability::FILE_CONTENT
+            && capability::OTHER_READS.contains(&&*q.capability);
         (self.touches(i, q) || other_way && self.reaches(i, q)).then_some(Some(i))
     }
 
@@ -803,7 +806,12 @@ impl Approver<'_> {
     }
 }
 
-const READS: &[&str] = &[capability::FILE_CONTENT, capability::RAW_CONTENT, "fs.list"];
+const READS: &[&str] = &[
+    capability::FILE_CONTENT,
+    capability::RAW_CONTENT,
+    capability::IMAGE_CONTENT,
+    "fs.list",
+];
 const WRITES: &[&str] = &[
     "fs.write",
     "fs.edit",
@@ -858,7 +866,7 @@ fn capability_matches(r: &RuleSpec, name: &str) -> bool {
 pub(crate) fn rule_covers(c: &str, name: &str) -> bool {
     covers(c, name)
         // 不许读内容的地方，换一种读法也不许
-        || name == capability::RAW_CONTENT && covers(c, capability::FILE_CONTENT)
+        || capability::OTHER_READS.contains(&name) && covers(c, capability::FILE_CONTENT)
 }
 
 /// 规则里写的能力（可以是 "fs.*"）包不包括 `name`。

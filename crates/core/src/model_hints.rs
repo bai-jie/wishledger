@@ -98,6 +98,7 @@ mod tests {
             }),
             context: Some(context),
             max_output: Some(max_output),
+            images: None,
             hints: vec![],
         }
     }

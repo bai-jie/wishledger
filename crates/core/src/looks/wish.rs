@@ -244,6 +244,7 @@ impl Core {
                     what: WISH,
                     instructions: prompt::SYSTEM,
                     content: Some(&content),
+                    images: &[],
                     untrusted: false,
                     schema: Some(&prompt::output_schema()),
                     fix: false,

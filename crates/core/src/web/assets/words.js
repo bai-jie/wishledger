@@ -116,7 +116,7 @@ export const called = (id, apps) => {
 
 /** 请求想做什么：系统按能力写的，不用应用的话。 */
 const wants = {
-  "fs.list": "看一个文件夹里有哪些文件", "fs.move": "移动一个文件", "fs.read": "读一个文件", "fs.read_raw": "读一个文件的原样内容",
+  "fs.list": "看一个文件夹里有哪些文件", "fs.move": "移动一个文件", "fs.read": "读一个文件", "fs.read_raw": "读一个文件的原样内容", "fs.read_image": "看一张图片",
   "fs.create": "写一个新文件", "fs.append": "在一个文件末尾加内容", "fs.replace": "把一个文件整个换成新的内容",
   "fs.write": "写一个文件", "fs.edit": "改一个文件", "time.now": "看时间", "random.bytes": "取随机数",
   "notify": "给你发一条通知", "event.emit": "发出一个事件", "net.get": "读取一个网页", "llm.ask": "问模型",

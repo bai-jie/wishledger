@@ -535,6 +535,7 @@ impl Core {
             what: EXPLAIN,
             instructions: prompt::SYSTEM,
             content: Some(&text),
+            images: &[],
             untrusted: false,
             schema: Some(&prompt::output_schema()),
             // 强制格式会让长的回答乱码；格式不对时原样显示就行，不为它再花一次钱

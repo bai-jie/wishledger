@@ -1562,6 +1562,7 @@ impl Core {
             what: "try",
             instructions: "用一句话介绍你自己。",
             content: None,
+            images: &[],
             untrusted: true,
             schema: None,
             fix: true,
