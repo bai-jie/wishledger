@@ -21,7 +21,7 @@ use super::{BuiltinActor, Cx, Reconciled};
 use crate::{
     agent::is_system_dir,
     capability::{
-        EntryType, FILE_CONTENT, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, parse,
+        EntryType, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, file_content, parse,
         to_value,
     },
     core::{LoadedApp, SystemOptions},
@@ -257,12 +257,15 @@ fn private_in(real: &Path, home: &Path) -> Option<&'static str> {
     }
 }
 
-/// 应用能读内容的文件夹，都是用户选的。以后别的能力也能读到内容时，要算进来。
-pub fn readable(p: &Permissions) -> &[String] {
-    match p.get(FILE_CONTENT) {
-        Some(Scope::Folders(f)) => f,
-        _ => &[],
-    }
+/// 应用能读内容的文件夹，都是用户选的，每种读法（`capability::file_content`）一份：
+/// 只选给一种读法的文件夹，不能靠移动文件让另一种也读到。
+pub fn readable(p: &Permissions) -> impl Iterator<Item = &[String]> {
+    p.iter()
+        .filter(|(k, _)| file_content(k).is_some())
+        .filter_map(|(_, s)| match s {
+            Scope::Folders(f) => Some(&f[..]),
+            _ => None,
+        })
 }
 
 /// 把 `from` 放到 `to`，会不会让能读 `readable` 的应用读到用户没有选的文件（D330）。
@@ -342,14 +345,15 @@ impl FsActor {
         }
         const KEY: &str = "看名称像私钥或密码库";
         match (capability, paths.as_slice()) {
-            ("fs.read", [p]) if is_key_file(p) => Err(deny(KEY)),
+            ("fs.read" | "fs.read_raw", [p]) if is_key_file(p) => Err(deny(KEY)),
             // 真是文件夹的可以列；是文件和不存在的，报同样的错
             ("fs.list", [p]) if is_key_file(p) && !p.is_dir() => Err(deny(KEY)),
             // 可以整理它们，但不能改了名再读
             ("fs.move", [from, to]) if is_key_file(from) && !is_key_file(to) => Err(deny(KEY)),
             ("fs.move", [from, to])
-                if app
-                    .is_some_and(|a| brings_in(readable(&a.permissions), from, to, &self.home)) =>
+                if app.is_some_and(|a| {
+                    readable(&a.permissions).any(|r| brings_in(r, from, to, &self.home))
+                }) =>
             {
                 Err(error(ErrorCode::Denied, BRINGS_IN))
             }
@@ -740,7 +744,9 @@ impl BuiltinActor for FsActor {
     fn preview(&self, cx: &Cx, capability: &str, args: &Value) -> Preview {
         let bad = |e| Preview::failed(capability, e);
         let p = match capability {
-            "fs.read" | "fs.write" | "fs.edit" => self.preview_file(cx, capability, args),
+            "fs.read" | "fs.read_raw" | "fs.write" | "fs.edit" => {
+                self.preview_file(cx, capability, args)
+            }
             "fs.list" => parse(args).map_or_else(bad, |a| self.preview_list(&a)),
             _ => parse(args).map_or_else(bad, |a| self.preview_move(&a)),
         };
@@ -762,6 +768,7 @@ impl BuiltinActor for FsActor {
         approved: &Preview,
     ) -> RequestResult {
         match capability {
+            "fs.read_raw" => self.read_raw(cx, approved.data.as_str().unwrap_or_default()),
             "fs.read" | "fs.write" | "fs.edit" => self.execute_file(cx, capability, args, approved),
             "fs.list" => self
                 .list(

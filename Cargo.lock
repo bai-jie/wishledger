@@ -3472,6 +3472,7 @@ dependencies = [
  "icu_normalizer",
  "jsonschema",
  "libc",
+ "miniz_oxide",
  "oxc_allocator",
  "oxc_codegen",
  "oxc_diagnostics",

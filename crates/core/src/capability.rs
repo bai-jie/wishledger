@@ -222,6 +222,16 @@ types! {
         /// 按什么编码读的
         encoding: TextEncoding,
     }
+    FsReadRawArgs {
+        /// 文件，绝对路径或以 `~/` 开头
+        path: String,
+    }
+    FsReadRawReply {
+        /// 原样的内容，用标准的 base64 写（账本里只记校验和）
+        data: String,
+        /// 大小（字节）
+        size: u64,
+    }
     FsWriteArgs {
         /// 文件；不存在就新建，连同上级目录
         path: String,
@@ -530,8 +540,19 @@ pub const LLM: &str = "llm.ask";
 
 /// 读文件内容的权限。应用只能引用由用户填的设置，不能自己写读哪里。
 pub const FILE_CONTENT: &str = "fs.read";
-/// 确认权限和解释应用时怎么说它。
-pub const FILE_CONTENT_IS: &str = "读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到";
+/// 读文件原样的字节的权限，范围的规定和 `FILE_CONTENT` 一样。
+pub const RAW_CONTENT: &str = "fs.read_raw";
+
+/// 能读到文件内容的权限；确认权限和解释应用时怎么说它。
+pub fn file_content(permission: &str) -> Option<&'static str> {
+    match permission {
+        FILE_CONTENT => Some("读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到"),
+        RAW_CONTENT => Some(
+            "读任何类型的文件（如 Word、图片）原样的内容，含子文件夹里的；隐藏文件和私钥读不到",
+        ),
+        _ => None,
+    }
+}
 
 /// 已实现的能力。范围是工作目录的只有 agent 能请求。
 pub static CAPABILITIES: &[CapabilitySpec] = &[
@@ -581,6 +602,25 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         unrecorded: &[Unrecorded {
             reply: true,
             field: "content",
+            how: Instead::Digest,
+        }],
+    },
+    CapabilitySpec {
+        name: RAW_CONTENT,
+        title: "读文件原样内容",
+        actor: "fs/main",
+        description: "读取任何类型的文件原样的字节，最大 3 MB。只用来读 Word、图片这类不是文本的文件，文本用 fs.read",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::Folders,
+        permission: RAW_CONTENT,
+        done: "原样读取文件 {n} 次",
+        milestone: "—",
+        request: schema::<FsReadRawArgs>,
+        reply: schema::<FsReadRawReply>,
+        unrecorded: &[Unrecorded {
+            reply: true,
+            field: "data",
             how: Instead::Digest,
         }],
     },

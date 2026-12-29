@@ -370,11 +370,11 @@ fn effects(o: &Operation) -> String {
         let _ = write!(out, "\n        被中止：{}", esc(s));
     }
     // 读到的文件内容不记，这里只有大小和校验和
-    if o.capability == "fs.read" {
+    if capability::file_content(&o.capability).is_some() {
         if let Ok(e) = serde_json::from_value::<TextEncoding>(r["encoding"].clone()) {
             let _ = write!(out, "\n        编码 {}", e.title());
         }
-        if let Some(s) = r["content"].as_str() {
+        if let Some(s) = r["content"].as_str().or(r["data"].as_str()) {
             let _ = write!(out, "\n        内容{}", esc(s));
         }
     }

@@ -437,6 +437,8 @@ fn samples_are_valid() {
             "page-digest",
             "expense",
             "todo",
+            "docx-reader",
+            "xlsx-reader",
             "notes-digest"
         ]
     );

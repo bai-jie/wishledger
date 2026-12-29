@@ -983,3 +983,247 @@ fn another_app_that_can_feed_the_folder_is_explained() {
         assert!(!all.contains("读得到了"), "{n} {all}");
     }
 }
+
+/// 能原样读 `folder` 设置的应用；`extra` 是另外的权限。
+fn raw_reader(id: &str, extra: Value, body: &str) -> Package {
+    let mut permissions = json!({"fs.read_raw": [{"setting": "folder"}]});
+    let more = extra.as_object().unwrap().clone();
+    permissions.as_object_mut().unwrap().extend(more);
+    let mut p = reader(id, json!({"permissions": permissions}), body);
+    let state = serde_json::from_value(json!(true)).unwrap();
+    p.manifest.permissions.insert("state".into(), state);
+    p
+}
+
+fn raw_in(e: &Env, id: &str, folder: &str, body: &str) -> RunDetail {
+    e.install(raw_reader(id, json!({}), body));
+    choose(e, id, folder).unwrap();
+    e.finish_pending(id);
+    e.trigger(id)
+}
+
+#[test]
+fn raw_bytes_come_back_unchanged_and_are_not_recorded() {
+    let e = Env::new();
+    let bytes: Vec<u8> = (0..=255).collect();
+    fs::write(e.dl("a.bin"), &bytes).unwrap();
+    fs::write(e.dl("空.bin"), b"").unwrap();
+    fs::write(e.dl("两.bin"), b"\xff\0").unwrap();
+    let d = raw_in(
+        &e,
+        "r",
+        "~/Downloads",
+        "const a = await fs.read_raw({ path: folder + '/a.bin' });
+         const b = await fs.read_raw({ path: folder + '/空.bin' });
+         const c = await fs.read_raw({ path: folder + '/两.bin' });
+         return [a.data.slice(0, 8), a.data.slice(-4), a.data.length, a.size, b.data, b.size, c.data].join();",
+    );
+    assert_eq!(says(&d), "AAECAwQF,/w==,344,256,,0,/wA=");
+    let said = &d.entry.summary;
+    assert!(said.contains("读取文件 3 次"), "{said}");
+    let o = d.operations.iter().find(|o| o.capability == "fs.read_raw");
+    let reply = o.unwrap().reply.as_ref().unwrap();
+    let sum = crate::builtin::changes::sha256(&bytes);
+    let told = reply["data"].as_str().unwrap();
+    assert!(told.contains("256 字节") && told.contains(&sum), "{told}");
+    let r = e.run(Command::Records {
+        after: 0,
+        limit: 10_000,
+        contents: true,
+    });
+    let text = serde_json::to_string(&r).unwrap();
+    // 应用自己说的话里只有开头几个
+    assert!(!text.contains("AAECAwQFBgcICQ"));
+}
+
+#[test]
+fn raw_reads_keep_the_limits_of_text_reads() {
+    let e = Env::new();
+    let home = e.options.home.clone();
+    fs::create_dir_all(home.join("别处")).unwrap();
+    fs::create_dir_all(e.dl("in/夹")).unwrap();
+    write_old(&home.join("别处/s.txt"), "秘密");
+    symlink(home.join("别处/s.txt"), e.dl("in/link")).unwrap();
+    e.file("in/id_rsa", "钥匙");
+    e.file("in/.env", "口令");
+    fs::write(e.dl("in/正好"), vec![1; 3_000_000]).unwrap();
+    fs::write(e.dl("in/太大"), vec![1; 3_000_001]).unwrap();
+    let d = raw_in(
+        &e,
+        "r",
+        "~/Downloads/in",
+        "const out = [];
+         for (const p of ['~/别处/s.txt', folder + '/link', folder + '/id_rsa', folder + '/.env', folder + '/夹', folder + '/没有', folder + '/太大'])
+           out.push((await tried(() => fs.read_raw({ path: p }))).split('：')[0]);
+         out.push((await fs.read_raw({ path: folder + '/正好' })).data.length);
+         return out.join();",
+    );
+    assert_eq!(
+        says(&d),
+        "denied,denied,denied,denied,unsupported,not_found,limit_exceeded,4000000"
+    );
+    // 一次运行合计 20 MB，两种读法一起算；超过之后都读不了
+    let e = Env::with(|o| o.limits.file_bytes = 5 << 20);
+    fs::write(e.dl("大"), vec![b'a'; 3_000_000]).unwrap();
+    e.file("小.txt", "好");
+    e.install(raw_reader(
+        "r",
+        json!({"fs.read": [{"setting": "folder"}]}),
+        "const out = [];
+         for (const p of ['大', '大']) out.push((await tried(() => fs.read_raw({ path: folder + '/' + p }))).slice(0, 14));
+         out.push((await tried(() => fs.read({ path: folder + '/小.txt' }))).split('：')[0]);
+         return out.join();",
+    ));
+    choose(&e, "r", "~/Downloads").unwrap();
+    e.finish_pending("r");
+    assert_eq!(
+        says(&e.trigger("r")),
+        "{\"data\":\"YWFhY,limit_exceeded,limit_exceeded"
+    );
+}
+
+#[test]
+fn raw_reads_need_their_own_permission() {
+    let e = Env::new();
+    e.file("a.txt", "好");
+    // 只有 fs.read 的读不了原样的，反过来也一样
+    let one = "return [await tried(() => fs.read({ path: folder + '/a.txt' })), await tried(() => fs.read_raw({ path: folder + '/a.txt' }))].map((s) => s.split('：')[0].slice(0, 7)).join();";
+    assert_eq!(
+        says(&read_in(&e, "text", "~/Downloads", one)),
+        "{\"conte,denied"
+    );
+    assert_eq!(
+        says(&raw_in(&e, "raw", "~/Downloads", one)),
+        "denied,{\"data\""
+    );
+    // 范围一样只能由用户选
+    for spec in [json!(["~/Downloads"]), json!(true)] {
+        let mut p = raw_reader("bad", json!({}), "");
+        let spec = serde_json::from_value(spec).unwrap();
+        p.manifest.permissions.insert("fs.read_raw".into(), spec);
+        let m = e.fail(Command::Install { package: p.into() }).message;
+        assert!(m.contains("只能由用户选"), "{m}");
+    }
+    // 权限写明读的是任何文件；能联网时说内容可能发出去
+    let mut p = raw_reader("web", json!({"net.get": ["example.com"]}), "");
+    p.manifest.name = "带网".into();
+    e.install(p);
+    choose(&e, "web", "~/Downloads").unwrap();
+    let r = e.permissions("web");
+    assert!(
+        (r.permissions.iter())
+            .any(|x| x.starts_with("fs.read_raw") && x.contains("任何类型的文件")),
+        "{:?}",
+        r.permissions
+    );
+    assert!(
+        r.risks.iter().any(|x| x.contains("既能读文件内容又能联网")),
+        "{:?}",
+        r.risks
+    );
+}
+
+#[test]
+fn rules_about_reading_also_cover_raw_reads() {
+    let e = Env::new();
+    e.file("a.txt", "好");
+    e.file("b.txt", "好");
+    let both = "return [await tried(() => fs.read_raw({ path: folder + '/a.txt' }))].map((s) => s.split('：')[0].slice(0, 7)).join();";
+    assert_eq!(says(&raw_in(&e, "raw", "~/Downloads", both)), "{\"data\"");
+    let deny = |capability: &str| {
+        e.run(Command::AddRule {
+            rule: serde_json::from_value(json!({
+                "outcome": "deny", "capability": capability, "folders": ["~/Downloads"]
+            }))
+            .unwrap(),
+        })
+    };
+    // 别的能力的规则不相干
+    deny("fs.move");
+    assert_eq!(says(&e.trigger("raw")), "{\"data\"");
+    deny("fs.read");
+    assert_eq!(says(&e.trigger("raw")), "denied");
+}
+
+/// 两种读法各算各的：只许原样读的，和给另一种读法选了的文件夹，都不能靠移动文件读到。
+#[test]
+fn raw_reads_do_not_open_a_way_around_the_chosen_folder() {
+    let e = Env::new();
+    for d in ["甲", "乙"] {
+        fs::create_dir_all(e.dl(d)).unwrap();
+    }
+    e.file("税.txt", "秘密");
+    e.file("甲/a.txt", "a");
+    let moves = json!({"fs.move": ["~/Downloads"]});
+    let into = "return (await tried(() => fs.move({ from: '~/Downloads/FROM', to: '~/Downloads/乙/x.txt' }))).slice(0, 80);";
+    e.install(raw_reader("raw", moves, &into.replace("FROM", "税.txt")));
+    choose(&e, "raw", "~/Downloads/乙").unwrap();
+    e.finish_pending("raw");
+    let said = says(&e.trigger("raw")).to_string();
+    assert!(said.contains("移进自己能读的文件夹"), "{said}");
+    // 别的应用替它移，拦不住，但会提醒
+    let m = json!({"permissions": {"fs.move": ["~/Downloads"]}});
+    e.install(package("wai", 1, m, &actor("")));
+    let risks = |app: &str| e.permissions(app).risks.join("\n");
+    assert!(risks("wai").contains("它们就读得到了：raw"));
+    assert!(risks("raw").contains("它就读得到了：wai"));
+
+    // 甲许读文本，乙许原样读：甲里的移到乙，就能原样读了
+    let both = json!({
+        "settings": {
+            "folder": {"title": "甲", "type": "folder", "required": true},
+            "raw": {"title": "乙", "type": "folder", "required": true},
+        },
+        "permissions": {
+            "fs.read": [{"setting": "folder"}], "fs.read_raw": [{"setting": "raw"}],
+            "fs.move": ["~/Downloads"],
+        },
+    });
+    e.install(package("both", 1, both, &actor(&format!(
+        "const tried = async (f: () => Promise<any>) => {{ try {{ return JSON.stringify(await f()); }} catch (e: any) {{ return e.code + '：' + e.message; }} }};\n{}",
+        into.replace("FROM", "甲/a.txt")
+    ))));
+    let values = [("folder", "~/Downloads/甲"), ("raw", "~/Downloads/乙")]
+        .map(|(k, v)| (k.to_string(), v.to_string()));
+    e.run(Command::SetSettings {
+        app: "both".into(),
+        values: values.into(),
+    });
+    e.finish_pending("both");
+    let said = says(&e.trigger("both")).to_string();
+    assert!(said.contains("移进自己能读的文件夹"), "{said}");
+    assert!(e.dl("甲/a.txt").exists() && e.dl("税.txt").exists());
+}
+
+/// 收紧“读文件内容”，同一个文件夹里原样读也收紧；反过来不影响。
+#[test]
+fn tightening_text_reads_also_tightens_raw_reads() {
+    use super::switches::choose as set;
+    use crate::approver::Choice;
+    let e = Env::new();
+    e.file("a.txt", "好");
+    let code = "return [await tried(() => fs.read({ path: folder + '/a.txt' })), await tried(() => fs.read_raw({ path: folder + '/a.txt' }))].map((s) => s.split('：')[0].slice(0, 7)).join();";
+    let extra = json!({"fs.read": [{"setting": "folder"}]});
+    e.install(raw_reader("r", extra, code));
+    choose(&e, "r", "~/Downloads").unwrap();
+    e.finish_pending("r");
+    let (text, raw) = ("fs.read:@folder", "fs.read_raw:@folder");
+    let of = |key: &str| {
+        let mut all = e.permissions("r").items.into_iter();
+        all.find(|i| i.key == key).unwrap()
+    };
+    assert!(of(text).if_deny.concat().contains("读文件原样内容"));
+    set(&e, "r", raw, Choice::Deny);
+    assert_eq!(says(&e.trigger("r")), "{\"conte,denied");
+    assert!(of(text).stricter.is_empty());
+    set(&e, "r", raw, Choice::Allow);
+    set(&e, "r", text, Choice::Deny);
+    assert_eq!(says(&e.trigger("r")), "denied,denied");
+    let why = &of(raw).stricter;
+    assert!(
+        why.len() == 1 && why[0].text.contains("读文件内容"),
+        "{why:?}"
+    );
+    set(&e, "r", text, Choice::Allow);
+    assert_eq!(says(&e.trigger("r")), "{\"conte,{\"data\"");
+}

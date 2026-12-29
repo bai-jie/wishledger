@@ -166,7 +166,7 @@ struct Step<'a> {
     file_bytes: &'a AtomicU64,
     /// 得到允许时，哪些规则要求过询问；还没有决定时为空
     asked_by: OnceLock<BTreeSet<i64>>,
-    /// 应用读了哪个文件，`fs.read` 执行后才有
+    /// 应用读了哪个文件，`fs.read`、`fs.read_raw` 执行后才有
     read: OnceLock<FileRead>,
 }
 

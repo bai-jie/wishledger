@@ -16,8 +16,8 @@ use serde_json::json;
 
 use crate::{
     approver::{
-        ASK_LLM, Choice, Outcome, Rule, RuleSpec, add_rule, covers, domain_matches, list_rules,
-        rules_in,
+        ASK_LLM, Choice, Outcome, Rule, RuleSpec, add_rule, domain_matches, list_rules,
+        rule_covers, rules_in,
     },
     builtin::fs::{chosen_place, resolve_scope},
     capability::{self, FS_ADDED},
@@ -185,13 +185,17 @@ fn without(a: &LoadedApp, denied: &BTreeSet<PermissionItem>, home: &std::path::P
             }
             continue;
         }
-        let gone = match (&i.scope, permissions.get_mut(key)) {
-            (Some(Scope::On), Some(_)) => true,
-            (Some(s), Some(now)) => !more(now, Some(s), home),
-            _ => false,
-        };
-        if gone {
-            permissions.remove(key);
+        // 收紧读内容，连原样读也收紧（D240）
+        let raw = (key == capability::FILE_CONTENT).then_some(capability::RAW_CONTENT);
+        for key in std::iter::once(key.as_str()).chain(raw) {
+            let gone = match (&i.scope, permissions.get_mut(key)) {
+                (Some(Scope::On), Some(_)) => true,
+                (Some(s), Some(now)) => !more(now, Some(s), home),
+                _ => false,
+            };
+            if gone {
+                permissions.remove(key);
+            }
         }
     }
     LoadedApp {
@@ -287,11 +291,7 @@ impl Look<'_> {
                     added: active == Some(false),
                     in_use: active == Some(true),
                     if_ask: self.if_ask(&i.of),
-                    if_deny: self
-                        .no_watching(&i.of)
-                        .into_iter()
-                        .chain(if_deny(&i.of))
-                        .collect(),
+                    if_deny: [self.beyond(&i.of), if_deny(&i.of)].concat(),
                     other_scope: other.and_then(|x| self.scope(x)),
                     seen: (choice != Choice::Allow)
                         .then(|| hash(&json!([i.of, everywhere, choice, opens]))),
@@ -337,10 +337,19 @@ impl Look<'_> {
                 .any(|t| t.folder == of.item && t.watches(&self.app.config.settings).is_some())
     }
 
-    /// 看文件夹没有请求可以批准，所以选“每次问我”也不行，见 watching.rs 的 `refused`。
-    fn no_watching(&self, of: &PermissionItem) -> Option<String> {
-        self.watches(of)
-            .then(|| "这个文件夹里有新文件时，它不会再自动运行。".into())
+    /// 收紧这一条，还会影响什么。
+    fn beyond(&self, of: &PermissionItem) -> Vec<String> {
+        let mut out = vec![];
+        // 看文件夹没有请求可以批准，所以选“每次问我”也不行，见 watching.rs 的 `refused`
+        if self.watches(of) {
+            out.push("这个文件夹里有新文件时，它不会再自动运行。".into());
+        }
+        let raw = capability::RAW_CONTENT;
+        if of.permission == capability::FILE_CONTENT && self.app.permissions.contains_key(raw) {
+            let title = capability::permission_title(raw);
+            out.push(format!("“{title}”在这个文件夹里也一样收紧。"));
+        }
+        out
     }
 
     fn if_ask(&self, of: &PermissionItem) -> Vec<String> {
@@ -351,7 +360,7 @@ impl Look<'_> {
             _ => format!("{seconds} 秒"),
         };
         let late = format!("那时会来问你，{wait}没有答复就算不允许，那一次可能做不成。");
-        let mut out: Vec<String> = self.no_watching(of).into_iter().collect();
+        let mut out: Vec<String> = self.beyond(of);
         let settings = &self.app.config.settings;
         let alone: Vec<_> = (m.triggers.iter().zip(trigger_texts(m, Some(settings))))
             .filter(|(t, _)| match t.event.as_str() {
@@ -421,8 +430,8 @@ impl Look<'_> {
                 let known = capability::for_apps().any(|k| k.permission == i.of.permission);
                 match known {
                     true => capability::for_apps()
-                        .any(|k| k.permission == i.of.permission && covers(c, k.name)),
-                    false => i.of.permission != SECRET && covers(c, &i.of.permission),
+                        .any(|k| k.permission == i.of.permission && rule_covers(c, k.name)),
+                    false => i.of.permission != SECRET && rule_covers(c, &i.of.permission),
                 }
             });
             let part = match scope {
@@ -452,7 +461,9 @@ impl Look<'_> {
         }
         for o in items.iter().filter(|o| o.of != i.of) {
             let theirs = choices.get(&o.of).copied().unwrap_or_default();
-            if o.of.permission != i.of.permission || theirs <= choice {
+            let both = [&*o.of.permission, &*i.of.permission];
+            let other_way = both == [capability::FILE_CONTENT, capability::RAW_CONTENT];
+            if o.of.permission != i.of.permission && !other_way || theirs <= choice {
                 continue;
             }
             // 没有范围的不会重叠；问模型的各个用途互不相干
@@ -460,7 +471,10 @@ impl Look<'_> {
                 continue;
             };
             if let Some(all) = overlap(scope, s, home) {
-                let what = o.shown.as_deref().unwrap_or_default();
+                let mut what = o.shown.clone().unwrap_or_default();
+                if other_way {
+                    what = format!("{}：{what}", capability::permission_title(&o.of.permission));
+                }
                 let only = if all {
                     "这里也算"
                 } else {

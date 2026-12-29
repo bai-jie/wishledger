@@ -443,7 +443,7 @@ impl Approver<'_> {
         if *scope == Scope::On && matches!(kind, ScopeKind::Switch | ScopeKind::OwnData) {
             return allow(format!("清单的 {key} 权限"));
         }
-        let chosen = self.chosen(q);
+        let chosen = &self.chosen(q)[..];
         let moved = |p: &str| match scope {
             Scope::Folders(f) => (f.iter().filter(|f| chosen.contains(f))).find_map(|f| {
                 let now = moved_to(f, self.home).filter(|now| Path::new(p).starts_with(now))?;
@@ -463,8 +463,8 @@ impl Approver<'_> {
     }
 
     /// 选定的文件夹：只认选的时候的实际位置。
-    fn chosen<'q>(&self, q: &'q DecideRequest) -> &'q [String] {
-        readable(&q.permissions)
+    fn chosen(&self, q: &DecideRequest) -> Vec<String> {
+        readable(&q.permissions).flatten().cloned().collect()
     }
 
     /// 请求碰到了清单里的这一条权限。有一处碰到就算，如移动的一头。
@@ -473,6 +473,12 @@ impl Approver<'_> {
         if !secret && i.of.permission != capability::permission_of(&q.capability) {
             return false;
         }
+        self.reaches(i, q)
+    }
+
+    /// 只看资源在不在这一条的范围里。
+    fn reaches(&self, i: &ItemNow, q: &DecideRequest) -> bool {
+        let chosen = &self.chosen(q);
         match (&i.scope, &i.of.item) {
             (None, _) => false,
             // 问模型的一个用途
@@ -480,7 +486,7 @@ impl Approver<'_> {
             (Some(Scope::On), _) => true,
             // 选定的文件夹换了位置时，原来的和现在的都算
             (Some(s), _) => (q.preview.resources.iter())
-                .any(|r| self.in_scope(s, self.chosen(q), r) || self.in_scope(s, &[], r)),
+                .any(|r| self.in_scope(s, chosen, r) || self.in_scope(s, &[], r)),
         }
     }
 
@@ -498,7 +504,10 @@ impl Approver<'_> {
             return None;
         }
         let i = q.items.iter().find(|i| i.of == *of)?;
-        self.touches(i, q).then_some(Some(i))
+        // 收紧了读内容，换一种读法也算（D240）
+        let other_way =
+            of.permission == capability::FILE_CONTENT && q.capability == capability::RAW_CONTENT;
+        (self.touches(i, q) || other_way && self.reaches(i, q)).then_some(Some(i))
     }
 
     /// 请求出这次运行的应用，现在是不是已经不能请求那种能力了。
@@ -733,7 +742,7 @@ impl Approver<'_> {
     }
 }
 
-const READS: &[&str] = &["fs.read", "fs.list"];
+const READS: &[&str] = &[capability::FILE_CONTENT, capability::RAW_CONTENT, "fs.list"];
 const WRITES: &[&str] = &["fs.write", "fs.edit", "fs.move"];
 
 struct Reach {
@@ -774,7 +783,14 @@ impl Denials {
 }
 
 fn capability_matches(r: &RuleSpec, name: &str) -> bool {
-    r.capability.as_deref().is_none_or(|c| covers(c, name))
+    r.capability.as_deref().is_none_or(|c| rule_covers(c, name))
+}
+
+/// 规则里写的能力管不管 `name`。
+pub(crate) fn rule_covers(c: &str, name: &str) -> bool {
+    covers(c, name)
+        // 不许读内容的地方，换一种读法也不许
+        || name == capability::RAW_CONTENT && covers(c, capability::FILE_CONTENT)
 }
 
 /// 规则里写的能力（可以是 "fs.*"）包不包括 `name`。

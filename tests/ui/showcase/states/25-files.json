@@ -23,6 +23,8 @@
     },
     "op.read.gbk": { "$like": "op.read", "request_id": 173, "args": { "path": "~/笔记/旧笔记.txt" }, "summary": "读取 ~/笔记/旧笔记.txt", "reply": { "content": "（原文件 1530 字节，没有记入账本，sha256 0c5cc4d6ab1bd4be16c1b1f1a3fd6f1c61a29bd1fd2d42a5a4d1c5f0e2b8a9d7）", "total_lines": 28, "encoding": "gbk" } },
     "op.read.unsure": { "$like": "op.read", "request_id": 174, "args": { "path": "~/笔记/短.txt" }, "summary": "读取 ~/笔记/短.txt", "status": "failed", "error": "不是 UTF-8 文本文件，也认不准是哪种编码；是文本的话，另存为 UTF-8 就能读", "reply": null },
+    "op.read.raw": { "$like": "op.read", "request_id": 175, "capability": "fs.read_raw", "args": { "path": "~/笔记/租房合同.docx" }, "reason": null, "summary": "原样读取 ~/笔记/租房合同.docx", "basis": "清单的 fs.read_raw 权限", "reply": { "data": "（原文件 15304 字节，没有记入账本，sha256 7a1cbf5b0f3f6d1e8b1a34c3c19e0f3f1f3c0e4a5b6c7d8e9f00112233445566）", "size": 15304 } },
+    "op.read.raw.big": { "$like": "op.read.raw", "request_id": 176, "args": { "path": "~/笔记/带照片的.docx" }, "summary": "原样读取 ~/笔记/带照片的.docx", "status": "failed", "error": "文件超过 3 MB", "reply": null },
     "entry.encodings": { "$like": "entry.notes", "app_says": "总结了 1 篇笔记，已通知；1 篇读不了", "flags": ["request_failed"] },
     "entry.notes": { "$like": "entry", "run_id": 108, "app_id": "notes-digest", "app_name": "笔记总结", "summary": "发了 1 条通知，读取文件 1 次，问了模型 1 次", "app_says": "总结了 1 篇笔记，已通知", "flags": ["first_seen"] }
   },
@@ -58,6 +60,9 @@
     { "id": "files-encodings", "title": "时间线：旧编码的文件，和认不准的", "page": "#/timeline?run=108", "answers": {
       "apps": [{ "$like": "app.notes" }], "timeline": [{ "$like": "entry.encodings" }],
       "run 108": { "entry": { "$like": "entry.encodings" }, "cause": "定时", "operations": [{ "$like": "op.list" }, { "$like": "op.read.gbk" }, { "$like": "op.read.unsure" }], "logs": null } } },
+    { "id": "files-raw", "title": "时间线：原样读取的文件，和太大的", "page": "#/timeline?run=108", "answers": {
+      "apps": [{ "$like": "app.notes" }], "timeline": [{ "$like": "entry.encodings", "app_says": "总结了 1 份合同，已通知；1 份读不了" }],
+      "run 108": { "entry": { "$like": "entry.encodings", "app_says": "总结了 1 份合同，已通知；1 份读不了" }, "cause": "定时", "operations": [{ "$like": "op.list" }, { "$like": "op.read.raw" }, { "$like": "op.read.raw.big" }], "logs": null } } },
     { "id": "files-denied", "title": "时间线：文件夹换了位置，被拒绝", "page": "#/timeline?run=108", "answers": {
       "apps": [{ "$like": "app.notes" }], "timeline": [{ "$like": "entry.notes", "summary": "1 个请求被拒绝", "app_says": null, "error": "没有得到允许：fs.list", "flags": ["failed", "denied"] }],
       "run 108": { "entry": { "$like": "entry.notes", "summary": "1 个请求被拒绝", "app_says": null, "error": "没有得到允许：fs.list", "flags": ["failed", "denied"] }, "cause": "定时", "logs": null,

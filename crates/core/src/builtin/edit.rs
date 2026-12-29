@@ -17,14 +17,16 @@ use super::{
 };
 use crate::{
     capability::{
-        FsEditArgs, FsReadArgs, FsReadReply, FsRestoreReply, FsWriteArgs, FsWriteReply,
-        TextEncoding, parse, to_value,
+        FsEditArgs, FsReadArgs, FsReadRawReply, FsReadReply, FsRestoreReply, FsWriteArgs,
+        FsWriteReply, TextEncoding, file_content, parse, to_value,
     },
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
 
 /// 能读写的文件大小。
 const MAX_FILE: u64 = 1 << 20;
+/// 能原样读的文件大小：写成 base64 会大三分之一，要放得进一条 4 MB 的消息。
+const MAX_RAW: u64 = 3_000_000;
 
 /// 执行、撤销和核对都用它。
 #[derive(Serialize, Deserialize)]
@@ -94,6 +96,7 @@ impl FsActor {
         let path = args["path"].as_str().unwrap_or_default();
         let verb = match capability {
             "fs.read" => "读取",
+            "fs.read_raw" => "原样读取",
             "fs.write" => "写入",
             _ => "修改",
         };
@@ -104,13 +107,13 @@ impl FsActor {
             Err(_) => aimed(path, &self.home).to_string_lossy().into_owned(),
         };
         let r = real.and_then(|(real, missing)| {
-            if capability == "fs.read" {
+            if file_content(capability).is_some() {
                 if missing > 0 {
                     return Err(error(ErrorCode::NotFound, format!("{path} 不存在")));
                 }
                 // agent 本来就在工作目录里到处读，不标“第一次出现”
                 let behavior = match (cx.session, real.parent()) {
-                    (None, Some(d)) => format!("fs.read {}", d.display()),
+                    (None, Some(d)) => format!("{capability} {}", d.display()),
                     _ => String::new(),
                 };
                 let mut p = Preview::ok(&summary, behavior, Value::Null);
@@ -276,22 +279,30 @@ impl FsActor {
         }))
     }
 
-    fn read(&self, cx: &Cx, args: &Value, real: &str) -> RequestResult {
-        let a: FsReadArgs = parse(args)?;
-        let node = self.small_node(Path::new(real), MAX_FILE, cx.cancelled)?;
-        let (size, sum, raw) = match node {
+    /// 整个文件的大小、校验和、内容。`fs.read` 和 `fs.read_raw` 都只从这里读。
+    fn whole(
+        &self,
+        cx: &Cx,
+        real: &str,
+        max: u64,
+        too_big: &str,
+    ) -> RequestResult<(u64, String, Content)> {
+        match self.small_node(Path::new(real), max, cx.cancelled)? {
             Some(Node::File {
                 size,
                 sha256,
                 content: Some(c),
                 ..
-            }) => (size, sha256, c),
-            Some(Node::File { .. }) => {
-                return Err(error(ErrorCode::LimitExceeded, "文件超过 1 MB"));
-            }
-            Some(_) => return Err(error(ErrorCode::Unsupported, "不是普通文件")),
-            None => return Err(error(ErrorCode::NotFound, "文件不存在")),
-        };
+            }) => Ok((size, sha256, c)),
+            Some(Node::File { .. }) => Err(error(ErrorCode::LimitExceeded, too_big)),
+            Some(_) => Err(error(ErrorCode::Unsupported, "不是普通文件")),
+            None => Err(error(ErrorCode::NotFound, "文件不存在")),
+        }
+    }
+
+    fn read(&self, cx: &Cx, args: &Value, real: &str) -> RequestResult {
+        let a: FsReadArgs = parse(args)?;
+        let (size, sum, raw) = self.whole(cx, real, MAX_FILE, "文件超过 1 MB")?;
         // agent 会接着改文件，写回去的是 UTF-8，所以只让它读 UTF-8 的
         let (content, encoding) = if cx.session.is_some() {
             if a.encoding.is_some() {
@@ -347,6 +358,23 @@ impl FsActor {
         }))
     }
 
+    /// 只给应用用；agent 没有这种能力。
+    pub(super) fn read_raw(&self, cx: &Cx, real: &str) -> RequestResult {
+        if cx.file_bytes.load(Ordering::Relaxed) > cx.core.limits().file_bytes {
+            return Err(too_much(cx));
+        }
+        let (size, sum, raw) = self.whole(cx, real, MAX_RAW, "文件超过 3 MB")?;
+        let raw = bytes(&raw).ok_or(RequestError::failed("读到的内容不完整"))?;
+        if cx.file_bytes.fetch_add(size, Ordering::Relaxed) + size > cx.core.limits().file_bytes {
+            return Err(too_much(cx));
+        }
+        let _ = cx.read.set(FileRead { size, sha256: sum });
+        Ok(to_value(&FsReadRawReply {
+            data: base64(&raw),
+            size,
+        }))
+    }
+
     pub(super) fn preview_restore(&self, done: &Value) -> RequestResult<Preview> {
         let d = write_data(done)?;
         let file = d.changes.last().ok_or(RequestError::failed("没有内容"))?;
@@ -372,7 +400,7 @@ impl FsActor {
         capability: &str,
         data: &Value,
     ) -> Reconciled {
-        if capability == "fs.read" {
+        if file_content(capability).is_some() {
             return Reconciled::NotExecuted;
         }
         let Ok(d) = write_data(data) else {
@@ -416,6 +444,22 @@ impl FsActor {
             Reconciled::Unknown
         }
     }
+}
+
+/// 标准的 base64，末尾补 `=`。
+pub(crate) fn base64(b: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = c.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - c.len()));
+        for i in 0..4 {
+            out.push(match i > c.len() {
+                true => '=',
+                false => LETTERS[(n >> (18 - 6 * i) & 63) as usize] as char,
+            });
+        }
+    }
+    out
 }
 
 /// 撤销一组改动。全都做不了时算失败，否则列出跳过的。

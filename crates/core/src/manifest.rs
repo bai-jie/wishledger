@@ -619,7 +619,7 @@ impl Manifest {
             if key == capability::LLM {
                 return Err("不用写权限 llm.ask：写了 llm_uses 就行".into());
             }
-            if key == capability::FILE_CONTENT {
+            if capability::file_content(key).is_some() {
                 self.check_chosen(key, spec)?;
             }
             match capability::permission_scope(key) {
@@ -697,16 +697,20 @@ impl Manifest {
 
     /// 决定应用读哪些文件夹的设置。
     pub fn chosen_folders(&self) -> Vec<&str> {
-        match self.permissions.get(capability::FILE_CONTENT) {
-            Some(PermissionSpec::Scope(items)) => items
-                .iter()
-                .filter_map(|i| match i {
-                    ScopeItem::Setting { setting } => Some(setting.as_str()),
-                    ScopeItem::Literal(_) => None,
-                })
-                .collect(),
-            _ => vec![],
-        }
+        let mut out: Vec<_> = (self.permissions.iter())
+            .filter(|(k, _)| capability::file_content(k).is_some())
+            .flat_map(|(_, spec)| match spec {
+                PermissionSpec::Scope(items) => items.as_slice(),
+                PermissionSpec::Switch(_) => &[],
+            })
+            .filter_map(|i| match i {
+                ScopeItem::Setting { setting } => Some(setting.as_str()),
+                ScopeItem::Literal(_) => None,
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        out
     }
 
     /// 选定的文件夹里，后来换成了指向别处的符号链接的：（文件夹，现在通到哪里）。

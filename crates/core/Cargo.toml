@@ -48,5 +48,7 @@ cranelift-codegen = { version = "=0.139.1", default-features = false, features =
 wasmtime = { version = "=52.0.1", default-features = false, features = ["cranelift", "std"] }
 
 [dev-dependencies]
+# 测试里造 docx 用；锁文件里本来就有
+miniz_oxide = "0.9.1"
 rustix = { version = "1.1.7", features = ["net"] }
 tempfile = "3.27.0"

@@ -162,9 +162,8 @@ pub(crate) fn about(key: &str) -> &'static str {
     {
         _ if key == SECRET => "使用密钥，但看不到密钥本身",
         _ if key == capability::LLM => "问模型，内容会发给你选的模型服务；下面的用途是应用自己写的",
-        _ if key == capability::FILE_CONTENT => capability::FILE_CONTENT_IS,
         Some(_) if key == "state" => "读写本应用自己的数据",
-        Some(c) => c.description,
+        Some(c) => capability::file_content(key).unwrap_or(c.description),
         None => "请求其他应用实现的能力",
     }
 }
@@ -253,7 +252,7 @@ fn reads_files(a: &LoadedApp) -> bool {
 }
 
 fn reads_content(a: &LoadedApp) -> bool {
-    a.permissions.contains_key(capability::FILE_CONTENT)
+    (a.permissions.keys()).any(|k| capability::file_content(k).is_some())
 }
 
 fn uses_model(a: &LoadedApp) -> bool {
@@ -275,13 +274,14 @@ fn feeds(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
         return false;
     };
     let moves: Vec<_> = moves.iter().map(|f| resolve_scope(f, home)).collect();
-    let reads: Vec<_> = (readable(&b.permissions).iter())
-        .map(|f| chosen_place(f, home))
-        .collect();
-    let within = |m: &Path| reads.iter().any(|r| m.starts_with(r));
-    a.id() != b.id()
-        && (moves.iter()).any(|m| within(m) || reads.iter().any(|r| r.starts_with(m)))
-        && !moves.iter().all(|m| within(m))
+    // 两种读法各选各的文件夹，分开看
+    let into = |reads: &[String]| {
+        let reads: Vec<_> = reads.iter().map(|f| chosen_place(f, home)).collect();
+        let within = |m: &Path| reads.iter().any(|r| m.starts_with(r));
+        (moves.iter()).any(|m| within(m) || reads.iter().any(|r| r.starts_with(m)))
+            && !moves.iter().all(|m| within(m))
+    };
+    a.id() != b.id() && readable(&b.permissions).any(into)
 }
 
 /// a 能请求 b 实现的能力。

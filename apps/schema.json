@@ -229,6 +229,46 @@
         ]
       }
     },
+    "fs.read_raw": {
+      "description": "读取任何类型的文件原样的字节，最大 3 MB。只用来读 Word、图片这类不是文本的文件，文本用 fs.read",
+      "actor": "fs/main",
+      "permission": "fs.read_raw",
+      "scope": "目录",
+      "undoable": false,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "文件，绝对路径或以 `~/` 开头"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "string",
+            "description": "原样的内容，用标准的 base64 写（账本里只记校验和）"
+          },
+          "size": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "大小（字节）"
+          }
+        },
+        "required": [
+          "data",
+          "size"
+        ]
+      }
+    },
     "fs.write": {
       "description": "新建或整个覆盖一个文本文件",
       "actor": "fs/main",
