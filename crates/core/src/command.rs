@@ -17,6 +17,7 @@ use crate::{
     app_file::{AppFile, FileInfo, FromFile, ImportResult},
     approver::{Choice, Rule, RuleSpec},
     asking::PendingApproval,
+    auto_allowed::AutoAllowed,
     broker::PlanItem,
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
     contract::{Contract, FoundContract},
@@ -302,6 +303,16 @@ pub enum Command {
     },
     RemoveRule {
         id: i64,
+    },
+    /// 现在哪些情况不问用户就会做
+    AutoAllowed {},
+    /// 把一条“先问模型”的规则改成先问用户。编号会变
+    AskInstead {
+        id: i64,
+    },
+    /// 收回一次“这次运行里都允许”。`request`：当时批准的那个请求
+    EndWholeRun {
+        request: i64,
     },
     /// 密钥库里有哪些密钥，不含值
     Secrets {},
@@ -711,6 +722,8 @@ impl Command {
                 | UndoRequest { .. }
                 | AddRule { .. }
                 | RemoveRule { .. }
+                | AskInstead { .. }
+                | EndWholeRun { .. }
                 | SetSecret { .. }
                 | SetModelService { .. }
                 | RemoveModelService { .. }
@@ -1093,6 +1106,7 @@ pub enum Response {
     Home(Home),
     Storage(StorageInfo),
     DataPlace(DataPlace),
+    AutoAllowed(AutoAllowed),
     WishCalls(Vec<WishCallContent>),
     /// 会删掉的，什么也没有改
     ContentsToDelete(ContentsReport),

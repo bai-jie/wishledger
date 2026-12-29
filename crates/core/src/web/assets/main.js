@@ -12,6 +12,7 @@ import * as fix from "/fix.js";
 import * as home from "/home.js";
 import { ask, dressed, enter, hear, look, watch } from "/look.js";
 import * as looks from "/looks.js";
+import * as auto from "/auto.js";
 import * as me from "/me.js";
 import { drawNav as draw } from "/nav.js";
 import * as phone from "/phone.js";
@@ -39,6 +40,7 @@ const pages = [
   ["timeline", "动态", timeline.show],
   ["approvals", "待批准", approvals.show],
   ["rules", "规则", rules.show],
+  ["auto", "自动同意", auto.show],
   ["me", "我的", me.show],
   ["look", "外观", looks.show],
   ["phone", "在手机上", phone.show],
@@ -54,7 +56,7 @@ const main = document.getElementById("main");
 /** 页面共用的：最近一次状态。 */
 const shared = { approvals: [], last_record: 0, samples: [], online: true, apps: [] };
 /** 从“我的”点进去的。 */
-const inMe = ["approvals", "rules", "resources", "settings", "place", "look", "phone", "help"];
+const inMe = ["approvals", "rules", "auto", "resources", "settings", "place", "look", "phone", "help"];
 let current = {};
 let wishes = 0;
 
@@ -96,7 +98,8 @@ async function show(focus = true) {
   drawNav();
   // 退回来的，图表不再从头画一遍
   main.toggleAttribute("data-again", !!go.nodes);
-  const up = () => inMe.includes(name) && h("div", { class: "up" }, h("a", { class: "back", href: "#/me" }, "我的"));
+  const up = () => inMe.includes(name) && h("div", { class: "up" },
+    name === "auto" && id ? h("a", { class: "back", href: "#/auto" }, "自动同意") : h("a", { class: "back", href: "#/me" }, "我的"));
   /** 放上去，滚到 `y`；第一次放时才动。 */
   const put = async (y, ...content) => {
     await go.out;

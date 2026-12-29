@@ -170,6 +170,7 @@ wl check 收到的.wishledger               # 只看里面有什么，不装、�
 
 ```sh
 wl permissions tidy-downloads --set fs.move:@folder ask   # 收紧它的一条权限：每次问我；deny 不允许，allow 放回
+wl auto                      # 现在哪些情况不问你就会做，什么时候同意的、怎样收回
 wl contracts show fs.move                                 # 看约定：交出去什么、拿回来什么、哪些不记账
 wl contracts add <应用目录> docx.text@1                    # 写应用时：放一份约定和它的类型声明，要请求或实现它
 wl providers                                              # 别的应用实现的能力由谁来做；choose 换一个

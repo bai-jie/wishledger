@@ -140,6 +140,7 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/wish.js",
         "/timeline.js",
         "/approvals.js",
+        "/auto.js",
         "/rules.js",
         "/settings.js",
         "/uninstall.js",

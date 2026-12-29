@@ -182,7 +182,8 @@ export function abilities(r, info, redraw) {
       h("strong", {}, "和正在用的版本相比"), ul(r.changes.map(permission))),
     r.needs?.length > 0 && h("h3", {}, "允许它做的"),
     h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && ["每一条都可以单独收紧，选了马上生效",
-      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"]),
+      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"],
+      info.status === "enabled" && h("a", { href: `#/auto/${encodeURIComponent(info.app)}` }, "哪些不问你就会做、用过几次")),
     entries(r, changed),
     finePrint(r),
     both && h("details", {

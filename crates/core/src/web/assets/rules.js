@@ -92,6 +92,7 @@ export async function show(root) {
   await draw();
   fill(root, h("h1", {}, "规则"),
     h("p", { class: "lead" }, "对应用，规则只会让限制更严，不会超出你同意过的权限；对 agent，“允许”可以让它不再逐条问你。同时符合几条时，最严格的算数。"),
+    h("p", {}, h("a", { href: "#/auto" }, "看现在哪些不问你就会做")),
     box,
     h("section", {}, h("h2", {}, "添加规则"),
       h("form", { class: "rule-form", onsubmit: (e) => e.preventDefault() },
@@ -113,7 +114,7 @@ const names = Object.fromEntries(Object.entries(capabilities).map(([k, t]) => {
   return [k, who ? who + t : t];
 }));
 
-function describe(r) {
+export function describe(r) {
   const list = (items) => items.map((x, i) => [i > 0 && "、", exact(x)]);
   return [
     r.app ? u(r.app, "name") : "所有应用和 agent", " ",

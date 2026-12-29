@@ -5,6 +5,7 @@ pub mod agent;
 pub mod app_file;
 pub mod approver;
 pub mod asking;
+pub mod auto_allowed;
 pub mod autostart;
 pub mod bounds;
 pub mod broker;

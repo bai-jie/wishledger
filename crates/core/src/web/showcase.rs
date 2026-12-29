@@ -83,6 +83,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "explanation_call" => "wish_calls",
         "storage" | "set_content_retention" => "storage",
         "data_place" => "data_place",
+        "auto_allowed" => "auto_allowed",
         "check_delete_contents" => "contents_to_delete",
         "delete_contents" => "contents_deleted",
         "delete_history" => "history_deleted",
@@ -94,6 +95,8 @@ fn result_of(command: &str) -> Option<&'static str> {
         "discard_pending"
         | "choose_provider"
         | "remove_rule"
+        | "ask_instead"
+        | "end_whole_run"
         | "answer"
         | "dismiss"
         | "set_llm_config"
