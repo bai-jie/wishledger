@@ -10,6 +10,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** “读取网页：example.com”。 */
 const named = (e) => [u(e.title), e.scope ? ["：", exact(e.scope)] : e.unset ? h("span", { class: "hint" }, "（设置还没有填）") : null];
 
+const other = (e) => e.other_scope && h("p", { class: "hint" }, "正在用的和待启用的版本里，这一条管的地方不一样，另一处是：", exact(e.other_scope));
+
 /** 改一条；返回新的权限，没有改就是 null。`e` 是看着的那一条，没有时由核心核对。 */
 async function set(app, of, choice, e) {
   if (choice === "allow" && e && e.choice !== "allow") {
@@ -17,6 +19,7 @@ async function set(app, of, choice, e) {
       title: "放回“允许”？",
       body: [
         h("p", {}, named(e), "，现在是“", choices[e.choice][0], "”。放回以后，它能直接做，不再问你。"),
+        other(e),
         e.opens?.length > 0 && h("div", { class: "risk" }, h("strong", {}, "注意，放回以后可能会"), ul(e.opens.map((x) => u(x)))),
       ],
       ok: "放回“允许”",
@@ -74,6 +77,7 @@ function entries(r, changed) {
         first && h("p", { class: "hint" }, u(e.about), " ", u(e.of.permission, "id"), " ",
           e.contracts?.length > 0 && button("看约定", () => contract(e.contracts, r.app), { class: "link", "aria-label": `看约定：${e.title}` })),
         e.fixed && h("p", { class: "hint" }, "不能单独关：", u(e.fixed)),
+        other(e),
         (e.stricter ?? []).map((s) => h("p", { class: "hint" }, s.rule ? h("a", { href: "#/rules" }, u(s.text)) : u(s.text))),
         notes.map((n) => h("p", { class: "hint" }, u(n))),
         problem),
@@ -151,7 +155,7 @@ export function abilities(r, info, redraw) {
     risks(r),
     providers(r, redraw),
     r.unmatched?.length > 0 && h("div", { class: "risk" },
-      h("strong", {}, "你以前收紧过，这个版本里对不上了，请重新选"), ul(r.unmatched.map((x) => u(x)))),
+      h("strong", {}, "你收紧过的，和现在对不上，请看一下"), ul(r.unmatched.map((x) => u(x)))),
     r.changes.length > 0 && h("div", { class: "changes" },
       h("strong", {}, "和正在用的版本相比"), ul(r.changes.map(permission))),
     h("h3", {}, "允许它做的"),

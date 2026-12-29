@@ -17,7 +17,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    approver::{Rule, list_rules},
+    approver::{Rule, list_rules, rules_in},
+    broker::PlanItem,
     command::{CommandError, CommandErrorCode, CommandResult, Plan},
     contents::{ContentScope, ContentsReport, erase_in, forget_input_switch},
     core::{Core, find_app, json_column},
@@ -145,7 +146,7 @@ fn last_record(tx: &Transaction) -> DbResult<i64> {
     tx.query_row("SELECT COALESCE(MAX(id), 0) FROM records", [], |r| r.get(0))
 }
 
-/// 要作废的计划：它自己的，和别的应用里要由它做、会启动它的。别的应用正在执行的不动，
+/// 要作废的计划：它自己的，和别的应用里要由它做、经它请求、会启动它的。别的应用正在执行的不动，
 /// 轮到它做的那几项会跳过（见 `execute_item`）。
 fn plans_with(tx: &Transaction, app: &str) -> DbResult<Vec<i64>> {
     let all: Vec<(i64, String, String, String)> = tx
@@ -154,8 +155,8 @@ fn plans_with(tx: &Transaction, app: &str) -> DbResult<Vec<i64>> {
         .collect::<DbResult<_>>()?;
     let mut out = vec![];
     for (id, of, status, body) in all {
-        let uses =
-            |p: Plan| p.items.iter().any(|i| i.app_id == app) || p.starts.iter().any(|s| s == app);
+        let does = |i: &PlanItem| i.app_id == app || i.askers.iter().any(|a| a.app_id == app);
+        let uses = |p: Plan| p.items.iter().any(does) || p.starts.iter().any(|s| s == app);
         if of == app || (status != "executing" && uses(json_column(&body)?)) {
             out.push(id);
         }
@@ -176,7 +177,7 @@ fn rules_for(all: Vec<Rule>, app: &str) -> Vec<Rule> {
 }
 
 /// 删掉应用除账本以外的一切，记下账本到了哪里。
-fn remove(tx: &Transaction, app: &str, name: &str, rules: &[Rule], now: i64) -> DbResult<()> {
+pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbResult<()> {
     for id in plans_with(tx, app)? {
         tx.execute("DELETE FROM plans WHERE id = ?1", [id])?;
     }
@@ -192,7 +193,8 @@ fn remove(tx: &Transaction, app: &str, name: &str, rules: &[Rule], now: i64) -> 
     ] {
         tx.execute(&format!("DELETE FROM {table} WHERE app = ?1"), [app])?;
     }
-    for r in rules {
+    // 看过之后才收紧的也要删，不能留给以后装的同名应用
+    for r in rules_for(rules_in(tx)?, app) {
         tx.execute("DELETE FROM rules WHERE id = ?1", [r.id])?;
     }
     tx.execute(
@@ -471,7 +473,7 @@ impl Core {
             if by.is_none() {
                 tx.execute_batch("SAVEPOINT uninstalling")?;
             }
-            remove(tx, &c.app, &c.name, &c.rules, now)?;
+            remove(tx, &c.app, &c.name, now)?;
             let r = match contents {
                 true => erase_in(tx, &what, by, now, running)?.map(Some),
                 false => Ok(None),

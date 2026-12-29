@@ -605,14 +605,11 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
         );
     }
     if p.contract.is_some() || capability::find(&p.capability).is_some() {
-        let of = match p.contract.is_some() && plain(&p.app) {
-            true => format!(" --app {}", p.app),
-            false => String::new(),
-        };
         let _ = write!(
             out,
-            "\n        看约定：wishledger contracts show {}{of}",
-            esc(&p.capability)
+            "\n        看约定：wishledger contracts show {}{}",
+            esc(&p.capability),
+            permissions::of_app(&p.app)
         );
     }
     if let Some(what) = &p.whole_run {

@@ -2076,10 +2076,11 @@ fn deny_and_permission_come_before_asking() {
         let t = s.spawn(|| e.trigger("mv"));
         let p = wait_pending(&e);
         e.run(Command::AddRule { rule: deny });
-        e.run(answer(&p, true));
+        let x = e.fail(answer(&p, true));
+        assert_eq!(x.code, CommandErrorCode::Stale);
         let o = &t.join().unwrap().operations[0];
         assert_eq!(o.status, OperationStatus::Denied);
-        assert_eq!(o.asked[0].answer, Answer::Allow);
+        assert_eq!(o.asked[0].answer, Answer::NoAnswer);
     });
     assert!(!e.options.data_dir.join("empty/called").exists());
     assert!(e.dl("a").exists());

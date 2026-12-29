@@ -30,6 +30,7 @@ use crate::{
         update_app,
     },
     examples::{ExampleResult, Tried, run_examples},
+    failure::ASKER,
     ledger::{DbResult, NewRecord, RecordType, append, field},
     manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
@@ -269,6 +270,10 @@ impl System {
                 seen,
             } => {
                 c.set_permission(&app, &of, choice, seen.as_deref())?;
+                // 去掉的是卸载以后留下的：没有权限可列
+                if c.app(&app)?.is_none() {
+                    return Ok(Response::Done);
+                }
                 Response::Permissions(c.permissions(&app)?.0)
             }
             Command::FindContracts { name } => Response::FoundContracts(c.find_contracts(&name)?),
@@ -394,7 +399,9 @@ impl System {
                 let rule = rules.into_iter().find(|r| r.id == id);
                 let rule = rule.ok_or(not_found("没有这条规则"))?;
                 // 放开要先看“注意”；编号不会重用，查过之后不会变成别的
-                if let (Some(of), Some(app)) = (&rule.switch, &rule.spec.app) {
+                if let (Some(of), Some(app)) = (&rule.switch, &rule.spec.app)
+                    && c.app(app)?.is_some()
+                {
                     return Err(invalid(format!(
                         "规则 {id} 来自应用 {app} 的权限“{}”，要到它的权限里改回“允许”",
                         item_text(of)
@@ -1251,6 +1258,17 @@ impl Core {
             })
             .collect();
         let stops = self.stops(&item.app_id);
+        // 预演时经手的应用，现在要能照样运行；它们收紧了的由审批者查
+        let gone = (item.askers.iter())
+            .filter(|by| by.app_id != main.id())
+            .find(|by| {
+                self.load_enabled(&by.app_id)
+                    .is_none_or(|a| a.config.version != by.app_version)
+            });
+        if let Some(by) = gone {
+            let m = format!("{ASKER}{} 已停用或换了版本", by.app_id);
+            return Err(RequestError::new(ErrorCode::Changed, m));
+        }
         // 预演时由别的应用代做的部分，用它自己的权限
         let app = self
             .load_enabled(&item.app_id)

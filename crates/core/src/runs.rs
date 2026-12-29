@@ -299,6 +299,7 @@ impl Core {
             askers.push(Asker {
                 by: AskedBy {
                     app_id: from.app.id().into(),
+                    app_version: from.app.config.version,
                     capability: capability.clone(),
                 },
                 stops: from.stops,

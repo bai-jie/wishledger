@@ -57,6 +57,9 @@ pub struct PermissionEntry {
     /// 正在用的版本有这一条：改了对它马上生效
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_use: bool,
+    /// 正在用的和待启用的两个版本里管的地方不一样时，另一个版本里是哪里：选择对两边都有效
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_scope: Option<String>,
     /// 选“每次问我”时要知道的
     pub if_ask: Vec<String>,
     /// 选“不允许”时要知道的
@@ -64,7 +67,7 @@ pub struct PermissionEntry {
     /// 现在收紧着，放回“允许”时要再看一遍的“注意”
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opens: Vec<String>,
-    /// 标识 `opens`，放回“允许”时要带上
+    /// 标识会放开什么（`opens`、两个版本里各管到哪里），放回“允许”时要带上
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<String>,
     /// 它能请求哪些能力，约定用 `Contract` 看
@@ -98,10 +101,10 @@ pub(crate) fn choices_of(rules: &[Rule], app: &str) -> Choices {
 }
 
 /// 确认权限的标识里算上开关：有一条变松了，就要重新看。都是“允许”时和没有开关一样。
+/// 收紧的那一条现在管到哪里也算：它换了地方，原来的地方就变回“允许”，而总的范围可能没变。
 pub(crate) fn with_choices(digest: &str, items: &[ItemNow], choices: &Choices) -> String {
-    let mine: BTreeMap<String, Choice> = (choices.iter())
-        .filter(|(of, _)| items.iter().any(|i| i.of == **of))
-        .map(|(of, c)| (of.to_string(), *c))
+    let mine: BTreeMap<String, _> = (items.iter())
+        .filter_map(|i| Some((i.of.to_string(), (choices.get(&i.of)?, &i.scope))))
         .collect();
     match mine.is_empty() {
         true => digest.into(),
@@ -230,6 +233,8 @@ pub(crate) struct Look<'a> {
     pub active: Option<&'a LoadedApp>,
     /// 待启用的版本
     pub pending: Option<&'a LoadedApp>,
+    /// 正在用的和待启用的版本里的各条
+    pub versions: &'a [Vec<ItemNow>],
     pub rules: &'a [Rule],
     pub secrets: &'a Secrets,
 }
@@ -261,6 +266,13 @@ impl Look<'_> {
                     _ => self.opens(&i.of),
                 };
                 let active = in_active(&i.of);
+                // 看哪个版本都一样，次序固定
+                let everywhere: Vec<_> = (self.versions.iter().flatten())
+                    .filter(|x| x.of == i.of)
+                    .map(|x| (&x.scope, &x.shown))
+                    .collect();
+                let other = (self.versions.iter().flatten())
+                    .find(|x| x.of == i.of && (&x.scope, &x.shown) != (&i.scope, &i.shown));
                 PermissionEntry {
                     key: i.of.to_string(),
                     title: self.app.permission_title(&i.of.permission),
@@ -275,7 +287,9 @@ impl Look<'_> {
                     in_use: active == Some(true),
                     if_ask: self.if_ask(&i.of),
                     if_deny: if_deny(&i.of),
-                    seen: (choice != Choice::Allow).then(|| hash(&json!([i.of, choice, opens]))),
+                    other_scope: other.and_then(|x| self.scope(x)),
+                    seen: (choice != Choice::Allow)
+                        .then(|| hash(&json!([i.of, everywhere, choice, opens]))),
                     opens,
                     contracts: capability::for_apps()
                         .filter(|c| c.permission == i.of.permission)
@@ -361,6 +375,18 @@ impl Look<'_> {
         out
     }
 
+    /// 问模型的一个用途，内容现在会发给哪个网站。
+    fn model_site(&self, of: &PermissionItem) -> Option<String> {
+        let Some(ScopeItem::Literal(what)) = &of.item else {
+            return None;
+        };
+        if of.permission != capability::LLM {
+            return None;
+        }
+        let m = self.core.model_for_app(self.app.id(), what).ok()??;
+        Some(m.site()).filter(|s| !s.is_empty())
+    }
+
     fn stricter(
         &self,
         i: &ItemNow,
@@ -373,6 +399,7 @@ impl Look<'_> {
         };
         let mine = rank(&choice.outcome());
         let mut out = vec![];
+        let site = self.model_site(&i.of);
         for r in self.rules.iter().filter(|r| r.switch.is_none()) {
             let s = &r.spec;
             let whole = s.folders.is_empty() && s.domains.is_empty();
@@ -386,6 +413,10 @@ impl Look<'_> {
             });
             let part = match scope {
                 _ if whole => Some(true),
+                // 问模型就是把内容发给模型服务的网站
+                Scope::On if site.is_some() => (s.domains.iter())
+                    .any(|d| domain_matches(d, site.as_deref().unwrap_or_default()))
+                    .then_some(true),
                 Scope::Folders(_) => overlap(scope, &Scope::Folders(s.folders.clone()), home),
                 Scope::Domains(_) => overlap(scope, &Scope::Domains(s.domains.clone()), home),
                 _ => None,
@@ -470,21 +501,52 @@ impl Look<'_> {
         (closed, left)
     }
 
-    /// 以前选过、在看的这个版本里找不到的。早就去掉了的不提。
+    /// 以前选过、和在看的这个版本对不上的。
     pub fn unmatched(&self) -> Vec<String> {
-        let has = |a: &LoadedApp, of: &PermissionItem| {
-            let all = a.manifest.items(&a.config.settings);
-            all.iter().any(|i| i.of == *of)
-        };
-        (self.choices().into_iter())
-            .filter(|(of, _)| !has(self.app, of))
-            .filter(|(of, _)| self.active.is_none_or(|a| has(a, of)))
-            .map(|(of, c)| lost(&of, c))
-            .collect()
+        let items = |a: &LoadedApp| a.manifest.items(&a.config.settings);
+        let before = self.active.map(items);
+        mismatches(&self.choices(), before.as_deref(), &items(self.app))
     }
 }
 
-pub(crate) fn lost(of: &PermissionItem, c: Choice) -> String {
+/// 收紧过的，在新的这一份里找不到了，或者管的地方变了：原来管的地方可能变回“允许”。
+/// 早就去掉了的不提。
+pub(crate) fn mismatches(
+    choices: &Choices,
+    before: Option<&[ItemNow]>,
+    now: &[ItemNow],
+) -> Vec<String> {
+    (choices.iter())
+        .filter_map(|(of, c)| {
+            let old = before.map(|b| b.iter().find(|i| i.of == *of));
+            match (old, now.iter().find(|i| i.of == *of)) {
+                (Some(None), _) => None,
+                (_, None) => Some(lost(of, *c)),
+                (Some(Some(old)), Some(new)) if old.scope != new.scope => {
+                    Some(shifted(*c, old, new))
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn shifted(c: Choice, old: &ItemNow, new: &ItemNow) -> String {
+    let place = |i: &ItemNow| match (&i.scope, &i.shown) {
+        (None, _) => "还没有填".to_string(),
+        (Some(Scope::Secrets(ids)), _) => ids.join("、"),
+        (_, shown) => shown.clone().unwrap_or_default(),
+    };
+    format!(
+        "“{}”选的是“{}”，它管的地方变了：原来是 {}，现在是 {}。原来的地方不再归它管",
+        item_text(&new.of),
+        c.title(),
+        place(old),
+        place(new)
+    )
+}
+
+fn lost(of: &PermissionItem, c: Choice) -> String {
     format!(
         "“{}”以前选的是“{}”，这个版本里没有这一条了。如果是换了写法，新的那条现在是“允许”",
         item_text(of),
@@ -545,9 +607,23 @@ impl Core {
         choice: Choice,
         seen: Option<&str>,
     ) -> CommandResult<()> {
-        let row = self
-            .app(app)?
-            .ok_or_else(|| CommandError::new(CommandErrorCode::NotFound, "没有安装这个应用"))?;
+        // 卸载以后还留着的，不会再管到什么：可以去掉
+        if choice == Choice::Allow && self.app(app)?.is_none() {
+            let there = self.store.tx(|tx| {
+                // 刚刚又装上了的，要看过才能放开
+                if find_app(tx, app)?.is_some() {
+                    return Ok(false);
+                }
+                let rules = rules_in(tx)?;
+                let there = choices_of(&rules, app).contains_key(of);
+                replace(tx, &rules, app, of, choice)?;
+                Ok(there)
+            })?;
+            if there {
+                return Ok(());
+            }
+        }
+        let row = self.known(app)?;
         let pending = row.pending.as_ref().map(|p| &p.config);
         let mut found: Vec<PermissionEntry> = vec![];
         // 待启用的版本确认权限时的标识，不含开关
@@ -585,7 +661,7 @@ impl Core {
         // 不在任何一个版本里的，放回去什么也不会放开
         if choice == Choice::Allow
             && !found.is_empty()
-            && !(seen.is_some() && found.iter().any(|e| e.seen.as_deref() == seen))
+            && !(seen.is_some() && found.iter().all(|e| e.seen.as_deref() == seen))
         {
             return Err(stale(
                 "放回“允许”会放开什么，和你看到的不一样了，没有改，请重新看",

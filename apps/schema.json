@@ -5820,6 +5820,13 @@
                           "description": "正在用的版本有这一条：改了对它马上生效",
                           "type": "boolean"
                         },
+                        "other_scope": {
+                          "description": "正在用的和待启用的两个版本里管的地方不一样时，另一个版本里是哪里：选择对两边都有效",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "if_ask": {
                           "description": "选“每次问我”时要知道的",
                           "type": "array",
@@ -5842,7 +5849,7 @@
                           }
                         },
                         "seen": {
-                          "description": "标识 `opens`，放回“允许”时要带上",
+                          "description": "标识会放开什么（`opens`、两个版本里各管到哪里），放回“允许”时要带上",
                           "type": [
                             "string",
                             "null"
@@ -6295,6 +6302,13 @@
                       "description": "正在用的版本有这一条：改了对它马上生效",
                       "type": "boolean"
                     },
+                    "other_scope": {
+                      "description": "正在用的和待启用的两个版本里管的地方不一样时，另一个版本里是哪里：选择对两边都有效",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "if_ask": {
                       "description": "选“每次问我”时要知道的",
                       "type": "array",
@@ -6317,7 +6331,7 @@
                       }
                     },
                     "seen": {
-                      "description": "标识 `opens`，放回“允许”时要带上",
+                      "description": "标识会放开什么（`opens`、两个版本里各管到哪里），放回“允许”时要带上",
                       "type": [
                         "string",
                         "null"
@@ -7137,12 +7151,18 @@
                           "app_id": {
                             "type": "string"
                           },
+                          "app_version": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          },
                           "capability": {
                             "type": "string"
                           }
                         },
                         "required": [
                           "app_id",
+                          "app_version",
                           "capability"
                         ]
                       }
