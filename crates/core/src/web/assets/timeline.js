@@ -89,8 +89,8 @@ export async function show(root, { query }) {
       }
       return out;
     };
-    const group = (title, items) => items.length > 0 && [
-      title && h("h2", {}, title), h("ul", { class: "rows timeline" }, items.map((e) => entryRow(e, !sort)))];
+    const group = (title, items) => items.length > 0 && h("section", { class: "day" },
+      title && h("h2", {}, title), h("ul", { class: "timeline" }, items.map((e) => entryRow(e, !sort))));
     fill(rows,
       entries.length === 0 && empty(app ? "还没有动态" : "这里会记下应用做过的每件事", h("p", {}, app ? "这个应用还没有运行过。" : "能撤销的，点一下就撤销。"),
         !app && h("a", { class: "button", href: "#/apps" }, "去看看应用")),
@@ -101,12 +101,26 @@ export async function show(root, { query }) {
         : h("p", { class: "hint" }, "更早的没有显示。可以在“我的 → 记录”里导出全部历史。")));
   }
 
+  let watch;
+  /** 贴在顶上的日期才有底色，后面的字从下面过。放到页面上、内容变了时重新看。 */
+  const sizes = new ResizeObserver(() => {
+    watch?.disconnect();
+    const heads = [...rows.querySelectorAll(".day > h2")];
+    if (!heads[0]?.isConnected) return;
+    const top = parseFloat(getComputedStyle(heads[0]).top) || 0;
+    watch = new IntersectionObserver((seen) => seen.forEach((x) => x.target.toggleAttribute("data-stuck",
+      x.intersectionRatio < 1 && x.boundingClientRect.top <= top + 1)), { rootMargin: `${-top - 1}px 0px 0px`, threshold: [0, 1] });
+    heads.forEach((x) => watch.observe(x));
+  });
+  sizes.observe(rows);
+
   await refresh();
   fill(root, h("h1", {}, "动态"), h("div", { class: "filters" }, filter, order), news, rows);
   return {
     title: "动态",
     // 正在看明细时不挪动页面，只提示有新的
     changed: () => (reading() ? hint() : refresh(true)),
+    stop: () => { sizes.disconnect(); watch?.disconnect(); },
   };
 }
 

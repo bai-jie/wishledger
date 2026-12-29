@@ -253,7 +253,7 @@ function result(w, review, made) {
 function calls(w) {
   if (w.calls.length === 0) return null;
   return h("details", {}, h("summary", {}, `写了 ${w.calls.length} 次`, w.costs.length > 0 && ["，共", total(w.costs)]),
-    h("ol", { class: "plain" }, w.calls.map((c) => h("li", {}, time(c.time), " ", u(c.model ?? "未知模型"),
+    h("ol", { class: "plain calls" }, w.calls.map((c) => h("li", {}, time(c.time), " ", u(c.model ?? "未知模型"),
       c.problems.length ? [`：检查出 ${c.problems.length} 个问题`, block(c.problems.join("\n"), { max: 20 })] : w.erased ? "" : "：没有问题"))),
     !w.erased && sent("看每次发出去的和模型写的", () => run("wish_calls", { wish: w.id })));
 }
@@ -264,7 +264,7 @@ export function sent(title, read) {
   const text = (name, value) => value && h("details", {}, h("summary", {}, name), block(value, { max: 40 }));
   const load = async () => {
     const all = await read();
-    fill(box, h("ol", { class: "plain" }, all.map((c) => h("li", {}, time(c.time), " 发给 ", u(c.to), `，${size(c.bytes)}`,
+    fill(box, h("ol", { class: "plain calls" }, all.map((c) => h("li", {}, time(c.time), " 发给 ", u(c.to), `，${size(c.bytes)}`,
       c.missing ? h("p", { class: "hint" }, "看不到内容：", u(c.missing))
         : !c.input_recorded && h("p", { class: "hint" }, "没有记录发出去的内容。要看的话，在“许愿”页的“记录”里打开，之后的就会记。"),
       text("固定的说明", c.instructions), text("发出去的内容", c.content), text("模型写的", c.output),

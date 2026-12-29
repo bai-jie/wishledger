@@ -100,6 +100,8 @@ section > .heading + * { margin-top: -6px; }
 /* 应用顶上的一条 */
 .app-bar { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 /* 打开着应用时一直贴在顶上：下面的内容是应用画的，这一条说明是哪个应用、怎么离开 */
+/* 页面自己有返回的，只留它的 */
+.up:has(+ .page > .back) { display: none; }
 .page-open { display: flex; flex-direction: column; min-height: 100vh; }
 .page-open > .app-head-stick { position: sticky; top: 0; z-index: 2; margin-top: -12px; padding: 12px 0 8px; }
 .page-open > .app-head-stick .risk { margin-top: 8px; }
