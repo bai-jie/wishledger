@@ -1156,8 +1156,8 @@ async function phoneMoves() {
     await p.touchscreen.touchEnd();
   };
   await drag(20);
-  await sleep(300);
-  assert.deepEqual([(await box()).top, await say()], [top, "等着"]);
+  await until("弹回原处", async () => (await box()).top === top);
+  assert.equal(await say(), "等着");
   await drag(bottom - top - 5);
   await until("拖下去就是取消", async () => (await say()) === false);
   await at("收走了", () => !document.querySelector("dialog"));
@@ -2093,6 +2093,8 @@ async function resources() {
   // 共用的：只给一个用途改；再改全部
   await go("#/resources");
   await page.waitForSelector(`a[aria-label="改给想法分类用的模型和参数"]`);
+  // 没有单独选的收在一起，展开才看得到
+  await page.evaluate(() => [...document.querySelectorAll("#main summary")].find((e) => e.innerText.startsWith("没有单独选的")).click());
   await page.click(`a[aria-label="改给想法分类用的模型和参数"]`);
   await see("改了会一起变");
   assert.equal(await page.$eval("select[name=scope]", (e) => e.value), "app:asker/sort");
