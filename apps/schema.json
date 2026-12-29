@@ -4155,6 +4155,69 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "secret_store"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "密钥的值现在存在哪里"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "unlock_secrets"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "再向系统的钥匙串要一次主密钥，可能弹窗"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "move_secrets"
+          },
+          "to": {
+            "oneOf": [
+              {
+                "type": "string",
+                "const": "keyring",
+                "description": "加密，主密钥在系统的钥匙串里"
+              },
+              {
+                "type": "string",
+                "const": "file",
+                "description": "明文，只有用户自己的账号能读"
+              }
+            ],
+            "description": "密钥的值怎么存。"
+          },
+          "leave_locked": {
+            "type": "boolean",
+            "description": "打不开的先加密着留下，不等解锁。不写时，有一条要等解锁就什么也不改",
+            "default": false
+          }
+        },
+        "required": [
+          "command",
+          "to"
+        ],
+        "description": "换一种存法，已有的也换过去"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "models"
           }
         },
@@ -11518,6 +11581,13 @@
                         "failed",
                         "average_ms"
                       ]
+                    },
+                    "notice": {
+                      "description": "刚存完时要告诉用户的话，见 `SecretInfo::notice`",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -11871,6 +11941,13 @@
                   "unknown_cost",
                   "failed",
                   "average_ms"
+                ]
+              },
+              "notice": {
+                "description": "刚存完时要告诉用户的话，见 `SecretInfo::notice`",
+                "type": [
+                  "string",
+                  "null"
                 ]
               }
             },
@@ -12989,6 +13066,13 @@
                 "missing": {
                   "description": "值不见了，要重新填",
                   "type": "boolean"
+                },
+                "notice": {
+                  "description": "刚存完时要告诉用户的话：用不了钥匙串，存成了明文",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -13046,6 +13130,13 @@
               "missing": {
                 "description": "值不见了，要重新填",
                 "type": "boolean"
+              },
+              "notice": {
+                "description": "刚存完时要告诉用户的话：用不了钥匙串，存成了明文",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -13055,6 +13146,80 @@
               "used_by",
               "services",
               "missing"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "secret_store"
+          },
+          "data": {
+            "description": "密钥的值现在存在哪里。",
+            "type": "object",
+            "properties": {
+              "place": {
+                "description": "没有就是还没存过，第一次存时决定",
+                "anyOf": [
+                  {
+                    "description": "密钥的值怎么存。",
+                    "oneOf": [
+                      {
+                        "description": "加密，主密钥在系统的钥匙串里",
+                        "type": "string",
+                        "const": "keyring"
+                      },
+                      {
+                        "description": "明文，只有用户自己的账号能读",
+                        "type": "string",
+                        "const": "file"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "why": {
+                "description": "存明文时：为什么没有用钥匙串。没有就是用户选的",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "trouble": {
+                "description": "有加密的，但现在取不到主密钥的原因；还在等用户解锁也算",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lost": {
+                "description": "打不开的那几条：钥匙串里没有它的主密钥，或内容对不上。用过一次才知道",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "sealed": {
+                "description": "改成存明文后，还加密着的那几条（不含 `lost`）",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "lost",
+              "sealed"
             ]
           }
         },

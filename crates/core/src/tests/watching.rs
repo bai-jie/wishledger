@@ -458,3 +458,33 @@ fn watch_manifests_are_checked() {
     )
     .unwrap_err();
 }
+
+/// 往别的应用看着的文件夹里放文件，就能让它运行：确认两边的权限时都提醒。
+#[test]
+fn putting_files_into_a_watched_folder_counts_as_starting_the_app() {
+    let e = Env::new();
+    for d in ["看", "看/里", "别处"] {
+        fs::create_dir(e.dl(d)).unwrap();
+    }
+    e.enable(watcher("w", "~/Downloads/看", NOTHING));
+    let notes = |id: &str, folder: &str| {
+        let m = json!({
+            "settings": {"folder": {"title": "文件夹", "type": "folder", "required": true}},
+            "permissions": {"fs.create": [{"setting": "folder"}]},
+        });
+        e.install(package(id, 1, m, &actor(NOTHING)));
+        e.run(Command::SetSettings {
+            app: id.into(),
+            values: [("folder".to_string(), folder.to_string())].into(),
+        });
+    };
+    let risks = |app: &str| e.permissions(app).risks.join("\n");
+    notes("li", "~/Downloads/看/里");
+    notes("bie", "~/Downloads/别处");
+    for app in ["li", "bie", "w"] {
+        assert!(!risks(app).contains("移动文件"), "{app} {}", risks(app));
+    }
+    notes("xie", "~/Downloads/看");
+    assert!(risks("xie").contains("它能让这些应用移动文件：w"));
+    assert!(risks("w").contains("这些应用能让它移动文件：xie"));
+}

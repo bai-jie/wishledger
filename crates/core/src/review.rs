@@ -295,40 +295,55 @@ fn requests(a: &LoadedApp, b: &LoadedApp) -> bool {
         .any(|k| b.manifest.provides.contains_key(k))
 }
 
-/// a 能让 b 运行，并决定交给它什么内容：请求 b，或发出 b 订阅的事件。
-fn starts(a: &LoadedApp, b: &LoadedApp) -> bool {
+/// x 的这些权限管到的文件夹（实际位置）。
+fn folders(x: &LoadedApp, keys: &[&str], home: &Path) -> Vec<PathBuf> {
+    (keys.iter())
+        .filter_map(|k| match x.permissions.get(*k) {
+            Some(Scope::Folders(f)) => Some(f),
+            _ => None,
+        })
+        .flatten()
+        .map(|f| resolve_scope(f, home))
+        .collect()
+}
+
+/// a 能往 b 看着的文件夹里放文件，b 就会因新文件运行。只看文件夹的第一层，放进子文件夹的不算。
+fn fills_watched(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
+    let puts = [&["fs.move"], capability::SAVES].concat();
+    let puts = folders(a, &puts, home);
+    let may_list = folders(b, &["fs.list"], home);
+    (b.manifest.triggers.iter())
+        .filter_map(|t| t.watches(&b.config.settings))
+        .map(|f| resolve_scope(&f, home))
+        .any(|f| may_list.iter().any(|l| f.starts_with(l)) && puts.iter().any(|p| f.starts_with(p)))
+}
+
+/// a 能让 b 运行，并决定交给它什么内容：请求 b，发出 b 订阅的事件，或往 b 看着的文件夹里放文件。
+fn starts(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
     a.id() != b.id()
         && (requests(a, b)
             || matches!(a.permissions.get("event.emit"), Some(Scope::Events(e))
-                if b.manifest.triggers.iter().any(|t| e.contains(&t.event))))
+                if b.manifest.triggers.iter().any(|t| e.contains(&t.event)))
+            || fills_watched(a, b, home))
 }
 
 /// a 能写文件的文件夹和 b 能读、能列出的重叠：内容和文件名都能用来交数据。
 fn leaves_files(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
-    let folders = |x: &LoadedApp, keys: &[&str]| -> Vec<PathBuf> {
-        (keys.iter())
-            .filter_map(|k| match x.permissions.get(*k) {
-                Some(Scope::Folders(f)) => Some(f),
-                _ => None,
-            })
-            .flatten()
-            .map(|f| resolve_scope(f, home))
-            .collect()
-    };
-    let from = folders(a, capability::SAVES);
+    let from = folders(a, capability::SAVES, home);
     if from.is_empty() {
         return false;
     }
     let to = folders(
         b,
         &[capability::FILE_CONTENT, capability::RAW_CONTENT, "fs.list"],
+        home,
     );
     (from.iter()).any(|x| to.iter().any(|y| x.starts_with(y) || y.starts_with(x)))
 }
 
 /// a 能把数据交给 b。请求是双向的：参数交给对方，回复交回来。
 pub(crate) fn sends_to(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
-    a.id() != b.id() && (starts(a, b) || requests(b, a) || leaves_files(a, b, home))
+    a.id() != b.id() && (starts(a, b, home) || requests(b, a) || leaves_files(a, b, home))
 }
 
 type Is = fn(&LoadedApp) -> bool;
@@ -449,7 +464,7 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
     let mut all = vec![app];
     all.extend(others);
     let sending = links(&all, |a, b| sends_to(a, b, home));
-    let starting = links(&all, starts);
+    let starting = links(&all, |a, b| starts(a, b, home));
     let name = |i: usize| {
         let m = &all[i].manifest;
         match m.name == m.id {

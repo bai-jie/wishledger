@@ -156,6 +156,7 @@
     "package": { "$like": "package" },
     "models": { "$like": "models" },
     "secrets": [{ "$like": "secret" }],
+    "secret_store": { "place": "keyring", "why": null, "trouble": null, "lost": [], "sealed": [] },
     "rules": [],
     "wishes": [],
     "wish_notice": { "text": "许愿时，你写的需求会发给模型服务 router.example.com，可能产生费用；修改应用时还会发送它的清单、源码和例子。不会发送：设置里填的值、文件、历史记录、其他应用。需求里请不要写密码等隐私。", "to": "router.example.com", "accepted": true, "no_model": false, "records_input": false },

@@ -20,6 +20,7 @@ use crate::{
     asking::Approvals,
     builtin::{self, BuiltinActor, fs::FsActor, net::NetPolicy},
     helper::Helper,
+    keyring::{self, Keyring, Keys, NoKeyring},
     ledger::{DbResult, NewRecord, RecordType, Store, append},
     locks::ActorLocks,
     manifest::{Config, Manifest, Package, Permissions, Provided},
@@ -189,6 +190,14 @@ pub struct SystemOptions {
     pub helper: Option<Helper>,
     /// 检查应用时做类型检查（约 3 秒）。只有测试会关掉
     pub check_types: bool,
+    /// 用户的配置在哪里：里面写着登录后自动启动什么，不能让 agent 换掉
+    pub config_dir: Option<PathBuf>,
+    /// 主密钥存在哪个钥匙串里。默认没有；程序自己的 main 用 `keyring::system()`
+    pub keyring: Arc<dyn Keyring>,
+    /// 第一次存密钥时就试着用钥匙串。用户随时可以换
+    pub keyring_first: bool,
+    /// 等钥匙串多久
+    pub keyring_wait: Duration,
 }
 
 impl SystemOptions {
@@ -203,6 +212,10 @@ impl SystemOptions {
             can_answer: false,
             helper: None,
             check_types: true,
+            config_dir: crate::autostart::config_dir().ok(),
+            keyring: Arc::new(NoKeyring),
+            keyring_first: false,
+            keyring_wait: keyring::WAIT,
         }
     }
 }
@@ -270,8 +283,12 @@ pub struct Core {
     pub(crate) trials: Mutex<Vec<crate::trial::Running>>,
     /// 换用试过的一套，一次一个
     pub(crate) adopting: Mutex<()>,
-    /// 改 secrets.json 时一次一个
+    /// 改密钥时一次一个。可能要等钥匙串很久，只看的不等它
     pub(crate) secrets: Mutex<()>,
+    /// 读写 secrets.json 的那一下
+    pub(crate) secrets_file: Mutex<()>,
+    /// 从钥匙串取到的主密钥
+    pub(crate) keys: Keys,
     /// 各模型服务的模型列表，和取来的时间
     pub(crate) model_lists: Mutex<HashMap<String, (i64, RequestResult<ModelList>)>>,
     next_chain: AtomicU64,
@@ -393,6 +410,8 @@ impl Core {
             trials: Mutex::default(),
             adopting: Mutex::default(),
             secrets: Mutex::new(()),
+            secrets_file: Mutex::new(()),
+            keys: Keys::new(options.keyring.clone(), options.keyring_wait),
             model_lists: Mutex::default(),
             options,
             locks: ActorLocks::default(),
@@ -643,6 +662,7 @@ impl Core {
     pub fn close(&self) {
         let _n = self.busy.lock().unwrap();
         self.closing.store(true, Ordering::Relaxed);
+        self.keys.close();
     }
 
     pub fn is_closing(&self) -> bool {

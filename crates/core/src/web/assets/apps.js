@@ -10,6 +10,7 @@ import { cannotDraw, failedRun, lastFailure } from "/fix.js";
 import { IN_RECORDS, arrival, importing } from "/saved.js";
 import { leaving, missing } from "/uninstall.js";
 import { ARM_MS } from "/approvals.js";
+import { storing } from "/secret.js";
 import { abilities } from "/permissions.js";
 import { still } from "/view.js";
 import { appStatus, appTitle, nextStep, status, tag, time } from "/words.js";
@@ -441,7 +442,7 @@ function secretInput(s, changed) {
   let have = s.value ?? "";
   const save = async () => {
     if (!paste.value.trim()) return have;
-    const made = await run("set_secret", { title: s.spec.title, send_to: s.spec.send_to, value: paste.value.trim() });
+    const made = await storing("set_secret", { title: s.spec.title, send_to: s.spec.send_to, value: paste.value.trim() });
     // 后面的步骤失败再点一次时，不要又存一条
     paste.value = "";
     have = made.id;

@@ -269,6 +269,11 @@ impl Core {
             ErrorCode::InvalidArgs | ErrorCode::AlreadyExists | ErrorCode::Deadlock => {
                 code(format!("它要{what}，但代码里的请求写得不对。"))
             }
+            _ if error.contains(crate::secrets::CANNOT_OPEN) => other(
+                "它要用的密钥现在打不开，不是应用的错。",
+                "到“模型”页的“密钥”那里解锁，或重新填。",
+                Some(Place::Models),
+            ),
             _ if model && error.starts_with("模型没有按要求的格式回答") => {
                 code("模型没有按代码要求的格式回答；要求可能写得不清楚或太严。")
             }

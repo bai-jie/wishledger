@@ -58,6 +58,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "cancel_trials" => "trials_cancelled",
         "secrets" => "secrets",
         "set_secret" => "secret",
+        "secret_store" | "unlock_secrets" | "move_secrets" => "secret_store",
         "llm_config" => "llm_config",
         "wish_notice" => "wish_notice",
         "check_fix" => "fix_check",

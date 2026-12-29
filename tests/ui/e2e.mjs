@@ -1444,6 +1444,8 @@ async function resources() {
   // 换花费单位：填过的单价去掉，以前花的分开算
   await go("#/resources");
   await see("（含估算）");
+  // 测试的数据目录不是默认的那个，不碰系统的钥匙串，并写明原因
+  await see("没有用系统的钥匙串：数据目录不是默认的那个");
   await page.click(`a[aria-label^="修改127.0.0.1"]`);
   await page.waitForSelector("input[name=unit]");
   // 写法不同的美元不算换单位

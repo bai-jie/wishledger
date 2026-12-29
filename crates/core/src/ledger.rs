@@ -24,9 +24,10 @@ use crate::{
 /// 目前没有需要保留的旧数据，所以只认这一版，其他的拒绝打开，不写转换。
 /// TODO：有真用户之前，要改成升级旧数据，见 `README.md` 开头的 TODO。
 /// 12：规则的 `switch`（权限开关），计划里每一项的 `askers`。
-/// 13：应用保存的数据最后改的时间，`brought_data` 表（应用文件带来的数据）。
-/// 14：清单里 trigger 的 `folder`、`only_if`，设置的类型 `switch`。
-pub const FORMAT_VERSION: u32 = 14;
+/// 13：`secrets.json` 写明怎么存，值可以是加密的。
+/// 14：应用保存的数据最后改的时间，`brought_data` 表（应用文件带来的数据）。
+/// 15：清单里 trigger 的 `folder`、`only_if`，设置的类型 `switch`。
+pub const FORMAT_VERSION: u32 = 15;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
