@@ -43,6 +43,44 @@
           '';
           meta.mainProgram = "wishledger";
         };
+      }
+      # 桌面版，带着命令行程序。锁文件和主工作区的不是同一个
+      // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        desktop = pkgs.rustPlatform.buildRustPackage {
+          pname = "wishledger-desktop";
+          version = (lib.importTOML ./crates/desktop/Cargo.toml).package.version;
+          src = lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.unions [
+              ./crates/desktop
+              # 编译时直接用这几个文件
+              ./crates/core/src/autostart.rs
+              ./crates/core/src/core_dump.rs
+              ./crates/cli/src/places.rs
+            ];
+          };
+          cargoRoot = "crates/desktop";
+          buildAndTestSubdir = "crates/desktop";
+          cargoLock.lockFile = ./crates/desktop/Cargo.lock;
+          nativeBuildInputs = with pkgs; [
+            pkg-config
+            wrapGAppsHook3
+          ];
+          buildInputs = [ pkgs.webkitgtk_4_1 ];
+          # 由 desktop.yml 跑，有的要会话的 D-Bus
+          doCheck = false;
+          # 它启动同一个目录里的 wishledger
+          postInstall = ''
+            ln -s ${lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.default} $out/bin/wishledger
+            install -Dm644 -t $out/share/applications crates/desktop/wishledger-desktop.desktop
+            install -Dm644 crates/desktop/icons/icon.png \
+              $out/share/icons/hicolor/256x256/apps/wishledger-desktop.png
+          '';
+          # wishledger 是链接，不要包
+          dontWrapGApps = true;
+          postFixup = "wrapGApp $out/bin/wishledger-desktop";
+          meta.mainProgram = "wishledger-desktop";
+        };
       });
 
       # 在真正的 NixOS 虚拟机里试一遍，要 KVM
@@ -78,7 +116,7 @@
           ];
         };
       }
-      # 编译桌面版用：nix develop .#desktop
+      # 编译桌面版用，怎么进入见 README 的“试用”
       // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         desktop = pkgs.mkShell {
           packages = with pkgs; [

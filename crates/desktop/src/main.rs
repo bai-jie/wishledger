@@ -3,6 +3,7 @@
 //! 界面和常驻进程都是原来的（`wishledger`，和这个程序放在一起）。网页拿不到桌面版的任何接口：
 //! 没有 Tauri 的命令，也没有给它权限；窗口只能停在常驻进程的地址上（`pages.rs`）。
 
+mod autostart;
 #[path = "../../core/src/core_dump.rs"]
 #[allow(dead_code)]
 mod core_dump;
@@ -27,6 +28,7 @@ use std::{
 use clap::Parser;
 use tauri::{RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent, webview::DownloadEvent};
 
+use autostart::Entry;
 use linux::Instance;
 use pages::Go;
 use shell::{Event, Shared, Shell, Status, Tell};
@@ -44,6 +46,12 @@ struct Args {
     /// wishledger 程序在哪里，默认和这个程序在同一个目录
     #[arg(long)]
     wishledger: Option<PathBuf>,
+    /// 只留在托盘里，不打开窗口。登录后自动启动时用
+    #[arg(long)]
+    hidden: bool,
+    /// 打开（on）或关掉（off）登录后自动启动，然后退出；也可以在托盘菜单里点
+    #[arg(long, value_name = "on|off", value_parser = ["on", "off"], conflicts_with = "hidden")]
+    autostart: Option<String>,
 }
 
 /// 解开路上的符号链接；还不存在的部分照原样接上。
@@ -64,8 +72,27 @@ fn which(a: &Args) -> String {
     }
 }
 
+/// 默认的数据目录。
+fn default_data_dir() -> Option<String> {
+    Some(
+        real(&places::places(None, None).ok()?.0)
+            .display()
+            .to_string(),
+    )
+}
+
+fn text(p: PathBuf) -> Result<String, String> {
+    let s = p.into_os_string().into_string();
+    s.map_err(|_| "路径不是有效的文字".into())
+}
+
 fn run(a: Args) -> Result<(), String> {
-    let which = which(&a);
+    let (which, hidden) = (which(&a), a.hidden);
+    let mut own = vec![];
+    if let Some(p) = &a.wishledger {
+        let p = std::path::absolute(p).map_err(|e| e.to_string())?;
+        own = vec!["--wishledger".to_string(), text(p)?];
+    }
     let program = match a.wishledger {
         Some(p) => std::path::absolute(p).map_err(|e| e.to_string())?,
         None => std::env::current_exe()
@@ -76,10 +103,25 @@ fn run(a: Args) -> Result<(), String> {
     for (name, path) in [("--data-dir", a.data_dir), ("--home", a.home)] {
         if let Some(p) = path {
             let p = std::path::absolute(p).map_err(|e| e.to_string())?;
-            let p = p.into_os_string().into_string();
-            args.extend([name.into(), p.map_err(|_| "路径不是有效的文字")?]);
+            args.extend([name.into(), text(p)?]);
         }
     }
+    let other = (default_data_dir().as_ref() != Some(&which))
+        .then(|| (which.as_str(), linux::number(&which)));
+    let autostart = Entry::new(other, [&args[..], &own].concat());
+    if let Some(on) = a.autostart {
+        let on = on == "on";
+        let a = autostart?;
+        if on {
+            server::may_autostart(&program, &args, a.program())?;
+        }
+        a.set(on)?;
+        println!("登录后自动启动：{}", if on { "打开了" } else { "关掉了" });
+        return Ok(());
+    }
+    let autostart = autostart
+        .map_err(|e| eprintln!("设不了登录后自动启动：{e}"))
+        .ok();
 
     let (send, events) = channel();
     let send = Mutex::new(send);
@@ -91,7 +133,7 @@ fn run(a: Args) -> Result<(), String> {
         }
         let _ = send.lock().unwrap_or_else(|e| e.into_inner()).send(e);
     });
-    let bus = match linux::instance(&which, tell.clone(), quitting)? {
+    let bus = match linux::instance(&which, tell.clone(), quitting, hidden)? {
         Instance::First(c) => c,
         Instance::Already => return Ok(()),
     };
@@ -111,7 +153,7 @@ fn run(a: Args) -> Result<(), String> {
         .map_err(|e| format!("打不开窗口：{e}"))?;
 
     linux::fix_resolution();
-    window(&app, &shared, &tell).map_err(|e| format!("打不开窗口：{e}"))?;
+    window(&app, &shared, &tell, !hidden).map_err(|e| format!("打不开窗口：{e}"))?;
     let icon = app.default_window_icon().ok_or("没有图标")?;
     let tray = linux::tray(tell.clone(), icon);
     let shell = Shell {
@@ -135,6 +177,8 @@ fn run(a: Args) -> Result<(), String> {
         logged_in_at: None,
         no_tray_since: None,
         told_stopped: false,
+        autostart,
+        hidden,
     };
     std::thread::spawn(move || shell.run(events));
     linux::quit_on_signals(&tell);
@@ -149,7 +193,7 @@ fn run(a: Args) -> Result<(), String> {
     Ok(())
 }
 
-fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell) -> tauri::Result<()> {
+fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell, visible: bool) -> tauri::Result<()> {
     let own = pages::OWN.parse().expect("固定的");
     let (go, save) = (shared.clone(), shared.clone());
     let (on_go, on_load, on_title, on_save, on_close) = (
@@ -163,6 +207,7 @@ fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell) -> tauri::Result<
         .title(pages::title(0))
         .inner_size(1100.0, 800.0)
         .min_inner_size(360.0, 400.0)
+        .visible(visible)
         // 登录只留在内存里
         .incognito(true)
         .devtools(cfg!(debug_assertions))
@@ -247,6 +292,8 @@ mod tests {
                 data_dir: data,
                 home: Some(home.into()),
                 wishledger: None,
+                hidden: false,
+                autostart: None,
             })
         };
         let default = at(None, &home);

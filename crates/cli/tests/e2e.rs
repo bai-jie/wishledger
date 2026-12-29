@@ -406,6 +406,190 @@ fn a_permission_can_be_tightened() {
         assert!(text.contains(want), "{want}：{text}");
     }
     assert!(e.err(&["contracts", "show", "bb.get"]).contains("bb.get"));
+
+/// 用假的 systemctl：只记下参数，`fail` 在就失败。
+#[cfg(target_os = "linux")]
+#[test]
+fn autostart_writes_and_removes_its_service() {
+    let e = Env::new();
+    let bin = e.path("bin");
+    fs::create_dir(&bin).unwrap();
+    let fake = format!(
+        "#!/bin/sh\n[ -e '{0}/fail' ] && {{ echo 坏了 >&2; exit 1; }}\necho \"$@\" >> '{0}/log'\n",
+        e.path("").display()
+    );
+    fs::write(bin.join("systemctl"), fake).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+    fs::set_permissions(bin.join("systemctl"), mode).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let mut c = e.command(&["autostart"]);
+        c.args(args).env("PATH", &path);
+        let o = c.env("XDG_CONFIG_HOME", e.path("config")).output().unwrap();
+        let all = [o.stdout, o.stderr].concat();
+        (o.status.success(), String::from_utf8(all).unwrap())
+    };
+    let units = || -> Vec<PathBuf> {
+        let dir = fs::read_dir(e.path("config/systemd/user"));
+        dir.map_or(vec![], |d| d.map(|f| f.unwrap().path()).collect())
+    };
+    let log = || fs::read_to_string(e.path("log")).unwrap_or_default();
+
+    assert!(run(&[]).1.contains("不会自动启动"));
+    assert!(run(&["off"]).1.contains("本来就没有打开"));
+    // 没成功就不留下文件
+    fs::write(e.path("fail"), "").unwrap();
+    let (ok, says) = run(&["on"]);
+    assert!(
+        !ok && says.contains("坏了") && says.contains("没有打开"),
+        "{says}"
+    );
+    assert!(units().is_empty());
+    fs::remove_file(e.path("fail")).unwrap();
+
+    let (ok, says) = run(&["on"]);
+    assert!(ok && says.contains("已经启动"), "{says}");
+    let [unit] = &units()[..] else { panic!() };
+    let name = unit.file_name().unwrap().to_str().unwrap().to_string();
+    assert!(log().ends_with(&format!(
+        "--user daemon-reload\n--user reset-failed {name}\n--user enable --now {name}\n"
+    )));
+    let text = fs::read_to_string(unit).unwrap();
+    let data = format!("--data-dir \"{}\"", e.path("data").display());
+    assert!(text.contains(&data) && text.contains(env!("CARGO_BIN_EXE_wishledger")));
+    assert!(run(&[]).1.contains("登录后自动启动常驻进程，服务是"));
+    // 程序换过位置；改的时候没成功，就还是原来的
+    let moved = text.replace("ExecStart=\"", "ExecStart=\"/old");
+    fs::write(unit, &moved).unwrap();
+    assert!(run(&[]).1.contains("可能换过位置"));
+    fs::write(e.path("fail"), "").unwrap();
+    let (ok, says) = run(&["on"]);
+    assert!(!ok && says.contains("还是原来的设置"), "{says}");
+    assert_eq!(fs::read_to_string(unit).unwrap(), moved);
+    fs::remove_file(e.path("fail")).unwrap();
+
+    // 已经有常驻进程时不再启动一个
+    let server = e.serve();
+    let (ok, says) = run(&["on"]);
+    assert!(ok && says.contains("没有另外启动"), "{says}");
+    assert!(log().ends_with(&format!("--user enable {name}\n")));
+    assert_eq!(fs::read_to_string(unit).unwrap(), text);
+    drop(server);
+
+    let (ok, says) = run(&["off"]);
+    assert!(ok && says.contains("数据没有动"), "{says}");
+    assert!(log().ends_with(&format!(
+        "--user disable --now {name}\n--user daemon-reload\n"
+    )));
+    assert!(units().is_empty() && e.path("data").is_dir());
+
+    // 用户自己写的不动
+    fs::write(unit, "[Service]\nExecStart=/mine\n").unwrap();
+    for args in [["on"], ["off"]] {
+        let (ok, says) = run(&args);
+        assert!(!ok && says.contains("没有动它"), "{says}");
+    }
+    assert!(run(&[]).1.contains("由它决定"));
+    assert!(fs::read_to_string(unit).unwrap().contains("/mine"));
+
+    // 账本打不开也关得掉，数据目录没有了也不会又建出来。这时只用系统目录里的 systemctl，没有就报错
+    let wants = e.path("config/systemd/user/default.target.wants");
+    fs::create_dir_all(&wants).unwrap();
+    for broken in [true, false] {
+        fs::write(unit, &text).unwrap();
+        std::os::unix::fs::symlink(unit, wants.join(&name)).unwrap();
+        match broken {
+            true => fs::write(e.path("data/ledger.db"), "坏的").unwrap(),
+            false => fs::remove_dir_all(e.path("data")).unwrap(),
+        }
+        let before = log();
+        let (_, says) = run(&["off"]);
+        assert!(!unit.exists(), "{says}");
+        assert!(wants.join(&name).symlink_metadata().is_err());
+        assert_eq!(log(), before);
+    }
+    assert!(!e.path("data").exists());
+}
+
+/// 标准错误会进系统日志时，不打印应用的通知。
+#[test]
+fn the_service_does_not_print_notifications() {
+    let e = Env::new();
+    let allowed = serde_json::json!({"permissions": {"notify": true}});
+    enable(
+        &e,
+        "a",
+        allowed,
+        r#"await notify({title: "悄悄话", body: ""});"#,
+    );
+    for (args, printed) in [
+        (&["serve"][..], true),
+        (&["serve", "--no-notifications"], false),
+    ] {
+        let log = e.path("log");
+        let mut c = e.command(args);
+        c.stderr(fs::File::create(&log).unwrap());
+        let s = Server(c.spawn().unwrap());
+        let said = || fs::read_to_string(&log).unwrap();
+        let start = Instant::now();
+        while !said().contains("常驻进程已启动") {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        e.ok(&["trigger", "a"]);
+        s.terminate();
+        assert_eq!(said().contains("悄悄话"), printed);
+    }
+}
+
+/// 登录后自动运行的程序：别人能写的地方、agent 用过的工作目录里的都不行；
+/// 反过来，工作目录里有这样的程序时也不能开始 agent 会话。
+#[cfg(target_os = "linux")]
+#[test]
+fn programs_started_at_login_are_kept_from_agents() {
+    let e = Env(tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap());
+    fs::create_dir_all(e.path("home/proj")).unwrap();
+    let program = e.path("home/proj/wishledger");
+    fs::hard_link(env!("CARGO_BIN_EXE_wishledger"), &program).unwrap();
+    let check = |p: &Path| {
+        let o = e.output(&["autostart", "--check", p.to_str().unwrap()]);
+        (
+            o.status.success(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    let config = e.path("config");
+    let mcp = || {
+        let mut c = e.command(&["mcp"]);
+        c.arg(e.path("home/proj")).env("XDG_CONFIG_HOME", &config);
+        let o = c.output().unwrap();
+        (
+            o.status.success(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    assert_eq!(check(&program), (true, String::new()));
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    fs::write(tmp.path().join("x"), "").unwrap();
+    assert!(check(&tmp.path().join("x")).1.contains("别的用户也能写"));
+
+    // 桌面版的文件指向工作目录里
+    fs::create_dir_all(config.join("autostart")).unwrap();
+    let file = config.join("autostart/wishledger-desktop.desktop");
+    let text = format!("[Desktop Entry]\nExec=\"{}\" --hidden\n", program.display());
+    fs::write(&file, text).unwrap();
+    let (ok, says) = mcp();
+    assert!(!ok && says.contains("下次登录就会执行"), "{says}");
+    fs::remove_file(&file).unwrap();
+
+    // 标准输入是空的，会话马上正常结束；之后这里的程序就不行了
+    let (ok, says) = mcp();
+    assert!(ok, "{says}");
+    let (ok, says) = check(&program);
+    assert!(!ok && says.contains("可能被改过"), "{says}");
 }
 
 #[test]

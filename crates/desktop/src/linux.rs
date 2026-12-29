@@ -19,6 +19,7 @@ use tauri::async_runtime::block_on;
 use zbus::{Connection, Proxy, Variant, connection::Builder};
 
 use crate::{
+    autostart::Autostart,
     notices::{Do, Key, markup},
     shell::{Event, Tell},
 };
@@ -30,13 +31,16 @@ const NAME: &str = "wishledger-desktop";
 
 const PATH: &str = "/io/github/bai_jie/wishledger";
 
+/// 数据目录的编号。FNV-1a：不同版本的程序算出来也一样。
+pub fn number(which: &str) -> u64 {
+    which.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
 /// 同一个数据目录只开一个，所以名字里带上它。
 fn bus_name(which: &str) -> String {
-    // FNV-1a：不同版本的程序算出来也一样
-    let hash = which.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
-    });
-    format!("io.github.bai_jie.wishledger.d{hash:016x}")
+    format!("io.github.bai_jie.wishledger.d{:016x}", number(which))
 }
 
 struct Service {
@@ -58,6 +62,10 @@ impl Service {
         });
         Ok(())
     }
+    /// 登录后自动启动的来问：在退出的话，要等它退完自己开一个。
+    fn quitting(&self) -> bool {
+        self.quitting.load(Ordering::Relaxed)
+    }
 }
 
 pub enum Instance {
@@ -70,8 +78,13 @@ pub enum Instance {
 /// 已经开着的那个退出时，最多等它多久：比 `shell.rs` 的 `QUIT` 长。
 const WAIT: Duration = Duration::from_secs(40);
 
-/// `which`：是哪个数据目录。
-pub fn instance(which: &str, tell: Tell, quitting: Arc<AtomicBool>) -> Result<Instance, String> {
+/// `which`：是哪个数据目录。`hidden`：已经开着时不用把它带到前面。
+pub fn instance(
+    which: &str,
+    tell: Tell,
+    quitting: Arc<AtomicBool>,
+    hidden: bool,
+) -> Result<Instance, String> {
     let name = bus_name(which);
     let token = std::env::var("XDG_ACTIVATION_TOKEN")
         .or_else(|_| std::env::var("DESKTOP_STARTUP_ID"))
@@ -102,12 +115,23 @@ pub fn instance(which: &str, tell: Tell, quitting: Arc<AtomicBool>) -> Result<In
                 .method_timeout(Duration::from_secs(5))
                 .build()
                 .await?;
-            let i = Some("io.github.bai_jie.wishledger.Desktop");
-            c.call_method(Some(name.as_str()), PATH, i, "Open", &(&token,))
-                .await
+            let p = Proxy::new(
+                &c,
+                name.as_str(),
+                PATH,
+                "io.github.bai_jie.wishledger.Desktop",
+            )
+            .await?;
+            if !hidden {
+                return p.call::<_, _, ()>("Open", &(&token,)).await;
+            }
+            match p.call("Quitting", &()).await? {
+                false => Ok(()),
+                true => Err(zbus::Error::Failure("正在退出".into())),
+            }
         });
         match asked {
-            Ok(_) => return Ok(Instance::Already),
+            Ok(()) => return Ok(Instance::Already),
             // 它刚好在退出：等它让出名字
             Err(e) if Instant::now() > until => {
                 return Err(format!("已经开着的那个没有反应：{e}"));
@@ -314,6 +338,8 @@ pub struct Shows {
     pub status: String,
     /// “退出”后面补一句会怎样
     pub quit: String,
+    /// 登录后自动启动；没有的是设不了
+    pub autostart: Option<Autostart>,
 }
 
 pub struct Tray {
@@ -344,7 +370,7 @@ impl ksni::Tray for Tray {
         (self.tell)(Event::Open { page: None, token });
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        use ksni::menu::StandardItem;
+        use ksni::menu::{CheckmarkItem, StandardItem};
         let status = StandardItem {
             label: self.shows.status.clone(),
             enabled: self.shows.waiting > 0,
@@ -364,12 +390,19 @@ impl ksni::Tray for Tray {
             activate: Box::new(|t: &mut Self, _| (t.tell)(Event::Quit)),
             ..Default::default()
         };
-        vec![
-            status.into(),
-            open.into(),
-            ksni::MenuItem::Separator,
-            quit.into(),
-        ]
+        let mut all = vec![status.into(), open.into(), ksni::MenuItem::Separator];
+        if let Some(a) = &self.shows.autostart {
+            let on = *a != Autostart::Off;
+            let item = CheckmarkItem {
+                label: autostart_label(a),
+                checked: on,
+                activate: Box::new(move |t: &mut Self, _| (t.tell)(Event::Autostart(!on))),
+                ..Default::default()
+            };
+            all.push(item.into());
+        }
+        all.push(quit.into());
+        all
     }
     fn tray_available(&self) {
         (self.tell)(Event::Tray(true));
@@ -378,6 +411,20 @@ impl ksni::Tray for Tray {
         (self.tell)(Event::Tray(false));
         // 桌面重新启动后还会有
         true
+    }
+}
+
+const AUTOSTART: &str = "登录后自动启动";
+
+fn autostart_label(a: &Autostart) -> String {
+    match a {
+        Autostart::Foreign => format!("{AUTOSTART}（不是在这里设的）"),
+        // 菜单里单个下划线是快捷键
+        Autostart::Other(p) => format!(
+            "{AUTOSTART}（启动的是 {}）",
+            p.display().to_string().replace('_', "__")
+        ),
+        _ => AUTOSTART.into(),
     }
 }
 
@@ -455,19 +502,29 @@ pub fn present(w: &gtk::ApplicationWindow, token: Option<&str>) {
         None if wayland && !w.is_active() => w.hide(),
         None => {}
     }
-    w.show();
+    // 启动时没有显示过的话，窗口里面的部件也还没有显示
+    w.show_all();
     w.deiconify();
     w.present();
 }
 
+/// 登录后自动启动，却没有托盘：开着窗口但最小化，任务栏里找得到，也不挡着别的。
+pub fn show_minimized(w: &gtk::ApplicationWindow) {
+    // X11 上要在显示之前说，Wayland 上要等窗口显示了才说得了
+    w.iconify();
+    w.show_all();
+    w.iconify();
+}
+
 /// 没有托盘时关窗口：问一声，免得程序还在却找不到。
-pub fn ask_to_close(w: &gtk::ApplicationWindow, tell: Tell) {
+/// `autostart`：登录后自动启动现在开着没有；没有托盘菜单，就在这里设。
+pub fn ask_to_close(w: &gtk::ApplicationWindow, tell: Tell, autostart: Option<bool>) {
     // 只在 GTK 的线程里用
     thread_local!(static ASKING: Cell<bool> = const { Cell::new(false) });
     if ASKING.replace(true) {
         return;
     }
-    use gtk::{ButtonsType, DialogFlags, MessageDialog, MessageType, ResponseType};
+    use gtk::{ButtonsType, CheckButton, DialogFlags, MessageDialog, MessageType, ResponseType};
     let d = MessageDialog::new(
         Some(w),
         DialogFlags::MODAL | DialogFlags::DESTROY_WITH_PARENT,
@@ -482,9 +539,23 @@ pub fn ask_to_close(w: &gtk::ApplicationWindow, tell: Tell) {
     d.add_button("退出", ResponseType::Close);
     d.add_button("最小化", ResponseType::Accept);
     d.set_default_response(ResponseType::Accept);
+    let check = autostart.map(|on| {
+        let c = CheckButton::with_label(AUTOSTART);
+        c.set_active(on);
+        c.set_halign(gtk::Align::Center);
+        d.content_area().add(&c);
+        c
+    });
     d.connect_destroy(|_| ASKING.set(false));
     let w = w.clone();
     d.connect_response(move |d, r| {
+        let now = check.as_ref().map(|c| c.is_active());
+        if let Some(now) = now
+            && Some(now) != autostart
+            && matches!(r, ResponseType::Accept | ResponseType::Close)
+        {
+            tell(Event::Autostart(now));
+        }
         d.close();
         match r {
             ResponseType::Accept => w.iconify(),
@@ -534,9 +605,9 @@ mod tests {
         let tell: Tell = Arc::new(move |e| {
             let _ = lock(&send).send(e);
         });
-        let open = |tell: Tell| instance(&which, tell, Arc::default());
+        let open = |tell: Tell| instance(&which, tell, Arc::default(), false);
         let quitting = Arc::new(AtomicBool::new(false));
-        let first = instance(&which, tell.clone(), quitting.clone()).unwrap();
+        let first = instance(&which, tell.clone(), quitting.clone(), false).unwrap();
         assert!(matches!(first, Instance::First(_)));
         for _ in 0..2 {
             let again = open(Arc::new(|_| panic!())).unwrap();
@@ -544,16 +615,41 @@ mod tests {
             let e = events.recv_timeout(Duration::from_secs(5)).unwrap();
             assert!(matches!(e, Event::Open { page: None, .. }));
         }
+        // 登录时自动启动的，不打扰已经开着的
+        let again = instance(&which, tell.clone(), Arc::default(), true);
+        assert!(matches!(again, Ok(Instance::Already)));
+        assert!(events.try_recv().is_err());
         // 正在退出时不答应，等它退完自己开
         quitting.store(true, Ordering::Relaxed);
         std::thread::scope(|s| {
-            let next = s.spawn(|| open(tell.clone()));
+            // 自动启动的也一样
+            let next = s.spawn(|| instance(&which, tell.clone(), Arc::default(), true));
             std::thread::sleep(Duration::from_millis(500));
             assert!(!next.is_finished());
             drop(first);
             assert!(matches!(next.join().unwrap(), Ok(Instance::First(_))));
         });
         assert!(events.try_recv().is_err());
+    }
+
+    /// 要有显示器（如 xvfb-run）；没有的机器上什么也不检查。
+    #[test]
+    fn a_window_that_started_hidden_is_not_empty() {
+        if gtk::init().is_err() {
+            return eprintln!("没有显示器，跳过");
+        }
+        // 和 tao 不显示窗口时一样：里面的部件都没有显示过
+        let hidden = || {
+            let w = gtk::ApplicationWindow::builder().build();
+            let inside = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            w.add(&inside);
+            (w, inside)
+        };
+        for show in [|w: &_| present(w, None), show_minimized] {
+            let (w, inside) = hidden();
+            show(&w);
+            assert!(w.is_visible() && inside.is_mapped());
+        }
     }
 
     #[test]

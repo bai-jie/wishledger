@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod approver;
 pub mod asking;
+pub mod autostart;
 pub mod bounds;
 pub mod broker;
 pub mod builtin;
