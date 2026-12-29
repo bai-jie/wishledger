@@ -6,7 +6,7 @@ use wishledger_core::{
     Command, Response,
     agent::AGENT,
     approver::{Choice, Outcome},
-    auto_allowed::{AgreedHow, AutoAllowed, AutoItem, AutoWhat, Really},
+    auto_allowed::{AgreedHow, AutoAllowed, AutoItem, AutoWhat},
     contract::{Contract, ContractField},
     manifest::PermissionItem,
     switches::PermissionEntry,
