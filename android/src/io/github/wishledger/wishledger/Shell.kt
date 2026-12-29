@@ -53,6 +53,7 @@ class Shell(private val at: MainActivity) {
             }
             "back" -> {
                 at.backs(args.getBoolean("on"))
+                if (args.optBoolean("leave")) at.moveTaskToBack(true)
                 done(none)
             }
             "feel" -> {

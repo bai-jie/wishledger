@@ -4,6 +4,7 @@ import { importApp, inspectApp, onPhone, run } from "/api.js";
 import { armed } from "/apps.js";
 import { action, block, button, download, empty, exact, fill, h, list as ul, message, thenGo, toast, turns, u } from "/dom.js";
 import { tile } from "/icons.js";
+import { replace } from "/moves.js";
 import { hand, store } from "/phone.js";
 import { MAX_FILE, choosing, fileName, fileText } from "/saved.js";
 import { amount, missing } from "/uninstall.js";
@@ -206,7 +207,7 @@ export async function received(root) {
     const r = await importApp(got.file);
     if (held === got) held = undefined;
     return r.installed.review.app;
-  }, (app) => link("app", app));
+  }, (app) => link("app", app), replace);
   fill(root, h("header", { class: "app-head" },
     h("div", { class: "app-top" }, tile(info, "big"), h("div", {}, h("h1", {}, u(info.name, "name")),
       h("p", { class: "meta" }, h("span", {}, "应用 ID：", u(info.app, "id"), "，文件：", u(got.name))))),

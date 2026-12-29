@@ -1,13 +1,15 @@
-// 时间线：一次运行一行，展开看每个操作的依据、改动、输出，和撤销。
+// 时间线：一次运行一行。手机上点一行进它自己的一页，宽屏在下面展开；层次怎么分见 docs/interaction.md。
 
 import { run } from "/api.js";
 import {
-  action, block, button, confirm, empty, exact, failure, field, fill, h, inlineOrBlock, list as ul, message, named, turns, u,
+  action, block, button, confirm, empty, exact, failure, fill, h, inlineOrBlock, list as ul, message, named, toast, turns, u,
 } from "/dom.js";
 import { skipped } from "/apps.js";
 import { deleteContents, ERASED } from "/contents.js";
 import { fixing } from "/fix.js";
 import { tile } from "/icons.js";
+import { before } from "/moves.js";
+import { small } from "/touch.js";
 import { trying } from "/trial.js";
 import { goneOptions } from "/uninstall.js";
 import {
@@ -20,6 +22,7 @@ const clicked = (e) => e.kind === "action" && (e.action ? ["你点了“", u(e.a
 const MAX = 500;
 
 export async function show(root, { query }) {
+  if (query.get("run")) return one(root, Number(query.get("run")));
   let app = query.get("app") || null;
   let sort = false;
   let limit = 30;
@@ -32,13 +35,13 @@ export async function show(root, { query }) {
   const names = new Map(apps.map((a) => [a.app, a.name]));
   for (const a of apps) looks.set(a.app, a);
   if (app && app !== "agent" && !names.has(app) && !gone.some((a) => a.app === app)) names.set(app, app);
-  const filter = h("select", { name: "app", onchange: () => { app = filter.value || null; limit = 30; refresh(); } },
+  const filter = h("select", { name: "app", "aria-label": "哪个应用", onchange: () => { app = filter.value || null; limit = 30; refresh(); } },
     h("option", { value: "" }, "全部应用"),
     [...names].map(([id, name]) => h("option", { value: id, selected: id === app }, name === id ? id : `${name}（${id}）`)),
     goneOptions(gone),
     h("option", { value: "agent" }, "agent 会话"));
   filter.value = app ?? "";
-  const order = h("select", { name: "order", onchange: () => { sort = order.value === "attention"; refresh(); } },
+  const order = h("select", { name: "order", "aria-label": "顺序", onchange: () => { sort = order.value === "attention"; refresh(); } },
     h("option", { value: "time" }, "新的在前"), h("option", { value: "attention" }, "要留意的在前"));
 
   /** 正在看一行的明细，或撤销的结果。 */
@@ -86,10 +89,11 @@ export async function show(root, { query }) {
       }
       return out;
     };
-    const group = (title, items) => items.length > 0 && [
-      title && h("h2", {}, title), h("ul", { class: "rows timeline" }, items.map((e) => entryRow(e)))];
+    const group = (title, items) => items.length > 0 && h("section", { class: "day" },
+      title && h("h2", {}, title), h("ul", { class: "timeline" }, items.map((e) => entryRow(e, !sort))));
     fill(rows,
-      entries.length === 0 && empty("还没有历史", h("p", {}, app ? "这个应用还没有运行过。" : "应用运行之后，做过的每件事都会记在这里。")),
+      entries.length === 0 && empty(app ? "还没有动态" : "这里会记下应用做过的每件事", h("p", {}, app ? "这个应用还没有运行过。" : "能撤销的，点一下就撤销。"),
+        !app && h("a", { class: "button", href: "#/apps" }, "去看看应用")),
       group("没做成、被拒绝或第一次出现的", important),
       sort ? group(important.length > 0 && "其他", rest) : days(rest).map(([title, items]) => group(title, items)),
       entries.length >= limit && (limit < MAX
@@ -97,30 +101,58 @@ export async function show(root, { query }) {
         : h("p", { class: "hint" }, "更早的没有显示。可以在“我的 → 记录”里导出全部历史。")));
   }
 
+  let watch;
+  /** 贴在顶上的日期才有底色，后面的字从下面过。放到页面上、内容变了时重新看。 */
+  const sizes = new ResizeObserver(() => {
+    watch?.disconnect();
+    const heads = [...rows.querySelectorAll(".day > h2")];
+    if (!heads[0]?.isConnected) return;
+    const top = parseFloat(getComputedStyle(heads[0]).top) || 0;
+    watch = new IntersectionObserver((seen) => seen.forEach((x) => x.target.toggleAttribute("data-stuck",
+      x.intersectionRatio < 1 && x.boundingClientRect.top <= top + 1)), { rootMargin: `${-top - 1}px 0px 0px`, threshold: [0, 1] });
+    heads.forEach((x) => watch.observe(x));
+  });
+  sizes.observe(rows);
+
   await refresh();
-  const wanted = Number(query.get("run")) || null;
-  const single = h("div", {});
-  let found;
-  if (wanted) {
-    const row = rows.querySelector(`[data-run="${wanted}"]`);
-    if (row) {
-      row.querySelector("button").click();
-      found = row;
-    } else {
-      const d = await run("run", { run: wanted }).catch(() => null);
-      fill(single, h("h2", {}, `运行 ${wanted}`), d
-        ? h("ul", { class: "rows timeline" }, entryRow(d.entry, d))
-        : h("p", {}, "没有这次运行，可能历史已经删除。"));
-    }
-  }
-  fill(root, h("h1", {}, "动态"),
-    h("div", { class: "filters" }, field("应用", filter), field("顺序", order)), single, news, rows);
+  fill(root, h("h1", {}, "动态"), h("div", { class: "filters" }, filter, order), news, rows);
   return {
     title: "动态",
-    focus: () => { found?.scrollIntoView({ block: "start" }); },
     // 正在看明细时不挪动页面，只提示有新的
     changed: () => (reading() ? hint() : refresh(true)),
+    stop: () => { sizes.disconnect(); watch?.disconnect(); },
   };
+}
+
+/** 一次运行自己的一页。 */
+async function one(root, id) {
+  const from = before("#/timeline") ?? "#/timeline";
+  const top = h("header", { class: "run-top" });
+  const body = h("div", {});
+  let entry;
+  async function draw() {
+    for (const a of await run("apps")) looks.set(a.app, a);
+    const d = await run("run", { run: id }).catch((e) => {
+      if (e.code === "not_found") return null;
+      throw e;
+    });
+    if (!d) {
+      entry = undefined;
+      return fill(root, h("a", { class: "back", href: from }, "动态"), empty("没有这次运行", h("p", {}, "可能历史已经删除。")));
+    }
+    renew(d.entry);
+    fill(body, runDetail(d, renew, body, 1, "h2"));
+    fill(root, h("a", { class: "back", href: from }, "动态"), top, body);
+  }
+  function renew(e) {
+    entry = e;
+    const { main, sub } = headline(e, true);
+    fill(top, picture(e), h("div", {}, h("h1", {}, main), h("p", { class: "hint" },
+      e.uninstalled || e.kind === "agent" ? u(e.app_name, "name") : h("a", { href: `#/app/${encodeURIComponent(e.app_id)}` }, u(e.app_name, "name")),
+      "，", time(e.time), sub && ["，", sub]), h("div", { class: "entry-tags" }, tags(e))));
+  }
+  await draw();
+  return { title: "动态", changed: () => entry?.in_progress && !body.querySelector("details[open]") && draw() };
 }
 
 /** 应用的图标；只在画的时候查。 */
@@ -133,100 +165,144 @@ const dayOf = (ms) => {
   return `${d.getFullYear() === new Date().getFullYear() ? "" : `${d.getFullYear()} 年 `}${d.getMonth() + 1} 月 ${d.getDate()} 日`;
 };
 
-function entryRow(e, detail) {
+const picture = (e) => tile(!e.uninstalled && looks.get(e.app_id) || { icon: e.kind === "agent" ? "terminal" : "blocks" });
+const tags = (e) => [e.flags.map((f) => tag(flags[f])),
+  e.in_progress && tag(["进行中", "new"]),
+  e.undone > 0 && tag([e.undoable > 0 ? `已撤销 ${e.undone}` : "已撤销", "off"]),
+  e.erased && tag(["内容已删除", "off"]),
+  e.uninstalled && tag(["应用已卸载", "off"])];
+
+/**
+ * 一次运行怎么说。`main`：用户认得的事，就是点了什么、应用说的结果；都没有才用系统记的。
+ * `sub`：系统记的，没有放在 `main` 里时。应用和 agent 说的，前面都写明是它说的。`whole` 时不截短。
+ */
+function headline(e, whole) {
+  const cut = (text, n) => u(text.split("\n")[0].slice(0, whole ? 300 : n));
+  const says = !e.error && !e.input_error && e.app_says?.trim() && e.app_says.trim() !== e.summary.trim() && e.app_says;
+  const merged = e.merged > 1 && `，这样的有 ${e.merged} 次${e.net_reads > 0 ? `，一共读取网页 ${e.net_reads} 次` : ""}`;
+  const said = says && h("span", { class: "entry-more" }, e.kind === "agent" ? "agent 说：" : "应用说：", cut(says, 100));
+  if (clicked(e)) return { main: clicked(e), says: said, sub: u(e.summary) };
+  if (e.kind === "agent" && e.task) return { main: ["任务：", cut(e.task, 80)], says: said, sub: u(e.summary) };
+  if (e.kind === "run" && says) return { main: [h("span", { class: "who" }, "应用说："), cut(says, 100)], sub: [u(e.summary), merged] };
+  const kind = kinds[e.kind] && !e.summary.startsWith(kinds[e.kind]) && `${kinds[e.kind]}：`;
+  const [, same, rest] = /^(没有变化)，(.+)$/.exec(e.summary) ?? [];
+  return { main: [kind, same ? e.error ? "出错了" : same : u(e.summary)], says: said, sub: (rest || merged) && [rest && u(rest), rest ? merged : merged && merged.slice(1)] };
+}
+
+/** `today`：上面写着是哪一天，这里只写几点。 */
+function entryRow(e, today) {
   const id = `run-${e.run_id}`;
   const body = h("div", { class: "detail", id, hidden: true });
+  const when = (e) => {
+    const t = time(e.time);
+    if (today) t.textContent = t.textContent.split(" ").at(-1);
+    return t;
+  };
+  const inside = (e) => {
+    const { main, says, sub } = headline(e);
+    return [picture(e), h("span", { class: "entry" },
+      h("span", { class: "entry-summary" }, main), says,
+      e.input_error && h("span", { class: "entry-more bad" }, `${notDone(e)}，它说：`, u(e.input_error.slice(0, 200))),
+      e.error && h("span", { class: "entry-more bad" }, u(e.error.split("\n")[0].slice(0, 200))),
+      h("span", { class: "entry-app" }, u(e.app_name, "name"), "，", when(e), e.requested_by && ["（应 ", u(e.requested_by), " 的请求）"], sub && ["，", sub])),
+    h("span", { class: "entry-tags" }, tags(e))];
+  };
   const open = async () => {
     const show = body.hidden;
     body.hidden = !show;
+    row.toggleAttribute("data-open", show);
     head.setAttribute("aria-expanded", String(show));
+    // 展开以后里面有，“撤销”只留一个
+    undo.hidden = show || now.undoable === 0;
     if (!show || body.hasChildNodes()) return;
     fill(body, h("p", { class: "loading" }, "正在读取…"));
     try {
-      fill(body, runDetail(detail ?? await run("run", { run: e.run_id }), renew, body, e.merged));
+      fill(body, runDetail(await run("run", { run: e.run_id }), renew, body, e.merged, "h3"));
     } catch (err) {
       fill(body, h("p", { class: "error-text" }, message(err)));
     }
   };
-  const inside = (e, says = !e.error && !e.input_error && e.app_says) => [
-    tile(!e.uninstalled && looks.get(e.app_id) || { icon: e.kind === "agent" ? "terminal" : "blocks" }),
-    h("span", { class: "entry" },
-      h("span", { class: "entry-app" }, u(e.app_name, "name"), "，", time(e.time),
-        e.requested_by && ["（应 ", u(e.requested_by), " 的请求）"]),
-      h("span", { class: "entry-summary" }, clicked(e) && [h("b", {}, clicked(e)), "："], kinds[e.kind] && !e.summary.startsWith(kinds[e.kind]) && [h("b", {}, kinds[e.kind]), "："], u(e.summary),
-        e.merged > 1 && `（这样的有 ${e.merged} 次${e.net_reads > 0 ? `，一共读取网页 ${e.net_reads} 次` : ""}）`),
-      e.task && h("span", { class: "entry-more" }, "任务：", u(e.task.split("\n")[0].slice(0, 80))),
-      e.input_error && h("span", { class: "entry-more" }, `${notDone(e)}，它说：`, u(e.input_error.slice(0, 200))),
-      e.error && h("span", { class: "entry-more error-text" }, u(e.error.split("\n")[0].slice(0, 200))),
-      says && says.trim() !== e.summary.trim() && h("span", { class: "entry-more" }, e.kind === "agent" ? "agent 说：" : "应用说：", u(says.split("\n")[0].slice(0, 100)))),
-    h("span", { class: "entry-tags" }, e.flags.map((f) => tag(flags[f])),
-      e.in_progress && tag(["进行中", "new"]),
-      e.undone > 0 && tag([e.undoable > 0 ? `已撤销 ${e.undone}` : "已撤销", "off"]),
-      e.erased && tag(["内容已删除", "off"]),
-      e.uninstalled && tag(["应用已卸载", "off"])),
-  ];
-  const head = e.run_id
-    ? h("button", { type: "button", class: "entry-head", "aria-expanded": "false", "aria-controls": id, onclick: open }, inside(e))
-    : h("div", { class: "entry-head" }, inside(e));
+  let now = e;
+  const head = !e.run_id ? h("div", { class: "entry-head" }, inside(e))
+    : small() ? h("a", { class: "entry-head", href: `#/timeline?run=${e.run_id}` }, inside(e))
+      : h("button", { type: "button", class: "entry-head", "aria-expanded": "false", "aria-controls": id, onclick: open }, inside(e));
   const renew = (entry) => {
+    now = entry;
     fill(head, inside(entry));
-    if (undo) undo.hidden = entry.undoable === 0;
+    undo.hidden = !body.hidden || entry.undoable === 0;
   };
-  /** 先展开，看得到要撤销的是什么，再问要不要。 */
-  const undo = e.run_id && button("撤销", async () => {
-    if (body.hidden) await open();
-    body.querySelector("[data-undo]")?.click();
-  }, { class: "entry-undo", "aria-label": `撤销：${e.summary.slice(0, 40)}`, hidden: e.undoable === 0 });
+  const undo = h("span", { class: "entry-undo", hidden: !e.run_id || e.undoable === 0 }, action("撤销", async () => {
+    const d = await run("run", { run: e.run_id });
+    const did = await undoing(d, { run: e.run_id });
+    if (!did) return;
+    renew(did.fresh.entry);
+    // 顺利的说一声就够了；有没恢复的，或它还会自己再做的，要停下来说
+    const { r } = did;
+    if (r.done.length > 0 && r.skipped.length === 0 && (!r.enabled || e.kind === "action")) toast(`撤销了 ${r.done.length} 项`);
+    else await confirm({ title: "撤销的结果", body: undone(r, e), ok: "知道了" });
+  }, { "aria-label": `撤销：${e.summary.slice(0, 40)}` }, "正在撤销…"));
   const row = h("li", { class: "entry-row", "data-run": e.run_id }, head, undo, body);
-  if (detail) open();
   return row;
 }
 
-/** `renew`：撤销或删除内容之后更新这一行的标记。`merged`：这一行合并了几次运行。 */
-function runDetail(d, renew, body, merged = 1) {
+/** 先说清会撤销什么，同意了才做。返回结果，和撤销以后的这次运行。 */
+async function undoing(d, args) {
+  const all = d.operations.filter((o) => o.undoable && (!args.request || o.request_id === args.request));
+  const FEW = 5;
+  const yes = await confirm({
+    title: all.length > 1 ? `撤销这次运行的 ${all.length} 项操作？` : "撤销这项操作？",
+    body: [ul(all.slice(0, FEW).map((o) => exact(o.summary)), "plain dots"), all.length > FEW && h("p", {}, `还有 ${all.length - FEW} 项。`),
+      h("p", {}, "会恢复成操作之前的样子。之后又被改过或移走的不会动，会列出来让你自己处理。"),
+      h("p", {}, "已经发出的通知和网络请求收不回来。")],
+    ok: "撤销",
+  });
+  if (!yes) return null;
+  const r = await run(args.request ? "undo_request" : "undo_run", args);
+  return { r, fresh: await run("run", { run: d.entry.run_id }) };
+}
+
+/**
+ * 一次运行的内容：没做成的原因和能做的事，做了什么（一步一行），最下面是平时不看的。
+ * `renew`：撤销或删除内容之后更新标题那里；`merged`：这一行合并了几次运行；`heading`：小标题是第几级。
+ */
+function runDetail(d, renew, body, merged, heading) {
   const { entry: e, operations: ops } = d;
   const agent = e.kind === "agent";
-  const result = h("div", {});
-  const undo = (args, count) => async () => {
-    const yes = await confirm({
-      title: count > 1 ? `撤销这次运行的 ${count} 项操作？` : "撤销这项操作？",
-      body: [h("p", {}, "会恢复成操作之前的样子。之后又被改过或移走的不会动，会列出来让你自己处理。"),
-        h("p", {}, "已经发出的通知和网络请求收不回来。")],
-      ok: "撤销",
-    });
-    if (!yes) return;
-    const r = await run(args.request ? "undo_request" : "undo_run", args);
-    const fresh = await run("run", { run: e.run_id });
+  const redraw = (fresh, ...first) => {
     renew(fresh.entry);
-    fill(body, undone(r, e), runDetail(fresh, renew, body));
+    fill(body, first, runDetail(fresh, renew, body, merged, heading));
+  };
+  const undo = (args) => async () => {
+    const did = await undoing(d, args);
+    if (did) redraw(did.fresh, undone(did.r, e));
   };
   const erase = (what, title, also) => async () => {
-    if (!(await deleteContents(what, title, also))) return;
-    const fresh = await run("run", { run: e.run_id });
-    renew(fresh.entry);
-    fill(body, runDetail(fresh, renew, body));
+    if (await deleteContents(what, title, also)) redraw(await run("run", { run: e.run_id }));
   };
-  return h("div", {},
-    result,
+  const says = e.app_says && e.app_says.trim() !== e.summary.trim();
+  return h("div", { class: "run" },
     e.erased && h("p", { class: "erased" }, `${ERASED}。发生过什么、结果和花费的记录还在。`),
-    h("dl", { class: "facts" },
-      fact("由什么引起", d.cause === "用户的命令" ? "你的操作" : e.kind === "action" ? [e.action && "在它的界面里，", clicked(e)] : u(d.cause)),
-      e.task && fact("你交给它的任务", inlineOrBlock(e.task)),
-      e.app_says && e.app_says.trim() !== e.summary.trim() && fact(agent ? "agent 说" : "应用说", inlineOrBlock(e.app_says)),
-      e.input_error && fact(notDone(e), ["它说：", inlineOrBlock(e.input_error)]),
-      e.error && fact("错误", failure(e.error))),
-    fixing(d),
-    e.undoable > 0 && h("div", { class: "buttons" },
-      action(e.undoable > 1 ? `撤销全部 ${e.undoable} 项` : "撤销", undo({ run: e.run_id }, e.undoable), { "data-undo": true }, "正在撤销…")),
-    ops.length === 0 ? h("p", { class: "hint" }, "没有发出任何请求。")
-      : h("ol", { class: "operations" }, ops.map((o) => operation(o, e, undo, erase))),
-    !agent && h("details", {}, h("summary", {}, "应用的编号和版本"), h("dl", { class: "facts" },
-      fact("应用", named(e.app_name, e.app_id)), e.app_version && fact("版本", e.app_version))),
-    d.logs && h("details", {}, h("summary", {}, agent ? "agent 说过的话" : "应用的日志"), block(d.logs, { max: 200 })),
-    !e.erased && !e.in_progress && h("p", { class: "erase" }, action("删除这次运行的内容…",
-      erase({ run: e.run_id }, "删除这次运行的内容？", merged > 1
-        && `这一行是 ${merged} 次没有变化的运行，这里只删最近一次的；其余的在“我的 → 记录”里按应用和时间删。`),
-      { class: "link" }, "正在看有哪些内容…")));
+    (e.error || e.input_error) && h("div", { class: "trouble" },
+      e.input_error && [h("strong", {}, `${notDone(e)}，它说：`), inlineOrBlock(e.input_error)],
+      e.error && [h("strong", {}, "出错了"), failure(e.error)]),
+    e.task && e.task.includes("\n") && h("div", { class: "saying" }, h("small", {}, "你交给它的任务"), inlineOrBlock(e.task)),
+    says && (agent || e.kind !== "run" || e.error || e.app_says.includes("\n")) && h("div", { class: "saying" }, h("small", {}, agent ? "agent 说" : "应用说"), inlineOrBlock(e.app_says)),
+    h("div", { class: "run-do" },
+      e.undoable > 0 && action(e.undoable > 1 ? `撤销全部 ${e.undoable} 项` : "撤销", undo({ run: e.run_id }), {}, "正在撤销…"),
+      fixing(d)),
+    h("section", {}, h(heading, {}, "做了什么"),
+      ops.length === 0 ? h("p", { class: "hint" }, "没有发出任何请求。")
+        : h("ol", { class: "operations" }, ops.map((o) => operation(o, e, undo, erase, ops.length === 1)))),
+    h("details", { class: "run-more" }, h("summary", {}, "记录和编号"),
+      h("dl", { class: "facts" },
+        fact("由什么引起", d.cause === "用户的命令" ? "你的操作" : e.kind === "action" ? [e.action && "在它的界面里，", clicked(e)] : u(d.cause)),
+        fact("第几次运行", String(e.run_id)),
+        !agent && fact("应用", named(e.app_name, e.app_id)), !agent && e.app_version && fact("版本", e.app_version)),
+      d.logs && [h("p", { class: "label" }, agent ? "agent 说过的话" : "应用的日志"), block(d.logs, { max: 200 })],
+      !e.erased && !e.in_progress && h("p", { class: "erase" }, action("删除这次运行的内容…",
+        erase({ run: e.run_id }, "删除这次运行的内容？", merged > 1
+          && `这一行是 ${merged} 次没有变化的运行，这里只删最近一次的；其余的在“我的 → 记录”里按应用和时间删。`),
+        { class: "link" }, "正在看有哪些内容…"))));
 }
 
 const fact = (name, value) => [h("dt", {}, name), h("dd", {}, value)];
@@ -244,49 +320,46 @@ function undone(r, e) {
     r.enabled && still);
 }
 
-function operation(o, e, undo, erase) {
+/** 一步：一行说做了什么，点开看细节。没做成的、只有一步的，一开始就开着。 */
+function operation(o, e, undo, erase, only) {
   const r = o.reply ?? {};
-  const state = o.undone_by ? ["已撤销", "off"] : operationStatus[o.status];
-  if (o.erased) {
-    return h("li", {},
-      h("div", { class: "operation-head" }, status(state), h("strong", {}, capability(o.capability)),
-        o.app_id !== e.app_id && u(o.app_id, "id")),
-      h("p", { class: "erased" }, ERASED),
-      h("dl", { class: "facts" }, o.basis && fact("依据", basis(o.basis)),
-        o.asked.map((a) => fact("询问", asked(a))), used(o), o.trials > 0 && fact("换模型试过", `${o.trials} 次`)));
-  }
-  // 顺利做完的，为什么允许收起来；没做成的要看得到
   const fine = o.status === "succeeded";
-  const why = [o.basis && fact("依据", basis(o.basis)), o.asked.map((a) => fact("询问", asked(a))), o.reason && fact("它说的原因", u(o.reason))];
-  const command = o.capability === "cmd.run" && typeof o.args?.command === "string" && o.args.command;
-  return h("li", {},
-    h("div", { class: "operation-head" }, status(state), h("strong", {}, capability(o.capability)),
-      o.app_id !== e.app_id && u(o.app_id, "id")),
+  const state = o.undone_by ? ["已撤销", "off"] : operationStatus[o.status];
+  const command = !o.erased && o.capability === "cmd.run" && typeof o.args?.command === "string" && o.args.command;
+  const step = (...more) => h("li", {}, h("details", { class: "step", open: only || !["succeeded", "in_progress"].includes(o.status) },
+    h("summary", {}, h("span", { class: "step-main" }, o.erased ? ERASED : exact(command ? command.split("\n")[0].slice(0, 120) : o.summary)),
+      h("span", { class: "step-kind" }, capability(o.capability), o.app_id !== e.app_id && ["，", u(o.app_id, "id")]),
+      (!fine || o.undone_by) && status(state)),
+    h("div", { class: "step-more" }, more)));
+  const why = [o.basis && fact("依据", basis(o.basis)), o.asked.map((a) => fact("询问", asked(a)))];
+  if (o.erased) return step(h("dl", { class: "facts" }, why, used(o), o.trials > 0 && fact("换模型试过", `${o.trials} 次`)));
+  return step(
+    o.error && h("div", { class: "error-text" }, inlineOrBlock(o.error)),
     o.contract && h("p", { class: "hint" }, o.contract.ours ? "wishledger 定的约定：" : "应用自己定的约定，它自己说是：",
       u(o.contract.title ?? "（内容已删除）"), o.contract.handled_by && ["，交给了 ", u(o.contract.handled_by)]),
-    command ? block(command, { max: 40 }) : h("p", { class: "operation-summary" }, exact(o.summary)),
-    o.error && h("div", { class: "error-text" }, inlineOrBlock(o.error)),
-    h("dl", { class: "facts" },
-      !fine && why, r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
-      r.stopped && fact("被中止", u(r.stopped)),
-      ["fs.read", "fs.read_raw", "fs.read_image"].includes(o.capability) && read(r)),
+    command && block(command, { max: 40 }),
     question(o),
     o.capability === "llm.ask" && o.status !== "in_progress" && trying(o),
     changes(r),
-    typeof r.diff === "string" && r.diff && h("details", { open: r.diff.length < 4000 }, h("summary", {}, "改动内容"), block(r.diff, { diff: true, max: 200 })),
-    [["stdout", "标准输出"], ["stderr", "标准错误"]].map(([k, name]) => typeof r[k] === "string" && r[k]
-      && h("details", { open: r[k].length < 1000 }, h("summary", {}, name), block(r[k], { max: 200 }))),
+    typeof r.diff === "string" && r.diff && part("改动内容", block(r.diff, { diff: true, max: 200 })),
+    [["stdout", "标准输出"], ["stderr", "标准错误"]].map(([k, name]) => typeof r[k] === "string" && r[k] && part(name, block(r[k], { max: 200 }))),
     r.truncated === true && h("p", { class: "hint" }, "输出太长，超过上限的部分没有保存。"),
     o.purged?.length > 0 && h("p", { class: "hint" }, "内容已按“我的 → 记录”里选的保留时间清理：", parts(o.purged), "。"),
     o.omitted?.length > 0 && h("p", { class: "hint" }, "太大，没有显示：", parts(o.omitted), "。导出的历史里有。"),
-    o.undoable && e.undoable > 1 && action("只撤销这一项", undo({ request: o.request_id }, 1), { class: "link" }, "正在撤销…"),
-    (fine || !e.in_progress) && h("details", {}, h("summary", {}, "细节"), fine && h("dl", { class: "facts" }, why),
+    h("dl", { class: "facts" }, r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
+      r.stopped && fact("被中止", u(r.stopped)),
+      ["fs.read", "fs.read_raw", "fs.read_image"].includes(o.capability) && read(r),
+      why, o.reason && fact("它说的原因", u(o.reason))),
+    h("div", { class: "buttons" },
+      o.undoable && e.undoable > 1 && action("只撤销这一项", undo({ request: o.request_id }), { class: "link" }, "正在撤销…"),
       !e.in_progress && action("只删除这一项的内容…", erase({ request: o.request_id }, "删除这一项的内容？",
-      [o.trials > 0 && "换模型试过的回答也一起删。", e.kind === "action"
-        ? "你在界面里填的和点的是哪一项不会删，这次运行的日志、应用说的话和别的请求里可能也还有同样的内容；要一起删就删除整次运行的。"
-        : "这次运行的日志、应用说的话和别的请求里可能还有同样的内容；要一起删就删除整次运行的。"]),
+        [o.trials > 0 && "换模型试过的回答也一起删。", e.kind === "action"
+          ? "你在界面里填的和点的是哪一项不会删，这次运行的日志、应用说的话和别的请求里可能也还有同样的内容；要一起删就删除整次运行的。"
+          : "这次运行的日志、应用说的话和别的请求里可能还有同样的内容；要一起删就删除整次运行的。"]),
       { class: "link" }, "正在看有哪些内容…")));
 }
+/** 点开以后不再套着折起来的，长的由 `block` 自己截。 */
+const part = (name, ...what) => h("div", { class: "part" }, h("p", { class: "label" }, name), what);
 
 const PARTS = {
   args: "请求的内容", reply: "回复", "reply.body": "网页正文", "reply.content": "文件内容", "reply.data": "文件内容", "reply.diff": "改动内容",
@@ -307,18 +380,17 @@ function used(o) {
 /** 问模型：发出去的和它的回答。 */
 function question(o) {
   if (o.capability !== "llm.ask") return null;
-  const text = (name, value, open) => typeof value === "string" && value
-    && h("details", { open }, h("summary", {}, name), block(value, { max: 200 }));
+  const text = (name, value) => typeof value === "string" && value && part(name, block(value, { max: 60 }));
   const answer = o.reply?.text ?? (o.reply?.json ? JSON.stringify(o.reply.json, null, 2) : "");
   const images = Array.isArray(o.args?.images) ? o.args.images : [];
-  return h("div", {}, h("dl", { class: "facts" }, used(o)),
-    images.length > 0 && h("details", {}, h("summary", {}, `发给模型的图片：${images.length} 张`),
-      h("p", { class: "hint" }, "历史里不存图片，只记大小和校验和，看得出是不是同一张。"), ul(images.map((x) => u(String(x))), "plain")),
+  return [text("模型的回答", answer),
     o.input_recorded
-      ? [text("发给模型的要求", o.args?.instructions, false), text("发给模型的内容", o.args?.content, answer.length < 1000)]
+      ? [text("发给模型的要求", o.args?.instructions), text("发给模型的内容", o.args?.content)]
       : o.input_recorded === false && h("p", { class: "hint" }, "没有记录发给模型的内容。", !o.uninstalled && ["要看的话，在",
         h("a", { href: `#/app/${encodeURIComponent(o.app_id)}` }, "应用页"), "打开“记录发给模型的完整内容”，之后的就会记。"]),
-    text("模型的回答", answer, answer.length < 2000));
+    images.length > 0 && part(`发给模型的图片：${images.length} 张`,
+      h("p", { class: "hint" }, "历史里不存图片，只记大小和校验和，看得出是不是同一张。"), ul(images.map((x) => u(String(x))), "plain")),
+    h("dl", { class: "facts" }, used(o))];
 }
 
 function changes(r) {

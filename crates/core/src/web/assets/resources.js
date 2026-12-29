@@ -2,6 +2,7 @@
 
 import { ApiError, run } from "/api.js";
 import { action, button, confirm, empty, exact, field, fill, h, handIn, message, named, refill, thenGo, toast, turns, u } from "/dom.js";
+import { replace } from "/moves.js";
 import { kept, storing } from "/secret.js";
 import { money, tag, total } from "/words.js";
 
@@ -88,7 +89,7 @@ export function costsOf(services) {
 
 function summary(data) {
   if (data.configs.length === 0) {
-    return "填一个模型的接口地址和密钥，许愿、审批和应用就都能用模型了。用哪个模型、最多花多少，都由你在这里决定；应用看不到密钥，也选不了模型。";
+    return "接上一个模型，就能许愿了。密钥只存在这台设备上，应用看不到。";
   }
   const d = data.configs.find((c) => c.id === of(data, "default")?.config);
   const { calls, costs } = costsOf(data.services);
@@ -199,6 +200,8 @@ export function blind(x, data) {
   return note;
 }
 
+/** 没有单独选的那些展开着；重画时留着。 */
+let unfolded = false;
 function uses(data, redraw) {
   const row = (x) => {
     const follow = x.key.includes("/") ? "跟着应用" : x.app ? "跟着默认" : x.chosen ? "不单独选" : "没有单独选";
@@ -228,9 +231,15 @@ function uses(data, redraw) {
       x.key.includes("/") && blind(x, data));
   };
   const external = data.uses.some((x) => x.config === COMMAND);
+  // 单独选过的、有话要说的摆出来；其余都跟着默认，收起来
+  const shown = (x) => x.key === "default" || x.chosen || (x.key.includes("/") && blind(x, data));
+  const [main, rest] = [data.uses.filter(shown), data.uses.filter((x) => !shown(x))];
   return h("section", { "aria-labelledby": "uses" }, h("h2", { id: "uses" }, "用在哪里"),
-    h("p", { class: "hint" }, "应用只说它要用模型做什么，用哪套由你选；换了马上生效，不用重新确认应用的权限。想用别的模型，先", h("a", { href: page("config") }, "添加一套"), "，再在这里选。"),
-    h("ul", { class: "rows" }, data.uses.map(row)),
+    h("p", { class: "hint" }, "用哪套由你选，应用选不了。换了马上生效。"),
+    h("ul", { class: "rows" }, main.map(row)),
+    rest.length > 0 && h("div", { class: "folds" }, h("details", {
+      open: unfolded, ontoggle: (e) => { unfolded = e.target.open; },
+    }, h("summary", {}, `没有单独选的（${rest.length}）`), h("ul", { class: "rows" }, rest.map(row)))),
     external && h("p", { class: "hint" }, "“外部命令”是本机的一个程序，在", h("a", { href: "#/settings" }, "“我的 → 记录”"), "里看。"));
 }
 
@@ -280,7 +289,7 @@ function configs(data, redraw) {
         action("删除", () => removeConfig(data, c, redraw), { class: "link", "aria-label": `删除${c.title}` })));
   };
   return h("section", { "aria-labelledby": "configs" }, h("h2", { id: "configs" }, "模型配置"),
-    h("p", { class: "hint" }, "一套模型和参数，可以给许多用途共用。同一个模型也可以存几套，如一套快的、一套想得仔细的。"),
+    h("p", { class: "hint" }, "一套是一个模型加它的参数，可以给许多用途共用。"),
     h("ul", { class: "rows" }, data.configs.map((c) => h("li", {}, row(c)))),
     h("div", { class: "buttons" }, h("a", { class: "button", href: page("config") }, "添加模型配置")));
 }
@@ -323,11 +332,11 @@ async function configPage(root, id, query) {
     return { title: "模型" };
   }
   if (data.services.length === 0) {
-    location.hash = page();
+    replace(page());
     return { title: "模型" };
   }
   fill(root, back, h("h1", {}, old ? ["修改 ", u(old.title)] : "添加模型配置"),
-    configForm({ data, old, use: query.get("use"), done: () => { location.hash = page(); } }));
+    configForm({ data, old, use: query.get("use"), done: () => { replace(page()); } }));
   return { title: "模型" };
 }
 
@@ -605,7 +614,7 @@ function services(data, redraw) {
         await redraw();
       }, { class: "link", "aria-label": `删除${s.title}` })));
   return h("section", { "aria-labelledby": "services" }, h("h2", { id: "services" }, "模型服务"),
-    h("p", { class: "hint" }, "兼容 OpenAI 格式的接口，云端的或本机的都行。到了 24 小时的上限就不再请求。"),
+    h("p", { class: "hint" }, "到了 24 小时的上限就不再请求。"),
     h("ul", { class: "rows" }, data.services.map((s) => h("li", {}, row(s)))),
     h("div", { class: "buttons" }, h("a", { class: "button", href: page("service") }, "添加模型服务")));
 }
@@ -618,7 +627,7 @@ async function servicePage(root, id) {
     fill(root, back, empty("没有这个模型服务", h("p", {}, "可能已经删除了。")));
   } else {
     fill(root, back, h("h1", {}, old ? ["修改 ", u(old.title)] : "添加模型服务"),
-      serviceForm({ data, old, done: () => { location.hash = page(); } }));
+      serviceForm({ data, old, done: () => { replace(page()); } }));
   }
   return { title: "模型" };
 }
@@ -674,16 +683,17 @@ function serviceForm({ data, old, done }) {
     await done();
   };
   const limits = h("div", { class: "more" },
+    !old && field("名称（可以不填）", name, "不填就用网站。"),
     field("花费单位", unit, "接口只报数字，不报单位，以你填的为准。不同单位分开统计，不换算。"),
     h("datalist", { id: "units" }, [DOLLAR, "人民币", "积分"].map((x) => h("option", { value: x }))), other,
     h("div", { class: "pair" },
       field("24 小时内最多花（按上面的单位）", cost, "对方报告多少算多少；它不报告时按单价估算，没有单价就只有次数管用。"),
       field("24 小时内最多请求（次）", calls)));
-  const limitsBox = old ? null : h("details", {}, h("summary", {}, "花费单位和上限：24 小时内 1 美元、1000 次"), limits);
+  const limitsBox = old ? null : h("details", {}, h("summary", {}, "名称、花费上限（24 小时 1 美元）"), limits);
   const form = h("form", { onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
-    field("接口地址", url, "也叫 base URL，在服务商的文档里找，要兼容 OpenAI 格式的。本机的模型如 http://localhost:11434/v1。"),
+    field("接口地址", url, "兼容 OpenAI 格式的，在服务商的文档里找。本机的如 http://localhost:11434/v1。"),
     key.node,
-    field("名称（可以不填）", name, "不填就用网站。"),
+    old && field("名称（可以不填）", name, "不填就用网站。"),
     limitsBox ?? limits,
     h("div", { class: "buttons" }, action(old || data.services.length ? "保存" : "下一步", save, { class: "primary", type: "submit" }),
       (old || data.services.length > 0) && h("a", { href: page() }, "取消")));

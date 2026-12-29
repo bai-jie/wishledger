@@ -4,10 +4,10 @@
 // 所以焦点、滚动位置、填了一半的都不丢。处理函数因此不能引用自己建的元素，要用 event.currentTarget。
 
 import { canvases } from "/canvas.js";
-import { escape, fill, h } from "/dom.js";
+import { dismissable, escape, fill, h } from "/dom.js";
 import { SVG, appIcon, hue, icon, tile } from "/icons.js";
 import { frame, pictures, viewer } from "/pictures.js";
-import { glide, pull, slide } from "/touch.js";
+import { moving, slide, small } from "/touch.js";
 
 /** 列表先显示几条。 */
 const FIRST = 50;
@@ -416,9 +416,9 @@ const monday = (d) => later(d, -((d.getDay() + 6) % 7));
 /**
  * 应用的框：上面写明是应用提供的，部件、悬浮按钮和弹出的内容都在框里面。
  * `act(action, values, label, key)` 做一次操作，没有就是只看；`enabled()` 现在能不能操作；
- * `picture` 向核心取一张图，`stale` 图已经换了一批，见 pictures.js；`busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
+ * `onsheet(放结果的地方)`：面板弹出了，关上时是 null；`picture` 向核心取一张图，`stale` 图已经换了一批，见 pictures.js；`busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
  */
-export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code }) {
+export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, onsheet = () => {} }) {
   const pics = pictures(picture, stale);
   const drawn = canvases({ code, act, enabled, busy, calm });
   const drafts = new Map();
@@ -448,7 +448,9 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
 
   const body = h("div", { class: "app-ui-body" });
   const over = h("div", { class: "app-ui-over" });
-  pull(over, (e) => e.closest(".ui-sheet"), (box) => glide(box, "translateY(110%)", 160).then(close));
+  /** 弹出的面板，每次弹出是新的一个；`told` 里放结果，见 view.js */
+  let dialog = null;
+  const told = h("div", { class: "ui-sheet-told" });
   const root = h("section", { class: "app-ui", tabindex: "-1" },
     h("p", { class: "app-ui-note guard" }, "以下内容由这个应用提供"), body, over);
   slide(body, (e) => e.closest(".ui-item.slides"), (row, width) => {
@@ -463,9 +465,6 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     slid = null;
     again();
   }, true);
-  root.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && up && !e.isComposing) close();
-  });
 
   // 名字里带上在哪一条，同样的部件不会认错
   const keyOf = (a) => JSON.stringify([a.name, a.data ?? null]);
@@ -918,27 +917,42 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   function open(key) {
     up = key;
     again();
-    const box = over.querySelector(".ui-sheet");
+    const box = dialog;
     // 手机上自动进输入框会马上弹出键盘，挡住别的字段
     const field = matchMedia("(pointer: fine)").matches && box?.querySelector(".ui-field input:not([type=radio], [type=checkbox]), .ui-field textarea");
     (field || box)?.focus({ preventScroll: true });
-    box?.scrollIntoView({ block: "nearest" });
   }
 
+  /** 退下去的那一个：重画时留着它，动完再去掉。 */
+  let leaving = null;
+  const LEFT = { key: "leaving", same: "leaving" };
+  function leave() {
+    leaving?.remove();
+    const d = leaving = note(dialog, LEFT);
+    dialog = null;
+    onsheet(null);
+    d.inert = true;
+    if (d.open) d.close();
+    setTimeout(() => {
+      d.remove();
+      if (leaving === d) leaving = null;
+    }, small() && moving() ? 240 : 0);
+  }
   function close() {
+    if (!dialog) return;
     const key = up;
     up = null;
+    leave();
     again();
     find(root, key)?.focus({ preventScroll: true });
   }
 
   function paintSheet() {
     if (!sheet) return null;
-    return h("div", { class: "ui-layer" }, el("div", { class: "ui-dim", onclick: close }),
-      note(h("div", { class: "ui-sheet", role: "dialog", tabindex: "-1", "aria-label": sheet.title }, h("div", { class: "ui-sheet-head" },
+    return note(h("dialog", { class: "ui-sheet", tabindex: "-1", "aria-label": sheet.title }, h("div", { class: "ui-sheet-head" },
         h("div", {}, h("small", {}, "应用“", h("bdi", {}, info.name ?? ""), "”"), h("strong", {}, sheet.title)),
         note(el("button", { type: "button", class: "ui-more", "aria-label": "关闭", onclick: close }, icon("close")), { spot: "close" })),
-      h("div", { class: "ui-column" }, sheet.content)), { key: up }));
+      h("div", { class: "ui-column" }, sheet.content), note(h("div", { class: "ui-sheet-told" }), { same: "" })), { key: up });
   }
 
   // ---------- 悬浮的按钮不挡东西 ----------
@@ -1016,7 +1030,8 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     }
     // 弹出它的那一条没有了
     if (!sheet) up = null;
-    const layers = h("div", {}, floating && posed(h("div", {}, floating)), paintSheet());
+    if (dialog && noteOf(dialog).key !== up) leave();
+    const layers = h("div", {}, floating && posed(h("div", {}, floating)), paintSheet(), leaving && note(h("dialog", { class: "ui-sheet" }), LEFT));
     if (first) {
       fill(body, ...now.childNodes);
       fill(over, ...layers.childNodes);
@@ -1024,7 +1039,16 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       morphChildren(body, now);
       morphChildren(over, layers);
     }
-    body.inert = !!sheet;
+    const shown = over.querySelector("dialog.ui-sheet:not([inert])");
+    if (shown && shown !== dialog) {
+      dialog = shown;
+      shown.querySelector(".ui-sheet-told").replaceWith(note(told, { same: "" }));
+      // 点遮罩、往下拖、按返回或 Esc
+      shown.addEventListener("close", () => shown === dialog && close());
+      dismissable(shown);
+      shown.showModal();
+      onsheet(told);
+    }
     root.classList.toggle("floats", !!floating);
     if (floating) {
       document.addEventListener("scroll", onScroll, { capture: true, passive: true });

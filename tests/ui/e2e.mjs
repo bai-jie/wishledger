@@ -42,7 +42,7 @@ function watch(p) {
   p.on("console", (m) => {
     // 连不上时浏览器自己会报
     if (!HARMLESS.test(m.text()) && ["error", "warn"].includes(m.type()) && !(expectErrors && /Failed to load resource/.test(m.text()))) {
-      const at = errors.push(`控制台（${doing}）：${m.text()}`) - 1;
+      const at = errors.push(`控制台（${doing}）：${m.text()} ${m.location()?.url ?? ""}`) - 1;
       m.args()[0]?.evaluate((e) => e?.stack).then((stack) => { if (stack) errors[at] += `\n${stack}`; }, () => {});
     }
   });
@@ -99,6 +99,12 @@ const type = async (sel, t) => {
   await page.type(sel, t);
 };
 
+/** 动态里一次运行的每一步都点开，“记录和编号”也点开。 */
+const unfold = async () => {
+  await page.waitForSelector(".run .step");
+  await page.$$eval(".run .step, .run-more", (all) => all.forEach((e) => { e.open = true; }));
+};
+
 /** 收在右上角“⋯”里的。 */
 async function more(t) {
   if (!(await page.$(".menu[open]"))) {
@@ -123,6 +129,8 @@ async function shot(name, { only } = {}) {
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
     await sleep(200);
     const wide = await page.evaluate(() => {
+      // 换了宽度，底栏正滑到新的地方；机器忙时等不到它停
+      for (const a of document.querySelector("#nav")?.getAnimations() ?? []) a.finish();
       const w = document.documentElement.clientWidth;
       // 自己能左右滚的一排，和收在行外面、往左滑才出来的操作，不算
       return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *, .look-choice .look-presets *, .ui-pills *, .ui-form.with .ui-chips *, .ui-swipe, .ui-swipe *") && e.getBoundingClientRect().right > w + 1)
@@ -194,12 +202,12 @@ async function lateAnswers() {
   await cli("trigger", "keyed");
   await held();
   await (await first()).click();
-  await see("由什么引起");
+  await see("做了什么");
   await letGo();
   await see("有新的记录，点这里刷新");
-  assert.ok((await text()).includes("由什么引起"), "展开的不能收起");
+  assert.ok((await text()).includes("做了什么"), "展开的不能收起");
   await click("有新的记录，点这里刷新");
-  await unseen("由什么引起");
+  await unseen("做了什么");
 }
 
 async function fixing() {
@@ -442,7 +450,7 @@ async function basics() {
   await click("动态", "#nav");
   await see("执行计划");
   await click("执行计划", ".timeline", false);
-  await click("细节", ".operations li:first-child");
+  await unfold();
   await see("你同意过它移动文件");
   await shot("时间线展开");
   await click("撤销全部 2 项");
@@ -583,8 +591,7 @@ async function folders() {
   await see("还没有设置模型");
   await go("#/timeline");
   await click("读取文件 2 次", ".timeline", false);
-  await page.waitForSelector(".operations details");
-  await page.$$eval(".operations details", (all) => all.forEach((e) => { e.open = true; }));
+  await unfold();
   await see("你同意过它读文件内容");
   await shot("读文件的时间线", { only: [""] });
   await go("#/app/notes-digest");
@@ -884,8 +891,10 @@ async function approving() {
 async function home() {
   step("首页：找应用、固定、整理、外观");
   await homePage();
-  if (NAME === "chromium") await phoneMoves();
-  else skip("手机上的换页和弹出");
+  if (NAME === "chromium") {
+    await phoneMoves();
+    await phoneBack();
+  } else skip("手机上的换页和弹出");
 
   // 首页的到此为止
 }
@@ -1037,7 +1046,7 @@ async function removing() {
   await click("永久删除", "dialog");
   await see("条记录。");
   await go("#/timeline");
-  await see("还没有历史");
+  await see("这里会记下应用做过的每件事");
   await go("#/app/drink-water");
   await see("启用版本 2");
   await shot("升级", { only: ["", "-手机"] });
@@ -1046,6 +1055,9 @@ async function removing() {
 async function homePage() {
   // 等它停稳时页面可能重画，那就点新画的
   const tap = async (sel) => {
+    // 各块滑到新的地方时点会落空
+    await until("滑完了", () => page.evaluate(() => document.getElementById("main").getAnimations({ subtree: true })
+      .every((a) => a.playState !== "running" || a.effect.getTiming().iterations === Infinity)));
     for (let left = 5; ; left--) {
       try { return await (await page.waitForSelector(sel)).click(); } catch (e) { if (!left || !/not attached|detached/.test(e.message)) throw e; }
     }
@@ -1149,15 +1161,83 @@ async function phoneMoves() {
   await at("到了首页", () => !!document.querySelector("#main > .page-apps .app-card"));
   await still();
   assert.equal(await went(), "side");
-  // 批准的页面直接换，按钮不移动
+  // 底栏只在四个第一页，下一层的把它盖住；待批准也一样进出
+  const bar = () => p.$eval("#nav .nav-main", (e) => getComputedStyle(e).visibility);
+  assert.equal(await bar(), "visible");
   await p.evaluate(() => { location.hash = "#/approvals"; });
   await at("到了待批准", () => !!document.querySelector("#main > .page-approvals"));
-  assert.equal(await went(), "");
+  await still();
+  assert.deepEqual([await went(), await bar()], ["forward", "hidden"]);
+  await p.$eval(".up a.back", (e) => e.click());
+  await at("从待批准回到“我的”", () => !!document.querySelector("#main > .page-me:not([inert])"));
+  await still();
+  assert.deepEqual([await went(), await bar()], ["back", "visible"]);
+  await p.evaluate(() => { location.hash = "#/help"; });
+  await at("又到了帮助", () => !!document.querySelector("#main > .page-help"));
+  await still();
+  await went();
   await p.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
   await p.evaluate(() => { location.hash = "#/me"; });
   await at("到了“我的”", () => !!document.querySelector("#main > .page-me:not([inert])"));
   assert.equal(await went(), "", "减少动态时不动");
   await p.emulateMediaFeatures([]);
+
+  // 底栏：点、拖到哪格松手就去哪页，键盘照旧
+  await at("有水滴", () => document.getElementById("nav").hasAttribute("data-drop"));
+  const middle = (name) => p.$eval(`#nav .nav-main a[href='#/${name}']`, (e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+  const [from, over] = [await middle("me"), await middle("wish")];
+  await p.touchscreen.touchStart(...from);
+  for (let i = 1; i <= 8; i++) {
+    await p.touchscreen.touchMove(from[0] + ((over[0] - from[0]) * i) / 8, from[1]);
+    await sleep(30);
+  }
+  await sleep(150);
+  assert.equal(await p.evaluate(() => location.hash), "#/me", "没松手不换");
+  await p.touchscreen.touchEnd();
+  await at("拖到了许愿", () => location.hash === "#/wish" && !!document.querySelector("#main > .page-wish"));
+  await still();
+  assert.equal(await went(), "side");
+  await p.touchscreen.tap(...await middle("timeline"));
+  await at("点到了动态", () => location.hash === "#/timeline" && !!document.querySelector("#main > .page-timeline"));
+  await still();
+  await p.focus("#nav .nav-main a[href='#/me']");
+  await p.keyboard.press("Enter");
+  await at("键盘到了“我的”", () => location.hash === "#/me" && !!document.querySelector("#main > .page-me:not([inert])"));
+  assert.equal(await p.$$eval("#nav .glass-lit", (all) => all.filter((e) => !e.inert || e.ariaHidden !== "true").length), 0, "抄的那份不给读屏");
+  await still();
+  // 动态：点一项进它自己的一页，返回回到原处；日期滚上去就贴在顶上
+  await p.evaluate(() => { location.hash = "#/timeline"; });
+  await at("到了动态", () => !!document.querySelector("#main > .page-timeline .timeline a.entry-head"));
+  await still();
+  await p.evaluate(() => window.scrollTo(0, 200));
+  await at("日期贴住了", () => [...document.querySelectorAll(".day > h2[data-stuck]")].some((e) => Math.abs(e.getBoundingClientRect().top) < 1));
+  const place = () => p.evaluate(() => [scrollY, ...[...document.querySelectorAll("#main .entry-head")].slice(0, 5).map((e) => Math.round(e.getBoundingClientRect().top))]);
+  const placed = await place();
+  await went();
+  await p.$$eval(".timeline a.entry-head", (all) => all[3].click());
+  await at("到了这次运行", () => !!document.querySelector("#main > .page-timeline .run-top h1"));
+  await still();
+  assert.equal(await went(), "forward");
+  await p.$eval(".page-timeline a.back", (e) => e.click());
+  await at("回到动态", () => !!document.querySelector("#main > .page-timeline:not([inert]) .timeline"));
+  await still();
+  assert.deepEqual([await went(), await place()], ["back", placed], "回到原处");
+  // 转屏、分屏：底栏滑到新的地方时，页面不会被撑宽
+  await p.evaluate(() => { location.hash = "#/me"; });
+  await at("回到“我的”", () => !!document.querySelector("#main > .page-me:not([inert])"));
+  await still();
+  const widest = async (width, height) => {
+    await p.evaluate(() => {
+      window.widest = 0;
+      const look = () => { window.widest = Math.max(window.widest, document.documentElement.scrollWidth - innerWidth, visualViewport.width - innerWidth, Math.abs(scrollX)); window.looking = requestAnimationFrame(look); };
+      look();
+    });
+    await p.setViewport({ width, height, isMobile: true, hasTouch: true });
+    await sleep(700);
+    return p.evaluate(() => { cancelAnimationFrame(window.looking); return Math.round(window.widest); });
+  };
+  const wider = [await widest(700, 390), await widest(320, 500), await widest(390, 500)];
+  assert.deepEqual(wider, [0, 0, 0], "撑宽了几个像素");
 
   // 应用页上的约定、停用等都用同一种对话框
   await p.evaluate(async () => {
@@ -1173,6 +1253,14 @@ async function phoneMoves() {
   await sleep(450);
   const { top, bottom, width } = await box();
   assert.deepEqual([Math.round(bottom), width], [500, 390]);
+  // 遮罩盖满整个屏幕，顶栏和底栏都点不到
+  const covered = () => p.evaluate(() => {
+    const d = document.querySelector("dialog[open]");
+    const back = getComputedStyle(d, "::backdrop");
+    return d.matches(":modal") && [back.position, back.top, back.left, parseFloat(back.width), parseFloat(back.height)].join() === `fixed,0px,0px,${innerWidth},${innerHeight}`
+      && back.backgroundColor !== "rgba(0, 0, 0, 0)" && [[5, 5], [innerWidth - 5, 5]].every(([x, y]) => document.elementFromPoint(x, y) === d);
+  });
+  assert.ok(await covered(), "确认框的遮罩要盖满");
   // 拖一点放手会弹回去，拖到底就是取消
   const drag = async (by) => {
     await p.touchscreen.touchStart(195, top + 12);
@@ -1184,8 +1272,8 @@ async function phoneMoves() {
     await p.touchscreen.touchEnd();
   };
   await drag(20);
-  await sleep(300);
-  assert.deepEqual([(await box()).top, await say()], [top, "等着"]);
+  await until("弹回原处", async () => (await box()).top === top);
+  assert.equal(await say(), "等着");
   await drag(bottom - top - 5);
   await until("拖下去就是取消", async () => (await say()) === false);
   await at("收走了", () => !document.querySelector("dialog"));
@@ -1193,7 +1281,193 @@ async function phoneMoves() {
   await sleep(450);
   await p.touchscreen.tap(195, 20);
   await until("点外面也是取消", async () => (await say()) === false);
+  // 应用弹出的用同一种
+  await p.evaluate(() => { location.hash = "#/open/expense"; });
+  await at("到了记账", () => !!document.querySelector("#main > .page-open .app-ui [aria-haspopup=dialog]"));
+  await still();
+  await p.$eval(".app-ui [aria-haspopup=dialog]", (e) => e.click());
+  await at("弹出了", () => !!document.querySelector(".ui-sheet[open]"));
+  await sleep(450);
+  assert.ok(await covered(), "应用弹出的遮罩要盖满");
+  assert.equal(Math.round((await box()).bottom), 500);
+  await p.touchscreen.tap(195, 20);
+  await at("点外面就关", () => !document.querySelector(".ui-sheet"));
   await p.close();
+}
+
+/** 像在安卓的外壳里那样打开：同样的地址和消息通道，命令由登录着的那一页转给核心。 */
+async function phoneShell(at = "") {
+  const p = await context.newPage();
+  p.on("pageerror", (e) => errors.push(`页面出错（安卓）：${e.message}\n${e.stack}`));
+  await p.setViewport({ width: 390, height: 600, isMobile: true, hasTouch: true });
+  /** 外壳听到的：返回现在归不归页面，请它回过几次桌面。 */
+  const shell = { on: false, left: 0 };
+  await p.exposeFunction("toShell", async (said) => {
+    const { id, path, body } = JSON.parse(said);
+    if (!path.startsWith("/shell/")) {
+      const r = await page.evaluate(async (path, body) => {
+        const headers = { "Content-Type": "application/json", "X-Wishledger-Token": localStorage.getItem("wishledger-token") };
+        const r = await fetch(path, { method: "POST", headers, body });
+        return { status: r.status, body: await r.text() };
+      }, path, body);
+      return JSON.stringify({ id, ...r });
+    }
+    const args = JSON.parse(body);
+    if (path === "/shell/back") {
+      shell.on = args.on;
+      if (args.leave) shell.left += 1;
+    }
+    const answer = path === "/shell/status" ? { files: true, notifications: true, exact: true, battery: true, keep: false, stopped: false, maker: "Google", failure: null }
+      : path === "/shell/received" ? {} : null;
+    return JSON.stringify({ id, status: 200, body: JSON.stringify(answer) });
+  });
+  await p.setRequestInterception(true);
+  p.on("request", async (r) => {
+    if (r.url().startsWith("data:")) return r.continue();
+    const path = new URL(r.url()).pathname;
+    if (path !== "/channel") {
+      const { headers, body } = await page.evaluate(async (path) => {
+        const r = await fetch(path);
+        return { headers: Object.fromEntries(r.headers), body: await r.text() };
+      }, path);
+      return r.respond({ status: 200, headers, body });
+    }
+    await r.respond({ status: 200, body: "" });
+    await p.evaluate(() => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = async ({ data }) => port1.postMessage(await window.toShell(data));
+      window.shellSays = (x) => port1.postMessage(JSON.stringify(x));
+      window.postMessage("wishledger", "*", [port2]);
+    });
+  });
+  await p.goto(`https://wishledger.invalid/${at}`);
+  await p.waitForSelector("#main > .page:not(.waiting)");
+  return { p, shell };
+}
+
+/** 安卓版的返回：规则见 docs/android.md 的“返回”。 */
+async function phoneBack() {
+  step("安卓版的返回");
+  const { p, shell } = await phoneShell();
+  const says = (x) => p.evaluate((x) => window.shellSays(x), x);
+  const way = () => p.evaluate(() => history.state?.trail);
+  const still = () => until("停下来", () => p.evaluate(() => !document.documentElement.dataset.go && !document.querySelector(".waiting, #behind, #main > [inert]")));
+  /** 到了，路也对：没有重复的，外壳也知道还有没有上一页。 */
+  const on = async (...want) => {
+    await until(`在 ${want.at(-1)}`, () => p.evaluate((h) => history.state?.trail?.at(-1) === h, want.at(-1)));
+    // 内容也画出来了：没画完就离开的那一页，不留样子
+    const name = want.at(-1).slice(2).split(/[/?]/)[0];
+    await until(`画出 ${name}`, () => p.evaluate((n) => !!document.querySelector(`#main > .page-${n}:not([inert])`), name));
+    await still();
+    assert.deepEqual(await way(), want);
+    assert.equal(new Set(want).size, want.length);
+    await until("外壳知道", () => shell.on === want.length > 1);
+  };
+  /** 按一次返回。没有上一页时系统自己回到桌面，不经过页面。 */
+  const back = async (...want) => {
+    assert.ok(shell.on, "还有上一页");
+    await says({ back: "go" });
+    await on(...want);
+  };
+  const tap = async (name) => { await p.$eval(`#nav a[href='#/${name}']`, (e) => e.click()); };
+  const to = (hash) => p.evaluate((h) => { location.hash = h; }, hash);
+  const [APPS, ME] = ["#/apps", "#/me"];
+
+  // 刚打开就点三下“应用”：没有多记，再返回就是桌面
+  await on(APPS);
+  // 浏览器过一会儿才数进刚打开的这一页
+  await sleep(300);
+  const long = await p.evaluate(() => history.length);
+  for (let i = 0; i < 3; i++) await tap("apps");
+  await on(APPS);
+  assert.equal(await p.evaluate(() => history.length), long);
+  // 底栏四页平级
+  await tap("wish");
+  await on(APPS, "#/wish");
+  await tap("timeline");
+  await on(APPS, "#/timeline");
+  await back(APPS);
+  // 下一层回上一层；切走再回来是第一页；在下层点当前这一项回到第一页
+  await tap("me");
+  await on(APPS, ME);
+  await to("#/help");
+  await on(APPS, ME, "#/help");
+  await back(APPS, ME);
+  await to("#/help");
+  await on(APPS, ME, "#/help");
+  await tap("timeline");
+  await on(APPS, "#/timeline");
+  await tap("me");
+  await on(APPS, ME);
+  await to("#/help");
+  await on(APPS, ME, "#/help");
+  await tap("me");
+  await on(APPS, ME);
+  // 已经在第一页：滚到顶上
+  await p.evaluate(() => window.scrollTo(0, 100));
+  await tap("me");
+  await until("滚上去了", () => p.evaluate(() => scrollY === 0));
+  await on(APPS, ME);
+  // 先关弹出的
+  await p.evaluate(async () => { const { confirm } = await import("/dom.js"); confirm({ title: "试一下", body: "看看", ok: "好" }); });
+  await says({ back: "go" });
+  await until("对话框关了", () => p.evaluate(() => !document.querySelector("dialog[open]")));
+  await on(APPS, ME);
+  // 露出来的就是要回到的那一页，没松手不算
+  await to("#/help");
+  await on(APPS, ME, "#/help");
+  await says({ back: "start", left: true });
+  await says({ back: "move", progress: 0.5, left: true });
+  await until("露出“我的”", () => p.evaluate(() => !!document.querySelector("#behind .page-me")));
+  assert.equal(await p.$eval("#nav .nav-main", (e) => getComputedStyle(e).visibility), "visible", "底栏跟着露出来");
+  await says({ back: "cancel" });
+  await on(APPS, ME, "#/help");
+  // 应用页左上角的返回、做完一步后换掉的
+  await tap("apps");
+  await to("#/app/expense");
+  await on(APPS, "#/app/expense");
+  await to("#/explain/expense");
+  await on(APPS, "#/app/expense", "#/explain/expense");
+  await p.waitForSelector(".page-explain a.back");
+  await p.$eval(".page-explain a.back", (e) => e.click());
+  await on(APPS, "#/app/expense");
+  await p.evaluate(async () => (await import("/moves.js")).replace("#/open/expense"));
+  await on(APPS, "#/open/expense");
+  await back(APPS);
+  // 点了通知：回它的上一层
+  await tap("timeline");
+  await on(APPS, "#/timeline");
+  await says({ open: "approvals" });
+  await on(APPS, ME, "#/approvals");
+  await back(APPS, ME);
+  // 每一页的返回手势都一样：拖到一半时缩到同样大
+  const sizes = [];
+  for (const h of ["#/help", "#/approvals", "#/settings", "#/rules"]) {
+    await to(h);
+    await on(APPS, ME, h);
+    await says({ back: "start", left: true });
+    await says({ back: "move", progress: 0.5, left: true });
+    await sleep(100);
+    sizes.push(await p.$eval("#main", (e) => new DOMMatrix(getComputedStyle(e).transform).toString()));
+    await says({ back: "cancel" });
+    await until("弹回去", () => p.evaluate(() => !document.querySelector("#main.held")));
+    await back(APPS, ME);
+  }
+  assert.deepEqual([sizes[0] === "matrix(1, 0, 0, 1, 0, 0)", new Set(sizes).size], [false, 1], sizes.join("\n"));
+  await says({ open: "javascript:alert(1)" });
+  await back(APPS);
+  assert.equal(shell.left, 0);
+  // 外壳还以为有上一页时：请它回到桌面
+  await says({ back: "go" });
+  await until("回到桌面", () => shell.left === 1);
+  await p.close();
+
+  // 从通知冷启动
+  const cold = await phoneShell("#/app/expense");
+  await until("路是补上的", () => cold.p.evaluate(() => history.state?.trail?.join() === "#/apps,#/app/expense"));
+  await cold.p.evaluate(() => window.shellSays({ back: "go" }));
+  await until("回到首页", () => cold.p.evaluate(() => location.hash === "#/apps" && !!document.querySelector("#main > .page-apps:not([inert])")));
+  await cold.p.close();
 }
 
 /** 应用界面里会运行应用的部件；分页、展开、弹出只在网页里变，什么时候都能点 */
@@ -1241,6 +1515,7 @@ async function writing() {
   assert.match(added[0], /^随手记-\d{4}-\d{2}\.md$/);
   await go("#/timeline");
   await click("你点了“记下”", ".timeline", false);
+  await unfold();
   await see("改动内容");
   await see("<b>牛奶</b>喝完了");
   await shot("时间线-写文件", { only: ["", "-手机"] });
@@ -1436,6 +1711,30 @@ async function appUi() {
   await click("撤销", ".ui-result");
   await see("已撤销");
   await see("还有 2 件");
+  // 顺利做完的只有一行，不叠起来；划一点会回来，划远了收走；不碰它，过几秒自己收走
+  const one = () => page.$$eval(".ui-told", (all) => all.map((e) => e.className.split(" ").includes("brief")));
+  assert.deepEqual(await one(), [true]);
+  assert.ok(await page.$eval(".ui-told", (e) => e.offsetHeight < 60));
+  const slide = async (by) => {
+    const b = await (await page.$(".ui-told")).boundingBox();
+    await page.mouse.move(b.x + 30, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 30 + by, b.y + b.height / 2, { steps: 6 });
+    await page.mouse.up();
+  };
+  await slide(30);
+  await sleep(500);
+  assert.deepEqual(await one(), [true]);
+  assert.ok((await page.evaluate(() => location.hash)).startsWith("#/open/"), "划完不算点");
+  await slide(120);
+  await until("划掉了", async () => (await one()).length === 0);
+  await page.click(".app-ui .ui-list .ui-check input");
+  await see("还有 1 件");
+  await click("撤销", ".ui-result");
+  await see("已撤销");
+  await page.mouse.move(5, 5);
+  await see("还有 2 件");
+  await until("自己收走", async () => (await one()).length === 0, 15000);
 
   // 别的窗口加了一件：这里会更新，正在填的内容和光标还在
   await page.type(".app-ui input[name=field-title]", "写到一半");
@@ -1804,12 +2103,24 @@ async function trickyUi() {
   await page.setViewport({ width: 375, height: 420 });
   await page.waitForSelector(".ui-float");
   await sleep(300);
-  const scroll = async (d) => { await page.evaluate((d) => scrollBy(0, d), d); await sleep(60); };
+  // 每一下都让页面看到：机器忙时几下并成一下，就看不出往回滚过
+  const scroll = async (d) => {
+    await page.evaluate(async (d) => {
+      scrollBy(0, d);
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+    }, d);
+    await sleep(60);
+  };
   const small = () => page.$eval(".ui-float", (e) => e.classList.contains("small"));
   for (let i = 0; i < 6; i++) await scroll(20);
-  assert.equal(await small(), true, "往下看时只留图标");
+  await until("往下看时只留图标", small);
+  // 停下以后，带着字会盖住输入框的地方又只留图标，所以看有没有带过
+  await page.$eval(".ui-float", (e) => {
+    window.worded = false;
+    new MutationObserver(() => { window.worded ||= !e.classList.contains("small"); }).observe(e, { attributes: true, attributeFilter: ["class"] });
+  });
   for (let i = 0; i < 4; i++) await scroll(-3);
-  await until("慢慢往回滚一点就带字", async () => !(await small()), 3000);
+  assert.ok(await page.evaluate(() => window.worded), "慢慢往回滚一点就带字");
   await scroll(200);
   await page.evaluate(() => scrollTo(0, 0));
   await sleep(500);
@@ -2030,6 +2341,7 @@ async function resources() {
   await see("应用已启用");
   await go("#/timeline?app=asker");
   await click("预演：", ".timeline", false);
+  await unfold();
   await see("约 0.015 美元（估算）");
   await see("约 0.012 美元");
   const all = await cli("export", "--contents");
@@ -2045,6 +2357,8 @@ async function resources() {
   // 共用的：只给一个用途改；再改全部
   await go("#/resources");
   await page.waitForSelector(`a[aria-label="改给想法分类用的模型和参数"]`);
+  // 没有单独选的收在一起，展开才看得到
+  await page.evaluate(() => [...document.querySelectorAll("#main summary")].find((e) => e.innerText.startsWith("没有单独选的")).click());
   await page.click(`a[aria-label="改给想法分类用的模型和参数"]`);
   await see("改了会一起变");
   assert.equal(await page.$eval("select[name=scope]", (e) => e.value), "app:asker/sort");
@@ -2238,6 +2552,7 @@ async function trying() {
 async function modelInput() {
   await go("#/app/asker");
   await click("运行一次");
+  await unfold();
   await see("没有记录发给模型的内容");
   await see("我是 fake/quick，强度 low");
   await go("#/app/asker");
@@ -2246,21 +2561,23 @@ async function modelInput() {
   await noticed("打开了，从下一次开始记");
   await shot("应用-记录输入", { only: ["", "-手机"] });
   await click("运行一次");
+  await unfold();
   await see("发给模型的内容");
   await see("买牛奶");
   await shot("时间线-问模型");
   await trying();
-  await click("细节", ".operations li:first-child");
   await click("只删除这一项的内容…", ".operations li:first-child");
   await until("对话框", () => page.$("dialog[open]"));
   assert.ok((await page.$eval("dialog", (e) => e.innerText)).includes("会删除 1 个请求"));
   await shot("删除一项的内容", { only: ["", "-手机"] });
   await click("删除内容", "dialog");
   await see("内容已由你删除");
+  await unfold();
   await see("买牛奶"); // 另一个请求的还在
   await click("删除这次运行的内容…");
   await click("删除内容", "dialog");
   await see("发生过什么、结果和花费的记录还在");
+  await unfold();
   await unseen("买牛奶");
   await see("美元");
   await shot("内容已删除", { only: ["", "-手机", "-深色"] });
@@ -2468,7 +2785,9 @@ async function thinkingGrows() {
   await until("又想了一些", async () => step(await lines()) > from + 5);
   assert.ok((await state()).bottom < 9, "跟着滚到底");
   // 太长时去掉最前面的，留下的仍然接得上，看着的地方不动
-  await until("想了很多", async () => (await lines()).at(-1) === "长 3999");
+  // 只看最后一行：全部读一遍要很久，会错过
+  const last = () => page.$eval(box, (e) => e.lastElementChild.innerText.trimEnd());
+  await until("想了很多", async () => (await last()) === "长 3999");
   await page.$eval(box, (e) => {
     e.scrollTop = e.children[e.children.length - 50].offsetTop - e.offsetTop;
     getSelection().selectAllChildren(e.children[e.children.length - 50]);
@@ -2480,7 +2799,7 @@ async function thinkingGrows() {
     return li && Math.round(li.getBoundingClientRect().top - e.getBoundingClientRect().top);
   });
   const place = await seen();
-  await until("想完了", async () => (await lines()).at(-1) === "长 7999", 20000);
+  await until("想完了", async () => (await last()) === "长 7999", 20000);
   const rest = await lines();
   assert.ok(rest.length < 8000, "前面的去掉了");
   const first = Number(/\d+/.exec(rest[1])[0]);

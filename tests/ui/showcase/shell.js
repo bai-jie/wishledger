@@ -16,7 +16,7 @@ $("list").append(...groups.flatMap((g) => [
   el("ul", {}, ...g.states.map((s) => el("li", {}, el("a", { href: `#${s.id}`, title: s.id }, s.title)))),
 ]));
 
-for (const k of ["width", "scheme"]) {
+for (const k of ["width", "scheme", "speed"]) {
   $(k).value = localStorage.getItem(`showcase-${k}`) ?? $(k).value;
   $(k).addEventListener("change", () => {
     localStorage.setItem(`showcase-${k}`, $(k).value);
@@ -43,6 +43,12 @@ function show() {
   frame.className = `${$("width").value && `w${$("width").value}`} ${$("scheme").value}`;
   $("frame").replaceWith(frame);
 }
+
+/** 放慢页面里的动作；弹簧算出来的那几样（底栏的水滴）不变。 */
+(function slow() {
+  if ($("speed").value !== "1") for (const a of $("frame").contentDocument?.getAnimations?.() ?? []) a.playbackRate = Number($("speed").value);
+  requestAnimationFrame(slow);
+})();
 
 setInterval(() => {
   const p = $("frame").contentWindow?.showcase?.problems ?? [];
