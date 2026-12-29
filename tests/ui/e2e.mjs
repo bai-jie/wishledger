@@ -1920,7 +1920,12 @@ async function doubleClicks() {
   await quiet();
 
   // 连点同一个按钮，每一下都算
-  const next = await (await find("下一页", ".app-ui")).boundingBox();
+  let next;
+  await until("位置不动了", async () => {
+    const before = next?.y;
+    next = await (await find("下一页", ".app-ui")).boundingBox();
+    return next.y === before;
+  });
   await page.mouse.move(next.x + 10, next.y + 10);
   for (let i = 1; i <= 4; i++) {
     await down(i);
