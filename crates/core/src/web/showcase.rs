@@ -213,8 +213,8 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
         // 安卓版的外壳给的，见 `android/` 里的 Shell.kt
         "phone_received" => return Ok(()),
         // `desktop_window`：在桌面版的窗口里
-        "desktop_window" | "phone_ask" | "phone_explained" | "phone_keep" | "phone_restart" | "phone_bars"
-        | "phone_back" | "phone_feel" | "phone_ready" => {
+        "desktop_window" | "phone_ask" | "phone_explained" | "phone_keep" | "phone_restart"
+        | "phone_bars" | "phone_back" | "phone_feel" | "phone_ready" => {
             return data
                 .is_null()
                 .then_some(())
