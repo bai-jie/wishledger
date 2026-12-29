@@ -1135,7 +1135,7 @@ async function leaving() {
   await see("数据和卸载");
   await open("卸载…");
   const file = exported();
-  await click("导出应用", "dialog");
+  await click("导出备份", "dialog");
   const text1 = await file;
   await until("说明导出了什么", () => page.$eval("dialog[open]", (e) => e.innerText.includes("里面可能有隐私")));
   await click("卸载", "dialog");
@@ -1154,6 +1154,7 @@ async function leaving() {
   await shot("时间线-应用已卸载", { only: ["", "-手机"] });
   await bringBack(text1, before);
   assert.deepEqual(await saved(), before);
+  await shareApp();
   await cli("uninstall", "expense", "--yes");
   await sample("expense", "记账");
   await see("这个月还没有记账");
@@ -1182,32 +1183,76 @@ const exported = () => page.evaluate(() => new Promise((r) => {
   URL.createObjectURL = (b) => { URL.createObjectURL = make; b.text().then(r); return make.call(URL, b); };
 }));
 
-/** 装回导出的“记账”，数据还在。 */
+/** 装回备份的“记账”，数据还在。 */
 async function bringBack(file, before) {
   assert.equal(JSON.parse(file).manifest.id, "expense");
   assert.equal(Object.keys(JSON.parse(file).data).length, before.items);
   const choose = async (t) => {
     await go("#/wish");
-    await click("装回导出的应用");
+    await click("打开应用文件");
     await page.evaluate((t) => {
       const d = new DataTransfer();
-      d.items.add(new File([t], "expense.json", { type: "application/json" }));
-      document.querySelector("input[name=app-file]").files = d.files;
+      d.items.add(new File([t], "expense.wishledger"));
+      const e = document.querySelector("input[name=app-file]");
+      e.files = d.files;
+      e.dispatchEvent(new Event("change"));
     }, t);
-    await click("安装", ".importing");
   };
   await choose("{}");
   await see("不是 wishledger 导出的应用文件");
   await shot("装回-文件不对", { only: ["", "-手机"] });
   await go("#/settings");
   await choose(file);
-  await see("装的是应用文件", 60000);
+  await see("这是应用的备份，wishledger 没有检查过它");
+  // 只是看，还没有装
+  assert.ok(!(await cli("apps")).includes("expense"));
+  await click("检查并安装");
+  await see("装的是备份", 60000);
   await see(`带来了 ${before.items} 条数据`);
   await shot("装回-启用之前", { only: ["", "-手机", "-深色"] });
   await click("同意并启用");
   await see("应用已启用");
   await go("#/timeline?app=expense");
   await see(`放回了应用文件里的 ${before.items} 条数据`);
+}
+
+/** 分享“记账”：看到的就是发出去的，里面没有数据；拖回来只到“看一看”，装着同一个就不能装。 */
+async function shareApp() {
+  await go("#/app/expense");
+  await more("分享…");
+  await see("发出去之前看一遍");
+  await click("看文件的全文");
+  const shown = await page.$$eval(".shared .verbatim li", (all) => all.map((e) => e.innerText).join("\n"));
+  await shot("分享", { only: ["", "-手机", "-深色"] });
+  const file = exported();
+  await click("存成文件");
+  const text = await file;
+  assert.equal(shown.replace(/\s/g, ""), text.replace(/\s/g, ""));
+  const all = JSON.parse(text);
+  assert.deepEqual([all.kind, all.data, all.settings], ["share", {}, {}]);
+  const drop = (text, name) => page.evaluate((text, name) => {
+    const d = new DataTransfer();
+    d.items.add(new File([text], name));
+    const e = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: d });
+    document.querySelector("#main").dispatchEvent(e);
+    if (!e.defaultPrevented) throw new Error("没有拦住，浏览器会打开它");
+  }, text, name);
+  await go("#/apps");
+  await drop(text, "记账.wishledger");
+  await see("已经装着同一个 ID 的应用");
+  assert.equal(await page.$eval("#main", (e) => e.innerText.includes("检查并安装")), false);
+  // 正在写东西时不换掉页面
+  await go("#/wish");
+  await page.type("textarea[name=wish]", "做个待办");
+  await drop(text.replaceAll('"expense"', '"expense-2"'), "记账.wishledger");
+  await until("先问", () => page.$("#incoming"));
+  assert.equal(await page.$eval("textarea[name=wish]", (e) => e.value), "做个待办");
+  await click("看一看", "#incoming");
+  await see("别人分享的，wishledger 没有检查过它");
+  await see("它申请的权限");
+  await shot("收到分享", { only: ["", "-手机", "-深色"] });
+  assert.ok(!(await cli("apps")).includes("expense-2"));
+  await click("不装了");
 }
 
 const lines = () => page.$$eval(".app-ui .ui-list li", (all) => all.map((e) => e.innerText));

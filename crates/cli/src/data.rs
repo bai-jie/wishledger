@@ -1,4 +1,4 @@
-//! `wishledger data`：应用保存了什么、删掉几条；`wishledger export-app` 和装应用文件。
+//! `wishledger data`：应用保存了什么、删掉几条；`wishledger export-app`、`share` 和装应用文件。
 
 use std::{
     fmt::Write as _,
@@ -7,10 +7,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde_json::json;
+use serde_json::{Value, json};
 use wishledger_core::{
     Command, Response,
-    app_file::{self, FromFile, ImportResult, MAX_FILE},
+    app_file::{self, AppFile, FileInfo, FileKind, FromFile, ImportResult, MAX_FILE},
     builtin::time::local,
     uninstall::{AppData, AppDataList, AppDataValue},
 };
@@ -51,6 +51,16 @@ pub struct ExportArgs {
     app: String,
     /// 存到哪里，不写就在当前目录起一个名字；已经有这个文件时不覆盖
     file: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+pub struct ShareArgs {
+    app: String,
+    /// 存到哪里，不写就在当前目录起一个名字；已经有这个文件时不覆盖
+    file: Option<PathBuf>,
+    /// 带上这项设置现在的值，可以写多次；密钥和文件夹不能带
+    #[arg(long, value_name = "设置")]
+    with: Vec<String>,
 }
 
 /// 要直接执行的命令；已经做完、或用户没有同意就返回 None。
@@ -145,18 +155,68 @@ pub fn brought(d: &AppData, at: i64) -> String {
 }
 
 pub fn export(c: &Client, a: ExportArgs, json: bool) -> Result<(), String> {
-    let r = c.run(Command::ExportApp { app: a.app.clone() })?;
-    let Response::AppFile(f) = &r else {
-        return Err(UNEXPECTED.into());
-    };
-    // 没说存到哪里：输出文件的内容，也能存下来装回去
-    if json && a.file.is_none() {
-        print!("{}", f.to_text());
+    let f = app_file(c, Command::ExportApp { app: a.app })?;
+    let Some(shown) = write_file(&f, a.file, json)? else {
         return Ok(());
+    };
+    let mut said = format!(
+        "备份到 {shown}：代码、设置和 {} 条数据，用文本编辑器就能看。\n\
+         装回来：先卸载它（如果还装着），再运行 wishledger install 加上这个文件。\n\
+         里面可能有隐私，自己留着；要发给别人，用 wishledger share。",
+        f.data.len()
+    );
+    if !f.left_out.is_empty() {
+        let _ = write!(
+            said,
+            "\n没有带上这些设置（密钥、文件夹），装回来时要重新填：{}",
+            esc(&f.left_out.join("、"))
+        );
     }
-    let day = f.exported_at.get(..10).unwrap_or_default();
-    let name = format!("{}-{day}.wishledger-app.json", f.manifest.id);
-    let path = a.file.unwrap_or_else(|| name.into());
+    println!("{said}");
+    Ok(())
+}
+
+pub fn share(c: &Client, a: ShareArgs, json: bool) -> Result<(), String> {
+    let f = app_file(
+        c,
+        Command::ShareApp {
+            app: a.app,
+            settings: a.with,
+        },
+    )?;
+    let Some(shown) = write_file(&f, a.file, json)? else {
+        return Ok(());
+    };
+    let with = match f.settings.is_empty() {
+        true => "没有带设置".into(),
+        false => {
+            let all: Vec<_> = f.settings.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            format!("带上了设置：{}", esc(&all.join("、")))
+        }
+    };
+    println!(
+        "做好了 {shown}：清单、代码、例子，没有保存的数据；{with}。\n\
+         发出去之前，先用文本编辑器看一遍：说明、代码、例子、默认值里，可能有你许愿时说过的名字、网址、文件夹。\n\
+         收到的人用 wishledger 打开它，或运行 wishledger install 加上这个文件。"
+    );
+    Ok(())
+}
+
+fn app_file(c: &Client, command: Command) -> Result<Box<AppFile>, String> {
+    match c.run(command)? {
+        Response::AppFile(f) => Ok(f),
+        _ => Err(UNEXPECTED.into()),
+    }
+}
+
+/// 写成文件，不覆盖已有的。返回存到了哪里；用 `--json` 时已经输出完，返回 None。
+fn write_file(f: &AppFile, to: Option<PathBuf>, json: bool) -> Result<Option<String>, String> {
+    // 没说存到哪里：输出文件的内容，也能存下来装回去
+    if json && to.is_none() {
+        print!("{}", f.to_text());
+        return Ok(None);
+    }
+    let path = to.unwrap_or_else(|| f.name().into());
     let shown = esc(&path.display().to_string());
     let mut out = (std::fs::OpenOptions::new().write(true).create_new(true))
         // 里面可能有隐私
@@ -173,27 +233,13 @@ pub fn export(c: &Client, a: ExportArgs, json: bool) -> Result<(), String> {
         let said = json!({"result": "exported", "data": {
             "file": path.display().to_string(), "items": f.data.len(), "left_out": f.left_out}});
         println!("{}", show::json_text(&said.to_string()));
-        return Ok(());
+        return Ok(None);
     }
-    let mut said = format!(
-        "导出到 {shown}：代码、设置和 {} 条数据，用文本编辑器就能看。\n\
-         装回来：先卸载它（如果还装着），再运行 wishledger install 加上这个文件。\n\
-         里面可能有隐私，注意保管。",
-        f.data.len()
-    );
-    if !f.left_out.is_empty() {
-        let _ = write!(
-            said,
-            "\n没有带上这些设置（密钥、文件夹），装回来时要重新填：{}",
-            esc(&f.left_out.join("、"))
-        );
-    }
-    println!("{said}");
-    Ok(())
+    Ok(Some(shown))
 }
 
-/// `install` 给的是文件时：读出应用文件。
-pub fn read_file(path: &Path) -> Result<Command, String> {
+/// `install`、`check` 给的是文件时：读出应用文件。
+pub fn read_file(path: &Path) -> Result<Value, String> {
     let shown = esc(&path.display().to_string());
     let wrong = |e: std::io::Error| format!("读不了 {shown}：{e}");
     let mut text = vec![];
@@ -202,8 +248,44 @@ pub fn read_file(path: &Path) -> Result<Command, String> {
     if text.len() > MAX_FILE {
         return Err(format!("{shown} 超过 {} MB，不是应用文件", MAX_FILE >> 20));
     }
-    let file = app_file::read(&text).map_err(|e| format!("{shown}：{e}"))?;
-    Ok(Command::ImportApp { file })
+    app_file::read(&text).map_err(|e| format!("{shown}：{e}"))
+}
+
+/// 装之前看应用文件里有什么。
+pub fn info(i: &FileInfo) -> String {
+    let at = local(i.exported_at).format("%Y-%m-%d %H:%M");
+    let mut out = format!(
+        "{}，版本 {}：{}\n{}，文件里写着 {at} 导出。wishledger 没有检查过它，也不知道是谁写的。\n",
+        show::named(&i.name, &i.app),
+        i.version,
+        esc(&i.description),
+        match i.kind {
+            FileKind::Backup => "应用的备份",
+            FileKind::Share => "别人分享的应用",
+        },
+    );
+    for (what, all) in [
+        ("申请的权限", &i.permissions),
+        ("什么时候运行", &i.triggers),
+    ] {
+        for line in all {
+            let _ = writeln!(out, "{what}：{}", esc(line));
+        }
+    }
+    if !i.settings.is_empty() {
+        let _ = writeln!(out, "带来的设置：{}", esc(&i.settings.join("、")));
+    }
+    if i.data.items > 0 {
+        let _ = writeln!(out, "带来 {} 条数据，{}", i.data.items, size(i.data.bytes));
+    }
+    if let Some(name) = &i.installed {
+        let _ = writeln!(
+            out,
+            "已经装着同一个 ID 的应用“{}”：要先卸载它才能装",
+            esc(name)
+        );
+    }
+    clean(out.trim_end())
 }
 
 pub fn imported(r: &ImportResult) -> String {
@@ -218,7 +300,11 @@ pub fn imported(r: &ImportResult) -> String {
 /// 启用之前一直说明：它是文件里来的，哪些设置没有用上。
 pub fn from_file(r: &FromFile) -> String {
     let mut out = format!(
-        "它是从应用文件装的（文件里写着 {} 导出）；别人给的文件，要像陌生的应用一样看清楚。\n",
+        "{}（文件里写着 {} 导出）。wishledger 没有检查过它；不是你自己导出的，就要像陌生的应用一样看清楚。\n",
+        match r.kind {
+            FileKind::Backup => "它是从备份装的",
+            FileKind::Share => "它是别人分享的",
+        },
         local(r.exported_at).format("%Y-%m-%d %H:%M")
     );
     for s in &r.skipped {

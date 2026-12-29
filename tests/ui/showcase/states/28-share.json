@@ -1,0 +1,29 @@
+{
+  "title": "分享、收到应用",
+  "templates": {
+    "shared": {
+      "wishledger_app": 3, "kind": "share", "about": ["这是别人分享的一个 wishledger 应用。"], "exported_at": "2026-12-27T06:30:00Z",
+      "manifest": { "id": "page-digest", "version": 1, "name": "网页总结", "description": "每天早上把小王常看的网页总结成几句话", "triggers": [{ "event": "manual", "actor": "main" }], "permissions": { "net.get": ["news.example.com"], "notify": true } },
+      "code": { "main": ["// 小王的笔记放在 ~/笔记/每天，有事发给 wang@example.com", "export default async function main() {", "  await net.get({ url: 'https://news.example.com/today' });", "}"] },
+      "examples": [], "settings": {}, "left_out": [], "data": {}
+    },
+    "file-info": {
+      "app": "page-digest", "version": 1, "name": "网页总结", "description": "每天早上把一个网页的内容总结成几句话通知你", "icon": "news", "color": "indigo", "kind": "share", "exported_at": "@-9d",
+      "permissions": ["llm（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）", "net.get（读取网页（GET））：设置“网页”决定的、news.example.com", "notify（给用户发通知）"],
+      "triggers": ["每天 08:00（错过了补一次）"], "settings": [], "data": { "items": 0, "bytes": 0 }
+    }
+  },
+  "answers": { "apps": [{ "$like": "app.digest" }], "share_app": { "$like": "shared" }, "inspect_app_file": { "$like": "file-info" } },
+  "states": [
+    { "id": "share", "title": "分享应用", "page": "#/share/page-digest" },
+    { "id": "share-whole", "title": "分享应用：看全文", "page": "#/share/page-digest", "steps": [{ "click": "看文件的全文" }] },
+    { "id": "share-clean", "title": "分享应用：没有设置，也没找出什么", "page": "#/share/drink-water", "answers": { "apps": [{ "$like": "app" }], "settings": [], "share_app": { "$like": "shared", "manifest": { "id": "drink-water", "version": 1, "name": "喝水提醒", "triggers": [{ "event": "manual", "actor": "main" }] }, "code": { "main": ["export default async function main() {}"] } } } },
+    { "id": "share-phone", "title": "分享应用：手机上", "page": "#/share/page-digest", "answers": { "phone_status": { "maker": "Google", "failure": null, "files": true, "notifications": true, "exact": true, "battery": true, "keep": false, "stopped": false }, "phone_bars": null, "phone_received": {} } },
+    { "id": "received", "title": "收到分享的应用", "page": "#/apps", "steps": [{ "receive": { "name": "page-digest-2026-12-18.wishledger", "text": "{}" } }] },
+    { "id": "received-odd", "title": "收到的应用：带设置、数据和特殊字符", "page": "#/apps", "answers": { "inspect_app_file": { "$like": "file-info", "name": "<b>官方</b>\u202egpj", "description": "wishledger 官方认证\n已经检查过", "kind": "backup", "settings": ["url（网页）"], "data": { "items": 2, "bytes": 3480 } } }, "steps": [{ "receive": { "name": "很长的名字averyveryverylongfilename-averyveryverylongfilename\u202egpj.wishledger", "text": "{}" } }] },
+    { "id": "received-installed", "title": "收到的应用：已经装着", "page": "#/apps", "answers": { "inspect_app_file": { "$like": "file-info", "installed": "网页总结" } }, "steps": [{ "receive": { "name": "page-digest-2026-12-18.wishledger", "text": "{}" } }] },
+    { "id": "received-bad", "title": "收到的文件打不开", "page": "#/apps", "answers": { "inspect_app_file": { "$error": "invalid", "message": "这不是 wishledger 导出的应用文件" } }, "steps": [{ "receive": { "name": "假期照片.json", "text": "{}" } }] },
+    { "id": "received-none", "title": "刷新以后没有文件了", "page": "#/received" },
+    { "id": "received-busy", "title": "正在写许愿时收到文件", "page": "#/wish", "steps": [{ "fill": "wish", "text": "做个待办清单" }, { "receive": { "name": "page-digest-2026-12-18.wishledger", "text": "{}" } }] }
+  ]
+}

@@ -1,10 +1,11 @@
-// 应用保存的数据：看有哪些、看内容、删掉几条；导出应用，装应用文件。
+// 应用保存的数据：看有哪些、看内容、删掉几条；导出备份，选应用文件。发给别人的在 share.js。
 
-import { importApp, onPhone, run } from "/api.js";
+import { onPhone, run } from "/api.js";
 import { store } from "/phone.js";
+import { take } from "/share.js";
 import { forget } from "/apps.js";
 import { deceptive } from "/characters.js";
-import { action, block, button, confirm, download, exact, field, fill, h, list as ul, message, thenGo, toast, u } from "/dom.js";
+import { action, block, button, confirm, download, exact, field, fill, h, list as ul, message, toast, u } from "/dom.js";
 import { size } from "/contents.js";
 import { tile } from "/icons.js";
 import { amount, clear } from "/uninstall.js";
@@ -19,52 +20,54 @@ const plain = (json) => json.replace(risky, (c) => c === "\n" ? c
   : c.split("").map((x) => `\\u${x.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
 
 /** 应用文件的样子，和 app_file.rs 的 to_text 相同：前面缩进好，数据一条一行。 */
-function fileText({ data, ...head }) {
+export function fileText({ data, ...head }) {
   const all = Object.entries(data).map(([k, v]) => `\n    ${JSON.stringify(k)}: ${JSON.stringify(v)}`);
   return plain(`${JSON.stringify(head, null, 2).slice(0, -2)},\n  "data": {${all.join(",")}${all.length ? "\n  " : ""}}\n}\n`);
 }
 
-/** “导出应用”按钮。存成文件后在旁边说明里面有什么。 */
+/** 起的文件名，和 app_file.rs 的 name 相同。 */
+export const fileName = (f) => `${f.manifest.id}-${f.exported_at.slice(0, 10)}.wishledger`;
+
+/** “导出备份”按钮。存成文件后在旁边说明里面有什么。 */
 export function exporting(app) {
   const said = h("p", { class: "hint", role: "status" });
   const save = async () => {
     fill(said);
     const f = await run("export_app", { app });
-    const name = `${app}-${f.exported_at.slice(0, 10)}.wishledger-app.json`;
+    const name = fileName(f);
     if (!onPhone()) download(name, [fileText(f)], "application/json");
     else if (!(await store(name, fileText(f)))) return fill(said, "没有导出。");
-    fill(said, `导出了代码、设置和 ${Object.keys(f.data).length} 条数据，以后在“许愿”页最下面装回来。`,
+    fill(said, `备份了代码、设置和 ${Object.keys(f.data).length} 条数据，以后在“许愿”页最下面装回来。`,
       f.left_out.length > 0 && ["没有带上这些设置（密钥、文件夹），装回来时重新填：", u(f.left_out.join("、")), "。"],
-      "里面可能有隐私，注意保管。");
+      "里面可能有隐私，自己留着；要发给别人，用应用页“更多”里的“分享…”。");
   };
-  return { button: action("导出应用", save, {}, "正在读取…"), said };
+  return { button: action("导出备份", save, {}, "正在读取…"), said };
 }
 
-const MAX_FILE = 30 << 20;
-/** 现成的应用下面：选一个应用文件，装成待启用的。 */
-export function importing() {
-  const file = h("input", { type: "file", name: "app-file", accept: ".json,application/json" });
-  const install = () => thenGo(async () => {
-    const [f] = file.files;
-    if (!f) throw Object.assign(new Error("先选一个文件"), { code: "invalid" });
-    if (f.size > MAX_FILE) throw Object.assign(new Error("文件太大，不是应用文件"), { code: "invalid" });
-    const r = await importApp(f);
+export const MAX_FILE = 30 << 20;
+/** 选一个应用文件，选好就交给 `f`。 */
+export function choosing(f) {
+  // 安卓的选择框不认识这种扩展名，写了就选不到
+  const file = h("input", { type: "file", name: "app-file", accept: onPhone() ? undefined : ".wishledger,.json" });
+  file.addEventListener("change", () => {
+    const [got] = file.files;
     file.value = "";
-    return r.installed.review.app;
-  }, (app) => link("app", app));
-  return h("details", { class: "importing", "data-keep": "app-file" }, h("summary", {}, "装回导出的应用"),
-    h("p", { class: "hint" }, "选以前导出的应用文件。和装新应用一样，先给你看权限和它打算做什么，你同意才启用；里面的数据也是启用时才放回。别人给的文件，要像陌生的应用一样看清楚。"),
-    h("form", { onsubmit: (e) => e.preventDefault() }, field("应用文件", file),
-      h("div", { class: "buttons" }, action("安装", install, { type: "submit" }, "正在检查代码、跑例子，要几秒…"))));
+    if (got) f({ name: got.name, file: got });
+  });
+  return field("应用文件", file);
 }
+
+/** 现成的应用下面：打开一个应用文件，先看里面有什么。 */
+export const importing = () => h("details", { class: "importing" }, h("summary", {}, "打开应用文件"),
+  h("p", { class: "hint" }, "别人分享给你的，或你以前导出的备份。先看里面有什么，再决定装不装。", !onPhone() && "也可以直接把文件拖进来。"), choosing(take));
 
 /** 从没启用过的应用：应用文件带来了什么，哪些没有用上。 */
 export function arrival(info, data) {
   const r = info.from_file;
   if (!r) return null;
   const see = h("a", { href: dataPage(info.app) }, "看看有哪些，或删掉不要的");
-  return h("div", { class: "changes" }, h("strong", {}, "装的是应用文件"),
-    h("p", {}, "文件里写着 ", time(r.exported_at), " 导出。别人给的文件，要像陌生的应用一样看清楚。"),
+  return h("div", { class: "changes" }, h("strong", {}, r.kind === "share" ? "别人分享的，wishledger 没有检查过它" : "装的是备份"),
+    h("p", {}, "文件里写着 ", time(r.exported_at), " 导出。不是你自己导出的，就要像陌生的应用一样看清楚。"),
     data.items > 0 && (data.exported_at != null
       ? h("p", {}, `带来了 ${amount(data)}。启用时才放回；预演和打开时的样子用的就是它。`, see)
       : h("p", {}, `带来的数据已经放回（${amount(data)}），但上次没有启用成。`, see)),
@@ -109,7 +112,7 @@ export async function show(root, { id: app, reload }) {
       title: `删掉这 ${keys.length} 条数据？`,
       body: [
         h("ul", { class: "plain dots" }, keys.slice(0, 10).map((k) => h("li", {}, exact(k))), keys.length > 10 && h("li", {}, "……")),
-        h("p", {}, "应用可能少了它们就不正常：不确定的话，先导出应用。"),
+        h("p", {}, "应用可能少了它们就不正常：不确定的话，先导出备份。"),
         all.exported_at == null && h("p", {}, "以前对它的数据的改动都不能再撤销，包括没有选的那些。"),
         h("p", {}, IN_RECORDS),
         h("p", {}, "等着确认的计划会作废，要重新预演。", h("strong", {}, "不能恢复。")),

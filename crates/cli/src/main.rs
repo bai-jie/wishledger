@@ -84,11 +84,11 @@ enum Sub {
         #[arg(long)]
         no_open: bool,
     },
-    /// 检查一个应用目录（清单、语法、例子），不安装
+    /// 检查一个应用目录（清单、语法、例子），不安装；给的是应用文件时，只列出里面有什么
     Check { dir: PathBuf },
     /// 安装或升级一个应用目录；在终端里会接着引导完成确认
     Install {
-        /// 应用目录，或用 export-app 导出的应用文件
+        /// 应用目录，或应用文件：export-app 的备份、别人用 share 分享的
         dir: PathBuf,
     },
     /// 接着做待启用版本的下一步：确认权限、预演、确认计划；只有界面的应用一步启用
@@ -147,8 +147,10 @@ enum Sub {
         #[command(subcommand)]
         action: data::DataAction,
     },
-    /// 把应用的代码、设置和它保存的数据导出成一个文件，以后用 install 装回来
+    /// 把应用的代码、设置和它保存的数据备份成一个文件，以后用 install 装回来
     ExportApp(data::ExportArgs),
+    /// 把应用做成一个可以发给别人的文件：不带保存的数据和设置
+    Share(data::ShareArgs),
     /// 手动触发一次
     Trigger { app: String },
     /// 看应用的界面里有什么（JSON）。要操作就用网页界面
@@ -806,11 +808,15 @@ fn run(args: Args) -> Result<(), String> {
             allow: approve,
         },
         Sub::Dismiss { request } => Command::Dismiss { request },
+        Sub::Check { dir } if dir.is_file() => Command::InspectAppFile {
+            file: data::read_file(&dir)?,
+        },
         Sub::Check { dir } => Command::Check {
             package: read_package(&dir)?,
         },
         Sub::Install { dir } if dir.is_file() => {
-            let r = c.run(data::read_file(&dir)?)?;
+            let file = data::read_file(&dir)?;
+            let r = c.run(Command::ImportApp { file })?;
             if guided && let Response::Imported(i) = &r {
                 println!("{}", show::response(&r));
                 return guide(&c, &i.installed.review.app);
@@ -968,6 +974,7 @@ fn run(args: Args) -> Result<(), String> {
             None => return Ok(()),
         },
         Sub::ExportApp(a) => return data::export(&c, a, args.json),
+        Sub::Share(a) => return data::share(&c, a, args.json),
         Sub::Trigger { app } => Command::Trigger { app },
         Sub::View { app, preview } => Command::AppView { app, preview },
         Sub::Undo { run, request } => match (run, request) {

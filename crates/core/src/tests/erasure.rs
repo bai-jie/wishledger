@@ -1942,7 +1942,7 @@ fn nothing_is_left_after_uninstalling_with_the_contents() {
         let mut m = json!({"id": "ff", "version": 1, "name": "ff", "ui": {"actor": "main"}});
         m["permissions"] = json!({"state": true});
         m["settings"] = json!({"s": {"title": "设置"}});
-        let file = json!({"wishledger_app": 2, "exported_at": "2026-01-01T00:00:00Z",
+        let file = json!({"wishledger_app": 3, "kind": "backup", "exported_at": "2026-01-01T00:00:00Z",
             "about": [mark("file-about")], "manifest": m, "code": {"main": [view]},
             "settings": {"s": mark("file-setting"), mark("file-unknown"): "x"},
             "data": {mark("file-key"): big("file-data"), mark("file-removed"): mark("file-value")}});

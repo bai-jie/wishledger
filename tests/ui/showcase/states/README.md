@@ -10,7 +10,7 @@
   - 只回答某个参数：`"run 101"`、`"settings page-digest"`。
   - 出错：`{ "$error": "internal", "message": "…" }`；一直不回答：`"$pending"`。
   - 没有内容的命令写 `null`。新的命令要在 `crates/core/src/web/showcase.rs` 的 `result_of` 里写明回复是哪一种。
-- `steps`：页面打开后依次做的，每步可以有几样：`click`（按钮、链接上的字，`in` 限定在哪个元素里）、`fill` 和 `text`（按 `name` 找输入框；应用界面里的字段前面有 `field-`）、`answers`（从这一步起换掉的回复）。
+- `steps`：页面打开后依次做的，每步可以有几样：`click`（按钮、链接上的字，`in` 限定在哪个元素里）、`fill` 和 `text`（按 `name` 找输入框；应用界面里的字段前面有 `field-`）、`answers`（从这一步起换掉的回复）、`receive`（外面交来一个文件：`{ "name": …, "text": … }` 或 `{ "name": …, "error": … }`）。
 - `{ "$like": "模板名", … }`：照模板，再换掉写出来的字段。模板写在任何一个文件的 `templates` 里，名字不能重复。
 - `"@-5m"`、`"@2h"`：比展示页的“现在”早 5 分钟、晚 2 小时；单位有 s、m、h、d。
 

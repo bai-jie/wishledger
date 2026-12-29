@@ -1356,6 +1356,7 @@ pub fn response(r: &Response) -> String {
         Response::AppDataList(l) => data::list(l),
         Response::AppDataValue(v) => data::value(v),
         Response::AppFile(f) => json_text(&f.to_text()),
+        Response::AppFileInfo(i) => data::info(i),
         Response::Imported(r) => clean(&format!(
             "{}\n{}",
             response(&Response::Installed(r.installed.clone())),
