@@ -271,7 +271,8 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .ui-legend i { width: 14px; border-top: 2.5px solid var(--hue); }
 .ui-legend .s1 i { border-top-style: dashed; border-color: var(--muted); }
 .ui-plot { min-height: 168px; overflow: hidden; }
-.ui-plot svg { display: block; overflow: visible; }
+/* 换了宽度、还没按新的画好时，先跟着缩小，不被切掉（WebKit 忙时会晚） */
+.ui-plot svg { display: block; overflow: visible; max-width: 100%; }
 .ui-plot text { fill: var(--muted); font-size: 11.5px; }
 .ui-plot .grid { stroke: var(--hair); }
 .ui-plot .stroke { fill: none; stroke: var(--hue); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
