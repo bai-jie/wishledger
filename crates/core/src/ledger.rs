@@ -450,6 +450,22 @@ pub(crate) fn app_id(table: &str) -> String {
     field(table, "$.app_id")
 }
 
+/// 用户同意了什么的命令，见 auto_allowed.rs。照这样写才用得上 `records_agreed` 索引。
+pub(crate) fn agreed_commands(table: &str) -> String {
+    let command = field(table, "$.command");
+    format!(
+        "type = 'command' AND {command} IN ('add_rule', 'set_permission', 'confirm_permissions')"
+    )
+}
+
+/// 换成了哪个版本、哪些设置：执行计划，和一步启用。照这样写才用得上 `records_activated` 索引。
+pub(crate) fn activations(table: &str) -> String {
+    format!(
+        "type = 'run_start' AND {} IN ('plan', 'enable')",
+        field(table, "$.kind")
+    )
+}
+
 /// SQL 里判断 `body` 中有没有这一项（null 也算有）。
 pub fn has_field(table: &str, path: &str) -> String {
     format!(
@@ -708,6 +724,17 @@ impl Store {
             "CREATE INDEX IF NOT EXISTS records_app ON records({}, id) WHERE {LISTED}",
             app_id("records").replace("records.", "")
         ))?;
+        for (name, on, which) in [
+            ("agreed", "id".into(), agreed_commands("records")),
+            ("activated", app_id("records"), activations("records")),
+        ] {
+            conn.execute_batch(
+                &format!(
+                    "CREATE INDEX IF NOT EXISTS records_{name} ON records({on}) WHERE {which}"
+                )
+                .replace("records.", ""),
+            )?;
+        }
         conn.execute_batch("COMMIT")?;
         conn.pragma_update(None, "user_version", FORMAT_VERSION)?;
         conn.execute("DELETE FROM flags", [])?;

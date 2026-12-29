@@ -165,6 +165,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/explain.js" => js(file!("explain.js")),
         "/timeline.js" => js(file!("timeline.js")),
         "/approvals.js" => js(file!("approvals.js")),
+        "/auto.js" => js(file!("auto.js")),
         "/rules.js" => js(file!("rules.js")),
         "/contents.js" => js(file!("contents.js")),
         "/trial.js" => js(file!("trial.js")),
@@ -262,6 +263,9 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Rules {}
         | AddRule { .. }
         | RemoveRule { .. }
+        | AutoAllowed {}
+        | AskInstead { .. }
+        | EndWholeRun { .. }
         | Secrets {}
         | SetSecret { .. }
         | RemoveSecret { .. }

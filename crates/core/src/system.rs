@@ -484,6 +484,15 @@ impl System {
                     },
                 }
             }
+            Command::AutoAllowed {} => Response::AutoAllowed(c.auto_allowed()?),
+            Command::AskInstead { id } => {
+                c.ask_instead(id)?;
+                Response::Done
+            }
+            Command::EndWholeRun { request } => {
+                c.end_whole_run(request)?;
+                Response::Done
+            }
             Command::RemoveRule { id } => {
                 let rules = list_rules(&c.store)?;
                 let rule = rules.into_iter().find(|r| r.id == id);

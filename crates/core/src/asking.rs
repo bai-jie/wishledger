@@ -7,7 +7,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
-        Condvar, Mutex,
+        Arc, Condvar, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -30,7 +30,7 @@ use crate::{
     contract_value::AskedField,
     core::Core,
     failure::CLOSED,
-    ledger::{NewRecord, RecordType},
+    ledger::{DbResult, NewRecord, RecordType},
     llm::{self, LlmConfig, LlmUse},
     manifest::{ItemNow, PermissionItem},
     models::Chosen,
@@ -134,15 +134,27 @@ struct State {
 pub struct AskedInRun {
     /// 有一次没有等到答复：多半不在，后面的不再各等几分钟
     missed: AtomicBool,
-    allowed: Mutex<Vec<Allowed>>,
+    allowed: AllowedList,
     /// 引起最外层运行的事件，重新运行要用；预演、执行计划没有
     event: Option<i64>,
     /// 重新运行时，用户已经批准的那个请求（校验和，见 unanswered.rs），只用一次
     granted: Mutex<Option<String>>,
 }
 
+type AllowedList = Arc<Mutex<Vec<Allowed>>>;
+
 /// 用户说过这次运行里都允许的一条。
 struct Allowed {
+    /// 当时批准的那个请求
+    request: i64,
+    run: i64,
+    since: i64,
+    /// 是哪一条，给用户看
+    what: String,
+    /// 之后没有问就允许了几次、最近是什么时候
+    used: (u32, Option<i64>),
+    /// 当时的请求，用来看现在的规则下还算不算数
+    q: DecideRequest,
     app: String,
     askers: Vec<AskedBy>,
     capability: String,
@@ -168,8 +180,24 @@ impl AskedInRun {
         g.take_if(|g| *g == fingerprint(q, need)).is_some()
     }
 
-    fn allow(&self, q: &DecideRequest, touched: &[&ItemNow], rules: &BTreeSet<i64>) {
+    fn allow(
+        &self,
+        p: (&PendingApproval, i64),
+        q: &DecideRequest,
+        touched: &[&ItemNow],
+        rules: &BTreeSet<i64>,
+    ) {
+        let (p, now) = p;
         self.allowed.lock().unwrap().push(Allowed {
+            request: p.id,
+            run: p.run_id,
+            since: now,
+            what: p.whole_run.clone().unwrap_or_default(),
+            used: (0, None),
+            q: DecideRequest {
+                raw_files: Default::default(),
+                ..q.clone()
+            },
             app: q.app_id.clone(),
             askers: q.askers.clone(),
             capability: q.capability.clone(),
@@ -179,15 +207,25 @@ impl AskedInRun {
         });
     }
 
-    fn allows(&self, q: &DecideRequest, touched: &[&ItemNow], rules: &BTreeSet<i64>) -> bool {
-        self.allowed.lock().unwrap().iter().any(|a| {
+    fn allows(
+        &self,
+        q: &DecideRequest,
+        touched: &[&ItemNow],
+        rules: &BTreeSet<i64>,
+        now: i64,
+    ) -> bool {
+        let mut all = self.allowed.lock().unwrap();
+        let found = all.iter_mut().find(|a| {
             a.app == q.app_id
                 && a.askers == q.askers
                 && a.capability == q.capability
                 && (a.pictures || !sends_pictures(q))
                 && touched.iter().all(|i| a.items.contains(&i.of))
                 && rules.is_subset(&a.rules)
-        })
+        });
+        let Some(a) = found else { return false };
+        a.used = (a.used.0 + 1, Some(now));
+        true
     }
 }
 
@@ -197,6 +235,20 @@ pub struct Approvals {
     /// 正在问用户的请求；批准时再查一遍规则
     questions: Mutex<BTreeMap<i64, DecideRequest>>,
     changed: Condvar,
+    /// 还在进行的运行里，用户说过这次运行里都允许的；运行结束就没有了
+    whole_runs: Mutex<Vec<Weak<Mutex<Vec<Allowed>>>>>,
+}
+
+/// 一次还在进行的“这次运行里都允许”。
+pub(crate) struct WholeRun {
+    pub request: i64,
+    pub run: i64,
+    pub app: String,
+    pub what: String,
+    pub since: i64,
+    pub used: (u32, Option<i64>),
+    /// 同样的请求现在查规则的结果；要问的已经包括在用户答应过的里面时是允许
+    pub now: Verdict,
 }
 
 fn sends_pictures(q: &DecideRequest) -> bool {
@@ -473,7 +525,7 @@ impl Core {
         }
         if let Some(r) = a.in_run {
             // 看不全的不能算在“都允许”里
-            if !truncated && r.allows(q, &touched, &need.rules) {
+            if !truncated && r.allows(q, &touched, &need.rules, now) {
                 return Ok(Asked {
                     capability: ASK_USER.into(),
                     answer: Answer::Allow,
@@ -506,7 +558,7 @@ impl Core {
             clip(&p.summary, 200)
         );
         let mut s = self.approvals.state.lock().unwrap();
-        s.pending.insert(a.request_id, (p, None));
+        s.pending.insert(a.request_id, (p.clone(), None));
         drop(s);
         // 桌面版自己看待批准列表，通知里不带内容
         self.notify_here(&q.app_id, &title, &body);
@@ -515,7 +567,13 @@ impl Core {
         match end {
             End::Answered(answer, whole_run) => {
                 if whole_run && let Some(r) = a.in_run {
-                    r.allow(q, &touched, &need.rules);
+                    r.allow((&p, self.now()), q, &touched, &need.rules);
+                    let mut all = self.approvals.whole_runs.lock().unwrap();
+                    all.retain(|w| w.strong_count() > 0);
+                    let mine = Arc::downgrade(&r.allowed);
+                    if !all.iter().any(|w| w.ptr_eq(&mine)) {
+                        all.push(mine);
+                    }
                 }
                 self.settled(a.request_id, true)
                     .map_err(RequestError::failed)?;
@@ -584,6 +642,54 @@ impl Core {
             .filter(|(_, answer)| answer.is_none())
             .map(|(p, _)| p.clone())
             .collect()
+    }
+
+    pub(crate) fn whole_runs(&self) -> DbResult<Vec<WholeRun>> {
+        let all = self.approvals.whole_runs.lock().unwrap().clone();
+        let mut out = vec![];
+        for list in all.iter().filter_map(Weak::upgrade) {
+            for a in list.lock().unwrap().iter() {
+                let now = match self.approver().check(&a.q)? {
+                    Verdict::Ask(need) if need.rules.is_subset(&a.rules) => {
+                        Verdict::Final(Decision {
+                            allowed: true,
+                            basis: need.basis,
+                            asked: vec![],
+                        })
+                    }
+                    v => v,
+                };
+                out.push(WholeRun {
+                    request: a.request,
+                    run: a.run,
+                    app: a.app.clone(),
+                    what: a.what.clone(),
+                    since: a.since,
+                    used: a.used,
+                    now,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// 收回一次“这次运行里都允许”：那次运行接下来又会问。
+    pub(crate) fn end_whole_run(&self, request: i64) -> CommandResult<()> {
+        let all = self.approvals.whole_runs.lock().unwrap().clone();
+        let mut found = false;
+        for list in all.iter().filter_map(Weak::upgrade) {
+            list.lock().unwrap().retain(|a| {
+                found |= a.request == request;
+                a.request != request
+            });
+        }
+        match found {
+            true => Ok(()),
+            false => Err(CommandError::new(
+                CommandErrorCode::NotFound,
+                "那次运行已经结束，或已经收回了",
+            )),
+        }
     }
 
     /// 正在等的请求的编号。

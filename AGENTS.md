@@ -49,6 +49,7 @@
 
 - 权限开关：`switches.rs`。
 - 审批：`approver.rs`（查规则）、`asking.rs`（询问和待批准）、`unanswered.rs`（没等到答复的，重新运行）、`llm.rs`（含外部命令）。
+- 自动同意：`auto_allowed.rs`，网页在 `auto.js`。新加一种不问用户就会做的办法，要在这里列出来，并在 `tests/auto_allowed.rs` 里加上。
 - 看约定：`contract.rs`，由 `capability.rs` 的定义拼出来。两样的网页都在 `permissions.js`。
 - 能力的约定：`contract_file.rs`（格式、校验和、`crates/core/catalog/` 里附带的），`contract.rs`（看约定、比不同），`contract_value.rs`（不记账的字段、待批准里逐项显示），由谁来做在 `providers.rs`（只能经 `Core::provider` 找，不自动换），和附带的应用一起启用在 `together.rs`（附带哪些在 `bundled.rs`；全在一个事务里）。
 - 密钥库：`secrets.rs`，值只能经 `Core::credential` 取，不能进回复、错误信息、账本；系统的钥匙串在 `keyring/`，测试只用假的（`keyring.rs` 里的 `Fake`），绝不碰真的；网页里存密钥都经过 `secret.js` 的 `storing`。

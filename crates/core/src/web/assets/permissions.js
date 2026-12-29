@@ -178,7 +178,8 @@ export function abilities(r, info, redraw, when = true) {
     r.needs?.length > 0 && h("h3", {}, "允许它做的"),
     entries(r, changed),
     h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && ["可以单独收紧，马上生效",
-      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"], r.items.some((e) => e.contracts?.length > 0) && "点一条的名称看它的约定。"),
+      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"], r.items.some((e) => e.contracts?.length > 0) && "点一条的名称看它的约定。",
+      info.status === "enabled" && h("a", { href: `#/auto/${encodeURIComponent(info.app)}` }, "哪些不问你就会做、用过几次")),
     both && h("details", {
       open: opened.has(info.app),
       ontoggle: async (event) => {

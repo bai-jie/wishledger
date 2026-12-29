@@ -776,6 +776,23 @@ async function tightening() {
   await go("#/app/tidy-downloads");
   await page.waitForSelector(moving);
   assert.equal(await picked(), "allow");
+
+  step("自动同意：看哪些不问就会做，收回一条");
+  await go("#/me");
+  await click("自动同意", "#main", false);
+  await see("不会先问你");
+  await click("整理下载文件夹", "#main", false);
+  await see("移动文件");
+  await shot("自动同意-应用", { only: ["", "-手机"] });
+  await page.click(`button[aria-label="改回每次问我：fs.move:@folder"]`);
+  await unseen("移动文件");
+  await see("另有 1 条你收紧了");
+  await go("#/app/tidy-downloads");
+  await page.waitForSelector(moving);
+  assert.equal(await picked(), "ask");
+  await page.select(moving, "allow");
+  await click("放回“允许”", "dialog");
+  await until("放回了", async () => await picked() === "allow");
 }
 
 /** 规则和待批准。最后留下一个没答复的请求，后面断开时还要用。 */

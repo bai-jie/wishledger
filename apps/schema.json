@@ -5097,6 +5097,58 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "auto_allowed"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "现在哪些情况不问用户就会做"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "ask_instead"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "id"
+        ],
+        "description": "把一条“先问模型”的规则改成先问用户。编号会变"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "end_whole_run"
+          },
+          "request": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "request"
+        ],
+        "description": "收回一次“这次运行里都允许”。`request`：当时批准的那个请求"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "secrets"
           }
         },
@@ -27917,6 +27969,1823 @@
               "partial",
               "elsewhere",
               "mac"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "auto_allowed"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "agent": {
+                "description": "agent：能直接执行的命令，和在工作目录里读写文件",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "what": {
+                      "oneOf": [
+                        {
+                          "description": "用户的规则。“允许”的收回就是删掉，“先问模型”的改成先问用户（`AskInstead`）：删掉反而更松",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "rule"
+                            },
+                            "rule": {
+                              "description": "规则。没写的条件表示不限。",
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "integer",
+                                  "format": "int64"
+                                },
+                                "outcome": {
+                                  "description": "规则的结果。",
+                                  "oneOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "allow",
+                                        "deny"
+                                      ]
+                                    },
+                                    {
+                                      "description": "先请求指定的能力判断：approval.ask_user 或 approval.ask_llm",
+                                      "type": "object",
+                                      "properties": {
+                                        "ask": {
+                                          "type": "object",
+                                          "properties": {
+                                            "capability": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "capability"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "ask"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                },
+                                "app": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "capability": {
+                                  "description": "能力，可以写 \"fs.*\"；不写表示全部",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "folders": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "domains": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "commands": {
+                                  "description": "只对 cmd.run：命令和其中之一完全相同；允许规则还要求正好在 `folders` 里的目录执行，\n不含子目录",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "note": {
+                                  "description": "说明。询问模型时会作为用户的判断标准交给它",
+                                  "type": "string"
+                                },
+                                "switch": {
+                                  "description": "是权限开关：收紧 `app` 的哪一条权限。管到哪里每次按清单和设置现算，不写在规则里。\n只能在权限那里改，不能当规则添加、删除",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "permission": {
+                                      "type": "string"
+                                    },
+                                    "item": {
+                                      "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                      "anyOf": [
+                                        {
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "description": "引用一个设置的值",
+                                              "type": "object",
+                                              "properties": {
+                                                "setting": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "setting"
+                                              ]
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "permission"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "outcome"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "rule"
+                          ]
+                        },
+                        {
+                          "description": "agent 在工作目录里读写文件；`dirs` 是正在进行的会话的",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "files"
+                            },
+                            "dirs": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "dirs"
+                          ]
+                        },
+                        {
+                          "description": "一次 agent 会话，启动时说了执行命令不用问",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "commands"
+                            },
+                            "run": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "dir": {
+                              "type": "string"
+                            },
+                            "task": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "run",
+                            "dir",
+                            "task"
+                          ]
+                        },
+                        {
+                          "description": "这次运行里都允许，用 `EndWholeRun` 收回",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "whole_run"
+                            },
+                            "request": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "run": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "app": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "about": {
+                              "description": "是哪一条",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "request",
+                            "run",
+                            "app",
+                            "name",
+                            "about"
+                          ]
+                        },
+                        {
+                          "description": "应用的一条权限，用 `SetPermission` 收紧",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "permission"
+                            },
+                            "of": {
+                              "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                              "type": "object",
+                              "properties": {
+                                "permission": {
+                                  "type": "string"
+                                },
+                                "item": {
+                                  "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                  "anyOf": [
+                                    {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "description": "引用一个设置的值",
+                                          "type": "object",
+                                          "properties": {
+                                            "setting": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "setting"
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "permission"
+                              ]
+                            },
+                            "key": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "choices": {
+                              "type": "array",
+                              "items": {
+                                "description": "一条权限选了什么（权限开关）。",
+                                "oneOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "allow",
+                                      "deny"
+                                    ]
+                                  },
+                                  {
+                                    "description": "每次问我",
+                                    "type": "string",
+                                    "const": "ask"
+                                  }
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "of",
+                            "key",
+                            "title",
+                            "choices"
+                          ]
+                        }
+                      ]
+                    },
+                    "really": {
+                      "description": "现在来一个这样的请求，会怎样。",
+                      "oneOf": [
+                        {
+                          "description": "直接做",
+                          "type": "string",
+                          "const": "auto"
+                        },
+                        {
+                          "description": "由模型决定，它拿不准才问用户",
+                          "type": "string",
+                          "const": "model"
+                        },
+                        {
+                          "description": "其实还会问用户：别的规则更严",
+                          "type": "string",
+                          "const": "ask"
+                        },
+                        {
+                          "description": "其实不会做",
+                          "type": "string",
+                          "const": "deny"
+                        }
+                      ]
+                    },
+                    "why": {
+                      "description": "不会直接做时，为什么",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "partly": {
+                      "description": "其中一部分管得更严",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "since": {
+                      "description": "什么时候同意的（毫秒时间戳）；账本里查不到就没有",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    },
+                    "how": {
+                      "oneOf": [
+                        {
+                          "description": "启用应用时，看过权限同意的",
+                          "type": "string",
+                          "const": "enabling"
+                        },
+                        {
+                          "description": "在权限里改回“允许”的",
+                          "type": "string",
+                          "const": "permission"
+                        },
+                        {
+                          "description": "自己加的规则",
+                          "type": "string",
+                          "const": "rule"
+                        },
+                        {
+                          "description": "批准一个请求时选的",
+                          "type": "string",
+                          "const": "approving"
+                        },
+                        {
+                          "description": "启动 agent 时选的",
+                          "type": "string",
+                          "const": "starting"
+                        }
+                      ]
+                    },
+                    "used": {
+                      "description": "没有问用户就做了的。",
+                      "type": "object",
+                      "properties": {
+                        "last": {
+                          "description": "最近一次（毫秒时间戳）",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int64"
+                        },
+                        "day": {
+                          "description": "24 小时内几次",
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "partial": {
+                          "description": "记录太多，没有往回看完：实际可能更多、更早用过",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "day"
+                      ]
+                    },
+                    "fixed": {
+                      "description": "不能单独收回的原因；没有就可以",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "what",
+                    "really",
+                    "how",
+                    "used"
+                  ]
+                }
+              },
+              "model": {
+                "description": "用户交给模型决定的",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "what": {
+                      "oneOf": [
+                        {
+                          "description": "用户的规则。“允许”的收回就是删掉，“先问模型”的改成先问用户（`AskInstead`）：删掉反而更松",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "rule"
+                            },
+                            "rule": {
+                              "description": "规则。没写的条件表示不限。",
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "integer",
+                                  "format": "int64"
+                                },
+                                "outcome": {
+                                  "description": "规则的结果。",
+                                  "oneOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "allow",
+                                        "deny"
+                                      ]
+                                    },
+                                    {
+                                      "description": "先请求指定的能力判断：approval.ask_user 或 approval.ask_llm",
+                                      "type": "object",
+                                      "properties": {
+                                        "ask": {
+                                          "type": "object",
+                                          "properties": {
+                                            "capability": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "capability"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "ask"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                },
+                                "app": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "capability": {
+                                  "description": "能力，可以写 \"fs.*\"；不写表示全部",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "folders": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "domains": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "commands": {
+                                  "description": "只对 cmd.run：命令和其中之一完全相同；允许规则还要求正好在 `folders` 里的目录执行，\n不含子目录",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "note": {
+                                  "description": "说明。询问模型时会作为用户的判断标准交给它",
+                                  "type": "string"
+                                },
+                                "switch": {
+                                  "description": "是权限开关：收紧 `app` 的哪一条权限。管到哪里每次按清单和设置现算，不写在规则里。\n只能在权限那里改，不能当规则添加、删除",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "permission": {
+                                      "type": "string"
+                                    },
+                                    "item": {
+                                      "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                      "anyOf": [
+                                        {
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "description": "引用一个设置的值",
+                                              "type": "object",
+                                              "properties": {
+                                                "setting": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "setting"
+                                              ]
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "permission"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "outcome"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "rule"
+                          ]
+                        },
+                        {
+                          "description": "agent 在工作目录里读写文件；`dirs` 是正在进行的会话的",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "files"
+                            },
+                            "dirs": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "dirs"
+                          ]
+                        },
+                        {
+                          "description": "一次 agent 会话，启动时说了执行命令不用问",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "commands"
+                            },
+                            "run": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "dir": {
+                              "type": "string"
+                            },
+                            "task": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "run",
+                            "dir",
+                            "task"
+                          ]
+                        },
+                        {
+                          "description": "这次运行里都允许，用 `EndWholeRun` 收回",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "whole_run"
+                            },
+                            "request": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "run": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "app": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "about": {
+                              "description": "是哪一条",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "request",
+                            "run",
+                            "app",
+                            "name",
+                            "about"
+                          ]
+                        },
+                        {
+                          "description": "应用的一条权限，用 `SetPermission` 收紧",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "permission"
+                            },
+                            "of": {
+                              "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                              "type": "object",
+                              "properties": {
+                                "permission": {
+                                  "type": "string"
+                                },
+                                "item": {
+                                  "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                  "anyOf": [
+                                    {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "description": "引用一个设置的值",
+                                          "type": "object",
+                                          "properties": {
+                                            "setting": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "setting"
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "permission"
+                              ]
+                            },
+                            "key": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "choices": {
+                              "type": "array",
+                              "items": {
+                                "description": "一条权限选了什么（权限开关）。",
+                                "oneOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "allow",
+                                      "deny"
+                                    ]
+                                  },
+                                  {
+                                    "description": "每次问我",
+                                    "type": "string",
+                                    "const": "ask"
+                                  }
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "of",
+                            "key",
+                            "title",
+                            "choices"
+                          ]
+                        }
+                      ]
+                    },
+                    "really": {
+                      "description": "现在来一个这样的请求，会怎样。",
+                      "oneOf": [
+                        {
+                          "description": "直接做",
+                          "type": "string",
+                          "const": "auto"
+                        },
+                        {
+                          "description": "由模型决定，它拿不准才问用户",
+                          "type": "string",
+                          "const": "model"
+                        },
+                        {
+                          "description": "其实还会问用户：别的规则更严",
+                          "type": "string",
+                          "const": "ask"
+                        },
+                        {
+                          "description": "其实不会做",
+                          "type": "string",
+                          "const": "deny"
+                        }
+                      ]
+                    },
+                    "why": {
+                      "description": "不会直接做时，为什么",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "partly": {
+                      "description": "其中一部分管得更严",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "since": {
+                      "description": "什么时候同意的（毫秒时间戳）；账本里查不到就没有",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    },
+                    "how": {
+                      "oneOf": [
+                        {
+                          "description": "启用应用时，看过权限同意的",
+                          "type": "string",
+                          "const": "enabling"
+                        },
+                        {
+                          "description": "在权限里改回“允许”的",
+                          "type": "string",
+                          "const": "permission"
+                        },
+                        {
+                          "description": "自己加的规则",
+                          "type": "string",
+                          "const": "rule"
+                        },
+                        {
+                          "description": "批准一个请求时选的",
+                          "type": "string",
+                          "const": "approving"
+                        },
+                        {
+                          "description": "启动 agent 时选的",
+                          "type": "string",
+                          "const": "starting"
+                        }
+                      ]
+                    },
+                    "used": {
+                      "description": "没有问用户就做了的。",
+                      "type": "object",
+                      "properties": {
+                        "last": {
+                          "description": "最近一次（毫秒时间戳）",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int64"
+                        },
+                        "day": {
+                          "description": "24 小时内几次",
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "partial": {
+                          "description": "记录太多，没有往回看完：实际可能更多、更早用过",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "day"
+                      ]
+                    },
+                    "fixed": {
+                      "description": "不能单独收回的原因；没有就可以",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "what",
+                    "really",
+                    "how",
+                    "used"
+                  ]
+                }
+              },
+              "decider": {
+                "description": "由谁来决定：模型服务的网站，或外部命令",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "running": {
+                "description": "只管一次运行，那次还在进行",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "what": {
+                      "oneOf": [
+                        {
+                          "description": "用户的规则。“允许”的收回就是删掉，“先问模型”的改成先问用户（`AskInstead`）：删掉反而更松",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "rule"
+                            },
+                            "rule": {
+                              "description": "规则。没写的条件表示不限。",
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "integer",
+                                  "format": "int64"
+                                },
+                                "outcome": {
+                                  "description": "规则的结果。",
+                                  "oneOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "allow",
+                                        "deny"
+                                      ]
+                                    },
+                                    {
+                                      "description": "先请求指定的能力判断：approval.ask_user 或 approval.ask_llm",
+                                      "type": "object",
+                                      "properties": {
+                                        "ask": {
+                                          "type": "object",
+                                          "properties": {
+                                            "capability": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "capability"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "ask"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                },
+                                "app": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "capability": {
+                                  "description": "能力，可以写 \"fs.*\"；不写表示全部",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "folders": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "domains": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "commands": {
+                                  "description": "只对 cmd.run：命令和其中之一完全相同；允许规则还要求正好在 `folders` 里的目录执行，\n不含子目录",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "note": {
+                                  "description": "说明。询问模型时会作为用户的判断标准交给它",
+                                  "type": "string"
+                                },
+                                "switch": {
+                                  "description": "是权限开关：收紧 `app` 的哪一条权限。管到哪里每次按清单和设置现算，不写在规则里。\n只能在权限那里改，不能当规则添加、删除",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "permission": {
+                                      "type": "string"
+                                    },
+                                    "item": {
+                                      "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                      "anyOf": [
+                                        {
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "description": "引用一个设置的值",
+                                              "type": "object",
+                                              "properties": {
+                                                "setting": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "setting"
+                                              ]
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "permission"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "outcome"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "rule"
+                          ]
+                        },
+                        {
+                          "description": "agent 在工作目录里读写文件；`dirs` 是正在进行的会话的",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "files"
+                            },
+                            "dirs": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "dirs"
+                          ]
+                        },
+                        {
+                          "description": "一次 agent 会话，启动时说了执行命令不用问",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "commands"
+                            },
+                            "run": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "dir": {
+                              "type": "string"
+                            },
+                            "task": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "run",
+                            "dir",
+                            "task"
+                          ]
+                        },
+                        {
+                          "description": "这次运行里都允许，用 `EndWholeRun` 收回",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "whole_run"
+                            },
+                            "request": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "run": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "app": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "about": {
+                              "description": "是哪一条",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "request",
+                            "run",
+                            "app",
+                            "name",
+                            "about"
+                          ]
+                        },
+                        {
+                          "description": "应用的一条权限，用 `SetPermission` 收紧",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "permission"
+                            },
+                            "of": {
+                              "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                              "type": "object",
+                              "properties": {
+                                "permission": {
+                                  "type": "string"
+                                },
+                                "item": {
+                                  "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                  "anyOf": [
+                                    {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "description": "引用一个设置的值",
+                                          "type": "object",
+                                          "properties": {
+                                            "setting": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "setting"
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "permission"
+                              ]
+                            },
+                            "key": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "choices": {
+                              "type": "array",
+                              "items": {
+                                "description": "一条权限选了什么（权限开关）。",
+                                "oneOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "allow",
+                                      "deny"
+                                    ]
+                                  },
+                                  {
+                                    "description": "每次问我",
+                                    "type": "string",
+                                    "const": "ask"
+                                  }
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "of",
+                            "key",
+                            "title",
+                            "choices"
+                          ]
+                        }
+                      ]
+                    },
+                    "really": {
+                      "description": "现在来一个这样的请求，会怎样。",
+                      "oneOf": [
+                        {
+                          "description": "直接做",
+                          "type": "string",
+                          "const": "auto"
+                        },
+                        {
+                          "description": "由模型决定，它拿不准才问用户",
+                          "type": "string",
+                          "const": "model"
+                        },
+                        {
+                          "description": "其实还会问用户：别的规则更严",
+                          "type": "string",
+                          "const": "ask"
+                        },
+                        {
+                          "description": "其实不会做",
+                          "type": "string",
+                          "const": "deny"
+                        }
+                      ]
+                    },
+                    "why": {
+                      "description": "不会直接做时，为什么",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "partly": {
+                      "description": "其中一部分管得更严",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "since": {
+                      "description": "什么时候同意的（毫秒时间戳）；账本里查不到就没有",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    },
+                    "how": {
+                      "oneOf": [
+                        {
+                          "description": "启用应用时，看过权限同意的",
+                          "type": "string",
+                          "const": "enabling"
+                        },
+                        {
+                          "description": "在权限里改回“允许”的",
+                          "type": "string",
+                          "const": "permission"
+                        },
+                        {
+                          "description": "自己加的规则",
+                          "type": "string",
+                          "const": "rule"
+                        },
+                        {
+                          "description": "批准一个请求时选的",
+                          "type": "string",
+                          "const": "approving"
+                        },
+                        {
+                          "description": "启动 agent 时选的",
+                          "type": "string",
+                          "const": "starting"
+                        }
+                      ]
+                    },
+                    "used": {
+                      "description": "没有问用户就做了的。",
+                      "type": "object",
+                      "properties": {
+                        "last": {
+                          "description": "最近一次（毫秒时间戳）",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int64"
+                        },
+                        "day": {
+                          "description": "24 小时内几次",
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "partial": {
+                          "description": "记录太多，没有往回看完：实际可能更多、更早用过",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "day"
+                      ]
+                    },
+                    "fixed": {
+                      "description": "不能单独收回的原因；没有就可以",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "what",
+                    "really",
+                    "how",
+                    "used"
+                  ]
+                }
+              },
+              "apps": {
+                "type": "array",
+                "items": {
+                  "description": "一个启用着的应用，不问就会做的几条权限。",
+                  "type": "object",
+                  "properties": {
+                    "app": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "what": {
+                            "oneOf": [
+                              {
+                                "description": "用户的规则。“允许”的收回就是删掉，“先问模型”的改成先问用户（`AskInstead`）：删掉反而更松",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "rule"
+                                  },
+                                  "rule": {
+                                    "description": "规则。没写的条件表示不限。",
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                      },
+                                      "outcome": {
+                                        "description": "规则的结果。",
+                                        "oneOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "allow",
+                                              "deny"
+                                            ]
+                                          },
+                                          {
+                                            "description": "先请求指定的能力判断：approval.ask_user 或 approval.ask_llm",
+                                            "type": "object",
+                                            "properties": {
+                                              "ask": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "capability": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "capability"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "ask"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        ]
+                                      },
+                                      "app": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "capability": {
+                                        "description": "能力，可以写 \"fs.*\"；不写表示全部",
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "folders": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "domains": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "commands": {
+                                        "description": "只对 cmd.run：命令和其中之一完全相同；允许规则还要求正好在 `folders` 里的目录执行，\n不含子目录",
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "note": {
+                                        "description": "说明。询问模型时会作为用户的判断标准交给它",
+                                        "type": "string"
+                                      },
+                                      "switch": {
+                                        "description": "是权限开关：收紧 `app` 的哪一条权限。管到哪里每次按清单和设置现算，不写在规则里。\n只能在权限那里改，不能当规则添加、删除",
+                                        "type": [
+                                          "object",
+                                          "null"
+                                        ],
+                                        "properties": {
+                                          "permission": {
+                                            "type": "string"
+                                          },
+                                          "item": {
+                                            "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                            "anyOf": [
+                                              {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "string"
+                                                  },
+                                                  {
+                                                    "description": "引用一个设置的值",
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "setting": {
+                                                        "type": "string"
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "setting"
+                                                    ]
+                                                  }
+                                                ]
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "permission"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "outcome"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "rule"
+                                ]
+                              },
+                              {
+                                "description": "agent 在工作目录里读写文件；`dirs` 是正在进行的会话的",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "files"
+                                  },
+                                  "dirs": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "dirs"
+                                ]
+                              },
+                              {
+                                "description": "一次 agent 会话，启动时说了执行命令不用问",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "commands"
+                                  },
+                                  "run": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                  },
+                                  "dir": {
+                                    "type": "string"
+                                  },
+                                  "task": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "run",
+                                  "dir",
+                                  "task"
+                                ]
+                              },
+                              {
+                                "description": "这次运行里都允许，用 `EndWholeRun` 收回",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "whole_run"
+                                  },
+                                  "request": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                  },
+                                  "run": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                  },
+                                  "app": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "about": {
+                                    "description": "是哪一条",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "request",
+                                  "run",
+                                  "app",
+                                  "name",
+                                  "about"
+                                ]
+                              },
+                              {
+                                "description": "应用的一条权限，用 `SetPermission` 收紧",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "permission"
+                                  },
+                                  "of": {
+                                    "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                                    "type": "object",
+                                    "properties": {
+                                      "permission": {
+                                        "type": "string"
+                                      },
+                                      "item": {
+                                        "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                        "anyOf": [
+                                          {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "description": "引用一个设置的值",
+                                                "type": "object",
+                                                "properties": {
+                                                  "setting": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "setting"
+                                                ]
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "permission"
+                                    ]
+                                  },
+                                  "key": {
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  },
+                                  "scope": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "choices": {
+                                    "type": "array",
+                                    "items": {
+                                      "description": "一条权限选了什么（权限开关）。",
+                                      "oneOf": [
+                                        {
+                                          "type": "string",
+                                          "enum": [
+                                            "allow",
+                                            "deny"
+                                          ]
+                                        },
+                                        {
+                                          "description": "每次问我",
+                                          "type": "string",
+                                          "const": "ask"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "of",
+                                  "key",
+                                  "title",
+                                  "choices"
+                                ]
+                              }
+                            ]
+                          },
+                          "really": {
+                            "description": "现在来一个这样的请求，会怎样。",
+                            "oneOf": [
+                              {
+                                "description": "直接做",
+                                "type": "string",
+                                "const": "auto"
+                              },
+                              {
+                                "description": "由模型决定，它拿不准才问用户",
+                                "type": "string",
+                                "const": "model"
+                              },
+                              {
+                                "description": "其实还会问用户：别的规则更严",
+                                "type": "string",
+                                "const": "ask"
+                              },
+                              {
+                                "description": "其实不会做",
+                                "type": "string",
+                                "const": "deny"
+                              }
+                            ]
+                          },
+                          "why": {
+                            "description": "不会直接做时，为什么",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "partly": {
+                            "description": "其中一部分管得更严",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "since": {
+                            "description": "什么时候同意的（毫秒时间戳）；账本里查不到就没有",
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "format": "int64"
+                          },
+                          "how": {
+                            "oneOf": [
+                              {
+                                "description": "启用应用时，看过权限同意的",
+                                "type": "string",
+                                "const": "enabling"
+                              },
+                              {
+                                "description": "在权限里改回“允许”的",
+                                "type": "string",
+                                "const": "permission"
+                              },
+                              {
+                                "description": "自己加的规则",
+                                "type": "string",
+                                "const": "rule"
+                              },
+                              {
+                                "description": "批准一个请求时选的",
+                                "type": "string",
+                                "const": "approving"
+                              },
+                              {
+                                "description": "启动 agent 时选的",
+                                "type": "string",
+                                "const": "starting"
+                              }
+                            ]
+                          },
+                          "used": {
+                            "description": "没有问用户就做了的。",
+                            "type": "object",
+                            "properties": {
+                              "last": {
+                                "description": "最近一次（毫秒时间戳）",
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "format": "int64"
+                              },
+                              "day": {
+                                "description": "24 小时内几次",
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              },
+                              "partial": {
+                                "description": "记录太多，没有往回看完：实际可能更多、更早用过",
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "day"
+                            ]
+                          },
+                          "fixed": {
+                            "description": "不能单独收回的原因；没有就可以",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "what",
+                          "really",
+                          "how",
+                          "used"
+                        ]
+                      }
+                    },
+                    "tightened": {
+                      "description": "另有几条用户收紧了",
+                      "type": "integer",
+                      "format": "uint",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "app",
+                    "name",
+                    "items",
+                    "tightened"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "agent",
+              "model",
+              "running",
+              "apps"
             ]
           }
         },
