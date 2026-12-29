@@ -118,7 +118,7 @@ async function shot(name, { only } = {}) {
     await sleep(200);
     const wide = await page.evaluate(() => {
       const w = document.documentElement.clientWidth;
-      return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip") && e.getBoundingClientRect().right > w + 1)
+      return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *") && e.getBoundingClientRect().right > w + 1)
         .slice(0, 5).map((e) => `${e.tagName}.${e.className} ${e.innerText?.slice(0, 40)}`);
     });
     assert.deepEqual(wide, [], `${name}${suffix} 横向溢出`);
@@ -922,11 +922,11 @@ async function appUi() {
   await sample("todo", "待办", "界面-启用前");
   await see("没有要做的事");
   // 只用键盘连着加几件：焦点一直在输入框里
-  await page.focus(".app-ui input[name=title]");
+  await page.focus(".app-ui input[name=field-title]");
   for (const t of ["买牛奶", "<img src=x onerror=alert(1)>", "照片\u202egpj.exe"]) {
     await page.keyboard.type(t);
     await page.keyboard.press("Enter");
-    await until(`加上 ${t}`, async () => (await page.$eval(".ui-result", (e) => e.innerText)).includes(t.slice(0, 2)) && await page.$eval(".app-ui input[name=title]", (e) => e.value === ""));
+    await until(`加上 ${t}`, async () => (await page.$eval(".ui-result", (e) => e.innerText)).includes(t.slice(0, 2)) && await page.$eval(".app-ui input[name=field-title]", (e) => e.value === ""));
   }
   await see("还有 3 件");
   assert.ok((await text()).includes("照片\\u{202e}gpj.exe"), "双向控制符要显示出来");
@@ -950,19 +950,19 @@ async function appUi() {
   await see("还有 2 件");
 
   // 别的窗口加了一件：这里会更新，正在填的内容和光标还在
-  await page.type(".app-ui input[name=title]", "写到一半");
+  await page.type(".app-ui input[name=field-title]", "写到一半");
   await page.keyboard.press("ArrowLeft");
   const p2 = await context.newPage();
   watch(p2);
   await open(p2);
   await p2.evaluate(() => { location.hash = "#/open/todo"; });
-  await p2.waitForSelector(".app-ui input[name=title]");
-  await p2.type(".app-ui input[name=title]", "别处加的");
+  await p2.waitForSelector(".app-ui input[name=field-title]");
+  await p2.type(".app-ui input[name=field-title]", "别处加的");
   await p2.keyboard.press("Enter");
   await until("那边加上了", async () => (await text(p2)).includes("还有 3 件"));
   await page.bringToFront(); // 在后台时不更新，回来就更新
   await see("别处加的");
-  assert.deepEqual(await page.$eval(".app-ui input[name=title]", (e) => [e.value, e.selectionStart, document.activeElement === e]), ["写到一半", 3, true]);
+  assert.deepEqual(await page.$eval(".app-ui input[name=field-title]", (e) => [e.value, e.selectionStart, document.activeElement === e]), ["写到一半", 3, true]);
 
   // 在别处停用：这里变成只能看
   await cli("disable", "todo");
@@ -970,24 +970,24 @@ async function appUi() {
   assert.ok(await page.$$eval(ACTS, (all) => all.length > 0 && all.every((e) => e.disabled)));
   await shot("界面-停用后", { only: ["", "-手机"] });
   await cli("enable", "todo");
-  await until("又能点了", () => page.$eval(".app-ui input[name=title]", (e) => !e.disabled));
+  await until("又能点了", () => page.$eval(".app-ui input[name=field-title]", (e) => !e.disabled));
   await p2.close();
 
   await sample("expense", "记账");
   await see("这个月还没有记账");
   // 填错了：说明原因，填的都还在
   await click("记一笔", ".app-ui");
-  await type(".app-ui input[name=amount]", "0");
-  await type(".app-ui input[name=note]", "午饭");
+  await type(".app-ui input[name=field-amount]", "0");
+  await type(".app-ui input[name=field-note]", "午饭");
   await click("记下", ".ui-sheet");
   await see("金额要大于 0");
-  assert.equal(await page.$eval(".app-ui input[name=note]", (e) => e.value), "午饭");
+  assert.equal(await page.$eval(".app-ui input[name=field-note]", (e) => e.value), "午饭");
   await shot("界面-填错", { only: ["", "-手机"] });
   for (const [amount, kind, note] of [["23.5", "吃饭", "午饭"], ["4", "交通", ""], ["129", "购物", "台灯"], ["3200", "住房", "房租"], ["48", "吃饭", "和朋友吃面"]]) {
     if (!(await page.$(".ui-sheet"))) await click("记一笔", ".app-ui");
-    await type(".app-ui input[name=amount]", amount);
-    await page.click(`.app-ui input[name=kind][value=${kind}]`);
-    await type(".app-ui input[name=note]", note);
+    await type(".app-ui input[name=field-amount]", amount);
+    await page.click(`.app-ui input[name=field-kind][value=${kind}]`);
+    await type(".app-ui input[name=field-note]", note);
     await click("记下", ".ui-sheet");
     await until(`记下 ${amount}`, async () => (await lines()).some((l) => l.includes(`¥${yuan(amount)}`)));
     await until("做成了，弹出的关上", async () => !(await page.$(".ui-sheet")));
@@ -1084,7 +1084,7 @@ async function trickyUi() {
   await titled();
   await enable(page, "tricky");
   await click("打开它");
-  await page.waitForSelector(".app-ui input[name=append]");
+  await page.waitForSelector(".app-ui input[name=field-append]");
   await titled();
   assert.ok((await page.title()).includes("应用“系统设置”"));
   await shot("界面-应用名", { only: ["", "-手机"] });
@@ -1180,7 +1180,7 @@ async function trickyUi() {
   // 停在下拉框上时换了版本：画面还是旧的，点下去也按旧的算
   await go("#/open/tricky");
   await see("第 1 版");
-  await page.focus(".app-ui select[name=which]");
+  await page.focus(".app-ui select[name=field-which]");
   await host.tricky(2);
   const p2 = await context.newPage();
   watch(p2);

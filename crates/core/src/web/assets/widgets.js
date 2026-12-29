@@ -578,7 +578,8 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
   function field(f, spot, value, set, quick) {
     const label = h("span", { class: "label" }, f.label, f.required && !quick && h("span", { class: "required" }, "（必填）"));
     const hint = f.hint && h("span", { class: "hint" }, f.hint);
-    const props = { name: f.name, required: f.required, autocomplete: "off", disabled: !act || !enabled() };
+    // 字段名由应用起，会盖住表单自己的方法和属性（有个字段叫 remove，form.remove 就成了那个输入框）：加上前缀
+    const props = { name: `field-${f.name}`, required: f.required, autocomplete: "off", disabled: !act || !enabled() };
     const keep = (e) => set(e.currentTarget.value);
     const wrap = (control, cls = "") => note(h("label", { class: `ui-field ${cls}` }, label, control, hint), { key: f.name });
     const flat = f.options && f.options.length <= CHIPS && f.options.join("").length <= CHIP_TEXT;

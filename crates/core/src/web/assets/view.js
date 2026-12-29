@@ -275,7 +275,7 @@ export async function show(root, { id, reload }) {
         else late(what);
       } finally {
         queue.doing.delete(key);
-        await queue.page?.renew(queue.page === page && back);
+        await queue.page?.renew(queue.page === page ? back : undefined);
       }
     });
   }
