@@ -207,7 +207,13 @@ pub fn typescript_contracts<'a>(all: impl IntoIterator<Item = &'a ContractFile>)
 
 /// 应用代码能用的全部东西，不含别的应用实现的能力。
 pub fn typescript() -> String {
-    declarations(&ts(&schema_of::<crate::runs::Context>(), 0), true, &[], &[])
+    typescript_with(&[])
+}
+
+/// 同上，加上能请求的别的应用实现的能力：许愿时还没有清单，先都给出来。
+pub fn typescript_with(contracts: &[&ContractFile]) -> String {
+    let context = ts(&schema_of::<crate::runs::Context>(), 0);
+    declarations(&context, true, contracts, &[])
 }
 
 /// 给一个应用的声明：设置的名字按它的清单写死，别的应用实现的能力按它带的约定写。
