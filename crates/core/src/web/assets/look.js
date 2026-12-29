@@ -6,7 +6,7 @@ import { run } from "/api.js";
 import { toast } from "/dom.js";
 
 /** 套用外观的页面。批准、权限、卸载、密钥等要看清再决定的不在里面，新加的页面默认也不在。 */
-export const dressed = (page, id) => ["apps", "open", "wish", "timeline", "me", "look"].includes(page) && !rescue(page, id);
+export const dressed = (page, id) => ["apps", "open", "wish", "timeline", "me", "look", "explain", "help", "place"].includes(page) && !rescue(page, id);
 /** 救急的那一页：连深浅和字号都是默认的。 */
 const rescue = (page, id) => page === "look" && id === "default";
 
@@ -141,8 +141,8 @@ export function dress(e, shown) {
     put(`glow-${i + 1}`, pair(at(light), at(dark)));
   }
   put("radius", l && `${l.radius}px`);
-  put("gap", l && `${{ compact: 8, normal: 12, roomy: 17 }[l.density]}px`);
-  put("space", l && { compact: 0.7, normal: 1, roomy: 1.4 }[l.density]);
+  // 疏密：全部间距一起乘（app.css 的 --s1 到 --s8）
+  put("space", l && { compact: 0.75, normal: 1, roomy: 1.25 }[l.density]);
   const data = {
     edge: l?.edge, icons: l?.icons, density: l?.density, glow: l?.glow && (l.glow.length > 0 ? "own" : "none"),
   };

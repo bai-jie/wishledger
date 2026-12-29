@@ -22,7 +22,7 @@
 - 界面显示任何字段都要转义，约定见 `command.rs` 开头；网页里只用 `dom.js` 的 `h`、`u`、`exact`、`block` 放文字，不用 `innerHTML`、内联脚本和样式。
 - 会自己重画的页面用 `turns` 只认最后一次回答，用 `refill` 留下没保存的表单；保存后要清空的输入框用 `handIn`，等结果时又填的不能丢。
 - 新增 `Command` 要在 `web/mod.rs` 的白名单里表态。
-- 换页、弹出、展开和列表照 `docs/interaction.md`，不另做一种。
+- 换页、弹出、展开、列表、字号和间隔照 `docs/interaction.md`，不另做一种。
 - 改界面后跑 `tests/ui/run.py` 并看截图。
 - 界面多了一种状态，或 `Response` 里的类型变了，要在展示页（`tests/ui/showcase/states/`，写法见那里的 `README.md`）里加上，再用 `tests/ui/showcase.py --shots` 看一遍。
 - 数据的上限在 `core.rs` 的 `Limits` 和 `bounds.rs`。
@@ -59,7 +59,7 @@
 
 - 沙箱：`sandbox/`（`mod.rs` 可信的一侧，`child.rs` 子进程里，`engine.rs` 运行 WASM）；WASM 里的 JS 引擎在 `crates/engine`，改了要运行那里的 `build.sh`。
 - 帮手程序：`helper.rs`。
-- 看图片：`picture/`（`mod.rs` 可信的一侧和发给模型前的核对，`child.rs` 子进程里解码），读在 `builtin/edit.rs`；图片不能进账本、出错信息。
+- 看图片：`picture/`（`mod.rs` 可信的一侧和发给模型前的核对，`child.rs` 子进程里解码，`pdf.rs` 子进程里取出扫描的一页），读在 `builtin/edit.rs`；图片不能进账本、出错信息。
 - 类型检查：`checker/`（`mod.rs` 可信的一侧，`child.rs` 子进程里，用 tsrs；不要用系统接口和线程，以后可能编译成 WASM）。
 - agent：`agent.rs`、`mcp.rs`、`os_sandbox/`、`builtin/cmd.rs`、`builtin/changes.rs`（比较和写回）、`builtin/snapshot.rs`、`builtin/repository.rs`（识别 git 仓库），启动 claude 在 `crates/cli/src/agent.rs`。
 

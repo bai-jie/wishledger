@@ -4,6 +4,7 @@
 //! 解崩了也只是这一张读不了。这一侧只看文件开头是什么格式、有多大。
 
 mod child;
+mod pdf;
 
 use std::{
     sync::{Mutex, MutexGuard, TryLockError},
@@ -40,6 +41,8 @@ const TIME: Duration = Duration::from_secs(20);
 pub(crate) struct ShrinkJob {
     /// 整个文件，base64
     data: String,
+    /// 是 PDF：第几页，从 1 开始
+    page: Option<u32>,
     /// 缩小到长边不超过这么多
     longest: u32,
     /// 缩小后的文件最多多大
@@ -55,6 +58,8 @@ pub(crate) struct Shrunk {
     pub height: u32,
     pub original_width: u32,
     pub original_height: u32,
+    /// 是 PDF：一共几页
+    pub page_count: Option<u32>,
 }
 
 /// 同时只解一张：几张大图一起解会占很多内存。
@@ -97,24 +102,33 @@ fn readable(raw: &[u8]) -> bool {
         || raw.starts_with(b"RIFF") && raw.get(8..12) == Some(b"WEBP")
 }
 
-/// 缩小一张图片。`longest`：长边最多多少像素；`most`：缩小后最多多大。
+/// 缩小一张图片，或 PDF 里扫描的第 `page` 页。`longest`：长边最多多少像素；`most`：缩小后最多多大。
 pub(crate) fn shrink(
     helper: Option<&Helper>,
     raw: &[u8],
+    page: Option<u32>,
     longest: u32,
     most: u64,
     stop: Stop,
 ) -> RequestResult<Shrunk> {
     let no = |m: String| RequestError::new(ErrorCode::Unsupported, m);
     const CAN: &str = "只能读 JPEG、PNG、WebP、GIF";
-    if !readable(raw) {
+    let is_pdf = raw[..raw.len().min(1024)].windows(5).any(|w| w == b"%PDF-");
+    if page.is_some() && !is_pdf {
+        return Err(no("不是 PDF，不能写第几页（page）".into()));
+    }
+    if page.is_none() && !readable(raw) {
         return Err(no(match unreadable(raw) {
+            Some("PDF") => {
+                format!("它是 PDF：扫描成图片的页，要写明看第几页（page）；别的{CAN}")
+            }
             Some(what) => format!("读不了这种图片：它是 {what}，{CAN}"),
             None => format!("不是图片，或格式认不出来；{CAN}"),
         }));
     }
     let job = ShrinkJob {
         data: base64(raw),
+        page,
         longest,
         most,
     };
@@ -135,7 +149,8 @@ pub(crate) fn shrink(
     let out: Shrunk = serde_json::from_value(out).map_err(|_| bad())?;
     // 子进程的结果不可信：确实是一张没有附带信息的 JPEG，大小也对得上
     let p = Picture::read(&out.data, most).map_err(|_| bad())?;
-    match (p.kind, p.width, p.height) == ("jpeg", out.width, out.height) {
+    let same = (p.kind, p.width, p.height) == ("jpeg", out.width, out.height);
+    match same && page.is_some() == out.page_count.is_some() {
         true => Ok(out),
         false => Err(bad()),
     }
@@ -285,5 +300,7 @@ fn png_size(raw: &[u8]) -> Result<(u32, u32), String> {
     }
 }
 
+#[cfg(test)]
+mod pdf_tests;
 #[cfg(test)]
 mod tests;

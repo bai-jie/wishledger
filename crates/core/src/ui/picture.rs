@@ -216,7 +216,7 @@ impl Core {
         }
         let picture = match self.pictures.find(&mark) {
             Some(p) => p,
-            None => match self.files.shrunk(&cx, &real, longest, most) {
+            None => match self.files.shrunk(&cx, &real, None, longest, most) {
                 Ok((_, _, p)) => {
                     let p = Arc::new(p);
                     self.pictures.keep(&mark, p.clone());

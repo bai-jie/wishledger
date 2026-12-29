@@ -517,6 +517,52 @@ fn app_files_go_through_their_own_path() {
     assert!(a.body.contains("沙箱"), "{}", a.body);
 }
 
+/// 间距只用 `--s1` 到 `--s8`（docs/interaction.md 的“布局”）。3 像素以下的微调不管；别的例外在同一行注明“不是间距”。
+/// 应用界面的 view.css 还没有归并。
+#[test]
+fn spacing_comes_from_the_scale() {
+    let mut wrong = vec![];
+    for (file, css) in [
+        ("app.css", include_str!("assets/app.css")),
+        ("shell.css", include_str!("assets/shell.css")),
+        ("looks.css", include_str!("assets/looks.css")),
+        ("effects.css", include_str!("assets/effects.css")),
+    ] {
+        for (n, line) in css.lines().enumerate() {
+            if line.contains("不是间距") {
+                continue;
+            }
+            for part in line.split(['{', ';', '}']) {
+                let Some((name, value)) = part.split_once(':') else {
+                    continue;
+                };
+                let name = name.trim();
+                let spacing = name == "gap"
+                    || name.ends_with("-gap")
+                    || ["margin", "padding"].iter().any(|p| {
+                        name.strip_prefix(p)
+                            .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+                    });
+                let large = value.match_indices("px").any(|(at, _)| {
+                    let before = &value[..at];
+                    let start = before
+                        .rfind(|c: char| !c.is_ascii_digit() && c != '.')
+                        .map_or(0, |i| i + 1);
+                    before[start..].parse::<f64>().is_ok_and(|p| p > 3.0)
+                });
+                if spacing && large {
+                    wrong.push(format!("{file}:{}：{}", n + 1, part.trim()));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "间距要用 --s1 到 --s8：\n{}",
+        wrong.join("\n")
+    );
+}
+
 /// 画布的引擎在自己的 Worker 里，那里不能联网；别的页面不许编译 WASM。
 #[test]
 fn only_the_canvas_worker_runs_wasm() {

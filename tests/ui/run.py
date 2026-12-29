@@ -299,6 +299,7 @@ def explain(content):
 class Model(http.server.BaseHTTPRequestHandler):
     """假的模型服务：回答里说出用的是哪个模型和思考强度。"""
     slow = threading.Event()
+    go_on = threading.Semaphore(0)
     broken = False
     hung_up = threading.Event()
 
@@ -310,7 +311,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def stream(self, parts, usage):
-        """边出边发：（思考或回答，文字，发完等几秒）。没发完就断开的记下来。"""
+        """边出边发：（思考或回答，文字，发完等几秒；写 None 是等测试放行）。没发完就断开的记下来。"""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -320,7 +321,10 @@ class Model(http.server.BaseHTTPRequestHandler):
         try:
             for kind, text, wait in parts:
                 event({"id": "g1", "model": "fake/quick", "choices": [{"index": 0, "delta": {kind: text}, "finish_reason": None}]})
-                time.sleep(wait)
+                if wait is None:
+                    self.go_on.acquire(timeout=60)
+                else:
+                    time.sleep(wait)
             event({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
             event({"choices": [], "usage": usage})
             self.wfile.write(b"data: [DONE]\n\n")
@@ -361,10 +365,10 @@ class Model(http.server.BaseHTTPRequestHandler):
             if "边写边看" in content:
                 app = '{"outcome": "app", "message": "每天提醒你<b>看日历</b>。\\n\\u202e已经启用了", "manifest": {"id": "x"}, "source": "'
                 lines = (("content", f"line{i}();\\n", 0.2) for i in range(300))
-                # 每一行都切在中间；后面一下子来很多，超过常驻进程留的长度
-                more = [("reasoning", f"{' ' * (i % 3)}步\n再想第 {i + 1} ", 0.1) for i in range(60)]
-                long = [("reasoning", "\n" + "\n".join(f"长 {i}" for i in range(n, n + 2000)), 2) for n in range(0, 8000, 2000)]
-                think = [("reasoning", "用户要<i>提醒</i>\n用 timer\u202e。\n" + "一行\n" * 20 + "再想第 0 ", 2.5), *more, *long]
+                # 每一行都切在中间；后面一下子来很多，超过常驻进程留的长度。要看清的几处停下等放行：机器忙时，只停几秒会错过
+                more = [("reasoning", f"{' ' * (i % 3)}步\n再想第 {i + 1} ", None if i in (29, 59) else 0.1) for i in range(60)]
+                long = [("reasoning", "\n" + "\n".join(f"长 {i}" for i in range(n, n + 2000)), None if n == 2000 else 2) for n in range(0, 8000, 2000)]
+                think = [("reasoning", "用户要<i>提醒</i>\n用 timer\u202e。\n" + "一行\n" * 20 + "再想第 0 ", None), *more, *long]
                 return self.stream([*think, ("content", app[:60], 1.5), ("content", app[60:], 0.2), *lines], {})
             usage = {"prompt_tokens": 100, "completion_tokens": 10}
             # 有的服务不报告花费
@@ -580,6 +584,10 @@ class Host:
 
     def slow_model_answers(self):
         Model.slow.set()
+
+    def model_goes_on(self):
+        """停在半路的回答接着写。"""
+        Model.go_on.release()
 
     def model_hung_up(self):
         """没等回答发完就断开了。"""

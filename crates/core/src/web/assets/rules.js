@@ -1,7 +1,8 @@
 // 规则：哪些请求允许、拒绝，或先问用户、问模型。
 
 import { run } from "/api.js";
-import { action, confirm, empty, exact, field, fill, h, handIn, toast, turns, u } from "/dom.js";
+import { action, confirm, empty, exact, field, fill, h, toast, turns, u } from "/dom.js";
+import { replace } from "/moves.js";
 import { limited, openAgain } from "/permissions.js";
 import { capabilities, choices, permissionTitle, tag, unset } from "/words.js";
 
@@ -13,9 +14,12 @@ const outcomes = {
 };
 const kind = (o) => (typeof o === "string" ? o : o.ask.capability === "approval.ask_llm" ? "llm" : "user");
 
-export async function show(root) {
-  const apps = await run("apps");
-  const box = h("div", {});
+export function show(root, { id }) {
+  return id === "add" ? adding(root) : overview(root);
+}
+
+async function overview(root) {
+  const box = h("div", { class: "parted" });
 
   let seen;
   const begin = turns();
@@ -27,8 +31,10 @@ export async function show(root) {
     seen = now;
     const rules = all.filter((r) => !r.switch);
     const switches = all.filter((r) => r.switch);
-    fill(box, rules.length === 0 ? empty("还没有规则", h("p", {}, "没有规则时，应用只能做你在权限里同意过的事；agent 执行命令会逐条问你。"))
-      : h("ul", { class: "rows" }, rules.map((r) => h("li", { class: "rule" }, tag(outcomes[kind(r.outcome)]),
+    fill(box, rules.length === 0 ? empty("还没有规则", h("p", {}, "没有规则时，应用只能做你在权限里同意过的事；agent 执行命令会逐条问你。"),
+      h("a", { class: "button primary", href: "#/rules/add" }, "添加规则"))
+      : h("section", {}, h("div", { class: "heading" }, h("h2", {}, "你加的"), h("a", { href: "#/rules/add", "aria-label": "添加规则" }, "添加")),
+      h("ul", { class: "rows" }, rules.map((r) => h("li", { class: "rule" }, tag(outcomes[kind(r.outcome)]),
         h("div", {}, describe(r), h("p", { class: "hint" }, `规则 ${r.id}`, r.note && ["：", u(r.note)])),
         action("删除", async () => {
           const o = kind(r.outcome);
@@ -42,9 +48,9 @@ export async function show(root) {
           if (!yes) return;
           await run("remove_rule", { id: r.id });
           await draw();
-        }, { class: "link", "aria-label": `删除规则 ${r.id}` })))),
+        }, { class: "link bad", "aria-label": `删除规则 ${r.id}` })))),
+      h("p", { class: "hint" }, "同时符合几条时，最严格的算数。")),
     switches.length > 0 && h("section", {}, h("h2", {}, "应用的权限里，你改过的"),
-      h("p", { class: "hint" }, "在应用页的权限旁边改；卸载应用时会一起删掉。"),
       h("ul", { class: "rows" }, switches.map((r) => h("li", { class: "rule" },
         tag(choices[{ deny: "deny", allow: "allow" }[kind(r.outcome)] ?? "ask"]),
         h("div", {}, h("a", { href: `#/app/${encodeURIComponent(r.app)}` }, u(r.app, "name")), " ", item(r.switch), limited(r.per_day)),
@@ -55,8 +61,19 @@ export async function show(root) {
         : action("改回允许", async () => {
           await openAgain(r.app, r.switch);
           await draw();
-        }, { class: "link", "aria-label": `改回允许：${r.app} ${permissionTitle(r.switch.permission)}` }))))));
+        }, { class: "link", "aria-label": `改回允许：${r.app} ${permissionTitle(r.switch.permission)}` })))),
+      h("p", { class: "hint" }, "也能在应用页的权限旁边改；卸载应用时会一起删掉。")));
   }
+
+  await draw();
+  fill(root, h("h1", {}, "规则"),
+    h("p", { class: "lead" }, "对应用，规则只会让限制更严；对 agent，“允许”可以让它不再逐条问你。",
+      h("a", { href: "#/auto" }, "看现在哪些不问你就会做")), box);
+  return { title: "规则", changed: draw };
+}
+
+async function adding(root) {
+  const apps = await run("apps");
 
   const outcome = h("select", { name: "outcome" }, Object.entries(outcomes).map(([k, [t]]) =>
     h("option", { value: k, selected: k === "user" }, t)));
@@ -74,7 +91,6 @@ export async function show(root) {
   const words = (i) => i.value.split(/[,，、\n]/).map((x) => x.trim()).filter(Boolean);
 
   const add = async () => {
-    const clear = handIn(folder, domain, note);
     const rule = {
       outcome: outcomes[outcome.value][2], app: app.value || null, capability: what.value || null,
       folders: words(folder), domains: words(domain), note: note.value.trim(),
@@ -89,24 +105,20 @@ export async function show(root) {
     }
     const r = await run("add_rule", { rule });
     if (r.notice && outcome.value !== "llm") toast(r.notice);
-    clear();
-    await draw();
+    replace("#/rules");
   };
 
-  await draw();
-  fill(root, h("h1", {}, "规则"),
-    h("p", { class: "lead" }, "对应用，规则只会让限制更严，不会超出你同意过的权限；对 agent，“允许”可以让它不再逐条问你。同时符合几条时，最严格的算数。"),
-    h("p", {}, h("a", { href: "#/auto" }, "看现在哪些不问你就会做")),
-    box,
-    h("section", {}, h("h2", {}, "添加规则"),
-      h("form", { class: "rule-form", onsubmit: (e) => e.preventDefault() },
-        field("当", app), field("想要", what),
-        field("只在这些文件夹里（可以不填）", folder, "用逗号隔开几个。写绝对路径或以 ~/ 开头。"),
-        field("只对这些网站（可以不填）", domain, "用逗号隔开几个。"),
-        field("就", outcome),
-        field("说明（可以不填）", note, "选“先问模型”时，它会照这里写的标准判断，例如“只允许和工作有关的”。"),
-        h("div", { class: "buttons" }, action("添加规则", add, { class: "primary", type: "submit" })))));
-  return { title: "规则", changed: draw };
+  fill(root, h("a", { class: "back", href: "#/rules" }, "规则"), h("h1", {}, "添加规则"),
+    h("form", { class: "rule-form", onsubmit: (e) => e.preventDefault() },
+      field("当", app), field("想要", what), field("就", outcome),
+      h("details", {}, h("summary", {}, "只在某些地方、说明（可以不填）"),
+        h("div", { class: "more" },
+          field("只在这些文件夹里", folder, "用逗号隔开几个。写绝对路径或以 ~/ 开头。"),
+          field("只对这些网站", domain, "用逗号隔开几个。"),
+          field("说明", note, "选“先问模型”时，它会照这里写的标准判断，例如“只允许和工作有关的”。"))),
+      h("div", { class: "buttons" }, action("添加规则", add, { class: "primary", type: "submit" })),
+      h("p", { class: "hint" }, "对应用，规则不会超出你同意过的权限。同时符合几条时，最严格的算数。")));
+  return { title: "添加规则" };
 }
 
 /** 清单里的哪一条。 */

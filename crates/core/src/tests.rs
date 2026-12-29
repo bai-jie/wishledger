@@ -56,6 +56,7 @@ mod home;
 mod looks;
 /// 模型服务、模型配置和 `llm.ask`。
 mod models;
+mod moved_in;
 /// 附带的“Word 读取”等读办公文件的应用。
 mod office;
 /// 只有界面的应用一步启用。

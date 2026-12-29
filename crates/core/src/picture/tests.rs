@@ -6,14 +6,14 @@ use image::{
 
 use super::*;
 
-fn file(i: impl Into<DynamicImage>, f: ImageFormat) -> Vec<u8> {
+pub(super) fn file(i: impl Into<DynamicImage>, f: ImageFormat) -> Vec<u8> {
     let mut out = std::io::Cursor::new(vec![]);
     i.into().write_to(&mut out, f).unwrap();
     out.into_inner()
 }
 
 /// 左上角四分之一是红的，其余是蓝的。
-fn corner(w: u32, h: u32) -> RgbImage {
+pub(super) fn corner(w: u32, h: u32) -> RgbImage {
     RgbImage::from_fn(w, h, |x, y| match x < w / 2 && y < h / 2 {
         true => Rgb([255, 0, 0]),
         false => Rgb([0, 0, 255]),
@@ -22,24 +22,24 @@ fn corner(w: u32, h: u32) -> RgbImage {
 
 fn small(raw: &[u8]) -> RequestResult<(Shrunk, RgbImage)> {
     let helper = Helper::current().unwrap();
-    let r = shrink(Some(&helper), raw, LONGEST, 1_000_000, &|| None)?;
+    let r = shrink(Some(&helper), raw, None, LONGEST, 1_000_000, &|| None)?;
     let jpeg = unbase64(&r.data).unwrap();
     let i = image::load_from_memory_with_format(&jpeg, ImageFormat::Jpeg).unwrap();
     assert_eq!((i.width(), i.height()), (r.width, r.height));
     Ok((r, i.into_rgb8()))
 }
 
-fn why(raw: &[u8]) -> (ErrorCode, String) {
+pub(super) fn why(raw: &[u8]) -> (ErrorCode, String) {
     let e = small(raw).unwrap_err();
     (e.code, e.message)
 }
 
-fn is_red(p: &Rgb<u8>) -> bool {
+pub(super) fn is_red(p: &Rgb<u8>) -> bool {
     p[0] > 200 && p[2] < 60
 }
 
 /// 在 JPEG 开头放一段 Exif：方向，和另外的文字。
-fn with_exif(jpeg: &[u8], orientation: u8, more: &[u8]) -> Vec<u8> {
+pub(super) fn with_exif(jpeg: &[u8], orientation: u8, more: &[u8]) -> Vec<u8> {
     let mut x = b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
     x.extend([orientation, 0, 0, 0, 0, 0, 0, 0]);
     x.extend(more);
@@ -178,6 +178,7 @@ fn a_crash_only_loses_this_picture() {
     let raw = file(RgbImage::new(8000, 8000), ImageFormat::Png);
     let job = || ShrinkJob {
         data: base64(&raw),
+        page: None,
         longest: LONGEST,
         most: 1_000_000,
     };

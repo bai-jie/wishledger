@@ -264,8 +264,12 @@ types! {
         size: u64,
     }
     FsReadImageArgs {
-        /// 图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧）
+        /// 图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧），和 PDF 里扫描成一整张图片的页
         path: String,
+        /// 只用于 PDF，也必须写：看第几页，第一页是 1。这一页只有一张 JPEG 或普通压缩的图片才行；还有别的字、图形、批注，由几张拼成，或是 JBIG2、CCITT、JPEG 2000 的，都会失败（`unsupported`）并说明原因
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(range(min = 1))]
+        page: Option<u32>,
     }
     FsReadImageReply {
         /// 缩小后的 JPEG，长边最多 1600，已经摆正，不带拍摄位置等信息；用标准的 base64 写（账本里只记校验和）。直接放进 `llm.ask` 的 `images`
@@ -278,6 +282,9 @@ types! {
         original_width: u32,
         /// 原来的高
         original_height: u32,
+        /// 是 PDF 时，一共几页
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_count: Option<u32>,
     }
     FsWriteArgs {
         /// 文件；不存在就新建，连同上级目录
@@ -723,7 +730,7 @@ pub fn file_content(permission: &str) -> Option<&'static str> {
             "读任何类型的文件（如 Word、图片）原样的内容，含子文件夹里的；隐藏文件和私钥读不到",
         ),
         IMAGE_CONTENT => Some(
-            "看图片（照片、截图、扫描件）的内容，含子文件夹里的；读到的是缩小过的，没有拍摄位置等信息；隐藏文件读不到",
+            "看图片（照片、截图、扫描件，含 PDF 里扫描的页）的内容，含子文件夹里的；读到的是缩小过的，没有拍摄位置等信息；隐藏文件读不到",
         ),
         _ => None,
     }
@@ -812,7 +819,7 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         name: IMAGE_CONTENT,
         title: "看图片",
         actor: "fs/main",
-        description: "读取照片、截图等图片，缩小并重新编码，用来给模型看；原文件最大 20 MB",
+        description: "读取照片、截图等图片，或 PDF 里扫描的一页，缩小并重新编码，用来给模型看；原文件最大 20 MB",
         effect: Effect::ReadOnly,
         undoable: false,
         scope: ScopeKind::Folders,

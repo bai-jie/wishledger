@@ -30,8 +30,8 @@ export async function show(root, { shared }) {
         row("auto", "自动同意", "#/auto", "")),
       group(
         row("model", "模型", "#/resources", ill > 0 ? "有服务用不了" : main ? u(models.configs.find((c) => c.id === main)?.title ?? "") : "还没有添加", ill > 0 || !main ? "warn" : ""),
-        row("cost", "花费（24 小时内）", "#/resources", calls === 0 ? "没有用过" : costs.length > 0 ? total(costs) : `问了 ${calls} 次，不知道花费`),
-        row("key", "密钥", "#/resources", lost > 0 ? `${lost} 个用不了` : `${secrets.length} 个`, lost > 0 && "warn")),
+        row("cost", "花费（24 小时内）", "#/resources/costs", calls === 0 ? "没有用过" : costs.length > 0 ? total(costs) : `问了 ${calls} 次，不知道花费`),
+        row("key", "密钥", "#/resources/secrets", lost > 0 ? `${lost} 个用不了` : `${secrets.length} 个`, lost > 0 && "warn")),
       group(
         row("look", "外观", "#/look", words.mode.find(([v]) => v === look().mode)[1]),
         row("history", "记录", "#/settings", storage.days ? `内容留 ${storage.days} 天` : "内容一直留着"),

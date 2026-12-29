@@ -421,7 +421,7 @@ async function basics() {
 
   step("账本还是空的时候，别处做的事也会马上出现");
   await go("#/rules");
-  await page.waitForSelector("select[name=capability]");
+  await see("还没有规则");
   await cli("rules", "add", "ask-user", "--capability", "notify");
   await until("别处加的规则", () => page.$("li.rule"));
   await cli("rules", "remove", "1");
@@ -475,6 +475,7 @@ async function basics() {
   await keyboard("启用");
   await see("启用中");
   // 停用不该被没保存的设置拦住，也不该把它冲掉
+  await click("改设置", undefined, false);
   await type("input[name=folder]", "~/Desktop");
   await more("停用");
   await see("已停用");
@@ -700,11 +701,18 @@ async function wishes() {
   await shot("许愿-发出去的", { only: ["", "-手机"] });
   await click("全部显示", "ol li:first-child", false);
   await see("用户：提醒我喝水");
+  const wished = await page.evaluate(() => location.hash);
   await click("去看权限和计划");
   await click("同意这些权限");
   await click("开始预演");
   await click("执行这 1 项并启用");
   await see("应用已启用");
+  // 启用以后，许愿的那一页不再叫人去看权限
+  await go(wished);
+  await see("正在用");
+  await unseen("去看权限和计划");
+  await click("看它的页面");
+  await see("启用中");
 
   step("许愿：修改，看权限差异和被改的旧例子");
   await more("让模型修改它");
@@ -766,8 +774,7 @@ async function tightening() {
   await see("可能因此做不成");
   assert.equal(await picked(), "deny");
   await shot("收紧的权限", { only: ["", "-手机"] });
-  await click("每一条的约定");
-  await click("看约定");
+  await click("移动文件");
   await until("约定", () => page.$eval("dialog[open]", (e) => e.innerText.includes("拿回来的")));
   await click("关闭", "dialog");
   await go("#/rules");
@@ -804,18 +811,16 @@ async function tightening() {
 async function approving() {
   step("规则：移动文件先问我");
   await go("#/rules");
+  await click("添加规则");
   await page.waitForSelector("select[name=capability]");
   await page.select("select[name=capability]", "fs.move");
   await page.select("select[name=outcome]", "user");
+  await click("只在某些地方、说明（可以不填）");
   await type("input[name=note]", "先填的");
-  await hold("add_rule");
+  await shot("规则-添加", { only: ["", "-手机"] });
   await click("添加规则", "form");
-  await asked();
-  await type("input[name=note]", "后填的");
-  await letGo();
   await until("规则加上了", () => page.$("li.rule"));
-  assert.ok((await text()).includes("先填的"));
-  assert.equal(await page.$eval("input[name=note]", (e) => e.value), "后填的", "添加好以后不能清掉后填的");
+  assert.ok(page.url().endsWith("#/rules") && (await text()).includes("先填的"));
   await shot("规则");
 
   step("名称、文件名、日志里的注入");
@@ -904,8 +909,11 @@ async function approving() {
   await sending();
 
   step("需要留意、设置、导出");
-  await go("#/settings");
+  await go("#/settings/command");
   await see("许愿时用的");
+  await shot("设置-外部命令", { only: ["", "-手机"] });
+  await go("#/settings");
+  await see("单独存放");
   await shot("设置页");
   await downloads();
   await go("#/timeline");
@@ -1050,6 +1058,8 @@ async function quitting() {
   await until("对话框", () => page.$("dialog[open]"));
   await click("保存并清理", "dialog");
   await until("存下了", async () => (await cli("contents")).includes("7 天后自动清理，总量不限"));
+  await click("删除内容，留下记录", "#main", false);
+  await page.waitForSelector("select[name=erase-app]");
   await page.select("select[name=erase-app]", "evil");
   await page.select("select[name=erase-days]", "0");
   await click("删除内容…");
@@ -1072,7 +1082,7 @@ async function removing() {
   await leaving();
 
   step("删除历史要再确认");
-  await go("#/settings");
+  await go("#/settings/history");
   await page.waitForSelector("select[name=days]");
   await page.select("select[name=days]", "0");
   await click("删除…");
@@ -1425,6 +1435,18 @@ async function phoneMoves() {
     await until(`按 ${ms} 毫秒，点到了 ${name}`, () => p.evaluate((name) => location.hash === `#/${name}` && !!document.querySelector(`#main > .page-${name}`), name));
     await still();
   }
+  // 换页的动画还没放完就点下一个：浏览器那时把底栏当作画，不认按在它上面
+  await p.evaluate(() => {
+    const slow = new CSSStyleSheet();
+    slow.replaceSync(":root[data-go]::view-transition-new(root) { animation-duration: 1s !important; }");
+    document.adoptedStyleSheets = [slow];
+  });
+  await p.touchscreen.tap(...await middle("wish"));
+  await at("正在换到许愿", () => document.documentElement.dataset.go === "side" && !!document.querySelector("#main > .page-wish"));
+  await p.touchscreen.tap(...await middle("timeline"));
+  await at("动画里点到了动态", () => location.hash === "#/timeline" && !!document.querySelector("#main > .page-timeline"));
+  await p.evaluate(() => { document.adoptedStyleSheets = []; });
+  await still();
   await went();
   await p.focus("#nav .nav-main a[href='#/me']");
   await p.keyboard.press("Enter");
@@ -1770,8 +1792,8 @@ async function leaving() {
   assert.match(await open("卸载…"), /删掉它保存的 \d+ 条数据/);
   await shot("卸载", { only: ["", "-手机", "-深色"] });
   await click("取消", "dialog");
-  await see("数据和卸载");
-  await click("看看有哪些");
+  await see("卸载…");
+  await click("它保存的数据", undefined, false);
   await see("名字和内容都是应用自己存的");
   await click("看内容");
   await until("看到内容", () => page.$(".data .content .verbatim"));
@@ -1780,7 +1802,7 @@ async function leaving() {
   const saved = async () => JSON.parse(await cli("--json", "data", "list", "expense")).data.all;
   const before = await saved();
   await go("#/app/expense");
-  await see("数据和卸载");
+  await see("卸载…");
   await open("卸载…");
   const file = exported();
   await click("导出备份", "dialog");
@@ -2055,7 +2077,7 @@ async function appUi() {
   await go("#/app/panel");
   await see("权限和正在用的版本一样", 30000);
   await see("它的界面现在画不出来");
-  assert.deepEqual(await page.$$eval(".steps button", (all) => all.filter((e) => e.checkVisibility()).map((e) => e.innerText)), ["让模型修", "放弃这个版本"]);
+  assert.deepEqual(await page.$$eval(".steps button", (all) => all.filter((e) => e.checkVisibility()).map((e) => e.innerText)), ["让模型修", "保存自己的数据", "放弃这个版本"]);
   await shot("启用-画不出来", { only: ["", "-手机"] });
   await cli("discard", "panel");
   await go("#/open/todo");
@@ -2532,10 +2554,10 @@ async function resources() {
   await see("我是 fake/quick，强度 low<b>粗</b>");
   await shot("模型-第三步", { only: ["", "-手机"] });
   await click("看全部设置");
-  await see("没有单独选的都用 快速");
+  await until("默认用快速", () => page.$eval(`select[aria-label="默认用哪套模型配置"]`, (e) => e.selectedOptions[0].text === "快速"));
 
   // 再加一套，给应用的一个用途
-  await click("添加模型配置");
+  await page.click("a[aria-label=添加模型配置]");
   await type("input[name=model]", "fake/smart");
   await page.waitForSelector("select[name=effort]"); // 模型列表回来后才有
   await page.select("select[name=effort]", "high");
@@ -2561,6 +2583,7 @@ async function resources() {
   await until("换好了", async () => (await uses())["app:asker/write"] === smart);
   await shot("模型");
   await go("#/app/asker");
+  await click("用的模型", undefined, false);
   await see("写一句总结：仔细");
   await shot("应用-用的模型", { only: ["", "-手机"] });
   await click("同意这些权限");
@@ -2586,12 +2609,10 @@ async function resources() {
 
   // 共用的：只给一个用途改；再改全部
   await go("#/resources");
-  await page.waitForSelector(`a[aria-label="改给想法分类用的模型和参数"]`);
-  // 没有单独选的收在一起，展开才看得到
-  await page.evaluate(() => [...document.querySelectorAll("#main summary")].find((e) => e.innerText.startsWith("没有单独选的")).click());
-  await page.click(`a[aria-label="改给想法分类用的模型和参数"]`);
+  await page.waitForSelector("a[aria-label=修改快速]");
+  await page.click("a[aria-label=修改快速]");
   await see("改了会一起变");
-  assert.equal(await page.$eval("select[name=scope]", (e) => e.value), "app:asker/sort");
+  await page.select("select[name=scope]", "app:asker/sort");
   await until("现在没有指定", () => page.$eval("select[name=effort]", (e) => e.textContent.includes("由模型服务决定")));
   await page.select("select[name=effort]", "none");
   await shot("模型-改共用的", { only: ["", "-手机"] });
@@ -2601,10 +2622,13 @@ async function resources() {
   assert.ok(after["app:asker/sort"] !== after.default && after.wish === after.default, JSON.stringify(after));
 
   // 换花费单位：填过的单价去掉，以前花的分开算
-  await go("#/resources");
+  await go("#/resources/costs");
   await see("（含估算）");
   // 测试的数据目录不是默认的那个，不碰系统的钥匙串，并写明原因
+  await go("#/resources/secrets");
   await see("没有用系统的钥匙串：数据目录不是默认的那个");
+  await go("#/resources");
+  await page.waitForSelector(`a[aria-label^="修改127.0.0.1"]`);
   await page.click(`a[aria-label^="修改127.0.0.1"]`);
   await page.waitForSelector("input[name=unit]");
   // 写法不同的美元不算换单位
@@ -2624,23 +2648,32 @@ async function resources() {
   await click("保存");
   await until("提醒", () => page.$("dialog[open]"));
   await click("换单位", "dialog");
-  await see("上限 500 <b>积分</b>");
+  const config = async (name) => {
+    await go("#/resources");
+    await page.waitForSelector(`a[aria-label="修改${name}"]`);
+    await page.click(`a[aria-label="修改${name}"]`);
+    await page.waitForSelector(`button[aria-label="删除${name}"]`);
+  };
+  await config("快速");
   await page.click(`button[aria-label="用快速试一句"]`);
-  // 取消的那次许愿只知道一部分花费
-  await see("0.012 <b>积分</b>、至少");
+  await see("能用。");
+  await config("仔细");
   await page.click(`button[aria-label="用仔细试一句"]`);
   await see("花费不明");
-  await see("1 次不知道花费，填单价");
-  await shot("模型-两种单位", { only: ["", "-手机"] });
+  await go("#/resources/costs");
+  await see("上限 500 <b>积分</b>");
+  // 取消的那次许愿只知道一部分花费
+  await see("0.012 <b>积分</b>、至少");
+  await see("1 次不知道花费，点开填单价");
+  await shot("花费-两种单位", { only: ["", "-手机"] });
   // 单价写错了：展开那一栏，看得到是哪里
-  // 取消的那次许愿不知道全部花费，所以“快速”也有这个链接；这里要“仔细”的，在最后
-  await page.evaluate(() => [...document.querySelectorAll("#main a")].filter((a) => a.innerText === "填单价").at(-1).click());
+  await page.click("a[aria-label=修改仔细]");
   await until("预填", () => page.$eval("input[name=price_input]", (e) => e.value === "3"));
   await page.$eval("input[name=price_input]", (e) => { e.value = "9999999"; });
   await click("保存");
   await see("0 到 1000000 之间");
   assert.ok(await page.$eval("input[name=price_input]", (e) => e.checkVisibility()));
-  await click("取消");
+  await click("模型", "#main");
   // 命令行也替用户填单价
   const at = JSON.parse(await cli("--json", "models")).data.services[0].id;
   await cli("models", "add", at, "other/model-7", "--title", "命令行加的");
@@ -2649,12 +2682,14 @@ async function resources() {
   await cli("models", "remove", filled.configs.find((c) => c.title === "命令行加的").id);
 
   // 换成云端的：先问；拿不到模型列表时直接填名字
-  await click("添加模型服务");
+  await go("#/resources");
+  await page.waitForSelector("a[aria-label=添加模型服务]");
+  await page.click("a[aria-label=添加模型服务]");
   await type("input[name=base_url]", "https://cloud.invalid/v1");
   await page.select("select[name=secret]", "none");
   await click("保存");
   await see("cloud.invalid");
-  await click("添加模型配置");
+  await page.click("a[aria-label=添加模型配置]");
   await page.waitForSelector("select[name=service]");
   await page.select("select[name=service]", "cloud-invalid");
   await see("拿不到模型列表", 30000);
@@ -2679,16 +2714,17 @@ async function resources() {
     await click("删除", "dialog");
     await until("删掉了", async () => !(await page.$(`button[aria-label="删除${label}"]`)));
   };
+  await config("快速");
   await remove("快速", async () => {
     await page.select("dialog select", smart);
     await shot("模型-删除", { only: ["", "-手机"] });
   });
   assert.equal((await uses()).default, smart);
-  await remove("快速 · 给想法分类");
-  await remove("big-one");
-  await page.click(`button[aria-label="删除cloud.invalid"]`);
-  await click("删除", "dialog");
-  await unseen("cloud.invalid");
+  for (const name of ["快速 · 给想法分类", "big-one", "cloud.invalid"]) {
+    await config(name);
+    await remove(name);
+  }
+  await config("仔细");
   await remove("仔细", () => shot("模型-删除最后一套", { only: [""] }));
   await see("选一个模型");
   await click("改接口或密钥");
@@ -2698,7 +2734,8 @@ async function resources() {
   await see("接口：我的服务");
   await cli("models", "remove-service", JSON.parse(await cli("--json", "models")).data.services[0].id);
   await see("先填接口地址和密钥");
-  await go("#/resources");
+  await go("#/resources/secrets");
+  await page.waitForSelector("button[aria-label^=换掉]");
   const secret = JSON.parse(await cli("--json", "secrets")).data.find((s) => s.title.includes("127.0.0.1"));
   await page.click(`button[aria-label="换掉${secret.title}的值"]`);
   await page.type("dialog input", "sk-other");
@@ -2786,6 +2823,7 @@ async function modelInput() {
   await see("没有记录发给模型的内容");
   await see("我是 fake/quick，强度 low");
   await go("#/app/asker");
+  await click("用的模型", undefined, false);
   await see("平时只记大小，不记内容");
   await page.click("input[name=record-input]");
   await noticed("打开了，从下一次开始记");
@@ -2987,11 +3025,12 @@ async function oddThinking() {
   assert.deepEqual(r.any, []);
 }
 
-/** 思考的内容只往后加：选中的字、焦点、往上翻到的地方都还在；原来就在底部才跟着滚。 */
+/** 思考的内容只往后加：选中的字、焦点、往上翻到的地方都还在；原来就在底部才跟着滚。模型每写一段就停下，等这里放行。 */
 async function thinkingGrows() {
   const box = ".now-thought .verbatim";
   const lines = () => page.$$eval(`${box} li`, (all) => all.map((e) => e.innerText.trimEnd()));
-  const step = (all) => Number(/^再想第 (\d+)/.exec(all.at(-1))?.[1] ?? 0);
+  // 等的时候只看最后一行：几千行全读一遍很慢
+  const wrote = (what, end, ms) => until(what, () => page.$eval(box, (e, end) => e.lastElementChild.innerText.trimEnd() === end, end), ms);
   await page.$eval(box, (e) => {
     e.focus();
     e.scrollTop = 30;
@@ -3001,8 +3040,8 @@ async function thinkingGrows() {
     focused: document.activeElement === e, top: e.scrollTop, selected: String(getSelection()).trim(),
     bottom: e.scrollHeight - e.scrollTop - e.clientHeight,
   }));
-  let from = step(await lines());
-  await until("又想了一些", async () => step(await lines()) > from + 10);
+  await host.model_goes_on();
+  await wrote("又想了一些", "再想第 30");
   const now = await state();
   assert.deepEqual([now.focused, now.top, now.selected], [true, 30, "一行"]);
   // 切成几段送来的行要接得上，不重不漏
@@ -3011,13 +3050,12 @@ async function thinkingGrows() {
   assert.deepEqual(all.slice(22, -1), all.slice(22, -1).map((_, i) => `再想第 ${i} ${" ".repeat(i % 3)}步`));
   // 在底部时跟着滚
   await page.$eval(box, (e) => { e.scrollTop = e.scrollHeight; });
-  from = step(await lines());
-  await until("又想了一些", async () => step(await lines()) > from + 5);
+  await host.model_goes_on();
+  await wrote("再想了一些", "再想第 60");
   assert.ok((await state()).bottom < 9, "跟着滚到底");
   // 太长时去掉最前面的，留下的仍然接得上，看着的地方不动
-  // 只看最后一行：全部读一遍要很久，会错过
-  const last = () => page.$eval(box, (e) => e.lastElementChild.innerText.trimEnd());
-  await until("想了很多", async () => (await last()) === "长 3999");
+  await host.model_goes_on();
+  await wrote("想了很多", "长 3999");
   await page.$eval(box, (e) => {
     e.scrollTop = e.children[e.children.length - 50].offsetTop - e.offsetTop;
     getSelection().selectAllChildren(e.children[e.children.length - 50]);
@@ -3029,7 +3067,8 @@ async function thinkingGrows() {
     return li && Math.round(li.getBoundingClientRect().top - e.getBoundingClientRect().top);
   });
   const place = await seen();
-  await until("想完了", async () => (await last()) === "长 7999", 20000);
+  await host.model_goes_on();
+  await wrote("想完了", "长 7999", 20000);
   const rest = await lines();
   assert.ok(rest.length < 8000, "前面的去掉了");
   const first = Number(/\d+/.exec(rest[1])[0]);
@@ -3164,7 +3203,7 @@ async function explaining() {
 
 /** 换了模型服务，而页面只取到一半、或取不到：屏幕写着发给谁，就只会要求发给谁。 */
 async function changedWhileReading() {
-  const notice = () => page.$eval(".says-model .hint", (e) => e.innerText);
+  const notice = () => page.$eval(".to-whom", (e) => e.innerText);
   const question = () => page.$eval("textarea[name=question]", (e) => e.value);
   const [here, port] = /127\.0\.0\.1:(\d+)/.exec(await notice());
   const there = `localhost:${port}`;

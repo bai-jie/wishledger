@@ -56,7 +56,7 @@ const list = (items, redraw, app) => h("ul", { class: "rows" }, really(items).ma
       (i.partly ?? []).map((x) => h("p", { class: "hint" }, "其中一部分：", u(x))),
       h("p", { class: "hint" }, since(i)), h("p", { class: "hint" }, used(i.used)),
       i.fixed && h("p", { class: "hint" }, "不能在这里收回：", u(i.fixed), "。",
-        ["files", "commands"].includes(i.what.kind) && h("a", { href: "#/rules" }, "去加规则"))),
+        ["files", "commands"].includes(i.what.kind) && h("a", { href: "#/rules/add" }, "去加规则"))),
     !i.fixed && action(text, async () => {
       await undo();
       toast(done);
@@ -64,8 +64,8 @@ const list = (items, redraw, app) => h("ul", { class: "rows" }, really(items).ma
     }, { class: "link", "aria-label": `${text}：${name}` }));
 }));
 
-const part = (title, hint, items, redraw) => items.length > 0
-  && h("section", {}, h("h2", {}, title), hint && h("p", { class: "hint" }, hint), list(items, redraw));
+const part = (title, items, redraw, { before, after } = {}) => items.length > 0
+  && h("section", {}, h("h2", {}, title), before && h("p", { class: "hint" }, before), list(items, redraw), after && h("p", { class: "hint" }, after));
 
 const straight = (a) => a.items.filter((i) => ["auto", "model"].includes(i.really)).length;
 
@@ -75,14 +75,14 @@ function all(a, redraw) {
     h("h1", {}, "自动同意"),
     h("p", { class: "lead" }, "下面这些不会先问你。收回马上生效。"),
     nothing && empty("没有不问你就会做的", h("p", {}, "启用了应用，或批准时选了“以后都允许”，就会出现在这里。")),
-    part("往网站提交", "内容不会先给你看，发出去的收不回。", a.sends, redraw),
-    part("agent", null, a.agent, redraw),
-    part("交给模型决定的", ["由 ", u(a.decider ?? ""), " 替你决定，它可能判断错；拿不准时才问你。"], a.model, redraw),
-    part("只在正在进行的运行里", "运行一结束就不算了。", a.running, redraw),
+    part("往网站提交", a.sends, redraw, { before: "内容不会先给你看，发出去的收不回。" }),
+    part("agent", a.agent, redraw),
+    part("交给模型决定的", a.model, redraw, { before: ["由 ", u(a.decider ?? ""), " 替你决定，它可能判断错；拿不准时才问你。"] }),
+    part("只在正在进行的运行里", a.running, redraw, { after: "运行一结束就不算了。" }),
     a.apps.length > 0 && h("section", {}, h("h2", {}, "应用"),
-      h("p", { class: "hint" }, "启用时你看过、同意过的权限。"),
       h("ul", { class: "rows entries" }, a.apps.map((x) => h("li", {}, h("a", { class: "row", href: `#/auto/${encodeURIComponent(x.app)}` },
-        h("span", { class: "row-main" }, u(x.name)), h("span", { class: "row-value" }, `${straight(x)} 条`), icon("next")))))),
+        h("span", { class: "row-main" }, u(x.name)), h("span", { class: "row-value" }, `${straight(x)} 条`), icon("next"))))),
+      h("p", { class: "hint" }, "启用时你看过、同意过的权限。")),
   ];
 }
 
@@ -94,8 +94,8 @@ function one(a, id, redraw) {
   return [
     h("h1", {}, u(x?.name ?? sends[0].what.name)),
     h("p", { class: "lead" }, "它做这些不会先问你。改了马上生效，想放回“允许”去", page, "。"),
-    list([...sends, ...(x?.items ?? [])], redraw, id),
-    x?.tightened > 0 && h("p", { class: "hint" }, `另有 ${x.tightened} 条你收紧了，不在这里。`),
+    h("section", {}, list([...sends, ...(x?.items ?? [])], redraw, id),
+      x?.tightened > 0 && h("p", { class: "hint" }, `另有 ${x.tightened} 条你收紧了，不在这里。`)),
   ];
 }
 

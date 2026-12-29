@@ -132,7 +132,7 @@ function chooser({ info, data }, answers, show, said, stale) {
       await Promise.all(asks.map(async (a) => {
         const c = data.configs.find((x) => x.id === a.config);
         const said = h("p", { class: "loading" }, "正在等它回答…");
-        const box = h("section", { class: "trial-answer", "aria-busy": "true" }, h("h4", {}, u(c.title)), said);
+        const box = h("section", { class: "trial-answer", "aria-busy": "true" }, h("h3", {}, u(c.title)), said);
         answering.set(a, said);
         answers.append(box);
         try {
@@ -140,7 +140,7 @@ function chooser({ info, data }, answers, show, said, stale) {
         } catch (e) {
           changedSince ||= e.code === "stale";
           box.removeAttribute("aria-busy");
-          fill(box, h("h4", {}, u(c.title)), h("p", { class: "error-text" }, message(e)));
+          fill(box, h("h3", {}, u(c.title)), h("p", { class: "error-text" }, message(e)));
         } finally {
           answering.delete(a);
         }
@@ -246,7 +246,7 @@ function answer(t, { data, info, use, refresh }) {
     refresh(fresh, t.id);
   };
   return h("section", { class: "trial-answer", tabindex: "-1" },
-    h("h4", {}, t.original ? "原来的回答" : w ? u(w.title) : "试过的一套", " ", a?.current && tag(["现在用的", "on"])),
+    h("h3", {}, t.original ? "原来的回答" : w ? u(w.title) : "试过的一套", " ", a?.current && tag(["现在用的", "on"])),
     h("p", { class: "meta" }, h("span", {}, time(t.time)), t.model && h("span", {}, u(t.model, "id")), t.service && h("span", {}, "发给 ", u(t.service)),
       said.map((x) => h("span", {}, x)), t.changed && h("span", {}, "临时改了参数")),
     h("dl", { class: "facts" },

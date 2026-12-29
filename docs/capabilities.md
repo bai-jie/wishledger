@@ -26,7 +26,7 @@
 | `fs.move` | `fs/main` | `from`：原路径（只能是普通文件）<br>`to`：目标路径（含文件名）；已存在时失败，不覆盖。扩展名要和原来的一样 | `to`：实际目标路径<br>`created_dirs`：新建的目录 | 目录 | 是 | 1 |
 | `fs.read` | `fs/main` | `path`：文件，绝对路径或以 `~/` 开头<br>`first_line`：从第几行开始（从 1 数），默认从头<br>`lines`：最多读几行；不写时应用读到底，agent 读 2000 行<br>`encoding`：文件的编码。一般不写，自动认；知道是哪种、自动又认不准时才写。`gbk` 含 GB2312、GB18030。只有应用能写 | `content`：内容，已转成 UTF-8（账本里只记校验和）<br>`total_lines`：文件共有几行<br>`encoding`：按什么编码读的 | 目录 | 无需（只读） | 5 |
 | `fs.read_raw` | `fs/main` | `path`：文件，绝对路径或以 `~/` 开头 | `data`：原样的内容，用标准的 base64 写（账本里只记校验和）<br>`size`：大小（字节） | 目录 | 无需（只读） | — |
-| `fs.read_image` | `fs/main` | `path`：图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧） | `data`：缩小后的 JPEG，长边最多 1600，已经摆正，不带拍摄位置等信息；用标准的 base64 写（账本里只记校验和）。直接放进 `llm.ask` 的 `images`<br>`width`：缩小后的宽<br>`height`：缩小后的高<br>`original_width`：原来的宽<br>`original_height`：原来的高 | 目录 | 无需（只读） | — |
+| `fs.read_image` | `fs/main` | `path`：图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧），和 PDF 里扫描成一整张图片的页<br>`page`：只用于 PDF，也必须写：看第几页，第一页是 1。这一页只有一张 JPEG 或普通压缩的图片才行；还有别的字、图形、批注，由几张拼成，或是 JBIG2、CCITT、JPEG 2000 的，都会失败（`unsupported`）并说明原因 | `data`：缩小后的 JPEG，长边最多 1600，已经摆正，不带拍摄位置等信息；用标准的 base64 写（账本里只记校验和）。直接放进 `llm.ask` 的 `images`<br>`width`：缩小后的宽<br>`height`：缩小后的高<br>`original_width`：原来的宽<br>`original_height`：原来的高<br>`page_count`：是 PDF 时，一共几页 | 目录 | 无需（只读） | — |
 | `fs.create` | `fs/main` | `path`：新文件，绝对路径或以 `~/` 开头；上级目录不存在就一起新建。已经有同名的就失败（`already_exists`）<br>`content`：内容 | `path`：实际路径<br>`created`：是否新建 | 目录 | 是 | 6 |
 | `fs.append` | `fs/main` | `path`：文件；不存在就新建，连同上级目录<br>`content`：加在末尾的内容。原来最后一行没有换行时，先补上换行 | `path`：实际路径<br>`created`：是否新建 | 目录 | 是 | 6 |
 | `fs.replace` | `fs/main` | `path`：文件；不存在就新建，连同上级目录<br>`content`：完整的新内容；原来的内容全部换掉 | `path`：实际路径<br>`created`：是否新建 | 目录 | 是 | 6 |
@@ -55,7 +55,7 @@
 - `fs.*` 不能访问系统自己的数据目录。`fs.move` 只移动普通文件，不移动目录和符号链接，不支持跨文件系统。
 - 应用用 `fs.read` 时，范围只能引用由用户填的文件夹设置；不写 `lines` 就读到底。一次运行最多读到 20 MB，按原文件大小算。编码自动认，转成 UTF-8；agent 只能读 UTF-8 的，不能写 `encoding`。做法见 design.md 的“读文件内容”。
 - `fs.read_raw` 的范围、私密位置、合计 20 MB 都和 `fs.read` 一样；一个文件最大 3 MB。例子里的假文件也写成 base64，如 `{"data": "5L2g5aW9", "size": 6}`（`base64 -w0 文件` 就能得到）。
-- `fs.read_image` 的范围、私密位置也和 `fs.read` 一样；原文件最大 20 MB，不超过 6400 万像素，回复里的图片最多 1 MB。一次运行合计 20 MB，按缩小后的大小算。读不了 HEIC、TIFF、SVG 等，会说明原因。账本里只记校验和。
+- `fs.read_image` 的范围、私密位置也和 `fs.read` 一样；原文件最大 20 MB，不超过 6400 万像素，回复里的图片最多 1 MB。一次运行合计 20 MB，按缩小后的大小算。读不了 HEIC、TIFF、SVG 等，会说明原因。PDF 要写 `page`，只看得了一页就是一整张图片的，见 design.md 的“扫描的 PDF”。账本里只记校验和。
 - `llm.ask` 的 `images` 一次最多 8 张，每张最大 1 MB，合计 2.8 MB，只收 JPEG 和 PNG；带着拍摄信息的不收，要先经过 `fs.read_image`。有图片时可以不写 `content`。做法见 design.md 的“看图片”。
 - 应用用 `fs.*` 碰不到私密位置（隐藏文件和目录、`~/Library`、系统目录），`fs.list` 也不列出它们和像私钥的文件，只在 `hidden` 里给出个数（agent 的照样列出）；`fs.read`、`fs.read_raw`、`fs.read_image` 也不读看名称像私钥或密码库的文件，`fs.move` 不能把它们改名成别的类型，也不能把别处的文件移进这个应用能读的文件夹。
 - 应用写文件用 `fs.create`、`fs.append`、`fs.replace`：范围也只能引用由用户填的文件夹设置，只能写 `.txt`、`.md`、`.markdown`、`.csv`、`.tsv`、`.log`，写完最大 1 MB，原来的要是 UTF-8 文本；`.log` 不能用 `fs.replace`。账本里的回复比应用拿到的多一项 `diff`。做法见 design.md 的“写文件”。

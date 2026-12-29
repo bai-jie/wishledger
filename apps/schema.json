@@ -270,7 +270,7 @@
       }
     },
     "fs.read_image": {
-      "description": "读取照片、截图等图片，缩小并重新编码，用来给模型看；原文件最大 20 MB",
+      "description": "读取照片、截图等图片，或 PDF 里扫描的一页，缩小并重新编码，用来给模型看；原文件最大 20 MB",
       "actor": "fs/main",
       "permission": "fs.read_image",
       "scope": "目录",
@@ -281,7 +281,16 @@
         "properties": {
           "path": {
             "type": "string",
-            "description": "图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧）"
+            "description": "图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧），和 PDF 里扫描成一整张图片的页"
+          },
+          "page": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 1,
+            "description": "只用于 PDF，也必须写：看第几页，第一页是 1。这一页只有一张 JPEG 或普通压缩的图片才行；还有别的字、图形、批注，由几张拼成，或是 JBIG2、CCITT、JPEG 2000 的，都会失败（`unsupported`）并说明原因"
           }
         },
         "required": [
@@ -319,6 +328,15 @@
             "format": "uint32",
             "minimum": 0,
             "description": "原来的高"
+          },
+          "page_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "description": "是 PDF 时，一共几页"
           }
         },
         "required": [

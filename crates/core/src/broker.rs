@@ -448,7 +448,11 @@ impl Core {
                 {
                     let known = match (step.capability, &read.shrunk) {
                         (capability::RAW_CONTENT, _) => Some((read.sha256.clone(), at.clone())),
-                        (_, Some(sum)) => Some((sum.clone(), format!("{at}（缩小后的图片）"))),
+                        (_, Some(sum)) => {
+                            let page = step.args["page"].as_u64();
+                            let page = page.map_or(String::new(), |n| format!(" 第 {n} 页"));
+                            Some((sum.clone(), format!("{at}{page}（缩小后的图片）")))
+                        }
                         _ => None,
                     };
                     run.raw_files.lock().unwrap().extend(known);

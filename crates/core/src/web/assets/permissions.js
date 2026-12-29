@@ -103,8 +103,12 @@ function entries(r, changed) {
     const notes = { ask: e.if_ask, deny: e.if_deny }[e.choice] ?? [];
     return h("li", { class: "permission" },
       h("div", {},
-        h("p", {}, named(e), " ", e.added && tag(["新版本多要的", "new"])),
+        h("p", {}, e.contracts?.length > 0
+          ? h("button", { type: "button", class: "about", "aria-label": `看约定：${e.title}`, onclick: () => contract(e.contracts, r.app, e.fixed) }, u(e.title))
+          : h("strong", {}, u(e.title)), " ", e.added && tag(["新版本多要的", "new"])),
+        e.scope ? h("p", { class: "hint" }, exact(e.scope)) : e.unset && h("p", { class: "hint" }, "（设置还没有填）"),
         first && h("p", { class: "hint" }, u(e.about)),
+        !(e.contracts?.length > 0) && e.fixed && h("p", { class: "hint" }, "不能单独关：", u(e.fixed)),
         other(e),
         e.auto && e.choice === "allow" && h("p", { class: "hint" }, limit(e.auto.per_day), `；已经 ${e.auto.used} 次。`,
           action("改次数", async () => {
@@ -116,15 +120,6 @@ function entries(r, changed) {
         problem),
       pick || tag(choices.allow));
   }));
-}
-
-/** 不常看的：每一条的约定，和有的为什么不能单独关。 */
-function finePrint(r) {
-  const once = r.items.filter((e, i) => (e.contracts?.length > 0 || e.fixed) && r.items.findIndex((x) => x.of.permission === e.of.permission) === i);
-  return once.length > 0 && h("details", {}, h("summary", {}, "每一条的约定"),
-    ul(once.map((e) => [u(e.title), " ",
-      e.contracts?.length > 0 && button("看约定", () => contract(e.contracts, r.app), { class: "link", "aria-label": `看约定：${e.title}` }),
-      e.fixed && h("p", { class: "hint" }, "不能单独关：", u(e.fixed))]), "plain"));
 }
 
 /** “注意”：按清单算；因为收紧了，现在走不通的写明。 */
@@ -194,15 +189,15 @@ export const tightened = (r) => r.items.filter((e) => e.choice !== "allow" && e.
 /** 展开着“正在用的版本”的应用：改过以后重画时照样展开。 */
 const opened = new Set();
 
-/** 它能做什么，每一条都能收紧。`redraw` 重画整页。 */
-export function abilities(r, info, redraw) {
+/** 它能做什么，每一条都能收紧。`redraw` 重画整页；`when`：什么时候运行也写在这里。 */
+export function abilities(r, info, redraw, when = true) {
   const part = (title, items, empty) => (items.length > 0 || empty) && [
     h("h3", {}, title), items.length ? ul(items, "rows lines-list") : h("p", { class: "hint" }, empty)];
   const both = info.active && info.pending;
   const changed = async (now, at) => {
     // 设置改了还没保存：只换这一块，不丢掉填的
     if (document.querySelector("form[data-changed]")) {
-      section.replaceWith(abilities(now ?? await run("permissions", { app: info.app }), info, redraw));
+      section.replaceWith(abilities(now ?? await run("permissions", { app: info.app }), info, redraw, when));
     } else await redraw();
     if (at) [...document.querySelectorAll("li.permission select")].find((x) => x.name === at)?.focus();
   };
@@ -216,11 +211,10 @@ export function abilities(r, info, redraw) {
     r.changes.length > 0 && h("div", { class: "changes" },
       h("strong", {}, "和正在用的版本相比"), ul(r.changes.map(permission))),
     r.needs?.length > 0 && h("h3", {}, "允许它做的"),
-    h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && ["可以单独收紧，马上生效",
-      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"],
-      info.status === "enabled" && h("a", { href: `#/auto/${encodeURIComponent(info.app)}` }, "哪些不问你就会做、用过几次")),
     entries(r, changed),
-    finePrint(r),
+    h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && ["可以单独收紧，马上生效",
+      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"], r.items.some((e) => e.contracts?.length > 0) && "点一条的名称看它的约定。",
+      info.status === "enabled" && h("a", { href: `#/auto/${encodeURIComponent(info.app)}` }, "哪些不问你就会做、用过几次")),
     both && h("details", {
       open: opened.has(info.app),
       ontoggle: async (event) => {
@@ -233,7 +227,7 @@ export function abilities(r, info, redraw) {
         }
       },
     }, h("summary", {}, `正在用的版本 ${info.active.version} 的权限`), using),
-    part("什么时候运行", r.triggers.map((x) => u(x)), "自己不会运行。"),
+    when && part("什么时候运行", r.triggers.map((x) => u(x)), "自己不会运行。"),
     part("供其他应用请求的", r.provides.map((x) => u(x))));
   return section;
 }
@@ -251,8 +245,8 @@ const start = (v) => {
 };
 
 /** 看约定。内置的来自系统的定义；应用自己定的放在带竖线的框里，写明是它自己说的。
- * `app`：问模型时记不记内容，每个应用可以不同；别的应用实现的能力，看它带的那一份。 */
-export async function contract(names, app) {
+ * `app`：问模型时记不记内容，每个应用可以不同；别的应用实现的能力，看它带的那一份。`fixed`：为什么不能单独关。 */
+export async function contract(names, app, fixed) {
   const body = h("div", { class: "dialog-body" }, h("p", { class: "loading" }, "正在读取…"));
   const d = h("dialog", { "aria-labelledby": "contract-title" },
     h("h2", { id: "contract-title" }, "约定"), body,
@@ -266,7 +260,7 @@ export async function contract(names, app) {
       h("h4", {}, "交出去的"), fields(c.request),
       h("h4", {}, "拿回来的"), fields(c.reply),
       c.notes.length > 0 && (c.own || c.sha256) ? [h("h4", {}, "说明"), ul(c.notes.map((n) => u(n)))] : c.notes.map((n) => h("p", {}, u(n)))];
-    fill(body, all.map((c) => h("section", {},
+    fill(body, fixed && h("p", {}, "不能单独关：", u(fixed)), all.map((c) => h("section", {},
       h("h3", {}, c.own ? ["它自己说是：", u(c.title)] : u(c.title), " ", u(c.capability, "id")),
       h("dl", { class: "facts" }, h("dt", {}, "谁定的"), h("dd", {}, u(c.set_by)), h("dt", {}, "交给谁"), h("dd", {}, u(c.handled_by))),
       c.own ? h("div", { class: "says" }, said(c)) : said(c),
