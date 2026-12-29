@@ -1,4 +1,4 @@
-// 在容器里运行，由 showcase.py --frames 启动：不用显卡时，滚动、换页、停着各要多久画一帧。
+// 在容器里运行，由 showcase.py --frames 启动：不用显卡时，停着占多少处理器，滚动、换页各要多久画一帧。
 // 只能在同一台机器上比较：三种特效之间，或改之前和改之后。
 import fs from "node:fs";
 import { NAME, launch } from "/ui/browsers.mjs";
@@ -63,8 +63,12 @@ for (const state of states.length ? states : ["home"]) {
         while (document.documentElement.scrollHeight < innerHeight * 3) list.append(...all.map((e) => e.cloneNode(true)));
       }, effects);
       await new Promise((r) => setTimeout(r, 400));
-      const out = [];
-      for (const [kind, name] of [["idle", "停着"], ["scroll", "滚动"], ["scroll", "再滚"], ["focus", "点进输入框"], ["switch", "换页"]]) {
+      // 停着时不能数帧：数帧本身就要它每帧都画
+      await new Promise((r) => setTimeout(r, 1500));
+      const [quiet, since] = [used(), performance.now()];
+      await new Promise((r) => setTimeout(r, 4000));
+      const out = [`停着 占 ${((used() - quiet) / (performance.now() - since)).toFixed(2)} 个核 `];
+      for (const [kind, name] of [["scroll", "滚动"], ["scroll", "再滚"], ["focus", "点进输入框"], ["switch", "换页"]]) {
         const [before, start] = [used(), performance.now()];
         const r = await page.evaluate(measure, kind);
         const cores = (used() - before) / (performance.now() - start);
