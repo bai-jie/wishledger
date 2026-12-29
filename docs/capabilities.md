@@ -23,7 +23,7 @@
 | `approval.ask_llm` | `approval/llm` | 同上 | 允许 / 拒绝 / 拿不准，理由、模型 | 只有 `approval/main` 能请求 | 无需 | 5 |
 | `approval.ask_user` | `approval/user` | 同上 | 允许 / 拒绝 / 没有答复，说明 | 只有 `approval/main` 能请求 | 无需 | 5 |
 | `fs.list` | `fs/main` | `dir`：目录，绝对路径或以 `~/` 开头 | `entries`：每一项的名称、类型、大小、修改时间<br>`skipped`：名称不是有效 UTF-8 而没有列出的项数<br>`hidden`：因为隐藏或私密（名称以 `.` 开头、像私钥、系统目录等）而没有列出的项数 | 目录 | 无需（只读） | 1 |
-| `fs.move` | `fs/main` | `from`：原路径（只能是普通文件）<br>`to`：目标路径（含文件名）；已存在时失败，不覆盖 | `to`：实际目标路径<br>`created_dirs`：新建的目录 | 目录 | 是 | 1 |
+| `fs.move` | `fs/main` | `from`：原路径（只能是普通文件）<br>`to`：目标路径（含文件名）；已存在时失败，不覆盖。扩展名要和原来的一样 | `to`：实际目标路径<br>`created_dirs`：新建的目录 | 目录 | 是 | 1 |
 | `fs.read` | `fs/main` | `path`：文件，绝对路径或以 `~/` 开头<br>`first_line`：从第几行开始（从 1 数），默认从头<br>`lines`：最多读几行；不写时应用读到底，agent 读 2000 行<br>`encoding`：文件的编码。一般不写，自动认；知道是哪种、自动又认不准时才写。`gbk` 含 GB2312、GB18030。只有应用能写 | `content`：内容，已转成 UTF-8（账本里只记校验和）<br>`total_lines`：文件共有几行<br>`encoding`：按什么编码读的 | 目录 | 无需（只读） | 5 |
 | `fs.create` | `fs/main` | `path`：新文件，绝对路径或以 `~/` 开头；上级目录不存在就一起新建。已经有同名的就失败（`already_exists`）<br>`content`：内容 | `path`：实际路径<br>`created`：是否新建 | 目录 | 是 | 6 |
 | `fs.append` | `fs/main` | `path`：文件；不存在就新建，连同上级目录<br>`content`：加在末尾的内容。原来最后一行没有换行时，先补上换行 | `path`：实际路径<br>`created`：是否新建 | 目录 | 是 | 6 |
@@ -49,11 +49,11 @@
 - `fs.*` 不能访问系统自己的数据目录。`fs.move` 只移动普通文件，不移动目录和符号链接，不支持跨文件系统。
 - 应用用 `fs.read` 时，范围只能引用由用户填的文件夹设置；不写 `lines` 就读到底。一次运行最多读到 20 MB，按原文件大小算。编码自动认，转成 UTF-8；agent 只能读 UTF-8 的，不能写 `encoding`。做法见 design.md 的“读文件内容”。
 - 应用用 `fs.*` 碰不到私密位置（隐藏文件和目录、`~/Library`、系统目录），`fs.list` 也不列出它们和像私钥的文件，只在 `hidden` 里给出个数（agent 的照样列出）；`fs.read` 也不读看名称像私钥或密码库的文件，`fs.move` 不能把它们改名成别的类型。
-- 应用写文件用 `fs.create`、`fs.append`、`fs.replace`：范围也只能引用由用户填的文件夹设置，只能写 `.txt`、`.md`、`.markdown`、`.csv`、`.tsv`、`.log`，写完最大 1 MB，原来的要是 UTF-8 文本。账本里的回复比应用拿到的多一项 `diff`。做法见 design.md 的“写文件”。
+- 应用写文件用 `fs.create`、`fs.append`、`fs.replace`：范围也只能引用由用户填的文件夹设置，只能写 `.txt`、`.md`、`.markdown`、`.csv`、`.tsv`、`.log`，写完最大 1 MB，原来的要是 UTF-8 文本；`.log` 不能用 `fs.replace`。账本里的回复比应用拿到的多一项 `diff`。做法见 design.md 的“写文件”。
 - `fs.write`、`fs.edit`、`cmd.run` 只有 agent 能请求；这三个和 agent 的 `fs.read`、`fs.list`，范围是用户给的工作目录；做法见 design.md 的“接入 coding agent 的做法”。不能写的位置见 decisions.md 的 D27。
 - `event.emit` 只能发出以自己的应用 ID 开头的事件，防止冒充；一次运行最多 100 个。
 - 请求的参数最大 4 MB、最多嵌套 64 层。
-- `fs.move` 不覆盖已有文件，要用系统的原子操作保证，不能先检查再移动；目标目录不存在时自动创建并记账，撤销时若目录已空则一并删除。
+- `fs.move` 不能改扩展名，也不能改成开发工具、coding agent 会听从的名字；不覆盖已有文件，要用系统的原子操作保证，不能先检查再移动；目标目录不存在时自动创建并记账，撤销时若目录已空则一并删除。
 
 ## 事件
 

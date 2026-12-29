@@ -50,6 +50,8 @@ pub struct Collector {
     /// 预演中失败或被拒绝的请求
     pub problems: Mutex<Vec<String>>,
     pub overlay: Overlay,
+    /// 计划里的改动，和写过的文件的内容，一共多少字节
+    pub bytes: Mutex<usize>,
 }
 
 /// 一次进行中的运行。
@@ -300,8 +302,26 @@ impl Core {
         {
             let (approve, record) = (|_: Vec<Resource>| Ok(()), |_: &Value| Ok(()));
             let cx = self.cx(step, collector, &approve, &record, &|| None);
-            actor.planned(&cx, step.capability, step.args, &preview);
+            let kept = actor.planned(&cx, step.capability, step.args, &preview);
+            let most = self.limits().run_bytes;
+            let mut bytes = c.bytes.lock().unwrap();
+            *bytes += kept + preview.detail.len();
+            if *bytes as u64 > most {
+                let r = format!("预演里要写的内容和改动超过 {} MB，已中止", most >> 20);
+                run.budget.abort(StoppedBy::Limit, &r);
+                return self.finish(
+                    step,
+                    Err(RequestError::new(ErrorCode::LimitExceeded, r)),
+                    None,
+                );
+            }
+            drop(bytes);
             let reply = preview.outcome.clone().into_result();
+            // 执行时重新预演，不用它；里面有旧内容，不存进计划
+            let preview = Preview {
+                data: Value::Null,
+                ..preview
+            };
             c.items.lock().unwrap().push(PlanItem {
                 app_id: step.app.id().into(),
                 app_version: step.app.config.version,

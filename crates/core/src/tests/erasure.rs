@@ -300,7 +300,7 @@ impl World {
         e.file("ask.txt", "x");
         ask_rule(e, ASK_USER, "");
         self.todo(json!({"todo": [["fs.move",
-            {"from": "~/Downloads/ask.txt", "to": format!("~/Downloads/{}", mark("req-asked"))}, ""]]}));
+            {"from": "~/Downloads/ask.txt", "to": format!("~/Downloads/{}.txt", mark("req-asked"))}, ""]]}));
         std::thread::scope(|s| {
             let t = s.spawn(|| e.trigger("aa"));
             let p = wait_pending(e);

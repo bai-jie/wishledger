@@ -169,8 +169,7 @@ fn only_safe_places_and_plain_text_can_be_written() {
          return out.join();",
     );
     let mut want = vec!["denied"; 20];
-    want.extend(["unsupported"; 2]);
-    want.extend(["denied"; 2]);
+    want.extend(["unsupported"; 4]);
     // 整个换掉可以，加不下了
     want.push("limit_exceeded");
     assert_eq!(says(&d).split(',').collect::<Vec<_>>()[..25], want);
@@ -319,43 +318,262 @@ fn writing_where_another_app_reads_is_pointed_out() {
     assert_eq!(risks("~/Downloads/别处"), "");
 }
 
-/// 写到一半崩溃：要么是旧的要么是新的，重新打开后说得清，也能撤销。
+/// 在 `folder` 里装一个等手动触发才写的应用，在 `point` 崩溃，再打开。
+fn crashed(
+    point: &str,
+    body: &str,
+    before: impl Fn(&Path),
+    between: impl Fn(&Path),
+) -> (Env, i64, PathBuf, tempfile::TempDir) {
+    let root = tempfile::tempdir().unwrap();
+    let e = Env::with(|o| *o = options(root.path()));
+    // 有定时 trigger 时预演用定时消息，于是计划为空
+    let mut p = writer(
+        "w",
+        &format!("if ((message as any).source !== 'manual/main') return; {body}"),
+    );
+    p.manifest.triggers =
+        serde_json::from_value(json!([{"event": "timer", "every": "1h", "actor": "main"}]))
+            .unwrap();
+    e.install(p);
+    choose(&e, "w", "~/Downloads");
+    e.finish_pending("w");
+    drop(e);
+    let dir = root.path().join("home/Downloads");
+    before(&dir);
+    crash(root.path(), point);
+    between(&dir);
+    let e = reopened(root.path());
+    let run = e.timeline().remove(0).run_id.unwrap();
+    (e, run, dir, root)
+}
+
+fn status(e: &Env, run: i64) -> OperationStatus {
+    let Response::Run(d) = e.run(Command::Run { run }) else {
+        panic!()
+    };
+    d.operations[0].status
+}
+
+/// 崩溃之后，重新打开说得清写了没有，也能撤销。
 #[test]
 fn a_crash_while_writing_is_reconciled() {
-    for (point, text, status) in [
-        ("after_start", "旧\n", OperationStatus::NotExecuted),
-        ("after_execute", "旧\n新\n", OperationStatus::Succeeded),
-    ] {
-        let root = tempfile::tempdir().unwrap();
-        let e = Env::with(|o| *o = options(root.path()));
-        // 有定时 trigger 时预演用定时消息，于是计划为空
-        let mut p = writer(
-            "w",
-            "if ((message as any).source !== 'manual/main') return;
-             await fs.append({ path: folder + '/a.txt', content: '新\\n' });",
-        );
-        p.manifest.triggers =
-            serde_json::from_value(json!([{"event": "timer", "every": "1h", "actor": "main"}]))
-                .unwrap();
-        e.install(p);
-        choose(&e, "w", "~/Downloads");
-        e.finish_pending("w");
-        drop(e);
-        let file = root.path().join("home/Downloads/a.txt");
-        fs::write(&file, "旧\n").unwrap();
-        crash(root.path(), point);
-        assert_eq!(fs::read_to_string(&file).unwrap(), text);
-        let e = reopened(root.path());
-        let run = e.timeline().remove(0).run_id.unwrap();
-        let Response::Run(d) = e.run(Command::Run { run }) else {
-            panic!()
-        };
-        let o = d.operations.iter().find(|o| o.capability == "fs.append");
-        assert_eq!(o.unwrap().status, status);
-        if status == OperationStatus::Succeeded {
-            e.undo(run);
-            assert_eq!(fs::read_to_string(&file).unwrap(), "旧\n");
-        }
-        assert_eq!(names_in(file.parent().unwrap()), ["a.txt"]);
+    let body = "await fs.append({ path: folder + '/a.txt', content: '新的一行\\n' });";
+    let old = |d: &Path| fs::write(d.join("a.txt"), "旧\n").unwrap();
+    let tail = |d: &Path, s: &str| fs::write(d.join("a.txt"), format!("旧\n{s}")).unwrap();
+    let text = |d: &Path| fs::read_to_string(d.join("a.txt")).unwrap();
+    let (e, run, dir, _root) = crashed("after_execute", body, old, |_| {});
+    assert_eq!(status(&e, run), OperationStatus::Succeeded);
+    assert_eq!(text(&dir), "旧\n新的一行\n");
+    e.undo(run);
+    assert_eq!(text(&dir), "旧\n");
+    // 没有写；只写了一半的，去掉那一半
+    for half in ["", "新的"] {
+        let (e, run, dir, _root) = crashed("after_start", body, old, |d| tail(d, half));
+        assert_eq!(status(&e, run), OperationStatus::NotExecuted, "{half}");
+        assert_eq!(text(&dir), "旧\n");
+        assert_eq!(names_in(&dir), ["a.txt"]);
     }
+    // 末尾是别人写的：不动，说不清
+    let (e, run, dir, _root) = crashed("after_start", body, old, |d| tail(d, "别人"));
+    assert_eq!(status(&e, run), OperationStatus::Unknown);
+    assert_eq!(text(&dir), "旧\n别人");
+    // 建好了目录、还没写文件
+    let body = "await fs.create({ path: folder + '/新/子/a.txt', content: '一' });";
+    let made = |d: &Path| fs::create_dir_all(d.join("新/子")).unwrap();
+    let (e, run, dir, _root) = crashed("after_start", body, |_| {}, made);
+    assert_eq!(status(&e, run), OperationStatus::NotExecuted);
+    assert!(names_in(&dir).is_empty());
+}
+
+/// 先写成 `.txt` 再改名，或把别的文件改成 `.txt` 来写，都不行。
+#[test]
+fn renaming_cannot_get_around_the_types() {
+    let e = Env::new();
+    e.file("x.py", "print(1)\n");
+    e.file("照片.JPEG", "图");
+    let mut p = writer(
+        "w",
+        &format!(
+            "{LATER} await fs.create({{ path: folder + '/a.txt', content: 'x' }});
+             const out = [];
+             for (const [a, b] of [['a.txt', 'a.sh'], ['a.txt', 'Makefile'], ['x.py', 'x.txt'],
+                 ['a.txt', 'requirements.txt'], ['a.txt', '子/b.txt'], ['照片.JPEG', '照片.jpg']])
+               out.push((await tried(() => fs.move({{ from: `${{folder}}/${{a}}`, to: `${{folder}}/${{b}}` }}))).split('：')[0].slice(0, 6));
+             return out.join();"
+        ),
+    );
+    let scope = serde_json::from_value(json!(["~/Downloads"])).unwrap();
+    p.manifest.permissions.insert("fs.move".into(), scope);
+    e.install(p);
+    choose(&e, "w", "~/Downloads");
+    e.finish_pending("w");
+    let d = e.trigger("w");
+    assert_eq!(says(&d), "denied,denied,denied,denied,{\"to\":,{\"to\":");
+    assert_eq!(names(&e), ["x.py", "子", "照片.jpg"]);
+}
+
+/// 在末尾加、撤销都在原来的文件上：正开着它的程序接着写的不会丢，硬链接也还连着。
+#[test]
+fn appending_keeps_the_same_file() {
+    use std::io::Write;
+    let e = Env::new();
+    e.file("x.log", "一\n");
+    fs::hard_link(e.dl("x.log"), e.dl("也是.log")).unwrap();
+    let mut other = fs::OpenOptions::new()
+        .append(true)
+        .open(e.dl("x.log"))
+        .unwrap();
+    let body = "await fs.append({ path: folder + '/x.log', content: '二\\n' });
+        return await tried(() => fs.replace({ path: folder + '/x.log', content: '' }));";
+    let d = write_in(&e, "w", "~/Downloads", body);
+    assert!(says(&d).starts_with("denied"), "{}", says(&d));
+    assert_eq!(read(&e, "也是.log"), "一\n二\n");
+    e.undo(d.entry.run_id.unwrap());
+    other.write_all("三\n".as_bytes()).unwrap();
+    assert_eq!(read(&e, "x.log"), "一\n三\n");
+    assert_eq!(read(&e, "也是.log"), "一\n三\n");
+}
+
+#[test]
+fn files_the_user_protected_are_left_alone() {
+    let e = Env::new();
+    for f in ["只读.md", "两个名字.md"] {
+        e.file(f, "旧\n");
+    }
+    fs::set_permissions(e.dl("只读.md"), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::hard_link(e.dl("两个名字.md"), e.dl("另一个.md")).unwrap();
+    let d = write_in(
+        &e,
+        "w",
+        "~/Downloads",
+        "return [
+           await tried(() => fs.append({ path: folder + '/只读.md', content: 'x' })),
+           await tried(() => fs.replace({ path: folder + '/只读.md', content: 'x' })),
+           await tried(() => fs.replace({ path: folder + '/两个名字.md', content: 'x' })),
+         ].join('\\n');",
+    );
+    let all: Vec<_> = says(&d).lines().collect();
+    assert!(
+        all.iter().all(|x| x.starts_with("unsupported：")),
+        "{all:?}"
+    );
+    assert!(all[1].contains("只读") && all[2].contains("硬链接"));
+    assert_eq!(read(&e, "只读.md"), "旧\n");
+    assert_eq!(read(&e, "另一个.md"), "旧\n");
+}
+
+/// 整个换掉和撤销都保留权限位和扩展属性；用户后来收紧的权限不改回去。
+#[test]
+fn replacing_keeps_permissions_and_attributes() {
+    let e = Env::new();
+    e.file("a.md", "旧\n");
+    let set = rustix::fs::XattrFlags::empty();
+    // 有的文件系统不支持
+    let tagged = rustix::fs::setxattr(e.dl("a.md"), "user.tag", b"red", set).is_ok();
+    let tag = || {
+        let mut v = [0u8; 16];
+        let n = rustix::fs::getxattr(e.dl("a.md"), "user.tag", &mut v[..]);
+        n.is_ok_and(|n| &v[..n] == b"red")
+    };
+    let mode = || fs::metadata(e.dl("a.md")).unwrap().permissions().mode() & 0o777;
+    fs::set_permissions(e.dl("a.md"), fs::Permissions::from_mode(0o664)).unwrap();
+    let body = "await fs.replace({ path: folder + '/a.md', content: '新\\n' });";
+    let d = write_in(&e, "w", "~/Downloads", body);
+    assert_eq!(
+        (read(&e, "a.md").as_str(), mode(), tag()),
+        ("新\n", 0o664, tagged)
+    );
+    fs::set_permissions(e.dl("a.md"), fs::Permissions::from_mode(0o600)).unwrap();
+    e.undo(d.entry.run_id.unwrap());
+    assert_eq!(
+        (read(&e, "a.md").as_str(), mode(), tag()),
+        ("旧\n", 0o600, tagged)
+    );
+    assert_eq!(names(&e), ["a.md"]);
+}
+
+/// 选的文件夹改了名、没有接上：报错，不另建一个。
+#[test]
+fn a_missing_folder_is_not_created_again() {
+    let e = Env::new();
+    fs::create_dir(e.dl("笔记")).unwrap();
+    let body = "await fs.append({ path: folder + '/子/a.md', content: 'x' });";
+    e.install(writer("w", &format!("{LATER} {body}")));
+    choose(&e, "w", "~/Downloads/笔记");
+    e.finish_pending("w");
+    fs::rename(e.dl("笔记"), e.dl("改名")).unwrap();
+    let d = e.trigger("w");
+    let f = d.failure.expect("失败了");
+    assert!(!f.code && f.reason.contains("不见了"), "{f:?}");
+    assert_eq!(names(&e), ["改名"]);
+}
+
+/// 文件写满了、是旧编码：不是代码的错。
+#[test]
+fn files_that_cannot_be_changed_are_not_blamed_on_the_code() {
+    let e = Env::new();
+    fs::write(e.dl("满.txt"), "x".repeat(1 << 20)).unwrap();
+    fs::write(e.dl("旧编码.txt"), b"\xc4\xe3\xba\xc3").unwrap();
+    for (id, name) in [("a", "满"), ("b", "旧编码")] {
+        let body = format!("await fs.append({{ path: folder + '/{name}.txt', content: 'x' }});");
+        let f = write_in(&e, id, "~/Downloads", &body).failure.unwrap();
+        assert!(!f.code, "{f:?}");
+    }
+}
+
+/// 计划里不留旧内容的副本，预演里写的总量也有上限。
+#[test]
+fn plans_are_bounded_and_do_not_keep_old_content() {
+    let e = Env::with(|o| o.limits.run_bytes = 100_000);
+    let old = format!("{}特征私密\n", "很长的旧内容\n".repeat(20));
+    e.file("a.md", &old);
+    let body = "await fs.append({ path: folder + '/a.md', content: '新\\n' });
+        await fs.replace({ path: folder + '/a.md', content: '短\\n' });";
+    e.install(writer("w", body));
+    choose(&e, "w", "~/Downloads");
+    e.confirm_permissions("w");
+    let plan = e.preview("w");
+    assert_eq!(plan.error, None);
+    assert!(plan.items.iter().all(|i| i.preview.data.is_null()));
+    let stored = || {
+        let q = "SELECT body FROM plans";
+        let body = e
+            .sys()
+            .core()
+            .store
+            .tx(|tx| tx.query_row(q, [], |r| r.get::<_, String>(0)));
+        body.unwrap()
+    };
+    // 等着确认的要显示去掉了什么；做完就不留了
+    assert!(stored().contains("特征私密"));
+    e.confirm(plan.id);
+    assert!(!stored().contains("特征私密"));
+    assert_eq!(read(&e, "a.md"), "短\n");
+
+    for i in 0..10 {
+        e.file(&format!("{i}.txt"), &"行\n".repeat(5000));
+    }
+    let body = "for (let i = 0; i < 10; i++) await fs.append({ path: `${folder}/${i}.txt`, content: 'x' });";
+    e.install(writer("many", body));
+    choose(&e, "many", "~/Downloads");
+    e.confirm_permissions("many");
+    let error = e.preview("many").error.expect("超过上限");
+    assert!(error.contains("预演里要写的内容"), "{error}");
+}
+
+/// 能让别的应用写文件的，也说明。
+#[test]
+fn making_another_app_write_is_pointed_out() {
+    let e = Env::new();
+    let mut p = writer("w", "");
+    p.manifest.provides = serde_json::from_value(json!({"w.note": {
+        "actor": "main", "description": "记一行", "request": {}, "reply": {}}}))
+    .unwrap();
+    e.install(p);
+    let m = json!({"permissions": {"w.note": true}});
+    let r = e.install(package("ask", 1, m, &actor(""))).review;
+    let has = |r: &PermissionReview, t: &str| r.risks.iter().any(|x| x.starts_with(t));
+    assert!(has(&r, "它能让这些应用写文件：w"), "{:?}", r.risks);
+    assert!(has(&e.permissions("w"), "这些应用能让它写文件：ask"));
 }

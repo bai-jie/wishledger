@@ -167,7 +167,7 @@ types! {
     FsMoveArgs {
         /// 原路径（只能是普通文件）
         from: String,
-        /// 目标路径（含文件名）；已存在时失败，不覆盖
+        /// 目标路径（含文件名）；已存在时失败，不覆盖。扩展名要和原来的一样
         to: String,
     }
     FsMoveReply {

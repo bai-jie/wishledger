@@ -232,7 +232,7 @@ impl FsActor {
         }
         let d = write_data(&approved.data)?;
         let make = |path: &Path| Ok(self.new_content(cx, capability, args, path)?.0);
-        self.write_new(cx.request_id, &d.changes, &make)?;
+        self.write_new(cx.request_id, &d.changes, &make, false)?;
         let file = d.changes.last().ok_or(RequestError::failed("没有内容"))?;
         Ok(to_value(&FsWriteReply {
             path: file.path.clone(),
@@ -241,12 +241,13 @@ impl FsActor {
         }))
     }
 
-    /// 写一个文件，连同要新建的目录。`make`：按现在的文件重新算一次内容。
+    /// 写一个文件，连同要新建的目录。`make`：按现在的文件重新算一次内容；`keep` 见 `Writer`。
     pub(super) fn write_new(
         &self,
         request: i64,
         changes: &[Change],
         make: &dyn Fn(&Path) -> RequestResult<String>,
+        keep: bool,
     ) -> RequestResult<()> {
         let (file, dirs) = changes
             .split_last()
@@ -264,7 +265,8 @@ impl FsActor {
                 format!("{} 之后又被改过", file.path),
             ));
         }
-        let writer = Writer::new(self, request, Source::Bytes(new.as_bytes()));
+        let mut writer = Writer::new(self, request, Source::Bytes(new.as_bytes()));
+        writer.keep = keep;
         let made = writer.apply(dirs, false);
         // 目录可能刚被别的请求建好；真有问题时下面打开会失败
         if let Err(e) = writer.put(path, file.before.as_ref(), after) {
@@ -362,12 +364,17 @@ impl FsActor {
         Ok(p)
     }
 
-    pub(super) fn execute_restore(&self, request: i64, undo: &Preview) -> RequestResult {
+    pub(super) fn execute_restore(
+        &self,
+        request: i64,
+        undo: &Preview,
+        keep: bool,
+    ) -> RequestResult {
         let changes = write_data(&undo.data)?.changes;
-        if let Some(r) = changes.last().and_then(|c| self.cut_back(request, c)) {
+        if let Some(r) = changes.last().and_then(|c| self.cut_back(c)) {
             return r;
         }
-        restore(self, request, &changes)
+        restore(self, request, &changes, keep)
     }
 
     pub(super) fn reconcile_file(
@@ -399,8 +406,16 @@ impl FsActor {
             (Some(a), Some(b)) => a.same(b),
             _ => false,
         };
+        // 崩溃在建好目录之后、写文件之前，或撤销时删了文件、还没删目录
+        let remove_dirs = || {
+            if file.before.is_none() {
+                let dirs = d.changes.iter().filter(|c| c.before.is_none());
+                self.remove_empty_dirs(&dirs.map(|c| c.path.clone()).collect::<Vec<_>>());
+            }
+        };
         if d.undo {
             return if is(&file.before) {
+                remove_dirs();
                 Reconciled::Succeeded(serde_json::json!({"restored": 1, "skipped": []}))
             } else if is(&file.after) {
                 Reconciled::NotExecuted
@@ -415,6 +430,7 @@ impl FsActor {
                 diff: d.diff,
             }))
         } else if is(&file.before) {
+            remove_dirs();
             Reconciled::NotExecuted
         } else {
             Reconciled::Unknown
@@ -423,8 +439,11 @@ impl FsActor {
 }
 
 /// 撤销一组改动。全都做不了时算失败，否则列出跳过的。
-pub(super) fn restore(fs: &FsActor, request: i64, changes: &[Change]) -> RequestResult {
-    let r = Writer::new(fs, request, Source::Saved).apply(changes, true);
+/// `keep` 见 `Writer`。
+pub(super) fn restore(fs: &FsActor, request: i64, changes: &[Change], keep: bool) -> RequestResult {
+    let mut writer = Writer::new(fs, request, Source::Saved);
+    writer.keep = keep;
+    let r = writer.apply(changes, true);
     if r.done.is_empty()
         && let Some(first) = r.skipped.first()
     {

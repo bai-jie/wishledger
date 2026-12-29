@@ -17,7 +17,7 @@ use rustix::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{BuiltinActor, Cx, Reconciled};
+use super::{BuiltinActor, Cx, Reconciled, save::check_move};
 use crate::{
     agent::is_system_dir,
     capability::{
@@ -473,6 +473,7 @@ impl FsActor {
         };
         let (from, to) = (real(&args.from), real(&args.to));
         let ((from, from_missing), (to, to_missing)) = (from?, to?);
+        check_move(&from, &to)?;
         if from_missing > 0 {
             return Err(io_error("移动", &from, Errno::NOENT));
         }
@@ -621,7 +622,7 @@ impl FsActor {
 }
 
 /// 尽力让目录项落盘（O_PATH 打开的不能直接 fsync）。
-fn sync_dir(fd: &OwnedFd) {
+pub(super) fn sync_dir(fd: &OwnedFd) {
     if let Ok(f) = rustix::fs::openat(
         fd,
         ".",
@@ -659,9 +660,10 @@ impl BuiltinActor for FsActor {
         }
     }
 
-    fn planned(&self, cx: &Cx, capability: &str, args: &Value, preview: &Preview) {
-        if SAVES.contains(&capability) {
-            self.planned_save(cx, capability, args, preview);
+    fn planned(&self, cx: &Cx, capability: &str, args: &Value, preview: &Preview) -> usize {
+        match SAVES.contains(&capability) {
+            true => self.planned_save(cx, capability, args, preview),
+            false => 0,
         }
     }
 
@@ -718,7 +720,7 @@ impl BuiltinActor for FsActor {
 
     fn execute_undo(&self, cx: &Cx, capability: &str, undo: &Preview) -> RequestResult {
         if capability != "fs.move" {
-            return self.execute_restore(cx.request_id, undo);
+            return self.execute_restore(cx.request_id, undo, SAVES.contains(&capability));
         }
         let d = move_data(&undo.data)?;
         self.do_move(&d, false)?;
@@ -731,6 +733,9 @@ impl BuiltinActor for FsActor {
     fn reconcile(&self, cx: &Cx, capability: &str, data: &Value) -> Reconciled {
         if capability == "fs.list" {
             return Reconciled::NotExecuted;
+        }
+        if SAVES.contains(&capability) {
+            self.drop_partial(cx, data);
         }
         if capability != "fs.move" {
             return self.reconcile_file(cx.request_id, capability, data);

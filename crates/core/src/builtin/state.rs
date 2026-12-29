@@ -306,13 +306,14 @@ impl BuiltinActor for StateActor {
         }
     }
 
-    fn planned(&self, cx: &Cx, capability: &str, args: &Value, _preview: &Preview) {
+    fn planned(&self, cx: &Cx, capability: &str, args: &Value, _preview: &Preview) -> usize {
         if capability == "state.set"
             && let Some(o) = cx.overlay
         {
             let key = args["key"].as_str().unwrap_or_default().to_string();
             (o.0.lock().unwrap()).insert((cx.app_id.into(), key), args["value"].clone());
         }
+        0
     }
 
     fn execute(

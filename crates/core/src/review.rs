@@ -209,6 +209,10 @@ fn moves_files(a: &LoadedApp) -> bool {
     a.permissions.contains_key("fs.move")
 }
 
+fn writes_files(a: &LoadedApp) -> bool {
+    (capability::SAVES.iter()).any(|c| a.permissions.contains_key(*c))
+}
+
 /// a 能请求 b 实现的能力。
 fn requests(a: &LoadedApp, b: &LoadedApp) -> bool {
     a.permissions
@@ -431,12 +435,20 @@ fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<Risk> {
         let v = to(&sending, uses_model);
         add("它读到的文件内容可能经这些应用发给模型服务", &v, last);
     }
-    if moves_files(app) {
-        let v = from(&starting, &|a| !moves_files(a));
-        add("这些应用能让它移动文件", &v, first);
-    } else {
-        let v = to(&starting, moves_files);
-        add("它能让这些应用移动文件", &v, last);
+    let changes: [(Is, _, _); 2] = [
+        (
+            moves_files,
+            "这些应用能让它移动文件",
+            "它能让这些应用移动文件",
+        ),
+        (writes_files, "这些应用能让它写文件", "它能让这些应用写文件"),
+    ];
+    for (does, by, through) in changes {
+        if does(app) {
+            add(by, &from(&starting, &|a| !does(a)), first);
+        } else {
+            add(through, &to(&starting, does), last);
+        }
     }
     // 自己既不读也不发，但一头接着会读的，一头接着会发的
     let sinks: [(Is, &str); 2] = [(uses_net, "发到网上"), (uses_model, "发给模型服务")];
