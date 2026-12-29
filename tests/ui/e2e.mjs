@@ -1092,7 +1092,7 @@ async function homePage() {
   await tap("button[aria-label='往前移：待办']");
   // 上一下的结果回来时正按着下一个：等松手再重画，这一下不能丢
   const finish = await page.waitForSelector("button[data-done]");
-  await finish.scrollIntoView();
+  await page.$eval("button[data-done]", (e) => e.scrollIntoView({ block: "center" }));
   const done = await finish.boundingBox();
   await page.mouse.move(done.x + done.width / 2, done.y + done.height / 2);
   await page.mouse.down();
