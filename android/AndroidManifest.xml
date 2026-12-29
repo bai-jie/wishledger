@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.wishledger">
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <!-- 都要用户另外打开，见 Shell.kt -->
+  <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+  <!-- 不让别的 app 盖住界面，骗用户点批准 -->
+  <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS"/>
+  <!-- 到点叫醒、保持运行 -->
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+  <uses-permission android:name="android.permission.WAKE_LOCK"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+
+  <!-- extractNativeLibs：核心是可执行文件，系统只许运行装在这里的 -->
+  <application android:name=".App" android:label="wishledger" android:icon="@mipmap/icon" android:theme="@style/App"
+      android:extractNativeLibs="true" android:allowBackup="false" android:dataExtractionRules="@xml/nothing"
+      android:usesCleartextTraffic="false">
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
+        android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+    <service android:name=".KeepService" android:exported="false" android:foregroundServiceType="specialUse">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+          android:value="Runs the automations the user set up, at the times they chose, and waits for the user to approve what they do"/>
+    </service>
+    <service android:name=".WakeJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+    <receiver android:name=".Wake" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED"/>
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+        <action android:name="android.intent.action.TIME_SET"/>
+        <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+        <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"/>
+      </intent-filter>
+    </receiver>
+  </application>
+</manifest>

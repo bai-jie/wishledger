@@ -7,6 +7,7 @@ import {
   toast, turns, u,
 } from "/dom.js";
 import { recordInput } from "/contents.js";
+import { needs } from "/phone.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
 import { IN_RECORDS, arrival } from "/saved.js";
 import { leaving, missing } from "/uninstall.js";
@@ -77,6 +78,7 @@ export async function one(root, { id }) {
     const look = info.next_step === "agree_and_enable" && await drawn(id);
     // 改样子的，和正在用的比着看；正在用的画不出来就只看新的
     if (look && info.active) look.now = await run("app_view", { app: id }).catch(() => undefined);
+    const phone = await needs(info, review);
     // 取数据、画界面时可能又取了一次，或开始填了
     if (turn.late() || !turn.must() && busy()) return;
     turn.drawn();
@@ -101,6 +103,7 @@ export async function one(root, { id }) {
       info.failures > 0 && h("div", { class: "risk" },
         h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", failure(info.last_error ?? ""),
         h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
+      phone,
       !info.pending && review.together && bringBack(info, review, redraw),
       results.has(id) && executed(results.get(id), info, redraw),
       ready && !info.pending && lately(entries),

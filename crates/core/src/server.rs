@@ -28,6 +28,9 @@ use crate::{
     web::{Opening, Web},
 };
 
+// `crates/desktop/src/notices.rs` 从 `server` 拿这两个，命令行也编译它
+pub use crate::news::{Notice, Waiting};
+
 const MAX_LINE: u64 = 32 << 20;
 /// 没有变化也隔这么久说一声。
 const STILL_HERE: Duration = Duration::from_secs(5);
@@ -136,12 +139,12 @@ pub fn listen(system: Arc<System>, ui: Arc<Ui>) -> io::Result<Listening> {
 }
 
 /// 看新文件的线程。单独一个：断开的网络盘会卡很久，不能耽误定时和退出。
-struct Watcher {
+pub struct Watcher {
     running: Sender<()>,
     done: Receiver<()>,
 }
 
-fn watch_files(system: &Arc<System>) -> Watcher {
+pub fn watch_files(system: &Arc<System>) -> Watcher {
     let ((running, stopped), (alive, done)) = (channel::<()>(), channel::<()>());
     let system = Arc::downgrade(system);
     std::thread::spawn(move || {
@@ -162,7 +165,7 @@ fn watch_files(system: &Arc<System>) -> Watcher {
 
 impl Watcher {
     /// 正看着的看完；卡住的不等。
-    fn stop(self) {
+    pub fn stop(self) {
         drop(self.running);
         let _ = self.done.recv_timeout(Duration::from_secs(1));
     }
@@ -246,22 +249,35 @@ fn say(mut stream: &UnixStream, answer: &Answer) -> io::Result<()> {
 
 /// 一直发到对方断开，或系统退出。
 fn send_news(system: &System, stream: &UnixStream) -> io::Result<()> {
+    tell_news(
+        system,
+        || system.is_closing(),
+        |n| say(stream, &Answer::News(n)),
+    )
+}
+
+/// 把消息逐条交给 `tell`，直到它出错，或 `over`；那时已经在排队的通知仍会交出去。
+pub fn tell_news(
+    system: &System,
+    over: impl Fn() -> bool,
+    mut tell: impl FnMut(News) -> io::Result<()>,
+) -> io::Result<()> {
     let notices = system.listen();
     let mut told: Option<(Vec<i64>, Instant)> = None;
-    while !system.is_closing() {
+    while !over() {
         let ids = system.waiting_ids();
         if told
             .as_ref()
             .is_none_or(|(old, at)| *old != ids || at.elapsed() >= STILL_HERE)
         {
-            say(stream, &Answer::News(News::Waiting(system.waiting())))?;
+            tell(News::Waiting(system.waiting()))?;
             told = Some((ids, Instant::now()));
         }
         if let Ok(n) = notices.recv_timeout(Duration::from_millis(300)) {
-            say(stream, &Answer::News(News::Notice(n)))?;
+            tell(News::Notice(n))?;
         }
     }
-    Ok(())
+    notices.try_iter().try_for_each(|n| tell(News::Notice(n)))
 }
 
 fn start(data_dir: &Path, home: &Path, ask: Ask) -> io::Result<UnixStream> {

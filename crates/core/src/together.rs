@@ -63,6 +63,9 @@ impl Core {
         if one_step && self.lacks_model(&loaded.manifest)? {
             return Err(not_ready("它要用模型，请先添加一个模型"));
         }
+        if one_step || !pending {
+            self.check_file_access(&loaded.manifest)?;
+        }
         // 慢的先做完，不通过就什么都没有做
         let all = offers(&review.needs).map(|o| self.check_helper(o));
         let all = all.collect::<CommandResult<Vec<_>>>()?;

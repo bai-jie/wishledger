@@ -1010,7 +1010,13 @@ impl<'a> Writer<'a> {
         how: RenameFlags,
         path: &Path,
     ) -> RequestResult<()> {
-        rustix::fs::renameat_with(dir, from, dir, to, how).map_err(|e| io_error("写入", path, e))
+        rustix::fs::renameat_with(dir, from, dir, to, how).map_err(|e| {
+            if how == RenameFlags::EXCHANGE && matches!(e, Errno::INVAL | Errno::NOSYS) {
+                // 安卓的共享存储就是这样。分两步换，断电时可能两个都不在原处
+                return unsupported("这里不支持换掉整个文件：文件系统不能一步换好。没有改");
+            }
+            io_error("写入", path, e)
+        })
     }
 
     fn remove(&self, path: &Path, from: &Node) -> RequestResult<()> {
@@ -1340,7 +1346,8 @@ fn unsupported(m: &str) -> RequestError {
 
 /// 用户自己保护起来的、改了会有别的影响的文件，应用不能改。`swap`：要换成另一个文件。
 pub fn can_change(s: &rustix::fs::Stat, swap: bool) -> RequestResult<()> {
-    if s.st_uid != rustix::process::geteuid().as_raw() {
+    // 安卓共享存储里的文件都算系统的媒体服务的，谁能改由“所有文件”权限决定
+    if !cfg!(target_os = "android") && s.st_uid != rustix::process::geteuid().as_raw() {
         return Err(unsupported("这个文件属于别的用户，应用不能改"));
     }
     if s.st_mode & 0o200 == 0 {

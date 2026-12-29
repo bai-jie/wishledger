@@ -1,0 +1,175 @@
+package app.wishledger
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.DocumentsContract
+import android.provider.Settings
+import android.util.Log
+import org.json.JSONObject
+import java.io.Writer
+import java.util.concurrent.Executors
+
+/** 页面要手机做的事，页面那一头是 `api.js` 的 `shell`。权限都由用户在系统里给，这里只问和打开那一页。 */
+class Shell(private val at: MainActivity) {
+    private val files by lazy { at.applicationContext.contentResolver }
+    private var picking: ((JSONObject) -> Unit)? = null
+    private var choosing: ((Array<Uri>?) -> Unit)? = null
+    /** 用户选的位置可能在网盘上，写起来慢。 */
+    private val writer = Executors.newSingleThreadExecutor()
+    /** 正在写的文件，只在 `writer` 上用。 */
+    private var out: Pair<Uri, Writer>? = null
+    private val none = JSONObject()
+    private var askedAt = 0L
+
+    fun asked(what: String, args: JSONObject, done: (JSONObject) -> Unit) {
+        when (what) {
+            "status" -> done(status())
+            "ask" -> {
+                ask(args.getString("what"))
+                done(none)
+            }
+            "keep" -> {
+                Choices.setKeep(at, args.getBoolean("on"))
+                // 关掉时也是它自己看：手头的做完才停
+                KeepService.start(at)
+                done(none)
+            }
+            "bars" -> {
+                at.bars(Color.rgb(args.getInt("red"), args.getInt("green"), args.getInt("blue")), args.getBoolean("dark"))
+                done(none)
+            }
+            "restart" -> {
+                Core.restart()
+                done(none)
+            }
+            // 存成文件：先选好放哪里，再一段段写，最后说写完了
+            "save" -> pick(args.getString("name"), done)
+            "write" -> writer.execute {
+                done(saved(works { checkNotNull(out) { "没有打开的文件" }.second.write(args.getString("text")) }))
+            }
+            "end" -> writer.execute { done(saved(end(args.getBoolean("ok")))) }
+            else -> Log.w("wishledger", "页面要的事做不了：$what")
+        }
+    }
+
+    private fun status() = JSONObject()
+        .put("files", Environment.isExternalStorageManager())
+        .put("notifications", Notes.allowed(at))
+        .put("exact", Alarms.exact(at))
+        .put("battery", at.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(at.packageName))
+        .put("keep", Choices.keep(at))
+        .put("stopped", Choices.stopped(at))
+        .put("maker", Build.MANUFACTURER)
+        .put("failure", Core.failure ?: JSONObject.NULL)
+
+    private fun ask(what: String) {
+        val us = Uri.fromParts("package", at.packageName, null)
+        when (what) {
+            "files" -> open(
+                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, us),
+                Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+            )
+            "exact" -> open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, us))
+            "battery" -> open(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, us),
+                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            )
+            "notifications" ->
+                if (at.checkSelfPermission(NOTIFY) == PackageManager.PERMISSION_GRANTED) notificationSettings()
+                else {
+                    askedAt = SystemClock.elapsedRealtime()
+                    at.requestPermissions(arrayOf(NOTIFY), ASK_NOTIFY)
+                }
+        }
+    }
+
+    /** 拒绝过两次系统就不再问，马上回答“不许”，只能到设置里打开。 */
+    fun answered(code: Int, yes: Boolean) {
+        if (code == ASK_NOTIFY && !yes && SystemClock.elapsedRealtime() - askedAt < 700) notificationSettings()
+    }
+
+    private fun notificationSettings() =
+        open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, at.packageName))
+
+    /** 有的手机没有其中一页，就打开后面的，最后是这个 app 的那一页。 */
+    private fun open(vararg pages: Intent) {
+        val last = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", at.packageName, null))
+        for (page in pages.toList() + last) if (runCatching { at.startActivity(page) }.isSuccess) return
+    }
+
+    private fun pick(name: String, done: (JSONObject) -> Unit) {
+        picked(null)
+        picking = done
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            // 说成别的类型系统会改扩展名
+            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, name)
+        if (runCatching { at.startActivityForResult(i, SAVE) }.isFailure) picked(null)
+    }
+
+    /** 用户选好了放哪里，`null` 是没有选。系统已经建好了空文件。 */
+    fun picked(to: Uri?) {
+        val done = picking
+        picking = null
+        if (to == null) {
+            done?.invoke(saved(false))
+            return
+        }
+        writer.execute {
+            end(false)
+            // 选的时候界面重新开过，没有人要写了
+            val ok = done != null && works { out = to to files.openOutputStream(to, "wt")!!.bufferedWriter() }
+            if (!ok) drop(to)
+            done?.invoke(saved(ok))
+        }
+    }
+
+    /** 选一个文件给页面读，`done` 正好调用一次。 */
+    fun choose(done: (Array<Uri>?) -> Unit) {
+        opened(null)
+        choosing = done
+        // 有的文件管理器认不出 JSON，不限类型
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        if (runCatching { at.startActivityForResult(i, OPEN) }.isFailure) opened(null)
+    }
+
+    fun opened(file: Uri?) {
+        val done = choosing ?: return
+        choosing = null
+        done(file?.let { arrayOf(it) })
+    }
+
+    private fun saved(yes: Boolean) = JSONObject().put("saved", yes)
+
+    private fun works(f: () -> Unit) = runCatching(f).onFailure { Log.w("wishledger", "存不了", it) }.isSuccess
+
+    private fun drop(file: Uri) = quietly { DocumentsContract.deleteDocument(files, file) }
+
+    /** 写完了；没有写完整的删掉。 */
+    private fun end(ok: Boolean): Boolean {
+        val (file, w) = out ?: return false
+        out = null
+        if (works { w.close() } && ok) return true
+        drop(file)
+        return false
+    }
+
+    /** 界面关了。 */
+    fun close() {
+        writer.execute { end(false) }
+        writer.shutdown()
+    }
+
+    companion object {
+        const val SAVE = 1
+        const val ASK_NOTIFY = 2
+        const val OPEN = 3
+        private const val NOTIFY = Manifest.permission.POST_NOTIFICATIONS
+    }
+}

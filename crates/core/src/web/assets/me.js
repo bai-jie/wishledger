@@ -1,10 +1,11 @@
 // “我的”：待批准、规则、模型、花费、密钥、外观、记录、帮助的入口，和其中的帮助一页。
 
-import { run } from "/api.js";
+import { onPhone, run } from "/api.js";
 import { h, fill, u } from "/dom.js";
 import { icon } from "/icons.js";
 import { look } from "/look.js";
 import { words } from "/looks.js";
+import { lacking } from "/phone.js";
 import { costsOf } from "/resources.js";
 import { total } from "/words.js";
 
@@ -12,6 +13,7 @@ export async function show(root, { shared }) {
   async function draw() {
     const [models, secrets, rules, storage] = await Promise.all([run("models"), run("secrets"), run("rules"), run("storage")]);
     const n = shared.approvals.length;
+    const off = onPhone() ? await lacking() : 0;
     const main = models.uses.find((x) => x.key === "default")?.config;
     const { calls, costs } = costsOf(models.services);
     const lost = secrets.filter((s) => s.missing).length;
@@ -31,6 +33,7 @@ export async function show(root, { shared }) {
       group(
         row("look", "外观", "#/look", words.mode.find(([v]) => v === look().mode)[1]),
         row("history", "记录", "#/settings", storage.days ? `内容留 ${storage.days} 天` : "内容一直留着")),
+      onPhone() && group(row("bell", "在手机上：权限、保持运行", "#/phone", off > 0 ? `${off} 样没打开` : "", off > 0 && "warn")),
       group(row("help", "帮助", "#/help", "")));
   }
   await draw();
@@ -44,7 +47,7 @@ const answers = [
   ["做错了能撤销吗？", ["移动文件、改文件、保存数据都能撤销：在“动态”里点开那一次。发出去的通知和网络请求收不回来，启用前会标明“不能撤销”。"]],
   ["我的内容会发到哪里？", ["许愿时写的话、应用要模型处理的内容，会发给你自己添加的那个模型服务，可能产生费用。应用要联网时，只能连你同意过的网站。别的都只留在这台设备上。"]],
   ["怎么找到一个应用？", ["在首页上面的框里打几个字。常用的会自己排到前面；也可以点“整理”把它固定住。"]],
-  ["后台是什么？", ["到时间自己做事的应用，要有一个程序一直开着，它就叫“后台”。它停了，定时的事就不做；再打开时会补上。"]],
+  ["后台是什么？", ["到时间自己做事的应用，要有一个程序一直开着，它就叫“后台”。它停了，定时的事就不做；再打开时会补上。", "在手机上，默认到点由系统叫醒它，做完就停；也可以让它一直开着：“我的 → 在手机上”。"]],
 ];
 
 export async function help(root) {
