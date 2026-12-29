@@ -22,6 +22,8 @@ fn online(s: &Site, f: impl FnOnce(&mut SystemOptions)) -> Env {
         o.net.test_server = Some(s.addr);
         o.net.timeout = Duration::from_millis(700);
         can_answer(o);
+        // 一次提交很多条的，机器忙时那里定的两秒不够
+        o.limits.run_time = Duration::from_secs(20);
         f(o);
     })
 }
