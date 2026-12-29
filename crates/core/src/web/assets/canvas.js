@@ -468,6 +468,8 @@ function start(box, { name, data, code, theme, send, ended }) {
     for (const d of downs.values()) if (d.dragging && nudge(d, dt)) busy = true;
     if (dirty) {
       draw();
+      // 测试和展示页靠它知道画好了
+      if (opened) canvas.dataset.drawn = "";
       busy = true;
     }
     dirty = false;
