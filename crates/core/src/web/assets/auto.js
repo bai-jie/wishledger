@@ -12,7 +12,8 @@ const hows = {
   enabling: "启用时同意的", permission: "你在权限里改回“允许”的", rule: "你加的规则", approving: "你批准时选的", starting: "你启动 agent 时选的",
 };
 
-const since = (i) => [hows[i.how], i.since ? ["，", time(i.since)] : "，不知道是什么时候"];
+// 往网站提交的默认就是每次问，谈不上“改回”
+const since = (i) => [i.what.kind === "send" && i.how === "permission" ? "你在权限里改成“允许”的" : hows[i.how], i.since ? ["，", time(i.since)] : "，不知道是什么时候"];
 const used = ({ last, day, partial }) => (last
   ? ["最近一次 ", time(last), `，24 小时内${partial ? "至少" : ""} ${day} 次`]
   : partial ? "最近没有用过" : "还没有用过");

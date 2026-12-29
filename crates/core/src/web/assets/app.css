@@ -201,6 +201,7 @@ input:is([type=checkbox], [type=radio]) { accent-color: var(--primary); }
 .how-long, .per-day { display: grid; gap: var(--s2); border: 0; padding: 0; margin: 0; }
 .how-long legend { font-weight: 600; padding: 0; margin-bottom: var(--s2); }
 .per-day input[type=number] { width: 6em; }
+.per-day input:disabled { opacity: .5; }
 .inline { grid-template-columns: 1fr 1fr; align-items: end; }
 .inline .buttons { grid-column: 1 / -1; }
 
