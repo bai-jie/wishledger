@@ -422,7 +422,7 @@ async function flow() {
   step("笔记总结：点着选文件夹，看清读到的会发给谁");
   await host.notes();
   await go("#/apps");
-  await click("安装", ".samples li:last-child");
+  await click("安装", ".samples li:nth-last-child(2)");
   await see("笔记在哪个文件夹");
   await type("input[name=folder]", "~/没有这个");
   await click("保存，下一步");

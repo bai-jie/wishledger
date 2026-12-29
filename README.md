@@ -73,6 +73,13 @@ wl settings notes-digest "folder=~/笔记"   # 引号不能省； 在界面里�
 wl next notes-digest
 ```
 
+读 Word 要另一个应用来做，先装它。样例“Word 总结”在文件夹里有新的 Word 文件时总结成几句话：
+
+```sh
+wl install apps/docx-reader && wl next docx-reader     # 照提示确认、启用
+wl install apps/word-digest && wl settings word-digest "folder=~/笔记" && wl next word-digest
+```
+
 写文件也一样要你选文件夹，只能写几种纯文本，每次写了什么都能看到、能撤销。样例 `apps/quick-notes`（随手记）在文件末尾一行行地加。
 
 界面只在本机、只对打开它的浏览器有效；常驻进程重启后要再运行一次 `wl ui`。浏览器没有自动打开时用 `wl ui --no-open` 得到网址（只能用一次，不要给别人）。

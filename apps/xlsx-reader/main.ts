@@ -619,6 +619,13 @@ function column(place: string): number | undefined {
   return i > 0 && n <= 16384 ? n - 1 : undefined;
 }
 
+/** 第几列，从 1 开始 → "AB" */
+function letters(n: number): string {
+  let out = "";
+  for (; n > 0; n = Math.floor((n - 1) / 26)) out = String.fromCharCode(65 + ((n - 1) % 26)) + out;
+  return out;
+}
+
 interface Row {
   row: number;
   hidden?: true;
@@ -628,6 +635,7 @@ interface Row {
 interface Sheet {
   name: string;
   hidden: boolean;
+  hidden_columns?: string[];
   rows: Row[];
 }
 
@@ -638,7 +646,7 @@ interface Reply {
 }
 
 /** 没读出来的东西：一种一句，`#` 换成个数 */
-type Missing = "# 个公式没有存下结果" | "# 张工作表里有图片或图表" | "# 张工作表里有批注" | "# 张图表页或宏表";
+type Missing = "# 个公式没有存下结果" | "# 张工作表里有图片、图表或文本框" | "# 张工作表里有批注" | "# 张图表页或宏表";
 
 /** 一条消息里最多 20 万个值，留一点余地 */
 const MAX_VALUES = 190_000;
@@ -654,12 +662,19 @@ class Book {
   }
 
   /** 只留有内容的行；每行从 A 列写起，末尾的空格子不写 */
-  rows(x: Xml): Row[] {
+  sheet(x: Xml): { hidden_columns?: string[]; rows: Row[] } {
     const out: Row[] = [];
     let last = 0;
+    let width = 0;
+    const ranges: [number, number][] = [];
     x.next();
     x.children((name) => {
-      if (name === "drawing") this.miss("# 张工作表里有图片或图表");
+      if (name === "drawing") this.miss("# 张工作表里有图片、图表或文本框");
+      if (name === "cols") {
+        x.children(() => {
+          if (["1", "true"].includes(x.attribute("hidden") ?? "")) ranges.push([x.number("min") ?? 1, x.number("max") ?? 0]);
+        });
+      }
       if (name !== "sheetData") return;
       x.children((n) => {
         if (n !== "row") return;
@@ -667,11 +682,19 @@ class Book {
         const hidden = ["1", "true"].includes(x.attribute("hidden") ?? "");
         const cells = this.cells(x);
         if (cells.length === 0) return;
+        width = Math.max(width, cells.length);
         this.add(30, cells.length + 4);
         out.push(hidden ? { row: last, hidden, cells } : { row: last, cells });
       });
     });
-    return out;
+    // 后面没有内容的列不说
+    const columns: string[] = [];
+    for (const [from, to] of ranges) {
+      for (let i = Math.max(1, from); i <= Math.min(to, width); i++) columns.push(letters(i));
+    }
+    if (columns.length === 0) return { rows: out };
+    this.add(columns.length * 6, columns.length + 1);
+    return { hidden_columns: columns, rows: out };
   }
 
   private add(size: number, values: number): void {
@@ -705,7 +728,8 @@ class Book {
       else if (name === "is") value = richText(x);
       else if (name === "f") formula = true;
     });
-    if (value === undefined) {
+    // 有的软件给没算过的公式写一个空的结果；结果真的是空文字时，类型是 str
+    if (value === undefined || (value === "" && type === "n")) {
       if (formula) this.miss("# 个公式没有存下结果");
       return "";
     }
@@ -764,7 +788,7 @@ function readBook(base64: string, only: string | undefined): Reply {
     }
     const xml = link && zip.read(link.target);
     if (!link || !xml) throw broken(`找不到工作表“${name}”`);
-    sheets.push({ name, hidden, rows: book.rows(new Xml(xml)) });
+    sheets.push({ name, hidden, ...book.sheet(new Xml(xml)) });
     if (related(relations(zip, link.target), "comments") !== undefined) book.miss("# 张工作表里有批注");
   }
   return { sheets, skipped: [...book.missing].map(([what, n]) => what.replace("#", String(n))), problem: null };

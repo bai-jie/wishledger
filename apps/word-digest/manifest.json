@@ -1,0 +1,21 @@
+{
+  "id": "word-digest",
+  "version": 1,
+  "name": "Word 总结",
+  "description": "文件夹里有新的 Word 文件（docx）时，读出文字，总结成几句话通知你。要先装“Word 读取”",
+  "settings": {
+    "folder": { "title": "看哪个文件夹", "description": "只看里面直接放着的，不含子文件夹；只读，不会改动", "type": "folder", "required": true }
+  },
+  "llm_uses": {
+    "summarize": { "title": "总结 Word 文件的内容" }
+  },
+  "triggers": [
+    { "event": "fs.added", "folder": { "setting": "folder" }, "actor": "main" }
+  ],
+  "permissions": {
+    "fs.list": [{ "setting": "folder" }],
+    "fs.read_raw": [{ "setting": "folder" }],
+    "docx.text@1": true,
+    "notify": true
+  }
+}

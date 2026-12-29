@@ -25,7 +25,7 @@ use crate::{
     builtin::{BuiltinActor, Cx, FileRead, Overlay},
     capability::{self, CapabilitySpec, Effect},
     contract_file::{Agreed, is_versioned},
-    contract_value::for_ledger,
+    contract_value::{RawFiles, for_ledger},
     core::{Core, LoadedApp},
     failure::{self, ASKER, NOT_IN_MANIFEST, WITHDRAWN},
     ledger::{NewRecord, RecordType, append},
@@ -82,6 +82,8 @@ pub struct Run {
     pub idle_ms: AtomicU64,
     /// 读到的文件内容有多少字节
     pub file_bytes: AtomicU64,
+    /// 原样读过的文件，待批准时用来认出交出的是哪一个
+    pub raw_files: Mutex<RawFiles>,
     /// 已发出的事件数
     pub events: AtomicU32,
     /// 开始时的 `Core::stops`；变了说明应用被停用过
@@ -192,6 +194,8 @@ struct Step<'a> {
     model_time: Duration,
     /// 这次运行读到的文件内容有多少字节
     file_bytes: &'a AtomicU64,
+    /// 这次运行里原样读过的文件；计划执行时没有
+    raw_files: Option<&'a Mutex<RawFiles>>,
     /// 得到允许时，哪些规则要求过询问；还没有决定时为空
     asked_by: OnceLock<BTreeSet<i64>>,
     /// 应用读了哪个文件，`fs.read`、`fs.read_raw` 执行后才有
@@ -322,6 +326,7 @@ impl Core {
             model_time: (self.limits().model_run_time)
                 .saturating_sub(Duration::from_millis(run.model_ms.load(Ordering::Relaxed))),
             file_bytes: &run.file_bytes,
+            raw_files: Some(&run.raw_files),
             asked_by: OnceLock::new(),
             read: OnceLock::new(),
         };
@@ -412,6 +417,15 @@ impl Core {
                     run.idle(ms);
                     run.model_ms
                         .fetch_add(ms.as_millis() as u64, Ordering::Relaxed);
+                }
+                if let (capability::RAW_CONTENT, Ok(_), Some(read), Some(Resource::Path(at))) = (
+                    step.capability,
+                    &r,
+                    step.read.get(),
+                    preview.resources.first(),
+                ) {
+                    let mut files = run.raw_files.lock().unwrap();
+                    files.insert(read.sha256.clone(), at.clone());
                 }
                 r
             }
@@ -517,6 +531,9 @@ impl Core {
             items: (step.app.manifest).items(&step.app.config.settings),
             askers: step.askers.iter().map(|a| a.by.clone()).collect(),
             agreed: step.app.contracts.get(step.capability).cloned(),
+            raw_files: (step.app.contracts.get(step.capability).and(step.raw_files))
+                .map(|f| f.lock().unwrap().clone())
+                .unwrap_or_default(),
             contract: (step.app.contracts.get(step.capability)).map(|c| RequestedContract {
                 title: Some(c.file.title.clone()),
                 ours: c.ours,
@@ -861,6 +878,7 @@ impl Core {
             asked: None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            raw_files: None,
             asked_by: OnceLock::new(),
             read: OnceLock::new(),
         };
