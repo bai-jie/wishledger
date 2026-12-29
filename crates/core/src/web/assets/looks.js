@@ -4,6 +4,7 @@
 import { run } from "/api.js";
 import { action, button, confirm, escape, exact, field, fill, h, list as ul, message, toast, u } from "/dom.js";
 import { deleteContents, ERASED } from "/contents.js";
+import { dim, tired } from "/effects.js";
 import { change, dress, endTrying, inUse, look, preview, previewing, reset, secondsLeft, use, watch } from "/look.js";
 import { money, tag, time } from "/words.js";
 
@@ -360,6 +361,7 @@ function controls(look, apps, tweak) {
       color("accent", "主题色", mine.accent, "#1d5c4a", put("accent", true)),
       range("字号", mine.font_size, [13, 22], "像素", put("font_size")),
       line("特效", choose("effects", mine.effects, put("effects"))),
+      tired() && h("p", { class: "hint" }, "这台设备滚动时画不过来，所以现在不画背后的光。", button("再试一次", () => { dim(false); draw(); }, { class: "link" })),
       line("首页的应用", choose("layout", mine.layout, put("layout"))),
       h("details", {}, h("summary", {}, "更多"), h("div", { class: "look-controls" },
         color("background", "底色", mine.background, "#f6f8f7", put("background", true)),

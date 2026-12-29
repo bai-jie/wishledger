@@ -514,6 +514,8 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
   /** 最常做的事挪到右下角悬浮着，不留在原来的地方。 */
   function floats(v, e) {
     if (v.style !== "main") return e;
+    // 只留图标时字的宽度是 0，WebKit 就当作没有字
+    e.setAttribute("aria-label", escape(v.label));
     floating = e;
     return h("span", { hidden: true });
   }

@@ -39,7 +39,7 @@ function watch(p) {
   p.on("console", (m) => {
     // 连不上时浏览器自己会报
     if (!HARMLESS.test(m.text()) && ["error", "warn"].includes(m.type()) && !(expectErrors && /Failed to load resource/.test(m.text()))) {
-      const at = errors.push(`控制台：${m.text()}`) - 1;
+      const at = errors.push(`控制台（${doing}）：${m.text()}`) - 1;
       m.args()[0]?.evaluate((e) => e?.stack).then((stack) => { if (stack) errors[at] += `\n${stack}`; }, () => {});
     }
   });
@@ -69,7 +69,7 @@ async function find(t, root = "body", exact = true) {
   const hs = await page.$$(`${root} :is(button, a, summary)`);
   for (const h of hs) {
     if (await h.evaluate((e, t, exact) => {
-      const s = e.innerText.trim();
+      const s = e.innerText.trim() || e.getAttribute("aria-label") || "";
       return (exact ? s === t : s.includes(t)) && e.checkVisibility();
     }, t, exact)) return h;
   }
@@ -134,7 +134,8 @@ async function shot(name, { only } = {}) {
   assert.deepEqual(nameless, [], `${name} 有没名字的控件`);
 }
 let started = Date.now();
-const step = (t) => { console.log(`${((Date.now() - started) / 1000).toFixed(0).padStart(4)} 秒  ${t}`); };
+let doing = "";
+const step = (t) => { doing = t; console.log(`${((Date.now() - started) / 1000).toFixed(0).padStart(4)} 秒  ${t}`); };
 
 async function open(p = page) {
   const url = await host.url();
@@ -618,6 +619,16 @@ async function flow() {
 
   step("换外观：预览、试用、保留、换回去、恢复默认");
   await looks();
+  // 画不过来：不画光，刷新也一样；可以再试
+  const lit = () => page.$eval("#light", (e) => getComputedStyle(e).display !== "none");
+  await page.evaluate(() => import("/effects.js").then((m) => m.dim(true)));
+  await page.reload();
+  await until("没有光", async () => !(await lit()));
+  await go("#/look");
+  await see("滚动时画不过来");
+  await click("再试一次");
+  await unseen("滚动时画不过来");
+  assert.equal(await lit(), true);
 
   step("权限：收紧一条，看约定，再放回");
   await go("#/app/tidy-downloads");
@@ -817,6 +828,7 @@ async function flow() {
   await open();
   await see("喝水提醒");
   await until("没有断开提示", async () => !(await page.$("#offline")));
+  await sleep(500); // WebKit 报得晚一点
   expectErrors = false;
   await see("没等到你答复");
   await shot("我的应用");
@@ -886,7 +898,12 @@ async function flow() {
 }
 
 async function homePage() {
-  const tap = async (sel) => { await (await page.waitForSelector(sel)).click(); };
+  // 等它停稳时页面可能重画，那就点新画的
+  const tap = async (sel) => {
+    for (let left = 5; ; left--) {
+      try { return await (await page.waitForSelector(sel)).click(); } catch (e) { if (!left || !/not attached/.test(e.message)) throw e; }
+    }
+  };
   const cards = () => page.$$eval(".app-card strong", (all) => all.map((e) => e.innerText));
   // 打几个字，回车打开第一个
   await go("#/apps");
@@ -2213,7 +2230,7 @@ async function changedWhileReading() {
   page.off("request", intercept);
   await page.setRequestInterception(false);
   // 只会有故意弄坏的那些
-  for (const e of errors.splice(before)) assert.match(e, /Failed to load resource|界面出错|JSHandle@error|控制台：Error$/);
+  for (const e of errors.splice(before)) assert.match(e, /Failed to load resource|界面出错|JSHandle@error|控制台（[^）]*）：Error(\n|$)/);
   await cli("models", "remove", config);
   await cli("models", "remove-service", service);
 }

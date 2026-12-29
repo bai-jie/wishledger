@@ -6,6 +6,8 @@
   display: block; position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .6s;
 }
 :root:not([data-effects="off"]) body[data-lit] #light { opacity: 1; }
+/* 各自单独成一层：不然 WebKit 滚动时每一帧都重画它们，没有显卡时一秒只有四十多帧 */
+:root:not([data-effects="off"]) #light, :root:not([data-effects="off"]) #light i { will-change: transform; }
 #light i { position: absolute; width: 90vmax; height: 90vmax; border-radius: 50%; transition: transform 1.4s cubic-bezier(.2, .7, .2, 1), opacity .8s; opacity: var(--glow); background: radial-gradient(closest-side, var(--tint), transparent); }
 :root { --glow: .5; }
 :root[data-effects="strong"] { --glow: .85; }
@@ -21,6 +23,8 @@ body:not([data-glow]) #light[class*="hue-"] i:is(:nth-child(1), :nth-child(2)) {
 [data-page="me"] #light i:nth-child(1) { transform: translate(-8vmax, -8vmax); }
 /* 连不上后台：光灭了 */
 body.offline #light { opacity: 0 !important; }
+/* 画不过来：没有光，别的照样 */
+[data-tired] #light { display: none !important; }
 /* 正在等模型：慢慢起伏 */
 #light.busy i { animation: breathe 5s ease-in-out infinite alternate; }
 @keyframes breathe { to { opacity: calc(var(--glow) * .45); } }
@@ -50,7 +54,8 @@ body.offline #light { opacity: 0 !important; }
   }
   @media (max-width: 760px) {
     :root:not([data-effects="off"]) #nav .nav-main {
-      background: color-mix(in srgb, var(--surface) 82%, transparent); -webkit-backdrop-filter: blur(18px) saturate(170%); backdrop-filter: blur(18px) saturate(170%);
+      /* WebKit、Firefox 没有显卡时说支持却不模糊，所以只透一点，不模糊也读得清 */
+      background: color-mix(in srgb, var(--surface) 95%, transparent); -webkit-backdrop-filter: blur(18px) saturate(170%); backdrop-filter: blur(18px) saturate(170%);
       box-shadow: var(--shine, 0 0), 0 0 0 .5px var(--edge), 0 12px 32px -8px #00000047;
     }
     /* 会从按钮、图标上面滑过去：同样要够 4.5:1 */
@@ -70,7 +75,7 @@ body.offline #light { opacity: 0 !important; }
   :root:not([data-effects="off"]) .ask-box:focus-within::before { animation: turn 5s linear infinite; }
   /* 只流动一会儿：一直动费电，也没有新的意思 */
   :root[data-effects="strong"] [data-lit] #light:not(.busy) i { animation: drift 18s ease-in-out 4 alternate; }
-  #light.paused i { animation-play-state: paused !important; }
+  #light:is(.paused, .scrolling) i { animation-play-state: paused !important; }
   :root:not([data-effects="off"]) :is(button, .button, .app-card, .app-icons a, #nav a) { transition: transform .22s cubic-bezier(.3, 1.6, .5, 1), background-color .12s; }
   :root:not([data-effects="off"]) :is(button:not(.link, .approve, .reject, .danger), .button, .app-card, .app-icons a, #nav a):active:not(:disabled) { transform: scale(.965); transition-duration: .07s; }
   /* 正在做的那一步 */
