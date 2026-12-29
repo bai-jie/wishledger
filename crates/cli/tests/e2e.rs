@@ -288,125 +288,6 @@ fn uninstall_asks_first() {
     assert!(e.ok(&["apps", "--uninstalled"]).contains("没有卸载过应用"));
 }
 
-/// 从没启用过的，放弃就是卸载：先说明，同意才做。启用过的只放弃新版本，不用问。
-#[test]
-fn discard_asks_first_when_it_uninstalls() {
-    let e = Env::new();
-    let app = "tidy-downloads";
-    e.ok(&["install", &sample(app)]);
-    let o = e.output(&["discard", app]);
-    assert!(o.status.success());
-    let (out, err) = (
-        String::from_utf8_lossy(&o.stdout),
-        String::from_utf8_lossy(&o.stderr),
-    );
-    assert!(out.contains("卸载") && err.contains("还没有放弃") && err.contains("--yes"));
-    assert!(e.ok(&["apps"]).contains(app));
-    assert!(e.json(&["discard", app])["digest"].is_string());
-    e.ok(&["discard", app, "--yes"]);
-    assert!(!e.ok(&["apps"]).contains(app));
-    assert!(e.err(&["discard", app]).contains(app));
-
-    tidy_flow(&e);
-    e.ok(&["settings", app, "folder=~/Downloads/图片"]);
-    e.ok(&["discard", app]);
-    assert!(e.ok(&["apps"]).contains("启用"));
-    assert!(e.err(&["discard", app]).contains("没有待启用的版本"));
-}
-
-/// 收紧一条权限，马上生效；放回“允许”先问。
-#[test]
-fn a_permission_can_be_tightened() {
-    let e = Env::new();
-    let (app, key) = ("tidy-downloads", "fs.move:@folder");
-    tidy_flow(&e);
-    let text = e.ok(&["permissions", app]);
-    assert!(
-        text.contains("[允许] 移动文件：~/Downloads") && text.contains(key),
-        "{text}"
-    );
-    let set = |to: &str, more: &[&str]| {
-        let mut args = vec!["permissions", app, "--set", key, to];
-        args.extend(more);
-        e.output(&args)
-    };
-    assert!(String::from_utf8_lossy(&set("no", &[]).stderr).contains("allow、ask"));
-    let o = set("deny", &[]);
-    assert!(o.status.success());
-    let text = String::from_utf8_lossy(&o.stdout).into_owned();
-    assert!(
-        text.contains("可能因此做不成") && text.contains("[不允许] 移动文件"),
-        "{text}"
-    );
-    e.old_file("c.png");
-    let d = e.json(&["trigger", app]);
-    assert!(e.exists("c.png"));
-    let text = e.ok(&["run", &d["entry"]["run_id"].to_string()]);
-    assert!(
-        text.contains("设成了“不允许”") && text.contains(&format!("wishledger permissions {app}")),
-        "{text}"
-    );
-    assert!(e.ok(&["rules"]).contains("移动文件"));
-
-    let o = set("allow", &[]);
-    assert!(String::from_utf8_lossy(&o.stderr).contains("还没有改"));
-    assert!(e.ok(&["permissions", app]).contains("[不允许] 移动文件"));
-    assert!(set("allow", &["--yes"]).status.success());
-    e.ok(&["trigger", app]);
-    assert!(e.exists("图片/c.png"));
-
-    // 每次问我：答复一次，这次运行里都算
-    assert!(set("ask", &[]).status.success());
-    for n in ["d.png", "e.png", "f.png"] {
-        e.old_file(n);
-    }
-    let s = e.serve();
-    let mut t = e
-        .command(&["trigger", app])
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    let start = Instant::now();
-    let p = loop {
-        if let Some(p) = e.json(&["approvals"]).get(0) {
-            break p.clone();
-        }
-        assert!(start.elapsed() < Duration::from_secs(10));
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let text = e.ok(&["approvals"]);
-    assert!(
-        text.contains("--whole-run")
-            && text.contains("contracts show fs.move --app tidy-downloads"),
-        "{text}"
-    );
-    e.ok(&[
-        "approve",
-        &p["id"].to_string(),
-        p["digest"].as_str().unwrap(),
-        "--whole-run",
-    ]);
-    assert!(t.wait().unwrap().success());
-    assert!(
-        ["d.png", "e.png", "f.png"]
-            .iter()
-            .all(|n| e.exists(&format!("图片/{n}")))
-    );
-    s.terminate();
-
-    let text = e.ok(&["contracts", "show", "fs.read"]);
-    for want in [
-        "读文件内容",
-        "wishledger 定的",
-        "交出去",
-        "path",
-        "不记账",
-        "JSON Schema",
-    ] {
-        assert!(text.contains(want), "{want}：{text}");
-    }
-    assert!(e.err(&["contracts", "show", "bb.get"]).contains("bb.get"));
-
 /// 用假的 systemctl：只记下参数，`fail` 在就失败。
 #[cfg(target_os = "linux")]
 #[test]
@@ -590,6 +471,126 @@ fn programs_started_at_login_are_kept_from_agents() {
     assert!(ok, "{says}");
     let (ok, says) = check(&program);
     assert!(!ok && says.contains("可能被改过"), "{says}");
+}
+
+/// 从没启用过的，放弃就是卸载：先说明，同意才做。启用过的只放弃新版本，不用问。
+#[test]
+fn discard_asks_first_when_it_uninstalls() {
+    let e = Env::new();
+    let app = "tidy-downloads";
+    e.ok(&["install", &sample(app)]);
+    let o = e.output(&["discard", app]);
+    assert!(o.status.success());
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr),
+    );
+    assert!(out.contains("卸载") && err.contains("还没有放弃") && err.contains("--yes"));
+    assert!(e.ok(&["apps"]).contains(app));
+    assert!(e.json(&["discard", app])["digest"].is_string());
+    e.ok(&["discard", app, "--yes"]);
+    assert!(!e.ok(&["apps"]).contains(app));
+    assert!(e.err(&["discard", app]).contains(app));
+
+    tidy_flow(&e);
+    e.ok(&["settings", app, "folder=~/Downloads/图片"]);
+    e.ok(&["discard", app]);
+    assert!(e.ok(&["apps"]).contains("启用"));
+    assert!(e.err(&["discard", app]).contains("没有待启用的版本"));
+}
+
+/// 收紧一条权限，马上生效；放回“允许”先问。
+#[test]
+fn a_permission_can_be_tightened() {
+    let e = Env::new();
+    let (app, key) = ("tidy-downloads", "fs.move:@folder");
+    tidy_flow(&e);
+    let text = e.ok(&["permissions", app]);
+    assert!(
+        text.contains("[允许] 移动文件：~/Downloads") && text.contains(key),
+        "{text}"
+    );
+    let set = |to: &str, more: &[&str]| {
+        let mut args = vec!["permissions", app, "--set", key, to];
+        args.extend(more);
+        e.output(&args)
+    };
+    assert!(String::from_utf8_lossy(&set("no", &[]).stderr).contains("allow、ask"));
+    let o = set("deny", &[]);
+    assert!(o.status.success());
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(
+        text.contains("可能因此做不成") && text.contains("[不允许] 移动文件"),
+        "{text}"
+    );
+    e.old_file("c.png");
+    let d = e.json(&["trigger", app]);
+    assert!(e.exists("c.png"));
+    let text = e.ok(&["run", &d["entry"]["run_id"].to_string()]);
+    assert!(
+        text.contains("设成了“不允许”") && text.contains(&format!("wishledger permissions {app}")),
+        "{text}"
+    );
+    assert!(e.ok(&["rules"]).contains("移动文件"));
+
+    let o = set("allow", &[]);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("还没有改"));
+    assert!(e.ok(&["permissions", app]).contains("[不允许] 移动文件"));
+    assert!(set("allow", &["--yes"]).status.success());
+    e.ok(&["trigger", app]);
+    assert!(e.exists("图片/c.png"));
+
+    // 每次问我：答复一次，这次运行里都算
+    assert!(set("ask", &[]).status.success());
+    for n in ["d.png", "e.png", "f.png"] {
+        e.old_file(n);
+    }
+    let s = e.serve();
+    let mut t = e
+        .command(&["trigger", app])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    let p = loop {
+        if let Some(p) = e.json(&["approvals"]).get(0) {
+            break p.clone();
+        }
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let text = e.ok(&["approvals"]);
+    assert!(
+        text.contains("--whole-run")
+            && text.contains("contracts show fs.move --app tidy-downloads"),
+        "{text}"
+    );
+    e.ok(&[
+        "approve",
+        &p["id"].to_string(),
+        p["digest"].as_str().unwrap(),
+        "--whole-run",
+    ]);
+    assert!(t.wait().unwrap().success());
+    assert!(
+        ["d.png", "e.png", "f.png"]
+            .iter()
+            .all(|n| e.exists(&format!("图片/{n}")))
+    );
+    s.terminate();
+
+    let text = e.ok(&["contracts", "show", "fs.read"]);
+    for want in [
+        "读文件内容",
+        "wishledger 定的",
+        "交出去",
+        "path",
+        "不记账",
+        "JSON Schema",
+    ] {
+        assert!(text.contains(want), "{want}：{text}");
+    }
+    assert!(e.err(&["contracts", "show", "bb.get"]).contains("bb.get"));
 }
 
 #[test]
