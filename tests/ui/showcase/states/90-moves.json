@@ -1,0 +1,452 @@
+{
+ "title": "动作（重来再放一遍）",
+ "answers": {
+  "phone_status": {
+   "$like": "phone"
+  },
+  "phone_ask": null,
+  "phone_keep": null,
+  "phone_restart": null,
+  "phone_bars": null,
+  "phone_back": null,
+  "phone_feel": null,
+  "phone_ready": null,
+  "phone_received": {},
+  "apps": [
+   {
+    "$like": "app.expense"
+   },
+   {
+    "$like": "app.expense",
+    "app": "todo",
+    "name": "待办",
+    "description": "记下要做的事，快到期的排在前面",
+    "icon": "checklist",
+    "color": "blue",
+    "glance": {
+     "label": "还有",
+     "value": "3 件",
+     "todos": [
+      {
+       "text": "交水电费",
+       "done": false
+      },
+      {
+       "text": "给妈妈打电话",
+       "done": false
+      },
+      {
+       "text": "把冬天的衣服拿去干洗，顺便问问扣子",
+       "done": false
+      }
+     ]
+    }
+   },
+   {
+    "$like": "app.expense",
+    "app": "blood",
+    "name": "血压",
+    "description": "早晚各记一次，高了提醒你",
+    "icon": "heart",
+    "color": "red",
+    "glance": {
+     "label": "今早",
+     "value": "118/76",
+     "mini": {
+      "kind": "trend",
+      "values": [
+       128,
+       125,
+       131,
+       124,
+       122,
+       126,
+       120,
+       118
+      ]
+     }
+    }
+   },
+   {
+    "$like": "app.digest"
+   },
+   {
+    "$like": "app"
+   },
+   {
+    "$like": "app.tidy"
+   },
+   {
+    "$like": "app.watch"
+   },
+   {
+    "$like": "app",
+    "app": "price",
+    "name": "降价提醒",
+    "description": "盯着几件商品，便宜了告诉你",
+    "icon": "tag",
+    "color": "orange",
+    "next_run": "@50m"
+   },
+   {
+    "$like": "app.expense",
+    "app": "habit",
+    "name": "习惯打卡",
+    "description": "每天勾一下，看连续了几天",
+    "icon": "sport",
+    "color": "purple",
+    "glance": {
+     "label": "今天",
+     "value": "2/4",
+     "mini": {
+      "kind": "days",
+      "values": [
+       1,
+       0.5,
+       0.75,
+       1,
+       0.25,
+       1,
+       1,
+       0.5,
+       0,
+       1,
+       0.75,
+       1,
+       1,
+       0.5
+      ]
+     }
+    }
+   }
+  ],
+  "app_view expense": {
+   "$like": "view.expense"
+  },
+  "app_view todo": {
+   "$like": "view.todo"
+  },
+  "permissions expense": {
+   "$like": "review.expense",
+   "needs_confirmation": false
+  },
+  "settings expense": [],
+  "versions expense": [
+   {
+    "$like": "version",
+    "wish": null
+   }
+  ],
+  "timeline": [
+   {
+    "$like": "entry",
+    "run_id": 901,
+    "time": "@-9m",
+    "app_id": "expense",
+    "app_name": "记账",
+    "kind": "action",
+    "action": "记一笔",
+    "summary": "更新数据 1 次",
+    "app_says": "记下了 吃饭 ¥48.00",
+    "undoable": 1
+   },
+   {
+    "$like": "entry",
+    "run_id": 902,
+    "time": "@-35m",
+    "app_id": "drink-water",
+    "app_name": "喝水提醒",
+    "summary": "发通知 1 次",
+    "app_says": "该喝水了"
+   },
+   {
+    "$like": "entry",
+    "run_id": 903,
+    "time": "@-6h",
+    "app_id": "page-digest",
+    "app_name": "网页总结",
+    "summary": "读取网页 1 次，问模型 1 次，发通知 1 次",
+    "app_says": "今天三条要闻：高铁新线开通、周末有雨、图书馆延长开放"
+   },
+   {
+    "$like": "entry",
+    "run_id": 904,
+    "time": "@-17h",
+    "app_id": "tidy-downloads",
+    "app_name": "整理下载文件夹",
+    "summary": "移动文件 12 次",
+    "undoable": 12
+   },
+   {
+    "$like": "entry",
+    "run_id": 905,
+    "time": "@-1d",
+    "app_id": "todo",
+    "app_name": "待办",
+    "kind": "action",
+    "action": "加上",
+    "summary": "更新数据 1 次",
+    "app_says": "加上了 交水电费",
+    "undoable": 1
+   },
+   {
+    "$like": "entry",
+    "run_id": 906,
+    "time": "@-2d",
+    "app_id": "page-watch",
+    "app_name": "网页更新提醒",
+    "summary": "没有变化",
+    "merged": 24,
+    "net_reads": 24
+   }
+  ],
+  "home": {
+   "used": [
+    "expense",
+    "todo",
+    "blood",
+    "page-digest",
+    "drink-water"
+   ]
+  },
+  "look": {
+   "$like": "look.info",
+   "now": {
+    "$like": "look.now",
+    "look": {
+     "$like": "look",
+     "pinned": [
+      "expense",
+      "todo"
+     ]
+    }
+   }
+  },
+  "app_act expense": {
+   "$like": "run.action"
+  },
+  "approvals": []
+ },
+ "states": [
+  {
+   "id": "move-forward",
+   "title": "进下一层：从右边推入，盖住底栏",
+   "page": "#/me",
+   "steps": [
+    {
+     "wait": 900
+    },
+    {
+     "go": "#/help"
+    }
+   ]
+  },
+  {
+   "id": "move-arrow",
+   "title": "点左上角返回",
+   "page": "#/me",
+   "steps": [
+    {
+     "wait": 900
+    },
+    {
+     "go": "#/help"
+    },
+    {
+     "wait": 900
+    },
+    {
+     "click": "我的",
+     "in": ".up"
+    }
+   ]
+  },
+  {
+   "id": "move-key",
+   "title": "按系统返回",
+   "page": "#/me",
+   "steps": [
+    {
+     "wait": 900
+    },
+    {
+     "go": "#/help"
+    },
+    {
+     "wait": 900
+    },
+    {
+     "gesture": "go"
+    }
+   ]
+  },
+  {
+   "id": "move-cancel",
+   "title": "划一半放回去",
+   "page": "#/me",
+   "steps": [
+    {
+     "wait": 900
+    },
+    {
+     "go": "#/help"
+    },
+    {
+     "wait": 900
+    },
+    {
+     "gesture": "cancel"
+    }
+   ]
+  },
+  {
+   "id": "move-approvals",
+   "title": "待批准也一样",
+   "page": "#/me",
+   "steps": [
+    {
+     "wait": 900
+    },
+    {
+     "go": "#/approvals"
+    },
+    {
+     "wait": 900
+    },
+    {
+     "gesture": "go"
+    }
+   ],
+   "answers": {
+    "approvals": [
+     {
+      "$like": "approval.move"
+     }
+    ]
+   }
+  },
+  {
+   "id": "move-tabs",
+   "title": "底栏之间：淡入淡出",
+   "page": "#/apps",
+   "steps": [
+    {
+     "wait": 900
+    },
+    {
+     "click": "动态",
+     "in": "#nav"
+    },
+    {
+     "wait": 900
+    },
+    {
+     "click": "我的",
+     "in": "#nav"
+    },
+    {
+     "wait": 900
+    },
+    {
+     "click": "应用",
+     "in": "#nav"
+    }
+   ]
+  },
+  {
+   "id": "move-less",
+   "title": "回首页时少了一条：平滑让开",
+   "page": "#/apps",
+   "steps": [
+    {
+     "wait": 900
+    },
+    {
+     "go": "#/open/expense"
+    },
+    {
+     "wait": 900,
+     "answers": {
+      "approvals": []
+     }
+    },
+    {
+     "gesture": "go"
+    }
+   ],
+   "answers": {
+    "approvals": [
+     {
+      "$like": "approval.move"
+     }
+    ]
+   }
+  },
+  {
+   "id": "move-more",
+   "title": "回首页时多了一条：平滑让开",
+   "page": "#/apps",
+   "steps": [
+    {
+     "wait": 900
+    },
+    {
+     "go": "#/open/expense"
+    },
+    {
+     "wait": 900,
+     "answers": {
+      "approvals": [
+       {
+        "$like": "approval.move"
+       }
+      ]
+     }
+    },
+    {
+     "click": "应用",
+     "in": ".app-bar"
+    }
+   ]
+  },
+  {
+   "id": "move-sheet",
+   "title": "应用的面板：升起，遮住整个屏幕",
+   "page": "#/open/expense",
+   "steps": [
+    {
+     "wait": 900
+    },
+    {
+     "click": "记一笔"
+    },
+    {
+     "wait": 1200
+    },
+    {
+     "gesture": "go"
+    }
+   ]
+  },
+  {
+   "id": "move-done",
+   "title": "做完一步：一行提示",
+   "page": "#/open/expense",
+   "steps": [
+    {
+     "wait": 900
+    },
+    {
+     "click": "记一笔"
+    },
+    {
+     "fill": "field-amount",
+     "text": "32.5"
+    },
+    {
+     "click": "记下"
+    }
+   ]
+  }
+ ]
+}

@@ -10,8 +10,10 @@
   - 只回答某个参数：`"run 101"`、`"settings page-digest"`。
   - 出错：`{ "$error": "internal", "message": "…" }`；一直不回答：`"$pending"`。
   - 没有内容的命令写 `null`。新的命令要在 `crates/core/src/web/showcase.rs` 的 `result_of` 里写明回复是哪一种。
-- `steps`：页面打开后依次做的，每步可以有几样：`click`（按钮、链接上的字，`in` 限定在哪个元素里）、`fill` 和 `text`（按 `name` 找输入框；应用界面里的字段前面有 `field-`）、`answers`（从这一步起换掉的回复）、`receive`（外面交来一个文件：`{ "name": …, "text": … }` 或 `{ "name": …, "error": … }`）。
+- `steps`：页面打开后依次做的，每步可以有几样：`click`（按钮、链接上的字，`in` 限定在哪个元素里）、`fill` 和 `text`（按 `name` 找输入框；应用界面里的字段前面有 `field-`）、`answers`（从这一步起换掉的回复）、`wait`（先等多少毫秒）、`go`（换到哪个网址）、`gesture`（在安卓版里从屏幕边上划：`go` 松手返回，`cancel` 放回去）、`receive`（外面交来一个文件：`{ "name": …, "text": … }` 或 `{ "name": …, "error": … }`）。
 - `{ "$like": "模板名", … }`：照模板，再换掉写出来的字段。模板写在任何一个文件的 `templates` 里，名字不能重复。
 - `"@-5m"`、`"@2h"`：比展示页的“现在”早 5 分钟、晚 2 小时；单位有 s、m、h、d。
 
 改完运行 `cargo test -p wishledger-core showcase` 核对类型，`python3 tests/ui/showcase.py --shots 输出目录 状态编号` 看样子。
+
+`90-moves.json` 是会动的：换页、返回、底栏、弹出、提示。选手机宽度看，点“重来”再放一遍，“动作”选“慢”看细节；应该怎样见 `docs/interaction.md`。

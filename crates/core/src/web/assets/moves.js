@@ -1,16 +1,14 @@
-// 来回换页：手机上返回去哪里（规则见 docs/android.md），走到了第几页、往哪边走、每一页离开时的样子和滚到哪里；安卓的返回手势也在这里。
+// 来回换页：该怎么动见 docs/interaction.md；手机上返回去哪里（规则见 docs/android.md），走到了第几页、往哪边走、每一页离开时的样子和滚到哪里；安卓的返回手势也在这里。
 // 只决定往哪边，怎么动在 effects.js。
 
 import { hears, onPhone, shell } from "/api.js";
 import { h } from "/dom.js";
 import { glow } from "/effects.js";
-import { glide, moving, small } from "/touch.js";
+import { glide, moving, sheet, small } from "/touch.js";
 
 const main = document.getElementById("main");
 /** 返回时先放出离开时的样子，再换成新的。别的页面里可能有密钥、要批准的内容，不留。 */
 const KEEP = ["apps", "open", "app", "wish", "timeline", "me", "look"];
-/** 位置不能动的：刚出现的按钮要过一会儿才能点。 */
-export const STILL = ["approvals"];
 /** 最多留几页的样子。 */
 const MOST = 6;
 
@@ -81,6 +79,14 @@ function above(to) {
   if (id || query) return `#/${name}`;
   if (UNDER_ME.includes(name)) return "#/me";
   return name === "apps" ? undefined : "#/apps";
+}
+const FLOOR = /^#\/(apps|wish|timeline|me)$/;
+let floor = "apps";
+/** 底栏里亮着哪一项：在下一层时，是手势会露出来的那一页，或最近看过的那一页。 */
+export function under(name, tab) {
+  const known = trail?.findLast((x) => FLOOR.test(x))?.slice(2);
+  floor = tab ? name : known ?? floor;
+  return floor;
 }
 function wayTo(to) {
   const way = [to];
@@ -186,8 +192,6 @@ function keep(was, done) {
 function layer() {
   const d = [...document.querySelectorAll("dialog[open]")].at(-1);
   if (d) return { on: d, close: () => { d.style.transform = ""; d.close(); } };
-  const sheet = document.querySelector("#main .ui-sheet");
-  if (sheet) return { on: sheet, close: () => glide(sheet, "translateY(110%)", 160).then(() => sheet.querySelector(".ui-sheet-head button")?.click()) };
   const menu = document.querySelector("#main .menu[open]");
   if (menu) return { close: () => { menu.open = false; } };
   // 正在整理首页
@@ -223,11 +227,12 @@ export function drop() {
   behind.remove();
   light.remove();
   main.classList.remove("held");
+  document.body.toggleAttribute("data-under", false);
   main.style.transformOrigin = main.style.clipPath = "";
 }
 
 /** 露出下面的上一页：离开时的样子，没有留就只有底色。 */
-function hold(edge) {
+function hold() {
   const y = window.scrollY;
   const kept = left.get(at - 1);
   const inner = h("div", {}, kept?.nodes ?? []);
@@ -239,25 +244,28 @@ function hold(edge) {
   light.style.top = `${y}px`;
   main.append(light);
   main.classList.add("held");
+  // 上一页有底栏的，跟着它一起露出来
+  document.body.toggleAttribute("data-under", FLOOR.test(trail[at - 1]));
   main.style.transformOrigin = `50% ${y + innerHeight / 2}px`;
   main.style.clipPath = `inset(${y}px 0 ${Math.max(0, main.offsetHeight - y - innerHeight)}px round 28px)`;
-  hand = { on: main, behind, light, edge, p: 0 };
+  hand = { on: main, behind, light, p: 0 };
 }
 
 const did = {
-  start(e) {
+  start() {
     drop();
     if (!moving()) return;
     const up = layer();
     if (up) hand = up.on && { on: up.on, sheet: true, p: 0 };
-    else if (at > 0 && small() && !STILL.includes(page.name)) hold(e.left ? 1 : -1);
+    else if (at > 0 && small()) hold();
   },
   move({ progress }) {
     if (!hand || hand.out) return;
-    const p = Math.min(1, Math.max(0, Number(progress) || 0));
+    // 先快后慢
+    const p = 1 - (1 - Math.min(1, Math.max(0, Number(progress) || 0))) ** 2.5;
     hand.p = p;
     hand.on.style.transform = hand.sheet ? `translateY(${p * 56}px)`
-      : `translateX(${hand.edge * p * innerWidth * 0.08}px) scale(${1 - p * 0.1})`;
+      : `translateX(${p * innerWidth * 0.08}px) scale(${1 - p * 0.1})`;
     if (hand.behind) hand.behind.style.opacity = String(0.55 + p * 0.45);
   },
   async cancel() {
@@ -282,9 +290,10 @@ const did = {
     const mine = hand;
     if (!mine || mine.p === 0) drop();
     else {
-      const away = main.animate([{ transform: main.style.transform }, { transform: `translateX(${mine.edge * 100}%) scale(.9)` }],
-        { duration: 200, easing: "cubic-bezier(.3, 0, .8, .4)", fill: "forwards" });
-      mine.behind.style.opacity = "1";
+      // 接着做完，和点左上角的返回（effects.css 的 go-out、go-show）一样
+      const same = { ...sheet, fill: "forwards" };
+      const away = main.animate([{ transform: main.style.transform }, { transform: "translateX(100%) scale(.9)" }], same);
+      mine.behind.animate([{ opacity: mine.behind.style.opacity }, { opacity: 1 }], same);
       mine.out = away.finished.catch(() => {});
       // 没有换成页就放回来
       setTimeout(() => hand === mine && drop(), 3000);

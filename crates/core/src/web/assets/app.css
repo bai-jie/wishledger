@@ -15,7 +15,7 @@
 }
 /* 换过的外观写在 body 上（见 look.js）。对话框和带 guard 的不跟着换，所以在这里重新写成默认的。
    不认识 light-dark() 的旧浏览器只有浅色 */
-:root, .guard, dialog, .sketch {
+:root, .guard, dialog:not(.ui-sheet), .sketch {
   --gap: 12px; --radius: 20px;
   --bg: #f5f6f7; --surface: #ffffff; --sunken: #eef0f2; --ink: #131416; --muted: #5f636b; --faint: #9a9ea6; --line: #0000000f; --line-strong: #8e939b;
   --primary: #131416; --primary-ink: #ffffff; --accent: #0f6e53; --accent-ink: #ffffff; --accent-soft: #e2f2ec; --bad: #b0271d; --bad-soft: #fbe9e7;
@@ -23,7 +23,7 @@
   --glow-1: #a9e8d9; --glow-2: #bccfff; --glow-3: #ffe0c8;
 }
 @supports (color: light-dark(#fff, #000)) {
-  :root, .guard, dialog, .sketch {
+  :root, .guard, dialog:not(.ui-sheet), .sketch {
     --bg: light-dark(#f5f6f7, #0c0d0f); --surface: light-dark(#ffffff, #17181b); --sunken: light-dark(#eef0f2, #212327);
     --ink: light-dark(#131416, #f1f2f4); --muted: light-dark(#5f636b, #9ba0a8); --faint: light-dark(#9a9ea6, #656a72);
     --line: light-dark(#0000000f, #ffffff14); --line-strong: light-dark(#8e939b, #6a6f78); --primary: light-dark(#131416, #f1f2f4);
@@ -36,14 +36,14 @@
   }
 }
 /* 由上面几个算出来的：在哪里换，就在哪里重新算 */
-:root, body, .guard, dialog, .sketch {
+:root, body, .guard, dialog:not(.ui-sheet), .sketch {
   --radius-m: calc(var(--radius) * .7); --radius-s: calc(var(--radius) * .45); --radius-round: calc(var(--radius) * 1.3);
   --shadow: 0 0 0 .5px var(--edge), 0 6px 20px -8px var(--shade);
 }
 .guard { color: var(--ink); }
 [data-theme="light"] { color-scheme: light; }
 [data-theme="dark"] { color-scheme: dark; }
-@media (prefers-contrast: more) { :root, .guard, dialog { --muted: var(--ink); --faint: var(--muted); --edge: var(--line-strong); --line: var(--line-strong); } }
+@media (prefers-contrast: more) { :root, .guard, dialog:not(.ui-sheet) { --muted: var(--ink); --faint: var(--muted); --edge: var(--line-strong); --line: var(--line-strong); } }
 /* 应用的颜色，名字同 ui/look.rs（有测试）。
    --hue：图标和图表的线，浅色时也能当白字的底；--hue-soft：图标的浅底；--hue-ink：浅底和卡片上的字，够 4.5:1 */
 .hue-red { --own: #d23c4f; --own-ink: #a3283a; }
@@ -434,6 +434,7 @@ details > section, details > div { padding-left: 0; }
 /* 对话框和提示 */
 dialog { border: 0; box-shadow: 0 24px 70px -12px #0006, 0 0 0 .5px var(--edge); border-radius: var(--radius); background: var(--surface); color: var(--ink); max-width: min(520px, calc(100vw - 32px)); padding: 22px 24px; }
 dialog[open] { display: grid; gap: 14px; }
+/* 全部弹出的都用这一种遮罩：盖满整个屏幕，点它就关 */
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 .dialog-body { display: grid; gap: 8px; }
 .dialog-body ul { padding-left: 20px; }
@@ -464,7 +465,7 @@ dialog .buttons { justify-content: flex-end; }
   details:not(.menu) > summary::-webkit-details-marker { display: none; }
   details:not(.menu) > summary::after { content: ""; flex: none; width: 7px; height: 7px; margin: -3px 4px 0; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); opacity: .7; }
   details[open]:not(.menu) > summary::after { margin-top: 4px; transform: rotate(-135deg); }
-  .page { padding: calc(14px + var(--safe-top)) max(16px, var(--safe-right)) calc(112px + var(--safe-bottom)) max(16px, var(--safe-left)); gap: calc(var(--gap) * 1.4); }
+  .page { padding: calc(14px + var(--safe-top)) max(16px, var(--safe-right)) calc(38px + var(--bar) + var(--safe-bottom)) max(16px, var(--safe-left)); gap: calc(var(--gap) * 1.4); }
   .loading { padding: 28px 16px; }
   button:not(.link), .button { min-height: 44px; }
   /* iOS 里小于 16px 的输入框一点就放大整页 */
@@ -509,9 +510,9 @@ dialog .buttons { justify-content: flex-end; }
   .app-head { gap: 12px; }
   .app-head .tile.big { width: 64px; height: 64px; border-radius: 18px; }
   .app-head > p:not(.meta) { color: var(--muted); }
-  .picked, .ui-result { bottom: calc(88px + var(--safe-bottom)); }
-  #offline { bottom: calc(84px + var(--safe-bottom)); inset-inline: 12px; border-radius: var(--radius-m); padding: 10px 16px; text-align: left; }
-  #notice, #incoming { left: 16px; right: 16px; bottom: calc(92px + var(--safe-bottom)); }
+  .picked, .ui-result { bottom: calc(14px + var(--bar) + var(--safe-bottom)); }
+  #offline { bottom: calc(10px + var(--bar) + var(--safe-bottom)); inset-inline: 12px; border-radius: var(--radius-m); padding: 10px 16px; text-align: left; }
+  #notice, #incoming { left: 16px; right: 16px; bottom: calc(18px + var(--bar) + var(--safe-bottom)); }
   #notice { display: grid; justify-items: center; pointer-events: none; }
   #notice p { border-radius: 99px; padding: 10px 18px; }
 }

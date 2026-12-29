@@ -136,7 +136,12 @@ export async function show(root, { id, reload }) {
   const foot = h("div", {});
   const queue = queueOf(id);
   const begin = turns();
-  const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing, stale: later, picture: (which) => run("app_picture", { app: id, drawing, ...which }) });
+  const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing, stale: later, picture: (which) => run("app_picture", { app: id, drawing, ...which }),
+    // 面板弹出时，下面的都点不了：没做成的要在面板里说
+    onsheet: (place) => {
+      if (place && result.querySelector(".brief")) say();
+      (place ?? root).append(result);
+    } });
   // 说结果时，弹出的和悬浮的往上让，不被它盖住
   const lifting = new ResizeObserver(() => paint.root.style.setProperty("--told", `${result.offsetHeight}px`));
   lifting.observe(result);

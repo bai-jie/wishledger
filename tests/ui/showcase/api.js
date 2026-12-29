@@ -24,6 +24,8 @@ const ready = (async () => {
   answers = shown.answers;
 })();
 ready.then(steps).catch((e) => problems.push(e.message)).finally(() => { window.showcase.done = true; });
+// 前端一开始就要知道是不是在安卓版里
+await ready.catch(() => {});
 
 async function answer(command, args = {}) {
   await ready;
@@ -59,8 +61,19 @@ export const onPhone = () => "phone_status" in answers;
 /** 准备了 `desktop_window` 的状态，就是在桌面版里看。 */
 export const onDesktop = () => "desktop_window" in answers;
 export const shell = tracked((what, args) => answer(`phone_${what}`, args));
-/** 外壳说的话，展示页里没有。 */
-export const hears = () => {};
+/** 外壳说的话：展示页里只有步骤里的 `gesture`。 */
+let hear = () => {};
+export const hears = (f) => { hear = f; };
+/** 像手指从左边划过来那样；`end` 是 go（松手返回）或 cancel（放回去）。 */
+async function gesture(end) {
+  hear({ back: "start", left: true });
+  for (let i = 1; i <= 30; i++) {
+    hear({ back: "move", left: true, progress: i / 40 });
+    await sleep(16);
+  }
+  await sleep(200);
+  hear({ back: end });
+}
 export const login = async () => {};
 export const run = tracked(answer);
 export const status = async () => ({
@@ -103,6 +116,9 @@ async function steps() {
   await settled();
   for (const s of shown.state.steps ?? []) {
     if (s.answers) answers = { ...answers, ...s.answers };
+    if (s.wait) await sleep(s.wait);
+    if (s.go) location.hash = s.go;
+    if (s.gesture) await gesture(s.gesture);
     if (s.receive) window.dispatchEvent(new CustomEvent("wishledger-file", { detail: s.receive }));
     if (s.click) {
       const b = await until(`点“${s.click}”`, () => {

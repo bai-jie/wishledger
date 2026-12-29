@@ -3,6 +3,7 @@
 
 import { onPhone, run } from "/api.js";
 import { button, feel, h, fill, toast, turns, u } from "/dom.js";
+import { ease } from "/effects.js";
 import { icon, tile, hue } from "/icons.js";
 import { arrange as setPinned, isPinned, look, pin, sorted, watch } from "/look.js";
 import { carry as restyle, choice } from "/looks.js";
@@ -270,15 +271,17 @@ export async function show(root, { shared }) {
     data = next;
     shared.apps = apps;
     const typing = document.activeElement === text && [text.selectionStart, text.selectionEnd];
-    if (apps.length === 0) {
-      fill(root, attention(), welcome());
-    } else {
-      fill(root, h("header", { class: "home-head" }, h("h1", {}, "应用"),
-        h("a", { class: "button round", href: "#/wish", "aria-label": "添加应用" }, icon("plus"))),
-      h("div", { class: "home-side" }, attention(), !look().sections.includes("recent") && recent()),
-      h("div", { class: "home-main" }, look().sections.map((name) => blocks[name]()), first));
-      find();
-    }
+    ease(root, () => {
+      if (apps.length === 0) {
+        fill(root, attention(), welcome());
+      } else {
+        fill(root, h("header", { class: "home-head" }, h("h1", {}, "应用"),
+          h("a", { class: "button round", href: "#/wish", "aria-label": "添加应用" }, icon("plus"))),
+        h("div", { class: "home-side" }, attention(), !look().sections.includes("recent") && recent()),
+        h("div", { class: "home-main" }, look().sections.map((name) => blocks[name]()), first));
+        find();
+      }
+    });
     if (typing) {
       text.focus({ preventScroll: true });
       text.setSelectionRange(...typing);

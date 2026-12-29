@@ -61,7 +61,7 @@ let wishes = 0;
 
 function drawNav() {
   const n = shared.approvals.length;
-  draw(nav, { page: current, approvals: n, wishes, online: shared.online, apps: shared.apps });
+  draw(nav, { page: small() && current.name ? { ...current, name: moves.under(current.name, current.tab) } : current, approvals: n, wishes, online: shared.online, apps: shared.apps });
   seat();
   document.title = `${n > 0 ? `（${n} 个待批准）` : ""}${current.title ?? "wishledger"}`;
 }
@@ -88,11 +88,10 @@ const waiting = () => h("div", { class: "page waiting" }, h("p", { class: "loadi
 async function show(focus = true) {
   const { page: [name, text, f], id, query, tab } = parse();
   const root = h("div", { class: `page page-${name}` });
-  const here = { name, id, title: text ?? "应用", root };
+  const here = { name, id, tab, title: text ?? "应用", root };
   const was = current.name;
   const go = focus ? moves.arrive({ name, tab }, current.done) : { how: "none" };
   let { how } = go;
-  if ([was, name].some((n) => moves.STILL.includes(n))) how = "none";
   current.stop?.();
   current = here;
   drawNav();
@@ -109,9 +108,14 @@ async function show(focus = true) {
       if (current !== here) return;
       moves.drop();
       enter(name, id);
-      effects.at(name, dressed(name, id));
-      fill(main, content);
-      if (y !== undefined) window.scrollTo(0, y);
+      effects.at(name, dressed(name, id), tab);
+      // 换掉离开时的样子：变了的平滑让开，不跳
+      const change = () => {
+        fill(main, content);
+        if (y !== undefined) window.scrollTo(0, y);
+      };
+      if (go.nodes && first === "none" && here.early) effects.ease(main, change);
+      else change();
     });
   };
   try {
@@ -123,6 +127,7 @@ async function show(focus = true) {
       early = [up(), waiting()];
     }
     if (early) await put(go.y ?? 0, early);
+    here.early = true;
     const page = await drawing;
     if (current !== here) {
       page?.stop?.();

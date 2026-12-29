@@ -286,9 +286,24 @@ export const message = (e) => {
 
 /** 弹出后这么久才能点，免得连点两下时第二下正好点在刚升起来的按钮上；不靠动画计时。 */
 const RISE_MS = 350;
-/** 弹出对话框，关掉后调用 `closed`。手机上从底部升起，可以往下拖着、或点外面关掉，都等于取消。 */
-export function raise(d, closed) {
+/** 对话框共用的：点遮罩、手机上往下拖，都等于取消；刚升起来时点的不算。`d` 每次 `showModal` 之前调用。 */
+export function dismissable(d) {
   const since = performance.now();
+  d.addEventListener("click", (e) => {
+    const r = d.getBoundingClientRect();
+    const outside = e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+    if (small() && e.detail > 0 && performance.now() - since < RISE_MS) {
+      e.preventDefault();
+      e.stopPropagation();
+    } else if (outside && e.detail > 0) d.close();
+  }, true);
+  pull(d, () => d, () => {
+    d.style.transform = "";
+    d.close();
+  });
+}
+/** 弹出对话框，关掉后调用 `closed`。手机上从底部升起。 */
+export function raise(d, closed) {
   const sheet = small();
   d.addEventListener("close", () => {
     closed?.();
@@ -297,18 +312,7 @@ export function raise(d, closed) {
     d.inert = true;
     setTimeout(() => d.remove(), 240);
   });
-  if (sheet) {
-    d.addEventListener("click", (e) => {
-      if (e.detail > 0 && performance.now() - since < RISE_MS) {
-        e.preventDefault();
-        e.stopPropagation();
-      } else if (e.target === d && e.clientY < d.getBoundingClientRect().top) d.close();
-    }, true);
-    pull(d, () => d, () => {
-      d.style.transform = "";
-      d.close();
-    });
-  }
+  dismissable(d);
   document.body.append(d);
   d.showModal();
 }

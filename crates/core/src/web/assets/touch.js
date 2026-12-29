@@ -17,24 +17,27 @@ for (const [name, c] of Object.entries(curves)) {
   document.documentElement.style.setProperty(`--${name}-ms`, `${c.ms}ms`);
 }
 
+/** 换页、弹出用的时间和曲线，给 `animate`。 */
+export const sheet = { duration: curves.sheet?.ms ?? 300, easing: curves.sheet?.curve ?? "cubic-bezier(.2, 0, 0, 1)" };
+
 /** 从现在的位置动到 `to`。中途被停掉也算完。 */
-export async function glide(e, to, duration = curves.sheet?.ms ?? 200) {
+export async function glide(e, to, duration = sheet.duration) {
   if (moving()) {
-    await e.animate([{ transform: e.style.transform || "none" }, { transform: to }], { duration, easing: curves.sheet?.curve ?? "cubic-bezier(.2, 0, 0, 1)" })
+    await e.animate([{ transform: e.style.transform || "none" }, { transform: to }], { ...sheet, duration })
       .finished.catch(() => {});
   }
   e.style.transform = "";
 }
 
 /**
- * 从底部升起的，按住往下拖就关掉。`sheet(按在哪)` 返回那一块，没有就不管；里面往下滚过的先滚回去。
+ * 从底部升起的，按住往下拖就关掉。`which(按在哪)` 返回那一块，没有就不管；里面往下滚过的先滚回去。
  * 只改位置，关不关由 `close(那一块)` 做。
  */
-export function pull(box, sheet, close) {
+export function pull(box, which, close) {
   let hand;
   box.addEventListener("touchstart", (e) => {
     hand = undefined;
-    const on = small() && e.touches.length === 1 && sheet(e.target);
+    const on = small() && e.touches.length === 1 && which(e.target);
     if (!on || e.target.closest("textarea, select, input:not([type=checkbox], [type=radio])")) return;
     for (let x = e.target; x && x !== on.parentElement; x = x.parentElement) if (x.scrollTop > 0) return;
     hand = { on, x: e.touches[0].clientX, y: e.touches[0].clientY, time: e.timeStamp, down: 0, held: false };

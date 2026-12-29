@@ -178,8 +178,11 @@ section > .heading + * { margin-top: -6px; }
   #nav a[aria-current] { background: var(--sunken); }
   #nav .count { position: absolute; top: 2px; left: calc(50% + 5px); line-height: 1.5; box-shadow: 0 0 0 2px var(--surface); }
   .brand, .connection, #nav .nav-ask, .nav-pinned { display: none; }
-  /* 打开应用时整个屏幕都给它；返回在左上角 */
-  body[data-page="open"] #nav { display: none; }
+  /* 只在四个第一页有，是那一页的一部分：进下一层时被盖住，返回时跟着露出来 */
+  body { --bar: 0px; }
+  body[data-tab] { --bar: 74px; }
+  body:not([data-tab], [data-under]) #nav { visibility: hidden; }
+  body[data-under] #nav { z-index: 0; }
   /* 安卓版的键盘弹出时，剩下的地方留给正在填的 */
   [data-keyboard] #nav { display: none; }
   body[data-page="open"] .page { padding-bottom: calc(12px + var(--safe-bottom)); gap: 8px; }

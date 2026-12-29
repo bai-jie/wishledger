@@ -1,5 +1,5 @@
 // 手机上的底栏：选中的那格是一滴玻璃，按下就有反应，能拖着走，拖到哪格松手就去哪页；往下看时底栏缩小。
-// 链接还是真的，键盘和读屏照常用。批准、权限、密钥这些页面，和减少动态、关掉特效时，就是普通的样子。
+// 链接还是真的，键盘和读屏照常用；减少动态、关掉特效时，就是普通的样子。只在四个第一页有。
 
 import { feel } from "/dom.js";
 import { tired } from "/effects.js";
@@ -12,6 +12,8 @@ const plain = matchMedia("(prefers-reduced-transparency: reduce), (prefers-contr
 const row = () => nav.querySelector(".nav-main");
 const links = () => [...row().querySelectorAll("a")];
 let live = false;
+/** 上次滚到哪里；换页时滚过去的不算。 */
+let y = 0;
 let size = "";
 let water;
 let place = { w: 1, h: 1, y: 0, rowX: 0, rowY: 0 };
@@ -36,7 +38,10 @@ const draw = () => water.draw({ x: drop.at, ...place, lag: drop.lag, lift: drop.
 export function seat() {
   const ul = row();
   if (!ul) return;
-  live = small() && moving() && document.body.hasAttribute("data-lit") && !plain.matches;
+  // 在下一层时底栏藏着，照上一页的样子备好：手势会把它露出来
+  const { body } = document;
+  live = small() && moving() && (body.hasAttribute("data-lit") || !body.hasAttribute("data-tab")) && !plain.matches;
+  y = scrollY;
   nav.toggleAttribute("data-drop", live);
   // 键盘弹出、打开着应用时整个收起来，量不到
   if (!live || ul.offsetWidth === 0) return;
@@ -66,10 +71,10 @@ hold(nav, drop, {
   run: () => { nav.removeAttribute("data-small"); run(); },
 });
 
-let y = 0;
 addEventListener("scroll", () => {
   const far = scrollY - y;
   y = scrollY;
+  if (!document.body.hasAttribute("data-tab")) return;
   if (!live || y < 24 || drop.held) nav.removeAttribute("data-small");
   else if (Math.abs(far) > 2) nav.toggleAttribute("data-small", far > 0);
 }, { passive: true });
