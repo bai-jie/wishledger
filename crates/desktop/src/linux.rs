@@ -37,11 +37,11 @@ const NAME: &str = "wishledger-desktop";
 
 // ---------- 只开一个 ----------
 
-const PATH: &str = "/io/github/bai_jie/wishledger";
+const PATH: &str = "/io/github/wishledger/wishledger";
 
 /// 同一个数据目录只开一个，所以名字里带上它。
 fn bus_name(which: &str) -> String {
-    format!("io.github.bai_jie.wishledger.d{}", once::key(which))
+    format!("io.github.wishledger.wishledger.d{}", once::key(which))
 }
 
 struct Service {
@@ -50,7 +50,7 @@ struct Service {
     quitting: Arc<AtomicBool>,
 }
 
-#[zbus::interface(name = "io.github.bai_jie.wishledger.Desktop")]
+#[zbus::interface(name = "io.github.wishledger.wishledger.Desktop")]
 impl Service {
     /// 把窗口带到前面。`token` 是桌面给启动者的，凭它才能到前面。
     fn open(&self, token: String) -> zbus::fdo::Result<()> {
@@ -122,7 +122,7 @@ pub fn instance(
                 &c,
                 name.as_str(),
                 PATH,
-                "io.github.bai_jie.wishledger.Desktop",
+                "io.github.wishledger.wishledger.Desktop",
             )
             .await?;
             if !hidden {

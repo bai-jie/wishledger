@@ -41,7 +41,7 @@ rm -r "$(dirname "$set")"
 
 # 只在本机有效的临时签名（-）：Apple 芯片上没有签名的不能运行，通知也要靠它认出是哪个程序。
 # 先签里面的，再签整个
-codesign --force --sign - --identifier io.github.bai-jie.wishledger.cli "$app/Contents/MacOS/wishledger"
+codesign --force --sign - --identifier io.github.wishledger.wishledger.cli "$app/Contents/MacOS/wishledger"
 codesign --force --sign - "$app"
 codesign --verify --strict --verbose=1 "$app"
 echo "$app"

@@ -284,7 +284,7 @@ mod tests {
         e.set(true).unwrap();
         assert_eq!(e.state(), Autostart::On);
         let text = fs::read_to_string(&e.file).unwrap();
-        assert!(text.contains("<string>io.github.bai-jie.wishledger</string>"));
+        assert!(text.contains("<string>io.github.wishledger.wishledger</string>"));
         assert!(text.contains(
             "a &amp; &lt;b&gt;&#39;s/wishledger-desktop</string>\n\t\t<string>--hidden<"
         ));

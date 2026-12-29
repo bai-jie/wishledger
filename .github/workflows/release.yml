@@ -50,13 +50,46 @@ jobs:
       ref: ${{ github.event.workflow_run.head_sha }}
       name: ${{ needs.plan.outputs.name }}
       mac: ${{ needs.plan.outputs.mac == 'true' }}
-    secrets:
-      ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+
+  # 换上固定的签名。密钥在 android-signing 环境里，只许 main 用；这里不检出代码、不编译。没有放密钥就留着测试签名
+  sign:
+    needs: [plan, package]
+    if: ${{ !cancelled() && needs.plan.outputs.go == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    environment:
+      name: android-signing
+      deployment: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-test-signed
+          path: dist
+      - run: |
+          if [ -z "$KEYSTORE" ]; then echo "没有固定的签名，留着测试签名"; exit 0; fi
+          key=$RUNNER_TEMP/release.jks
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && base64 -d <<< "$KEYSTORE" > "$key")
+          unset KEYSTORE
+          tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          old=$(echo dist/*-test-signed.apk) new=${old%-test-signed.apk}.apk
+          "$tools/apksigner" sign --ks "$key" --ks-pass env:PASSWORD --out "$new" "$old"
+          "$tools/apksigner" verify --print-certs "$new"
+          rm "$old"
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wishledger-android
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 14
 
   # 有的平台没做成也发，说明里写缺哪个。只有这个任务能写仓库，它不编译
   publish:
-    needs: [plan, package]
+    needs: [plan, package, sign]
     if: ${{ !cancelled() && needs.plan.outputs.go == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20

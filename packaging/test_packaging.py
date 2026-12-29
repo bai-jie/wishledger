@@ -23,7 +23,7 @@ class Release(unittest.TestCase):
     def test_only_its_own_old_ones_are_removed(self):
         mine = [release(n) for n in range(14)]
         others = [
-            release(100, tag_name="v1.0"), release(101, prerelease=False), release(102, author={"login": "bai-jie"}),
+            release(100, tag_name="v1.0"), release(101, prerelease=False), release(102, author={"login": "wishledger"}),
             release(103, target_commitish="main"), release(104, target_commitish=SHA), release(105, tag_name="dev-2026-12-29"),
         ]
         gone = d.to_remove([*others, *reversed(mine), release(20, draft=True)], mine[13]["tag_name"])

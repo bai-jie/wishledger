@@ -14,7 +14,7 @@
 
 ## 试用版下载
 
-main 有更新、检查通过后，会自动在 [Releases](https://github.com/bai-jie/wishledger/releases) 发一个试用版（预发布，只留最近 10 个），有 Linux、Mac（Apple 芯片）和安卓的，怎么装写在每版的说明里。先知道：
+main 有更新、检查通过后，会自动在 [Releases](../../releases) 发一个试用版（预发布，只留最近 10 个），有 Linux、Mac（Apple 芯片）和安卓的，怎么装写在每版的说明里。先知道：
 
 - 数据格式随时会变，不迁移旧数据：打不开就删掉数据目录，或换一个。
 - 应用会真的移动、改写文件，重要的先备份。
@@ -43,7 +43,7 @@ wl ui                            # 在浏览器里打开界面，下面的事都
 
 ```sh
 # 只为了有 WebKitGTK 4.1 的开发包；不用 nix 就自己装（Ubuntu：libwebkit2gtk-4.1-dev）
-nix develop https://github.com/bai-jie/wishledger/archive/main.tar.gz#desktop
+d=$(mktemp -d); git archive HEAD | tar -x -C $d; nix develop "path:$d#desktop"
 cargo build
 cargo build --manifest-path crates/desktop/Cargo.toml --target-dir target
 cp target/debug/wishledger{,-desktop} $WISHLEDGER_HOME/     # 两个程序要放在一起
@@ -234,14 +234,14 @@ crates/desktop/mac/bundle.sh target/release dist     # 得到 dist/wishledger.ap
 ### NixOS 或装了 nix 的系统
 
 ```sh
-src=https://github.com/bai-jie/wishledger/archive/main.tar.gz
+src=https://github.com/<所有者>/<仓库>/archive/main.tar.gz      # 照这个仓库的网址填
 nix run $src -- ui          # 不安装，直接试；先按上面设好 WISHLEDGER_HOME
 nix profile install $src    # 装到自己的 profile
 nix profile install $src#desktop    # 桌面版，带着命令行程序，不用再装上面那个
 nix develop $src            # 带好 Rust 等工具的开发环境
 ```
 
-不能写 `github:bai-jie/wishledger`，在仓库里也不能直接 `nix build`：这个仓库是 git 的 SHA-256 格式，nix 要到 2.37（还没发布）才读得了。要用自己改过的代码，先提交，再导出一份：`d=$(mktemp -d); git archive HEAD | tar -x -C $d`，然后 `nix build path:$d`、`nix develop "path:$d#desktop"`。不要在编译过的目录里写 `path:.`，会把几 GB 的 `target` 也复制进 `/nix/store`。用 flake 管理系统时，把上面的网址加进 inputs，再把 `inputs.wishledger.packages.${pkgs.stdenv.hostPlatform.system}.default`（桌面版是 `.desktop`）加进 `environment.systemPackages`。CI 产物里的 Linux 程序在 NixOS 上不能直接运行。
+不能写 `github:<所有者>/<仓库>`，在仓库里也不能直接 `nix build`：这个仓库是 git 的 SHA-256 格式，nix 要到 2.37（还没发布）才读得了。要用自己改过的代码，先提交，再导出一份：`d=$(mktemp -d); git archive HEAD | tar -x -C $d`，然后 `nix build path:$d`、`nix develop "path:$d#desktop"`。不要在编译过的目录里写 `path:.`，会把几 GB 的 `target` 也复制进 `/nix/store`。用 flake 管理系统时，把上面的网址加进 inputs，再把 `inputs.wishledger.packages.${pkgs.stdenv.hostPlatform.system}.default`（桌面版是 `.desktop`）加进 `environment.systemPackages`。CI 产物里的 Linux 程序在 NixOS 上不能直接运行。
 
 ## 开发
 

@@ -170,7 +170,7 @@ fn absolute(words: &[String]) -> Vec<PathBuf> {
 }
 
 /// 桌面版在 macOS 上写的文件（LaunchAgent）叫什么。
-pub const LAUNCH_AGENT: &str = "io.github.bai-jie.wishledger";
+pub const LAUNCH_AGENT: &str = "io.github.wishledger.wishledger";
 
 /// LaunchAgent 里写的启动命令，第一个是程序。只认 XML 的，我们写的就是。
 pub fn launch_arguments(text: &str) -> Vec<String> {
@@ -257,7 +257,7 @@ mod tests {
         );
         write("autostart/other.desktop", "Exec=/x\n");
         write(
-            "LaunchAgents/io.github.bai-jie.wishledger.plist",
+            "LaunchAgents/io.github.wishledger.wishledger.plist",
             "<key>ProgramArguments</key><array><string>/m &amp; n</string>\n\
              <string>--data-dir</string><string>/data</string></array><string>/no</string>",
         );

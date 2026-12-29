@@ -44,7 +44,6 @@ Depends: $depends
 Recommends: xdg-utils
 Section: utils
 Priority: optional
-Homepage: https://github.com/bai-jie/wishledger
 Description: make small apps from a sentence, and see what they do
  Command line and desktop app. Your data stays in ~/.local/share/wishledger
  when the package is removed.

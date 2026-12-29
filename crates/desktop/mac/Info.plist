@@ -4,7 +4,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.bai-jie.wishledger</string>
+	<string>io.github.wishledger.wishledger</string>
 	<key>CFBundleName</key>
 	<string>wishledger</string>
 	<key>CFBundleDisplayName</key>
