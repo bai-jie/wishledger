@@ -51,15 +51,17 @@ export function hear(status, asked = turn) {
 
 const signature = (l) => JSON.stringify({ ...l, trying: l.trying?.id });
 
+/** 换成核心说的；和现在一样就不重画，返回 false。 */
 function take(next) {
   const before = now;
   now = next;
   if (now.trying) until = performance.now() + now.trying.left_ms;
-  if (signature(before) === signature(now)) return;
+  if (signature(before) === signature(now)) return false;
   const back = before.trying && !now.trying && JSON.stringify(before.look) !== JSON.stringify(now.look);
   if (back && !told) toast("没有点“保留”，已经换回去了");
   told = false;
   apply();
+  return true;
 }
 
 /** 执行一个会换外观的命令；回答里带着换过以后的。 */
@@ -69,8 +71,10 @@ export async function change(command, args) {
   try {
     const r = await run(command, args);
     turn += 1;
+    const before = draft;
     draft = undefined;
-    take(r.now ?? r);
+    // 每 2 秒的状态可能先带来了新的，那时还在预览：这里仍要重画
+    if (!take(r.now ?? r) && before) apply();
     return r;
   } catch (e) {
     // 断线时不知道换了没有，以下一次问到的为准
