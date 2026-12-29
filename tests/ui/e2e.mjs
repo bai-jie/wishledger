@@ -2327,6 +2327,9 @@ async function resources() {
   const pick = (what) => `select[aria-label="${what}用哪套模型配置"]`;
   const uses = async () => Object.fromEntries(JSON.parse(await cli("--json", "models")).data.uses.map((x) => [x.key, x.config]));
   const smart = (await page.$$eval(`${pick("默认")} option`, (o) => o.map((x) => [x.text, x.value]))).find(([t]) => t === "仔细")[1];
+  // 都没单独选的收着，先点开
+  if (!(await page.$eval(pick("写一句总结"), (e) => e.checkVisibility()))) await click("没有单独选的（", "#main", false);
+  await until("看得见", () => page.$eval(pick("写一句总结"), (e) => e.checkVisibility()));
   await page.select(pick("写一句总结"), smart);
   await until("换好了", async () => (await uses())["app:asker/write"] === smart);
   await shot("模型");
