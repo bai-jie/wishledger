@@ -27,7 +27,7 @@ export async function show(root, { id, shared }) {
   const lateCards = new Map();
   const box = h("div", { class: "cards" });
   const lateBox = h("div", { class: "cards" });
-  const lateSection = h("section", { hidden: true, "aria-labelledby": "late" }, h("h2", { id: "late" }, "没等到你答复的"),
+  const lateSection = h("section", { hidden: true, "aria-labelledby": "unanswered" }, h("h2", { id: "unanswered" }, "没等到你答复的"),
     h("p", { class: "hint" }, "那时没有做，那次运行也已经结束。现在批准，应用会用原来的事件从头再运行一次，遇到完全相同的请求就不再问；内容、应用的版本或规则变了，会重新问你。"),
     lateBox);
   const none = h("div", {});
