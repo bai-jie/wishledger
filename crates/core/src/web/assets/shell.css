@@ -120,6 +120,8 @@ section > .heading + * { margin-top: -6px; }
   #nav a { display: flex; align-items: center; gap: 11px; min-height: 42px; padding: 6px 12px; border-radius: var(--radius-m); overflow-wrap: anywhere; line-height: 1.3; }
   #nav a:hover { background: var(--sunken); }
   #nav a[aria-current] { background: var(--surface); box-shadow: var(--shadow); font-weight: 550; }
+  /* 待批准单独有一条，就不用同时点亮“我的” */
+  #nav:has(.nav-ask[aria-current]) .nav-main a[aria-current] { background: none; box-shadow: none; color: var(--muted); font-weight: inherit; }
   #nav .count { margin-left: auto; }
   .nav-main { display: grid; gap: 3px; }
   #nav .nav-ask { margin-top: 10px; background: var(--warn-soft); color: var(--warn); font-weight: 550; }

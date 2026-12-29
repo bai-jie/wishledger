@@ -25,8 +25,8 @@ body:not([data-glow]) #light[class*="hue-"] i:is(:nth-child(1), :nth-child(2)) {
 body.offline #light { opacity: 0 !important; }
 /* 画不过来：没有光，别的照样 */
 [data-tired] #light { display: none !important; }
-/* 正在等模型：慢慢起伏 */
-#light.busy i { animation: breathe 5s ease-in-out infinite alternate; }
+/* 正在等模型：慢慢起伏。每秒只动四次：光很柔，看不出一格一格，没有显卡时少用九成处理器 */
+#light.busy i { animation: breathe 6s steps(24) infinite alternate; }
 @keyframes breathe { to { opacity: calc(var(--glow) * .45); } }
 
 /* 直接写在光上的字深一些：最浓的光、两团叠在一起时也够 4.5:1。改了光的颜色或浓淡要重算 */
@@ -72,10 +72,10 @@ body.offline #light { opacity: 0 !important; }
 
 /* 光会动的，都要没有“减少动态效果” */
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-effects="off"]) .ask-box:focus-within::before { animation: turn 5s linear infinite; }
-  /* 只流动一会儿：一直动费电，也没有新的意思 */
-  :root[data-effects="strong"] [data-lit] #light:not(.busy) i { animation: drift 18s ease-in-out 4 alternate; }
-  #light:is(.paused, .scrolling) i { animation-play-state: paused !important; }
+  :root:not([data-effects="off"]) .ask-box:focus-within::before { animation: turn 5s linear 2; }
+  /* 只流动一会儿，每秒动三次：一直动费电，也没有新的意思 */
+  :root[data-effects="strong"] [data-lit] #light:not(.busy) i { animation: drift 18s steps(54) 4 alternate; }
+  #light.scrolling i, [data-away] :is(#light i, .orb, .orb i, .ask-box::before, .now-last::before) { animation-play-state: paused !important; }
   :root:not([data-effects="off"]) :is(button, .button, .app-card, .app-icons a, #nav a) { transition: transform .22s cubic-bezier(.3, 1.6, .5, 1), background-color .12s; }
   :root:not([data-effects="off"]) :is(button:not(.link, .approve, .reject, .danger), .button, .app-card, .app-icons a, #nav a):active:not(:disabled) { transform: scale(.965); transition-duration: .07s; }
   /* 正在做的那一步 */

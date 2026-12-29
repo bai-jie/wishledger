@@ -112,6 +112,9 @@ button.ui-fold { all: unset; box-sizing: border-box; display: flex; align-items:
 .ui-line > :first-child:not(.ui-press) { flex: 1 1 0; min-width: min(100%, 8em); }
 .ui-hit, button.ui-hit { all: unset; box-sizing: border-box; flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: var(--row); padding: 7px 0; }
 button.ui-hit { cursor: pointer; }
+/* 整行的灰底会露出方角 */
+button.ui-hit:hover:not(:disabled) { background: none; }
+button.ui-hit:hover:not(:disabled) .names > :first-child { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 button.ui-hit:disabled { cursor: default; opacity: .6; }
 .ui-hit .names, .ui-row.head .names { flex: 1; min-width: 0; display: grid; gap: 1px; line-height: 1.35; }
 .ui-hit .s, .ui-row.head .s { font-size: var(--small); color: var(--muted); }
