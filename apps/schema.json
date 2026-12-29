@@ -5278,6 +5278,142 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "home"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "首页怎么摆、外观"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_home"
+          },
+          "change": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "pinned": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "default": null
+              },
+              "theme": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "light",
+                          "dark"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "const": "system",
+                        "description": "跟随系统"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "effects": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "off",
+                          "strong"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "const": "light",
+                        "description": "淡淡的光和玻璃"
+                      }
+                    ],
+                    "description": "光、玻璃、展开的过渡等特效多强。"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "layout": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "const": "cards",
+                        "description": "常用的是卡片，其余是列表"
+                      },
+                      {
+                        "type": "string",
+                        "const": "icons",
+                        "description": "全部是图标"
+                      }
+                    ],
+                    "description": "首页上的应用怎么摆。"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "description": "只改写了的几项。"
+          }
+        },
+        "required": [
+          "command",
+          "change"
+        ],
+        "description": "不写的不变。只影响界面，不记账"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "opened"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "用户打开了一个应用：常用的排在前面。不记账"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "storage"
           }
         },
@@ -8360,6 +8496,93 @@
               "name": {
                 "type": "string"
               },
+              "icon": {
+                "description": "图标，选最像应用用途的",
+                "type": "string",
+                "enum": [
+                  "wallet",
+                  "coins",
+                  "chart",
+                  "calculator",
+                  "cart",
+                  "tag",
+                  "receipt",
+                  "checklist",
+                  "note",
+                  "book",
+                  "calendar",
+                  "clock",
+                  "hourglass",
+                  "bell",
+                  "repeat",
+                  "file",
+                  "folder",
+                  "download",
+                  "box",
+                  "image",
+                  "camera",
+                  "music",
+                  "video",
+                  "mic",
+                  "globe",
+                  "news",
+                  "mail",
+                  "chat",
+                  "link",
+                  "search",
+                  "translate",
+                  "code",
+                  "terminal",
+                  "home",
+                  "car",
+                  "plane",
+                  "pin",
+                  "sun",
+                  "rain",
+                  "drop",
+                  "leaf",
+                  "paw",
+                  "food",
+                  "cup",
+                  "heart",
+                  "pill",
+                  "sport",
+                  "moon",
+                  "scale",
+                  "person",
+                  "people",
+                  "gift",
+                  "star",
+                  "game",
+                  "bulb",
+                  "wrench",
+                  "briefcase",
+                  "school",
+                  "blocks",
+                  "circles",
+                  "diamond",
+                  "hexagon",
+                  "waves",
+                  "petals"
+                ]
+              },
+              "color": {
+                "description": "图标的颜色",
+                "type": "string",
+                "enum": [
+                  "red",
+                  "orange",
+                  "amber",
+                  "green",
+                  "teal",
+                  "blue",
+                  "indigo",
+                  "purple",
+                  "pink",
+                  "brown",
+                  "gray"
+                ]
+              },
               "version": {
                 "type": "integer",
                 "format": "uint32",
@@ -8785,6 +9008,8 @@
             "required": [
               "app",
               "name",
+              "icon",
+              "color",
               "version",
               "enabled",
               "view",
@@ -18113,6 +18338,93 @@
                 "body"
               ]
             }
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "home"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "pinned": {
+                "description": "用户固定的应用，按用户排的顺序",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "used": {
+                "description": "打开过的应用，常用和最近用的在前",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "theme": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "light",
+                      "dark"
+                    ]
+                  },
+                  {
+                    "description": "跟随系统",
+                    "type": "string",
+                    "const": "system"
+                  }
+                ]
+              },
+              "effects": {
+                "description": "光、玻璃、展开的过渡等特效多强。",
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "strong"
+                    ]
+                  },
+                  {
+                    "description": "淡淡的光和玻璃",
+                    "type": "string",
+                    "const": "light"
+                  }
+                ]
+              },
+              "layout": {
+                "description": "首页上的应用怎么摆。",
+                "oneOf": [
+                  {
+                    "description": "常用的是卡片，其余是列表",
+                    "type": "string",
+                    "const": "cards"
+                  },
+                  {
+                    "description": "全部是图标",
+                    "type": "string",
+                    "const": "icons"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "pinned",
+              "used",
+              "theme",
+              "effects",
+              "layout"
+            ]
           }
         },
         "required": [
