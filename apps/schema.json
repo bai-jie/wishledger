@@ -101,7 +101,7 @@
           },
           "to": {
             "type": "string",
-            "description": "目标路径（含文件名）；已存在时失败，不覆盖"
+            "description": "目标路径（含文件名）；已存在时失败，不覆盖。扩展名要和原来的一样"
           }
         },
         "required": [
@@ -266,6 +266,136 @@
         "required": [
           "data",
           "size"
+        ]
+      }
+    },
+    "fs.create": {
+      "description": "写新的文本文件，不覆盖已有的",
+      "actor": "fs/main",
+      "permission": "fs.create",
+      "scope": "目录",
+      "undoable": true,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "新文件，绝对路径或以 `~/` 开头；上级目录不存在就一起新建。已经有同名的就失败（`already_exists`）"
+          },
+          "content": {
+            "type": "string",
+            "description": "内容"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "实际路径"
+          },
+          "created": {
+            "type": "boolean",
+            "description": "是否新建"
+          }
+        },
+        "required": [
+          "path",
+          "created"
+        ]
+      }
+    },
+    "fs.append": {
+      "description": "在文本文件的末尾加内容，原有的不变；没有文件就新建",
+      "actor": "fs/main",
+      "permission": "fs.append",
+      "scope": "目录",
+      "undoable": true,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "文件；不存在就新建，连同上级目录"
+          },
+          "content": {
+            "type": "string",
+            "description": "加在末尾的内容。原来最后一行没有换行时，先补上换行",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "实际路径"
+          },
+          "created": {
+            "type": "boolean",
+            "description": "是否新建"
+          }
+        },
+        "required": [
+          "path",
+          "created"
+        ]
+      }
+    },
+    "fs.replace": {
+      "description": "把文本文件的内容整个换掉；没有文件就新建",
+      "actor": "fs/main",
+      "permission": "fs.replace",
+      "scope": "目录",
+      "undoable": true,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "文件；不存在就新建，连同上级目录"
+          },
+          "content": {
+            "type": "string",
+            "description": "完整的新内容；原来的内容全部换掉"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "实际路径"
+          },
+          "created": {
+            "type": "boolean",
+            "description": "是否新建"
+          }
+        },
+        "required": [
+          "path",
+          "created"
         ]
       }
     },
@@ -3525,6 +3655,122 @@
           "app"
         ],
         "description": "清除应用保存的数据，应用还在；不能恢复"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "app_data_list"
+          },
+          "app": {
+            "type": "string"
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "从这个键之后接着列",
+            "default": null
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "应用保存了哪些数据，按键排，一页一页列；不带内容"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "app_data_value"
+          },
+          "app": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "from": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "description": "上一段的 `next`",
+            "default": 0
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "key"
+        ],
+        "description": "一条数据的内容，长的分段"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "remove_app_data"
+          },
+          "app": {
+            "type": "string"
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "keys"
+        ],
+        "description": "只删这几条数据；和清除数据一样不能恢复，以前对它的数据的改动也都不能再撤销"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "export_app"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "把应用的代码、设置和它保存的数据导出成应用文件"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "import_app"
+          },
+          "file": {
+            "description": "`AppFile`，由核心检查"
+          }
+        },
+        "required": [
+          "command",
+          "file"
+        ],
+        "description": "装应用文件，成为待启用版本；带来的数据启用时才放回。同一个应用装着时拒绝"
       },
       {
         "type": "object",
@@ -7172,6 +7418,14 @@
                     "type": "integer",
                     "format": "uint64",
                     "minimum": 0
+                  },
+                  "exported_at": {
+                    "description": "是应用文件带来的，启用时才放回；这是导出的时间",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "int64"
                   }
                 },
                 "required": [
@@ -7663,6 +7917,14 @@
                 "type": "integer",
                 "format": "uint64",
                 "minimum": 0
+              },
+              "exported_at": {
+                "description": "是应用文件带来的，启用时才放回；这是导出的时间",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
               }
             },
             "required": [
@@ -7697,6 +7959,14 @@
                 "type": "integer",
                 "format": "uint64",
                 "minimum": 0
+              },
+              "exported_at": {
+                "description": "是应用文件带来的，启用时才放回；这是导出的时间",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
               }
             },
             "required": [
@@ -7710,6 +7980,1317 @@
           "data"
         ],
         "description": "清除了多少"
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "app_data_list"
+          },
+          "data": {
+            "description": "应用保存的数据的一页，按键排。",
+            "type": "object",
+            "properties": {
+              "all": {
+                "description": "全部的",
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "bytes": {
+                    "description": "键和值一共多少字节",
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "exported_at": {
+                    "description": "是应用文件带来的，启用时才放回；这是导出的时间",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "items",
+                  "bytes"
+                ]
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "description": "应用保存的一条数据，不带内容。",
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "bytes": {
+                      "description": "键和值一共多少字节",
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    },
+                    "time": {
+                      "description": "最后改的时间；带来的数据是导出的时间",
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "bytes",
+                    "time"
+                  ]
+                }
+              },
+              "next": {
+                "description": "后面还有时，从哪个键之后接着列",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "all",
+              "items"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "app_data_value"
+          },
+          "data": {
+            "description": "一条数据的内容，长的分段。",
+            "type": "object",
+            "properties": {
+              "item": {
+                "description": "应用保存的一条数据，不带内容。",
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "bytes": {
+                    "description": "键和值一共多少字节",
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "time": {
+                    "description": "最后改的时间；带来的数据是导出的时间",
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "key",
+                  "bytes",
+                  "time"
+                ]
+              },
+              "text": {
+                "description": "文字的原样，或排好版的 JSON",
+                "type": "string"
+              },
+              "is_text": {
+                "description": "`text` 是文字，不是 JSON",
+                "type": "boolean"
+              },
+              "next": {
+                "description": "后面还有时，下一段从哪里开始",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "item",
+              "text",
+              "is_text"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "app_file"
+          },
+          "data": {
+            "description": "应用文件的内容。",
+            "type": "object",
+            "properties": {
+              "wishledger_app": {
+                "description": "格式版本，也说明这是应用文件",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "about": {
+                "description": "给人看的说明",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": []
+              },
+              "exported_at": {
+                "description": "什么时候导出的，如 \"2026-01-15T10:00:00+08:00\"",
+                "type": "string"
+              },
+              "manifest": {
+                "description": "清单。",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "description": "小写字母、数字和连字符",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "每次修改加 1",
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 1
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "settings": {
+                    "description": "用户可以改的设置；权限范围可以引用它们",
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "text",
+                                "folder"
+                              ]
+                            },
+                            {
+                              "description": "用在 net.get 的权限里时，范围是它的域名",
+                              "type": "string",
+                              "const": "url"
+                            },
+                            {
+                              "description": "密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身",
+                              "type": "string",
+                              "const": "secret"
+                            },
+                            {
+                              "description": "开关：开着是 \"on\"，关着是空的",
+                              "type": "string",
+                              "const": "switch"
+                            }
+                          ],
+                          "default": "text"
+                        },
+                        "default": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "required": {
+                          "description": "必填：没填之前不能预演和启用",
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "send_to": {
+                          "description": "只用于 secret：密钥只能发给这个网站，如 `api.example.com`",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "send_as": {
+                          "description": "只用于 secret：密钥放在请求的哪里，按网站的接口文档写",
+                          "anyOf": [
+                            {
+                              "description": "密钥放在请求的哪里。",
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "query": {
+                                      "description": "网址参数的名字，如 `appid`",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "query"
+                                  ]
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "header": {
+                                      "description": "请求头的名字，如 `Authorization`",
+                                      "type": "string"
+                                    },
+                                    "prefix": {
+                                      "description": "写在密钥前面的文字，如 `Bearer `（注意后面的空格）",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "header"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "title"
+                      ]
+                    }
+                  },
+                  "triggers": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "event": {
+                          "type": "string"
+                        },
+                        "daily": {
+                          "description": "只用于 timer：每天几点，如 \"21:00\"（本地时间）",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "every": {
+                          "description": "只用于 timer：间隔，如 \"30m\"、\"1h\"、\"1d\"，最短 1 分钟",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "if_missed": {
+                          "anyOf": [
+                            {
+                              "description": "错过定时事件后怎么办。",
+                              "oneOf": [
+                                {
+                                  "description": "不管错过几次，只补一次",
+                                  "type": "string",
+                                  "const": "run_once"
+                                },
+                                {
+                                  "description": "不补，只记账",
+                                  "type": "string",
+                                  "const": "skip"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "folder": {
+                          "description": "只用于 fs.added：看哪个文件夹（不含子文件夹），如 {\"setting\": \"folder\"}；要和 fs.list 权限里的一项相同",
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "description": "引用一个设置的值",
+                                  "type": "object",
+                                  "properties": {
+                                    "setting": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "setting"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "only_if": {
+                          "description": "只用于 fs.added：一个 \"type\": \"switch\" 的设置，开着才因新文件运行；不写就是一直开着",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "actor": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "event",
+                        "actor"
+                      ]
+                    }
+                  },
+                  "ui": {
+                    "description": "有自己的界面：actor 要导出 `view` 和 `act`",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "actor": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "actor"
+                    ]
+                  },
+                  "permissions": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "description": "引用一个设置的值",
+                                "type": "object",
+                                "properties": {
+                                  "setting": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "setting"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "llm_uses": {
+                    "description": "用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "用模型做的一种事。",
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "description": "给用户看的说明，如“给笔记分类”",
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "title"
+                      ]
+                    }
+                  },
+                  "provides": {
+                    "description": "实现的能力",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "应用实现的一种能力。",
+                      "type": "object",
+                      "properties": {
+                        "actor": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "request": {
+                          "description": "请求参数的 JSON Schema"
+                        },
+                        "reply": {
+                          "description": "回复的 JSON Schema"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "actor",
+                        "description",
+                        "request",
+                        "reply"
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "version",
+                  "name"
+                ]
+              },
+              "code": {
+                "description": "actor → 代码的每一行",
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "examples": {
+                "type": "array",
+                "items": {
+                  "description": "例子有两种写法。处理事件或请求的：给定输入、时间、保存着的数据和各请求的回复，actor 应该发出哪些请求。\n界面的：写 `steps`，从 `data` 开始像用户那样一步步操作，核对每一步之后界面上有什么。",
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "settings": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "default": {}
+                    },
+                    "message": {
+                      "description": "交给 actor 的消息；默认是手动触发事件"
+                    },
+                    "requests": {
+                      "description": "预期发出的请求（不计顺序）和给它的回复。读数据、看时间、取随机数按 `data` 和 `now` 自动回答，\n不用写。写了 `steps` 时写在每一步里",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "capability": {
+                            "type": "string"
+                          },
+                          "args": true,
+                          "reply": {
+                            "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "ok": true
+                                },
+                                "required": [
+                                  "ok"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "error": {
+                                    "description": "失败的回复：错误类型和说明。",
+                                    "type": "object",
+                                    "properties": {
+                                      "code": {
+                                        "description": "失败回复的错误类型。",
+                                        "oneOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "not_found",
+                                              "already_exists",
+                                              "unsupported",
+                                              "deadlock",
+                                              "limit_exceeded",
+                                              "network",
+                                              "timeout",
+                                              "failed"
+                                            ]
+                                          },
+                                          {
+                                            "description": "没有得到允许",
+                                            "type": "string",
+                                            "const": "denied"
+                                          },
+                                          {
+                                            "description": "参数不符合能力的格式",
+                                            "type": "string",
+                                            "const": "invalid_args"
+                                          },
+                                          {
+                                            "description": "执行前发现现状和预演时不同",
+                                            "type": "string",
+                                            "const": "changed"
+                                          },
+                                          {
+                                            "description": "跨文件系统移动",
+                                            "type": "string",
+                                            "const": "cross_device"
+                                          },
+                                          {
+                                            "description": "没有应用实现这种能力，或实现它的应用已停用",
+                                            "type": "string",
+                                            "const": "unavailable"
+                                          }
+                                        ]
+                                      },
+                                      "message": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "code",
+                                      "message"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "error"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "capability",
+                          "args",
+                          "reply"
+                        ]
+                      },
+                      "default": []
+                    },
+                    "fails_with": {
+                      "description": "预期这次运行以失败结束，错误信息里要包含这段文字",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "now": {
+                      "description": "现在几点，如 \"2026-01-15T10:00:00+08:00\"",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "data": {
+                      "description": "一开始保存着的数据，键 → 值；不写就是什么都没有保存",
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "steps": {
+                      "description": "在界面上做的事",
+                      "type": "array",
+                      "items": {
+                        "description": "界面上的一步。读写数据、时间、随机数自动模拟，不用写。",
+                        "type": "object",
+                        "properties": {
+                          "act": {
+                            "description": "点哪个按钮、勾选框或提交哪个表单：和界面里写的 `action` 相同。不写就只看界面",
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "name": {
+                                "description": "操作名，由你自己起，如 \"add\"",
+                                "type": "string"
+                              },
+                              "data": {
+                                "description": "带给 `act` 的数据，如这一条的编号"
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "name"
+                            ]
+                          },
+                          "values": {
+                            "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "string"
+                            }
+                          },
+                          "requests": {
+                            "description": "这一步发出的其他请求（不含读写数据、时间和随机数）和给它的回复",
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "capability": {
+                                  "type": "string"
+                                },
+                                "args": true,
+                                "reply": {
+                                  "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "ok": true
+                                      },
+                                      "required": [
+                                        "ok"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "error": {
+                                          "description": "失败的回复：错误类型和说明。",
+                                          "type": "object",
+                                          "properties": {
+                                            "code": {
+                                              "description": "失败回复的错误类型。",
+                                              "oneOf": [
+                                                {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "not_found",
+                                                    "already_exists",
+                                                    "unsupported",
+                                                    "deadlock",
+                                                    "limit_exceeded",
+                                                    "network",
+                                                    "timeout",
+                                                    "failed"
+                                                  ]
+                                                },
+                                                {
+                                                  "description": "没有得到允许",
+                                                  "type": "string",
+                                                  "const": "denied"
+                                                },
+                                                {
+                                                  "description": "参数不符合能力的格式",
+                                                  "type": "string",
+                                                  "const": "invalid_args"
+                                                },
+                                                {
+                                                  "description": "执行前发现现状和预演时不同",
+                                                  "type": "string",
+                                                  "const": "changed"
+                                                },
+                                                {
+                                                  "description": "跨文件系统移动",
+                                                  "type": "string",
+                                                  "const": "cross_device"
+                                                },
+                                                {
+                                                  "description": "没有应用实现这种能力，或实现它的应用已停用",
+                                                  "type": "string",
+                                                  "const": "unavailable"
+                                                }
+                                              ]
+                                            },
+                                            "message": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "code",
+                                            "message"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "error"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "capability",
+                                "args",
+                                "reply"
+                              ]
+                            }
+                          },
+                          "shows": {
+                            "description": "做完之后界面上有这些文字",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "hides": {
+                            "description": "做完之后界面上没有这些文字",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "input_error": {
+                            "description": "预期应用说填得不对（`InputError`），说明里要包含这段文字",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "name"
+                  ]
+                },
+                "default": []
+              },
+              "settings": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "default": {}
+              },
+              "left_out": {
+                "description": "填过但没有带上的设置：密钥、文件夹",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": []
+              },
+              "data": {
+                "description": "它保存的数据",
+                "type": "object",
+                "additionalProperties": true,
+                "default": {}
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "wishledger_app",
+              "exported_at",
+              "manifest",
+              "code"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "imported"
+          },
+          "data": {
+            "description": "装应用文件的结果。",
+            "type": "object",
+            "properties": {
+              "installed": {
+                "type": "object",
+                "properties": {
+                  "examples": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "problems": {
+                          "description": "为空表示通过",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "problems"
+                      ]
+                    }
+                  },
+                  "unused_permissions": {
+                    "description": "清单里写了、代码里没有用到的权限",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "default": []
+                  },
+                  "review": {
+                    "description": "一个版本（代入设置后）能做什么。`digest` 标识这份内容，确认时要带上它，\n保证确认的就是看过的。",
+                    "type": "object",
+                    "properties": {
+                      "app": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "version": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      },
+                      "missing_settings": {
+                        "description": "还没填的必填设置；填完才能确认",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "permissions": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "items": {
+                        "description": "每一条权限，和用户选了什么",
+                        "type": "array",
+                        "items": {
+                          "description": "权限里的一条，和它选了什么。",
+                          "type": "object",
+                          "properties": {
+                            "of": {
+                              "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                              "type": "object",
+                              "properties": {
+                                "permission": {
+                                  "type": "string"
+                                },
+                                "item": {
+                                  "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                  "anyOf": [
+                                    {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "description": "引用一个设置的值",
+                                          "type": "object",
+                                          "properties": {
+                                            "setting": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "setting"
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "permission"
+                              ]
+                            },
+                            "key": {
+                              "description": "命令行里的写法",
+                              "type": "string"
+                            },
+                            "title": {
+                              "description": "短名字，如“读取网页”",
+                              "type": "string"
+                            },
+                            "about": {
+                              "description": "这项权限能做什么",
+                              "type": "string"
+                            },
+                            "scope": {
+                              "description": "管到哪里；没有范围的，或决定它的设置还没填时为空",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "unset": {
+                              "description": "决定范围的设置还没填",
+                              "type": "boolean"
+                            },
+                            "choice": {
+                              "description": "一条权限选了什么（权限开关）。",
+                              "oneOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "allow",
+                                    "deny"
+                                  ]
+                                },
+                                {
+                                  "description": "每次问我",
+                                  "type": "string",
+                                  "const": "ask"
+                                }
+                              ]
+                            },
+                            "choices": {
+                              "description": "可以选哪些；空的不能单独关，原因在 `fixed`",
+                              "type": "array",
+                              "items": {
+                                "description": "一条权限选了什么（权限开关）。",
+                                "oneOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "allow",
+                                      "deny"
+                                    ]
+                                  },
+                                  {
+                                    "description": "每次问我",
+                                    "type": "string",
+                                    "const": "ask"
+                                  }
+                                ]
+                              }
+                            },
+                            "fixed": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "stricter": {
+                              "description": "管得更严的规则，和范围有重叠、选得更严的别的条目",
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "rule": {
+                                    "description": "用户自己加的规则的编号",
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "format": "int64"
+                                  },
+                                  "text": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "text"
+                                ]
+                              }
+                            },
+                            "added": {
+                              "description": "正在用的版本没有这一条",
+                              "type": "boolean"
+                            },
+                            "in_use": {
+                              "description": "正在用的版本有这一条：改了对它马上生效",
+                              "type": "boolean"
+                            },
+                            "other_scope": {
+                              "description": "正在用的和待启用的两个版本里管的地方不一样时，另一个版本里是哪里：选择对两边都有效",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "if_ask": {
+                              "description": "选“每次问我”时要知道的",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "if_deny": {
+                              "description": "选“不允许”时要知道的",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "opens": {
+                              "description": "现在收紧着，放回“允许”时要再看一遍的“注意”",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "seen": {
+                              "description": "标识会放开什么（`opens`、两个版本里各管到哪里），放回“允许”时要带上",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "contracts": {
+                              "description": "它能请求哪些内置能力，约定用 `Contract` 看",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "of",
+                            "key",
+                            "title",
+                            "about",
+                            "choice",
+                            "choices",
+                            "if_ask",
+                            "if_deny"
+                          ]
+                        }
+                      },
+                      "unmatched": {
+                        "description": "以前收紧过、这个版本里对不上的",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "triggers": {
+                        "description": "什么时候运行",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "provides": {
+                        "description": "实现哪些能力供其他应用请求",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "changes": {
+                        "description": "和正在用的版本相比的变化",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "risks": {
+                        "description": "按清单算，不看用户收紧了什么：以后放开就走得通了",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "closed": {
+                        "description": "`risks` 里因为收紧了权限，现在走不通的",
+                        "type": "array",
+                        "items": {
+                          "description": "一条“注意”因为收紧了权限，现在走不通。",
+                          "type": "object",
+                          "properties": {
+                            "risk": {
+                              "type": "string"
+                            },
+                            "why": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "risk",
+                            "why"
+                          ]
+                        }
+                      },
+                      "left": {
+                        "description": "有的收紧以后，换成另一种的：如读不了内容，但还看得到文件名",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "digest": {
+                        "type": "string"
+                      },
+                      "needs_confirmation": {
+                        "description": "false：和正在用的版本相同，或已经确认过",
+                        "type": "boolean"
+                      },
+                      "one_step": {
+                        "description": "只有界面的应用才有：标识这份权限连同版本、代码和设置，同意并启用时要带上",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "app",
+                      "name",
+                      "version",
+                      "missing_settings",
+                      "permissions",
+                      "items",
+                      "triggers",
+                      "provides",
+                      "changes",
+                      "risks",
+                      "digest",
+                      "needs_confirmation"
+                    ]
+                  }
+                },
+                "required": [
+                  "examples",
+                  "review"
+                ]
+              },
+              "from_file": {
+                "description": "应用是由应用文件装的，还没有启用过。",
+                "type": "object",
+                "properties": {
+                  "exported_at": {
+                    "description": "文件里写的导出时间",
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "to_fill": {
+                    "description": "原来填过、没有带来的设置：密钥、文件夹",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "skipped": {
+                    "description": "文件里的设置用不了的，和为什么；最多列出一部分",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "summary": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "summary",
+                        "reason"
+                      ]
+                    }
+                  },
+                  "skipped_total": {
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "exported_at",
+                  "to_fill",
+                  "skipped",
+                  "skipped_total"
+                ]
+              },
+              "data": {
+                "description": "带来的数据，启用时才放回",
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "bytes": {
+                    "description": "键和值一共多少字节",
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "exported_at": {
+                    "description": "是应用文件带来的，启用时才放回；这是导出的时间",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "items",
+                  "bytes"
+                ]
+              }
+            },
+            "required": [
+              "installed",
+              "from_file",
+              "data"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
       },
       {
         "type": "object",
@@ -16842,6 +18423,57 @@
                   "description": "记录它发给模型的完整内容",
                   "type": "boolean",
                   "default": false
+                },
+                "from_file": {
+                  "description": "由应用文件装的，还没启用过；可能是别人给的",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "exported_at": {
+                      "description": "文件里写的导出时间",
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "to_fill": {
+                      "description": "原来填过、没有带来的设置：密钥、文件夹",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "skipped": {
+                      "description": "文件里的设置用不了的，和为什么；最多列出一部分",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "summary": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "summary",
+                          "reason"
+                        ]
+                      }
+                    },
+                    "skipped_total": {
+                      "type": "integer",
+                      "format": "uint",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "exported_at",
+                    "to_fill",
+                    "skipped",
+                    "skipped_total"
+                  ]
                 }
               },
               "required": [
@@ -17119,6 +18751,57 @@
                 "description": "记录它发给模型的完整内容",
                 "type": "boolean",
                 "default": false
+              },
+              "from_file": {
+                "description": "由应用文件装的，还没启用过；可能是别人给的",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "exported_at": {
+                    "description": "文件里写的导出时间",
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "to_fill": {
+                    "description": "原来填过、没有带来的设置：密钥、文件夹",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "skipped": {
+                    "description": "文件里的设置用不了的，和为什么；最多列出一部分",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "summary": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "summary",
+                        "reason"
+                      ]
+                    }
+                  },
+                  "skipped_total": {
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "exported_at",
+                  "to_fill",
+                  "skipped",
+                  "skipped_total"
+                ]
               }
             },
             "required": [

@@ -798,6 +798,9 @@ async function flow() {
   await see("内容已删除");
   await shot("时间线-内容已删除", { only: ["", "-手机"] });
 
+  step("写文件：选文件夹、写一句、看写了什么、撤销");
+  await writing();
+
   step("清除保存的数据、卸载、再装");
   await leaving();
 
@@ -841,6 +844,38 @@ async function sample(id, name, picture) {
   await click("打开它");
   await until("打开了", () => page.url().endsWith(`#/open/${id}`));
   await page.waitForSelector(".app-ui");
+}
+
+async function writing() {
+  const before = await host.files("Downloads");
+  await go("#/apps");
+  await page.waitForSelector('button[aria-label="安装随手记"]');
+  await page.click('button[aria-label="安装随手记"]');
+  await see("记在哪个文件夹");
+  await type("input[name=folder]", "~/Downloads");
+  await click("保存，下一步");
+  await see("打开时的样子", 60000);
+  assert.ok((await text()).includes("在文本文件的末尾加内容，原有的不变"));
+  await shot("写文件的权限", { only: ["", "-手机"] });
+  await click("同意并启用");
+  await see("应用已启用");
+  await click("打开它");
+  await page.waitForSelector(".app-ui input[name=text]");
+  await page.type(".app-ui input[name=text]", "<b>牛奶</b>喝完了");
+  await page.keyboard.press("Enter");
+  await see("记下了");
+  const added = (await host.files("Downloads")).filter((f) => !before.includes(f));
+  assert.equal(added.length, 1);
+  assert.match(added[0], /^随手记-\d{4}-\d{2}\.md$/);
+  await go("#/timeline");
+  await click("你点了“记下”", ".timeline", false);
+  await see("改动内容");
+  await see("<b>牛奶</b>喝完了");
+  await shot("时间线-写文件", { only: ["", "-手机"] });
+  await click("撤销全部 2 项");
+  await click("撤销", "dialog");
+  await see("撤销了 2 项");
+  assert.deepEqual(await host.files("Downloads"), before);
 }
 
 async function leaving() {

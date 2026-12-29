@@ -439,6 +439,7 @@ fn samples_are_valid() {
             "todo",
             "docx-reader",
             "xlsx-reader",
+            "quick-notes",
             "notes-digest"
         ]
     );

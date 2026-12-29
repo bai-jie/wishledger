@@ -92,14 +92,14 @@ fn allow_everything(e: &Env, app: Option<&str>) {
 
 const MOVE: &str = "fs.move:~/Downloads";
 
-/// 手动触发时依次移动，`from` 到 `from.done`；失败的接着做。
+/// 手动触发时依次移动，`from` 到 `from-done`；失败的接着做。
 fn moves(e: &Env, id: &str, names: &[&str]) {
     for n in names {
         e.file(n, n);
     }
     let body = format!(
         "if ((message as any).source !== 'manual/main') return;
-         for (const n of {}) try {{ await fs.move({{ from: `~/Downloads/${{n}}`, to: `~/Downloads/${{n}}.done` }}); }} catch {{}}",
+         for (const n of {}) try {{ await fs.move({{ from: `~/Downloads/${{n}}`, to: `~/Downloads/${{n}}-done` }}); }} catch {{}}",
         json!(names)
     );
     let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
@@ -963,7 +963,7 @@ fn allowing_the_whole_run_covers_only_this_item() {
         e.file(n, n);
     }
     let body = "if ((message as any).source !== 'manual/main') return;
-        for (const n of ['a', 'b', 'in/c', 'd']) try { await fs.move({ from: `~/Downloads/${n}`, to: `~/Downloads/${n}.done` }); } catch {}";
+        for (const n of ['a', 'b', 'in/c', 'd']) try { await fs.move({ from: `~/Downloads/${n}`, to: `~/Downloads/${n}-done` }); } catch {}";
     let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
         "permissions": {"fs.move": ["~/Downloads", "~/Downloads/in"]}});
     e.enable(package("mv", 1, m, &actor(body)));
@@ -1020,7 +1020,7 @@ fn a_request_caused_by_another_app_says_so() {
     let m = json!({"provides": provides("bb.move"), "triggers": [],
         "permissions": {"fs.move": ["~/Downloads"]}});
     let code = "const { n } = (message as any).args;
-        await fs.move({ from: `~/Downloads/${n}`, to: `~/Downloads/${n}.done` }); return null;";
+        await fs.move({ from: `~/Downloads/${n}`, to: `~/Downloads/${n}-done` }); return null;";
     e.enable(package("bb", 1, m, &actor(code)));
     let m = json!({"provides": provides("cc.move"), "triggers": [],
         "permissions": {"bb.move": true}});
@@ -1054,11 +1054,11 @@ fn a_request_caused_by_another_app_says_so() {
         let p = wait_pending(&e);
         assert!(p.summary.contains("Downloads/c"), "{}", p.summary);
         assert_eq!(p.askers, ["aa", "cc"]);
-        assert!(e.dl("b.done").exists());
+        assert!(e.dl("b-done").exists());
         e.run(answer(&p, true));
         assert!(t.join().unwrap().failure.is_none());
     });
-    assert!(e.dl("c.done").exists());
+    assert!(e.dl("c-done").exists());
 }
 
 /// 又多出一条要求询问的规则，说过的“都允许”不包括它。

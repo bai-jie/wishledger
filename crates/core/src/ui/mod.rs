@@ -265,7 +265,7 @@ impl Core {
             }
         }
         for b in self.enabled_apps()? {
-            if sends_to(a, &b) {
+            if sends_to(a, &b, self.home()) {
                 out.push(format!("应用 {}", b.manifest.name));
             }
         }

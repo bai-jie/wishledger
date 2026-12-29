@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    builtin::fs::{chosen_place, moved_to, readable, resolve_scope},
+    builtin::fs::{chosen_place, moved_to, resolve_scope},
     capability::{self, ScopeKind},
     failure::ASKER,
     ledger::{DbResult, Store},
@@ -464,7 +464,14 @@ impl Approver<'_> {
 
     /// 选定的文件夹：只认选的时候的实际位置。
     fn chosen(&self, q: &DecideRequest) -> Vec<String> {
-        readable(&q.permissions).flatten().cloned().collect()
+        capability::chosen()
+            .filter_map(|c| match q.permissions.get(c) {
+                Some(Scope::Folders(f)) => Some(f),
+                _ => None,
+            })
+            .flatten()
+            .cloned()
+            .collect()
     }
 
     /// 请求碰到了清单里的这一条权限。有一处碰到就算，如移动的一头。
@@ -743,7 +750,14 @@ impl Approver<'_> {
 }
 
 const READS: &[&str] = &[capability::FILE_CONTENT, capability::RAW_CONTENT, "fs.list"];
-const WRITES: &[&str] = &["fs.write", "fs.edit", "fs.move"];
+const WRITES: &[&str] = &[
+    "fs.write",
+    "fs.edit",
+    "fs.move",
+    "fs.create",
+    "fs.append",
+    "fs.replace",
+];
 
 struct Reach {
     /// 管读；否则只管写

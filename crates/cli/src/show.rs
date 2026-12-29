@@ -133,6 +133,17 @@ pub fn plan(p: &Plan) -> String {
             format!("[{}] ", esc(&i.app_id))
         };
         let _ = writeln!(out, "  - {by}{}{undo}", esc(&i.preview.summary));
+        // 写文件的：和原来哪里不同；太长时另外给出要写的全部内容
+        if !i.preview.detail.is_empty() {
+            let _ = writeln!(out, "    改动：{}", block(&i.preview.detail));
+        }
+        if let (true, Some(s)) = (i.preview.truncated, i.args["content"].as_str()) {
+            let _ = writeln!(
+                out,
+                "    改动太长，上面不完整。要写的全部内容：{}",
+                block(s)
+            );
+        }
     }
     if !p.starts.is_empty() {
         let _ = writeln!(

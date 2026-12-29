@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use schemars::JsonSchema;
@@ -248,7 +248,7 @@ pub(crate) fn hash(v: &Value) -> String {
 }
 
 fn reads_files(a: &LoadedApp) -> bool {
-    a.permissions.keys().any(|k| k.starts_with("fs."))
+    (a.permissions.keys()).any(|k| k.starts_with("fs.") && !capability::SAVES.contains(&&**k))
 }
 
 fn reads_content(a: &LoadedApp) -> bool {
@@ -284,6 +284,10 @@ fn feeds(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
     a.id() != b.id() && readable(&b.permissions).any(into)
 }
 
+fn writes_files(a: &LoadedApp) -> bool {
+    (capability::SAVES.iter()).any(|c| a.permissions.contains_key(*c))
+}
+
 /// a 能请求 b 实现的能力。
 fn requests(a: &LoadedApp, b: &LoadedApp) -> bool {
     a.permissions
@@ -299,9 +303,32 @@ fn starts(a: &LoadedApp, b: &LoadedApp) -> bool {
                 if b.manifest.triggers.iter().any(|t| e.contains(&t.event))))
 }
 
+/// a 能写文件的文件夹和 b 能读、能列出的重叠：内容和文件名都能用来交数据。
+fn leaves_files(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
+    let folders = |x: &LoadedApp, keys: &[&str]| -> Vec<PathBuf> {
+        (keys.iter())
+            .filter_map(|k| match x.permissions.get(*k) {
+                Some(Scope::Folders(f)) => Some(f),
+                _ => None,
+            })
+            .flatten()
+            .map(|f| resolve_scope(f, home))
+            .collect()
+    };
+    let from = folders(a, capability::SAVES);
+    if from.is_empty() {
+        return false;
+    }
+    let to = folders(
+        b,
+        &[capability::FILE_CONTENT, capability::RAW_CONTENT, "fs.list"],
+    );
+    (from.iter()).any(|x| to.iter().any(|y| x.starts_with(y) || y.starts_with(x)))
+}
+
 /// a 能把数据交给 b。请求是双向的：参数交给对方，回复交回来。
-pub(crate) fn sends_to(a: &LoadedApp, b: &LoadedApp) -> bool {
-    a.id() != b.id() && (starts(a, b) || requests(b, a))
+pub(crate) fn sends_to(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
+    a.id() != b.id() && (starts(a, b) || requests(b, a) || leaves_files(a, b, home))
 }
 
 type Is = fn(&LoadedApp) -> bool;
@@ -309,7 +336,7 @@ type Is = fn(&LoadedApp) -> bool;
 /// 谁能到谁：`[a][b]`。先一次算好，应用多时找路才快。
 type Links = Vec<Vec<bool>>;
 
-fn links(apps: &[&LoadedApp], next: fn(&LoadedApp, &LoadedApp) -> bool) -> Links {
+fn links(apps: &[&LoadedApp], next: impl Fn(&LoadedApp, &LoadedApp) -> bool) -> Links {
     apps.iter()
         .map(|a| apps.iter().map(|b| next(a, b)).collect())
         .collect()
@@ -421,7 +448,8 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
     }
     let mut all = vec![app];
     all.extend(others);
-    let (sending, starting) = (links(&all, sends_to), links(&all, starts));
+    let sending = links(&all, |a, b| sends_to(a, b, home));
+    let starting = links(&all, starts);
     let name = |i: usize| {
         let m = &all[i].manifest;
         match m.name == m.id {
@@ -485,12 +513,20 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
         let v = to(&sending, uses_model);
         add("它读到的文件内容可能经这些应用发给模型服务", &v, last);
     }
-    if moves_files(app) {
-        let v = from(&starting, &|a| !moves_files(a));
-        add("这些应用能让它移动文件", &v, first);
-    } else {
-        let v = to(&starting, moves_files);
-        add("它能让这些应用移动文件", &v, last);
+    let changes: [(Is, _, _); 2] = [
+        (
+            moves_files,
+            "这些应用能让它移动文件",
+            "它能让这些应用移动文件",
+        ),
+        (writes_files, "这些应用能让它写文件", "它能让这些应用写文件"),
+    ];
+    for (does, by, through) in changes {
+        if does(app) {
+            add(by, &from(&starting, &|a| !does(a)), first);
+        } else {
+            add(through, &to(&starting, does), last);
+        }
     }
     let pairs = |has: &dyn Fn(&LoadedApp) -> bool| -> Vec<Vec<usize>> {
         let hit = (1..all.len()).filter(|i| has(all[*i]));

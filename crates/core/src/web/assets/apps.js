@@ -467,6 +467,13 @@ function secretInput(s, changed) {
   return { dirty: () => pick.value !== first || paste.value !== "", node: h("div", { class: "secret" }, pick, paste), value: async () => (pick.value === "new" ? save() : pick.value) };
 }
 
+/** 写文件的：和原来哪里不同。太长显示不全的，另外列出要写的全部内容。 */
+const written = ({ args, preview: { detail, truncated } }) => detail && [
+  h("details", { open: detail.length < 2000 }, h("summary", {}, "改动内容"), block(detail, { diff: true, max: 200 })),
+  truncated && typeof args.content === "string"
+    && h("details", {}, h("summary", {}, "改动太长，上面不完整；看要写的全部内容"), block(args.content, { max: 200 })),
+];
+
 function plan(p, info, redraw) {
   const n = p.items.length;
   const result = async () => {
@@ -481,7 +488,7 @@ function plan(p, info, redraw) {
     p.error && h("div", { class: "risk" }, failure(p.error), h("p", {}, failedRun({ ...p, kind: "preview" }))),
     n > 0 && h("ol", { class: "plain items" }, p.items.map((i) => h("li", {},
       i.app_id !== p.app && [u(i.app_id, "id"), " "], exact(i.preview.summary), " ",
-      !i.undoable && tag(["不能撤销", "warn"])))),
+      !i.undoable && tag(["不能撤销", "warn"]), written(i)))),
     p.starts.length > 0 && h("div", { class: "risk" },
       h("strong", {}, "还会启动这些应用，它们会做什么没有预演："), u(p.starts.join("、"))),
     p.problems.length > 0 && [h("h3", {}, "预演中失败或被拒绝的"), ul(p.problems.map((x) => u(x)), "plain")],

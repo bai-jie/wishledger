@@ -15,7 +15,10 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     approver::{DecideRequest, Verdict},
-    builtin::fs::{Fingerprint, Listing, resolve_scope},
+    builtin::{
+        Cx,
+        fs::{Fingerprint, Listing, resolve_scope},
+    },
     capability::{AddedFile, EntryType, FS_ADDED, FsAddedEvent, FsListArgs, to_value},
     core::{Core, LoadedApp, find_app},
     ledger::{DbResult, NewRecord, RecordType, append},
@@ -224,6 +227,24 @@ impl Core {
             )?;
             Ok(())
         })
+    }
+
+    /// 应用把文件写成了 `new`。换掉或改了已有的（`old`）时，还算原来放它的那个应用放的；
+    /// 不是应用放的不用记，不然外面刚来的文件会被当成应用自己的。
+    pub(crate) fn note_written(
+        &self,
+        folder: &str,
+        new: &Fingerprint,
+        old: Option<&Fingerprint>,
+        cx: &Cx,
+    ) -> DbResult<()> {
+        let Some(old) = old else {
+            return self.note_placed(folder, new, cx.app_id, cx.request_id, cx.depth);
+        };
+        match self.placed(folder, old)? {
+            Some(p) => self.note_placed(folder, new, &p.app, p.request, p.depth),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn forget_placed(&self, folder: &str, f: &Fingerprint) -> DbResult<()> {

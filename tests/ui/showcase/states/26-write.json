@@ -1,0 +1,57 @@
+{
+  "title": "写文件",
+  "templates": {
+    "app.quick": {
+      "$like": "app", "app": "quick-notes", "name": "随手记", "description": "写一句，就在你选的文件夹里记一行，一个月一个文件",
+      "active": { "version": 1, "settings": { "folder": "~/笔记" } }, "triggers": [], "next_run": null, "ui": true
+    },
+    "app.weekly": {
+      "$like": "app", "app": "weekly-report", "name": "周报", "description": "每周把做过的事写成一个文件", "status": "not_enabled_yet",
+      "active": null, "pending": { "version": 1, "settings": { "folder": "~/周报" } }, "next_run": null, "next_step": "confirm_plan"
+    },
+    "review.weekly": {
+      "$like": "review", "app": "weekly-report", "name": "周报",
+      "permissions": ["fs.append（在文本文件的末尾加内容，原有的不变；没有文件就新建）：~/周报（即 /home/me/周报）", "fs.create（写新的文本文件，不覆盖已有的）：~/周报（即 /home/me/周报）", "fs.replace（把文本文件的内容整个换掉；没有文件就新建）：~/周报（即 /home/me/周报）", "state（读写本应用自己的数据）"],
+      "triggers": ["每隔 7 天（错过了补一次）"], "risks": ["它的数据可能经这些应用发到网上：发到网站（post-it）"]
+    },
+    "preview.create": {
+      "summary": "新建 ~/周报/第 52 周.md", "resources": [{ "kind": "path", "value": "/home/me/周报/第 52 周.md" }], "outcome": { "ok": { "path": "/home/me/周报/第 52 周.md", "created": true } },
+      "check": null, "data": null, "behavior": "fs.create /home/me/周报", "detail": "--- 第 52 周.md\n+++ 第 52 周.md\n@@ -0,0 +1,3 @@\n+# 第 52 周\n+\n+- 交了 <b>报告</b>\n"
+    },
+    "plan.write": {
+      "id": 9, "app": "weekly-report", "config": { "version": 1, "settings": { "folder": "~/周报" } }, "run_id": 202,
+      "items": [
+        { "app_id": "weekly-report", "app_version": 1, "actor_id": "main", "capability": "fs.create", "args": { "path": "~/周报/第 52 周.md", "content": "# 第 52 周\n\n- 交了 <b>报告</b>\n" }, "preview": { "$like": "preview.create" }, "undoable": true },
+        { "app_id": "weekly-report", "app_version": 1, "actor_id": "main", "capability": "fs.append", "args": { "path": "~/周报/目录.md", "content": "- 第 52 周" }, "undoable": true,
+          "preview": { "$like": "preview.create", "summary": "在 ~/周报/目录.md 末尾加内容", "detail": "--- 目录.md\n+++ 目录.md\n@@ -1,2 +1,3 @@\n - 第 50 周\n - 第 51 周\n+- 第 52 周\n\\ No newline at end of file\n" } },
+        { "app_id": "weekly-report", "app_version": 1, "actor_id": "main", "capability": "fs.replace", "args": { "path": "~/周报/全部.csv", "content": "周,事\n51,买票\n52,交报告\n" }, "undoable": true,
+          "preview": { "$like": "preview.create", "summary": "把 ~/周报/全部.csv 整个换成新的内容", "truncated": true, "detail": "--- 全部.csv\n+++ 全部.csv\n@@ -1,2 +1,3 @@\n-周,事项\n+周,事\n 51,买票\n…（后面的省略）\n" } }
+      ],
+      "starts": [], "problems": [], "app_says": "写好了第 52 周的周报", "error": null, "enables": true, "ui": false
+    },
+    "op.append": {
+      "$like": "op", "request_id": 181, "run_id": 109, "app_id": "quick-notes", "capability": "fs.append", "args": { "path": "~/笔记/随手记-2026-12.md", "content": "- 2026-12-28 10:05 牛奶喝完了\n" }, "reason": "记下你写的这一句",
+      "summary": "在 ~/笔记/随手记-2026-12.md 末尾加内容", "basis": "清单的 fs.append 权限", "undoable": true,
+      "reply": { "path": "/home/me/笔记/随手记-2026-12.md", "created": false, "diff": "--- 随手记-2026-12.md\n+++ 随手记-2026-12.md\n@@ -1 +1,2 @@\n - 2026-12-27 21:40 交电费\n+- 2026-12-28 10:05 牛奶喝完了\n" }
+    },
+    "entry.quick": { "$like": "entry", "kind": "action", "run_id": 109, "app_id": "quick-notes", "app_name": "随手记", "summary": "在文件末尾加了 1 次，更新数据 1 次", "app_says": "记下了", "action": "记下", "undoable": 2 }
+  },
+  "answers": {
+    "apps": [{ "$like": "app.weekly" }],
+    "permissions": { "$like": "review.weekly" },
+    "settings": [],
+    "versions": [{ "$like": "version", "active": false, "pending": true, "wish": null }],
+    "preview": { "$like": "plan.write" }
+  },
+  "states": [
+    { "id": "write-permissions", "title": "写文件的权限", "page": "#/app/weekly-report", "answers": {
+      "apps": [{ "$like": "app.weekly", "next_step": "confirm_permissions" }], "permissions": { "$like": "review.weekly", "needs_confirmation": true } } },
+    { "id": "write-plan", "title": "计划：会写什么", "page": "#/app/weekly-report", "steps": [{ "click": "开始预演" }] },
+    { "id": "write-approval", "title": "换掉文件前先问", "page": "#/approvals", "answers": { "approvals": [{
+      "$like": "approval.move", "id": 505, "app": "weekly-report", "capability": "fs.replace", "args": { "path": "~/周报/目录.md", "content": "- 第 52 周\n" }, "summary": "把 ~/周报/目录.md 整个换成新的内容",
+      "detail": "--- 目录.md\n+++ 目录.md\n@@ -1,2 +1 @@\n-- 第 50 周\n-- 第 51 周\n+- 第 52 周\n", "resources": [{ "kind": "path", "value": "/home/me/周报/目录.md" }], "asked": [], "digest": "d5" }] } },
+    { "id": "write-timeline", "title": "时间线：写了什么", "page": "#/timeline?run=109", "answers": {
+      "apps": [{ "$like": "app.quick" }], "timeline": [{ "$like": "entry.quick" }],
+      "run 109": { "entry": { "$like": "entry.quick" }, "cause": "事件 ui.action", "operations": [{ "$like": "op.append" }], "logs": null } } }
+  ]
+}

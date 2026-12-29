@@ -619,7 +619,7 @@ impl Manifest {
             if key == capability::LLM {
                 return Err("不用写权限 llm.ask：写了 llm_uses 就行".into());
             }
-            if capability::file_content(key).is_some() {
+            if capability::chosen().any(|c| c == key) {
                 self.check_chosen(key, spec)?;
             }
             match capability::permission_scope(key) {
@@ -689,26 +689,31 @@ impl Manifest {
         match spec {
             PermissionSpec::Scope(items) if !items.is_empty() && items.iter().all(chosen) => Ok(()),
             _ => Err(format!(
-                "读哪个文件夹只能由用户选：权限 {key} 要写成 [{{\"setting\": \"设置名\"}}]，\
-                 那个设置写 \"type\": \"folder\"、\"required\": true，不写 default"
+                "{}哪个文件夹只能由用户选：权限 {key} 要写成 [{{\"setting\": \"设置名\"}}]，\
+                 那个设置写 \"type\": \"folder\"、\"required\": true，不写 default",
+                if capability::file_content(key).is_some() {
+                    "读"
+                } else {
+                    "写进"
+                }
             )),
         }
     }
 
-    /// 决定应用读哪些文件夹的设置。
+    /// 决定应用读、写哪些文件夹的设置。
     pub fn chosen_folders(&self) -> Vec<&str> {
-        let mut out: Vec<_> = (self.permissions.iter())
-            .filter(|(k, _)| capability::file_content(k).is_some())
-            .flat_map(|(_, spec)| match spec {
-                PermissionSpec::Scope(items) => items.as_slice(),
-                PermissionSpec::Switch(_) => &[],
+        let mut out: Vec<_> = capability::chosen()
+            .filter_map(|c| match self.permissions.get(c) {
+                Some(PermissionSpec::Scope(items)) => Some(items),
+                _ => None,
             })
+            .flatten()
             .filter_map(|i| match i {
                 ScopeItem::Setting { setting } => Some(setting.as_str()),
                 ScopeItem::Literal(_) => None,
             })
             .collect();
-        out.sort();
+        out.sort_unstable();
         out.dedup();
         out
     }
@@ -737,8 +742,8 @@ impl Manifest {
             .collect()
     }
 
-    /// 沿用旧版本的设置里仍有效的值，其余用默认值。读哪个文件夹只沿用用户选过的：
-    /// 旧版本没有用它申请读文件的话，那个值可能是默认值，也没说过会用来读。
+    /// 沿用旧版本的设置里仍有效的值，其余用默认值。读、写哪个文件夹只沿用用户
+    /// 选过的：旧版本没有用它申请读写文件的话，那个值可能是默认值，也没说过会用来读写。
     pub fn carry_settings(
         &self,
         old: Option<(&Manifest, &BTreeMap<String, String>)>,

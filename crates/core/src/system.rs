@@ -1319,8 +1319,18 @@ impl Core {
             }
         }
         self.end_run(run_id, &Ok(Value::Null), String::new())?;
-        self.store
-            .tx(|tx| tx.execute("UPDATE plans SET status = 'done' WHERE id = ?1", [id]))?;
+        // 做完了就不留改动的内容：账本里有，按保留时间清理
+        let mut plan = plan;
+        for i in &mut plan.items {
+            i.preview.detail.clear();
+            i.preview.check = Value::Null;
+        }
+        self.store.tx(|tx| {
+            tx.execute(
+                "UPDATE plans SET status = 'done', body = ?2 WHERE id = ?1",
+                params![id, to_value(&plan).to_string()],
+            )
+        })?;
         // 执行时又停用、换了版本、改了设置的，新的没有启用
         result.enabled = if enables {
             let seen = Seen { stops, package };

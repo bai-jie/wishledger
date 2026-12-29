@@ -376,6 +376,9 @@ impl Look<'_> {
         if !m.provides.is_empty() {
             out.push(format!("别的应用请求它时，它也会运行。{late}"));
         }
+        if capability::SAVES.contains(&&*of.permission) {
+            out.push("一次改动超过 64 KB 时看不全，只能拒绝。".into());
+        }
         if of.permission == capability::LLM {
             out.push("发给模型的内容超过 100 KB 时看不全，只能拒绝。".into());
         }

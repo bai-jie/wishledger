@@ -17,12 +17,12 @@ use rustix::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{BuiltinActor, Cx, Reconciled};
+use super::{BuiltinActor, Cx, Reconciled, save::check_move};
 use crate::{
     agent::is_system_dir,
     capability::{
-        EntryType, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, file_content, parse,
-        to_value,
+        EntryType, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, SAVES, file_content,
+        parse, to_value,
     },
     core::{LoadedApp, SystemOptions},
     manifest::{Permissions, Scope, expand_home},
@@ -553,6 +553,7 @@ impl FsActor {
         };
         let (from, to) = (real(&args.from), real(&args.to));
         let ((from, from_missing), (to, to_missing)) = (from?, to?);
+        check_move(&from, &to)?;
         if from_missing > 0 {
             return Err(io_error("移动", &from, Errno::NOENT));
         }
@@ -664,6 +665,20 @@ impl FsActor {
         r
     }
 
+    /// 写文件时的 `placing`，见 `Writer::keep`。
+    pub(super) fn noting(
+        &self,
+        cx: &Cx,
+    ) -> impl Fn(&Path, &Stat, Option<&Stat>) -> RequestResult<()> {
+        |path, new, old| {
+            let (folder, _) = split(path)?;
+            let old = old.map(fingerprint);
+            cx.core
+                .note_written(&text(folder)?, &fingerprint(new), old.as_ref(), cx)
+                .map_err(RequestError::failed)
+        }
+    }
+
     fn open_or_create(
         &self,
         dir: &Path,
@@ -721,7 +736,7 @@ impl FsActor {
 }
 
 /// 尽力让目录项落盘（O_PATH 打开的不能直接 fsync）。
-fn sync_dir(fd: &OwnedFd) {
+pub(super) fn sync_dir(fd: &OwnedFd) {
     if let Ok(f) = rustix::fs::openat(
         fd,
         ".",
@@ -747,6 +762,7 @@ impl BuiltinActor for FsActor {
             "fs.read" | "fs.read_raw" | "fs.write" | "fs.edit" => {
                 self.preview_file(cx, capability, args)
             }
+            c if SAVES.contains(&c) => self.preview_save(cx, capability, args),
             "fs.list" => parse(args).map_or_else(bad, |a| self.preview_list(&a)),
             _ => parse(args).map_or_else(bad, |a| self.preview_move(&a)),
         };
@@ -760,6 +776,13 @@ impl BuiltinActor for FsActor {
         }
     }
 
+    fn planned(&self, cx: &Cx, capability: &str, args: &Value, preview: &Preview) -> usize {
+        match SAVES.contains(&capability) {
+            true => self.planned_save(cx, capability, args, preview),
+            false => 0,
+        }
+    }
+
     fn execute(
         &self,
         cx: &Cx,
@@ -770,6 +793,7 @@ impl BuiltinActor for FsActor {
         match capability {
             "fs.read_raw" => self.read_raw(cx, approved.data.as_str().unwrap_or_default()),
             "fs.read" | "fs.write" | "fs.edit" => self.execute_file(cx, capability, args, approved),
+            c if SAVES.contains(&c) => self.execute_save(cx, capability, args, approved),
             "fs.list" => self
                 .list(
                     approved.data.as_str().unwrap_or_default(),
@@ -813,7 +837,7 @@ impl BuiltinActor for FsActor {
 
     fn execute_undo(&self, cx: &Cx, capability: &str, undo: &Preview) -> RequestResult {
         if capability != "fs.move" {
-            return self.execute_restore(cx.request_id, undo);
+            return self.execute_restore(cx, undo, SAVES.contains(&capability));
         }
         let d = move_data(&undo.data)?;
         // 撤销放回来的，对谁都不算新文件
@@ -827,6 +851,9 @@ impl BuiltinActor for FsActor {
     fn reconcile(&self, cx: &Cx, capability: &str, data: &Value) -> Reconciled {
         if capability == "fs.list" {
             return Reconciled::NotExecuted;
+        }
+        if SAVES.contains(&capability) {
+            self.drop_partial(cx, data);
         }
         if capability != "fs.move" {
             return self.reconcile_file(cx.request_id, capability, data);

@@ -1,5 +1,7 @@
 //! 事件 `fs.added`：什么算新文件、成批、不漏不重、不循环。
 
+use std::collections::BTreeSet;
+
 use super::*;
 use crate::approver::ASK_USER;
 
@@ -240,6 +242,63 @@ fn own_moves_and_undo_do_not_trigger_again() {
     settle(&e);
     assert_eq!(batches(&e), ["w：a.txt+0"]);
     assert!(e.dl("a.txt").exists());
+}
+
+/// 应用写出的文件不会触发自己，接着改它也不会；别的应用照样知道。
+/// 它在外面刚来的文件里加了一行，那个文件仍然算新的。
+#[test]
+fn files_an_app_writes_do_not_trigger_itself() {
+    let e = Env::new();
+    let folder = json!([{"setting": "folder"}]);
+    let m = json!({
+        "settings": {"folder": {"title": "文件夹", "type": "folder", "required": true}},
+        "permissions": {"fs.list": ["~/Downloads"],
+            "fs.create": folder, "fs.append": folder, "fs.replace": folder},
+        "triggers": [{"event": "fs.added", "folder": "~/Downloads", "actor": "main"},
+            {"event": "timer", "every": "30d", "actor": "main"}],
+    });
+    let code = "if ((message as any).source !== 'manual/main') return;
+        const at = (n: string) => context.settings.folder + '/' + n;
+        for (const n of ['只写.txt', '加.txt', '换.txt']) await fs.create({ path: at(n), content: '一' });
+        await fs.append({ path: at('加.txt'), content: '二' });
+        await fs.replace({ path: at('换.txt'), content: '二' });
+        await fs.append({ path: at('新加.txt'), content: '一' });
+        await fs.replace({ path: at('新换.txt'), content: '一' });
+        await fs.append({ path: at('外.txt'), content: '二' });";
+    e.install(package("w", 1, m, &actor(code)));
+    e.run(Command::SetSettings {
+        app: "w".into(),
+        values: [("folder".to_string(), "~/Downloads".to_string())].into(),
+    });
+    e.finish_pending("w");
+    e.enable(watcher("o", "~/Downloads", NOTHING));
+    settle(&e);
+    e.file("外.txt", "x");
+    let d = e.trigger("w");
+    assert_eq!(d.entry.error, None);
+    // 撤销“在末尾加”：文件还在，也不算新的
+    let add = |n: &str| {
+        let mut all = d.operations.iter();
+        let of = |o: &&crate::timeline::Operation| {
+            o.capability == "fs.append" && o.args["path"].as_str().unwrap().ends_with(n)
+        };
+        all.find(of).unwrap().request_id
+    };
+    e.run(Command::UndoRequest {
+        request: add("/加.txt"),
+    });
+    settle(&e);
+    settle(&e);
+    let mut all: Vec<BTreeSet<String>> = vec![];
+    for b in batches(&e) {
+        let (app, files) = b.split_once('：').unwrap();
+        let files = files.strip_suffix("+0").unwrap().split(',');
+        all.push(files.map(|f| format!("{app} {f}")).collect());
+    }
+    let all: BTreeSet<_> = all.into_iter().flatten().collect();
+    let others = ["只写", "加", "换", "新加", "新换", "外"].map(|f| format!("o {f}.txt"));
+    let want: BTreeSet<_> = others.into_iter().chain(["w 外.txt".into()]).collect();
+    assert_eq!(all, want);
 }
 
 #[test]

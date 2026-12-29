@@ -66,6 +66,7 @@ mod wish;
 /// 命令写回途中崩溃。
 #[cfg(target_os = "linux")]
 mod write_back;
+mod write_files;
 
 struct Env {
     root: tempfile::TempDir,
@@ -559,6 +560,7 @@ fn samples_pass_their_examples() {
         "todo",
         "docx-reader",
         "xlsx-reader",
+        "quick-notes",
         "notes-digest",
     ] {
         let r = e.install(sample(s));
