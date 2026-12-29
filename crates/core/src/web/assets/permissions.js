@@ -74,15 +74,22 @@ function entries(r, changed) {
     return h("li", { class: "permission" },
       h("div", {},
         h("p", {}, named(e), " ", e.added && tag(["新版本多要的", "new"])),
-        first && h("p", { class: "hint" }, u(e.about), " ",
-          e.contracts?.length > 0 && button("看约定", () => contract(e.contracts, r.app), { class: "link", "aria-label": `看约定：${e.title}` })),
-        e.fixed && h("p", { class: "hint" }, "不能单独关：", u(e.fixed)),
+        first && h("p", { class: "hint" }, u(e.about)),
         other(e),
         (e.stricter ?? []).map((s) => h("p", { class: "hint" }, s.rule ? h("a", { href: "#/rules" }, u(s.text)) : u(s.text))),
         notes.map((n) => h("p", { class: "hint" }, u(n))),
         problem),
       pick || tag(choices.allow));
   }));
+}
+
+/** 不常看的：每一条的约定，和有的为什么不能单独关。 */
+function finePrint(r) {
+  const once = r.items.filter((e, i) => (e.contracts?.length > 0 || e.fixed) && r.items.findIndex((x) => x.of.permission === e.of.permission) === i);
+  return once.length > 0 && h("details", {}, h("summary", {}, "每一条的约定"),
+    ul(once.map((e) => [u(e.title), " ",
+      e.contracts?.length > 0 && button("看约定", () => contract(e.contracts, r.app), { class: "link", "aria-label": `看约定：${e.title}` }),
+      e.fixed && h("p", { class: "hint" }, "不能单独关：", u(e.fixed))]), "plain"));
 }
 
 /** “注意”：按清单算；因为收紧了，现在走不通的写明。 */
@@ -158,10 +165,11 @@ export function abilities(r, info, redraw) {
       h("strong", {}, "你收紧过的，和现在对不上，请看一下"), ul(r.unmatched.map((x) => u(x)))),
     r.changes.length > 0 && h("div", { class: "changes" },
       h("strong", {}, "和正在用的版本相比"), ul(r.changes.map(permission))),
-    h("h3", {}, "允许它做的"),
-    r.items.some((e) => e.choices.length > 0) && h("p", { class: "hint" }, "每一条都可以单独收紧，选了马上生效",
-      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"),
+    r.needs?.length > 0 && h("h3", {}, "允许它做的"),
+    h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && ["每一条都可以单独收紧，选了马上生效",
+      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"]),
     entries(r, changed),
+    finePrint(r),
     both && h("details", {
       open: opened.has(info.app),
       ontoggle: async (event) => {
@@ -175,8 +183,7 @@ export function abilities(r, info, redraw) {
       },
     }, h("summary", {}, `正在用的版本 ${info.active.version} 的权限`), using),
     part("什么时候运行", r.triggers.map((x) => u(x)), "自己不会运行。"),
-    part("供其他应用请求的", r.provides.map((x) => u(x))),
-    h("p", { class: "hint" }, "超出这些的请求都会被拒绝，并记在“动态”里。"));
+    part("供其他应用请求的", r.provides.map((x) => u(x))));
   return section;
 }
 

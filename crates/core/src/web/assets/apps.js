@@ -21,8 +21,10 @@ import { appStatus, flags, saidOrDid, status, tag, time } from "/words.js";
 export const explain = (app) => `#/explain/${encodeURIComponent(app)}`;
 const opening = (app) => `#/open/${encodeURIComponent(app)}`;
 
+/** 因为设置关着而不会发生的，下面的“什么时候运行”里有，这里不说。 */
+const running = (a) => (a.triggers.some((t) => !t.includes("不运行")) ? a.triggers.filter((t) => !t.includes("不运行")) : a.triggers);
 const when = (a) => h("span", {},
-  a.triggers.length ? a.triggers.map((t) => t.replace(/（.*）$/, "")).join("、") : a.ui ? "打开就能用" : "没有定时",
+  a.triggers.length ? running(a).map((t) => t.replace(/（.*）$/, "")).join("、") : a.ui ? "打开就能用" : "没有定时",
   a.next_run ? ["，下次 ", time(a.next_run)] : null);
 
 const waiting = () => h("span", {}, "正在运行…如果停住了，看看",
@@ -101,10 +103,11 @@ export async function one(root, { id }) {
         h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
       results.has(id) && executed(results.get(id), info, redraw),
       ready && !info.pending && lately(entries),
-      info.next_step !== "add_model" && llmUses(info, models),
+      info.next_step !== "add_model" && !info.pending && llmUses(info, models),
       info.pending ? (review.one_step ? together(info, review, settings, look, asks(info, models).length > 0, redraw)
         : steps(info, review, settings, redraw))
         : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review, info, redraw), settingsForm(info, settings, redraw, false, review.one_step)],
+      info.next_step !== "add_model" && info.pending && llmUses(info, models),
       h("details", { class: "inner", open: !!info.pending && !!info.active }, h("summary", {}, "版本和代码"),
         h("p", { class: "hint" }, "应用 ID：", u(info.app, "id"), info.active && `，正在用版本 ${info.active.version}`),
         versionList(info, versions, redraw),
@@ -147,8 +150,8 @@ function llmUses(info, models) {
     ul(mine.map((x) => [u(x.title), "：", name(x), !x.chosen && h("span", { class: "hint" }, "（没有单独选）")]), "plain"),
     h("p", {}, h("a", { href: "#/resources" }, "换模型或参数")),
     recordInput(info.app, info.records_input,
-      ["平时只记大小，不记内容。打开后，在", h("a", { href: `#/timeline?app=${encodeURIComponent(info.app)}` }, "动态"),
-        "里展开一次运行就能看到它发出去的全文，可能有隐私；会按", h("a", { href: "#/settings" }, "“我的 → 记录”"), "里选的时间清理。密钥不会记。"]));
+      ["平时只记大小，不记内容。打开后在", h("a", { href: `#/timeline?app=${encodeURIComponent(info.app)}` }, "动态"),
+        "里看得到全文，可能有隐私；到", h("a", { href: "#/settings" }, "选的时间"), "就清理。密钥不会记。"]));
 }
 
 function controls(info, redraw) {

@@ -192,7 +192,7 @@ export async function show(root, { shared }) {
       const a = named.get(p.app);
       const same = out.find((x) => x.ask && x.app === p.app);
       if (same) same.count += 1;
-      else out.push({ ask: true, app: p.app, look: a, name: a?.name ?? p.app, count: 1, text: short(p.summary), href: "#/approvals", go: "去看看" });
+      else out.push({ ask: true, app: p.app, look: a, name: a?.name ?? p.app, count: 1, text: p.contract ? p.contract.ours ? p.contract.title : `它自己说是：${short(p.contract.title ?? "")}` : short(p.summary), href: "#/approvals", go: "去看看" });
     }
     if (data.late > 0) {
       out.push({ sign: "approve", name: `${data.late} 件事没等到你答复`, title: "", text: "那时没有做。看一眼，可以批准并重新运行", href: "#/approvals", go: "看看" });

@@ -95,6 +95,39 @@ export const answers = { allow: "允许", deny: "拒绝", unsure: "拿不准", n
 export const tag = ([text, kind]) => h("span", { class: `tag ${kind}` }, text);
 /** 应用名由应用自己起，可以叫“系统设置”；当标题时前面由系统标明这是个应用。 */
 export const appTitle = (name, id) => [tag(["应用", "plain"]), " ", named(name, id)];
+/** 去掉大小写、全角、空格、标点，和看着一样的字母、数字，只比看得出的差别。 */
+const looksLike = (name) => name.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}\p{C}\p{M}]/gu, "").replace(/[1i|]/g, "l").replace(/0/g, "o");
+/** 平常的名称里用得到的字；别的文字可能长得和它们一样。 */
+const PLAIN = /^[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}\p{Emoji}\x20-\x7e，。、！？：；（）“”‘’《》「」·—…～ー\u{fe0f}]*$/u;
+
+/** 名称会不会让人认错是哪个应用：像系统、像别的应用，或夹着少见的文字。返回原因，不会就是空的。 */
+export function mistakable(name, id, apps) {
+  const seen = looksLike(name);
+  const twin = [...apps.values()].find((a) => a.app !== id && looksLike(a.name) === seen);
+  if (twin) return ["还有一个应用的名称和它几乎一样：", named(twin.name, twin.app)];
+  if (/系统|批准|wlshledger|agent/.test(seen)) return "名称是应用自己起的，它不是系统";
+  return seen === "" || !PLAIN.test(name) ? "名称里有容易认错的字" : null;
+}
+/** 批准时说到一个应用：名称是它自己起的，加引号；会认错的再写上编号。 */
+export const called = (id, apps) => {
+  const name = apps.get(id)?.name;
+  return ["“", u(name ?? id, "name"), "”", name && mistakable(name, id, apps) && [" ", u(id, "id"), " "]];
+};
+
+/** 请求想做什么：系统按能力写的，不用应用的话。 */
+const wants = {
+  "fs.list": "看一个文件夹里有哪些文件", "fs.move": "移动一个文件", "fs.read": "读一个文件", "fs.read_raw": "读一个文件的原样内容",
+  "fs.create": "写一个新文件", "fs.append": "在一个文件末尾加内容", "fs.replace": "把一个文件整个换成新的内容",
+  "fs.write": "写一个文件", "fs.edit": "改一个文件", "time.now": "看时间", "random.bytes": "取随机数",
+  "notify": "给你发一条通知", "event.emit": "发出一个事件", "net.get": "读取一个网页", "llm.ask": "问模型",
+  "state.get": "读它自己保存的数据", "state.list": "列出它自己保存的数据", "state.set": "改它自己保存的数据",
+};
+export const want = (p) => {
+  if (p.command) return p.command.lines.length === 1 ? "在你的电脑上执行这条命令" : `在你的电脑上执行这 ${p.command.lines.length} 行命令`;
+  if (p.capability === "net.get" && p.resources.some((r) => r.kind === "secret")) return "带上你的密钥读取一个网页";
+  return wants[p.capability] ?? capability(p.capability);
+};
+
 /** 应用说填得不对时，它可能已经做了一部分。`e` 是时间线的一行。 */
 export const notDone = (e) => (e.did ? "没有做完" : "没有做");
 export const status = ([text, kind]) => h("span", { class: `status ${kind}` }, text);

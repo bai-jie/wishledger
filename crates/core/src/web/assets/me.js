@@ -23,14 +23,14 @@ export async function show(root, { shared }) {
     fill(root, h("h1", {}, "我的"),
       group(
         row("approve", "待批准", "#/approvals", n > 0 ? h("span", { class: "count" }, n) : "没有", n > 0 && "warn"),
-        row("rules", "规则：哪些直接允许，哪些先问我", "#/rules", rules.length > 0 ? `${rules.length} 条` : "")),
+        row("rules", "规则", "#/rules", rules.length > 0 ? `${rules.length} 条` : "")),
       group(
         row("model", "模型", "#/resources", ill > 0 ? "有服务用不了" : main ? u(models.configs.find((c) => c.id === main)?.title ?? "") : "还没有添加", ill > 0 || !main ? "warn" : ""),
         row("cost", "花费（24 小时内）", "#/resources", calls === 0 ? "没有用过" : costs.length > 0 ? total(costs) : `问了 ${calls} 次，不知道花费`),
         row("key", "密钥", "#/resources", lost > 0 ? `${lost} 个用不了` : `${secrets.length} 个`, lost > 0 && "warn")),
       group(
         row("look", "外观", "#/look", words.mode.find(([v]) => v === look().mode)[1]),
-        row("history", "记录：保留多久、导出、删除", "#/settings", storage.days ? `内容留 ${storage.days} 天` : "内容一直留着")),
+        row("history", "记录", "#/settings", storage.days ? `内容留 ${storage.days} 天` : "内容一直留着")),
       group(row("help", "帮助", "#/help", "")));
   }
   await draw();

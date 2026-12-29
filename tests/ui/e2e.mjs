@@ -354,7 +354,7 @@ async function flow() {
 
   step("样例 A：安装 → 权限 → 预演 → 启用");
   await click("安装", ".samples li:first-child");
-  await see("允许它做的");
+  await see("没列出来的一律不行");
   assert.ok((await text()).includes("~/Downloads"));
   await shot("权限");
   await click("同意这些权限");
@@ -373,6 +373,7 @@ async function flow() {
   await click("动态", "#nav");
   await see("执行计划");
   await click("执行计划", ".timeline", false);
+  await click("细节", ".operations li:first-child");
   await see("你同意过它移动文件");
   await shot("时间线展开");
   await click("撤销全部 2 项");
@@ -503,6 +504,8 @@ async function flow() {
   await see("还没有设置模型");
   await go("#/timeline");
   await click("读取文件 2 次", ".timeline", false);
+  await page.waitForSelector(".operations details");
+  await page.$$eval(".operations details", (all) => all.forEach((e) => { e.open = true; }));
   await see("你同意过它读文件内容");
   await shot("读文件的时间线", { only: [""] });
   await go("#/app/notes-digest");
@@ -625,6 +628,7 @@ async function flow() {
   await see("可能因此做不成");
   assert.equal(await picked(), "deny");
   await shot("收紧的权限", { only: ["", "-手机"] });
+  await click("每一条的约定");
   await click("看约定");
   await until("约定", () => page.$eval("dialog[open]", (e) => e.innerText.includes("拿回来的")));
   await click("关闭", "dialog");
@@ -708,7 +712,7 @@ async function flow() {
   assert.ok(await page.evaluate(() => window.locks > 0), "列表变化后要重新锁住");
   // 应用接着请求下一个文件，加在最后
   await until("下一个文件的请求", async () => (await page.$$(".card")).length === 4);
-  assert.ok((await (await page.$$(".card"))[3].evaluate((e) => e.innerText)).includes("移动文件"));
+  assert.ok((await (await page.$$(".card"))[3].evaluate((e) => e.innerText)).includes("移动一个文件"));
   // 拒绝命令，附上理由
   await until("可以点了", () => armed(cards[2]));
   await (await cards[2].$(".card-foot summary")).click();
@@ -951,7 +955,7 @@ async function sample(id, name, picture) {
     return [first, b.isConnected && b.disabled];
   });
   assert.deepEqual([first, second], [{ off: true, last: true }, true], "刚出现时点不了，在权限和界面之后");
-  assert.ok((await text()).includes("允许它做的") && !(await text()).includes("开始预演"));
+  assert.ok((await text()).includes("没列出来的一律不行") && !(await text()).includes("开始预演"));
   assert.ok(await page.$$eval(ACTS, (all) => all.every((e) => e.disabled)), "启用前不能点");
   if (picture) await shot(picture, { only: ["", "-手机"] });
   await click("同意并启用");
@@ -1223,7 +1227,7 @@ async function appUi() {
   await go("#/app/panel");
   await see("权限和正在用的版本一样", 30000);
   await see("它的界面现在画不出来");
-  assert.deepEqual(await page.$$eval(".steps button", (all) => all.map((e) => e.innerText)), ["看约定", "让模型修", "放弃这个版本"]);
+  assert.deepEqual(await page.$$eval(".steps button", (all) => all.filter((e) => e.checkVisibility()).map((e) => e.innerText)), ["让模型修", "放弃这个版本"]);
   await shot("启用-画不出来", { only: ["", "-手机"] });
   await cli("discard", "panel");
   await go("#/open/todo");
@@ -1341,6 +1345,35 @@ async function trickyUi() {
   assert.ok(box.height < 400 && box.top >= 0 && box.bottom <= 640 && ok.top >= box.top && ok.bottom <= box.bottom, JSON.stringify([box, ok]));
   await click("知道了", "#late");
   assert.equal(await page.$("#late"), null);
+  // 悬浮的按钮：往下看只留图标，往回一点就带字，不必回到顶上
+  await page.setViewport({ width: 375, height: 420 });
+  await go("#/open/expense");
+  await page.waitForSelector(".ui-float");
+  await sleep(300);
+  const scroll = async (d) => { await page.evaluate((d) => scrollBy(0, d), d); await sleep(60); };
+  const small = () => page.$eval(".ui-float", (e) => e.classList.contains("small"));
+  for (let i = 0; i < 6; i++) await scroll(20);
+  assert.equal(await small(), true, "往下看时只留图标");
+  for (let i = 0; i < 4; i++) await scroll(-3);
+  assert.equal(await small(), false, "慢慢往回滚一点就带字");
+  await scroll(200);
+  await page.evaluate(() => scrollTo(0, 0));
+  await sleep(500);
+  assert.equal(await small(), false, "停下以后还带着字");
+  // 让开过别的按钮以后，那个按钮没有了，也要恢复带字
+  await page.evaluate(() => {
+    const at = document.querySelector(".ui-float").getBoundingClientRect();
+    const b = document.createElement("button");
+    b.id = "in-the-way";
+    b.textContent = "挡";
+    b.style.cssText = `position:fixed;width:30px;height:30px;min-height:0;padding:0;left:${at.left + 5}px;top:${at.top + 10}px`;
+    document.querySelector(".app-ui-body").append(b);
+  });
+  await page.setViewport({ width: 374, height: 420 });
+  await until("让开了", small);
+  await page.evaluate(() => document.querySelector("#in-the-way").remove());
+  await page.setViewport({ width: 375, height: 420 });
+  await until("又带字了", async () => !(await small()), 3000);
   await page.setViewport({ width: 1200, height: 860 });
 
   // 离开再回来：看得出还在做，同一个按钮点不了；做完了说结果
@@ -1758,6 +1791,7 @@ async function modelInput() {
   await see("买牛奶");
   await shot("时间线-问模型");
   await trying();
+  await click("细节", ".operations li:first-child");
   await click("只删除这一项的内容…", ".operations li:first-child");
   await until("对话框", () => page.$("dialog[open]"));
   assert.ok((await page.$eval("dialog", (e) => e.innerText)).includes("会删除 1 个请求"));
