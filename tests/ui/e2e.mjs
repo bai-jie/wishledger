@@ -285,6 +285,8 @@ async function fixing() {
 
 /** 有变化、正在取数据时用户开始填设置：取完了也不能重画，不然填的就没了。 */
 async function typingWhileFetching() {
+  await savedAndDrawn();
+  await page.evaluate(() => document.activeElement.blur());
   await page.evaluate(() => {
     const real = window.fetch;
     const open = new Promise((ok) => { window.letGo = ok; });
@@ -563,6 +565,7 @@ async function folders() {
   await click("保存设置");
   await see("读到的文件内容会发给你选的模型服务");
   await see("隐藏文件和私钥读不到");
+  await savedAndDrawn();
   await shot("读文件的权限", { only: ["", "-手机"] });
   // 选好的文件夹不在了（像拔掉外接盘）：没动它就不交，别的设置照样能存
   await host.unplug();
@@ -2157,7 +2160,7 @@ async function trickyUi() {
   await until("让开了", small);
   await page.evaluate(() => document.querySelector("#in-the-way").remove());
   await page.setViewport({ width: 375, height: 420 });
-  await until("又带字了", async () => !(await small()), 3000);
+  await until("又带字了", async () => !(await small()));
   await page.setViewport({ width: 1200, height: 860 });
 
   // 离开再回来：看得出还在做，同一个按钮点不了；做完了说结果
