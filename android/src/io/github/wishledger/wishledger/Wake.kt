@@ -1,4 +1,4 @@
-package app.wishledger
+package io.github.wishledger.wishledger
 
 import android.app.AlarmManager
 import android.app.PendingIntent
@@ -18,7 +18,7 @@ import android.content.Intent
  * 核心也可能还没说出下一次就停了。
  */
 object Alarms {
-    const val RING = "app.wishledger.RING"
+    const val RING = "io.github.wishledger.wishledger.RING"
     private const val MINUTE = 60_000L
     private const val LATE = 5 * MINUTE
     private const val RETRY = 15 * MINUTE

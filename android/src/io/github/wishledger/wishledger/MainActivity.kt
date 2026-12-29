@@ -1,4 +1,4 @@
-package app.wishledger
+package io.github.wishledger.wishledger
 
 import android.app.Activity
 import android.content.Intent

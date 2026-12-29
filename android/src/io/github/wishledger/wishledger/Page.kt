@@ -1,4 +1,4 @@
-package app.wishledger
+package io.github.wishledger.wishledger
 
 import android.annotation.SuppressLint
 import android.net.Uri

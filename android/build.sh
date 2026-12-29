@@ -43,9 +43,9 @@ rm -rf $b && mkdir -p $b/{java,classes,dex,apk/lib,apk/assets}
 "$tools/aapt2" compile --dir res -o $b/res.zip
 "$tools/aapt2" link -o $b/base.apk -I "$platform" --manifest AndroidManifest.xml --java $b/java --proguard $b/keep.pro \
   --min-sdk-version 33 --target-sdk-version 37 --version-name "$version" --version-code "$code" $b/res.zip
-"$JAVA_HOME/bin/javac" -nowarn --release 17 -d $b/classes $b/java/app/wishledger/R.java
+"$JAVA_HOME/bin/javac" -nowarn --release 17 -d $b/classes $b/java/io/github/wishledger/wishledger/R.java
 # Kotlin 的编译器自己找标准库；-Werror 让用错的接口过不去
-kotlinc -Werror -jvm-target 17 -cp "$platform:$b/classes" -d $b/classes src/app/wishledger/*.kt
+kotlinc -Werror -jvm-target 17 -cp "$platform:$b/classes" -d $b/classes src/io/github/wishledger/wishledger/*.kt
 "$JAVA_HOME/bin/jar" cf $b/classes.jar -C $b/classes .
 # R8：只留用到的标准库
 "$JAVA_HOME/bin/java" -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 33 --lib "$platform" \
