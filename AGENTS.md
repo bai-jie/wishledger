@@ -33,6 +33,7 @@
 
 - 加用户操作：`crates/core/src/command.rs` 和 `system.rs`。
 - 加能力：`capability.rs` 和 `builtin/`（应用写文件在 `builtin/save.rs`，能写的类型也在那里）。
+- 往网站提交：`builtin/net/send.rs`，同一件事不提交两次在 `sends.rs`，谁能同意在 `approver.rs` 的 `check_send`。
 - 有新文件时运行：`watching.rs`（应用往文件夹里放文件的能力，都要像 `fs.move` 那样先调用 `note_placed`，不然会循环）。
 - 导出应用、装应用文件：`app_file.rs`，看和删它保存的数据：`uninstall.rs`，网页在 `saved.js`。
 - 内容的记录开关、保留时间、删除：`contents.rs`。
