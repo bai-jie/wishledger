@@ -145,6 +145,7 @@ export async function one(root, { id }) {
           info.active && `版本 ${info.active.version}`, ready && when(info))),
       ready && h("div", { class: "buttons" }, controls(info, redraw)),
       info.paused_reason && h("div", { class: "risk" }, h("strong", {}, "系统暂停了它："), u(info.paused_reason)),
+      info.watch_problem && h("div", { class: "risk" }, h("strong", {}, "现在不会因新文件运行："), u(info.watch_problem)),
       info.failures > 0 && h("div", { class: "risk" },
         h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", failure(info.last_error ?? ""),
         h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
@@ -370,6 +371,9 @@ function pending(info, names, now, body, broken, redraw) {
       action("放弃这个版本", discard, { class: "link" })));
 }
 
+const checkbox = (label, control, hint) =>
+  h("div", {}, h("label", { class: "check" }, control, h("span", {}, label)), hint && h("p", { class: "hint" }, hint));
+
 function settingsForm(info, settings, redraw, required = false, oneStep) {
   if (settings.length === 0) return null;
   // 必填的在前
@@ -378,6 +382,10 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
   const changed = () => (inputs.some(([, i]) => i.dirty()) ? form.setAttribute("data-changed", "") : form.removeAttribute("data-changed"));
   const inputs = sorted.map((s) => {
     if (s.spec.type === "secret") return [s, secretInput(s, changed)];
+    if (s.spec.type === "switch") {
+      const box = h("input", { type: "checkbox", name: s.key, checked: s.value === "on", onchange: changed });
+      return [s, { node: box, value: () => (box.checked ? "on" : ""), dirty: () => box.checked !== (s.value === "on") }];
+    }
     // 重新选过的，即使是同一个名字也要交：那里可能换了位置。没动过就不交，免得外接盘不在时别的设置也存不了
     let touched = false;
     const props = {
@@ -403,12 +411,12 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
     return [s, { node: h("div", { class: "folder" }, input, pick), value: () => input.value.trimStart(), touched: () => touched, dirty: () => touched }];
   });
   const form = h("form", { onsubmit: (e) => e.preventDefault() },
-    inputs.map(([s, input]) => field(
+    inputs.map(([s, input]) => (s.spec.type === "switch" ? checkbox : field)(
       [u(s.spec.title), s.spec.required && h("span", { class: "required" }, "（必填）")], input.node,
       [s.spec.description && u(s.spec.description),
         s.spec.type === "secret" && [" 只会发给 ", u(s.spec.send_to), "；应用看不到密钥本身。"],
         info.active && s.value !== s.active_value
-          ? h("span", {}, " 正在用的是：", s.active_value ? u(s.active_value) : "没填") : null])),
+          ? h("span", {}, " 正在用的是：", s.spec.type === "switch" ? (s.active_value ? "开着" : "关着") : s.active_value ? u(s.active_value) : "没填") : null])),
     h("div", { class: "buttons" }, action(required ? "保存，下一步" : "保存设置", async () => {
       const values = {};
       for (const [s, input] of inputs) {

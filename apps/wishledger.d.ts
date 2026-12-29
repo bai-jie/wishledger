@@ -240,6 +240,24 @@ type TimerPayload = {
   missed: number;
 };
 
+/** 事件 fs.added 的内容 */
+type FsAddedPayload = {
+  /** 哪个文件夹：实际位置 */
+  folder: string;
+  /** 新出现的普通文件，一次最多 200 个，按名称排。看过后可能又被移走 */
+  files: {
+    name: string;
+    /** 实际位置，含文件名 */
+    path: string;
+    /** 字节数 */
+    size: number;
+    /** 最后修改时间（毫秒时间戳） */
+    modified_ms: number;
+  }[];
+  /** 还有几个没列出来，会在下一批里 */
+  remaining: number;
+};
+
 /** 交给 actor 的消息：事件，或其他应用的请求（返回值就是回复）。 */
 type Message = {
   kind: "event";

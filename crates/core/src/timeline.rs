@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::{
     approver::{Asked, Basis, BasisKind},
-    capability::{self, Effect},
+    capability::{self, Effect, FS_ADDED},
     core::Core,
     failure::Failure,
     ledger::{DbResult, ERASED, Record, RecordType, field, has_field},
@@ -526,6 +526,17 @@ impl Core {
                         n => format!("定时（之前错过 {n} 次，补这一次）"),
                     },
                     "manual" => "手动触发".into(),
+                    // 从账本里删掉内容后就没有数目了
+                    FS_ADDED if p.body["source"] == "manual/main" => {
+                        "手动触发（文件夹里现有的文件）".into()
+                    }
+                    FS_ADDED => match self.store.resolve(&p, "/payload") {
+                        Ok(Value::Object(p)) if p.contains_key("files") => format!(
+                            "文件夹里出现了 {} 个新文件",
+                            p["files"].as_array().map_or(0, Vec::len)
+                        ),
+                        _ => "文件夹里出现了新文件".into(),
+                    },
                     ui::ACTION => "你在它的界面里的操作".into(),
                     t => format!(
                         "事件 {t}（来自 {}）",

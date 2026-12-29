@@ -20,12 +20,14 @@ use crate::{
         rules_in,
     },
     builtin::fs::{chosen_place, resolve_scope},
-    capability,
+    capability::{self, FS_ADDED},
     command::{CommandError, CommandErrorCode, CommandResult},
     core::{Core, LoadedApp, find_app, save_app},
     ledger::DbResult,
     manifest::{Config, ItemNow, Manifest, PermissionItem, SECRET, Scope, ScopeItem},
-    review::{PermissionReview, Risk, Secrets, about, hash, more, risks, scope_text, trigger_text},
+    review::{
+        PermissionReview, Risk, Secrets, about, hash, more, risks, scope_text, trigger_texts,
+    },
 };
 
 /// 权限里的一条，和它选了什么。
@@ -285,7 +287,11 @@ impl Look<'_> {
                     added: active == Some(false),
                     in_use: active == Some(true),
                     if_ask: self.if_ask(&i.of),
-                    if_deny: if_deny(&i.of),
+                    if_deny: self
+                        .no_watching(&i.of)
+                        .into_iter()
+                        .chain(if_deny(&i.of))
+                        .collect(),
                     other_scope: other.and_then(|x| self.scope(x)),
                     seen: (choice != Choice::Allow)
                         .then(|| hash(&json!([i.of, everywhere, choice, opens]))),
@@ -324,6 +330,19 @@ impl Look<'_> {
         }
     }
 
+    /// 有新文件时运行，看的是不是这一条权限里的文件夹。
+    fn watches(&self, of: &PermissionItem) -> bool {
+        of.permission == "fs.list"
+            && (self.app.manifest.triggers.iter())
+                .any(|t| t.folder == of.item && t.watches(&self.app.config.settings).is_some())
+    }
+
+    /// 看文件夹没有请求可以批准，所以选“每次问我”也不行，见 watching.rs 的 `refused`。
+    fn no_watching(&self, of: &PermissionItem) -> Option<String> {
+        self.watches(of)
+            .then(|| "这个文件夹里有新文件时，它不会再自动运行。".into())
+    }
+
     fn if_ask(&self, of: &PermissionItem) -> Vec<String> {
         let m: &Manifest = &self.app.manifest;
         let seconds = self.core.limits().ask_user_time.as_secs();
@@ -332,13 +351,15 @@ impl Look<'_> {
             _ => format!("{seconds} 秒"),
         };
         let late = format!("那时会来问你，{wait}没有答复就算不允许，那一次可能做不成。");
-        let mut out = vec![];
-        let alone: Vec<_> = (m.triggers.iter())
-            .filter(|t| t.event != "manual")
-            .map(|t| {
-                let text = trigger_text(t);
-                text.split('（').next().unwrap_or_default().to_string()
+        let mut out: Vec<String> = self.no_watching(of).into_iter().collect();
+        let settings = &self.app.config.settings;
+        let alone: Vec<_> = (m.triggers.iter().zip(trigger_texts(m, Some(settings))))
+            .filter(|(t, _)| match t.event.as_str() {
+                "manual" => false,
+                FS_ADDED => t.watches(settings).is_some() && !self.watches(of),
+                _ => true,
             })
+            .map(|(_, text)| text.split('（').next().unwrap_or_default().to_string())
             .collect();
         if !alone.is_empty() {
             out.push(format!("它{} 会自己运行。{late}", alone.join("、")));

@@ -111,12 +111,8 @@ pub trait BuiltinActor: Send + Sync {
 
 pub fn all(
     core_options: &crate::core::SystemOptions,
-    data_dir_id: (u64, u64),
+    fs: fs::FsActor,
 ) -> Vec<Box<dyn BuiltinActor>> {
-    let fs = fs::FsActor {
-        home: core_options.home.clone(),
-        data_dir: data_dir_id,
-    };
     vec![
         Box::new(fs.clone()),
         Box::new(cmd::CmdActor {

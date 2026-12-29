@@ -209,6 +209,8 @@ fn app(workdir: &str) -> LoadedApp {
                 daily: None,
                 every: None,
                 if_missed: None,
+                folder: None,
+                only_if: None,
                 actor: "main".into(),
             }],
             ui: None,

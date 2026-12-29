@@ -15,11 +15,15 @@ function categoryOf(name: string): string | undefined {
   return Object.keys(CATEGORIES).find((c) => CATEGORIES[c].includes(ext));
 }
 
-export default async function main(_message: Message, context: Context) {
+export default async function main(message: Message, context: Context) {
   const folder = context.settings.folder;
   const { entries } = await fs.list({ dir: folder });
   const { unix_ms: now } = await time.now();
   const names = new Set(entries.map((e) => e.name));
+  // 因新文件运行的，列出来的都已经写完了
+  const event = message.kind === "event" && message.type === "fs.added";
+  const added = event ? (message.payload as FsAddedPayload).files : [];
+  const complete = new Set(added.map((f) => f.name));
 
   // 目标文件夹里已有的文件，避免同名冲突
   const taken = new Map<string, Set<string>>();
@@ -39,7 +43,7 @@ export default async function main(_message: Message, context: Context) {
     if (!category) continue;
     // Firefox 会先建好最终文件名，内容写在旁边的 .part 里
     if (PARTIAL.some((p) => names.has(e.name + p))) continue;
-    if (now - e.modified_ms < SETTLE_MS) continue;
+    if (!complete.has(e.name) && now - e.modified_ms < SETTLE_MS) continue;
     if (taken.get(category)?.has(e.name)) {
       conflicts.push(e.name);
       continue;

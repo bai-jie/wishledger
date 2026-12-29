@@ -13,7 +13,7 @@ use wishledger_core::{
     examples::ExampleResult,
     failure::Failure,
     llm::LlmUse,
-    manifest::{Example, ExampleRequest, Package},
+    manifest::{Example, ExampleRequest, ON, Package, SettingKind},
     progress::{StepKind, WishProgress},
     review::PermissionReview,
     secrets::SecretInfo,
@@ -682,6 +682,9 @@ fn app(a: &AppInfo) -> String {
     if a.from_file.is_some() {
         out += "，从应用文件装的";
     }
+    if let Some(p) = &a.watch_problem {
+        let _ = write!(out, "\n  现在不会因新文件运行：{}", esc(p));
+    }
     if let Some(r) = &a.paused_reason {
         let _ = write!(
             out,
@@ -1234,6 +1237,15 @@ pub fn response(r: &Response) -> String {
                 );
                 if !s.spec.description.is_empty() {
                     let _ = write!(out, "。{}", esc(&s.spec.description));
+                }
+                if s.spec.kind == SettingKind::Switch {
+                    let on = s.value.as_deref().is_some_and(|v| !v.is_empty());
+                    let _ = write!(
+                        out,
+                        "\n  开关，现在{}：{k}={ON} 打开，{k}= 关掉",
+                        if on { "开着" } else { "关着" },
+                        k = s.key
+                    );
                 }
                 if let Some(site) = &s.spec.send_to {
                     let _ = write!(

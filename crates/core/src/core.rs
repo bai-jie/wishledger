@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::{
     agent::Sessions,
     asking::Approvals,
-    builtin::{self, BuiltinActor, net::NetPolicy},
+    builtin::{self, BuiltinActor, fs::FsActor, net::NetPolicy},
     helper::Helper,
     ledger::{DbResult, NewRecord, RecordType, Store, append},
     locks::ActorLocks,
@@ -284,6 +284,8 @@ pub struct Core {
     pub(crate) queues: Mutex<HashMap<String, VecDeque<crate::runs::Delivery>>>,
     /// 正在画界面的应用：一个应用同时只画一次
     pub(crate) drawing: crate::ui::Drawing,
+    pub(crate) files: FsActor,
+    pub(crate) watching: crate::watching::Watching,
     /// 每个应用被停用、暂停过几次：开始时记下，之后变了就说明中途被停过
     stops: Mutex<HashMap<String, u64>>,
     /// 正在卸载的应用：不算启用，也不能对它做别的
@@ -375,7 +377,8 @@ pub fn package_hash(tx: &Transaction, app: &str, version: u32) -> DbResult<Optio
 impl Core {
     pub fn new(options: SystemOptions, data_dir_id: (u64, u64)) -> DbResult<Arc<Self>> {
         let store = Store::open(&options.data_dir.join("ledger.db"))?;
-        let builtins = builtin::all(&options, data_dir_id);
+        let files = FsActor::new(&options, data_dir_id);
+        let builtins = builtin::all(&options, files.clone());
         Ok(Arc::new_cyclic(|me| Self {
             store,
             builtins,
@@ -399,6 +402,8 @@ impl Core {
             closing: AtomicBool::new(false),
             queues: Mutex::default(),
             drawing: Default::default(),
+            files,
+            watching: Default::default(),
             stops: Mutex::default(),
             leaving: Mutex::default(),
             installing: Mutex::default(),

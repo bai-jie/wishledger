@@ -54,5 +54,38 @@
         ] } }
       }
     ]
+  },
+  {
+    "name": "出现新文件时，刚写完的也整理",
+    "now": "1970-01-01T00:16:40+00:00",
+    "settings": { "folder": "~/Downloads", "auto": "on" },
+    "message": {
+      "kind": "event", "type": "fs.added", "source": "fs/main",
+      "payload": {
+        "folder": "/home/x/Downloads",
+        "files": [{ "name": "new.png", "path": "/home/x/Downloads/new.png", "size": 1, "modified_ms": 985000 }],
+        "remaining": 0
+      }
+    },
+    "requests": [
+      {
+        "capability": "fs.list",
+        "args": { "dir": "~/Downloads" },
+        "reply": { "ok": { "skipped": 0, "hidden": 0, "entries": [
+          { "name": "new.png", "type": "file", "size": 1, "modified_ms": 985000 },
+          { "name": "writing.png", "type": "file", "size": 1, "modified_ms": 999000 }
+        ] } }
+      },
+      {
+        "capability": "fs.move",
+        "args": { "from": "~/Downloads/new.png", "to": "~/Downloads/图片/new.png" },
+        "reply": { "ok": { "to": "/home/x/Downloads/图片/new.png", "created_dirs": ["/home/x/Downloads/图片"] } }
+      },
+      {
+        "capability": "notify",
+        "args": { "title": "整理下载文件夹", "body": "移动了 1 个文件" },
+        "reply": { "ok": { "delivered": true } }
+      }
+    ]
   }
 ]

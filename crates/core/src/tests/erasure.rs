@@ -196,6 +196,7 @@ impl World {
         w.agent();
         w.reading();
         w.clicking();
+        w.watching();
         w.wishing(&f);
         w.fixing(&f);
         w.explaining(&f);
@@ -454,6 +455,28 @@ impl World {
         assert!(r.risks.iter().any(|x| x.contains("可能经过它")), "{r:?}");
         e.confirm_permissions("mm");
         assert!(e.left("可能经过它").is_empty());
+    }
+
+    /// 文件夹里出现了新文件：事件里有文件名。
+    fn watching(&self) {
+        let e = &self.e;
+        let folder = "~/Downloads/新";
+        fs::create_dir(e.dl("新")).unwrap();
+        let m = json!({
+            "permissions": {"fs.list": [folder]},
+            "triggers": [{"event": "fs.added", "folder": folder, "actor": "main"}],
+        });
+        e.enable(package("ww", 1, m, &actor("return '好';")));
+        for n in 0..40 {
+            e.file(&format!("新/{}{n}.txt", mark("run-added")), "x");
+        }
+        for _ in 0..2 {
+            e.clock.fetch_add(11_000, Ordering::SeqCst);
+            e.sys().watch_files().unwrap();
+            e.sys().wait_idle();
+        }
+        // 手动运行时，把现有的都交给它
+        e.trigger("ww");
     }
 
     /// 在应用界面里操作：做成、填错、出错、版本不对，和换了版本就没有处理的。
@@ -857,6 +880,7 @@ fn nothing_is_left_after_deleting_everything() {
         "run-act-fix-question",
         "run-act-fix-text",
         "cmd-skipped-click",
+        "run-added",
         "run-task",
         "run-task-big",
         "run-conversation",
@@ -987,7 +1011,7 @@ fn nothing_is_left_after_deleting_one_by_one() {
 
     // 逐个应用
     let w = World::new();
-    for app in ["ss", "bb", "aa", "rr", "uu", "agent"] {
+    for app in ["ss", "bb", "aa", "rr", "uu", "ww", "agent"] {
         w.e.delete(ContentScope::Many {
             app: Some(app.into()),
             before: None,
@@ -1005,8 +1029,8 @@ fn nothing_is_left_after_deleting_one_by_one() {
 #[test]
 fn nothing_is_left_after_deleting_history() {
     let w = World::new();
-    w.e.clock.fetch_add(1000, Ordering::SeqCst);
-    w.e.run(Command::DeleteHistory { before: T0 + 500 });
+    let now = w.e.clock.fetch_add(1000, Ordering::SeqCst);
+    w.e.run(Command::DeleteHistory { before: now + 500 });
     assert!(w.runs().is_empty());
     w.assert_only(&[]);
 }

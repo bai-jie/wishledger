@@ -23,7 +23,7 @@ use crate::{
         Cx,
         fs::{FsActor, private_place},
     },
-    capability::{self, FsRestoreReply, ManualEvent, to_value},
+    capability::{self, FS_ADDED, FsRestoreReply, ManualEvent, to_value},
     checker, codegen,
     command::*,
     core::{
@@ -36,7 +36,7 @@ use crate::{
     manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
     news::{Notice, Waiting},
-    review::trigger_text,
+    review::trigger_texts,
     runs::{RunKind, RunStart, end_record},
     sandbox::{self, Stop},
     secrets::HIDDEN,
@@ -157,6 +157,12 @@ impl System {
             self.core.purge()?;
         }
         Ok(())
+    }
+
+    /// 看各应用要看的文件夹里有没有新文件。常驻进程每两秒在单独的线程里调用一次：
+    /// 网络盘断开时会卡很久，不能耽误定时。
+    pub fn watch_files(&self) -> CommandResult<()> {
+        Ok(self.core.watch_files()?)
     }
 
     /// 最后一条记录的编号；变了说明有新的历史，界面用它决定要不要刷新。
@@ -1224,6 +1230,8 @@ impl Core {
         let (event_type, payload, source) = if timer {
             let p = json!({"scheduled_ms": now, "actual_ms": now, "missed": 0});
             ("timer", p, "time/main")
+        } else if let Some(p) = self.files_there(a) {
+            (FS_ADDED, to_value(&p), "fs/main")
         } else {
             ("manual", json!({"app": a.id()}), "manual/main")
         };
@@ -1374,7 +1382,8 @@ impl Core {
         seen: Option<&Seen>,
         then: impl FnOnce(&Transaction) -> DbResult<T>,
     ) -> CommandResult<Option<T>> {
-        Ok(self.update_app(app, |tx, a| {
+        let places = self.watched_places(loaded);
+        let done = self.update_app(app, |tx, a| {
             if let Some(seen) = seen
                 && (seen.stops != self.stops(app)
                     || a.pending.as_ref().map(|p| &p.config) != Some(&loaded.config)
@@ -1396,8 +1405,13 @@ impl Core {
             )?;
             tx.execute("DELETE FROM from_files WHERE app = ?1", [app])?;
             self.reset_timers(tx, app, &loaded.manifest.triggers, was_running)?;
+            self.reset_watches(tx, app, if was_running { &places } else { &[] })?;
             then(tx).map(Some)
-        })?)
+        })?;
+        if done.is_some() {
+            self.start_watching(loaded);
+        }
+        Ok(done)
     }
 
     /// 从没启用过的应用，放弃就是卸载：留下什么都会让以后装的同名应用沿用。
@@ -1631,9 +1645,11 @@ impl Core {
             a.enabled = true;
             a.paused = None;
             a.failures = 0;
-            // 停用期间的定时不算错过
+            // 停用期间的定时不算错过，出现的文件不算新的
+            self.reset_watches(tx, app, &[])?;
             self.reset_timers(tx, app, &loaded.manifest.triggers, false)
         })?;
+        self.start_watching(&loaded);
         Ok(())
     }
 
@@ -1645,20 +1661,26 @@ impl Core {
                 None => "应用没有启用".into(),
             }));
         }
-        if let Some(l) = self.load_enabled(app)
+        let loaded = self.load_enabled(app);
+        if let Some(l) = &loaded
             && l.manifest.triggers.is_empty()
         {
-            return Err(not_ready(match l.manifest.ui {
+            return Err(not_ready(match &l.manifest.ui {
                 Some(_) => "这个应用要打开它的界面来用，不能手动触发",
                 None => "这个应用只处理其他应用的请求，不能手动触发",
             }));
         }
-        let event = Event {
+        let mut event = Event {
             event_type: "manual".into(),
             payload: to_value(&ManualEvent { app: app.into() }),
             source: "manual/main".into(),
             target: Some(app.into()),
         };
+        // 只会处理新文件的：把现在有的都交给它
+        if let Some(p) = loaded.and_then(|l| self.files_there(&l)) {
+            event.event_type = FS_ADDED.into();
+            event.payload = to_value(&p);
+        }
         self.publish_and_wait(event, parent)
     }
 
@@ -1899,11 +1921,18 @@ impl Core {
             |c: Option<&Config>| Some(self.package(&a.app, c?.version).ok()??.0.manifest);
         let (name, description) =
             manifest(config).map_or((a.app.clone(), String::new()), |m| (m.name, m.description));
-        let (triggers, ui) = manifest(a.active.as_ref().or(config))
-            .map_or((vec![], false), |m| (m.triggers, m.ui.is_some()));
+        let used = a.active.as_ref().or(config);
+        let (when, triggers, ui) = manifest(used).map_or((vec![], vec![], false), |m| {
+            let when = used.map(|c| trigger_texts(&m, Some(&c.settings)));
+            (when.unwrap_or_default(), m.triggers, m.ui.is_some())
+        });
         let asks_models = manifest(config).is_some_and(|m| !m.llm_uses.is_empty());
         let next_run = match a.enabled && a.paused.is_none() {
             true => self.next_run(&a.app, &triggers)?,
+            false => None,
+        };
+        let watch_problem = match a.enabled && a.paused.is_none() {
+            true => self.watching.problem(&a.app),
             false => None,
         };
         let next_step = match &a.pending {
@@ -1943,8 +1972,9 @@ impl Core {
         Ok(AppInfo {
             name,
             description,
-            triggers: triggers.iter().map(trigger_text).collect(),
+            triggers: when,
             next_run,
+            watch_problem,
             ui,
             status: if a.active.is_none() {
                 AppStatus::NotEnabledYet

@@ -25,7 +25,8 @@ use crate::{
 /// TODO：有真用户之前，要改成升级旧数据，见 `README.md` 开头的 TODO。
 /// 12：规则的 `switch`（权限开关），计划里每一项的 `askers`。
 /// 13：应用保存的数据最后改的时间，`brought_data` 表（应用文件带来的数据）。
-pub const FORMAT_VERSION: u32 = 13;
+/// 14：清单里 trigger 的 `folder`、`only_if`，设置的类型 `switch`。
+pub const FORMAT_VERSION: u32 = 14;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -218,6 +219,18 @@ CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_workdirs(path TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS timers(
   app TEXT NOT NULL, timer TEXT NOT NULL, last INTEGER NOT NULL, PRIMARY KEY(app, timer));
+-- 因新文件运行的应用在看哪些文件夹（实际位置），和已经见过的文件，见 watching.rs
+CREATE TABLE IF NOT EXISTS watches(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, folder TEXT NOT NULL, dir INTEGER NOT NULL,
+  UNIQUE(app, folder));
+CREATE TABLE IF NOT EXISTS watched_files(
+  watch INTEGER NOT NULL, name TEXT NOT NULL, ino INTEGER NOT NULL, mtime INTEGER NOT NULL,
+  PRIMARY KEY(watch, name)) WITHOUT ROWID;
+-- 应用和撤销移动到哪里的哪个文件：看到它时知道不是外面来的。app 为空是撤销
+CREATE TABLE IF NOT EXISTS placed_files(
+  folder TEXT NOT NULL, ino INTEGER NOT NULL, mtime INTEGER NOT NULL, app TEXT NOT NULL,
+  request INTEGER NOT NULL, depth INTEGER NOT NULL, time INTEGER NOT NULL,
+  PRIMARY KEY(folder, ino)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS app_data(
   app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(app, key));
 -- 应用文件带来、还没启用的数据，time 是导出的时间，见 app_file.rs

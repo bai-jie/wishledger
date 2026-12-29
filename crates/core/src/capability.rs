@@ -448,6 +448,23 @@ types! {
         /// 之前错过、合并到这一次的次数
         missed: u32,
     }
+    FsAddedEvent {
+        /// 哪个文件夹：实际位置
+        folder: String,
+        /// 新出现的普通文件，一次最多 200 个，按名称排。看过后可能又被移走
+        files: Vec<AddedFile>,
+        /// 还有几个没列出来，会在下一批里
+        remaining: u32,
+    }
+    AddedFile {
+        name: String,
+        /// 实际位置，含文件名
+        path: String,
+        /// 字节数
+        size: u64,
+        /// 最后修改时间（毫秒时间戳）
+        modified_ms: i64,
+    }
 }
 
 /// 撤销一组文件改动的结果。
@@ -809,6 +826,9 @@ pub static OTHER_CAPABILITIES: &[OtherCapability] = &[
     },
 ];
 
+/// 文件夹里出现了新文件。
+pub const FS_ADDED: &str = "fs.added";
+
 pub struct EventSpec {
     pub name: &'static str,
     pub actor: &'static str,
@@ -847,11 +867,11 @@ pub static EVENTS: &[EventSpec] = &[
         milestone: "7",
     },
     EventSpec {
-        name: "fs.added",
+        name: FS_ADDED,
         actor: "fs/main",
-        payload: None,
-        content: "新文件的路径",
-        milestone: "以后（未实现）",
+        payload: Some(schema::<FsAddedEvent>),
+        content: "",
+        milestone: "7 之后",
     },
 ];
 
@@ -970,6 +990,14 @@ pub fn format_problems(name: &str, args: &Value, reply: Option<&Value>) -> Vec<S
     let mut out = find(&v.request, args, "请求的参数");
     out.extend(reply.into_iter().flat_map(|r| find(&v.reply, r, "回复")));
     out
+}
+
+/// 事件的内容不符合格式的地方；不认识的事件由发出它的应用决定格式。
+pub fn event_problem(event: &str, payload: &Value) -> Option<String> {
+    let schema = (EVENTS.iter().find(|e| e.name == event)?.payload?)();
+    let v = jsonschema::validator_for(&schema).expect("内置事件的格式");
+    let e = v.validate(payload).err()?;
+    Some(describe(&e, &format!("事件 {event} 的内容")))
 }
 
 pub fn check_request(name: &str, args: &Value) -> RequestResult<()> {
