@@ -67,7 +67,7 @@
 
 ## 代码在哪：界面
 
-- 网页界面：`web/`（`http.rs` 收发，`mod.rs` 登录和白名单，`assets/` 前端；首页 `home.js`，导航 `nav.js`，“我的” `me.js`，图标 `icons.js`）。
+- 网页界面：`web/`（`http.rs` 收发，`mod.rs` 登录和白名单，`assets/` 前端；首页 `home.js`，导航 `nav.js`，来回换页和返回手势 `moves.js`，手机上的拖动 `touch.js`，“我的” `me.js`，图标 `icons.js`）。
 - 应用界面：`ui/`（`mod.rs` 画界面和界面操作，`view.rs` 部件的格式和检查，`walk.rs` 界面的例子，`glance.rs` 首页的要点，`picture.rs` 查权限、取图片），前端在 `web/assets/`（`view.js` 外框和操作，`widgets.js` 部件，`pictures.js` 取图片和看大图，`view.css` 样子）；加部件要一起改 `view.rs`、`widgets.js`、展示页和提示词。部件的字段只说意思，不写外观。
 - 首页的常用：`home.rs`。
 - 外观和固定的应用：`looks/`（可选项在 `mod.rs`，算颜色在 `paint.rs`，现成的在 `presets.rs`，提示词在 `looks/prompt.rs`，改了要用真实模型试几句），网页只经 `look.js` 套用和保存（哪些页面套用是白名单），外观页在 `looks.js`；图标和颜色的名字在 `ui/look.rs`，改了要一起改 `icons.js` 和 `app.css`。
