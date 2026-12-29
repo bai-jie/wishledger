@@ -121,6 +121,8 @@ export async function show(root, { id, reload }) {
   let timer;
   let stopped = false;
   let composing = false;
+  /** 做过操作，还没看它定没定提醒 */
+  let acted = false;
   /** 正显示着的那一份；`info` 可能更新，但还没画出来 */
   let drawn;
   /** 正显示着的是哪一次画的，取图片时要说明 */
@@ -159,6 +161,13 @@ export async function show(root, { id, reload }) {
     if (!stopped) fill(heard, box);
   }
 
+  /** 用户刚做了什么、它因此定了提醒。操作后的那次刷新可能被更晚的取代，所以每次拿到新的都看。 */
+  function askOnce() {
+    if (!acted || !info.reminds) return;
+    acted = false;
+    firstReminder().catch((e) => e.code || console.error(e));
+  }
+
   function redraw(now) {
     const before = seen && drawn;
     seen = now;
@@ -195,6 +204,7 @@ export async function show(root, { id, reload }) {
       if (!turn.must() && picking()) return later();
       draw(turn.must() || was);
       turn.drawn();
+      askOnce();
     } catch (e) {
       if (stopped || turn.late() || e.code === "offline" || e.code === "logged-out") return;
       cannot(message(e), e.code === "cannot_draw");
@@ -264,7 +274,8 @@ export async function show(root, { id, reload }) {
       // 按钮禁用时焦点会丢
       if (stopped) return;
       back?.();
-      if (info.reminds) firstReminder().catch((e) => e.code || console.error(e));
+      acted = true;
+      askOnce();
     },
   };
 

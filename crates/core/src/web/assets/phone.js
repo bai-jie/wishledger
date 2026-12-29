@@ -149,7 +149,6 @@ export function down() {
 }
 
 const LATE = "手机为了省电会推迟提醒，可能晚几分钟到一小时以上。";
-const ASKED = "wishledger-reminder-asked";
 
 /** 定了提醒，通知却没打开。应用自己的界面里、应用页上都一直看得到。 */
 const unheard = () => h("div", { class: "risk", role: "status" }, h("strong", {}, "通知没打开，它的提醒不会弹出。"),
@@ -160,10 +159,10 @@ export const hearing = () => (onPhone() ? live((state) => !state.notifications &
 
 /** 用户刚让一个应用定了提醒：通知没打开就说明一次再请求。只问一次，不管答了什么。 */
 export async function firstReminder() {
-  if (!onPhone() || localStorage.getItem(ASKED)) return;
+  if (!onPhone()) return;
   const state = await shell("status");
-  if (state.notifications) return;
-  localStorage.setItem(ASKED, "yes");
+  if (state.notifications || state.explained) return;
+  await shell("explained");
   const yes = await confirm({
     title: "允许 wishledger 发通知吗？", ok: "允许通知",
     body: [h("p", {}, "提醒定好了，但不允许通知就看不到提醒。"), !state.exact && h("p", { class: "hint" }, LATE, "想准时，可以在“我的”里的“在手机上”打开“准点”。")],
