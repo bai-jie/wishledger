@@ -8,14 +8,12 @@ use serde_json::{Value, json};
 
 use crate::{
     capability::{TimerEvent, to_value},
+    clock::{GRACE_MS, ahead},
     core::Core,
     ledger::{DbResult, NewRecord, RecordType, append},
     manifest::{IfMissed, Trigger, parse_daily, parse_every},
     types::Event,
 };
-
-/// 比预定时间晚这么多以上算“错过”。
-const GRACE_MS: i64 = 60_000;
 
 /// 当地某天的某个时刻。夏令时跳过的时刻顺延一小时，重复的取第一次。
 fn at(day: chrono::NaiveDate, time: NaiveTime) -> Option<DateTime<Local>> {
@@ -90,20 +88,24 @@ impl Core {
         triggers: &[Trigger],
         keep: bool,
     ) -> DbResult<()> {
-        let old: Vec<(String, i64)> = tx
-            .prepare_cached("SELECT timer, last FROM timers WHERE app = ?1")?
-            .query_map([app], |r| Ok((r.get(0)?, r.get(1)?)))?
+        let old: Vec<(String, i64, Option<i64>)> = tx
+            .prepare_cached("SELECT timer, last, was FROM timers WHERE app = ?1")?
+            .query_map([app], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<DbResult<_>>()?;
         tx.execute("DELETE FROM timers WHERE app = ?1", [app])?;
+        let now = self.now();
+        // 系统时间可能是错的：改回来以后，不从错的时间算起
+        let ahead = ahead(tx)?;
+        let fresh = (now, (ahead > 0).then_some(now + ahead));
         for t in triggers.iter().filter(|t| t.event == "timer") {
             let key = timer_key(t);
-            let last = old
+            let (last, was) = old
                 .iter()
-                .find(|(k, _)| keep && *k == key)
-                .map_or(self.now(), |(_, l)| *l);
+                .find(|(k, ..)| keep && *k == key)
+                .map_or(fresh, |(_, last, was)| (*last, *was));
             tx.execute(
-                "INSERT OR REPLACE INTO timers(app, timer, last) VALUES(?1, ?2, ?3)",
-                params![app, key, last],
+                "INSERT OR REPLACE INTO timers(app, timer, last, was) VALUES(?1, ?2, ?3, ?4)",
+                params![app, key, last, was],
             )?;
         }
         Ok(())
@@ -134,6 +136,7 @@ impl Core {
     pub fn tick(&self) -> DbResult<()> {
         let now = self.now();
         for app in self.enabled_apps()? {
+            self.restart_timers(app.id(), now)?;
             for t in app.manifest.triggers.iter().filter(|t| t.event == "timer") {
                 let key = timer_key(t);
                 let last = self.last_timer(app.id(), t)?;
@@ -146,6 +149,43 @@ impl Core {
         Ok(())
     }
 
+    /// 系统时间往回改了：定时从现在重新计，否则到那时才会再运行；原来处理到哪里另外记下。
+    /// 又改回来了：接着原来的，已经运行过的不再运行。
+    fn restart_timers(&self, app: &str, now: i64) -> DbResult<()> {
+        self.store.tx(|tx| {
+            let say = |reason: &str| {
+                let body = json!({"app_id": app, "reason": reason, "timers_restarted": true});
+                append(tx, now, NewRecord::new(RecordType::Skip, body)).map(|_| ())
+            };
+            let n = tx
+                .prepare_cached(
+                    "UPDATE timers SET was = MAX(last, COALESCE(was, last)), last = ?2
+                     WHERE app = ?1 AND last > ?3",
+                )?
+                .execute(params![app, now, now + GRACE_MS])?;
+            if n > 0 {
+                say("系统时间往回改了，它的定时从现在重新计")?;
+            }
+            if ahead(tx)? > 0 {
+                // 没有跳，是慢慢走到这里的：改过以后的时间才对
+                tx.prepare_cached("UPDATE timers SET was = NULL WHERE app = ?1 AND was <= ?2")?
+                    .execute(params![app, now])?;
+                return Ok(());
+            }
+            let n = tx
+                .prepare_cached(
+                    "UPDATE timers SET last = MIN(was, ?2) WHERE app = ?1 AND MIN(was, ?2) > last",
+                )?
+                .execute(params![app, now])?;
+            tx.prepare_cached("UPDATE timers SET was = NULL WHERE app = ?1 AND was IS NOT NULL")?
+                .execute([app])?;
+            if n > 0 {
+                say("系统时间改回来了，它的定时接着原来的计，已经运行过的不再运行")?;
+            }
+            Ok(())
+        })
+    }
+
     fn fire(
         &self,
         app: &str,
@@ -155,6 +195,7 @@ impl Core {
         n: u32,
         now: i64,
     ) -> DbResult<()> {
+        // 晚得多才算“错过”
         let late = now - scheduled > GRACE_MS;
         let advance = |tx: &rusqlite::Transaction| {
             tx.execute(

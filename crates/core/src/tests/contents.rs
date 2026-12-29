@@ -146,7 +146,7 @@ fn input_is_recorded_only_when_the_user_turns_it_on() {
     assert!(e.left(KEY).is_empty() && recorded(&e));
 
     // 再短也按时清理；回答留着
-    e.clock.store(T0 + 31 * DAY, Ordering::SeqCst);
+    e.days_pass(31);
     e.sys().tick().unwrap();
     let o = op(&e.detail(d.entry.run_id.unwrap()));
     assert!(o.args["content"].is_null());
@@ -498,7 +498,7 @@ fn the_user_chooses_how_long_contents_are_kept() {
     assert!(s.contents > 0 && s.bytes > 9000 && s.file_bytes > s.bytes);
     // 永不：多久都在
     e.storage(None, None);
-    e.clock.store(T0 + 1000 * DAY, Ordering::SeqCst);
+    e.days_pass(100);
     e.sys().tick().unwrap();
     assert!(there());
     // 改短了马上清理，并且从文件里抹掉

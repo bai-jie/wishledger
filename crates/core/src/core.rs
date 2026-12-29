@@ -80,6 +80,8 @@ pub struct Limits {
     pub model_queue_time: Duration,
     /// 一次运行里等模型一共最多多久；不算在 `run_time` 里
     pub model_run_time: Duration,
+    /// 请求别的应用时，一次运行里等它们做完手头的事一共最多多久；不算在 `run_time` 里
+    pub lock_time: Duration,
     /// 许愿：用户说一次话，最多让模型写几次（第一次加改错）
     pub wish_calls: u32,
     /// 等模型写一次最多多久
@@ -130,6 +132,7 @@ impl Default for Limits {
             model_quiet_time: Duration::from_secs(90),
             model_queue_time: Duration::from_secs(30),
             model_run_time: Duration::from_secs(600),
+            lock_time: Duration::from_secs(600),
             wish_calls: 4,
             wish_call_time: Duration::from_secs(600),
             wish_cost_usd: 1.0,
@@ -259,6 +262,7 @@ pub struct Core {
     pub store: Store,
     pub builtins: Vec<Box<dyn BuiltinActor>>,
     pub locks: ActorLocks,
+    pub(crate) clock: Mutex<crate::clock::Watch>,
     pub(crate) approvals: Approvals,
     pub(crate) answering: AtomicBool,
     pub(crate) listeners: crate::news::Listeners,
@@ -396,6 +400,7 @@ impl Core {
             model_lists: Mutex::default(),
             options,
             locks: ActorLocks::default(),
+            clock: Mutex::default(),
             next_chain: AtomicU64::new(1),
             busy: Mutex::new(0),
             idle: Condvar::new(),
@@ -601,7 +606,8 @@ impl Core {
     /// 最近 24 小时往账本里写得太多的原因。
     pub fn wrote_too_much(&self, app: &str) -> DbResult<Option<String>> {
         let limit = self.limits().app_bytes;
-        let n = self.store.app_bytes(app, self.now() - 86_400_000)?;
+        let since = self.steady_now()? - 86_400_000;
+        let n = self.store.app_bytes(app, since)?;
         Ok((n > limit).then(|| format!("24 小时内写进账本的内容超过 {} MB", limit >> 20)))
     }
 
@@ -649,7 +655,7 @@ impl Core {
 
     /// 正在退出时，说明没有做完的原因。
     pub(crate) fn closing_reason(&self) -> Option<String> {
-        self.is_closing().then(|| "系统正在退出".into())
+        self.is_closing().then(|| crate::failure::CLOSING.into())
     }
 
     /// 开始处理一个用户命令，持有期间计入 `wait_idle`。正在退出时返回 None。

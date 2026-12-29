@@ -39,6 +39,8 @@ mod files;
 mod fix;
 /// 外部审查发现的问题的回归测试。
 mod hardening;
+/// 历史很长、系统时间不对、退出和中断时的账本。
+mod history;
 /// 模型服务、模型配置和 `llm.ask`。
 mod models;
 /// 只有界面的应用一步启用。
@@ -137,6 +139,13 @@ impl Env {
         self.sys().wait_idle();
         self.system = None;
         self.system = Some(System::open(self.options.clone()).unwrap());
+    }
+    /// 过了几天，常驻进程一直开着。
+    fn days_pass(&self, days: usize) {
+        for _ in 0..days {
+            self.clock.fetch_add(86_400_000, Ordering::SeqCst);
+            self.sys().core().check_clock().unwrap();
+        }
     }
     fn dl(&self, name: &str) -> PathBuf {
         self.root.path().join("home/Downloads").join(name)
@@ -1465,6 +1474,11 @@ fn crash_child() {
         s.wait_idle();
         unreachable!("应当已经崩溃");
     }
+    if point == "installing" {
+        *s.core().fault.lock().unwrap() = Some("installing");
+        let package = Box::new(package("x", 1, json!({}), &actor("return '旧的'")));
+        let _ = s.execute(Command::Install { package });
+    }
     let app = s.core().apps().unwrap()[0].app.clone();
     if point == "while_asking" {
         std::thread::scope(|t| {
@@ -1689,7 +1703,12 @@ fn ledger_is_append_only_and_contents_can_be_purged() {
     );
     // 清理后不能撤销，并且说明原因
     let day = 86_400_000;
-    assert!(store.purge(T0 + 31 * day, 30 * day, i64::MAX).unwrap() > 0);
+    assert!(
+        store
+            .purge(T0 + 31 * day, T0 + 31 * day, 30 * day, i64::MAX)
+            .unwrap()
+            > 0
+    );
     assert_eq!(e.records(RecordType::ContentPurged).len(), 1);
     let u = e.undo(d.entry.run_id.unwrap());
     assert!(u.skipped[0].reason.contains("已清理"), "{u:?}");

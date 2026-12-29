@@ -22,7 +22,7 @@ use crate::{
     command::{CommandError, CommandErrorCode, CommandResult, Plan},
     contents::{ContentScope, ContentsReport, erase_in, forget_input_switch},
     core::{Core, find_app, json_column},
-    ledger::{DbResult, field},
+    ledger::{DbResult, LISTED, app_id},
     manifest::{Package, Scope},
     review::trigger_text,
     unanswered::forget_app,
@@ -292,10 +292,10 @@ impl Core {
         self.store.tx(|tx| {
             tx.query_row(
                 &format!(
-                    "SELECT COUNT(*) FROM records WHERE type = 'run_start' AND {} = ?1
+                    "SELECT COUNT(*) FROM records WHERE type = 'run_start' AND {LISTED} AND {} = ?1
                      AND NOT EXISTS(SELECT 1 FROM records e
                        WHERE e.run_id = records.id AND e.type = 'run_end')",
-                    field("records", "$.app_id")
+                    app_id("records")
                 ),
                 [app],
                 |r| r.get::<_, i64>(0),

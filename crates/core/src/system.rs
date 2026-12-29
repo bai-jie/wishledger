@@ -1,7 +1,7 @@
 //! 打开系统，执行用户命令。
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
@@ -32,6 +32,7 @@ use crate::{
     examples::{ExampleResult, Tried, run_examples},
     failure::ASKER,
     ledger::{DbResult, NewRecord, RecordType, append, field},
+    locks::Guard,
     manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
     model_call::Question,
     news::{Notice, Waiting},
@@ -129,6 +130,7 @@ impl System {
         let (lock, id) = lock_data_dir(&mut options)?;
         let fail = |e: rusqlite::Error| OpenError::Other(format!("打不开账本：{e}"));
         let core = Core::new(options, id).map_err(fail)?;
+        core.check_clock().map_err(fail)?;
         core.recover().map_err(fail)?;
         core.settle_calls().map_err(fail)?;
         Ok(Self {
@@ -149,6 +151,7 @@ impl System {
 
     /// 常驻进程每秒调用一次：发出到期的定时事件，每小时清理一次过期内容。
     pub fn tick(&self) -> CommandResult<()> {
+        self.core.check_clock()?;
         self.core.tick()?;
         self.core.end_orphan_agents()?;
         let hour = (self.core.now() / 3_600_000) as u64;
@@ -819,8 +822,8 @@ impl Core {
         }
         // 每种能力同一时间只由一个应用实现
         self.check_providers(&id, m.provides.keys())?;
-        match self.package(&id, m.version)? {
-            Some((old, _)) if old == p => {}
+        let new = match self.package(&id, m.version)? {
+            Some((old, _)) if old == p => false,
             Some(_) => {
                 return Err(invalid(format!(
                     "版本 {} 已安装过且内容不同，修改后要把 version 加 1",
@@ -838,21 +841,25 @@ impl Core {
                 if let Some(l) = latest.filter(|l| *l > m.version) {
                     return Err(invalid(format!("已有更新的版本 {l}；要用旧版本请回退")));
                 }
-                self.store.tx(|tx| {
-                    tx.execute(
-                        "INSERT INTO versions(app, version, time, package, code) VALUES(?1, ?2, ?3, ?4, ?5)",
-                        params![id, m.version, self.now(), to_value(&p).to_string(), code],
-                    )
-                })?;
+                true
             }
-        }
+        };
         let old = self.app(&id)?;
         let old = old.and_then(|a| a.pending.map(|p| p.config).or(a.active));
         let config = Config {
             version: m.version,
             settings: self.carried(m, old.as_ref())?,
         };
+        let now = self.now();
+        // 在一个事务里：只留下版本、没有应用的话，界面上看不到它，也换不了内容
         self.store.tx(|tx| {
+            if new {
+                tx.execute(
+                    "INSERT INTO versions(app, version, time, package, code) VALUES(?1, ?2, ?3, ?4, ?5)",
+                    params![id, m.version, now, to_value(&p).to_string(), code],
+                )?;
+                self.fault_point("installing");
+            }
             tx.execute("INSERT OR IGNORE INTO apps(app) VALUES(?1)", [&id])?;
             update_app(tx, &id, |a| {
                 a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
@@ -1213,10 +1220,10 @@ impl Core {
             return Err(not_ready("应用已停用，请先启用"));
         }
         self.check_providers(&plan.app, loaded.manifest.provides.keys())?;
-        let chain = self.new_chain();
-        let Ok(_guard) = self.locks.acquire(&loaded.actor_id(), chain) else {
-            return Err(not_ready("应用正忙"));
-        };
+        // 里面可能有别的应用代做的部分：它们也不能同时在运行
+        let mut actors: BTreeSet<_> = plan.items.iter().map(|i| i.actor_id.clone()).collect();
+        actors.insert(loaded.actor_id());
+        let _guards = self.hold(&actors)?;
         let claimed = self.store.tx(|tx| {
             tx.execute(
                 "UPDATE plans SET status = 'executing' WHERE id = ?1 AND status = 'ready'",
@@ -1631,7 +1638,32 @@ impl Core {
                 _ => {}
             }
         }
+        if self.is_closing() {
+            return Err(not_ready("系统正在退出，还没有运行；下次启动后会补上"));
+        }
         Err(err(CommandErrorCode::Internal, "运行没有正常结束"))
+    }
+
+    /// 等这些 actor 都空下来，不让它们同时在运行。
+    fn hold(&self, actors: &BTreeSet<String>) -> CommandResult<Vec<Guard<'_>>> {
+        let stop = || self.closing_reason();
+        self.locks
+            .acquire_all(actors, self.new_chain(), &stop)
+            .map_err(not_ready)
+    }
+
+    /// 一次运行，连同它请求引起的运行，是哪些应用的 actor 做的。执行计划时，
+    /// 别的应用代做的部分没有自己的运行，只看得到它们的请求。
+    fn actors_of(&self, run: i64) -> DbResult<BTreeSet<String>> {
+        let mut out = BTreeSet::new();
+        for id in self.run_tree(run)? {
+            let of = "id = ?1 OR (run_id = ?1 AND type = 'request')";
+            for r in self.store.records(of, [id])? {
+                let actor = r.body["actor_id"].as_str();
+                out.extend(actor.filter(|a| self.builtin(a).is_none()).map(Into::into));
+            }
+        }
+        Ok(out)
     }
 
     fn undo(&self, run: i64, only: Option<i64>, parent: i64) -> CommandResult<ExecutionResult> {
@@ -1660,12 +1692,16 @@ impl Core {
             .as_str()
             .unwrap_or_default()
             .to_string();
-        let actor = start.body["actor_id"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-        let Ok(_guard) = self.locks.acquire(&actor, self.new_chain()) else {
-            return Err(not_ready("应用正忙"));
+        // 它请求的别的应用也改了东西，撤销时它们也不能同时在运行。
+        // 等的时候它可能还在做，又请求了别的应用
+        let mut actors = self.actors_of(start.id)?;
+        let _guards = loop {
+            let guards = self.hold(&actors)?;
+            let now = self.actors_of(start.id)?;
+            if now == actors {
+                break guards;
+            }
+            actors = now;
         };
         // 拿到锁之后再看，避免同时撤销两次
         let all = self.operations(start.id)?;

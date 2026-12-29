@@ -9,6 +9,7 @@ pub mod broker;
 pub mod builtin;
 pub mod capability;
 pub mod checker;
+pub(crate) mod clock;
 pub mod codegen;
 pub mod command;
 pub mod contents;

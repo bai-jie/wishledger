@@ -100,7 +100,7 @@ pub fn json_text(json: &str) -> String {
     out
 }
 
-fn time(ms: i64) -> String {
+pub fn time(ms: i64) -> String {
     local(ms).format("%m-%d %H:%M").to_string()
 }
 

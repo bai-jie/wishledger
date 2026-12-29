@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,7 +12,7 @@ use crate::{
     capability::{self, Effect},
     core::Core,
     failure::Failure,
-    ledger::{DbResult, ERASED, Record, RecordType, field, has_field},
+    ledger::{DbResult, ERASED, LISTED, Record, RecordType, app_id, field, has_field},
     runs::{RunKind, RunStatus},
     sandbox::StoppedBy,
     text::clip,
@@ -221,20 +221,42 @@ fn text(v: &Value) -> Option<String> {
     v.as_str().map(str::to_string)
 }
 
+/// SQL 条件：时间线上从 `?1` 往前的 100 条。三种记录分别用索引从新的找起，再合起来；
+/// 写成 `type IN (…)` 会先把更早的全部取出来排序。
+fn newest() -> String {
+    let of = |kind: &str, more: &str| {
+        format!(
+            "SELECT * FROM (SELECT id FROM records WHERE type = '{kind}' AND id < ?1 {more}
+               ORDER BY id DESC LIMIT 100)"
+        )
+    };
+    let run = format!(
+        "AND COALESCE({}, '') <> 'request'",
+        field("records", "$.kind")
+    );
+    format!(
+        "id IN ({} UNION ALL {} UNION ALL {}) ORDER BY id DESC LIMIT 100",
+        of("run_start", &run),
+        of("skip", ""),
+        of("pause", ""),
+    )
+}
+
 /// 展开时，一次运行里分开存的回复最多取回多少字节，单个多大以内才取。
 const DETAIL_BYTES: u64 = 2 << 20;
 const DETAIL_PART: u64 = 96 << 10;
 
 impl Core {
     /// 一次运行，以及它的请求引起的其他应用的运行。
-    fn run_tree(&self, run: i64) -> DbResult<Vec<i64>> {
+    pub(crate) fn run_tree(&self, run: i64) -> DbResult<Vec<i64>> {
         self.store.tx(|tx| {
+            // CROSS JOIN 让 SQLite 按这个顺序找；它自己选的话会从全部运行找起
             tx.prepare_cached(
                 "WITH RECURSIVE tree(id) AS (
                    SELECT ?1 UNION
                    SELECT s.id FROM tree
-                     JOIN records q ON q.run_id = tree.id AND q.type = 'request'
-                     JOIN records s ON s.parent_id = q.id AND s.type = 'run_start')
+                     CROSS JOIN records q ON q.run_id = tree.id AND q.type = 'request'
+                     CROSS JOIN records s ON s.parent_id = q.id AND s.type = 'run_start')
                  SELECT id FROM tree ORDER BY id",
             )?
             .query_map([run], |r| r.get(0))?
@@ -243,13 +265,13 @@ impl Core {
     }
 
     pub fn operations(&self, run: i64) -> DbResult<Vec<Operation>> {
-        self.operations_with(run, 0)
+        self.operations_with(&self.run_tree(run)?, 0)
     }
 
-    /// `room`：分开存的回复最多取回多少字节。
-    fn operations_with(&self, run: i64, mut room: u64) -> DbResult<Vec<Operation>> {
+    /// `runs`：见 `run_tree`。`room`：分开存的回复最多取回多少字节。
+    fn operations_with(&self, runs: &[i64], mut room: u64) -> DbResult<Vec<Operation>> {
         let mut ops: BTreeMap<i64, Operation> = BTreeMap::new();
-        for id in self.run_tree(run)? {
+        for id in runs {
             for r in self
                 .store
                 .records("run_id = ?1 AND request_id IS NOT NULL ORDER BY id", [id])?
@@ -257,29 +279,23 @@ impl Core {
                 self.collect(&mut ops, r, &mut room);
             }
         }
-        let undone: Vec<(i64, i64)> = self.store.tx(|tx| {
-            tx.prepare_cached(&format!(
-                "SELECT {}, q.id FROM records s
-                 JOIN records q ON q.run_id = s.id AND q.type = 'request'
-                 WHERE s.type = 'run_start' AND {} = ?1
+        // 撤销的请求的 `parent_id` 就是它撤销的那个
+        self.store.tx(|tx| {
+            let mut stmt = tx.prepare_cached(&format!(
+                "SELECT q.id FROM records q
+                 WHERE q.parent_id = ?1 AND q.type = 'request' AND {} = ?1
                  AND EXISTS(SELECT 1 FROM records r WHERE r.request_id = q.id AND (
                    (r.type = 'reply' AND {}) OR
                    (r.type = 'reconcile' AND {} = 'succeeded')))",
                 field("q", "$.undo_of"),
-                field("s", "$.undo_of_run"),
                 has_field("r", "$.reply.ok"),
                 field("r", "$.status"),
-            ))?
-            .query_map([run], |r| {
-                Ok((r.get::<_, Option<i64>>(0)?.unwrap_or_default(), r.get(1)?))
-            })?
-            .collect()
-        })?;
-        for (of, by) in undone {
-            if let Some(o) = ops.get_mut(&of) {
-                o.undone_by = Some(by);
+            ))?;
+            for o in ops.values_mut().filter(|o| o.changes()) {
+                o.undone_by = stmt.query_row([o.request_id], |r| r.get(0)).optional()?;
             }
-        }
+            Ok(())
+        })?;
         let mut ops: Vec<_> = ops.into_values().collect();
         let removed = self.removed()?;
         for o in &mut ops {
@@ -296,7 +312,8 @@ impl Core {
     }
 
     fn entry(&self, start: &Record, room: u64) -> DbResult<(TimelineEntry, Vec<Operation>)> {
-        let ops = self.operations_with(start.id, room)?;
+        let runs = self.run_tree(start.id)?;
+        let ops = self.operations_with(&runs, room)?;
         let end = self
             .store
             .records("run_id = ?1 AND type = 'run_end' LIMIT 1", [start.id])?
@@ -319,7 +336,7 @@ impl Core {
                 flags.push(f);
             }
         }
-        if self.first_seen(start.id)? {
+        if self.first_seen(&runs)? {
             flags.push(Flag::FirstSeen);
         }
         if start.damaged.is_some() {
@@ -409,8 +426,8 @@ impl Core {
         Ok((entry, ops))
     }
 
-    fn first_seen(&self, run: i64) -> DbResult<bool> {
-        for id in self.run_tree(run)? {
+    fn first_seen(&self, runs: &[i64]) -> DbResult<bool> {
+        for id in runs {
             let n: i64 = self.store.tx(|tx| {
                 tx.prepare_cached("SELECT COUNT(*) FROM seen_behaviors WHERE run_id = ?1")?
                     .query_row([id], |r| r.get(0))
@@ -435,17 +452,16 @@ impl Core {
         // 无变化的会合并，所以多读一些；总量有上限
         for _ in 0..20 {
             // 应别的应用请求的运行平时算在对方那一行里；只看一个应用时单独列出
-            let batch = self.store.records(
-                &format!(
-                    "type IN ('run_start', 'skip', 'pause') AND id < ?1
-                     AND (?2 IS NULL OR {} = ?2)
-                     AND (?2 IS NOT NULL OR COALESCE({}, '') <> 'request')
-                     ORDER BY id DESC LIMIT 100",
-                    field("records", "$.app_id"),
-                    field("records", "$.kind"),
-                ),
-                params![cursor, app],
-            )?;
+            let batch = match app {
+                Some(a) => self.store.records(
+                    &format!(
+                        "{LISTED} AND {} = ?2 AND id < ?1 ORDER BY id DESC LIMIT 100",
+                        app_id("records"),
+                    ),
+                    params![cursor, a],
+                )?,
+                None => self.store.records(&newest(), [cursor])?,
+            };
             let done = batch.len() < 100;
             for r in batch {
                 cursor = r.id;
@@ -610,6 +626,8 @@ fn notice(r: &Record) -> TimelineEntry {
         requested_by: None,
         summary: if paused {
             format!("系统暂停了这个应用：{reason}")
+        } else if r.body["timers_restarted"] == true {
+            reason
         } else {
             match r.body["detail"].as_str() {
                 Some(d) => format!("没有运行：{reason}：{d}"),

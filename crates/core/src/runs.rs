@@ -4,10 +4,10 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicU32, AtomicU64},
+        atomic::{AtomicU32, AtomicU64, Ordering::Relaxed},
         mpsc::{Receiver, Sender, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rusqlite::Transaction;
@@ -23,8 +23,9 @@ use crate::{
     capability::{self, Effect, to_value},
     core::{Core, LoadedApp, find_app, update_app},
     ledger::{DbResult, NewRecord, Record, RecordType, WAITING_EVENT, append, field},
+    locks::{Guard, Refused},
     news::SYSTEM,
-    sandbox::{self, Budget, Export, SandboxLimits, Stopped, StoppedBy},
+    sandbox::{self, Budget, Export, Host, SandboxLimits, Stopped, StoppedBy},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
     ui,
 };
@@ -136,6 +137,11 @@ fn count_failures(tx: &Transaction, app: &str, run: i64, error: Option<&str>) ->
     })
 }
 
+/// 是不是用户在界面里的操作。
+fn is_action(m: &Message) -> bool {
+    matches!(m, Message::Event { event_type, .. } if event_type == ui::ACTION)
+}
+
 impl Core {
     pub fn start_body(app: &LoadedApp, kind: RunKind) -> Value {
         json!({
@@ -178,6 +184,7 @@ impl Core {
             budget: budget.clone(),
             requests: AtomicU32::new(0),
             model_ms: AtomicU64::new(0),
+            lock_ms: AtomicU64::new(0),
             file_bytes: AtomicU64::new(0),
             events: AtomicU32::new(0),
             stops: r.stops,
@@ -247,6 +254,48 @@ impl Core {
         self.append(end_record(id, result, logs)).map(|_| ())
     }
 
+    /// 等 `app` 做完手头的。等的时间不算请求方的（它可能在等你答复），另有上限；
+    /// 请求方停用了、系统要退出时不再等。
+    fn wait_for(&self, from: &Run, app: &LoadedApp) -> RequestResult<Guard<'_>> {
+        let limit = self.limits().lock_time;
+        let left = limit.saturating_sub(Duration::from_millis(from.lock_ms.load(Relaxed)));
+        let start = Instant::now();
+        let name = &app.manifest.name;
+        let stop = || {
+            (from.cancelled().map(|s| s.reason))
+                .or_else(|| self.closing_reason())
+                .or_else(|| {
+                    let ended = from.session.as_ref().is_some_and(|s| s.ended());
+                    ended.then(|| "agent 会话已结束".into())
+                })
+        };
+        let late = || {
+            let m = format!(
+                "等应用“{name}”做完手头的事，一共等了 {} 秒",
+                limit.as_secs()
+            );
+            (start.elapsed() >= left).then_some(m)
+        };
+        let actor = app.actor_id();
+        let r = (self.locks).acquire_unless(&actor, from.chain, &|| stop().or_else(late));
+        let waited = start.elapsed();
+        from.budget.add_wait(waited);
+        from.lock_ms.fetch_add(waited.as_millis() as u64, Relaxed);
+        r.map_err(|e| match e {
+            Refused::Deadlock => RequestError::new(
+                ErrorCode::Deadlock,
+                format!("{actor} 正在等待这次请求的一方，继续等会永远等下去（死锁）"),
+            ),
+            Refused::Stopped(why) => {
+                let code = match stop() {
+                    Some(_) => ErrorCode::Denied,
+                    None => ErrorCode::Timeout,
+                };
+                RequestError::new(code, why)
+            }
+        })
+    }
+
     /// 处理别的应用发来的请求：在请求方的线程里等结果。
     pub(crate) fn run_for_request(
         &self,
@@ -280,13 +329,7 @@ impl Core {
                 stops: from.stops,
             });
         }
-        let actor = app.actor_id();
-        let _guard = self.locks.acquire(&actor, from.chain).map_err(|_| {
-            RequestError::new(
-                ErrorCode::Deadlock,
-                format!("{actor} 正在等待这次请求的一方，继续等会永远等下去（死锁）"),
-            )
-        })?;
+        let _guard = self.wait_for(from, &app)?;
         // 等的时候可能升级、改了设置或停用了：用此刻的版本，不能照旧的权限做
         let stops = self.stops(app.id());
         let Some(now) = self.load_enabled(app.id()) else {
@@ -403,6 +446,12 @@ impl Core {
         self.spawn(move |core| {
             loop {
                 let mut queues = core.queues.lock().unwrap();
+                if let Some(q) = queues.get_mut(&app)
+                    && core.is_closing()
+                {
+                    // 留给下次启动补上，见 `recover`；界面操作不补做，所以做完
+                    q.retain(|d| d.event.event_type == ui::ACTION);
+                }
                 let Some(d) = queues.get_mut(&app).and_then(|q| q.pop_front()) else {
                     queues.remove(&app);
                     return;
@@ -458,18 +507,18 @@ impl Core {
         let Ok(_guard) = self.locks.acquire(&actor, chain) else {
             return skip("死锁".into());
         };
+        // 等到时已经在退出了：同 `deliver`，留给下次启动
+        if self.is_closing() && !is_action(&message) {
+            return Ok(());
+        }
         // 等待期间可能升级、停用了：用此刻的版本
         let stops = self.stops(app);
         let Some(a) = self.load_enabled(app) else {
             return off();
         };
         // 界面操作由用户一下一下点出来，次数和总量在点的时候就检查过，不因此暂停应用
-        if let Message::Event {
-            event_type,
-            payload,
-            ..
-        } = &message
-            && event_type == ui::ACTION
+        if let Message::Event { payload, .. } = &message
+            && is_action(&message)
         {
             if payload["version"] != json!(a.config.version) {
                 return skip("应用已更新，和你看到的界面不是同一个版本".into());
@@ -519,7 +568,7 @@ impl Core {
 
     /// `rate_window` 内这个应用这样运行过几次。
     pub(crate) fn recent_runs(&self, app: &str, kind: RunKind) -> DbResult<i64> {
-        let since = self.now() - self.limits().rate_window.as_millis() as i64;
+        let since = self.steady_now()? - self.limits().rate_window.as_millis() as i64;
         let kind = to_value(&kind);
         self.store.tx(|tx| {
             tx.prepare_cached(&format!(

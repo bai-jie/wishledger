@@ -1286,20 +1286,20 @@ fn purging_keeps_what_fits_and_what_is_in_use() {
     ended(2, '3', 50_000);
     ended(3, '4', 6000);
     // 放不下的那份清理掉，比它旧的还放得下；没结束的运行用到的不动
-    assert_eq!(store.purge(T0 + 10, i64::MAX, 20_000).unwrap(), 1);
+    assert_eq!(store.purge(T0 + 10, T0 + 10, i64::MAX, 20_000).unwrap(), 1);
     store.checkpoint().unwrap();
     assert_eq!(left(), "124");
     let log = &e.records(RecordType::ContentPurged)[0].body;
     assert_eq!((log["count"].as_i64(), log.get("hashes")), (Some(1), None));
     assert!(log["bytes"].as_i64().unwrap() >= 50_000);
-    assert_eq!(store.purge(T0 + 10, 0, i64::MAX).unwrap(), 2);
+    assert_eq!(store.purge(T0 + 10, T0 + 10, 0, i64::MAX).unwrap(), 2);
     store.checkpoint().unwrap();
     assert_eq!(left(), "1");
     add(
         5,
         NewRecord::new(RecordType::RunEnd, json!({"status": "succeeded"})).run(run),
     );
-    assert_eq!(store.purge(T0 + 10, 0, i64::MAX).unwrap(), 1);
+    assert_eq!(store.purge(T0 + 10, T0 + 10, 0, i64::MAX).unwrap(), 1);
 }
 
 #[test]
@@ -1722,7 +1722,7 @@ fn every_record_keeps_what_it_must_at_any_size() {
             assert!(!big || !r.refs.is_empty(), "{i} {how}：没有分开存");
         }
     }
-    assert!(store.purge(T0 + 10, 0, i64::MAX).unwrap() > 50);
+    assert!(store.purge(T0 + 10, T0 + 10, 0, i64::MAX).unwrap() > 50);
     check("清理后");
     let preview = e.run(Command::CheckDeleteContents { what: all() });
     let r = e.delete(all());

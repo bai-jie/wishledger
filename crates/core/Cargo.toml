@@ -48,5 +48,6 @@ cranelift-codegen = { version = "=0.139.1", default-features = false, features =
 wasmtime = { version = "=52.0.1", default-features = false, features = ["cranelift", "std"] }
 
 [dev-dependencies]
+rusqlite = { version = "0.44.0", features = ["trace"] }
 rustix = { version = "1.1.7", features = ["net"] }
 tempfile = "3.27.0"

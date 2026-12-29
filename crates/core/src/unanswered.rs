@@ -268,7 +268,7 @@ impl Core {
     }
 
     pub(crate) fn purge_unanswered(&self) -> DbResult<()> {
-        let now = self.now();
+        let now = self.steady_now()?;
         self.store.tx(|tx| {
             tx.execute(
                 "DELETE FROM unanswered WHERE until < ?1 AND why IS NOT NULL",
