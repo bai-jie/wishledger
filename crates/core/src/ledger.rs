@@ -23,9 +23,9 @@ use crate::{
 /// 记录格式的版本，也是整个数据库的（`user_version`）。改了任何一种存下来的格式就加 1；
 /// 目前没有需要保留的旧数据，所以只认这一版，其他的拒绝打开，不写转换。
 /// TODO：有真用户之前，要改成升级旧数据，见 `README.md` 开头的 TODO。
-/// 11：`removed` 表（卸载、清除数据到账本的哪里），许愿的 `uninstalled`。
-/// 12：`secrets.json` 写明怎么存，值可以是加密的。
-pub const FORMAT_VERSION: u32 = 12;
+/// 12：规则的 `switch`（权限开关），计划里每一项的 `askers`。
+/// 13：`secrets.json` 写明怎么存，值可以是加密的。
+pub const FORMAT_VERSION: u32 = 13;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。

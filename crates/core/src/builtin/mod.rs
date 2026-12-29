@@ -57,8 +57,9 @@ pub struct Cx<'a> {
     pub depth: u32,
     /// 预演时有值
     pub overlay: Option<&'a Overlay>,
-    /// 执行中遇到新的资源（如重定向到别的域名）时再次送审
-    pub approve: &'a dyn Fn(Vec<Resource>) -> RequestResult<()>,
+    /// 执行中遇到新的资源（如重定向到别的域名）时再次送审。先写明这一步具体要做什么，
+    /// 用户和模型看到的就是它，里面不能有密钥
+    pub approve: &'a dyn Fn(String, Vec<Resource>) -> RequestResult<()>,
     /// 不必再等的原因，如应用停用
     pub cancelled: &'a dyn Fn() -> Option<String>,
     /// 这次运行还能等模型多久

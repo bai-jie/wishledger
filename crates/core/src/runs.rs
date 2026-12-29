@@ -16,8 +16,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    approver::{ASK_USER, Answer, Asked, Basis, BasisKind, Decision},
-    broker::{Askers, Collector, Run, internal},
+    approver::{ASK_USER, Answer, Asked, AskedBy, Basis, BasisKind, Decision},
+    asking::AskedInRun,
+    broker::{Asker, Askers, Collector, Run, internal},
     builtin::{Cx, Reconciled},
     capability::{self, Effect, to_value},
     core::{Core, LoadedApp, find_app, update_app},
@@ -94,6 +95,7 @@ pub struct RunStart {
     /// 决定要运行时的 `Core::stops`
     pub stops: u64,
     pub askers: Askers,
+    pub asked: Arc<AskedInRun>,
 }
 
 pub struct RunDone {
@@ -180,6 +182,7 @@ impl Core {
             events: AtomicU32::new(0),
             stops: r.stops,
             askers: r.askers,
+            asked: r.asked,
             logs: Mutex::default(),
             session: None,
             action: r.kind == RunKind::Action,
@@ -251,6 +254,7 @@ impl Core {
         app: Arc<LoadedApp>,
         message: Message,
         request_id: i64,
+        withdrawn: &dyn Fn() -> Option<String>,
     ) -> RequestResult {
         let depth = from.depth + 1;
         if depth > self.limits().chain_depth {
@@ -264,23 +268,48 @@ impl Core {
             return Err(RequestError::new(ErrorCode::LimitExceeded, r));
         }
         let mut askers = from.askers.clone();
-        askers.push((from.app.id().into(), from.stops));
+        let mut name = String::new();
+        if let Message::Request { capability, .. } = &message {
+            name.clone_from(capability);
+            askers.push(Asker {
+                by: AskedBy {
+                    app_id: from.app.id().into(),
+                    app_version: from.app.config.version,
+                    capability: capability.clone(),
+                },
+                stops: from.stops,
+            });
+        }
         let actor = app.actor_id();
-        let stops = self.stops(app.id());
         let _guard = self.locks.acquire(&actor, from.chain).map_err(|_| {
             RequestError::new(
                 ErrorCode::Deadlock,
                 format!("{actor} 正在等待这次请求的一方，继续等会永远等下去（死锁）"),
             )
         })?;
-        // 等的时候可能卸载了
-        if self.app(app.id()).map_err(internal)?.is_none() {
-            let m = format!("应用 {} 已卸载", app.id());
-            return Err(RequestError::failed(m));
+        // 等的时候可能升级、改了设置或停用了：用此刻的版本，不能照旧的权限做
+        let stops = self.stops(app.id());
+        let Some(now) = self.load_enabled(app.id()) else {
+            let gone = self.app(app.id()).map_err(internal)?.is_none();
+            return Err(match gone {
+                true => RequestError::failed(format!("应用 {} 已卸载", app.id())),
+                false => {
+                    let m = format!("应用 {} 已停用或暂停", app.id());
+                    RequestError::new(ErrorCode::Unavailable, m)
+                }
+            });
+        };
+        // 参数是按原来那版的格式核对的，回复也会按它核对
+        if now.manifest.provides.get(&name) != app.manifest.provides.get(&name) {
+            let m = format!("应用 {} 刚换了版本，它的这种能力变了", app.id());
+            return Err(RequestError::new(ErrorCode::Changed, m));
+        }
+        if let Some(why) = withdrawn() {
+            return Err(RequestError::new(ErrorCode::Denied, why));
         }
         let done = self
             .run_actor(RunStart {
-                app: app.clone(),
+                app: now,
                 kind: RunKind::Request,
                 message,
                 parent: request_id,
@@ -289,6 +318,7 @@ impl Core {
                 preview: from.preview.clone(),
                 stops,
                 askers,
+                asked: from.asked.clone(),
             })
             .map_err(internal)?;
         // 对方等模型的时间，请求方也不算
@@ -451,6 +481,7 @@ impl Core {
                 preview: None,
                 stops,
                 askers: vec![],
+                asked: Arc::default(),
             })?;
             return Ok(());
         }
@@ -478,6 +509,7 @@ impl Core {
             preview: None,
             stops,
             askers: vec![],
+            asked: Arc::default(),
         })?;
         Ok(())
     }
@@ -651,7 +683,7 @@ impl Core {
         let Some(spec) = capability::find(capability) else {
             return json!({"status": "interrupted", "note": "对方应用的处理被中断，它自己的操作另有记录"});
         };
-        let approve = |_: Vec<_>| Ok(());
+        let approve = |_, _| Ok(());
         let app = self
             .store
             .record(request_id)

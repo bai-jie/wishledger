@@ -239,7 +239,7 @@ impl NetActor {
         }
     }
 
-    fn fetch(&self, cx: &Cx, mut url: Url, c: Option<&Credential>) -> RequestResult<NetGetReply> {
+    fn fetch(&self, cx: &Cx, mut url: Url, key: Option<&Credential>) -> RequestResult<NetGetReply> {
         let deadline = Instant::now() + self.policy.timeout;
         for hop in 0.. {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -264,7 +264,8 @@ impl NetActor {
                     test_server: self.policy.test_server,
                 },
             );
-            let c = c.filter(|c| url.host_str().map(|h| h.trim_end_matches('.')) == Some(&*c.host));
+            let c =
+                key.filter(|c| url.host_str().map(|h| h.trim_end_matches('.')) == Some(&*c.host));
             let request = match c {
                 None => agent.get(url.as_str()),
                 Some(c) => {
@@ -298,15 +299,14 @@ impl NetActor {
                     .join(&location)
                     .map_err(|_| network(format!("重定向到无效的网址 {location:?}")))?;
                 let (next, host) = self.check_url(next.as_str())?;
-                if let Some(c) = c
-                    && c.value.is_in(next.as_str())
-                {
-                    return Err(network(format!(
-                        "{} 想在重定向里带上密钥，没有跟随",
-                        c.host
-                    )));
+                // 经过几次重定向也一样：前一个网站可能把密钥告诉了后一个
+                if key.is_some_and(|c| c.value.is_in(next.as_str())) {
+                    let from = url.host_str().unwrap_or_default();
+                    return Err(network(format!("{from} 想在重定向里带上密钥，没有跟随")));
                 }
-                (cx.approve)(vec![Resource::Domain(host.clone())]).map_err(|e| {
+                let step = format!("从 {url} 重定向到 {next}");
+                let step = key.map_or(step.clone(), |c| c.value.hide(&step));
+                (cx.approve)(step, vec![Resource::Domain(host.clone())]).map_err(|e| {
                     RequestError::new(e.code, format!("重定向到 {host}，没有得到允许"))
                 })?;
                 url = next;

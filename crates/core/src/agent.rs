@@ -282,6 +282,7 @@ impl Core {
             events: AtomicU32::new(0),
             stops: 0,
             askers: vec![],
+            asked: Arc::default(),
             logs: Mutex::default(),
             session: Some(session),
             action: false,

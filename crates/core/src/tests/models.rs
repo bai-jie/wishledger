@@ -594,6 +594,7 @@ fn uses_are_declared_and_shown() {
     );
     let Response::Permissions(r) = e.run(Command::Permissions {
         app: "notes".into(),
+        active: false,
     }) else {
         panic!()
     };

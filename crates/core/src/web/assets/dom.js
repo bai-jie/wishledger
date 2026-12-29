@@ -70,6 +70,45 @@ export function fill(e, ...children) {
   return append(e, children);
 }
 
+/**
+ * 一页可能同时有几次在取数据，回来的先后不一定。每次取之前要一个号，取完发现已经有更晚的一次（`late`）
+ * 就不画：旧的回答不会盖掉新的。`must`：用户刚做了什么，一定要画；被更晚的一次取代了，就由那一次来画。
+ */
+export function turns() {
+  let last = 0;
+  let owed = false;
+  return (must = false) => {
+    const mine = ++last;
+    owed ||= must;
+    return { late: () => mine !== last, must: () => owed, drawn: () => { owed = false; } };
+  };
+}
+
+const titleOf = (details) => details.querySelector("summary")?.textContent.replace(/\d+/g, "#");
+
+/**
+ * 重画一整页，用户正在用的留下。写了 `data-keep` 的，里面的表单改了还没保存、或它是展开着的，
+ * 就原样搬到新的一页里同名的位置；名字里带上版本之类的，换了就不搬。别的展开着的照样展开。
+ * 返回填过的有没有搬不过去的。`data-keep` 不写在表单上：见上面，字段名会盖住它的方法。
+ */
+export function refill(root, ...children) {
+  const focus = document.activeElement;
+  const changed = (e) => e.querySelector("form[data-changed]");
+  const keep = [...root.querySelectorAll("[data-keep]")].filter((e) => changed(e) || e.open);
+  const opened = new Set([...root.querySelectorAll("details[open]")].map(titleOf));
+  fill(root, ...children);
+  let lost = false;
+  for (const old of keep) {
+    const now = [...root.querySelectorAll("[data-keep]")].find((e) => e.dataset.keep === old.dataset.keep);
+    if (now) now.replaceWith(old);
+    else lost ||= !!changed(old);
+    for (let e = now && old.closest("details"); e; e = e.parentElement.closest("details")) e.open = true;
+    if (now && old.contains(focus)) focus.focus({ preventScroll: true });
+  }
+  for (const e of root.querySelectorAll("details:not([open])")) if (opened.has(titleOf(e))) e.open = true;
+  return lost;
+}
+
 /** 夹在系统的话中间的外来文字：隔离文字方向，免得把旁边的字挪位。 */
 export const u = (text, cls) => h("bdi", { class: cls }, text);
 

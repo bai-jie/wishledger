@@ -40,6 +40,7 @@
     { "id": "resources-delete-secret", "title": "删除正在用的密钥（对话框）", "page": "#/resources", "steps": [{ "click": "删除router.example.com 的密钥" }] },
     { "id": "resources-secrets-file", "title": "密钥存明文：没有钥匙串", "page": "#/resources", "answers": { "secret_store": { "place": "file", "why": "没有登录桌面（连不上会话的 D-Bus）", "trouble": null, "lost": [], "sealed": [] } } },
     { "id": "resources-secrets-locked", "title": "钥匙串锁着", "page": "#/resources", "answers": { "secret_store": { "place": "keyring", "why": null, "trouble": "钥匙串锁着，没有解锁", "lost": [], "sealed": [] } } },
+    { "id": "resources-secrets-locked-first", "title": "还没选模型，钥匙串锁着", "page": "#/resources", "answers": { "models": { "$like": "models", "configs": [] }, "secret_store": { "place": "keyring", "why": null, "trouble": "钥匙串锁着，没有解锁", "lost": [], "sealed": [] } } },
     { "id": "resources-secrets-waiting", "title": "正在等你解锁钥匙串", "page": "#/resources", "answers": { "secret_store": { "place": "keyring", "why": null, "trouble": "钥匙串还没有回应，可能在等你解锁", "lost": [], "sealed": [] } } },
     { "id": "resources-secrets-lost", "title": "主密钥不在钥匙串里了", "page": "#/resources", "answers": { "secret_store": { "place": "keyring", "why": null, "trouble": null, "lost": ["router-example-com"], "sealed": [] } } },
     { "id": "resources-secrets-sealed", "title": "改成明文后还有打不开的", "page": "#/resources", "answers": { "secret_store": { "place": "file", "why": null, "trouble": "钥匙串锁着，这里又没有桌面，弹不出解锁的窗口", "lost": [], "sealed": ["router-example-com"] } } },

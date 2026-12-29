@@ -35,7 +35,7 @@ pub enum News {
 pub struct Waiting {
     /// 请求的编号
     pub id: i64,
-    /// 是哪个应用，如 `应用“整理”（tidy）`，或 `agent 会话`
+    /// 是哪个应用，如 `应用“整理”（tidy）`，或 `agent 会话`；别的应用引起的也写明
     pub from: String,
 }
 
@@ -118,7 +118,10 @@ impl Core {
             .into_iter()
             .map(|p| Waiting {
                 id: p.id,
-                from: self.called(&p.app),
+                from: match p.askers.first() {
+                    Some(a) => format!("{}，由{}引起", self.called(&p.app), self.called(a)),
+                    None => self.called(&p.app),
+                },
             })
             .collect()
     }

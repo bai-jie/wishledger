@@ -9,8 +9,13 @@ use super::{
     *,
 };
 use crate::{
-    agent::AgentSpec, approver::ASK_USER, contents::ContentScope, explain::ExplainAsk,
-    ledger::NewRecord, secrets::SecretValue,
+    agent::AgentSpec,
+    approver::{ASK_USER, Choice},
+    contents::ContentScope,
+    explain::ExplainAsk,
+    ledger::NewRecord,
+    manifest::PermissionItem,
+    secrets::SecretValue,
 };
 
 const MARK: &str = "zqmark-";
@@ -308,6 +313,7 @@ impl World {
                 digest: p.digest.clone(),
                 allow,
                 note,
+                whole_run: false,
             };
             e.run(say(false, mark("req-note") + &big("req-note-big")));
             e.fail(say(true, mark("req-late-note")));
@@ -423,6 +429,15 @@ impl World {
         swap("cmd-moved");
         let x = e.fail(Command::Preview { app: "rr".into() });
         assert!(x.message.contains(&mark("cmd-moved")), "{x}");
+        // 收紧了的权限：依据里有它现在管到哪里
+        let closed = mark("cmd-closed");
+        fs::create_dir(home.join(&closed)).unwrap();
+        choose(&format!("~/{closed}"));
+        e.finish_pending("rr");
+        super::switches::choose(e, "rr", "fs.list:@folder", Choice::Deny);
+        let basis = e.trigger("rr").operations[0].basis.clone().unwrap();
+        assert!(basis.contains(&closed), "{basis}");
+        super::switches::choose(e, "rr", "fs.list:@folder", Choice::Allow);
         // 设置不是内容，会一直在；换成别的才看得出账本里还有没有
         choose("~/实际");
         e.finish_pending("rr");
@@ -621,6 +636,12 @@ impl World {
             panic!()
         };
         e.run(Command::RemoveSecret { id: s.id });
+        e.fail(Command::SetPermission {
+            app: "aa".into(),
+            of: PermissionItem::from(format!("fs.list:~/{}", mark("cmd-switch")).as_str()),
+            choice: Choice::Deny,
+            seen: None,
+        });
         e.fail(Command::Trigger {
             app: mark("cmd-app") + " 不是名字",
         });
@@ -804,6 +825,8 @@ fn nothing_is_left_after_deleting_everything() {
         "req-moved",
         "cmd-chosen",
         "cmd-moved",
+        "cmd-closed",
+        "cmd-switch",
         "run-event",
         "run-event-big",
         "run-plan-says",

@@ -1,7 +1,7 @@
 // 模型页：模型服务、模型配置、各用途用哪套，和密钥库。
 
 import { ApiError, run } from "/api.js";
-import { action, button, confirm, empty, exact, field, fill, h, message, named, thenGo, toast, u } from "/dom.js";
+import { action, button, confirm, empty, exact, field, fill, h, message, named, refill, thenGo, toast, turns, u } from "/dom.js";
 import { kept, storing } from "/secret.js";
 import { money, tag, total } from "/words.js";
 
@@ -32,25 +32,28 @@ async function overview(root) {
     clearTimeout(timer);
     if (store.trouble && !gone) timer = setTimeout(() => draw().catch(() => watch(store)), 3000);
   };
+  const begin = turns();
   async function draw(force) {
+    const turn = begin(force === true);
     const data = await load();
-    if (gone) return;
+    if (gone || turn.late()) return;
     watch(data.store);
     const now = JSON.stringify(data);
     // 正在填或等结果时不重画
     const busy = root.querySelector("button:disabled, form[data-changed]") || root.querySelector("select:focus, input:focus");
-    if (force !== true && (now === seen || busy)) return;
+    if (!turn.must() && (now === seen || busy)) return;
+    turn.drawn();
     seen = now;
     const redraw = () => draw(true);
     const problems = data.services.filter((s) => s.problem);
     const body = data.services.length === 0
-      ? guide(0, serviceForm({ data, done: redraw }))
-      : data.configs.length === 0 ? guide(1, firstConfig(data, redraw))
+      ? guide(0, keep("service", serviceForm({ data, done: redraw })))
+      : data.configs.length === 0 ? guide(1, keep("config", firstConfig(data, redraw)))
       : fresh && data.configs.some((c) => c.id === fresh) ? guide(2, tryFirst(data, redraw)) : [
         problems.length > 0 && h("div", { class: "risk" }, h("strong", {}, "有模型服务用不了"),
           problems.map((s) => h("p", {}, u(s.title), "：", u(s.problem), " ", h("a", { href: page(`service/${s.id}`) }, "去改")))),
         uses(data, redraw), configs(data, redraw), services(data, redraw)];
-    fill(root, h("h1", {}, "模型和密钥"),
+    refill(root, h("h1", {}, "模型和密钥"),
       h("p", { class: "lead" }, summary(data)), body,
       // 还在一步步填时不摆出来，免得和上面要填的密钥弄混；打不开时要能解锁
       (data.configs.length > 0 && !fresh || data.secrets.length > data.services.length || data.store.trouble || data.store.lost.length > 0) && secrets(data, redraw));
@@ -62,6 +65,11 @@ async function overview(root) {
     fresh = undefined;
   } };
 }
+
+/** 别处引起重画时，填了一半的留下。 */
+const keep = (name, form) => h("div", { "data-keep": name }, form);
+/** 存好了：不再是填了一半的。 */
+const saved = (form) => form.removeAttribute("data-changed");
 
 function summary(data) {
   if (data.configs.length === 0) {
@@ -401,11 +409,12 @@ function configForm({ data, old, use, first, done }) {
     if (only) await run("set_model_use", { use: only, config: r.id });
     tried.delete(r.id);
     toast(r.notice ? `保存了。${r.notice}` : "保存了");
+    saved(form);
     await done(r.id);
   };
 
   fetchModels();
-  return h("form", { onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
+  const form = h("form", { onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
     data.services.length > 1 ? field("模型服务", service)
       : first && h("p", {}, "接口：", u(data.services[0].title), " ",
         h("a", { href: page(`service/${data.services[0].id}`) }, "改接口或密钥")),
@@ -423,6 +432,7 @@ function configForm({ data, old, use, first, done }) {
       field("这次改给谁用", scope, "只给一个地方改时，会另存一套，原来的不变。")),
     h("div", { class: "buttons" }, action(first ? "用这个模型" : "保存", save, { class: "primary", type: "submit" }),
       !first && h("a", { href: page() }, "取消")));
+  return form;
 }
 
 /** 模型的单价：填过的、模型列表里给的，或空着。改了哪个模型的，只对那个模型起作用。 */
@@ -635,6 +645,7 @@ function serviceForm({ data, old, done }) {
       service: { title: same ? "" : name.value.trim(), base_url: url.value.trim(), secret: chosen.secret, unit: unit.value.trim(), daily_cost, daily_calls },
     }, "保存了");
     key.clear();
+    saved(form);
     await done();
   };
   const limits = h("div", { class: "more" },
@@ -644,13 +655,14 @@ function serviceForm({ data, old, done }) {
       field("24 小时内最多花（按上面的单位）", cost, "对方报告多少算多少；它不报告时按单价估算，没有单价就只有次数管用。"),
       field("24 小时内最多请求（次）", calls)));
   const limitsBox = old ? null : h("details", {}, h("summary", {}, "花费单位和上限：24 小时内 1 美元、1000 次"), limits);
-  return h("form", { onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
+  const form = h("form", { onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
     field("接口地址", url, "也叫 base URL，在服务商的文档里找，要兼容 OpenAI 格式的。本机的模型如 http://localhost:11434/v1。"),
     key.node,
     field("名称（可以不填）", name, "不填就用网站。"),
     limitsBox ?? limits,
     h("div", { class: "buttons" }, action(old || data.services.length ? "保存" : "下一步", save, { class: "primary", type: "submit" }),
       (old || data.services.length > 0) && h("a", { href: page() }, "取消")));
+  return form;
 }
 
 /** 写法不同的美元当成同一个；和核心的一样（models.rs 的 unit）。 */
@@ -749,17 +761,18 @@ function secrets(data, redraw) {
     const to = host(site.value) || site.value.trim();
     await storing("set_secret", { title: name.value.trim() || `${to} 的密钥`, send_to: to, value: value.value.trim() });
     value.value = "";
+    saved(form);
     await redraw();
   };
+  const form = h("form", { class: "more", onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
+    h("p", { class: "hint" }, "模型和应用要用的密钥，在填接口或应用的设置时就会存进来，通常不用先加。"),
+    field("只发给哪个网站", site), field("密钥", value), field("名称（可以不填）", name),
+    h("div", { class: "buttons" }, action("添加", add, { type: "submit" })));
   return h("section", { "aria-labelledby": "secrets" }, h("h2", { id: "secrets" }, "密钥"),
     h("p", { class: "hint" }, "应用、历史和这个界面都只看得到名字。每条只会发给它登记的那个网站。"),
     kept(data.store, redraw),
     data.secrets.length > 0 && h("ul", { class: "rows" }, data.secrets.map((s) => h("li", {}, row(s)))),
-    h("details", {}, h("summary", {}, "添加密钥"),
-      h("form", { class: "more", onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
-        h("p", { class: "hint" }, "模型和应用要用的密钥，在填接口或应用的设置时就会存进来，通常不用先加。"),
-        field("只发给哪个网站", site), field("密钥", value), field("名称（可以不填）", name),
-        h("div", { class: "buttons" }, action("添加", add, { type: "submit" })))));
+    h("details", {}, h("summary", {}, "添加密钥"), keep("secret", form)));
 }
 
 function usedBy(s) {

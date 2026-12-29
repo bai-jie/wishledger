@@ -80,7 +80,7 @@ button:disabled { opacity: .5; cursor: default; }
 .danger { background: var(--bad); color: var(--surface); border-color: var(--bad); }
 .danger:hover:not(:disabled) { background: var(--bad); filter: brightness(1.1); }
 .danger-outline { color: var(--bad); border-color: var(--bad); }
-.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; white-space: normal; text-align: left; }
+.link { background: none; border: 0; padding: 0; min-height: 0; display: inline-block; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; white-space: normal; text-align: left; }
 .link:hover:not(:disabled) { background: none; }
 .buttons { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .action { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
@@ -244,6 +244,13 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 
 .rule { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; gap: 12px; padding: 12px 0; align-items: baseline; }
 .rule .tag { justify-self: start; }
+.permission { display: grid; grid-template-columns: minmax(0, 1fr) 116px; gap: 4px 16px; padding: 10px 0; align-items: start; }
+.permission > div { display: grid; gap: 4px; min-width: 0; }
+.permission > .tag { justify-self: end; }
+.permission select.ask { border-color: var(--warn); color: var(--warn); }
+.permission select.deny { border-color: var(--bad); color: var(--bad); }
+.contract-fields .contract-fields { padding: 4px 0 4px 16px; }
+.contract-fields li { overflow-wrap: anywhere; }
 .llm-command { border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 10px; }
 
 /* 资源 */

@@ -26,23 +26,25 @@ fn pending(c: &Client, run: Option<i64>) -> Result<Vec<PendingApproval>, String>
 }
 
 fn ask(c: &Client, p: &PendingApproval, stop: &dyn Fn() -> bool) -> Result<(), String> {
-    let question = match (&p.command, p.truncated) {
-        (_, true) => "只能拒绝。n = 拒绝，也可以直接写拒绝的理由：",
-        (Some(_), _) => {
-            "允许吗？y = 允许，n = 拒绝，也可以直接写拒绝的理由，\
-             a = 以后在这个目录（不含子目录）都允许完全相同的命令："
-        }
-        _ => "允许吗？y = 允许，n = 拒绝，也可以直接写拒绝的理由：",
+    let more = match (&p.command, show::whole_run(p)) {
+        (Some(_), _) => "，a = 以后在这个目录（不含子目录）都允许完全相同的命令".into(),
+        (None, Some(what)) => format!("，r = {what}"),
+        (None, None) => String::new(),
+    };
+    let question = match p.truncated {
+        true => "只能拒绝。n = 拒绝，也可以直接写拒绝的理由：".into(),
+        false => format!("允许吗？y = 允许，n = 拒绝，也可以直接写拒绝的理由{more}："),
     };
     let gone = || stop() || pending(c, None).is_ok_and(|v| v.iter().all(|x| x.id != p.id));
     let text = format!("\n等你批准：\n{}", show::approval(p));
-    let Some(line) = terminal::ask(&text, question, &gone) else {
+    let Some(line) = terminal::ask(&text, &question, &gone) else {
         println!("（不用答复了）");
         return Ok(());
     };
     let always = !p.truncated && p.command.is_some() && matches!(line.as_str(), "a" | "A");
+    let whole_run = p.whole_run.is_some() && matches!(line.as_str(), "r" | "R");
     let (allow, note) = match line.as_str() {
-        _ if always => (true, String::new()),
+        _ if always || whole_run => (true, String::new()),
         "y" | "Y" | "yes" | "是" => (true, String::new()),
         "n" | "N" | "no" | "否" => (false, String::new()),
         other => (false, other.to_string()),
@@ -52,6 +54,7 @@ fn ask(c: &Client, p: &PendingApproval, stop: &dyn Fn() -> bool) -> Result<(), S
         digest: p.digest.clone(),
         allow,
         note,
+        whole_run,
     };
     c.run(answer)?;
     if let (true, Some(command)) = (always, &p.command) {

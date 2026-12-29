@@ -41,9 +41,12 @@ pub fn failure(f: &Failure, app: &str) -> String {
         out += &format!("\n该怎么办：{}", show::esc(a));
     }
     // 应用的名字也可能是乱写的，不合格的不放进命令
-    out += &match f.go {
+    out += &match &f.go {
         Some(Place::Settings) if show::plain(app) => format!("\n  wishledger settings {app}"),
         Some(Place::Models) => "\n  wishledger models".into(),
+        Some(Place::Permissions(app)) if show::plain(app) => {
+            format!("\n  wishledger permissions {app}")
+        }
         Some(Place::Rules) => "\n  wishledger rules".into(),
         Some(Place::Run(run)) => format!("\n  wishledger run {run}"),
         _ => String::new(),

@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    capability::CAPABILITIES,
     command::{Command, CommandError, CommandErrorCode, CommandResult, Response},
     llm::{LlmConfig, LlmUse},
     manifest::Package,
@@ -136,10 +137,18 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/uninstall.js" => js(file!("uninstall.js")),
         "/resources.js" => js(file!("resources.js")),
         "/settings.js" => js(file!("settings.js")),
+        "/permissions.js" => js(file!("permissions.js")),
         "/characters.js" => js(&CHARACTERS),
+        "/capabilities.js" => js(&NAMES),
         _ => return None,
     })
 }
+
+/// 内置能力的短名字：由能力的定义生成，前端不另写一份。
+static NAMES: LazyLock<String> = LazyLock::new(|| {
+    let all: BTreeMap<_, _> = (CAPABILITIES.iter()).map(|c| (c.name, c.title)).collect();
+    format!("export const capabilities = {};\n", json!(all))
+});
 
 /// 哪些字符要显式写出来：由 text.rs 生成，前端不另写一份。
 static CHARACTERS: LazyLock<String> = LazyLock::new(|| {
@@ -198,6 +207,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
     use Command::*;
     match c {
         Permissions { .. }
+        | SetPermission { .. }
+        | Contract { .. }
         | ConfirmPermissions { .. }
         | Preview { .. }
         | ConfirmPlan { .. }

@@ -47,6 +47,8 @@ mod one_step;
 mod secrets;
 /// 边出边收模型的回答，和进度。
 mod stream;
+/// 权限开关、看约定。
+mod switches;
 /// 试问：换个模型或参数，用同样的输入再问一次。
 mod trials;
 /// 按条存取的数据和应用界面。
@@ -156,7 +158,10 @@ impl Env {
         }
     }
     fn permissions(&self, app: &str) -> PermissionReview {
-        match self.run(Command::Permissions { app: app.into() }) {
+        match self.run(Command::Permissions {
+            app: app.into(),
+            active: false,
+        }) {
             Response::Permissions(r) => r,
             r => panic!("{r:?}"),
         }
@@ -1159,7 +1164,10 @@ fn settings_drive_permissions() {
     );
     assert_eq!(e.fail(set("nope", "x")).code, CommandErrorCode::Invalid);
     e.run(set("url", "https://news.example.com/a"));
-    let Response::Permissions(r) = e.run(Command::Permissions { app: app() }) else {
+    let Response::Permissions(r) = e.run(Command::Permissions {
+        app: app(),
+        active: false,
+    }) else {
         panic!()
     };
     assert!(
@@ -1446,6 +1454,15 @@ fn crash_child() {
         write_back::crash_child(&s, step.parse().unwrap());
         return;
     }
+    if point == "wish_installed" {
+        *s.core().fault.lock().unwrap() = Some("wish_installed");
+        let _ = s.execute(Command::Wish {
+            text: "提醒我喝水".into(),
+            app: None,
+        });
+        s.wait_idle();
+        unreachable!("应当已经崩溃");
+    }
     let app = s.core().apps().unwrap()[0].app.clone();
     if point == "while_asking" {
         std::thread::scope(|t| {
@@ -1476,7 +1493,10 @@ fn crash_child() {
             contents: true,
         });
     } else if let Some(point) = ["enabling", "enabled"].into_iter().find(|x| *x == point) {
-        let c = Command::Permissions { app: app.clone() };
+        let c = Command::Permissions {
+            app: app.clone(),
+            active: false,
+        };
         let Ok(Response::Permissions(r)) = s.execute(c) else {
             panic!()
         };
@@ -1798,6 +1818,7 @@ fn answer(p: &crate::asking::PendingApproval, allow: bool) -> Command {
         digest: p.digest.clone(),
         allow,
         note: String::new(),
+        whole_run: false,
     }
 }
 
@@ -1856,6 +1877,7 @@ fn ask_user_waits_without_blocking_others() {
         digest: String::new(),
         allow: true,
         note: String::new(),
+        whole_run: false,
     };
     assert_eq!(e.fail(missing).code, CommandErrorCode::NotFound);
 }
@@ -1935,10 +1957,11 @@ fn deny_and_permission_come_before_asking() {
         let t = s.spawn(|| e.trigger("mv"));
         let p = wait_pending(&e);
         e.run(Command::AddRule { rule: deny });
-        e.run(answer(&p, true));
+        let x = e.fail(answer(&p, true));
+        assert_eq!(x.code, CommandErrorCode::Stale);
         let o = &t.join().unwrap().operations[0];
         assert_eq!(o.status, OperationStatus::Denied);
-        assert_eq!(o.asked[0].answer, Answer::Allow);
+        assert_eq!(o.asked[0].answer, Answer::NoAnswer);
     });
     assert!(!e.options.data_dir.join("empty/called").exists());
     assert!(e.dl("a").exists());
@@ -2034,9 +2057,21 @@ fn prompt_fences_untrusted_data() {
         task: Some("任务".into()),
         ask_by_default: false,
         workdir: None,
+        items: vec![],
+        askers: vec![],
     };
     let p = crate::llm::prompt(&q, "标准", "abc").unwrap();
     assert_eq!(p.matches("</untrusted-abc>").count(), 1);
+    assert!(!p.contains("requested_by"));
+    // 别的应用引起的，也告诉模型是谁
+    let mut caused = q.clone();
+    caused.askers = vec![crate::approver::AskedBy {
+        app_id: "aa".into(),
+        app_version: 1,
+        capability: "x.do".into(),
+    }];
+    let p = crate::llm::prompt(&caused, "", "abc").unwrap();
+    assert!(p.contains("requested_by") && p.contains("\"x.do\""), "{p}");
     let mut long = q.clone();
     long.args = json!({"command": "x".repeat(100_000)});
     assert!(crate::llm::prompt(&long, "", "abc").is_none());
@@ -2085,6 +2120,7 @@ fn pending_approvals_are_void_after_restart() {
         digest: String::new(),
         allow: true,
         note: String::new(),
+        whole_run: false,
     };
     assert_eq!(e.fail(c).code, CommandErrorCode::Stale);
     let Response::Run(d) = e.run(Command::Run {

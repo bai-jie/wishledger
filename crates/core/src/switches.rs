@@ -1,0 +1,735 @@
+//! 权限开关：清单里的每一条权限，用户可以单独收紧成“每次问我”或“不允许”，马上生效。
+//!
+//! 开关就是规则表里的一条规则（`Rule::switch`），记的是清单的哪一条，不是哪里：设置换了，
+//! 它管的范围跟着换。“允许”就是没有这条规则。查的时候见 approver.rs；这里是给用户看的
+//! 那一份，和改开关。
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+use rusqlite::Transaction;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{
+    approver::{
+        ASK_LLM, Choice, Outcome, Rule, RuleSpec, add_rule, covers, domain_matches, list_rules,
+        rules_in,
+    },
+    builtin::fs::{chosen_place, resolve_scope},
+    capability,
+    command::{CommandError, CommandErrorCode, CommandResult},
+    core::{Core, LoadedApp, find_app, save_app},
+    ledger::DbResult,
+    manifest::{Config, ItemNow, Manifest, PermissionItem, SECRET, Scope, ScopeItem},
+    review::{PermissionReview, Risk, Secrets, about, hash, more, risks, scope_text, trigger_text},
+};
+
+/// 权限里的一条，和它选了什么。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PermissionEntry {
+    pub of: PermissionItem,
+    /// 命令行里的写法
+    pub key: String,
+    /// 短名字，如“读取网页”
+    pub title: String,
+    /// 这项权限能做什么
+    pub about: String,
+    /// 管到哪里；没有范围的，或决定它的设置还没填时为空
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// 决定范围的设置还没填
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unset: bool,
+    pub choice: Choice,
+    /// 可以选哪些；空的不能单独关，原因在 `fixed`
+    pub choices: Vec<Choice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed: Option<String>,
+    /// 管得更严的规则，和范围有重叠、选得更严的别的条目
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stricter: Vec<Stricter>,
+    /// 正在用的版本没有这一条
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub added: bool,
+    /// 正在用的版本有这一条：改了对它马上生效
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_use: bool,
+    /// 正在用的和待启用的两个版本里管的地方不一样时，另一个版本里是哪里：选择对两边都有效
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_scope: Option<String>,
+    /// 选“每次问我”时要知道的
+    pub if_ask: Vec<String>,
+    /// 选“不允许”时要知道的
+    pub if_deny: Vec<String>,
+    /// 现在收紧着，放回“允许”时要再看一遍的“注意”
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
+    /// 标识会放开什么（`opens`、两个版本里各管到哪里），放回“允许”时要带上
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<String>,
+    /// 它能请求哪些内置能力，约定用 `Contract` 看
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contracts: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Stricter {
+    /// 用户自己加的规则的编号
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<i64>,
+    pub text: String,
+}
+
+/// 一条“注意”因为收紧了权限，现在走不通。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ClosedRisk {
+    pub risk: String,
+    pub why: String,
+}
+
+type Choices = BTreeMap<PermissionItem, Choice>;
+
+/// 一个应用收紧了哪些；“允许”的不在里面。
+pub(crate) fn choices_of(rules: &[Rule], app: &str) -> Choices {
+    (rules.iter())
+        .filter(|r| r.spec.app.as_deref() == Some(app))
+        .filter_map(|r| Some((r.switch.clone()?, r.choice())))
+        .collect()
+}
+
+/// 确认权限的标识里算上开关：有一条变松了，就要重新看。都是“允许”时和没有开关一样。
+/// 收紧的那一条现在管到哪里也算：它换了地方，原来的地方就变回“允许”，而总的范围可能没变。
+pub(crate) fn with_choices(digest: &str, items: &[ItemNow], choices: &Choices) -> String {
+    let mine: BTreeMap<String, _> = (items.iter())
+        .filter_map(|i| Some((i.of.to_string(), (choices.get(&i.of)?, &i.scope))))
+        .collect();
+    match mine.is_empty() {
+        true => digest.into(),
+        false => hash(&json!([digest, mine])),
+    }
+}
+
+fn denied(choices: &Choices) -> BTreeSet<PermissionItem> {
+    (choices.iter())
+        .filter(|(_, c)| **c == Choice::Deny)
+        .map(|(of, _)| of.clone())
+        .collect()
+}
+
+/// 清单里的哪一条，给人看的写法。
+pub fn item_text(of: &PermissionItem) -> String {
+    let title = capability::permission_title(&of.permission);
+    match &of.item {
+        None => title.into(),
+        Some(ScopeItem::Literal(s)) => format!("{title}：{s}"),
+        Some(ScopeItem::Setting { setting }) => format!("{title}：设置“{setting}”决定的"),
+    }
+}
+
+fn rank(o: &Outcome) -> u8 {
+    match o {
+        Outcome::Allow => 0,
+        Outcome::Ask { capability } if capability == ASK_LLM => 1,
+        Outcome::Ask { .. } => 2,
+        Outcome::Deny => 3,
+    }
+}
+
+fn said(o: &Outcome) -> &'static str {
+    match o {
+        Outcome::Allow => "允许",
+        Outcome::Ask { capability } if capability == ASK_LLM => "先问模型",
+        Outcome::Ask { .. } => "先问你",
+        Outcome::Deny => "不允许",
+    }
+}
+
+/// `b` 管到的，和 `a` 有没有重叠。`Some(true)`：`a` 全在里面。
+fn overlap(a: &Scope, b: &Scope, home: &std::path::Path) -> Option<bool> {
+    let all = |mut x: Scope, y: &Scope| !more(&mut x, Some(y), home);
+    if all(a.clone(), b) {
+        return Some(true);
+    }
+    let some = match (a, b) {
+        (Scope::Folders(a), Scope::Folders(b)) => a.iter().any(|a| {
+            b.iter()
+                .any(|b| resolve_scope(b, home).starts_with(resolve_scope(a, home)))
+        }),
+        (Scope::Domains(a), Scope::Domains(b)) => a
+            .iter()
+            .any(|a| b.iter().any(|b| a == b || domain_matches(a, b))),
+        _ => false,
+    };
+    some.then_some(false)
+}
+
+/// 去掉不允许的几条以后，应用还剩哪些权限。
+fn without(a: &LoadedApp, denied: &BTreeSet<PermissionItem>, home: &std::path::Path) -> LoadedApp {
+    let mut manifest = a.manifest.clone();
+    let mut permissions = a.permissions.clone();
+    for i in a.manifest.items(&a.config.settings) {
+        if !denied.contains(&i.of) {
+            continue;
+        }
+        let key = &i.of.permission;
+        if let (true, Some(ScopeItem::Literal(what))) = (key == capability::LLM, &i.of.item) {
+            manifest.llm_uses.remove(what);
+            if manifest.llm_uses.is_empty() {
+                permissions.remove(key);
+            }
+            continue;
+        }
+        let gone = match (&i.scope, permissions.get_mut(key)) {
+            (Some(Scope::On), Some(_)) => true,
+            (Some(s), Some(now)) => !more(now, Some(s), home),
+            _ => false,
+        };
+        if gone {
+            permissions.remove(key);
+        }
+    }
+    LoadedApp {
+        manifest,
+        config: a.config.clone(),
+        permissions,
+        code: String::new(),
+    }
+}
+
+fn ways(all: &[Risk]) -> BTreeSet<String> {
+    all.iter().flat_map(|r| r.ways.iter().cloned()).collect()
+}
+
+/// 这几条“注意”里，有一条路要靠 `of` 才走得通的：它放回“允许”时要再看的。
+/// 不管别的开关，因为它们以后也可能放开。
+fn opens(
+    a: &LoadedApp,
+    others: &[&LoadedApp],
+    of: &PermissionItem,
+    home: &std::path::Path,
+) -> Vec<String> {
+    let left = ways(&risks(
+        &without(a, &[of.clone()].into(), home),
+        others,
+        home,
+    ));
+    (risks(a, others, home).into_iter())
+        .filter(|r| r.ways.iter().any(|w| !left.contains(w)))
+        .map(|r| r.text)
+        .collect()
+}
+
+/// 看权限时和开关有关的部分。
+pub(crate) struct Look<'a> {
+    pub core: &'a Core,
+    pub app: &'a LoadedApp,
+    pub others: &'a [&'a LoadedApp],
+    /// 正在用的版本；看的就是它时也一样
+    pub active: Option<&'a LoadedApp>,
+    /// 待启用的版本
+    pub pending: Option<&'a LoadedApp>,
+    /// 正在用的和待启用的版本里的各条
+    pub versions: &'a [Vec<ItemNow>],
+    pub rules: &'a [Rule],
+    pub secrets: &'a Secrets,
+}
+
+impl Look<'_> {
+    fn home(&self) -> &std::path::Path {
+        self.core.home()
+    }
+
+    fn choices(&self) -> Choices {
+        choices_of(self.rules, self.app.id())
+    }
+
+    pub fn entries(&self) -> Vec<PermissionEntry> {
+        let choices = self.choices();
+        let items = self.app.manifest.items(&self.app.config.settings);
+        let in_active = |of: &PermissionItem| {
+            (self.active).map(|a| {
+                let all = a.manifest.items(&a.config.settings);
+                all.iter().any(|i| i.of == *of)
+            })
+        };
+        (items.iter())
+            .map(|i| {
+                let choice = choices.get(&i.of).copied().unwrap_or_default();
+                let (allowed, fixed) = self.can_choose(&i.of);
+                let opens = match choice {
+                    Choice::Allow => vec![],
+                    _ => self.opens(&i.of),
+                };
+                let active = in_active(&i.of);
+                // 看哪个版本都一样，次序固定
+                let everywhere: Vec<_> = (self.versions.iter().flatten())
+                    .filter(|x| x.of == i.of)
+                    .map(|x| (&x.scope, &x.shown))
+                    .collect();
+                let other = (self.versions.iter().flatten())
+                    .find(|x| x.of == i.of && (&x.scope, &x.shown) != (&i.scope, &i.shown));
+                PermissionEntry {
+                    key: i.of.to_string(),
+                    title: capability::permission_title(&i.of.permission).into(),
+                    about: about(&i.of.permission).into(),
+                    scope: self.scope(i),
+                    unset: i.scope.is_none(),
+                    choice,
+                    choices: allowed,
+                    fixed,
+                    stricter: self.stricter(i, choice, &items, &choices),
+                    added: active == Some(false),
+                    in_use: active == Some(true),
+                    if_ask: self.if_ask(&i.of),
+                    if_deny: if_deny(&i.of),
+                    other_scope: other.and_then(|x| self.scope(x)),
+                    seen: (choice != Choice::Allow)
+                        .then(|| hash(&json!([i.of, everywhere, choice, opens]))),
+                    opens,
+                    contracts: capability::for_apps()
+                        .filter(|c| c.permission == i.of.permission)
+                        .map(|c| c.name.to_string())
+                        .collect(),
+                    of: i.of.clone(),
+                }
+            })
+            .collect()
+    }
+
+    fn scope(&self, i: &ItemNow) -> Option<String> {
+        let scope = i.scope.as_ref()?;
+        let text = scope_text(scope, self.home(), self.secrets);
+        let text = text.trim_start_matches('：');
+        match (scope, &i.shown) {
+            (Scope::On, shown) => shown.clone(),
+            (Scope::Secrets(_), Some(title)) => Some(format!("{title}：{text}")),
+            _ => Some(text.into()),
+        }
+    }
+
+    fn can_choose(&self, of: &PermissionItem) -> (Vec<Choice>, Option<String>) {
+        match of.permission.as_str() {
+            "state" => {
+                let why = "只碰它自己的数据。关了它，应用会忘记做过什么，有界面的打不开；\
+                           不想让它存，就停用它，或清除它保存的数据";
+                (vec![], Some(why.into()))
+            }
+            // 为了一条通知先发通知问你，没有意义
+            "notify" => (vec![Choice::Allow, Choice::Deny], None),
+            _ => (vec![Choice::Allow, Choice::Ask, Choice::Deny], None),
+        }
+    }
+
+    fn if_ask(&self, of: &PermissionItem) -> Vec<String> {
+        let m: &Manifest = &self.app.manifest;
+        let seconds = self.core.limits().ask_user_time.as_secs();
+        let wait = match seconds % 60 {
+            0 => format!("{} 分钟", seconds / 60),
+            _ => format!("{seconds} 秒"),
+        };
+        let late = format!("那时会来问你，{wait}没有答复就算不允许，那一次可能做不成。");
+        let mut out = vec![];
+        let alone: Vec<_> = (m.triggers.iter())
+            .filter(|t| t.event != "manual")
+            .map(|t| {
+                let text = trigger_text(t);
+                text.split('（').next().unwrap_or_default().to_string()
+            })
+            .collect();
+        if !alone.is_empty() {
+            out.push(format!("它{} 会自己运行。{late}", alone.join("、")));
+        }
+        if !m.provides.is_empty() {
+            out.push(format!("别的应用请求它时，它也会运行。{late}"));
+        }
+        if of.permission == capability::LLM {
+            out.push("发给模型的内容超过 100 KB 时看不全，只能拒绝。".into());
+        }
+        out
+    }
+
+    fn opens(&self, of: &PermissionItem) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        for a in [Some(self.app), self.active, self.pending]
+            .into_iter()
+            .flatten()
+        {
+            for r in opens(a, self.others, of, self.home()) {
+                if !out.contains(&r) {
+                    out.push(r);
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// 问模型的一个用途，内容现在会发给哪个网站。
+    fn model_site(&self, of: &PermissionItem) -> Option<String> {
+        let Some(ScopeItem::Literal(what)) = &of.item else {
+            return None;
+        };
+        if of.permission != capability::LLM {
+            return None;
+        }
+        let m = self.core.model_for_app(self.app.id(), what).ok()??;
+        Some(m.site()).filter(|s| !s.is_empty())
+    }
+
+    fn stricter(
+        &self,
+        i: &ItemNow,
+        choice: Choice,
+        items: &[ItemNow],
+        choices: &Choices,
+    ) -> Vec<Stricter> {
+        let (Some(scope), home) = (&i.scope, self.home()) else {
+            return vec![];
+        };
+        let mine = rank(&choice.outcome());
+        let mut out = vec![];
+        let site = self.model_site(&i.of);
+        for r in self.rules.iter().filter(|r| r.switch.is_none()) {
+            let s = &r.spec;
+            let whole = s.folders.is_empty() && s.domains.is_empty();
+            let covers_it = (s.capability.as_deref()).is_none_or(|c| {
+                let known = capability::for_apps().any(|k| k.permission == i.of.permission);
+                match known {
+                    true => capability::for_apps()
+                        .any(|k| k.permission == i.of.permission && covers(c, k.name)),
+                    false => i.of.permission != SECRET && covers(c, &i.of.permission),
+                }
+            });
+            let part = match scope {
+                _ if whole => Some(true),
+                // 问模型就是把内容发给模型服务的网站
+                Scope::On if site.is_some() => (s.domains.iter())
+                    .any(|d| domain_matches(d, site.as_deref().unwrap_or_default()))
+                    .then_some(true),
+                Scope::Folders(_) => overlap(scope, &Scope::Folders(s.folders.clone()), home),
+                Scope::Domains(_) => overlap(scope, &Scope::Domains(s.domains.clone()), home),
+                _ => None,
+            };
+            if rank(&s.outcome) <= mine
+                || !covers_it
+                || !s.commands.is_empty()
+                || (s.app.as_ref()).is_some_and(|a| a != self.app.id())
+            {
+                continue;
+            }
+            if let Some(all) = part {
+                let only = if all { "" } else { "，只管其中一部分" };
+                out.push(Stricter {
+                    rule: Some(r.id),
+                    text: format!("规则 {} 更严{only}：{}", r.id, said(&s.outcome)),
+                });
+            }
+        }
+        for o in items.iter().filter(|o| o.of != i.of) {
+            let theirs = choices.get(&o.of).copied().unwrap_or_default();
+            if o.of.permission != i.of.permission || theirs <= choice {
+                continue;
+            }
+            // 没有范围的不会重叠；问模型的各个用途互不相干
+            let Some(s) = o.scope.as_ref().filter(|s| **s != Scope::On) else {
+                continue;
+            };
+            if let Some(all) = overlap(scope, s, home) {
+                let what = o.shown.as_deref().unwrap_or_default();
+                let only = if all {
+                    "这里也算"
+                } else {
+                    "这里面的那部分按它算"
+                };
+                out.push(Stricter {
+                    rule: None,
+                    text: format!("“{what}”选了“{}”，{only}", theirs.title()),
+                });
+            }
+        }
+        out
+    }
+
+    /// 哪些“注意”现在走不通，和收紧以后还剩下的另一种。`all`：按清单算的。
+    pub fn closed(&self, all: &[Risk]) -> (Vec<ClosedRisk>, Vec<String>) {
+        if !(self.rules.iter()).any(|r| r.switch.is_some() && r.choice() == Choice::Deny) {
+            return (vec![], vec![]);
+        }
+        let home = self.home();
+        let less = |a: &LoadedApp| without(a, &denied(&choices_of(self.rules, a.id())), home);
+        let others: Vec<_> = self.others.iter().map(|a| less(a)).collect();
+        let others: Vec<_> = others.iter().collect();
+        let now = risks(&less(self.app), &others, home);
+        let (open, before) = (ways(&now), ways(all));
+        // 它自己关了的，各管着哪些
+        let mine: Vec<_> = (denied(&self.choices()).into_iter())
+            .map(|of| (opens(self.app, self.others, &of, home), of))
+            .collect();
+        let closed = (all.iter())
+            .filter(|r| !r.ways.iter().any(|w| open.contains(w)))
+            .map(|r| {
+                let mut causes: Vec<_> = (mine.iter())
+                    .filter(|(opens, _)| opens.contains(&r.text))
+                    .map(|(_, of)| format!("“{}”", capability::permission_title(&of.permission)))
+                    .collect();
+                causes.sort();
+                causes.dedup();
+                ClosedRisk {
+                    risk: r.text.clone(),
+                    why: match causes.is_empty() {
+                        true => "你关了别的应用的有关权限，现在走不通".into(),
+                        false => format!("你关了它的{}，现在走不通", causes.join("、")),
+                    },
+                }
+            })
+            .collect();
+        let left = (now.into_iter())
+            .filter(|r| r.ways.iter().any(|w| !before.contains(w)))
+            .map(|r| r.text)
+            .collect();
+        (closed, left)
+    }
+
+    /// 以前选过、和在看的这个版本对不上的。
+    pub fn unmatched(&self) -> Vec<String> {
+        let items = |a: &LoadedApp| a.manifest.items(&a.config.settings);
+        let before = self.active.map(items);
+        mismatches(
+            &self.choices(),
+            before.as_deref(),
+            &items(self.app),
+            self.home(),
+        )
+    }
+}
+
+/// 收紧过的，在新的这一份里找不到了，或者管的地方变了：原来管的地方可能变回“允许”。
+/// 早就去掉了的不提。
+pub(crate) fn mismatches(
+    choices: &Choices,
+    before: Option<&[ItemNow]>,
+    now: &[ItemNow],
+    home: &Path,
+) -> Vec<String> {
+    (choices.iter())
+        .filter_map(|(of, c)| {
+            let old = before.map(|b| b.iter().find(|i| i.of == *of));
+            match (old, now.iter().find(|i| i.of == *of)) {
+                (Some(None), _) => None,
+                (_, None) => Some(lost(of, *c)),
+                (Some(Some(old)), Some(new)) if old.scope != new.scope => {
+                    Some(shifted(*c, old, new, home))
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// 原来管的地方，现在是不是还都管着。
+fn still_covers(new: &Scope, old: &Scope, home: &Path) -> bool {
+    match (new, old) {
+        (Scope::Folders(new), Scope::Folders(old)) => old.iter().all(|o| {
+            let o = chosen_place(o, home);
+            new.iter().any(|n| o.starts_with(chosen_place(n, home)))
+        }),
+        (Scope::Domains(new), Scope::Domains(old)) => old.iter().all(|o| {
+            new.iter().any(|n| match o.strip_prefix("*.") {
+                Some(base) => n == o || n.starts_with("*.") && domain_matches(n, base),
+                None => domain_matches(n, o),
+            })
+        }),
+        _ => new == old,
+    }
+}
+
+fn shifted(c: Choice, old: &ItemNow, new: &ItemNow, home: &Path) -> String {
+    let place = |i: &ItemNow| match (&i.scope, &i.shown) {
+        (None, _) => "还没有填".to_string(),
+        (Some(Scope::Secrets(ids)), _) => ids.join("、"),
+        (_, shown) => shown.clone().unwrap_or_default(),
+    };
+    let lost = match (&old.scope, &new.scope) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(old), Some(new)) => !still_covers(new, old, home),
+    };
+    format!(
+        "“{}”选的是“{}”，它管的地方变了：原来是 {}，现在是 {}{}",
+        item_text(&new.of),
+        c.title(),
+        place(old),
+        place(new),
+        if lost {
+            "。原来的地方不再归它管"
+        } else {
+            ""
+        }
+    )
+}
+
+fn lost(of: &PermissionItem, c: Choice) -> String {
+    format!(
+        "“{}”以前选的是“{}”，这个版本里没有这一条了。如果是换了写法，新的那条现在是“允许”",
+        item_text(of),
+        c.title()
+    )
+}
+
+fn if_deny(of: &PermissionItem) -> Vec<String> {
+    let mut out = vec![];
+    if of.permission == SECRET {
+        out.push("带着这个密钥的请求会整个被拒绝，不会去掉密钥照发。".into());
+    }
+    out.push("它是按“都允许”写的，也只这样检查过，所以可能因此做不成。".into());
+    out
+}
+
+fn invalid(m: impl Into<String>) -> CommandError {
+    CommandError::new(CommandErrorCode::Invalid, m)
+}
+
+fn stale(m: &str) -> CommandError {
+    CommandError::new(CommandErrorCode::Stale, m)
+}
+
+fn replace(
+    tx: &Transaction,
+    rules: &[Rule],
+    app: &str,
+    of: &PermissionItem,
+    choice: Choice,
+) -> DbResult<()> {
+    for r in rules {
+        if r.spec.app.as_deref() == Some(app) && r.switch.as_ref() == Some(of) {
+            tx.execute("DELETE FROM rules WHERE id = ?1", [r.id])?;
+        }
+    }
+    if choice != Choice::Allow {
+        let spec = RuleSpec {
+            outcome: choice.outcome(),
+            app: Some(app.into()),
+            capability: None,
+            folders: vec![],
+            domains: vec![],
+            commands: vec![],
+            note: String::new(),
+        };
+        add_rule(tx, &spec, Some(of))?;
+    }
+    Ok(())
+}
+
+impl Core {
+    /// 改一条权限的开关，马上生效。收紧不用重新确认权限；放回“允许”要带上看过的 `seen`。
+    pub(crate) fn set_permission(
+        &self,
+        app: &str,
+        of: &PermissionItem,
+        choice: Choice,
+        seen: Option<&str>,
+    ) -> CommandResult<()> {
+        // 卸载以后还留着的，不会再管到什么：可以去掉
+        if choice == Choice::Allow && self.app(app)?.is_none() {
+            let there = self.store.tx(|tx| {
+                // 刚刚又装上了的，要看过才能放开
+                if find_app(tx, app)?.is_some() {
+                    return Ok(false);
+                }
+                let rules = rules_in(tx)?;
+                let there = choices_of(&rules, app).contains_key(of);
+                replace(tx, &rules, app, of, choice)?;
+                Ok(there)
+            })?;
+            if there {
+                return Ok(());
+            }
+        }
+        let row = self.known(app)?;
+        let pending = row.pending.as_ref().map(|p| &p.config);
+        let mut found: Vec<PermissionEntry> = vec![];
+        // 待启用的版本确认权限时的标识，不含开关
+        let mut confirming: Option<(Config, String, Vec<ItemNow>)> = None;
+        for (config, waits) in [(row.active.as_ref(), false), (pending, true)] {
+            let Some(config) = config else { continue };
+            let looked = self.look_at(app, config, None).map_err(invalid)?;
+            found.extend(looked.review.items.into_iter().filter(|e| e.of == *of));
+            if waits {
+                confirming = Some((config.clone(), looked.base, looked.items));
+            }
+        }
+        let before = choices_of(&list_rules(&self.store)?, app)
+            .get(of)
+            .copied()
+            .unwrap_or_default();
+        if choice != Choice::Allow {
+            let Some(e) = found.first() else {
+                return Err(CommandError::new(
+                    CommandErrorCode::NotFound,
+                    "它的清单里没有这一条权限",
+                ));
+            };
+            if !e.choices.contains(&choice) {
+                let why = match &e.fixed {
+                    Some(why) => format!("“{}”不能单独关：{why}", e.title),
+                    None => format!("“{}”没有“{}”", e.title, choice.title()),
+                };
+                return Err(invalid(why));
+            }
+        }
+        if before == choice {
+            return Ok(());
+        }
+        // 不在任何一个版本里的，放回去什么也不会放开
+        if choice == Choice::Allow
+            && !found.is_empty()
+            && !(seen.is_some() && found.iter().all(|e| e.seen.as_deref() == seen))
+        {
+            return Err(stale(
+                "放回“允许”会放开什么，和你看到的不一样了，没有改，请重新看",
+            ));
+        }
+        let done = self.store.tx(|tx| {
+            let rules = rules_in(tx)?;
+            let old = choices_of(&rules, app);
+            let Some(mut a) = find_app(tx, app)? else {
+                return Ok(false);
+            };
+            if old.get(of).copied().unwrap_or_default() != before {
+                return Ok(false);
+            }
+            replace(tx, &rules, app, of, choice)?;
+            // 收紧的不用再确认一遍：确认过的比现在宽
+            if choice > before
+                && let (Some(p), Some((config, base, items))) = (&mut a.pending, &confirming)
+                && p.config == *config
+                && p.confirmed.as_deref() == Some(&with_choices(base, items, &old))
+            {
+                let new = choices_of(&rules_in(tx)?, app);
+                p.confirmed = Some(with_choices(base, items, &new));
+                save_app(tx, &a)?;
+            }
+            Ok(true)
+        })?;
+        match done {
+            true => Ok(()),
+            false => Err(stale("刚刚在别处改过了，没有改，请重新看")),
+        }
+    }
+}
+
+/// 收紧了的各条，写进启用的依据。
+pub fn chosen_lines(r: &PermissionReview) -> Vec<String> {
+    (r.items.iter())
+        .filter(|e| e.choice != Choice::Allow)
+        .map(|e| {
+            let scope = e.scope.as_ref().map(|s| format!("（{s}）"));
+            let scope = scope.unwrap_or_default();
+            format!("{}{scope}：{}", e.title, e.choice.title())
+        })
+        .collect()
+}

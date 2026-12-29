@@ -5,7 +5,8 @@
 
 import { run, status } from "/api.js";
 import { button, empty, exact, exactLines, field, fill, h, inlineOrBlock, message, named, u, verbatim } from "/dom.js";
-import { appTitle, argument, asked, basis, capability, time } from "/words.js";
+import { contract } from "/permissions.js";
+import { appTitle, argument, asked, basis, capabilities, capability, time } from "/words.js";
 
 /** 要用户同意的按钮，出现后多久才点得了。 */
 export const ARM_MS = 1000;
@@ -46,7 +47,7 @@ export async function show(root, { id, shared }) {
     }
     for (const p of shared.approvals) {
       if (cards.has(key(p))) continue;
-      const c = card(p, names.get(p.app) ?? p.app, rearm);
+      const c = card(p, names, rearm);
       cards.set(key(p), c);
       box.append(c.element);
       moved = true;
@@ -99,7 +100,11 @@ const shown = ({ lines, special }) => [
   verbatim(lines),
 ];
 
-function card(p, name, rearm) {
+function card(p, names, rearm) {
+  const called = (id) => named(names.get(id) ?? id, id);
+  // 别的应用请求它做的：第一个是引起的，后面是经过的
+  const [by, ...through] = p.askers ?? [];
+  const from = by && (() => [called(by), through.length > 0 && ["（经过 ", through.map((a, i) => [i > 0 && "、", called(a)]), "）"]]);
   let over = false;
   let locked = true;
   let sending = false;
@@ -108,22 +113,23 @@ function card(p, name, rearm) {
   const note = h("input", { name: "note", autocomplete: "off", maxlength: "1000" });
   const title = `ask-${p.id}`;
 
-  const answer = (allow, always) => async (event) => {
+  const answer = (allow, { always, whole_run = false } = {}) => async (event) => {
     // 连按、按住回车都不算
     if (locked || over || sending || event.detail > 1) return;
     sending = true;
     update();
     fill(outcome, "正在答复…");
     try {
-      await run("answer", { id: p.id, digest: p.digest, allow, note: allow ? "" : note.value });
+      await run("answer", { id: p.id, digest: p.digest, allow, note: allow ? "" : note.value, whole_run });
       let more = "";
       if (always) {
-        await run("add_rule", { rule: {
+        // 已经批准了：规则加不上也不能说成没有答复
+        more = await run("add_rule", { rule: {
           outcome: "allow", app: p.app, capability: "cmd.run",
           folders: [p.command.dir], commands: [p.command.text], note: "批准时选了以后都允许",
-        } });
-        more = "，并加了一条规则";
+        } }).then(() => "，并加了一条规则", (e) => `，但规则没有加上，下次还会问你：${message(e)}`);
       }
+      if (whole_run) more = from ? "，这次运行引起的这一条都允许" : "，这次运行里这一条都允许";
       finish(allow ? `你批准了${more}` : "你拒绝了");
     } catch (e) {
       sending = false;
@@ -135,12 +141,17 @@ function card(p, name, rearm) {
 
   const approve = button("批准", answer(true), { class: "approve" });
   const reject = button("拒绝", answer(false), { class: "reject" });
-  const always = button("批准，以后在这个目录都允许完全相同的命令", answer(true, true), { class: "link" });
-  const buttons = [reject, ...(p.truncated ? [] : [approve]), ...(p.command && !p.truncated ? [always] : [])];
+  const always = button("批准，以后在这个目录都允许完全相同的命令", answer(true, { always: true }), { class: "link" });
+  const whole = button(from
+    ? ["批准，", from(), " 这次运行引起的，", called(p.app), " 的这一条都允许：", u(p.whole_run)]
+    : ["批准，这次运行里都允许：", u(p.whole_run)], answer(true, { whole_run: true }), { class: "link" });
+  const buttons = [reject, ...(p.truncated ? [] : [approve]), ...(p.command && !p.truncated ? [always] : []),
+    ...(p.whole_run && !p.truncated ? [whole] : [])];
   const update = () => buttons.forEach((b) => { b.disabled = locked || over || sending; });
 
   const c = p.command;
   const body = h("div", { class: "card-body" },
+    from && h("p", {}, "由应用 ", from(), " 引起，不是它自己要做的。"),
     c ? [
       h("h3", {}, `命令，共 ${c.lines.length} 行`), shown(c),
       facts([["执行目录", exact(c.dir)], c.dir !== c.workdir && ["能改的范围", exact(c.workdir)],
@@ -157,13 +168,14 @@ function card(p, name, rearm) {
       p.task && ["你交给它的任务", inlineOrBlock(p.task)],
       p.reason && ["它说的原因", u(p.reason)],
       ...p.asked.map((a) => ["询问", asked(a)]),
-    ]));
+    ]),
+    p.capability in capabilities && h("p", {}, button("看约定", () => contract([p.capability], p.app === "agent" ? null : p.app), { class: "link" })));
   const foot = h("div", { class: "card-foot" },
     p.truncated && h("p", { class: "warning" }, "内容太长，上面显示的不完整，所以不能批准，只能拒绝。"),
     field("拒绝的理由（可以不填，会告诉对方）", note),
     h("div", { class: "buttons decide" }, buttons));
   const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": title },
-    h("header", {}, h("h2", { id: title }, p.app === "agent" ? named(name, p.app) : appTitle(name, p.app), " 想要", u(capability(p.capability))),
+    h("header", {}, h("h2", { id: title }, p.app === "agent" ? called(p.app) : appTitle(names.get(p.app) ?? p.app, p.app), " 想要", u(capability(p.capability))),
       h("span", { class: "meta" }, time(p.since), left)),
     body, foot, outcome);
 
@@ -189,7 +201,7 @@ function card(p, name, rearm) {
     lock: (yes) => { locked = yes; update(); },
     end: () => {
       if (over || sending) return false;
-      finish("这个请求已经过期、作废，或在别处答复过了");
+      finish("这个请求不用答复了：已经过期、作废、在别处答复过了，或者你改成了“不允许”");
       return true;
     },
   };
