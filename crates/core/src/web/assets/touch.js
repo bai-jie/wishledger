@@ -54,3 +54,41 @@ export function pull(box, sheet, close) {
   box.addEventListener("touchend", end);
   box.addEventListener("touchcancel", end);
 }
+
+/**
+ * 按住一行往左滑，露出 `.ui-swipe` 里的按钮。`row(按在哪)` 返回那一行，没有就不管；
+ * 松手后由 `settle(那一行, 露出多宽)` 定下来。上下滚动照常归浏览器（样式里写了 touch-action: pan-y）。
+ */
+export function slide(box, row, settle) {
+  let hand;
+  const offset = (line) => new DOMMatrix(getComputedStyle(line).transform).m41;
+  box.addEventListener("touchstart", (e) => {
+    const on = e.touches.length === 1 && row(e.target);
+    const line = on && on.querySelector(".ui-line");
+    hand = on ? { on, line, wide: line.querySelector(".ui-swipe").offsetWidth, x: e.touches[0].clientX, y: e.touches[0].clientY, time: e.timeStamp, from: offset(line), to: 0, held: false } : undefined;
+  }, { passive: true });
+  box.addEventListener("touchmove", (e) => {
+    if (!hand) return;
+    const by = e.touches[0].clientX - hand.x;
+    const down = Math.abs(e.touches[0].clientY - hand.y);
+    if (!hand.held && (e.touches.length > 1 || down > 10)) {
+      hand = undefined;
+      return;
+    }
+    if (!hand.held && Math.abs(by) < 10) return;
+    hand.held = true;
+    hand.to = Math.min(0, Math.max(-hand.wide - 12, hand.from + by));
+    hand.line.style.transition = "none";
+    hand.line.style.transform = `translateX(${hand.to}px)`;
+  }, { passive: true });
+  const end = (e) => {
+    const h = hand;
+    hand = undefined;
+    if (!h?.held) return;
+    const by = h.to - h.from;
+    const fast = Math.abs(by) > 24 && Math.abs(by) / (e.timeStamp - h.time) > 0.4;
+    settle(h.on, e.type === "touchend" && (fast ? by < 0 : h.to < -h.wide / 2) ? h.wide : 0);
+  };
+  box.addEventListener("touchend", end);
+  box.addEventListener("touchcancel", end);
+}

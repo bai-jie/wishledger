@@ -30,7 +30,7 @@
       "expense/2025-12-02/a": {"cents": 50000, "kind": "住房", "note": ""}
     },
     "steps": [
-      {"shows": ["比上月同期少 ¥200.00", "以前的月份"]},
+      {"shows": ["比上月同期少 ¥200.00", "每月花了多少"]},
       {"act": {"name": "plan"}, "values": {"amount": "1000"}, "shows": ["还能花 ¥700.00"]},
       {"act": {"name": "plan"}, "values": {"amount": "200"}, "shows": ["超了 ¥100.00"]},
       {"act": {"name": "plan"}, "values": {"amount": ""}, "hides": ["超了"]}

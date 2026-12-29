@@ -85,15 +85,14 @@ export async function view(): Promise<View> {
   ];
   const row = (i: Item, date: boolean): ListItem => ({
     key: i.key,
-    children: [
-      { type: "checkbox", style: "task", label: i.value.title, checked: i.value.done, action: { name: "check", data: i.key } },
-      ...(date ? [{ type: "text" as const, style: "hint" as const, text: [says(due(i), today), i.value.clock].filter(Boolean).join(" ") }] : !i.value.done && i.value.clock ? [{ type: "text" as const, style: "hint" as const, text: i.value.clock }] : []),
+    title: i.value.title,
+    tags: [
+      ...(date ? [{ text: says(due(i), today), tone: due(i) < today ? "bad" as const : undefined }] : []),
+      ...(i.value.clock && !i.value.done ? [{ text: i.value.clock }] : []),
     ],
+    children: [{ type: "checkbox", style: "task", label: i.value.title, checked: i.value.done, action: { name: "check", data: i.key } }],
     detail: i.value.done
-      ? [
-          { type: "text", text: i.value.title },
-          { type: "button", label: "删除", style: "danger", action: { name: "remove", data: i.key } },
-        ]
+      ? []
       : [
           {
             type: "form",
@@ -105,9 +104,11 @@ export async function view(): Promise<View> {
               { name: "clock", label: "几点提醒", kind: "time", value: i.value.clock, hint: "不填就不提醒" },
             ],
           },
-          ...(i.value.due === later(today, 1) ? [] : [{ type: "button" as const, label: "明天再做", action: { name: "tomorrow", data: i.key } }]),
-          { type: "button", label: "删除", style: "danger", action: { name: "remove", data: i.key } },
         ],
+    quick: [
+      ...(i.value.done || i.value.due === later(today, 1) ? [] : [{ label: "明天再做", icon: "sun" as const, action: { name: "tomorrow", data: i.key } }]),
+      { label: "删除", style: "danger", action: { name: "remove", data: i.key } },
+    ],
   });
   const first = [...late, ...now, ...left.filter((i) => !late.includes(i) && !now.includes(i))];
   // 整个界面有上限，太多时只放前面的
@@ -124,28 +125,38 @@ export async function view(): Promise<View> {
         type: "form",
         submit: "加上",
         action: { name: "add" },
-        fields: [{ name: "title", label: "要做什么，如：明天 15:00 交电费", kind: "text", required: true }],
+        fields: [
+          { name: "title", label: "要做什么，如：明天 15:00 交电费", kind: "text", required: true },
+          { name: "due", label: "哪天做", kind: "date" },
+          { name: "clock", label: "几点提醒", kind: "time" },
+        ],
       },
       ...(left.length > 0 ? [{ type: "text" as const, style: "title" as const, text: `还有 ${left.length} 件` }] : []),
-      ...groups.flatMap(([title, those, date]): View[] => {
-        const shown = those.slice(0, room);
-        room -= shown.length;
-        return shown.length > 0 ? [{ type: "list", title: title || undefined, empty: "", items: shown.map((i) => row(i, date)) }] : [];
-      }),
       ...(left.length > 0
         ? []
         : [{ type: "list" as const, items: [], empty: finished.length > 0 ? "没有要做的事，都做完了" : "没有要做的事。在上面写一件，前面加上“明天”“周五 9:00”就会排到那时" }]),
-      ...(finished.length > 0
-        ? [{
-            type: "card" as const,
-            title: `做完的 ${finished.length} 件`,
-            collapsed: left.length > 0,
-            children: [
-              { type: "list" as const, empty: "", items: finished.slice(0, 100).map((i) => row(i, false)) },
-              { type: "button" as const, label: "清掉做完的", action: { name: "clear" } },
-            ],
-          }]
-        : []),
+      {
+        type: "column",
+        search: true,
+        children: [
+          ...groups.flatMap(([title, those, date]): View[] => {
+            const shown = those.slice(0, room);
+            room -= shown.length;
+            return shown.length > 0 ? [{ type: "list", title: title || undefined, empty: "", items: shown.map((i) => row(i, date)) }] : [];
+          }),
+          ...(finished.length > 0
+            ? [{
+                type: "card" as const,
+                title: `做完的 ${finished.length} 件`,
+                collapsed: left.length > 0,
+                children: [
+                  { type: "list" as const, empty: "", items: finished.slice(0, 100).map((i) => row(i, false)) },
+                  { type: "button" as const, label: "清掉做完的", action: { name: "clear" } },
+                ],
+              }]
+            : []),
+        ],
+      },
     ],
   };
 }
@@ -160,7 +171,9 @@ export async function act(a: UiAction): Promise<string> {
     return title;
   };
   if (a.name === "add") {
-    const { title, due, clock } = split(named(a.values.title), today);
+    const said = split(named(a.values.title), today);
+    const title = said.title, clock = a.values.clock || said.clock;
+    const due = a.values.due || said.due || (clock ? today : undefined);
     const { bytes } = await random.bytes({ length: 4 });
     const more = await put(`todo/${unix_ms}-${bytes.join("")}`, null, { title, done: false, ...(due ? { due } : {}), ...(clock ? { clock } : {}) }, now);
     return `加上了：${title}${due && !clock ? `，${says(due, today)}做` : ""}${more}`;

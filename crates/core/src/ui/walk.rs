@@ -595,7 +595,7 @@ fn check_value(f: &Field, v: &str) -> Result<(), String> {
             FieldKind::Toggle => ["true", "false"].contains(&v),
             FieldKind::Multi => are_options(f.options.as_deref().unwrap_or_default(), v),
             FieldKind::Date => is_date(v),
-            FieldKind::Select => f.options.iter().flatten().any(|o| o == v),
+            FieldKind::Select => f.options.iter().flatten().any(|o| o.label() == v),
             FieldKind::Text => !v.contains('\n'),
             FieldKind::Multiline => true,
         };
@@ -621,7 +621,9 @@ fn fill(fields: &[Field], how: Sample, world: &World) -> BTreeMap<String, String
             (Sample::Empty, FieldKind::Toggle) => "false".into(),
             (_, FieldKind::Toggle) => "true".into(),
             (Sample::Empty, _) if !f.required => String::new(),
-            (_, FieldKind::Select | FieldKind::Multi) => first.cloned().unwrap_or_default(),
+            (_, FieldKind::Select | FieldKind::Multi) => {
+                first.map(|o| o.label().into()).unwrap_or_default()
+            }
             (Sample::Odd, FieldKind::Time) => "23:59".into(),
             (_, FieldKind::Time) => "09:30".into(),
             // 填得进去的最小的数
