@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::approver::ASK_USER;
+use crate::{approver::ASK_USER, builtin::fs::Fingerprint};
 
 const S: i64 = 1000;
 const NOTHING: &str = "return 'ok';";
@@ -492,4 +492,30 @@ fn putting_files_into_a_watched_folder_counts_as_starting_the_app() {
     notes("xie", "~/Downloads/看");
     assert!(risks("xie").contains("它能让这些应用移动文件：w"));
     assert!(risks("w").contains("这些应用能让它移动文件：xie"));
+}
+
+/// 同时放两个文件：先记下的，不会被排在后面的当成时间不对而删掉。
+#[test]
+fn a_file_noted_while_another_waits_stays_noted() {
+    let e = Env::new();
+    e.enable(watcher("w", "~/Downloads", NOTHING));
+    let f = |ino| Fingerprint {
+        ino,
+        size: 1,
+        mtime_ns: 1,
+    };
+    let first = |tx: &rusqlite::Transaction, now: i64| {
+        let sql = "INSERT INTO placed_files(folder, ino, mtime, app, request, depth, time)
+                   VALUES('/x', 1, 1, 'w', 1, 0, ?1)";
+        tx.execute(sql, [now]).unwrap();
+    };
+    e.queued(S, first, |c| {
+        c.note_placed("/x", &f(2), "w", 2, 0).unwrap();
+    });
+    let n = e.sys().core().store.tx(|tx| {
+        tx.query_row("SELECT COUNT(*) FROM placed_files", [], |r| {
+            r.get::<_, i64>(0)
+        })
+    });
+    assert_eq!(n.unwrap(), 2);
 }
