@@ -83,19 +83,34 @@ for (const size of Object.keys(SIZES)) {
   const phone = size === "phone";
   const [columns, width, height] = phone ? [9, 200, 420] : [4, 480, 430];
   const cell = (s) => `<figure><div><img src="${size}-${s.id}.png"></div><figcaption>${escape(s.title)}<br><code>${s.id}</code></figcaption></figure>`;
-  const html = `<!doctype html><meta charset=utf-8><style>
+  // 一张图最高能到 3 万多像素（Playwright 限制），放不下就分几张
+  const sheets = [[]];
+  let tall = 0;
+  for (const g of [...new Set(states.map((s) => s.groupTitle))]) {
+    const own = states.filter((s) => s.groupTitle === g);
+    const need = Math.ceil(own.length / columns) * (height + 60) + 60;
+    if (tall > 0 && tall + need > 28_000) {
+      sheets.push([]);
+      tall = 0;
+    }
+    tall += need;
+    sheets.at(-1).push(`<h2>${escape(g)}</h2><section>${own.map(cell).join("")}</section>`);
+  }
+  for (const [n, sections] of sheets.entries()) {
+    const name = `contact-${size}${n > 0 ? `-${n + 1}` : ""}`;
+    fs.writeFileSync(`/out/${name}.html`, `<!doctype html><meta charset=utf-8><style>
     body{margin:16px;font:13px/1.4 sans-serif;background:#ddd;width:${columns * (width + 12)}px}
     section{display:grid;grid-template-columns:repeat(${columns},${width}px);gap:12px}h2{margin:18px 0 8px}
     figure{margin:0}figure div{height:${height}px;overflow:hidden;background:#fff}img{width:100%;display:block}code{color:#555}</style>
-    ${[...new Set(states.map((s) => s.groupTitle))].map((g) => `<h2>${escape(g)}</h2><section>${states.filter((s) => s.groupTitle === g).map(cell).join("")}</section>`).join("")}`;
-  fs.writeFileSync(`/out/contact-${size}.html`, html);
-  const page = await browser.newPage();
-  await page.setViewport({ width: columns * (width + 12) + 32, height: 800 });
-  await page.goto(`file:///out/contact-${size}.html`, { waitUntil: "load" });
-  await page.screenshot({ path: `/out/contact-${size}.png`, fullPage: true });
-  await page.close();
+    ${sections.join("")}`);
+    const page = await browser.newPage();
+    await page.setViewport({ width: columns * (width + 12) + 32, height: 800 });
+    await page.goto(`file:///out/${name}.html`, { waitUntil: "load" });
+    await page.screenshot({ path: `/out/${name}.png`, fullPage: true });
+    await page.close();
+  }
 }
 await browser.close();
-console.log(`${states.length} 个状态，${Object.keys(SIZES).length} 种宽度。拼图是输出目录里的 contact-desktop.png 和 contact-phone.png`);
+console.log(`${states.length} 个状态，${Object.keys(SIZES).length} 种宽度。拼图是输出目录里的 contact-desktop.png 和 contact-phone.png，放不下的在 -2、-3 里`);
 if (problems.length) console.log(`有 ${problems.length} 个问题：\n${problems.map((p) => `- ${p}`).join("\n")}`);
 process.exit(problems.length ? 1 : 0);
