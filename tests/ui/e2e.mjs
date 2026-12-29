@@ -1109,11 +1109,21 @@ async function homePage() {
   await go("#/apps");
   await until("排在最前", async () => (await cards())[0] === "记账");
   await click("整理");
+  // 先等它画出来，不然等的是画之前的滑动
+  await page.waitForSelector("button[aria-label=固定待办]");
   await tap("button[aria-label=固定待办]");
   await page.waitForSelector("button[aria-label=取消固定待办]");
   await tap("button[aria-label='往前移：待办']");
+  // 上一下的结果回来时正按着下一个：等松手再重画，这一下不能丢
+  const finish = await page.waitForSelector("button[data-done]");
+  await finish.scrollIntoView();
+  const done = await finish.boundingBox();
+  await page.mouse.move(done.x + done.width / 2, done.y + done.height / 2);
+  await page.mouse.down();
   await until("移到前面", () => page.$eval("#nav .nav-pinned ul", (e) => e.innerText.trim().split(/\s+/).join() === "待办,记账"));
-  await click("整理好了");
+  await sleep(500);
+  await page.mouse.up();
+  await until("整理好了", async () => !(await page.$("button[data-done]")));
   await until("按新的顺序", async () => (await cards()).slice(0, 2).join() === "待办,记账");
   // 外观换上、保留以后重新打开还在
   const pick = async (name, value) => {
@@ -1227,6 +1237,15 @@ async function phoneMoves() {
   await p.touchscreen.tap(...await middle("timeline"));
   await at("点到了动态", () => location.hash === "#/timeline" && !!document.querySelector("#main > .page-timeline"));
   await still();
+  // 点得快、点得慢都要到点的那格：水滴还在路上、冲过了头都不算
+  for (const [name, ms] of [["wish", 0], ["timeline", 60], ["wish", 120], ["timeline", 30]]) {
+    await p.touchscreen.touchStart(...await middle(name));
+    await sleep(ms);
+    await p.touchscreen.touchEnd();
+    await until(`按 ${ms} 毫秒，点到了 ${name}`, () => p.evaluate((name) => location.hash === `#/${name}` && !!document.querySelector(`#main > .page-${name}`), name));
+    await still();
+  }
+  await went();
   await p.focus("#nav .nav-main a[href='#/me']");
   await p.keyboard.press("Enter");
   await at("键盘到了“我的”", () => location.hash === "#/me" && !!document.querySelector("#main > .page-me:not([inert])"));
@@ -2150,8 +2169,7 @@ async function trickyUi() {
   assert.ok(await page.evaluate(() => window.worded), "慢慢往回滚一点就带字");
   await scroll(200);
   await page.evaluate(() => scrollTo(0, 0));
-  await sleep(500);
-  assert.equal(await small(), false, "停下以后还带着字");
+  await until("停下以后又带着字", async () => !(await small()));
   // 让开过别的按钮以后，那个按钮没有了，也要恢复带字
   await page.evaluate(() => {
     const at = document.querySelector(".ui-float").getBoundingClientRect();

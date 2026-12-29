@@ -41,6 +41,7 @@ async function live(root, name, content) {
   async function draw(force) {
     const turn = begin(force === true);
     const data = await load();
+    await turn.free();
     if (gone || turn.late()) return;
     watch(data.store);
     const now = JSON.stringify(data);
@@ -245,7 +246,7 @@ function uses(data, redraw) {
       open: unfolded, ontoggle: (e) => { unfolded = e.target.open; },
     }, h("summary", {}, `没有单独选的（${rest.length}）`), h("ul", { class: "rows" }, rest.map(row)))),
     h("p", { class: "hint" }, "用哪套由你选，应用选不了。换了马上生效。"),
-    external && h("p", { class: "hint" }, "“外部命令”是本机的一个程序，在", h("a", { href: "#/settings" }, "“我的 → 记录”"), "里看。"));
+    external && h("p", { class: "hint" }, "“外部命令”是本机的一个程序，在", h("a", { href: "#/settings/command" }, "“我的 → 记录 → 本机的程序”"), "里看。"));
 }
 
 /** 以前内容只留在本机，改了会发到云端：先问一次。 */

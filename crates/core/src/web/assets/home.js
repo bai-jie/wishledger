@@ -128,8 +128,10 @@ export async function show(root, { shared }) {
       }
     };
     const move = (by) => change(() => {
+      // 画好以后可能又动过别的，按现在的位置算
+      const here = look().pinned.indexOf(a.app);
       const pinned = look().pinned.filter((x) => x !== a.app);
-      pinned.splice(at + by, 0, a.app);
+      pinned.splice(Math.max(0, here + by), 0, a.app);
       return setPinned(pinned);
     });
     const arrow = (by, sign, name) => button(icon(sign), move(by), {
@@ -262,6 +264,7 @@ export async function show(root, { shared }) {
     for (const e of entries) if (!last.has(e.app_id) && !e.uninstalled) last.set(e.app_id, e);
     const next = { apps, problems, recent: entries, last, wishes: wishes.filter((w) => w.status === "question" && !w.uninstalled && !w.stuck),
       notice: apps.length === 0 ? await run("wish_notice") : null };
+    await turn.free();
     // 正在整理时不挪动
     if (turn.late() || !turn.must() && arranging) return;
     const now = JSON.stringify([next, [...last], shared.approvals.map((p) => p.digest)]);

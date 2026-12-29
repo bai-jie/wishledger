@@ -79,6 +79,7 @@ export async function one(root, { id }) {
     // 改样子的，和正在用的比着看；正在用的画不出来就只看新的
     if (look && info.active) look.now = await run("app_view", { app: id }).catch(() => undefined);
     const phone = await needs(info, review);
+    await turn.free();
     // 取数据、画界面时可能又取了一次，或开始填了
     if (turn.late() || !turn.must() && busy()) return;
     turn.drawn();
