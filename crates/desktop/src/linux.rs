@@ -3,7 +3,7 @@
 use std::{
     cell::Cell,
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -585,6 +585,16 @@ pub fn ask_to_close(w: &WebviewWindow, tell: Tell, autostart: Option<bool>) {
         }
     });
     d.show_all();
+}
+
+/// 用默认的文件管理器打开。
+pub fn open_folder(dir: &Path) -> Result<(), String> {
+    use gtk::{gio, prelude::FileExt};
+    gio::AppInfo::launch_default_for_uri(
+        &gio::File::for_path(dir).uri(),
+        gio::AppLaunchContext::NONE,
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// 桌面设置的“下载”文件夹。

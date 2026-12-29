@@ -21,6 +21,7 @@ pub mod contract_file;
 pub mod contract_value;
 pub mod core;
 pub mod core_dump;
+pub mod data_place;
 pub mod examples;
 pub mod explain;
 pub mod failure;

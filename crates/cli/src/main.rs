@@ -214,6 +214,8 @@ enum Sub {
         #[command(subcommand)]
         action: Option<contents::ContentsAction>,
     },
+    /// 数据存在哪、占多大，卸载程序后会留下什么
+    Place,
     /// 删除多少天之前的历史，连记录一起（不能恢复）
     DeleteHistory {
         #[arg(long)]
@@ -374,6 +376,7 @@ fn options(args: &Args) -> Result<SystemOptions, String> {
     let usual = places::places(None, None).is_ok_and(|(d, _)| d == data);
     let mut o = SystemOptions::new(data, home);
     o.keyring = keyring::system();
+    o.usual = usual;
     o.keyring_first = usual;
     o.notifier = Arc::new(print_notification);
     o.can_answer = std::io::stdin().is_terminal();
@@ -1095,6 +1098,7 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Rollback { app, version } => Command::Rollback { app, version },
         Sub::Export { contents } => return export(&c, contents),
         Sub::Contents { action: None } => Command::Storage {},
+        Sub::Place => Command::DataPlace {},
         Sub::Contents { action: Some(a) } => match contents::command(&c, a, now, args.json)? {
             Some(c) => c,
             None => return Ok(()),
