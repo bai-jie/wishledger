@@ -151,7 +151,7 @@ fn has_a_limit_for_each_app() {
         .tx(|tx| {
             for i in 1..200 {
                 tx.execute(
-                    "INSERT INTO reminders SELECT app, ?1, at, daily, title, body, request
+                    "INSERT INTO reminders SELECT app, ?1, at, daily, title, body, request, held
                      FROM reminders WHERE id = '0'",
                     [i.to_string()],
                 )?;
@@ -165,15 +165,107 @@ fn has_a_limit_for_each_app() {
     assert_eq!(says(&set(&e, "b", "多", at, false)), "好");
 }
 
+/// 停用、启用，或不允许、重新允许。
+fn stop(e: &Env) {
+    e.run(Command::Disable { app: "a".into() });
+}
+fn start(e: &Env) {
+    e.run(Command::Enable { app: "a".into() });
+}
+
 #[test]
-fn stopping_clearing_or_removing_the_app_forgets_them() {
+fn stopping_keeps_them_silent_and_starting_tells_what_was_missed() {
+    let mut e = enabled("a");
+    let at = from(10 * MIN);
+    set(&e, "a", "一", at, false);
+    set(&e, "a", "二", at + MIN, false);
+    set(&e, "a", "天天", at + 2 * MIN, true);
+    set(&e, "a", "以后", at + 9 * MIN, false);
+    stop(&e);
+    let r = e.app("a").reminders.unwrap();
+    assert_eq!((r.count, r.silent), (4, true));
+    assert_eq!(e.sys().next_timer().unwrap(), None);
+    assert!(sent_at(&e, at + 5 * MIN).is_empty());
+    e.restart();
+    assert!(sent(&e).is_empty());
+    start(&e);
+    let got = sent(&e);
+    assert_eq!(got.len(), 1, "{got:?}");
+    let (a, b) = (shown(at), shown(at + MIN));
+    let day = &shown(at + 2 * MIN)[11..16];
+    assert_eq!(
+        got[0],
+        format!("停用期间错过了 3 个提醒 {a} 该一了\n{b} 该二了\n每天 {day} 该天天了")
+    );
+    assert!(sent(&e).is_empty(), "只说一次");
+    let told = e.timeline();
+    assert!(
+        told.iter()
+            .any(|t| t.summary == format!("停用期间错过了 {a} 的提醒“该一了”：别忘"))
+    );
+    let r = e.app("a").reminders.unwrap();
+    assert_eq!((r.count, r.next, r.silent), (2, at + 9 * MIN, false));
+    assert_eq!(e.sys().next_timer().unwrap(), Some(at + 9 * MIN));
+    assert_eq!(sent_at(&e, at + 9 * MIN), ["该以后了 别忘"]);
+    assert_eq!(sent_at(&e, at + 2 * MIN + DAY), ["该天天了 别忘"]);
+}
+
+#[test]
+fn a_long_list_of_missed_ones_is_cut() {
+    let e = enabled("a");
+    let at = from(10 * MIN);
+    for i in 0..8 {
+        set(&e, "a", &i.to_string(), at, false);
+    }
+    stop(&e);
+    e.clock.store(at + MIN, Ordering::SeqCst);
+    start(&e);
+    let got = sent(&e);
+    assert_eq!(got.len(), 1);
+    assert!(got[0].ends_with("还有 3 个，见动态"), "{got:?}");
+}
+
+#[test]
+fn a_new_version_keeps_them_unless_it_drops_the_permission() {
     let e = enabled("a");
     let at = from(10 * MIN);
     set(&e, "a", "一", at, false);
-    e.run(Command::Disable { app: "a".into() });
-    e.run(Command::Enable { app: "a".into() });
-    assert_eq!(count(&e, "a"), 0);
+    set(&e, "a", "二", at + 5 * MIN, false);
+    let update = |version, permissions| {
+        let mut p = ui_package("a", permissions, CODE);
+        p.manifest.version = version;
+        e.enable(p);
+    };
+    update(2, json!({"remind": true, "state": true}));
+    assert_eq!(e.app("a").reminders.unwrap().next, at);
+    // 停用着换版本，也一样留着
+    stop(&e);
+    e.clock.store(at + MIN, Ordering::SeqCst);
+    update(3, json!({"remind": true, "state": true}));
+    let got = sent(&e);
+    assert_eq!(got.len(), 1);
+    assert!(got[0].starts_with("停用期间错过了 1 个提醒"), "{got:?}");
 
+    let code = "export async function view(c: Context): Promise<View> { return { type: 'text', text: '4' }; }
+        export async function act(a: UiAction): Promise<void> { await state.set({ key: 'k', value: 1 }); }";
+    let mut p = ui_package("a", json!({"state": true}), code);
+    p.manifest.version = 4;
+    e.install(p.clone());
+    assert!(e.app("a").reminders.unwrap().dropped_by_pending);
+    e.enable(p);
+    assert_eq!(count(&e, "a"), 0);
+    let told = e.timeline();
+    assert!(
+        told.iter()
+            .any(|t| t.summary.contains("原来定好的 1 个提醒取消了"))
+    );
+    assert!(sent_at(&e, at + 5 * MIN).is_empty());
+}
+
+#[test]
+fn clearing_or_removing_the_app_forgets_them() {
+    let e = enabled("a");
+    let at = from(10 * MIN);
     let run = set(&e, "a", "一", at, false).entry.run_id.unwrap();
     e.run(Command::ClearAppData { app: "a".into() });
     assert_eq!(count(&e, "a"), 0);
@@ -184,15 +276,6 @@ fn stopping_clearing_or_removing_the_app_forgets_them() {
     e.undo(gone);
     e.undo(run);
     assert_eq!(count(&e, "a"), 0);
-
-    set(&e, "a", "一", at, false);
-    let v2 = "export async function view(c: Context): Promise<View> { return { type: 'text', text: '2' }; }
-        export async function act(a: UiAction): Promise<void> { await state.set({ key: 'k', value: 1 }); }";
-    let mut v2 = ui_package("a", json!({"state": true}), v2);
-    v2.manifest.version = 2;
-    e.enable(v2);
-    assert_eq!(count(&e, "a"), 0, "新版本不再要这项权限");
-    assert!(sent_at(&e, at).is_empty());
 
     install(&e, "b");
     set(&e, "b", "一", at + DAY, false);
@@ -242,14 +325,30 @@ fn obeys_the_switch_when_the_time_comes() {
     let at = from(10 * MIN);
     set(&e, "a", "一", at, false);
     set(&e, "a", "天天", at, true);
+    set(&e, "a", "做完的", at + MIN, false);
+    set(&e, "a", "以后", at + 30 * MIN, false);
     choose(&e, "a", "remind", Choice::Deny);
     assert_eq!(says(&set(&e, "a", "二", at, false)), "denied");
+    // 不允许了也能取消，不然重新允许后会响
+    assert_eq!(says(&cancel(&e, "a", "做完的")), "好");
+    assert!(e.app("a").reminders.unwrap().silent);
     assert!(sent_at(&e, at).is_empty());
     assert!(e.timeline()[0].summary.contains("没有提醒你"));
+    let told = e.records(RecordType::Skip).len();
+    assert!(sent_at(&e, at + 2 * MIN).is_empty());
+    assert_eq!(e.records(RecordType::Skip).len(), told, "只记一次");
+    assert_eq!(e.sys().next_timer().unwrap(), Some(at + 30 * MIN));
     // 定的时候同意过的，不用到时候再问
     choose(&e, "a", "remind", Choice::Allow);
     choose(&e, "a", "remind", Choice::Ask);
-    assert_eq!(sent_at(&e, at + DAY).len(), 1);
+    let got = sent(&e);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(
+        got[0].starts_with("不允许提醒期间错过了 2 个提醒"),
+        "{got:?}"
+    );
+    assert_eq!(sent_at(&e, at + 30 * MIN), ["该以后了 别忘"]);
+    assert_eq!(sent_at(&e, at + DAY), ["该天天了 别忘"]);
 }
 
 #[test]

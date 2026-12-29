@@ -140,7 +140,7 @@ impl Core {
         let mut out = None;
         for app in self.enabled_apps()? {
             let n = self.next_run(app.id(), &app.manifest.triggers)?;
-            let reminder = self.reminders(app.id())?.map(|(_, at, _)| at);
+            let reminder = self.next_reminder(app.id())?;
             out = out.into_iter().chain(n).chain(reminder).min();
         }
         Ok(out)

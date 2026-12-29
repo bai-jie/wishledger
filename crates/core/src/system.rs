@@ -22,7 +22,7 @@ use crate::{
     builtin::{
         Cx,
         fs::{FsActor, private_place},
-        remind::{REMIND, forget_reminders},
+        remind::{REMIND, drop_reminders, hold_reminders},
     },
     capability::{self, FS_ADDED, FsRestoreReply, ManualEvent, to_value},
     checker, codegen,
@@ -369,9 +369,8 @@ impl System {
             }
             Command::Disable { app } => {
                 c.known(&app)?;
-                c.update_app(&app, |tx, a| {
+                c.update_app(&app, |_, a| {
                     a.enabled = false;
-                    forget_reminders(tx, &app)?;
                     c.count_stop(&app);
                     Ok(())
                 })?;
@@ -1515,7 +1514,9 @@ impl Core {
         )?;
         forget_dropped(tx, loaded)?;
         if !loaded.permissions.contains_key(REMIND) {
-            forget_reminders(tx, app)?;
+            drop_reminders(tx, app, self.now())?;
+        } else if !was_running {
+            hold_reminders(tx, app, self.now())?;
         }
         tx.execute("DELETE FROM from_files WHERE app = ?1", [app])?;
         self.reset_timers(tx, app, &loaded.manifest.triggers, was_running)?;
@@ -1778,6 +1779,7 @@ impl Core {
         a.failures = 0;
         // 停用期间的定时不算错过，出现的文件不算新的
         self.reset_watches(tx, loaded.id(), &[])?;
+        hold_reminders(tx, loaded.id(), self.now())?;
         self.reset_timers(tx, loaded.id(), &loaded.manifest.triggers, false)
     }
 
@@ -2096,8 +2098,17 @@ impl Core {
             true => self.next_run(&a.app, &triggers)?,
             false => None,
         };
-        let reminders =
-            (self.reminders(&a.app)?).map(|(count, next, title)| Reminders { count, next, title });
+        let reminders = match self.reminders(&a.app)? {
+            None => None,
+            Some((count, next, title)) => Some(Reminders {
+                count,
+                next,
+                title,
+                silent: self.reminders_silent(&a.app)?,
+                dropped_by_pending: (manifest(a.pending.as_ref().map(|p| &p.config)))
+                    .is_some_and(|m| !m.permissions.contains_key(REMIND)),
+            }),
+        };
         let watch_problem = match a.enabled && a.paused.is_none() {
             true => self.watching.problem(&a.app),
             false => None,

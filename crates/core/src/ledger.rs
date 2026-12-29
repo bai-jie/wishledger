@@ -232,10 +232,11 @@ CREATE TABLE IF NOT EXISTS timers(
   app TEXT NOT NULL, timer TEXT NOT NULL, last INTEGER NOT NULL,
   -- 系统时间往回改之前处理到哪里
   was INTEGER, PRIMARY KEY(app, timer));
--- 应用定好的提醒，见 builtin/remind.rs。`daily` 是每天的几点；`request` 是定它的请求
+-- 应用定好的提醒，见 builtin/remind.rs。`daily` 是每天的几点；`request` 是定它的请求；
+-- `held`：到了时刻却因为停用（stopped）或不允许（refused）没有发，等恢复后一起说
 CREATE TABLE IF NOT EXISTS reminders(
   app TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, daily TEXT, title TEXT NOT NULL, body TEXT NOT NULL,
-  request INTEGER NOT NULL, PRIMARY KEY(app, id));
+  request INTEGER NOT NULL, held TEXT, PRIMARY KEY(app, id));
 CREATE INDEX IF NOT EXISTS reminders_at ON reminders(at);
 -- 因新文件运行的应用在看哪些文件夹（实际位置），和已经见过的文件，见 watching.rs
 CREATE TABLE IF NOT EXISTS watches(

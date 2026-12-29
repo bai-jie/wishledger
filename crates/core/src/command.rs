@@ -752,7 +752,7 @@ pub enum AppStatus {
     NotEnabledYet,
 }
 
-/// 应用定好、还没到时刻的提醒。
+/// 应用定好、还会响的提醒。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Reminders {
     pub count: u32,
@@ -760,6 +760,10 @@ pub struct Reminders {
     pub next: i64,
     /// 最近的一个的标题，应用写的
     pub title: String,
+    /// 停用了，或不允许它提醒：先留着，到时刻不响
+    pub silent: bool,
+    /// 待启用的版本不再要这项权限：启用后都取消
+    pub dropped_by_pending: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
