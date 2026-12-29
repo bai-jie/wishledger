@@ -169,6 +169,21 @@ function ticks(low, high) {
   return out;
 }
 
+/** 没有内容时：图标、第一句、其余的话。占大块还是小小一行，由 `roomy` 定。 */
+function blank(words, picture) {
+  const [, first, rest] = words.match(/^(.*?(?:[。！？!?\n]|$))([^]*)$/);
+  return h("div", { class: "ui-empty" }, h("span", { class: "tile" }, picture),
+    h("p", {}, h("strong", {}, first.trim().replace(/。$/, "")), rest.trim() && h("span", {}, rest.trim())));
+}
+
+/** 这一页除了数字和日期就只有一处空着的：画大些，最常做的事也放到这里，不再悬浮。返回放在哪里。 */
+function roomy(page) {
+  const all = page.querySelectorAll(".ui-empty");
+  if (all.length !== 1 || all[0].closest(".ui-card, .ui-chart") || page.querySelector(".ui-list, .ui-schedule, .ui-table, .ui-form, .ui-chart, .ui-timer")) return null;
+  all[0].classList.add("large");
+  return all[0];
+}
+
 const valuesOf = (p) => [p.value].flat();
 let gradients = 0;
 
@@ -179,7 +194,7 @@ function chart(v) {
 
 function shell(v, readout, picture, columns, rows) {
   return h("figure", { class: `ui-chart ${v.kind}` }, h("figcaption", {}, v.title),
-    v.points.length === 0 ? h("p", { class: "ui-empty" }, "还没有数据") : [readout, picture,
+    v.points.length === 0 ? blank("还没有数据", appIcon("chart")) : [readout, picture,
       h("details", {}, h("summary", {}, "看数字"), table(columns, rows))]);
 }
 
@@ -536,7 +551,7 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
 
   function items(v, at) {
     const head = (v.title || v.note) && h("div", { class: "ui-head" }, h("span", {}, v.title), v.note && h("span", {}, v.note));
-    if (v.items.length === 0) return h("div", { class: "ui-group" }, head, h("p", { class: "ui-empty" }, v.empty));
+    if (v.items.length === 0) return h("div", { class: "ui-group" }, head, blank(v.empty, appIcon(info.icon)));
     const key = local("list", at);
     const all = opened.has(key) || v.items.length <= FIRST;
     return h("div", { class: "ui-group" }, head,
@@ -659,7 +674,7 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
 
   /** 一天的时间轴：同时的几件并排。单位是小时的几分之几，多高由样子定（--hour）。 */
   function schedule(v, at) {
-    if (v.entries.length === 0) return h("p", { class: "ui-empty" }, v.empty);
+    if (v.entries.length === 0) return blank(v.empty, appIcon("calendar"));
     const minute = (s) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
     const all = v.entries.map((e) => ({ e, from: minute(e.start), to: Math.max(minute(e.end ?? e.start), minute(e.start) + 40) }))
       .sort((a, b) => a.from - b.from || b.to - a.to);
@@ -799,6 +814,11 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
     floating = null;
     sheetForms = new Set();
     const now = h("div", {}, one(info.view, "0"));
+    const space = roomy(now);
+    if (space && floating) {
+      space.append(floating);
+      floating = null;
+    }
     // 弹出它的那一条没有了
     if (!sheet) up = null;
     const layers = h("div", {}, floating && posed(h("div", {}, floating)), paintSheet());

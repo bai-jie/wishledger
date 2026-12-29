@@ -17,7 +17,7 @@
 .app-ui:focus { outline: none; }
 /* 背后有应用自己颜色的光（effects.css）时让它透过来；启用前看的那一份没有光，是实底 */
 :root:not([data-effects="off"]) [data-lit] .app-ui { background: none; }
-.app-ui-note { font-size: var(--tiny); color: var(--muted); text-align: center; padding: 9px 18px 0; }
+.app-ui-note { font-size: var(--tiny); color: color-mix(in srgb, var(--muted) 80%, var(--ink)); text-align: center; padding: 9px 18px 0; }
 .app-ui-body, .app-ui-over { grid-column: 1; grid-row: 2; min-width: 0; }
 .app-ui-body { padding: 14px 18px 22px; overflow-wrap: anywhere; }
 .app-ui.floats .app-ui-body { padding-bottom: 92px; }
@@ -55,7 +55,15 @@ button.ui-fold { all: unset; box-sizing: border-box; display: flex; align-items:
 .ui-text.hint { font-size: var(--small); color: var(--muted); }
 .ui-text.article { font-size: calc(var(--text) * 1.07); line-height: 1.75; max-width: 40em; }
 .ui-text.article p { min-height: .6em; margin-bottom: .5em; }
-.ui-empty { color: var(--muted); text-align: center; padding: 22px 12px; }
+/* 没有内容：平时是一行，整页都空着时是一大块 */
+.ui-empty { display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); padding: 18px 12px; }
+.ui-empty .tile { width: 28px; height: 28px; border-radius: 9px; background: var(--fill); color: inherit; }
+.ui-empty strong { font-weight: inherit; } .ui-empty p > span { display: block; font-size: var(--small); }
+.ui-empty.large { flex-direction: column; gap: 14px; text-align: center; padding: clamp(28px, 9cqi, 64px) 20px; border-radius: var(--round); background: color-mix(in srgb, var(--surface) var(--solid, 100%), transparent); box-shadow: var(--shine, 0 0), var(--shadow); }
+.ui-empty.large .tile { width: 72px; height: 72px; border-radius: 24px; background: var(--hue-soft); color: var(--hue); }
+.ui-empty.large p { max-width: 26em; }
+.ui-empty.large strong { display: block; color: var(--ink); font-size: calc(var(--text) * 1.2); font-weight: 600; }
+.ui-empty.large p > span { margin-top: 4px; font-size: var(--text); }
 
 /* 数字 */
 .ui-stat { display: flex; flex-direction: column; gap: 3px; padding: 13px 15px 14px; }
@@ -129,6 +137,7 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .app-ui .ui-line > button.ui-more { background: none; margin-right: -8px; color: var(--muted); }
 .ui-float { align-self: end; justify-self: end; position: sticky; bottom: calc(var(--below, 0px) + var(--told, 0px) + 20px); margin: 0 18px 20px; pointer-events: auto; transition: transform .2s ease-out, opacity .15s; }
 .app-ui button.ui-press.main { min-height: 52px; padding: 0 22px 0 18px; box-shadow: 0 10px 26px -8px #0000006b; }
+.app-ui .ui-empty button.ui-press.main { min-height: 46px; margin-top: 4px; box-shadow: none; }
 .ui-press.main .icon { width: 1.45em; height: 1.45em; flex: none; }
 .ui-press.main span { max-width: 60cqi; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: max-width .2s ease-out, opacity .15s; }
 /* 往下看时只留图标；字还在，读屏照样念 */
@@ -246,6 +255,9 @@ button.ui-day { cursor: pointer; }
 .ui-day.l2 { background: color-mix(in srgb, var(--hue) 23%, transparent); }
 .ui-day.l3 { background: color-mix(in srgb, var(--hue) 33%, transparent); }
 .ui-day.l4 { background: color-mix(in srgb, var(--hue) 43%, transparent); }
+/* 单色时格子和字同色，浅一些字才看得清 */
+[data-icons="mono"] .ui-day.l4 { background: color-mix(in srgb, var(--hue) 32%, transparent); }
+[data-icons="mono"] .ui-day.l3 { background: color-mix(in srgb, var(--hue) 25%, transparent); }
 .ui-day.today { box-shadow: inset 0 0 0 1.5px var(--hue); }
 .ui-day.on { background: var(--ink); color: var(--bg); box-shadow: none; }
 .week .ui-day { width: 40px; justify-self: center; border-radius: 50%; }
