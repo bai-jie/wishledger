@@ -32,13 +32,13 @@ export async function show(root, { query }) {
   const names = new Map(apps.map((a) => [a.app, a.name]));
   for (const a of apps) looks.set(a.app, a);
   if (app && app !== "agent" && !names.has(app) && !gone.some((a) => a.app === app)) names.set(app, app);
-  const filter = h("select", { name: "app", onchange: () => { app = filter.value || null; limit = 30; refresh(); } },
+  const filter = h("select", { name: "app", "aria-label": "哪个应用", onchange: () => { app = filter.value || null; limit = 30; refresh(); } },
     h("option", { value: "" }, "全部应用"),
     [...names].map(([id, name]) => h("option", { value: id, selected: id === app }, name === id ? id : `${name}（${id}）`)),
     goneOptions(gone),
     h("option", { value: "agent" }, "agent 会话"));
   filter.value = app ?? "";
-  const order = h("select", { name: "order", onchange: () => { sort = order.value === "attention"; refresh(); } },
+  const order = h("select", { name: "order", "aria-label": "顺序", onchange: () => { sort = order.value === "attention"; refresh(); } },
     h("option", { value: "time" }, "新的在前"), h("option", { value: "attention" }, "要留意的在前"));
 
   /** 正在看一行的明细，或撤销的结果。 */
@@ -89,7 +89,8 @@ export async function show(root, { query }) {
     const group = (title, items) => items.length > 0 && [
       title && h("h2", {}, title), h("ul", { class: "rows timeline" }, items.map((e) => entryRow(e)))];
     fill(rows,
-      entries.length === 0 && empty("还没有历史", h("p", {}, app ? "这个应用还没有运行过。" : "应用运行之后，做过的每件事都会记在这里。")),
+      entries.length === 0 && empty(app ? "还没有动态" : "这里会记下应用做过的每件事", h("p", {}, app ? "这个应用还没有运行过。" : "能撤销的，点一下就撤销。"),
+        !app && h("a", { class: "button", href: "#/apps" }, "去看看应用")),
       group("没做成、被拒绝或第一次出现的", important),
       sort ? group(important.length > 0 && "其他", rest) : days(rest).map(([title, items]) => group(title, items)),
       entries.length >= limit && (limit < MAX
@@ -114,7 +115,7 @@ export async function show(root, { query }) {
     }
   }
   fill(root, h("h1", {}, "动态"),
-    h("div", { class: "filters" }, field("应用", filter), field("顺序", order)), single, news, rows);
+    h("div", { class: "filters" }, filter, order), single, news, rows);
   return {
     title: "动态",
     focus: () => { found?.scrollIntoView({ block: "start" }); },

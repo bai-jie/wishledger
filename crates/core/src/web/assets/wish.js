@@ -81,12 +81,15 @@ const examples = [
 
 async function start(root, { query, shared }) {
   const [apps, notice] = [await run("apps"), await run("wish_notice")];
-  const text = h("textarea", { rows: "4", maxlength: "10000", name: "wish", "aria-describedby": "wish-hint" });
+  const text = h("textarea", {
+    rows: "4", maxlength: "10000", name: "wish", "aria-describedby": "wish-hint", "aria-label": "你想要什么？",
+    placeholder: "对什么做、什么时候做、做成什么样…",
+  });
   const carried = draft?.app === query.get("app") ? draft.text : null;
   draft = null;
   if (carried) text.value = carried;
   grow(text);
-  const target = h("select", { name: "app" },
+  const target = h("select", { name: "app", "aria-label": "做新的，还是改已有的" },
     h("option", { value: "" }, "做一个新应用"),
     apps.map((a) => h("option", { value: a.app, selected: a.app === query.get("app") }, `修改：${a.name}（${a.app}）`)));
   const recent = h("section", {});
@@ -99,8 +102,8 @@ async function start(root, { query, shared }) {
     if (now === seen || turn.late()) return;
     seen = now;
     if (notice.no_model && wishes.length === 0) return;
-    fill(recent, h("h2", {}, wishes.length ? "最近的许愿" : "例如"), wishes.length === 0
-      ? ul(examples.map((x) => button(x, () => { text.value = x; text.focus(); }, { class: "link" })), "plain")
+    fill(recent, h("h2", {}, wishes.length ? "最近的许愿" : "试试这些"), wishes.length === 0
+      ? ul(examples.map((x) => button(x, () => { text.value = x; text.focus(); }, { class: "example-wish" })), "rows")
       : h("ul", { class: "rows wishes" }, wishes.map((w) => h("li", {}, h("a", { href: `#/wish/${w.id}` },
         time(w.started),
         h("span", { class: "wish-text" }, w.erased ? ERASED : u((w.messages[0]?.text ?? "").slice(0, 100))),
@@ -111,10 +114,7 @@ async function start(root, { query, shared }) {
     h("p", {}, "应用是由模型写的。填好一个模型的接口地址和密钥，试一句能用，就能开始许愿。"),
     h("a", { class: "button primary", href: "#/resources" }, "去添加模型")) :
     h("form", { class: "wish-form", onsubmit: (e) => e.preventDefault() },
-      field("你想要什么？", text, h("span", { id: "wish-hint" },
-        carried ? "这句话是替你带过来的，看看是不是你的意思，改好再点“许愿”。" : "写清楚对什么做、什么时候做、做成什么样。不要写密码。")),
-      apps.length > 0 && field("做新的，还是改已有的", target),
-      h("div", { class: "buttons" }, action("许愿", async () => {
+      h("div", { class: "wish-box" }, text, h("div", { class: "wish-tools" }, apps.length > 0 && target, action("许愿", async () => {
         if (!text.value.trim()) {
           text.focus();
           toast("先写下你想要什么");
@@ -124,9 +124,9 @@ async function start(root, { query, shared }) {
         await thenGo(() => run("wish", { text: text.value, app: target.value || null }), (w) => `#/wish/${w.id}`,
           // 从别的页带过来的表单，交了就没有用了
           query.get("app") ? replace : undefined);
-      }, { class: "primary", type: "submit" })),
-      h("p", { class: "hint" }, "需求会交给 ", u(notice.to), "，可能产生费用；",
-        h("a", { href: "#/resources" }, "换一个"), "。做好后不会自己启用：先给你看权限和计划。"),
+      }, { class: "primary", type: "submit" }))),
+      h("p", { class: "hint", id: "wish-hint" }, carried ? "这句话是替你带过来的，看看是不是你的意思，改好再点“许愿”。" : "不要写密码。做好后先给你看，同意了才启用。",
+        "会交给 ", u(notice.to), "，可能产生费用，", h("a", { href: "#/resources" }, "换一个"), "。"),
       h("details", {}, h("summary", {}, "更多"),
         h("p", { class: "hint" }, "想换的是 wishledger 自己的样子？", button("到“外观”里说", () => restyle(text.value), { class: "link" })),
         recordInput(null, notice.records_input,

@@ -987,7 +987,7 @@ async function flow() {
   await click("永久删除", "dialog");
   await see("条记录。");
   await go("#/timeline");
-  await see("还没有历史");
+  await see("这里会记下应用做过的每件事");
   await go("#/app/drink-water");
   await see("启用版本 2");
   await shot("升级", { only: ["", "-手机"] });
@@ -1294,8 +1294,8 @@ async function phoneBack() {
   await on(APPS, "#/app/expense");
   await to("#/explain/expense");
   await on(APPS, "#/app/expense", "#/explain/expense");
-  await p.waitForSelector("#main a.back");
-  await p.$eval("#main a.back", (e) => e.click());
+  await p.waitForSelector(".page-explain a.back");
+  await p.$eval(".page-explain a.back", (e) => e.click());
   await on(APPS, "#/app/expense");
   await p.evaluate(async () => (await import("/moves.js")).replace("#/open/expense"));
   await on(APPS, "#/open/expense");

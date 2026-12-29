@@ -167,7 +167,7 @@ body:has(#main.held) { overflow-x: clip; }
 [data-drop] :is(.glass-drop, .glass-shade, .glass-lit) { display: block; }
 [data-drop] .glass-rim { display: block; width: 1px; height: 1px; overflow: visible; opacity: var(--lift); }
 .glass-shade { border-radius: 99px; box-shadow: 0 7px 16px rgb(20 28 50 / .24); opacity: var(--lift); }
-.glass-drop::before { content: ""; position: absolute; inset: 0; background: var(--sunken); opacity: calc(1 - .85 * var(--lift)); }
+.glass-drop::before { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--ink) 9%, transparent); opacity: calc(1 - .7 * var(--lift)); }
 .glass-rim path { fill: none; }
 .glass-rim .dark { stroke: rgb(30 40 70 / .16); stroke-width: 3.4; }
 .glass-rim .line { stroke: url(#glass-light); stroke-width: 1.5; }

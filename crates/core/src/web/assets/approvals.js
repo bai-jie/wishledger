@@ -115,7 +115,7 @@ export async function show(root, { id, shared }) {
   window.addEventListener("focus", visible);
   const clock = setInterval(() => cards.forEach((c) => c.tick()), 1000);
   fill(root, h("h1", {}, "待批准"),
-    h("p", { class: "hint" }, "到时间没有答复就算拒绝。应用的请求，之后还能在这里重新运行。"),
+    h("p", { class: "hint" }, "到时间没答复就算拒绝。"),
     warning, none, box, lateSection);
   draw();
   return {
