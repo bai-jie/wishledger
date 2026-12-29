@@ -401,7 +401,8 @@ fn an_app_that_writes_too_much_every_day_is_paused() {
     assert_eq!(e.app("x").status, AppStatus::Paused);
     assert!(e.app("x").paused_reason.unwrap().contains("1 MB"));
     // 一天之后又可以了
-    e.clock.store(T0 + 86_400_001, Ordering::SeqCst);
+    e.days_pass(1);
+    e.clock.fetch_add(1, Ordering::SeqCst);
     e.run(Command::Enable { app: "x".into() });
     assert_eq!(e.trigger("x").entry.error, None);
 }
@@ -678,7 +679,7 @@ fn rules_that_match_nothing_are_pointed_out() {
             .contains("没有安装")
     );
     assert!(
-        notice(deny(None, "other.x"))
+        notice(deny(None, "other.x@1"))
             .unwrap()
             .contains("没有应用实现")
     );

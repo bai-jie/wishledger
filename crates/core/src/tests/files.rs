@@ -333,10 +333,7 @@ fn what_leaves_the_computer_is_explained() {
     let r = review(package("helper", 1, provides, &actor("return 1;")));
     assert!(r.risks.is_empty(), "{:?}", r.risks);
     let mut p = reader("asks-others", json!({}), "");
-    p.manifest.permissions.insert(
-        "sum.up".into(),
-        serde_json::from_value(json!(true)).unwrap(),
-    );
+    ask_for(&mut p, "sum.up");
     let r = review(p);
     assert!(
         (r.risks.iter()).any(|x| x.contains("经这些应用发给模型服务") && x.contains("helper")),
@@ -757,8 +754,7 @@ fn content_passed_on_by_an_app_in_between_is_explained() {
     let e = Env::new();
     e.install(sink(1, model()));
     let mut p = reader("direct", json!({}), "");
-    let yes = || serde_json::from_value(json!(true)).unwrap();
-    p.manifest.permissions.insert("out.send".into(), yes());
+    ask_for(&mut p, "out.send");
     e.install(p);
     let r = e.install(app("beside", 1, json!({"permissions": {"out.send": true}})));
     assert!(r.review.risks.is_empty(), "{:?}", r.review.risks);

@@ -147,9 +147,12 @@ wl apps --uninstalled                    # 卸载过的
 ```sh
 wl permissions tidy-downloads --set fs.move:@folder ask   # 收紧它的一条权限：每次问我；deny 不允许，allow 放回
 wl contracts show fs.move                                 # 看约定：交出去什么、拿回来什么、哪些不记账
+wl contracts add <应用目录> docx.text@1                    # 写应用时：放一份约定和它的类型声明，要请求或实现它
+wl providers                                              # 别的应用实现的能力由谁来做；choose 换一个
 wl rules add ask-user --capability fs.move
 wl rules add ask-model --capability notify --note "只允许和工作有关的"   # 请求内容会发到云端
 wl approvals                     # 等你批准的请求
+wl unanswered                    # 没等到你答复的；可以批准并重新运行一次
 ```
 
 让 claude 在一个目录里干活（界面里能批准和查看，但要在终端里启动；只支持 Linux；先看 [status.md](docs/status.md) 里的不足）：

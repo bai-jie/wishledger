@@ -664,7 +664,7 @@ fn a_run_being_fixed_cannot_be_deleted_and_purged_contents_are_not_sent() {
     assert!(w.check(run).blocked.unwrap().contains("正在修"));
     w.e.sys().wait_idle();
     let core = w.e.sys().core();
-    assert!(core.store.purge(T0 + 10, 0, i64::MAX).unwrap() > 0);
+    assert!(core.store.purge(T0 + 10, T0 + 10, 0, i64::MAX).unwrap() > 0);
     w.e.run(Command::ReplyWish {
         wish: started.id,
         text: "接着".into(),

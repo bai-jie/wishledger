@@ -1038,7 +1038,7 @@ impl Core {
 
     /// `by`：`service` 或 `config`。
     pub(crate) fn model_usage(&self, by: &'static str, id: &str) -> DbResult<Usage> {
-        let since = self.now() - DAY;
+        let since = self.steady_now()? - DAY;
         self.store.tx(|tx| usage_of(tx, by, id, since))
     }
 }

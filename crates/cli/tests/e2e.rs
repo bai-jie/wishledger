@@ -2034,6 +2034,47 @@ fn the_desktop_app_gets_news_and_its_server_ends_with_it() {
     assert!(!e.path("data/socket").exists());
 }
 
+/// 没有常驻进程时问不到人；之后批准，重新运行一次。
+#[test]
+fn a_missed_request_can_be_approved_later() {
+    let e = Env::new();
+    enable(
+        &e,
+        "say",
+        serde_json::json!({"permissions": {"notify": true}}),
+        "await notify({ title: '喝水', body: '' });",
+    );
+    assert_eq!(e.json(&["unanswered"]), serde_json::json!([]));
+    e.ok(&["rules", "add", "ask-user", "--capability", "notify"]);
+    e.output(&["trigger", "say"]);
+    let text = e.ok(&["unanswered"]);
+    assert!(
+        text.contains("喝水") && text.contains("没有人能答复"),
+        "{text}"
+    );
+    let x = e.json(&["unanswered"])[0]["request"].take();
+    let (id, digest) = (x["id"].to_string(), x["digest"].as_str().unwrap());
+    assert!(text.contains(&format!("wishledger rerun {id} {digest} --approve")));
+    // 到时再问：还是没有人能答复
+    e.output(&["rerun", &id, digest]);
+    let y = e.json(&["unanswered"])[0]["request"].take();
+    assert_ne!(x["id"], y["id"]);
+    let (id, digest) = (y["id"].to_string(), y["digest"].as_str().unwrap());
+    let run = e.ok(&["rerun", &id, digest, "--approve"]);
+    assert!(
+        run.contains("重新运行") && run.contains("之后批准"),
+        "{run}"
+    );
+    assert!(
+        e.err(&["rerun", &id, digest, "--approve"])
+            .contains("没有这个")
+    );
+    e.output(&["trigger", "say"]);
+    let id = e.json(&["unanswered"])[0]["request"]["id"].to_string();
+    e.ok(&["dismiss", &id]);
+    assert!(e.ok(&["unanswered"]).contains("没有没等到"));
+}
+
 #[test]
 fn the_desktop_app_uses_a_running_server_and_leaves_it_alone() {
     let e = Env::new();

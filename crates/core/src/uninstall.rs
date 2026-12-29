@@ -22,9 +22,10 @@ use crate::{
     command::{CommandError, CommandErrorCode, CommandResult, Plan},
     contents::{ContentScope, ContentsReport, erase_in, forget_input_switch},
     core::{Core, find_app, json_column},
-    ledger::{DbResult, field},
+    ledger::{DbResult, LISTED, app_id},
     manifest::{Package, Scope},
     review::trigger_texts,
+    unanswered::forget_app,
     watching::forget_watches,
 };
 
@@ -262,6 +263,7 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
         "from_files",
         "seen_behaviors",
         "explanations",
+        "selected",
     ] {
         tx.execute(&format!("DELETE FROM {table} WHERE app = ?1"), [app])?;
     }
@@ -274,6 +276,7 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
         [format!("app:{app}")],
     )?;
     forget_input_switch(tx, app)?;
+    forget_app(tx, app)?;
     tx.execute(
         "UPDATE wishes SET body = json_set(body, '$.uninstalled', json('true'))
          WHERE json_extract(body, '$.base.app') = ?1 OR json_extract(body, '$.result.app') = ?1",
@@ -421,10 +424,10 @@ impl Core {
         self.store.tx(|tx| {
             tx.query_row(
                 &format!(
-                    "SELECT COUNT(*) FROM records WHERE type = 'run_start' AND {} = ?1
+                    "SELECT COUNT(*) FROM records WHERE type = 'run_start' AND {LISTED} AND {} = ?1
                      AND NOT EXISTS(SELECT 1 FROM records e
                        WHERE e.run_id = records.id AND e.type = 'run_end')",
-                    field("records", "$.app_id")
+                    app_id("records")
                 ),
                 [app],
                 |r| r.get::<_, i64>(0),
@@ -448,9 +451,11 @@ impl Core {
     }
 
     /// 请求它实现的能力、由它发出的事件启动的别的应用。
-    fn needed_by(&self, app: &str, versions: &[Package]) -> CommandResult<Vec<NeededBy>> {
-        let provides: BTreeSet<&String> = (versions.iter())
-            .flat_map(|p| p.manifest.provides.keys())
+    fn needed_by(&self, app: &str) -> CommandResult<Vec<NeededBy>> {
+        // 选用了它来做的
+        let provides: BTreeSet<String> = (self.selections()?.into_iter())
+            .filter(|(_, a)| a == app)
+            .map(|(sha256, _)| sha256)
             .collect();
         let mut emits: BTreeSet<String> = BTreeSet::new();
         let configs = |a: &crate::core::AppRow| {
@@ -477,8 +482,12 @@ impl Core {
                     continue;
                 };
                 n.name = p.manifest.name;
-                let asks = p.manifest.permissions.into_keys();
-                n.capabilities.extend(asks.filter(|k| provides.contains(k)));
+                let asks = (p.contracts.iter())
+                    .filter(|(k, c)| {
+                        p.manifest.permissions.contains_key(*k) && provides.contains(&c.sha256())
+                    })
+                    .map(|(k, _)| k.clone());
+                n.capabilities.extend(asks);
                 let events = p.manifest.triggers.into_iter().map(|t| t.event);
                 n.events.extend(events.filter(|e| emits.contains(e)));
             }
@@ -532,7 +541,7 @@ impl Core {
         let settings =
             (self.app(app)?.and_then(|a| a.active)).map_or_else(BTreeMap::new, |c| c.settings);
         let rules = rules_for(list_rules(&self.store)?, app);
-        let needed_by = self.needed_by(app, &versions)?;
+        let needed_by = self.needed_by(app)?;
         let seen: Vec<_> = versions.iter().map(|p| p.manifest.version).collect();
         // 会一直变的（数据、运行）不算，不然永远对不上
         let digest = json!([app, active, pending, seen, rules, needed_by]);

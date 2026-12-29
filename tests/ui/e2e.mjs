@@ -278,6 +278,24 @@ async function typingWhileFetching() {
   await page.evaluate(() => window.putBack());
 }
 
+/** 时间线重画很慢时，也马上看到新的待批准。 */
+async function whileRedrawing(ask) {
+  await go("#/timeline");
+  await see("时间线");
+  await page.evaluate(() => {
+    const real = window.fetch;
+    const open = new Promise((ok) => { window.letGo = ok; });
+    window.fetch = async (path, o) => {
+      if (o?.body?.includes('"timeline"')) await open;
+      return real(path, o);
+    };
+    window.putBack = () => { window.letGo(); window.fetch = real; };
+  });
+  await ask();
+  await until("菜单上的数字", () => page.$eval("#nav", (e) => /待批准\D*1/.test(e.innerText)));
+  await page.evaluate(() => window.putBack());
+}
+
 async function flow() {
   step("没有口令打不开");
   const url = await host.url();
@@ -631,7 +649,7 @@ async function flow() {
   assert.equal(await page.$$eval("#main :is(img, script, b.x, h1 + h1)", (e) => e.length), 0);
 
   step("待批准：批准、拒绝、位置不动、刚出现时点不了");
-  await host.agent("true"); // 一直不答复，最后看它过期
+  await whileRedrawing(() => host.agent("true")); // 一直不答复，最后看它过期
   const since = Date.now();
   await go("#/approvals");
   await until("第一张卡片", () => page.$(".card"));
@@ -756,6 +774,9 @@ async function flow() {
 
   step("断开：常驻进程退出，重新打开");
   await host.agents_leave();
+  await go("#/app/evil"); // 刚才拒绝了一个，再运行会再问
+  await click("运行一次");
+  await until("又在等批准", async () => JSON.parse(await cli("--json", "approvals")).data.some((p) => p.app === "evil"));
   await go("#/wish"); // 这一页有变化时要重新取数据
   await host.terminate();
   await until("断开提示", () => page.$("#offline"), 20000);
@@ -768,7 +789,20 @@ async function flow() {
   await see("喝水提醒");
   await until("没有断开提示", async () => !(await page.$("#offline")));
   expectErrors = false;
+  await see("没等到你答复");
   await shot("我的应用");
+
+  step("待批准：没等到答复的，批准后重新运行");
+  await go("#/approvals");
+  await see("那次运行也已经结束");
+  assert.ok(await page.$eval(".approve", (e) => e.disabled), "刚出现时不能点");
+  await shot("没等到答复", { only: ["", "-手机"] });
+  await until("可以点了", () => page.$eval(".approve", (e) => !e.disabled));
+  await click("批准，重新运行一次");
+  await see("重新运行了");
+  assert.equal((await host.files("Inbox")).filter((f) => f.startsWith("好/")).length, 4);
+  await go("#/approvals");
+  await see("没有等你批准的请求");
 
   step("内容保留多久、批量删除内容");
   await go("#/settings");

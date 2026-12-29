@@ -253,6 +253,7 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .permission select.deny { border-color: var(--bad); color: var(--bad); }
 .contract-fields .contract-fields { padding: 4px 0 4px 16px; }
 .contract-fields li { overflow-wrap: anywhere; }
+.providers > li { display: grid; gap: 4px; padding: 10px 0; overflow-wrap: anywhere; }
 .llm-command { border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 10px; }
 
 /* 资源 */

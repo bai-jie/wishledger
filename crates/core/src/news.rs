@@ -85,7 +85,7 @@ fn called(name: &str, id: &str) -> String {
 }
 
 impl Core {
-    fn called(&self, app: &str) -> String {
+    pub(crate) fn called(&self, app: &str) -> String {
         if app == AGENT {
             return "agent 会话".into();
         }

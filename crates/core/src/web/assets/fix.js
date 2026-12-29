@@ -19,6 +19,7 @@ function place(go, app) {
     settings: [`#/app/${encodeURIComponent(app)}`, "去它的设置"],
     models: ["#/resources", "去看模型"],
     rules: ["#/rules", "去看规则"],
+    approvals: ["#/approvals", "去答复"],
   }[go];
   return h("a", { href }, text);
 }

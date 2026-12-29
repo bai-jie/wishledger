@@ -583,7 +583,7 @@ fn only_the_user_can_open_or_click() {
     for m in [
         json!({"id": "ui"}),
         json!({"triggers": [{"event": "ui.action", "actor": "main"}]}),
-        json!({"provides": {"ui.act": {"actor": "main", "description": "", "request": {}, "reply": {}}}}),
+        json!({"provides": {"ui.act@1": {"actor": "main"}}}),
         json!({"ui": {"actor": "other"}}),
     ] {
         let p = package("x", 1, m.clone(), &actor(""));

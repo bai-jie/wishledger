@@ -214,7 +214,7 @@ impl Core {
         request: i64,
         depth: u32,
     ) -> DbResult<()> {
-        let now = self.now();
+        let now = self.steady_now()?;
         self.store.tx(|tx| {
             tx.execute(
                 "DELETE FROM placed_files WHERE time NOT BETWEEN ?1 AND ?2",
@@ -288,6 +288,8 @@ impl Core {
             workdir: None,
             items: (app.manifest).items(&app.config.settings),
             askers: vec![],
+            contract: None,
+            agreed: None,
         };
         Ok(match self.approver().check(&q)? {
             Verdict::Final(d) if d.allowed => None,
@@ -549,7 +551,7 @@ impl Core {
                     Some(p) => (Some(p.request), p.depth + 1),
                     None => (None, 0),
                 };
-                self.publish_with(event(app, payload), parent, depth, mark)
+                self.publish_with(event(app, payload), parent, depth, |tx, _| mark(tx))
                     .map(|_| ())
             }
         };

@@ -16,6 +16,7 @@ use crate::{
     builtin::{Overlay, state::check_data},
     capability::to_value,
     command::{CommandError, CommandErrorCode, CommandResult, InstallResult, ItemProblem},
+    contract_file::ContractFile,
     core::Core,
     ledger::DbResult,
     manifest::{Config, Example, Manifest, Package, SettingKind, check_setting},
@@ -24,7 +25,7 @@ use crate::{
 };
 
 /// 应用文件的格式。改了就加 1，只认这一版。
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 /// 应用文件最多多少字节：应用包和数据的上限加起来再宽一点。
 pub const MAX_FILE: usize = 30 << 20;
 /// 最多几个值（代码每行算一个）、几条数据：字节数不大，也可以很占内存。
@@ -35,7 +36,7 @@ const MAX_SKIPPED: usize = 20;
 
 const ABOUT: &[&str] = &[
     "这是 wishledger 导出的一个应用。以后可以用它把应用装回来，也可以装到别的电脑上。",
-    "里面有：清单（manifest）、代码（code）、例子（examples）、设置（settings）、它保存的数据（data）。",
+    "里面有：清单（manifest）、代码（code）、例子（examples）、能力的约定（contracts，用到时才有）、设置（settings）、它保存的数据（data）。",
     "里面没有：密钥、选过的文件夹（left_out 列出了要重新填的设置）、同意过的权限、规则、选的模型、时间线。",
     "设置和数据里可能有隐私，交给别人之前先看一遍。",
 ];
@@ -56,6 +57,9 @@ pub struct AppFile {
     pub code: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub examples: Vec<Example>,
+    /// 它实现的、要请求的能力的约定全文
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub contracts: BTreeMap<String, ContractFile>,
     #[serde(default)]
     pub settings: BTreeMap<String, String>,
     /// 填过但没有带上的设置：密钥、文件夹
@@ -141,6 +145,7 @@ impl AppFile {
             manifest: self.manifest.clone(),
             sources: self.code.iter().map(source).collect(),
             examples: self.examples.clone(),
+            contracts: self.contracts.clone(),
         }
     }
 
@@ -274,6 +279,7 @@ impl Core {
                 .collect(),
             manifest: p.manifest,
             examples: p.examples,
+            contracts: p.contracts,
             settings,
             left_out: left_out.into_keys().collect(),
             data,

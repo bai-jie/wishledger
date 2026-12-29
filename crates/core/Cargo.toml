@@ -58,6 +58,7 @@ wasmtime = { version = "=52.0.1", default-features = false, features = ["craneli
 [dev-dependencies]
 # 测试里造 docx 用；锁文件里本来就有
 miniz_oxide = "0.9.1"
+rusqlite = { version = "0.44.0", features = ["trace"] }
 rustix = { version = "1.1.7", features = ["net"] }
 tempfile = "3.27.0"
 

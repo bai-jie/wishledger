@@ -3,7 +3,7 @@
     "name": "读一张两行的表",
     "message": {
       "kind": "request",
-      "capability": "xlsx.cells",
+      "capability": "xlsx.cells@1",
       "args": {
         "file": "UEsDBBQAAAAIAAAAIVz+W4ZyigAAAPAAAAALAAAAX3JlbHMvLnJlbHONzzEOwjAMBdCrVD5AXRgYUNqJpSviAiZ12qpNHDlBlNuTsSAGRut/vS+bK6+UZwlpmmOqNr+G1MKUczwjJjuxp1RL5FASJ+opl1NHjGQXGhmPTXNC3RvQmb1Z9UML2g8HqG6vyP/Y4txs+SL24TnkHxNfjSKTjpxb2FZ8ii53kaUuKGBn8OPB7g1QSwMEFAAAAAgAAAAhXIhxYi6bAAAA5AAAAA8AAAB4bC93b3JrYm9vay54bWyNj0EOgkAMRa9CegALLlwQYOWGY4xQnAnMdNKO0aWH8B5ewOvoOSQge1ft/z99P62uLOOJecxufgpag00plojaWfJGdxwpzMnA4k2apZxRo5Dp1RIlP+E+zw/ojQuwEkr5h8HD4Do6cnfxFNIKEZpMchzUuqjQVEuD/mYWjKca3q/75/GEbPHavoYCMindvEjbF4BNhdsZbp81X1BLAwQUAAAACAAAACFctlSqz44AAADxAAAAGgAAAHhsL19yZWxzL3dvcmtib29rLnhtbC5yZWxzjc89DsIwDAXgq1Q5QN0yMKAmE0tXxAWi1G2iNj+yjYDbEzGgIjEwWX6WvicPF9yshJzYh8LNI26JtfIi5QTAzmO03OaCqV7mTNFKXWmBYt1qF4RD1x2B9oYyw95sxkkrGqdeNddnwX/sPM/B4Tm7W8QkPyrgnmlljygVtbSgaPWJGN6jb6uqwAzw9aF5AVBLAwQUAAAACAAAACFc3Q2FYdwAAACPAQAAGAAAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbI2RTYoCMRBGr9LkAJa2OAuJgRFv4AlCptoOdpImKX9uoJtZzFpczIBL3Xsgkb6FaZXGAQV3lS9871EUXzg/DTkiJUtT2DBgOVHZBwgqRyNDy5Vo40/mvJEUn34CofQov64lU0Dabn+AkdqyG6Hv32G4LNMKR07NDFq6QTwWkrSzIddlYIJfDSNJUnDvFknkdmKq6uGzwxIaMG0LbXFMPuY6CE6i+j2eNwcOJDjUCah7Y/iysfqp/rb/GxB9jTRtpOkLxOl7Xe32z6R1dy66aavHYf7IhofloLmBuABQSwECFAMUAAAACAAAACFc/luGcooAAADwAAAACwAAAAAAAAAAAAAAgAEAAAAAX3JlbHMvLnJlbHNQSwECFAMUAAAACAAAACFciHFiLpsAAADkAAAADwAAAAAAAAAAAAAAgAGzAAAAeGwvd29ya2Jvb2sueG1sUEsBAhQDFAAAAAgAAAAhXLZUqs+OAAAA8QAAABoAAAAAAAAAAAAAAIABewEAAHhsL19yZWxzL3dvcmtib29rLnhtbC5yZWxzUEsBAhQDFAAAAAgAAAAhXN0NhWHcAAAAjwEAABgAAAAAAAAAAAAAAIABQQIAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbFBLBQYAAAAABAAEAAQBAABTAwAAAAA="
       },
@@ -14,7 +14,7 @@
     "name": "不是 Excel 文件时说明原因，不算出错",
     "message": {
       "kind": "request",
-      "capability": "xlsx.cells",
+      "capability": "xlsx.cells@1",
       "args": {
         "file": "6L+Z5Y+q5piv5LiA5q615paH5a2X"
       },

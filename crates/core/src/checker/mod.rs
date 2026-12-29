@@ -17,7 +17,7 @@ use crate::{
     capability::for_apps,
     codegen,
     helper::Helper,
-    manifest::{Manifest, PermissionSpec},
+    manifest::{Manifest, Package, PermissionSpec},
     sandbox::{self, SandboxLimits, Stop},
     text::clip,
 };
@@ -83,13 +83,14 @@ fn entry(m: &Manifest) -> String {
 /// 检查一个 actor 的源码。`Err` 表示检查本身没有做成。
 pub fn check(
     helper: Option<&Helper>,
-    manifest: &Manifest,
+    package: &Package,
     source: &str,
     stop: Stop,
 ) -> Result<TypeCheck, String> {
+    let manifest = &package.manifest;
     let job = CheckJob {
         source: source.into(),
-        declarations: codegen::typescript_for(manifest),
+        declarations: codegen::typescript_for(package),
         entry: entry(manifest),
         permissions: for_apps()
             .map(|c| {

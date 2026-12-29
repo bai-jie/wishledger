@@ -3,30 +3,5 @@
   "version": 1,
   "name": "Word 读取",
   "description": "读出 Word 文件（docx）里的文字，交给别的应用用。自己不读文件，也不联网",
-  "provides": {
-    "docx.text": {
-      "actor": "main",
-      "description": "读出 Word 文件（docx）里的文字：正文、表格、列表编号、页眉页脚、脚注。不含图片",
-      "request": {
-        "type": "object",
-        "required": ["file"],
-        "additionalProperties": false,
-        "properties": {
-          "file": { "type": "string", "description": "整个文件，base64，就是 fs.read_raw 返回的 data" }
-        }
-      },
-      "reply": {
-        "type": "object",
-        "required": ["text", "headers", "notes", "skipped", "problem"],
-        "additionalProperties": false,
-        "properties": {
-          "text": { "type": "string", "description": "正文，一段一行；表格一行一行，单元格之间是制表符" },
-          "headers": { "type": "string", "description": "页眉和页脚，相同的只写一次" },
-          "notes": { "type": "string", "description": "脚注和尾注，一条一行，开头的 [注1] 对应正文里的 [注1]" },
-          "skipped": { "type": "array", "items": { "type": "string" }, "description": "没读出来的东西，如“3 张图片”；给用户看结果时要一起说" },
-          "problem": { "type": ["string", "null"], "description": "整个文件读不了的原因，如有密码；读得了时为 null" }
-        }
-      }
-    }
-  }
+  "provides": { "docx.text@1": { "actor": "main" } }
 }

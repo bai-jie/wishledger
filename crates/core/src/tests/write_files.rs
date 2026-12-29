@@ -567,12 +567,13 @@ fn plans_are_bounded_and_do_not_keep_old_content() {
 fn making_another_app_write_is_pointed_out() {
     let e = Env::new();
     let mut p = writer("w", "");
-    p.manifest.provides = serde_json::from_value(json!({"w.note": {
-        "actor": "main", "description": "记一行", "request": {}, "reply": {}}}))
-    .unwrap();
+    let c = super::contracts::upper(json!({}));
+    p.manifest.provides = serde_json::from_value(json!({&c.id: {"actor": "main"}})).unwrap();
+    p.contracts = [(c.id.clone(), c.clone())].into();
+    // 照约定的例子做，不用真的写
+    p.sources = [("main".into(), actor(super::contracts::UPPER))].into();
     e.install(p);
-    let m = json!({"permissions": {"w.note": true}});
-    let r = e.install(package("ask", 1, m, &actor(""))).review;
+    let r = e.install(super::contracts::user("ask", 1, &c)).review;
     let has = |r: &PermissionReview, t: &str| r.risks.iter().any(|x| x.starts_with(t));
     assert!(has(&r, "它能让这些应用写文件：w"), "{:?}", r.risks);
     assert!(has(&e.permissions("w"), "这些应用能让它写文件：ask"));

@@ -21,12 +21,13 @@ use wishledger_core::{
     text::exact,
     timeline::{EntryKind, Flag, Operation, OperationStatus, RunDetail, TimelineEntry},
     types::Resource,
+    unanswered::Unanswered,
     wish::{ExampleChange, Speaker, Wish, WishStage, WishStatus, fix::FixResult},
 };
 
 pub use wishledger_core::text::{escape as esc, json_text};
 
-use crate::{contents, data, explain, fix, models, permissions, uninstall};
+use crate::{contents, data, explain, fix, models, permissions, providers, uninstall};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -100,6 +101,10 @@ pub fn review(r: &PermissionReview) -> String {
     let mut out = format!("应用 {} 版本 {}\n", named(&r.name, &r.app), r.version);
     list(&mut out, "什么时候运行", &r.triggers);
     out += &permissions::entries(&r.app, &r.items);
+    if r.pure {
+        out += "没有任何权限：拿不到你的文件，不能联网，也留不下内容\n";
+    }
+    list(&mut out, "由谁来做", &providers::needs(&r.needs));
     list(&mut out, "以前选的对不上了", &r.unmatched);
     list(&mut out, "供其他应用请求的能力", &r.provides);
     list(&mut out, "和正在用的版本相比", &r.changes);
@@ -319,6 +324,16 @@ fn operation(o: &Operation) -> String {
         esc(&o.capability),
         esc(&o.summary)
     );
+    if let Some(c) = &o.contract {
+        let title = esc(c.title.as_deref().unwrap_or("（内容已删除）"));
+        let _ = match c.ours {
+            true => write!(out, "\n        约定：{title}，wishledger 定的"),
+            false => write!(out, "\n        约定：应用自己定的，它自己说是：{title}"),
+        };
+        if let Some(to) = &c.handled_by {
+            let _ = write!(out, "；交给了“{}”", esc(to));
+        }
+    }
     if let Some(b) = &o.basis {
         let _ = write!(out, "\n        依据：{}", esc(b));
     }
@@ -520,6 +535,92 @@ pub fn whole_run(p: &PendingApproval) -> Option<String> {
 
 fn approval_in(p: &PendingApproval, width: usize) -> String {
     let left = (p.expires - p.since) / 1000;
+    let mut out = asked_for(p);
+    if p.truncated {
+        out.push_str("\n        内容太长，上面的不完整，所以不能批准，只能拒绝");
+    }
+    if let Some(what) = whole_run(p) {
+        let _ = write!(
+            out,
+            "\n        {what}：wishledger approve {} {} --whole-run",
+            p.id, p.digest
+        );
+    }
+    let approve = if p.truncated {
+        String::new()
+    } else {
+        format!("批准：wishledger approve {} {}；", p.id, p.digest)
+    };
+    let _ = write!(
+        out,
+        "\n        {} 起等 {left} 秒；{approve}拒绝：wishledger reject {} {}",
+        time(p.since),
+        p.id,
+        p.digest
+    );
+    fold(&clean(&out), width)
+}
+
+/// 没等到答复的一个请求。
+fn unanswered(x: &Unanswered) -> String {
+    let p = &x.request;
+    let mut out = asked_for(p);
+    let _ = write!(
+        out,
+        "\n        {} 问的，没等到：{}",
+        time(p.since),
+        esc(&x.why)
+    );
+    if let Some(run) = x.run_id {
+        let cause = x.cause.as_deref().unwrap_or_default();
+        let _ = write!(
+            out,
+            "\n        那次运行：{run}（{}），原因：{}",
+            esc(&x.app),
+            esc(cause)
+        );
+    }
+    if x.done_total > 0 {
+        let _ = write!(
+            out,
+            "\n        那次运行已经做了 {} 件事，重新运行会从头再来，可能再做一遍：",
+            x.done_total
+        );
+        for d in &x.done {
+            let _ = write!(out, "\n        - {}", esc(d));
+        }
+        if x.done_total > x.done.len() {
+            out.push_str("\n        - …");
+        }
+    }
+    if let Some(why) = &x.blocked {
+        let _ = write!(out, "\n        现在不能重新运行：{}", esc(why));
+    } else {
+        let _ = match &x.ask_again {
+            Some(why) => write!(out, "\n        不能直接批准：{}", esc(why)),
+            None => write!(
+                out,
+                "\n        批准，并重新运行一次（只对完全相同的请求算一次）：\n          wishledger rerun {} {} --approve",
+                p.id, p.digest
+            ),
+        };
+        let _ = write!(
+            out,
+            "\n        重新运行，到时再问你：\n          wishledger rerun {} {}",
+            p.id, p.digest
+        );
+    }
+    let _ = write!(
+        out,
+        "\n        不允许：wishledger dismiss {}；留到 {}",
+        p.id,
+        time(x.until)
+    );
+    fold(&clean(&out), crate::terminal::width())
+}
+
+/// 请求了什么、为什么问。
+fn asked_for(p: &PendingApproval) -> String {
     let mut out = format!("{:>6}  {} 请求 {}", p.id, esc(&p.app), esc(&p.capability));
     let text = |s: &str| {
         let (lines, special) = exact(s);
@@ -549,21 +650,44 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
         for r in places {
             let _ = write!(out, "\n        {r}");
         }
-        if p.detail.is_empty() {
+        for f in &p.fields {
+            let name = match &f.title {
+                Some(t) => format!("{}（{}）", esc(t), esc(&f.name)),
+                None => format!("{}（约定里没有写这一项）", esc(&f.name)),
+            };
+            let _ = match (&f.binary, &f.text) {
+                (Some(b), _) => write!(
+                    out,
+                    "\n        {name}：{} 字节的二进制内容，校验和 {}。{}",
+                    b.bytes,
+                    esc(&b.sha256),
+                    esc(&b.what)
+                ),
+                (_, Some(t)) if f.decoded => {
+                    write!(out, "\n        {name}，解开后是文字，{}", text(t))
+                }
+                (_, t) => write!(
+                    out,
+                    "\n        {name}，{}",
+                    text(t.as_deref().unwrap_or(""))
+                ),
+            };
+            if !f.meaning.is_empty() {
+                let _ = write!(out, "\n          约定里的意思：{}", esc(&f.meaning));
+            }
+        }
+        if p.detail.is_empty() && p.fields.is_empty() {
             for (k, v) in p.args.as_object().into_iter().flatten() {
                 let v = v.as_str().map_or_else(|| v.to_string(), str::to_string);
                 let _ = write!(out, "\n        {}，{}", esc(k), text(&v));
             }
-        } else {
+        } else if !p.detail.is_empty() {
             let detail = p.detail.trim_end_matches('\n');
             let _ = write!(out, "\n        改动，{}", text(detail));
         }
     }
     if let Some((by, through)) = caused_by(p) {
         let _ = write!(out, "\n        由应用 {by} 引起{through}");
-    }
-    if p.truncated {
-        out.push_str("\n        内容太长，上面的不完整，所以不能批准，只能拒绝");
     }
     let _ = write!(out, "\n        为什么问：{}", esc(&p.basis));
     if let Some(t) = &p.task {
@@ -575,7 +699,23 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
     for a in &p.asked {
         let _ = write!(out, "\n        {}", asked(a));
     }
-    if capability::find(&p.capability).is_some() {
+    if let Some(c) = &p.contract {
+        let by = if c.ours { "wishledger" } else { "应用自己" };
+        let to = match (&c.handled_by, &c.by_app) {
+            (Some(to), Some(id)) => {
+                let version = c.by_version.map(|v| format!(" 版本 {v}"));
+                format!("{to}（{id}{}）", version.unwrap_or_default())
+            }
+            _ => "现在没有应用实现它".into(),
+        };
+        let _ = write!(
+            out,
+            "\n        约定：{by}定的，{}\n        交给：{}",
+            esc(&c.title()),
+            esc(&to)
+        );
+    }
+    if p.contract.is_some() || capability::find(&p.capability).is_some() {
         let _ = write!(
             out,
             "\n        看约定：wishledger contracts show {}{}",
@@ -583,26 +723,7 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
             permissions::of_app(&p.app)
         );
     }
-    if let Some(what) = whole_run(p) {
-        let _ = write!(
-            out,
-            "\n        {what}：wishledger approve {} {} --whole-run",
-            p.id, p.digest
-        );
-    }
-    let approve = if p.truncated {
-        String::new()
-    } else {
-        format!("批准：wishledger approve {} {}；", p.id, p.digest)
-    };
-    let _ = write!(
-        out,
-        "\n        {} 起等 {left} 秒；{approve}拒绝：wishledger reject {} {}",
-        time(p.since),
-        p.id,
-        p.digest
-    );
-    fold(&clean(&out), width)
+    out
 }
 
 fn run_detail(d: &RunDetail) -> String {
@@ -659,6 +780,9 @@ pub fn next_step(a: &AppInfo) -> String {
                 "先填必填的设置：wishledger settings {app} 查看，wishledger settings {app} 名字=值 修改"
             )
         }
+        Some(NextStep::ChooseProvider) => format!(
+            "它要用的能力还没有应用来做：看 wishledger permissions {app} 里的“由谁来做”；选好后 wishledger next {app}"
+        ),
         Some(NextStep::ConfirmPermissions) => {
             format!("看过权限后确认：wishledger permissions {app} --confirm")
         }
@@ -715,6 +839,13 @@ fn app(a: &AppInfo) -> String {
     }
     if let (Some(f), Some(run)) = (&a.last_failure, a.last_failed_run) {
         let _ = write!(out, "\n  {}", failed(f, &a.app, run).replace('\n', "\n  "));
+    }
+    if !a.relied_on_by.is_empty() {
+        let _ = write!(
+            out,
+            "\n  这些应用在用它：{}",
+            esc(&a.relied_on_by.join("、"))
+        );
     }
     if a.records_input {
         out.push_str("\n  会记录它发给模型的完整内容");
@@ -1277,6 +1408,13 @@ pub fn response(r: &Response) -> String {
         }
         Response::Permissions(p) => review(p),
         Response::Contract(c) => permissions::contract(c),
+        Response::FoundContracts(all) => lines(
+            all,
+            |f| format!("{}  {}", esc(&f.sha256), esc(&f.file.title)),
+            "没有找到",
+        ),
+        Response::Providers(all) => providers::list(all),
+        Response::ProviderCheck(p) => providers::check(p),
         Response::Plan(p) => plan(p),
         Response::Executed(e) => executed(e),
         Response::Settings(s) => lines(
@@ -1354,6 +1492,7 @@ pub fn response(r: &Response) -> String {
         Response::Secret(s) => secret(s),
         Response::SecretStore(s) => secret_store(s),
         Response::Approvals(a) => lines(a, approval, "没有等你批准的请求"),
+        Response::Unanswered(a) => lines(a, unanswered, "没有没等到答复的请求"),
         Response::LlmConfig {
             what,
             config,

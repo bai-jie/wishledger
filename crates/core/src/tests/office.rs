@@ -125,8 +125,8 @@ fn t(text: &str) -> String {
     format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#)
 }
 
-const WORD: (&str, &str) = ("docx-reader", "docx.text");
-const EXCEL: (&str, &str) = ("xlsx-reader", "xlsx.cells");
+const WORD: (&str, &str) = ("docx-reader", "docx.text@1");
+const EXCEL: (&str, &str) = ("xlsx-reader", "xlsx.cells@1");
 
 /// 装上 `with` 这个应用，再让另一个应用读出这些文件交给它；`more` 是另外的参数。
 /// 每个回复用 `each` 算出一小段，合在一起返回。
@@ -152,7 +152,9 @@ fn run(with: (&str, &str), files: &[Vec<u8>], more: &str, each: &str) -> RunDeta
         "settings": {"folder": {"title": "文件夹", "type": "folder", "required": true}},
         "permissions": {"fs.read_raw": [{"setting": "folder"}], with.1: true, "state": true},
     });
-    e.install(package("user", 1, manifest, &actor(&body)));
+    let mut user = package("user", 1, manifest, &actor(&body));
+    user.contracts = sample(with.0).contracts;
+    e.install(user);
     e.run(Command::SetSettings {
         app: "user".into(),
         values: [("folder".to_string(), "~/Downloads".to_string())].into(),

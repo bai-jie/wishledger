@@ -287,7 +287,7 @@ fn app_files_are_checked() {
         .map(|i| (format!("k{i}"), json!("a".repeat(1_000_000))))
         .collect();
     for (at, bad, why) in [
-        ("wishledger_app", json!(2), "格式是 2"),
+        ("wishledger_app", json!(1), "格式是 1"),
         ("wishledger_app", json!("1"), "不是 wishledger 导出的"),
         ("more", json!(1), "不合格"),
         ("exported_at", json!("昨天"), "时间"),
@@ -560,4 +560,19 @@ fn a_failed_import_leaves_no_contents_in_the_ledger() {
     let last = e.records(RecordType::CommandResult).pop().unwrap().body;
     assert_eq!(last["status"], "failed");
     assert!(!last.to_string().contains("张三"), "{last}");
+}
+
+/// 约定按内容配对：少了它就装不回来，变了一个字就没有应用请求得到。
+#[test]
+fn contracts_go_with_the_app() {
+    let e = Env::new();
+    let p = sample("docx-reader");
+    assert!(p.contracts.contains_key("docx.text@1"));
+    e.enable(p.clone());
+    let f = export(&e, "docx-reader");
+    let f = AppFile::parse(serde_json::from_str(&f.to_text()).unwrap()).unwrap();
+    assert_eq!(f.package(), p);
+    uninstall(&e, "docx-reader", false);
+    import(&e, &f).unwrap();
+    e.finish_pending("docx-reader");
 }

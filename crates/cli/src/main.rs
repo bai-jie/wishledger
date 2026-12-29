@@ -3,6 +3,7 @@
 mod agent;
 mod autostart;
 mod contents;
+mod contracts;
 mod data;
 mod desktop;
 mod explain;
@@ -11,6 +12,7 @@ mod models;
 mod permissions;
 mod places;
 mod prompt;
+mod providers;
 mod proxy;
 mod show;
 mod terminal;
@@ -106,7 +108,7 @@ enum Sub {
         #[arg(long, conflicts_with_all = ["confirm", "set"])]
         active: bool,
     },
-    /// 看约定：一种能力会交出去什么、拿回来什么、哪些不记账
+    /// 约定：看一种能力会交出去什么、拿回来什么、哪些不记账；给自己写的应用放一份
     Contracts {
         #[command(subcommand)]
         action: permissions::ContractAction,
@@ -123,6 +125,11 @@ enum Sub {
     Settings { app: String, values: Vec<String> },
     /// 启用（也用来恢复被暂停的应用）
     Enable { app: String },
+    /// 别的应用实现的能力由谁来做：看，或选用另一个
+    Providers {
+        #[command(subcommand)]
+        action: Option<providers::ProviderAction>,
+    },
     /// 停用
     Disable { app: String },
     /// 卸载应用：先说明会怎样，再确认。做过的事仍在时间线里
@@ -218,6 +225,18 @@ enum Sub {
         #[arg(long)]
         whole_run: bool,
     },
+    /// 没等到你答复的请求：可以批准，并让应用重新运行一次
+    Unanswered,
+    /// 重新运行一次没等到答复的那次运行。请求的编号和标识在 unanswered 里
+    Rerun {
+        request: i64,
+        digest: String,
+        /// 批准这个请求：遇到完全相同的不再问，只算一次。不加就到时再问
+        #[arg(long)]
+        approve: bool,
+    },
+    /// 不允许一个没等到答复的请求，不重新运行
+    Dismiss { request: i64 },
     /// 拒绝一个请求
     Reject {
         id: i64,
@@ -451,7 +470,7 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
                 println!("{}", show::next_step(&info));
                 return Ok(());
             }
-            Some(NextStep::FillSettings | NextStep::AddModel) => {
+            Some(NextStep::FillSettings | NextStep::AddModel | NextStep::ChooseProvider) => {
                 println!("{}", show::next_step(&info));
                 return Ok(());
             }
@@ -726,6 +745,17 @@ fn run(args: Args) -> Result<(), String> {
             note,
             whole_run: false,
         },
+        Sub::Unanswered => Command::Unanswered {},
+        Sub::Rerun {
+            request,
+            digest,
+            approve,
+        } => Command::Rerun {
+            request,
+            digest,
+            allow: approve,
+        },
+        Sub::Dismiss { request } => Command::Dismiss { request },
         Sub::Check { dir } => Command::Check {
             package: read_package(&dir)?,
         },
@@ -753,6 +783,17 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Contracts {
             action: permissions::ContractAction::Show { capability, app },
         } => Command::Contract { capability, app },
+        Sub::Contracts {
+            action: permissions::ContractAction::Add { dir, name, pick },
+        } => {
+            let add = contracts::Add {
+                dir: &dir,
+                name: &name,
+                pick: pick.as_deref(),
+            };
+            println!("{}", add.run(&c)?);
+            return Ok(());
+        }
         Sub::Permissions { app, set, yes, .. } if !set.is_empty() => {
             match permissions::set(&c, app, &set[0], &set[1], yes, args.json)? {
                 Some(c) => c,
@@ -827,7 +868,15 @@ fn run(args: Args) -> Result<(), String> {
                 .collect::<Result<_, _>>()?,
         },
         Sub::Enable { app } => Command::Enable { app },
-        Sub::Disable { app } => Command::Disable { app },
+        Sub::Disable { app } => match providers::disable(&c, app, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
+        Sub::Providers { action: None } => Command::Providers {},
+        Sub::Providers { action: Some(a) } => match providers::choose(&c, a, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
         Sub::Uninstall(a) => match uninstall::uninstall(&c, a, args.json)? {
             Some(c) => c,
             None => return Ok(()),

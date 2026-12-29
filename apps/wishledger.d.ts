@@ -264,8 +264,13 @@ declare namespace state {
   }, options?: RequestOptions): Promise<{}>;
 }
 
-/** 请求任意能力，用来请求其他应用实现的能力，如 request("expense.add", {...})。 */
-declare function request(capability: string, args: JsonValue, options?: RequestOptions): Promise<any>;
+/** 别的应用实现的能力：名字 → 请求和回复的格式，由应用包里的约定生成。
+ * 实现它的应用可以写成 AppCapabilities["名字.操作@1"]["reply"] 标明返回什么 */
+interface AppCapabilities {
+}
+
+/** 请求别的应用实现的能力，如 request("expense.add@1", {...})。名字写进清单的 permissions，包里要有它的约定。 */
+declare function request<K extends keyof AppCapabilities>(capability: K, args: AppCapabilities[K]["request"], options?: RequestOptions): Promise<AppCapabilities[K]["reply"]>;
 
 /** 写进这次运行的日志，方便排查。 */
 declare const console: Record<"log" | "info" | "warn" | "error" | "debug", (...args: unknown[]) => void>;

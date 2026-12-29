@@ -19,7 +19,7 @@ use crate::{
     asking::PendingApproval,
     broker::PlanItem,
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
-    contract::Contract,
+    contract::{Contract, FoundContract},
     examples::ExampleResult,
     explain::{ExplainAsk, ExplainInfo, Explanation},
     failure::Failure,
@@ -30,12 +30,14 @@ use crate::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
     },
     progress::{ExplainProgress, TrialProgress, WishProgress},
+    providers::{ProviderCheck, Selection},
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore, SecretValue},
     timeline::{RunDetail, TimelineEntry},
     trial::{Trial, TrialInfo},
     types::Reply,
     ui::view::View,
+    unanswered::Unanswered,
     uninstall::{AppData, AppDataList, AppDataValue, UninstallCheck, UninstalledApp},
     wish::{Wish, WishNotice, fix::FixCheck},
 };
@@ -68,12 +70,31 @@ pub enum Command {
         #[serde(default)]
         seen: Option<String>,
     },
-    /// 看内置能力的约定：交出去什么、拿回来什么、哪些不记账
+    /// 看约定：交出去什么、拿回来什么、哪些不记账
     Contract {
         capability: String,
-        /// 对哪个应用来说：问模型记不记内容，每个应用可以不同
+        /// 对哪个应用来说：问模型记不记内容，每个应用可以不同；别的应用实现的能力，看它带的那一份
         #[serde(default)]
         app: Option<String>,
+    },
+    /// 按名字找约定的全文：wishledger 定的，和装着的应用带着的
+    FindContracts {
+        name: String,
+    },
+    /// 别的应用实现的能力，各由谁来做
+    Providers {},
+    /// 一份约定改由另一个应用来做会怎样；什么也不改
+    CheckProvider {
+        /// 约定的校验和
+        sha256: String,
+        app: String,
+    },
+    /// 选用：以后请求这份约定的都交给它
+    ChooseProvider {
+        sha256: String,
+        app: String,
+        /// 看到的那份 `ProviderCheck` 的标识；期间变了就不做
+        seen: String,
     },
     /// 确认看过的权限
     ConfirmPermissions {
@@ -350,6 +371,19 @@ pub enum Command {
         #[serde(default)]
         whole_run: bool,
     },
+    /// 没等到答复的请求
+    Unanswered {},
+    /// 重新运行一次没等到答复的那次运行，等它结束。`request` 是请求的编号，`digest` 是看到的那份的标识
+    Rerun {
+        request: i64,
+        digest: String,
+        /// 批准这个请求：遇到完全相同的不再问，只算一次。否则到时再问
+        allow: bool,
+    },
+    /// 不允许一个没等到答复的请求：从列表里去掉，不重新运行
+    Dismiss {
+        request: i64,
+    },
     /// 审批和许愿不用模型配置时，使用模型的外部命令是什么
     LlmConfig {
         #[serde(default, rename = "use")]
@@ -554,6 +588,7 @@ impl Command {
             self,
             Install { .. }
                 | SetPermission { .. }
+                | ChooseProvider { .. }
                 | ConfirmPermissions { .. }
                 | Preview { .. }
                 | ConfirmPlan { .. }
@@ -585,6 +620,8 @@ impl Command {
                 | RemoveSecret { .. }
                 | MoveSecrets { .. }
                 | Answer { .. }
+                | Rerun { .. }
+                | Dismiss { .. }
                 | SetLlmConfig { .. }
                 | StartAgent { .. }
                 | AcceptWishNotice { .. }
@@ -640,6 +677,9 @@ pub struct AppInfo {
     pub last_failed_run: Option<i64>,
     /// 用户接下来该做什么；没有则为空
     pub next_step: Option<NextStep>,
+    /// 选用了它来做、正在用着它的应用和能力：停用它，这些就做不成
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relied_on_by: Vec<String>,
     /// 它会问模型（清单里有用途）
     #[serde(default)]
     pub asks_models: bool,
@@ -656,6 +696,8 @@ pub struct AppInfo {
 #[serde(rename_all = "snake_case")]
 pub enum NextStep {
     FillSettings,
+    /// 它要请求的能力还没有应用来做：选用一个，或先启用、安装
+    ChooseProvider,
     ConfirmPermissions,
     Preview,
     ConfirmPlan,
@@ -801,6 +843,9 @@ pub enum Response {
     Installed(InstallResult),
     Permissions(PermissionReview),
     Contract(Box<Contract>),
+    FoundContracts(Vec<FoundContract>),
+    Providers(Vec<Selection>),
+    ProviderCheck(Box<ProviderCheck>),
     Plan(Plan),
     Executed(ExecutionResult),
     Settings(Vec<SettingInfo>),
@@ -823,6 +868,7 @@ pub enum Response {
     Timeline(Vec<TimelineEntry>),
     Run(Box<RunDetail>),
     Approvals(Vec<PendingApproval>),
+    Unanswered(Vec<Unanswered>),
     Models(ModelsInfo),
     ModelService(ServiceInfo),
     ModelConfig {

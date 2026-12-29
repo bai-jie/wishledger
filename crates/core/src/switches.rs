@@ -26,7 +26,7 @@ use crate::{
     ledger::DbResult,
     manifest::{Config, ItemNow, Manifest, PermissionItem, SECRET, Scope, ScopeItem},
     review::{
-        PermissionReview, Risk, Secrets, about, hash, more, risks, scope_text, trigger_texts,
+        PermissionReview, Risk, Secrets, hash, more, risks, said_about, scope_text, trigger_texts,
     },
 };
 
@@ -73,7 +73,7 @@ pub struct PermissionEntry {
     /// 标识会放开什么（`opens`、两个版本里各管到哪里），放回“允许”时要带上
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<String>,
-    /// 它能请求哪些内置能力，约定用 `Contract` 看
+    /// 它能请求哪些能力，约定用 `Contract` 看
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contracts: Vec<String>,
 }
@@ -203,6 +203,8 @@ fn without(a: &LoadedApp, denied: &BTreeSet<PermissionItem>, home: &std::path::P
         config: a.config.clone(),
         permissions,
         code: String::new(),
+        contracts: a.contracts.clone(),
+        selected: a.selected.clone(),
     }
 }
 
@@ -280,8 +282,8 @@ impl Look<'_> {
                     .find(|x| x.of == i.of && (&x.scope, &x.shown) != (&i.scope, &i.shown));
                 PermissionEntry {
                     key: i.of.to_string(),
-                    title: capability::permission_title(&i.of.permission).into(),
-                    about: about(&i.of.permission).into(),
+                    title: self.app.permission_title(&i.of.permission),
+                    about: said_about(self.app, self.others, &i.of.permission),
                     scope: self.scope(i),
                     unset: i.scope.is_none(),
                     choice,
@@ -299,6 +301,12 @@ impl Look<'_> {
                     contracts: capability::for_apps()
                         .filter(|c| c.permission == i.of.permission)
                         .map(|c| c.name.to_string())
+                        .chain(
+                            self.app
+                                .contracts
+                                .get(&i.of.permission)
+                                .map(|c| c.file.id.clone()),
+                        )
                         .collect(),
                     of: i.of.clone(),
                 }

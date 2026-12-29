@@ -34,6 +34,7 @@ use crate::{
     app_file,
     capability::CAPABILITIES,
     command::{Command, CommandError, CommandErrorCode, CommandResult, Response},
+    contract_file::ContractFile,
     llm::{LlmConfig, LlmUse},
     manifest::Package,
     system::System,
@@ -175,11 +176,12 @@ static CHARACTERS: LazyLock<String> = LazyLock::new(|| {
 
 fn samples() -> Vec<Package> {
     macro_rules! sample {
-        ($name:literal) => {
+        ($name:literal $(, $contract:literal)?) => {
             (
                 include_str!(concat!("../../../../apps/", $name, "/manifest.json")),
                 include_str!(concat!("../../../../apps/", $name, "/main.ts")),
                 include_str!(concat!("../../../../apps/", $name, "/examples.json")),
+                [$(include_str!(concat!("../../../../apps/", $name, "/contracts/", $contract, ".json")))?].as_slice(),
             )
         };
     }
@@ -189,17 +191,22 @@ fn samples() -> Vec<Package> {
         sample!("page-digest"),
         sample!("expense"),
         sample!("todo"),
-        sample!("docx-reader"),
-        sample!("xlsx-reader"),
+        sample!("docx-reader", "docx.text@1"),
+        sample!("xlsx-reader", "xlsx.cells@1"),
         sample!("quick-notes"),
         sample!("notes-digest"),
     ]
     .into_iter()
-    .filter_map(|(manifest, source, examples)| {
+    .filter_map(|(manifest, source, examples, contracts)| {
+        let contracts = contracts
+            .iter()
+            .map(|c| serde_json::from_str::<ContractFile>(c).ok());
+        let contracts = contracts.map(|c| c.map(|c| (c.id.clone(), c)));
         Some(Package {
             manifest: serde_json::from_str(manifest).ok()?,
             sources: [("main".to_string(), source.to_string())].into(),
             examples: serde_json::from_str(examples).ok()?,
+            contracts: contracts.collect::<Option<_>>()?,
         })
     })
     .collect()
@@ -216,6 +223,9 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         Permissions { .. }
         | SetPermission { .. }
         | Contract { .. }
+        | Providers {}
+        | CheckProvider { .. }
+        | ChooseProvider { .. }
         | ConfirmPermissions { .. }
         | Preview { .. }
         | ConfirmPlan { .. }
@@ -266,6 +276,9 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | CancelTrials { .. }
         | Approvals {}
         | Answer { .. }
+        | Unanswered {}
+        | Rerun { .. }
+        | Dismiss { .. }
         | LlmConfig { .. }
         | WishNotice {}
         | AcceptWishNotice { .. }
@@ -311,6 +324,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | AgentRequest { .. }
         | EndAgent { .. }
         | AgentWorkdirs {}
+        | FindContracts { .. }
         | Types {} => Err(invalid("界面不提供这个命令")),
     }
 }
