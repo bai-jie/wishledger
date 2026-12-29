@@ -6,7 +6,7 @@ use super::{
     *,
 };
 use crate::{
-    app_file::{self, AppFile, ImportResult},
+    app_file::{self, AppFile, FileInfo, FileKind, ImportResult},
     uninstall::{AppData, AppDataList, AppDataValue},
 };
 
@@ -22,6 +22,25 @@ fn import(e: &Env, f: &AppFile) -> CommandResult<ImportResult> {
     let file = serde_json::from_str(&f.to_text()).unwrap();
     match e.sys().execute(Command::ImportApp { file })? {
         Response::Imported(r) => Ok(*r),
+        r => panic!("{r:?}"),
+    }
+}
+
+fn share(e: &Env, app: &str, settings: &[&str]) -> CommandResult<AppFile> {
+    let c = Command::ShareApp {
+        app: app.into(),
+        settings: settings.iter().map(|s| s.to_string()).collect(),
+    };
+    match e.sys().execute(c)? {
+        Response::AppFile(f) => Ok(*f),
+        r => panic!("{r:?}"),
+    }
+}
+
+fn inspect(e: &Env, f: &AppFile) -> CommandResult<FileInfo> {
+    let file = serde_json::from_str(&f.to_text()).unwrap();
+    match e.sys().execute(Command::InspectAppFile { file })? {
+        Response::AppFileInfo(i) => Ok(*i),
         r => panic!("{r:?}"),
     }
 }
@@ -289,6 +308,7 @@ fn app_files_are_checked() {
     for (at, bad, why) in [
         ("wishledger_app", json!(1), "格式是 1"),
         ("wishledger_app", json!("1"), "不是 wishledger 导出的"),
+        ("kind", json!("official"), "不合格"),
         ("more", json!(1), "不合格"),
         ("exported_at", json!("昨天"), "时间"),
         ("code", json!({"other": []}), "源码"),
@@ -575,4 +595,102 @@ fn contracts_go_with_the_app() {
     uninstall(&e, "docx-reader", false);
     import(&e, &f).unwrap();
     e.finish_pending("docx-reader");
+}
+
+/// 分享的只有应用本身：数据、没有选的设置、密钥和文件夹都不在里面，连选没选过也看不出来。
+#[test]
+fn a_shared_file_holds_only_what_was_chosen() {
+    let e = Env::new();
+    let secret = used(&e);
+    e.run(Command::SetSettings {
+        app: "counter".into(),
+        values: BTreeMap::from([("note".into(), "写给张三的".into())]),
+    });
+    e.finish_pending("counter");
+    let before = e.records(RecordType::Command).len();
+    let f = share(&e, "counter", &[]).unwrap();
+    assert_eq!((f.kind, f.package()), (FileKind::Share, counter()));
+    assert!(f.settings.is_empty() && f.left_out.is_empty() && f.data.is_empty());
+    let text = f.to_text();
+    for hidden in ["sk-very-secret", &*secret, "Documents", "张三", "\"3\""] {
+        assert!(!text.contains(hidden), "{hidden}\n{text}");
+    }
+    // 时区说得出人在哪里
+    assert!(f.exported_at.ends_with('Z'), "{}", f.exported_at);
+
+    let f = share(&e, "counter", &["note"]).unwrap();
+    let want = BTreeMap::from([("note".to_string(), "写给张三的".to_string())]);
+    assert_eq!(f.settings, want);
+    for k in ["key", "from", "to", "nothing"] {
+        let x = share(&e, "counter", &[k]).unwrap_err();
+        assert_eq!(x.code, CommandErrorCode::Invalid, "{k}");
+    }
+    // 只是看，不记账
+    assert_eq!(e.records(RecordType::Command).len(), before);
+}
+
+/// 收到的人：没有带来的设置用默认值，清空了又选了带上的是空的；后面的步骤一步不少。
+#[test]
+fn a_shared_file_goes_through_every_step() {
+    let e = Env::new();
+    used(&e);
+    let (plain, chosen) = (
+        share(&e, "counter", &[]).unwrap(),
+        share(&e, "counter", &["step", "note"]).unwrap(),
+    );
+    assert!(import(&e, &plain).unwrap_err().message.contains("已经装着"));
+    uninstall(&e, "counter", false);
+    for (f, want) in [
+        (
+            plain,
+            json!({"step": "1", "note": "默认的", "to": "~/Downloads"}),
+        ),
+        (chosen, json!({"step": "3", "to": "~/Downloads"})),
+    ] {
+        let r = import(&e, &f).unwrap();
+        assert_eq!(r.from_file.kind, FileKind::Share);
+        assert!(r.from_file.to_fill.is_empty() && r.from_file.skipped.is_empty());
+        let a = e.app("counter");
+        assert_eq!(
+            (a.active, a.next_step),
+            (None, Some(NextStep::FillSettings))
+        );
+        let settings = a.pending.unwrap().settings;
+        assert_eq!(serde_json::to_value(settings).unwrap(), want);
+        uninstall(&e, "counter", false);
+    }
+}
+
+/// 装之前看：什么也不改、不运行代码；清单申请什么就列什么。
+#[test]
+fn looking_at_a_file_changes_nothing() {
+    let e = Env::new();
+    used(&e);
+    let mut f = export(&e, "counter");
+    // 代码写错了也看得到有什么，装的时候才检查
+    f.code.insert("main".into(), vec!["这不是代码".into()]);
+    let before = e.records(RecordType::Command).len();
+    let i = inspect(&e, &f).unwrap();
+    assert_eq!(
+        (&*i.app, i.kind, i.data.items),
+        ("counter", FileKind::Backup, 1)
+    );
+    assert_eq!(i.installed.as_deref(), Some(&*i.name));
+    let all = i.permissions.join("\n");
+    assert!(all.contains("fs.move（"), "{all}");
+    assert!(all.contains("：设置“放哪里”决定的"), "{all}");
+    assert_eq!(i.settings, ["step（一次加几）"]);
+    uninstall(&e, "counter", false);
+    let mut f2 = f.clone();
+    f2.manifest.id = "other".into();
+    assert_eq!(inspect(&e, &f2).unwrap().installed, None);
+    assert!(e.sys().core().apps().unwrap().is_empty());
+    assert_eq!(e.records(RecordType::Command).len(), before + 1, "只有卸载");
+
+    // 自称是分享，却带着数据；内置应用的名字
+    f.kind = FileKind::Share;
+    assert!(inspect(&e, &f).unwrap_err().message.contains("保存的数据"));
+    assert!(import(&e, &f).unwrap_err().message.contains("保存的数据"));
+    f2.manifest.id = "fs".into();
+    assert!(inspect(&e, &f2).unwrap_err().message.contains("不合格"));
 }

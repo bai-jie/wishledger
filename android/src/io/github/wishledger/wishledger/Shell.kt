@@ -1,6 +1,7 @@
 package io.github.wishledger.wishledger
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -55,6 +56,8 @@ class Shell(private val at: MainActivity) {
                 done(saved(works { checkNotNull(out) { "没有打开的文件" }.second.write(args.getString("text")) }))
             }
             "end" -> writer.execute { done(saved(end(args.getBoolean("ok")))) }
+            "share" -> share(args.getString("name"), args.getString("text"), done)
+            "received" -> done(Received.take())
             else -> Log.w("wishledger", "页面要的事做不了：$what")
         }
     }
@@ -102,6 +105,16 @@ class Shell(private val at: MainActivity) {
     private fun open(vararg pages: Intent) {
         val last = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", at.packageName, null))
         for (page in pages.toList() + last) if (runCatching { at.startActivity(page) }.isSuccess) return
+    }
+
+    /** 打开系统的分享面板，交给谁由用户选。 */
+    private fun share(name: String, text: String, done: (JSONObject) -> Unit) = writer.execute {
+        val offer = runCatching { SharedFiles.offer(at, name, text) }.onFailure { Log.w("wishledger", "分享不了", it) }.getOrNull()
+        // 收件的也有我们自己，不用列出来
+        offer?.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(at, MainActivity::class.java)))
+        at.runOnUiThread {
+            done(JSONObject().put("shared", offer != null && runCatching { at.startActivity(offer) }.isSuccess))
+        }
     }
 
     private fun pick(name: String, done: (JSONObject) -> Unit) {

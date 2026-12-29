@@ -80,6 +80,7 @@
           postInstall = ''
             ln -s ${lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.default} $out/bin/wishledger
             install -Dm644 -t $out/share/applications crates/desktop/wishledger-desktop.desktop
+            install -Dm644 -t $out/share/mime/packages crates/desktop/wishledger-app.xml
             install -Dm644 crates/desktop/icons/icon.png \
               $out/share/icons/hicolor/256x256/apps/wishledger-desktop.png
           '';

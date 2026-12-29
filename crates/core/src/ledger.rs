@@ -30,7 +30,8 @@ use crate::{
 /// 16：`timers` 多一列。
 /// 17：应用包的 `contracts`，清单的 `provides` 只剩 `actor`，请求记的 `contract`、`provider`。
 /// 19：外观单独存，首页的固定、深浅、特效并进去。
-pub const FORMAT_VERSION: u32 = 19;
+/// 20：`from_files` 多记应用文件是哪种（分享、备份）。
+pub const FORMAT_VERSION: u32 = 20;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。

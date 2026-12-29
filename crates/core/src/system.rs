@@ -403,6 +403,12 @@ impl System {
                 Response::AppDataCleared(c.clear_app_data(&app, Some(&keys))?)
             }
             Command::ExportApp { app } => Response::AppFile(Box::new(c.export_app(&app)?)),
+            Command::ShareApp { app, settings } => {
+                Response::AppFile(Box::new(c.share_app(&app, &settings)?))
+            }
+            Command::InspectAppFile { file } => {
+                Response::AppFileInfo(Box::new(c.inspect_app_file(file)?))
+            }
             Command::ImportApp { file } => Response::Imported(Box::new(c.import_app(file)?)),
             Command::Trigger { app } => Response::Triggered(Box::new(c.trigger(&app, parent)?)),
             Command::AppView { app, preview } => {
@@ -2068,7 +2074,7 @@ impl Core {
         r
     }
 
-    fn app_info(&self, a: AppRow) -> CommandResult<AppInfo> {
+    pub(crate) fn app_info(&self, a: AppRow) -> CommandResult<AppInfo> {
         let config = a.pending.as_ref().map(|p| &p.config).or(a.active.as_ref());
         let manifest =
             |c: Option<&Config>| Some(self.package(&a.app, c?.version).ok()??.0.manifest);

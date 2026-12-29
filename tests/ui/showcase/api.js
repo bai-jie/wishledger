@@ -66,6 +66,7 @@ export const status = async () => ({
   look: (await answer("look")).now, home_folder: "/home/me",
 });
 export const importApp = () => run("import_app");
+export const inspectApp = () => run("inspect_app_file");
 export const installSample = (sample) => run("install_sample", { sample });
 
 /** 等到没有在问的，页面也画完了。 */
@@ -100,6 +101,7 @@ async function steps() {
   await settled();
   for (const s of shown.state.steps ?? []) {
     if (s.answers) answers = { ...answers, ...s.answers };
+    if (s.receive) window.dispatchEvent(new CustomEvent("wishledger-file", { detail: s.receive }));
     if (s.click) {
       const b = await until(`点“${s.click}”`, () => {
         const e = button(s.click, s.in);

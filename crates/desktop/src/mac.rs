@@ -46,7 +46,7 @@ use tauri::{
 use crate::{
     autostart::Autostart,
     notices::{Do, Key},
-    once::{self, Once},
+    once::{self, Ask, Once},
     shell::{Event, Tell},
 };
 
@@ -76,27 +76,30 @@ pub enum Instance {
 const WAIT: Duration = Duration::from_secs(40);
 
 /// `which`：是哪个数据目录。从访达打开时，系统本来就只开一个；这里管的是从终端打开的。
-/// `hidden`：不要窗口的，已经开着时不打扰。
+/// `want`：已经开着时，要它做什么。
 pub fn instance(
     which: &str,
     tell: Tell,
     quitting: Arc<AtomicBool>,
-    hidden: bool,
+    want: &Ask,
 ) -> Result<Instance, String> {
     let home = std::env::home_dir().ok_or("不知道个人文件夹在哪")?;
     let dir = home.join("Library/Application Support/wishledger-desktop");
     let key = once::key(which);
-    let open = move |show| {
+    let open = move |asked| {
         let stays = !quitting.load(Ordering::Relaxed);
-        if stays && show {
+        if stays && let Ask::Show(file) = asked {
             tell(Event::Open {
                 page: None,
                 token: None,
             });
+            if let Some(f) = file {
+                tell(Event::File(f));
+            }
         }
         stays
     };
-    Ok(match once::once(&dir, &key, WAIT, hidden, open)? {
+    Ok(match once::once(&dir, &key, WAIT, want, open)? {
         Once::First(_lock) => Instance::First(Hold { _lock, key }),
         Once::Already => Instance::Already,
     })
@@ -237,6 +240,16 @@ pub fn exit(app: &AppHandle) {
 }
 
 pub fn on_run_event(e: &RunEvent, tell: &Tell) {
+    // 在访达里双击应用文件，或拖到图标上
+    if let RunEvent::Opened { urls } = e {
+        for f in urls.iter().filter_map(|u| u.to_file_path().ok()) {
+            tell(Event::Open {
+                page: None,
+                token: None,
+            });
+            tell(Event::File(f));
+        }
+    }
     // 点了 Dock 里的图标，或在访达里又打开一次
     if let RunEvent::Reopen { .. } = e {
         tell(Event::Open {

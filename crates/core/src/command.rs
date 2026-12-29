@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::{
     agent::{AgentSpec, AgentStarted},
-    app_file::{AppFile, FromFile, ImportResult},
+    app_file::{AppFile, FileInfo, FromFile, ImportResult},
     approver::{Choice, Rule, RuleSpec},
     asking::PendingApproval,
     broker::PlanItem,
@@ -199,9 +199,21 @@ pub enum Command {
         app: String,
         keys: Vec<String>,
     },
-    /// 把应用的代码、设置和它保存的数据导出成应用文件
+    /// 把应用的代码、设置和它保存的数据导出成应用文件，给自己备份
     ExportApp {
         app: String,
+    },
+    /// 做一个发给别人的应用文件：只有清单、代码、例子和选了的设置，没有保存的数据
+    ShareApp {
+        app: String,
+        /// 带上哪几项设置现在的值；密钥、文件夹不能带
+        #[serde(default)]
+        settings: Vec<String>,
+    },
+    /// 看应用文件里有什么，不装，也不运行里面的代码
+    InspectAppFile {
+        /// `AppFile`，由核心检查
+        file: Value,
     },
     /// 装应用文件，成为待启用版本；带来的数据启用时才放回。同一个应用装着时拒绝
     ImportApp {
@@ -993,6 +1005,7 @@ pub enum Response {
     AppDataList(AppDataList),
     AppDataValue(AppDataValue),
     AppFile(Box<AppFile>),
+    AppFileInfo(Box<FileInfo>),
     Imported(Box<ImportResult>),
     Triggered(Box<RunDetail>),
     AppView(Box<AppView>),

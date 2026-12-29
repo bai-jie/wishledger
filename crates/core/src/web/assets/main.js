@@ -18,6 +18,7 @@ import * as saved from "/saved.js";
 import * as rules from "/rules.js";
 import * as settings from "/settings.js";
 import * as place from "/place.js";
+import * as share from "/share.js";
 import * as timeline from "/timeline.js";
 import * as view from "/view.js";
 import * as wish from "/wish.js";
@@ -28,6 +29,8 @@ const pages = [
   ["app", null, apps.one],
   ["open", null, view.show],
   ["data", null, saved.show],
+  ["share", null, share.show],
+  ["received", "收到的应用", share.received],
   ["explain", null, explain.show],
   ["wish", "许愿", wish.show],
   ["fix", null, fix.one],
@@ -100,7 +103,7 @@ async function show(focus = true) {
     if (current !== here) return;
     if (e.code === "logged-out") return loggedOut();
     // 应用不在了：应用页会说明
-    if (e.code === "not_found" && ["open", "explain", "data"].includes(name)) return location.replace(`#/app/${encodeURIComponent(id)}`);
+    if (e.code === "not_found" && ["open", "explain", "data", "share"].includes(name)) return location.replace(`#/app/${encodeURIComponent(id)}`);
     enter(name, id);
     effects.at(name, dressed(name, id));
     fill(main, h("div", { class: "page" }, empty("这一页没有打开",
@@ -207,8 +210,27 @@ watch(async () => {
   drawNav();
 });
 
+/** 外面交来的文件。还没登录完时先留着，登录完就看它。 */
+let early;
 async function start() {
   let ready = false;
+  const got = (file) => {
+    if (ended) return;
+    if (ready) share.take(file);
+    else early = file;
+  };
+  // 桌面版的外壳给的：{name, text} 或 {name, error}。用 `preventDefault` 告诉它接到了，没接到的它会再给
+  window.addEventListener("wishledger-file", (e) => {
+    e.preventDefault();
+    const { name, text, error } = e.detail;
+    got(error === undefined ? { name, file: new Blob([text]) } : { name, error });
+  });
+  const ask = async () => {
+    const file = await phone.received().catch((e) => void (e.code || console.error(e)));
+    if (file) got(file);
+  };
+  window.addEventListener("wishledger-received", ask);
+  share.dropping(() => ready && !ended);
   window.addEventListener("hashchange", () => {
     // 又用新的链接打开了同一个标签页
     if (location.hash.startsWith("#code=")) location.reload();
@@ -222,6 +244,11 @@ async function start() {
   } catch (e) {
     if (e.code === "logged-out") return loggedOut();
     online(false);
+  }
+  if (onPhone()) await ask();
+  if (early) {
+    share.hold(early);
+    history.replaceState(null, "", "#/received");
   }
   ready = true;
   await show();

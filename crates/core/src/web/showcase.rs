@@ -39,7 +39,8 @@ fn result_of(command: &str) -> Option<&'static str> {
         "clear_app_data" | "remove_app_data" => "app_data_cleared",
         "app_data_list" => "app_data_list",
         "app_data_value" => "app_data_value",
-        "export_app" => "app_file",
+        "export_app" | "share_app" => "app_file",
+        "inspect_app_file" => "app_file_info",
         "import_app" => "imported",
         "package" => "package",
         "preview" => "plan",
@@ -209,6 +210,7 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
     match command {
         "last_record" => return data.as_i64().map(|_| ()).ok_or("要写一个整数".into()),
         // 安卓版的外壳给的，见 `android/` 里的 Shell.kt
+        "phone_received" => return Ok(()),
         // `desktop_window`：在桌面版的窗口里
         "desktop_window" | "phone_ask" | "phone_keep" | "phone_restart" | "phone_bars" => {
             return data

@@ -3,6 +3,7 @@
 import { run } from "/api.js";
 import { action, confirm, empty, fill, h, list as ul, named, thenGo, toast, u } from "/dom.js";
 import { IN_RECORDS, dataPage, exporting } from "/saved.js";
+import { sharePage } from "/share.js";
 import { size } from "/contents.js";
 import { time } from "/words.js";
 
@@ -19,7 +20,7 @@ export async function missing(root, id) {
   fill(root, h("a", { class: "back", href: "#/apps" }, "应用"), was
     ? empty(["应用 ", named(was.name, id), " 已经卸载"],
       h("p", {}, time(was.time), " 卸载的。做过的事还在“动态”里，移动过的文件也仍能在那里撤销。"),
-      h("p", {}, "再装它就是一个新应用：设置、权限和数据都从头来（装导出的应用文件会带上设置和数据），只有最近 24 小时的用量（写进记录的、问模型的）接着算。"),
+      h("p", {}, "再装它就是一个新应用：设置、权限和数据都从头来（装以前导出的备份会带上设置和数据），只有最近 24 小时的用量（写进记录的、问模型的）接着算。"),
       h("div", { class: "buttons" }, h("a", { class: "button", href: timeline(id) }, "它做过什么")))
     : empty("没有这个应用", h("p", {}, "可能还没安装。")));
 }
@@ -62,7 +63,7 @@ async function uninstall(info, forget, doing) {
         h("p", { class: "hint" }, "做事时的参数、回复、日志、许愿时说过的话，也包括它保存过的数据。只留下什么时候做了哪种事。",
           c.contents.undoable > 0 && h("strong", {}, `有 ${c.contents.undoable} 项操作现在还能撤销，删了就不能了。`),
           c.contents.skipped_total > 0 && `有 ${c.contents.skipped_total} 处现在不能删，会留着。`)),
-      h("p", {}, h("strong", {}, "不能恢复。"), "只是暂时不用的话，停用就行；以后可能还要的话，先导出，就能装回来。"),
+      h("p", {}, h("strong", {}, "不能恢复。"), "只是暂时不用的话，停用就行；以后可能还要的话，先导出备份，就能装回来。"),
       h("div", {}, file.button), file.said,
     ],
     ok: "卸载", danger: true,
@@ -105,6 +106,7 @@ export function leaving(info, data, forget, redraw) {
   const file = exporting(info.app);
   return h("section", { class: "leaving", "aria-labelledby": "leaving" }, h("h2", { id: "leaving" }, "数据和卸载"),
     h("p", {}, data.items > 0 ? [`它保存了 ${amount(data)}。`, h("a", { href: dataPage(info.app) }, "看看有哪些")] : "它没有保存数据。"),
+    h("p", { class: "hint" }, "备份是给自己留的，带着设置和数据，以后能装回来。要给别人用，就", h("a", { href: sharePage(info.app) }, "分享"), "，那里不带这些。"),
     h("div", { class: "buttons" }, file.button,
       data.items > 0 && action("清除它保存的数据…", () => clear(info, forget, redraw), { class: "danger-outline" }, ""),
       action("卸载…", () => {

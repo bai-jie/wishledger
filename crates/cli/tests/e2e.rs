@@ -674,7 +674,7 @@ fn an_exported_app_can_be_installed_again() {
         "{text}"
     );
     for args in [["next", "counter"], ["permissions", "counter"]] {
-        assert!(e.ok(&args).contains("从应用文件装的"));
+        assert!(e.ok(&args).contains("从备份装的"));
     }
     // 不要其中一条
     let o = e.output(&["data", "remove", "counter", "备注"]);
@@ -686,6 +686,26 @@ fn an_exported_app_can_be_installed_again() {
     assert!(e.ok(&["timeline"]).contains("放回了应用文件里的 1 条数据"));
     assert!(e.ok(&["trigger", "counter"]).contains("数到 15"));
     assert!(!e.ok(&["next", "counter"]).contains("从应用文件装的"));
+
+    // 发给别人的：没有数据和设置，选了才带；先看里面有什么
+    let shared = e.path("数数.wishledger");
+    let shared = shared.to_str().unwrap();
+    let text = e.ok(&["share", "counter", shared, "--with", "step"]);
+    assert!(text.contains("带上了设置：step=5"), "{text}");
+    let text = fs::read_to_string(shared).unwrap();
+    assert!(
+        text.contains("\"data\": {}") && !text.contains("备注\":"),
+        "{text}"
+    );
+    let text = e.ok(&["check", shared]);
+    assert!(
+        text.contains("别人分享的") && text.contains("已经装着"),
+        "{text}"
+    );
+    e.ok(&["uninstall", "counter", "--yes"]);
+    let text = e.ok(&["install", shared]);
+    assert!(text.contains("它是别人分享的"), "{text}");
+    assert_eq!(e.json(&["data", "list", "counter"])["all"]["items"], 0);
 
     fs::write(e.path("bad.json"), &saved[..saved.len() / 2]).unwrap();
     let bad = e.path("bad.json");
