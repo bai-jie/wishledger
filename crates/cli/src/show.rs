@@ -1322,6 +1322,7 @@ pub fn response(r: &Response) -> String {
             "没有需要留意的事",
         ),
         Response::Records(r) => format!("{} 条记录", r.len()),
+        Response::Home(h) => format!("常用的：{}", esc(&h.used.join("、"))),
         Response::Storage(s) => contents::storage(s),
         Response::ContentsToDelete(r) => clean(&contents::report(r, false)),
         Response::ContentsDeleted(r) => clean(&contents::report(r, true)),

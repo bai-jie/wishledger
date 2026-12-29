@@ -68,12 +68,12 @@ const steps = {
   external: ["模型正在写，写完才看得到"],
   thinking: ["想怎么做", (n) => `想了约 ${about(n)} 字`],
   message: ["写说明"],
-  manifest: ["写清单"],
+  manifest: ["定下它叫什么、能做什么"],
   code: ["写代码", (n) => `第 ${n} 行`],
-  examples: ["写例子", (n) => `第 ${n} 个`],
-  types: ["检查类型"],
-  try_examples: ["跑例子"],
-  prove: ["用旧代码跑新例子，看是不是真的修好了"],
+  examples: ["想几种情况来试", (n) => `第 ${n} 个`],
+  types: ["检查代码"],
+  try_examples: ["自己试用一遍"],
+  prove: ["和旧代码对比，看是不是真的修好了"],
 };
 
 const nameOf = (s) => (s.kind === "queued" && s.ms > 2000 ? "还没有发出去，在等别的提问答完" : steps[s.kind][0]);
@@ -217,7 +217,7 @@ export function wishNow() {
   }
 
   return {
-    node: h("section", { class: "wish-now", "aria-label": "进度" }, status, list, total, said, thinking),
+    node: h("section", { class: "wish-now", "aria-label": "进度" }, h("div", { class: "orb" }, h("i")), status, list, total, said, thinking),
     /** 要不要思考的内容：展开了才要。 */
     thinking: () => thinking.open,
     update(p) {

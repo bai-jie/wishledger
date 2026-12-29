@@ -31,7 +31,7 @@ export function recordInput(app, on, hint) {
     h("p", { class: "hint" }, hint));
 }
 
-const counts = (r) => [[r.runs, "次运行"], [r.requests, "个请求"], [r.wishes, "次许愿"], [r.explanations, "次解释"]]
+const counts = (r) => [[r.runs, "次运行"], [r.requests, "个请求"], [r.wishes, "次许愿"], [r.explanations, "次解释"], [r.looks, "次换外观"]]
   .filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}`).join("、");
 
 function skipped(r) {

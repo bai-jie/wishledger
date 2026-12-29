@@ -4,7 +4,10 @@ import { run } from "/api.js";
 import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, named, thenGo, toast, u } from "/dom.js";
 import { example, explain, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size } from "/contents.js";
+import { carry as restyle } from "/looks.js";
 import { follow, wishNow } from "/progress.js";
+import { busy } from "/effects.js";
+import { samples } from "/samples.js";
 import { changesFrom, fixOf, fixResult } from "/fix.js";
 import { permission, tag, time, total } from "/words.js";
 
@@ -70,7 +73,7 @@ const examples = [
   "某个网页更新了就通知我",
 ];
 
-async function start(root, { query }) {
+async function start(root, { query, shared }) {
   const [apps, notice] = [await run("apps"), await run("wish_notice")];
   const text = h("textarea", { rows: "4", maxlength: "10000", name: "wish", "aria-describedby": "wish-hint" });
   const carried = draft?.app === query.get("app") ? draft.text : null;
@@ -114,9 +117,10 @@ async function start(root, { query }) {
       }, { class: "primary", type: "submit" })),
       h("p", { class: "hint" }, "需求会交给 ", u(notice.to), "，可能产生费用；",
         h("a", { href: "#/resources" }, "换一个"), "。做好后不会自己启用：先给你看权限和计划。"),
+      h("p", { class: "hint" }, "想换的是 wishledger 自己的样子？", button("到“外观”里说", () => restyle(text.value), { class: "link" })),
       h("details", {}, h("summary", {}, "记录"), recordInput(null, notice.records_input,
         "许愿和解释应用时，平时只记大小和模型写的，不记发出去的全文。打开后，在一次许愿的“每次发出去的和模型写的”、一次解释的“发出去的和模型写的”里能看到。"))),
-    recent);
+    recent, !query.get("app") && samples(shared.samples, apps, "现成的应用"));
   return { changed: draw, title: "许愿" };
 }
 
@@ -131,6 +135,7 @@ async function one(root, { id }) {
   /** 正在做的时候跟着进度；做完了就重画。 */
   function watch() {
     if (unfollow) return;
+    busy(true);
     now = wishNow();
     unfollow = follow(() => run("wish_progress", { wish, thinking: now.thinking() }), async (p) => {
       if (p) now.update(p);
@@ -146,6 +151,7 @@ async function one(root, { id }) {
     } else {
       unfollow?.();
       unfollow = undefined;
+      busy(false);
     }
     const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled]);
     if (drawn === seen) return;
@@ -191,7 +197,7 @@ async function one(root, { id }) {
   }
 
   await draw();
-  return { title: "许愿", changed: draw, stop: () => { stopped = true; unfollow?.(); } };
+  return { title: "许愿", changed: draw, stop: () => { stopped = true; unfollow?.(); busy(false); } };
 }
 
 function result(w, review, made) {

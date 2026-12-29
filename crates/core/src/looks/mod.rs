@@ -862,3 +862,36 @@ impl Core {
         Ok(self.look_now()?)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 前端的选项和说法和这里的相同。
+    #[test]
+    fn the_page_offers_the_same_options() {
+        fn same<T: Word + Serialize>(name: &str, all: &[T]) {
+            let all: Vec<_> = (all.iter())
+                .map(|w| format!("[{}, \"{}\"]", json!(w), word(*w)))
+                .collect();
+            let line = format!("  {name}: [{}],\n", all.join(", "));
+            let js = include_str!("../web/assets/looks.js");
+            assert!(js.contains(&line), "looks.js 里要有：{line}");
+        }
+        same("mode", Mode::ALL);
+        same("effects", Effects::ALL);
+        same("edge", Edge::ALL);
+        same("density", Density::ALL);
+        same("icons", IconStyle::ALL);
+        same("layout", Layout::ALL);
+        same("sections", Section::ALL);
+        same("nav", NavItem::ALL);
+    }
+
+    /// 打印展示页要的数据：改了现成的几套后照着更新 `85-looks.json`。
+    #[test]
+    #[ignore]
+    fn print_presets() {
+        println!("PRESETS{}", json!(presets::on(&Look::default())));
+    }
+}

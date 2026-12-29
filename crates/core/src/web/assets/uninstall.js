@@ -15,9 +15,9 @@ export const goneOptions = (all) => all.map((a) =>
 /** 没有装着这个应用。卸载过的说明去哪里看它做过的事。 */
 export async function missing(root, id) {
   const was = (await run("uninstalled_apps")).find((a) => a.app === id);
-  fill(root, h("a", { class: "back", href: "#/apps" }, "我的应用"), was
+  fill(root, h("a", { class: "back", href: "#/apps" }, "应用"), was
     ? empty(["应用 ", named(was.name, id), " 已经卸载"],
-      h("p", {}, time(was.time), " 卸载的。做过的事还在时间线里，移动过的文件也仍能在那里撤销。"),
+      h("p", {}, time(was.time), " 卸载的。做过的事还在“动态”里，移动过的文件也仍能在那里撤销。"),
       h("p", {}, "再装它就是一个新应用：设置、权限和数据都从头来，只有最近 24 小时的用量（写进记录的、问模型的）接着算。"),
       h("div", { class: "buttons" }, h("a", { class: "button", href: timeline(id) }, "它做过什么")))
     : empty("没有这个应用", h("p", {}, "可能还没安装。")));
@@ -54,7 +54,7 @@ async function uninstall(info, forget, doing) {
     body: [
       ul(effects(c), "plain dots"),
       c.needed_by.length > 0 && h("div", { class: "risk" }, h("strong", {}, "这些应用用到它，卸载后会受影响"), ul(c.needed_by.map(needed))),
-      h("p", {}, "留着：做过的事还在时间线里，移动过的文件仍能撤销；密钥也不动。"),
+      h("p", {}, "留着：做过的事还在“动态”里，移动过的文件仍能撤销；密钥也不动。"),
       c.contents.records > 0 && h("div", {},
         h("label", { class: "check" }, contents, `记录里的内容也一起删（约 ${size(c.contents.bytes)}）`),
         h("p", { class: "hint" }, "做事时的参数、回复、日志、许愿时说过的话，也包括它保存过的数据。只留下什么时候做了哪种事。",
@@ -70,7 +70,7 @@ async function uninstall(info, forget, doing) {
     const r = await run("uninstall", { app, digest: c.digest, contents: contents.checked });
     forget();
     const left = r.contents?.skipped_total ?? 0;
-    toast(`卸载了。做过的事还在时间线里。${left > 0 ? `有 ${left} 处内容没能删除。` : ""}`);
+    toast(`卸载了。做过的事还在“动态”里。${left > 0 ? `有 ${left} 处内容没能删除。` : ""}`);
   }, () => "#/apps");
 }
 
@@ -83,7 +83,7 @@ async function clear(info, forget, redraw) {
       body: [
         h("p", {}, `会清除 ${amount(d)}。它会像刚装上时一样，没有保存过东西；设置和权限不变。`),
         h("p", {}, "等着确认的计划会作废，要重新预演。"),
-        h("p", {}, "时间线的记录里还有它保存过的内容，要删就去“设置”里按应用删除。"),
+        h("p", {}, "“动态”的记录里还有它保存过的内容，要删就去“我的 → 记录”里按应用删除。"),
         h("p", {}, h("strong", {}, "不能恢复。"), "以前对这些数据的改动也不能再撤销。"),
       ],
       ok: "清除数据", danger: true,
@@ -106,5 +106,5 @@ export function leaving(info, data, forget, redraw) {
       action("卸载…", () => {
         fill(doing, "正在看会删掉什么…");
         return uninstall(info, forget, doing);
-      }, { class: "danger-outline" }, doing)));
+      }, { class: "danger-outline", "data-uninstall": true }, doing)));
 }

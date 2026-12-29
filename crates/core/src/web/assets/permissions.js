@@ -139,7 +139,7 @@ export function abilities(r, info, redraw) {
     }, h("summary", {}, `正在用的版本 ${info.active.version} 的权限`), using),
     part("什么时候运行", r.triggers.map((x) => u(x)), "自己不会运行。"),
     part("供其他应用请求的", r.provides.map((x) => u(x))),
-    h("p", { class: "hint" }, "超出这些的请求都会被拒绝，并记在时间线里。"));
+    h("p", { class: "hint" }, "超出这些的请求都会被拒绝，并记在“动态”里。"));
   return section;
 }
 

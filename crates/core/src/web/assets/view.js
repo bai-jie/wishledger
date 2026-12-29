@@ -1,11 +1,14 @@
 // 应用界面。外框（名称、状态、结果、可能发给谁）由系统画；框里的部件照应用的描述画，
 // 种类固定，见 crates/core/src/ui/view.rs。应用的话都放在框里，或在前面写明是它说的。
 
+import { appBar } from "/appbar.js";
+import { colored } from "/effects.js";
+import { opened } from "/look.js";
 import { run } from "/api.js";
 import { action, button, empty, escape, fill, h, message, u } from "/dom.js";
 import { skipped } from "/apps.js";
 import { cannotDraw, failedRun } from "/fix.js";
-import { appStatus, appTitle, flags, notDone, status, tag } from "/words.js";
+import { appTitle, flags, notDone, tag } from "/words.js";
 
 /** 列表先显示几条；两次自动重画至少隔多久。 */
 const FIRST = 50;
@@ -49,7 +52,7 @@ function tellLater(...content) {
   all.prepend(h("li", {}, content));
   if (all.children.length <= LATE) return;
   all.lastChild.remove();
-  if (!box.querySelector(".hint")) box.append(h("p", { class: "hint" }, "更早的没有列出来，请看时间线。"));
+  if (!box.querySelector(".hint")) box.append(h("p", { class: "hint" }, "更早的没有列出来，请看“动态”。"));
 }
 
 /** 点得太快、没有算的一下，简短说一声。浮在页面上，不推动别的东西。 */
@@ -64,7 +67,7 @@ function tooFast() {
 export const still = (view) => frame(painter({}).paint(view));
 
 const frame = (content, name = "应用的界面") => h("section", { class: "app-ui", tabindex: "-1", "aria-label": name },
-  h("p", { class: "app-ui-note" }, "以下内容由这个应用提供"),
+  h("p", { class: "app-ui-note guard" }, "以下内容由这个应用提供"),
   h("div", { class: "app-ui-body" }, content));
 
 /** 把描述变成元素。填了一半的内容、展开的列表记在这里，重画时还在。 */
@@ -333,7 +336,7 @@ export async function show(root, { id, reload }) {
   } catch (e) {
     if (e.code !== "cannot_draw") throw e;
     const app = `#/app/${encodeURIComponent(id)}`;
-    fill(root, h("a", { class: "back", href: "#/apps" }, "我的应用"),
+    fill(root, h("a", { class: "back", href: "#/apps" }, "应用"),
       h("header", { class: "app-head" }, h("h1", {}, appTitle(id, id)), h("p", { class: "meta" }, h("a", { href: app }, "权限和设置"))),
       cannotDraw(id, message(e), button("再试一次", reload)));
     return { title: `应用“${escape(id)}”` };
@@ -348,7 +351,7 @@ export async function show(root, { id, reload }) {
   let drawn;
   // 放在最后，贴着窗口底边：出现时不推动别的东西，接着点才不会点歪
   const result = h("div", { class: "ui-result", role: "status", tabindex: "-1" });
-  const head = h("header", { class: "app-head" });
+  const head = h("div", {});
   const body = h("div", {});
   const foot = h("div", {});
   const queue = queueOf(id);
@@ -360,17 +363,18 @@ export async function show(root, { id, reload }) {
     if (force || now !== seen) redraw(now);
   }
 
+  function top() {
+    colored(info);
+    fill(head, appBar(info, { again: top, disabled: () => refresh(true) }),
+      !info.enabled && h("p", { class: "risk" }, "它没有在启用，现在只能看，不能操作。"));
+  }
+
   function redraw(now) {
     const before = seen && drawn;
     seen = now;
     drawn = info;
     if (before?.enabled !== info.enabled || before?.name !== info.name) {
-      fill(head, h("h1", {}, appTitle(info.name, info.app)),
-        h("p", { class: "meta" }, status(appStatus[info.enabled ? "enabled" : "disabled"]),
-          h("a", { href: `#/app/${encodeURIComponent(id)}` }, "权限和设置"),
-          h("a", { href: `#/timeline?app=${encodeURIComponent(id)}` }, "它做过什么"),
-          h("a", { href: `#/wish?app=${encodeURIComponent(id)}` }, "修改它")),
-        !info.enabled && h("p", { class: "risk" }, "它没有在启用，现在只能看，不能操作。"));
+      top();
     }
     const back = paint.remember();
     const y = window.scrollY;
@@ -433,7 +437,7 @@ export async function show(root, { id, reload }) {
     ? [h("strong", {}, `${notDone(e)}：`), it(e.input_error)]
     : [h("strong", {}, "出错了。"), h("span", {}, "错误信息（可能是它写的）：", line(e.error, SAYS))]);
   const unknown = (e) => [h("strong", {}, "不知道有没有做完："), h("span", {}, u(message(e)), "。"),
-    h("a", { href: `#/timeline?app=${encodeURIComponent(id)}` }, "去时间线核对")];
+    h("a", { href: `#/timeline?app=${encodeURIComponent(id)}` }, "去“动态”里核对")];
 
   function done(d) {
     const e = d.entry;
@@ -504,8 +508,9 @@ export async function show(root, { id, reload }) {
   root.addEventListener("compositionend", () => { composing = false; });
   const visible = () => !document.hidden && later();
   document.addEventListener("visibilitychange", visible);
-  fill(root, h("a", { class: "back", href: "#/apps" }, "我的应用"), head, body, foot, result);
+  fill(root, head, body, foot, result);
   queue.page = page;
+  if (info.enabled) opened(id);
   draw(true);
   if (queue.doing.size > 0) working();
   return {

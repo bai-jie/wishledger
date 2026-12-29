@@ -223,6 +223,8 @@ CREATE TABLE IF NOT EXISTS timers(
   app TEXT NOT NULL, timer TEXT NOT NULL, last INTEGER NOT NULL, PRIMARY KEY(app, timer));
 CREATE TABLE IF NOT EXISTS app_data(
   app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(app, key));
+-- 常用程度，和最近一次打开的时间，见 home.rs
+CREATE TABLE IF NOT EXISTS opened(app TEXT PRIMARY KEY, score REAL NOT NULL, last INTEGER NOT NULL);
 -- 到哪条记录为止属于已经卸载的那个应用、它保存的数据清除到哪条记录（0 是没有过），见 uninstall.rs
 CREATE TABLE IF NOT EXISTS removed(
   app TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', time INTEGER NOT NULL DEFAULT 0,

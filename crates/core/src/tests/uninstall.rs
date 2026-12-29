@@ -153,6 +153,12 @@ fn a_new_app_with_the_same_id_starts_from_nothing() {
         app: Some("keeper".into()),
         on: true,
     });
+    e.run(Command::Opened {
+        app: "keeper".into(),
+    });
+    e.run(Command::PinApps {
+        pinned: vec!["keeper".into()],
+    });
     rule_for(&e, Some("keeper"));
     rule_for(&e, None);
     f.says("{\"summary\": \"旧的解释\", \"sections\": []}");

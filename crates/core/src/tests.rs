@@ -39,6 +39,8 @@ mod files;
 mod fix;
 /// 外部审查发现的问题的回归测试。
 mod hardening;
+/// 首页上常用的排在前面。
+mod home;
 /// 外观：换上、试用、恢复。
 mod looks;
 /// 模型服务、模型配置和 `llm.ask`。

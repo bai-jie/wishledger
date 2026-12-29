@@ -22,6 +22,7 @@ use crate::{
     examples::ExampleResult,
     explain::{ExplainAsk, ExplainInfo, Explanation},
     failure::Failure,
+    home::Home,
     ledger::Record,
     llm::{LlmConfig, LlmUse},
     looks::{AppLook, Look, LookInfo, LookNow, LookPreview, wish::LookWish},
@@ -35,7 +36,10 @@ use crate::{
     timeline::{RunDetail, TimelineEntry},
     trial::{Trial, TrialInfo},
     types::Reply,
-    ui::view::View,
+    ui::{
+        look::{Color, Icon},
+        view::View,
+    },
     uninstall::{AppData, UninstallCheck, UninstalledApp},
     wish::{Wish, WishNotice, fix::FixCheck},
 };
@@ -464,6 +468,12 @@ pub enum Command {
         #[serde(default)]
         contents: bool,
     },
+    /// 首页上哪些应用常用
+    Home {},
+    /// 用户打开了一个应用：常用的排在前面。不记账
+    Opened {
+        app: String,
+    },
     /// 内容保留多久、现在占了多少
     Storage {},
     /// 大块内容多少天后自动清理、一共最多多少 MB；不写表示不按它清理。马上按新的清理一次
@@ -624,6 +634,9 @@ pub struct AppInfo {
     pub app: String,
     pub name: String,
     pub description: String,
+    /// 清单里选的，没有选就是按 ID 配的
+    pub icon: Icon,
+    pub color: Color,
     pub status: AppStatus,
     pub paused_reason: Option<String>,
     pub active: Option<Config>,
@@ -765,6 +778,8 @@ pub struct VersionInfo {
 pub struct AppView {
     pub app: String,
     pub name: String,
+    pub icon: Icon,
+    pub color: Color,
     pub version: u32,
     /// 现在能不能操作
     pub enabled: bool,
@@ -871,6 +886,7 @@ pub enum Response {
     Versions(Vec<VersionInfo>),
     Problems(Vec<Problem>),
     Records(Vec<Record>),
+    Home(Home),
     Storage(StorageInfo),
     WishCalls(Vec<WishCallContent>),
     /// 会删掉的，什么也没有改

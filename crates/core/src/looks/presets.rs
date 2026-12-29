@@ -33,7 +33,7 @@ const ALL: &[Preset] = &[
                 Mode::System,
                 0xb4501c,
                 0xfbf1e6,
-                &[0xffc48a, 0xffc4b4, 0xffe09a],
+                &[0xfed8b4, 0xfed5ca, 0xffe3a6],
             );
             (l.effects, l.edge, l.icons) = (Effects::Soft, Edge::Plain, IconStyle::Color);
             (l.font_size, l.radius) = (17, 26);

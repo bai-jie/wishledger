@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Look, Mode,
+    Effects, Look, Mode,
     color::{BLACK, Color, Lch, WHITE},
 };
 
@@ -65,49 +65,53 @@ struct Base {
     inks: [Color; 4],
     accent: Color,
     glow: [Color; 3],
-    /// 背景光盖在底色上最亮时的不透明度，见 `looks.css`
-    lit: f64,
 }
 
 const LIGHT: Base = Base {
     dark: false,
-    bg: Color([0xf6, 0xf8, 0xf7]),
+    bg: Color([0xf5, 0xf6, 0xf7]),
     surface: WHITE,
-    sunken: Color([0xee, 0xf2, 0xf0]),
+    sunken: Color([0xee, 0xf0, 0xf2]),
     // ink、muted、bad、warn
     inks: [
-        Color([0x18, 0x21, 0x1e]),
-        Color([0x5a, 0x68, 0x63]),
-        Color([0xa8, 0x2a, 0x1f]),
+        Color([0x13, 0x14, 0x16]),
+        Color([0x5f, 0x63, 0x6b]),
+        Color([0xb0, 0x27, 0x1d]),
         Color([0x7a, 0x51, 0x00]),
     ],
-    accent: Color([0x1d, 0x5c, 0x4a]),
+    accent: Color([0x0f, 0x6e, 0x53]),
     glow: [
-        Color([0xa5, 0xea, 0xd2]),
-        Color([0xb9, 0xd8, 0xff]),
-        Color([0xff, 0xe0, 0xa8]),
+        Color([0xa9, 0xe8, 0xd9]),
+        Color([0xbc, 0xcf, 0xff]),
+        Color([0xff, 0xe0, 0xc8]),
     ],
-    lit: 0.6,
 };
 const DARK: Base = Base {
     dark: true,
-    bg: Color([0x12, 0x17, 0x15]),
-    surface: Color([0x1a, 0x21, 0x1e]),
-    sunken: Color([0x23, 0x2c, 0x28]),
+    bg: Color([0x0c, 0x0d, 0x0f]),
+    surface: Color([0x17, 0x18, 0x1b]),
+    sunken: Color([0x21, 0x23, 0x27]),
     inks: [
-        Color([0xe4, 0xeb, 0xe8]),
-        Color([0x9b, 0xaa, 0xa4]),
+        Color([0xf1, 0xf2, 0xf4]),
+        Color([0x9b, 0xa0, 0xa8]),
         Color([0xff, 0x9c, 0x8d]),
         Color([0xef, 0xc5, 0x67]),
     ],
-    accent: Color([0x8f, 0xd3, 0xb8]),
+    accent: Color([0x5f, 0xd0, 0xa5]),
     glow: [
-        Color([0x0f, 0x8f, 0x6c]),
-        Color([0x2c, 0x6b, 0xd0]),
-        Color([0x7a, 0x5b, 0xd0]),
+        Color([0x0f, 0x4a, 0x3f]),
+        Color([0x1f, 0x31, 0x77]),
+        Color([0x3b, 0x1f, 0x66]),
     ],
-    lit: 0.35,
 };
+
+/// 背景光最亮的地方盖在底色上的不透明度，同 `effects.css` 的 `--glow`（有测试）。
+fn lit(effects: Effects) -> f64 {
+    match effects {
+        Effects::Strong => 1.0,
+        Effects::Off | Effects::Soft => 0.5,
+    }
+}
 
 fn readable(on: Color, inks: &[Color]) -> bool {
     inks.iter().all(|i| i.contrast(on) >= ENOUGH)
@@ -219,10 +223,6 @@ impl Base {
         ]
     }
 
-    fn glow(&self, wanted: Color, bg: Color, inks: &[Color]) -> Color {
-        (wanted.lch()).until(!self.dark, |c| readable(bg.under(c, self.lit), inks))
-    }
-
     fn tones(&self, look: &Look) -> Tones {
         let ground = look.background.map(|c| self.ground(c));
         let on = ground.as_ref();
@@ -232,11 +232,17 @@ impl Base {
         // 默认的光配换过的颜色，也要核对
         let glow: &[Color] = match &look.glow {
             Some(g) => g,
-            None if ground.is_some() || accent.is_some() => &self.glow,
+            None if ground.is_some() || accent.is_some() || look.effects == Effects::Strong => {
+                &self.glow
+            }
             None => &[],
         };
+        let at = lit(look.effects);
+        let glow = glow
+            .iter()
+            .map(|c| (c.lch()).until(!self.dark, |c| readable(bg.under(c, at), &inks)));
         Tones {
-            glow: glow.iter().map(|c| self.glow(*c, bg, &inks)).collect(),
+            glow: glow.collect(),
             accent,
             ground,
         }
@@ -311,6 +317,7 @@ mod tests {
                 accent: Some(*c),
                 background: Some(other),
                 glow: Some(vec![*c, other]),
+                effects: Effects::ALL[i % 3],
                 ..Look::default()
             };
             let p = paint(&look);
@@ -324,11 +331,45 @@ mod tests {
                 assert!(readable(a.soft, &inks[..2]), "{t:?}");
                 assert!(a.ink.contrast(a.accent) >= ENOUGH, "{t:?}");
                 for light in &t.glow {
-                    let on = g.bg.under(*light, base.lit);
+                    let on = g.bg.under(*light, lit(look.effects));
                     assert!(readable(on, &inks), "{look:?} {t:?}");
                 }
                 assert_eq!(g.bg.lch().l < 0.5, base.dark, "{t:?}");
             }
+        }
+    }
+
+    /// 默认的颜色抄自 `app.css`，它们自己也要看得清。
+    #[test]
+    fn defaults_are_those_in_the_css() {
+        let css = include_str!("../web/assets/app.css");
+        let of = |name: &str| -> [Color; 2] {
+            let start = format!("--{name}: light-dark(");
+            let at = css.find(&start).unwrap_or_else(|| panic!("没有 {start}")) + start.len();
+            let (pair, _) = css[at..].split_once(')').unwrap();
+            let (a, b) = pair.split_once(", ").unwrap();
+            [a, b].map(|c| Color::try_from(c.to_string()).unwrap())
+        };
+        for (i, base) in [LIGHT, DARK].into_iter().enumerate() {
+            assert_eq!(of("bg")[i], base.bg);
+            assert_eq!(of("surface")[i], base.surface);
+            assert_eq!(of("sunken")[i], base.sunken);
+            assert_eq!(of("accent")[i], base.accent);
+            let inks = ["ink", "muted", "bad", "warn"].map(|n| of(n)[i]);
+            assert_eq!(inks, base.inks);
+            let glow = ["glow-1", "glow-2", "glow-3"].map(|n| of(n)[i]);
+            assert_eq!(glow, base.glow);
+            for c in base.glow {
+                let on = base.bg.under(c, lit(Effects::Soft));
+                assert!(readable(on, &base.inks(None, None)), "{c}");
+            }
+        }
+        let css = include_str!("../web/assets/effects.css");
+        for line in [
+            ":root { --glow: .5; }",
+            ":root[data-effects=\"strong\"] { --glow: 1; }",
+        ] {
+            assert!(css.contains(line), "和 lit 不同：{line}");
         }
     }
 

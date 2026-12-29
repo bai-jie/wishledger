@@ -43,7 +43,7 @@ use crate::{
     text::clip,
     timeline::{Operation, OperationStatus, RunDetail},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
-    ui::view::UiAction,
+    ui::{look::look, view::UiAction},
     uninstall::{STATE_SET, is_cleared, is_gone},
     wish::fix::FixRequest,
 };
@@ -619,6 +619,8 @@ impl System {
                 }
                 Response::Records(v)
             }
+            Command::Home {} => Response::Home(c.home_page()?),
+            Command::Opened { app } => Response::Home(c.note_opened(&app)?),
             Command::Storage {} => Response::Storage(c.storage()?),
             Command::SetContentRetention { days, max_mb } => {
                 Response::Storage(c.set_retention(days, max_mb)?)
@@ -1850,6 +1852,7 @@ impl Core {
         let config = a.pending.as_ref().map(|p| &p.config).or(a.active.as_ref());
         let manifest =
             |c: Option<&Config>| Some(self.package(&a.app, c?.version).ok()??.0.manifest);
+        let (icon, color) = manifest(config).map_or_else(|| look(&a.app, None, None), |m| m.look());
         let (name, description) =
             manifest(config).map_or((a.app.clone(), String::new()), |m| (m.name, m.description));
         let (triggers, ui) = manifest(a.active.as_ref().or(config))
@@ -1896,6 +1899,8 @@ impl Core {
         Ok(AppInfo {
             name,
             description,
+            icon,
+            color,
             triggers: triggers.iter().map(trigger_text).collect(),
             next_run,
             ui,
