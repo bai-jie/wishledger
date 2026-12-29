@@ -166,14 +166,13 @@ fn only_safe_places_and_plain_text_can_be_written() {
            for (const f of [fs.append, fs.replace])
              out.push((await tried(() => f({ path: p, content: 'x' }))).split('：')[0]);
          out.push((await tried(() => fs.create({ path: folder + '/有.txt', content: 'x' }))).split('：')[0]);
-         return out.join();",
+         return out.map((x) => x.startsWith('{') ? 'ok' : x).join();",
     );
     let mut want = vec!["denied"; 20];
     want.extend(["unsupported"; 4]);
     // 整个换掉可以，加不下了
-    want.push("limit_exceeded");
-    assert_eq!(says(&d).split(',').collect::<Vec<_>>()[..25], want);
-    assert!(says(&d).ends_with(",already_exists"), "{}", says(&d));
+    want.extend(["limit_exceeded", "ok", "already_exists"]);
+    assert_eq!(says(&d).split(',').collect::<Vec<_>>(), want);
     assert_eq!(fs::read_to_string(home.join("别处/s.txt")).unwrap(), "外面");
     assert_eq!(fs::read_dir(home.join("别处")).unwrap().count(), 1);
     assert_eq!(read(&e, "in/有.txt"), "原来的");
