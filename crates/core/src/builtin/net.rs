@@ -41,8 +41,8 @@ const MAX_REDIRECTS: usize = 5;
 pub struct NetPolicy {
     pub max_body: usize,
     pub timeout: Duration,
-    /// 只在本 crate 的测试里存在：允许 http 和本机地址，并把所有域名指到这里。
-    #[cfg(test)]
+    /// 只在测试和调试版里有：允许 http 和本机地址，并把所有域名指到这里。发布的程序里没有。
+    #[cfg(any(test, debug_assertions))]
     pub test_server: Option<std::net::SocketAddr>,
 }
 
@@ -51,10 +51,18 @@ impl Default for NetPolicy {
         Self {
             max_body: 2 << 20,
             timeout: Duration::from_secs(20),
-            #[cfg(test)]
-            test_server: None,
+            #[cfg(any(test, debug_assertions))]
+            test_server: test_server(),
         }
     }
+}
+
+/// 界面的端到端测试（tests/ui）用它把应用要去的网站换成本机的假网站。只认本机的地址。
+#[cfg(any(test, debug_assertions))]
+fn test_server() -> Option<std::net::SocketAddr> {
+    let set = std::env::var("WISHLEDGER_TEST_SITE").ok()?;
+    let addr: std::net::SocketAddr = set.parse().ok()?;
+    addr.ip().is_loopback().then_some(addr)
 }
 
 pub struct NetActor {
@@ -158,7 +166,7 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
 #[derive(Debug)]
 struct CheckedResolver {
     inner: DefaultResolver,
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     test_server: Option<std::net::SocketAddr>,
 }
 
@@ -169,7 +177,7 @@ impl Resolver for CheckedResolver {
         config: &Config,
         timeout: NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        #[cfg(test)]
+        #[cfg(any(test, debug_assertions))]
         if let Some(addr) = self.test_server {
             let mut out = self.empty();
             out.push(addr);
@@ -198,11 +206,11 @@ impl NetActor {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     fn testing(&self) -> bool {
         self.policy.test_server.is_some()
     }
-    #[cfg(not(test))]
+    #[cfg(not(any(test, debug_assertions)))]
     fn testing(&self) -> bool {
         false
     }
@@ -223,7 +231,7 @@ impl NetActor {
     fn resolver(&self) -> CheckedResolver {
         CheckedResolver {
             inner: DefaultResolver::default(),
-            #[cfg(test)]
+            #[cfg(any(test, debug_assertions))]
             test_server: self.policy.test_server,
         }
     }

@@ -282,6 +282,7 @@ fn approving_shows_which_pictures_are_sent() {
         allow: true,
         note: String::new(),
         whole_run,
+        always: None,
     };
     let d = std::thread::scope(|s| {
         let t = s.spawn(|| e.trigger("see"));

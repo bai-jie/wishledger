@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::{
     agent::Session,
     approver::{
-        ASK_USER, Answer, Asked, AskedBy, Basis, DecideRequest, Decision, RequestedContract,
+        ASK_USER, Answer, Asked, AskedBy, Basis, DecideRequest, Decision, RequestedContract, ToAsk,
         Verdict,
     },
     asking::{AskedInRun, Asking},
@@ -201,6 +201,8 @@ struct Step<'a> {
     asked_by: OnceLock<BTreeSet<i64>>,
     /// 往网站提交时：是哪件事，以前提交过没有
     sending: OnceLock<Sending>,
+    /// 往网站提交、没有问过用户就允许了
+    auto_send: OnceLock<()>,
     /// 应用读了哪个文件，`fs.read`、`fs.read_raw`、`fs.read_image` 执行后才有
     read: OnceLock<FileRead>,
 }
@@ -336,6 +338,7 @@ impl Core {
             raw_files: Some(&run.raw_files),
             asked_by: OnceLock::new(),
             sending: OnceLock::new(),
+            auto_send: OnceLock::new(),
             read: OnceLock::new(),
         };
         let result = match &handler {
@@ -591,6 +594,12 @@ impl Core {
             {
                 Some(format!("没有得到允许：{}，{WITHDRAWN}", step.capability))
             }
+            // 往网站提交，没有问过用户；他刚刚改回了每次都问
+            Ok(Verdict::Ask(now))
+                if step.auto_send.get().is_some() && now.capability == ASK_USER =>
+            {
+                Some(format!("没有得到允许：{}，{WITHDRAWN}", step.capability))
+            }
             Ok(_) => None,
             Err(e) => Some(internal(e).message),
         }
@@ -601,7 +610,20 @@ impl Core {
         let q = self.question(step, preview);
         let mut pointless = false;
         let mut rules = BTreeSet::new();
-        let decision = match self.approver().check(&q).map_err(internal)? {
+        let mut verdict = self.approver().check(&q).map_err(internal)?;
+        let sends = step.capability == capability::SEND
+            && matches!(asks, Asks::Ask)
+            && matches!(preview.outcome, Reply::Ok(_));
+        if let Verdict::Final(d) = &mut verdict
+            && d.allowed
+            && sends
+        {
+            match self.auto_send(&q, step.request_id).map_err(internal)? {
+                Ok(said) => d.basis.text += &said,
+                Err(why) => verdict = Verdict::Ask(ToAsk::user(why)),
+            }
+        }
+        let decision = match verdict {
             Verdict::Final(d) => d,
             Verdict::Ask(need) => {
                 rules.clone_from(&need.rules);
@@ -669,6 +691,9 @@ impl Core {
         };
         self.record_decision(step.run_id, step.request_id, &decision, preview)?;
         if decision.allowed {
+            if sends && (decision.asked.last()).is_none_or(|a| a.capability != ASK_USER) {
+                step.auto_send.get_or_init(|| ());
+            }
             // 执行中遇到新的资源时还会再查，那时的不算
             step.asked_by.get_or_init(|| rules);
             Ok(())
@@ -774,9 +799,9 @@ impl Core {
             };
             self.record_start(step.run_id, step.request_id, step.capability, &p)
         };
-        // 问模型要排队、重试，可能等很久：其间收紧了就不再发
+        // 问模型要排队、重试，可能等很久：其间收紧了就不再发。往网站提交的收不回，发之前也再看一次
         let cancelled = || {
-            let slow = step.capability == "llm.ask";
+            let slow = ["llm.ask", capability::SEND].contains(&step.capability);
             self.stopped(step)
                 .or_else(|| slow.then(|| self.withdrawn(step, preview))?)
         };
@@ -920,6 +945,7 @@ impl Core {
             raw_files: None,
             asked_by: OnceLock::new(),
             sending: OnceLock::new(),
+            auto_send: OnceLock::new(),
             read: OnceLock::new(),
         };
         // 记下请求之后再看：在这之后才清除的，写数据时会发现

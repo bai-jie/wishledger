@@ -281,10 +281,10 @@ export const message = (e) => {
 };
 
 /** 要用户再确认一次的对话框。`body` 说清后果；返回是否同意。 */
-export function confirm({ title, body, ok, danger = false, check }) {
+export function confirm({ title, body, ok, danger = false, check, ready = () => true }) {
   return new Promise((resolve) => {
     const agreed = check && h("input", { type: "checkbox", onchange: () => { yes.disabled = !agreed.checked; } });
-    const yes = button(ok, () => d.close("yes"), { class: danger ? "danger" : "primary", disabled: !!check });
+    const yes = button(ok, () => { if (ready()) d.close("yes"); }, { class: danger ? "danger" : "primary", disabled: !!check });
     const d = h("dialog", { "aria-labelledby": "dialog-title" },
       h("h2", { id: "dialog-title" }, title),
       h("div", { class: "dialog-body" }, body),
@@ -350,11 +350,17 @@ export const field = (label, control, hint) =>
 
 export const empty = (title, ...rest) => h("div", { class: "empty" }, h("p", { class: "empty-title" }, title), rest);
 
-/** 做完一件事后跳到结果；其间用户去了别的页面就不打扰，免得他正要点的东西被换掉。 */
+/** 做完一件事后跳到结果；其间用户去过别的页面就不打扰（又回来了也一样），免得他正要点的东西被换掉。 */
 export async function thenGo(f, where) {
-  const at = location.hash;
-  const to = where(await f());
-  if (location.hash === at) location.hash = to;
+  let stayed = true;
+  const left = () => { stayed = false; };
+  addEventListener("hashchange", left);
+  try {
+    const to = where(await f());
+    if (stayed) location.hash = to;
+  } finally {
+    removeEventListener("hashchange", left);
+  }
 }
 
 /** 让浏览器存成文件。 */

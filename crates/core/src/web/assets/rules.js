@@ -2,7 +2,7 @@
 
 import { run } from "/api.js";
 import { action, confirm, empty, exact, field, fill, h, handIn, toast, turns, u } from "/dom.js";
-import { openAgain } from "/permissions.js";
+import { limited, openAgain } from "/permissions.js";
 import { capabilities, choices, permissionTitle, tag, unset } from "/words.js";
 
 const outcomes = {
@@ -47,7 +47,7 @@ export async function show(root) {
       h("p", { class: "hint" }, "在应用页的权限旁边改；卸载应用时会一起删掉。"),
       h("ul", { class: "rows" }, switches.map((r) => h("li", { class: "rule" },
         tag(choices[{ deny: "deny", allow: "allow" }[kind(r.outcome)] ?? "ask"]),
-        h("div", {}, h("a", { href: `#/app/${encodeURIComponent(r.app)}` }, u(r.app, "name")), " ", item(r.switch)),
+        h("div", {}, h("a", { href: `#/app/${encodeURIComponent(r.app)}` }, u(r.app, "name")), " ", item(r.switch), limited(r.per_day)),
         unset(r.switch.permission) !== "allow" ? action("改回每次问我", async () => {
           await run("set_permission", { app: r.app, of: r.switch, choice: "ask" });
           await draw();

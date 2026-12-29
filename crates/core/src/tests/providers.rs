@@ -276,6 +276,7 @@ fn a_denied_permission_needs_nobody() {
         of: crate::manifest::PermissionItem::from("text.upper@1"),
         choice: crate::approver::Choice::Deny,
         seen: None,
+        per_day: None,
     });
     assert!(e.permissions("a").needs[0].denied);
     e.finish_pending("a");

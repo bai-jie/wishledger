@@ -61,7 +61,7 @@ struct Outgoing {
     host: String,
     headers: Vec<(String, String)>,
     body: Option<String>,
-    /// 给用户看的正文：JSON 排好了版，其他的就是原文
+    /// 给用户看的正文：JSON 排好了版，表单一项一行，文字就是原文
     shown: String,
 }
 
@@ -80,7 +80,10 @@ impl Outgoing {
             (None, Some(f), None) => {
                 let mut s = url::form_urlencoded::Serializer::new(String::new());
                 s.extend_pairs(f);
-                let lines: Vec<_> = f.iter().map(|(k, v)| format!("{k} = {v}")).collect();
+                // 带引号，换行写成 \n：一项占一行，不会冒充另一项
+                let lines: Vec<_> = (f.iter())
+                    .map(|(k, v)| format!("{} = {}", json!(k), json!(v)))
+                    .collect();
                 let kind = "application/x-www-form-urlencoded";
                 (Some(kind), Some(s.finish()), lines.join("\n"))
             }
@@ -306,7 +309,6 @@ impl NetActor {
                 let m = format!("刚刚有一次一样的正在提交，或{UNSURE}");
                 return Err(RequestError::new(ErrorCode::Uncertain, m));
             }
-            Claim::Full => return Err(core.too_many_sends()),
         };
         let began = Arc::new(AtomicBool::new(false));
         let hide = |s: &str| {

@@ -29,6 +29,7 @@ use crate::{
     review::{
         PermissionReview, Risk, Secrets, hash, more, risks, said_about, scope_text, trigger_texts,
     },
+    sends::PerDay,
 };
 
 /// 权限里的一条，和它选了什么。
@@ -74,6 +75,9 @@ pub struct PermissionEntry {
     /// 标识会放开什么（`opens`、两个版本里各管到哪里），放回“允许”时要带上
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<String>,
+    /// 往网站提交的才有：选“允许”时最多自动提交几次，和已经自动提交了几次
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto: Option<AutoSends>,
     /// 它能请求哪些能力，约定用 `Contract` 看
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contracts: Vec<String>,
@@ -85,6 +89,15 @@ pub struct Stricter {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<i64>,
     pub text: String,
+}
+
+/// 不经询问的提交。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AutoSends {
+    /// 选了“允许”的是现在的上限，不然是默认的
+    pub per_day: PerDay,
+    /// 24 小时内已经自动提交几次
+    pub used: u32,
 }
 
 /// 一条“注意”因为收紧了权限，现在走不通。
@@ -267,6 +280,20 @@ impl Look<'_> {
         choices_of(self.rules, self.app.id())
     }
 
+    fn auto(&self, of: &PermissionItem, choice: Choice) -> Option<AutoSends> {
+        if of.permission != capability::SEND {
+            return None;
+        }
+        let id = self.app.id();
+        let mut mine = (self.rules.iter()).filter(|r| r.spec.app.as_deref() == Some(id));
+        let rule = mine.find(|r| r.switch.as_ref() == Some(of) && choice == Choice::Allow);
+        Some(AutoSends {
+            per_day: rule.and_then(|r| r.per_day).unwrap_or_default(),
+            // 只给用户看；数不了时发送也会失败
+            used: self.core.auto_sent(id, of).unwrap_or_default(),
+        })
+    }
+
     pub fn entries(&self) -> Vec<PermissionEntry> {
         let items = self.app.manifest.items(&self.app.config.settings);
         let in_active = |of: &PermissionItem| {
@@ -309,6 +336,7 @@ impl Look<'_> {
                     seen: (choice != Choice::Allow)
                         .then(|| hash(&json!([i.of, everywhere, choice, opens]))),
                     opens,
+                    auto: self.auto(&i.of, choice),
                     contracts: capability::for_apps()
                         .filter(|c| c.permission == i.of.permission)
                         .map(|c| c.name.to_string())
@@ -411,7 +439,7 @@ impl Look<'_> {
     fn opens(&self, of: &PermissionItem) -> Vec<String> {
         let mut out: Vec<String> = vec![];
         if of.permission == capability::SEND {
-            out.push("以后它往这里提交什么、提交几次，都不再问你，发出去的收不回。".into());
+            out.push("以后它往这里提交的内容不会先给你看，发出去的收不回。".into());
             if !self.app.manifest.provides.is_empty() {
                 out.push(
                     "别的应用请求它时也一样：别的应用交给它的内容，也可能不经你看就提交。".into(),
@@ -661,7 +689,7 @@ fn stale(m: &str) -> CommandError {
     CommandError::new(CommandErrorCode::Stale, m)
 }
 
-/// `sites`：往网站提交的选“允许”时，看到的是哪些网站。
+/// `sites`、`per_day`：往网站提交的选“允许”时，看到的是哪些网站，最多自动提交几次。
 fn replace(
     tx: &Transaction,
     rules: &[Rule],
@@ -669,6 +697,7 @@ fn replace(
     of: &PermissionItem,
     choice: Choice,
     sites: Vec<String>,
+    per_day: Option<PerDay>,
 ) -> DbResult<()> {
     for r in rules {
         if r.spec.app.as_deref() == Some(app) && r.switch.as_ref() == Some(of) {
@@ -685,7 +714,7 @@ fn replace(
             commands: vec![],
             note: String::new(),
         };
-        add_rule(tx, &spec, Some(of))?;
+        add_rule(tx, &spec, Some(of), per_day)?;
     }
     Ok(())
 }
@@ -698,7 +727,13 @@ impl Core {
         of: &PermissionItem,
         choice: Choice,
         seen: Option<&str>,
+        per_day: Option<PerDay>,
     ) -> CommandResult<()> {
+        let sends = of.permission == capability::SEND && choice == Choice::Allow;
+        if per_day.is_some() && !sends {
+            return Err(invalid("只有往网站提交的选“允许”时，才有次数"));
+        }
+        self.check_per_day(per_day)?;
         // 卸载以后还留着的，不会再管到什么：可以去掉
         if choice == Choice::Allow && self.app(app)?.is_none() {
             let there = self.store.tx(|tx| {
@@ -708,7 +743,15 @@ impl Core {
                 }
                 let rules = rules_in(tx)?;
                 let there = choices_of(&rules, app).contains_key(of);
-                replace(tx, &rules, app, of, Choice::unset(&of.permission), vec![])?;
+                replace(
+                    tx,
+                    &rules,
+                    app,
+                    of,
+                    Choice::unset(&of.permission),
+                    vec![],
+                    None,
+                )?;
                 Ok(there)
             })?;
             if there {
@@ -758,11 +801,16 @@ impl Core {
                 return Err(invalid(why));
             }
         }
-        if before == choice && found.iter().all(|e| e.choice == choice) {
+        let same = before == choice && found.iter().all(|e| e.choice == choice);
+        let was = old_rule.as_ref().and_then(|r| r.per_day);
+        // 没有选过次数的就是默认的
+        let per_day = sends.then(|| per_day.or(was).unwrap_or_default());
+        if same && (!sends || was == per_day || found.is_empty()) {
             return Ok(());
         }
         // 不在任何一个版本里的，放回去什么也不会放开
         if choice == Choice::Allow
+            && !same
             && !found.is_empty()
             && !(seen.is_some() && found.iter().all(|e| e.seen.as_deref() == seen))
         {
@@ -779,11 +827,13 @@ impl Core {
             if mine(&rules) != old_rule {
                 return Ok(false);
             }
-            let sites = match of.permission == capability::SEND && choice == Choice::Allow {
-                true => sites.iter().cloned().collect(),
-                false => vec![],
+            let sites = match (sends, &old_rule) {
+                // 只改次数的，网站不变
+                (true, Some(r)) if same => r.spec.domains.clone(),
+                (true, _) => sites.iter().cloned().collect(),
+                _ => vec![],
             };
-            replace(tx, &rules, app, of, choice, sites)?;
+            replace(tx, &rules, app, of, choice, sites, per_day)?;
             // 收紧的不用再确认一遍：确认过的比现在宽
             if choice > before
                 && let (Some(p), Some((config, base, items))) = (&mut a.pending, &confirming)
@@ -793,6 +843,63 @@ impl Core {
                 let new = choices_of(&rules_in(tx)?, app);
                 p.confirmed = Some(with_choices(base, items, &new));
                 save_app(tx, &a)?;
+            }
+            Ok(true)
+        })?;
+        match done {
+            true => Ok(()),
+            false => Err(stale("刚刚在别处改过了，没有改，请重新看")),
+        }
+    }
+
+    pub(crate) fn check_per_day(&self, n: Option<PerDay>) -> CommandResult<()> {
+        let most = self.limits().auto_sends;
+        match n.and_then(|n| n.most) {
+            Some(n) if n == 0 || n > most => {
+                Err(invalid(format!("次数要写 1 到 {most}，或者选不限")))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// 批准往网站提交时选了“以后都允许”：把那几条的开关改成“允许”，只对看到的这个网站。
+    pub(crate) fn always_send(
+        &self,
+        app: &str,
+        items: &[PermissionItem],
+        site: &str,
+        per_day: PerDay,
+    ) -> CommandResult<()> {
+        let row = self.known(app)?;
+        let looked = match &row.active {
+            Some(config) => self.look_at(app, config, None).map_err(invalid)?,
+            None => return Err(stale("它没有在用，没有改")),
+        };
+        let there = |of: &PermissionItem| {
+            let here = |i: &ItemNow| matches!(&i.scope, Some(Scope::Domains(d)) if d.iter().any(|d| d == site));
+            looked.items.iter().any(|i| i.of == *of && here(i))
+        };
+        if items.is_empty() || !items.iter().all(there) {
+            return Err(stale("它的设置刚刚变了，不再往这个网站提交，没有改"));
+        }
+        let done = self.store.tx(|tx| {
+            // 看的时候在用的版本和设置，现在还是它
+            if find_app(tx, app)?.is_none_or(|a| a.active != row.active) {
+                return Ok(false);
+            }
+            for of in items {
+                let rules = rules_in(tx)?;
+                let mut mine = (rules.iter()).filter(|r| r.spec.app.as_deref() == Some(app));
+                let old = mine.find(|r| r.switch.as_ref() == Some(of));
+                // 刚刚收紧了的，不能放开
+                if old.is_some_and(|r| r.choice() != Choice::Allow) {
+                    return Ok(false);
+                }
+                let mut sites = old.map(|r| r.spec.domains.clone()).unwrap_or_default();
+                if !sites.iter().any(|s| s == site) {
+                    sites.push(site.into());
+                }
+                replace(tx, &rules, app, of, Choice::Allow, sites, Some(per_day))?;
             }
             Ok(true)
         })?;

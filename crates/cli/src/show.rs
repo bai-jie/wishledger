@@ -556,6 +556,13 @@ pub fn whole_run(p: &PendingApproval) -> Option<String> {
         ),
         None => format!("这次运行里，“{what}”都允许"),
     })
+    .map(|s| match &p.send {
+        Some(o) => format!(
+            "{s}（后面的内容不会先给你看；最多再自动提交 {} 次）",
+            o.batch
+        ),
+        None => s,
+    })
 }
 
 fn approval_in(p: &PendingApproval, width: usize) -> String {
@@ -1266,11 +1273,13 @@ pub fn rule(r: &Rule) -> String {
     let s = &r.spec;
     if let (Some(of), Some(app)) = (&r.switch, &s.app) {
         return format!(
-            "{:>4}  {}  应用 {}  权限 {}（在 wishledger permissions 里改）",
+            "{:>4}  {}  应用 {}  权限 {}{}（在 wishledger permissions 里改）",
             r.id,
             r.choice().title(),
             esc(app),
-            esc(&item_text(of))
+            esc(&item_text(of)),
+            r.per_day
+                .map_or(String::new(), |n| format!("，{}", permissions::limit(&n)))
         );
     }
     let outcome = match &s.outcome {

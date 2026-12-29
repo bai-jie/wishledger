@@ -338,6 +338,8 @@ async function typingWhileSaving() {
 
 /** 按下去还没松开时正好要重画：等松开再画，这一下仍然有反应。 */
 async function pressedWhileRedrawing() {
+  // 上一次保存引起的重画先画完，不然下面量好的位置会变
+  await sleep(500);
   await until("没有没保存的", async () => !(await page.$("form[data-changed]")));
   const opened = () => page.$eval("input[name=days]", (e) => e.checkVisibility());
   const before = await opened();
@@ -838,6 +840,9 @@ async function flow() {
   await go("#/timeline?app=evil");
   await see("个请求被拒绝");
 
+  step("往网站提交：计划、待批准、改成允许、不知道有没有成功");
+  await sending();
+
   step("需要留意、设置、导出");
   await go("#/settings");
   await see("许愿时用的");
@@ -986,6 +991,170 @@ async function flow() {
   await go("#/app/drink-water");
   await see("启用版本 2");
   await shot("升级", { only: ["", "-手机"] });
+}
+
+/** 往网站提交内容；网站是假的，收到什么由 run.py 记着。 */
+async function sending() {
+  const got = () => host.site_got();
+  const count = async (n, why) => assert.equal((await got()).length, n, why);
+  const pending = async () => JSON.parse(await cli("--json", "approvals")).data.filter((p) => p.app === "poster");
+  // “运行一次”做完了才有回答，那时会带人去动态：等它到了再往下走
+  let ran;
+  const over = async () => {
+    await ran;
+    await sleep(200);
+  };
+  const start = async () => {
+    await go("#/app/poster");
+    ran = page.waitForResponse((r) => r.request().postData()?.includes('"trigger"'), { timeout: 60000 });
+    await click("运行一次");
+  };
+  const ask = async () => {
+    await start();
+    const [p] = await until("在等批准", async () => { const l = await pending(); return l.length === 1 && l; });
+    await go("#/approvals");
+    // 按编号找：刚切过来时，页面上可能还有上一个，马上就变成不用答复
+    return (await page.waitForSelector(`.card:not(.over):has(#ask-${p.id})`));
+  };
+  const answer = async (card, how) => {
+    await until("可以点了", () => card.$eval(".approve", (e) => !e.disabled));
+    await (await card.$(how)).click();
+    await until("答复了", () => card.evaluate((e, t) => e.innerText.includes(t), how === ".approve" ? "你批准了" : "你拒绝了"));
+    await over();
+  };
+
+  await host.poster();
+  await go("#/app/poster");
+  await see("往网站提交内容");
+  await shot("提交-权限", { only: ["", "-手机"] });
+  await click("同意这些权限");
+  await click("开始预演");
+  await see("它打算做 2 件事");
+  await see('"note" = "1\\nb = 2"');
+  await count(0, "预演不能发");
+  await shot("提交-计划", { only: ["", "-手机"] });
+  await click("执行这 2 项并启用");
+  await see("应用已启用");
+  await count(1, "确认计划才发");
+  assert.deepEqual([(await got())[0].host, (await got())[0].path], ["notes.example.com", "/add"]);
+
+  // 300 行：先看到开头，点开看全；拒绝的不发
+  let card = await ask();
+  await count(1, "还没有批准");
+  const lines = () => card.$$eval(".verbatim li", (e) => e.length);
+  assert.ok(await lines() < 300);
+  await shot("提交-待批准", { only: ["", "-手机"] });
+  const more = await until("展开全文的按钮", async () => {
+    for (const b of await card.$$("button")) if (await b.evaluate((e) => e.innerText.includes("全部"))) return b;
+  });
+  await more.click();
+  // 方法和网址、两个请求头、空行，然后是正文
+  await until("看到全文", async () => await lines() === 304);
+  assert.ok(await card.evaluate((e) => e.innerText.includes("第 300 行") && e.innerText.includes("POST http://notes.example.com/add")));
+  await answer(card, ".reject");
+  await count(1, "拒绝的不能发");
+  card = await ask();
+  await answer(card, ".approve");
+  await count(2, "批准的发一次");
+  assert.equal((await got())[1].body, Array.from({ length: 300 }, (_, i) => `第 ${i + 1} 行`).join("\n"));
+
+  // 这次运行里都允许：先说清楚，再点一次才算；下次运行又问
+  const choose = async (card, way) => {
+    await (await card.$(`input[value="${way}"]`)).click();
+    await until("说清楚", () => card.$eval(".how-long .risk", (e) => e.innerText.includes("不会先给你看，发出去的收不回")));
+  };
+  card = await ask();
+  assert.equal(await card.$eval("input[value=once]", (e) => e.checked), true, "默认只这一次");
+  await choose(card, "run");
+  await count(2, "只是选了还不能发");
+  await shot("提交-这次运行", { only: ["", "-手机"] });
+  await answer(card, ".approve");
+  await count(3);
+
+  // 以后都允许，一天 1 次；和权限开关是同一个设置
+  const sel = 'select[name="net.send:notes.example.com"]';
+  const picked = () => page.$eval(sel, (e) => e.value);
+  const setting = async (want) => {
+    await go("#/app/poster");
+    await page.waitForSelector(sel);
+    assert.equal(await picked(), want);
+  };
+  card = await ask();
+  await choose(card, "always");
+  const times = await card.$("input[name=per-day]");
+  assert.equal(await times.evaluate((e) => e.value), "20");
+  await times.evaluate((e) => { e.value = ""; });
+  await times.type("2");
+  await shot("提交-以后都允许", { only: ["", "-手机"] });
+  await answer(card, ".approve");
+  await count(4);
+  await setting("allow");
+  await see("24 小时内最多自动提交 2 次，到了就先问你；已经 0 次");
+  await shot("提交-允许了", { only: ["", "-手机"] });
+  for (const n of [5, 6]) {
+    await start();
+    await until("不问就发了", async () => (await got()).length === n);
+    await over();
+  }
+  // 到了次数：先问，不是失败
+  card = await ask();
+  await count(6, "到了上限要先问");
+  assert.ok(await card.evaluate((e) => e.innerText.includes("到了你定的上限") || e.querySelector("details.ask-details")?.textContent.includes("到了你定的上限")));
+  await answer(card, ".reject");
+
+  // 改回来马上又要问；在权限里改成“允许”先说清后果，取消的不算
+  await go("#/rules");
+  await click("改回每次问我");
+  await until("改回来了", async () => !(await find("改回每次问我")));
+  await setting("ask");
+  await page.select(sel, "allow");
+  await until("说清后果", () => page.$eval("dialog[open]", (e) => e.innerText.includes("不会先给你看，发出去的收不回")));
+  await shot("提交-改成允许", { only: ["", "-手机"] });
+  await click("取消", "dialog");
+  await until("没有改", async () => await picked() === "ask");
+  card = await ask();
+  await answer(card, ".reject");
+  await count(6, "取消了就还要问");
+  await setting("ask");
+  await page.select(sel, "allow");
+  await click("改成“允许”", "dialog");
+  await see("最多自动提交 20 次");
+  await click("改次数");
+  await page.click("dialog input[name=no-limit]");
+  await click("保存", "dialog");
+  await see("自动提交不限次数");
+  await start();
+  await until("不问就发了", async () => (await got()).length === 7);
+  await over();
+
+  // 不知道有没有成功：不自己重发；选了“允许”，再来也先问
+  await host.site_broken(true);
+  await start();
+  await until("收到了但没有回复", async () => (await got()).length === 8);
+  await over();
+  await go("#/timeline?app=poster");
+  await see("结果未知");
+  await shot("提交-结果未知", { only: ["", "-手机"] });
+  await count(8, "不能自己重发");
+  await host.site_broken(false);
+  card = await ask();
+  assert.ok(await card.evaluate((e) => e.innerText.includes("再提交可能会重复")));
+  assert.equal(await card.$(".how-long"), null, "只能批准这一次");
+  await count(8, "答复之前不能发");
+  await shot("提交-再问", { only: ["", "-手机"] });
+  await answer(card, ".approve");
+  await count(9);
+  const all = await got();
+  assert.equal(all[8].once, all[7].once, "同一件事的编号不变");
+  assert.equal(new Set(all.map((x) => x.once)).size, 8);
+
+  // 改回来：马上又要问
+  await go("#/rules");
+  await click("改回每次问我");
+  await until("改回来了", async () => !(await find("改回每次问我")));
+  card = await ask();
+  await answer(card, ".reject");
+  await count(9, "改回来以后没有同意就不能发");
 }
 
 async function homePage() {

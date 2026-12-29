@@ -318,8 +318,9 @@ impl System {
                 of,
                 choice,
                 seen,
+                per_day,
             } => {
-                c.set_permission(&app, &of, choice, seen.as_deref())?;
+                c.set_permission(&app, &of, choice, seen.as_deref(), per_day)?;
                 // 去掉的是卸载以后留下的：没有权限可列
                 if c.app(&app)?.is_none() {
                     return Ok(Response::Done);
@@ -455,13 +456,14 @@ impl System {
             Command::AddRule { rule } => {
                 rule.validate().map_err(invalid)?;
                 let notice = c.rule_notice(&rule)?;
-                let id = c.store.tx(|tx| add_rule(tx, &rule, None))?;
+                let id = c.store.tx(|tx| add_rule(tx, &rule, None, None))?;
                 Response::RuleAdded {
                     notice,
                     rule: Rule {
                         id,
                         spec: rule,
                         switch: None,
+                        per_day: None,
                     },
                 }
             }
@@ -554,8 +556,9 @@ impl System {
                 allow,
                 note,
                 whole_run,
+                always,
             } => {
-                c.answer(id, &digest, allow, note, whole_run)?;
+                c.answer(id, &digest, allow, note, whole_run, always)?;
                 Response::Done
             }
             Command::Unanswered {} => Response::Unanswered(c.unanswered()?),

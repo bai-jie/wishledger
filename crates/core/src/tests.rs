@@ -2035,6 +2035,7 @@ fn answer(p: &crate::asking::PendingApproval, allow: bool) -> Command {
         allow,
         note: String::new(),
         whole_run: false,
+        always: None,
     }
 }
 
@@ -2094,6 +2095,7 @@ fn ask_user_waits_without_blocking_others() {
         allow: true,
         note: String::new(),
         whole_run: false,
+        always: None,
     };
     assert_eq!(e.fail(missing).code, CommandErrorCode::NotFound);
 }
@@ -2340,6 +2342,7 @@ fn pending_approvals_are_void_after_restart() {
         allow: true,
         note: String::new(),
         whole_run: false,
+        always: None,
     };
     assert_eq!(e.fail(c).code, CommandErrorCode::Stale);
     let Response::Run(d) = e.run(Command::Run {

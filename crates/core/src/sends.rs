@@ -6,31 +6,51 @@
 //!   计划执行到一半中断后重新预演，都算原来的那一次（`sent_from`）。
 //!
 //! 提交成功的不再提交，直接给出那次的回复；不知道有没有成功的，再问过用户才能再来。
+//!
+//! 没有逐条问过用户的提交另外数次数（`auto_sends`），到了上限就回到每次都问。
 //! 行里只有校验和，没有内容，所以清除应用的数据、删除内容时留着，卸载时删掉。
 
-use std::{
-    collections::BTreeMap,
-    sync::{
-        Mutex,
-        atomic::{AtomicU32, Ordering},
-    },
-};
+use std::{collections::BTreeMap, sync::Mutex};
 
 use rusqlite::{OptionalExtension, Transaction, params};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    capability::{NetSendArgs, NetSendReply, SendResult, to_value},
+    approver::{Approver, Choice, DecideRequest, rules_in},
+    capability::{self, NetSendArgs, NetSendReply, SendResult, to_value},
     core::Core,
     ledger::DbResult,
+    manifest::{ItemNow, PermissionItem},
     review::hash,
-    types::{ErrorCode, RequestError, RequestResult},
+    types::RequestResult,
 };
 
 const DAY: i64 = 86_400_000;
 /// 没写 `once` 的只在重新运行时有用，而没等到答复的最多留 7 天。
 const KEEP: i64 = 30 * DAY;
 const ONCE: &str = "once:";
+
+/// 选一次“这次运行里都允许”，最多自动提交几次；到了再问一次。
+pub const BATCH: u32 = 20;
+pub(crate) const ASKS: &str = "往网站提交内容收不回，每次都要问你";
+
+/// 用户选了“以后都允许”时，24 小时内最多自动提交几次；到了就每次都问。逐条批准的不算。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PerDay {
+    /// null 是不限；一定要写，免得漏写了就成了不限
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schemars(required)]
+    pub most: Option<u32>,
+}
+
+impl Default for PerDay {
+    fn default() -> Self {
+        Self { most: Some(20) }
+    }
+}
 
 /// 一次运行里往网站提交的情况。它请求别的应用引起的运行共用。
 #[derive(Default)]
@@ -39,7 +59,6 @@ pub(crate) struct InRun {
     origin: String,
     /// 一样的内容到现在有几个
     same: Mutex<BTreeMap<String, u32>>,
-    count: AtomicU32,
 }
 
 impl InRun {
@@ -82,8 +101,6 @@ pub(crate) enum Claim {
     Done(i64),
     /// 刚刚有一次不知道有没有成功，或正在发
     Unknown,
-    /// 24 小时内的次数用完了
-    Full,
 }
 
 /// 提交的结局。
@@ -179,23 +196,69 @@ impl Core {
             }
         }
         .map_err(crate::broker::internal)?;
-        if !matches!(s.before, Before::Done(_)) {
-            let most = self.limits().sends;
-            if run.count.fetch_add(1, Ordering::Relaxed) >= most {
-                return Err(full(format!("一次运行最多往网站提交 {most} 次")));
-            }
-            let now = self.steady_now().map_err(crate::broker::internal)?;
-            let tries = self.store.tx(|tx| tries(tx, app, now));
-            if tries.map_err(crate::broker::internal)? >= self.limits().sends_per_day {
-                return Err(self.too_many_sends());
-            }
-        }
         Ok(s)
     }
 
-    pub(crate) fn too_many_sends(&self) -> RequestError {
-        let most = self.limits().sends_per_day;
-        full(format!("一个应用 24 小时内最多往网站提交 {most} 次"))
+    /// 用户选了“允许”，这一次不问他：记下一次。次数用完了，或他刚刚改了，就要先问，返回原因。
+    /// 查开关、数次数、记下在一个事务里，几个一起来也不会超过。
+    pub(crate) fn auto_send(
+        &self,
+        q: &DecideRequest,
+        request: i64,
+    ) -> DbResult<Result<String, String>> {
+        let now = self.steady_now()?;
+        let cap = self.limits().auto_sends;
+        let approver = self.approver();
+        let items = items(&approver, q);
+        self.store.tx(|tx| {
+            let rules = rules_in(tx)?;
+            let mut said = String::new();
+            for i in &items {
+                let mut mine = rules
+                    .iter()
+                    .filter(|r| r.spec.app.as_ref() == Some(&q.app_id));
+                let rule = mine.find(|r| r.switch.as_ref() == Some(&i.of));
+                let Some(rule) = rule.filter(|r| r.choice_for(i) == Choice::Allow) else {
+                    return Ok(Err(ASKS.into()));
+                };
+                let most = rule.per_day.unwrap_or_default().most;
+                let used = auto_sent(tx, &q.app_id, &i.of, now)?;
+                if used >= most.unwrap_or(cap).min(cap) {
+                    return Ok(Err(match most {
+                        Some(_) => {
+                            format!("24 小时内已经自动提交 {used} 次，到了你定的上限，先问你")
+                        }
+                        None => {
+                            format!("24 小时内已经自动提交 {used} 次，虽然你选了不限，也先问你")
+                        }
+                    }));
+                }
+                said = match most {
+                    Some(n) => format!("（24 小时内第 {} 次，最多 {n} 次）", used + 1),
+                    None => format!("（24 小时内第 {} 次，不限次数）", used + 1),
+                };
+            }
+            if items.is_empty() {
+                return Ok(Err(ASKS.into()));
+            }
+            note(tx, &q.app_id, &items, request, now)?;
+            Ok(Ok(said))
+        })
+    }
+
+    /// “这次运行里都允许”的也没有逐条问过，算在一起数。
+    pub(crate) fn note_auto(&self, q: &DecideRequest, request: i64) -> DbResult<()> {
+        let now = self.steady_now()?;
+        let approver = self.approver();
+        let items = items(&approver, q);
+        self.store
+            .tx(|tx| note(tx, &q.app_id, &items, request, now))
+    }
+
+    /// 24 小时内自动提交了几次。
+    pub(crate) fn auto_sent(&self, app: &str, of: &PermissionItem) -> DbResult<u32> {
+        let now = self.steady_now()?;
+        self.store.tx(|tx| auto_sent(tx, app, of, now))
     }
 
     pub(crate) fn sent_before(&self, app: &str, key: String) -> DbResult<Sending> {
@@ -241,7 +304,6 @@ impl Core {
             rusqlite::Error::ToSqlConversionFailure(format!("取不到随机数：{e}").into())
         })?;
         let new: String = new.iter().map(|b| format!("{b:02x}")).collect();
-        let most = self.limits().sends_per_day;
         self.store.tx(|tx| {
             let old = row(tx, app, key)?;
             // 同一次再来，编号不变，服务自己也认得出；对方明确没收的，算新的一次
@@ -254,14 +316,11 @@ impl Core {
                 },
                 None => new,
             };
-            if tries(tx, app, now)? >= most {
-                return Ok(Claim::Full);
-            }
             tx.execute(
                 "INSERT INTO sends(app, key, request, time, state, service_key)
                  VALUES(?1, ?2, ?3, ?4, 'unknown', ?5)
                  ON CONFLICT(app, key) DO UPDATE SET request = excluded.request, time = excluded.time,
-                   tries = tries + 1, state = 'unknown', status = NULL, service_key = excluded.service_key",
+                   state = 'unknown', status = NULL, service_key = excluded.service_key",
                 params![app, key, request, now, service_key],
             )?;
             Ok(Claim::Go(service_key))
@@ -327,13 +386,13 @@ impl Core {
                 params![before, ONCE],
             )?;
             tx.execute("DELETE FROM sent_from WHERE time < ?1", [before])?;
+            tx.execute(
+                "DELETE FROM auto_sends WHERE time < ?1",
+                [before + KEEP - DAY],
+            )?;
             Ok(())
         })
     }
-}
-
-fn full(m: String) -> RequestError {
-    RequestError::new(ErrorCode::LimitExceeded, m)
 }
 
 struct Row {
@@ -364,10 +423,26 @@ fn row(tx: &Transaction, app: &str, key: &str) -> DbResult<Option<Row>> {
         .optional()
 }
 
-/// 24 小时内试过几次。
-fn tries(tx: &Transaction, app: &str, now: i64) -> DbResult<u32> {
-    tx.prepare_cached("SELECT COALESCE(SUM(tries), 0) FROM sends WHERE app = ?1 AND time > ?2")?
-        .query_row(params![app, now - DAY], |r| r.get(0))
+/// 请求碰到的是哪几条“往网站提交”的权限。
+fn items<'a>(approver: &Approver, q: &'a DecideRequest) -> Vec<&'a ItemNow> {
+    (approver.touched(q).into_iter())
+        .filter(|i| i.of.permission == capability::SEND)
+        .collect()
+}
+
+fn auto_sent(tx: &Transaction, app: &str, of: &PermissionItem, now: i64) -> DbResult<u32> {
+    tx.prepare_cached("SELECT count(*) FROM auto_sends WHERE app = ?1 AND item = ?2 AND time > ?3")?
+        .query_row(params![app, of.to_string(), now - DAY], |r| r.get(0))
+}
+
+fn note(tx: &Transaction, app: &str, items: &[&ItemNow], request: i64, now: i64) -> DbResult<()> {
+    for i in items {
+        tx.execute(
+            "INSERT INTO auto_sends(app, item, time, request) VALUES(?1, ?2, ?3, ?4)",
+            params![app, i.of.to_string(), now, request],
+        )?;
+    }
+    Ok(())
 }
 
 /// 已经提交过的，放进预演结果的 `data`。

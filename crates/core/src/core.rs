@@ -43,9 +43,9 @@ pub struct Limits {
     pub message_bytes: usize,
     /// 一次运行最多发出几个事件
     pub events: u32,
-    /// 应用一次运行里，和 24 小时内，最多往网站提交几次
-    pub sends: u32,
-    pub sends_per_day: u32,
+    /// 一条权限 24 小时内最多不经询问往网站提交几次，用户选了“不限”也一样：到了就先问。
+    /// 防止写错的应用不停地发，把用户的账号和账本塞满；平常用不到这么多
+    pub auto_sends: u32,
     /// 应用一次运行最多读多少字节的文件内容
     pub file_bytes: u64,
     /// 问一次模型最多带几张图片，每张和合计最多多少字节；写成 base64 后要放得进一条消息
@@ -121,8 +121,7 @@ impl Default for Limits {
             requests: 5000,
             message_bytes: 4 << 20,
             events: 100,
-            sends: 20,
-            sends_per_day: 200,
+            auto_sends: 5000,
             file_bytes: 20 << 20,
             pictures: 8,
             picture_bytes: 1_000_000,

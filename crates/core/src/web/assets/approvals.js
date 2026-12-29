@@ -9,7 +9,7 @@
 import { run, status } from "/api.js";
 import { button, clipped, empty, exact, exactLines, field, fill, h, inlineOrBlock, list, message, named, turns, u, verbatim, withSpaces } from "/dom.js";
 import { tile } from "/icons.js";
-import { contract } from "/permissions.js";
+import { contract, perDay } from "/permissions.js";
 import { argument, asked, basis, called, capabilities, mistakable, tag, time, want } from "/words.js";
 
 /** 要用户同意的按钮，出现后多久才点得了。 */
@@ -146,14 +146,18 @@ function card(p, apps, home, rearm) {
   const note = h("input", { name: "note", autocomplete: "off", maxlength: "1000" });
   const title = `ask-${p.id}`;
 
+  const ways = p.send && !p.truncated && howLong(p, from, () => { approve.textContent = ways.label(); rearm(); });
   const answer = (allow, { always, whole_run = false } = {}) => async (event) => {
     // 连按、按住回车都不算
     if (locked || over || sending || event.detail > 1) return;
+    const way = allow && ways ? ways.value() : {};
+    if (!way) return;
+    whole_run ||= way.whole_run ?? false;
     sending = true;
     update();
     fill(outcome, "正在答复…");
     try {
-      await run("answer", { id: p.id, digest: p.digest, allow, note: allow ? "" : note.value, whole_run });
+      await run("answer", { id: p.id, digest: p.digest, allow, note: allow ? "" : note.value, whole_run, ...(way.always ? { always: way.always } : {}) });
       let more = "";
       if (always) {
         // 已经批准了：规则加不上也不能说成没有答复
@@ -163,6 +167,7 @@ function card(p, apps, home, rearm) {
         } }).then(() => "，并加了一条规则", (e) => `，但规则没有加上，下次还会问你：${message(e)}`);
       }
       if (whole_run) more = from ? "，这次运行引起的这一条都允许" : "，这次运行里这一条都允许";
+      if (way.always) more = "，以后都允许；可以在它的权限里改回";
       finish(allow ? `你批准了${more}` : "你拒绝了");
     } catch (e) {
       sending = false;
@@ -179,12 +184,13 @@ function card(p, apps, home, rearm) {
     ? ["批准，", from(), "这次运行引起的，", called(p.app, apps), "的这一条都允许：", u(p.whole_run)]
     : ["批准，这次运行里都允许：", u(p.whole_run)]), answer(true, { whole_run: true }), { class: "link" });
   const buttons = [reject, ...(p.truncated ? [] : [approve]), ...(p.command && !p.truncated ? [always] : []),
-    ...(p.whole_run && !p.truncated ? [whole] : [])];
+    ...(p.whole_run && !p.send && !p.truncated ? [whole] : [])];
   const update = () => buttons.forEach((b) => { b.disabled = locked || over || sending; });
 
   const body = contents(p, apps, from, home);
   const foot = h("div", { class: "card-foot" },
     p.truncated && h("p", { class: "warning" }, "内容太长，上面显示的不完整，所以不能批准，只能拒绝。"),
+    ways?.element,
     h("div", { class: "buttons decide" }, buttons),
     h("details", {}, h("summary", {}, "附上拒绝的理由"), field("会告诉对方；可以不填", note)),
     details(p, apps));
@@ -215,6 +221,40 @@ function card(p, apps, home, rearm) {
       if (over || sending) return false;
       finish("这个请求不用答复了：已经过期、作废、在别处答复过了，或者你改成了“不允许”");
       return true;
+    },
+  };
+}
+
+/** 往网站提交：批准这一次、这次运行，还是以后。后两种说清楚再点“批准”，不会一点就成。 */
+function howLong(p, from, changed) {
+  const s = p.send;
+  const times = perDay(s.auto);
+  // 上面已经说了的不重复
+  const notes = s.notes.filter((x) => !x.startsWith("以后它往这里提交"));
+  const only = ["只管这个应用往 ", u(s.site), " 提交", from && ["，并且是", from(), "引起的"], "。"];
+  const more = {
+    run: () => h("div", { class: "risk" }, h("p", {}, "这次运行里，它后面要提交的内容不会先给你看，发出去的收不回。"),
+      h("p", {}, only, `最多再自动提交 ${s.batch} 次，到了再问你。`)),
+    always: () => h("div", { class: "risk" }, h("p", {}, "以后它要提交的内容不会先给你看，发出去的收不回。"),
+      h("p", {}, "只管这个应用往 ", u(s.site), " 提交；换了网站会重新问。随时能在它的权限里改回“每次问我”。"),
+      notes.length > 0 && list(notes.map((x) => u(x))), times.element),
+  };
+  const labels = { once: "批准", run: "批准，这次运行里都允许", always: "批准，以后都允许" };
+  const words = { once: "只这一次", run: "这次运行里都允许", always: "以后都允许" };
+  let way = "once";
+  const box = h("div", { "aria-live": "polite" });
+  const pick = (w) => h("label", { class: "check" }, h("input", {
+    type: "radio", name: `how-long-${p.id}`, value: w, checked: w === way,
+    onchange: () => { way = w; fill(box, more[w]?.()); changed(); },
+  }), words[w]);
+  return {
+    element: h("fieldset", { class: "how-long" }, h("legend", {}, "批准的话"), pick("once"), pick("run"), s.always && pick("always"), box),
+    label: () => labels[way],
+    value: () => {
+      if (way === "run") return { whole_run: true };
+      if (way !== "always") return {};
+      const always = times.value();
+      return always && { always };
     },
   };
 }

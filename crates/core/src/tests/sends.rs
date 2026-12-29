@@ -10,6 +10,8 @@ use crate::{
     approver::{ASK_LLM, ASK_USER, Choice},
     asking::PendingApproval,
     secrets::SecretValue,
+    sends::PerDay,
+    switches::AutoSends,
     timeline::Operation,
 };
 
@@ -76,6 +78,7 @@ fn run_and_answer(e: &Env, app: &str, allow: bool) -> (RunDetail, Vec<PendingApp
                     allow,
                     note: String::new(),
                     whole_run: false,
+                    always: None,
                 };
                 e.run(c);
                 seen.push(p);
@@ -103,7 +106,7 @@ fn asks_each_time_and_sends_what_was_shown() {
     assert_eq!(says(&d), "sent 201  {\"id\":7}|sent 201  {\"id\":7}");
     assert_eq!(asked.len(), 2, "每次都问");
     let p = &asked[0];
-    assert!(p.whole_run.is_none(), "不能选这次运行里都允许");
+    assert!(p.whole_run.is_some() && p.send.is_some());
     assert!(p.basis.contains("每次都要问你"), "{}", p.basis);
     assert!(!p.truncated);
     assert!(p.summary.contains("向 a.example.com 提交"), "{}", p.summary);
@@ -130,27 +133,9 @@ fn asks_each_time_and_sends_what_was_shown() {
         d.entry.summary
     );
 
-    // 拒绝的不发；想选“这次运行里都允许”也不行
+    // 拒绝的不发
     let (d, _) = run_and_answer(&e, "post", false);
     assert!(says(&d).starts_with("denied"), "{}", says(&d));
-    assert_eq!(hits(&s), 2);
-    std::thread::scope(|t| {
-        let run = t.spawn(|| e.trigger("post"));
-        for _ in 0..2 {
-            let p = wait_pending(&e);
-            let say = |allow, whole_run| Command::Answer {
-                id: p.id,
-                digest: p.digest.clone(),
-                allow,
-                note: String::new(),
-                whole_run,
-            };
-            assert_eq!(e.fail(say(true, true)).code, CommandErrorCode::Invalid);
-            e.run(say(false, false));
-            while pending(&e).iter().any(|x| x.id == p.id) {}
-        }
-        run.join().unwrap();
-    });
     assert_eq!(hits(&s), 2);
 }
 
@@ -253,6 +238,7 @@ fn allowing_is_for_the_sites_that_were_seen() {
         of: key.into(),
         choice: Choice::Allow,
         seen: None,
+        per_day: None,
     };
     assert_eq!(e.fail(blind).code, CommandErrorCode::Stale);
     choose(&e, "hook", key, Choice::Allow);
@@ -325,6 +311,70 @@ fn refuses_other_places_headers_and_shapes() {
     assert!(x.message.contains("要写明是哪个网站"), "{x}");
 }
 
+/// 给用户看的全文里，内容不能冒充别的项、别的行；网址写成真的会去的那个。
+#[test]
+fn contents_cannot_pose_as_something_else() {
+    let s = site();
+    page(&s, "/hook", &answer("200 OK", ""));
+    let e = online(&s, |_| {});
+    let body = format!(
+        "{TELL} const out = [];
+        for (const a of [
+          {{ form: {{ a: '1\\nb = 2', 'c\\n\"d\" = \"4': '3\\r' }} }},
+          {{ json: {{ 'x\": 1,\\n\"y': '1\\n}}' }} }},
+          {{ url: 'http://A.example.com/ho\\nok?q=买 菜\\u202e\"\\nHost: b#x', text: 'x' }},
+          {{ url: 'http://a.example.com\\\\@b.example.com/hook', text: 'x' }},
+          {{ url: 'http://а.example.com/hook', text: 'x' }},
+          {{ headers: {{ Accept: 'a\\u202eb' }}, text: 'x' }}, {{ headers: {{ 'Accept\\nX': 'a' }}, text: 'x' }},
+        ]) out.push((await tell(() => net.send({{ url: 'http://a.example.com/hook', method: 'POST', ...a }} as any))).split(/[ :]/)[0]);
+        return out.join(' ');"
+    );
+    e.enable(sender("post", &body));
+    let (d, asked) = run_and_answer(&e, "post", true);
+    assert_eq!(
+        says(&d),
+        "sent sent sent sent denied invalid_args invalid_args",
+        "{d:#?}"
+    );
+    let shown: Vec<_> = asked.iter().map(|p| &*p.detail).collect();
+    assert_eq!(
+        shown[0],
+        "POST http://a.example.com/hook\nContent-Type: application/x-www-form-urlencoded\n\n\
+         \"a\" = \"1\\nb = 2\"\n\"c\\n\\\"d\\\" = \\\"4\" = \"3\\r\"\n"
+    );
+    assert!(
+        shown[1].ends_with("\n\n{\n  \"x\\\": 1,\\n\\\"y\": \"1\\n}\"\n}\n"),
+        "{}",
+        shown[1]
+    );
+    let first = |i: usize| shown[i].lines().next().unwrap();
+    assert_eq!(
+        first(2),
+        "POST http://a.example.com/hook?q=%E4%B9%B0%20%E8%8F%9C%E2%80%AE%22Host:%20b"
+    );
+    assert_eq!(first(3), "POST http://a.example.com/@b.example.com/hook");
+    // 发出的和看到的是同一个网址
+    let raw = s.raw.lock().unwrap().clone();
+    assert_eq!(raw.len(), 4);
+    for (raw, shown) in raw.iter().zip(&shown) {
+        let path = shown.lines().next().unwrap();
+        let path = path.strip_prefix("POST http://a.example.com").unwrap();
+        assert!(
+            raw.starts_with(&format!("POST {path} HTTP/1.1\r\n")),
+            "{raw}"
+        );
+        assert!(
+            raw.to_lowercase().contains("\r\nhost: a.example.com\r\n"),
+            "{raw}"
+        );
+    }
+    assert!(
+        raw[0].ends_with("\r\n\r\na=1%0Ab+%3D+2&c%0A%22d%22+%3D+%224=3%0D"),
+        "{}",
+        raw[0]
+    );
+}
+
 /// 预演时不发，计划里看得到全文；确认才发。
 #[test]
 fn preview_only_lists() {
@@ -342,7 +392,10 @@ fn preview_only_lists() {
     assert_eq!((p.items.len(), hits(&s)), (1, 0));
     assert!(!p.items[0].undoable);
     assert!(
-        p.items[0].preview.detail.ends_with("\n\na = 1 2\nb = &\n"),
+        p.items[0]
+            .preview
+            .detail
+            .ends_with("\n\n\"a\" = \"1 2\"\n\"b\" = \"&\"\n"),
         "{:?}",
         p.items[0]
     );
@@ -555,27 +608,323 @@ fn an_interrupted_plan_does_not_send_twice() {
     assert_eq!(e.preview("post").items.len(), 4);
 }
 
-#[test]
-fn the_number_of_sends_is_limited() {
-    let s = site();
-    page(&s, "/hook", &answer("200 OK", ""));
-    let e = online(&s, |o| {
-        o.limits.sends = 3;
-        o.limits.sends_per_day = 5;
-    });
+/// 一次运行里提交 `n` 条，把结果连起来。
+fn many(id: &str, n: u32) -> Package {
     let body = format!(
         "{TELL} const out = [];
-        for (const n of [1, 2, 3, 4]) out.push((await tell(() => net.send({{ url: 'http://a.example.com/hook', method: 'POST', json: n }}))).split(/[ :]/)[0]);
+        for (let n = 1; n <= {n}; n++) out.push((await tell(() => net.send({{ url: 'http://a.example.com/hook', method: 'POST', json: n }}))).split(/[ :]/)[0]);
+        return out.join(' ');"
+    );
+    sender(id, &body)
+}
+
+const ONCE: (bool, Option<PerDay>) = (false, None);
+const RUN: (bool, Option<PerDay>) = (true, None);
+
+fn always(most: Option<u32>) -> (bool, Option<PerDay>) {
+    (false, Some(PerDay { most }))
+}
+
+fn agree(p: &PendingApproval, (whole_run, always): (bool, Option<PerDay>)) -> Command {
+    Command::Answer {
+        id: p.id,
+        digest: p.digest.clone(),
+        allow: true,
+        note: String::new(),
+        whole_run,
+        always,
+    }
+}
+
+/// 触发，依次照 `ways` 批准，后面的都拒绝；返回问了哪些。
+fn run_and_agree(
+    e: &Env,
+    app: &str,
+    ways: &[(bool, Option<PerDay>)],
+) -> (RunDetail, Vec<PendingApproval>) {
+    std::thread::scope(|s| {
+        let t = s.spawn(|| e.trigger(app));
+        let mut seen: Vec<PendingApproval> = vec![];
+        while !t.is_finished() {
+            for p in pending(e) {
+                if seen.iter().any(|x| x.id == p.id) {
+                    continue;
+                }
+                let c = match ways.get(seen.len()) {
+                    Some(how) => agree(&p, *how),
+                    None => Command::Answer {
+                        id: p.id,
+                        digest: p.digest.clone(),
+                        allow: false,
+                        note: String::new(),
+                        whole_run: false,
+                        always: None,
+                    },
+                };
+                e.run(c);
+                seen.push(p);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (t.join().unwrap(), seen)
+    })
+}
+
+fn auto(e: &Env, app: &str) -> AutoSends {
+    let r = e.permissions(app);
+    let i = r.items.into_iter().find(|i| i.key == KEY).unwrap();
+    i.auto.unwrap()
+}
+
+/// 这次运行里都允许：只管这一次、这个网站，用完一批再问。
+#[test]
+fn agreeing_to_the_whole_run() {
+    let s = site();
+    page(&s, "/hook", &answer("200 OK", ""));
+    let e = online(&s, |_| {});
+    e.enable(many("post", 23));
+    let (d, asked) = run_and_agree(&e, "post", &[RUN, ONCE]);
+    assert_eq!(says(&d), format!("{}denied", "sent ".repeat(22)), "{d:#?}");
+    assert_eq!(asked.len(), 3, "第 1 条、用完 20 次以后的两条");
+    let offer = asked[0].send.as_ref().unwrap();
+    assert_eq!((&*offer.site, offer.batch), ("a.example.com", 20));
+    assert!(offer.always && offer.notes.iter().any(|n| n.contains("收不回")));
+    assert!(asked[1].basis.contains("已经用完"), "{}", asked[1].basis);
+    let ops = sent(&d);
+    let how = &ops[1].asked.last().unwrap().reason;
+    assert!(how.contains("这次运行里这一条都允许"), "{how}");
+    // 逐条批准的不算
+    assert_eq!(auto(&e, "post").used, 20);
+    // 下一次运行又要问；开关没有变
+    let (_, asked) = run_and_agree(&e, "post", &[]);
+    assert!(!asked.is_empty());
+    assert_eq!(hits(&s), 22);
+
+    // 别的网站不算
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+        "permissions": {"net.send": ["a.example.com", "b.example.com"]}});
+    let body = format!(
+        "{TELL} const out = [];
+        for (const x of 'aabb') out.push((await tell(() => net.send({{ url: `http://${{x}}.example.com/hook`, method: 'POST' }}))).split(/[ :]/)[0]);
+        return out.join(' ');"
+    );
+    e.enable(package("two", 1, m, &actor(&only_by_hand(&body))));
+    let (d, asked) = run_and_agree(&e, "two", &[RUN]);
+    assert_eq!(says(&d), "sent sent denied denied");
+    assert!(asked[1].summary.contains("b.example.com"));
+}
+
+/// 以后都允许：和权限开关是同一个；次数到了就回到每次问，不报错。
+#[test]
+fn agreeing_from_now_on() {
+    let s = site();
+    page(&s, "/hook", &answer("200 OK", ""));
+    let mut e = online(&s, |o| o.limits.auto_sends = 9);
+    e.enable(many("post", 5));
+    assert_eq!(auto(&e, "post").per_day.most, Some(20), "默认的");
+    let (d, asked) = run_and_agree(&e, "post", &[always(Some(3)), ONCE]);
+    assert_eq!(says(&d), "sent sent sent sent sent");
+    assert_eq!(asked.len(), 2, "第 1 条是批准的，自动 3 条，第 5 条再问");
+    assert!(
+        asked[1].basis.contains("已经自动提交 3 次，到了你定的上限"),
+        "{}",
+        asked[1].basis
+    );
+    let ops = sent(&d);
+    let basis = ops[2].basis.as_ref().unwrap();
+    assert!(basis.contains("第 2 次，最多 3 次"), "{basis}");
+    let i = e.permissions("post").items;
+    let i = i.iter().find(|i| i.key == KEY).unwrap();
+    assert_eq!(i.choice, Choice::Allow);
+    let now = auto(&e, "post");
+    assert_eq!((now.per_day.most, now.used), (Some(3), 3));
+
+    // 重启、改系统时间都不会清掉次数
+    e.restart();
+    let first_asked = |e: &Env| {
+        let (d, asked) = run_and_agree(e, "post", &[]);
+        says(&d).starts_with("denied") && !asked.is_empty()
+    };
+    assert!(first_asked(&e));
+    e.clock.fetch_sub(5 * 86_400_000, Ordering::SeqCst);
+    assert!(first_asked(&e), "往回改");
+    e.clock.fetch_add(9 * 86_400_000, Ordering::SeqCst);
+    assert!(first_asked(&e), "一下子往后跳");
+    e.clock.fetch_sub(4 * 86_400_000, Ordering::SeqCst);
+    assert!(first_asked(&e), "改回来");
+    let before = hits(&s);
+    e.days_pass(2);
+    assert_eq!(auto(&e, "post").used, 0);
+    let (d, asked) = run_and_agree(&e, "post", &[]);
+    assert_eq!(says(&d), "sent sent sent denied denied");
+    assert_eq!((asked.len(), hits(&s) - before), (2, 3));
+
+    // 改次数：在开关里改，或者再批准时改
+    let set = |most| Command::SetPermission {
+        app: "post".into(),
+        of: KEY.into(),
+        choice: Choice::Allow,
+        seen: None,
+        per_day: Some(PerDay { most }),
+    };
+    e.run(set(Some(4)));
+    let (d, _) = run_and_agree(&e, "post", &[]);
+    assert_eq!(says(&d), "sent denied denied denied denied");
+    let (d, asked) = run_and_agree(&e, "post", &[always(None)]);
+    assert_eq!(says(&d), "sent sent sent sent sent", "不限");
+    assert_eq!((asked.len(), auto(&e, "post").used), (1, 8));
+    // 不限也有技术上的上限：到了是问，不是失败
+    let (d, asked) = run_and_agree(&e, "post", &[ONCE]);
+    assert_eq!(says(&d), "sent sent denied denied denied");
+    assert!(
+        asked[0].basis.contains("虽然你选了不限"),
+        "{}",
+        asked[0].basis
+    );
+
+    // 改回每次问，马上有效；再放开时次数不会重新数
+    choose(&e, "post", KEY, Choice::Ask);
+    assert_eq!(run_and_agree(&e, "post", &[ONCE, ONCE]).1.len(), 5);
+    choose(&e, "post", KEY, Choice::Allow);
+    assert_eq!(auto(&e, "post").used, 9);
+    assert!(first_asked(&e));
+}
+
+/// 不能选的时候。
+#[test]
+fn what_cannot_be_agreed_to() {
+    let s = site();
+    page(&s, "/hook", &answer("200 OK", ""));
+    page(&s, "/close", "close");
+    let e = online(&s, |_| {});
+    let body = format!(
+        "{TELL} const out = [];
+        for (const p of ['close', 'close', 'hook']) out.push((await tell(() => net.send({{ url: `http://a.example.com/${{p}}`, method: 'POST', once: p }}))).split(/[ :]/)[0]);
         return out.join(' ');"
     );
     e.enable(sender("post", &body));
-    choose(&e, "post", KEY, Choice::Allow);
-    assert_eq!(says(&e.trigger("post")), "sent sent sent limit_exceeded");
-    let d = e.trigger("post");
-    assert_eq!(says(&d), "sent sent limit_exceeded limit_exceeded");
-    assert_eq!(hits(&s), 5);
-    e.days_pass(2);
-    assert!(says(&e.trigger("post")).starts_with("sent"));
+    std::thread::scope(|t| {
+        let run = t.spawn(|| e.trigger("post"));
+        let p = wait_pending(&e);
+        let mut bad = vec![
+            agree(&p, (true, Some(PerDay { most: Some(1) }))),
+            agree(&p, always(Some(0))),
+            agree(&p, always(Some(5001))),
+        ];
+        let mut no = agree(&p, always(Some(1)));
+        if let Command::Answer { allow, .. } = &mut no {
+            *allow = false;
+        }
+        bad.push(no);
+        for c in bad {
+            assert_eq!(e.fail(c.clone()).code, CommandErrorCode::Invalid, "{c:?}");
+        }
+        let mut other = agree(&p, always(Some(1)));
+        if let Command::Answer { digest, .. } = &mut other {
+            *digest = "x".into();
+        }
+        assert_eq!(e.fail(other).code, CommandErrorCode::Stale);
+        let i = e.permissions("post").items;
+        let i = i.iter().find(|i| i.key == KEY).unwrap();
+        assert_eq!(i.choice, Choice::Ask, "没有成的都不能放开");
+
+        // 上次不知道有没有成功的，总要单独问：批准过“都允许”也不算
+        e.run(agree(&p, always(Some(9))));
+        while pending(&e).iter().any(|x| x.id == p.id) {}
+        let p = wait_pending(&e);
+        assert!(p.summary.contains("不知道有没有成功"), "{}", p.summary);
+        assert!(p.whole_run.is_none() && p.send.is_none());
+        for how in [RUN, always(Some(1))] {
+            assert_eq!(e.fail(agree(&p, how)).code, CommandErrorCode::Invalid);
+        }
+        e.run(agree(&p, ONCE));
+        assert_eq!(says(&run.join().unwrap()), "uncertain uncertain sent");
+    });
+    assert_eq!(hits(&s), 3);
+    // 成功过的不再发，也不算次数
+    let used = auto(&e, "post").used;
+    let (d, asked) = run_and_agree(&e, "post", &[ONCE, ONCE]);
+    assert_eq!(says(&d), "uncertain uncertain already_sent");
+    assert_eq!((asked.len(), auto(&e, "post").used), (2, used));
+
+    // 有规则要求先问的，“以后都允许”没有用，不给选
+    e.enable(many("two", 2));
+    e.run(Command::AddRule {
+        rule: RuleSpec {
+            outcome: Outcome::Ask {
+                capability: ASK_USER.into(),
+            },
+            app: None,
+            capability: Some("net.send".into()),
+            folders: vec![],
+            domains: vec![],
+            commands: vec![],
+            note: String::new(),
+        },
+    });
+    let (_, asked) = run_and_agree(&e, "two", &[RUN]);
+    assert_eq!(asked.len(), 1);
+    assert!(!asked[0].send.as_ref().unwrap().always);
+
+    // 漏写次数不能当成不限
+    let x = json!({"command": "answer", "id": 1, "digest": "x", "allow": true, "always": {}});
+    assert!(serde_json::from_value::<PerDay>(x["always"].clone()).is_err());
+}
+
+/// 模型的审批规则和“以后都允许”一起时，模型同意的也算次数；几个一起来不会超过。
+#[test]
+fn counting_with_a_model_and_all_at_once() {
+    let s = site();
+    page(&s, "/hook", &answer("200 OK", ""));
+    let (e, f) = (online(&s, |_| {}), Fake::new());
+    f.add(&e);
+    let body = format!(
+        "{TELL} const all = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => tell(() => net.send({{ url: 'http://a.example.com/hook', method: 'POST', json: n }}))));
+        return all.map((x) => x.split(/[ :]/)[0]).sort().join(' ');"
+    );
+    e.enable(sender("post", &body));
+    let seen = e.permissions("post").items;
+    let seen = seen.iter().find(|i| i.key == KEY).unwrap().seen.clone();
+    e.run(Command::SetPermission {
+        app: "post".into(),
+        of: KEY.into(),
+        choice: Choice::Allow,
+        seen,
+        per_day: Some(PerDay { most: Some(2) }),
+    });
+    let (d, asked) = run_and_agree(&e, "post", &[]);
+    assert_eq!(says(&d), "denied denied denied denied sent sent");
+    assert_eq!((asked.len(), hits(&s)), (4, 2));
+
+    e.enable(many("two", 3));
+    let seen = e.permissions("two").items;
+    let seen = seen.iter().find(|i| i.key == KEY).unwrap().seen.clone();
+    e.run(Command::SetPermission {
+        app: "two".into(),
+        of: KEY.into(),
+        choice: Choice::Allow,
+        seen,
+        per_day: Some(PerDay { most: Some(1) }),
+    });
+    e.run(Command::AddRule {
+        rule: RuleSpec {
+            outcome: Outcome::Ask {
+                capability: ASK_LLM.into(),
+            },
+            app: Some("two".into()),
+            capability: Some("net.send".into()),
+            folders: vec![],
+            domains: vec![],
+            commands: vec![],
+            note: String::new(),
+        },
+    });
+    for _ in 0..3 {
+        f.says("{\"answer\":\"allow\",\"reason\":\"行\"}");
+    }
+    let (d, asked) = run_and_agree(&e, "two", &[]);
+    assert_eq!(says(&d), "sent denied denied", "{d:#?}");
+    assert_eq!((asked.len(), auto(&e, "two").used), (2, 1));
 }
 
 /// 密钥只在发出的请求里；对方送回来的、连不上时的说明里都没有。
@@ -732,6 +1081,27 @@ fn risks_name_where_contents_may_go() {
             r.risks.iter().any(|x| x.contains(want)),
             "{want}：{:?}",
             r.risks
+        );
+    }
+    // 图片也一样：直接提交，或先给模型看、再提交它的回答
+    let m = json!({
+        "llm_uses": {"u": {"title": "认字"}},
+        "settings": {"f": {"title": "文件夹", "type": "folder", "required": true}},
+        "permissions": {"net.send": ["a.example.com"], "fs.read_image": [{"setting": "f"}]}});
+    e.install(package("y", 1, m, &actor("")));
+    e.run(Command::SetSettings {
+        app: "y".into(),
+        values: [("f".to_string(), "~/Downloads".to_string())].into(),
+    });
+    let y = e.permissions("y");
+    for want in [
+        "既能读文件内容又能联网：读到的内容可能发给 a.example.com",
+        "模型的回答可能提交给 a.example.com",
+    ] {
+        assert!(
+            y.risks.iter().any(|x| x.contains(want)),
+            "{want}：{:?}",
+            y.risks
         );
     }
     // 收紧以后走不通；它本来就先问，也算在“会放开什么”里

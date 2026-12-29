@@ -129,7 +129,7 @@ button:disabled { opacity: .5; cursor: default; }
 .field { display: grid; gap: 5px; }
 .label { font-size: var(--text-s); font-weight: 550; }
 .required { color: var(--muted); font-weight: 400; }
-input:not([type=checkbox]), textarea, select {
+input:not([type=checkbox], [type=radio]), textarea, select {
   font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-s); padding: 8px 12px; width: 100%; max-width: 560px;
 }
 /* 各浏览器自己画的下拉框差很多（WebKitGTK 会带上系统的边框），所以箭头自己画 */
@@ -139,7 +139,7 @@ select {
 }
 textarea { resize: vertical; max-width: none; }
 ::placeholder { color: var(--muted); opacity: 1; }
-input[type=checkbox] { accent-color: var(--primary); }
+input:is([type=checkbox], [type=radio]) { accent-color: var(--primary); }
 .secret { display: grid; gap: 8px; }
 .folder { display: flex; gap: 8px; align-items: center; }
 .folder input { flex: 1; min-width: 0; }
@@ -151,6 +151,9 @@ input[type=checkbox] { accent-color: var(--primary); }
 .pair { display: grid; align-items: start; grid-template-columns: 1fr 1fr; gap: 12px 16px; max-width: 560px; }
 .more { display: grid; gap: 12px; }
 .check { display: flex; gap: 8px; align-items: baseline; }
+.how-long, .per-day { display: grid; gap: 6px; border: 0; padding: 0; margin: 0; }
+.how-long legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
+.per-day input[type=number] { width: 6em; }
 .inline { grid-template-columns: 1fr 1fr; align-items: end; }
 .inline .buttons { grid-column: 1 / -1; }
 
@@ -401,7 +404,7 @@ dialog .buttons { justify-content: flex-end; }
   main > .loading { padding-top: calc(28px + var(--safe-top)); }
   button:not(.link), .button { min-height: 44px; }
   /* iOS 里小于 16px 的输入框一点就放大整页 */
-  input:not([type=checkbox]), textarea, select { font-size: max(16px, var(--font)); min-height: 44px; }
+  input:not([type=checkbox], [type=radio]), textarea, select { font-size: max(16px, var(--font)); min-height: 44px; }
   .steps, .result { padding: 16px; }
   .entry-tags { max-width: 110px; }
   .detail { padding-left: 0; }

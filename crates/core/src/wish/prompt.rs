@@ -242,7 +242,29 @@ const r = await llm.ask({ use: "receipt", instructions: "…", images: [data], s
 await net.get({ url: "https://api.github.com/user/issues", secret: context.settings.token })
 ```
 
-放在网址参数里的写 `"send_as": {"query": "appid"}`，网址里不要再写这个参数。应用看不到密钥本身，`context.settings.token` 只是它的名字，例子里写成 `"my-token"` 这样的名字。不要让用户把密钥填进普通设置。只能读取（GET），要提交内容的接口用不了。
+放在网址参数里的写 `"send_as": {"query": "appid"}`，网址里不要再写这个参数。应用看不到密钥本身，`context.settings.token` 只是它的名字，例子里写成 `"my-token"` 这样的名字。不要让用户把密钥填进普通设置。要先用密钥换临时令牌的（OAuth）做不到。
+
+## 往网站提交
+
+用户明确要把内容写到某个网站或服务时才用 `net.send`（POST、PUT、PATCH、DELETE）；只是读网页、查接口用 `net.get`。发出去的收不回。
+
+```
+"permissions": {"net.send": ["api.notion.com"], "state": true}
+
+const r = await net.send({ url: "https://api.notion.com/v1/pages", method: "POST", secret: context.settings.token,
+  headers: { "Notion-Version": "2022-06-28" }, json: { … }, once: `todo/${id}` });
+if (r.result !== "preview" && (r.status < 200 || r.status > 299)) throw new Error(`没有写进去：HTTP ${r.status}`);
+```
+
+- 发到哪里只能来自清单或设置，不能来自网页、文件或模型的回答。用户自己的 webhook 做成 `"type": "url"` 的设置，权限引用它：`"net.send": [{"setting": "webhook"}]`。网站不能写 `*.`。
+- 密钥用 `secret`（见上），不要写进 `headers`、网址或正文；`headers` 只能写类型声明里列的那几种，`Content-Type` 不用写。
+- `once` 是这件事固定的编号：同一件事每次运行都一样，如保存的那条数据的键、日期；不要用当前时间的时分秒或随机数。提交成功过的不会再发，`result` 是 `already_sent`。同一件事改了内容、要再提交一次的才换编号，如加上第几版。
+- 非 2xx 不会自己抛出错误，要看 `status`；不会跟着跳转。
+- 抛出的错误 `code` 是 `uncertain` 时，不知道有没有成功：不要重试，不要换编号再发，让这次运行失败。
+- 预演时没有真的发，`result` 是 `preview`，`body` 是空的：先看 `result`，不要去解析它。
+- 默认每次提交都会问用户（他批准时可以选这次运行里、或以后都允许），所以能合成一次的就合成一次；正文最大 100 KB。在 `message` 里说明会先问他，和要填的网址、密钥从哪里来。
+- 不能发邮件、上传文件，也不能发到内网地址。
+- 例子里回复写全：`{"ok": {"status": 200, "result": "sent", "location": null, "content_type": "application/json", "body": "{}", "incomplete": false}}`。
 
 ## 例子
 

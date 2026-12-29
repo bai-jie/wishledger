@@ -30,11 +30,12 @@ use crate::{
     contract_value::AskedField,
     core::Core,
     failure::CLOSED,
-    ledger::{NewRecord, RecordType},
+    ledger::{DbResult, NewRecord, RecordType},
     llm::{self, LlmConfig, LlmUse},
     manifest::{ItemNow, PermissionItem},
     models::Chosen,
-    sends::InRun,
+    sends::{self, InRun, PerDay},
+    switches::AutoSends,
     text::{clip, exact},
     types::{RequestError, RequestResult, Resource},
     unanswered::fingerprint,
@@ -76,6 +77,9 @@ pub struct PendingApproval {
     /// 批准时可以说“这次运行里，这一条都允许”：这一条是什么。agent 没有
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub whole_run: Option<String>,
+    /// 往网站提交、能选“这次运行里都允许”时才有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send: Option<SendOffer>,
     /// 毫秒时间戳
     pub since: i64,
     /// 到时没有答复就拒绝（毫秒时间戳）
@@ -85,6 +89,20 @@ pub struct PendingApproval {
     /// 由哪些应用一层层请求出来的：第一个是引起它的，后面是经过的。没有就是 `app` 自己要做的
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub askers: Vec<String>,
+}
+
+/// 批准往网站提交时，除了“只这一次”还能怎样选；都只管这个应用、这条权限、这个网站。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SendOffer {
+    pub site: String,
+    /// “这次运行里都允许”最多再自动提交几次，到了再问
+    pub batch: u32,
+    /// 能不能选“以后都允许”；有别的规则要求询问时不能
+    pub always: bool,
+    /// 选“以后都允许”的上限先填什么，和 24 小时内已经自动提交几次
+    pub auto: AutoSends,
+    /// 选“以后都允许”要知道的
+    pub notes: Vec<String>,
 }
 
 /// 让用户逐字核对的命令，和实际执行的完全一致。
@@ -154,6 +172,26 @@ struct Allowed {
     items: Vec<PermissionItem>,
     /// 当时要求询问的规则；又多了一条要问的，就还要问
     rules: BTreeSet<i64>,
+    /// 往网站提交的：哪个网站，还能自动提交几次
+    send: Option<(String, u32)>,
+}
+
+/// 往网站提交的，发给哪个网站。
+fn site(q: &DecideRequest) -> Option<&str> {
+    let mut r = q.preview.resources.iter();
+    let found = r.find_map(|r| match r {
+        Resource::Domain(d) => Some(&**d),
+        _ => None,
+    });
+    found.filter(|_| q.capability == capability::SEND)
+}
+
+/// 批准过“这次运行里都允许”没有。
+enum InBatch {
+    Yes,
+    No,
+    /// 批准过，但次数用完了
+    Spent,
 }
 
 impl AskedInRun {
@@ -188,18 +226,38 @@ impl AskedInRun {
             pictures: sends_pictures(q),
             items: touched.iter().map(|i| i.of.clone()).collect(),
             rules: rules.clone(),
+            send: site(q).map(|s| (s.into(), sends::BATCH)),
         });
     }
 
-    fn allows(&self, q: &DecideRequest, touched: &[&ItemNow], rules: &BTreeSet<i64>) -> bool {
-        self.allowed.lock().unwrap().iter().any(|a| {
+    /// 往网站提交的，算用掉一次。
+    fn allows(&self, q: &DecideRequest, touched: &[&ItemNow], rules: &BTreeSet<i64>) -> InBatch {
+        // 上次不知道有没有成功的，总要单独问
+        if sends::again(&q.preview.data).is_some() {
+            return InBatch::No;
+        }
+        let mut allowed = self.allowed.lock().unwrap();
+        let same = allowed.iter_mut().filter(|a| {
             a.app == q.app_id
                 && a.askers == q.askers
                 && a.capability == q.capability
                 && (a.pictures || !sends_pictures(q))
                 && touched.iter().all(|i| a.items.contains(&i.of))
                 && rules.is_subset(&a.rules)
-        })
+                && a.send.as_ref().map(|(s, _)| &**s) == site(q)
+        });
+        let mut found = InBatch::No;
+        for a in same {
+            match &mut a.send {
+                Some((_, 0)) => found = InBatch::Spent,
+                Some((_, left)) => {
+                    *left -= 1;
+                    return InBatch::Yes;
+                }
+                None => return InBatch::Yes,
+            }
+        }
+        found
     }
 }
 
@@ -251,6 +309,7 @@ pub(crate) fn digest(p: &PendingApproval, args: &Value) -> String {
         p.command,
         p.truncated,
         p.whole_run,
+        p.send,
         p.askers
     ]);
     Sha256::digest(v.to_string().as_bytes())
@@ -332,6 +391,19 @@ impl Core {
                 }
                 Verdict::Ask(now) => need = now,
                 Verdict::Final(_) => {}
+            }
+        }
+        // 模型同意了，用户也选过“允许”：不再问他，所以也算次数
+        if q.capability == capability::SEND
+            && need.capability == ASK_LLM
+            && (asked.last()).is_some_and(|x| x.answer == Answer::Allow)
+        {
+            let auto = self.auto_send(q, a.request_id);
+            if let Err(why) = auto.map_err(RequestError::failed)? {
+                need = ToAsk {
+                    rules: need.rules,
+                    ..ToAsk::user(why)
+                };
             }
         }
         // 模型拒绝了就是拒绝；模型同意了而现在要问用户，或者模型没说清，再问用户
@@ -463,14 +535,29 @@ impl Core {
             reason: a.reason.map(|r| r.chars().take(500).collect()),
             task: q.task.clone(),
             asked: asked.to_vec(),
-            // 往网站提交的，每一次都要看
-            whole_run: (a.in_run.is_some() && !truncated && q.capability != capability::SEND)
-                .then(|| about(q, &touched)),
+            whole_run: (a.in_run.is_some()
+                && !truncated
+                && sends::again(&q.preview.data).is_none())
+            .then(|| about(q, &touched)),
+            send: None,
             since: now,
             expires: now + limit.as_millis() as i64,
             digest: String::new(),
             askers: a.askers.iter().map(|x| x.by.app_id.clone()).collect(),
         };
+        // 看不全的不能算在“都允许”里
+        let in_batch = match a.in_run {
+            Some(r) if !truncated && self.can_answer() => r.allows(q, &touched, &need.rules),
+            _ => InBatch::No,
+        };
+        if let InBatch::Spent = in_batch {
+            p.basis = format!("这次运行里你允许的 {} 次已经用完，再问你一次", sends::BATCH);
+        }
+        if p.whole_run.is_some() && !matches!(in_batch, InBatch::Yes) {
+            p.send = self
+                .send_offer(q, &touched, need)
+                .map_err(RequestError::failed)?;
+        }
         p.digest = digest(&p, &q.args);
         let event = a.in_run.and_then(|r| r.event);
         // 不等了。一次运行只存第一个：重新运行时，后面的会当场再问
@@ -486,8 +573,11 @@ impl Core {
             return not_waiting("没有人能答复：没有常驻进程，也不在终端里");
         }
         if let Some(r) = a.in_run {
-            // 看不全的不能算在“都允许”里
-            if !truncated && r.allows(q, &touched, &need.rules) {
+            if let InBatch::Yes = in_batch {
+                if q.capability == capability::SEND {
+                    self.note_auto(q, a.request_id)
+                        .map_err(RequestError::failed)?;
+                }
                 return Ok(Asked {
                     capability: ASK_USER.into(),
                     answer: Answer::Allow,
@@ -551,6 +641,37 @@ impl Core {
         }
     }
 
+    /// 批准往网站提交时还能怎样选。
+    fn send_offer(
+        &self,
+        q: &DecideRequest,
+        touched: &[&ItemNow],
+        need: &ToAsk,
+    ) -> DbResult<Option<SendOffer>> {
+        let Some(site) = site(q) else {
+            return Ok(None);
+        };
+        let active = self.app(&q.app_id)?.and_then(|a| a.active);
+        let looked = active.and_then(|c| self.look_at(&q.app_id, &c, None).ok());
+        let entries = looked.map(|l| l.review.items).unwrap_or_default();
+        let mut mine = (entries.into_iter())
+            .filter(|e| e.of.permission == capability::SEND)
+            .filter(|e| touched.iter().any(|i| i.of == e.of));
+        let Some(e) = mine.next() else {
+            return Ok(None);
+        };
+        Ok(Some(SendOffer {
+            site: site.into(),
+            batch: sends::BATCH,
+            always: need.rules.is_empty(),
+            auto: e.auto.unwrap_or(AutoSends {
+                per_day: PerDay::default(),
+                used: 0,
+            }),
+            notes: e.opens,
+        }))
+    }
+
     fn wait_for_answer(&self, a: &Asking, q: &DecideRequest, until: Instant) -> End {
         let mut s = self.approvals.state.lock().unwrap();
         loop {
@@ -608,7 +729,7 @@ impl Core {
     }
 
     /// 用户的答复。必须对应看过的那份请求，而且只能答复一次。
-    /// `whole_run`：这次运行里，这一条都允许。
+    /// `whole_run`：这次运行里，这一条都允许。`always`：往网站提交的，以后都允许。
     pub fn answer(
         &self,
         id: i64,
@@ -616,13 +737,36 @@ impl Core {
         allow: bool,
         note: String,
         whole_run: bool,
+        always: Option<PerDay>,
     ) -> CommandResult<()> {
+        self.check_per_day(always)?;
         let q = self.approvals.questions.lock().unwrap().get(&id).cloned();
-        if allow && let Some(basis) = q.and_then(|q| self.closed(&q)) {
+        if allow && let Some(basis) = q.as_ref().and_then(|q| self.closed(q)) {
             return Err(CommandError::new(
                 CommandErrorCode::Stale,
                 format!("已经不允许了，这次批准没有生效：{}", basis.shown()),
             ));
+        }
+        if let Some(per_day) = always {
+            let waits = {
+                let s = self.approvals.state.lock().unwrap();
+                let p = s.pending.get(&id);
+                let p = p.filter(|(p, answer)| answer.is_none() && p.digest == digest);
+                p.map(|(p, _)| p.send.as_ref().is_some_and(|s| s.always))
+            };
+            // 不是正在等的、看到的不是这一份的，下面会报错
+            if let Some(can) = waits {
+                let q = q.filter(|_| allow && !whole_run && can).ok_or_else(|| {
+                    CommandError::new(CommandErrorCode::Invalid, "这个请求不能选“以后都允许”")
+                })?;
+                let approver = self.approver();
+                let items: Vec<_> = (approver.touched(&q).iter())
+                    .filter(|i| i.of.permission == capability::SEND)
+                    .map(|i| i.of.clone())
+                    .collect();
+                // 先改好再答复：应用接着提交的就不会又来问
+                self.always_send(&q.app_id, &items, site(&q).unwrap_or_default(), per_day)?;
+            }
         }
         let mut s = self.approvals.state.lock().unwrap();
         match s.pending.get_mut(&id) {
@@ -641,9 +785,10 @@ impl Core {
                 ))
             }
             Some((_, answer @ None)) => {
-                let note = match whole_run {
-                    true => "这次运行里，这一条都允许".into(),
-                    false => note.chars().take(1000).collect(),
+                let note = match (whole_run, always) {
+                    (true, _) => "这次运行里，这一条都允许".into(),
+                    (_, Some(_)) => "以后都允许".into(),
+                    _ => note.chars().take(1000).collect(),
                 };
                 let asked = Asked {
                     capability: ASK_USER.into(),

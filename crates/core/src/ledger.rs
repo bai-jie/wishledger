@@ -30,7 +30,7 @@ use crate::{
 /// 16：`timers` 多一列。
 /// 17：应用包的 `contracts`，清单的 `provides` 只剩 `actor`，请求记的 `contract`、`provider`。
 /// 19：外观单独存，首页的固定、深浅、特效并进去。
-pub const FORMAT_VERSION: u32 = 19;
+pub const FORMAT_VERSION: u32 = 20;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -273,9 +273,12 @@ CREATE TABLE IF NOT EXISTS unanswered(
 -- 往网站提交过什么，见 sends.rs。只有校验和，没有内容。`state`：unknown（不知道有没有成功）、done、no（没有提交成，可以再来）
 CREATE TABLE IF NOT EXISTS sends(
   app TEXT NOT NULL, key TEXT NOT NULL, request INTEGER NOT NULL, time INTEGER NOT NULL,
-  tries INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL, status INTEGER, service_key TEXT NOT NULL,
+  state TEXT NOT NULL, status INTEGER, service_key TEXT NOT NULL,
   PRIMARY KEY(app, key)) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS sends_by_time ON sends(app, time);
+-- 没有逐条问过用户的提交，一次一行；`item` 是哪条权限。只留 24 小时，用来数次数
+CREATE TABLE IF NOT EXISTS auto_sends(
+  app TEXT NOT NULL, item TEXT NOT NULL, time INTEGER NOT NULL, request INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS auto_sends_by_time ON auto_sends(app, item, time);
 -- 重新运行的事件、中断了的计划，原来是哪一次
 CREATE TABLE IF NOT EXISTS sent_from(
   what TEXT PRIMARY KEY, app TEXT NOT NULL, origin TEXT NOT NULL, time INTEGER NOT NULL);

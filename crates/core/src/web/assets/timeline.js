@@ -292,7 +292,7 @@ const RESULTS = { sent: "提交了", already_sent: "以前提交过一样的，�
 function submitted(o) {
   const a = o.args ?? {};
   const r = o.reply;
-  const body = a.text ?? (a.json === undefined ? a.form && Object.entries(a.form).map(([k, v]) => `${k} = ${v}`).join("\n") : JSON.stringify(a.json, null, 2));
+  const body = a.text ?? (a.json === undefined ? a.form && Object.entries(a.form).map(([k, v]) => `${JSON.stringify(k)} = ${JSON.stringify(v)}`).join("\n") : JSON.stringify(a.json, null, 2));
   const text = (name, value) => typeof value === "string" && value
     && h("details", { open: value.length < 1000 }, h("summary", {}, name), block(value, { max: 200 }));
   return h("div", {},

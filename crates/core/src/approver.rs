@@ -24,6 +24,7 @@ use crate::{
         ItemNow, PermissionItem, Permissions, SECRET, Scope, ScopeItem, expand_home, valid_domain,
         valid_folder,
     },
+    sends::PerDay,
     types::{Preview, Resource},
 };
 
@@ -74,6 +75,9 @@ pub struct Rule {
     /// 只能在权限那里改，不能当规则添加、删除
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch: Option<PermissionItem>,
+    /// 往网站提交的开关选了“允许”时，24 小时内最多自动提交几次
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub per_day: Option<PerDay>,
 }
 
 /// 一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。
@@ -373,6 +377,23 @@ pub struct ToAsk {
     pub rules: BTreeSet<i64>,
 }
 
+impl ToAsk {
+    /// 没有规则要求，但要先问用户。
+    pub(crate) fn user(why: impl Into<String>) -> Self {
+        Self {
+            capability: ASK_USER.into(),
+            basis: Basis {
+                kind: BasisKind::Default,
+                rule_id: None,
+                text: why.into(),
+                detail: None,
+            },
+            note: String::new(),
+            rules: BTreeSet::new(),
+        }
+    }
+}
+
 /// 决定。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Decision {
@@ -427,11 +448,13 @@ pub fn list_rules(store: &Store) -> DbResult<Vec<Rule>> {
 pub(crate) fn rules_in(tx: &Transaction) -> DbResult<Vec<Rule>> {
     let read = |id: i64, body: &str| -> serde_json::Result<Rule> {
         let mut spec: Value = serde_json::from_str(body)?;
-        let switch = spec.as_object_mut().and_then(|o| o.remove("switch"));
+        let mut take = |k: &str| spec.as_object_mut().and_then(|o| o.remove(k));
+        let (switch, per_day) = (take("switch"), take("per_day"));
         Ok(Rule {
             id,
             spec: serde_json::from_value(spec)?,
             switch: switch.map(serde_json::from_value).transpose()?,
+            per_day: per_day.map(serde_json::from_value).transpose()?,
         })
     };
     tx.prepare_cached("SELECT id, body FROM rules ORDER BY id")?
@@ -452,10 +475,14 @@ pub(crate) fn add_rule(
     tx: &Transaction,
     spec: &RuleSpec,
     switch: Option<&PermissionItem>,
+    per_day: Option<PerDay>,
 ) -> DbResult<i64> {
     let mut body = capability::to_value(spec);
     if let Some(s) = switch {
         body["switch"] = capability::to_value(s);
+    }
+    if let Some(n) = per_day {
+        body["per_day"] = capability::to_value(&n);
     }
     tx.execute("INSERT INTO rules(body) VALUES(?1)", [body.to_string()])?;
     Ok(tx.last_insert_rowid())
@@ -813,19 +840,11 @@ impl Approver<'_> {
                 asked: vec![],
             }),
             _ => Verdict::Ask(ToAsk {
-                capability: ASK_USER.into(),
-                basis: Basis {
-                    kind: BasisKind::Default,
-                    rule_id: None,
-                    text: match again {
-                        true => "以前提交过一次，不知道有没有成功，再提交要先问你",
-                        false => "往网站提交内容收不回，每次都要问你",
-                    }
-                    .into(),
-                    detail: None,
-                },
-                note: String::new(),
                 rules,
+                ..ToAsk::user(match again {
+                    true => "以前提交过一次，不知道有没有成功，再提交要先问你",
+                    false => crate::sends::ASKS,
+                })
             }),
         }
     }

@@ -50,7 +50,7 @@ pub mod runs;
 pub mod sandbox;
 pub mod scheduler;
 pub mod secrets;
-pub(crate) mod sends;
+pub mod sends;
 pub mod server;
 pub mod switches;
 pub mod system;

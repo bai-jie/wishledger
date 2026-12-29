@@ -1313,6 +1313,8 @@ const COMMAND_FIELDS: &[&str] = &[
     "/wish",
     "/allow",
     "/whole_run",
+    "/always/most",
+    "/per_day/most",
     "/choice",
     "/on",
     "/days",

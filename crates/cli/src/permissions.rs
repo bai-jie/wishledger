@@ -8,6 +8,7 @@ use wishledger_core::{
     approver::Choice,
     contract::{Contract, ContractField},
     manifest::PermissionItem,
+    sends::PerDay,
     switches::PermissionEntry,
 };
 
@@ -48,6 +49,25 @@ fn choice(s: &str) -> Result<Choice, String> {
     })
 }
 
+pub fn per_day(s: &str) -> Result<PerDay, String> {
+    let most = match s {
+        "unlimited" => None,
+        n => Some(
+            n.parse()
+                .map_err(|_| format!("{s:?} 要写成一个数，或 unlimited（不限）"))?,
+        ),
+    };
+    Ok(PerDay { most })
+}
+
+/// 自动提交的上限。
+pub fn limit(n: &PerDay) -> String {
+    match n.most {
+        Some(n) => format!("24 小时内最多自动提交 {n} 次，到了就先问你"),
+        None => "自动提交不限次数".into(),
+    }
+}
+
 /// 放进命令里给用户复制的参数。
 fn quoted(s: &str) -> String {
     let safe = |c: char| c.is_ascii_alphanumeric() || "-_./:@~*".contains(c);
@@ -71,6 +91,7 @@ pub fn set(
     app: String,
     key: &str,
     to: &str,
+    per_day: Option<PerDay>,
     yes: bool,
     json: bool,
 ) -> Result<Option<Command>, String> {
@@ -98,6 +119,7 @@ pub fn set(
         of,
         choice: to,
         seen: entry.as_ref().and_then(|e| e.seen.clone()),
+        per_day,
     };
     let Some(e) = entry else {
         // 不在清单里的只能去掉，由核心核对
@@ -116,7 +138,7 @@ pub fn set(
         }
         return Ok(Some(command));
     }
-    if e.choice == Choice::Allow || yes {
+    if e.choice == Choice::Allow && per_day.is_none() || yes {
         return Ok(Some(command));
     }
     // 本来就不是“允许”的，谈不上放回
@@ -129,6 +151,9 @@ pub fn set(
         name(&e),
         e.choice.title()
     );
+    if let Some(a) = &e.auto {
+        let _ = write!(text, "\n{}。", limit(&per_day.unwrap_or(a.per_day)));
+    }
     if let Some(s) = &e.other_scope {
         let _ = write!(text, "\n{OTHER}{}，也一起放开。", esc(s));
     }
@@ -171,6 +196,9 @@ pub fn entries(app: &str, all: &[PermissionEntry]) -> String {
             ""
         };
         let _ = writeln!(out, "  - [{}] {}{added}", e.choice.title(), name(e));
+        if let (Some(a), Choice::Allow) = (&e.auto, e.choice) {
+            let _ = writeln!(out, "      {}；已经 {} 次", limit(&a.per_day), a.used);
+        }
         if before != e.of.permission {
             let _ = writeln!(out, "      {}：{}", esc(&e.of.permission), esc(&e.about));
             if let Some((first, more)) = e.contracts.split_first() {

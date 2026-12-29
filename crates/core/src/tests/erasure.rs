@@ -360,6 +360,7 @@ impl World {
                 allow,
                 note,
                 whole_run: false,
+                always: None,
             };
             e.run(say(false, mark("req-note") + &big("req-note-big")));
             e.fail(say(true, mark("req-late-note")));
@@ -803,6 +804,7 @@ impl World {
             of: PermissionItem::from(format!("fs.list:~/{}", mark("cmd-switch")).as_str()),
             choice: Choice::Deny,
             seen: None,
+            per_day: None,
         });
         e.fail(Command::Trigger {
             app: mark("cmd-app") + " 不是名字",
