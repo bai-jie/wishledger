@@ -207,6 +207,7 @@ export async function show(root, { id, reload }) {
     const turn = begin(own);
     try {
       const next = await run("app_view", { app: id });
+      await turn.free();
       if (stopped || turn.late()) return;
       info = next;
       const was = broken;

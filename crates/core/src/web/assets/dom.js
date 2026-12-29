@@ -74,7 +74,12 @@ export function fill(e, ...children) {
 /** 正按着的，和从什么时候开始按；正在用输入法的输入框。 */
 let pressed;
 let composing;
-const letGo = () => setTimeout(() => { pressed = undefined; });
+/** 等着用户松手的。 */
+let held = [];
+const letGo = () => setTimeout(() => {
+  pressed = undefined;
+  for (const go of held.splice(0)) go();
+});
 for (const [name, f] of Object.entries({
   pointerdown: (e) => { if (e.button === 0) pressed = Date.now(); },
   pointerup: letGo,
@@ -87,6 +92,11 @@ for (const [name, f] of Object.entries({
 })) document.addEventListener(name, f, true);
 /** 按下去还没松开时换掉元素，这一下就没有反应；正在用输入法时，没选好的字就没了。按太久的不等。 */
 const handsOn = () => (pressed && Date.now() - pressed < 3000) || (composing?.isConnected && document.activeElement === composing);
+/** 等正按着的松开，按太久的不等。 */
+const released = () => (pressed ? new Promise((go) => {
+  held.push(go);
+  setTimeout(go, Math.max(0, pressed + 3000 - Date.now()));
+}) : undefined);
 let put = false;
 /** 上次问过以后，有没有因为用户正按着而没有画的：要再画一次。 */
 export function putOff() {
@@ -98,6 +108,7 @@ export function putOff() {
 /**
  * 一页可能同时有几次在取数据，回来的先后不一定。每次取之前要一个号，取完发现已经有更晚的一次（`late`）
  * 就不画：旧的回答不会盖掉新的。用户正按着、正在用输入法时也不画，过一会儿再来。`must`：用户刚做了什么，一定要画；被更晚的一次取代了，就由那一次来画。
+ * 一定要画的，画之前 `await free()`：他可能已经按着下一个了，等他松手再换掉，那一下才有反应。
  */
 export function turns() {
   let last = 0;
@@ -111,7 +122,7 @@ export function turns() {
       put = true;
       return true;
     };
-    return { late, must: () => owed, drawn: () => { owed = false; } };
+    return { late, free: () => (owed ? released() : undefined), must: () => owed, drawn: () => { owed = false; } };
   };
 }
 

@@ -58,6 +58,7 @@ export async function show(root, { query }) {
     } catch (e) {
       problem = e;
     }
+    await turn.free();
     if (turn.late()) return;
     const now = problem ? undefined : JSON.stringify([entries, limit]);
     if (now && now === seen) {

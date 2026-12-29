@@ -56,12 +56,17 @@ export function easing(numbers) {
   return CSS.supports("animation-timing-function", curve) ? { curve, ms: Math.round((points.length - 1) * 1000 / 60) } : undefined;
 }
 
+/** 手指移开这么多才算拖，不然是点。 */
+const SLIP = 10;
+
 /** 水滴。先用 `layout` 说每格的中心在哪，再把手指交给 `grab`、`move`、`release`，每帧 `step` 一次。
     `onpass(i)`：手指或水滴到了另一格，适合轻轻震一下；`onpick(i, again)`：松手选了哪格，again 是原来就在这格；
     `calm()`：用户要少些动画时回答 true，就直接到位。 */
 export function slider({ start = 0, look = LOOK, onpass = () => {}, onpick = () => {}, calm = () => false } = {}) {
   const x = spring(look.x), lift = spring(look.lift), tail = spring(look.tail);
   let places = [0], chosen = start, over = start, held = false, finger = 0, gap = 0, speed = 0;
+  // 手指按在哪里、有没有拖开、拖得多快。选哪格只看手指：水滴赶过来的路上不算
+  let from = 0, dragged = false, before = 0, hurry = 0;
 
   const near = (at) => places.reduce((best, p, i) => (Math.abs(p - at) < Math.abs(places[best] - at) ? i : best), 0);
   // 拉过头越来越紧
@@ -92,21 +97,27 @@ export function slider({ start = 0, look = LOOK, onpass = () => {}, onpick = () 
     },
     grab(at) {
       held = true;
-      finger = at;
+      finger = from = before = at;
+      dragged = false;
+      hurry = 0;
       gap = x.at - soft(at);
       speed = x.v;
       lift.to = 1;
       lift.v = Math.max(lift.v, 9);
       pass(near(at));
     },
-    move(at) { if (held) finger = at; },
+    move(at) {
+      if (!held) return;
+      finger = at;
+      dragged ||= Math.abs(at - from) > SLIP;
+    },
     /** 松手。cancelled：不算数，回到原来那格。 */
     release(cancelled = false) {
       if (!held) return;
       held = false;
       lift.to = 0;
       x.v = speed;
-      const i = cancelled ? chosen : near(x.at + clamp(speed, -1800, 1800) * look.throw);
+      const i = cancelled ? chosen : near(dragged ? soft(finger) + clamp(hurry, -1800, 1800) * look.throw : finger);
       const again = i === chosen;
       chosen = i;
       x.to = places[i];
@@ -127,6 +138,8 @@ export function slider({ start = 0, look = LOOK, onpass = () => {}, onpick = () 
         x.at = soft(finger) + gap;
         x.v = 0;
         speed += ((x.at - was) / dt - speed) * (1 - Math.exp(-dt * 30));
+        hurry += ((finger - before) / dt - hurry) * (1 - Math.exp(-dt * 30));
+        before = finger;
         pass(near(x.at));
       } else {
         x.step(dt);

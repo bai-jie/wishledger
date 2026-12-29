@@ -37,6 +37,7 @@ async function overview(root) {
   async function draw(force) {
     const turn = begin(force === true);
     const data = await load();
+    await turn.free();
     if (gone || turn.late()) return;
     watch(data.store);
     const now = JSON.stringify(data);
