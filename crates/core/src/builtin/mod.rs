@@ -28,6 +28,7 @@ use serde_json::Value;
 use crate::{
     agent::Session,
     core::{Core, LoadedApp},
+    sandbox::Stop,
     sends::Sending,
     text::clip,
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
@@ -46,6 +47,8 @@ pub struct Overlay(pub Mutex<HashMap<(String, String), Value>>);
 pub struct FileRead {
     pub size: u64,
     pub sha256: String,
+    /// 应用拿到的是缩小后的图片时，那张的校验和
+    pub shrunk: Option<String>,
 }
 
 /// 内置 actor 处理一个请求时能用到的东西。
@@ -63,14 +66,14 @@ pub struct Cx<'a> {
     /// 用户和模型看到的就是它，里面不能有密钥
     pub approve: &'a dyn Fn(String, Vec<Resource>) -> RequestResult<()>,
     /// 不必再等的原因，如应用停用
-    pub cancelled: &'a dyn Fn() -> Option<String>,
+    pub cancelled: Stop<'a>,
     /// 这次运行还能等模型多久
     pub model_time: Duration,
     /// 这次运行读到的文件内容有多少字节
     pub file_bytes: &'a AtomicU64,
     /// 往网站提交时：是哪件事，以前提交过没有
     pub(crate) sending: Option<&'a Sending>,
-    /// 应用读了哪个文件，由 `fs.read`、`fs.read_raw` 填，记账时用
+    /// 应用读了哪个文件，由 `fs.read`、`fs.read_raw`、`fs.read_image` 填，记账时用
     pub read: &'a OnceLock<FileRead>,
     /// 由 agent 发出时有值
     pub session: Option<&'a Session>,

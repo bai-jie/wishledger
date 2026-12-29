@@ -194,9 +194,12 @@ fn without(a: &LoadedApp, denied: &BTreeSet<PermissionItem>, home: &std::path::P
             }
             continue;
         }
-        // 收紧读内容，连原样读也收紧（D240）
-        let raw = (key == capability::FILE_CONTENT).then_some(capability::RAW_CONTENT);
-        for key in std::iter::once(key.as_str()).chain(raw) {
+        // 收紧读内容，别的读法也收紧（D240）
+        let others = match key == capability::FILE_CONTENT {
+            true => capability::OTHER_READS,
+            false => &[],
+        };
+        for key in std::iter::once(key.as_str()).chain(others.iter().copied()) {
             let gone = match (&i.scope, permissions.get_mut(key)) {
                 (Some(Scope::On), Some(_)) => true,
                 (Some(s), Some(now)) => !more(now, Some(s), home),
@@ -360,9 +363,10 @@ impl Look<'_> {
         if self.watches(of) {
             out.push("这个文件夹里有新文件时，它不会再自动运行。".into());
         }
-        let raw = capability::RAW_CONTENT;
-        if of.permission == capability::FILE_CONTENT && self.app.permissions.contains_key(raw) {
-            let title = capability::permission_title(raw);
+        let has = |k: &&&str| self.app.permissions.contains_key(**k);
+        let others = capability::OTHER_READS.iter().filter(has);
+        for other in others.filter(|_| of.permission == capability::FILE_CONTENT) {
+            let title = capability::permission_title(other);
             out.push(format!("“{title}”在这个文件夹里也一样收紧。"));
         }
         out
@@ -485,8 +489,8 @@ impl Look<'_> {
         }
         for o in items.iter().filter(|o| o.of != i.of) {
             let theirs = choice_now(self.rules, self.app.id(), o);
-            let both = [&*o.of.permission, &*i.of.permission];
-            let other_way = both == [capability::FILE_CONTENT, capability::RAW_CONTENT];
+            let other_way = o.of.permission == capability::FILE_CONTENT
+                && capability::OTHER_READS.contains(&&*i.of.permission);
             if o.of.permission != i.of.permission && !other_way || theirs <= choice {
                 continue;
             }

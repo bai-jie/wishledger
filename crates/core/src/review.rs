@@ -392,7 +392,12 @@ fn leaves_files(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
     }
     let to = folders(
         b,
-        &[capability::FILE_CONTENT, capability::RAW_CONTENT, "fs.list"],
+        &[
+            capability::FILE_CONTENT,
+            capability::RAW_CONTENT,
+            capability::IMAGE_CONTENT,
+            "fs.list",
+        ],
         home,
     );
     (from.iter()).any(|x| to.iter().any(|y| x.starts_with(y) || y.starts_with(x)))
@@ -448,8 +453,6 @@ fn leading(links: &Links, to: usize, avoid: impl Fn(usize) -> bool) -> Vec<Vec<u
     paths.iter_mut().for_each(|p| p.reverse());
     paths
 }
-
-const NO_SWAP: &str = "它要换掉整个文件，这部手机的存储做不到：做到那一步会失败，原来的文件不动。新建、在末尾加、移动不受影响";
 
 /// 一条风险。
 pub(crate) struct Risk {
@@ -937,8 +940,10 @@ impl Core {
         };
         let (closed, left) = look.closed(&all_risks);
         // 说的是这台设备，不是应用：不算进 `digest`
-        if !self.options.swaps_files && a.permissions.contains_key("fs.replace") {
-            risks.push(NO_SWAP.into());
+        for x in self.options.unavailable() {
+            if a.permissions.contains_key(x.capability) {
+                risks.push(x.why.into());
+            }
         }
         let (entries, unmatched) = (look.entries(), look.unmatched());
         let (permissions, triggers, provides) = lines(&a, &others, self.home(), &secrets);

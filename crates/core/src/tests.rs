@@ -57,6 +57,8 @@ mod office;
 /// 只有界面的应用一步启用。
 mod one_step;
 mod pdf;
+#[path = "tests/pictures.rs"]
+mod pictures;
 
 mod providers;
 /// 密钥库和带密钥的请求。

@@ -835,6 +835,7 @@ impl Core {
             failure.as_deref(),
             feedback,
             &self.options.contracts,
+            &self.options.unavailable(),
             &llm::nonce()?,
         );
         if text.len() > MAX_PROMPT {
@@ -932,6 +933,7 @@ impl Core {
             what: WISH,
             instructions: prompt::SYSTEM,
             content: Some(text),
+            images: &[],
             untrusted: false,
             schema: Some(&prompt::output_schema(w.fix.is_some())),
             // 格式不对也当成没有通过检查，连同其他问题一起交还

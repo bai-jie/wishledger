@@ -1,12 +1,13 @@
 //! `llm/main`：替应用问模型。用哪个模型、什么参数由用户决定，应用只说是哪个用途。
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{BuiltinActor, Cx};
 use crate::{
     capability::{LlmAskArgs, LlmAskReply, parse, to_value},
-    model_call::Question,
+    model_call::{Question, cannot_see},
     models::Model,
+    picture::Picture,
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
 
@@ -41,20 +42,29 @@ fn find(cx: &Cx, what: &str) -> RequestResult<Target> {
 }
 
 /// 会发给谁。
-fn describe(t: &Target, what: &str) -> Preview {
+fn describe(t: &Target, what: &str, pictures: &[Picture]) -> Preview {
     let Some(service) = &t.model.service else {
         let e = RequestError::new(ErrorCode::Unavailable, "模型配置里的模型服务不在了");
         return Preview::failed(format!("问模型（{}）", t.title), e);
     };
     let (site, config) = (t.model.site(), &t.model.config);
+    let with = match pictures.len() {
+        0 => String::new(),
+        n => format!("，带 {n} 张图片"),
+    };
     let summary = format!(
-        "问模型（{}）：用“{}”，发给 {}（{site}）",
+        "问模型（{}）：用“{}”，发给 {}（{site}）{with}",
         t.title, config.title, service.title
     );
-    let behavior = format!("llm.ask {what} {}", config.service);
+    let mut behavior = format!("llm.ask {what} {}", config.service);
+    if !pictures.is_empty() {
+        behavior += " images";
+    }
     // 用户按域名写的规则也管得到
     let mut p = Preview::ok(summary, behavior, Value::Null).resources(vec![Resource::Domain(site)]);
-    p.data = t.model.identity();
+    // 批准的是这几张：执行前再核对一遍
+    let sums: Vec<_> = pictures.iter().map(|p| &p.sha256).collect();
+    p.data = json!({"model": t.model.identity(), "images": sums});
     p
 }
 
@@ -68,8 +78,9 @@ impl BuiltinActor for LlmActor {
             Ok(a) => a,
             Err(e) => return Preview::failed("问模型", e),
         };
-        match find(cx, &a.r#use) {
-            Ok(t) => describe(&t, &a.r#use),
+        let pictures = Picture::all(a.images.as_deref().unwrap_or_default(), cx.core.limits());
+        match find(cx, &a.r#use).and_then(|t| Ok((t, pictures?))) {
+            Ok((t, pictures)) => describe(&t, &a.r#use, &pictures),
             Err(e) => Preview::failed(format!("问模型（{}）", a.r#use), e),
         }
     }
@@ -77,8 +88,9 @@ impl BuiltinActor for LlmActor {
     fn execute(&self, cx: &Cx, _c: &str, args: &Value, approved: &Preview) -> RequestResult {
         let a: LlmAskArgs = parse(args)?;
         let t = find(cx, &a.r#use)?;
+        let pictures = Picture::all(a.images.as_deref().unwrap_or_default(), cx.core.limits())?;
         // 等批准的时候可能换了模型、参数或地址：批准的是原来那个
-        if describe(&t, &a.r#use).data != approved.data {
+        if describe(&t, &a.r#use, &pictures).data != approved.data {
             let m = "用的模型或模型服务刚刚变了，和批准的不同，没有发送";
             return Err(RequestError::new(ErrorCode::Changed, m));
         }
@@ -90,11 +102,20 @@ impl BuiltinActor for LlmActor {
                 format!("这次运行等模型的时间超过了 {s} 秒"),
             ));
         }
+        if !pictures.is_empty() && cx.core.sees_pictures(&t.model, cx.cancelled) == Some(false) {
+            let m = format!(
+                "{}；在“模型”里给“{}”换一个能看图片的",
+                cannot_see(&t.model.config.model),
+                t.title
+            );
+            return Err(RequestError::new(ErrorCode::Unavailable, m));
+        }
         let what = format!("app:{}/{}", cx.app_id, a.r#use);
         let q = Question {
             what: &what,
             instructions: &a.instructions,
             content: a.content.as_deref(),
+            images: &pictures,
             untrusted: true,
             schema: a.schema.as_ref(),
             fix: true,

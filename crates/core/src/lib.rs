@@ -41,6 +41,7 @@ mod net_error;
 pub mod news;
 pub mod os_sandbox;
 mod partial;
+pub(crate) mod picture;
 pub mod process;
 pub mod progress;
 pub mod providers;

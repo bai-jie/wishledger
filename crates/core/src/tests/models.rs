@@ -223,6 +223,7 @@ fn models() -> Value {
          "reasoning": {"supported_efforts": ["high", "none"]},
          "pricing": {"prompt": "0.0000001", "completion": "0.0000004"}},
         {"id": "slow"},
+        {"id": "blind", "architecture": {"input_modalities": ["text", "file"]}},
     ]})
 }
 
@@ -1382,6 +1383,7 @@ fn a_question_goes_to_the_service_that_was_checked() {
         what: "try",
         instructions: "问",
         content: None,
+        images: &[],
         untrusted: true,
         schema: None,
         fix: false,

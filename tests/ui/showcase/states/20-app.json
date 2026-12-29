@@ -71,6 +71,7 @@
       "permissions tidy-downloads": { "$like": "review.tidy", "triggers": ["每天 21:00（错过了补一次）", "“~/Downloads”里出现新文件时（停止变化 10 秒后，一起处理）"] },
       "settings tidy-downloads": [{ "$like": "setting.folder" }, { "$like": "setting.auto", "value": "on", "active_value": "on" }] } },
     { "id": "app-models", "title": "启用中，用到模型", "page": "#/app/page-digest" },
+    { "id": "app-blind", "title": "要看图片，用的模型看不了", "page": "#/app/page-digest", "answers": { "models": { "$like": "models", "uses": [{ "$like": "use.default" }, { "$like": "use.digest" }, { "$like": "use.digest.sum", "title": "认收据", "images": true }] }, "list_models": [{ "$like": "listed", "images": false }] } },
     { "id": "app-no-model", "title": "要用模型但还没有设置", "page": "#/app/page-digest", "answers": { "models": { "$like": "no-models" } } },
     { "id": "app-update", "title": "有新版本", "page": "#/app/drink-water", "answers": {
       "apps": [{ "$like": "app.update" }],

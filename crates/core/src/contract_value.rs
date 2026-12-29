@@ -113,7 +113,7 @@ pub(crate) fn for_ledger(c: &Agreed, reply: bool, v: &Value) -> Value {
     out
 }
 
-/// 应用这次运行里原样读过的文件：校验和 → 实际位置。
+/// 应用这次运行里原样读过的文件、看过的图片：它拿到的内容的校验和 → 实际位置。
 pub(crate) type RawFiles = BTreeMap<String, String>;
 
 /// 待批准的请求这一次实际交出的一项，和约定里的意思。
@@ -269,6 +269,64 @@ pub(crate) fn shown(c: &Agreed, args: &Value, files: &RawFiles) -> Shown {
         args,
         text_bytes,
     }
+}
+
+/// 请求问模型时要发的图片，每张单独列一项；没有图片就不用另外列。
+pub(crate) fn shown_pictures(args: &Value, files: &RawFiles) -> Option<Shown> {
+    let images = args["images"].as_array().filter(|a| !a.is_empty())?;
+    let (mut args, mut fields) = (args.clone(), vec![]);
+    let field = |name: String, title: Option<String>| AskedField {
+        name,
+        title,
+        meaning: String::new(),
+        text: None,
+        decoded: false,
+        binary: None,
+    };
+    for (k, v) in args.as_object().into_iter().flatten() {
+        let title = match k.as_str() {
+            "images" => continue,
+            "use" => "用途",
+            "instructions" => "要模型做什么",
+            "content" => "给模型的内容",
+            "schema" => "要求的回答格式",
+            _ => k,
+        };
+        if v.is_null() {
+            continue;
+        }
+        let text = v.as_str().map_or_else(|| v.to_string(), Into::into);
+        fields.push(AskedField {
+            text: Some(text),
+            ..field(k.clone(), Some(title.into()))
+        });
+    }
+    let mut said = vec![];
+    for (i, v) in images.iter().enumerate() {
+        let s = v.as_str().unwrap_or_default();
+        let raw = unbase64(s).unwrap_or_else(|| s.as_bytes().to_vec());
+        let sha256 = sha256(&raw);
+        let what = what(&sha256, files);
+        said.push(format!("（{} 字节的图片，{what}）", raw.len()));
+        let n = i + 1;
+        fields.push(AskedField {
+            binary: Some(BinaryContent {
+                bytes: raw.len() as u64,
+                sha256,
+                what,
+            }),
+            ..field(format!("images[{n}]"), Some(format!("第 {n} 张图片")))
+        });
+    }
+    args["images"] = json!(said);
+    let text_bytes = (fields.iter())
+        .map(|f| f.name.len() + f.text.as_ref().map_or(0, String::len))
+        .sum();
+    Some(Shown {
+        fields,
+        args,
+        text_bytes,
+    })
 }
 
 #[cfg(test)]

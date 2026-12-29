@@ -1082,3 +1082,30 @@ fn a_changed_version_stops_the_next_call() {
     assert_eq!((w.status, f.calls()), (WishStatus::Failed, 2), "{w:?}");
     assert!(w.error.unwrap().contains("换了版本"));
 }
+
+/// 设备上做不到的能力，许愿时告诉模型改用什么；做得到的设备上提示词一个字也不多。
+#[test]
+fn the_model_is_told_what_this_device_cannot_do() {
+    let sent = |swaps: bool| {
+        let f = Fake::with(|o| {
+            o.check_types = false;
+            o.swaps_files = swaps;
+        });
+        f.says(1, json!({"outcome": "impossible", "message": "做不到"}));
+        f.wish("每天更新同一个清单文件", None);
+        (f.prompt(1), f.e.options.unavailable())
+    };
+    let ((phone, cannot), (computer, none)) = (sent(false), sent(true));
+    assert!(none.is_empty() && !cannot.is_empty());
+    let title = "## 这台设备上用不了的能力";
+    assert!(!computer.contains(title));
+    let from = phone.find(title).unwrap();
+    let to = from + phone[from..].find("## 用户的需求").unwrap();
+    for x in &cannot {
+        assert!(crate::capability::find(x.capability).is_some());
+        let line = format!("- `{}`：{}。\n", x.capability, x.instead);
+        assert!(phone[from..to].contains(&line), "{line}");
+    }
+    let without = phone[..from].to_string() + &phone[to..];
+    assert_eq!(without, computer);
+}

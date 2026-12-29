@@ -149,6 +149,8 @@ struct Allowed {
     app: String,
     askers: Vec<AskedBy>,
     capability: String,
+    /// 当时那个请求要发图片：批准只发文字的，不等于批准发图片
+    pictures: bool,
     items: Vec<PermissionItem>,
     /// 当时要求询问的规则；又多了一条要问的，就还要问
     rules: BTreeSet<i64>,
@@ -183,6 +185,7 @@ impl AskedInRun {
             app: q.app_id.clone(),
             askers: q.askers.clone(),
             capability: q.capability.clone(),
+            pictures: sends_pictures(q),
             items: touched.iter().map(|i| i.of.clone()).collect(),
             rules: rules.clone(),
         });
@@ -193,6 +196,7 @@ impl AskedInRun {
             a.app == q.app_id
                 && a.askers == q.askers
                 && a.capability == q.capability
+                && (a.pictures || !sends_pictures(q))
                 && touched.iter().all(|i| a.items.contains(&i.of))
                 && rules.is_subset(&a.rules)
         })
@@ -207,6 +211,11 @@ pub struct Approvals {
     changed: Condvar,
 }
 
+fn sends_pictures(q: &DecideRequest) -> bool {
+    let images = q.args["images"].as_array();
+    q.capability == capability::LLM && images.is_some_and(|a| !a.is_empty())
+}
+
 /// 请求碰到的那几条权限，给用户看：移动文件（~/Downloads）。
 fn about(q: &DecideRequest, touched: &[&ItemNow]) -> String {
     let title = match &q.contract {
@@ -216,6 +225,10 @@ fn about(q: &DecideRequest, touched: &[&ItemNow]) -> String {
     let shown: Vec<_> = (touched.iter())
         .filter_map(|i| i.shown.as_deref())
         .collect();
+    let title = match sends_pictures(q) {
+        true => format!("{title}，包括发图片"),
+        false => title,
+    };
     match shown.is_empty() {
         true => title,
         false => format!("{title}（{}）", shown.join("、")),

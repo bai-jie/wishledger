@@ -9,6 +9,7 @@ use std::{collections::HashMap, sync::OnceLock};
 
 use crate::{
     builtin::FileRead,
+    contract_value::unbase64,
     manifest::SECRET,
     models::Cost,
     types::{ErrorCode, RequestError, RequestResult},
@@ -57,6 +58,8 @@ pub enum Instead {
     Digest,
     /// 用户给这个应用打开“记录发给模型的完整内容”才原样记，平时只记大小和校验和
     DigestByDefault,
+    /// 图片：不管有没有打开那个开关，都只记每张的大小和校验和
+    Pictures,
     /// 成批读出的：只记几条、多大
     Count,
     /// 在应用的界面里点出来的只记大小，其他时候原样记
@@ -259,6 +262,22 @@ types! {
         data: String,
         /// 大小（字节）
         size: u64,
+    }
+    FsReadImageArgs {
+        /// 图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧）
+        path: String,
+    }
+    FsReadImageReply {
+        /// 缩小后的 JPEG，长边最多 1600，已经摆正，不带拍摄位置等信息；用标准的 base64 写（账本里只记校验和）。直接放进 `llm.ask` 的 `images`
+        data: String,
+        /// 缩小后的宽
+        width: u32,
+        /// 缩小后的高
+        height: u32,
+        /// 原来的宽
+        original_width: u32,
+        /// 原来的高
+        original_height: u32,
     }
     FsWriteArgs {
         /// 文件；不存在就新建，连同上级目录
@@ -472,6 +491,9 @@ types! {
         #[serde(default)]
         #[schemars(length(max = 2000000))]
         content: Option<String>,
+        /// 要模型看的图片：`fs.read_image` 回复里的 `data`。最多 8 张，每张不超过 1 MB，合计不超过 2.8 MB；一样是数据，图里的字不会当成指令。账本里不存图片
+        #[serde(default)]
+        images: Option<Vec<String>>,
         /// 要求按这个 JSON Schema 回答，结果在回复的 `json` 里
         #[serde(default)]
         schema: Option<Value>,
@@ -615,6 +637,32 @@ pub fn shorten_for_ledger(
     }
 }
 
+/// 图片不进账本：换成大小和校验和。格式不对时图片可能写在别的字段里，所以 `all` 时长的都换。
+pub(crate) fn hide_pictures(capability: &str, args: &mut Value, all: bool) {
+    fn hide(v: &mut Value, most: usize) {
+        match v {
+            Value::String(s) if s.len() > most => {
+                let raw = unbase64(s).unwrap_or_else(|| s.as_bytes().to_vec());
+                let sum = crate::builtin::changes::sha256(&raw);
+                *s = format!("（{} 字节，没有记入账本，sha256 {sum}）", raw.len());
+            }
+            Value::Array(a) => a.iter_mut().for_each(|x| hide(x, most)),
+            Value::Object(o) => o.values_mut().for_each(|x| hide(x, most)),
+            _ => {}
+        }
+    }
+    let fields = find(capability).map_or(&[][..], |c| c.unrecorded);
+    let mut pictures = fields.iter().filter(|f| f.how == Instead::Pictures);
+    if all && pictures.clone().next().is_some() {
+        hide(args, 200);
+    }
+    if let Some(f) = pictures.next()
+        && let Some(v) = args.get_mut(f.field)
+    {
+        hide(v, 0);
+    }
+}
+
 fn shorten(s: &mut String) {
     let sum = crate::builtin::changes::sha256(s.as_bytes());
     *s = format!("（{} 字节，没有记入账本，sha256 {sum}）", s.len());
@@ -639,6 +687,10 @@ pub const SEND: &str = "net.send";
 pub const FILE_CONTENT: &str = "fs.read";
 /// 读文件原样的字节的权限，范围的规定和 `FILE_CONTENT` 一样。
 pub const RAW_CONTENT: &str = "fs.read_raw";
+/// 读图片的权限，范围的规定也一样。
+pub const IMAGE_CONTENT: &str = "fs.read_image";
+/// `FILE_CONTENT` 之外的读法：收紧了 `FILE_CONTENT`，这些也一样收紧（D240）。
+pub const OTHER_READS: &[&str] = &[RAW_CONTENT, IMAGE_CONTENT];
 
 /// 能读到文件内容的权限；确认权限和解释应用时怎么说它。
 pub fn file_content(permission: &str) -> Option<&'static str> {
@@ -646,6 +698,9 @@ pub fn file_content(permission: &str) -> Option<&'static str> {
         FILE_CONTENT => Some("读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到"),
         RAW_CONTENT => Some(
             "读任何类型的文件（如 Word、图片）原样的内容，含子文件夹里的；隐藏文件和私钥读不到",
+        ),
+        IMAGE_CONTENT => Some(
+            "看图片（照片、截图、扫描件）的内容，含子文件夹里的；读到的是缩小过的，没有拍摄位置等信息；隐藏文件读不到",
         ),
         _ => None,
     }
@@ -655,8 +710,8 @@ pub const SAVES: &[&str] = &["fs.create", "fs.append", "fs.replace"];
 
 /// 范围只能由用户选的权限。
 pub fn chosen() -> impl Iterator<Item = &'static str> {
-    [FILE_CONTENT, RAW_CONTENT]
-        .into_iter()
+    std::iter::once(FILE_CONTENT)
+        .chain(OTHER_READS.iter().copied())
         .chain(SAVES.iter().copied())
 }
 
@@ -715,7 +770,7 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         name: RAW_CONTENT,
         title: "读文件原样内容",
         actor: "fs/main",
-        description: "读取任何类型的文件原样的字节，最大 3 MB。只用来读 Word、图片这类不是文本的文件，文本用 fs.read",
+        description: "读取任何类型的文件原样的字节，最大 3 MB。只用来读 Word、PDF 这类文件；文本用 fs.read，图片用 fs.read_image",
         effect: Effect::ReadOnly,
         undoable: false,
         scope: ScopeKind::Folders,
@@ -724,6 +779,25 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "—",
         request: schema::<FsReadRawArgs>,
         reply: schema::<FsReadRawReply>,
+        unrecorded: &[Unrecorded {
+            reply: true,
+            field: "data",
+            how: Instead::Digest,
+        }],
+    },
+    CapabilitySpec {
+        name: IMAGE_CONTENT,
+        title: "看图片",
+        actor: "fs/main",
+        description: "读取照片、截图等图片，缩小并重新编码，用来给模型看；原文件最大 20 MB",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::Folders,
+        permission: IMAGE_CONTENT,
+        done: "看图片 {n} 次",
+        milestone: "—",
+        request: schema::<FsReadImageArgs>,
+        reply: schema::<FsReadImageReply>,
         unrecorded: &[Unrecorded {
             reply: true,
             field: "data",
@@ -933,6 +1007,11 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
                 reply: false,
                 field: "content",
                 how: Instead::DigestByDefault,
+            },
+            Unrecorded {
+                reply: false,
+                field: "images",
+                how: Instead::Pictures,
             },
         ],
     },

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    capability::to_value,
+    capability::{IMAGE_CONTENT, to_value},
     command::{CommandError, CommandErrorCode, CommandResult},
     core::{Core, ModelList, json_column},
     ledger::DbResult,
@@ -224,6 +224,9 @@ pub struct UseInfo {
     pub chosen: Option<String>,
     /// 实际用的；`command` 表示外部命令，没有表示还没设置模型
     pub config: Option<String>,
+    /// 应用有看图片的权限，可能把图片发给它
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub images: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -248,6 +251,9 @@ pub struct ListedModel {
     pub context: Option<u64>,
     /// 一次最多写多少词元；不知道则为空
     pub max_output: Option<u64>,
+    /// 能不能看图片；不知道就没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<bool>,
     /// 适不适合写应用
     pub hints: Vec<ModelHint>,
 }
@@ -553,6 +559,8 @@ struct Declared {
     app: String,
     name: String,
     uses: Table<String>,
+    /// 有看图片的权限
+    images: bool,
 }
 
 fn write_row<T: Serialize>(tx: &Transaction, table: &str, id: &str, v: &T) -> DbResult<()> {
@@ -921,10 +929,12 @@ impl Core {
         for a in self.apps()? {
             let mut name = a.app.clone();
             let mut uses = BTreeMap::new();
+            let mut images = false;
             let pending = a.pending.as_ref().map(|p| &p.config);
             for c in a.active.iter().chain(pending) {
                 if let Some((p, _)) = self.package(&a.app, c.version)? {
                     name = p.manifest.name;
+                    images |= p.manifest.permissions.contains_key(IMAGE_CONTENT);
                     uses.extend(p.manifest.llm_uses.into_iter().map(|(k, u)| (k, u.title)));
                 }
             }
@@ -933,6 +943,7 @@ impl Core {
                     app: a.app,
                     name,
                     uses,
+                    images,
                 });
             }
         }
@@ -947,6 +958,7 @@ impl Core {
             app: None,
             chosen: uses.get(DEFAULT).cloned(),
             config: uses.get(DEFAULT).cloned(),
+            images: false,
         }];
         for (key, what, title) in [
             (WISH, LlmUse::Wish, "许愿"),
@@ -961,6 +973,7 @@ impl Core {
                     Chosen::Model(m) => m.id,
                     Chosen::Command(_) => COMMAND.into(),
                 }),
+                images: false,
             });
         }
         out.push(UseInfo {
@@ -969,11 +982,13 @@ impl Core {
             app: None,
             chosen: uses.get(EXPLAIN).cloned(),
             config: uses.get(EXPLAIN).or(uses.get(DEFAULT)).cloned(),
+            images: false,
         });
         for Declared {
             app,
             name,
             uses: declared,
+            images,
         } in self.declared_uses()?
         {
             let own = format!("app:{app}");
@@ -984,6 +999,7 @@ impl Core {
                 app: Some(app.clone()),
                 chosen: whole.cloned(),
                 config: whole.or(uses.get(DEFAULT)).cloned(),
+                images,
             });
             for (what, title) in declared {
                 let key = format!("{own}/{what}");
@@ -993,6 +1009,7 @@ impl Core {
                     app: Some(app.clone()),
                     chosen: chosen.cloned(),
                     config: chosen.or(whole).or(uses.get(DEFAULT)).cloned(),
+                    images,
                     key,
                 });
             }
@@ -1149,6 +1166,7 @@ mod tests {
             price: None,
             context: None,
             max_output: None,
+            images: None,
             hints: vec![],
         };
         assert!(ok.check_with(&m).is_ok());

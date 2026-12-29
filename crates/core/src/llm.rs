@@ -368,6 +368,7 @@ pub fn ask_model(
             what: APPROVAL,
             instructions: SYSTEM,
             content: Some(&prompt),
+            images: &[],
             untrusted: false,
             schema: Some(&answer_schema()),
             fix: true,

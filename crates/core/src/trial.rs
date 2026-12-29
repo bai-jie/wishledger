@@ -146,6 +146,7 @@ fn question<'a>(what: &'a str, a: &'a LlmAskArgs, timeout: Duration) -> Question
         what,
         instructions: &a.instructions,
         content: a.content.as_deref(),
+        images: &[],
         untrusted: true,
         schema: a.schema.as_ref(),
         // 和应用问的时候一样：格式不对会让它改一次
@@ -280,6 +281,10 @@ impl Core {
             true => "记录开关开着：等它再运行一次，就能用新的那次来试",
             false => "在应用页打开“记录发给模型的完整内容”，等它再运行一次，就能用新的那次来试",
         };
+        // 图片从来不存，打开记录开关也没有用
+        let pictures = request.body["args"]["images"]
+            .as_array()
+            .map_or(0, Vec::len);
         let args = if request.erased() {
             Err(format!("{ERASED}，没有同样的输入可以再问。{next}"))
         } else if request.damaged.is_some() {
@@ -290,6 +295,10 @@ impl Core {
             Err("这次提问还没有结束，或中途断了，不能试问".into())
         } else if !sent {
             Err("这个请求被拒绝了或不合格，内容没有发给模型，不能用它试问".into())
+        } else if pictures > 0 {
+            Err(format!(
+                "这次提问带了 {pictures} 张图片，账本里不存图片，没有同样的输入可以再问"
+            ))
         } else if !recorded {
             Err(format!(
                 "那时没有记录发给模型的内容，没有同样的输入可以再问。{next}"
@@ -305,7 +314,13 @@ impl Core {
         let lost =
             request.erased() || !recorded || request.refs.keys().any(|k| k.starts_with("/args"));
         Ok(Asked {
-            turn_on: args.is_err() && reply.is_some() && sent && lost && !on && !gone,
+            turn_on: args.is_err()
+                && reply.is_some()
+                && sent
+                && lost
+                && pictures == 0
+                && !on
+                && !gone,
             request,
             args,
             original,

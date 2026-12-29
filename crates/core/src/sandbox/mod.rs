@@ -36,6 +36,7 @@ use crate::{
     bounds::{MAX_DEPTH, check_text, check_value},
     checker::CheckJob,
     helper::Helper,
+    picture::ShrinkJob,
     text::clip,
     types::{Reply, RequestError},
 };
@@ -170,6 +171,7 @@ enum Work {
         source: String,
     },
     CheckTypes(CheckJob),
+    ShrinkPicture(ShrinkJob),
 }
 
 /// 子进程发来的一行。
@@ -296,6 +298,18 @@ pub(crate) fn check_types(
 ) -> Result<Value, String> {
     let work = Work::CheckTypes(job);
     exchange(helper, work, &Nothing(stop), &Budget::new(time), limits).map_err(|e| e.reason)
+}
+
+/// 解开并缩小一张图片，见 picture。
+pub(crate) fn shrink_picture(
+    helper: Option<&Helper>,
+    job: ShrinkJob,
+    limits: &SandboxLimits,
+    time: Duration,
+    stop: Stop,
+) -> Result<Value, Stopped> {
+    let work = Work::ShrinkPicture(job);
+    exchange(helper, work, &Nothing(stop), &Budget::new(time), limits)
 }
 
 /// 去掉类型，得到可执行的 JS。

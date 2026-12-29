@@ -154,6 +154,12 @@ impl Core {
         if q.capability == capability::LLM && !self.records_input(Some(&q.app_id))? {
             capability::shorten_args_for_ledger(&q.capability, &mut view.args);
             view.detail.clear();
+            // 有图片时逐项列着，也要换掉
+            for f in &mut view.fields {
+                if let Some(t) = view.args[&f.name].as_str().filter(|_| f.text.is_some()) {
+                    f.text = Some(t.into());
+                }
+            }
             partial = true;
         }
         // 约定里写明不记账的，这里也不存
