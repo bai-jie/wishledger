@@ -2089,8 +2089,13 @@ async function trickyUi() {
   const small = () => page.$eval(".ui-float", (e) => e.classList.contains("small"));
   for (let i = 0; i < 6; i++) await scroll(20);
   await until("往下看时只留图标", small);
+  // 停下以后，带着字会盖住输入框的地方又只留图标，所以看有没有带过
+  await page.$eval(".ui-float", (e) => {
+    window.worded = false;
+    new MutationObserver(() => { window.worded ||= !e.classList.contains("small"); }).observe(e, { attributes: true, attributeFilter: ["class"] });
+  });
   for (let i = 0; i < 4; i++) await scroll(-3);
-  await until("慢慢往回滚一点就带字", async () => !(await small()));
+  assert.ok(await page.evaluate(() => window.worded), "慢慢往回滚一点就带字");
   await scroll(200);
   await page.evaluate(() => scrollTo(0, 0));
   await sleep(500);
@@ -2750,7 +2755,9 @@ async function thinkingGrows() {
   await until("又想了一些", async () => step(await lines()) > from + 5);
   assert.ok((await state()).bottom < 9, "跟着滚到底");
   // 太长时去掉最前面的，留下的仍然接得上，看着的地方不动
-  await until("想了很多", async () => (await lines()).at(-1) === "长 3999");
+  // 只看最后一行：全部读一遍要很久，会错过
+  const last = () => page.$eval(box, (e) => e.lastElementChild.innerText.trimEnd());
+  await until("想了很多", async () => (await last()) === "长 3999");
   await page.$eval(box, (e) => {
     e.scrollTop = e.children[e.children.length - 50].offsetTop - e.offsetTop;
     getSelection().selectAllChildren(e.children[e.children.length - 50]);
@@ -2762,7 +2769,7 @@ async function thinkingGrows() {
     return li && Math.round(li.getBoundingClientRect().top - e.getBoundingClientRect().top);
   });
   const place = await seen();
-  await until("想完了", async () => (await lines()).at(-1) === "长 7999", 20000);
+  await until("想完了", async () => (await last()) === "长 7999", 20000);
   const rest = await lines();
   assert.ok(rest.length < 8000, "前面的去掉了");
   const first = Number(/\d+/.exec(rest[1])[0]);
