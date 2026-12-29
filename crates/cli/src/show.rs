@@ -17,6 +17,7 @@ use wishledger_core::{
     progress::{StepKind, WishProgress},
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore},
+    send_items::{ItemName, ItemValue, SendItems},
     switches::item_text,
     text::exact,
     timeline::{EntryKind, Flag, Operation, OperationStatus, RunDetail, TimelineEntry},
@@ -714,6 +715,9 @@ fn asked_for(p: &PendingApproval) -> String {
                 let _ = write!(out, "\n        {}，{}", esc(k), text(&v));
             }
         } else if !p.detail.is_empty() {
+            if let Some(x) = &p.items {
+                out += &send_items(x);
+            }
             let detail = p.detail.trim_end_matches('\n');
             let _ = write!(
                 out,
@@ -762,6 +766,40 @@ fn asked_for(p: &PendingApproval) -> String {
             esc(&p.capability),
             permissions::of_app(&p.app)
         );
+    }
+    out
+}
+
+/// 往网站提交的，逐项列出来；全文另外显示。
+fn send_items(x: &SendItems) -> String {
+    if let Some(why) = &x.why {
+        return format!("\n        没有逐项列出：{why}。请看下面的原始请求");
+    }
+    let mut out = String::from("\n        内容（逐项）：");
+    for i in &x.items {
+        let name = match &i.name {
+            // 名字里有冒号的加上引号，看得出到哪里为止
+            ItemName::Name(n) if n.contains(['：', ':', '"']) => format!("{n:?}"),
+            ItemName::Name(n) => esc(n),
+            ItemName::Nth(n) => format!("第 {n} 个"),
+        };
+        let value = match &i.value {
+            ItemValue::Text { text } => esc(text),
+            ItemValue::Long {
+                start,
+                chars,
+                lines,
+            } => format!(
+                "{}…（只是开头，共 {lines} 行、{chars} 字，全文在下面）",
+                esc(start)
+            ),
+            ItemValue::Group { count: 0 } => "（没有内容）".into(),
+            ItemValue::Group { count } => format!("（{count} 项）"),
+            ItemValue::Empty => "（空的）".into(),
+            ItemValue::Null => "（没有值）".into(),
+        };
+        let depth = "  ".repeat(i.depth as usize);
+        let _ = write!(out, "\n          {depth}{name}：{value}");
     }
     out
 }

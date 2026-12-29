@@ -17420,6 +17420,170 @@
                   "description": "细节，如文件改动",
                   "type": "string"
                 },
+                "items": {
+                  "description": "往网站提交 JSON、表单时：`detail` 里的正文逐项列出来",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "depth": {
+                            "description": "在第几层，最外面是 0",
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          },
+                          "name": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "description": "列表里的第几个，从 1 起",
+                                "type": "object",
+                                "properties": {
+                                  "nth": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "minimum": 0
+                                  }
+                                },
+                                "required": [
+                                  "nth"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "value": {
+                            "oneOf": [
+                              {
+                                "description": "只有一行。文字、数字、true 都是",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "text"
+                                  },
+                                  "text": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "text"
+                                ]
+                              },
+                              {
+                                "description": "太长或有几行：第一行的开头，一共多少",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "long"
+                                  },
+                                  "start": {
+                                    "type": "string"
+                                  },
+                                  "chars": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "minimum": 0
+                                  },
+                                  "lines": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "minimum": 0
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "start",
+                                  "chars",
+                                  "lines"
+                                ]
+                              },
+                              {
+                                "description": "里面还有几项，跟在后面，深一层",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "group"
+                                  },
+                                  "count": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "minimum": 0
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "count"
+                                ]
+                              },
+                              {
+                                "description": "空的文字",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "empty"
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ]
+                              },
+                              {
+                                "description": "JSON 的 null",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "null"
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ]
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "depth",
+                          "name",
+                          "value"
+                        ]
+                      }
+                    },
+                    "why": {
+                      "description": "没有列出来的原因；这时 `items` 是空的，只能看原始的",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                },
                 "resources": {
                   "description": "实际涉及的位置：解析符号链接后的路径、域名等",
                   "type": "array",
@@ -17888,6 +18052,170 @@
                     "detail": {
                       "description": "细节，如文件改动",
                       "type": "string"
+                    },
+                    "items": {
+                      "description": "往网站提交 JSON、表单时：`detail` 里的正文逐项列出来",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "depth": {
+                                "description": "在第几层，最外面是 0",
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              },
+                              "name": {
+                                "oneOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "description": "列表里的第几个，从 1 起",
+                                    "type": "object",
+                                    "properties": {
+                                      "nth": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "minimum": 0
+                                      }
+                                    },
+                                    "required": [
+                                      "nth"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ]
+                              },
+                              "value": {
+                                "oneOf": [
+                                  {
+                                    "description": "只有一行。文字、数字、true 都是",
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "text"
+                                      },
+                                      "text": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "text"
+                                    ]
+                                  },
+                                  {
+                                    "description": "太长或有几行：第一行的开头，一共多少",
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "long"
+                                      },
+                                      "start": {
+                                        "type": "string"
+                                      },
+                                      "chars": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "minimum": 0
+                                      },
+                                      "lines": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "minimum": 0
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "start",
+                                      "chars",
+                                      "lines"
+                                    ]
+                                  },
+                                  {
+                                    "description": "里面还有几项，跟在后面，深一层",
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "group"
+                                      },
+                                      "count": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "minimum": 0
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "count"
+                                    ]
+                                  },
+                                  {
+                                    "description": "空的文字",
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "empty"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind"
+                                    ]
+                                  },
+                                  {
+                                    "description": "JSON 的 null",
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "null"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "depth",
+                              "name",
+                              "value"
+                            ]
+                          }
+                        },
+                        "why": {
+                          "description": "没有列出来的原因；这时 `items` 是空的，只能看原始的",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ]
                     },
                     "resources": {
                       "description": "实际涉及的位置：解析符号链接后的路径、域名等",

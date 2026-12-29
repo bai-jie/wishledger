@@ -1,6 +1,6 @@
 // 待批准。这里点错的后果最重：
 // - 先一句话说清哪个应用想做什么，这句话由系统写。真正会发生的事、交出去的内容、看不出里面是什么、
-//   名称会认错，都在按钮上方，不收起来。命令总是全部显示；别的内容太长时先放开头，写明还有多少。
+//   名称会认错，都在按钮上方，不收起来。命令、往网站提交的总是全部显示；别的内容太长时先放开头，写明还有多少。
 //   为什么问、模型的看法、约定、校验和在按钮下面的“细节”里。核心标为不完整的没有批准按钮。
 // - 每张卡片固定对应一份请求，答复带着它的标识。新来的加在最后；处理完、过期的留在原位，
 //   下面的不会移上来。卡片出现、列表变化、切回这个标签页之后，按钮有一小段时间点不了。
@@ -288,7 +288,7 @@ const plainly = {
   "fs.create": (a) => `新建 ${a.path}`, "fs.append": (a) => `在 ${a.path} 末尾加内容`, "fs.replace": (a) => `把 ${a.path} 整个换成新的内容`,
   "fs.write": (a) => `写入 ${a.path}`, "fs.edit": (a) => `修改 ${a.path}`,
   "net.get": (a) => `读取 ${a.url}${a.secret ? `，带上密钥 ${a.secret}` : ""}`,
-  "net.send": (a) => URL.canParse(a.url) && `向 ${new URL(a.url).hostname} 提交内容：${a.method} ${a.url}${a.secret ? `，带上密钥 ${a.secret}` : ""}`,
+  "net.send": (a) => URL.canParse(a.url) && `向 ${new URL(a.url).hostname} 提交内容：${a.method} ${a.url}，${a.secret ? `带上密钥 ${a.secret}` : "不带密钥"}`,
   "notify": (a) => `通知“${a.title}”：${a.body}`,
 };
 function told(p, apps) {
@@ -328,7 +328,10 @@ function contents(p, apps, from, home) {
         k.by_app ? object("交给", handler(k, apps)) : h("p", { class: "warning" }, "现在没有应用来做它。"),
       ],
       p.capability === "net.send" ? [
-        h("h3", {}, "要发出去的全部内容"), words(p.detail.replace(/\n+$/, "")),
+        object("发到", exact(p.resources.find((r) => r.kind === "domain")?.value ?? "?")),
+        object("密钥", p.args?.secret ? exact(p.args.secret) : "不带密钥"),
+        p.items && [h("h3", {}, "内容"), sendItems(p.items)],
+        h("h3", {}, p.items ? "原始请求，要发出去的全部内容" : "要发出去的全部内容"), inFull(p.detail.replace(/\n+$/, "")),
         h("p", { class: "hint" }, "批准以后发出的就是这一份，发出去收不回。"),
       ]
         : p.detail ? [given("path", p.args?.path), h("h3", {}, "改动（+ 加上，- 去掉）"), diff(p.detail, !!p.args?.path)]
@@ -351,6 +354,23 @@ function handler(k, apps) {
 /** 一个参数：短的一行，长的一块。 */
 const given = (name, v) => (v === undefined ? null
   : h("div", { class: "argument" }, h("span", { class: "label" }, argument[name] ?? u(name)), v === null ? h("p", { class: "hint" }, "没有写") : words(typeof v === "string" ? v : JSON.stringify(v))));
+
+/** 核心从真正要发的正文里逐项列出来的，一项占一行；列不出来就说明，看下面原始的。 */
+function sendItems({ items, why }) {
+  if (why) return h("p", { class: "warning" }, "没有逐项列出：", u(why), "。请看下面的原始请求。");
+  if (items.length === 0) return h("p", { class: "hint" }, "里面没有内容。");
+  const value = (v) => (v.kind === "text" ? exact(v.text)
+    : v.kind === "long" ? [v.start && [exact(v.start), "… "], h("span", { class: "hint" }, `（只是开头，共 ${v.lines > 1 ? `${v.lines} 行、` : ""}${v.chars} 字，全文在下面）`)]
+    : h("span", { class: "hint" }, v.kind === "group" ? (v.count > 0 ? `（${v.count} 项）` : "（没有内容）") : v.kind === "empty" ? "（空的）" : "（没有值）"));
+  return h("ul", { class: "send-items" }, items.map((i) => h("li", { class: `depth-${i.depth}` },
+    h("span", { class: "label" }, i.name.nth ? `第 ${i.name.nth} 个` : exact(i.name.name), "："), value(i.value))));
+}
+
+/** 全部显示，不收起来。 */
+function inFull(text) {
+  const { lines, special } = exactLines(text);
+  return [hidden(special), verbatim(lines)];
+}
 
 function words(text) {
   const { lines, special } = exactLines(text);

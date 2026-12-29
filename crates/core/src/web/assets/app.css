@@ -309,6 +309,16 @@ details > section, details > div { padding-left: 0; }
 .card.over .outcome { order: -1; padding-top: 14px; }
 .argument { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .argument > .label { color: var(--muted); font-weight: 400; }
+.send-items { list-style: none; padding: 0; display: grid; gap: 4px; }
+.send-items li { min-width: 0; overflow-wrap: anywhere; }
+.send-items .label { color: var(--muted); }
+.send-items .depth-1 { padding-left: 16px; }
+.send-items .depth-2 { padding-left: 32px; }
+.send-items .depth-3 { padding-left: 48px; }
+.send-items .depth-4 { padding-left: 64px; }
+.send-items .depth-5 { padding-left: 80px; }
+.send-items .depth-6 { padding-left: 96px; }
+.send-items .depth-7 { padding-left: 112px; }
 .clipped { display: grid; gap: 6px; }
 .ask-details[open] { display: grid; gap: 10px; }
 .decide { gap: 12px 16px; }

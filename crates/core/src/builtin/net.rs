@@ -6,7 +6,7 @@
 //! 带密钥时：`url` 里始终没有密钥，只在发出前放进去，而且只发给它登记的网站；
 //! 回复和错误信息在返回前抹掉密钥。
 
-mod send;
+pub(crate) mod send;
 
 use std::{
     io::Read,

@@ -118,6 +118,16 @@ fn asks_each_time_and_sends_what_was_shown() {
         "POST http://a.example.com/hook?x=1\nNotion-Version: 2022-06-28\nContent-Type: application/json\n\n\
          {\n  \"n\": 1,\n  \"text\": \"买菜\u{202e}\"\n}\n"
     );
+    let names: Vec<_> = p.items.iter().flat_map(|x| &x.items).collect();
+    assert!(
+        p.items.as_ref().unwrap().why.is_some(),
+        "有看不见的字符的不逐项列"
+    );
+    assert!(
+        names.is_empty() && p.summary.ends_with("，不带密钥"),
+        "{}",
+        p.summary
+    );
     let raw = s.raw.lock().unwrap()[0].clone();
     let lower = raw.to_lowercase();
     assert!(raw.starts_with("POST /hook?x=1 HTTP/1.1\r\n"), "{raw}");
@@ -1336,4 +1346,30 @@ fn a_whole_run_of_sends_is_listed_with_what_is_left() {
         run.join().unwrap();
     });
     assert_eq!(hits(&s), 22);
+}
+
+/// 批准时逐项列出的，是从真正发出去的正文里解析的。
+#[test]
+fn items_shown_are_what_is_sent() {
+    let s = site();
+    page(&s, "/hook", &answer("200 OK", ""));
+    let e = online(&s, |_| {});
+    let body = format!(
+        "{TELL} const url = 'http://a.example.com/hook'; const method = 'POST';
+        await tell(() => net.send({{ url, method, json: {{ 标题: '买菜', 页: {{ 日期: '2026-12-29' }}, 备注: '1\\n金额：2' }} }}));
+        await tell(() => net.send({{ url, method, form: {{ a: '1&b=2' }} }}));
+        await tell(() => net.send({{ url, method, text: '{{\"a\":1}}' }}));"
+    );
+    e.enable(sender("post", &body));
+    let (_, asked) = run_and_answer(&e, "post", true);
+    let raw = s.raw.lock().unwrap().clone();
+    assert_eq!((asked.len(), raw.len()), (3, 3));
+    for (p, raw) in asked.iter().zip(&raw) {
+        let (head, body) = raw.split_once("\r\n\r\n").unwrap();
+        let kind = head.to_lowercase();
+        let kind = kind.lines().find_map(|l| l.strip_prefix("content-type: "));
+        assert_eq!(p.items, crate::send_items::list(kind.unwrap(), body));
+    }
+    let n = |i: usize| asked[i].items.as_ref().map(|x| x.items.len());
+    assert_eq!((n(0), n(1), n(2)), (Some(4), Some(1), None));
 }

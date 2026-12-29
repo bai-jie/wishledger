@@ -24,7 +24,7 @@ use crate::{
         RequestedContract, ToAsk, Verdict,
     },
     broker::Asker,
-    builtin::cmd::DEFAULT_SECONDS,
+    builtin::{cmd::DEFAULT_SECONDS, net::send::items_of},
     capability::{self, CmdRunArgs, parse},
     command::{CommandError, CommandErrorCode, CommandResult},
     contract_value::AskedField,
@@ -34,6 +34,7 @@ use crate::{
     llm::{self, LlmConfig, LlmUse},
     manifest::{ItemNow, PermissionItem},
     models::Chosen,
+    send_items::SendItems,
     sends::{self, InRun, PerDay},
     switches::AutoSends,
     text::{clip, exact},
@@ -59,6 +60,9 @@ pub struct PendingApproval {
     pub fields: Vec<AskedField>,
     /// 细节，如文件改动
     pub detail: String,
+    /// 往网站提交 JSON、表单时：`detail` 里的正文逐项列出来
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<SendItems>,
     /// 实际涉及的位置：解析符号链接后的路径、域名等
     pub resources: Vec<Resource>,
     /// 要执行的命令；只有 cmd.run 有
@@ -356,6 +360,7 @@ pub(crate) fn digest(p: &PendingApproval, args: &Value) -> String {
         p.fields,
         p.summary,
         p.detail,
+        p.items,
         p.basis,
         p.resources,
         p.command,
@@ -580,6 +585,9 @@ impl Core {
             fields: shown.map(|s| s.fields).unwrap_or_default(),
             summary: q.preview.summary.clone(),
             detail: q.preview.detail.clone(),
+            items: (q.capability == capability::SEND)
+                .then(|| parse(&q.args).ok().and_then(|a| items_of(&a)))
+                .flatten(),
             resources: q.preview.resources.clone(),
             command: command_view(q),
             truncated,

@@ -1105,16 +1105,11 @@ async function sending() {
   await count(1, "确认计划才发");
   assert.deepEqual([(await got())[0].host, (await got())[0].path], ["notes.example.com", "/add"]);
 
-  // 300 行：先看到开头，点开看全；拒绝的不发
+  // 300 行：不用点开就看得到全文；拒绝的不发
   let card = await ask();
   await count(1, "还没有批准");
   const lines = () => card.$$eval(".verbatim li", (e) => e.length);
-  assert.ok(await lines() < 300);
   await shot("提交-待批准", { only: ["", "-手机"] });
-  const more = await until("展开全文的按钮", async () => {
-    for (const b of await card.$$("button")) if (await b.evaluate((e) => e.innerText.includes("全部"))) return b;
-  });
-  await more.click();
   // 方法和网址、两个请求头、空行，然后是正文
   await until("看到全文", async () => await lines() === 304);
   assert.ok(await card.evaluate((e) => e.innerText.includes("第 300 行") && e.innerText.includes("POST http://notes.example.com/add")));
@@ -1131,6 +1126,10 @@ async function sending() {
     await until("说清楚", () => card.$eval(".how-long .risk", (e) => e.innerText.includes("不会先给你看，发出去的收不回")));
   };
   card = await ask();
+  // 表单逐项列出来，几行的只给开头；原始的在下面
+  assert.deepEqual(await card.$$eval(".send-items li", (e) => e.map((x) => x.innerText)),
+    ["note：1… （只是开头，共 2 行、7 字，全文在下面）", "title：第 3 条"]);
+  assert.ok(await card.evaluate((e) => e.innerText.includes('"note" = "1\\nb = 2"') && e.innerText.includes("不带密钥")));
   assert.equal(await card.$eval("input[value=once]", (e) => e.checked), true, "默认只这一次");
   await choose(card, "run");
   await count(2, "只是选了还不能发");

@@ -30,6 +30,7 @@ use crate::{
     capability::{NetSendArgs, NetSendReply, SendMethod, SendResult, parse, to_value},
     net_error,
     secrets::SendAs,
+    send_items::{self, SendItems},
     sends::{Before, Claim, Outcome, again, outcome_of},
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
@@ -54,6 +55,46 @@ fn bad(m: impl Into<String>) -> RequestError {
     RequestError::new(ErrorCode::InvalidArgs, m)
 }
 
+/// 正文，由参数决定。
+struct BodyOf {
+    kind: Option<&'static str>,
+    body: Option<String>,
+    shown: String,
+}
+
+fn body_of(a: &NetSendArgs) -> RequestResult<BodyOf> {
+    let (kind, body, shown) = match (&a.json, &a.form, &a.text) {
+        (None, None, None) => (None, None, String::new()),
+        (Some(v), None, None) => {
+            let shown = serde_json::to_string_pretty(v).map_err(RequestError::failed)?;
+            (Some("application/json"), Some(v.to_string()), shown)
+        }
+        (None, Some(f), None) => {
+            let mut s = url::form_urlencoded::Serializer::new(String::new());
+            s.extend_pairs(f);
+            // 带引号，换行写成 \n：一项占一行，不会冒充另一项
+            let lines: Vec<_> = (f.iter())
+                .map(|(k, v)| format!("{} = {}", json!(k), json!(v)))
+                .collect();
+            let kind = "application/x-www-form-urlencoded";
+            (Some(kind), Some(s.finish()), lines.join("\n"))
+        }
+        (None, None, Some(t)) => (
+            Some("text/plain; charset=utf-8"),
+            Some(t.clone()),
+            t.clone(),
+        ),
+        _ => return Err(bad("json、form、text 只能写一个")),
+    };
+    Ok(BodyOf { kind, body, shown })
+}
+
+/// 把真正要发的正文逐项列出来，给用户批准时看。没有正文、只是文字的没有。
+pub(crate) fn items_of(a: &NetSendArgs) -> Option<SendItems> {
+    let b = body_of(a).ok()?;
+    send_items::list(b.kind?, &b.body?)
+}
+
 /// 要发出去的全部内容，不含密钥。
 struct Outgoing {
     method: SendMethod,
@@ -71,29 +112,7 @@ impl Outgoing {
         if url.as_str().len() > MAX_URL {
             return Err(bad(format!("网址超过 {MAX_URL} 字节")));
         }
-        let (kind, body, shown) = match (&a.json, &a.form, &a.text) {
-            (None, None, None) => (None, None, String::new()),
-            (Some(v), None, None) => {
-                let shown = serde_json::to_string_pretty(v).map_err(RequestError::failed)?;
-                (Some("application/json"), Some(v.to_string()), shown)
-            }
-            (None, Some(f), None) => {
-                let mut s = url::form_urlencoded::Serializer::new(String::new());
-                s.extend_pairs(f);
-                // 带引号，换行写成 \n：一项占一行，不会冒充另一项
-                let lines: Vec<_> = (f.iter())
-                    .map(|(k, v)| format!("{} = {}", json!(k), json!(v)))
-                    .collect();
-                let kind = "application/x-www-form-urlencoded";
-                (Some(kind), Some(s.finish()), lines.join("\n"))
-            }
-            (None, None, Some(t)) => (
-                Some("text/plain; charset=utf-8"),
-                Some(t.clone()),
-                t.clone(),
-            ),
-            _ => return Err(bad("json、form、text 只能写一个")),
-        };
+        let BodyOf { kind, body, shown } = body_of(a)?;
         if body.as_ref().is_some_and(|b| b.len() > MAX_BODY) || shown.len() > 4 * MAX_BODY {
             let m = format!("要提交的内容超过 {} KB，分成几次", MAX_BODY / 1000);
             return Err(RequestError::new(ErrorCode::LimitExceeded, m));
@@ -235,9 +254,10 @@ impl NetActor {
             out.method.name(),
             out.url
         );
-        if let Some(id) = &a.secret {
-            summary += &format!("，带上密钥 {id}");
-        }
+        summary += &match &a.secret {
+            Some(id) => format!("，带上密钥 {id}"),
+            None => "，不带密钥".into(),
+        };
         let key = (a.secret.as_deref()).map(|id| {
             let c = Credential::find(cx, id, &out.host)?;
             out.check(&c).map(|_| c)
