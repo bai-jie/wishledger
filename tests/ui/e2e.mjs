@@ -340,7 +340,8 @@ async function typingWhileSaving() {
 
 /** 按下去还没松开时正好要重画：等松开再画，这一下仍然有反应。 */
 async function pressedWhileRedrawing() {
-  await until("没有没保存的", async () => !(await page.$("form[data-changed]")));
+  // 用户自己点了保存引起的重画，按着也照样画：等它画完
+  await until("存完也画完了", async () => !(await page.$("form[data-changed], section.settings button:disabled")));
   const opened = () => page.$eval("input[name=days]", (e) => e.checkVisibility());
   const before = await opened();
   await hold("permissions");
@@ -1296,7 +1297,7 @@ async function shareApp() {
   assert.equal(await page.$eval("#main", (e) => e.innerText.includes("检查并安装")), false);
   // 正在写东西时不换掉页面
   await go("#/wish");
-  await page.type("textarea[name=wish]", "做个待办");
+  await type("textarea[name=wish]", "做个待办");
   await drop(text.replaceAll('"expense"', '"expense-2"'), "记账.wishledger");
   await until("先问", () => page.$("#incoming"));
   assert.equal(await page.$eval("textarea[name=wish]", (e) => e.value), "做个待办");
