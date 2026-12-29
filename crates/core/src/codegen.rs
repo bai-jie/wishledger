@@ -11,12 +11,27 @@ use crate::{
         schema_of,
     },
     command::{Command, Response},
-    manifest::{Example, Manifest},
+    contract_file::ContractFile,
+    manifest::{Example, Manifest, Package},
     types::{ErrorCode, Message},
     ui::view::UiTypes,
 };
 
-/// JSON Schema → TypeScript 类型。只处理我们自己用到的写法。
+/// 放进注释里的外来文字：不能提前结束注释。
+fn comment(s: &str) -> String {
+    s.replace(['\n', '\r'], " ").replace("*/", "* /")
+}
+
+/// 对象的键；不是标识符的加引号。
+fn property(k: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
+    match k.chars().all(plain) && !k.starts_with(|c: char| c.is_ascii_digit()) && !k.is_empty() {
+        true => k.into(),
+        false => Value::from(k).to_string(),
+    }
+}
+
+/// JSON Schema → TypeScript 类型。只处理我们自己用到的写法；约定里的先经过 `tidy`。
 fn ts(s: &Value, indent: usize) -> String {
     let pad = "  ".repeat(indent + 1);
     let Some(o) = s.as_object() else {
@@ -66,12 +81,13 @@ fn ts(s: &Value, indent: usize) -> String {
             let mut out = String::from("{\n");
             for (k, v) in props {
                 if let Some(d) = v["description"].as_str() {
-                    let _ = writeln!(out, "{pad}/** {} */", d.replace('\n', " "));
+                    let _ = writeln!(out, "{pad}/** {} */", comment(d));
                 }
                 let need = required.is_some_and(|r| r.iter().any(|x| x == k));
                 let _ = writeln!(
                     out,
-                    "{pad}{k}{}: {};",
+                    "{pad}{}{}: {};",
+                    property(k),
                     if need { "" } else { "?" },
                     ts(v, indent + 1)
                 );
@@ -103,13 +119,100 @@ fn scope_text(s: ScopeKind) -> &'static str {
     }
 }
 
-/// 应用代码能用的全部东西。
-pub fn typescript() -> String {
-    declarations(&ts(&schema_of::<crate::runs::Context>(), 0), true)
+/// 约定是外来的，写法不限：看不懂的部分改成任意内容，说明前面加上短名字。
+fn tidy(s: &Value) -> Value {
+    let Some(o) = s.as_object() else {
+        return json!({});
+    };
+    let mut out = match s["description"].as_str() {
+        Some(d) => match s["title"].as_str() {
+            Some(t) => json!({"description": format!("{t}：{d}")}),
+            None => json!({"description": d}),
+        },
+        None => json!({}),
+    };
+    let has = |k: &str| o.contains_key(k);
+    if ["$ref", "allOf", "not", "if"].into_iter().any(has) {
+        return out;
+    }
+    if let Some(c) = o.get("const") {
+        if !c.is_object() && !c.is_array() {
+            out["const"] = c.clone();
+        }
+        return out;
+    }
+    if let Some(e) = o.get("enum").and_then(Value::as_array) {
+        if !e.is_empty() && !e.iter().any(|v| v.is_object() || v.is_array()) {
+            out["enum"] = json!(e);
+        }
+        return out;
+    }
+    for k in ["oneOf", "anyOf"] {
+        if let Some(all) = o.get(k).and_then(Value::as_array) {
+            if !has("properties") && !has("items") {
+                out[k] = all.iter().map(tidy).collect();
+            }
+            return out;
+        }
+    }
+    let Some(t) = o.get("type") else {
+        return out;
+    };
+    out["type"] = t.clone();
+    if let Some(items) = o.get("items") {
+        out["items"] = tidy(items);
+    }
+    if let Some(all) = o.get("properties").and_then(Value::as_object) {
+        out["properties"] = all.iter().map(|(k, v)| (k.clone(), tidy(v))).collect();
+        out["required"] = s["required"].clone();
+    }
+    // 只写了 object 的，里面什么都可以有
+    let empty = out["properties"].as_object().is_none_or(|p| p.is_empty());
+    if empty && s["additionalProperties"] != false {
+        out["additionalProperties"] = tidy(&s["additionalProperties"]);
+    }
+    out
 }
 
-/// 给一个应用的声明：设置的名字按它的清单写死。
-pub fn typescript_for(m: &Manifest) -> String {
+/// 别的应用实现的能力：名字 → 请求和回复的类型。
+fn app_capabilities<'a>(all: impl IntoIterator<Item = &'a ContractFile>) -> String {
+    let mut out = String::from(
+        "/** 别的应用实现的能力：名字 → 请求和回复的格式，由应用包里的约定生成。\n \
+         * 实现它的应用可以写成 AppCapabilities[\"名字.操作@1\"][\"reply\"] 标明返回什么 */\n\
+         interface AppCapabilities {\n",
+    );
+    for c in all {
+        let mut doc = comment(&c.title);
+        for n in &c.notes {
+            let _ = write!(doc, "\n   * - {}", comment(n));
+        }
+        let _ = writeln!(
+            out,
+            "  /** {doc} */\n  {}: {{\n    request: {};\n    reply: {};\n  }};",
+            Value::from(c.id.as_str()),
+            ts(&tidy(&c.request), 2),
+            ts(&tidy(&c.reply), 2),
+        );
+    }
+    out + "}\n"
+}
+
+/// 应用目录 `contracts/` 里的约定的声明，和 `wishledger.d.ts` 一起用。
+pub fn typescript_contracts<'a>(all: impl IntoIterator<Item = &'a ContractFile>) -> String {
+    format!(
+        "// 由 wishledger contracts add 生成，不要手改。\n\n{}",
+        app_capabilities(all)
+    )
+}
+
+/// 应用代码能用的全部东西，不含别的应用实现的能力。
+pub fn typescript() -> String {
+    declarations(&ts(&schema_of::<crate::runs::Context>(), 0), true, &[], &[])
+}
+
+/// 给一个应用的声明：设置的名字按它的清单写死，别的应用实现的能力按它带的约定写。
+pub fn typescript_for(p: &Package) -> String {
+    let m = &p.manifest;
     let settings: String = m
         .settings
         .iter()
@@ -127,7 +230,10 @@ pub fn typescript_for(m: &Manifest) -> String {
         false => uses.join(" | "),
     };
     let context = format!("{{\n  settings: {{\n{settings}  }};\n}}");
-    declarations(&context, m.ui.is_some()).replace("    use: string;", &format!("    use: {uses};"))
+    let contracts: Vec<_> = p.contracts.values().collect();
+    let provides: Vec<_> = m.provides.keys().collect();
+    declarations(&context, m.ui.is_some(), &contracts, &provides)
+        .replace("    use: string;", &format!("    use: {uses};"))
 }
 
 /// 界面的部件。注释也写进去：AI 照着它写界面。
@@ -153,7 +259,32 @@ fn ui_types() -> String {
     out
 }
 
-fn declarations(context: &str, ui: bool) -> String {
+/// 交给 actor 的消息。知道它实现哪些能力时，每种的参数都有类型。
+fn message(provides: &[&String]) -> String {
+    let all = schema_of::<Message>();
+    let mut out = vec![];
+    for one in all["oneOf"].as_array().into_iter().flatten() {
+        if provides.is_empty() || one["properties"]["kind"]["const"] != "request" {
+            out.push(ts(one, 0));
+            continue;
+        }
+        for name in provides {
+            let name = Value::from(name.as_str());
+            out.push(format!(
+                "{{\n  kind: \"request\";\n  capability: {name};\n  \
+                 args: AppCapabilities[{name}][\"request\"];\n  /** 发出请求的应用 */\n  from: string;\n}}"
+            ));
+        }
+    }
+    out.join(" | ")
+}
+
+fn declarations(
+    context: &str,
+    ui: bool,
+    contracts: &[&ContractFile],
+    provides: &[&String],
+) -> String {
     let mut out = String::from(
         "// 由 wishledger 生成，不要手改。应用的 actor 只能用这里声明的东西和标准 JavaScript 语法；\n\
          // 没有文件、网络、时钟（Date.now、new Date()）、随机数（Math.random）、定时器和模块加载。\n\
@@ -214,16 +345,20 @@ fn declarations(context: &str, ui: bool) -> String {
             _ => {}
         }
     }
+    out.push_str(&app_capabilities(contracts.iter().copied()));
+    out.push('\n');
     out.push_str(
-        "/** 请求任意能力，用来请求其他应用实现的能力，如 request(\"expense.add\", {...})。 */\n\
-         declare function request(capability: string, args: JsonValue, options?: RequestOptions): Promise<any>;\n\n\
+        "/** 请求别的应用实现的能力，如 request(\"expense.add@1\", {...})。名字写进清单的 permissions，包里要有它的约定。 */\n\
+         declare function request<K extends keyof AppCapabilities>(capability: K, args: AppCapabilities[K][\"request\"], options?: RequestOptions): Promise<AppCapabilities[K][\"reply\"]>;\n\n\
          /** 写进这次运行的日志，方便排查。 */\n\
          declare const console: Record<\"log\" | \"info\" | \"warn\" | \"error\" | \"debug\", (...args: unknown[]) => void>;\n\n",
     );
     for e in EVENTS {
         if let Some(p) = e.payload {
-            let mut name = e.name.to_string();
-            name[..1].make_ascii_uppercase();
+            // fs.added → FsAdded
+            let name: String = (e.name.split('.'))
+                .map(|p| p[..1].to_ascii_uppercase() + &p[1..])
+                .collect();
             let _ = writeln!(
                 out,
                 "/** 事件 {} 的内容 */\ntype {name}Payload = {};\n",
@@ -235,7 +370,7 @@ fn declarations(context: &str, ui: bool) -> String {
     let _ = writeln!(
         out,
         "/** 交给 actor 的消息：事件，或其他应用的请求（返回值就是回复）。 */\ntype Message = {};\n",
-        ts(&schema_of::<Message>(), 0)
+        message(provides)
     );
     let _ = writeln!(
         out,

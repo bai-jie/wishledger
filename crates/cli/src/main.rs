@@ -2,7 +2,10 @@
 
 mod agent;
 mod android;
+mod autostart;
 mod contents;
+mod contracts;
+mod data;
 mod desktop;
 mod explain;
 mod fix;
@@ -11,8 +14,10 @@ mod models;
 #[allow(dead_code)]
 #[path = "../../desktop/src/notices.rs"]
 mod notices;
+mod permissions;
 mod places;
 mod prompt;
+mod providers;
 mod proxy;
 mod show;
 mod terminal;
@@ -38,12 +43,13 @@ use wishledger_core::{
     command::{AppInfo, CommandErrorCode, NextStep, Plan},
     core_dump,
     helper::Helper,
+    keyring,
     llm::{Place, find_program},
     manifest::Package,
     os_sandbox,
     review::PermissionReview,
     sandbox,
-    secrets::SecretValue,
+    secrets::{SecretPlace, SecretValue},
     server,
     web::Opening,
 };
@@ -80,7 +86,10 @@ enum Sub {
     /// 检查一个应用目录（清单、语法、例子），不安装
     Check { dir: PathBuf },
     /// 安装或升级一个应用目录；在终端里会接着引导完成确认
-    Install { dir: PathBuf },
+    Install {
+        /// 应用目录，或用 export-app 导出的应用文件
+        dir: PathBuf,
+    },
     /// 接着做待启用版本的下一步：确认权限、预演、确认计划；只有界面的应用一步启用
     Next { app: String },
     /// 列出应用
@@ -89,11 +98,25 @@ enum Sub {
         #[arg(long)]
         uninstalled: bool,
     },
-    /// 查看权限；--confirm 确认
+    /// 查看权限；--confirm 确认；--set 收紧其中一条
     Permissions {
         app: String,
         #[arg(long)]
         confirm: bool,
+        /// 改一条，马上生效：ask 每次问我，deny 不允许，allow 放回允许。哪一条见列出来的
+        #[arg(long, num_args = 2, value_names = ["哪一条", "ask|deny|allow"], conflicts_with = "confirm")]
+        set: Vec<String>,
+        /// 放回允许时不再询问
+        #[arg(long, requires = "set")]
+        yes: bool,
+        /// 有待启用的版本时，看正在用的
+        #[arg(long, conflicts_with_all = ["confirm", "set"])]
+        active: bool,
+    },
+    /// 约定：看一种能力会交出去什么、拿回来什么、哪些不记账；给自己写的应用放一份
+    Contracts {
+        #[command(subcommand)]
+        action: permissions::ContractAction,
     },
     /// 预演，得到计划
     Preview { app: String },
@@ -102,17 +125,29 @@ enum Sub {
     /// 同意权限并启用一个只有界面的应用。标识在 permissions 里，保证启用的就是看过的
     Agree { app: String, seen: String },
     /// 放弃待启用的版本和设置；从没启用过的应用就此卸载，不能恢复
-    Discard { app: String },
+    Discard(uninstall::DiscardArgs),
     /// 查看或修改设置：settings <应用> 名字=值 …
     Settings { app: String, values: Vec<String> },
     /// 启用（也用来恢复被暂停的应用）
     Enable { app: String },
+    /// 别的应用实现的能力由谁来做：看，或选用另一个
+    Providers {
+        #[command(subcommand)]
+        action: Option<providers::ProviderAction>,
+    },
     /// 停用
     Disable { app: String },
     /// 卸载应用：先说明会怎样，再确认。做过的事仍在时间线里
     Uninstall(uninstall::UninstallArgs),
     /// 清除应用保存的数据，应用还在
     ClearData(uninstall::ClearArgs),
+    /// 应用保存了哪些数据：列出、看内容、删掉几条
+    Data {
+        #[command(subcommand)]
+        action: data::DataAction,
+    },
+    /// 把应用的代码、设置和它保存的数据导出成一个文件，以后用 install 装回来
+    ExportApp(data::ExportArgs),
     /// 手动触发一次
     Trigger { app: String },
     /// 看应用的界面里有什么（JSON）。要操作就用网页界面
@@ -188,7 +223,25 @@ enum Sub {
     /// 正在等你批准的请求；在终端里会逐个询问
     Approvals,
     /// 批准一个请求。标识在 approvals 里，保证批准的就是看过的
-    Approve { id: i64, digest: String },
+    Approve {
+        id: i64,
+        digest: String,
+        /// 这次运行里，这一条都允许，不再逐个问；只有应用的请求能选
+        #[arg(long)]
+        whole_run: bool,
+    },
+    /// 没等到你答复的请求：可以批准，并让应用重新运行一次
+    Unanswered,
+    /// 重新运行一次没等到答复的那次运行。请求的编号和标识在 unanswered 里
+    Rerun {
+        request: i64,
+        digest: String,
+        /// 批准这个请求：遇到完全相同的不再问，只算一次。不加就到时再问
+        #[arg(long)]
+        approve: bool,
+    },
+    /// 不允许一个没等到答复的请求，不重新运行
+    Dismiss { request: i64 },
     /// 拒绝一个请求
     Reject {
         id: i64,
@@ -214,7 +267,18 @@ enum Sub {
     /// 在标准输入输出上提供 MCP server，给别的 agent 用；权限只有这个工作目录
     Mcp(agent::McpArgs),
     /// 常驻：按时运行应用，并为其他命令服务
-    Serve,
+    Serve {
+        /// 不打印应用的通知：标准错误会进系统日志时用
+        #[arg(long, hide = true)]
+        no_notifications: bool,
+    },
+    /// 登录后自动启动常驻进程（systemd 用户服务）；不写 on 或 off 就看现在开着没有。桌面版在托盘菜单里设
+    Autostart {
+        switch: Option<autostart::Switch>,
+        /// 只核对这个程序能不能设成登录后自动启动，桌面版用
+        #[arg(long, hide = true, conflicts_with = "switch")]
+        check: Option<PathBuf>,
+    },
     /// 桌面版运行它，不是给人用的
     #[command(name = "__desktop", hide = true)]
     Desktop,
@@ -240,6 +304,25 @@ enum SecretAction {
     Remove {
         id: String,
     },
+    /// 看密钥的值存在哪里：系统的钥匙串，还是明文的文件
+    Where,
+    /// 再向系统的钥匙串要一次（取消过解锁之后用）
+    Unlock,
+    /// 换一种存法，已有的也换过去。没有桌面的机器上用 file
+    Move {
+        to: MoveTo,
+        /// 还没解锁的先加密着留下，不去问钥匙串；以后可以再换一次，或重新填
+        #[arg(long)]
+        leave_locked: bool,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum MoveTo {
+    /// 加密，主密钥放进系统的钥匙串
+    Keyring,
+    /// 明文，存在数据目录里，只有你的账号能读
+    File,
 }
 
 #[derive(Subcommand)]
@@ -281,7 +364,11 @@ fn print_notification(n: &Notification) -> bool {
 
 fn options(args: &Args) -> Result<SystemOptions, String> {
     let (data, home) = places::places(args.data_dir.as_deref(), args.home.as_deref())?;
+    // 只有平常用的那个数据目录才自动用钥匙串：试用和测试的不往里面放东西
+    let usual = places::places(None, None).is_ok_and(|(d, _)| d == data);
     let mut o = SystemOptions::new(data, home);
+    o.keyring = keyring::system();
+    o.keyring_first = usual;
     o.notifier = Arc::new(print_notification);
     o.can_answer = std::io::stdin().is_terminal();
     o.helper = Some(Helper::current().map_err(|e| format!("打不开自己的可执行文件：{e}"))?);
@@ -326,6 +413,10 @@ impl Client {
                 "{}\n让模型修：wishledger wish --app 应用，把上面的错误写进去",
                 e.message
             ),
+            CommandErrorCode::KeyringUnavailable => format!(
+                "{}\n解锁后再试一次；不用钥匙串的话，先改成存明文：wishledger secrets move file --leave-locked",
+                e.message
+            ),
             _ => e.message,
         })
     }
@@ -336,7 +427,10 @@ impl Client {
     }
 
     fn permissions(&self, app: &str) -> Result<PermissionReview, String> {
-        match self.run(Command::Permissions { app: app.into() })? {
+        match self.run(Command::Permissions {
+            app: app.into(),
+            active: false,
+        })? {
             Response::Permissions(r) => Ok(r),
             _ => Err(UNEXPECTED.into()),
         }
@@ -377,18 +471,21 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
     }
     loop {
         let info = c.app(app)?;
+        // 每个要点头的地方都先说明是文件里来的
+        let from = (info.from_file.as_ref()).map_or(String::new(), data::from_file);
         match info.next_step {
             None => {
                 println!("{}", show::next_step(&info));
                 return Ok(());
             }
-            Some(NextStep::FillSettings | NextStep::AddModel) => {
+            Some(NextStep::FillSettings | NextStep::AddModel | NextStep::ChooseProvider) => {
                 println!("{}", show::next_step(&info));
                 return Ok(());
             }
             Some(NextStep::ConfirmPermissions) => {
                 let r = c.permissions(app)?;
-                if !terminal::ask_yes(&show::permissions(&r), "允许这些权限吗？") {
+                if !terminal::ask_yes(&(from.clone() + &show::review(&r)), "允许这些权限吗？")
+                {
                     println!("没有确认。以后可以运行 wishledger next {app} 继续");
                     return Ok(());
                 }
@@ -405,11 +502,11 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
                     preview: true,
                 });
                 let text = match view {
-                    Ok(Response::AppView(v)) => show::look(&v, &r),
+                    Ok(Response::AppView(v)) => from + &show::look(&v, &r),
                     Ok(_) => return Err(UNEXPECTED.into()),
                     Err(e) => {
                         let e = show::clean(&e);
-                        println!("{}\n\n{e}", show::permissions(&r));
+                        println!("{}\n\n{e}", show::review(&r));
                         println!("没有启用。以后可以运行 wishledger next {app} 重新看");
                         return Ok(());
                     }
@@ -431,7 +528,7 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
             }
             Some(NextStep::Preview | NextStep::ConfirmPlan) => {
                 let p = c.preview(app)?;
-                let text = show::plan(&p);
+                let text = from + &show::plan(&p);
                 if p.error.is_some() {
                     println!("{text}");
                 }
@@ -591,7 +688,18 @@ impl Drop for Finish<'_> {
 fn run(args: Args) -> Result<(), String> {
     let o = options(&args)?;
     let args = match args.command {
-        Sub::Serve => return serve(o, None),
+        Sub::Serve { no_notifications } => {
+            let mut o = o;
+            if no_notifications {
+                o.notifier = Arc::new(|_| false);
+            }
+            return serve(o, None);
+        }
+        Sub::Autostart {
+            check: Some(program),
+            ..
+        } => return autostart::check(o, &program),
+        Sub::Autostart { switch, .. } => return autostart::run(o, switch),
         Sub::Desktop => return desktop::run(o),
         Sub::Android => return android::run(o),
         Sub::Ui { no_open } => return serve(o, Some(no_open)),
@@ -610,10 +718,11 @@ fn run(args: Args) -> Result<(), String> {
     // 只显示名字里有它的模型
     let mut find = None;
     let command = match args.command {
-        Sub::Serve
+        Sub::Serve { .. }
         | Sub::Ui { .. }
         | Sub::Desktop
         | Sub::Android
+        | Sub::Autostart { .. }
         | Sub::Agent(_)
         | Sub::Mcp(_)
         | Sub::Licenses => unreachable!(),
@@ -628,21 +737,46 @@ fn run(args: Args) -> Result<(), String> {
             return prompt::answer_all(&c);
         }
         Sub::Approvals => Command::Approvals {},
-        Sub::Approve { id, digest } => Command::Answer {
+        Sub::Approve {
+            id,
+            digest,
+            whole_run,
+        } => Command::Answer {
             id,
             digest,
             allow: true,
             note: String::new(),
+            whole_run,
         },
         Sub::Reject { id, digest, note } => Command::Answer {
             id,
             digest,
             allow: false,
             note,
+            whole_run: false,
         },
+        Sub::Unanswered => Command::Unanswered {},
+        Sub::Rerun {
+            request,
+            digest,
+            approve,
+        } => Command::Rerun {
+            request,
+            digest,
+            allow: approve,
+        },
+        Sub::Dismiss { request } => Command::Dismiss { request },
         Sub::Check { dir } => Command::Check {
             package: read_package(&dir)?,
         },
+        Sub::Install { dir } if dir.is_file() => {
+            let r = c.run(data::read_file(&dir)?)?;
+            if guided && let Response::Imported(i) = &r {
+                println!("{}", show::response(&r));
+                return guide(&c, &i.installed.review.app);
+            }
+            return print(&r, true);
+        }
         Sub::Install { dir } => {
             let package = read_package(&dir)?;
             let app = package.manifest.id.clone();
@@ -656,9 +790,33 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Next { app } => return guide(&c, &app),
         Sub::Apps { uninstalled: true } => Command::UninstalledApps {},
         Sub::Apps { .. } => Command::Apps {},
+        Sub::Contracts {
+            action: permissions::ContractAction::Show { capability, app },
+        } => Command::Contract { capability, app },
+        Sub::Contracts {
+            action: permissions::ContractAction::Add { dir, name, pick },
+        } => {
+            let add = contracts::Add {
+                dir: &dir,
+                name: &name,
+                pick: pick.as_deref(),
+            };
+            println!("{}", add.run(&c)?);
+            return Ok(());
+        }
+        Sub::Permissions { app, set, yes, .. } if !set.is_empty() => {
+            match permissions::set(&c, app, &set[0], &set[1], yes, args.json)? {
+                Some(c) => c,
+                None => return Ok(()),
+            }
+        }
+        Sub::Permissions {
+            app, active: true, ..
+        } => Command::Permissions { app, active: true },
         Sub::Permissions {
             app,
             confirm: false,
+            ..
         } => {
             let r = c.permissions(&app)?;
             let seen = (r.one_step.clone()).filter(|_| guided).filter(|_| {
@@ -666,6 +824,9 @@ fn run(args: Args) -> Result<(), String> {
                     .is_ok_and(|a| a.next_step == Some(NextStep::AgreeAndEnable))
             });
             print(&Response::Permissions(r), args.json)?;
+            if guided && let Some(f) = c.app(&app)?.from_file {
+                println!("{}", show::clean(data::from_file(&f).trim_end()));
+            }
             if let Some(seen) = seen {
                 println!(
                     "看过打开时的样子（wishledger view {app} --preview）后，同意并启用：wishledger agree {app} {seen}"
@@ -673,11 +834,11 @@ fn run(args: Args) -> Result<(), String> {
             }
             return Ok(());
         }
-        Sub::Permissions { app, confirm: true } => {
+        Sub::Permissions { app, .. } => {
             not_together(&c, &app)?;
             let r = c.permissions(&app)?;
             if guided {
-                println!("{}", show::permissions(&r));
+                println!("{}", show::review(&r));
             }
             Command::ConfirmPermissions {
                 app,
@@ -700,7 +861,10 @@ fn run(args: Args) -> Result<(), String> {
             return print(&r, true);
         }
         Sub::Confirm { plan } => Command::ConfirmPlan { plan },
-        Sub::Discard { app } => Command::DiscardPending { app, version: None },
+        Sub::Discard(a) => match uninstall::discard(&c, a, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
         Sub::Settings { app, values } if values.is_empty() => Command::Settings { app },
         Sub::Settings { app, values } => Command::SetSettings {
             app,
@@ -714,7 +878,15 @@ fn run(args: Args) -> Result<(), String> {
                 .collect::<Result<_, _>>()?,
         },
         Sub::Enable { app } => Command::Enable { app },
-        Sub::Disable { app } => Command::Disable { app },
+        Sub::Disable { app } => match providers::disable(&c, app, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
+        Sub::Providers { action: None } => Command::Providers {},
+        Sub::Providers { action: Some(a) } => match providers::choose(&c, a, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
         Sub::Uninstall(a) => match uninstall::uninstall(&c, a, args.json)? {
             Some(c) => c,
             None => return Ok(()),
@@ -723,6 +895,11 @@ fn run(args: Args) -> Result<(), String> {
             Some(c) => c,
             None => return Ok(()),
         },
+        Sub::Data { action } => match data::command(&c, action, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
+        Sub::ExportApp(a) => return data::export(&c, a, args.json),
         Sub::Trigger { app } => Command::Trigger { app },
         Sub::View { app, preview } => Command::AppView { app, preview },
         Sub::Undo { run, request } => match (run, request) {
@@ -815,6 +992,21 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Secrets {
             action: Some(SecretAction::Remove { id }),
         } => Command::RemoveSecret { id },
+        Sub::Secrets {
+            action: Some(SecretAction::Where),
+        } => Command::SecretStore {},
+        Sub::Secrets {
+            action: Some(SecretAction::Unlock),
+        } => Command::UnlockSecrets {},
+        Sub::Secrets {
+            action: Some(SecretAction::Move { to, leave_locked }),
+        } => Command::MoveSecrets {
+            to: match to {
+                MoveTo::Keyring => SecretPlace::Keyring,
+                MoveTo::File => SecretPlace::File,
+            },
+            leave_locked,
+        },
         Sub::Models { action: None } => Command::Models {},
         Sub::Models {
             action:

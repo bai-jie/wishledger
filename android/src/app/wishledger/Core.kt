@@ -65,6 +65,7 @@ object Core {
     private val stops = ArrayDeque<Long>()
     @Volatile private var running: Running? = null
     private var looking = false
+    private var visible = false
 
     /** 还没有说过就是 null。 */
     var state: CoreState? = null
@@ -244,7 +245,8 @@ object Core {
         ask("call", JSONObject().put("path", path).put("body", body), done)
 
     private fun now() = JSONObject().put(
-        "now", JSONObject().put("files", Environment.isExternalStorageManager()).put("looking", looking),
+        "now", JSONObject().put("files", Environment.isExternalStorageManager()).put("looking", looking)
+            .put("reachable", visible || Notes.allowed(context)),
     )
 
     /** 改了时间或时区：以前说的下一次不算了，让它重新说。 */
@@ -253,8 +255,9 @@ object Core {
         tellNow()
     }
 
-    /** 用户可能刚给了或收回了文件权限，或换了页。`looking`：正看着待批准那一页。 */
-    fun tellNow(looking: Boolean = this.looking) {
+    /** 用户可能刚给了或收回了权限，或换了页。`visible`：界面开着；`looking`：正看着待批准那一页。 */
+    fun tellNow(visible: Boolean = this.visible, looking: Boolean = this.looking) {
+        this.visible = visible
         this.looking = looking
         running?.let { write(it, now()) }
     }

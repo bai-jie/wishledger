@@ -3,11 +3,15 @@
   "version": 1,
   "name": "整理下载文件夹",
   "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动",
+  "icon": "download",
+  "color": "blue",
   "settings": {
-    "folder": { "title": "要整理的文件夹", "type": "folder", "default": "~/Downloads", "required": true }
+    "folder": { "title": "要整理的文件夹", "type": "folder", "default": "~/Downloads", "required": true },
+    "auto": { "title": "有新文件就整理", "type": "switch", "description": "不等到晚上：下载完就整理。关着时只在每天 21:00 整理" }
   },
   "triggers": [
-    { "event": "timer", "daily": "21:00", "if_missed": "run_once", "actor": "main" }
+    { "event": "timer", "daily": "21:00", "if_missed": "run_once", "actor": "main" },
+    { "event": "fs.added", "folder": { "setting": "folder" }, "only_if": "auto", "actor": "main" }
   ],
   "permissions": {
     "fs.list": [{ "setting": "folder" }],

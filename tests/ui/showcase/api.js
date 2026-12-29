@@ -57,8 +57,9 @@ export const shell = tracked((what, args) => answer(`phone_${what}`, args));
 export const login = async () => {};
 export const run = tracked(answer);
 export const status = async () => ({
-  approvals: await answer("approvals"), last_record: await answer("last_record"), samples: await answer("samples"),
+  approvals: await answer("approvals"), last_record: await answer("last_record"), samples: await answer("samples"), home: await answer("home"),
 });
+export const importApp = () => run("import_app");
 export const installSample = (sample) => run("install_sample", { sample });
 
 /** 等到没有在问的，页面也画完了。 */

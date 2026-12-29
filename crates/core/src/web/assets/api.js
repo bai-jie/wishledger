@@ -37,11 +37,12 @@ let last = 0;
 async function ask(path, body, timeout) {
   last += 1;
   const id = last;
+  const text = body instanceof Blob ? await body.text() : JSON.stringify(body);
   let timer;
   const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error("没有回答")), timeout); });
   const answer = connected.then(() => new Promise((done) => {
     asked.set(id, done);
-    port.postMessage(JSON.stringify({ id, path, body: JSON.stringify(body) }));
+    port.postMessage(JSON.stringify({ id, path, body: text }));
   }));
   try {
     const r = await Promise.race([answer, late]);
@@ -67,7 +68,7 @@ async function post(path, body, timeout = 60_000) {
           "Content-Type": "application/json",
           "X-Wishledger-Token": localStorage.getItem(KEY) ?? "",
         },
-        body: JSON.stringify(body),
+        body: body instanceof Blob ? body : JSON.stringify(body),
         cache: "no-store",
         redirect: "error",
         signal: AbortSignal.timeout(timeout),
@@ -75,7 +76,7 @@ async function post(path, body, timeout = 60_000) {
       if (r.ok) return await r.json();
     }
   } catch {
-    throw new ApiError("offline", `${onPhone() ? "wishledger 刚才停了" : "连不上常驻进程"}，不知道操作有没有完成。恢复后先看时间线`);
+    throw new ApiError("offline", "连不上后台，不知道操作有没有完成。恢复后先看“动态”");
   }
   if (r.status === 401) throw new ApiError("logged-out", "登录已失效");
   throw new ApiError("internal", `界面出错（${r.status}）`);
@@ -119,7 +120,11 @@ async function gone() {
 }
 
 /** 待批准的请求、最后一条记录的编号、随程序附带的样例。 */
-export const status = () => post("/api/status", {}, 8000);
+export async function status() {
+  const answer = await post("/api/status", {}, 8000);
+  if (answer.error) throw new ApiError(answer.error.code, answer.error.message);
+  return answer;
+}
 
 /** 执行一条用户命令，等到做完，返回结果的内容。 */
 export async function run(command, args = {}) {
@@ -132,6 +137,11 @@ export async function run(command, args = {}) {
  * `restart` 重新启动核心；`save` 选一个文件，再用 `write` 一段段写，最后 `end`。
  */
 export const shell = (what, args = {}) => post(`/shell/${what}`, args, 600_000);
+
+/** 装应用文件：内容原样交给核心，由它检查。 */
+export async function importApp(file) {
+  return (await finish(await post("/api/import", file, 120_000))).data;
+}
 
 export async function installSample(sample) {
   return (await finish(await post("/api/sample", { sample }))).data;

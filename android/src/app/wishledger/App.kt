@@ -27,7 +27,7 @@ class App : Application() {
         if (last.reason != ApplicationExitInfo.REASON_USER_REQUESTED || !Choices.keep(this)) return
         if (updated(last.timestamp)) return
         Choices.setKeep(this, on = false, stopped = true)
-        Notes.own(this, "stopped", "不再保持运行了", "你在系统里停掉了 wishledger，以后到点才由系统叫醒。想让它一直开着，到设置里重新打开。", "settings")
+        Notes.own(this, "stopped", "不再保持运行了", "你在系统里停掉了 wishledger，以后到点才由系统叫醒。想让它一直开着，到“我的 → 在手机上”重新打开。", "phone")
     }
 
     /** Android 13 把更新 app 时的结束也说成用户要的。 */

@@ -2,44 +2,81 @@
   "title": "共用",
   "templates": {
     "app": {
-      "app": "drink-water", "name": "喝水提醒", "description": "定时提醒喝水", "status": "enabled", "paused_reason": null,
+      "app": "drink-water", "name": "喝水提醒", "description": "定时提醒喝水", "icon": "drop", "color": "blue", "status": "enabled", "paused_reason": null,
       "active": { "version": 1, "settings": {} }, "pending": null, "triggers": ["每隔 1 小时（错过了补一次）"], "next_run": "@25m",
-      "failures": 0, "last_error": null, "next_step": null, "asks_models": false, "ui": false, "records_input": false
+      "failures": 0, "last_error": null, "next_step": null, "asks_models": false, "ui": false, "records_input": false, "glance_stale": false
     },
     "app.tidy": {
-      "$like": "app", "app": "tidy-downloads", "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动",
-      "active": { "version": 1, "settings": { "folder": "~/Downloads" } }, "triggers": ["每天 21:00（错过了补一次）"], "next_run": "@390m"
+      "$like": "app", "app": "tidy-downloads", "icon": "download", "color": "blue", "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动",
+      "active": { "version": 1, "settings": { "folder": "~/Downloads" } }, "triggers": ["每天 21:00（错过了补一次）", "出现新文件时不运行：设置“有新文件就整理”关着"], "next_run": "@390m"
     },
     "app.digest": {
-      "$like": "app", "app": "page-digest", "name": "网页总结", "description": "每天早上把一个网页的内容总结成几句话通知你",
+      "$like": "app", "app": "page-digest", "icon": "news", "color": "indigo", "name": "网页总结", "description": "每天早上把一个网页的内容总结成几句话通知你",
       "active": { "version": 1, "settings": { "url": "https://news.example.com/" } }, "triggers": ["每天 08:00（错过了补一次）"], "next_run": "@1050m",
       "asks_models": true
     },
     "app.watch": {
-      "$like": "app", "app": "page-watch", "name": "网页更新提醒", "description": "定期读一个网页，关心的那部分文字变了就通知",
+      "$like": "app", "app": "page-watch", "icon": "globe", "color": "teal", "name": "网页更新提醒", "description": "定期读一个网页，关心的那部分文字变了就通知",
       "active": { "version": 2, "settings": { "url": "https://shop.example.com/item/42" } }
     },
     "app.expense": {
-      "$like": "app", "app": "expense", "name": "记账", "description": "记下每一笔花费，看这个月花在哪里", "triggers": [], "next_run": null, "ui": true
+      "$like": "app", "app": "expense", "icon": "wallet", "color": "orange", "name": "记账", "description": "记下每一笔花费，看这个月花在哪里", "triggers": [], "next_run": null, "ui": true,
+      "glance": { "label": "这个月", "value": "¥4,431", "mini": { "kind": "trend", "values": [3000, 3000, 3480, 3667, 4126, 4431] } }
     },
     "review": {
-      "app": "drink-water", "name": "喝水提醒", "version": 1, "missing_settings": [], "permissions": ["notify（给用户发通知）"],
+      "app": "drink-water", "name": "喝水提醒", "version": 1, "missing_settings": [], "permissions": ["notify（给用户发通知）"], "items": [{"$like": "perm.notify"}],
       "triggers": ["每隔 1 小时（错过了补一次）"], "provides": [], "changes": [], "risks": [], "digest": "7c8be49fdf59339b", "needs_confirmation": false
+    },
+    "perm.fs.list": {
+      "of": { "permission": "fs.list" }, "key": "fs.list", "title": "查看文件夹里的文件", "about": "列出目录里的文件", "choice": "allow", "choices": ["allow", "ask", "deny"],
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"], "contracts": ["fs.list"]
+    },
+    "perm.fs.move": {
+      "of": { "permission": "fs.move" }, "key": "fs.move", "title": "移动文件", "about": "移动或重命名文件，不覆盖已有文件，自动新建目标目录", "choice": "allow", "choices": ["allow", "ask", "deny"],
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"], "contracts": ["fs.move"]
+    },
+    "perm.fs.read": {
+      "of": { "permission": "fs.read" }, "key": "fs.read", "title": "读文件内容", "about": "读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到", "choice": "allow", "choices": ["allow", "ask", "deny"],
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"], "contracts": ["fs.read"]
+    },
+    "perm.net.get": {
+      "of": { "permission": "net.get" }, "key": "net.get", "title": "读取网页", "about": "读取网页（GET）", "choice": "allow", "choices": ["allow", "ask", "deny"],
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"], "contracts": ["net.get"]
+    },
+    "perm.llm.ask": {
+      "of": { "permission": "llm.ask" }, "key": "llm.ask", "title": "问模型", "about": "问模型，内容会发给你选的模型服务；下面的用途是应用自己写的", "choice": "allow", "choices": ["allow", "ask", "deny"],
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"], "contracts": ["llm.ask"]
+    },
+    "perm.notify": {
+      "of": { "permission": "notify" }, "key": "notify", "title": "发通知", "about": "给用户发通知", "choice": "allow", "choices": ["allow", "deny"],
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"], "contracts": ["notify"]
+    },
+    "perm.state": {
+      "of": { "permission": "state" }, "key": "state", "title": "保存自己的数据", "about": "读写本应用自己的数据", "choice": "allow", "choices": [], "fixed": "只碰它自己的数据。关了它，应用会忘记做过什么，有界面的打不开；不想让它存，就停用它，或清除它保存的数据",
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"], "contracts": ["state.get", "state.list", "state.set"]
+    },
+    "perm.other": {
+      "of": { "permission": "other" }, "key": "other", "title": "请求别的应用", "about": "请求其他应用实现的能力", "choice": "allow", "choices": ["allow", "ask", "deny"],
+      "if_ask": [], "if_deny": ["它是按“都允许”写的，也只这样检查过，所以可能因此做不成。"]
     },
     "review.tidy": {
       "$like": "review", "app": "tidy-downloads", "name": "整理下载文件夹",
-      "permissions": ["fs.list（列出目录里的文件）：~/Downloads（即 /home/me/Downloads）", "fs.move（移动或重命名文件，不覆盖已有文件，自动新建目标目录）：~/Downloads（即 /home/me/Downloads）", "notify（给用户发通知）"],
+      "permissions": ["fs.list（列出目录里的文件）：~/Downloads（即 /home/me/Downloads）", "fs.move（移动或重命名文件，不覆盖已有文件，自动新建目标目录）：~/Downloads（即 /home/me/Downloads）", "notify（给用户发通知）"], "items": [{"$like": "perm.fs.list", "of": {"permission": "fs.list", "item": {"setting": "folder"}}, "key": "fs.list:@folder", "scope": "~/Downloads（即 /home/me/Downloads）"}, {"$like": "perm.fs.move", "of": {"permission": "fs.move", "item": {"setting": "folder"}}, "key": "fs.move:@folder", "scope": "~/Downloads（即 /home/me/Downloads）"}, {"$like": "perm.notify"}],
       "triggers": ["每天 21:00（错过了补一次）"]
     },
     "review.digest": {
       "$like": "review", "app": "page-digest", "name": "网页总结",
-      "permissions": ["net.get（读取网页（GET））：news.example.com", "llm.ask（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：总结网页内容", "state（读写本应用自己的数据）", "notify（给用户发通知）"],
+      "permissions": ["net.get（读取网页（GET））：news.example.com", "llm.ask（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：总结网页内容", "state（读写本应用自己的数据）", "notify（给用户发通知）"], "items": [{"$like": "perm.net.get", "of": {"permission": "net.get", "item": "news.example.com"}, "key": "net.get:news.example.com", "scope": "news.example.com"}, {"$like": "perm.llm.ask", "of": {"permission": "llm.ask", "item": "summary"}, "key": "llm.ask:summary", "scope": "总结网页内容"}, {"$like": "perm.state"}, {"$like": "perm.notify"}],
       "triggers": ["每天 08:00（错过了补一次）"]
     },
     "setting": { "key": "quiet", "spec": { "title": "填了就不提醒", "type": "text", "required": false }, "value": null, "active_value": null },
     "setting.folder": {
       "key": "folder", "spec": { "title": "要整理的文件夹", "type": "folder", "default": "~/Downloads", "required": true },
       "value": "~/Downloads", "active_value": "~/Downloads"
+    },
+    "setting.auto": {
+      "key": "auto", "spec": { "title": "有新文件就整理", "type": "switch", "description": "不等到晚上：下载完就整理。关着时只在每天 21:00 整理", "required": false },
+      "value": null, "active_value": null
     },
     "manifest": {
       "id": "drink-water", "version": 1, "name": "喝水提醒", "description": "定时提醒喝水",
@@ -97,12 +134,16 @@
   "answers": {
     "last_record": 900,
     "approvals": [],
+    "unanswered": [],
     "samples": [
-      { "id": "tidy-downloads", "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动" },
-      { "id": "page-watch", "name": "网页更新提醒", "description": "定期读一个网页，关心的那部分文字变了就通知" },
-      { "id": "page-digest", "name": "网页总结", "description": "每天早上把一个网页的内容总结成几句话通知你" }
+      { "id": "tidy-downloads", "icon": "download", "color": "blue", "ui": false, "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动" },
+      { "id": "page-watch", "icon": "globe", "color": "teal", "ui": false, "name": "网页更新提醒", "description": "定期读一个网页，关心的那部分文字变了就通知" },
+      { "id": "page-digest", "icon": "news", "color": "indigo", "ui": false, "name": "网页总结", "description": "每天早上把一个网页的内容总结成几句话通知你" }
     ],
     "apps": [{ "$like": "app" }, { "$like": "app.tidy" }, { "$like": "app.digest" }],
+    "home": { "pinned": [], "used": ["drink-water", "tidy-downloads"], "theme": "system", "effects": "light", "layout": "cards" },
+    "opened": { "pinned": [], "used": [], "theme": "system", "effects": "light", "layout": "cards" },
+    "set_home": { "pinned": [], "used": [], "theme": "system", "effects": "light", "layout": "cards" },
     "problems": [],
     "uninstalled_apps": [],
     "app_data": { "items": 0, "bytes": 0 },
@@ -111,7 +152,7 @@
     "permissions tidy-downloads": { "$like": "review.tidy" },
     "permissions page-digest": { "$like": "review.digest" },
     "settings": [{ "$like": "setting" }],
-    "settings tidy-downloads": [{ "$like": "setting.folder" }],
+    "settings tidy-downloads": [{ "$like": "setting.folder" }, { "$like": "setting.auto" }],
     "settings page-digest": [
       { "$like": "setting", "key": "url", "spec": { "title": "网址", "type": "url", "required": true }, "value": "https://news.example.com/", "active_value": "https://news.example.com/" },
       { "$like": "setting", "key": "focus", "spec": { "title": "最关心什么", "description": "如“价格和日期”；不填就总结重点", "type": "text", "required": false } }
@@ -120,8 +161,10 @@
     "package": { "$like": "package" },
     "models": { "$like": "models" },
     "secrets": [{ "$like": "secret" }],
+    "secret_store": { "place": "keyring", "why": null, "trouble": null, "lost": [], "sealed": [] },
     "rules": [],
     "wishes": [],
+    "timeline": [],
     "wish_notice": { "text": "许愿时，你写的需求会发给模型服务 router.example.com，可能产生费用；修改应用时还会发送它的清单、源码和例子。不会发送：设置里填的值、文件、历史记录、其他应用。需求里请不要写密码等隐私。", "to": "router.example.com", "accepted": true, "no_model": false, "records_input": false },
     "storage": { "days": 30, "max_mb": 200, "contents": 128, "bytes": 7654321, "file_bytes": 12582912, "purged": 0 },
     "llm_config": { "use": "wish", "config": { "command": ["claude", "-p", "--safe-mode", "--model", "sonnet", "--max-budget-usd", "0.5", "--output-format", "json"] }, "is_default": true },

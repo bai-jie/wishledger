@@ -1,0 +1,87 @@
+{
+  "id": "docx.text@1",
+  "title": "读出 Word 文件里的文字",
+  "notes": [
+    "读出 Word 文件（docx）里的文字：正文、表格、列表编号、页眉页脚、脚注。不含图片和批注",
+    "修订当作全部接受；隐藏的文字不读。这些和其他没读出来的，都在 skipped 里说明",
+    "公式写成一行，如 (a+b)/2、x^2"
+  ],
+  "request": {
+    "type": "object",
+    "required": [
+      "file"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "file": {
+        "type": "string",
+        "title": "文件",
+        "description": "整个文件，base64，就是 fs.read_raw 返回的 data",
+        "contentEncoding": "base64",
+        "unrecorded": true
+      }
+    }
+  },
+  "reply": {
+    "type": "object",
+    "required": [
+      "text",
+      "headers",
+      "notes",
+      "skipped",
+      "problem"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "text": {
+        "type": "string",
+        "title": "正文",
+        "description": "正文，一段一行；表格一行一行，单元格之间是制表符",
+        "unrecorded": true
+      },
+      "headers": {
+        "type": "string",
+        "title": "页眉页脚",
+        "description": "页眉和页脚，相同的只写一次",
+        "unrecorded": true
+      },
+      "notes": {
+        "type": "string",
+        "title": "脚注和尾注",
+        "description": "脚注和尾注，一条一行，开头的 [注1] 对应正文里的 [注1]",
+        "unrecorded": true
+      },
+      "skipped": {
+        "type": "array",
+        "title": "没读出来的",
+        "description": "没读出来的东西，如“3 张图片”；给用户看结果时要一起说",
+        "items": {
+          "type": "string"
+        }
+      },
+      "problem": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "title": "读不了的原因",
+        "description": "整个文件读不了的原因，如有密码；读得了时为 null"
+      }
+    }
+  },
+  "examples": [
+    {
+      "name": "读一份有表格的合同",
+      "request": {
+        "file": "UEsDBBQAAAAIAAAAIVxhey9DiQAAAPIAAAALAAAAX3JlbHMvLnJlbHONzzsOAiEQBuCrEA6ws1pYGKCy2dZ4AQLDIy6PDBj19lJYrMbCcuaffH9GnHHVPZbcQqyNPdKam+Sh93oEaCZg0m0qFfNIXKGk+xjJQ9Xmqj3Cfp4PQFuDK7E12WIlp8XuOLs8K/5jF+eiwVMxt4S5/6j4uhiyJo9d8nshC/a9ngbLQQn4eFG9AFBLAwQUAAAACAAAACFc/hA/hvcAAACUAQAAEQAAAHdvcmQvZG9jdW1lbnQueG1ss7GvyM1RKEstKs7Mz7NVMtQzUFJIzUvOT8nMS7dVCg1x07VQUiguScxLSczJz0u1VapMLVayt7Mpt0rJTy7NTc0rUQAakFdsVW6rlFFSUmClr1+cnJGam1isl1+QmgeUS8svyk0sAXKL0vXL84tSCoryk1OLi4Hm5+boGxkYmOnnJmbmKYGMTMpPqQTRBSCiCESU2D3r2P90Y/fz5fNfbG18OqHj6YQeG32QOIgsApNg1SVJOWAKoisZw5Q5HUAjXrZPxKJZH6YBU5uxgYGBwtPWZty69CF26sNdgKwdaOWzOfOf7Gh4unPL44Ym7KZAPK2PCFA7AFBLAQIUAxQAAAAIAAAAIVxhey9DiQAAAPIAAAALAAAAAAAAAAAAAACAAQAAAABfcmVscy8ucmVsc1BLAQIUAxQAAAAIAAAAIVz+ED+G9wAAAJQBAAARAAAAAAAAAAAAAACAAbIAAAB3b3JkL2RvY3VtZW50LnhtbFBLBQYAAAAAAgACAHgAAADYAQAAAAA="
+      },
+      "reply": {
+        "text": "房屋租赁合同\n月租金\t3000 元\n租期一年。",
+        "headers": "",
+        "notes": "",
+        "skipped": [],
+        "problem": null
+      }
+    }
+  ]
+}

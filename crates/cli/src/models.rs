@@ -460,6 +460,9 @@ pub fn service(s: &ServiceInfo) -> String {
     if let Some(p) = &s.problem {
         let _ = write!(out, "\n  用不了：{}", esc(p));
     }
+    if let Some(n) = &s.notice {
+        let _ = write!(out, "\n  注意：{}", esc(n));
+    }
     out
 }
 

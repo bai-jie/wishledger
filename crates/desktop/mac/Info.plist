@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- bundle.sh 会把版本号填进去 -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.bai-jie.wishledger</string>
+	<key>CFBundleName</key>
+	<string>wishledger</string>
+	<key>CFBundleDisplayName</key>
+	<string>wishledger</string>
+	<key>CFBundleExecutable</key>
+	<string>wishledger-desktop</string>
+	<key>CFBundleIconFile</key>
+	<string>icon</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh-Hans</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>zh-Hans</string>
+	</array>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<!-- 退出前要收尾，系统不能直接结束它 -->
+	<key>NSSupportsAutomaticTermination</key>
+	<false/>
+	<key>NSSupportsSuddenTermination</key>
+	<false/>
+	<!-- 界面在本机的常驻进程上，不加密 -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>127.0.0.1</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
+	</dict>
+	<!-- 应用第一次碰这些文件夹时，系统会带着这句话问用户 -->
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>你允许的应用要读取或整理这里的文件；导出的文件也存在这里。</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>你允许的应用要读取或整理这里的文件。</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>你允许的应用要读取或整理这里的文件。</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>你允许的应用要读取或整理这里的文件。</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>你允许的应用要读取或整理这里的文件。</string>
+</dict>
+</plist>

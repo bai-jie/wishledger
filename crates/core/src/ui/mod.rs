@@ -4,6 +4,8 @@
 //! 也不等应用正在进行的运行。界面操作（`AppAct`）走平常的路：一个 `ui.action` 事件，
 //! 一次运行，应用发出的请求照常送审、记账、可以撤销。点按钮不等于批准。
 
+pub(crate) mod glance;
+pub mod look;
 pub mod view;
 pub(crate) mod walk;
 
@@ -21,7 +23,7 @@ use serde_json::{Value, json};
 use crate::{
     approver::{DecideRequest, Verdict},
     bounds::check_value,
-    builtin::Cx,
+    builtin::{Cx, Overlay},
     capability::{self, to_value},
     command::{AppView, CommandError, CommandErrorCode, CommandResult},
     core::{Core, LoadedApp},
@@ -100,6 +102,8 @@ impl Drop for Turn<'_> {
 struct Reader<'a> {
     core: &'a Core,
     app: &'a LoadedApp,
+    /// 启用前看的时候：应用文件带来的数据
+    brought: Option<Overlay>,
     requests: AtomicU32,
     stop: Stop<'a>,
 }
@@ -131,14 +135,14 @@ impl Reader<'_> {
         let actor = core
             .builtin(spec.actor)
             .ok_or(RequestError::failed("没有这个 actor"))?;
-        let approve = |_: Vec<_>| Ok(());
+        let approve = |_, _| Ok(());
         let cx = Cx {
             core,
             app_id: self.app.id(),
             app: Some(self.app),
             request_id: 0,
             depth: 0,
-            overlay: None,
+            overlay: self.brought.as_ref(),
             approve: &approve,
             cancelled: &|| None,
             model_time: Duration::ZERO,
@@ -160,6 +164,12 @@ impl Reader<'_> {
             task: None,
             ask_by_default: false,
             workdir: None,
+            // 只读自己的数据和时间，没有能收紧的权限
+            items: vec![],
+            askers: vec![],
+            contract: None,
+            agreed: None,
+            raw_files: Default::default(),
         };
         // 要询问的也不行：没有记账，也不能为画界面打扰用户
         match core.approver().check(&q).map_err(RequestError::failed)? {
@@ -171,6 +181,11 @@ impl Reader<'_> {
         }
         actor.execute(&cx, capability, args, &preview)
     }
+}
+
+/// 是它自己画不出来，不是系统正忙。
+fn by_app(e: &Stopped) -> bool {
+    matches!(e.by, StoppedBy::App | StoppedBy::Input | StoppedBy::Limit)
 }
 
 fn not_ready(m: impl Into<String>) -> CommandError {
@@ -202,32 +217,48 @@ impl Core {
         let host = Reader {
             core: self,
             app: &loaded,
+            brought: match preview {
+                true => Some(self.brought_overlay(app)?),
+                false => None,
+            },
             requests: AtomicU32::new(0),
             stop: &|| self.closing_reason(),
+        };
+        let mark = match preview {
+            true => None,
+            false => Some(self.before_glance(app, &loaded.config)?),
         };
         let context = Context {
             settings: loaded.config.settings.clone(),
         };
-        let view = draw(
+        let drawn = draw(
             self.options.helper.as_ref(),
             &loaded.code,
             &context,
             &host,
             time,
             &self.sandbox_limits(),
-        )
-        .map_err(|e| {
-            let code = match e.by {
-                StoppedBy::App | StoppedBy::Input | StoppedBy::Limit => {
-                    CommandErrorCode::CannotDraw
-                }
-                _ => CommandErrorCode::NotReady,
+        );
+        if let Some(m) = &mark {
+            match &drawn {
+                Ok(v) => self.keep_glance(app, m, v.glance())?,
+                Err(e) if by_app(e) => self.keep_glance(app, m, None)?,
+                Err(_) => {}
+            }
+        }
+        let view = drawn.map_err(|e| {
+            let code = match by_app(&e) {
+                true => CommandErrorCode::CannotDraw,
+                false => CommandErrorCode::NotReady,
             };
             let m = format!("界面画不出来：{}", clip(&e.reason, 2000));
             CommandError::new(code, m)
         })?;
+        let (icon, color) = loaded.manifest.look();
         Ok(AppView {
             app: app.into(),
+            icon,
+            color,
             name: loaded.manifest.name.clone(),
             version: loaded.config.version,
             enabled: !preview && row.enabled && row.paused.is_none(),
@@ -256,7 +287,7 @@ impl Core {
             }
         }
         for b in self.enabled_apps()? {
-            if sends_to(a, &b) {
+            if sends_to(a, &b, self.home()) {
                 out.push(format!("应用 {}", b.manifest.name));
             }
         }
@@ -335,6 +366,6 @@ impl Core {
             source: "ui/main".into(),
             target: Some(app.into()),
         };
-        self.publish_and_wait(event, parent)
+        self.publish_and_wait(event, parent, 0, |_, _| Ok(()))
     }
 }

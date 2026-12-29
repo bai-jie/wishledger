@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    fs::{FsActor, file_type, io_error, split},
+    fs::{FsActor, file_type, io_error, split, sync_dir},
     repository,
     snapshot::{Ident, MAX_DEPTH, Snapshot},
 };
@@ -171,7 +171,7 @@ pub fn hex(b: &[u8]) -> String {
     })
 }
 
-fn unhex(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn unhex(s: &str) -> Option<Vec<u8>> {
     (0..s.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
@@ -835,6 +835,10 @@ pub enum Progress {
     Unknown,
 }
 
+/// 新文件准备好了，就要放到这个路径：新文件的样子，和要换掉的那个的。
+pub type Placing<'a> =
+    &'a dyn Fn(&Path, &rustix::fs::Stat, Option<&rustix::fs::Stat>) -> RequestResult<()>;
+
 /// 把一组改动写到工作目录。任何时候都不删除、不覆盖预期之外的东西：先把旧文件换下来，
 /// 看清确实是它，才删除；不是就换回去。每一步崩溃后都能由 `settle` 接着处理。
 pub struct Writer<'a> {
@@ -844,6 +848,9 @@ pub struct Writer<'a> {
     pub source: Source<'a>,
     /// 接着崩溃前没做完的做：可以用或删掉自己留下的临时文件
     pub resuming: bool,
+    /// 应用写文件时用。换掉已有的文件时，权限位、扩展属性和 ACL 都照它现在的，带不上就不写；
+    /// 目录项也落盘；文件换上之前先调用它，看着那个文件夹的应用由此知道是谁写的
+    pub keep: Option<Placing<'a>>,
     /// 我们动过的 inode：它的其他硬链接的 ctime 会跟着变
     moved: std::cell::RefCell<HashSet<u64>>,
 }
@@ -855,6 +862,7 @@ impl<'a> Writer<'a> {
             request,
             source,
             resuming: false,
+            keep: None,
             moved: Default::default(),
         }
     }
@@ -1029,7 +1037,15 @@ impl<'a> Writer<'a> {
                 .map_err(|_| self.stuck(path, temp))?;
             return Err(changed("之后又被改过"));
         }
-        rustix::fs::unlinkat(&dir, temp, AtFlags::empty()).map_err(fail)
+        rustix::fs::unlinkat(&dir, temp, AtFlags::empty()).map_err(fail)?;
+        self.sync(&dir);
+        Ok(())
+    }
+
+    fn sync(&self, dir: &OwnedFd) {
+        if self.keep.is_some() {
+            sync_dir(dir);
+        }
     }
 
     /// 换下来的确实是动手前看到的那个；是的话记下它的 inode。
@@ -1063,6 +1079,7 @@ impl<'a> Writer<'a> {
         {
             let mode = Mode::from_raw_mode(to.mode().unwrap_or(0o700) as _);
             rustix::fs::mkdirat(&dir, name, mode).map_err(fail)?;
+            self.sync(&dir);
             crate::core::apply_step();
             // mkdir 会受 umask 影响
             let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -1072,6 +1089,9 @@ impl<'a> Writer<'a> {
         if let (Some(f), Some(mode)) = (from, to.mode())
             && f.same(to)
         {
+            if self.keep.is_some() {
+                return Ok(()); // 内容一样，权限位照现在的
+            }
             // 只改权限位。目录同样走这里
             let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
             let fd = rustix::fs::openat(&dir, name, flags, Mode::empty()).map_err(fail)?;
@@ -1090,10 +1110,23 @@ impl<'a> Writer<'a> {
         };
         self.prepare(&dir, temp, path, to)?;
         crate::core::apply_step();
+        if let Some(placing) = self.keep {
+            let look =
+                |n: &OsStr| rustix::fs::statat(&dir, n, AtFlags::SYMLINK_NOFOLLOW).map_err(fail);
+            let note = || {
+                let old = before.is_some().then(|| look(name)).transpose()?;
+                placing(path, &look(temp)?, old.as_ref())
+            };
+            note().map_err(discard)?;
+        }
         if before.is_none() {
-            return self
-                .rename(&dir, temp, name, RenameFlags::NOREPLACE, path)
-                .map_err(discard);
+            self.rename(&dir, temp, name, RenameFlags::NOREPLACE, path)
+                .map_err(discard)?;
+            self.sync(&dir);
+            return Ok(());
+        }
+        if self.keep.is_some() {
+            self.carry_over(&dir, name, temp, path).map_err(discard)?;
         }
         self.rename(&dir, temp, name, RenameFlags::EXCHANGE, path)
             .map_err(discard)?;
@@ -1104,7 +1137,31 @@ impl<'a> Writer<'a> {
                 .map_err(|_| self.stuck(path, temp))?;
             return Err(discard(changed("之后又被改过")));
         }
-        rustix::fs::unlinkat(&dir, temp, AtFlags::empty()).map_err(fail)
+        // 先让交换落盘再删旧的，否则断电后可能两个都不对
+        self.sync(&dir);
+        rustix::fs::unlinkat(&dir, temp, AtFlags::empty()).map_err(fail)?;
+        self.sync(&dir);
+        Ok(())
+    }
+
+    /// 把现在的文件的权限位、扩展属性和 ACL 带到准备好的新文件上。
+    fn carry_over(
+        &self,
+        dir: &OwnedFd,
+        name: &OsStr,
+        temp: &OsStr,
+        path: &Path,
+    ) -> RequestResult<()> {
+        let fail = |e| io_error("写入", path, e);
+        let old = self.fs.open_file(dir, name, path)?;
+        let new = self.fs.open_file(dir, temp, path)?;
+        let s = rustix::fs::fstat(&old).map_err(fail)?;
+        can_change(&s, true)?;
+        copy_attributes(&old, &new)
+            .map_err(|_| unsupported("这个文件的扩展属性或 ACL 带不过去，没有改"))?;
+        let mode = Mode::from_raw_mode(s.st_mode & 0o777);
+        rustix::fs::fchmod(&new, mode).map_err(fail)?;
+        new.sync_all().map_err(RequestError::failed)
     }
 
     /// 在同一个目录里准备好新内容，权限位也设好。
@@ -1275,6 +1332,74 @@ impl<'a> Writer<'a> {
             });
         }
     }
+}
+
+fn unsupported(m: &str) -> RequestError {
+    RequestError::new(ErrorCode::Unsupported, m)
+}
+
+/// 用户自己保护起来的、改了会有别的影响的文件，应用不能改。`swap`：要换成另一个文件。
+pub fn can_change(s: &rustix::fs::Stat, swap: bool) -> RequestResult<()> {
+    if s.st_uid != rustix::process::geteuid().as_raw() {
+        return Err(unsupported("这个文件属于别的用户，应用不能改"));
+    }
+    if s.st_mode & 0o200 == 0 {
+        return Err(unsupported("这个文件是只读的，应用不能改"));
+    }
+    if s.st_mode & 0o111 != 0 {
+        return Err(unsupported("这个文件可以执行，应用不能改"));
+    }
+    if swap && s.st_nlink > 1 {
+        return Err(unsupported(
+            "这个文件还有别的名字（硬链接），换掉会让它们断开，应用不能换",
+        ));
+    }
+    Ok(())
+}
+
+fn attributes(f: &File) -> Result<Vec<Vec<u8>>, Errno> {
+    let mut buf = vec![0u8; 64 << 10];
+    let n = match rustix::fs::flistxattr(f, &mut buf[..]) {
+        Err(Errno::NOTSUP) => 0,
+        n => n?,
+    };
+    let names = buf[..n].split(|b| *b == 0).filter(|a| !a.is_empty());
+    // macOS 自己记的来源，别的程序写不了
+    let ours = names.filter(|a| *a != b"com.apple.provenance");
+    Ok(ours.map(<[u8]>::to_vec).collect())
+}
+
+/// 让 `new` 的扩展属性（Linux 上包括 ACL）和 `old` 一样。
+fn copy_attributes(old: &File, new: &File) -> Result<(), Errno> {
+    let value = |f: &File, name: &[u8]| {
+        let mut buf = vec![0u8; 64 << 10];
+        rustix::fs::fgetxattr(f, name, &mut buf[..]).map(|n| {
+            buf.truncate(n);
+            buf
+        })
+    };
+    let (names, extra) = (attributes(old)?, attributes(new)?);
+    // 新文件可能从目录继承了 ACL
+    for a in extra.iter().filter(|a| !names.contains(a)) {
+        rustix::fs::fremovexattr(new, &a[..])?;
+    }
+    for a in &names {
+        let want = value(old, a)?;
+        if value(new, a).as_ref() != Ok(&want) {
+            rustix::fs::fsetxattr(new, &a[..], &want, rustix::fs::XattrFlags::empty())?;
+        }
+    }
+    // macOS 的 ACL 不在扩展属性里（未在 Mac 上验证）
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        let (from, to) = (old.as_raw_fd(), new.as_raw_fd());
+        // 两个描述符在调用期间都开着，不用 state
+        if unsafe { libc::fcopyfile(from, to, std::ptr::null_mut(), libc::COPYFILE_ACL) } != 0 {
+            return Err(Errno::PERM);
+        }
+    }
+    Ok(())
 }
 
 /// 去掉命令留在文件上的扩展属性和 ACL。去不干净就返回 false，由调用者改用复制。

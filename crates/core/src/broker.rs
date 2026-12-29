@@ -2,6 +2,7 @@
 //! 不懂具体资源，也不懂规则。
 
 use std::{
+    collections::BTreeSet,
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicU32, AtomicU64, Ordering},
@@ -15,14 +16,20 @@ use serde_json::{Value, json};
 
 use crate::{
     agent::Session,
-    approver::{ASK_USER, Answer, Asked, Basis, DecideRequest, Decision, Verdict},
-    asking::Asking,
+    approver::{
+        ASK_USER, Answer, Asked, AskedBy, Basis, DecideRequest, Decision, RequestedContract,
+        Verdict,
+    },
+    asking::{AskedInRun, Asking},
     bounds,
     builtin::{BuiltinActor, Cx, FileRead, Overlay},
     capability::{self, CapabilitySpec, Effect},
+    contract_file::{Agreed, is_versioned},
+    contract_value::{RawFiles, for_ledger},
     core::{Core, LoadedApp},
+    failure::{self, ASKER, NOT_IN_MANIFEST, WITHDRAWN},
     ledger::{NewRecord, RecordType, append},
-    manifest::Provided,
+    runs::ForRequest,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stopped, StoppedBy},
     text::clip,
     types::{ErrorCode, Message, Preview, Reply, RequestError, RequestResult, Resource},
@@ -33,6 +40,9 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PlanItem {
     pub app_id: String,
+    /// 由哪些应用一层层请求出来的；执行时它们也要仍然允许
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub askers: Vec<AskedBy>,
     pub app_version: u32,
     pub actor_id: String,
     pub capability: String,
@@ -50,6 +60,8 @@ pub struct Collector {
     /// 预演中失败或被拒绝的请求
     pub problems: Mutex<Vec<String>>,
     pub overlay: Overlay,
+    /// 计划里的改动，和写过的文件的内容，一共多少字节
+    pub bytes: Mutex<usize>,
 }
 
 /// 一次进行中的运行。
@@ -64,13 +76,21 @@ pub struct Run {
     pub requests: AtomicU32,
     /// 等模型用了多久
     pub model_ms: AtomicU64,
+    /// 等别的应用用了多久：等它们做完手头的事，和做这里请求的事；后者不含等用户和模型的
+    pub app_ms: AtomicU64,
+    /// 等用户和模型用了多久，含经别的应用的
+    pub idle_ms: AtomicU64,
     /// 读到的文件内容有多少字节
     pub file_bytes: AtomicU64,
+    /// 原样读过的文件，待批准时用来认出交出的是哪一个
+    pub raw_files: Mutex<RawFiles>,
     /// 已发出的事件数
     pub events: AtomicU32,
     /// 开始时的 `Core::stops`；变了说明应用被停用过
     pub stops: u64,
     pub askers: Askers,
+    /// 问用户的情况，和它请求别的应用引起的运行共用
+    pub asked: Arc<AskedInRun>,
     pub logs: Mutex<String>,
     /// 由 agent 发出请求时有值
     pub session: Option<Arc<Session>>,
@@ -78,18 +98,40 @@ pub struct Run {
     pub action: bool,
 }
 
-/// 一层层请求出这次运行的应用，和它们那次运行开始时的 `Core::stops`。
-/// 其中一个停用或卸载了，这次运行也就不用做了。
-pub type Askers = Vec<(String, u64)>;
+/// 请求出这次运行的一个应用。它停用或卸载了，这次运行也就不用做了。
+#[derive(Clone)]
+pub struct Asker {
+    pub by: AskedBy,
+    /// 它那次运行开始时的 `Core::stops`
+    pub stops: u64,
+}
+
+/// 一层层请求出这次运行的应用，最先的在前。
+pub type Askers = Vec<Asker>;
 
 /// 谁来处理。
 enum Handler<'a> {
     Builtin(&'static CapabilitySpec, &'a dyn BuiltinActor),
-    App(Arc<LoadedApp>, Provided),
+    /// 实现这份约定的应用
+    App(Arc<LoadedApp>, Arc<Agreed>),
 }
 
 pub fn internal(e: impl std::fmt::Display) -> RequestError {
     RequestError::failed(format!("账本出错：{e}"))
+}
+
+impl Run {
+    /// 等了用户或模型：不算它自己的时间。
+    pub fn idle(&self, d: Duration) {
+        self.budget.add_wait(d);
+        (self.idle_ms).fetch_add(d.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// 等了别的应用：也不算它自己的时间，另有上限。
+    pub fn waited_for_app(&self, d: Duration) {
+        self.budget.add_wait(d);
+        (self.app_ms).fetch_add(d.as_millis() as u64, Ordering::Relaxed);
+    }
 }
 
 impl Host for Run {
@@ -135,6 +177,8 @@ struct Step<'a> {
     depth: u32,
     app: &'a LoadedApp,
     capability: &'a str,
+    /// 由哪个应用实现；内置的没有
+    to: Option<&'a LoadedApp>,
     args: &'a Value,
     reason: Option<&'a str>,
     session: Option<&'a Session>,
@@ -143,12 +187,18 @@ struct Step<'a> {
     any_state: bool,
     /// 开始时的 `Core::stops`
     stops: u64,
-    askers: &'a [(String, u64)],
+    askers: &'a [Asker],
+    /// 这次运行里问用户的情况；agent 没有，它的会话可以很长
+    asked: Option<&'a AskedInRun>,
     /// 还能等模型多久
     model_time: Duration,
     /// 这次运行读到的文件内容有多少字节
     file_bytes: &'a AtomicU64,
-    /// 应用读了哪个文件，`fs.read` 执行后才有
+    /// 这次运行里原样读过的文件；计划执行时没有
+    raw_files: Option<&'a Mutex<RawFiles>>,
+    /// 得到允许时，哪些规则要求过询问；还没有决定时为空
+    asked_by: OnceLock<BTreeSet<i64>>,
+    /// 应用读了哪个文件，`fs.read`、`fs.read_raw` 执行后才有
     read: OnceLock<FileRead>,
 }
 
@@ -192,10 +242,11 @@ impl Core {
             return Err(too_much(r));
         }
         // 先看格式：不合格的反正不会执行，只记摘要
-        let handler = self.find_handler(capability).and_then(|h| {
+        let contract = run.app.contracts.get(capability);
+        let handler = self.find_handler(&run.app, capability).and_then(|h| {
             match &h {
                 Handler::Builtin(..) => capability::check_request(capability, &args),
-                Handler::App(_, p) => check(&p.request, &args, "请求的参数"),
+                Handler::App(_, c) => check(&c.file.request, &args, "请求的参数"),
             }
             .map(|_| h)
         });
@@ -208,7 +259,10 @@ impl Core {
         });
         match &handler {
             Ok(_) => {
-                body["args"] = args.clone();
+                body["args"] = match contract {
+                    Some(c) => for_ledger(c, false, &args),
+                    None => args.clone(),
+                };
                 if capability == "llm.ask" {
                     let on = self.records_input(Some(run.app.id())).map_err(internal)?;
                     if on {
@@ -218,7 +272,20 @@ impl Core {
                     }
                 }
             }
-            Err(_) => body["bad_args"] = json!(clip(&args.to_string(), 500)),
+            Err(_) => {
+                // 有不记账的字段时，格式不对也只记大小和校验和
+                let args = contract.map_or(args.clone(), |c| for_ledger(c, false, &args));
+                body["bad_args"] = match args {
+                    Value::String(s) => json!(clip(&s, 500)),
+                    v => json!(clip(&v.to_string(), 500)),
+                };
+            }
+        }
+        if let Some(c) = contract {
+            body["contract"] = json!({"title": c.file.title, "sha256": c.sha256, "ours": c.ours});
+        }
+        if let Ok(Handler::App(to, _)) = &handler {
+            body["provider"] = json!({"id": to.id(), "name": to.manifest.name});
         }
         if let Some(r) = &reason {
             body["reason"] = json!(r);
@@ -244,6 +311,10 @@ impl Core {
             depth: run.depth,
             app: &run.app,
             capability,
+            to: match &handler {
+                Ok(Handler::App(to, _)) => Some(to),
+                _ => None,
+            },
             args: &args,
             reason: reason.as_deref(),
             session: run.session.as_deref(),
@@ -251,14 +322,17 @@ impl Core {
             any_state: run.preview.is_some(),
             stops: run.stops,
             askers: &run.askers,
+            asked: run.session.is_none().then_some(&*run.asked),
             model_time: (self.limits().model_run_time)
                 .saturating_sub(Duration::from_millis(run.model_ms.load(Ordering::Relaxed))),
             file_bytes: &run.file_bytes,
+            raw_files: Some(&run.raw_files),
+            asked_by: OnceLock::new(),
             read: OnceLock::new(),
         };
-        let result = match handler {
+        let result = match &handler {
             Ok(h) => self.process(run, &step, h),
-            Err(e) => self.finish(&step, Err(e), None),
+            Err(e) => self.finish(&step, Err(e.clone()), None),
         };
         if let (Some(c), Err(e)) = (&run.preview, &result) {
             let line = format!("{capability}：{}", e.message);
@@ -274,15 +348,15 @@ impl Core {
         internal(e)
     }
 
-    fn process(&self, run: &Run, step: &Step, handler: Handler) -> RequestResult {
+    fn process(&self, run: &Run, step: &Step, handler: &Handler) -> RequestResult {
         let collector = run.preview.as_deref();
-        let preview = self.preview(step, &handler, collector);
+        let preview = self.preview(step, handler, collector);
         let waiting = Instant::now();
         let only_preview = collector.is_some()
-            && matches!(&handler, Handler::Builtin(s, _) if s.effect == Effect::Mutating);
+            && matches!(handler, Handler::Builtin(s, _) if s.effect == Effect::Mutating);
         let asks = if only_preview { Asks::Later } else { Asks::Ask };
         let decision = self.decide(step, &preview, asks);
-        run.budget.add_wait(waiting.elapsed());
+        run.idle(waiting.elapsed());
         if let Err(e) = decision.and_then(|_| {
             // 运行中被停用：不再允许新的操作
             match self.stopped(step) {
@@ -295,17 +369,34 @@ impl Core {
         if let Reply::Error(e) = preview.outcome {
             return self.finish(step, Err(e), None);
         }
-        if let (Some(c), Handler::Builtin(spec, _)) = (collector, &handler)
+        if let (Some(c), Handler::Builtin(spec, actor)) = (collector, handler)
             && spec.effect == Effect::Mutating
         {
-            if step.capability == "state.set" {
-                let key = step.args["key"].as_str().unwrap_or_default().to_string();
-                let mut o = c.overlay.0.lock().unwrap();
-                o.insert((step.app.id().into(), key), step.args["value"].clone());
+            let (approve, record) = (|_: String, _: Vec<Resource>| Ok(()), |_: &Value| Ok(()));
+            let cx = self.cx(step, collector, &approve, &record, &|| None);
+            let kept = actor.planned(&cx, step.capability, step.args, &preview);
+            let most = self.limits().run_bytes;
+            let mut bytes = c.bytes.lock().unwrap();
+            *bytes += kept + preview.detail.len();
+            if *bytes as u64 > most {
+                let r = format!("预演里要写的内容和改动超过 {} MB，已中止", most >> 20);
+                run.budget.abort(StoppedBy::Limit, &r);
+                return self.finish(
+                    step,
+                    Err(RequestError::new(ErrorCode::LimitExceeded, r)),
+                    None,
+                );
             }
+            drop(bytes);
             let reply = preview.outcome.clone().into_result();
+            // 执行时重新预演，不用它；里面有旧内容，不存进计划
+            let preview = Preview {
+                data: Value::Null,
+                ..preview
+            };
             c.items.lock().unwrap().push(PlanItem {
                 app_id: step.app.id().into(),
+                askers: step.askers.iter().map(|a| a.by.clone()).collect(),
                 app_version: step.app.config.version,
                 actor_id: step.app.actor_id(),
                 capability: step.capability.into(),
@@ -320,50 +411,77 @@ impl Core {
         match handler {
             Handler::Builtin(_, actor) => {
                 let start = Instant::now();
-                let r = self.execute(step, actor, &preview, collector);
+                let r = self.execute(step, *actor, &preview, collector);
                 if step.capability == "llm.ask" {
                     let ms = start.elapsed();
-                    run.budget.add_wait(ms);
+                    run.idle(ms);
                     run.model_ms
                         .fetch_add(ms.as_millis() as u64, Ordering::Relaxed);
                 }
+                if let (capability::RAW_CONTENT, Ok(_), Some(read), Some(Resource::Path(at))) = (
+                    step.capability,
+                    &r,
+                    step.read.get(),
+                    preview.resources.first(),
+                ) {
+                    let mut files = run.raw_files.lock().unwrap();
+                    files.insert(read.sha256.clone(), at.clone());
+                }
                 r
             }
-            Handler::App(app, provided) => {
+            Handler::App(app, contract) => {
                 self.start(step, &preview)?;
-                let result = self.call_app(run, step, app, &provided);
+                let result = self.call_app(run, step, app.clone(), contract, &preview);
                 self.finish(step, result, Some(&preview))
             }
         }
     }
 
-    fn find_handler(&self, name: &str) -> RequestResult<Handler<'_>> {
+    /// `from`：请求方。名字指它包里的那份约定。
+    fn find_handler(&self, from: &LoadedApp, name: &str) -> RequestResult<Handler<'_>> {
         if let Some(spec) = capability::find(name)
             && let Some(actor) = self.builtin(spec.actor)
         {
             return Ok(Handler::Builtin(spec, actor));
         }
-        if let Some((app, p)) = self.provider(name).map_err(internal)? {
-            return Ok(Handler::App(app, p));
+        let contract = from.contracts.get(name);
+        if contract.is_none() && is_versioned(name) {
+            let m = format!("没有得到允许：{name}，{NOT_IN_MANIFEST}");
+            return Err(RequestError::new(ErrorCode::Denied, m));
         }
-        Err(RequestError::new(
-            ErrorCode::Unavailable,
-            format!("没有启用中的应用实现 {name}"),
-        ))
+        if let Some(c) = contract
+            && let Some(app) = self.provider(&c.sha256).map_err(internal)?
+        {
+            return Ok(Handler::App(app, c.clone()));
+        }
+        if let Some(c) = contract {
+            let needs = self.needs(from, false).map_err(internal)?;
+            if needs.iter().any(|n| n.sha256 == c.sha256 && n.denied) {
+                let m = format!("没有得到允许：{name}，你在它的权限里选了“不允许”");
+                return Err(RequestError::new(ErrorCode::Denied, m));
+            }
+        }
+        let m = match contract {
+            Some(c) => (self.why_no_provider(name, &c.sha256)).map_err(internal)?,
+            None => format!("没有 {name} 这种能力"),
+        };
+        Err(RequestError::new(ErrorCode::Unavailable, m))
     }
 
     fn preview(&self, step: &Step, handler: &Handler, c: Option<&Collector>) -> Preview {
         match handler {
             Handler::Builtin(_, actor) => {
-                let approve = |_: Vec<Resource>| Ok(());
+                let approve = |_, _| Ok(());
                 let record = |_: &Value| Ok(());
                 let cx = self.cx(step, c, &approve, &record, &|| None);
                 actor.preview(&cx, step.capability, step.args)
             }
-            Handler::App(app, p) => Preview::ok(
+            Handler::App(app, c) => Preview::ok(
                 format!(
                     "请求 {} {}：{}",
-                    app.manifest.name, step.capability, p.description
+                    app.manifest.name,
+                    step.capability,
+                    c.title()
                 ),
                 step.capability,
                 Value::Null,
@@ -375,7 +493,7 @@ impl Core {
         &'a self,
         step: &'a Step,
         c: Option<&'a Collector>,
-        approve: &'a dyn Fn(Vec<Resource>) -> RequestResult<()>,
+        approve: &'a dyn Fn(String, Vec<Resource>) -> RequestResult<()>,
         record_data: &'a dyn Fn(&Value) -> RequestResult<()>,
         cancelled: &'a dyn Fn() -> Option<String>,
     ) -> Cx<'a> {
@@ -396,9 +514,8 @@ impl Core {
         }
     }
 
-    /// 送审并记账。得到“拒绝”时返回错误；给应用的说明里不含实际路径。
-    fn decide(&self, step: &Step, preview: &Preview, asks: Asks) -> RequestResult<()> {
-        let q = DecideRequest {
+    fn question(&self, step: &Step, preview: &Preview) -> DecideRequest {
+        DecideRequest {
             request_id: step.request_id,
             app_id: step.app.id().into(),
             app_version: step.app.config.version,
@@ -411,60 +528,110 @@ impl Core {
             ask_by_default: step.capability == "cmd.run"
                 && step.session.is_some_and(|s| !s.allow_commands),
             workdir: step.session.map(|s| s.workdir.clone()),
-        };
+            items: (step.app.manifest).items(&step.app.config.settings),
+            askers: step.askers.iter().map(|a| a.by.clone()).collect(),
+            agreed: step.app.contracts.get(step.capability).cloned(),
+            raw_files: (step.app.contracts.get(step.capability).and(step.raw_files))
+                .map(|f| f.lock().unwrap().clone())
+                .unwrap_or_default(),
+            contract: (step.app.contracts.get(step.capability)).map(|c| RequestedContract {
+                title: Some(c.file.title.clone()),
+                ours: c.ours,
+                sha256: c.sha256.clone(),
+                handled_by: step
+                    .to
+                    .map(|a| format!("{}：{}", a.manifest.name, a.powers())),
+                by_app: step.to.map(|a| a.id().into()),
+                by_version: step.to.map(|a| a.config.version),
+            }),
+        }
+    }
+
+    /// 已经允许、还没做完的请求，现在是不是不允许了，或多了一条要问的规则。查不了也算不允许。
+    fn withdrawn(&self, step: &Step, preview: &Preview) -> Option<String> {
+        let now = self.approver().check(&self.question(step, preview));
+        match now {
+            Ok(Verdict::Final(d)) if !d.allowed => {
+                Some(format!("没有得到允许：{}，{WITHDRAWN}", step.capability))
+            }
+            // 问过、批准了的不用再问；后来才要求问的，这一次没有问过
+            Ok(Verdict::Ask(now))
+                if step
+                    .asked_by
+                    .get()
+                    .is_none_or(|old| !now.rules.is_subset(old)) =>
+            {
+                Some(format!("没有得到允许：{}，{WITHDRAWN}", step.capability))
+            }
+            Ok(_) => None,
+            Err(e) => Some(internal(e).message),
+        }
+    }
+
+    /// 送审并记账。得到“拒绝”时返回错误；给应用的说明里不含实际路径。
+    fn decide(&self, step: &Step, preview: &Preview, asks: Asks) -> RequestResult<()> {
+        let q = self.question(step, preview);
         let mut pointless = false;
+        let mut rules = BTreeSet::new();
         let decision = match self.approver().check(&q).map_err(internal)? {
             Verdict::Final(d) => d,
-            Verdict::Ask {
-                capability,
-                basis,
-                note,
-            } => match asks {
-                // 现在执行一定会失败，不用为它打扰用户；失败原因由 broker 返回
-                _ if matches!(preview.outcome, Reply::Error(_)) => {
-                    pointless = true;
-                    Decision {
-                        allowed: false,
+            Verdict::Ask(need) => {
+                rules.clone_from(&need.rules);
+                match asks {
+                    // 现在执行一定会失败，不用为它打扰用户；失败原因由 broker 返回
+                    _ if matches!(preview.outcome, Reply::Error(_)) => {
+                        pointless = true;
+                        Decision {
+                            allowed: false,
+                            basis: Basis {
+                                text: format!(
+                                    "{}（现在执行一定会失败，没有询问）",
+                                    need.basis.text
+                                ),
+                                ..need.basis
+                            },
+                            asked: vec![],
+                        }
+                    }
+                    Asks::Later => Decision {
+                        allowed: true,
                         basis: Basis {
-                            text: format!("{}（现在执行一定会失败，没有询问）", basis.text),
-                            ..basis
+                            text: format!("{}（只预演，没有询问）", need.basis.text),
+                            ..need.basis
                         },
                         asked: vec![],
+                    },
+                    Asks::Confirmed => Decision {
+                        allowed: true,
+                        basis: need.basis,
+                        asked: vec![Asked {
+                            capability: ASK_USER.into(),
+                            answer: Answer::Allow,
+                            reason: "用户确认了计划".into(),
+                            model: None,
+                        }],
+                    },
+                    Asks::Ask => {
+                        let cancelled = || self.stopped(step);
+                        let a = Asking {
+                            run_id: step.run_id,
+                            request_id: step.request_id,
+                            reason: step.reason,
+                            askers: step.askers,
+                            in_run: step.asked,
+                            cancelled: &cancelled,
+                        };
+                        let (d, now) = self.ask(&a, &q, need)?;
+                        rules = now;
+                        d
                     }
                 }
-                Asks::Later => Decision {
-                    allowed: true,
-                    basis: Basis {
-                        text: format!("{}（只预演，没有询问）", basis.text),
-                        ..basis
-                    },
-                    asked: vec![],
-                },
-                Asks::Confirmed => Decision {
-                    allowed: true,
-                    basis,
-                    asked: vec![Asked {
-                        capability: ASK_USER.into(),
-                        answer: Answer::Allow,
-                        reason: "用户确认了计划".into(),
-                        model: None,
-                    }],
-                },
-                Asks::Ask => {
-                    let cancelled = || self.stopped(step);
-                    let a = Asking {
-                        run_id: step.run_id,
-                        request_id: step.request_id,
-                        reason: step.reason,
-                        askers: step.askers,
-                        cancelled: &cancelled,
-                    };
-                    self.ask(&a, &q, capability, basis, &note)?
-                }
-            },
+            }
         };
         self.record_decision(step.run_id, step.request_id, &decision, preview)?;
         if decision.allowed {
+            // 执行中遇到新的资源时还会再查，那时的不算
+            step.asked_by.get_or_init(|| rules);
             Ok(())
         } else {
             if let (true, Reply::Error(e)) = (pointless, &preview.outcome) {
@@ -472,8 +639,8 @@ impl Core {
             }
             // 用户拒绝时写的话要让 agent 看到
             let why = match decision.asked.last() {
-                Some(a) => a.reason.clone(),
-                None => decision.basis.shown(),
+                Some(a) if !failure::allowed(a) => a.reason.clone(),
+                _ => decision.basis.shown(),
             };
             let why = match (step.session, why) {
                 (Some(_), w) if !w.is_empty() => format!("（{w}）"),
@@ -487,10 +654,10 @@ impl Core {
     }
 
     /// 请求出这次运行的应用里，有没有停用或卸载了的。
-    fn asker_stopped(&self, askers: &[(String, u64)]) -> Option<String> {
+    fn asker_stopped(&self, askers: &[Asker]) -> Option<String> {
         (askers.iter())
-            .find(|(app, stops)| self.stops(app) != *stops)
-            .map(|(app, _)| format!("请求它的应用 {app} 已停用"))
+            .find(|a| self.stops(&a.by.app_id) != a.stops)
+            .map(|a| format!("{ASKER}{} 已停用", a.by.app_id))
     }
 
     /// 请求方已经停用或结束：不再允许新的操作，也不必再等答复。
@@ -557,8 +724,8 @@ impl Core {
         c: Option<&Collector>,
     ) -> RequestResult {
         self.start(step, preview)?;
-        let approve = |resources: Vec<Resource>| {
-            let p = Preview::ok("执行中遇到新的资源", "", Value::Null).resources(resources);
+        let approve = |summary: String, resources: Vec<Resource>| {
+            let p = Preview::ok(summary, "", Value::Null).resources(resources);
             self.decide(step, &p, Asks::Ask)
         };
         let record = |data: &Value| {
@@ -568,9 +735,15 @@ impl Core {
             };
             self.record_start(step.run_id, step.request_id, step.capability, &p)
         };
+        // 问模型要排队、重试，可能等很久：其间收紧了就不再发
+        let cancelled = || {
+            let slow = step.capability == "llm.ask";
+            self.stopped(step)
+                .or_else(|| slow.then(|| self.withdrawn(step, preview))?)
+        };
         let result = actor
             .execute(
-                &self.cx(step, c, &approve, &record, &|| self.stopped(step)),
+                &self.cx(step, c, &approve, &record, &cancelled),
                 step.capability,
                 step.args,
                 preview,
@@ -588,15 +761,23 @@ impl Core {
         run: &Run,
         step: &Step,
         app: Arc<LoadedApp>,
-        provided: &Provided,
+        contract: &Arc<Agreed>,
+        preview: &Preview,
     ) -> RequestResult {
         let message = Message::Request {
             capability: step.capability.into(),
             args: step.args.clone(),
             from: run.app.id().into(),
         };
-        let reply = self.run_for_request(run, app, message, step.request_id)?;
-        check(&provided.reply, &reply, "回复")?;
+        let withdrawn = || self.withdrawn(step, preview);
+        let r = ForRequest {
+            app,
+            contract: contract.clone(),
+            message,
+            request_id: step.request_id,
+        };
+        let reply = self.run_for_request(run, r, &withdrawn)?;
+        check(&contract.file.reply, &reply, "回复")?;
         if reply.to_string().len() > self.limits().message_bytes {
             return Err(RequestError::new(ErrorCode::LimitExceeded, "回复太大"));
         }
@@ -617,6 +798,18 @@ impl Core {
         done: Option<&Preview>,
     ) -> RequestResult<()> {
         body["reply"] = capability::to_value(&Reply::from(r.clone()));
+        if let (Some(c), Some(ok)) = (
+            step.app.contracts.get(step.capability),
+            body["reply"].get_mut("ok"),
+        ) {
+            *ok = for_ledger(c, true, ok);
+        }
+        // 给用户看的比较；应用拿到的回复里没有
+        if capability::SAVES.contains(&step.capability)
+            && let (Ok(_), Some(p)) = (r, done)
+        {
+            body["reply"]["ok"]["diff"] = p.data["diff"].clone();
+        }
         let read = step.read.get();
         capability::shorten_for_ledger(step.capability, step.action, &mut body["reply"], read);
         let now = self.now();
@@ -649,7 +842,7 @@ impl Core {
         app: &LoadedApp,
         item: &PlanItem,
         stops: u64,
-        askers: &[(String, u64)],
+        askers: &[Asker],
     ) -> RequestResult {
         let mut body = json!({
             "app_id": item.app_id,
@@ -674,6 +867,7 @@ impl Core {
             depth: 0,
             app,
             capability: &item.capability,
+            to: None,
             args: &item.args,
             reason: item.reason.as_deref(),
             session: None,
@@ -681,8 +875,11 @@ impl Core {
             any_state: true,
             stops,
             askers,
+            asked: None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            raw_files: None,
+            asked_by: OnceLock::new(),
             read: OnceLock::new(),
         };
         // 记下请求之后再看：在这之后才清除的，写数据时会发现
@@ -692,7 +889,7 @@ impl Core {
             let e = RequestError::new(ErrorCode::Changed, m);
             return self.finish(&step, Err(e), None);
         }
-        let handler = match self.find_handler(&item.capability) {
+        let handler = match self.find_handler(app, &item.capability) {
             Ok(h) => h,
             Err(e) => return self.finish(&step, Err(e), None),
         };

@@ -10,7 +10,7 @@ const VIEW: &str =
     "export async function view(): Promise<View> { return { type: 'text', text: '你好' }; }
     export async function act() {}";
 
-fn looks(e: &Env, app: &str) -> CommandResult<AppView> {
+pub fn looks(e: &Env, app: &str) -> CommandResult<AppView> {
     let c = Command::AppView {
         app: app.into(),
         preview: true,
@@ -308,7 +308,7 @@ fn what_was_agreed_is_kept() {
         .collect();
     e.install(ui_package("notes", json!({"net.get": sites}), VIEW));
     let run = e.agree("notes", &seen(&e, "notes")).unwrap().run_id;
-    e.clock.fetch_add(400 * 86_400_000, Ordering::SeqCst);
+    e.days_pass(40);
     e.sys().core().purge().unwrap();
     let cause = || match e.run(Command::Run { run }) {
         Response::Run(d) => d.cause,
@@ -326,7 +326,7 @@ fn what_was_agreed_is_kept() {
 #[test]
 fn samples_take_the_right_way() {
     let e = Env::new();
-    for name in ["todo", "expense"] {
+    for name in ["todo", "expense", "habits", "focus"] {
         e.install(sample(name));
         assert_eq!(
             e.app(name).next_step,

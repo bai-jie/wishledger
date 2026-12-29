@@ -1,19 +1,23 @@
 // 把核心给的代号换成给人看的说法，以及时间的写法。
 
+import { capabilities } from "/capabilities.js";
 import { exact, h, named, u } from "/dom.js";
+
+export { capabilities };
 
 const pad = (n) => String(n).padStart(2, "0");
 
-/** 今天只写时间，其他写日期；完整时间放在提示里。 */
+/** 昨天、今天、明天直接这样写，其他写日期；完整时间放在提示里。 */
 export function time(ms) {
   const d = new Date(ms);
   const now = new Date();
   const clock = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const day = `${d.getMonth() + 1}月${d.getDate()}日`;
-  const same = d.toDateString() === now.toDateString();
+  const near = (days) => d.toDateString() === new Date(now.getFullYear(), now.getMonth(), now.getDate() + days).toDateString();
+  const word = near(0) ? "今天" : near(-1) ? "昨天" : near(1) ? "明天" : "";
   const year = d.getFullYear() === now.getFullYear() ? "" : `${d.getFullYear()}年`;
   return h("time", { datetime: d.toISOString(), title: d.toLocaleString("zh-CN") },
-    same ? `今天 ${clock}` : `${year}${day} ${clock}`);
+    word ? `${word} ${clock}` : `${year}${day} ${clock}`);
 }
 
 /** 花费，带单位；便宜的模型一次常常不到 0.001 美元，不要显示成 0。 */
@@ -29,23 +33,6 @@ export const exactMoney = (c) => {
 /** 几次的总数，每种单位一项：不同单位不能相加。 */
 export const total = (costs) => costs.map((c, i) => [i > 0 && "、", money(c, "含估算")]);
 
-export const capabilities = {
-  "fs.list": "查看文件夹里的文件",
-  "fs.move": "移动文件",
-  "fs.read": "读文件内容",
-  "fs.write": "写文件",
-  "fs.edit": "改文件",
-  "cmd.run": "执行命令",
-  "net.get": "读取网页",
-  "llm.ask": "问模型",
-  "notify": "发通知",
-  "event.emit": "发出事件",
-  "state.get": "读自己保存的数据",
-  "state.list": "列出自己保存的数据",
-  "state.set": "保存自己的数据",
-  "time.now": "看时间",
-  "random.bytes": "取随机数",
-};
 export const capability = (c) => capabilities[c] ?? c;
 
 const encodings = {
@@ -72,6 +59,7 @@ export const appStatus = {
 
 export const nextStep = {
   fill_settings: "填设置",
+  choose_provider: "选由谁来做",
   confirm_permissions: "看权限",
   preview: "预演",
   add_model: "添加模型",
@@ -88,6 +76,12 @@ export const operationStatus = {
   unknown: ["结果未知", "bad"],
   in_progress: ["进行中", "new"],
 };
+
+/** 一条权限的三档。 */
+export const choices = { allow: ["允许", "on"], ask: ["每次问我", "warn"], deny: ["不允许", "bad"] };
+
+/** 清单 `permissions` 里的名字；和能力不完全一样。 */
+export const permissionTitle = (key) => ({ secret: "用密钥", state: "保存自己的数据" })[key] ?? capability(key);
 
 /** 请求的参数，常见的换成好懂的名字。 */
 export const argument = {
@@ -117,6 +111,10 @@ export function permission(line) {
     change && h("strong", {}, change), what, scope && ["：", exact(scope)], " ", u(id, "id"),
   ];
 }
+
+/** 一行说完一次运行：应用自己说了什么就引它的话（加引号，不当成事实），没说就写记录里的事实。 */
+export const saidOrDid = (e, max = 120) => (e.app_says && !e.error && !e.input_error
+  ? ["“", u(e.app_says.split("\n")[0].slice(0, max)), "”"] : u(e.summary.split("\n")[0].slice(0, max)));
 
 /** 决定的依据。清单的权限是用户同意过的，照这样说。 */
 export function basis(text) {

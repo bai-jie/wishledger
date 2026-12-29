@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    capability::{format_problems, to_value},
+    capability::{self, check_schema, event_problem, format_problems, to_value},
+    contract_file::{ContractExample, ContractFile},
     core::Limits,
     helper::Helper,
     manifest::{Example, ExampleRequest, Package},
@@ -115,14 +116,15 @@ pub fn run_examples(
     };
     let first_open = (package.manifest.ui.as_ref()).and_then(|_| walker.first_open());
     let mut out = vec![];
-    for e in &package.examples {
+    let agreed = contract_examples(package);
+    for e in package.examples.iter().chain(&agreed) {
         if stop().is_some() {
             return out;
         }
         let time = walker.time_left();
         if time.is_some() && !e.steps.is_empty() {
             let bad: Vec<_> = (e.steps.iter())
-                .flat_map(|s| bad_formats(&s.requests))
+                .flat_map(|s| bad_formats(package, &s.requests))
                 .collect();
             match bad.is_empty() {
                 true => out.extend(walker.example(e)),
@@ -143,8 +145,61 @@ pub fn run_examples(
     out
 }
 
+/// 它实现的约定里的例子，交给它跑。要联网、问模型的跑不了：由应用自己的例子给出模拟的回复，
+/// 消息和约定的例子一样就算跑过这一个。
+fn contract_examples(package: &Package) -> Vec<Example> {
+    let provided = (package.manifest.provides.keys()).filter_map(|k| package.contracts.get(k));
+    provided
+        .flat_map(|c| c.examples.iter().map(move |x| (c, x)))
+        .filter(|(c, x)| {
+            !(package.examples.iter())
+                .any(|e| asked(package, e).is_some_and(|a| a == (*c, Some(*x))))
+        })
+        .map(|(c, x)| Example {
+            name: format!("约定 {} 的例子“{}”", c.id, x.name),
+            message: Some(to_value(&Message::Request {
+                capability: c.id.clone(),
+                args: x.request.clone(),
+                from: "example".into(),
+            })),
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// 这个例子请求的是它实现的哪种能力，和约定里的哪个例子一样。
+fn asked<'a>(
+    package: &'a Package,
+    e: &Example,
+) -> Option<(&'a ContractFile, Option<&'a ContractExample>)> {
+    let m = e.message.as_ref().filter(|m| m["kind"] == "request")?;
+    let name = m["capability"].as_str()?;
+    package.manifest.provides.get(name)?;
+    let c = package.contracts.get(name)?;
+    let same = c.examples.iter().find(|x| x.request == m["args"]);
+    Some((c, same))
+}
+
+/// 实现者的回复和约定不符的地方。
+fn wrong_reply(c: &ContractFile, same: Option<&ContractExample>, reply: &Value) -> Option<String> {
+    if let Ok(v) = jsonschema::validator_for(&c.reply)
+        && let Err(e) = check_schema(&v, reply, "回复")
+    {
+        return Some(format!("{}：{}", c.id, e.message));
+    }
+    let want = &same.filter(|_| !c.any_answer)?.reply;
+    (want != reply).then(|| {
+        let short = |v: &Value| clip(&v.to_string(), 120);
+        let (want, got) = (short(want), short(reply));
+        format!(
+            "回复和约定 {} 的例子不一样：应当是 {want}，得到 {got}",
+            c.id
+        )
+    })
+}
+
 /// 请求和回复里不符合格式的地方。
-fn bad_formats(requests: &[ExampleRequest]) -> Vec<String> {
+fn bad_formats(package: &Package, requests: &[ExampleRequest]) -> Vec<String> {
     requests
         .iter()
         .flat_map(|r| {
@@ -152,7 +207,12 @@ fn bad_formats(requests: &[ExampleRequest]) -> Vec<String> {
                 Reply::Ok(v) => Some(v),
                 Reply::Error(_) => None,
             };
-            format_problems(&r.capability, &r.args, reply)
+            match package.contracts.get(&r.capability) {
+                Some(c) => {
+                    capability::problems_of(&r.capability, (&c.request, &c.reply), &r.args, reply)
+                }
+                None => format_problems(&r.capability, &r.args, reply),
+            }
         })
         .take(20)
         .map(|p| clip(&p, 300))
@@ -181,8 +241,16 @@ fn run_example(
     if let Err(e) = serde_json::from_value::<Message>(message.clone()) {
         return (vec![format!("例子里的 message 不符合格式：{e}")], None);
     }
+    if message["kind"] == "event"
+        && let Some(p) = event_problem(
+            message["type"].as_str().unwrap_or_default(),
+            &message["payload"],
+        )
+    {
+        return (vec![format!("例子里的 message：{p}")], None);
+    }
     // 格式不对时先不跑：一次说全，也免得引出一串“多出的请求”
-    let bad = bad_formats(&e.requests);
+    let bad = bad_formats(package, &e.requests);
     if !bad.is_empty() {
         return (bad, None);
     }
@@ -202,6 +270,9 @@ fn run_example(
         limits,
     );
     let mut problems = std::mem::take(&mut *mock.problems.lock().unwrap());
+    if let (Some((c, same)), Ok(reply)) = (asked(package, e), &result) {
+        problems.extend(wrong_reply(c, same, reply));
+    }
     let stopped = result.err();
     match (stopped.as_ref().map(|s| &s.reason), &e.fails_with) {
         (None, None) => {}

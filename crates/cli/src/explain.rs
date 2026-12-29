@@ -8,6 +8,7 @@ use wishledger_core::{
         ExplainAsk, ExplainInfo, Explanation, ExplanationStatus, LineRange, PermissionFact, Undo,
     },
     review::PermissionReview,
+    switches::chosen_lines,
 };
 
 use crate::{
@@ -66,7 +67,8 @@ pub fn run(c: &Client, args: ExplainArgs, json: bool) -> Result<(), String> {
     };
     if !json {
         let app = args.app.clone();
-        let Response::Permissions(review) = c.run(Command::Permissions { app })? else {
+        let Response::Permissions(review) = c.run(Command::Permissions { app, active: false })?
+        else {
             return Err(UNEXPECTED.into());
         };
         println!("{}", facts(&info, &review));
@@ -130,6 +132,9 @@ fn facts(i: &ExplainInfo, r: &PermissionReview) -> String {
     }
     for p in &i.permissions {
         let _ = write!(out, "\n  {}", fact(p, r));
+    }
+    for t in chosen_lines(r) {
+        let _ = write!(out, "\n  你收紧了 {}", esc(&t));
     }
     for t in &r.triggers {
         let _ = write!(out, "\n  运行：{}", esc(t));

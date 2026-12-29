@@ -308,7 +308,7 @@ fn limits() {
     }
     let x = explain(&e, "n", ExplainAsk::Overview).unwrap_err();
     assert!(x.message.contains("到了上限"), "{x}");
-    e.clock.fetch_add(86_400_001, Ordering::SeqCst);
+    e.days_pass(1);
     f.says(&good());
     explain(&e, "n", ExplainAsk::Overview).unwrap();
 }
@@ -461,7 +461,7 @@ fn an_app_with_its_own_page() {
     assert!(!i.permissions[0].lines.is_empty());
     f.says(
         &json!({"summary": "记待办。", "sections": [{"title": "画出来", "text": "列出待办。", "lines": ["1-3"]}],
-            "permissions": [{"name": "state", "text": "记下待办", "lines": ["61"]}]})
+            "permissions": [{"name": "state", "text": "记下待办", "lines": ["71"]}]})
         .to_string(),
     );
     let x = explain(&e, &id, ExplainAsk::Overview).unwrap();

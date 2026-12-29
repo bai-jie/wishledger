@@ -2,56 +2,57 @@
 
 import { login, onPhone, run, status } from "/api.js";
 import { button, empty, fill, h, message } from "/dom.js";
-import { down } from "/phone.js";
+import * as effects from "/effects.js";
 import * as apps from "/apps.js";
 import * as approvals from "/approvals.js";
 import * as explain from "/explain.js";
 import * as fix from "/fix.js";
+import * as home from "/home.js";
+import { hear, look, watchPinned } from "/look.js";
+import * as me from "/me.js";
+import { drawNav as draw } from "/nav.js";
+import * as phone from "/phone.js";
 import * as resources from "/resources.js";
+import * as saved from "/saved.js";
 import * as rules from "/rules.js";
 import * as settings from "/settings.js";
 import * as timeline from "/timeline.js";
 import * as view from "/view.js";
 import * as wish from "/wish.js";
 
+/** 名字、标题（页面自己还可以换）、画它的函数。 */
 const pages = [
-  ["apps", "应用", apps.list],
+  ["apps", "应用", home.show],
   ["app", null, apps.one],
   ["open", null, view.show],
+  ["data", null, saved.show],
   ["explain", null, explain.show],
   ["wish", "许愿", wish.show],
   ["fix", null, fix.one],
-  ["timeline", "时间线", timeline.show],
+  ["timeline", "动态", timeline.show],
   ["approvals", "待批准", approvals.show],
   ["rules", "规则", rules.show],
+  ["me", "我的", me.show],
+  ["look", "外观", me.appearance],
+  ["phone", "在手机上", phone.show],
+  ["help", "帮助", me.help],
   ["resources", "模型", resources.show],
-  ["settings", "设置", settings.show],
+  ["settings", "记录", settings.show],
 ];
 
 const nav = document.getElementById("nav");
 const main = document.getElementById("main");
 
 /** 页面共用的：最近一次状态。 */
-const shared = { approvals: [], last_record: 0, samples: [], online: true };
+const shared = { approvals: [], last_record: 0, samples: [], online: true, apps: [] };
+/** 从“我的”点进去的。 */
+const inMe = ["approvals", "rules", "resources", "settings", "look", "phone", "help"];
 let current = {};
 let wishes = 0;
 
 function drawNav() {
   const n = shared.approvals.length;
-  const counts = { approvals: [n, `${n} 个请求等你批准`], wish: [wishes, `${wishes} 个问题等你回答`] };
-  const at = { app: "apps", open: "apps", explain: "apps", fix: "timeline" }[current.name] ?? current.name;
-  const focused = nav.contains(document.activeElement) && document.activeElement.getAttribute("href");
-  fill(nav,
-    h("p", { class: "brand" }, "wishledger"),
-    h("ul", {}, pages.filter(([, text]) => text).map(([name, text]) => {
-      const [count, label] = counts[name] ?? [0];
-      return h("li", {}, h("a", { href: `#/${name}`, "aria-current": at === name ? "page" : undefined },
-        text, count > 0 && h("span", { class: "count", "aria-label": label }, count)));
-    })),
-    h("p", { class: `connection ${shared.online ? "" : "lost"}`, role: "status" },
-      onPhone() ? (shared.online ? "wishledger 在运行" : "wishledger 停了")
-        : shared.online ? "常驻进程在运行" : "连不上常驻进程"));
-  if (focused) nav.querySelector(`a[href="${CSS.escape(focused)}"]`)?.focus();
+  draw(nav, { page: current, approvals: n, wishes, online: shared.online, apps: shared.apps });
   document.title = `${n > 0 ? `（${n} 个待批准）` : ""}${current.title ?? "wishledger"}`;
 }
 
@@ -71,7 +72,8 @@ function parse() {
 async function show(focus = true) {
   const { page: [name, text, f], id, query } = parse();
   const root = h("div", { class: `page page-${name}` });
-  const here = { name, title: text ?? "应用", root };
+  const here = { name, id, title: text ?? "应用", root };
+  const was = current.name;
   current.stop?.();
   current = here;
   drawNav();
@@ -85,13 +87,17 @@ async function show(focus = true) {
       return;
     }
     Object.assign(here, page);
+    effects.at(name);
     drawNav();
-    fill(main, root);
+    await effects.swap(was, name, id, () => current === here
+      && fill(main, inMe.includes(name) && h("div", { class: "up" }, h("a", { class: "back", href: "#/me" }, "我的")), root));
+    if (current !== here) return;
   } catch (e) {
     if (current !== here) return;
     if (e.code === "logged-out") return loggedOut();
     // 应用不在了：应用页会说明
-    if (e.code === "not_found" && ["open", "explain"].includes(name)) return location.replace(`#/app/${encodeURIComponent(id)}`);
+    if (e.code === "not_found" && ["open", "explain", "data"].includes(name)) return location.replace(`#/app/${encodeURIComponent(id)}`);
+    effects.at(name);
     fill(main, h("div", { class: "page" }, empty("这一页没有打开",
       h("p", {}, message(e)), button("再试一次", () => show()))));
   } finally {
@@ -104,8 +110,10 @@ async function show(focus = true) {
 }
 
 let ended = false;
-/** 有变化而页面还没有跟着重画（取数据出错了）：下次再试。 */
+/** 有变化而页面还没有跟着重画（正在画，或取数据出错了）：下次再试。 */
 let behind = false;
+/** 正在跟着变化重画的页面。 */
+let drawing;
 /** 数过等你回答的许愿了。 */
 let counted = false;
 function loggedOut() {
@@ -116,7 +124,7 @@ function loggedOut() {
   nav.hidden = true;
   document.getElementById("offline")?.remove();
   fill(main, h("div", { class: "page" }, empty("请重新打开界面",
-    h("p", {}, "为了安全，每次启动常驻进程后都要重新打开一次；链接也只能用一次。"),
+    h("p", {}, "为了安全，后台每次启动后都要重新打开一次；链接也只能用一次。"),
     h("p", {}, "在终端里运行："), h("pre", { class: "command" }, "wishledger ui"),
     h("p", {}, "桌面版会自动重新打开；没有的话，点一下托盘里的图标。"))));
 }
@@ -129,11 +137,32 @@ function online(yes) {
   document.getElementById("offline")?.remove();
   if (!yes) {
     document.body.append(h("div", { id: "offline", role: "alert" },
-      onPhone() ? down() : [h("strong", {}, "连不上常驻进程。"),
+      onPhone() ? phone.down() : [h("strong", {}, "连不上后台。"),
         " 现在看到的可能已经过时。它如果停了，请在终端里运行 wishledger ui 重新打开（桌面版不用）；暂时断开会自动恢复。"]));
   }
   // 刚断开时多半取不到数据；恢复后 poll 会再来一次
   Promise.resolve(current.changed?.(shared)).catch((e) => e.code || console.error(e));
+}
+
+watchPinned(async () => {
+  if (look().pinned.some((id) => !shared.apps.some((a) => a.app === id))) shared.apps = await run("apps").catch(() => shared.apps);
+  drawNav();
+});
+/** 不让 `poll` 等它：重画可能很慢，这期间也要马上看到新的待批准。 */
+async function redraw(page) {
+  drawing = page;
+  behind = false;
+  try {
+    await page.changed?.(shared);
+  } catch (e) {
+    behind = true;
+    if (e.code === "logged-out") loggedOut();
+    else if (e.code === "offline") online(false);
+    // 应用在取数据的途中卸载了：下次就会说它不在了
+    else if (!["not_ready", "not_found"].includes(e.code)) console.error(e);
+  } finally {
+    if (drawing === page) drawing = undefined;
+  }
 }
 
 async function poll() {
@@ -144,22 +173,23 @@ async function poll() {
     const asked = JSON.stringify(s.approvals.map((a) => a.digest));
     const other = asked !== JSON.stringify(shared.approvals.map((a) => a.digest));
     Object.assign(shared, s);
+    hear(s.home);
     behind ||= news || other;
     online(true);
     if (news || !counted) {
       const w = await run("wishes", { limit: 10 });
-      wishes = w.filter((x) => x.status === "question" && !x.uninstalled).length;
+      wishes = w.filter((x) => x.status === "question" && !x.uninstalled && !x.stuck).length;
     }
+    // 左边固定的应用要有名称和图标
+    if ((news || !counted) && look().pinned.length > 0 && current.name !== "apps") shared.apps = await run("apps");
     if (news || other || !counted) drawNav();
     counted = true;
-    if (behind) {
-      await current.changed?.(shared);
-      behind = false;
-    }
+    if (behind && drawing !== current) redraw(current);
   } catch (e) {
     if (e.code === "logged-out") return loggedOut();
     if (e.code === "offline") online(false);
-    else console.error(e);
+    // 正在退出：下次就连不上了
+    else if (e.code !== "not_ready") console.error(e);
   }
   setTimeout(poll, shared.online ? 2000 : 1500);
 }
@@ -175,6 +205,7 @@ async function start() {
   try {
     await login();
     Object.assign(shared, await status());
+    hear(shared.home);
   } catch (e) {
     if (e.code === "logged-out") return loggedOut();
     online(false);

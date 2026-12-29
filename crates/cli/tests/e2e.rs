@@ -244,6 +244,32 @@ fn tidy_downloads_through_server() {
     assert!(e.ok(&["apps"]).contains("启用，版本 1"));
 }
 
+/// 打开“有新文件就整理”后，下载完就移走；没开常驻进程时下载的，开了就补上。
+#[test]
+fn new_files_are_tidied_by_the_server() {
+    let e = Env::new();
+    let app = "tidy-downloads";
+    e.ok(&["install", &sample(app)]);
+    e.ok(&["settings", app, "auto=on"]);
+    assert!(e.ok(&["settings", app]).contains("开着"));
+    e.ok(&["permissions", app, "--confirm"]);
+    let plan = e.json(&["preview", app]);
+    e.ok(&["confirm", &plan["id"].to_string()]);
+    let wait = |name: &str| {
+        let start = Instant::now();
+        while !e.exists(name) {
+            assert!(start.elapsed() < Duration::from_secs(40), "没有移动 {name}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    e.old_file("a.jpg");
+    let s = e.serve();
+    fs::write(e.path("home/Downloads/b.jpg"), "x").unwrap();
+    wait("图片/a.jpg");
+    wait("图片/b.jpg");
+    s.terminate();
+}
+
 /// 不加 --yes 只说明，什么也不做；卸载后移动过的文件仍能撤销，同一个应用可以再装。
 #[test]
 fn uninstall_asks_first() {
@@ -286,6 +312,387 @@ fn uninstall_asks_first() {
     assert!(text.contains("下一步"), "{text}");
     assert!(e.err(&["preview", app]).contains("还没有确认权限"));
     assert!(e.ok(&["apps", "--uninstalled"]).contains("没有卸载过应用"));
+}
+
+/// 用假的 systemctl：只记下参数，`fail` 在就失败。
+#[cfg(target_os = "linux")]
+#[test]
+fn autostart_writes_and_removes_its_service() {
+    let e = Env::new();
+    let bin = e.path("bin");
+    fs::create_dir(&bin).unwrap();
+    let fake = format!(
+        "#!/bin/sh\n[ -e '{0}/fail' ] && {{ echo 坏了 >&2; exit 1; }}\necho \"$@\" >> '{0}/log'\n",
+        e.path("").display()
+    );
+    fs::write(bin.join("systemctl"), fake).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+    fs::set_permissions(bin.join("systemctl"), mode).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let mut c = e.command(&["autostart"]);
+        c.args(args).env("PATH", &path);
+        let o = c.env("XDG_CONFIG_HOME", e.path("config")).output().unwrap();
+        let all = [o.stdout, o.stderr].concat();
+        (o.status.success(), String::from_utf8(all).unwrap())
+    };
+    let units = || -> Vec<PathBuf> {
+        let dir = fs::read_dir(e.path("config/systemd/user"));
+        dir.map_or(vec![], |d| d.map(|f| f.unwrap().path()).collect())
+    };
+    let log = || fs::read_to_string(e.path("log")).unwrap_or_default();
+
+    assert!(run(&[]).1.contains("不会自动启动"));
+    assert!(run(&["off"]).1.contains("本来就没有打开"));
+    // 没成功就不留下文件
+    fs::write(e.path("fail"), "").unwrap();
+    let (ok, says) = run(&["on"]);
+    assert!(
+        !ok && says.contains("坏了") && says.contains("没有打开"),
+        "{says}"
+    );
+    assert!(units().is_empty());
+    fs::remove_file(e.path("fail")).unwrap();
+
+    let (ok, says) = run(&["on"]);
+    assert!(ok && says.contains("已经启动"), "{says}");
+    let [unit] = &units()[..] else { panic!() };
+    let name = unit.file_name().unwrap().to_str().unwrap().to_string();
+    assert!(log().ends_with(&format!(
+        "--user daemon-reload\n--user reset-failed {name}\n--user enable --now {name}\n"
+    )));
+    let text = fs::read_to_string(unit).unwrap();
+    let data = format!("--data-dir \"{}\"", e.path("data").display());
+    assert!(text.contains(&data) && text.contains(env!("CARGO_BIN_EXE_wishledger")));
+    assert!(run(&[]).1.contains("登录后自动启动常驻进程，服务是"));
+    // 程序换过位置；改的时候没成功，就还是原来的
+    let moved = text.replace("ExecStart=\"", "ExecStart=\"/old");
+    fs::write(unit, &moved).unwrap();
+    assert!(run(&[]).1.contains("可能换过位置"));
+    fs::write(e.path("fail"), "").unwrap();
+    let (ok, says) = run(&["on"]);
+    assert!(!ok && says.contains("还是原来的设置"), "{says}");
+    assert_eq!(fs::read_to_string(unit).unwrap(), moved);
+    fs::remove_file(e.path("fail")).unwrap();
+
+    // 已经有常驻进程时不再启动一个
+    let server = e.serve();
+    let (ok, says) = run(&["on"]);
+    assert!(ok && says.contains("没有另外启动"), "{says}");
+    assert!(log().ends_with(&format!("--user enable {name}\n")));
+    assert_eq!(fs::read_to_string(unit).unwrap(), text);
+    drop(server);
+
+    let (ok, says) = run(&["off"]);
+    assert!(ok && says.contains("数据没有动"), "{says}");
+    assert!(log().ends_with(&format!(
+        "--user disable --now {name}\n--user daemon-reload\n"
+    )));
+    assert!(units().is_empty() && e.path("data").is_dir());
+
+    // 用户自己写的不动
+    fs::write(unit, "[Service]\nExecStart=/mine\n").unwrap();
+    for args in [["on"], ["off"]] {
+        let (ok, says) = run(&args);
+        assert!(!ok && says.contains("没有动它"), "{says}");
+    }
+    assert!(run(&[]).1.contains("由它决定"));
+    assert!(fs::read_to_string(unit).unwrap().contains("/mine"));
+
+    // 账本打不开也关得掉，数据目录没有了也不会又建出来。这时只用系统目录里的 systemctl，没有就报错
+    let wants = e.path("config/systemd/user/default.target.wants");
+    fs::create_dir_all(&wants).unwrap();
+    for broken in [true, false] {
+        fs::write(unit, &text).unwrap();
+        std::os::unix::fs::symlink(unit, wants.join(&name)).unwrap();
+        match broken {
+            true => fs::write(e.path("data/ledger.db"), "坏的").unwrap(),
+            false => fs::remove_dir_all(e.path("data")).unwrap(),
+        }
+        let before = log();
+        let (_, says) = run(&["off"]);
+        assert!(!unit.exists(), "{says}");
+        assert!(wants.join(&name).symlink_metadata().is_err());
+        assert_eq!(log(), before);
+    }
+    assert!(!e.path("data").exists());
+}
+
+/// 标准错误会进系统日志时，不打印应用的通知。
+#[test]
+fn the_service_does_not_print_notifications() {
+    let e = Env::new();
+    let allowed = serde_json::json!({"permissions": {"notify": true}});
+    enable(
+        &e,
+        "a",
+        allowed,
+        r#"await notify({title: "悄悄话", body: ""});"#,
+    );
+    for (args, printed) in [
+        (&["serve"][..], true),
+        (&["serve", "--no-notifications"], false),
+    ] {
+        let log = e.path("log");
+        let mut c = e.command(args);
+        c.stderr(fs::File::create(&log).unwrap());
+        let s = Server(c.spawn().unwrap());
+        let said = || fs::read_to_string(&log).unwrap();
+        let start = Instant::now();
+        while !said().contains("常驻进程已启动") {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        e.ok(&["trigger", "a"]);
+        s.terminate();
+        assert_eq!(said().contains("悄悄话"), printed);
+    }
+}
+
+/// 登录后自动运行的程序：别人能写的地方、agent 用过的工作目录里的都不行；
+/// 反过来，工作目录里有这样的程序时也不能开始 agent 会话。
+#[cfg(target_os = "linux")]
+#[test]
+fn programs_started_at_login_are_kept_from_agents() {
+    let e = Env(tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap());
+    fs::create_dir_all(e.path("home/proj")).unwrap();
+    let program = e.path("home/proj/wishledger");
+    fs::hard_link(env!("CARGO_BIN_EXE_wishledger"), &program).unwrap();
+    let check = |p: &Path| {
+        let o = e.output(&["autostart", "--check", p.to_str().unwrap()]);
+        (
+            o.status.success(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    let config = e.path("config");
+    let mcp = || {
+        let mut c = e.command(&["mcp"]);
+        c.arg(e.path("home/proj")).env("XDG_CONFIG_HOME", &config);
+        let o = c.output().unwrap();
+        (
+            o.status.success(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    assert_eq!(check(&program), (true, String::new()));
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    fs::write(tmp.path().join("x"), "").unwrap();
+    assert!(check(&tmp.path().join("x")).1.contains("别的用户也能写"));
+
+    // 桌面版的文件指向工作目录里
+    fs::create_dir_all(config.join("autostart")).unwrap();
+    let file = config.join("autostart/wishledger-desktop.desktop");
+    let text = format!("[Desktop Entry]\nExec=\"{}\" --hidden\n", program.display());
+    fs::write(&file, text).unwrap();
+    let (ok, says) = mcp();
+    assert!(!ok && says.contains("下次登录就会执行"), "{says}");
+    fs::remove_file(&file).unwrap();
+
+    // 标准输入是空的，会话马上正常结束；之后这里的程序就不行了
+    let (ok, says) = mcp();
+    assert!(ok, "{says}");
+    let (ok, says) = check(&program);
+    assert!(!ok && says.contains("可能被改过"), "{says}");
+}
+
+/// 从没启用过的，放弃就是卸载：先说明，同意才做。启用过的只放弃新版本，不用问。
+#[test]
+fn discard_asks_first_when_it_uninstalls() {
+    let e = Env::new();
+    let app = "tidy-downloads";
+    e.ok(&["install", &sample(app)]);
+    let o = e.output(&["discard", app]);
+    assert!(o.status.success());
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr),
+    );
+    assert!(out.contains("卸载") && err.contains("还没有放弃") && err.contains("--yes"));
+    assert!(e.ok(&["apps"]).contains(app));
+    assert!(e.json(&["discard", app])["digest"].is_string());
+    e.ok(&["discard", app, "--yes"]);
+    assert!(!e.ok(&["apps"]).contains(app));
+    assert!(e.err(&["discard", app]).contains(app));
+
+    tidy_flow(&e);
+    e.ok(&["settings", app, "folder=~/Downloads/图片"]);
+    e.ok(&["discard", app]);
+    assert!(e.ok(&["apps"]).contains("启用"));
+    assert!(e.err(&["discard", app]).contains("没有待启用的版本"));
+}
+
+/// 收紧一条权限，马上生效；放回“允许”先问。
+#[test]
+fn a_permission_can_be_tightened() {
+    let e = Env::new();
+    let (app, key) = ("tidy-downloads", "fs.move:@folder");
+    tidy_flow(&e);
+    let text = e.ok(&["permissions", app]);
+    assert!(
+        text.contains("[允许] 移动文件：~/Downloads") && text.contains(key),
+        "{text}"
+    );
+    let set = |to: &str, more: &[&str]| {
+        let mut args = vec!["permissions", app, "--set", key, to];
+        args.extend(more);
+        e.output(&args)
+    };
+    assert!(String::from_utf8_lossy(&set("no", &[]).stderr).contains("allow、ask"));
+    let o = set("deny", &[]);
+    assert!(o.status.success());
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(
+        text.contains("可能因此做不成") && text.contains("[不允许] 移动文件"),
+        "{text}"
+    );
+    e.old_file("c.png");
+    let d = e.json(&["trigger", app]);
+    assert!(e.exists("c.png"));
+    let text = e.ok(&["run", &d["entry"]["run_id"].to_string()]);
+    assert!(
+        text.contains("设成了“不允许”") && text.contains(&format!("wishledger permissions {app}")),
+        "{text}"
+    );
+    assert!(e.ok(&["rules"]).contains("移动文件"));
+
+    let o = set("allow", &[]);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("还没有改"));
+    assert!(e.ok(&["permissions", app]).contains("[不允许] 移动文件"));
+    assert!(set("allow", &["--yes"]).status.success());
+    e.ok(&["trigger", app]);
+    assert!(e.exists("图片/c.png"));
+
+    // 每次问我：答复一次，这次运行里都算
+    assert!(set("ask", &[]).status.success());
+    for n in ["d.png", "e.png", "f.png"] {
+        e.old_file(n);
+    }
+    let s = e.serve();
+    let mut t = e
+        .command(&["trigger", app])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    let p = loop {
+        if let Some(p) = e.json(&["approvals"]).get(0) {
+            break p.clone();
+        }
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let text = e.ok(&["approvals"]);
+    assert!(
+        text.contains("--whole-run")
+            && text.contains("contracts show fs.move --app tidy-downloads"),
+        "{text}"
+    );
+    e.ok(&[
+        "approve",
+        &p["id"].to_string(),
+        p["digest"].as_str().unwrap(),
+        "--whole-run",
+    ]);
+    assert!(t.wait().unwrap().success());
+    assert!(
+        ["d.png", "e.png", "f.png"]
+            .iter()
+            .all(|n| e.exists(&format!("图片/{n}")))
+    );
+    s.terminate();
+
+    let text = e.ok(&["contracts", "show", "fs.read"]);
+    for want in [
+        "读文件内容",
+        "wishledger 定的",
+        "交出去",
+        "path",
+        "不记账",
+        "JSON Schema",
+    ] {
+        assert!(text.contains(want), "{want}：{text}");
+    }
+    assert!(e.err(&["contracts", "show", "bb.get"]).contains("bb.get"));
+}
+
+/// 导出、卸载、装回来：设置和数据都在，密钥、权限要重新来。看数据和删几条也都能在终端里做。
+#[test]
+fn an_exported_app_can_be_installed_again() {
+    let e = Env::new();
+    let dir = e.path("counter");
+    fs::create_dir(&dir).unwrap();
+    let manifest = r#"{"id": "counter", "version": 2, "name": "数数",
+        "settings": {"step": {"title": "一次加几", "default": "1"}},
+        "triggers": [{"event": "manual", "actor": "main"}], "permissions": {"state": true}}"#;
+    fs::write(dir.join("manifest.json"), manifest).unwrap();
+    let code = "export default async function main(message: Message, context: Context) {
+        const n = Number((await state.get({ key: 'n' })).value ?? 0) + Number(context.settings.step);
+        await state.set({ key: 'n', value: n }); await state.set({ key: '备注', value: '一\\n二' });
+        return `数到 ${n}`; }";
+    fs::write(dir.join("main.ts"), code).unwrap();
+    let enable = || {
+        e.ok(&["permissions", "counter", "--confirm"]);
+        let plan = e.json(&["preview", "counter"]);
+        e.ok(&["confirm", &plan["id"].to_string()]);
+        plan
+    };
+    e.ok(&["install", dir.to_str().unwrap()]);
+    e.ok(&["settings", "counter", "step=5"]);
+    enable();
+    let text = e.ok(&["data", "list", "counter"]);
+    assert!(text.contains("2 条数据") && text.contains("备注"), "{text}");
+    let text = e.ok(&["data", "show", "counter", "备注"]);
+    assert!(text.contains("| 一") && text.contains("| 二"), "{text}");
+
+    let file = e.path("数数.json");
+    let file = file.to_str().unwrap();
+    let text = e.ok(&["export-app", "counter", file]);
+    assert!(text.contains("2 条数据") && text.contains("隐私"), "{text}");
+    assert!(e.err(&["export-app", "counter", file]).contains("不能新建"));
+    let saved = fs::read_to_string(file).unwrap();
+    assert!(saved.contains("\n    \"n\": 5"), "{saved}");
+    assert!(e.err(&["install", file]).contains("已经装着"));
+    // --json 也照样写文件；不给文件名就输出文件的内容
+    let (again, out) = (e.path("again.json"), e.path("out.json"));
+    let said = e.json(&["export-app", "counter", again.to_str().unwrap()]);
+    assert_eq!((&said["items"], again.is_file()), (&2.into(), true));
+    let text = e.ok(&["--json", "export-app", "counter"]);
+    fs::write(&out, text).unwrap();
+    assert!(
+        e.err(&["install", out.to_str().unwrap()])
+            .contains("已经装着")
+    );
+    e.ok(&["uninstall", "counter", "--yes"]);
+
+    let text = e.ok(&["install", file]);
+    assert!(
+        text.contains("2 条数据") && text.contains("启用时才放回"),
+        "{text}"
+    );
+    for args in [["next", "counter"], ["permissions", "counter"]] {
+        assert!(e.ok(&args).contains("从应用文件装的"));
+    }
+    // 不要其中一条
+    let o = e.output(&["data", "remove", "counter", "备注"]);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("还没有删除"));
+    e.ok(&["data", "remove", "counter", "备注", "--yes"]);
+    assert_eq!(e.json(&["data", "list", "counter"])["all"]["items"], 1);
+    let plan = enable();
+    assert_eq!(plan["app_says"], "数到 10");
+    assert!(e.ok(&["timeline"]).contains("放回了应用文件里的 1 条数据"));
+    assert!(e.ok(&["trigger", "counter"]).contains("数到 15"));
+    assert!(!e.ok(&["next", "counter"]).contains("从应用文件装的"));
+
+    fs::write(e.path("bad.json"), &saved[..saved.len() / 2]).unwrap();
+    let bad = e.path("bad.json");
+    assert!(
+        e.err(&["install", bad.to_str().unwrap()])
+            .contains("不完整")
+    );
 }
 
 #[test]
@@ -1627,6 +2034,47 @@ fn the_desktop_app_gets_news_and_its_server_ends_with_it() {
     assert!(!e.path("data/socket").exists());
 }
 
+/// 没有常驻进程时问不到人；之后批准，重新运行一次。
+#[test]
+fn a_missed_request_can_be_approved_later() {
+    let e = Env::new();
+    enable(
+        &e,
+        "say",
+        serde_json::json!({"permissions": {"notify": true}}),
+        "await notify({ title: '喝水', body: '' });",
+    );
+    assert_eq!(e.json(&["unanswered"]), serde_json::json!([]));
+    e.ok(&["rules", "add", "ask-user", "--capability", "notify"]);
+    e.output(&["trigger", "say"]);
+    let text = e.ok(&["unanswered"]);
+    assert!(
+        text.contains("喝水") && text.contains("没有人能答复"),
+        "{text}"
+    );
+    let x = e.json(&["unanswered"])[0]["request"].take();
+    let (id, digest) = (x["id"].to_string(), x["digest"].as_str().unwrap());
+    assert!(text.contains(&format!("wishledger rerun {id} {digest} --approve")));
+    // 到时再问：还是没有人能答复
+    e.output(&["rerun", &id, digest]);
+    let y = e.json(&["unanswered"])[0]["request"].take();
+    assert_ne!(x["id"], y["id"]);
+    let (id, digest) = (y["id"].to_string(), y["digest"].as_str().unwrap());
+    let run = e.ok(&["rerun", &id, digest, "--approve"]);
+    assert!(
+        run.contains("重新运行") && run.contains("之后批准"),
+        "{run}"
+    );
+    assert!(
+        e.err(&["rerun", &id, digest, "--approve"])
+            .contains("没有这个")
+    );
+    e.output(&["trigger", "say"]);
+    let id = e.json(&["unanswered"])[0]["request"]["id"].to_string();
+    e.ok(&["dismiss", &id]);
+    assert!(e.ok(&["unanswered"]).contains("没有没等到"));
+}
+
 #[test]
 fn the_desktop_app_uses_a_running_server_and_leaves_it_alone() {
     let e = Env::new();
@@ -1697,7 +2145,7 @@ fn apps_with_only_an_interface_are_enabled_in_one_step() {
         t.answer("同意这些权限并启用吗？ [y/n]", 1, "y\n");
         let out = t.finish();
         let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("没有 {s}：{out}"));
-        assert!(at("| 要做什么") < at("state（") && at("state（") < at("[y/n]"));
+        assert!(at("| 要做什么") < at("state：") && at("state：") < at("[y/n]"));
         assert!(out.contains("已启用"), "{out}");
         assert!(enabled(&e));
     }
@@ -1724,7 +2172,7 @@ impl Phone {
         let mut p = Desktop::spawn(&mut e.command(&["__android"]));
         let input = p.child.stdin.take();
         let mut p = Self(p, input);
-        p.say(json!({"now": {"files": files, "looking": false}}));
+        p.say(json!({"now": {"files": files, "looking": false, "reachable": true}}));
         p.0.any("/ready");
         p
     }
@@ -1777,7 +2225,7 @@ fn the_phone_app_talks_without_a_port() {
     let folders = json!({"command": "folders", "folder": null});
     let r = p.run(5, folders.clone());
     assert!(r["error"]["message"].as_str().unwrap().contains("没有允许"));
-    p.say(json!({"now": {"files": true, "looking": false}}));
+    p.say(json!({"now": {"files": true, "looking": false, "reachable": true}}));
     let r = p.run(6, folders);
     assert!(r["ok"].is_object(), "{r}");
     // 标准输入关闭就退出
@@ -1799,6 +2247,6 @@ fn the_phone_app_hears_when_the_next_timer_is() {
     let told = |s: &Value| s["busy"] == false && s["next"] == next;
     p.0.wait("/state", told);
     // 没有变化也再说一遍：手机改了时间后外壳要等它重新算
-    p.say(json!({"now": {"files": true, "looking": false}}));
+    p.say(json!({"now": {"files": true, "looking": false, "reachable": true}}));
     p.0.wait("/state", told);
 }

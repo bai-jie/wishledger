@@ -6,6 +6,7 @@ import { action, block, button, empty, exact, field, fill, h, inlineOrBlock, lis
 import { deleteContents } from "/contents.js";
 import { doing, follow, set } from "/progress.js";
 import { failedRun } from "/fix.js";
+import { risks, tightened } from "/permissions.js";
 import { permission, tag, time, total } from "/words.js";
 import { carry, sent } from "/wish.js";
 
@@ -271,12 +272,13 @@ function drawFacts(box, app, info, review, recent, see) {
   const about = (f) => ["。", h("strong", {}, undoWords[f.undo]), "。", f.lines.length > 0 && ["代码里写到它的：", see(f.lines)]];
   fill(box,
     h("h2", { id: "facts-title" }, "系统确认的 ", tag(["从清单、设置和账本得出", "on"])),
-    review.risks.length > 0 && h("div", { class: "risk" }, h("strong", {}, "注意"), ul(review.risks.map((x) => u(x)))),
+    risks(review),
     review.missing_settings.length > 0 && h("div", { class: "risk" }, h("strong", {}, "还不能用，先填好设置"), ul(review.missing_settings.map((x) => u(x)))),
     h("h3", {}, "允许它做的"),
     review.permissions.length + more.length === 0 ? h("p", {}, "没有申请任何权限。")
       : ul([...review.permissions.map((line) => [permission(line), known(line) && about(known(line))]),
         ...more.map((f) => [f.description, " ", u(f.name, "id"), "（设置里还没有选）", about(f)])], "plain dots"),
+    tightened(review).length > 0 && [h("p", {}, "其中你收紧了：", h("a", { href: `#/app/${encodeURIComponent(app)}` }, "去改")), ul(tightened(review), "plain dots")],
     h("h3", {}, "什么时候运行"),
     review.triggers.length ? ul(review.triggers.map((x) => u(x)), "plain dots") : h("p", {}, "自己不会运行。"),
     h("h3", {}, "最近实际做过什么"),

@@ -34,7 +34,15 @@ pub struct ClearArgs {
     yes: bool,
 }
 
-const LATER: &str = "确定的话加上 --yes 再运行一次";
+#[derive(clap::Args)]
+pub struct DiscardArgs {
+    app: String,
+    /// 从没启用过的应用就此卸载，不再询问
+    #[arg(long)]
+    yes: bool,
+}
+
+pub const LATER: &str = "确定的话加上 --yes 再运行一次";
 
 /// 要直接执行的命令；用户没有同意就返回 None。
 pub fn uninstall(c: &Client, a: UninstallArgs, json: bool) -> Result<Option<Command>, String> {
@@ -72,6 +80,27 @@ pub fn uninstall(c: &Client, a: UninstallArgs, json: bool) -> Result<Option<Comm
     Ok(yes.then_some(command))
 }
 
+/// 从没启用过的，放弃就是卸载，同样先说明再问。
+pub fn discard(c: &Client, a: DiscardArgs, json: bool) -> Result<Option<Command>, String> {
+    let info = c.app(&a.app)?;
+    let command = Command::DiscardPending {
+        app: a.app.clone(),
+        version: info.pending.as_ref().map(|p| p.version),
+    };
+    if a.yes || info.active.is_some() || info.pending.is_none() {
+        return Ok(Some(command));
+    }
+    let check = c.run(Command::CheckUninstall { app: a.app })?;
+    if json || !std::io::stdin().is_terminal() {
+        print(&check, json)?;
+        eprintln!("它从没启用过，放弃就是卸载。还没有放弃。{LATER}");
+        return Ok(None);
+    }
+    let text = format!("它从没启用过，放弃就是卸载。\n{}", show::response(&check));
+    let yes = terminal::ask_yes(&text, "放弃并卸载它吗？不能恢复。");
+    Ok(yes.then_some(command))
+}
+
 pub fn clear(c: &Client, a: ClearArgs, json: bool) -> Result<Option<Command>, String> {
     let command = Command::ClearAppData { app: a.app.clone() };
     if a.yes {
@@ -100,9 +129,10 @@ pub fn clear(c: &Client, a: ClearArgs, json: bool) -> Result<Option<Command>, St
 }
 
 pub fn data(d: &AppData) -> String {
-    match d.items {
-        0 => "它没有保存数据".into(),
-        n => format!("它保存了 {n} 条数据，{}", size(d.bytes)),
+    match (d.items, d.exported_at) {
+        (0, _) => "它没有保存数据".into(),
+        (_, Some(at)) => crate::data::brought(d, at),
+        (n, None) => format!("它保存了 {n} 条数据，{}", size(d.bytes)),
     }
 }
 
@@ -151,7 +181,13 @@ pub fn check(c: &UninstallCheck) -> String {
     ));
     line(match c.data.items {
         0 => "它没有保存数据".into(),
-        n => format!("删掉它保存的 {n} 条数据，{}", size(c.data.bytes)),
+        n => {
+            let what = match c.data.exported_at {
+                Some(_) => "应用文件带来、还没启用的",
+                None => "它保存的",
+            };
+            format!("删掉{what} {n} 条数据，{}", size(c.data.bytes))
+        }
     });
     if !c.rules.is_empty() {
         line("删掉只针对它的规则：".into());
@@ -167,6 +203,6 @@ pub fn check(c: &UninstallCheck) -> String {
         line(format!("用到它的应用会受影响：{}", all.join("、")));
     }
     out += "\n留着：做过的事还在时间线里，移动过的文件仍能撤销；密钥库里的密钥也不动。\n\
-            只是暂时不用，停用就行。";
+            只是暂时不用，停用就行。以后还想装回来，先用 wishledger export-app 导出。";
     clean(&out)
 }

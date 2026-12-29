@@ -401,7 +401,8 @@ fn an_app_that_writes_too_much_every_day_is_paused() {
     assert_eq!(e.app("x").status, AppStatus::Paused);
     assert!(e.app("x").paused_reason.unwrap().contains("1 MB"));
     // 一天之后又可以了
-    e.clock.store(T0 + 86_400_001, Ordering::SeqCst);
+    e.days_pass(1);
+    e.clock.fetch_add(1, Ordering::SeqCst);
     e.run(Command::Enable { app: "x".into() });
     assert_eq!(e.trigger("x").entry.error, None);
 }
@@ -472,7 +473,10 @@ fn manifests_cannot_forge_text() {
 }
 
 fn risks(e: &Env, app: &str) -> String {
-    let Response::Permissions(r) = e.run(Command::Permissions { app: app.into() }) else {
+    let Response::Permissions(r) = e.run(Command::Permissions {
+        app: app.into(),
+        active: false,
+    }) else {
         panic!()
     };
     r.risks.join("\n")
@@ -675,7 +679,7 @@ fn rules_that_match_nothing_are_pointed_out() {
             .contains("没有安装")
     );
     assert!(
-        notice(deny(None, "other.x"))
+        notice(deny(None, "other.x@1"))
             .unwrap()
             .contains("没有应用实现")
     );
@@ -730,6 +734,41 @@ fn page_reads_are_visible_in_merged_entries() {
     let got: Vec<_> = t.iter().take(2).map(|t| (t.merged, t.net_reads)).collect();
     assert_eq!(got, [(3, 6), (2, 2)], "{t:?}");
     assert!(t[0].summary.contains("读取网页 2 次"));
+}
+
+/// 经常驻进程开始的会话由核心自己查，不靠命令行。
+#[test]
+fn no_agent_where_the_program_started_at_login_is() {
+    let e = Env::with(|o| {
+        o.config_dir = Some(o.home.join("config"));
+    });
+    let (dir, home) = (e.dl("work"), e.dl("").parent().unwrap().to_path_buf());
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("wl"), "").unwrap();
+    // 经符号链接指过去的也算
+    let link = home.join("wl");
+    std::os::unix::fs::symlink(dir.join("wl"), &link).unwrap();
+    let units = home.join("config/systemd/user");
+    fs::create_dir_all(&units).unwrap();
+    let start = || Command::StartAgent {
+        agent: AgentSpec {
+            workdir: dir.display().to_string(),
+            task: "测试".into(),
+            conversation: "c".into(),
+            allow_commands: false,
+            owner_pid: None,
+        },
+    };
+    let unit = units.join("wishledger.service");
+    fs::write(
+        &unit,
+        format!("[Service]\nExecStart=\"{}\" serve\n", link.display()),
+    )
+    .unwrap();
+    let said = e.fail(start()).message;
+    assert!(said.contains("wishledger.service"), "{said}");
+    fs::remove_file(unit).unwrap();
+    e.run(start());
 }
 
 #[test]

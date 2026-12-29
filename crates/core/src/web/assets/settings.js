@@ -1,9 +1,9 @@
 // 设置：内容保留多久，导出和删除，外部命令。
 
-import { ApiError, onPhone, run, shell } from "/api.js";
+import { onPhone, run } from "/api.js";
 import { deleting, keeping } from "/contents.js";
-import { action, confirm, escape, exact, field, fill, h, toast, u, verbatim } from "/dom.js";
-import * as phone from "/phone.js";
+import { action, confirm, download, escape, exact, field, fill, h, toast, u, verbatim } from "/dom.js";
+import { create } from "/phone.js";
 
 export async function show(root) {
   const { uses, configs } = await run("models");
@@ -12,13 +12,13 @@ export async function show(root) {
     const c = configs.find((x) => x.id === config);
     return h("p", {}, c ? ["现在没有用到：用的是模型配置 ", u(c.title, "name"), "。"] : "现在用的就是它。");
   };
-  fill(root, h("h1", {}, "设置"), await phone.section(), await history(),
+  fill(root, h("h1", {}, "记录"), await history(),
     // 手机上没有别的程序可以执行
     !onPhone() && h("section", {}, h("h2", {}, "外部命令"),
       h("p", { class: "lead" }, "许愿和“先问模型”的规则没有用模型配置时，才在本机执行这个程序，默认是你自己登录过的 claude，内容会发到云端。用哪个模型在",
         h("a", { href: "#/resources" }, "模型"), "页里选。"),
       await llm("wish", "许愿时用的", now), await llm("approval", "帮你审批时用的", now)));
-  return { title: "设置" };
+  return { title: "记录" };
 }
 
 async function llm(use, title, now) {
@@ -66,12 +66,9 @@ async function history() {
   const progress = h("p", { class: "hint", role: "status" });
   const save = async () => {
     const name = `wishledger-历史-${new Date().toISOString().slice(0, 10)}.jsonl`;
-    const direct = onPhone();
     // 手机上先选好文件，读一段写一段
-    if (direct && !(await shell("save", { name })).saved) return fill(progress, "没有导出。");
-    const saved = async (what, args) => {
-      if (!(await shell(what, args)).saved) throw new ApiError("internal", "写不进你选的文件，没有导出");
-    };
+    const file = onPhone() ? await create(name) : null;
+    if (file === undefined) return fill(progress, "没有导出。");
     const parts = [];
     let [after, n] = [0, 0];
     try {
@@ -80,24 +77,20 @@ async function history() {
         const records = await run("records", { after, limit: contents.checked ? 20 : 500, contents: contents.checked });
         if (records.length === 0) break;
         const lines = records.map((r) => `${JSON.stringify(r)}\n`);
-        if (direct) await saved("write", { text: lines.join("") });
+        if (file) await file.write(lines.join(""));
         else parts.push(...lines);
         after = records.at(-1).id;
         n += records.length;
         fill(progress, `已读取 ${n} 条…`);
       }
-      if (direct) await saved("end", { ok: true });
+      await file?.end();
     } catch (e) {
       fill(progress);
       // 不留下半份
-      if (direct) await shell("end", { ok: false }).catch(() => {});
+      await file?.drop();
       throw e;
     }
-    if (!direct) {
-      const url = URL.createObjectURL(new Blob(parts, { type: "application/x-ndjson" }));
-      h("a", { href: url, download: name }).click();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    }
+    if (!file) download(name, parts, "application/x-ndjson");
     fill(progress, `导出了 ${n} 条记录。文件里可能有隐私，注意保管。`);
   };
 
@@ -126,7 +119,7 @@ async function history() {
     h("label", { class: "check" }, contents, "连同网页正文、命令输出等大块内容（文件会大很多）"),
     h("div", { class: "buttons" }, action("导出", save, {}, "正在读取…")), progress,
     h("h3", {}, "删除内容，留下记录"),
-    h("p", {}, "删掉参数、回复、日志、说过的话等，仍然知道什么时候、哪个应用做了哪种事、花了多少。只想删一次的，在时间线或许愿里展开它。"),
+    h("p", {}, "删掉参数、回复、日志、说过的话等，仍然知道什么时候、哪个应用做了哪种事、花了多少。只想删一次的，在“动态”或许愿里展开它。"),
     await deleting(AGES),
     h("h3", {}, "连记录一起删除"), h("p", {}, "平时不需要：历史一直保留在本机。删了就查不到做过什么了。"),
     field("删除多久以前的", days),

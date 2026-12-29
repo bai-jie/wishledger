@@ -12,7 +12,7 @@ const MAX_HEAD: usize = 16 << 10;
 const MAX_HEADERS: usize = 64;
 pub const MAX_BODY: usize = 512 << 10;
 /// 整个请求要在这段时间内到齐；回答要在这段时间内收完。
-const READ_TIME: Duration = Duration::from_secs(5);
+pub const READ_TIME: Duration = Duration::from_secs(5);
 const WRITE_TIME: Duration = Duration::from_secs(30);
 
 pub struct Request {
@@ -73,12 +73,15 @@ fn left(until: Instant) -> io::Result<Duration> {
     Ok(d)
 }
 
-/// 读一个请求。内层的错误是要回给对方的话。
-pub fn read(s: &mut TcpStream) -> io::Result<Result<Request, Reply>> {
-    let until = Instant::now() + READ_TIME;
+/// 读一个请求。内层的错误是要回给对方的话。`accepts`：看过请求头后，内容最多收多大、收多久。
+pub fn read(
+    s: &mut TcpStream,
+    accepts: impl FnOnce(&Request) -> (usize, Duration),
+) -> io::Result<Result<Request, Reply>> {
+    let mut until = Instant::now() + READ_TIME;
     let mut buf = vec![];
     let mut chunk = [0; 8192];
-    let mut more = |buf: &mut Vec<u8>| -> io::Result<()> {
+    let mut more = |buf: &mut Vec<u8>, until: Instant| -> io::Result<()> {
         s.set_read_timeout(Some(left(until)?))?;
         match s.read(&mut chunk)? {
             0 => Err(io::ErrorKind::UnexpectedEof.into()),
@@ -89,7 +92,7 @@ pub fn read(s: &mut TcpStream) -> io::Result<Result<Request, Reply>> {
         }
     };
     let (mut r, head, length) = loop {
-        more(&mut buf)?;
+        more(&mut buf, until)?;
         let end = buf.windows(4).position(|w| w == b"\r\n\r\n");
         match end {
             Some(e) if e + 4 > MAX_HEAD => return Ok(Err(Reply::text(431, "请求头太大"))),
@@ -102,11 +105,13 @@ pub fn read(s: &mut TcpStream) -> io::Result<Result<Request, Reply>> {
             Err(e) => return Ok(Err(e)),
         }
     };
-    if length > MAX_BODY {
+    let (max, time) = accepts(&r);
+    if length > max {
         return Ok(Err(Reply::text(413, "内容太大")));
     }
+    until = until.max(Instant::now() + time.saturating_sub(READ_TIME));
     while buf.len() < head + length {
-        more(&mut buf)?;
+        more(&mut buf, until)?;
     }
     if buf.len() > head + length {
         return Ok(Err(Reply::text(400, "多出了内容")));

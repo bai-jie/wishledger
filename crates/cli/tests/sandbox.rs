@@ -501,6 +501,7 @@ fn commands_need_an_answer_by_default() {
         digest: p.digest,
         allow: true,
         note: String::new(),
+        whole_run: false,
     };
     e.system.execute(c).unwrap();
     ok(t.join().unwrap());

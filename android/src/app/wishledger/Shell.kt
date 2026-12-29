@@ -1,13 +1,13 @@
 package app.wishledger
 
 import android.Manifest
-import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.util.Log
@@ -19,11 +19,13 @@ import java.util.concurrent.Executors
 class Shell(private val at: MainActivity) {
     private val files by lazy { at.applicationContext.contentResolver }
     private var picking: ((JSONObject) -> Unit)? = null
+    private var choosing: ((Array<Uri>?) -> Unit)? = null
     /** 用户选的位置可能在网盘上，写起来慢。 */
     private val writer = Executors.newSingleThreadExecutor()
     /** 正在写的文件，只在 `writer` 上用。 */
     private var out: Pair<Uri, Writer>? = null
     private val none = JSONObject()
+    private var askedAt = 0L
 
     fun asked(what: String, args: JSONObject, done: (JSONObject) -> Unit) {
         when (what) {
@@ -54,7 +56,7 @@ class Shell(private val at: MainActivity) {
 
     private fun status() = JSONObject()
         .put("files", Environment.isExternalStorageManager())
-        .put("notifications", at.getSystemService(NotificationManager::class.java).areNotificationsEnabled())
+        .put("notifications", Notes.allowed(at))
         .put("exact", Alarms.exact(at))
         .put("battery", at.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(at.packageName))
         .put("keep", Choices.keep(at))
@@ -76,13 +78,16 @@ class Shell(private val at: MainActivity) {
             )
             "notifications" ->
                 if (at.checkSelfPermission(NOTIFY) == PackageManager.PERMISSION_GRANTED) notificationSettings()
-                else at.requestPermissions(arrayOf(NOTIFY), ASK_NOTIFY)
+                else {
+                    askedAt = SystemClock.elapsedRealtime()
+                    at.requestPermissions(arrayOf(NOTIFY), ASK_NOTIFY)
+                }
         }
     }
 
-    /** 拒绝过两次系统就不再问，只能到设置里打开。 */
+    /** 拒绝过两次系统就不再问，马上回答“不许”，只能到设置里打开。 */
     fun answered(code: Int, yes: Boolean) {
-        if (code == ASK_NOTIFY && !yes && !at.shouldShowRequestPermissionRationale(NOTIFY)) notificationSettings()
+        if (code == ASK_NOTIFY && !yes && SystemClock.elapsedRealtime() - askedAt < 700) notificationSettings()
     }
 
     private fun notificationSettings() =
@@ -120,6 +125,21 @@ class Shell(private val at: MainActivity) {
         }
     }
 
+    /** 选一个文件给页面读，`done` 正好调用一次。 */
+    fun choose(done: (Array<Uri>?) -> Unit) {
+        opened(null)
+        choosing = done
+        // 有的文件管理器认不出 JSON，不限类型
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        if (runCatching { at.startActivityForResult(i, OPEN) }.isFailure) opened(null)
+    }
+
+    fun opened(file: Uri?) {
+        val done = choosing ?: return
+        choosing = null
+        done(file?.let { arrayOf(it) })
+    }
+
     private fun saved(yes: Boolean) = JSONObject().put("saved", yes)
 
     private fun works(f: () -> Unit) = runCatching(f).onFailure { Log.w("wishledger", "存不了", it) }.isSuccess
@@ -144,6 +164,7 @@ class Shell(private val at: MainActivity) {
     companion object {
         const val SAVE = 1
         const val ASK_NOTIFY = 2
+        const val OPEN = 3
         private const val NOTIFY = Manifest.permission.POST_NOTIFICATIONS
     }
 }

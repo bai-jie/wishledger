@@ -10,6 +10,7 @@ use crate::{
     approver::ASK_USER,
     contents::{ContentScope, ContentsReport},
     explain::ExplainAsk,
+    home::HomeChange,
     ledger::NewRecord,
     types::ErrorCode,
     uninstall::{AppData, UninstallCheck},
@@ -153,6 +154,15 @@ fn a_new_app_with_the_same_id_starts_from_nothing() {
         app: Some("keeper".into()),
         on: true,
     });
+    e.run(Command::Opened {
+        app: "keeper".into(),
+    });
+    e.run(Command::SetHome {
+        change: HomeChange {
+            pinned: Some(vec!["keeper".into()]),
+            ..Default::default()
+        },
+    });
     rule_for(&e, Some("keeper"));
     rule_for(&e, None);
     f.says("{\"summary\": \"旧的解释\", \"sections\": []}");
@@ -187,6 +197,7 @@ fn a_new_app_with_the_same_id_starts_from_nothing() {
     for c in [
         Command::Permissions {
             app: "keeper".into(),
+            active: false,
         },
         Command::Enable {
             app: "keeper".into(),
@@ -608,6 +619,16 @@ fn what_it_asked_others_to_do_is_stopped_too() {
             };
             assert!(start.elapsed() < Duration::from_secs(15), "一直等到了超时");
             assert!(d.entry.error.unwrap().contains("停用"));
+            // 停用的是 aa，不能说成停用了 bb
+            let asked = d.operations.iter().find(|o| o.app_id == "bb").unwrap();
+            let failure = detail(&e, asked.run_id).failure.unwrap();
+            let said = format!("{}{}", failure.reason, failure.advice.unwrap());
+            assert!(
+                said.contains("请求它的应用 aa") && said.contains("启用 aa"),
+                "{said}"
+            );
+            let failure = d.failure.unwrap();
+            assert!(failure.reason.contains("你停用了它"), "{failure:?}");
         });
         assert!(e.sys().core().pending_approvals().is_empty());
         assert!(e.dl("a").exists());
@@ -654,7 +675,7 @@ fn apps_that_need_it_are_named_and_get_an_error() {
     assert_eq!(
         needs,
         [
-            ("aa", "bb.echo".to_string(), String::new()),
+            ("aa", "bb.echo@1".to_string(), String::new()),
             ("cc", String::new(), "bb.done".to_string())
         ]
     );
@@ -676,7 +697,10 @@ fn apps_that_need_it_are_named_and_get_an_error() {
         .collect();
     assert_eq!(gone, [("aa", false), ("bb", true)]);
     assert_eq!(old.entry.undoable, 0);
+    // 以后装的同名应用不会自动接着做
     e.enable(bb(1));
+    assert!(e.trigger("aa").entry.error.is_some());
+    select(&e, "bb.echo@1", "bb");
     assert!(e.trigger("aa").entry.error.is_none());
 }
 

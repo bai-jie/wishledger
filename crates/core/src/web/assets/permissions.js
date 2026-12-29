@@ -1,0 +1,226 @@
+// 应用的权限：每一条可以单独收紧，和看约定。启用前的各步、应用页、规则页共用。
+// 收紧马上生效，不再问一次；放回“允许”先说清楚会放开什么。
+
+import { run } from "/api.js";
+import { action, block, button, confirm, exact, fill, h, list as ul, message, toast, u } from "/dom.js";
+import { choices, permission, tag } from "/words.js";
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** “读取网页：example.com”。 */
+const named = (e) => [u(e.title), e.scope ? ["：", exact(e.scope)] : e.unset ? h("span", { class: "hint" }, "（设置还没有填）") : null];
+
+const other = (e) => e.other_scope && h("p", { class: "hint" }, "正在用的和待启用的版本里，这一条管的地方不一样，另一处是：", exact(e.other_scope));
+
+/** 改一条；返回新的权限，没有改就是 null。`e` 是看着的那一条，没有时由核心核对。 */
+async function set(app, of, choice, e) {
+  if (choice === "allow" && e && e.choice !== "allow") {
+    const yes = await confirm({
+      title: "放回“允许”？",
+      body: [
+        h("p", {}, named(e), "，现在是“", choices[e.choice][0], "”。放回以后，它能直接做，不再问你。"),
+        other(e),
+        e.opens?.length > 0 && h("div", { class: "risk" }, h("strong", {}, "注意，放回以后可能会"), ul(e.opens.map((x) => u(x)))),
+      ],
+      ok: "放回“允许”",
+    });
+    if (!yes) return null;
+  }
+  return run("set_permission", { app, of, choice, ...(e?.seen ? { seen: e.seen } : {}) });
+}
+
+/** 规则页的“改回允许”：先找到它现在是哪一条，好说清楚会放开什么。 */
+export async function openAgain(app, of) {
+  for (const active of [false, true]) {
+    const r = await run("permissions", { app, active }).catch(() => null);
+    const e = r?.items.find((x) => same(x.of, of));
+    if (e) return set(app, of, "allow", e);
+  }
+  return set(app, of, "allow");
+}
+
+/** 每一条权限和它的三档。`changed` 收到改过以后的权限。 */
+function entries(r, changed) {
+  if (r.items.length === 0) return h("p", {}, r.pure ? "没有任何权限：拿不到你的文件，不能联网，也留不下内容。" : "没有申请任何权限。");
+  let before;
+  return h("ul", { class: "rows permissions" }, r.items.map((e) => {
+    const first = before !== e.of.permission;
+    before = e.of.permission;
+    const problem = h("p", { class: "error-text", role: "alert" });
+    const pick = e.choices.length > 0 && h("select", {
+      "aria-label": `${e.title}${e.scope ? `：${e.scope}` : ""}`, name: e.key, class: e.choice,
+      onchange: async () => {
+        pick.disabled = true;
+        fill(problem);
+        try {
+          const now = await set(r.app, e.of, pick.value, e);
+          if (now) return await changed(now, e.key);
+          pick.value = e.choice;
+        } catch (x) {
+          // 看的时候变了：换成新的，再选一次
+          if (x.code === "stale") {
+            toast(message(x));
+            return await changed(null, e.key);
+          }
+          pick.value = e.choice;
+          fill(problem, message(x));
+        } finally {
+          pick.disabled = false;
+        }
+        pick.focus();
+      },
+    }, e.choices.map((c) => h("option", { value: c, selected: c === e.choice }, choices[c][0])));
+    const notes = { ask: e.if_ask, deny: e.if_deny }[e.choice] ?? [];
+    return h("li", { class: "permission" },
+      h("div", {},
+        h("p", {}, named(e), " ", e.added && tag(["新版本多要的", "new"])),
+        first && h("p", { class: "hint" }, u(e.about), " ",
+          e.contracts?.length > 0 && button("看约定", () => contract(e.contracts, r.app), { class: "link", "aria-label": `看约定：${e.title}` })),
+        e.fixed && h("p", { class: "hint" }, "不能单独关：", u(e.fixed)),
+        other(e),
+        (e.stricter ?? []).map((s) => h("p", { class: "hint" }, s.rule ? h("a", { href: "#/rules" }, u(s.text)) : u(s.text))),
+        notes.map((n) => h("p", { class: "hint" }, u(n))),
+        problem),
+      pick || tag(choices.allow));
+  }));
+}
+
+/** “注意”：按清单算；因为收紧了，现在走不通的写明。 */
+export const risks = (r) => [
+  r.risks.length > 0 && h("div", { class: "risk", role: "note" }, h("strong", {}, "注意"),
+    ul(r.risks.map((x) => {
+      const c = r.closed?.find((c) => c.risk === x);
+      return [u(x), c && h("strong", {}, "（", u(c.why), "）")];
+    })),
+    r.left?.length > 0 && [h("p", {}, "收紧以后还会："), ul(r.left.map((x) => u(x)))]),
+];
+
+/** 改由另一个应用来做：先说清楚会影响谁、多出什么“注意”。返回换了没有。 */
+async function choose(n, by) {
+  const c = await run("check_provider", { sha256: n.sha256, app: by.app });
+  const yes = await confirm({
+    title: `由“${c.to.name}”来做？`,
+    body: [
+      h("p", {}, u(c.title), " ", u(c.capability, "id")),
+      h("p", {}, "交给它的内容它都看得到。", u(c.to.powers), "。", c.from && ["现在是“", u(c.from), "”。"]),
+      c.affected.length > 0 && [h("p", {}, "这些应用以后都交给它："), ul(c.affected.map((x) => u(x)), "plain dots")],
+      c.risks.length > 0 && h("div", { class: "risk" }, h("strong", {}, "注意，会新增"), ul(c.risks.map((x) => u(x)))),
+    ],
+    ok: "选用它",
+  });
+  if (yes) await run("choose_provider", { sha256: n.sha256, app: by.app, seen: c.seen });
+  return yes;
+}
+
+/** 它要请求的能力，各由哪个应用来做；缺的写明差什么。 */
+function providers(r, redraw) {
+  if (!r.needs?.length) return null;
+  const link = (x) => h("a", { href: `#/app/${encodeURIComponent(x.app)}` }, u(x.name));
+  return [h("h3", {}, "由别的应用来做的"),
+    h("ul", { class: "rows providers" }, r.needs.map((n) => {
+      const others = n.candidates.filter((x) => x.app !== n.by?.app || n.state !== "ready");
+      return h("li", {},
+        h("p", {}, u(n.title), " ", u(n.capability, "id"), n.by && ["：由“", link(n.by), "”来做"],
+          n.will_choose && h("span", { class: "hint" }, "（你同意以后就选用它）")),
+        n.by && h("p", { class: "hint" }, u(n.by.powers)),
+        n.denied ? h("p", { class: "hint" }, "你不允许它请求，所以不需要。") : n.problem && h("p", { class: "error-text" }, u(n.problem)),
+        others.length > 0 && h("ul", { class: "plain candidates" }, others.map((x) => h("li", {},
+          h("div", {}, link(x), h("p", { class: "hint" }, u(x.powers), x.waiting && ["；现在用不了：", u(x.waiting)])),
+          x.waiting ? h("a", { class: "button", href: `#/app/${encodeURIComponent(x.app)}` }, "去看看")
+            : action(n.by ? "换成它" : "选用它", async () => { if (await choose(n, x)) await redraw(); }, { "aria-label": `选用${x.name}` })))));
+    }))];
+}
+
+/** 收紧了哪些，一行一条。 */
+export const tightened = (r) => r.items.filter((e) => e.choice !== "allow").map((e) => [named(e), " ", tag(choices[e.choice])]);
+
+/** 展开着“正在用的版本”的应用：改过以后重画时照样展开。 */
+const opened = new Set();
+
+/** 它能做什么，每一条都能收紧。`redraw` 重画整页。 */
+export function abilities(r, info, redraw) {
+  const part = (title, items, empty) => (items.length > 0 || empty) && [
+    h("h3", {}, title), items.length ? ul(items, "plain dots") : h("p", {}, empty)];
+  const both = info.active && info.pending;
+  const changed = async (now, at) => {
+    // 设置改了还没保存：只换这一块，不丢掉填的
+    if (document.querySelector("form[data-changed]")) {
+      section.replaceWith(abilities(now ?? await run("permissions", { app: info.app }), info, redraw));
+    } else await redraw();
+    if (at) [...document.querySelectorAll("li.permission select")].find((x) => x.name === at)?.focus();
+  };
+  const using = h("div", {});
+  const section = h("section", { class: "abilities" },
+    h("h2", {}, "它能做什么"),
+    risks(r),
+    providers(r, redraw),
+    r.unmatched?.length > 0 && h("div", { class: "risk" },
+      h("strong", {}, "你收紧过的，和现在对不上，请看一下"), ul(r.unmatched.map((x) => u(x)))),
+    r.changes.length > 0 && h("div", { class: "changes" },
+      h("strong", {}, "和正在用的版本相比"), ul(r.changes.map(permission))),
+    h("h3", {}, "允许它做的"),
+    r.items.some((e) => e.choices.length > 0) && h("p", { class: "hint" }, "每一条都可以单独收紧，选了马上生效",
+      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"),
+    entries(r, changed),
+    both && h("details", {
+      open: opened.has(info.app),
+      ontoggle: async (event) => {
+        if (!event.target.open) return opened.delete(info.app);
+        opened.add(info.app);
+        try {
+          fill(using, entries(await run("permissions", { app: info.app, active: true }), (_, at) => changed(null, at)));
+        } catch (e) {
+          fill(using, h("p", { class: "error-text" }, message(e)));
+        }
+      },
+    }, h("summary", {}, `正在用的版本 ${info.active.version} 的权限`), using),
+    part("什么时候运行", r.triggers.map((x) => u(x)), "自己不会运行。"),
+    part("供其他应用请求的", r.provides.map((x) => u(x))),
+    h("p", { class: "hint" }, "超出这些的请求都会被拒绝，并记在“动态”里。"));
+  return section;
+}
+
+const fields = (all) => (all.length === 0 ? h("p", {}, "没有。")
+  : h("ul", { class: "plain contract-fields" }, all.map((f) => h("li", {},
+    f.title && [u(f.title), " "], u(f.name, "id"), "（", u(f.kind), f.optional && "，可以没有", "）", u(f.description),
+    f.unrecorded && h("p", { class: "hint" }, u(f.unrecorded)),
+    f.fields?.length > 0 && fields(f.fields)))));
+
+/** 例子可能带着整个文件，只看开头。 */
+const start = (v) => {
+  const s = JSON.stringify(v, null, 2);
+  return s.length > 2000 ? `${s.slice(0, 2000)}\n……（后面还有 ${s.length - 2000} 个字）` : s;
+};
+
+/** 看约定。内置的来自系统的定义；应用自己定的放在带竖线的框里，写明是它自己说的。
+ * `app`：问模型时记不记内容，每个应用可以不同；别的应用实现的能力，看它带的那一份。 */
+export async function contract(names, app) {
+  const body = h("div", { class: "dialog-body" }, h("p", { class: "loading" }, "正在读取…"));
+  const d = h("dialog", { "aria-labelledby": "contract-title" },
+    h("h2", { id: "contract-title" }, "约定"), body,
+    h("div", { class: "buttons" }, button("关闭", () => d.close(), { autofocus: true })));
+  d.addEventListener("close", () => d.remove());
+  document.body.append(d);
+  d.showModal();
+  try {
+    const all = [];
+    for (const capability of names) all.push(await run("contract", { capability, ...(app ? { app } : {}) }));
+    const said = (c) => [
+      c.description && h("p", {}, u(c.description)),
+      h("h4", {}, "交出去的"), fields(c.request),
+      h("h4", {}, "拿回来的"), fields(c.reply),
+      c.notes.length > 0 && (c.own || c.sha256) ? [h("h4", {}, "说明"), ul(c.notes.map((n) => u(n)))] : c.notes.map((n) => h("p", {}, u(n)))];
+    fill(body, all.map((c) => h("section", {},
+      h("h3", {}, c.own ? ["它自己说是：", u(c.title)] : u(c.title), " ", u(c.capability, "id")),
+      h("dl", { class: "facts" }, h("dt", {}, "谁定的"), h("dd", {}, u(c.set_by)), h("dt", {}, "交给谁"), h("dd", {}, u(c.handled_by))),
+      c.own ? h("div", { class: "says" }, said(c)) : said(c),
+      (c.remarks ?? []).map((n) => h("p", { class: "hint" }, u(n))),
+      c.examples?.length > 0 && h("details", {}, h("summary", {}, `例子，共 ${c.examples.length} 个`),
+        c.examples.map((e) => [h("h4", {}, u(e.name)), h("p", {}, "请求"), block(start(e.request)), h("p", {}, "回复"), block(start(e.reply))])),
+      h("details", {}, h("summary", {}, "原始格式（JSON Schema）"),
+        h("p", {}, "请求"), block(JSON.stringify(c.request_schema, null, 2)),
+        h("p", {}, "回复"), block(JSON.stringify(c.reply_schema, null, 2))))));
+  } catch (e) {
+    fill(body, h("p", { class: "error-text" }, message(e)));
+  }
+}

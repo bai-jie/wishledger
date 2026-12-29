@@ -5,7 +5,7 @@
 //! 外壳说的（[`Ask`]）：
 //! - `{"page": {"id": 1, "path": "/main.js"}}` 页面要一个文件
 //! - `{"call": {"id": 2, "path": "/api/status", "body": "{}"}}` 页面的一个请求
-//! - `{"now": {"files": true, "looking": false}}` 手机上现在怎样；第一行必须是它
+//! - `{"now": {"files": true, "looking": false, "reachable": true}}` 手机上现在怎样；第一行必须是它
 //!
 //! 回答的见 [`Say`]。每个 `id` 正好回答一次，先后不定。
 
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use wishledger_core::{
     OpenError, System, SystemOptions,
     news::News,
-    server::tell_news,
+    server::{tell_news, watch_files},
     web::{Web, page},
 };
 
@@ -42,6 +42,8 @@ struct Now {
     files: bool,
     /// 用户正看着待批准那一页
     looking: bool,
+    /// 问得到用户：界面开着，或许可发通知
+    reachable: bool,
 }
 
 #[derive(Serialize)]
@@ -91,6 +93,7 @@ fn say(s: &Say) -> std::io::Result<()> {
 static STOP: AtomicBool = AtomicBool::new(false);
 static FILES: AtomicBool = AtomicBool::new(false);
 static LOOKING: AtomicBool = AtomicBool::new(false);
+static REACHABLE: AtomicBool = AtomicBool::new(false);
 /// 外壳又说了手机上怎样：可能改了时间或时区，重新算下一次，再说一遍。
 static AGAIN: AtomicBool = AtomicBool::new(false);
 /// 收尾的运行也做完了，不会再有通知。
@@ -99,6 +102,7 @@ static OVER: AtomicBool = AtomicBool::new(false);
 fn now(n: Now) {
     FILES.store(n.files, Ordering::Relaxed);
     LOOKING.store(n.looking, Ordering::Relaxed);
+    REACHABLE.store(n.reachable, Ordering::Relaxed);
     AGAIN.store(true, Ordering::Relaxed);
 }
 
@@ -107,7 +111,7 @@ fn file_access() -> Result<(), String> {
     match FILES.load(Ordering::Relaxed) {
         true => Ok(()),
         false => Err(
-            "手机没有允许 wishledger 读写文件，现在看不到文件夹里有什么。到“设置”页打开“读写文件”再试"
+            "手机没有允许 wishledger 读写文件，现在看不到文件夹里有什么。到“我的 → 在手机上”打开“读写文件”再试"
                 .into(),
         ),
     }
@@ -138,6 +142,7 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
     o.can_answer = true;
     o.notifier = Arc::new(|_| false);
     o.file_access = Arc::new(file_access);
+    o.reachable = Arc::new(|| REACHABLE.load(Ordering::Relaxed));
     let system = Arc::new(open(o)?);
     let web = Web::inside(system.clone());
     std::thread::spawn(move || {
@@ -164,7 +169,9 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
         let _ = notices.ended().into_iter().try_for_each(tell);
     });
     let _ = say(&Say::Ready {});
+    let watcher = watch_files(&system);
     keep_time(&system);
+    watcher.stop();
     system.shut_down();
     OVER.store(true, Ordering::Relaxed);
     let _ = news.join();

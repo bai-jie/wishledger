@@ -15,7 +15,7 @@ use std::{
     },
 };
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -25,9 +25,10 @@ use crate::{
     bounds::check_value,
     capability::{ScopeKind, permission_scope, to_value},
     command::{CommandError, CommandErrorCode, CommandResult},
+    contract_file::Catalog,
     core::{Core, json_column},
     examples::ExampleResult,
-    ledger::{DbResult, NewRecord, RecordType},
+    ledger::{DbResult, NewRecord, RecordType, append},
     llm::{self, LlmUse},
     manifest::{Example, Manifest, Package, PermissionSpec, ScopeItem},
     model_call::Question,
@@ -157,6 +158,9 @@ pub struct Wish {
     /// 它修改或做出来的应用后来卸载了；现在就算有同名的，也不是那一个
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uninstalled: bool,
+    /// 不能再回答、不能接着做的原因，如应用换了版本。读的时候算出来，不存
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<String>,
 }
 
 impl Wish {
@@ -346,8 +350,43 @@ impl Core {
     }
 
     pub fn wish(&self, id: i64) -> CommandResult<Wish> {
-        self.find_wish(id)?
-            .ok_or_else(|| error(CommandErrorCode::NotFound, "没有这次许愿"))
+        let mut w = self
+            .find_wish(id)?
+            .ok_or_else(|| error(CommandErrorCode::NotFound, "没有这次许愿"))?;
+        w.stuck = self.stuck(&w);
+        Ok(w)
+    }
+
+    /// 停下来的许愿为什么接不下去：发给模型也用不上，先说清楚，不白花钱。
+    fn stuck(&self, w: &Wish) -> Option<String> {
+        let done = matches!(w.status, WishStatus::Working | WishStatus::Installed);
+        if done || w.erased || w.uninstalled {
+            return None;
+        }
+        self.used_up(w).or_else(|| self.same_base(w).err())
+    }
+
+    /// 用户再说一句也不会再发给模型了：说得太多，或花得太多。
+    fn used_up(&self, w: &Wish) -> Option<String> {
+        let said = w.messages.iter().filter(|m| m.by == Speaker::User).count();
+        if said >= MAX_MESSAGES {
+            return Some("这次许愿说得太多了，请重新许愿".into());
+        }
+        self.spent_out(w)
+    }
+
+    /// 花费到了一次许愿的上限，或为一次运行写得太多。
+    fn spent_out(&self, w: &Wish) -> Option<String> {
+        // 别的单位没法和美元比：靠次数，和模型服务自己的上限
+        let spent = (w.costs.iter().find(|c| c.unit == USD)).map_or(0.0, |c| c.amount);
+        let most = self.limits().wish_cost_usd;
+        if spent >= most {
+            return Some(format!(
+                "这次许愿已经花了约 {spent:.2} 美元，到了一次许愿的上限（{most} 美元）。\
+                 还想要的话，请重新许愿"
+            ));
+        }
+        w.too_many()
     }
 
     fn find_wish(&self, id: i64) -> DbResult<Option<Wish>> {
@@ -360,11 +399,15 @@ impl Core {
     }
 
     pub fn list_wishes(&self, limit: usize) -> DbResult<Vec<Wish>> {
-        self.store.tx(|tx| {
+        let mut all: Vec<Wish> = self.store.tx(|tx| {
             tx.prepare("SELECT body FROM wishes ORDER BY id DESC LIMIT ?1")?
                 .query_map([limit as i64], |r| json_column(&r.get::<_, String>(0)?))?
                 .collect()
-        })
+        })?;
+        for w in &mut all {
+            w.stuck = self.stuck(w);
+        }
+        Ok(all)
     }
 
     /// 哪次许愿生成了这个版本。
@@ -384,23 +427,12 @@ impl Core {
     fn save_wish(&self, w: &mut Wish) -> DbResult<()> {
         self.progress.wish(w);
         w.updated = self.now();
-        self.store.tx(|tx| {
-            tx.execute(
-                "INSERT OR REPLACE INTO wishes(id, body) VALUES(?1, ?2)",
-                params![w.id, to_value(w).to_string()],
-            )
-            .map(|_| ())
-        })
+        w.stuck = None;
+        self.store.tx(|tx| put(tx, w))
     }
 
-    fn record_wish(&self, id: i64, step: &str, mut body: Value) -> DbResult<()> {
-        body["wish"] = json!(id);
-        body["step"] = json!(step);
-        // 发给模型的内容再短也分开存，到时一起清理
-        let r = NewRecord::new(RecordType::Wish, body)
-            .parent(id)
-            .apart(&["/instructions", "/content"]);
-        self.append(r).map(|_| ())
+    fn record_wish(&self, id: i64, step: &str, body: Value) -> DbResult<()> {
+        self.append(record(id, step, body)).map(|_| ())
     }
 
     pub fn start_wish(&self, id: i64, text: String, app: Option<String>) -> CommandResult<Wish> {
@@ -437,6 +469,7 @@ impl Core {
             updated: now,
             erased: false,
             uninstalled: false,
+            stuck: None,
         }
     }
 
@@ -463,7 +496,7 @@ impl Core {
             }
             _ => {}
         }
-        if let Some(why) = w.too_many() {
+        if let Some(why) = w.stuck {
             return Err(not_ready(why));
         }
         self.go_on(&mut running, w, text)
@@ -478,10 +511,6 @@ impl Core {
     ) -> CommandResult<Wish> {
         if text.chars().count() > MAX_TEXT {
             return Err(invalid(format!("太长了，最多 {MAX_TEXT} 个字")));
-        }
-        let said = w.messages.iter().filter(|m| m.by == Speaker::User).count();
-        if said >= MAX_MESSAGES {
-            return Err(not_ready("这次许愿说得太多了，请重新许愿"));
         }
         let notice = self.wish_notice()?;
         if notice.no_model {
@@ -528,7 +557,7 @@ impl Core {
             }
             let done = Done(c, w.id, &flag);
             let tried = match c.work(&mut w, &flag) {
-                Ok(()) => matches!(w.status, WishStatus::Installed | WishStatus::Impossible),
+                Ok(()) => w.status == WishStatus::Impossible,
                 Err(e) => {
                     w.status = WishStatus::Failed;
                     w.error = Some(e.reason);
@@ -545,12 +574,17 @@ impl Core {
                 f.tried = true;
             }
             w.stage = None;
-            let end = json!({"status": w.status, "error": w.error});
-            let saved = c
-                .record_wish(w.id, "end", end)
-                .and_then(|_| c.save_wish(&mut w));
-            if let Err(e) = saved {
-                eprintln!("账本出错：{e}");
+            if w.status == WishStatus::Installed {
+                // 装上的时候一起存好了；再存一次可能盖掉别人刚改的，如应用卸载了
+                c.progress.wish(&w);
+            } else {
+                let end = json!({"status": w.status, "error": w.error});
+                let saved = c
+                    .record_wish(w.id, "end", end)
+                    .and_then(|_| c.save_wish(&mut w));
+                if let Err(e) = saved {
+                    eprintln!("账本出错：{e}");
+                }
             }
             running.remove(&w.id);
             drop(running);
@@ -640,21 +674,32 @@ impl Core {
         self.same_base(w)?;
         let m = &ready.package.manifest;
         let (app, version) = (m.id.clone(), m.version);
-        let r = self
-            .install_checked(ready.package, ready.checked)
-            .map_err(|e| e.message)?;
-        let body = json!({"app": app, "version": version});
-        self.record_wish(w.id, "installed", body)
-            .map_err(|e| format!("账本出错：{e}"))?;
-        w.messages.push(self.llm_says(ready.message));
-        w.result = Some(WishResult {
+        let installed = json!({"app": app, "version": version});
+        let mut done = w.clone();
+        done.messages.push(self.llm_says(ready.message));
+        done.result = Some(WishResult {
             app,
             version,
-            examples: r.examples,
+            examples: ready.checked.examples.clone(),
             example_changes: ready.example_changes,
             fix: ready.fix,
         });
-        w.status = WishStatus::Installed;
+        (done.status, done.stage) = (WishStatus::Installed, None);
+        if let Some(f) = &mut done.fix {
+            f.tried = true;
+        }
+        done.updated = self.now();
+        // 和装上一起存：这时系统中途退出，也不会说没有做完、让用户再花一次钱
+        self.install_checked(ready.package, ready.checked, None, |tx| {
+            let end = json!({"status": done.status, "error": done.error});
+            for (step, body) in [("installed", installed), ("end", end)] {
+                append(tx, done.updated, record(done.id, step, body))?;
+            }
+            put(tx, &done)
+        })
+        .map_err(|e| e.message)?;
+        self.fault_point("wish_installed");
+        *w = done;
         Ok(())
     }
 
@@ -687,18 +732,12 @@ impl Core {
             tried: true,
         };
         for n in 1..=limits.wish_calls {
-            // 别的单位没法和美元比：靠次数，和模型服务自己的上限
-            let spent = (w.costs.iter().find(|c| c.unit == USD)).map_or(0.0, |c| c.amount);
-            if spent >= limits.wish_cost_usd {
-                let last = last_problems(&feedback);
-                return Err(wrong(format!(
-                    "已经花了约 {spent:.2} 美元还没有做好，不再继续{last}"
-                )));
-            }
             // 用户补充说明后接着来的，也从一开始数起
-            if let Some(why) = w.too_many() {
+            if let Some(why) = self.spent_out(w) {
                 return Err(wrong(why + &last_problems(&feedback)));
             }
+            // 换了版本的话，写出来也装不上
+            self.same_base(w)?;
             w.stage = Some(WishStage::Writing);
             self.save_wish(w).map_err(db)?;
             let r = match self.write_once(w, base.as_ref(), feedback.as_ref(), &stopped) {
@@ -729,6 +768,16 @@ impl Core {
             }
             let f = match next {
                 Next::Say(status, text) => {
+                    // 回答了也不能再发给模型，就不让用户白答
+                    if status == WishStatus::Question
+                        && let Some(why) = self.used_up(w)
+                    {
+                        // 有通过了检查的，就用那个
+                        if unproven.is_none() {
+                            w.messages.push(self.llm_says(text));
+                        }
+                        return Err(wrong(format!("模型还有问题要问，但{why}")));
+                    }
                     w.messages.push(self.llm_says(text));
                     w.status = status;
                     return Ok(None);
@@ -924,7 +973,7 @@ impl Core {
         })
     }
 
-    /// 看过的版本在生成期间没有变。
+    /// 看过的版本到现在没有变。
     fn same_base(&self, w: &Wish) -> Result<(), String> {
         let Some(b) = &w.base else { return Ok(()) };
         let now = self
@@ -932,7 +981,7 @@ impl Core {
             .and_then(|a| self.target(&a))
             .map_err(|e| e.message)?;
         if now.0.version != b.version {
-            return Err("这期间应用换了版本，请对现在的版本重新许愿".into());
+            return Err("许愿之后应用换了版本，请对现在的版本重新许愿".into());
         }
         Ok(())
     }
@@ -976,7 +1025,7 @@ impl Core {
             Some(b) => self.latest_version(&b.app).map_err(|e| e.to_string())? + 1,
         };
         let no_example = o.no_example_reason.clone();
-        let (package, changes) = match package(o, version, base) {
+        let (package, changes) = match package(o, version, base, &self.options.contracts) {
             Ok(p) => p,
             Err(e) => return Ok(fix(e)),
         };
@@ -985,8 +1034,15 @@ impl Core {
         if base.is_none() && self.latest_version(id).map_err(|e| e.to_string())? > 0 {
             problems.push(format!("应用 ID {id} 已经用过了，换一个"));
         }
-        if let Err(e) = self.check_providers(id, package.manifest.provides.keys()) {
-            problems.push(e.message);
+        let contracts = self.options.contracts.all(&package.contracts);
+        for name in package
+            .manifest
+            .needs()
+            .filter(|n| !contracts.contains_key(*n))
+        {
+            problems.push(format!(
+                "没有 {name} 的约定：现在不能新定供别的应用请求的能力，也不能请求没有约定的能力"
+            ));
         }
         problems.extend(self.unfit(&package.manifest)?);
         let checked = match self.check_steps(&package, stop, &|| self.progress.wish_examples(w.id))
@@ -1131,6 +1187,24 @@ fn reply_body(call: &WishCall, counted: &Option<Cost>) -> Value {
     body
 }
 
+fn put(tx: &Transaction, w: &Wish) -> DbResult<()> {
+    tx.execute(
+        "INSERT OR REPLACE INTO wishes(id, body) VALUES(?1, ?2)",
+        params![w.id, to_value(w).to_string()],
+    )
+    .map(|_| ())
+}
+
+/// 许愿 `id` 的一步。
+fn record(id: i64, step: &str, mut body: Value) -> NewRecord {
+    body["wish"] = json!(id);
+    body["step"] = json!(step);
+    // 发给模型的内容再短也分开存，到时一起清理
+    NewRecord::new(RecordType::Wish, body)
+        .parent(id)
+        .apart(&["/instructions", "/content"])
+}
+
 fn last_problems(f: &Option<Feedback>) -> String {
     f.as_ref().map_or(String::new(), |f| {
         format!("。最后一次的问题：\n{}", clip(&f.problems.join("\n"), 3000))
@@ -1147,6 +1221,7 @@ fn package(
     o: Output,
     version: u32,
     base: Option<&Package>,
+    known: &Catalog,
 ) -> Result<(Package, Vec<ExampleChange>), Vec<String>> {
     let mut problems = vec![];
     let mut manifest = o.manifest;
@@ -1202,11 +1277,20 @@ fn package(
         merged.append(&mut examples);
         examples = merged;
     }
+    // 原来的约定沿用，新用到的只有 wishledger 定的
+    let mut contracts = base.map(|b| b.contracts.clone()).unwrap_or_default();
+    contracts.retain(|k, _| manifest.needs().any(|n| n == k));
+    for name in manifest.needs() {
+        if let (false, Some(a)) = (contracts.contains_key(name), known.get(name)) {
+            contracts.insert(name.clone(), a.file.clone());
+        }
+    }
     Ok((
         Package {
             manifest,
             sources: [("main".to_string(), o.source)].into(),
             examples,
+            contracts,
         },
         changes,
     ))

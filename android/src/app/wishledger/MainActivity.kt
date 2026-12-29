@@ -29,7 +29,7 @@ class MainActivity : Activity() {
         box.addView(web)
         setContentView(box)
         frame(box)
-        page = Page(web, shell::asked) {
+        page = Page(web, shell::asked, shell::choose) {
             title = it
             look()
         }
@@ -94,7 +94,7 @@ class MainActivity : Activity() {
     }
 
     /** 正看着待批准那一页时不用再弹通知，和桌面版一样看标题。 */
-    private fun look() = Core.tellNow(resumed && title.endsWith("待批准"))
+    private fun look() = Core.tellNow(resumed, resumed && title.endsWith("待批准"))
 
     override fun onStop() {
         // 手头的做完再停；刚离开时系统还许启动前台服务
@@ -112,7 +112,11 @@ class MainActivity : Activity() {
 
     @Deprecated("没有 androidx 就用它")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
-        if (code == Shell.SAVE) shell.picked(data?.data?.takeIf { result == RESULT_OK })
+        val file = data?.data?.takeIf { result == RESULT_OK }
+        when (code) {
+            Shell.SAVE -> shell.picked(file)
+            Shell.OPEN -> shell.opened(file)
+        }
     }
 
     override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) =

@@ -9,6 +9,7 @@ use std::{collections::HashMap, sync::OnceLock};
 
 use crate::{
     builtin::FileRead,
+    manifest::SECRET,
     models::Cost,
     types::{ErrorCode, RequestError, RequestResult},
 };
@@ -41,8 +42,31 @@ pub enum ScopeKind {
     Workdir,
 }
 
+/// 请求或回复里不原样记进账本的一个字段。
+pub struct Unrecorded {
+    /// 在回复里；否则在请求里
+    pub reply: bool,
+    pub field: &'static str,
+    pub how: Instead,
+}
+
+/// 不原样记的，改记什么。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Instead {
+    /// 只记大小和校验和
+    Digest,
+    /// 用户给这个应用打开“记录发给模型的完整内容”才原样记，平时只记大小和校验和
+    DigestByDefault,
+    /// 成批读出的：只记几条、多大
+    Count,
+    /// 在应用的界面里点出来的只记大小，其他时候原样记
+    SizeInAction,
+}
+
 pub struct CapabilitySpec {
     pub name: &'static str,
+    /// 给用户看的短名字
+    pub title: &'static str,
     /// 实现它的 actor
     pub actor: &'static str,
     pub description: &'static str,
@@ -56,6 +80,7 @@ pub struct CapabilitySpec {
     pub milestone: &'static str,
     pub request: fn() -> Value,
     pub reply: fn() -> Value,
+    pub unrecorded: &'static [Unrecorded],
 }
 
 fn schema<T: JsonSchema>() -> Value {
@@ -167,7 +192,7 @@ types! {
     FsMoveArgs {
         /// 原路径（只能是普通文件）
         from: String,
-        /// 目标路径（含文件名）；已存在时失败，不覆盖
+        /// 目标路径（含文件名）；已存在时失败，不覆盖。扩展名要和原来的一样
         to: String,
     }
     FsMoveReply {
@@ -197,6 +222,16 @@ types! {
         /// 按什么编码读的
         encoding: TextEncoding,
     }
+    FsReadRawArgs {
+        /// 文件，绝对路径或以 `~/` 开头
+        path: String,
+    }
+    FsReadRawReply {
+        /// 原样的内容，用标准的 base64 写（账本里只记校验和）
+        data: String,
+        /// 大小（字节）
+        size: u64,
+    }
     FsWriteArgs {
         /// 文件；不存在就新建，连同上级目录
         path: String,
@@ -222,6 +257,31 @@ types! {
         created: bool,
         /// 文本改动
         diff: String,
+    }
+    FsCreateArgs {
+        /// 新文件，绝对路径或以 `~/` 开头；上级目录不存在就一起新建。已经有同名的就失败（`already_exists`）
+        path: String,
+        /// 内容
+        content: String,
+    }
+    FsAppendArgs {
+        /// 文件；不存在就新建，连同上级目录
+        path: String,
+        /// 加在末尾的内容。原来最后一行没有换行时，先补上换行
+        #[schemars(length(min = 1))]
+        content: String,
+    }
+    FsReplaceArgs {
+        /// 文件；不存在就新建，连同上级目录
+        path: String,
+        /// 完整的新内容；原来的内容全部换掉
+        content: String,
+    }
+    FsSaveReply {
+        /// 实际路径
+        path: String,
+        /// 是否新建
+        created: bool,
     }
     CmdRunArgs {
         /// 交给 `/bin/sh -c` 的命令
@@ -423,6 +483,23 @@ types! {
         /// 之前错过、合并到这一次的次数
         missed: u32,
     }
+    FsAddedEvent {
+        /// 哪个文件夹：实际位置
+        folder: String,
+        /// 新出现的普通文件，一次最多 200 个，按名称排。看过后可能又被移走
+        files: Vec<AddedFile>,
+        /// 还有几个没列出来，会在下一批里
+        remaining: u32,
+    }
+    AddedFile {
+        name: String,
+        /// 实际位置，含文件名
+        path: String,
+        /// 字节数
+        size: u64,
+        /// 最后修改时间（毫秒时间戳）
+        modified_ms: i64,
+    }
 }
 
 /// 撤销一组文件改动的结果。
@@ -432,8 +509,8 @@ pub struct FsRestoreReply {
     pub skipped: Vec<PathProblem>,
 }
 
-/// 读到的文件内容不进账本，只留大小和校验和；成批读出的应用数据只留条数和大小：
-/// 写入时已经记过，每看一次再存一份会很快写满。界面操作（`action`）里单条的也一样。
+/// 按定义里的 `unrecorded` 去掉回复里不原样记的。读到的文件内容可能是私人的；成批读出的
+/// 应用数据写入时已经记过，每看一次再存一份会很快写满，界面操作（`action`）里单条的也一样。
 /// `read`：应用读的原文件；应用拿到的可能转过编码、只有几行，要核对得按原文件算。
 pub fn shorten_for_ledger(
     capability: &str,
@@ -441,29 +518,29 @@ pub fn shorten_for_ledger(
     reply: &mut Value,
     read: Option<&FileRead>,
 ) {
-    if action
-        && capability == "state.get"
-        && let Some(v) = reply.get_mut("ok")
-    {
-        *v = json!({"bytes": v["value"].to_string().len()});
-    }
-    if capability == "state.list"
-        && let Some(v) = reply.get_mut("ok")
-    {
-        let count = v["items"].as_array().map_or(0, Vec::len);
-        *v = json!({"count": count, "bytes": v["items"].to_string().len()});
-    }
-    if capability == "fs.read"
-        && let Some(Value::String(s)) = reply.pointer_mut("/ok/content")
-    {
-        match read {
-            Some(f) => {
-                *s = format!(
-                    "（原文件 {} 字节，没有记入账本，sha256 {}）",
-                    f.size, f.sha256
-                );
+    let fields = find(capability).map_or(&[][..], |c| c.unrecorded);
+    for f in fields.iter().filter(|f| f.reply) {
+        let Some(ok) = reply.get_mut("ok") else {
+            return;
+        };
+        match (f.how, ok.get_mut(f.field)) {
+            (Instead::Digest, Some(Value::String(s))) => match read {
+                Some(f) => {
+                    *s = format!(
+                        "（原文件 {} 字节，没有记入账本，sha256 {}）",
+                        f.size, f.sha256
+                    );
+                }
+                None => shorten(s),
+            },
+            (Instead::Count, Some(v)) => {
+                let count = v.as_array().map_or(0, Vec::len);
+                *ok = json!({"count": count, "bytes": v.to_string().len()});
             }
-            None => shorten(s),
+            (Instead::SizeInAction, Some(v)) if action => {
+                *ok = json!({"bytes": v.to_string().len()});
+            }
+            _ => {}
         }
     }
 }
@@ -475,11 +552,10 @@ fn shorten(s: &mut String) {
 
 /// 发给模型的内容可能是私人的，用户没有打开“记录发给模型的完整内容”时不进账本。
 pub fn shorten_args_for_ledger(capability: &str, args: &mut Value) {
-    if capability == "llm.ask" {
-        for k in ["instructions", "content"] {
-            if let Some(Value::String(s)) = args.get_mut(k) {
-                shorten(s);
-            }
+    let fields = find(capability).map_or(&[][..], |c| c.unrecorded);
+    for f in fields.iter().filter(|f| !f.reply) {
+        if let Some(Value::String(s)) = args.get_mut(f.field) {
+            shorten(s);
         }
     }
 }
@@ -489,13 +565,34 @@ pub const LLM: &str = "llm.ask";
 
 /// 读文件内容的权限。应用只能引用由用户填的设置，不能自己写读哪里。
 pub const FILE_CONTENT: &str = "fs.read";
-/// 确认权限和解释应用时怎么说它。
-pub const FILE_CONTENT_IS: &str = "读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到";
+/// 读文件原样的字节的权限，范围的规定和 `FILE_CONTENT` 一样。
+pub const RAW_CONTENT: &str = "fs.read_raw";
+
+/// 能读到文件内容的权限；确认权限和解释应用时怎么说它。
+pub fn file_content(permission: &str) -> Option<&'static str> {
+    match permission {
+        FILE_CONTENT => Some("读文本文件的内容，含子文件夹里的；隐藏文件和私钥读不到"),
+        RAW_CONTENT => Some(
+            "读任何类型的文件（如 Word、图片）原样的内容，含子文件夹里的；隐藏文件和私钥读不到",
+        ),
+        _ => None,
+    }
+}
+/// 应用写文件的权限。写到哪里也只能引用由用户填的设置。
+pub const SAVES: &[&str] = &["fs.create", "fs.append", "fs.replace"];
+
+/// 范围只能由用户选的权限。
+pub fn chosen() -> impl Iterator<Item = &'static str> {
+    [FILE_CONTENT, RAW_CONTENT]
+        .into_iter()
+        .chain(SAVES.iter().copied())
+}
 
 /// 已实现的能力。范围是工作目录的只有 agent 能请求。
 pub static CAPABILITIES: &[CapabilitySpec] = &[
     CapabilitySpec {
         name: "fs.list",
+        title: "查看文件夹里的文件",
         actor: "fs/main",
         description: "列出目录里的文件",
         effect: Effect::ReadOnly,
@@ -506,9 +603,11 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "1",
         request: schema::<FsListArgs>,
         reply: schema::<FsListReply>,
+        unrecorded: &[],
     },
     CapabilitySpec {
         name: "fs.move",
+        title: "移动文件",
         actor: "fs/main",
         description: "移动或重命名文件，不覆盖已有文件，自动新建目标目录",
         effect: Effect::Mutating,
@@ -519,9 +618,11 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "1",
         request: schema::<FsMoveArgs>,
         reply: schema::<FsMoveReply>,
+        unrecorded: &[],
     },
     CapabilitySpec {
         name: "fs.read",
+        title: "读文件内容",
         actor: "fs/main",
         description: "读取文本文件，最大 1 MB",
         effect: Effect::ReadOnly,
@@ -532,9 +633,79 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "5",
         request: schema::<FsReadArgs>,
         reply: schema::<FsReadReply>,
+        unrecorded: &[Unrecorded {
+            reply: true,
+            field: "content",
+            how: Instead::Digest,
+        }],
+    },
+    CapabilitySpec {
+        name: RAW_CONTENT,
+        title: "读文件原样内容",
+        actor: "fs/main",
+        description: "读取任何类型的文件原样的字节，最大 3 MB。只用来读 Word、图片这类不是文本的文件，文本用 fs.read",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::Folders,
+        permission: RAW_CONTENT,
+        done: "原样读取文件 {n} 次",
+        milestone: "—",
+        request: schema::<FsReadRawArgs>,
+        reply: schema::<FsReadRawReply>,
+        unrecorded: &[Unrecorded {
+            reply: true,
+            field: "data",
+            how: Instead::Digest,
+        }],
+    },
+    CapabilitySpec {
+        name: "fs.create",
+        title: "写新文件",
+        actor: "fs/main",
+        description: "写新的文本文件，不覆盖已有的",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Folders,
+        permission: "fs.create",
+        done: "写了 {n} 个新文件",
+        milestone: "6",
+        request: schema::<FsCreateArgs>,
+        reply: schema::<FsSaveReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
+        name: "fs.append",
+        title: "在文件末尾加内容",
+        actor: "fs/main",
+        description: "在文本文件的末尾加内容，原有的不变；没有文件就新建",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Folders,
+        permission: "fs.append",
+        done: "在文件末尾加了 {n} 次",
+        milestone: "6",
+        request: schema::<FsAppendArgs>,
+        reply: schema::<FsSaveReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
+        name: "fs.replace",
+        title: "换掉文件内容",
+        actor: "fs/main",
+        description: "把文本文件的内容整个换掉；没有文件就新建",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Folders,
+        permission: "fs.replace",
+        done: "换掉了 {n} 次文件内容",
+        milestone: "6",
+        request: schema::<FsReplaceArgs>,
+        reply: schema::<FsSaveReply>,
+        unrecorded: &[],
     },
     CapabilitySpec {
         name: "fs.write",
+        title: "写文件",
         actor: "fs/main",
         description: "新建或整个覆盖一个文本文件",
         effect: Effect::Mutating,
@@ -545,9 +716,11 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "5",
         request: schema::<FsWriteArgs>,
         reply: schema::<FsWriteReply>,
+        unrecorded: &[],
     },
     CapabilitySpec {
         name: "fs.edit",
+        title: "改文件",
         actor: "fs/main",
         description: "把文件里的一段文字换成另一段",
         effect: Effect::Mutating,
@@ -558,9 +731,11 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "5",
         request: schema::<FsEditArgs>,
         reply: schema::<FsWriteReply>,
+        unrecorded: &[],
     },
     CapabilitySpec {
         name: "cmd.run",
+        title: "执行命令",
         actor: "cmd/main",
         description: "在沙箱里执行命令：只能改工作目录，不能联网，看不到个人文件夹里的其他内容",
         effect: Effect::Mutating,
@@ -571,9 +746,11 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "5",
         request: schema::<CmdRunArgs>,
         reply: schema::<CmdRunReply>,
+        unrecorded: &[],
     },
     CapabilitySpec {
         name: "time.now",
+        title: "看时间",
         actor: "time/main",
         description: "当前时间",
         effect: Effect::ReadOnly,
@@ -584,9 +761,11 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "1",
         request: schema::<NoArgs>,
         reply: schema::<TimeNowReply>,
+        unrecorded: &[],
     },
     CapabilitySpec {
         name: "random.bytes",
+        title: "取随机数",
         actor: "random/main",
         description: "随机字节",
         effect: Effect::ReadOnly,
@@ -597,9 +776,11 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "1",
         request: schema::<RandomBytesArgs>,
         reply: schema::<RandomBytesReply>,
+        unrecorded: &[],
     },
     CapabilitySpec {
         name: "notify",
+        title: "发通知",
         actor: "notify/main",
         description: "给用户发通知",
         effect: Effect::Mutating,
@@ -610,9 +791,11 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "1",
         request: schema::<NotifyArgs>,
         reply: schema::<NotifyReply>,
+        unrecorded: &[],
     },
     CapabilitySpec {
         name: "event.emit",
+        title: "发出事件",
         actor: "event/main",
         description: "发出事件，启动订阅了它的应用",
         effect: Effect::Mutating,
@@ -623,9 +806,11 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "2",
         request: schema::<EventEmitArgs>,
         reply: schema::<NoReply>,
+        unrecorded: &[],
     },
     CapabilitySpec {
         name: "net.get",
+        title: "读取网页",
         actor: "net/main",
         description: "读取网页（GET）",
         effect: Effect::Outbound,
@@ -636,9 +821,11 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "2",
         request: schema::<NetGetArgs>,
         reply: schema::<NetGetReply>,
+        unrecorded: &[],
     },
     CapabilitySpec {
         name: "llm.ask",
+        title: "问模型",
         actor: "llm/main",
         description: "问模型；用哪个模型由用户决定",
         effect: Effect::Outbound,
@@ -649,9 +836,22 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "6",
         request: schema::<LlmAskArgs>,
         reply: schema::<LlmAskReply>,
+        unrecorded: &[
+            Unrecorded {
+                reply: false,
+                field: "instructions",
+                how: Instead::DigestByDefault,
+            },
+            Unrecorded {
+                reply: false,
+                field: "content",
+                how: Instead::DigestByDefault,
+            },
+        ],
     },
     CapabilitySpec {
         name: "state.get",
+        title: "读自己保存的数据",
         actor: "state/main",
         description: "读本应用保存的数据",
         effect: Effect::ReadOnly,
@@ -662,9 +862,15 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "2",
         request: schema::<StateGetArgs>,
         reply: schema::<StateGetReply>,
+        unrecorded: &[Unrecorded {
+            reply: true,
+            field: "value",
+            how: Instead::SizeInAction,
+        }],
     },
     CapabilitySpec {
         name: "state.list",
+        title: "列出自己保存的数据",
         actor: "state/main",
         description: "按键的开头列出本应用保存的数据",
         effect: Effect::ReadOnly,
@@ -675,9 +881,15 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "2",
         request: schema::<StateListArgs>,
         reply: schema::<StateListReply>,
+        unrecorded: &[Unrecorded {
+            reply: true,
+            field: "items",
+            how: Instead::Count,
+        }],
     },
     CapabilitySpec {
         name: "state.set",
+        title: "保存自己的数据",
         actor: "state/main",
         description: "保存本应用的数据（保留旧值以便撤销）",
         effect: Effect::Mutating,
@@ -688,6 +900,7 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "2",
         request: schema::<StateSetArgs>,
         reply: schema::<NoReply>,
+        unrecorded: &[],
     },
 ];
 
@@ -732,6 +945,9 @@ pub static OTHER_CAPABILITIES: &[OtherCapability] = &[
     },
 ];
 
+/// 文件夹里出现了新文件。
+pub const FS_ADDED: &str = "fs.added";
+
 pub struct EventSpec {
     pub name: &'static str,
     pub actor: &'static str,
@@ -770,11 +986,11 @@ pub static EVENTS: &[EventSpec] = &[
         milestone: "7",
     },
     EventSpec {
-        name: "fs.added",
+        name: FS_ADDED,
         actor: "fs/main",
-        payload: None,
-        content: "新文件的路径",
-        milestone: "以后（未实现）",
+        payload: Some(schema::<FsAddedEvent>),
+        content: "",
+        milestone: "7 之后",
     },
 ];
 
@@ -809,6 +1025,20 @@ pub fn for_apps() -> impl Iterator<Item = &'static CapabilitySpec> {
 
 pub fn find(name: &str) -> Option<&'static CapabilitySpec> {
     CAPABILITIES.iter().find(|c| c.name == name)
+}
+
+/// 一种能力要哪项权限；别的应用的能力，权限就是它自己的名字。
+pub fn permission_of(name: &str) -> &str {
+    find(name).map_or(name, |c| c.permission)
+}
+
+/// 一项权限给用户看的短名字；别的应用的能力没有，用它的代号。
+pub fn permission_title(key: &str) -> &str {
+    match key {
+        SECRET => "用密钥",
+        "state" => "保存自己的数据",
+        _ => find(key).map_or(key, |c| c.title),
+    }
 }
 
 /// 按清单 `permissions` 的键查范围类型。
@@ -867,18 +1097,51 @@ fn describe(e: &jsonschema::ValidationError, what: &str) -> String {
 
 /// 一个请求和它的回复里全部不符合格式的地方，每样最多 10 处。
 pub fn format_problems(name: &str, args: &Value, reply: Option<&Value>) -> Vec<String> {
-    let Some(v) = validators(name) else {
-        return vec![];
-    };
+    match validators(name) {
+        Some(v) => problems_in(name, (&v.request, &v.reply), args, reply),
+        None => vec![],
+    }
+}
+
+/// 同上，格式由约定给出。
+pub fn problems_of(
+    name: &str,
+    (request, replies): (&Value, &Value),
+    args: &Value,
+    reply: Option<&Value>,
+) -> Vec<String> {
+    match (
+        jsonschema::validator_for(request),
+        jsonschema::validator_for(replies),
+    ) {
+        (Ok(a), Ok(b)) => problems_in(name, (&a, &b), args, reply),
+        _ => vec![format!("{name} 的格式不是有效的 JSON Schema")],
+    }
+}
+
+fn problems_in(
+    name: &str,
+    (request, replies): (&jsonschema::Validator, &jsonschema::Validator),
+    args: &Value,
+    reply: Option<&Value>,
+) -> Vec<String> {
     let find = |v: &jsonschema::Validator, value: &Value, what: &str| {
         v.iter_errors(value)
             .take(10)
             .map(|e| format!("{name}：{}", describe(&e, what)))
             .collect::<Vec<_>>()
     };
-    let mut out = find(&v.request, args, "请求的参数");
-    out.extend(reply.into_iter().flat_map(|r| find(&v.reply, r, "回复")));
+    let mut out = find(request, args, "请求的参数");
+    out.extend(reply.into_iter().flat_map(|r| find(replies, r, "回复")));
     out
+}
+
+/// 事件的内容不符合格式的地方；不认识的事件由发出它的应用决定格式。
+pub fn event_problem(event: &str, payload: &Value) -> Option<String> {
+    let schema = (EVENTS.iter().find(|e| e.name == event)?.payload?)();
+    let v = jsonschema::validator_for(&schema).expect("内置事件的格式");
+    let e = v.validate(payload).err()?;
+    Some(describe(&e, &format!("事件 {event} 的内容")))
 }
 
 pub fn check_request(name: &str, args: &Value) -> RequestResult<()> {

@@ -1,6 +1,6 @@
 // 安卓版才有的：文件权限、在后台按时运行要用户打开的几样。外壳那一头在 android/ 里。
 
-import { onPhone, shell } from "/api.js";
+import { ApiError, onPhone, shell } from "/api.js";
 import { action, exact, fill, h, message, toast } from "/dom.js";
 
 /** 这些厂家在系统设置里另有自启动、后台限制，应用问不到，也不能替用户打开。 */
@@ -15,7 +15,7 @@ const ask = (what) => async () => {
 
 const steps = {
   files: ["读写文件", "没有它，文件夹看起来都是空的，应用会以为没有文件，所以 wishledger 直接报错。", "去打开“所有文件访问权限”"],
-  notifications: ["通知", "应用要你批准、有话说时才能告诉你。没有它，请求等不到答复就算拒绝。", "允许通知"],
+  notifications: ["通知", "应用要你批准、有话说时才能告诉你。没有它，请求当时等不到答复，要等你下次打开再处理。", "允许通知"],
   exact: ["准点", "没有它，手机会把定时推迟，可能晚几分钟到一小时以上。", "去打开“闹钟和提醒”"],
   battery: ["不受电池优化限制", "没有它，手机放着不用时应用不能联网，还会推迟。", "去打开"],
 };
@@ -71,7 +71,7 @@ export function down() {
     const { failure } = await shell("status");
     if (failure === shown) return;
     shown = failure;
-    fill(box, h("strong", {}, "wishledger 停了。"), " 现在看到的可能已经过时。", failure === null ? "正在重新启动…" : [
+    fill(box, h("strong", {}, "后台停了。"), " 现在看到的可能已经过时。", failure === null ? "正在重新启动…" : [
       "它重新启动了几次都不行，过一会儿会再试。原因：", exact(failure),
       h("div", { class: "buttons" }, action("重新启动", async () => { await shell("restart"); await look(); }))]);
   };
@@ -110,9 +110,43 @@ export function needs(info, review) {
   });
 }
 
-/** 设置页上的一节。 */
-export async function section() {
-  if (!onPhone()) return null;
-  return h("section", {}, h("h2", {}, "在手机上"), await live((state, redraw) => [
+/** “我的”里的一页。 */
+export async function show(root) {
+  fill(root, h("h1", {}, "在手机上"), await live((state, redraw) => [
     h("ul", { class: "phone-steps" }, Object.keys(steps).map((n) => step(n, state))), keep(state, redraw), maker(state)]));
+  return { title: "在手机上" };
+}
+
+/** 还有几样没打开。 */
+export async function lacking() {
+  const state = await shell("status");
+  return Object.keys(steps).filter((n) => !state[n]).length;
+}
+
+/** 让用户选好存到哪里，建一个文件，之后一段段写。没有选就没有返回。 */
+export async function create(name) {
+  if (!(await shell("save", { name })).saved) return undefined;
+  const tell = async (what, args) => {
+    if (!(await shell(what, args)).saved) throw new ApiError("internal", "写不进你选的文件，没有导出");
+  };
+  return {
+    write: (text) => tell("write", { text }),
+    end: () => tell("end", { ok: true }),
+    // 不留下半份
+    drop: () => shell("end", { ok: false }).catch(() => {}),
+  };
+}
+
+/** 存一整个文件；返回有没有存。 */
+export async function store(name, text) {
+  const file = await create(name);
+  if (!file) return false;
+  try {
+    await file.write(text);
+    await file.end();
+  } catch (e) {
+    await file.drop();
+    throw e;
+  }
+  return true;
 }

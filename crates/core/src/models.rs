@@ -197,6 +197,9 @@ pub struct ServiceInfo {
     /// 用不了的原因，如密钥没了
     pub problem: Option<String>,
     pub usage: Usage,
+    /// 刚存完时要告诉用户的话，见 `SecretInfo::notice`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -703,6 +706,7 @@ impl Core {
                 old.unit, service.unit
             )));
         }
+        let mut notice = None;
         if let Some(key) = key {
             // 同一个网站的那条就换成新的值，不要越存越多
             let old = match &service.secret {
@@ -713,7 +717,9 @@ impl Core {
                 None => None,
             };
             let title = format!("{}的密钥", service.title);
-            service.secret = Some(self.set_secret(old, title, &site, Some(key))?.id);
+            let saved = self.set_secret(old, title, &site, Some(key))?;
+            service.secret = Some(saved.id);
+            notice = saved.notice;
         }
         if let Some(s) = &service.secret {
             self.check_secret(s, &site)?.map_err(invalid)?;
@@ -729,6 +735,7 @@ impl Core {
         let info = self.models_info()?.services;
         info.into_iter()
             .find(|s| s.id == id)
+            .map(|s| ServiceInfo { notice, ..s })
             .ok_or(error(CommandErrorCode::Internal, "没有存进去"))
     }
 
@@ -1004,6 +1011,7 @@ impl Core {
                     local: service.is_local(),
                     usage: self.model_usage("service", &id)?,
                     problem,
+                    notice: None,
                     service,
                     id,
                 })
@@ -1030,7 +1038,7 @@ impl Core {
 
     /// `by`：`service` 或 `config`。
     pub(crate) fn model_usage(&self, by: &'static str, id: &str) -> DbResult<Usage> {
-        let since = self.now() - DAY;
+        let since = self.steady_now()? - DAY;
         self.store.tx(|tx| usage_of(tx, by, id, since))
     }
 }

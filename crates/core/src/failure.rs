@@ -5,7 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    approver::{ASK_USER, Answer, BasisKind},
+    approver::{ASK_USER, Answer, Asked, BasisKind},
+    builtin::fs::BRINGS_IN,
     capability,
     core::Core,
     ledger::{DbResult, Record, RecordType},
@@ -28,7 +29,7 @@ pub struct Failure {
     pub go: Option<Place>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Place {
     /// 这个应用的设置
@@ -36,9 +37,16 @@ pub enum Place {
     /// 模型服务和模型配置
     Models,
     Rules,
+    /// 这个应用的权限（权限开关）
+    Permissions(String),
+    /// 没等到答复的请求
+    Approvals,
     /// 另一次运行
     Run(i64),
 }
+
+/// 请求了清单没写的、别的应用实现的能力。
+pub(crate) const NOT_IN_MANIFEST: &str = "清单里没有写它";
 
 fn code(reason: impl Into<String>) -> Failure {
     Failure {
@@ -58,19 +66,53 @@ fn other(reason: impl Into<String>, advice: impl Into<String>, go: Option<Place>
     }
 }
 
+/// 停用的是请求它的应用时，错误信息里这样写，后面是应用的编号。
+pub(crate) const ASKER: &str = "请求它的应用 ";
+/// 请求已经允许、还没做完时又收紧了：给应用的错误信息里这样写。
+pub(crate) const WITHDRAWN: &str = "做到一半时不再允许";
+/// 系统退出时，没有做完的说的原因。
+pub(crate) const CLOSING: &str = "系统正在退出";
+/// 正在等用户答复时又收紧了，不再等：答复的理由里这样写。
+pub(crate) const CLOSED: &str = "等你答复时改成了不允许";
 const AGAIN: &str = "过一会儿再运行一次。";
 const OURS: &str = "再运行一次；还是这样，就是 wishledger 自己的问题，改应用没有用。";
 
-/// 不是应用自己抛出的错。
-fn stopped(by: StoppedBy) -> Option<Failure> {
-    Some(match by {
-        StoppedBy::App | StoppedBy::Input => return None,
-        StoppedBy::Exit => other("运行到一半时系统退出了。", "再运行一次就行。", None),
-        StoppedBy::Disabled => other(
+/// 系统写的话里，请求它的是哪个应用。
+fn asker_in(text: &str) -> Option<&str> {
+    let (_, rest) = text.split_once(ASKER)?;
+    rest.split_once(' ').map(|(app, _)| app)
+}
+
+/// 被用户收紧的权限、规则，或审批挡住的。
+fn blocked(o: &Operation) -> bool {
+    o.status == OperationStatus::Denied
+        && (!o.asked.is_empty()
+            || matches!(o.basis_kind, Some(BasisKind::Rule | BasisKind::Switch))
+            || o.error.as_deref().is_some_and(|e| e.contains(WITHDRAWN)))
+}
+
+/// 应用停用了，运行中止。停用的可能是请求它的那个应用，看系统写的错误信息。
+fn disabled(error: &str) -> Failure {
+    match asker_in(error) {
+        Some(app) => other(
+            format!("运行到一半时，请求它的应用 {app} 停用或卸载了。"),
+            format!("想让它做完，就启用 {app}，再运行一次 {app}。"),
+            None,
+        ),
+        None => other(
             "运行到一半时你停用了它。",
             "想让它做完，就重新启用，再运行一次。",
             None,
         ),
+    }
+}
+
+/// 不是应用自己抛出的错。
+fn stopped(by: StoppedBy, error: &str) -> Option<Failure> {
+    Some(match by {
+        StoppedBy::App | StoppedBy::Input => return None,
+        StoppedBy::Exit => other("运行到一半时系统退出了。", "再运行一次就行。", None),
+        StoppedBy::Disabled => disabled(error),
         StoppedBy::System => other("系统自己出了问题，不是应用的错。", OURS, None),
         StoppedBy::Limit => {
             code("它用的时间、内存或请求数超过了上限，多半是代码做得太多，或者停不下来。")
@@ -100,6 +142,21 @@ pub(crate) fn engine_error(e: &str) -> bool {
 impl Core {
     /// 做完了的不说是代码的错：请求没做成可能是应用料到的，结果对不对只有用户知道。
     pub(crate) fn failure_of(&self, start: &Record, d: &RunDetail) -> DbResult<Option<Failure>> {
+        let mut found = self.find_failure(start, d)?;
+        if let Some(f) = found.as_mut().filter(|f| !f.code)
+            && let Some(event) = start.parent_id
+            && self.has_unanswered(event, &d.entry.app_id)?
+        {
+            f.advice = Some(
+                "想让它做，就到“待批准”里答复，它会重新运行一次；不想让它做，就在那里选“不允许”。"
+                    .into(),
+            );
+            f.go = Some(Place::Approvals);
+        }
+        Ok(found)
+    }
+
+    fn find_failure(&self, start: &Record, d: &RunDetail) -> DbResult<Option<Failure>> {
         let e: &TimelineEntry = &d.entry;
         let ours = matches!(
             e.kind,
@@ -127,7 +184,7 @@ impl Core {
             let f = last.map(|o| self.failed_request(start, o)).transpose()?;
             return Ok(f.filter(|f| !f.code));
         };
-        if let Some(f) = d.stopped_by.and_then(stopped) {
+        if let Some(f) = d.stopped_by.and_then(|by| stopped(by, error)) {
             return Ok(Some(f));
         }
         // 执行计划和撤销不运行代码
@@ -143,8 +200,17 @@ impl Core {
             let m = m.lines().next().unwrap_or_default();
             !m.is_empty() && error.contains(m)
         });
-        if let Some(o) = cause.next_back() {
+        let cause = (cause.next_back())
+            .map(|o| self.failed_request(start, o))
+            .transpose()?;
+        // 被你挡住的先说：应用没料到，后面才抛出别的错，看起来像代码写错了
+        if cause.as_ref().is_none_or(|f| f.code)
+            && let Some(o) = own().rfind(|o| blocked(o))
+        {
             return self.failed_request(start, o).map(Some);
+        }
+        if cause.is_some() {
+            return Ok(cause);
         }
         if !engine_error(error) {
             // 应用自己抛的，而它读的网页没有正常返回
@@ -198,6 +264,9 @@ impl Core {
                 None,
             ));
         }
+        if error == CLOSING {
+            return Ok(other("运行到一半时系统退出了。", "再运行一次就行。", None));
+        }
         if o.status == OperationStatus::Denied {
             return Ok(denied(what, o, error));
         }
@@ -215,16 +284,34 @@ impl Core {
                         "要看的是那个应用的那次运行，改这个应用没有用。",
                         Some(Place::Run(run)),
                     ),
-                    None => other(
-                        "它要请求的能力，现在没有启用中的应用提供。",
-                        "先安装、启用提供它的应用。",
+                    None if o.code == Some(ErrorCode::Timeout) => other(
+                        "它请求的另一个应用一直在忙，没有等到。",
+                        "先看看那个应用在做什么，是不是在等你批准；做完了再运行一次。",
                         None,
+                    ),
+                    None if error.contains(NOT_IN_MANIFEST) => {
+                        code(format!("它请求 {}，但清单里没有写。", o.capability))
+                    }
+                    None if o.code == Some(ErrorCode::Denied) => other(
+                        format!("你不允许它请求 {}。", o.capability),
+                        "想让它做，就到权限那里改回来。",
+                        Some(Place::Permissions(o.app_id.clone())),
+                    ),
+                    None => other(
+                        "它要请求的能力，现在没有应用来做。",
+                        "到它的权限那里，选用一个能做的应用；没有就先装一个。",
+                        Some(Place::Permissions(o.app_id.clone())),
                     ),
                 }
             }
             ErrorCode::InvalidArgs | ErrorCode::AlreadyExists | ErrorCode::Deadlock => {
                 code(format!("它要{what}，但代码里的请求写得不对。"))
             }
+            _ if error.contains(crate::secrets::CANNOT_OPEN) => other(
+                "它要用的密钥现在打不开，不是应用的错。",
+                "到“模型”页的“密钥”那里解锁，或重新填。",
+                Some(Place::Models),
+            ),
             _ if model && error.starts_with("模型没有按要求的格式回答") => {
                 code("模型没有按代码要求的格式回答；要求可能写得不清楚或太严。")
             }
@@ -247,6 +334,21 @@ impl Core {
             ErrorCode::Network | ErrorCode::Timeout => other(
                 "网断了，或者网站连不上。",
                 AGAIN.to_string() + "一直这样，就看看设置里的网址对不对、网站还在不在。",
+                None,
+            ),
+            // 要改的是用户的文件，改代码没有用
+            ErrorCode::LimitExceeded
+                if capability::SAVES.contains(&&*o.capability) && error.contains("1 MB") =>
+            {
+                other(
+                    "它写的那个文件太大了，最多 1 MB。",
+                    "把那个文件改名或移走，它可以从新的文件写起；或在设置里换一个文件夹。",
+                    Some(Place::Settings),
+                )
+            }
+            ErrorCode::Unsupported if capability::SAVES.contains(&&*o.capability) => other(
+                format!("那个文件它改不了：{error}。"),
+                "看看是不是你想让它写的那个；想让它写，就把原来的改名、移走，或按上面说的改好。",
                 None,
             ),
             ErrorCode::NotFound if file && self.is_chosen(start, error) => other(
@@ -307,8 +409,29 @@ impl Core {
     }
 }
 
+/// 问过，对方同意了，或没等到答复就收紧了：不允许是因为别的原因。
+pub(crate) fn allowed(a: &Asked) -> bool {
+    a.answer == Answer::Allow || (a.answer == Answer::NoAnswer && a.reason == CLOSED)
+}
+
 fn denied(what: &str, o: &Operation, error: &str) -> Failure {
-    if let Some(a) = o.asked.last() {
+    let basis = o.basis.as_deref().unwrap_or_default();
+    if error.contains(WITHDRAWN) {
+        return other(
+            format!("它正要“{what}”时，你收紧了它的权限或规则，没有做完。"),
+            "想让它做，就再运行一次；设成了“不允许”的，要先改回来。",
+            Some(Place::Permissions(o.app_id.clone())),
+        );
+    }
+    if o.basis_kind == Some(BasisKind::Switch) && o.asked.last().is_none_or(allowed) {
+        let app = asker_in(basis).unwrap_or(&o.app_id);
+        return other(
+            format!("{basis}。"),
+            "想让它做，就到权限那里改回来；不想让它做，就停用它，或用“修改它”说清楚不要做什么。",
+            Some(Place::Permissions(app.into())),
+        );
+    }
+    if let Some(a) = o.asked.last().filter(|a| !allowed(a)) {
         let again =
             "想让它做，就再运行一次并批准；不想让它做，就停用它，或用“修改它”说清楚不要做什么。";
         let who = match (a.capability == ASK_USER, a.answer) {
@@ -316,7 +439,11 @@ fn denied(what: &str, o: &Operation, error: &str) -> Failure {
             (true, _) => format!("它要“{what}”，等你批准，但没有等到答复。"),
             (false, _) => format!("审批时，模型没有同意它“{what}”。"),
         };
-        let go = (a.capability != ASK_USER).then_some(Place::Rules);
+        let go = match (&o.basis_kind, a.capability == ASK_USER) {
+            (Some(BasisKind::Switch), _) => Some(Place::Permissions(o.app_id.clone())),
+            (_, false) => Some(Place::Rules),
+            _ => None,
+        };
         return other(who, again, go);
     }
     let Some(basis) = &o.basis_kind else {
@@ -328,11 +455,7 @@ fn denied(what: &str, o: &Operation, error: &str) -> Failure {
             "想让它做，就改规则；不想让它做，就停用它，或用“修改它”说清楚不要做什么。",
             Some(Place::Rules),
         ),
-        _ if error.contains("应用已停用") => other(
-            "运行到一半时你停用了它。",
-            "想让它做完，就重新启用，再运行一次。",
-            None,
-        ),
+        _ if error.contains("应用已停用") || error.contains(ASKER) => disabled(error),
         _ if o.basis.as_deref().is_some_and(|b| b.contains("换了位置")) => other(
             "设置里选的文件夹换了位置，和你确认时不一样。",
             "在设置里重新选。",
@@ -344,6 +467,9 @@ fn denied(what: &str, o: &Operation, error: &str) -> Failure {
             .is_some_and(|b| b.contains("设置里没有选这个密钥")) =>
         {
             code("它要用一个设置里没有的密钥。")
+        }
+        _ if error.contains(BRINGS_IN) => {
+            code("它要把别处的文件移进它能读的文件夹。不许这样做：不然它就能读到你没有选的文件。")
         }
         BasisKind::Permission => code(format!(
             "它要“{what}”，超出了你同意过的权限。可能是代码写错了，也可能是真的需要更多权限。"

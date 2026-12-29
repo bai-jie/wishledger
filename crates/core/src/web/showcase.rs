@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use super::CHARACTERS;
+use super::{CHARACTERS, NAMES};
 use crate::{
     capability,
     command::{CommandErrorCode, Response},
@@ -21,9 +21,13 @@ const NOW: i64 = 1_798_353_000_000;
 fn result_of(command: &str) -> Option<&'static str> {
     Some(match command {
         "apps" => "apps",
+        "home" | "set_home" | "opened" => "home",
         "confirm_permissions" | "set_settings" | "enable" | "disable" | "rollback" => "app",
         "install_sample" => "installed",
-        "permissions" => "permissions",
+        "permissions" | "set_permission" => "permissions",
+        "contract" => "contract",
+        "providers" => "providers",
+        "check_provider" => "provider_check",
         "settings" => "settings",
         "versions" => "versions",
         "folders" => "folders",
@@ -31,17 +35,23 @@ fn result_of(command: &str) -> Option<&'static str> {
         "uninstall" => "uninstalled",
         "uninstalled_apps" => "uninstalled_apps",
         "app_data" => "app_data",
-        "clear_app_data" => "app_data_cleared",
+        "clear_app_data" | "remove_app_data" => "app_data_cleared",
+        "app_data_list" => "app_data_list",
+        "app_data_value" => "app_data_value",
+        "export_app" => "app_file",
+        "import_app" => "imported",
         "package" => "package",
         "preview" => "plan",
         "confirm_plan" | "agree_and_enable" | "undo_run" | "undo_request" => "executed",
         "app_view" => "app_view",
-        "trigger" | "app_act" => "triggered",
+        "glance" => "glance",
+        "trigger" | "app_act" | "rerun" => "triggered",
         "timeline" => "timeline",
         "run" => "run",
         "rules" => "rules",
         "add_rule" => "rule_added",
         "approvals" => "approvals",
+        "unanswered" => "unanswered",
         "problems" => "problems",
         "models" => "models",
         "set_model_service" => "model_service",
@@ -53,6 +63,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "cancel_trials" => "trials_cancelled",
         "secrets" => "secrets",
         "set_secret" => "secret",
+        "secret_store" | "unlock_secrets" | "move_secrets" => "secret_store",
         "llm_config" => "llm_config",
         "wish_notice" => "wish_notice",
         "check_fix" => "fix_check",
@@ -72,8 +83,10 @@ fn result_of(command: &str) -> Option<&'static str> {
         "delete_history" => "history_deleted",
         "records" => "records",
         "discard_pending"
+        | "choose_provider"
         | "remove_rule"
         | "answer"
+        | "dismiss"
         | "set_llm_config"
         | "accept_wish_notice"
         | "remove_secret"
@@ -157,11 +170,17 @@ fn check_operation(o: &Operation) -> Vec<String> {
             .map(|e| e.message)
             .collect();
     }
-    let reply =
+    let mut reply =
         (o.status == OperationStatus::Succeeded && o.omitted.is_empty() && o.purged.is_empty())
-            .then_some(o.reply.as_ref())
+            .then_some(o.reply.clone())
             .flatten();
-    capability::format_problems(&o.capability, &o.args, reply)
+    // 账本里另加的，应用拿到的回复里没有
+    if capability::SAVES.contains(&&*o.capability)
+        && let Some(Value::Object(r)) = &mut reply
+    {
+        r.remove("diff");
+    }
+    capability::format_problems(&o.capability, &o.args, reply.as_ref())
 }
 
 fn check(command: &str, data: &Value) -> Result<(), String> {
@@ -217,12 +236,12 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
                 a.iter().all(|s| {
                     let mut keys: Vec<_> = s.as_object().into_iter().flat_map(Map::keys).collect();
                     keys.sort();
-                    keys == ["description", "id", "name"]
+                    keys == ["color", "description", "icon", "id", "name", "ui"]
                 })
             });
             return ok
                 .then_some(())
-                .ok_or("每个样例只有 id、name、description".into());
+                .ok_or("每个样例只有 id、name、description、icon、color、ui".into());
         }
         _ => {}
     }
@@ -302,15 +321,20 @@ fn showcase_data_matches_the_types() {
 
 /// 展示页没有常驻进程可问，用的是一份副本。
 #[test]
-fn showcase_characters_are_current() {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui/showcase/characters.js");
-    if std::env::var_os("UPDATE_GENERATED").is_some() {
-        std::fs::write(&path, &*CHARACTERS).unwrap();
+fn showcase_copies_are_current() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui/showcase");
+    for (name, now) in [
+        ("characters.js", &*CHARACTERS),
+        ("capabilities.js", &*NAMES),
+    ] {
+        let path = dir.join(name);
+        if std::env::var_os("UPDATE_GENERATED").is_some() {
+            std::fs::write(&path, now).unwrap();
+        }
+        assert!(
+            std::fs::read_to_string(&path).unwrap_or_default() == *now,
+            "{} 过期了，运行 UPDATE_GENERATED=1 cargo test -p wishledger-core showcase",
+            path.display()
+        );
     }
-    assert!(
-        std::fs::read_to_string(&path).unwrap_or_default() == *CHARACTERS,
-        "{} 过期了，运行 UPDATE_GENERATED=1 cargo test -p wishledger-core showcase",
-        path.display()
-    );
 }

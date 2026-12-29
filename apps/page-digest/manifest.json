@@ -3,6 +3,8 @@
   "version": 1,
   "name": "网页总结",
   "description": "每天早上把一个网页的内容总结成几句话通知你",
+  "icon": "news",
+  "color": "indigo",
   "settings": {
     "url": { "title": "网址", "type": "url", "required": true },
     "focus": { "title": "最关心什么", "description": "如“价格和日期”；不填就总结重点" }

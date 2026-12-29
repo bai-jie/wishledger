@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebMessage
 import android.webkit.WebMessagePort
@@ -20,11 +21,12 @@ import java.util.concurrent.TimeUnit
 /**
  * 网页界面。地址用的主机名不存在：文件都从核心那里取，请求经消息通道，从不连网络。
  *
- * `shell`：页面要手机做的事，见 [Shell]。`titled`：标题变了。
+ * `shell`：页面要手机做的事，见 [Shell]。`choose`：让用户选一个文件给页面。`titled`：标题变了。
  */
 class Page(
     private val web: WebView,
     private val shell: (String, JSONObject, (JSONObject) -> Unit) -> Unit,
+    private val choose: ((Array<Uri>?) -> Unit) -> Unit,
     private val titled: (String) -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -50,6 +52,11 @@ class Page(
         }
         web.webChromeClient = object : WebChromeClient() {
             override fun onReceivedTitle(view: WebView, title: String?) = titled(title.orEmpty())
+            /** 装应用文件时选文件。 */
+            override fun onShowFileChooser(view: WebView, done: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
+                choose(done::onReceiveValue)
+                return true
+            }
         }
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, r: WebResourceRequest) = !ours(r.url)

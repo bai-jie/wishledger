@@ -5,6 +5,7 @@
   python3 tests/ui/showcase.py [--port 8790]        打开网址看；改了前端或数据，刷新就行
   python3 tests/ui/showcase.py --shots 输出目录 [状态或组的编号…]
       给每个状态截图（桌面、手机宽度），各拼成一张 contact-*.png，
+      编号里加 dark 截深色的，加 simple 截不要动、不要透明的，加 large 截大字的；
       并列出脚本错误、横向溢出、没有准备的回复；要 Docker，镜像和 UI_BROWSER 都和 run.py 的一样
 
 用的就是真正的前端（crates/core/src/web/assets/），只把 api.js 换成 showcase/api.js。
@@ -49,7 +50,7 @@ def page(path):
     if path == "/showcase/":
         path = "/showcase/index.html"
     folder, name = (PAGES, path[len("/showcase/"):]) if path.startswith("/showcase/") else (ASSETS, path[1:])
-    if path in ("/api.js", "/characters.js"):
+    if path in ("/api.js", "/characters.js", "/capabilities.js"):
         folder = PAGES
     file = folder / name
     if "/" in name or not file.is_file() or file.suffix not in TYPES:

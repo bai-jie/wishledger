@@ -4,10 +4,10 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicU32, AtomicU64},
+        atomic::{AtomicU32, AtomicU64, Ordering::Relaxed},
         mpsc::{Receiver, Sender, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rusqlite::Transaction;
@@ -16,14 +16,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    approver::{ASK_USER, Answer, Asked, Basis, BasisKind, Decision},
-    broker::{Askers, Collector, Run, internal},
+    approver::{ASK_USER, Answer, Asked, AskedBy, Basis, BasisKind, Decision},
+    asking::AskedInRun,
+    broker::{Asker, Askers, Collector, Run, internal},
     builtin::{Cx, Reconciled},
     capability::{self, Effect, to_value},
+    contract_file::Agreed,
+    contract_value::for_ledger,
     core::{Core, LoadedApp, find_app, update_app},
     ledger::{DbResult, NewRecord, Record, RecordType, WAITING_EVENT, append, field},
+    locks::{Guard, Refused},
     news::SYSTEM,
-    sandbox::{self, Budget, Export, SandboxLimits, Stopped, StoppedBy},
+    sandbox::{self, Budget, Export, Host, SandboxLimits, Stopped, StoppedBy},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
     ui,
 };
@@ -94,13 +98,24 @@ pub struct RunStart {
     /// 决定要运行时的 `Core::stops`
     pub stops: u64,
     pub askers: Askers,
+    pub asked: Arc<AskedInRun>,
+    /// 应别的应用的请求运行时：请求的是哪份约定
+    pub contract: Option<Arc<Agreed>>,
+}
+
+/// 应 `Run` 的一个请求，让别的应用运行。
+pub(crate) struct ForRequest {
+    pub app: Arc<LoadedApp>,
+    pub contract: Arc<Agreed>,
+    pub message: Message,
+    pub request_id: i64,
 }
 
 pub struct RunDone {
     pub id: i64,
     pub result: Result<Value, Stopped>,
-    /// 其中等待审批和模型的时间
-    pub waited: Duration,
+    /// 其中等待审批和模型的时间，含经别的应用的
+    pub idle: Duration,
 }
 
 pub(crate) fn end_record(id: i64, result: &Result<Value, Stopped>, logs: String) -> NewRecord {
@@ -134,6 +149,11 @@ fn count_failures(tx: &Transaction, app: &str, run: i64, error: Option<&str>) ->
     })
 }
 
+/// 是不是用户在界面里的操作。
+fn is_action(m: &Message) -> bool {
+    matches!(m, Message::Event { event_type, .. } if event_type == ui::ACTION)
+}
+
 impl Core {
     pub fn start_body(app: &LoadedApp, kind: RunKind) -> Value {
         json!({
@@ -159,6 +179,9 @@ impl Core {
             }
             _ => {
                 body["message"] = message.clone();
+                if let Some(c) = &r.contract {
+                    body["message"]["args"] = for_ledger(c, false, &message["args"]);
+                }
                 None
             }
         };
@@ -176,10 +199,14 @@ impl Core {
             budget: budget.clone(),
             requests: AtomicU32::new(0),
             model_ms: AtomicU64::new(0),
+            app_ms: AtomicU64::new(0),
+            idle_ms: AtomicU64::new(0),
             file_bytes: AtomicU64::new(0),
+            raw_files: Default::default(),
             events: AtomicU32::new(0),
             stops: r.stops,
             askers: r.askers,
+            asked: r.asked,
             logs: Mutex::default(),
             session: None,
             action: r.kind == RunKind::Action,
@@ -214,10 +241,14 @@ impl Core {
             Err(e) if e.by != StoppedBy::Input => Some(e.reason.as_str()),
             _ => None,
         };
+        let recorded = match (&r.contract, &result) {
+            (Some(c), Ok(v)) => Ok(for_ledger(c, true, v)),
+            _ => result.clone(),
+        };
         let now = self.now();
         // 在一个事务里：中间若正好删除内容，“最近一次失败”会把它写回来
         let failures = self.store.tx(|tx| {
-            append(tx, now, end_record(id, &result, logs))?;
+            append(tx, now, end_record(id, &recorded, logs))?;
             match counts {
                 true => count_failures(tx, r.app.id(), id, error).map(Some),
                 false => Ok(None),
@@ -229,7 +260,7 @@ impl Core {
         Ok(RunDone {
             id,
             result,
-            waited: budget.waited(),
+            idle: Duration::from_millis(run.idle_ms.load(Relaxed)),
         })
     }
 
@@ -244,14 +275,55 @@ impl Core {
         self.append(end_record(id, result, logs)).map(|_| ())
     }
 
+    /// 等 `app` 做完手头的。等的时间不算请求方的（它可能在等你答复），另有上限；
+    /// 请求方停用了、系统要退出时不再等。
+    fn wait_for(&self, from: &Run, app: &LoadedApp) -> RequestResult<Guard<'_>> {
+        let limit = self.limits().app_run_time;
+        let used = Duration::from_millis(from.app_ms.load(Relaxed));
+        let left = limit.saturating_sub(used);
+        let start = Instant::now();
+        let name = &app.manifest.name;
+        let stop = || {
+            (from.cancelled().map(|s| s.reason))
+                .or_else(|| self.closing_reason())
+                .or_else(|| {
+                    let ended = from.session.as_ref().is_some_and(|s| s.ended());
+                    ended.then(|| "agent 会话已结束".into())
+                })
+        };
+        let late = || {
+            let m = format!(
+                "等应用“{name}”做完手头的事：这次运行等别的应用已经超过 {} 秒",
+                limit.as_secs()
+            );
+            (start.elapsed() >= left).then_some(m)
+        };
+        let actor = app.actor_id();
+        let r = (self.locks).acquire_unless(&actor, from.chain, &|| stop().or_else(late));
+        from.waited_for_app(start.elapsed());
+        r.map_err(|e| match e {
+            Refused::Deadlock => RequestError::new(
+                ErrorCode::Deadlock,
+                format!("{actor} 正在等待这次请求的一方，继续等会永远等下去（死锁）"),
+            ),
+            Refused::Stopped(why) => {
+                let code = match stop() {
+                    Some(_) => ErrorCode::Denied,
+                    None => ErrorCode::Timeout,
+                };
+                RequestError::new(code, why)
+            }
+        })
+    }
+
     /// 处理别的应用发来的请求：在请求方的线程里等结果。
     pub(crate) fn run_for_request(
         &self,
         from: &Run,
-        app: Arc<LoadedApp>,
-        message: Message,
-        request_id: i64,
+        r: ForRequest,
+        withdrawn: &dyn Fn() -> Option<String>,
     ) -> RequestResult {
+        let (app, message) = (r.app, r.message);
         let depth = from.depth + 1;
         if depth > self.limits().chain_depth {
             return Err(RequestError::new(
@@ -264,35 +336,62 @@ impl Core {
             return Err(RequestError::new(ErrorCode::LimitExceeded, r));
         }
         let mut askers = from.askers.clone();
-        askers.push((from.app.id().into(), from.stops));
-        let actor = app.actor_id();
-        let stops = self.stops(app.id());
-        let _guard = self.locks.acquire(&actor, from.chain).map_err(|_| {
-            RequestError::new(
-                ErrorCode::Deadlock,
-                format!("{actor} 正在等待这次请求的一方，继续等会永远等下去（死锁）"),
-            )
-        })?;
-        // 等的时候可能卸载了
-        if self.app(app.id()).map_err(internal)?.is_none() {
-            let m = format!("应用 {} 已卸载", app.id());
-            return Err(RequestError::failed(m));
+        if let Message::Request { capability, .. } = &message {
+            askers.push(Asker {
+                by: AskedBy {
+                    app_id: from.app.id().into(),
+                    app_version: from.app.config.version,
+                    capability: capability.clone(),
+                },
+                stops: from.stops,
+            });
         }
+        let _guard = self.wait_for(from, &app)?;
+        // 等的时候可能升级、改了设置或停用了：用此刻的版本，不能照旧的权限做
+        let stops = self.stops(app.id());
+        let Some(now) = self.load_enabled(app.id()) else {
+            let gone = self.app(app.id()).map_err(internal)?.is_none();
+            return Err(match gone {
+                true => RequestError::failed(format!("应用 {} 已卸载", app.id())),
+                false => {
+                    let m = format!("应用 {} 已停用或暂停", app.id());
+                    RequestError::new(ErrorCode::Unavailable, m)
+                }
+            });
+        };
+        // 参数是按原来那版的格式核对的，回复也会按它核对
+        if now.implements(&r.contract.sha256).is_none() {
+            let m = format!("应用 {} 刚换了版本，它的这种能力变了", app.id());
+            return Err(RequestError::new(ErrorCode::Changed, m));
+        }
+        if let Some(why) = withdrawn() {
+            return Err(RequestError::new(ErrorCode::Denied, why));
+        }
+        // 等它的时间不算请求方的，所以另设上限；等它做完别的事也算
+        let limit = self.limits().app_run_time;
+        if Duration::from_millis(from.app_ms.load(Relaxed)) >= limit {
+            let m = format!("这次运行等别的应用已经超过 {} 秒", limit.as_secs());
+            return Err(RequestError::new(ErrorCode::LimitExceeded, m));
+        }
+        let started = Instant::now();
         let done = self
             .run_actor(RunStart {
-                app: app.clone(),
+                app: now,
                 kind: RunKind::Request,
                 message,
-                parent: request_id,
+                parent: r.request_id,
+                contract: Some(r.contract),
                 chain: from.chain,
                 depth,
                 preview: from.preview.clone(),
                 stops,
                 askers,
+                asked: from.asked.clone(),
             })
             .map_err(internal)?;
-        // 对方等模型的时间，请求方也不算
-        from.budget.add_wait(done.waited);
+        // 对方等用户和模型的时间，两边都不算
+        from.idle(done.idle);
+        from.waited_for_app(started.elapsed().saturating_sub(done.idle));
         done.result.map_err(|e| {
             let first = e.reason.lines().next().unwrap_or_default().to_string();
             RequestError::failed(format!("{} 处理失败：{first}", app.manifest.name))
@@ -311,16 +410,16 @@ impl Core {
 
     /// 发出事件：先记账，再在后台启动订阅者。
     pub fn publish(&self, e: Event, parent: Option<i64>, depth: u32) -> DbResult<Published> {
-        self.publish_with(e, parent, depth, |_| Ok(()))
+        self.publish_with(e, parent, depth, |_, _| Ok(()))
     }
 
-    /// `also`：和事件记录在同一个事务里做的事。
+    /// `also`：和事件记录在同一个事务里做的事，给它事件的编号。
     pub fn publish_with(
         &self,
         e: Event,
         parent: Option<i64>,
         depth: u32,
-        also: impl FnOnce(&rusqlite::Transaction) -> DbResult<()>,
+        also: impl FnOnce(&Transaction, i64) -> DbResult<()>,
     ) -> DbResult<Published> {
         let to: Vec<String> = match &e.target {
             Some(app) => vec![app.clone()],
@@ -331,12 +430,13 @@ impl Core {
         body["deliver_to"] = json!(to);
         let now = self.now();
         let id = self.store.tx(|tx| {
-            also(tx)?;
-            append(
+            let id = append(
                 tx,
                 now,
                 NewRecord::new(RecordType::Event, body).parent(parent),
-            )
+            )?;
+            also(tx, id)?;
+            Ok(id)
         })?;
         let e = Arc::new(e);
         let done = to
@@ -372,6 +472,12 @@ impl Core {
         self.spawn(move |core| {
             loop {
                 let mut queues = core.queues.lock().unwrap();
+                if let Some(q) = queues.get_mut(&app)
+                    && core.is_closing()
+                {
+                    // 留给下次启动补上，见 `recover`；界面操作不补做，所以做完
+                    q.retain(|d| d.event.event_type == ui::ACTION);
+                }
                 let Some(d) = queues.get_mut(&app).and_then(|q| q.pop_front()) else {
                     queues.remove(&app);
                     return;
@@ -404,6 +510,8 @@ impl Core {
             self.append(NewRecord::new(RecordType::Skip, body).parent(event))?;
             Ok(())
         };
+        // 不管运行没运行，批准都用掉了
+        let asked = Arc::new(AskedInRun::of(event, self.take_grant(event)?));
         let off = || match self.app(app) {
             Ok(None) => skip("应用已卸载".into()),
             _ => skip("应用已停用或暂停".into()),
@@ -425,23 +533,24 @@ impl Core {
         let Ok(_guard) = self.locks.acquire(&actor, chain) else {
             return skip("死锁".into());
         };
+        // 等到时已经在退出了：同 `deliver`，留给下次启动
+        if self.is_closing() && !is_action(&message) {
+            return Ok(());
+        }
         // 等待期间可能升级、停用了：用此刻的版本
         let stops = self.stops(app);
         let Some(a) = self.load_enabled(app) else {
             return off();
         };
         // 界面操作由用户一下一下点出来，次数和总量在点的时候就检查过，不因此暂停应用
-        if let Message::Event {
-            event_type,
-            payload,
-            ..
-        } = &message
-            && event_type == ui::ACTION
+        if let Message::Event { payload, .. } = &message
+            && is_action(&message)
         {
             if payload["version"] != json!(a.config.version) {
                 return skip("应用已更新，和你看到的界面不是同一个版本".into());
             }
             self.run_actor(RunStart {
+                contract: None,
                 app: a,
                 kind: RunKind::Action,
                 message,
@@ -451,6 +560,7 @@ impl Core {
                 preview: None,
                 stops,
                 askers: vec![],
+                asked,
             })?;
             return Ok(());
         }
@@ -469,6 +579,7 @@ impl Core {
             return self.pause(app, &r, event);
         }
         self.run_actor(RunStart {
+            contract: None,
             app: a,
             kind: RunKind::Event,
             message,
@@ -478,13 +589,14 @@ impl Core {
             preview: None,
             stops,
             askers: vec![],
+            asked,
         })?;
         Ok(())
     }
 
     /// `rate_window` 内这个应用这样运行过几次。
     pub(crate) fn recent_runs(&self, app: &str, kind: RunKind) -> DbResult<i64> {
-        let since = self.now() - self.limits().rate_window.as_millis() as i64;
+        let since = self.steady_now()? - self.limits().rate_window.as_millis() as i64;
         let kind = to_value(&kind);
         self.store.tx(|tx| {
             tx.prepare_cached(&format!(
@@ -515,6 +627,7 @@ impl Core {
     /// 启动时：核对上次没做完的操作，结束中断的运行，处理还没处理的事件。
     pub fn recover(&self) -> DbResult<()> {
         self.void_asks()?;
+        self.miss_open()?;
         self.interrupt_wishes()?;
         self.interrupt_explanations()?;
         // 一个请求可能有几条“开始”，以最后一条为准
@@ -651,7 +764,7 @@ impl Core {
         let Some(spec) = capability::find(capability) else {
             return json!({"status": "interrupted", "note": "对方应用的处理被中断，它自己的操作另有记录"});
         };
-        let approve = |_: Vec<_>| Ok(());
+        let approve = |_, _| Ok(());
         let app = self
             .store
             .record(request_id)
