@@ -387,6 +387,7 @@ pub fn update(t: &TrayHandle, s: Shows) {
     let on = s.autostart.as_ref().is_some_and(|a| *a != Autostart::Off);
     t.on.store(on, Ordering::Relaxed);
     let label = match &s.autostart {
+        Some(Autostart::Foreign) => "登录后自动启动（不是在这里设的）".into(),
         // 菜单里单个 & 是快捷键
         Some(Autostart::Other(p)) => format!(
             "登录后自动启动（启动的是 {}）",

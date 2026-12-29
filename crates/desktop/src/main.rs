@@ -117,13 +117,16 @@ fn run(a: Args) -> Result<(), String> {
     let autostart = Entry::new(other, [&args[..], &own].concat());
     if let Some(on) = a.autostart {
         let on = on == "on";
-        autostart?.set(on)?;
+        let a = autostart?;
+        if on {
+            server::may_autostart(&program, &args, a.program())?;
+        }
+        a.set(on)?;
         println!("登录后自动启动：{}", if on { "打开了" } else { "关掉了" });
         return Ok(());
     }
     let autostart = autostart
-        .and_then(|a| a.correct().map(|()| a))
-        .map_err(|e| eprintln!("开机启动：{e}"))
+        .map_err(|e| eprintln!("设不了登录后自动启动：{e}"))
         .ok();
 
     let shared = Arc::new(Shared::default());

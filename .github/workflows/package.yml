@@ -20,11 +20,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo build --locked --release -p wishledger
       - run: cargo build --locked --release --manifest-path crates/desktop/Cargo.toml --target-dir target
-      # 版本带上日期和提交，新的包才认得出比旧的新
-      - run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          version="$version~git$(date -u +%Y%m%d%H%M).${GITHUB_SHA::8}"
-          crates/desktop/packaging/linux.sh target/release dist "$version"
+      - run: crates/desktop/packaging/linux.sh target/release dist
       # 装上、看缺不缺东西，再卸载：数据要还在
       - run: |
           sudo apt-get install -y ./dist/*.deb
@@ -35,6 +31,12 @@ jobs:
           sudo apt-get remove -y wishledger
           test ! -e /usr/bin/wishledger
           test -d ~/.local/share/wishledger
+      # 解开压缩包不改已有目录的权限
+      - run: |
+          mkdir -p t/share && chmod 700 t/share
+          tar -xzf dist/*.tar.gz -C t --strip-components=1
+          t/bin/wishledger --version
+          test "$(stat -c %a t/share)" = 700
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wishledger-linux

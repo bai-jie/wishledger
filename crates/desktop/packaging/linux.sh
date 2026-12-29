@@ -7,7 +7,8 @@ export LC_ALL=C
 
 bin=$(realpath "$1") out=$(realpath -m "$2")
 root=$(realpath "$(dirname "$0")/../../..")
-version=${3:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)}
+# 版本带上日期和提交，新打的包才认得出比旧的新
+version=${3:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)~git$(date -u +%Y%m%d%H%M).$(git -C "$root" rev-parse --short=8 HEAD)}
 arch=$(dpkg --print-architecture)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -38,6 +39,7 @@ Architecture: $arch
 Maintainer: wishledger <noreply@invalid>
 Installed-Size: $(du -sk "$deb/usr" | cut -f1)
 Depends: $depends
+Recommends: xdg-utils
 Section: utils
 Priority: optional
 Homepage: https://github.com/bai-jie/wishledger
@@ -51,5 +53,7 @@ dpkg-deb --root-owner-group -Zxz --build "$deb" "$out/wishledger_${version}_$arc
 name=wishledger-$version-linux-$arch
 files "$work/$name" bin share
 strip --strip-unneeded "$work/$name"/bin/*
-tar -C "$work" --owner=0 --group=0 --numeric-owner -czf "$out/$name.tar.gz" "$name"
+# 只放文件，不放目录：不然解开时会改掉 ~/.local/share 等已有目录的权限
+(cd "$work" && find "$name" -type f -print0 | sort -z) |
+  tar -C "$work" --null -T - --owner=0 --group=0 --numeric-owner -czf "$out/$name.tar.gz"
 ls -l "$out"

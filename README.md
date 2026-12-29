@@ -33,7 +33,8 @@ wl ui                            # 在浏览器里打开界面，下面的事都
 也可以用桌面版（下面是 Linux 的，Mac 见“安装（Mac）”）：有自己的窗口，关掉后留在托盘里接着定时运行，有请求等批准时弹出系统通知。
 
 ```sh
-nix develop .#desktop            # 不用 nix 时，自己装 WebKitGTK 4.1 的开发包（Ubuntu：libwebkit2gtk-4.1-dev）
+# 只为了有 WebKitGTK 4.1 的开发包；不用 nix 就自己装（Ubuntu：libwebkit2gtk-4.1-dev）
+nix develop https://github.com/bai-jie/wishledger/archive/main.tar.gz#desktop
 cargo build
 cargo build --manifest-path crates/desktop/Cargo.toml --target-dir target
 cp target/debug/wishledger{,-desktop} $WISHLEDGER_HOME/     # 两个程序要放在一起
@@ -170,12 +171,14 @@ sudo apt install ./dist/wishledger_*.deb
 tar -xzf dist/wishledger-*.tar.gz -C ~/.local --strip-components=1
 ```
 
+登录后自动启动只认固定的地方：谁都能写的目录（如 `/tmp`）和 agent 用过的工作目录里的程序不行，所以上面“试用”里的那份设不了。
+
 登录后自动启动，默认都不开，两种选一种：
 
 - 用桌面版：托盘菜单里点“登录后自动启动”，以后登录时只出现托盘图标，不打开窗口。没有托盘的桌面上，在关窗口时的询问框里勾，登录后窗口是最小化的。命令行里是 `wishledger-desktop --autostart on`（或 `off`）。
-- 只用命令行：`wishledger autostart on`（或 `off`），由 systemd 在登录后启动常驻进程。
+- 只用命令行：`wishledger autostart on`（或 `off`），由 systemd 在登录后启动常驻进程。它用的是运行这个命令时的 `PATH`，之后装了 `claude` 等找不到时再运行一次 `on`。
 
-卸载安装包不会删你的数据。要全部删掉：先关掉自动启动，再删 `~/.local/share/wishledger`。应用动过的文件不受影响，但以后不能再撤销。
+卸载安装包不会删你的数据。要全部删掉：先用上面的命令关掉自动启动，退出桌面版，再卸载，最后删 `~/.local/share/wishledger`。已经先卸载了的，自己删 `~/.config/autostart/wishledger-desktop*.desktop` 和 `~/.config/systemd/user/wishledger*.service`；留着也不会启动什么。应用动过的文件不受影响，但以后不能再撤销。
 
 ### 安装（Mac）
 
@@ -209,7 +212,7 @@ nix profile install $src#desktop    # 桌面版，带着命令行程序，不用
 nix develop $src            # 带好 Rust 等工具的开发环境
 ```
 
-不能写 `github:bai-jie/wishledger`，在仓库里也不能直接 `nix build`：这个仓库是 git 的 SHA-256 格式，nix 要到 2.37（还没发布）才读得了。用 flake 管理系统时，把上面的网址加进 inputs，再把 `inputs.wishledger.packages.${pkgs.stdenv.hostPlatform.system}.default`（桌面版是 `.desktop`）加进 `environment.systemPackages`。CI 产物里的 Linux 程序在 NixOS 上不能直接运行。
+不能写 `github:bai-jie/wishledger`，在仓库里也不能直接 `nix build`：这个仓库是 git 的 SHA-256 格式，nix 要到 2.37（还没发布）才读得了。要用自己改过的代码，先提交，再导出一份：`d=$(mktemp -d); git archive HEAD | tar -x -C $d`，然后 `nix build path:$d`、`nix develop "path:$d#desktop"`。不要在编译过的目录里写 `path:.`，会把几 GB 的 `target` 也复制进 `/nix/store`。用 flake 管理系统时，把上面的网址加进 inputs，再把 `inputs.wishledger.packages.${pkgs.stdenv.hostPlatform.system}.default`（桌面版是 `.desktop`）加进 `environment.systemPackages`。CI 产物里的 Linux 程序在 NixOS 上不能直接运行。
 
 ## 开发
 
@@ -218,7 +221,7 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 - 崩溃时默认不留核心转储，里面可能有密钥和用户的内容。要查崩溃就用 `WISHLEDGER_CORE_DUMPS=1` 启动，用完删掉转储；沙箱里仍然不留。
 - 推送到 `main` 或开 PR 时，GitHub Actions（`.github/workflows/ci.yml`）在 Linux 和 macOS 上跑同样的检查，通过后构建 release 版（Linux x64、macOS arm64，未签名），在那次运行页面的 Artifacts 里下载，保留 14 天。界面的端到端测试不在里面。`nix.yml` 只在相关文件变动时构建 flake，并在 NixOS 虚拟机里试一遍（`tests/nix/smoke.sh`）。
 - 界面：服务在 `crates/core/src/web/`，前端在它的 `assets/`（原生 ES 模块，没有构建步骤，编译时内嵌）。改了要重新 `cargo build`。
-- 桌面版：检查和测试要在 `nix develop .#desktop` 里，命令加上 `--manifest-path crates/desktop/Cargo.toml --target-dir target`；CI 是 `desktop.yml`（Linux 和 Mac）；打包是 `crates/desktop/packaging/linux.sh` 和 `flake.nix` 的 `desktop`，Mac 是 `crates/desktop/mac/bundle.sh`，由手动触发的 `package.yml` 试一遍。它和 `wishledger` 之间传什么在 `crates/cli/src/desktop.rs`。窗口、任务栏和通知的图标来自 `wishledger-desktop.desktop`，要看就把它和 `icons/icon.png`（改名 `wishledger-desktop.png`）放进 `~/.local/share` 的 `applications/`、`icons/hicolor/256x256/apps/`。
+- 桌面版：检查和测试要在 nix 的 `desktop` 开发环境里（见“试用”），命令加上 `--manifest-path crates/desktop/Cargo.toml --target-dir target`；CI 是 `desktop.yml`（Linux 和 Mac）；打包是 `crates/desktop/packaging/linux.sh` 和 `flake.nix` 的 `desktop`，Mac 是 `crates/desktop/mac/bundle.sh`，由手动触发的 `package.yml` 试一遍。它和 `wishledger` 之间传什么在 `crates/cli/src/desktop.rs`。窗口、任务栏和通知的图标来自 `wishledger-desktop.desktop`，要看就把它和 `icons/icon.png`（改名 `wishledger-desktop.png`）放进 `~/.local/share` 的 `applications/`、`icons/hicolor/256x256/apps/`。
 - 展示页：`python3 tests/ui/showcase.py`，打开它给的网址，不用编译、不启动常驻进程，就能看每个界面的各种状态（换宽度、深浅色；网址 `#状态编号` 直接指到一个状态），改了前端刷新就行。`--shots 输出目录` 给全部状态截图、拼成一张，并列出脚本错误和横向溢出，约一分钟，要 Docker。示意数据在 `tests/ui/showcase/states/`，由 `cargo test` 核对没有过时。
 - 界面的端到端测试要 Docker 和带 chromium、puppeteer-core 的镜像，不在 `cargo test` 里：`cargo build && python3 tests/ui/run.py [输出目录]`，约 7 分钟（`UI_FAST=1` 跳过等过期，约 2 分钟），说明见脚本开头。`UI_BROWSER=webkit`（或 `firefox`）用别的浏览器走同一遍，`showcase.py --shots` 也认；要先按 `tests/ui/browsers.Containerfile` 开头的命令做一个镜像。改了样式、焦点、滚动或很长的内容，三种都跑一遍。
 - 改了 `crates/engine` 要运行 `crates/engine/build.sh`，把新的 `engine.wasm` 一起提交（要 rustup，会下载约 100 MB 的 wasi-sdk）；平时构建不需要。`engine.yml` 会重新编译一遍，核对提交的文件逐字节相同。

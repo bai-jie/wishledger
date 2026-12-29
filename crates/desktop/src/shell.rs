@@ -16,7 +16,7 @@ use crate::{
     autostart::{Autostart, Entry},
     notices::{Do, Key, Notices},
     pages::{self, LOST, NO_ADDRESS, Place, State},
-    server::{Asks, Line, News, Next, Notice, Restarts, Said, Server},
+    server::{self, Asks, Line, News, Next, Notice, Restarts, Said, Server},
     sys::{self, HAS_DOCK, ICON, LEAVE, PLACE, Shows},
 };
 
@@ -268,6 +268,7 @@ impl Shell {
             Said::Line(Line::Ready { own, data_dir }) => {
                 self.status = Status::Running { own, data_dir };
                 self.restarts.ready();
+                self.correct_autostart();
                 self.draw_tray();
                 // 启动时就关了窗口的，那时还不知道怎么说
                 if !self.visible() {
@@ -423,10 +424,21 @@ impl Shell {
 
     fn set_autostart(&mut self, on: bool) {
         let Some(a) = &self.autostart else { return };
-        if let Err(e) = a.set(on) {
+        let checked = match on {
+            true => server::may_autostart(&self.program, &self.args, a.program()),
+            false => Ok(()),
+        };
+        if let Err(e) = checked.and_then(|()| a.set(on)) {
             self.tell_user("autostart", "没有设好登录后自动启动", &e);
         }
         self.draw_tray();
+    }
+
+    /// 程序换了位置：改成现在这个。要等常驻进程启动了才能核对。
+    fn correct_autostart(&mut self) {
+        if (self.autostart.as_ref()).is_some_and(Entry::is_outdated) {
+            self.set_autostart(true);
+        }
     }
 
     fn open(&mut self, page: Option<String>, token: Option<String>) {

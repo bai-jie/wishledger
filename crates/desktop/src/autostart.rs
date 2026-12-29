@@ -8,10 +8,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{
-    notices::markup,
-    places::{config_dir, quoted, this_program},
-};
+use crate::notices::markup;
+
+#[path = "../../core/src/autostart.rs"]
+#[allow(dead_code)]
+mod shared;
+use shared::{LAUNCH_AGENT, config_dir, launch_arguments, quoted, this_program};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Autostart {
@@ -19,7 +21,12 @@ pub enum Autostart {
     On,
     /// 打开着，但启动的是另一处的程序
     Other(PathBuf),
+    /// 不是我们写的文件（如桌面的设置里加的），不去动它
+    Foreign,
 }
+
+/// 我们写的文件里有这个。
+const MARK: &str = "X-Wishledger-Autostart";
 
 /// 文件是哪一种。
 #[derive(Clone, Copy, PartialEq)]
@@ -28,27 +35,31 @@ enum Kind {
     LaunchAgent,
 }
 
-/// 一个数据目录的开机启动。
+/// 一个数据目录的登录后自动启动。
 pub struct Entry {
     kind: Kind,
     file: PathBuf,
     program: PathBuf,
     args: Vec<String>,
-    /// 在桌面的设置里看到的名字
-    name: String,
+    /// 不是默认的数据目录时，是哪个
+    other: Option<String>,
 }
 
 impl Entry {
     /// `other`：不是默认的数据目录时，是哪个和它的编号，各写各的文件。
     pub fn new(other: Option<(&str, u64)>, args: Vec<String>) -> Result<Self, String> {
         let program = this_program()?;
-        if !cfg!(target_os = "macos") {
-            let dir = config_dir()?.join("autostart");
-            return Ok(Self::at(Kind::Xdg, &dir, program, other, args));
-        }
-        let home = std::env::home_dir().ok_or("不知道个人文件夹在哪")?;
-        let dir = home.join("Library/LaunchAgents");
-        Ok(Self::at(Kind::LaunchAgent, &dir, program, other, args))
+        let (kind, dir) = match cfg!(target_os = "macos") {
+            true => (Kind::LaunchAgent, "LaunchAgents"),
+            false => (Kind::Xdg, "autostart"),
+        };
+        Ok(Self::at(
+            kind,
+            &config_dir()?.join(dir),
+            program,
+            other,
+            args,
+        ))
     }
 
     fn at(
@@ -60,41 +71,56 @@ impl Entry {
     ) -> Self {
         let (start, end) = match kind {
             Kind::Xdg => ("wishledger-desktop", "desktop"),
-            Kind::LaunchAgent => ("io.github.bai-jie.wishledger", "plist"),
+            Kind::LaunchAgent => (LAUNCH_AGENT, "plist"),
         };
-        let (file, name) = match other {
-            None => (format!("{start}.{end}"), "wishledger".into()),
-            Some((which, id)) => (
-                format!("{start}-{id:016x}.{end}"),
-                format!("wishledger（{which}）"),
-            ),
+        let file = match other {
+            None => format!("{start}.{end}"),
+            Some((_, id)) => format!("{start}-{id:016x}.{end}"),
         };
         Self {
             kind,
             file: dir.join(file),
             program,
             args,
-            name,
+            other: other.map(|(which, _)| which.into()),
         }
+    }
+
+    /// 登录后启动的程序，打开之前要由 `wishledger` 核对。
+    pub fn program(&self) -> &Path {
+        &self.program
     }
 
     pub fn state(&self) -> Autostart {
-        let Ok(text) = fs::read_to_string(&self.file) else {
-            return Autostart::Off;
-        };
-        let program = match self.kind {
-            Kind::Xdg => program_in(&text),
-            Kind::LaunchAgent => program_in_agent(&text),
-        };
-        match program {
-            None => Autostart::Off,
-            Some(p) if p == self.program => Autostart::On,
-            Some(p) => Autostart::Other(p),
+        let f = self.parse(&fs::read_to_string(&self.file).unwrap_or_default());
+        match f.program {
+            _ if !f.starts => Autostart::Off,
+            Some(p) if f.ours && p == self.program => Autostart::On,
+            Some(p) if f.ours => Autostart::Other(p),
+            _ => Autostart::Foreign,
         }
     }
 
+    fn parse(&self, text: &str) -> Parsed {
+        match self.kind {
+            Kind::Xdg => parse(text),
+            Kind::LaunchAgent => parse_agent(text),
+        }
+    }
+
+    /// 打开之前要核对过 `program` 能不能自动运行。
     pub fn set(&self, on: bool) -> Result<(), String> {
         let failed = |e: std::io::Error| format!("{}：{e}", self.file.display());
+        match fs::read(&self.file) {
+            Ok(t) if !self.parse(&String::from_utf8_lossy(&t)).ours => {
+                return Err(format!(
+                    "{} 不是 wishledger 写的，没有动它。不要它了就自己删掉再试",
+                    self.file.display()
+                ));
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(failed(e)),
+            _ => {}
+        }
         if on {
             let text = self.text()?;
             return self.write(&text).map_err(failed);
@@ -105,13 +131,10 @@ impl Entry {
         }
     }
 
-    /// 启动时调用：原来写的程序已经不在了（换了位置），就改成现在这个。
+    /// 原来写的程序已经不在了（换了位置），该改成现在这个。
     /// 还在的不动，免得试用另一份时把平时用的换掉。
-    pub fn correct(&self) -> Result<(), String> {
-        match self.state() {
-            Autostart::Other(p) if !p.is_file() => self.set(true),
-            _ => Ok(()),
-        }
+    pub fn is_outdated(&self) -> bool {
+        matches!(self.state(), Autostart::Other(p) if !p.is_file())
     }
 
     fn text(&self) -> Result<String, String> {
@@ -124,11 +147,15 @@ impl Entry {
             exec.push(' ');
             exec += &quoted(a)?;
         }
-        // 数据目录也在 `args` 里，名字里不会有要转义的
+        let name = match &self.other {
+            None => "wishledger".into(),
+            // 是解开链接之后的，和 `args` 里的可能不同，也要查有没有特殊字符
+            Some(which) => format!("wishledger（{}）", quoted(which)?.trim_matches('"')),
+        };
         Ok(format!(
             "[Desktop Entry]
 Type=Application
-Name={}
+Name={name}
 Comment=登录后在托盘里启动，按时运行应用
 Exec={exec} --hidden
 TryExec={program}
@@ -137,8 +164,8 @@ Terminal=false
 StartupNotify=false
 X-GNOME-Autostart-enabled=true
 X-KDE-autostart-after=panel
-",
-            self.name
+{MARK}=true
+"
         ))
     }
 
@@ -160,6 +187,7 @@ X-KDE-autostart-after=panel
         Ok(format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- {MARK} -->
 <plist version="1.0">
 <dict>
 	<key>Label</key>
@@ -197,9 +225,16 @@ X-KDE-autostart-after=panel
     }
 }
 
-/// 文件里启动的是哪个程序；在桌面的设置里关掉了的不算。
-fn program_in(text: &str) -> Option<PathBuf> {
-    let mut program = None;
+#[derive(Default)]
+struct Parsed {
+    ours: bool,
+    /// 登录后会启动：有命令，也没有在桌面的设置里关掉
+    starts: bool,
+    program: Option<PathBuf>,
+}
+
+fn parse(text: &str) -> Parsed {
+    let (mut f, mut off) = (Parsed::default(), false);
     let lines = text.lines().map(str::trim);
     let lines = lines.skip_while(|l| *l != "[Desktop Entry]").skip(1);
     for l in lines.take_while(|l| !l.starts_with('[')) {
@@ -207,26 +242,24 @@ fn program_in(text: &str) -> Option<PathBuf> {
             continue;
         };
         match (k.trim(), v.trim()) {
-            ("Hidden", "true") | ("X-GNOME-Autostart-enabled", "false") => return None,
-            ("TryExec", v) => program = Some(v.into()),
+            ("Hidden", "true") | ("X-GNOME-Autostart-enabled", "false") => off = true,
+            ("Exec", _) => f.starts = true,
+            ("TryExec", v) => f.program = Some(v.into()),
+            (MARK, _) => f.ours = true,
             _ => {}
         }
     }
-    program
+    f.starts &= !off;
+    f
 }
 
-/// 我们写的 LaunchAgent 里启动的是哪个程序。在系统设置里关掉的，记在别处，这里看不出来。
-fn program_in_agent(text: &str) -> Option<PathBuf> {
-    if text.contains("<key>Disabled</key>") {
-        return None;
+/// 在系统设置里关掉的，记在别处，这里看不出来。
+fn parse_agent(text: &str) -> Parsed {
+    Parsed {
+        ours: text.contains(MARK),
+        starts: text.contains("<key>Program") && !text.contains("<key>Disabled</key>"),
+        program: launch_arguments(text).first().map(PathBuf::from),
     }
-    let (_, rest) = text.split_once("<key>ProgramArguments</key>")?;
-    let (_, rest) = rest.split_once("<string>")?;
-    let (program, _) = rest.split_once("</string>")?;
-    let program = (program.replace("&lt;", "<").replace("&gt;", ">"))
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'");
-    Some(program.replace("&amp;", "&").into())
 }
 
 #[cfg(test)]
@@ -258,7 +291,8 @@ mod tests {
         // 换了位置，原来的不在了才改
         let moved = at(Path::new("/new"), None, vec![]);
         assert_eq!(moved.state(), Autostart::Other(program));
-        moved.correct().unwrap();
+        assert!(moved.is_outdated());
+        moved.set(true).unwrap();
         assert_eq!(moved.state(), Autostart::On);
         let other = at(Path::new("/new"), Some(("/d", 7)), args("/d"));
         assert_eq!(other.state(), Autostart::Off);
@@ -266,6 +300,13 @@ mod tests {
         moved.set(false).unwrap();
         assert_eq!(moved.state(), Autostart::Off);
         assert_eq!(other.state(), Autostart::On);
+        // 别的程序写的不动
+        let foreign = text.replace(MARK, "");
+        fs::write(&e.file, &foreign).unwrap();
+        assert_eq!(e.state(), Autostart::Foreign);
+        assert!(e.set(true).is_err() && e.set(false).is_err());
+        assert_eq!(fs::read_to_string(&e.file).unwrap(), foreign);
+        fs::remove_file(&e.file).unwrap();
         // 临时的位置不写
         let temporary = Path::new("/private/var/folders/x/AppTranslocation/y/wishledger-desktop");
         assert!(at(temporary, None, vec![]).set(true).is_err());
@@ -298,15 +339,15 @@ mod tests {
         fs::write(&new, "").unwrap();
         entry(d.path(), &old).set(true).unwrap();
         let e = entry(d.path(), &new);
-        e.correct().unwrap();
         assert_eq!(e.state(), Autostart::Other(old.clone()));
+        assert!(!e.is_outdated());
         fs::remove_file(&old).unwrap();
-        e.correct().unwrap();
-        assert_eq!(e.state(), Autostart::On);
+        assert!(e.is_outdated());
+        e.set(true).unwrap();
+        assert!(e.state() == Autostart::On && !e.is_outdated());
         // 没有打开的，不会因此打开
         e.set(false).unwrap();
-        e.correct().unwrap();
-        assert_eq!(e.state(), Autostart::Off);
+        assert!(!e.is_outdated());
     }
 
     #[test]
@@ -318,12 +359,30 @@ mod tests {
         for off in [
             text.replace("enabled=true", "enabled=false"),
             format!("{text}Hidden=true\n"),
-            "乱写".into(),
         ] {
             fs::write(&e.file, off).unwrap();
-            assert_eq!(e.state(), Autostart::Off);
-            e.correct().unwrap();
-            assert_eq!(e.state(), Autostart::Off);
+            assert!(e.state() == Autostart::Off && !e.is_outdated());
+            e.set(true).unwrap();
+            assert_eq!(e.state(), Autostart::On);
+        }
+    }
+
+    #[test]
+    fn files_written_by_others_are_left_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let e = entry(d.path(), Path::new("/a"));
+        fs::create_dir(d.path().join("autostart")).unwrap();
+        // 桌面的设置里加的，是安装的那份 .desktop 的副本
+        let copy = include_str!("../wishledger-desktop.desktop");
+        for (text, state) in [
+            (copy.to_string(), Autostart::Foreign),
+            (format!("{copy}Hidden=true\n"), Autostart::Off),
+            ("乱写".into(), Autostart::Off),
+        ] {
+            fs::write(&e.file, &text).unwrap();
+            assert_eq!(e.state(), state);
+            assert!(e.set(true).is_err() && e.set(false).is_err());
+            assert_eq!(fs::read_to_string(&e.file).unwrap(), text);
         }
     }
 
@@ -348,14 +407,17 @@ mod tests {
         assert!(text.contains("Exec=\"/a\" \"--data-dir\" \"/d 1\" --hidden\n"));
         assert!(text.contains("Name=wishledger（/d 1）\n"));
         // 写不进命令的路径：不写，也不留下半个文件
-        let bad = Entry::at(
-            Kind::Xdg,
-            &d.path().join("autostart"),
-            "/a".into(),
-            Some(("/$x", 8)),
-            args("/$x"),
-        );
-        assert!(bad.set(true).is_err());
-        assert!(!bad.file.exists());
+        // 和经符号链接指到的目录名里有换行的
+        for (which, arg) in [("/$x", "/$x"), ("/a\nHidden=true", "/link")] {
+            let bad = Entry::at(
+                Kind::Xdg,
+                &d.path().join("autostart"),
+                "/a".into(),
+                Some((which, 8)),
+                args(arg),
+            );
+            assert!(bad.set(true).is_err());
+            assert!(!bad.file.exists());
+        }
     }
 }

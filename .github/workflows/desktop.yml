@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths: &paths
       - crates/desktop/**
+      - crates/core/src/autostart.rs
       - crates/core/src/core_dump.rs
       - crates/cli/src/places.rs
       - .github/workflows/desktop.yml
@@ -28,15 +29,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev dbus
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev dbus xvfb xauth
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: crates/desktop
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      # 只开一个的测试要会话的 D-Bus
-      - run: dbus-run-session -- cargo test --locked
+      # 只开一个的测试要会话的 D-Bus，窗口的要显示器
+      - run: xvfb-run dbus-run-session -- cargo test --locked
 
   macos:
     runs-on: macos-latest
