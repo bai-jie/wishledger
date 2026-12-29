@@ -772,11 +772,24 @@ impl Core {
 
     fn install(&self, p: Package) -> CommandResult<InstallResult> {
         let checked = self.check(&p, &|| self.closing_reason())?;
-        self.install_checked(p, checked)
+        let id = p.manifest.id.clone();
+        let unused_permissions = checked.unused_permissions.clone();
+        let examples = self.install_checked(p, checked, |_| Ok(()))?;
+        Ok(InstallResult {
+            examples,
+            unused_permissions,
+            review: self.permissions(&id)?.0,
+        })
     }
 
-    /// 成为待启用版本；不确认任何东西。
-    pub(crate) fn install_checked(&self, p: Package, c: Checked) -> CommandResult<InstallResult> {
+    /// 成为待启用版本；不确认任何东西。返回例子的结果。
+    /// `also`：和装上在同一个事务里做，系统中途退出时要么都有，要么都没有。
+    pub(crate) fn install_checked(
+        &self,
+        p: Package,
+        c: Checked,
+        also: impl FnOnce(&Transaction) -> DbResult<()>,
+    ) -> CommandResult<Vec<ExampleResult>> {
         if !c.problems.is_empty() {
             return Err(invalid(format!("代码有问题：\n{}", c.problems.join("\n"))));
         }
@@ -837,13 +850,10 @@ impl Core {
                     confirmed: None,
                 });
                 Ok(())
-            })
+            })?;
+            also(tx)
         })?;
-        Ok(InstallResult {
-            examples,
-            unused_permissions: c.unused_permissions,
-            review: self.permissions(&id)?.0,
-        })
+        Ok(examples)
     }
 
     /// 换版本时沿用的设置。选定的文件夹要是现在读不了或换了位置，就让用户重选。

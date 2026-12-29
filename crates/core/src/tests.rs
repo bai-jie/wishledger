@@ -1454,6 +1454,15 @@ fn crash_child() {
         write_back::crash_child(&s, step.parse().unwrap());
         return;
     }
+    if point == "wish_installed" {
+        *s.core().fault.lock().unwrap() = Some("wish_installed");
+        let _ = s.execute(Command::Wish {
+            text: "提醒我喝水".into(),
+            app: None,
+        });
+        s.wait_idle();
+        unreachable!("应当已经崩溃");
+    }
     let app = s.core().apps().unwrap()[0].app.clone();
     if point == "while_asking" {
         std::thread::scope(|t| {

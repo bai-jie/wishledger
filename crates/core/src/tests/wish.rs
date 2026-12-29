@@ -210,8 +210,45 @@ fn attempts_and_cost_are_limited() {
     let w = f.reply(w.id, "再试试");
     assert!(w.error.unwrap().contains("美元"));
     assert_eq!(f.calls(), 7);
-    let w = f.reply(w.id, "");
-    assert_eq!((w.status, f.calls()), (WishStatus::Failed, 7));
+    // 花到上限之后，再说什么都不会再发出去：直接说明，不装作在做
+    let e = refused(&f, w.id);
+    assert!(e.contains("0.65 美元") && e.contains("重新许愿"), "{e}");
+    assert_eq!(f.calls(), 7);
+}
+
+/// 补充说明被拒绝的原因；和看这次许愿时说的一样。
+fn refused(f: &Fake, wish: i64) -> String {
+    let e = f.e.fail(Command::ReplyWish {
+        wish,
+        text: "接着做".into(),
+    });
+    assert_eq!(e.code, CommandErrorCode::NotReady);
+    assert_eq!(f.get(wish).stuck.as_ref(), Some(&e.message));
+    e.message
+}
+
+/// 花到上限时模型才提问：回答了也用不上，不说在等用户回答。
+#[test]
+fn a_question_after_the_money_is_spent_is_not_asked() {
+    let (told, notices) = mpsc::channel();
+    let f = Fake::with(|o| {
+        o.check_types = false;
+        o.notifier = Arc::new(move |n| told.send(n.title.clone()).is_ok());
+    });
+    f.raw(
+        1,
+        &json!({"type": "result", "is_error": false, "total_cost_usd": 1.2,
+            "structured_output": {"outcome": "question", "message": "几点？"}})
+        .to_string(),
+    );
+    let w = f.wish("提醒我喝水", None);
+    assert_eq!((w.status, f.calls()), (WishStatus::Failed, 1), "{w:?}");
+    let e = w.error.unwrap();
+    assert!(e.contains("有问题要问") && e.contains("1.20 美元"), "{e}");
+    assert_eq!(w.messages.last().unwrap().text, "几点？");
+    assert_eq!(notices.try_iter().collect::<Vec<_>>(), ["许愿没有成功"]);
+    assert!(refused(&f, w.id).contains("1.20 美元"));
+    assert_eq!(f.calls(), 1);
 }
 
 #[test]
@@ -420,6 +457,33 @@ fn interrupted_wishes_are_marked() {
     let mut f = f;
     f.e.restart();
     assert_eq!(f.get(w.id).status, WishStatus::Failed);
+}
+
+/// 刚装上就断电：重开后是做好了，不说没有做完、让用户再花一次钱。
+#[test]
+fn a_crash_right_after_installing_keeps_the_result() {
+    let root = tempfile::tempdir().unwrap();
+    let mut f = Fake::with(|o| *o = options(root.path()));
+    f.says(1, water(GOOD));
+    f.e.system = None;
+    super::crash(root.path(), "wish_installed");
+
+    let e = super::reopened(root.path());
+    let Response::Wishes(all) = e.run(Command::Wishes { limit: 10 }) else {
+        panic!()
+    };
+    let [w] = &all[..] else { panic!("{all:?}") };
+    assert_eq!((w.status, w.stage), (WishStatus::Installed, None), "{w:?}");
+    let r = w.result.as_ref().unwrap();
+    assert_eq!((r.app.as_str(), r.version), ("drink-water", 1));
+    assert_eq!(w.messages.last().unwrap().text, "每小时提醒你喝水");
+    assert_eq!(e.app("drink-water").pending.unwrap().version, 1);
+    // 账本里也写着做完了，而且只写了一次
+    let steps = (e.sys().core().store).records("type = 'wish' ORDER BY id", []);
+    let steps: Vec<_> = (steps.unwrap().iter())
+        .map(|r| r.body["step"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(steps, ["send", "reply", "installed", "end"]);
 }
 
 #[test]
@@ -850,8 +914,7 @@ fn calls_without_a_reported_cost_count_as_the_maximum() {
     assert!((w.costs[0].amount - 0.6).abs() < 1e-9, "{w:?}");
     let w = f.reply(w.id, "");
     assert!(w.error.unwrap().contains("没有结果"));
-    let w = f.reply(w.id, "");
-    assert!(w.error.unwrap().contains("1.20 美元"));
+    assert!(refused(&f, w.id).contains("1.20 美元"));
     // 没有启动的不算
     f.command("true");
     f.e.run(Command::SetLlmConfig {
@@ -960,4 +1023,63 @@ fn uninstalling_ends_the_wishes_about_an_app() {
     };
     assert_eq!((v.len(), v[0].version, v[0].wish), (1, 1, Some(again.id)));
     assert!(!f.get(again.id).uninstalled);
+}
+
+/// 停下来的许愿，应用换了版本就接不下去：马上说清楚，不再发给模型。
+#[test]
+fn a_wish_about_an_old_version_is_not_continued() {
+    let f = Fake::new(false);
+    f.says(1, water(GOOD));
+    f.wish("提醒我喝水", None);
+    f.says(2, json!({"outcome": "question", "message": "几点？"}));
+    let waiting = f.wish("改时间", Some("drink-water"));
+    assert_eq!(
+        (waiting.status, waiting.stuck),
+        (WishStatus::Question, None)
+    );
+    f.says(3, water(GOOD));
+    let other = f.wish("改文字", Some("drink-water"));
+    assert_eq!(other.result.unwrap().version, 2);
+
+    let c = Command::ReplyWish {
+        wish: waiting.id,
+        text: "九点".into(),
+    };
+    let e = f.e.fail(c);
+    assert_eq!(e.code, CommandErrorCode::NotReady);
+    assert!(e.message.contains("换了版本"), "{e}");
+    assert_eq!(f.calls(), 3);
+    let w = f.get(waiting.id);
+    assert_eq!((w.status, w.stuck), (WishStatus::Question, Some(e.message)));
+}
+
+/// 写到一半换了版本：不再接着写。
+#[test]
+fn a_changed_version_stops_the_next_call() {
+    let f = Fake::new(false);
+    f.says(1, water(GOOD));
+    f.wish("提醒我喝水", None);
+    // 第二次许愿写错一次；写的时候装上别的版本
+    f.says(2, water("await notify({ title: '喝水', body: '错' });"));
+    f.command(
+        r#"cd "$0"; n=$(($(cat n) + 1)); echo $n > n; cat > prompt$n
+        while [ ! -e go ]; do sleep 0.02; done; cat $n"#,
+    );
+    let id = f.start("改文字", Some("drink-water"));
+    while f.calls() < 2 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let Response::Package(mut p) = f.e.run(Command::Package {
+        app: "drink-water".into(),
+        version: Some(1),
+    }) else {
+        panic!()
+    };
+    p.manifest.version = 2;
+    f.e.install(*p);
+    fs::write(f.dir.join("go"), "").unwrap();
+    f.e.sys().wait_idle();
+    let w = f.get(id);
+    assert_eq!((w.status, f.calls()), (WishStatus::Failed, 2), "{w:?}");
+    assert!(w.error.unwrap().contains("换了版本"));
 }

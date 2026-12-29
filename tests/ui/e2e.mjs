@@ -125,6 +125,58 @@ async function open(p = page) {
   return url;
 }
 
+/** 时间线的回答晚到。 */
+async function lateAnswers() {
+  await go("#/apps");
+  await go("#/timeline");
+  const first = () => page.waitForSelector(".timeline button[aria-expanded]");
+  await first();
+  // 扣住接下来一次 timeline 的回答，放行以后才交给页面
+  const hold = () => page.evaluate(() => {
+    const real = window.fetch;
+    const open = new Promise((ok) => { window.letGo = ok; });
+    window.held = false;
+    window.gave = false;
+    window.fetch = async (path, o) => {
+      if (window.held || !o?.body?.includes('"timeline"')) return real(path, o);
+      window.held = true;
+      const r = await real(path, o);
+      await open;
+      setTimeout(() => { window.gave = true; }, 300);
+      return r;
+    };
+    window.putBack = () => { window.fetch = real; };
+  });
+  const letGo = async () => {
+    await page.evaluate(() => window.letGo());
+    await until("晚到的也到了", () => page.evaluate(() => window.gave));
+    await page.evaluate(() => window.putBack());
+  };
+  const held = () => until("扣住了", () => page.evaluate(() => window.held));
+
+  await hold();
+  await page.select("select[name=order]", "time");
+  await held();
+  await page.select("select[name=app]", "agent");
+  await see("这个应用还没有运行过");
+  await letGo();
+  await see("这个应用还没有运行过");
+  await page.select("select[name=app]", "");
+  await first();
+
+  // 自动刷新的回答还没到，用户展开了一行
+  await hold();
+  await cli("trigger", "keyed");
+  await held();
+  await (await first()).click();
+  await see("由什么引起");
+  await letGo();
+  await see("有新的记录，点这里刷新");
+  assert.ok((await text()).includes("由什么引起"), "展开的不能收起");
+  await click("有新的记录，点这里刷新");
+  await unseen("由什么引起");
+}
+
 async function fixing() {
   step("让模型修：看原因、选材料、看改了哪里、启用");
   // 画不出来的界面没有运行，错误带到许愿里
@@ -301,6 +353,17 @@ async function flow() {
   await see("已停用");
   await keyboard("启用");
   await see("启用中");
+  // 停用不该被没保存的设置拦住，也不该把它冲掉
+  await type("input[name=folder]", "~/Desktop");
+  await click("停用");
+  await see("已停用");
+  assert.equal(await page.$eval("input[name=folder]", (e) => e.value), "~/Desktop");
+  await click("启用");
+  await see("设置改了还没保存");
+  await go("#/apps");
+  await go("#/app/tidy-downloads");
+  await click("启用");
+  await see("启用中");
 
   step("样例 B：设置");
   await go("#/apps");
@@ -317,6 +380,16 @@ async function flow() {
   await page.keyboard.press("Enter");
   await see("同意这些权限");
   assert.ok((await text()).includes("example.com"));
+  // 改了还没保存就点别的：先提醒，不拿旧的设置去做，填的也还在
+  await click("先改设置");
+  await type("input[name=url]", "https://example.com/new");
+  await click("同意这些权限");
+  await see("设置改了还没保存");
+  assert.equal(await page.$eval("input[name=url]", (e) => e.checkVisibility() && e.value), "https://example.com/new");
+  await click("保存设置");
+  await until("存好了", async () => JSON.parse(await cli("--json", "settings", "page-watch")).data.find((s) => s.key === "url").value === "https://example.com/new");
+  await click("同意这些权限");
+  await see("开始预演");
   await click("放弃这个版本");
   await click("放弃", "dialog");
   await until("回到列表", () => page.url().endsWith("#/apps"));
@@ -422,6 +495,9 @@ async function flow() {
   await click("运行一次");
   await see("api-example-com");
   assert.ok(!(await cli("export", "--contents")).includes(KEY), "账本里不能有密钥");
+
+  step("时间线：晚到的回答不盖掉新的，等的时候展开的不收起");
+  await lateAnswers();
 
   step("模型：什么都没有，填接口、选模型、试一句");
   await resources();

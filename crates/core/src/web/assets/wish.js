@@ -1,7 +1,7 @@
 // 许愿：新建与修改、告知内容会发给谁、进度、回答提问、取消、结果。
 
 import { run } from "/api.js";
-import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, named, thenGo, toast, u } from "/dom.js";
+import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, named, refill, thenGo, toast, turns, u } from "/dom.js";
 import { example, explain, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size } from "/contents.js";
 import { follow, wishNow } from "/progress.js";
@@ -17,8 +17,11 @@ const statuses = {
   installed: ["做好了", "on"],
 };
 
-/** 应用卸载后接不下去了，不再说在等你回答。 */
-const states = (w) => [w.uninstalled && tag(["应用已卸载", "off"]), !(w.uninstalled && w.status === "question") && [" ", tag(statuses[w.status])]];
+/** 接不下去的，不再说在等你回答。 */
+const states = (w) => {
+  const why = w.uninstalled ? "应用已卸载" : w.stuck && w.status === "question" ? "接不下去了" : null;
+  return [why && tag([why, "off"]), !(why && w.status === "question") && [" ", tag(statuses[w.status])]];
+};
 
 export const show = (root, page) => (page.id ? one(root, page) : start(root, page));
 
@@ -82,10 +85,12 @@ async function start(root, { query }) {
     apps.map((a) => h("option", { value: a.app, selected: a.app === query.get("app") }, `修改：${a.name}（${a.app}）`)));
   const recent = h("section", {});
   let seen;
+  const begin = turns();
   async function draw() {
+    const turn = begin();
     const wishes = await run("wishes", { limit: 30 });
     const now = JSON.stringify(wishes);
-    if (now === seen) return;
+    if (now === seen || turn.late()) return;
     seen = now;
     if (notice.no_model && wishes.length === 0) return;
     fill(recent, h("h2", {}, wishes.length ? "最近的许愿" : "例如"), wishes.length === 0
@@ -127,6 +132,7 @@ async function one(root, { id }) {
   let unfollow;
   let seen;
   let stopped = false;
+  const begin = turns();
 
   /** 正在做的时候跟着进度；做完了就重画。 */
   function watch() {
@@ -139,22 +145,27 @@ async function one(root, { id }) {
   }
 
   async function draw() {
+    const turn = begin();
     const w = await run("wish_status", { wish });
-    if (stopped) return;
+    if (stopped || turn.late()) return;
     if (w.status === "working") {
       watch();
     } else {
       unfollow?.();
       unfollow = undefined;
     }
-    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled]);
+    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled, w.stuck]);
     if (drawn === seen) return;
-    seen = drawn;
     // 现在装着同名的，也不是它做的那个
     const here = w.result && !w.uninstalled;
     const review = here && (await run("permissions", { app: w.result.app }).catch(() => null));
     const made = here && (await run("apps")).find((a) => a.app === w.result.app);
-    fill(root, h("a", { class: "back", href: "#/wish" }, "许愿"),
+    if (stopped || turn.late()) return;
+    seen = drawn;
+    // 出错的原因里说过为什么接不下去，就不再说一遍
+    const told = w.stuck && w.error?.includes(w.stuck);
+    const afresh = h("p", {}, h("a", { href: `#/wish${w.base ? `?app=${encodeURIComponent(w.base.app)}` : ""}` }, "重新许愿"));
+    refill(root, h("a", { class: "back", href: "#/wish" }, "许愿"),
       h("h1", {}, w.base ? ["修改 ", u(w.base.app)] : "做一个新应用", " ", states(w)),
       fixOf(w),
       w.uninstalled && h("p", { class: "erased" }, "这个应用后来卸载了", !["installed", "working"].includes(w.status) && "，接不下去了；还想要的话重新许愿", "。",
@@ -167,7 +178,8 @@ async function one(root, { id }) {
         await draw();
       })],
       w.error && h("div", { class: "risk" }, h("strong", {}, "没有做成"), inlineOrBlock(w.error),
-        h("p", {}, "再试一次不行的话，可以", h("a", { href: "#/resources" }, "换一个模型"), "。")),
+        told ? afresh : !w.stuck && h("p", {}, "再试一次不行的话，可以", h("a", { href: "#/resources" }, "换一个模型"), "。")),
+      w.stuck && !told && h("div", { class: "risk" }, h("strong", {}, "接不下去了"), h("p", {}, u(w.stuck)), afresh),
       again(w),
       w.result && result(w, review, made),
       calls(w),
@@ -180,7 +192,7 @@ async function one(root, { id }) {
   function again(w) {
     const text = { question: ["你的回答", "回答"], failed: ["补充说明（可以不填）", "再试一次"],
       impossible: ["换个说法，或补充说明", "再试一次"], cancelled: ["补充说明（可以不填）", "接着做"] }[w.status];
-    if (!text || w.erased || w.uninstalled) return null;
+    if (!text || w.erased || w.uninstalled || w.stuck) return null;
     return h("form", { onsubmit: (e) => e.preventDefault() }, field(text[0], reply),
       h("div", { class: "buttons" }, action(text[1], async () => {
         if (!(await agree())) return;

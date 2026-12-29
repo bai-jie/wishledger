@@ -123,11 +123,11 @@ function card(p, names, rearm) {
       await run("answer", { id: p.id, digest: p.digest, allow, note: allow ? "" : note.value, whole_run });
       let more = "";
       if (always) {
-        await run("add_rule", { rule: {
+        // 已经批准了：规则加不上也不能说成没有答复
+        more = await run("add_rule", { rule: {
           outcome: "allow", app: p.app, capability: "cmd.run",
           folders: [p.command.dir], commands: [p.command.text], note: "批准时选了以后都允许",
-        } });
-        more = "，并加了一条规则";
+        } }).then(() => "，并加了一条规则", (e) => `，但规则没有加上，下次还会问你：${message(e)}`);
       }
       if (whole_run) more = from ? "，这次运行引起的这一条都允许" : "，这次运行里这一条都允许";
       finish(allow ? `你批准了${more}` : "你拒绝了");

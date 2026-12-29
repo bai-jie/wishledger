@@ -41,6 +41,10 @@
         { "$like": "setting", "key": "focus", "spec": { "title": "最关心什么", "description": "如“价格和日期”；不填就总结重点", "type": "text", "required": false } }
       ] } },
     { "id": "app-permissions", "title": "启用：确认权限", "page": "#/app/tidy-downloads", "answers": { "apps": [{ "$like": "app.new" }], "permissions tidy-downloads": { "$like": "review.tidy", "needs_confirmation": true } } },
+    { "id": "app-unsaved", "title": "改了设置没保存，就点同意", "page": "#/app/tidy-downloads", "answers": { "apps": [{ "$like": "app.new" }] },
+      "steps": [{ "click": "先改设置" }, { "fill": "folder", "text": "~/桌面" }, { "click": "同意这些权限" }] },
+    { "id": "app-unsaved-kept", "title": "改了设置没保存，先停用：填的还在", "page": "#/app/tidy-downloads", "answers": { "disable": { "$like": "app.tidy", "status": "disabled" } },
+      "steps": [{ "fill": "folder", "text": "~/桌面" }, { "click": "停用" }] },
     { "id": "app-risks", "title": "启用：权限有风险", "page": "#/app/page-digest", "answers": {
       "apps": [{ "$like": "app.digest", "status": "not_enabled_yet", "active": null, "pending": { "version": 1, "settings": {} }, "next_run": null, "next_step": "confirm_permissions" }],
       "permissions page-digest": { "$like": "review.digest", "needs_confirmation": true, "provides": ["page-digest.summary：给别的应用一份总结"], "risks": ["既能看到文件又能联网：文件名等信息可能放在网址里发出去", "既能看到文件又能问模型：文件名等信息可能发给你选的模型服务"] } } },

@@ -763,6 +763,7 @@ fn wish_status(w: &Wish) -> String {
             Some(WishStage::Checking) => "正在检查".into(),
             _ => "模型正在写".into(),
         },
+        WishStatus::Question if w.uninstalled || w.stuck.is_some() => "接不下去了".into(),
         WishStatus::Question => "等你回答".into(),
         WishStatus::Impossible => "模型说做不到".into(),
         WishStatus::Failed => "没有成功".into(),
@@ -919,8 +920,12 @@ pub fn wish(w: &Wish) -> String {
     if let Some(e) = &w.error {
         let _ = write!(out, "\n原因：{}", inline_or_block(e));
     }
+    let told = |why: &&String| w.error.as_ref().is_some_and(|e| e.contains(*why));
+    if let Some(why) = w.stuck.as_ref().filter(|why| !told(why)) {
+        let _ = write!(out, "\n接不下去了：{}", esc(why));
+    }
     let next = match w.status {
-        _ if w.erased || w.uninstalled => None,
+        _ if w.erased || w.uninstalled || w.stuck.is_some() => None,
         WishStatus::Question => Some("回答"),
         WishStatus::Failed | WishStatus::Impossible | WishStatus::Cancelled => Some("补充说明再试"),
         _ => None,
@@ -928,7 +933,11 @@ pub fn wish(w: &Wish) -> String {
     if let Some(n) = next {
         let _ = write!(out, "\n{n}：wishledger wish --reply {} \"…\"", w.id);
     }
-    if let (WishStatus::Question, false, Some(f)) = (w.status, w.erased || w.uninstalled, &w.fix) {
+    if let (WishStatus::Question, false, Some(f)) = (
+        w.status,
+        w.erased || w.uninstalled || w.stuck.is_some(),
+        &w.fix,
+    ) {
         let _ = write!(
             out,
             "\n它要看没有带上的内容时，重新开始，用 --with 带上：wishledger fix {0} --show 看有哪些",
