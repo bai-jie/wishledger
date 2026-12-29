@@ -80,10 +80,12 @@ declare namespace fs {
     /** 大小（字节） */
     size: number;
   }>;
-  /** 读取照片、截图等图片，缩小并重新编码，用来给模型看；原文件最大 20 MB。权限：目录。 */
+  /** 读取照片、截图等图片，或 PDF 里扫描的一页，缩小并重新编码，用来给模型看；原文件最大 20 MB。权限：目录。 */
   function read_image(args: {
-    /** 图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧） */
+    /** 图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧），和 PDF 里扫描成一整张图片的页 */
     path: string;
+    /** 只用于 PDF，也必须写：看第几页，第一页是 1。这一页只有一张 JPEG 或普通压缩的图片才行；还有别的字、图形、批注，由几张拼成，或是 JBIG2、CCITT、JPEG 2000 的，都会失败（`unsupported`）并说明原因 */
+    page?: number | null;
   }, options?: RequestOptions): Promise<{
     /** 缩小后的 JPEG，长边最多 1600，已经摆正，不带拍摄位置等信息；用标准的 base64 写（账本里只记校验和）。直接放进 `llm.ask` 的 `images` */
     data: string;
@@ -95,6 +97,8 @@ declare namespace fs {
     original_width: number;
     /** 原来的高 */
     original_height: number;
+    /** 是 PDF 时，一共几页 */
+    page_count?: number | null;
   }>;
   /** 写新的文本文件，不覆盖已有的。权限：目录。 */
   function create(args: {

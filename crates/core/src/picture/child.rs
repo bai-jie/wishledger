@@ -3,11 +3,14 @@
 use std::io::Cursor;
 
 use image::{
-    DynamicImage, ImageDecoder, ImageReader, Limits, Rgb, RgbImage, codecs::jpeg::JpegEncoder,
-    imageops::FilterType, metadata::Orientation,
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, Rgb, RgbImage,
+    codecs::jpeg::JpegEncoder, imageops::FilterType, metadata::Orientation,
 };
 
-use super::{MAX_DECODED, MAX_PIXELS, MEMORY, ShrinkJob, Shrunk};
+use super::{
+    MAX_DECODED, MAX_PIXELS, MEMORY, ShrinkJob, Shrunk,
+    pdf::{self, Kind},
+};
 use crate::{builtin::edit::base64, contract_value::unbase64};
 
 const BROKEN: &str = "这张图片坏了，解不开";
@@ -22,8 +25,26 @@ pub(crate) fn run(job: &ShrinkJob) -> Result<String, String> {
 fn shrink(job: &ShrinkJob) -> Result<Shrunk, String> {
     let broken = |_| BROKEN.to_string();
     let raw = unbase64(&job.data).ok_or(BROKEN)?;
-    let format = image::guess_format(&raw).map_err(broken)?;
-    let mut reader = ImageReader::with_format(Cursor::new(&raw), format);
+    let Some(n) = job.page else {
+        let format = image::guess_format(&raw).map_err(broken)?;
+        let (image, turned) = decode(&raw, format)?;
+        return finish(job, image, turned, None, None);
+    };
+    let p = pdf::page(&raw, n).map_err(|e| format!("取不出第 {n} 页的图片：{e}"))?;
+    let mut image = match p.image {
+        Kind::Raw(i) => i,
+        Kind::Jpeg(b) => decode(&b, ImageFormat::Jpeg)?.0,
+    };
+    if p.inverted {
+        image.invert();
+    }
+    finish(job, image, p.turned, Some(p.shape), Some(p.pages))
+}
+
+/// 解开一张，和它自己写的该怎么转。
+fn decode(raw: &[u8], format: ImageFormat) -> Result<(DynamicImage, Orientation), String> {
+    let broken = |_| BROKEN.to_string();
+    let mut reader = ImageReader::with_format(Cursor::new(raw), format);
     let mut limits = Limits::default();
     limits.max_alloc = Some(MEMORY as u64);
     reader.limits(limits);
@@ -37,17 +58,33 @@ fn shrink(job: &ShrinkJob) -> Result<Shrunk, String> {
         return Err(format!("这张图片太大：{width}×{height}，解开要用太多内存"));
     }
     let turned = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let mut image = DynamicImage::from_decoder(decoder).map_err(broken)?;
-    let longest = width.max(height);
-    if longest > job.longest {
-        let to = |n: u32| {
-            let n = (u64::from(n) * u64::from(job.longest) + u64::from(longest) / 2)
-                / u64::from(longest);
-            (n as u32).max(1)
-        };
-        let (w, h) = (to(width), to(height));
+    Ok((DynamicImage::from_decoder(decoder).map_err(broken)?, turned))
+}
+
+/// 缩小、转正、重新编码。`shape`：看起来宽是高的几倍，和像素不一样时（传真的点不是正方形）照它改。
+fn finish(
+    job: &ShrinkJob,
+    mut image: DynamicImage,
+    turned: Orientation,
+    shape: Option<f64>,
+    page_count: Option<u32>,
+) -> Result<Shrunk, String> {
+    let (width, height) = (image.width(), image.height());
+    let (mut wide, mut high) = (f64::from(width), f64::from(height));
+    let off = shape.map_or(1.0, |s| s / (wide / high));
+    if !(0.2..=5.0).contains(&off) {
+        return Err("这一页的图片拉得太长，取不准".into());
+    }
+    if !(0.98..=1.02).contains(&off) {
+        wide *= off.max(1.0);
+        high /= off.min(1.0);
+    }
+    let scale = (f64::from(job.longest) / wide.max(high)).min(1.0);
+    let to = |n: f64| ((n * scale).round() as u32).max(1);
+    let (w, h) = (to(wide), to(high));
+    if (w, h) != (width, height) {
         // 缩得多时先粗略缩到两倍大：直接细缩要多用几倍内存
-        if width > w * 4 {
+        if width > w * 4 && height > h * 2 {
             image = image.thumbnail_exact(w * 2, h * 2);
         }
         image = image.resize_exact(w, h, FilterType::CatmullRom);
@@ -69,6 +106,7 @@ fn shrink(job: &ShrinkJob) -> Result<Shrunk, String> {
                 height: image.height(),
                 original_width,
                 original_height,
+                page_count,
             });
         }
     }

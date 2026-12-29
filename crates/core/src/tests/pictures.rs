@@ -244,7 +244,10 @@ fn rules_about_reading_also_cover_pictures() {
         .permissions
         .iter()
         .find(|p| p.starts_with("fs.read_image"));
-    assert!(line.unwrap().contains("看图片（照片、截图、扫描件）"));
+    assert!(
+        line.unwrap()
+            .contains("看图片（照片、截图、扫描件，含 PDF 里扫描的页）")
+    );
     // 范围只能由用户选
     let mut p = viewer("bad", json!({}), "");
     let spec = serde_json::from_value(json!(["~/Downloads"])).unwrap();
@@ -429,4 +432,102 @@ fn pictures_count_towards_the_expected_cost() {
     };
     let more = ask(&images) - ask(&[]);
     assert!((103..200).contains(&more), "{more}");
+}
+
+/// 两页都是扫描的 PDF。
+pub(super) fn scanned() -> Vec<u8> {
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut table = String::from("xref\n0 7\n0000000000 65535 f \n");
+    let content = b"600 0 0 450 0 0 cm /I Do";
+    let page =
+        |image| format!("<</Parent 2 0 R/Contents 4 0 R/Resources<</XObject<</I {image} 0 R>>>>>>");
+    // 3 号是一页，4 号是指令，5 号是图片，6 号是另一页
+    let raw = image::load_from_memory(&photo(5)).unwrap().into_rgb8();
+    let packed = miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6);
+    let stream = |dict: &str, data: &[u8]| {
+        let head = format!("<<{dict}/Length {}>>stream\n", data.len());
+        [head.as_bytes(), data, b"\nendstream"].concat()
+    };
+    let picture = "/Subtype/Image/Width 320/Height 240/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode";
+    let objects = [
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        b"<</Type/Pages/Count 2/MediaBox[0 0 600 450]/Kids[3 0 R 6 0 R]>>".to_vec(),
+        page(5).into_bytes(),
+        stream("", content),
+        stream(picture, &packed),
+        page(5).into_bytes(),
+    ];
+    for (i, o) in objects.iter().enumerate() {
+        table += &format!("{:010} 00000 n \n", out.len());
+        out.extend(format!("{} 0 obj\n", i + 1).bytes());
+        out.extend(o);
+        out.extend(b"\nendobj\n");
+    }
+    let end = format!(
+        "{table}trailer\n<</Size 7/Root 1 0 R>>\nstartxref\n{}\n%%EOF",
+        out.len()
+    );
+    out.extend(end.bytes());
+    out
+}
+
+/// 扫描的页走看图片那条路：要那项权限，发之前照样问，写明是第几页；图片不进账本。
+#[test]
+fn a_scanned_page_is_shown_to_the_model() {
+    let f = Fake::new();
+    let e = Env::with(|o| o.can_answer = true);
+    f.add(&e);
+    fs::write(e.dl("a.pdf"), scanned()).unwrap();
+    let body = "const path = folder + '/a.pdf';
+        const { data, page_count } = await fs.read_image({ path, page: 2 });
+        const no = await tried(() => fs.read_image({ path, page: 3 }));
+        const which = await tried(() => fs.read_image({ path }));
+        const r = await llm.ask({ use: 'see', instructions: '说明', images: [data] });
+        return [r.text, page_count, no, which].join('|');";
+    ready(&e, viewer("see", json!({}), body));
+    let rule = json!({"outcome": {"ask": {"capability": ASK_USER}}, "capability": "llm.ask"});
+    e.run(Command::AddRule {
+        rule: serde_json::from_value(rule).unwrap(),
+    });
+    f.says("好");
+    let d = std::thread::scope(|s| {
+        let t = s.spawn(|| e.trigger("see"));
+        let p = wait_pending(&e);
+        let image = p.fields.iter().find_map(|f| f.binary.as_ref()).unwrap();
+        assert!(
+            image.what.contains("a.pdf 第 2 页（缩小后的图片）"),
+            "{image:?}"
+        );
+        e.run(Command::Answer {
+            id: p.id,
+            digest: p.digest.clone(),
+            allow: true,
+            note: String::new(),
+            whole_run: false,
+        });
+        t.join().unwrap()
+    });
+    let said = says(&d);
+    assert!(said.starts_with("好|2|"), "{said}");
+    assert!(
+        said.contains("没有第 3 页") && said.contains("要写明看第几页"),
+        "{said}"
+    );
+    assert!(op(&d, "fs.read_image").summary.ends_with("a.pdf 第 2 页"));
+    nowhere(&e, &sent(&f, 0));
+
+    // 能原样读 PDF 的，没有看图片的权限就看不了
+    let extra = json!({"fs.read_raw": [{"setting": "folder"}]});
+    let mut p = viewer(
+        "raw",
+        extra,
+        "return await tried(() => fs.read_image({ path: folder + '/a.pdf', page: 1 }));",
+    );
+    p.manifest.permissions.remove("fs.read_image");
+    ready(&e, p);
+    assert!(
+        says(&e.trigger("raw")).starts_with("denied"),
+        "{:#?}",
+        e.trigger("raw")
+    );
 }

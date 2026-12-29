@@ -244,7 +244,7 @@ const warnOf = (name, id, apps) => {
 /** 参数原样写出来时，核心给的那句话是什么样。一样就不重复；不一样（如重定向）要显示。 */
 const plainly = {
   "fs.list": (a) => `列出 ${a.dir}`, "fs.move": (a) => `把 ${a.from} 移动到 ${a.to}`,
-  "fs.read": (a) => `读取 ${a.path}`, "fs.read_raw": (a) => `原样读取 ${a.path}`, "fs.read_image": (a) => `看图片 ${a.path}`,
+  "fs.read": (a) => `读取 ${a.path}`, "fs.read_raw": (a) => `原样读取 ${a.path}`, "fs.read_image": (a) => `看图片 ${a.path}${a.page ? ` 第 ${a.page} 页` : ""}`,
   "fs.create": (a) => `新建 ${a.path}`, "fs.append": (a) => `在 ${a.path} 末尾加内容`, "fs.replace": (a) => `把 ${a.path} 整个换成新的内容`,
   "fs.write": (a) => `写入 ${a.path}`, "fs.edit": (a) => `修改 ${a.path}`,
   "net.get": (a) => `读取 ${a.url}${a.secret ? `，带上密钥 ${a.secret}` : ""}`,
