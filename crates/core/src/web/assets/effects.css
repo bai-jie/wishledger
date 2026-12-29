@@ -180,3 +180,8 @@ body:has(#main.held) { overflow-x: clip; }
   #nav { transform-origin: 50% 100%; transition: transform var(--spring-ms) var(--spring); }
   #nav[data-small] { transform: translateX(-50%) scale(.84); }
 }
+
+/* 应用里做完一步的那一行：从下面弹上来；接着做时只换字 */
+:root:not([data-effects="off"]) .ui-told.brief.fresh { animation: brief-in var(--spring-ms, .3s) var(--spring, ease-out); }
+@keyframes brief-in { from { transform: translateY(24px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { :root .ui-told.brief.fresh { animation: none; } }

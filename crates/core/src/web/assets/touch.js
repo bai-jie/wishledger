@@ -64,3 +64,44 @@ export function pull(box, sheet, close) {
   box.addEventListener("touchend", end);
   box.addEventListener("touchcancel", end);
 }
+
+/** 浮着的一小条：往左、往右或往下划就关掉，划一点放手会回来。 */
+export function flick(box, close) {
+  let hand;
+  let slid = false;
+  box.addEventListener("dragstart", (e) => e.preventDefault());
+  box.addEventListener("pointerdown", (e) => {
+    slid = false;
+    hand = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY, held: false, by: 0 } : undefined;
+  });
+  box.addEventListener("pointermove", (e) => {
+    if (!hand) return;
+    const x = e.clientX - hand.x;
+    const y = Math.max(0, e.clientY - hand.y);
+    if (!hand.held) {
+      if (Math.max(Math.abs(x), y) < 8) return;
+      hand.held = slid = true;
+      hand.aside = Math.abs(x) >= y;
+      box.setPointerCapture(e.pointerId);
+    }
+    hand.by = hand.aside ? x : y;
+    box.style.transform = hand.aside ? `translateX(${x}px)` : `translateY(${y}px)`;
+  });
+  const end = async (e) => {
+    const h = hand;
+    hand = undefined;
+    if (!h?.held) return;
+    if (e.type === "pointerup" && Math.abs(h.by) > (h.aside ? 60 : 24)) {
+      await glide(box, h.aside ? `translateX(${Math.sign(h.by) * 110}vw)` : "translateY(200px)");
+      close();
+    } else glide(box, "none");
+  };
+  box.addEventListener("pointerup", end);
+  box.addEventListener("pointercancel", end);
+  // 划完跟来的点击不算
+  box.addEventListener("click", (e) => {
+    if (!slid || e.detail === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+}

@@ -1562,6 +1562,30 @@ async function appUi() {
   await click("撤销", ".ui-result");
   await see("已撤销");
   await see("还有 2 件");
+  // 顺利做完的只有一行，不叠起来；划一点会回来，划远了收走；不碰它，过几秒自己收走
+  const one = () => page.$$eval(".ui-told", (all) => all.map((e) => e.className.split(" ").includes("brief")));
+  assert.deepEqual(await one(), [true]);
+  assert.ok(await page.$eval(".ui-told", (e) => e.offsetHeight < 60));
+  const slide = async (by) => {
+    const b = await (await page.$(".ui-told")).boundingBox();
+    await page.mouse.move(b.x + 30, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 30 + by, b.y + b.height / 2, { steps: 6 });
+    await page.mouse.up();
+  };
+  await slide(30);
+  await sleep(500);
+  assert.deepEqual(await one(), [true]);
+  assert.ok((await page.evaluate(() => location.hash)).startsWith("#/open/"), "划完不算点");
+  await slide(120);
+  await until("划掉了", async () => (await one()).length === 0);
+  await page.click(".app-ui .ui-list .ui-check input");
+  await see("还有 1 件");
+  await click("撤销", ".ui-result");
+  await see("已撤销");
+  await page.mouse.move(5, 5);
+  await see("还有 2 件");
+  await until("自己收走", async () => (await one()).length === 0, 15000);
 
   // 别的窗口加了一件：这里会更新，正在填的内容和光标还在
   await page.type(".app-ui input[name=field-title]", "写到一半");
