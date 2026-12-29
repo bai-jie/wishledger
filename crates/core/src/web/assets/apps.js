@@ -191,8 +191,8 @@ function controls(info, review, redraw) {
   const app = info.app;
   const on = info.status === "enabled";
   return [
-    info.ui && info.active && h("a", { class: on ? "button primary" : "button", href: opening(app) }, "打开"),
-    on && info.triggers.length > 0 && acting("运行一次", () => trigger(app), { class: info.ui ? undefined : "primary" }, waiting()),
+    info.ui && info.active && h("a", { class: on && !info.pending ? "button primary" : "button", href: opening(app) }, "打开"),
+    on && info.triggers.length > 0 && acting("运行一次", () => trigger(app), { class: info.ui || info.pending ? undefined : "primary" }, waiting()),
     on && info.triggers.length > 0 && !info.pending && acting("先看看会做什么", () => preview(app, redraw), {}, waiting()),
     // 差的那个一起启用：下面有，看过再点
     !on && (info.pending || !review.together) && acting("启用", async () => {
