@@ -16,6 +16,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
 use crate::{
+    app_file::{Brought, put_back},
     approver::{BasisKind, Decision, Rule, RuleSpec, add_rule, covers, list_rules, moved_text},
     broker::{Asker, Collector, PlanItem},
     builtin::{
@@ -210,13 +211,27 @@ impl System {
             return self.perform(command, 0);
         }
         let c = &*self.core;
-        let mut body = to_value(&command);
-        if let Some(p) = body.get_mut("package") {
+        let import = matches!(command, Command::ImportApp { .. });
+        let mut body = match &command {
+            // 只留下是哪个应用；代码另存在版本表里，数据是用户的内容。文件很大，不先整个转换一遍
+            Command::ImportApp { file } => {
+                let m = &file["manifest"];
+                let id = m["id"].as_str().unwrap_or_default();
+                json!({"command": "import_app",
+                    "package": {"id": clip(id, 100), "version": m["version"].as_u64()}})
+            }
+            c => to_value(c),
+        };
+        if let Command::Check { .. } | Command::Install { .. } = &command
+            && let Some(p) = body.get_mut("package")
+        {
             // 源码另存在版本表里
             let id = p["manifest"]["id"].as_str().unwrap_or_default();
             *p = json!({"id": clip(id, 100), "version": p["manifest"]["version"]});
         }
         match &command {
+            // 键可能也是内容，如人名
+            Command::RemoveAppData { keys, .. } => body["keys"] = json!(keys.len()),
             // 在事件的记录里
             Command::AppAct { .. } => {
                 for k in ["action", "data", "values", "label"] {
@@ -237,6 +252,8 @@ impl System {
         let r = self.perform(command, id);
         let body = match &r {
             Ok(_) => json!({"status": "succeeded"}),
+            // 说明里可能有文件里的内容，如数据的键
+            Err(_) if import => json!({"status": "failed", "error": "应用文件没有装上"}),
             Err(e) => json!({"status": "failed", "error": clip(&e.message, 1000)}),
         };
         c.append(NewRecord::new(RecordType::CommandResult, body).parent(id))?;
@@ -325,7 +342,20 @@ impl System {
                 c.known(&app)?;
                 Response::AppData(c.app_data(&app)?)
             }
-            Command::ClearAppData { app } => Response::AppDataCleared(c.clear_app_data(&app)?),
+            Command::ClearAppData { app } => {
+                Response::AppDataCleared(c.clear_app_data(&app, None)?)
+            }
+            Command::AppDataList { app, after } => {
+                Response::AppDataList(c.app_data_list(&app, after.as_deref())?)
+            }
+            Command::AppDataValue { app, key, from } => {
+                Response::AppDataValue(c.app_data_value(&app, &key, from)?)
+            }
+            Command::RemoveAppData { app, keys } => {
+                Response::AppDataCleared(c.clear_app_data(&app, Some(&keys))?)
+            }
+            Command::ExportApp { app } => Response::AppFile(Box::new(c.export_app(&app)?)),
+            Command::ImportApp { file } => Response::Imported(Box::new(c.import_app(file)?)),
             Command::Trigger { app } => Response::Triggered(Box::new(c.trigger(&app, parent)?)),
             Command::AppView { app, preview } => {
                 Response::AppView(Box::new(c.app_view(&app, preview)?))
@@ -772,9 +802,18 @@ impl Core {
 
     fn install(&self, p: Package) -> CommandResult<InstallResult> {
         let checked = self.check(&p, &|| self.closing_reason())?;
+        self.install_with(p, checked, None)
+    }
+
+    pub(crate) fn install_with(
+        &self,
+        p: Package,
+        checked: Checked,
+        brought: Option<&Brought>,
+    ) -> CommandResult<InstallResult> {
         let id = p.manifest.id.clone();
         let unused_permissions = checked.unused_permissions.clone();
-        let examples = self.install_checked(p, checked, |_| Ok(()))?;
+        let examples = self.install_checked(p, checked, brought, |_| Ok(()))?;
         Ok(InstallResult {
             examples,
             unused_permissions,
@@ -783,11 +822,13 @@ impl Core {
     }
 
     /// 成为待启用版本；不确认任何东西。返回例子的结果。
+    /// `brought`：装的是应用文件，里面带来的设置和数据。
     /// `also`：和装上在同一个事务里做，系统中途退出时要么都有，要么都没有。
     pub(crate) fn install_checked(
         &self,
         p: Package,
         c: Checked,
+        brought: Option<&Brought>,
         also: impl FnOnce(&Transaction) -> DbResult<()>,
     ) -> CommandResult<Vec<ExampleResult>> {
         if !c.problems.is_empty() {
@@ -807,10 +848,13 @@ impl Core {
         if self.is_leaving(&id) {
             return Err(not_ready(format!("正在卸载应用 {id}，等它卸载完再装")));
         }
+        if brought.is_some() {
+            self.check_not_installed(&id)?;
+        }
         // 每种能力同一时间只由一个应用实现
         self.check_providers(&id, m.provides.keys())?;
-        match self.package(&id, m.version)? {
-            Some((old, _)) if old == p => {}
+        let new = match self.package(&id, m.version)? {
+            Some((old, _)) if old == p => false,
             Some(_) => {
                 return Err(invalid(format!(
                     "版本 {} 已安装过且内容不同，修改后要把 version 加 1",
@@ -828,22 +872,31 @@ impl Core {
                 if let Some(l) = latest.filter(|l| *l > m.version) {
                     return Err(invalid(format!("已有更新的版本 {l}；要用旧版本请回退")));
                 }
-                self.store.tx(|tx| {
-                    tx.execute(
-                        "INSERT INTO versions(app, version, time, package, code) VALUES(?1, ?2, ?3, ?4, ?5)",
-                        params![id, m.version, self.now(), to_value(&p).to_string(), code],
-                    )
-                })?;
+                true
             }
-        }
+        };
         let old = self.app(&id)?;
         let old = old.and_then(|a| a.pending.map(|p| p.config).or(a.active));
         let config = Config {
             version: m.version,
-            settings: self.carried(m, old.as_ref())?,
+            settings: match brought {
+                Some(b) => b.settings.clone(),
+                None => self.carried(m, old.as_ref())?,
+            },
         };
+        let (now, package) = (self.now(), to_value(&p).to_string());
+        // 一起写：不会留下没有应用的版本
         self.store.tx(|tx| {
+            if new {
+                tx.execute(
+                    "INSERT INTO versions(app, version, time, package, code) VALUES(?1, ?2, ?3, ?4, ?5)",
+                    params![id, m.version, now, package, code],
+                )?;
+            }
             tx.execute("INSERT OR IGNORE INTO apps(app) VALUES(?1)", [&id])?;
+            if let Some(b) = brought {
+                b.save(tx, &id)?;
+            }
             update_app(tx, &id, |a| {
                 a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
                     config,
@@ -1037,10 +1090,13 @@ impl Core {
         if !chosen.is_empty() {
             body["agreed"]["switches"] = json!(chosen);
         }
-        let start = NewRecord::new(RecordType::RunStart, body).parent(parent);
         let now = self.now();
         // 换上和记账是一件事：中途退出，要么都有，要么都没有
         let run = self.activate(app, &loaded, Some(&seen_now), |tx| {
+            if let Some(d) = put_back(tx, app, now)? {
+                body["brought"] = to_value(&d);
+            }
+            let start = NewRecord::new(RecordType::RunStart, body).parent(parent);
             let id = append(tx, now, start)?;
             append(tx, now, end_record(id, &Ok(Value::Null), String::new()))?;
             self.fault_point("enabling");
@@ -1069,7 +1125,7 @@ impl Core {
         if let Some(r) = self.wrote_too_much(app)? {
             return Err(not_ready(r));
         }
-        let collector = Arc::new(Collector::default());
+        let mut collector = Arc::new(Collector::default());
         // 没有 trigger、只提供能力或只有界面的应用没什么可预演的
         let (run_id, result) = if loaded.manifest.triggers.is_empty() {
             let body = Self::start_body(&loaded, RunKind::Preview);
@@ -1082,8 +1138,12 @@ impl Core {
             let Ok(_guard) = self.locks.acquire(&loaded.actor_id(), chain) else {
                 return Err(not_ready("应用正忙"));
             };
-            // 等的时候可能卸载了
+            // 等的时候可能卸载了，也可能删了带来的数据
             self.known(app)?;
+            collector = Arc::new(Collector {
+                overlay: self.brought_overlay(app)?,
+                ..Default::default()
+            });
             let done = self.run_actor(RunStart {
                 app: loaded.clone(),
                 kind: RunKind::Preview,
@@ -1219,7 +1279,16 @@ impl Core {
         let mut body = Self::start_body(&loaded, RunKind::Plan);
         body["plan"] = json!(id);
         body["preview_run"] = json!(plan.run_id);
-        let run_id = self.append(NewRecord::new(RecordType::RunStart, body).parent(parent))?;
+        let now = self.now();
+        // 计划就是按带来的数据做的，所以先放回
+        let run_id = self.store.tx(|tx| {
+            if enables && let Some(d) = put_back(tx, &plan.app, now)? {
+                body["brought"] = to_value(&d);
+            }
+            let start = NewRecord::new(RecordType::RunStart, body).parent(parent);
+            append(tx, now, start)
+        })?;
+        self.fault_point("put_back");
         let mut result = ExecutionResult {
             run_id,
             done: vec![],
@@ -1325,6 +1394,7 @@ impl Core {
                 "INSERT OR IGNORE INTO used_versions(app, version) VALUES(?1, ?2)",
                 params![app, loaded.config.version],
             )?;
+            tx.execute("DELETE FROM from_files WHERE app = ?1", [app])?;
             self.reset_timers(tx, app, &loaded.manifest.triggers, was_running)?;
             then(tx).map(Some)
         })?)
@@ -1898,6 +1968,7 @@ impl Core {
             next_step,
             asks_models,
             records_input: self.records_input(Some(&a.app))?,
+            from_file: self.came_from_file(&a.app)?,
             app: a.app,
         })
     }

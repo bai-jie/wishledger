@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::{
     agent::{AgentSpec, AgentStarted},
+    app_file::{AppFile, FromFile, ImportResult},
     approver::{Choice, Rule, RuleSpec},
     asking::PendingApproval,
     broker::PlanItem,
@@ -35,7 +36,7 @@ use crate::{
     trial::{Trial, TrialInfo},
     types::Reply,
     ui::view::View,
-    uninstall::{AppData, UninstallCheck, UninstalledApp},
+    uninstall::{AppData, AppDataList, AppDataValue, UninstallCheck, UninstalledApp},
     wish::{Wish, WishNotice, fix::FixCheck},
 };
 
@@ -142,6 +143,35 @@ pub enum Command {
     /// 清除应用保存的数据，应用还在；不能恢复
     ClearAppData {
         app: String,
+    },
+    /// 应用保存了哪些数据，按键排，一页一页列；不带内容
+    AppDataList {
+        app: String,
+        /// 从这个键之后接着列
+        #[serde(default)]
+        after: Option<String>,
+    },
+    /// 一条数据的内容，长的分段
+    AppDataValue {
+        app: String,
+        key: String,
+        /// 上一段的 `next`
+        #[serde(default)]
+        from: usize,
+    },
+    /// 只删这几条数据；和清除数据一样不能恢复，以前对它的数据的改动也都不能再撤销
+    RemoveAppData {
+        app: String,
+        keys: Vec<String>,
+    },
+    /// 把应用的代码、设置和它保存的数据导出成应用文件
+    ExportApp {
+        app: String,
+    },
+    /// 装应用文件，成为待启用版本；带来的数据启用时才放回。同一个应用装着时拒绝
+    ImportApp {
+        /// `AppFile`，由核心检查
+        file: Value,
     },
     /// 手动触发，等运行结束
     Trigger {
@@ -523,6 +553,8 @@ impl Command {
                 | Disable { .. }
                 | Uninstall { .. }
                 | ClearAppData { .. }
+                | RemoveAppData { .. }
+                | ImportApp { .. }
                 | Trigger { .. }
                 | AppAct { .. }
                 | UndoRun { .. }
@@ -599,6 +631,9 @@ pub struct AppInfo {
     /// 记录它发给模型的完整内容
     #[serde(default)]
     pub records_input: bool,
+    /// 由应用文件装的，还没启用过；可能是别人给的
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_file: Option<FromFile>,
 }
 
 /// 待启用的版本还差哪一步。
@@ -764,6 +799,10 @@ pub enum Response {
     AppData(AppData),
     /// 清除了多少
     AppDataCleared(AppData),
+    AppDataList(AppDataList),
+    AppDataValue(AppDataValue),
+    AppFile(Box<AppFile>),
+    Imported(Box<ImportResult>),
     Triggered(Box<RunDetail>),
     AppView(Box<AppView>),
     Timeline(Vec<TimelineEntry>),

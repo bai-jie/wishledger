@@ -18,15 +18,15 @@ use wishledger_core::{
     review::PermissionReview,
     secrets::SecretInfo,
     switches::item_text,
-    text::{exact, is_deceptive},
+    text::exact,
     timeline::{EntryKind, Flag, Operation, OperationStatus, RunDetail, TimelineEntry},
     types::Resource,
     wish::{ExampleChange, Speaker, Wish, WishStage, WishStatus, fix::FixResult},
 };
 
-pub use wishledger_core::text::escape as esc;
+pub use wishledger_core::text::{escape as esc, json_text};
 
-use crate::{contents, explain, fix, models, permissions, uninstall};
+use crate::{contents, data, explain, fix, models, permissions, uninstall};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -83,23 +83,7 @@ pub fn named(name: &str, id: &str) -> String {
     }
 }
 
-/// JSON 输出：危险字符写成 `\\uXXXX`，解析出来还是原样。
-pub fn json_text(json: &str) -> String {
-    let mut out = String::with_capacity(json.len());
-    let mut units = [0; 2];
-    for c in json.chars() {
-        if c != '\n' && is_deceptive(c) {
-            for u in c.encode_utf16(&mut units) {
-                let _ = write!(out, "\\u{u:04x}");
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-fn time(ms: i64) -> String {
+pub fn time(ms: i64) -> String {
     local(ms).format("%m-%d %H:%M").to_string()
 }
 
@@ -680,7 +664,8 @@ pub fn next_step(a: &AppInfo) -> String {
              或者看 wishledger permissions {app} 和 wishledger view {app} --preview，再运行 wishledger agree {app} 标识"
         ),
     };
-    clean(&format!("下一步：{step}"))
+    let from = a.from_file.as_ref().map(data::from_file);
+    clean(&format!("{}下一步：{step}", from.unwrap_or_default()))
 }
 
 fn app(a: &AppInfo) -> String {
@@ -693,6 +678,9 @@ fn app(a: &AppInfo) -> String {
     let mut out = format!("{}：{status}", named(&a.name, &a.app));
     if let Some(c) = &a.active {
         let _ = write!(out, "，版本 {}", c.version);
+    }
+    if a.from_file.is_some() {
+        out += "，从应用文件装的";
     }
     if let Some(r) = &a.paused_reason {
         let _ = write!(
@@ -1170,6 +1158,14 @@ pub fn response(r: &Response) -> String {
             "没有卸载过应用",
         ),
         Response::AppData(d) => uninstall::data(d),
+        Response::AppDataList(l) => data::list(l),
+        Response::AppDataValue(v) => data::value(v),
+        Response::AppFile(f) => json_text(&f.to_text()),
+        Response::Imported(r) => clean(&format!(
+            "{}\n{}",
+            response(&Response::Installed(r.installed.clone())),
+            data::imported(r)
+        )),
         Response::AppDataCleared(d) => match d.items {
             0 => "它没有保存数据".into(),
             n => format!("清除了 {n} 条数据，{}", contents::size(d.bytes)),

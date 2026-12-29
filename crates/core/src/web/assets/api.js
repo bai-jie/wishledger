@@ -19,7 +19,7 @@ async function post(path, body, timeout = 60_000) {
         "Content-Type": "application/json",
         "X-Wishledger-Token": localStorage.getItem(KEY) ?? "",
       },
-      body: JSON.stringify(body),
+      body: body instanceof Blob ? body : JSON.stringify(body),
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(timeout),
@@ -76,6 +76,11 @@ export const status = () => post("/api/status", {}, 8000);
 export async function run(command, args = {}) {
   const r = await finish(await post("/api/command", { command, ...args }));
   return r.data;
+}
+
+/** 装应用文件：内容原样交给核心，由它检查。 */
+export async function importApp(file) {
+  return (await finish(await post("/api/import", file, 120_000))).data;
 }
 
 export async function installSample(sample) {

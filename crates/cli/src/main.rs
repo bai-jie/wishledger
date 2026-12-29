@@ -2,6 +2,7 @@
 
 mod agent;
 mod contents;
+mod data;
 mod desktop;
 mod explain;
 mod fix;
@@ -76,7 +77,10 @@ enum Sub {
     /// 检查一个应用目录（清单、语法、例子），不安装
     Check { dir: PathBuf },
     /// 安装或升级一个应用目录；在终端里会接着引导完成确认
-    Install { dir: PathBuf },
+    Install {
+        /// 应用目录，或用 export-app 导出的应用文件
+        dir: PathBuf,
+    },
     /// 接着做待启用版本的下一步：确认权限、预演、确认计划；只有界面的应用一步启用
     Next { app: String },
     /// 列出应用
@@ -123,6 +127,13 @@ enum Sub {
     Uninstall(uninstall::UninstallArgs),
     /// 清除应用保存的数据，应用还在
     ClearData(uninstall::ClearArgs),
+    /// 应用保存了哪些数据：列出、看内容、删掉几条
+    Data {
+        #[command(subcommand)]
+        action: data::DataAction,
+    },
+    /// 把应用的代码、设置和它保存的数据导出成一个文件，以后用 install 装回来
+    ExportApp(data::ExportArgs),
     /// 手动触发一次
     Trigger { app: String },
     /// 看应用的界面里有什么（JSON）。要操作就用网页界面
@@ -393,6 +404,8 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
     }
     loop {
         let info = c.app(app)?;
+        // 每个要点头的地方都先说明是文件里来的
+        let from = (info.from_file.as_ref()).map_or(String::new(), data::from_file);
         match info.next_step {
             None => {
                 println!("{}", show::next_step(&info));
@@ -404,7 +417,8 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
             }
             Some(NextStep::ConfirmPermissions) => {
                 let r = c.permissions(app)?;
-                if !terminal::ask_yes(&show::review(&r), "允许这些权限吗？") {
+                if !terminal::ask_yes(&(from.clone() + &show::review(&r)), "允许这些权限吗？")
+                {
                     println!("没有确认。以后可以运行 wishledger next {app} 继续");
                     return Ok(());
                 }
@@ -421,7 +435,7 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
                     preview: true,
                 });
                 let text = match view {
-                    Ok(Response::AppView(v)) => show::look(&v, &r),
+                    Ok(Response::AppView(v)) => from + &show::look(&v, &r),
                     Ok(_) => return Err(UNEXPECTED.into()),
                     Err(e) => {
                         let e = show::clean(&e);
@@ -447,7 +461,7 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
             }
             Some(NextStep::Preview | NextStep::ConfirmPlan) => {
                 let p = c.preview(app)?;
-                let text = show::plan(&p);
+                let text = from + &show::plan(&p);
                 if p.error.is_some() {
                     println!("{text}");
                 }
@@ -663,6 +677,14 @@ fn run(args: Args) -> Result<(), String> {
         Sub::Check { dir } => Command::Check {
             package: read_package(&dir)?,
         },
+        Sub::Install { dir } if dir.is_file() => {
+            let r = c.run(data::read_file(&dir)?)?;
+            if guided && let Response::Imported(i) = &r {
+                println!("{}", show::response(&r));
+                return guide(&c, &i.installed.review.app);
+            }
+            return print(&r, true);
+        }
         Sub::Install { dir } => {
             let package = read_package(&dir)?;
             let app = package.manifest.id.clone();
@@ -699,6 +721,9 @@ fn run(args: Args) -> Result<(), String> {
                     .is_ok_and(|a| a.next_step == Some(NextStep::AgreeAndEnable))
             });
             print(&Response::Permissions(r), args.json)?;
+            if guided && let Some(f) = c.app(&app)?.from_file {
+                println!("{}", show::clean(data::from_file(&f).trim_end()));
+            }
             if let Some(seen) = seen {
                 println!(
                     "看过打开时的样子（wishledger view {app} --preview）后，同意并启用：wishledger agree {app} {seen}"
@@ -759,6 +784,11 @@ fn run(args: Args) -> Result<(), String> {
             Some(c) => c,
             None => return Ok(()),
         },
+        Sub::Data { action } => match data::command(&c, action, args.json)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
+        Sub::ExportApp(a) => return data::export(&c, a, args.json),
         Sub::Trigger { app } => Command::Trigger { app },
         Sub::View { app, preview } => Command::AppView { app, preview },
         Sub::Undo { run, request } => match (run, request) {

@@ -862,7 +862,21 @@ async function leaving() {
   await shot("卸载", { only: ["", "-手机", "-深色"] });
   await click("取消", "dialog");
   await see("数据和卸载");
+  await click("看看有哪些");
+  await see("名字和内容都是应用自己存的");
+  await click("看内容");
+  await until("看到内容", () => page.$(".data .content .verbatim"));
+  await shot("保存的数据", { only: ["", "-手机", "-深色"] });
+  assert.equal(await page.$eval("#main button.danger-outline", (e) => e.disabled), true, "没选不能删");
+  const saved = async () => JSON.parse(await cli("--json", "data", "list", "expense")).data.all;
+  const before = await saved();
+  await go("#/app/expense");
+  await see("数据和卸载");
   await open("卸载…");
+  const file = exported();
+  await click("导出应用", "dialog");
+  const text1 = await file;
+  await until("说明导出了什么", () => page.$eval("dialog[open]", (e) => e.innerText.includes("里面可能有隐私")));
   await click("卸载", "dialog");
   await until("回到列表", () => page.url().endsWith("#/apps"));
   await until("可以再装", () => page.$('button[aria-label="安装记账"]'));
@@ -876,6 +890,9 @@ async function leaving() {
   await see("应用已卸载");
   assert.equal(await page.$eval("select[name=app]", (e) => e.selectedOptions[0].textContent), "记账（expense），已卸载");
   await shot("时间线-应用已卸载", { only: ["", "-手机"] });
+  await bringBack(text1, before);
+  assert.deepEqual(await saved(), before);
+  await cli("uninstall", "expense", "--yes");
   await sample("expense", "记账");
   await see("这个月还没有记账");
 
@@ -894,6 +911,40 @@ async function leaving() {
   assert.equal(await page.$('#main a[href="#/app/songs"]'), null);
   await go(`#/fix/${failed}`);
   await see("不能修这次运行");
+}
+
+/** 接下来导出的文件的内容。 */
+const exported = () => page.evaluate(() => new Promise((r) => {
+  const make = URL.createObjectURL;
+  URL.createObjectURL = (b) => { URL.createObjectURL = make; b.text().then(r); return make.call(URL, b); };
+}));
+
+/** 装回导出的“记账”，数据还在。 */
+async function bringBack(file, before) {
+  assert.equal(JSON.parse(file).manifest.id, "expense");
+  assert.equal(Object.keys(JSON.parse(file).data).length, before.items);
+  const choose = async (t) => {
+    await go("#/apps");
+    await click("装回导出的应用");
+    await page.evaluate((t) => {
+      const d = new DataTransfer();
+      d.items.add(new File([t], "expense.json", { type: "application/json" }));
+      document.querySelector("input[name=app-file]").files = d.files;
+    }, t);
+    await click("安装", ".importing");
+  };
+  await choose("{}");
+  await see("不是 wishledger 导出的应用文件");
+  await shot("装回-文件不对", { only: ["", "-手机"] });
+  await go("#/settings");
+  await choose(file);
+  await see("装的是应用文件", 60000);
+  await see(`带来了 ${before.items} 条数据`);
+  await shot("装回-启用之前", { only: ["", "-手机", "-深色"] });
+  await click("同意并启用");
+  await see("应用已启用");
+  await go("#/timeline?app=expense");
+  await see(`放回了应用文件里的 ${before.items} 条数据`);
 }
 
 const lines = () => page.$$eval(".app-ui .ui-list li", (all) => all.map((e) => e.innerText));

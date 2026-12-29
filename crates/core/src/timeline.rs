@@ -366,7 +366,7 @@ impl Core {
                     format!("启用版本 {}", body["app_version"].as_u64().unwrap_or(0))
                 }
                 None => summarize(kind, &ops, end.is_none()),
-            },
+            } + &brought(body),
             app_says: part("/result").map(|v| match v {
                 Value::String(s) => clip(&s, 300),
                 v => clip(&v.to_string(), 300),
@@ -391,7 +391,7 @@ impl Core {
             error: part("/error")
                 .and_then(|v| text(&v))
                 .map(|e| clip(&e, 4000)),
-            did: ops.iter().any(Operation::did),
+            did: ops.iter().any(Operation::did) || body.get("brought").is_some(),
             flags,
             undoable: ops.iter().filter(|o| o.undoable).count(),
             undone: ops.iter().filter(|o| o.undone_by.is_some()).count(),
@@ -569,6 +569,14 @@ impl Core {
             (f.code, f.advice, f.go) = (false, None, None);
         }
         Ok(Some(d))
+    }
+}
+
+/// 启用时放回了应用文件带来的数据。
+fn brought(start: &Value) -> String {
+    match start["brought"]["items"].as_u64() {
+        Some(n) => format!("，放回了应用文件里的 {n} 条数据"),
+        None => String::new(),
     }
 }
 

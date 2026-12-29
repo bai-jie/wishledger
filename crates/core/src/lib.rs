@@ -2,6 +2,7 @@
 //! 入口是 `System::execute(Command)`。概念见 docs/glossary.md。
 
 pub mod agent;
+pub mod app_file;
 pub mod approver;
 pub mod asking;
 pub mod bounds;

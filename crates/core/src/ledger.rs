@@ -24,7 +24,8 @@ use crate::{
 /// 目前没有需要保留的旧数据，所以只认这一版，其他的拒绝打开，不写转换。
 /// TODO：有真用户之前，要改成升级旧数据，见 `README.md` 开头的 TODO。
 /// 12：规则的 `switch`（权限开关），计划里每一项的 `askers`。
-pub const FORMAT_VERSION: u32 = 12;
+/// 13：应用保存的数据最后改的时间，`brought_data` 表（应用文件带来的数据）。
+pub const FORMAT_VERSION: u32 = 13;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -218,7 +219,12 @@ CREATE TABLE IF NOT EXISTS agent_workdirs(path TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS timers(
   app TEXT NOT NULL, timer TEXT NOT NULL, last INTEGER NOT NULL, PRIMARY KEY(app, timer));
 CREATE TABLE IF NOT EXISTS app_data(
-  app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(app, key));
+  app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(app, key));
+-- 应用文件带来、还没启用的数据，time 是导出的时间，见 app_file.rs
+CREATE TABLE IF NOT EXISTS brought_data(
+  app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(app, key));
+-- 由应用文件装的、还没启用过的应用，见 app_file.rs 的 FromFile
+CREATE TABLE IF NOT EXISTS from_files(app TEXT PRIMARY KEY, body TEXT NOT NULL);
 -- 到哪条记录为止属于已经卸载的那个应用、它保存的数据清除到哪条记录（0 是没有过），见 uninstall.rs
 CREATE TABLE IF NOT EXISTS removed(
   app TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', time INTEGER NOT NULL DEFAULT 0,

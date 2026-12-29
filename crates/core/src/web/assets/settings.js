@@ -2,7 +2,7 @@
 
 import { run } from "/api.js";
 import { deleting, keeping } from "/contents.js";
-import { action, confirm, escape, exact, field, fill, h, toast, u, verbatim } from "/dom.js";
+import { action, confirm, download, escape, exact, field, fill, h, toast, u, verbatim } from "/dom.js";
 
 export async function show(root) {
   const { uses, configs } = await run("models");
@@ -79,10 +79,7 @@ async function history() {
       fill(progress);
       throw e;
     }
-    const url = URL.createObjectURL(new Blob(parts, { type: "application/x-ndjson" }));
-    const a = h("a", { href: url, download: `wishledger-历史-${new Date().toISOString().slice(0, 10)}.jsonl` });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    download(`wishledger-历史-${new Date().toISOString().slice(0, 10)}.jsonl`, parts, "application/x-ndjson");
     fill(progress, `导出了 ${n} 条记录。文件里可能有隐私，注意保管。`);
   };
 

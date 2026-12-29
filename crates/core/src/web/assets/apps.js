@@ -7,6 +7,7 @@ import {
 } from "/dom.js";
 import { recordInput } from "/contents.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
+import { IN_RECORDS, arrival, importing } from "/saved.js";
 import { leaving, missing } from "/uninstall.js";
 import { ARM_MS } from "/approvals.js";
 import { abilities } from "/permissions.js";
@@ -20,6 +21,8 @@ const opening = (app) => `#/open/${encodeURIComponent(app)}`;
 export async function list(root, { shared, reload }) {
   let seen;
   const begin = turns();
+  // 选好的文件，重画之后还在
+  const file = importing();
   async function draw() {
     const turn = begin();
     const [apps, problems] = [await run("apps"), await run("problems")];
@@ -51,13 +54,14 @@ export async function list(root, { shared, reload }) {
         h("p", { class: "hint" }, "安装后不会马上运行：先给你看权限和它打算做什么，你同意才启用。"),
         h("ul", { class: "rows" }, samples.map((s) => h("li", {}, h("div", { class: "app-row" },
           h("div", { class: "app-main" }, h("strong", {}, s.name), h("p", {}, s.description)),
-          action("安装", () => thenGo(() => installSample(s.id), () => link(s.id)), { "aria-label": `安装${s.name}` }, "正在检查代码、跑例子，要几秒…")))))));
+          action("安装", () => thenGo(() => installSample(s.id), () => link(s.id)), { "aria-label": `安装${s.name}` }, "正在检查代码、跑例子，要几秒…")))))), file);
   }
   const row = (a) => h("div", { class: "app-row" },
     h("div", { class: "app-main" },
       h("a", { class: "app-name", href: link(a.app) }, named(a.name, a.app)),
       a.description && h("p", {}, u(a.description)),
       h("p", { class: "meta" }, status(appStatus[a.status]), when(a),
+        a.from_file && tag(["从应用文件装的", "plain"]),
         a.failures > 0 && h("span", { class: "error-text" }, `连续失败 ${a.failures} 次`))),
     a.next_step
       ? h("a", { class: "button primary", href: link(a.app) },
@@ -88,7 +92,7 @@ const views = new Map();
 const results = new Map();
 /** 看的时候版本、设置或权限变了，没有启用：重画后说明原因 */
 const outdated = new Map();
-const forget = (app) => [plans, views, results, outdated].forEach((m) => m.delete(app));
+export const forget = (app) => [plans, views, results, outdated].forEach((m) => m.delete(app));
 
 export async function one(root, { id }) {
   let seen;
@@ -108,7 +112,9 @@ export async function one(root, { id }) {
     const info = await find();
     if (turn.late()) return;
     if (!info) return gone();
-    const data = info.active && await run("app_data", { app: id });
+    const data = await run("app_data", { app: id });
+    info.saved = data.items > 0;
+    info.arrival = () => arrival(info, data);
     const review = await run("permissions", { app: id });
     // 正等用户同意时不换掉他在看的；变了，同意时会说
     const now = JSON.stringify([info, data, info.pending ? null : review]);
@@ -150,7 +156,8 @@ export async function one(root, { id }) {
       versionList(info, versions, redraw),
       info.pending && h("p", {}, "看不懂代码？", h("a", { href: explain(id) }, "让模型用大白话解释它")),
       source(info),
-      data && leaving(info, data, () => forget(id), redraw));
+      // 没有启用成，但数据已经放回了：也要看得到、清得掉
+      (info.active || info.saved && data.exported_at == null) && leaving(info, data, () => forget(id), redraw));
     if (lost) toast("应用换了版本，没有保存的设置没有留下");
   }
   await draw(true);
@@ -337,10 +344,11 @@ function pending(info, names, now, body, broken, redraw) {
     const seen = { app: info.app, version: info.pending.version };
     const yes = await confirm({
       title: "放弃待启用的版本？",
-      body: h("p", {}, info.active
+      body: [h("p", {}, info.active
         ? "正在用的版本不受影响。放弃的版本仍留在版本列表里。"
-        : "它从没启用过，放弃就是卸载：代码、设置和只针对它的规则都会删掉，不能恢复；正在改它的许愿也会取消。",
+        : `它从没启用过，放弃就是卸载：代码、设置${info.saved ? "、它的数据" : ""}和只针对它的规则都会删掉，不能恢复；正在改它的许愿也会取消。`,
         info.active && document.querySelector("section.settings form[data-changed]") && "改了还没保存的设置也不会留下。"),
+        !info.active && info.saved && h("p", {}, IN_RECORDS)],
       ok: "放弃", danger: !info.active,
     });
     if (!yes) return;
@@ -356,6 +364,7 @@ function pending(info, names, now, body, broken, redraw) {
     order.length > 1 && h("ol", { class: "stepper" }, order.map((s, i) => h("li", {
       class: i < done ? "done" : i === done ? "now" : undefined, "aria-current": i === done ? "step" : undefined,
     }, names[s]))),
+    info.arrival(),
     body,
     h("p", { class: "discard" }, !broken && ["不是你想要的？", h("a", { href: `#/wish?app=${encodeURIComponent(info.app)}` }, "让模型接着改"), "，或 "],
       action("放弃这个版本", discard, { class: "link" })));

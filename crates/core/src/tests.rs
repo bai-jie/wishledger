@@ -27,6 +27,8 @@ use crate::{
     timeline::{EntryKind, Flag, OperationStatus, RunDetail},
 };
 
+/// 导出应用、装应用文件，看和删它保存的数据。
+mod app_file;
 /// 记录发给模型的内容、内容保留多久、删除内容。
 mod contents;
 /// 删除内容之后，哪里都找不到原文。
@@ -1492,6 +1494,14 @@ fn crash_child() {
             digest: c.digest,
             contents: true,
         });
+    } else if point == "put_back" {
+        s.execute(Command::Preview { app: app.clone() }).unwrap();
+        let sql = "SELECT id FROM plans WHERE status = 'ready'";
+        let plan = (s.core().store)
+            .tx(|tx| tx.query_row(sql, [], |r| r.get(0)))
+            .unwrap();
+        *s.core().fault.lock().unwrap() = Some("put_back");
+        let _ = s.execute(Command::ConfirmPlan { plan });
     } else if let Some(point) = ["enabling", "enabled"].into_iter().find(|x| *x == point) {
         let c = Command::Permissions {
             app: app.clone(),

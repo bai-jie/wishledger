@@ -8,9 +8,10 @@ use serde_json::{Value, json};
 
 use super::{BuiltinActor, Cx, Reconciled, brief};
 use crate::{
+    bounds::check_value,
     capability::{
-        StateGetArgs, StateGetReply, StateItem, StateListArgs, StateListReply, StateSetArgs, parse,
-        to_value,
+        StateGetArgs, StateGetReply, StateItem, StateListArgs, StateListReply, StateSetArgs,
+        check_request, parse, to_value,
     },
     types::{ErrorCode, Preview, RequestError, RequestResult},
     uninstall::is_cleared,
@@ -214,6 +215,26 @@ fn full() -> RequestError {
     RequestError::new(ErrorCode::LimitExceeded, "应用保存的数据超过 20 MB")
 }
 
+/// 应用文件里的数据和应用自己存的一样要合格。
+pub(crate) fn check_data(data: &BTreeMap<String, Value>) -> Result<(), String> {
+    let mut all = 0;
+    for (key, value) in data {
+        let wrong = |m: String| format!("数据 {}：{m}", brief(&json!(key)));
+        if value.is_null() {
+            return Err(wrong("没有值".into()));
+        }
+        check_value(value).map_err(wrong)?;
+        check_request("state.set", &json!({"key": key, "value": value}))
+            .and_then(|()| check_size(value))
+            .map_err(|e| wrong(e.message))?;
+        all += size(key, value);
+    }
+    match all > MAX_APP {
+        true => Err(full().message),
+        false => Ok(()),
+    }
+}
+
 /// 只有当前值等于 `old` 时才改成 `new`。
 fn swap(cx: &Cx, d: &SetData) -> RequestResult<()> {
     if read(cx, &d.app, &d.key)? != d.old {
@@ -248,8 +269,8 @@ fn swap(cx: &Cx, d: &SetData) -> RequestResult<()> {
                 return Ok(true);
             }
             tx.execute(
-                "INSERT OR REPLACE INTO app_data(app, key, value) VALUES(?1, ?2, ?3)",
-                params![d.app, d.key, text],
+                "INSERT OR REPLACE INTO app_data(app, key, value, time) VALUES(?1, ?2, ?3, ?4)",
+                params![d.app, d.key, text, cx.core.now()],
             )?;
             Ok(false)
         })
