@@ -138,7 +138,6 @@ async function show(focus = true) {
     // 先放的那一份可能已经滚过
     await put(!focus ? undefined : go.nodes ? window.scrollY : go.y ?? 0, up(), root);
     if (current !== here) return;
-    here.placed?.();
     here.done = true;
   } catch (e) {
     if (current !== here) return;

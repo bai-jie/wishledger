@@ -908,9 +908,21 @@ async function offline() {
   await go("#/approvals/99999");
   await see("你要看的那个请求已经答复过");
   const [left] = JSON.parse(await cli("--json", "approvals")).data;
-  await go(`#/approvals/${left.id}`);
-  await until("移到那张卡片", () => page.evaluate(() => document.activeElement.matches(".card")));
-  assert.ok(await page.$eval(".approve", (e) => e.disabled), "移过去时也不能马上点");
+  await page.evaluate((h) => { location.hash = h; }, `#/approvals/${left.id}`);
+  // 换页动画还在放、刚放完时都锁着：在页面里一直看，分两步查会晚
+  const locked = await page.evaluate(async () => {
+    let seen;
+    for (let i = 0; i < 1000; i++) {
+      const b = document.querySelector(".card .approve");
+      if (document.documentElement.dataset.go) seen = undefined;
+      else if (b) seen ??= performance.now();
+      if (b && !b.disabled) return seen === undefined ? -1 : performance.now() - seen;
+      await new Promise((ok) => setTimeout(ok, 10));
+    }
+    return null;
+  });
+  assert.ok(locked > 800, `看得见以后锁了 ${locked} 毫秒`);
+  assert.ok(await page.evaluate(() => document.activeElement.matches(".card")), "移到那张卡片");
   await unseen("你要看的那个请求");
   // 从通知点开得很快，页面手里的列表还是旧的：先问一次；真的晚到了，来了再移过去
   await page.evaluate((id) => {

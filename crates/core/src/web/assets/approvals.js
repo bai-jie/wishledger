@@ -8,12 +8,26 @@
 
 import { run, status } from "/api.js";
 import { button, clipped, empty, exact, exactLines, field, fill, h, inlineOrBlock, list, message, named, turns, u, verbatim, withSpaces } from "/dom.js";
+import { rested } from "/effects.js";
 import { tile } from "/icons.js";
 import { contract } from "/permissions.js";
 import { argument, asked, basis, called, capabilities, mistakable, tag, time, want } from "/words.js";
 
 /** 要用户同意的按钮，出现后多久才点得了。 */
-export const ARM_MS = 1000;
+const ARM_MS = 1000;
+/** 过 `ARM_MS` 后调用 `f`；换页动画放完才算看得见，从那时数起。返回取消的函数。 */
+export function afterSeen(f) {
+  let timer;
+  const wait = (ms) => {
+    timer = setTimeout(() => {
+      const more = ARM_MS - rested();
+      if (more > 0) wait(more);
+      else f();
+    }, ms);
+  };
+  wait(ARM_MS);
+  return () => clearTimeout(timer);
+}
 
 /** `id`：系统通知点开的那一个，直接移到它那里。 */
 export async function show(root, { id, shared }) {
@@ -38,18 +52,18 @@ export async function show(root, { id, shared }) {
   let lost = id !== undefined && !found();
   const warning = h("div", { role: "status" },
     lost && h("p", { class: "warning" }, "你要看的那个请求已经答复过、过期或作废了。"));
-  let armed;
+  let disarm = () => {};
   let online = shared.online;
 
   /** 先锁住所有按钮，过一会儿再放开。 */
   function rearm() {
-    clearTimeout(armed);
+    disarm();
     const all = [...cards.values(), ...lateCards.values()];
     for (const c of all) c.lock(true);
-    armed = setTimeout(() => {
+    disarm = afterSeen(() => {
       if (document.hidden || !shared.online) return;
       for (const c of all) c.lock(false);
-    }, ARM_MS);
+    });
   }
 
   async function changed() {
@@ -122,11 +136,9 @@ export async function show(root, { id, shared }) {
     title: "待批准",
     changed,
     focus,
-    // 换页动画放完才算看得见，从这时起重新数
-    placed: rearm,
     stop: () => {
       clearInterval(clock);
-      clearTimeout(armed);
+      disarm();
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("focus", visible);
     },
