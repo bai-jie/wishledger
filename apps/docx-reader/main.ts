@@ -595,6 +595,7 @@ interface Level {
   restart?: number;
   tight: boolean;
   style?: string;
+  font?: string;
 }
 
 interface Style {
@@ -615,6 +616,7 @@ function readLevel(x: Xml): Level {
     else if (name === "lvlRestart") level.restart = parseInt(value, 10) || 0;
     else if (name === "suff") level.tight = value === "nothing";
     else if (name === "pStyle") level.style = value;
+    else if (name === "rPr") x.children((n) => n === "rFonts" && (level.font = x.attribute("ascii") ?? x.attribute("hAnsi")));
     // 新的格式写在 Choice 里，旧软件能懂的写在 Fallback 里
     else if (name === "AlternateContent") x.children((n) => n === "Fallback" && x.children(one));
   };
@@ -676,6 +678,8 @@ class Numbering {
     if (!own) return "";
     const counts = this.counts.get(key) ?? [];
     this.counts.set(key, counts);
+    // 跳过的上层也算数过一个：第二章下面直接写 2.1.1，再往后是 2.2
+    for (let i = 0; i < at; i++) counts[i] ??= list.starts.get(i) ?? level(i)?.start ?? 1;
     const once = `${id}:${at}`;
     const restart = list.starts.get(at);
     if (restart !== undefined && !this.started.has(once)) counts[at] = restart;
@@ -685,11 +689,18 @@ class Numbering {
     for (let i = at + 1; i < 9; i++) {
       if (at < (level(i)?.restart ?? i)) delete counts[i];
     }
-    if (own.format === "bullet") return "  ".repeat(at) + "• ";
+    if (own.format === "bullet") {
+      // 有的软件用空白的圆点接着写上一项
+      const mark = own.text.replace(/[\s\uf020]+/g, "");
+      if (mark === "") return own.text === "" ? "" : "  ".repeat(at + 1);
+      const code = mark.charCodeAt(0).toString(16).toUpperCase().replace(/^F0/, "");
+      const box = "☐☑☒✓✔✗✘".includes(mark) ? mark : BOXES[own.font ?? ""]?.[code];
+      return `${"  ".repeat(at)}${box ?? "•"} `;
+    }
     const text = own.text.replace(/%([1-9])/g, (_, d: string) => {
       const i = +d - 1;
       const l = level(i);
-      return l ? counted(counts[i] ?? l.start, own.legal && l.format !== "none" ? "decimal" : l.format) : "";
+      return l ? counted(counts[i], own.legal && l.format !== "none" ? "decimal" : l.format) : "";
     });
     return text === "" || own.tight ? text : `${text} `;
   }
@@ -755,7 +766,7 @@ const BOXES: Record<string, Record<string, string>> = {
 /** 没读出来的东西：一种一句，`#` 换成个数 */
 type Missing =
   | "# 张图片" | "# 个图表" | "# 个 SmartArt 图形" | "# 个嵌入的文件" | "# 处插入的其他文档" | "# 条批注" | "# 处修订里删掉的文字"
-  | "# 处隐藏的文字" | "# 个认不出的符号" | "# 处公式只读出了字符，没有上下标等结构" | "# 处域没有写完，后面的文字可能没读出";
+  | "# 处隐藏的文字" | "# 个认不出的符号" | "# 个表单控件（勾选框等）" | "# 处公式写成了一行，复杂的可能不准" | "# 处域没有写完，后面的文字可能没读出";
 
 /** 一段正在读的内容：正文、一个单元格、一个文本框、一条脚注…… */
 interface Story {
@@ -873,10 +884,56 @@ class Reader {
   }
 
   private formula(x: Xml): void {
-    this.miss("# 处公式只读出了字符，没有上下标等结构");
-    const depth = x.depth;
-    while (x.depth >= depth) {
-      if (x.next() === "open" && x.name === "t") this.add(x.text());
+    const text = this.math(x);
+    if (text === "") return;
+    this.miss("# 处公式写成了一行，复杂的可能不准");
+    this.add(text);
+  }
+
+  /** 公式里的一块写成一行，如 (a+b)/2、x^2、√(b+1) */
+  private math(x: Xml): string {
+    const what = x.name;
+    /** 每一部分写成什么；e 可以有几个 */
+    const parts: Record<string, string> = {};
+    const several: string[] = [];
+    const chars: Record<string, string | undefined> = {};
+    let all = "";
+    x.children((name) => {
+      if (name === "del" || name === "moveFrom") {
+        if (name === "del") this.deleted(x);
+      } else if (name === "t") {
+        all += x.text();
+      } else if (name.endsWith("Pr")) {
+        x.children((n) => (chars[n] = x.attribute("val") ?? ""));
+      } else {
+        const s = this.math(x);
+        parts[name] = s;
+        if (name === "e" || name === "mr") several.push(s);
+        all += s;
+      }
+    });
+    const one = (name: string) => {
+      const s = parts[name] ?? "";
+      return /^(\p{L}*|[\d.]+)$/u.test(s) ? s : `(${s})`;
+    };
+    const low = parts.sub ? `_${one("sub")}` : "";
+    const high = parts.sup ? `^${one("sup")}` : "";
+    switch (what) {
+      case "f": return chars.type === "noBar" ? `(${parts.num ?? ""}; ${parts.den ?? ""})` : `${one("num")}/${one("den")}`;
+      case "sSup":
+      case "sSub":
+      case "sSubSup": return one("e") + low + high;
+      case "sPre": return low + high + one("e");
+      case "rad": return `√${parts.deg ? `[${parts.deg}]` : ""}${one("e")}`;
+      case "nary": return `${chars.chr ?? "∫"}${low}${high} ${parts.e ?? ""}`;
+      case "limLow": return `${one("e")}_${one("lim")}`;
+      case "limUpp": return `${one("e")}^${one("lim")}`;
+      case "func": return `${parts.fName ?? ""} ${one("e")}`;
+      case "d": return (chars.begChr ?? "(") + several.join(chars.sepChr ?? "|") + (chars.endChr ?? ")");
+      case "mr": return several.join(", ");
+      case "m": return `[${several.join("; ")}]`;
+      case "eqArr": return several.join("; ");
+      default: return all;
     }
   }
 
@@ -934,7 +991,12 @@ class Reader {
       case "drawing":
       case "pict": return x.children((n) => this.shape(x, n));
       // 里面的图片只是嵌入的文件的样子
-      case "object": return this.miss("# 个嵌入的文件");
+      case "object": {
+        let control = false;
+        const depth = x.depth;
+        while (x.depth >= depth) control = (x.next() === "open" && x.name === "control") || control;
+        return this.miss(control ? "# 个表单控件（勾选框等）" : "# 个嵌入的文件");
+      }
     }
   }
 
@@ -978,6 +1040,7 @@ class Reader {
       case "imagedata": return this.miss("# 张图片");
       case "chart": return this.miss("# 个图表");
       case "relIds": return this.miss("# 个 SmartArt 图形");
+      case "control": return this.miss("# 个表单控件（勾选框等）");
       // 艺术字和水印
       case "textpath": {
         const text = x.attribute("string");
@@ -1122,7 +1185,7 @@ function readDocument(base64: string): Reply {
       n.next();
       n.children((name) => {
         const at = name === kind ? wanted.indexOf(n.attribute("id") ?? "") : -1;
-        if (at >= 0) found[at] = `[${mark}${at + 1}] ${reader.part(n)}`;
+        if (at >= 0) found[at] = `[${mark}${at + 1}] ${reader.part(n).trimStart()}`;
       });
     }
     notes.push(...found.filter((s) => s !== undefined));

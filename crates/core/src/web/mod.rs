@@ -34,7 +34,7 @@ use crate::{
     app_file,
     capability::CAPABILITIES,
     command::{Command, CommandError, CommandErrorCode, CommandResult, Response},
-    contract_file::ContractFile,
+    contract_file::Catalog,
     llm::{LlmConfig, LlmUse},
     manifest::Package,
     system::System,
@@ -176,12 +176,11 @@ static CHARACTERS: LazyLock<String> = LazyLock::new(|| {
 
 fn samples() -> Vec<Package> {
     macro_rules! sample {
-        ($name:literal $(, $contract:literal)?) => {
+        ($name:literal) => {
             (
                 include_str!(concat!("../../../../apps/", $name, "/manifest.json")),
                 include_str!(concat!("../../../../apps/", $name, "/main.ts")),
                 include_str!(concat!("../../../../apps/", $name, "/examples.json")),
-                [$(include_str!(concat!("../../../../apps/", $name, "/contracts/", $contract, ".json")))?].as_slice(),
             )
         };
     }
@@ -191,23 +190,22 @@ fn samples() -> Vec<Package> {
         sample!("page-digest"),
         sample!("expense"),
         sample!("todo"),
-        sample!("docx-reader", "docx.text@1"),
-        sample!("xlsx-reader", "xlsx.cells@1"),
+        sample!("docx-reader"),
+        sample!("xlsx-reader"),
         sample!("quick-notes"),
         sample!("notes-digest"),
+        sample!("word-digest"),
     ]
     .into_iter()
-    .filter_map(|(manifest, source, examples, contracts)| {
-        let contracts = contracts
-            .iter()
-            .map(|c| serde_json::from_str::<ContractFile>(c).ok());
-        let contracts = contracts.map(|c| c.map(|c| (c.id.clone(), c)));
-        Some(Package {
+    .filter_map(|(manifest, source, examples)| {
+        let mut p = Package {
             manifest: serde_json::from_str(manifest).ok()?,
             sources: [("main".to_string(), source.to_string())].into(),
             examples: serde_json::from_str(examples).ok()?,
-            contracts: contracts.collect::<Option<_>>()?,
-        })
+            contracts: Default::default(),
+        };
+        p.fill(Catalog::bundled());
+        Some(p)
     })
     .collect()
 }

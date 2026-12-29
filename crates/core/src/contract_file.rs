@@ -365,7 +365,16 @@ pub struct Listed {
 pub struct Catalog(BTreeMap<String, Arc<Agreed>>);
 
 /// 列表里 `file` 对应的内容。加一份约定：放进 `catalog/contracts/`，在这里和 `list.json` 各加一行。
-const FILES: &[(&str, &str)] = &[];
+const FILES: &[(&str, &str)] = &[
+    (
+        "contracts/docx.text@1.json",
+        include_str!("../catalog/contracts/docx.text@1.json"),
+    ),
+    (
+        "contracts/xlsx.cells@1.json",
+        include_str!("../catalog/contracts/xlsx.cells@1.json"),
+    ),
+];
 
 impl Catalog {
     pub fn new(list: &List, files: &[(&str, &str)]) -> Result<Self, String> {

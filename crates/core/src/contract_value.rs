@@ -1,5 +1,7 @@
 //! 照着约定看一次请求实际交出、拿回的内容：哪些不记账，待批准时怎样给用户看。
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -111,6 +113,9 @@ pub(crate) fn for_ledger(c: &Agreed, reply: bool, v: &Value) -> Value {
     out
 }
 
+/// 应用这次运行里原样读过的文件：校验和 → 实际位置。
+pub(crate) type RawFiles = BTreeMap<String, String>;
+
 /// 待批准的请求这一次实际交出的一项，和约定里的意思。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AskedField {
@@ -156,8 +161,16 @@ impl Shown {
     }
 }
 
+/// 这份二进制内容是什么。只看校验和：不听应用说，它可以把别的文件说成这一个。
+fn what(sum: &str, files: &RawFiles) -> String {
+    match files.get(sum) {
+        Some(path) => format!("和它这次读过的 {path} 一模一样；这里看不了里面的内容"),
+        None => "不是它这次读过的文件，看不出里面是什么".into(),
+    }
+}
+
 /// 找出二进制内容，单独列成一项，原处换成一句话。解开后是文字的换成那段文字，免得把文字藏在里面。
-fn open(schema: &Value, at: &str, v: &mut Value, out: &mut Vec<AskedField>) {
+fn open(schema: &Value, at: &str, v: &mut Value, files: &RawFiles, out: &mut Vec<AskedField>) {
     if let (true, Some(s)) = (is_binary(schema), v.as_str())
         && let Some(raw) = unbase64(s)
     {
@@ -175,12 +188,14 @@ fn open(schema: &Value, at: &str, v: &mut Value, out: &mut Vec<AskedField>) {
                 *v = json!(format!("（解开后是文字，见“{at}”）"));
             }
             Err(_) => {
+                let sum = sha256(&raw);
+                let what = what(&sum, files);
+                *v = json!(format!("（{} 字节的二进制内容，{what}）", raw.len()));
                 f.binary = Some(BinaryContent {
                     bytes: raw.len() as u64,
-                    sha256: sha256(&raw),
-                    what: "不是它这次读过的文件，看不出里面是什么".into(),
+                    sha256: sum,
+                    what,
                 });
-                *v = json!(format!("（{} 字节的二进制内容，见“{at}”）", raw.len()));
             }
         }
         out.push(f);
@@ -193,7 +208,7 @@ fn open(schema: &Value, at: &str, v: &mut Value, out: &mut Vec<AskedField>) {
                     true => k.clone(),
                     false => format!("{at}.{k}"),
                 };
-                open(p, &at, x, out);
+                open(p, &at, x, files, out);
             }
         }
     }
@@ -201,16 +216,16 @@ fn open(schema: &Value, at: &str, v: &mut Value, out: &mut Vec<AskedField>) {
         && let Some(a) = v.as_array_mut()
     {
         for (i, x) in a.iter_mut().enumerate() {
-            open(&schema["items"], &format!("{at}[{}]", i + 1), x, out);
+            open(&schema["items"], &format!("{at}[{}]", i + 1), x, files, out);
         }
     }
 }
 
-/// 逐项列出这一次交出的内容。约定里没有的也列。
-pub(crate) fn shown(c: &Agreed, args: &Value) -> Shown {
+/// 逐项列出这一次交出的内容。约定里没有的也列。`files`：这次运行里原样读过的文件。
+pub(crate) fn shown(c: &Agreed, args: &Value, files: &RawFiles) -> Shown {
     let schema = &c.file.request;
     let (mut args, mut opened) = (args.clone(), vec![]);
-    open(schema, "", &mut args, &mut opened);
+    open(schema, "", &mut args, files, &mut opened);
     let text = |v: &Value| match v {
         Value::String(s) => s.clone(),
         v => v.to_string(),
@@ -333,13 +348,22 @@ mod tests {
         // “你好，这里藏了一段话。”的 base64；4 个字节看不出是什么
         let hidden = "5L2g5aW977yM6L+Z6YeM6JeP5LqG5LiA5q616K+d44CC";
         let args = json!({"file": hidden, "more": [{"data": "/wD+AAAB"}], "x": {"y": 1}});
-        let s = shown(&agreed(false), &args);
+        let files = [(
+            sha256(&[0xff, 0, 0xfe, 0, 0, 1]),
+            "/家/租房.docx".to_string(),
+        )]
+        .into();
+        let s = shown(&agreed(false), &args, &files);
         let names: Vec<_> = s.fields.iter().map(|f| &*f.name).collect();
         assert_eq!(names, ["file", "more", "more[1].data", "x"]);
         assert!(s.fields[0].decoded);
         assert_eq!(s.fields[0].text.as_deref(), Some("你好，这里藏了一段话。"));
         let b = s.fields[2].binary.as_ref().unwrap();
         assert_eq!((b.bytes, s.has_binary()), (6, true));
+        assert!(b.what.contains("/家/租房.docx") && s.args.to_string().contains("租房.docx"));
+        let s2 = shown(&agreed(false), &args, &RawFiles::new());
+        let b = s2.fields[2].binary.as_ref().unwrap();
+        assert_eq!(b.what, "不是它这次读过的文件，看不出里面是什么");
         assert_eq!(
             (s.fields[3].title.as_ref(), s.fields[3].text.as_deref()),
             (None, Some("{\"y\":1}"))

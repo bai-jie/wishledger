@@ -7,7 +7,7 @@
 4. `docs/design.md`：第一版设计草稿（用户尚未逐条确认）
 5. `docs/capabilities.md`：具体的 actor、能力和事件类型
 6. `docs/status.md`：还没实现的部分；`docs/decisions.md`：代用户做的决定
-7. 做能力的约定、按需装的应用、权限开关时：`docs/capability-contracts.md`（第 1～4 步已实现；用户同意先按它试试）
+7. 做能力的约定、按需装的应用、权限开关时：`docs/capability-contracts.md`（第 1～5 步已实现，除了“一起启用”；用户同意先按它试试）
 8. 做 Android 相关的，或写 `cfg(target_os = "linux")` 时：`docs/android.md`（试验结果，还没有 Android 版）
 
 ## 现状（2026-12-27）

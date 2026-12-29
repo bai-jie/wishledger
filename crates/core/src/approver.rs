@@ -17,7 +17,7 @@ use crate::{
     builtin::fs::{chosen_place, moved_to, resolve_scope},
     capability::{self, ScopeKind},
     contract_file::{Agreed, is_versioned},
-    contract_value::{self, Shown},
+    contract_value::{self, RawFiles, Shown},
     failure::ASKER,
     ledger::{DbResult, Store},
     manifest::{
@@ -209,13 +209,16 @@ pub struct DecideRequest {
     /// 约定的全文，用来说明每一项参数
     #[serde(skip)]
     pub agreed: Option<std::sync::Arc<Agreed>>,
+    /// 这次运行里原样读过的文件，用来认出交出的是哪一个
+    #[serde(skip)]
+    pub raw_files: RawFiles,
 }
 
 impl DecideRequest {
     /// 照约定列出交出的内容；内置能力没有。
     pub(crate) fn shown(&self) -> Option<Shown> {
         let c = self.agreed.as_ref()?;
-        Some(contract_value::shown(c, &self.args))
+        Some(contract_value::shown(c, &self.args, &self.raw_files))
     }
 }
 

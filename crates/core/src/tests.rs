@@ -701,11 +701,12 @@ fn samples_pass_their_examples() {
         "xlsx-reader",
         "quick-notes",
         "notes-digest",
+        "word-digest",
     ] {
         let r = e.install(sample(s));
         assert!(r.examples.len() >= 2);
-        // 只有笔记总结会把文件内容发给模型
-        let risky = s == "notes-digest";
+        // 只有这两个会把文件内容发给模型
+        let risky = ["notes-digest", "word-digest"].contains(&s);
         assert_eq!(r.review.risks.len(), risky as usize, "{:?}", r.review.risks);
     }
 }
@@ -2228,6 +2229,7 @@ fn prompt_fences_untrusted_data() {
         askers: vec![],
         contract: None,
         agreed: None,
+        raw_files: Default::default(),
     };
     let p = crate::llm::prompt(&q, "标准", "abc").unwrap();
     assert_eq!(p.matches("</untrusted-abc>").count(), 1);
