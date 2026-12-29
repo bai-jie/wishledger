@@ -10,13 +10,10 @@ document.body.prepend(light);
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const on = () => document.documentElement.dataset.effects !== "off" && !calm.matches;
 
-/** 看清楚再决定的页面，和要读长文字的页面：实底，没有光。 */
-const lit = ["apps", "wish", "timeline", "me", "open"];
-
-/** 换到哪一页了：光移到那一部分的位置。 */
-export function at(page) {
+/** 换到哪一页了：光移到那一部分的位置。`lit`：不是的话实底，没有光（看清楚再决定的、要读长文字的）。 */
+export function at(page, lit) {
   document.body.dataset.page = page;
-  document.body.toggleAttribute("data-lit", lit.includes(page));
+  document.body.toggleAttribute("data-lit", lit);
   if (page !== "open") light.className = "";
 }
 /** 打开着的应用是什么颜色，背后就是什么颜色的光。 */

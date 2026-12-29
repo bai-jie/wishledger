@@ -8,7 +8,8 @@ import * as approvals from "/approvals.js";
 import * as explain from "/explain.js";
 import * as fix from "/fix.js";
 import * as home from "/home.js";
-import { hear, look, watchPinned } from "/look.js";
+import { ask, dressed, enter, hear, look, watch } from "/look.js";
+import * as looks from "/looks.js";
 import * as me from "/me.js";
 import { drawNav as draw } from "/nav.js";
 import * as resources from "/resources.js";
@@ -32,7 +33,7 @@ const pages = [
   ["approvals", "待批准", approvals.show],
   ["rules", "规则", rules.show],
   ["me", "我的", me.show],
-  ["look", "外观", me.appearance],
+  ["look", "外观", looks.show],
   ["help", "帮助", me.help],
   ["resources", "模型", resources.show],
   ["settings", "记录", settings.show],
@@ -85,7 +86,8 @@ async function show(focus = true) {
       return;
     }
     Object.assign(here, page);
-    effects.at(name);
+    enter(name, id);
+    effects.at(name, dressed(name, id));
     drawNav();
     await effects.swap(was, name, id, () => current === here
       && fill(main, inMe.includes(name) && h("div", { class: "up" }, h("a", { class: "back", href: "#/me" }, "我的")), root));
@@ -95,7 +97,8 @@ async function show(focus = true) {
     if (e.code === "logged-out") return loggedOut();
     // 应用不在了：应用页会说明
     if (e.code === "not_found" && ["open", "explain", "data"].includes(name)) return location.replace(`#/app/${encodeURIComponent(id)}`);
-    effects.at(name);
+    enter(name, id);
+    effects.at(name, dressed(name, id));
     fill(main, h("div", { class: "page" }, empty("这一页没有打开",
       h("p", {}, message(e)), button("再试一次", () => show()))));
   } finally {
@@ -118,6 +121,8 @@ function loggedOut() {
   ended = true;
   current.stop?.();
   current = { title: "需要重新打开" };
+  enter("logged-out");
+  effects.at("logged-out", false);
   drawNav();
   nav.hidden = true;
   document.getElementById("offline")?.remove();
@@ -142,10 +147,6 @@ function online(yes) {
   Promise.resolve(current.changed?.(shared)).catch((e) => e.code || console.error(e));
 }
 
-watchPinned(async () => {
-  if (look().pinned.some((id) => !shared.apps.some((a) => a.app === id))) shared.apps = await run("apps").catch(() => shared.apps);
-  drawNav();
-});
 /** 不让 `poll` 等它：重画可能很慢，这期间也要马上看到新的待批准。 */
 async function redraw(page) {
   drawing = page;
@@ -166,12 +167,13 @@ async function redraw(page) {
 async function poll() {
   if (ended) return;
   try {
+    const before = ask();
     const s = await status();
     const news = s.last_record !== shared.last_record || !shared.online;
     const asked = JSON.stringify(s.approvals.map((a) => a.digest));
     const other = asked !== JSON.stringify(shared.approvals.map((a) => a.digest));
     Object.assign(shared, s);
-    hear(s.home);
+    hear(s, before);
     behind ||= news || other;
     online(true);
     if (news || !counted) {
@@ -192,6 +194,15 @@ async function poll() {
   setTimeout(poll, shared.online ? 2000 : 1500);
 }
 
+// 底栏的顺序、固定的应用会跟着外观变
+watch(async () => {
+  looks.bar();
+  if (ended) return;
+  // 别的窗口固定了刚装的
+  if (look().pinned.some((id) => !shared.apps.some((a) => a.app === id))) shared.apps = await run("apps").catch(() => shared.apps);
+  drawNav();
+});
+
 async function start() {
   let ready = false;
   window.addEventListener("hashchange", () => {
@@ -203,7 +214,7 @@ async function start() {
   try {
     await login();
     Object.assign(shared, await status());
-    hear(shared.home);
+    hear(shared);
   } catch (e) {
     if (e.code === "logged-out") return loggedOut();
     online(false);

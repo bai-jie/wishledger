@@ -36,6 +36,7 @@ export function appBar(info, { again, disabled }) {
       }],
       ["它做过什么", "activity", `#/timeline?app=${encodeURIComponent(app)}`],
       ["让模型修改它", "edit", `#/wish?app=${encodeURIComponent(app)}`],
+      ["只调它的样子", "look", at("look/app", app)],
       ["权限和设置", "rules", at("app", app)],
       ["它是怎么做的", "code", at("explain", app)],
       info.enabled && ["停用", "stop", async () => {

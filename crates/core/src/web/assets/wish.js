@@ -4,6 +4,7 @@ import { run } from "/api.js";
 import { action, block, button, confirm, empty, field, fill, h, inlineOrBlock, list as ul, named, refill, thenGo, toast, turns, u } from "/dom.js";
 import { example, explain, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size } from "/contents.js";
+import { carry as restyle } from "/looks.js";
 import { follow, wishNow } from "/progress.js";
 import { busy } from "/effects.js";
 import { samples } from "/samples.js";
@@ -122,6 +123,7 @@ async function start(root, { query, shared }) {
       }, { class: "primary", type: "submit" })),
       h("p", { class: "hint" }, "需求会交给 ", u(notice.to), "，可能产生费用；",
         h("a", { href: "#/resources" }, "换一个"), "。做好后不会自己启用：先给你看权限和计划。"),
+      h("p", { class: "hint" }, "想换的是 wishledger 自己的样子？", button("到“外观”里说", () => restyle(text.value), { class: "link" })),
       h("details", {}, h("summary", {}, "记录"), recordInput(null, notice.records_input,
         "许愿和解释应用时，平时只记大小和模型写的，不记发出去的全文。打开后，在一次许愿的“每次发出去的和模型写的”、一次解释的“发出去的和模型写的”里能看到。"))),
     recent, !query.get("app") && samples(shared.samples, apps, "现成的应用"), !query.get("app") && importing());

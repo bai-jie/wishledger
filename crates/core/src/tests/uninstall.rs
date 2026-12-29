@@ -10,7 +10,6 @@ use crate::{
     approver::ASK_USER,
     contents::{ContentScope, ContentsReport},
     explain::ExplainAsk,
-    home::HomeChange,
     ledger::NewRecord,
     types::ErrorCode,
     uninstall::{AppData, UninstallCheck},
@@ -157,11 +156,8 @@ fn a_new_app_with_the_same_id_starts_from_nothing() {
     e.run(Command::Opened {
         app: "keeper".into(),
     });
-    e.run(Command::SetHome {
-        change: HomeChange {
-            pinned: Some(vec!["keeper".into()]),
-            ..Default::default()
-        },
+    e.run(Command::PinApps {
+        pinned: vec!["keeper".into()],
     });
     rule_for(&e, Some("keeper"));
     rule_for(&e, None);

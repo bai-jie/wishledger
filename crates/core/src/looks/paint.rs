@@ -1,0 +1,397 @@
+//! 由外观里的几种颜色，算出浅色、深色时各处实际用的，保证字看得清。
+//! 前端只把结果填进 CSS 变量，不自己算。
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::{
+    Effects, Look, Mode,
+    color::{BLACK, Color, Lch, WHITE},
+};
+
+/// 文字和底色至少要有的对比度（WCAG AA）。
+pub const ENOUGH: f64 = 4.5;
+
+/// 一种深浅下的颜色。没有的不用改，照 `app.css` 的。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Tones {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ground: Option<Ground>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<Accent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub glow: Vec<Color>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Ground {
+    pub bg: Color,
+    /// 卡片
+    pub surface: Color,
+    /// 凹下去的底，如代码
+    pub sunken: Color,
+    pub line: Color,
+    pub line_strong: Color,
+    /// 正文和次要的字，带一点底色的色调
+    pub ink: Color,
+    pub muted: Color,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Accent {
+    pub accent: Color,
+    /// 主题色上面的字
+    pub ink: Color,
+    /// 选中时的浅底
+    pub soft: Color,
+}
+
+/// 实际用的颜色，和为了看得清调了什么。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Paint {
+    pub light: Tones,
+    pub dark: Tones,
+    /// 调过的，写给用户看
+    pub adjusted: Vec<String>,
+}
+
+/// `app.css` 里这种深浅的颜色，由测试核对。
+struct Base {
+    dark: bool,
+    bg: Color,
+    surface: Color,
+    sunken: Color,
+    /// 直接写在底色上的字，都要看得清
+    inks: [Color; 4],
+    accent: Color,
+    glow: [Color; 3],
+}
+
+const LIGHT: Base = Base {
+    dark: false,
+    bg: Color([0xf5, 0xf6, 0xf7]),
+    surface: WHITE,
+    sunken: Color([0xee, 0xf0, 0xf2]),
+    // ink、muted、bad、warn
+    inks: [
+        Color([0x13, 0x14, 0x16]),
+        Color([0x5f, 0x63, 0x6b]),
+        Color([0xb0, 0x27, 0x1d]),
+        Color([0x7a, 0x51, 0x00]),
+    ],
+    accent: Color([0x0f, 0x6e, 0x53]),
+    glow: [
+        Color([0xa9, 0xe8, 0xd9]),
+        Color([0xbc, 0xcf, 0xff]),
+        Color([0xff, 0xe0, 0xc8]),
+    ],
+};
+const DARK: Base = Base {
+    dark: true,
+    bg: Color([0x0c, 0x0d, 0x0f]),
+    surface: Color([0x17, 0x18, 0x1b]),
+    sunken: Color([0x21, 0x23, 0x27]),
+    inks: [
+        Color([0xf1, 0xf2, 0xf4]),
+        Color([0x9b, 0xa0, 0xa8]),
+        Color([0xff, 0x9c, 0x8d]),
+        Color([0xef, 0xc5, 0x67]),
+    ],
+    accent: Color([0x5f, 0xd0, 0xa5]),
+    glow: [
+        Color([0x0f, 0x4a, 0x3f]),
+        Color([0x1f, 0x31, 0x77]),
+        Color([0x3b, 0x1f, 0x66]),
+    ],
+};
+
+/// 背景光最亮的地方盖在底色上的不透明度，同 `effects.css` 的 `--glow`（有测试）。
+fn lit(effects: Effects) -> f64 {
+    match effects {
+        Effects::Strong => 0.85,
+        Effects::Off | Effects::Soft => 0.5,
+    }
+}
+
+fn readable(on: Color, inks: &[Color]) -> bool {
+    inks.iter().all(|i| i.contrast(on) >= ENOUGH)
+}
+
+/// 差得看得出来才说。
+fn differs(a: Color, b: Color) -> bool {
+    let (a, b) = (a.lch(), b.lch());
+    let (dx, dy) = (
+        a.c * a.h.cos() - b.c * b.h.cos(),
+        a.c * a.h.sin() - b.c * b.h.sin(),
+    );
+    (a.l - b.l).hypot(dx.hypot(dy)) > 0.03
+}
+
+impl Base {
+    /// 用户的底色在这种深浅下变成什么：色调不变，明暗收到这种深浅的范围里。
+    fn ground(&self, wanted: Color) -> Ground {
+        let w = wanted.lch();
+        let at = |l: f64, c: f64| Lch { l, c, h: w.h };
+        // 越往这个方向，字越清楚
+        let lighter = !self.dark;
+        let (l, c) = match self.dark {
+            true => (w.l.clamp(0.08, 0.25), w.c.min(0.05)),
+            false => (w.l.clamp(0.93, 1.0), w.c.min(0.06)),
+        };
+        let ok = |x: Color| readable(x, &self.inks);
+        let sunken = |l: f64| match self.dark {
+            true => l + 0.075,
+            false => l - 0.02,
+        };
+        // 凹下去的底最不清楚，它看得清别的就都看得清
+        let mut l = l;
+        while !ok(at(sunken(l), c).color()) && (0.02..0.99).contains(&l) {
+            l += if lighter { 0.005 } else { -0.005 };
+        }
+        let sunken = at(sunken(l), c).color();
+        let (bg, surface, line, strong) = match self.dark {
+            true => (
+                at(l, c),
+                at(l + 0.04, c),
+                at(l + 0.14, c),
+                at(l + 0.36, c.min(0.03)),
+            ),
+            false => (
+                at(l, c),
+                at((l + 0.02).min(1.0), c * 0.35),
+                at(l - 0.09, c),
+                at(l - 0.33, c.min(0.03)),
+            ),
+        };
+        let ink = |of: Color, c: f64| {
+            let same = of.contrast(sunken).max(ENOUGH);
+            let l = of.lch().l;
+            let tinted = Lch {
+                l,
+                c: w.c.min(c),
+                h: w.h,
+            };
+            tinted.until(self.dark, |x| x.contrast(sunken) >= same)
+        };
+        Ground {
+            ink: ink(self.inks[0], 0.03),
+            muted: ink(self.inks[1], 0.045),
+            bg: bg.color(),
+            surface: surface.color(),
+            sunken,
+            line: line.color(),
+            line_strong: strong.color(),
+        }
+    }
+
+    fn accent(&self, wanted: Color, ground: Option<&Ground>) -> Accent {
+        let w = wanted.lch();
+        let soft = Lch {
+            l: if self.dark { 0.32 } else { 0.94 },
+            c: w.c.min(if self.dark { 0.06 } else { 0.035 }),
+            h: w.h,
+        }
+        .color();
+        let on = match ground {
+            Some(g) => [g.bg, g.surface, g.sunken, soft],
+            None => [self.bg, self.surface, self.sunken, soft],
+        };
+        // 深色时从反过来的明暗找起：深的变浅的，黑的变白的
+        let from = Lch {
+            l: if self.dark { w.l.max(1.0 - w.l) } else { w.l },
+            ..w
+        };
+        let accent = from.until(self.dark, |c| on.iter().all(|b| b.contrast(c) >= ENOUGH));
+        // 白和近黑总有一个够清楚
+        let ink = [WHITE, Color([0x10, 0x14, 0x12]), BLACK]
+            .into_iter()
+            .find(|i| i.contrast(accent) >= ENOUGH)
+            .unwrap_or(WHITE);
+        Accent { accent, ink, soft }
+    }
+
+    /// 直接写在底色上的字。
+    fn inks(&self, ground: Option<&Ground>, accent: Option<&Accent>) -> [Color; 5] {
+        let [ink, muted, bad, warn] = self.inks;
+        let (ink, muted) = ground.map_or((ink, muted), |g| (g.ink, g.muted));
+        [
+            ink,
+            muted,
+            bad,
+            warn,
+            accent.map_or(self.accent, |a| a.accent),
+        ]
+    }
+
+    fn tones(&self, look: &Look) -> Tones {
+        let ground = look.background.map(|c| self.ground(c));
+        let on = ground.as_ref();
+        let accent = look.accent.map(|c| self.accent(c, on));
+        let inks = self.inks(on, accent.as_ref());
+        let bg = on.map_or(self.bg, |g| g.bg);
+        // 默认的光配换过的颜色，也要核对
+        let glow: &[Color] = match &look.glow {
+            Some(g) => g,
+            None if ground.is_some() || accent.is_some() || look.effects == Effects::Strong => {
+                &self.glow
+            }
+            None => &[],
+        };
+        let at = lit(look.effects);
+        let glow = glow
+            .iter()
+            .map(|c| (c.lch()).until(!self.dark, |c| readable(bg.under(c, at), &inks)));
+        Tones {
+            glow: glow.collect(),
+            accent,
+            ground,
+        }
+    }
+}
+
+/// 用户填的颜色在看得到的深浅里都用不了，才说调成了什么：
+/// 跟随系统时只填了一种，另一种本来就要换算。
+fn adjusted(look: &Look, light: &Tones, dark: &Tones) -> Vec<String> {
+    let shown: Vec<_> = [("浅色", light, Mode::Light), ("深色", dark, Mode::Dark)]
+        .into_iter()
+        .filter(|x| look.mode == Mode::System || look.mode == x.2)
+        .collect();
+    let mut out = vec![];
+    let mut say = |what: &str, wanted: Color, why: &str, used: &dyn Fn(&Tones) -> Option<Color>| {
+        let used: Vec<_> = (shown.iter())
+            .filter_map(|(mode, t, _)| Some((mode, used(t)?)))
+            .collect();
+        if used.iter().all(|(_, c)| differs(wanted, *c)) {
+            let used: Vec<_> = (used.iter())
+                .map(|(mode, c)| format!("{mode}时用 {c}"))
+                .collect();
+            out.push(format!("{what} {wanted} {why}，{}", used.join("，")));
+        }
+    };
+    if let Some(c) = look.background {
+        say("底色", c, "上面的字会看不清", &|t| {
+            t.ground.as_ref().map(|g| g.bg)
+        });
+    }
+    if let Some(c) = look.accent {
+        say("主题色", c, "在底色上看不清", &|t| {
+            t.accent.as_ref().map(|a| a.accent)
+        });
+    }
+    for (i, c) in look.glow.iter().flatten().enumerate() {
+        say("背景光", *c, "会让字看不清", &|t| {
+            t.glow.get(i).copied()
+        });
+    }
+    out
+}
+
+pub fn paint(look: &Look) -> Paint {
+    let (light, dark) = (LIGHT.tones(look), DARK.tones(look));
+    Paint {
+        adjusted: adjusted(look, &light, &dark),
+        light,
+        dark,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 不管填什么颜色，字都看得清。
+    #[test]
+    fn everything_stays_readable() {
+        let steps: Vec<u8> = (0..=255).step_by(51).collect();
+        let mut all = vec![];
+        for r in &steps {
+            for g in &steps {
+                for b in &steps {
+                    all.push(Color([*r, *g, *b]));
+                }
+            }
+        }
+        for (i, c) in all.iter().enumerate() {
+            let other = all[(i * 37 + 11) % all.len()];
+            let look = Look {
+                accent: Some(*c),
+                background: Some(other),
+                glow: Some(vec![*c, other]),
+                effects: Effects::ALL[i % 3],
+                ..Look::default()
+            };
+            let p = paint(&look);
+            for (base, t) in [(LIGHT, &p.light), (DARK, &p.dark)] {
+                let (g, a) = (t.ground.as_ref().unwrap(), t.accent.as_ref().unwrap());
+                let inks = base.inks(Some(g), Some(a));
+                for on in [g.bg, g.surface, g.sunken] {
+                    assert!(readable(on, &inks), "{look:?} {on} {t:?}");
+                }
+                assert!(a.soft.contrast(a.accent) >= ENOUGH, "{t:?}");
+                assert!(readable(a.soft, &inks[..2]), "{t:?}");
+                assert!(a.ink.contrast(a.accent) >= ENOUGH, "{t:?}");
+                for light in &t.glow {
+                    let on = g.bg.under(*light, lit(look.effects));
+                    assert!(readable(on, &inks), "{look:?} {t:?}");
+                }
+                assert_eq!(g.bg.lch().l < 0.5, base.dark, "{t:?}");
+            }
+        }
+    }
+
+    /// 默认的颜色抄自 `app.css`，它们自己也要看得清。
+    #[test]
+    fn defaults_are_those_in_the_css() {
+        let css = include_str!("../web/assets/app.css");
+        let of = |name: &str| -> [Color; 2] {
+            let start = format!("--{name}: light-dark(");
+            let at = css.find(&start).unwrap_or_else(|| panic!("没有 {start}")) + start.len();
+            let (pair, _) = css[at..].split_once(')').unwrap();
+            let (a, b) = pair.split_once(", ").unwrap();
+            [a, b].map(|c| Color::try_from(c.to_string()).unwrap())
+        };
+        for (i, base) in [LIGHT, DARK].into_iter().enumerate() {
+            assert_eq!(of("bg")[i], base.bg);
+            assert_eq!(of("surface")[i], base.surface);
+            assert_eq!(of("sunken")[i], base.sunken);
+            assert_eq!(of("accent")[i], base.accent);
+            let inks = ["ink", "muted", "bad", "warn"].map(|n| of(n)[i]);
+            assert_eq!(inks, base.inks);
+            let glow = ["glow-1", "glow-2", "glow-3"].map(|n| of(n)[i]);
+            assert_eq!(glow, base.glow);
+            for c in base.glow {
+                let on = base.bg.under(c, lit(Effects::Soft));
+                assert!(readable(on, &base.inks(None, None)), "{c}");
+            }
+        }
+        let css = include_str!("../web/assets/effects.css");
+        for line in [
+            ":root { --glow: .5; }",
+            ":root[data-effects=\"strong\"] { --glow: .85; }",
+        ] {
+            assert!(css.contains(line), "和 lit 不同：{line}");
+        }
+    }
+
+    #[test]
+    fn says_what_it_changed() {
+        let color = |s: &str| Color::try_from(s.to_string()).unwrap();
+        let mut look = Look {
+            mode: Mode::Light,
+            accent: Some(color("#1d5c4a")),
+            background: Some(color("#fbf4ec")),
+            ..Look::default()
+        };
+        let p = paint(&look);
+        assert_eq!(p.adjusted, [""; 0], "本来就看得清的不动");
+        assert_eq!(p.light.accent.unwrap().accent, color("#1d5c4a"));
+        look.accent = Some(color("#ffee00"));
+        let p = paint(&look);
+        assert!(p.adjusted[0].starts_with("主题色 #ffee00 在底色上看不清，浅色时用 #"));
+        // 深色时本来就看得清
+        look.mode = Mode::Dark;
+        look.background = None;
+        assert_eq!(paint(&look).adjusted, [""; 0]);
+        assert_eq!(paint(&Look::default()), Paint::default());
+    }
+}

@@ -613,6 +613,9 @@ async function flow() {
 
   await fixing();
 
+  step("换外观：预览、试用、保留、换回去、恢复默认");
+  await looks();
+
   step("权限：收紧一条，看约定，再放回");
   await go("#/app/tidy-downloads");
   const moving = 'select[name="fs.move:@folder"]';
@@ -906,29 +909,31 @@ async function homePage() {
   await until("移到前面", () => page.$eval("#nav .nav-pinned ul", (e) => e.innerText.trim().split(/\s+/).join() === "待办,记账"));
   await click("整理好了");
   await until("按新的顺序", async () => (await cards()).slice(0, 2).join() === "待办,记账");
-  await tap("button[aria-label=换成图标]");
+  // 外观换上、保留以后重新打开还在
+  const pick = async (name, value) => {
+    await go("#/look");
+    await tap(`label:has(> input[name=look-${name}][value=${value}])`);
+    await click("用这个", "#look-bar");
+    await click("保留", "#look-bar");
+    await until("保留了", async () => !(await page.$("#look-bar")));
+  };
+  const chosen = () => page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.effects].join());
+  await pick("layout", "icons");
+  await go("#/apps");
   await page.waitForSelector(".app-icons a[data-app=todo]");
   await shot("首页-图标", { only: ["", "-手机"] });
-  await tap("button[aria-label=换成卡片和列表]");
-  await page.waitForSelector(".app-card");
-
-  // 外观马上生效，重新打开还在
-  await go("#/look");
-  const chosen = () => page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.effects].join());
-  await tap("input[name=theme][value=dark]");
-  await until("深色", async () => (await chosen()) === "dark,light");
-  await tap("input[name=effects][value=off]");
-  await until("没有特效", async () => (await chosen()) === "dark,off");
+  await pick("layout", "cards");
+  await pick("mode", "dark");
+  await pick("effects", "off");
   await page.reload();
   await until("还是选的", async () => (await chosen()) === "dark,off");
   await go("#/me");
   await see("待批准");
   await shot("我的", { only: ["", "-手机"] });
-  await go("#/look");
-  await tap("input[name=theme][value=system]");
-  await until("改回来", async () => (await chosen()) === "system,off");
-  await tap("input[name=effects][value=light]");
-  await until("改回来", async () => (await chosen()) === "system,light");
+  await cli("look", "reset");
+  await until("改回来", async () => (await chosen()) === "system,soft");
+  await go("#/apps");
+  await page.waitForSelector(".app-card");
 }
 
 /** 应用界面里会运行应用的部件；分页、展开、弹出只在网页里变，什么时候都能点 */
@@ -2177,6 +2182,109 @@ async function changedWhileReading() {
   for (const e of errors.splice(before)) assert.match(e, /Failed to load resource|界面出错|JSHandle@error|控制台：Error$/);
   await cli("models", "remove", config);
   await cli("models", "remove-service", service);
+}
+
+/** 换外观。许愿用的是假的外部命令；做完时是默认的外观。 */
+async function looks() {
+  const core = async () => JSON.parse(await cli("--json", "look")).data;
+  /** 页面上现在套着的。 */
+  const shown = () => page.evaluate(() => {
+    const [root, body] = [document.documentElement, document.body];
+    return { mode: root.dataset.theme, font: root.style.getPropertyValue("--font"), radius: body.style.getPropertyValue("--radius") };
+  });
+  const like = (what, want) => until(what, async () => {
+    const s = await shown();
+    return Object.entries(want).every(([k, v]) => s[k] === v);
+  });
+  const bar = (t) => until(`下面那条写着“${t}”`, () => page.$eval("#look-bar", (e, t) => e.innerText.includes(t), t).catch(() => false));
+  const noBar = () => until("下面那条没了", async () => !(await page.$("#look-bar")));
+  const usual = { mode: "system", font: "0.9375rem", radius: "20px" };
+  const mono = { mode: "system", radius: "4px" };
+
+  // 只是预览：换页还在，批准页不套用，核心里没有变
+  await go("#/look");
+  await like("默认的", usual);
+  await click("黑白", ".look-presets", false);
+  await bar("正在预览");
+  await like("预览黑白的", mono);
+  await shot("外观-预览");
+  await go("#/apps");
+  await like("首页也是", mono);
+  await go("#/approvals");
+  await like("批准页不套用", { radius: "" });
+  await bar("正在预览");
+  assert.ok((await core()).is_default);
+  await go("#/look");
+  await click("不看了", "#look-bar");
+  await noBar();
+  await like("回到默认的", usual);
+
+  // 换上，保留
+  await click("黑白", ".look-presets", false);
+  await click("用这个", "#look-bar");
+  await bar("换上了，看得清吗？");
+  assert.ok((await core()).now.trying);
+  await shot("外观-试用", { only: ["", "-手机"] });
+  await click("保留", "#look-bar");
+  await noBar();
+  let info = await core();
+  assert.ok(!info.now.trying && !info.is_default && info.saved[0].current);
+  await page.reload();
+  await page.waitForSelector("#nav a");
+  await like("刷新后还是黑白的", mono);
+
+  // 许愿：在现在的上面改；不合格的不采用，模型的话只当文字
+  await type("textarea[name=look-wish]", "字大一点，<b>换成楷体</b>");
+  await click("试试看");
+  await see("字大了<b>两号</b>");
+  await see("换不了<i>字体</i>");
+  await see("有 2 项没有采用");
+  await see("字大一点，<b>换成楷体</b>");
+  await like("字大了，别的不变", { ...mono, font: "1.1875rem" });
+  await shot("外观-许愿");
+  await click("用这个", "#look-bar");
+  await bar("换上了，看得清吗？");
+  await click("换回去", "#look-bar");
+  await noBar();
+  await like("换回黑白的", { ...mono, font: "0.9375rem" });
+
+  // 在别处换的，开着的页面也跟着变；没点保留就自动换回去
+  await cli("look", "use", "霓虹");
+  await like("霓虹", { mode: "dark" });
+  await bar("换上了，看得清吗？");
+  if (FAST) await cli("look", "back");
+  else await until("到时自动换回去", () => page.$eval("#notice", (e) => e.innerText.includes("已经换回去了")), 75000);
+  await noBar();
+  await like("还是黑白的", mono);
+  assert.ok((await core()).saved.some((s) => s.current));
+
+  // 救急的一页不套用外观
+  await cli("look", "use", "霓虹");
+  await cli("look", "keep");
+  await like("霓虹", { mode: "dark" });
+  await go("#/look/default");
+  await like("不套用", { mode: "system", radius: "" });
+  await shot("外观-救急", { only: ["", "-手机"] });
+  await click("恢复默认", "#main");
+  await until("回到外观页", () => page.evaluate(() => location.hash === "#/look"));
+  await like("默认的", usual);
+  assert.ok((await core()).is_default);
+
+  // 以前的还在，可以再换上；外观页上也能恢复默认，要再确认
+  await see("字大一点，<b>换成楷体</b>");
+  await click("看看", ".look-saved li:first-child");
+  await like("看以前的霓虹", { mode: "dark" });
+  await click("用这个", "#look-bar");
+  await click("保留", "#look-bar");
+  await noBar();
+  await click("恢复默认", "#main");
+  await until("对话框", () => page.$("dialog[open]"));
+  await click("恢复默认", "dialog");
+  await like("默认的", usual);
+  await cli("look", "use", "暖色大字");
+  await cli("look", "reset");
+  await noBar();
+  await like("命令行也能恢复", usual);
 }
 
 /** 用 Tab 走到一个按钮（或 `t` 找到的元素），再按键。 */

@@ -73,6 +73,8 @@ export async function one(root, { id }) {
       await run("models"),
     ];
     const look = info.next_step === "agree_and_enable" && await drawn(id);
+    // 改样子的，和正在用的比着看；正在用的画不出来就只看新的
+    if (look && info.active) look.now = await run("app_view", { app: id }).catch(() => undefined);
     // 取数据、画界面时可能又取了一次，或开始填了
     if (turn.late() || !turn.must() && busy()) return;
     turn.drawn();
@@ -271,7 +273,8 @@ function together(info, review, settings, look, needsModel, redraw) {
   const same = info.active && !review.needs_confirmation;
   const enable = async () => {
     try {
-      results.set(app, await run("agree_and_enable", { app, seen: review.one_step }));
+      const before = info.active?.version;
+      results.set(app, { ...await run("agree_and_enable", { app, seen: review.one_step }), before });
       outdated.delete(app);
     } catch (e) {
       if (e.code !== "stale") throw e;
@@ -494,6 +497,15 @@ const firstLook = (app, v) => {
     look = cannotDraw(app, message(e));
     can = false;
   }
+  if (can && v.now) {
+    try {
+      const old = still(v.now);
+      return [h("div", { class: "view-pair" },
+        h("section", {}, h("h3", {}, "现在的样子"), old), h("section", {}, h("h3", {}, "新的样子（启用后才能点）"), look)), can];
+    } catch {
+      // 旧的画不出来，只看新的
+    }
+  }
   return [[h("h3", {}, "打开时的样子（启用后才能点）"), look], can];
 };
 
@@ -502,7 +514,13 @@ function executed(r, info, redraw) {
     h("h2", {}, r.enabled ? (r.done.length ? "做完了，应用已启用" : "应用已启用") : "做完了，但应用没有启用"),
     r.done.length > 0 && ul(r.done.map((x) => exact(x)), "plain"),
     skipped(r),
-    r.enabled && info.ui && h("div", { class: "buttons" }, h("a", { class: "button primary", href: opening(info.app) }, "打开它")),
+    r.enabled && h("div", { class: "buttons" }, info.ui && h("a", { class: "button primary", href: opening(info.app) }, "打开它"),
+      r.before && r.before !== info.active?.version && action(`换回版本 ${r.before}`, async () => {
+        await run("rollback", { app: info.app, version: r.before });
+        results.delete(info.app);
+        await redraw();
+        toast(`换回版本 ${r.before} 了`);
+      })),
     h("p", {}, r.done.length > 0 && [h("a", { href: `#/timeline?run=${r.run_id}` }, "在“动态”里看，或撤销"), " "],
       button("知道了", () => { results.delete(info.app); redraw(); }, { class: "link" })));
 }
@@ -512,17 +530,17 @@ export const skipped = (r) => r.skipped.length > 0 && h("div", { class: "risk" }
   ul(r.skipped.map((s) => [exact(s.summary), "：", u(s.reason)])));
 
 function versionList(info, versions, redraw) {
-  const back = (v) => acting("回退到它", async () => {
+  const back = (v) => acting("换回它", async () => {
     const yes = await confirm({
-      title: `回退到版本 ${v.version}？`,
+      title: `换回版本 ${v.version}？`,
       body: [h("p", {}, "启用过、而且权限没变的版本会马上生效；否则要重新看过才启用。"),
         h("p", {}, "应用保存的数据和已经做过的事都不会退回。")],
-      ok: "回退",
+      ok: "换回",
     });
     if (!yes) return;
     await run("rollback", { app: info.app, version: v.version });
     await redraw();
-  }, { class: "link", "aria-label": `回退到版本 ${v.version}` });
+  }, { class: "link", "aria-label": `换回版本 ${v.version}` });
   return h("section", { class: "versions" }, h("h2", {}, "版本"),
     h("ul", { class: "rows" }, versions.map((v) => h("li", { class: "version" },
       h("span", {}, `版本 ${v.version}`), time(v.installed_at),

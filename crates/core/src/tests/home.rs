@@ -1,7 +1,7 @@
-//! 首页的固定和排序、外观。
+//! 首页上常用的应用排在前面。
 
 use super::*;
-use crate::home::{Home, HomeChange, Theme};
+use crate::home::Home;
 
 fn home(e: &Env, c: Command) -> Home {
     match e.run(c) {
@@ -10,12 +10,8 @@ fn home(e: &Env, c: Command) -> Home {
     }
 }
 
-fn change(change: HomeChange) -> Command {
-    Command::SetHome { change }
-}
-
 #[test]
-fn used_apps_come_first_and_pinned_ones_stay_in_order() {
+fn used_apps_come_first() {
     let e = Env::new();
     for id in ["a", "b", "c"] {
         e.enable(package(id, 1, json!({}), &actor("return '';")));
@@ -30,32 +26,9 @@ fn used_apps_come_first_and_pinned_ones_stay_in_order() {
     e.clock.fetch_add(21 * 86_400_000, Ordering::SeqCst);
     assert_eq!(open("b").used, ["b", "a"]);
 
-    let h = home(
-        &e,
-        change(HomeChange {
-            pinned: Some(vec!["c".into(), "a".into(), "c".into()]),
-            ..Default::default()
-        }),
-    );
-    assert_eq!(h.pinned, ["c", "a"]);
-    // 只改写了的
-    let h = home(
-        &e,
-        change(HomeChange {
-            theme: Some(Theme::Dark),
-            ..Default::default()
-        }),
-    );
-    assert_eq!((h.pinned.len(), h.theme), (2, Theme::Dark));
-    assert_eq!(home(&e, Command::Home {}), h);
     // 不记账
     assert_eq!(e.sys().last_record().unwrap(), records);
 
-    let unknown = HomeChange {
-        pinned: Some(vec!["没有".into()]),
-        ..Default::default()
-    };
-    assert!(e.sys().execute(change(unknown)).is_err());
     assert!(
         e.sys()
             .execute(Command::Opened {
@@ -72,11 +45,9 @@ fn uninstalling_a_pinned_app_leaves_the_others_pinned() {
     for id in ["a", "b", "c"] {
         e.enable(package(id, 1, json!({}), &actor("return '';")));
     }
-    let pinned = Some(vec!["c".into(), "a".into(), "b".into()]);
-    e.run(change(HomeChange {
-        pinned,
-        ..Default::default()
-    }));
+    e.run(Command::PinApps {
+        pinned: ["c", "a", "b"].map(String::from).into(),
+    });
     for (gone, left) in [("a", vec!["c", "b"]), ("c", vec!["b"]), ("b", vec![])] {
         let Response::UninstallCheck(c) = e.run(Command::CheckUninstall { app: gone.into() })
         else {
@@ -87,6 +58,6 @@ fn uninstalling_a_pinned_app_leaves_the_others_pinned() {
             digest: c.digest,
             contents: false,
         });
-        assert_eq!(home(&e, Command::Home {}).pinned, left);
+        assert_eq!(e.look().now.look.pinned, left);
     }
 }

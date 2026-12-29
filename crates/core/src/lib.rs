@@ -29,6 +29,7 @@ pub mod keyring;
 pub mod ledger;
 pub mod llm;
 pub mod locks;
+pub mod looks;
 pub mod manifest;
 pub mod mcp;
 pub mod model_call;

@@ -126,6 +126,8 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/home.js",
         "/me.js",
         "/look.js",
+        "/looks.css",
+        "/looks.js",
         "/nav.js",
         "/samples.js",
         "/appbar.js",

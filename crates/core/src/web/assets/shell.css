@@ -41,7 +41,14 @@ section > .heading + * { margin-top: -6px; }
 
 .app-cards, .app-icons, .ideas { list-style: none; padding: 0; }
 .app-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--font) * 10)), 1fr)); gap: var(--gap); }
+.app-cards[data-columns="1"] { grid-template-columns: minmax(0, 1fr); }
+.app-cards[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.app-cards[data-columns="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.app-cards[data-columns="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .app-cards > li { display: grid; }
+.app-cards > .large { grid-column: 1 / -1; }
+.app-cards > .large .app-card { min-height: calc(var(--font) * 11); }
+.app-cards > .large .app-card-main { font-size: var(--text-l); -webkit-line-clamp: 4; }
 .app-card { display: flex; flex-direction: column; gap: 9px; min-height: calc(var(--font) * 8.2); padding: 13px 14px; border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); color: inherit; text-decoration: none; min-width: 0; }
 .app-card-head { display: flex; align-items: center; gap: 9px; min-width: 0; font-size: var(--text-m); }
 .app-card-head > strong { font-weight: 550; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.3; }
@@ -105,7 +112,8 @@ section > .heading + * { margin-top: -6px; }
 #nav a { color: var(--muted); text-decoration: none; }
 #nav a[aria-current] { color: var(--ink); }
 @media (min-width: 761px) {
-  html { scrollbar-gutter: stable; }
+  /* 有没有滚动条都一样宽，换页时不跳。不用 scrollbar-gutter：留出的那条画不上背景光 */
+  #main { margin-right: max(0px, calc(100% - 100vw + 15px)); }
   #nav { inset: 0 auto 0 0; width: 224px; padding: 24px 14px 18px; display: flex; flex-direction: column; gap: 3px; overflow-y: auto; }
   #nav:not([hidden]) ~ #main { margin-left: 224px; }
   .brand { font-weight: 600; font-size: var(--text-l); padding: 0 12px 14px; }
@@ -127,7 +135,7 @@ section > .heading + * { margin-top: -6px; }
 }
 @media (min-width: 1160px) {
   /* 右边一栏：要处理的和刚发生的。没有就不留空 */
-  .page-apps:has(> .home-side:not(:empty)) { grid-template-columns: minmax(0, 1fr) 330px; column-gap: 28px; }
+  .page-apps:has(> .home-side:not(:empty)) { grid-template-columns: minmax(0, 1fr) 330px; grid-template-rows: auto 1fr; column-gap: 28px; }
   .page-apps > * { grid-column: 1 / -1; }
   .page-apps > .home-main { grid-column: 1; }
   .page-apps > .home-side:not(:empty) { grid-column: 2; grid-row: 1 / span 2; }
@@ -136,9 +144,11 @@ section > .heading + * { margin-top: -6px; }
   .home-side .need { flex-wrap: wrap; }
   .home-side .need .button { width: 100%; justify-content: center; margin-bottom: 6px; }
   .app-rows { display: grid; grid-template-columns: 1fr 1fr; column-gap: 32px; }
-  .app-rows > li:nth-child(2) { border: 0; }
+  .app-rows:not(:has([data-arrange])) > li:nth-child(2) { border: 0; }
+  /* 整理时每条右边有几个按钮，一行一个才放得下 */
+  .app-rows:has([data-arrange]) { grid-template-columns: 1fr; }
 }
-@media (max-width: 1159px) { .just-now { display: none; } }
+@media (max-width: 1159px) { .home-side .just-now { display: none; } }
 @media (max-width: 760px) {
   #nav { left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); }
   #nav .nav-main { display: flex; padding: 5px; border-radius: calc(var(--radius) * 1.6); background: var(--surface); box-shadow: 0 0 0 .5px var(--edge), 0 10px 30px -8px #00000047; }
@@ -154,5 +164,5 @@ section > .heading + * { margin-top: -6px; }
   .up { padding: calc(12px + env(safe-area-inset-top)) 16px 0; margin-bottom: -14px; }
   .up + .page { padding-top: 14px; }
   .home-main, .home-side { gap: calc(var(--gap) * 1.4); }
-  .app-cards { grid-template-columns: repeat(auto-fill, minmax(calc(var(--font) * 9.6), 1fr)); }
+  .app-cards:not([data-columns]) { grid-template-columns: repeat(auto-fill, minmax(calc(var(--font) * 9.6), 1fr)); }
 }

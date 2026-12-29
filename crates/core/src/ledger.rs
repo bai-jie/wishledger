@@ -29,7 +29,8 @@ use crate::{
 /// 15：清单里 trigger 的 `folder`、`only_if`，设置的类型 `switch`。
 /// 16：`timers` 多一列。
 /// 17：应用包的 `contracts`，清单的 `provides` 只剩 `actor`，请求记的 `contract`、`provider`。
-pub const FORMAT_VERSION: u32 = 18;
+/// 19：外观单独存，首页的固定、深浅、特效并进去。
+pub const FORMAT_VERSION: u32 = 19;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -63,6 +64,8 @@ pub enum RecordType {
     Wish,
     /// 解释应用的一步：发给模型、它的回答
     Explain,
+    /// 改外观的一步：发给模型、它的回答、试用到时间自动换回去
+    Look,
     ContentPurged,
     /// 用户删除了一些记录里的内容，记录还在
     ContentsDeleted,
@@ -207,6 +210,8 @@ CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT
 CREATE TABLE IF NOT EXISTS wishes(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS explanations(
   id INTEGER PRIMARY KEY, app TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS looks(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS app_looks(app TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS explanations_app ON explanations(app, version);
 CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS model_services(id TEXT PRIMARY KEY, body TEXT NOT NULL);
@@ -950,6 +955,8 @@ impl Store {
                      WHERE type = 'explain' AND parent_id = explanations.id)",
                 [before],
             )?;
+            // 外观是设置，留着；说过的话跟着历史走
+            crate::looks::forget_texts(tx, before)?;
             let all = tx
                 .prepare("SELECT hash FROM contents")?
                 .query_map([], |r| r.get(0))?

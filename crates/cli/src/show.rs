@@ -27,7 +27,7 @@ use wishledger_core::{
 
 pub use wishledger_core::text::{escape as esc, json_text};
 
-use crate::{contents, data, explain, fix, models, permissions, providers, uninstall};
+use crate::{contents, data, explain, fix, looks, models, permissions, providers, uninstall};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -1560,16 +1560,16 @@ pub fn response(r: &Response) -> String {
             "没有需要留意的事",
         ),
         Response::Records(r) => format!("{} 条记录", r.len()),
-        Response::Home(h) => format!(
-            "固定的应用：{}\n常用的：{}",
-            esc(&h.pinned.join("、")),
-            esc(&h.used.join("、"))
-        ),
+        Response::Home(h) => format!("常用的：{}", esc(&h.used.join("、"))),
         Response::Storage(s) => contents::storage(s),
         Response::ContentsToDelete(r) => clean(&contents::report(r, false)),
         Response::ContentsDeleted(r) => clean(&contents::report(r, true)),
         Response::WishCalls(c) => lines(c, contents::wish_call, "还没有问过模型"),
         Response::HistoryDeleted { records } => format!("删除了 {records} 条记录"),
+        Response::Look(i) => looks::look(i),
+        Response::LookNow(_) => "换好了".into(),
+        Response::LookWish(w) => looks::wished(w),
+        Response::LookPreview(p) => clean(&p.changes.join("\n")),
         Response::Types { typescript, .. } => typescript.clone(),
     }
 }

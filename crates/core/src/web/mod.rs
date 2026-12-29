@@ -135,6 +135,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/home.js" => js(file!("home.js")),
         "/me.js" => js(file!("me.js")),
         "/look.js" => js(file!("look.js")),
+        "/looks.css" => css(file!("looks.css")),
+        "/looks.js" => js(file!("looks.js")),
         "/nav.js" => js(file!("nav.js")),
         "/samples.js" => js(file!("samples.js")),
         "/appbar.js" => js(file!("appbar.js")),
@@ -320,7 +322,6 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Problems {}
         | Records { .. }
         | Home {}
-        | SetHome { .. }
         | Opened { .. }
         | Storage {}
         | SetContentRetention { .. }
@@ -328,7 +329,17 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | WishCalls { .. }
         | CheckDeleteContents { .. }
         | DeleteContents { .. }
-        | DeleteHistory { .. } => Ok(()),
+        | DeleteHistory { .. }
+        | Look {}
+        | PreviewLook { .. }
+        | WishLook { .. }
+        | CancelLookWish {}
+        | UseLook { .. }
+        | KeepLook { .. }
+        | BackLook { .. }
+        | ResetLook {}
+        | SetAppLook { .. }
+        | PinApps { .. } => Ok(()),
         SetLlmConfig { what, config } => match config {
             Some(c) if !is_default_but_model(*what, c) => Err(invalid(
                 "界面里只能换默认命令的模型和花费上限；换成别的程序要在终端里用 wishledger models external",
@@ -688,6 +699,7 @@ impl Web {
             "approvals": approvals,
             "last_record": self.system.last_record()?,
             "samples": samples,
+            "look": self.system.look_now()?,
             "home": home,
         }))
     }

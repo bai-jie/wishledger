@@ -226,7 +226,7 @@ fn a_failed_run_is_fixed_after_the_user_agrees() {
         diff.contains("+") && diff.contains("current.price"),
         "{diff}"
     );
-    // 能回退
+    // 能换回
     w.e.run(Command::Rollback {
         app: "price".into(),
         version: 1,
@@ -399,7 +399,7 @@ fn it_stops_when_the_same_failure_comes_back() {
     }
     let blocked = w.check(run).blocked.unwrap();
     assert!(
-        blocked.contains("3 次") && blocked.contains("回退"),
+        blocked.contains("3 次") && blocked.contains("换回"),
         "{blocked}"
     );
     // 换了一种失败就可以再修

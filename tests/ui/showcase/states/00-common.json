@@ -129,10 +129,11 @@
       ]
     },
     "secret": { "id": "router-example-com", "title": "router.example.com 的密钥", "send_to": "router.example.com", "used_by": [], "services": ["router.example.com"], "missing": false },
-    "report": { "runs": 1, "requests": 5, "wishes": 0, "explanations": 0, "records": 14, "bytes": 18432, "undoable": 0, "event_runs": 0, "requested": 0, "skipped_total": 0, "skipped": [] }
+    "report": { "runs": 1, "requests": 5, "wishes": 0, "explanations": 0, "looks": 0, "records": 14, "bytes": 18432, "undoable": 0, "event_runs": 0, "requested": 0, "skipped_total": 0, "skipped": [] }
   },
   "answers": {
     "last_record": 900,
+    "look": { "$like": "look.info" },
     "approvals": [],
     "unanswered": [],
     "samples": [
@@ -141,9 +142,8 @@
       { "id": "page-digest", "icon": "news", "color": "indigo", "ui": false, "name": "网页总结", "description": "每天早上把一个网页的内容总结成几句话通知你" }
     ],
     "apps": [{ "$like": "app" }, { "$like": "app.tidy" }, { "$like": "app.digest" }],
-    "home": { "pinned": [], "used": ["drink-water", "tidy-downloads"], "theme": "system", "effects": "light", "layout": "cards" },
-    "opened": { "pinned": [], "used": [], "theme": "system", "effects": "light", "layout": "cards" },
-    "set_home": { "pinned": [], "used": [], "theme": "system", "effects": "light", "layout": "cards" },
+    "home": { "used": ["drink-water", "tidy-downloads"] },
+    "opened": { "used": [] },
     "problems": [],
     "uninstalled_apps": [],
     "app_data": { "items": 0, "bytes": 0 },

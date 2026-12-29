@@ -23,9 +23,11 @@ export function drawNav(nav, { page, approvals, wishes, online, apps }) {
   const counts = { me: [approvals, `，${approvals} 个请求等你批准`], wish: [wishes, `，${wishes} 个问题等你回答`] };
   const at = partOf(page.name);
   const pinned = look().pinned.map((id) => apps.find((a) => a.app === id)).filter(Boolean);
+  const { nav: order } = look();
+  const sorted = [...items].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
   fill(nav,
     h("p", { class: "brand" }, "wishledger"),
-    h("ul", { class: "nav-main" }, items.map(([name, text, sign]) => {
+    h("ul", { class: "nav-main" }, sorted.map(([name, text, sign]) => {
       const [count, label] = counts[name] ?? [0];
       return h("li", {}, h("a", { href: `#/${name}`, "aria-current": at === name ? "page" : undefined },
         icon(sign), h("span", {}, text), count > 0 && [h("span", { class: "count", "aria-hidden": "true" }, count), h("span", { class: "vh" }, label)]));

@@ -29,6 +29,7 @@ names! {
         Home Car Plane Pin Sun Rain Drop Leaf Paw
         Food Cup Heart Pill Sport Moon Scale
         Person People Gift Star Game Bulb Wrench Briefcase School
+        Baby Bottle Meal Bath Bed Syringe Tooth Run Bike Bus Plant Smile Clothes Backpack
         Blocks Circles Diamond Hexagon Waves Petals
     }
 }

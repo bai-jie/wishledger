@@ -185,7 +185,7 @@ fn a_model_is_added_first() {
     assert!(f.asked().is_empty());
 }
 
-/// 更新、回退、停用后再启用。
+/// 更新、换回、停用后再启用。
 #[test]
 fn updates_and_rollbacks_are_seen_too() {
     let e = Env::new();
@@ -219,7 +219,7 @@ fn updates_and_rollbacks_are_seen_too() {
     assert!(r.review.needs_confirmation && !r.review.changes.is_empty());
     e.finish_pending("notes");
     assert_eq!(version(), 3);
-    // 回退到权限不同的：重新看
+    // 换回权限不同的：重新看
     back(2);
     assert_eq!(
         (version(), e.app("notes").next_step),

@@ -46,8 +46,10 @@ mod fix;
 mod hardening;
 /// 历史很长、系统时间不对、退出和中断时的账本。
 mod history;
-/// 首页的固定和排序、外观。
+/// 首页上常用的排在前面。
 mod home;
+/// 外观：换上、试用、恢复。
+mod looks;
 /// 模型服务、模型配置和 `llm.ask`。
 mod models;
 /// 附带的“Word 读取”等读办公文件的应用。
@@ -1191,7 +1193,7 @@ fn runs_are_independent_and_keep_their_version() {
         confirm.join().unwrap();
         let run = s.spawn(move || e.trigger("x"));
         entered.recv().unwrap();
-        // v2 正卡在通知上：别的应用能运行，也能回退
+        // v2 正卡在通知上：别的应用能运行，也能换回
         assert_eq!(says(&run_code(e, json!({}), "return 'other'")), "other");
         e.run(Command::Rollback {
             app: "x".into(),
@@ -1266,7 +1268,7 @@ fn permission_changes_need_confirmation_again() {
     assert_eq!(says(&e.trigger("x")), "v1");
     e.finish_pending("x");
     assert_eq!(says(&e.trigger("x")), "v2");
-    // 回退到权限不同的版本：要重新确认
+    // 换回权限不同的版本：要重新确认
     e.run(Command::Rollback {
         app: "x".into(),
         version: 1,
