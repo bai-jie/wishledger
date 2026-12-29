@@ -259,7 +259,7 @@ fn menu(app: &App) -> tauri::Result<()> {
     let line = || P::separator(app);
     let about = AboutMetadata {
         name: Some("wishledger".into()),
-        version: Some(env!("CARGO_PKG_VERSION").into()),
+        version: Some(crate::version::version().into()),
         ..Default::default()
     };
     // 系统现成的“退出”不等正在进行的运行

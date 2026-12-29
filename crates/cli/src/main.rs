@@ -58,7 +58,7 @@ use wishledger_core::{
 #[derive(Parser)]
 #[command(
     name = "wishledger",
-    version,
+    version = wishledger_core::version::version(),
     about = "用一句话做出自己的小应用，看清它能做什么、做过什么、哪些能撤销。\n第一次用：运行 wishledger ui，在浏览器里跟着做",
     arg_required_else_help = true
 )]

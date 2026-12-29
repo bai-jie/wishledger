@@ -19,11 +19,12 @@ fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 # 帮手程序就是 wishledger 自己。桌面版在同一个目录里找它
 cp "$built/wishledger" "$built/wishledger-desktop" "$app/Contents/MacOS/"
-cp "$root/crates/core/licenses/tsrs/LICENSE" "$app/Contents/Resources/tsrs-LICENSE.txt"
-cp "$root/crates/core/licenses/tsrs/NOTICE" "$app/Contents/Resources/tsrs-NOTICE.txt"
-cp "$root/crates/core/licenses/adobe-cmap/LICENSE" "$app/Contents/Resources/adobe-cmap-LICENSE.txt"
+cp "$root/LICENSE" "$app/Contents/Resources/LICENSE.txt"
+python3 "$root/packaging/licenses.py" "$app/Contents/Resources/THIRD-PARTY-LICENSES.txt" "$(rustc -vV | sed -n 's/^host: //p')" "$root/Cargo.toml" "$here/../Cargo.toml"
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$here/../Cargo.toml" | head -n 1)
-sed "s/@VERSION@/$version/" "$here/Info.plist" >"$app/Contents/Info.plist"
+# 苹果要纯数字：dev-2026-12-29-071205-60f1008 写成 20261229.71205
+number=$(echo "${WISHLEDGER_BUILD:-}" | sed -n 's/^dev-\(....\)-\(..\)-\(..\)-0*\([0-9][0-9]*\)-.*/\1\2\3.\4/p')
+sed "s/@VERSION@/$version/; s/@BUILD@/${number:-$version}/" "$here/Info.plist" >"$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 
 # 图标：原图是 256×256，更大的尺寸系统自己放大

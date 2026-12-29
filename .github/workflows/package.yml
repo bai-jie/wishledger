@@ -1,8 +1,18 @@
 name: Package
 
-# 打包 Linux 和 Mac 的桌面版，手动触发；只留在这次运行的 Artifacts 里，不发布
+# 打包 Linux 和 Mac 的桌面版、安卓版，留在这次运行的 Artifacts 里。可以手动运行；release.yml 用它做试用版
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref: { type: string, required: true }
+      # 版本的名字，见 packaging/dev_release.py
+      name: { type: string, required: true }
+      mac: { type: boolean, required: true }
+    secrets:
+      # 密钥库文件的 base64。没有就用临时的测试签名
+      ANDROID_KEYSTORE: { required: false }
+      ANDROID_KEYSTORE_PASSWORD: { required: false }
 
 permissions:
   contents: read
@@ -15,7 +25,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
+      - run: |
+          echo "WISHLEDGER_BUILD=${NAME:-$(python3 packaging/dev_release.py name)}" >> "$GITHUB_ENV"
+          echo "WISHLEDGER_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
+        env:
+          NAME: ${{ inputs.name }}
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev dpkg-dev
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo build --locked --release -p wishledger
@@ -24,7 +40,7 @@ jobs:
       # 装上、看缺不缺东西，再卸载：数据要还在
       - run: |
           sudo apt-get install -y ./dist/*.deb
-          wishledger --version
+          wishledger --version | grep -F "$WISHLEDGER_BUILD"
           wishledger-desktop --version
           if ldd /usr/bin/wishledger-desktop | grep 'not found'; then exit 1; fi
           wishledger apps
@@ -45,35 +61,100 @@ jobs:
           retention-days: 14
 
   macos:
+    if: ${{ !inputs.name || inputs.mac }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
+      - run: |
+          echo "WISHLEDGER_BUILD=${NAME:-$(python3 packaging/dev_release.py name)}" >> "$GITHUB_ENV"
+          echo "WISHLEDGER_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
+        env:
+          NAME: ${{ inputs.name }}
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo build --locked --release -p wishledger
       - run: cargo build --locked --release --manifest-path crates/desktop/Cargo.toml --target-dir target
       - run: crates/desktop/mac/bundle.sh target/release dist
       - run: |
-          dist/wishledger.app/Contents/MacOS/wishledger --version
+          dist/wishledger.app/Contents/MacOS/wishledger --version | grep -F "$WISHLEDGER_BUILD"
           dist/wishledger.app/Contents/MacOS/wishledger-desktop --version
           dist/wishledger.app/Contents/MacOS/wishledger apps
       # 上传会丢掉可执行权限，先压缩
-      - run: ditto -c -k --keepParent dist/wishledger.app dist/wishledger-macos-arm64.zip
+      - run: ditto -c -k --keepParent dist/wishledger.app "dist/wishledger-$WISHLEDGER_VERSION-$WISHLEDGER_BUILD-macos-arm64.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: dist/wishledger-macos-arm64.zip
-          archive: false
+          name: wishledger-macos
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - run: |
+          echo "WISHLEDGER_BUILD=${NAME:-$(python3 packaging/dev_release.py name)}" >> "$GITHUB_ENV"
+          echo "WISHLEDGER_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
+        env:
+          NAME: ${{ inputs.name }}
+      - run: rustup toolchain install stable --profile minimal --target aarch64-linux-android,x86_64-linux-android && rustup default stable
+      # NDK、SDK、kotlinc 都用机器上自带的
+      - run: |
+          bin=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+          for a in aarch64 x86_64; do
+            t=${a}_linux_android
+            clang=$bin/$a-linux-android33-clang
+            {
+              echo "CC_$t=$clang"
+              echo "CXX_$t=$clang++"
+              echo "AR_$t=$bin/llvm-ar"
+              echo "CARGO_TARGET_${t^^}_LINKER=$clang"
+            } >> "$GITHUB_ENV"
+          done
+          echo "ANDROID_NDK_ROOT=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - run: cargo build --locked --release -p wishledger --target aarch64-linux-android --target x86_64-linux-android
+      # 只有这一步拿得到签名的密钥
+      - run: |
+          kind=android-test-signed
+          if [ -n "$KEYSTORE" ]; then
+            kind=android
+            export WISHLEDGER_KEYSTORE=$RUNNER_TEMP/release.jks
+            (umask 077 && base64 -d <<< "$KEYSTORE" > "$WISHLEDGER_KEYSTORE")
+          fi
+          unset KEYSTORE
+          android/build.sh {arm64-v8a=target/aarch64,x86_64=target/x86_64}-linux-android/release/wishledger
+          rm -f "$RUNNER_TEMP/release.jks"
+          mkdir dist
+          cp android/build/wishledger.apk "dist/wishledger-$WISHLEDGER_VERSION-$WISHLEDGER_BUILD-$kind.apk"
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          WISHLEDGER_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wishledger-android
+          path: dist/*
           if-no-files-found: error
           retention-days: 14
 
   nix:
+    # 试用版里没有它
+    if: ${{ !inputs.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       # 为什么写 path: 见 nix.yml

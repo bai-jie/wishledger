@@ -8,6 +8,7 @@ on:
       - crates/desktop/**
       - crates/core/src/autostart.rs
       - crates/core/src/core_dump.rs
+      - crates/core/src/version.rs
       - crates/cli/src/places.rs
       - .github/workflows/desktop.yml
   pull_request:
