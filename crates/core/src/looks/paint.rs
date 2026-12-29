@@ -108,7 +108,7 @@ const DARK: Base = Base {
 /// 背景光最亮的地方盖在底色上的不透明度，同 `effects.css` 的 `--glow`（有测试）。
 fn lit(effects: Effects) -> f64 {
     match effects {
-        Effects::Strong => 1.0,
+        Effects::Strong => 0.85,
         Effects::Off | Effects::Soft => 0.5,
     }
 }
@@ -367,7 +367,7 @@ mod tests {
         let css = include_str!("../web/assets/effects.css");
         for line in [
             ":root { --glow: .5; }",
-            ":root[data-effects=\"strong\"] { --glow: 1; }",
+            ":root[data-effects=\"strong\"] { --glow: .85; }",
         ] {
             assert!(css.contains(line), "和 lit 不同：{line}");
         }

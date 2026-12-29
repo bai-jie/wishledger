@@ -3646,6 +3646,24 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "glance"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "应用现在的要点；存下的旧了才画一次界面。首页先用 `Apps` 里存下的，再对 `glance_stale` 的用它"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "app_act"
           },
           "app": {
@@ -5271,6 +5289,142 @@
           "command"
         ],
         "description": "原始账本记录，用来导出"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "home"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "首页怎么摆、外观"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_home"
+          },
+          "change": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "pinned": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "default": null
+              },
+              "theme": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "light",
+                          "dark"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "const": "system",
+                        "description": "跟随系统"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "effects": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "off",
+                          "strong"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "const": "light",
+                        "description": "淡淡的光和玻璃"
+                      }
+                    ],
+                    "description": "光、玻璃、展开的过渡等特效多强。"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "layout": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "const": "cards",
+                        "description": "常用的是卡片，其余是列表"
+                      },
+                      {
+                        "type": "string",
+                        "const": "icons",
+                        "description": "全部是图标"
+                      }
+                    ],
+                    "description": "首页上的应用怎么摆。"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "description": "只改写了的几项。"
+          }
+        },
+        "required": [
+          "command",
+          "change"
+        ],
+        "description": "不写的不变。只影响界面，不记账"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "opened"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "用户打开了一个应用：常用的排在前面。不记账"
       },
       {
         "type": "object",
@@ -8360,6 +8514,93 @@
               "name": {
                 "type": "string"
               },
+              "icon": {
+                "description": "图标，选最像应用用途的",
+                "type": "string",
+                "enum": [
+                  "wallet",
+                  "coins",
+                  "chart",
+                  "calculator",
+                  "cart",
+                  "tag",
+                  "receipt",
+                  "checklist",
+                  "note",
+                  "book",
+                  "calendar",
+                  "clock",
+                  "hourglass",
+                  "bell",
+                  "repeat",
+                  "file",
+                  "folder",
+                  "download",
+                  "box",
+                  "image",
+                  "camera",
+                  "music",
+                  "video",
+                  "mic",
+                  "globe",
+                  "news",
+                  "mail",
+                  "chat",
+                  "link",
+                  "search",
+                  "translate",
+                  "code",
+                  "terminal",
+                  "home",
+                  "car",
+                  "plane",
+                  "pin",
+                  "sun",
+                  "rain",
+                  "drop",
+                  "leaf",
+                  "paw",
+                  "food",
+                  "cup",
+                  "heart",
+                  "pill",
+                  "sport",
+                  "moon",
+                  "scale",
+                  "person",
+                  "people",
+                  "gift",
+                  "star",
+                  "game",
+                  "bulb",
+                  "wrench",
+                  "briefcase",
+                  "school",
+                  "blocks",
+                  "circles",
+                  "diamond",
+                  "hexagon",
+                  "waves",
+                  "petals"
+                ]
+              },
+              "color": {
+                "description": "图标的颜色",
+                "type": "string",
+                "enum": [
+                  "red",
+                  "orange",
+                  "amber",
+                  "green",
+                  "teal",
+                  "blue",
+                  "indigo",
+                  "purple",
+                  "pink",
+                  "brown",
+                  "gray"
+                ]
+              },
               "version": {
                 "type": "integer",
                 "format": "uint32",
@@ -8378,6 +8619,85 @@
                       "type": {
                         "type": "string",
                         "const": "column"
+                      },
+                      "glance": {
+                        "description": "首页的应用卡片上显示的一条；只能写在最外面的 column 上",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "label": {
+                            "description": "最多 10 个字",
+                            "type": "string"
+                          },
+                          "value": {
+                            "description": "写好单位，超过 14 个字会截短",
+                            "type": "string"
+                          },
+                          "mini": {
+                            "description": "最多 31 个数",
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "kind": {
+                                "oneOf": [
+                                  {
+                                    "description": "走势，如价格、体重",
+                                    "type": "string",
+                                    "const": "trend"
+                                  },
+                                  {
+                                    "description": "每天做到了多少，0 到 1，如打卡",
+                                    "type": "string",
+                                    "const": "days"
+                                  }
+                                ]
+                              },
+                              "values": {
+                                "description": "从旧到新",
+                                "type": "array",
+                                "items": {
+                                  "type": "number",
+                                  "format": "double"
+                                }
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "kind",
+                              "values"
+                            ]
+                          },
+                          "todos": {
+                            "description": "最前面的几件事，最多 3 件",
+                            "type": "array",
+                            "items": {
+                              "description": "要点里的一件事，只能看。",
+                              "type": "object",
+                              "properties": {
+                                "text": {
+                                  "type": "string"
+                                },
+                                "done": {
+                                  "type": "boolean",
+                                  "default": false
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "text"
+                              ]
+                            }
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "label",
+                          "value"
+                        ]
                       },
                       "children": {
                         "type": "array",
@@ -8413,17 +8733,12 @@
                     ]
                   },
                   {
+                    "description": "按宽度自动分成几列",
                     "type": "object",
                     "properties": {
                       "type": {
                         "type": "string",
-                        "const": "card"
-                      },
-                      "title": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
+                        "const": "grid"
                       },
                       "children": {
                         "type": "array",
@@ -8443,21 +8758,177 @@
                     "properties": {
                       "type": {
                         "type": "string",
+                        "const": "card"
+                      },
+                      "title": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "icon": {
+                        "description": "图标，选最像应用用途的",
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "wallet",
+                          "coins",
+                          "chart",
+                          "calculator",
+                          "cart",
+                          "tag",
+                          "receipt",
+                          "checklist",
+                          "note",
+                          "book",
+                          "calendar",
+                          "clock",
+                          "hourglass",
+                          "bell",
+                          "repeat",
+                          "file",
+                          "folder",
+                          "download",
+                          "box",
+                          "image",
+                          "camera",
+                          "music",
+                          "video",
+                          "mic",
+                          "globe",
+                          "news",
+                          "mail",
+                          "chat",
+                          "link",
+                          "search",
+                          "translate",
+                          "code",
+                          "terminal",
+                          "home",
+                          "car",
+                          "plane",
+                          "pin",
+                          "sun",
+                          "rain",
+                          "drop",
+                          "leaf",
+                          "paw",
+                          "food",
+                          "cup",
+                          "heart",
+                          "pill",
+                          "sport",
+                          "moon",
+                          "scale",
+                          "person",
+                          "people",
+                          "gift",
+                          "star",
+                          "game",
+                          "bulb",
+                          "wrench",
+                          "briefcase",
+                          "school",
+                          "blocks",
+                          "circles",
+                          "diamond",
+                          "hexagon",
+                          "waves",
+                          "petals",
+                          null
+                        ]
+                      },
+                      "collapsed": {
+                        "description": "写了就能收起、展开；true 是一开始收着，这时要有 `title`",
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "children": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/$defs/View"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "children"
+                    ]
+                  },
+                  {
+                    "description": "分页，切换时不运行应用",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "tabs"
+                      },
+                      "tabs": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "children": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/$defs/View"
+                              }
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "label",
+                            "children"
+                          ]
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "tabs"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
                         "const": "text"
                       },
                       "text": {
                         "type": "string"
                       },
                       "style": {
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "enum": [
-                          "title",
-                          "strong",
-                          "hint",
-                          null
+                        "anyOf": [
+                          {
+                            "oneOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "title",
+                                  "strong",
+                                  "hint"
+                                ]
+                              },
+                              {
+                                "description": "要读的长文，如文章、总结",
+                                "type": "string",
+                                "const": "article"
+                              }
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
                         ]
                       }
                     },
@@ -8468,11 +8939,218 @@
                     ]
                   },
                   {
+                    "description": "突出的一个数或一句话",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "stat"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "description": "写好单位，如 \"¥3,404.50\"",
+                        "type": "string"
+                      },
+                      "note": {
+                        "description": "补充的一句",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "progress": {
+                        "description": "0 到 1，画成进度条",
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "format": "double"
+                      },
+                      "icon": {
+                        "description": "图标，选最像应用用途的",
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "wallet",
+                          "coins",
+                          "chart",
+                          "calculator",
+                          "cart",
+                          "tag",
+                          "receipt",
+                          "checklist",
+                          "note",
+                          "book",
+                          "calendar",
+                          "clock",
+                          "hourglass",
+                          "bell",
+                          "repeat",
+                          "file",
+                          "folder",
+                          "download",
+                          "box",
+                          "image",
+                          "camera",
+                          "music",
+                          "video",
+                          "mic",
+                          "globe",
+                          "news",
+                          "mail",
+                          "chat",
+                          "link",
+                          "search",
+                          "translate",
+                          "code",
+                          "terminal",
+                          "home",
+                          "car",
+                          "plane",
+                          "pin",
+                          "sun",
+                          "rain",
+                          "drop",
+                          "leaf",
+                          "paw",
+                          "food",
+                          "cup",
+                          "heart",
+                          "pill",
+                          "sport",
+                          "moon",
+                          "scale",
+                          "person",
+                          "people",
+                          "gift",
+                          "star",
+                          "game",
+                          "bulb",
+                          "wrench",
+                          "briefcase",
+                          "school",
+                          "blocks",
+                          "circles",
+                          "diamond",
+                          "hexagon",
+                          "waves",
+                          "petals",
+                          null
+                        ]
+                      },
+                      "style": {
+                        "anyOf": [
+                          {
+                            "oneOf": [
+                              {
+                                "description": "整个界面最要紧的那个数，放在最上面",
+                                "type": "string",
+                                "const": "main"
+                              }
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "tag": {
+                        "description": "数字旁边的短评，如 \"正常\"",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "text": {
+                            "type": "string"
+                          },
+                          "tone": {
+                            "description": "是好事、坏事还是要留意；只是分类就不写",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "good",
+                              "bad",
+                              "warn",
+                              null
+                            ]
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "text"
+                        ]
+                      },
+                      "mini": {
+                        "description": "最近的走势，最多 120 个数",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "oneOf": [
+                              {
+                                "description": "走势，如价格、体重",
+                                "type": "string",
+                                "const": "trend"
+                              },
+                              {
+                                "description": "每天做到了多少，0 到 1，如打卡",
+                                "type": "string",
+                                "const": "days"
+                              }
+                            ]
+                          },
+                          "values": {
+                            "description": "从旧到新",
+                            "type": "array",
+                            "items": {
+                              "type": "number",
+                              "format": "double"
+                            }
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "kind",
+                          "values"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "label",
+                      "value"
+                    ]
+                  },
+                  {
                     "type": "object",
                     "properties": {
                       "type": {
                         "type": "string",
                         "const": "list"
+                      },
+                      "title": {
+                        "description": "这一组的标题，如日期",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "note": {
+                        "description": "标题右边的话，如这一天的合计",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       },
                       "items": {
                         "type": "array",
@@ -8483,8 +9161,228 @@
                               "description": "每一条不同，而且不随位置变，如编号",
                               "type": "string"
                             },
+                            "icon": {
+                              "description": "图标，选最像应用用途的",
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "enum": [
+                                "wallet",
+                                "coins",
+                                "chart",
+                                "calculator",
+                                "cart",
+                                "tag",
+                                "receipt",
+                                "checklist",
+                                "note",
+                                "book",
+                                "calendar",
+                                "clock",
+                                "hourglass",
+                                "bell",
+                                "repeat",
+                                "file",
+                                "folder",
+                                "download",
+                                "box",
+                                "image",
+                                "camera",
+                                "music",
+                                "video",
+                                "mic",
+                                "globe",
+                                "news",
+                                "mail",
+                                "chat",
+                                "link",
+                                "search",
+                                "translate",
+                                "code",
+                                "terminal",
+                                "home",
+                                "car",
+                                "plane",
+                                "pin",
+                                "sun",
+                                "rain",
+                                "drop",
+                                "leaf",
+                                "paw",
+                                "food",
+                                "cup",
+                                "heart",
+                                "pill",
+                                "sport",
+                                "moon",
+                                "scale",
+                                "person",
+                                "people",
+                                "gift",
+                                "star",
+                                "game",
+                                "bulb",
+                                "wrench",
+                                "briefcase",
+                                "school",
+                                "blocks",
+                                "circles",
+                                "diamond",
+                                "hexagon",
+                                "waves",
+                                "petals",
+                                null
+                              ]
+                            },
+                            "color": {
+                              "description": "属于哪一类，同一类用同一种颜色；不写就是应用的颜色",
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "enum": [
+                                "red",
+                                "orange",
+                                "amber",
+                                "green",
+                                "teal",
+                                "blue",
+                                "indigo",
+                                "purple",
+                                "pink",
+                                "brown",
+                                "gray",
+                                null
+                              ]
+                            },
+                            "title": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "subtitle": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "value": {
+                              "description": "右边突出的值，如金额",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "value_note": {
+                              "description": "对值的补充，如 \"−¥100\"",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "tags": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "text": {
+                                    "type": "string"
+                                  },
+                                  "tone": {
+                                    "description": "是好事、坏事还是要留意；只是分类就不写",
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "enum": [
+                                      "good",
+                                      "bad",
+                                      "warn",
+                                      null
+                                    ]
+                                  }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                  "text"
+                                ]
+                              }
+                            },
+                            "progress": {
+                              "description": "0 到 1",
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "format": "double"
+                            },
+                            "mini": {
+                              "description": "如每天有没有做到，最多 120 个数",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "kind": {
+                                  "oneOf": [
+                                    {
+                                      "description": "走势，如价格、体重",
+                                      "type": "string",
+                                      "const": "trend"
+                                    },
+                                    {
+                                      "description": "每天做到了多少，0 到 1，如打卡",
+                                      "type": "string",
+                                      "const": "days"
+                                    }
+                                  ]
+                                },
+                                "values": {
+                                  "description": "从旧到新",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "number",
+                                    "format": "double"
+                                  }
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "kind",
+                                "values"
+                              ]
+                            },
                             "children": {
-                              "description": "排成一行",
+                              "description": "直接放在这一行里的，如勾选框；和 `title` 至少写一样",
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/$defs/View"
+                              }
+                            },
+                            "action": {
+                              "description": "点这一行做的操作；和 `detail` 只能写一样",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "name": {
+                                  "description": "操作名，由你自己起，如 \"add\"",
+                                  "type": "string"
+                                },
+                                "data": {
+                                  "description": "带给 `act` 的数据，如这一条的编号"
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "name"
+                              ]
+                            },
+                            "detail": {
+                              "description": "点这一行弹出的内容：全部信息、改它的表单、删除按钮等",
                               "type": "array",
                               "items": {
                                 "$ref": "#/$defs/View"
@@ -8493,8 +9391,7 @@
                           },
                           "additionalProperties": false,
                           "required": [
-                            "key",
-                            "children"
+                            "key"
                           ]
                         }
                       },
@@ -8537,15 +9434,101 @@
                           "name"
                         ]
                       },
-                      "style": {
+                      "icon": {
+                        "description": "图标，选最像应用用途的",
                         "type": [
                           "string",
                           "null"
                         ],
                         "enum": [
-                          "primary",
-                          "danger",
+                          "wallet",
+                          "coins",
+                          "chart",
+                          "calculator",
+                          "cart",
+                          "tag",
+                          "receipt",
+                          "checklist",
+                          "note",
+                          "book",
+                          "calendar",
+                          "clock",
+                          "hourglass",
+                          "bell",
+                          "repeat",
+                          "file",
+                          "folder",
+                          "download",
+                          "box",
+                          "image",
+                          "camera",
+                          "music",
+                          "video",
+                          "mic",
+                          "globe",
+                          "news",
+                          "mail",
+                          "chat",
+                          "link",
+                          "search",
+                          "translate",
+                          "code",
+                          "terminal",
+                          "home",
+                          "car",
+                          "plane",
+                          "pin",
+                          "sun",
+                          "rain",
+                          "drop",
+                          "leaf",
+                          "paw",
+                          "food",
+                          "cup",
+                          "heart",
+                          "pill",
+                          "sport",
+                          "moon",
+                          "scale",
+                          "person",
+                          "people",
+                          "gift",
+                          "star",
+                          "game",
+                          "bulb",
+                          "wrench",
+                          "briefcase",
+                          "school",
+                          "blocks",
+                          "circles",
+                          "diamond",
+                          "hexagon",
+                          "waves",
+                          "petals",
                           null
+                        ]
+                      },
+                      "style": {
+                        "anyOf": [
+                          {
+                            "oneOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "primary",
+                                  "danger"
+                                ]
+                              },
+                              {
+                                "description": "整个应用最常做的事，如“记一笔”；最多一个，总是够得着",
+                                "type": "string",
+                                "const": "main"
+                              }
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
                         ]
                       }
                     },
@@ -8554,6 +9537,128 @@
                       "type",
                       "label",
                       "action"
+                    ]
+                  },
+                  {
+                    "description": "一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。里面不能再弹",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "popup"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "icon": {
+                        "description": "图标，选最像应用用途的",
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "wallet",
+                          "coins",
+                          "chart",
+                          "calculator",
+                          "cart",
+                          "tag",
+                          "receipt",
+                          "checklist",
+                          "note",
+                          "book",
+                          "calendar",
+                          "clock",
+                          "hourglass",
+                          "bell",
+                          "repeat",
+                          "file",
+                          "folder",
+                          "download",
+                          "box",
+                          "image",
+                          "camera",
+                          "music",
+                          "video",
+                          "mic",
+                          "globe",
+                          "news",
+                          "mail",
+                          "chat",
+                          "link",
+                          "search",
+                          "translate",
+                          "code",
+                          "terminal",
+                          "home",
+                          "car",
+                          "plane",
+                          "pin",
+                          "sun",
+                          "rain",
+                          "drop",
+                          "leaf",
+                          "paw",
+                          "food",
+                          "cup",
+                          "heart",
+                          "pill",
+                          "sport",
+                          "moon",
+                          "scale",
+                          "person",
+                          "people",
+                          "gift",
+                          "star",
+                          "game",
+                          "bulb",
+                          "wrench",
+                          "briefcase",
+                          "school",
+                          "blocks",
+                          "circles",
+                          "diamond",
+                          "hexagon",
+                          "waves",
+                          "petals",
+                          null
+                        ]
+                      },
+                      "style": {
+                        "anyOf": [
+                          {
+                            "oneOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "primary",
+                                  "danger"
+                                ]
+                              },
+                              {
+                                "description": "整个应用最常做的事，如“记一笔”；最多一个，总是够得着",
+                                "type": "string",
+                                "const": "main"
+                              }
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "children": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/$defs/View"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "label",
+                      "children"
                     ]
                   },
                   {
@@ -8584,6 +9689,27 @@
                         "additionalProperties": false,
                         "required": [
                           "name"
+                        ]
+                      },
+                      "style": {
+                        "anyOf": [
+                          {
+                            "oneOf": [
+                              {
+                                "description": "要做的事，勾了就划掉",
+                                "type": "string",
+                                "const": "task"
+                              },
+                              {
+                                "description": "开关",
+                                "type": "string",
+                                "const": "switch"
+                              }
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
                         ]
                       }
                     },
@@ -8631,9 +9757,24 @@
                                   "const": "date"
                                 },
                                 {
+                                  "description": "值是 \"21:30\" 这样的文字",
+                                  "type": "string",
+                                  "const": "time"
+                                },
+                                {
                                   "description": "从 `options` 里选一个",
                                   "type": "string",
                                   "const": "select"
+                                },
+                                {
+                                  "description": "从 `options` 里选几个，值是一行一个",
+                                  "type": "string",
+                                  "const": "multi"
+                                },
+                                {
+                                  "description": "开关，值是 \"true\" 或 \"false\"",
+                                  "type": "string",
+                                  "const": "toggle"
                                 }
                               ]
                             },
@@ -8648,7 +9789,7 @@
                               "type": "boolean"
                             },
                             "options": {
-                              "description": "只用于 select，而且必须写",
+                              "description": "只用于 select 和 multi，而且必须写",
                               "type": [
                                 "array",
                                 "null"
@@ -8656,6 +9797,28 @@
                               "items": {
                                 "type": "string"
                               }
+                            },
+                            "min": {
+                              "description": "只用于 number；两个都写就有加减按钮",
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "format": "double"
+                            },
+                            "max": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "format": "double"
+                            },
+                            "hint": {
+                              "description": "怎么填，一句话",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "additionalProperties": false,
@@ -8734,14 +9897,46 @@
                         "const": "chart"
                       },
                       "kind": {
-                        "type": "string",
-                        "enum": [
-                          "bar",
-                          "line"
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "bar",
+                              "line"
+                            ]
+                          },
+                          {
+                            "description": "各占多少；数不能是负的",
+                            "type": "string",
+                            "const": "share"
+                          },
+                          {
+                            "description": "每个点从低到高的一条，如血压；`series` 是低的和高的叫什么，如 [\"低压\", \"高压\"]",
+                            "type": "string",
+                            "const": "range"
+                          }
                         ]
                       },
                       "title": {
                         "type": "string"
+                      },
+                      "series": {
+                        "description": "有几组数时每组的名字，如 [\"高压\", \"低压\"]；柱状图和折线图能用",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "band": {
+                        "description": "标出一段，如正常范围 [60, 140] 或一条线 [100, 100]；share 不能用",
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "number",
+                          "format": "double"
+                        }
                       },
                       "points": {
                         "type": "array",
@@ -8752,8 +9947,20 @@
                               "type": "string"
                             },
                             "value": {
-                              "type": "number",
-                              "format": "double"
+                              "description": "图里有几组数时，按 `series` 的顺序写成一列，如 [128, 82]",
+                              "anyOf": [
+                                {
+                                  "type": "number",
+                                  "format": "double"
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "number",
+                                    "format": "double"
+                                  }
+                                }
+                              ]
                             }
                           },
                           "additionalProperties": false,
@@ -8771,6 +9978,262 @@
                       "title",
                       "points"
                     ]
+                  },
+                  {
+                    "description": "一个月的日历，或一周的日期条；`month` 和 `week` 只写一样",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "calendar"
+                      },
+                      "month": {
+                        "description": "\"2026-12\"",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "week": {
+                        "description": "那一周里的任意一天，如 \"2026-12-27\"",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "days": {
+                        "description": "只写有内容的那些天",
+                        "type": "array",
+                        "items": {
+                          "description": "日历里的一天。",
+                          "type": "object",
+                          "properties": {
+                            "date": {
+                              "description": "\"2026-12-27\"，在 `month` 里",
+                              "type": "string"
+                            },
+                            "level": {
+                              "description": "深浅，1 到 4",
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "format": "uint8",
+                              "minimum": 0,
+                              "maximum": 255
+                            },
+                            "selected": {
+                              "description": "正在看的那一天",
+                              "type": "boolean"
+                            },
+                            "text": {
+                              "description": "日期下面的几个字",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "action": {
+                              "description": "点这一天做的操作；和 `detail` 只能写一样",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "name": {
+                                  "description": "操作名，由你自己起，如 \"add\"",
+                                  "type": "string"
+                                },
+                                "data": {
+                                  "description": "带给 `act` 的数据，如这一条的编号"
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "name"
+                              ]
+                            },
+                            "detail": {
+                              "description": "点这一天弹出的内容",
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/$defs/View"
+                              }
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "date"
+                          ]
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "days"
+                    ]
+                  },
+                  {
+                    "description": "一天的时间轴，从早到晚按时刻排；是今天就标出现在",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "schedule"
+                      },
+                      "date": {
+                        "description": "\"2026-12-27\"",
+                        "type": "string"
+                      },
+                      "entries": {
+                        "type": "array",
+                        "items": {
+                          "description": "日程里的一件事。",
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "description": "每一件不同",
+                              "type": "string"
+                            },
+                            "start": {
+                              "description": "\"09:30\"",
+                              "type": "string"
+                            },
+                            "end": {
+                              "description": "不写就是只有开始的时刻",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "note": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "color": {
+                              "description": "属于哪一类，同一类用同一种颜色",
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "enum": [
+                                "red",
+                                "orange",
+                                "amber",
+                                "green",
+                                "teal",
+                                "blue",
+                                "indigo",
+                                "purple",
+                                "pink",
+                                "brown",
+                                "gray",
+                                null
+                              ]
+                            },
+                            "action": {
+                              "description": "点它做的操作；和 `detail` 只能写一样",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "name": {
+                                  "description": "操作名，由你自己起，如 \"add\"",
+                                  "type": "string"
+                                },
+                                "data": {
+                                  "description": "带给 `act` 的数据，如这一条的编号"
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "name"
+                              ]
+                            },
+                            "detail": {
+                              "description": "点它弹出的内容",
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/$defs/View"
+                              }
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "key",
+                            "start",
+                            "title"
+                          ]
+                        }
+                      },
+                      "empty": {
+                        "description": "一件都没有时显示的话",
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "date",
+                      "entries",
+                      "empty"
+                    ]
+                  },
+                  {
+                    "description": "自己走动的时间：只写 `to` 是倒计时，只写 `from` 是从那时起过了多久，都写还有进度。\n都是 `time.now` 那样的毫秒数。到点不会运行应用，也不会通知",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "timer"
+                      },
+                      "label": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "from": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "int64"
+                      },
+                      "to": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "int64"
+                      },
+                      "paused_at": {
+                        "description": "停在这个时刻不走了",
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "int64"
+                      },
+                      "done": {
+                        "description": "到点后显示的话",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "type"
+                    ]
                   }
                 ]
               },
@@ -8785,10 +10248,104 @@
             "required": [
               "app",
               "name",
+              "icon",
+              "color",
               "version",
               "enabled",
               "view",
               "sends_to"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "glance"
+          },
+          "data": {
+            "description": "应用现在最要紧的一条，如 { label: \"这个月\", value: \"¥3,404\" }。`mini` 和 `todos` 只能写一样。",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "label": {
+                "description": "最多 10 个字",
+                "type": "string"
+              },
+              "value": {
+                "description": "写好单位，超过 14 个字会截短",
+                "type": "string"
+              },
+              "mini": {
+                "description": "最多 31 个数",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "oneOf": [
+                      {
+                        "description": "走势，如价格、体重",
+                        "type": "string",
+                        "const": "trend"
+                      },
+                      {
+                        "description": "每天做到了多少，0 到 1，如打卡",
+                        "type": "string",
+                        "const": "days"
+                      }
+                    ]
+                  },
+                  "values": {
+                    "description": "从旧到新",
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "format": "double"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "values"
+                ]
+              },
+              "todos": {
+                "description": "最前面的几件事，最多 3 件",
+                "type": "array",
+                "items": {
+                  "description": "要点里的一件事，只能看。",
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    },
+                    "done": {
+                      "type": "boolean",
+                      "default": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "text"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "label",
+              "value"
             ]
           }
         },
@@ -16875,6 +18432,90 @@
                   "description": "有自己的界面：同一个版本",
                   "type": "boolean"
                 },
+                "glance": {
+                  "description": "应用上次说的最要紧的一条，不可信；没有启用、还没有画过就没有",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "label": {
+                      "description": "最多 10 个字",
+                      "type": "string"
+                    },
+                    "value": {
+                      "description": "写好单位，超过 14 个字会截短",
+                      "type": "string"
+                    },
+                    "mini": {
+                      "description": "最多 31 个数",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "oneOf": [
+                            {
+                              "description": "走势，如价格、体重",
+                              "type": "string",
+                              "const": "trend"
+                            },
+                            {
+                              "description": "每天做到了多少，0 到 1，如打卡",
+                              "type": "string",
+                              "const": "days"
+                            }
+                          ]
+                        },
+                        "values": {
+                          "description": "从旧到新",
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "format": "double"
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "values"
+                      ]
+                    },
+                    "todos": {
+                      "description": "最前面的几件事，最多 3 件",
+                      "type": "array",
+                      "items": {
+                        "description": "要点里的一件事，只能看。",
+                        "type": "object",
+                        "properties": {
+                          "text": {
+                            "type": "string"
+                          },
+                          "done": {
+                            "type": "boolean",
+                            "default": false
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "text"
+                        ]
+                      }
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "label",
+                    "value"
+                  ]
+                },
+                "glance_stale": {
+                  "description": "数据变了、过了一阵，该用 `Command::Glance` 再算",
+                  "type": "boolean",
+                  "default": false
+                },
                 "next_run": {
                   "description": "下一次定时（毫秒时间戳）；没有启用或没有定时则为空",
                   "type": [
@@ -17233,6 +18874,90 @@
               "ui": {
                 "description": "有自己的界面：同一个版本",
                 "type": "boolean"
+              },
+              "glance": {
+                "description": "应用上次说的最要紧的一条，不可信；没有启用、还没有画过就没有",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "label": {
+                    "description": "最多 10 个字",
+                    "type": "string"
+                  },
+                  "value": {
+                    "description": "写好单位，超过 14 个字会截短",
+                    "type": "string"
+                  },
+                  "mini": {
+                    "description": "最多 31 个数",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "oneOf": [
+                          {
+                            "description": "走势，如价格、体重",
+                            "type": "string",
+                            "const": "trend"
+                          },
+                          {
+                            "description": "每天做到了多少，0 到 1，如打卡",
+                            "type": "string",
+                            "const": "days"
+                          }
+                        ]
+                      },
+                      "values": {
+                        "description": "从旧到新",
+                        "type": "array",
+                        "items": {
+                          "type": "number",
+                          "format": "double"
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "values"
+                    ]
+                  },
+                  "todos": {
+                    "description": "最前面的几件事，最多 3 件",
+                    "type": "array",
+                    "items": {
+                      "description": "要点里的一件事，只能看。",
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        },
+                        "done": {
+                          "type": "boolean",
+                          "default": false
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "text"
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "label",
+                  "value"
+                ]
+              },
+              "glance_stale": {
+                "description": "数据变了、过了一阵，该用 `Command::Glance` 再算",
+                "type": "boolean",
+                "default": false
               },
               "next_run": {
                 "description": "下一次定时（毫秒时间戳）；没有启用或没有定时则为空",
@@ -18125,6 +19850,93 @@
         "properties": {
           "result": {
             "type": "string",
+            "const": "home"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "pinned": {
+                "description": "用户固定的应用，按用户排的顺序",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "used": {
+                "description": "打开过的应用，常用和最近用的在前",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "theme": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "light",
+                      "dark"
+                    ]
+                  },
+                  {
+                    "description": "跟随系统",
+                    "type": "string",
+                    "const": "system"
+                  }
+                ]
+              },
+              "effects": {
+                "description": "光、玻璃、展开的过渡等特效多强。",
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "strong"
+                    ]
+                  },
+                  {
+                    "description": "淡淡的光和玻璃",
+                    "type": "string",
+                    "const": "light"
+                  }
+                ]
+              },
+              "layout": {
+                "description": "首页上的应用怎么摆。",
+                "oneOf": [
+                  {
+                    "description": "常用的是卡片，其余是列表",
+                    "type": "string",
+                    "const": "cards"
+                  },
+                  {
+                    "description": "全部是图标",
+                    "type": "string",
+                    "const": "icons"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "pinned",
+              "used",
+              "theme",
+              "effects",
+              "layout"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
             "const": "storage"
           },
           "data": {
@@ -18621,6 +20433,85 @@
                 "type": "string",
                 "const": "column"
               },
+              "glance": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "description": "最多 10 个字"
+                  },
+                  "value": {
+                    "type": "string",
+                    "description": "写好单位，超过 14 个字会截短"
+                  },
+                  "mini": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "const": "trend",
+                            "description": "走势，如价格、体重"
+                          },
+                          {
+                            "type": "string",
+                            "const": "days",
+                            "description": "每天做到了多少，0 到 1，如打卡"
+                          }
+                        ]
+                      },
+                      "values": {
+                        "type": "array",
+                        "items": {
+                          "type": "number",
+                          "format": "double"
+                        },
+                        "description": "从旧到新"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "values"
+                    ],
+                    "description": "最多 31 个数"
+                  },
+                  "todos": {
+                    "type": "array",
+                    "items": {
+                      "description": "要点里的一件事，只能看。",
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        },
+                        "done": {
+                          "type": "boolean",
+                          "default": false
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "text"
+                      ]
+                    },
+                    "description": "最前面的几件事，最多 3 件"
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "description": "首页的应用卡片上显示的一条；只能写在最外面的 column 上"
+              },
               "children": {
                 "type": "array",
                 "items": {
@@ -18659,6 +20550,27 @@
             "properties": {
               "type": {
                 "type": "string",
+                "const": "grid"
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/View"
+                }
+              }
+            },
+            "required": [
+              "type",
+              "children"
+            ],
+            "description": "按宽度自动分成几列"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
                 "const": "card"
               },
               "title": {
@@ -18666,6 +20578,87 @@
                   "string",
                   "null"
                 ]
+              },
+              "icon": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "wallet",
+                  "coins",
+                  "chart",
+                  "calculator",
+                  "cart",
+                  "tag",
+                  "receipt",
+                  "checklist",
+                  "note",
+                  "book",
+                  "calendar",
+                  "clock",
+                  "hourglass",
+                  "bell",
+                  "repeat",
+                  "file",
+                  "folder",
+                  "download",
+                  "box",
+                  "image",
+                  "camera",
+                  "music",
+                  "video",
+                  "mic",
+                  "globe",
+                  "news",
+                  "mail",
+                  "chat",
+                  "link",
+                  "search",
+                  "translate",
+                  "code",
+                  "terminal",
+                  "home",
+                  "car",
+                  "plane",
+                  "pin",
+                  "sun",
+                  "rain",
+                  "drop",
+                  "leaf",
+                  "paw",
+                  "food",
+                  "cup",
+                  "heart",
+                  "pill",
+                  "sport",
+                  "moon",
+                  "scale",
+                  "person",
+                  "people",
+                  "gift",
+                  "star",
+                  "game",
+                  "bulb",
+                  "wrench",
+                  "briefcase",
+                  "school",
+                  "blocks",
+                  "circles",
+                  "diamond",
+                  "hexagon",
+                  "waves",
+                  "petals",
+                  null
+                ],
+                "description": "图标，选最像应用用途的"
+              },
+              "collapsed": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "写了就能收起、展开；true 是一开始收着，这时要有 `title`"
               },
               "children": {
                 "type": "array",
@@ -18685,21 +20678,70 @@
             "properties": {
               "type": {
                 "type": "string",
+                "const": "tabs"
+              },
+              "tabs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "children": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/View"
+                      }
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "label",
+                    "children"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "type",
+              "tabs"
+            ],
+            "description": "分页，切换时不运行应用"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
                 "const": "text"
               },
               "text": {
                 "type": "string"
               },
               "style": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "enum": [
-                  "title",
-                  "strong",
-                  "hint",
-                  null
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "title",
+                          "strong",
+                          "hint"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "const": "article",
+                        "description": "要读的长文，如文章、总结"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               }
             },
@@ -18714,7 +20756,214 @@
             "properties": {
               "type": {
                 "type": "string",
+                "const": "stat"
+              },
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string",
+                "description": "写好单位，如 \"¥3,404.50\""
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "补充的一句"
+              },
+              "progress": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double",
+                "description": "0 到 1，画成进度条"
+              },
+              "icon": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "wallet",
+                  "coins",
+                  "chart",
+                  "calculator",
+                  "cart",
+                  "tag",
+                  "receipt",
+                  "checklist",
+                  "note",
+                  "book",
+                  "calendar",
+                  "clock",
+                  "hourglass",
+                  "bell",
+                  "repeat",
+                  "file",
+                  "folder",
+                  "download",
+                  "box",
+                  "image",
+                  "camera",
+                  "music",
+                  "video",
+                  "mic",
+                  "globe",
+                  "news",
+                  "mail",
+                  "chat",
+                  "link",
+                  "search",
+                  "translate",
+                  "code",
+                  "terminal",
+                  "home",
+                  "car",
+                  "plane",
+                  "pin",
+                  "sun",
+                  "rain",
+                  "drop",
+                  "leaf",
+                  "paw",
+                  "food",
+                  "cup",
+                  "heart",
+                  "pill",
+                  "sport",
+                  "moon",
+                  "scale",
+                  "person",
+                  "people",
+                  "gift",
+                  "star",
+                  "game",
+                  "bulb",
+                  "wrench",
+                  "briefcase",
+                  "school",
+                  "blocks",
+                  "circles",
+                  "diamond",
+                  "hexagon",
+                  "waves",
+                  "petals",
+                  null
+                ],
+                "description": "图标，选最像应用用途的"
+              },
+              "style": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "const": "main",
+                        "description": "整个界面最要紧的那个数，放在最上面"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tag": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "tone": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "good",
+                      "bad",
+                      "warn",
+                      null
+                    ],
+                    "description": "是好事、坏事还是要留意；只是分类就不写"
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "description": "数字旁边的短评，如 \"正常\""
+              },
+              "mini": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "const": "trend",
+                        "description": "走势，如价格、体重"
+                      },
+                      {
+                        "type": "string",
+                        "const": "days",
+                        "description": "每天做到了多少，0 到 1，如打卡"
+                      }
+                    ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "format": "double"
+                    },
+                    "description": "从旧到新"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "values"
+                ],
+                "description": "最近的走势，最多 120 个数"
+              }
+            },
+            "required": [
+              "type",
+              "label",
+              "value"
+            ],
+            "description": "突出的一个数或一句话"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
                 "const": "list"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "这一组的标题，如日期"
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "标题右边的话，如这一天的合计"
               },
               "items": {
                 "type": "array",
@@ -18725,8 +20974,228 @@
                       "description": "每一条不同，而且不随位置变，如编号",
                       "type": "string"
                     },
+                    "icon": {
+                      "description": "图标，选最像应用用途的",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "wallet",
+                        "coins",
+                        "chart",
+                        "calculator",
+                        "cart",
+                        "tag",
+                        "receipt",
+                        "checklist",
+                        "note",
+                        "book",
+                        "calendar",
+                        "clock",
+                        "hourglass",
+                        "bell",
+                        "repeat",
+                        "file",
+                        "folder",
+                        "download",
+                        "box",
+                        "image",
+                        "camera",
+                        "music",
+                        "video",
+                        "mic",
+                        "globe",
+                        "news",
+                        "mail",
+                        "chat",
+                        "link",
+                        "search",
+                        "translate",
+                        "code",
+                        "terminal",
+                        "home",
+                        "car",
+                        "plane",
+                        "pin",
+                        "sun",
+                        "rain",
+                        "drop",
+                        "leaf",
+                        "paw",
+                        "food",
+                        "cup",
+                        "heart",
+                        "pill",
+                        "sport",
+                        "moon",
+                        "scale",
+                        "person",
+                        "people",
+                        "gift",
+                        "star",
+                        "game",
+                        "bulb",
+                        "wrench",
+                        "briefcase",
+                        "school",
+                        "blocks",
+                        "circles",
+                        "diamond",
+                        "hexagon",
+                        "waves",
+                        "petals",
+                        null
+                      ]
+                    },
+                    "color": {
+                      "description": "属于哪一类，同一类用同一种颜色；不写就是应用的颜色",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "red",
+                        "orange",
+                        "amber",
+                        "green",
+                        "teal",
+                        "blue",
+                        "indigo",
+                        "purple",
+                        "pink",
+                        "brown",
+                        "gray",
+                        null
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "subtitle": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "value": {
+                      "description": "右边突出的值，如金额",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "value_note": {
+                      "description": "对值的补充，如 \"−¥100\"",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "tags": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "text": {
+                            "type": "string"
+                          },
+                          "tone": {
+                            "description": "是好事、坏事还是要留意；只是分类就不写",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "good",
+                              "bad",
+                              "warn",
+                              null
+                            ]
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "text"
+                        ]
+                      }
+                    },
+                    "progress": {
+                      "description": "0 到 1",
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "format": "double"
+                    },
+                    "mini": {
+                      "description": "如每天有没有做到，最多 120 个数",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "oneOf": [
+                            {
+                              "description": "走势，如价格、体重",
+                              "type": "string",
+                              "const": "trend"
+                            },
+                            {
+                              "description": "每天做到了多少，0 到 1，如打卡",
+                              "type": "string",
+                              "const": "days"
+                            }
+                          ]
+                        },
+                        "values": {
+                          "description": "从旧到新",
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "format": "double"
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "values"
+                      ]
+                    },
                     "children": {
-                      "description": "排成一行",
+                      "description": "直接放在这一行里的，如勾选框；和 `title` 至少写一样",
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/View"
+                      }
+                    },
+                    "action": {
+                      "description": "点这一行做的操作；和 `detail` 只能写一样",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "name": {
+                          "description": "操作名，由你自己起，如 \"add\"",
+                          "type": "string"
+                        },
+                        "data": {
+                          "description": "带给 `act` 的数据，如这一条的编号"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "name"
+                      ]
+                    },
+                    "detail": {
+                      "description": "点这一行弹出的内容：全部信息、改它的表单、删除按钮等",
                       "type": "array",
                       "items": {
                         "$ref": "#/$defs/View"
@@ -18735,8 +21204,7 @@
                   },
                   "additionalProperties": false,
                   "required": [
-                    "key",
-                    "children"
+                    "key"
                   ]
                 }
               },
@@ -18779,15 +21247,101 @@
                 ],
                 "description": "点了之后交给 `act` 的内容。"
               },
-              "style": {
+              "icon": {
                 "type": [
                   "string",
                   "null"
                 ],
                 "enum": [
-                  "primary",
-                  "danger",
+                  "wallet",
+                  "coins",
+                  "chart",
+                  "calculator",
+                  "cart",
+                  "tag",
+                  "receipt",
+                  "checklist",
+                  "note",
+                  "book",
+                  "calendar",
+                  "clock",
+                  "hourglass",
+                  "bell",
+                  "repeat",
+                  "file",
+                  "folder",
+                  "download",
+                  "box",
+                  "image",
+                  "camera",
+                  "music",
+                  "video",
+                  "mic",
+                  "globe",
+                  "news",
+                  "mail",
+                  "chat",
+                  "link",
+                  "search",
+                  "translate",
+                  "code",
+                  "terminal",
+                  "home",
+                  "car",
+                  "plane",
+                  "pin",
+                  "sun",
+                  "rain",
+                  "drop",
+                  "leaf",
+                  "paw",
+                  "food",
+                  "cup",
+                  "heart",
+                  "pill",
+                  "sport",
+                  "moon",
+                  "scale",
+                  "person",
+                  "people",
+                  "gift",
+                  "star",
+                  "game",
+                  "bulb",
+                  "wrench",
+                  "briefcase",
+                  "school",
+                  "blocks",
+                  "circles",
+                  "diamond",
+                  "hexagon",
+                  "waves",
+                  "petals",
                   null
+                ],
+                "description": "图标，选最像应用用途的"
+              },
+              "style": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "primary",
+                          "danger"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "const": "main",
+                        "description": "整个应用最常做的事，如“记一笔”；最多一个，总是够得着"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               }
             },
@@ -18796,6 +21350,128 @@
               "label",
               "action"
             ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "popup"
+              },
+              "label": {
+                "type": "string"
+              },
+              "icon": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "wallet",
+                  "coins",
+                  "chart",
+                  "calculator",
+                  "cart",
+                  "tag",
+                  "receipt",
+                  "checklist",
+                  "note",
+                  "book",
+                  "calendar",
+                  "clock",
+                  "hourglass",
+                  "bell",
+                  "repeat",
+                  "file",
+                  "folder",
+                  "download",
+                  "box",
+                  "image",
+                  "camera",
+                  "music",
+                  "video",
+                  "mic",
+                  "globe",
+                  "news",
+                  "mail",
+                  "chat",
+                  "link",
+                  "search",
+                  "translate",
+                  "code",
+                  "terminal",
+                  "home",
+                  "car",
+                  "plane",
+                  "pin",
+                  "sun",
+                  "rain",
+                  "drop",
+                  "leaf",
+                  "paw",
+                  "food",
+                  "cup",
+                  "heart",
+                  "pill",
+                  "sport",
+                  "moon",
+                  "scale",
+                  "person",
+                  "people",
+                  "gift",
+                  "star",
+                  "game",
+                  "bulb",
+                  "wrench",
+                  "briefcase",
+                  "school",
+                  "blocks",
+                  "circles",
+                  "diamond",
+                  "hexagon",
+                  "waves",
+                  "petals",
+                  null
+                ],
+                "description": "图标，选最像应用用途的"
+              },
+              "style": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "primary",
+                          "danger"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "const": "main",
+                        "description": "整个应用最常做的事，如“记一笔”；最多一个，总是够得着"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/View"
+                }
+              }
+            },
+            "required": [
+              "type",
+              "label",
+              "children"
+            ],
+            "description": "一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。里面不能再弹"
           },
           {
             "type": "object",
@@ -18827,6 +21503,27 @@
                   "name"
                 ],
                 "description": "点了之后交给 `act` 的内容。"
+              },
+              "style": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "const": "task",
+                        "description": "要做的事，勾了就划掉"
+                      },
+                      {
+                        "type": "string",
+                        "const": "switch",
+                        "description": "开关"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -18873,9 +21570,24 @@
                           "const": "date"
                         },
                         {
+                          "description": "值是 \"21:30\" 这样的文字",
+                          "type": "string",
+                          "const": "time"
+                        },
+                        {
                           "description": "从 `options` 里选一个",
                           "type": "string",
                           "const": "select"
+                        },
+                        {
+                          "description": "从 `options` 里选几个，值是一行一个",
+                          "type": "string",
+                          "const": "multi"
+                        },
+                        {
+                          "description": "开关，值是 \"true\" 或 \"false\"",
+                          "type": "string",
+                          "const": "toggle"
                         }
                       ]
                     },
@@ -18890,7 +21602,7 @@
                       "type": "boolean"
                     },
                     "options": {
-                      "description": "只用于 select，而且必须写",
+                      "description": "只用于 select 和 multi，而且必须写",
                       "type": [
                         "array",
                         "null"
@@ -18898,6 +21610,28 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "min": {
+                      "description": "只用于 number；两个都写就有加减按钮",
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "format": "double"
+                    },
+                    "max": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "format": "double"
+                    },
+                    "hint": {
+                      "description": "怎么填，一句话",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "additionalProperties": false,
@@ -18976,14 +21710,46 @@
                 "const": "chart"
               },
               "kind": {
-                "type": "string",
-                "enum": [
-                  "bar",
-                  "line"
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "bar",
+                      "line"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "share",
+                    "description": "各占多少；数不能是负的"
+                  },
+                  {
+                    "type": "string",
+                    "const": "range",
+                    "description": "每个点从低到高的一条，如血压；`series` 是低的和高的叫什么，如 [\"低压\", \"高压\"]"
+                  }
                 ]
               },
               "title": {
                 "type": "string"
+              },
+              "series": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "有几组数时每组的名字，如 [\"高压\", \"低压\"]；柱状图和折线图能用"
+              },
+              "band": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "description": "标出一段，如正常范围 [60, 140] 或一条线 [100, 100]；share 不能用"
               },
               "points": {
                 "type": "array",
@@ -18994,8 +21760,20 @@
                       "type": "string"
                     },
                     "value": {
-                      "type": "number",
-                      "format": "double"
+                      "description": "图里有几组数时，按 `series` 的顺序写成一列，如 [128, 82]",
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "format": "double"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "format": "double"
+                          }
+                        }
+                      ]
                     }
                   },
                   "additionalProperties": false,
@@ -19012,6 +21790,262 @@
               "title",
               "points"
             ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "calendar"
+              },
+              "month": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "\"2026-12\""
+              },
+              "week": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "那一周里的任意一天，如 \"2026-12-27\""
+              },
+              "days": {
+                "type": "array",
+                "items": {
+                  "description": "日历里的一天。",
+                  "type": "object",
+                  "properties": {
+                    "date": {
+                      "description": "\"2026-12-27\"，在 `month` 里",
+                      "type": "string"
+                    },
+                    "level": {
+                      "description": "深浅，1 到 4",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint8",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "selected": {
+                      "description": "正在看的那一天",
+                      "type": "boolean"
+                    },
+                    "text": {
+                      "description": "日期下面的几个字",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "action": {
+                      "description": "点这一天做的操作；和 `detail` 只能写一样",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "name": {
+                          "description": "操作名，由你自己起，如 \"add\"",
+                          "type": "string"
+                        },
+                        "data": {
+                          "description": "带给 `act` 的数据，如这一条的编号"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "name"
+                      ]
+                    },
+                    "detail": {
+                      "description": "点这一天弹出的内容",
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/View"
+                      }
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "date"
+                  ]
+                },
+                "description": "只写有内容的那些天"
+              }
+            },
+            "required": [
+              "type",
+              "days"
+            ],
+            "description": "一个月的日历，或一周的日期条；`month` 和 `week` 只写一样"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "schedule"
+              },
+              "date": {
+                "type": "string",
+                "description": "\"2026-12-27\""
+              },
+              "entries": {
+                "type": "array",
+                "items": {
+                  "description": "日程里的一件事。",
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "description": "每一件不同",
+                      "type": "string"
+                    },
+                    "start": {
+                      "description": "\"09:30\"",
+                      "type": "string"
+                    },
+                    "end": {
+                      "description": "不写就是只有开始的时刻",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "color": {
+                      "description": "属于哪一类，同一类用同一种颜色",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "red",
+                        "orange",
+                        "amber",
+                        "green",
+                        "teal",
+                        "blue",
+                        "indigo",
+                        "purple",
+                        "pink",
+                        "brown",
+                        "gray",
+                        null
+                      ]
+                    },
+                    "action": {
+                      "description": "点它做的操作；和 `detail` 只能写一样",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "name": {
+                          "description": "操作名，由你自己起，如 \"add\"",
+                          "type": "string"
+                        },
+                        "data": {
+                          "description": "带给 `act` 的数据，如这一条的编号"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "name"
+                      ]
+                    },
+                    "detail": {
+                      "description": "点它弹出的内容",
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/View"
+                      }
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "key",
+                    "start",
+                    "title"
+                  ]
+                }
+              },
+              "empty": {
+                "type": "string",
+                "description": "一件都没有时显示的话"
+              }
+            },
+            "required": [
+              "type",
+              "date",
+              "entries",
+              "empty"
+            ],
+            "description": "一天的时间轴，从早到晚按时刻排；是今天就标出现在"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "timer"
+              },
+              "label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "from": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "to": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "paused_at": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "停在这个时刻不走了"
+              },
+              "done": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "到点后显示的话"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "description": "自己走动的时间：只写 `to` 是倒计时，只写 `from` 是从那时起过了多久，都写还有进度。\n都是 `time.now` 那样的毫秒数。到点不会运行应用，也不会通知"
           }
         ],
         "description": "一个部件。整个界面也是一个部件。"

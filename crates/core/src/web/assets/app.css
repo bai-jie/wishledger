@@ -192,6 +192,7 @@ h1 .tag { vertical-align: 4px; }
 .stepper .now { background: var(--sunken); color: var(--ink); font-weight: 550; }
 .keeping { display: grid; gap: 12px; }
 /* 内容已由用户删除 */
+.inner[open] { display: grid; gap: var(--gap); }
 .erased { color: var(--muted); font-style: normal; }
 .erase, .discard { border-top: .5px solid var(--line); padding-top: 12px; margin-top: 4px; }
 .abilities h3, .plan h3 { margin-top: 6px; }
@@ -266,7 +267,11 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 /* 待批准 */
 .cards { gap: 20px; }
 .card { display: grid; align-content: start; }
-.card > header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; align-items: baseline; padding: 16px 20px 0; }
+.card > header { display: flex; gap: 12px; align-items: center; padding: 16px 20px 0; }
+.card > header > div { flex: 1; min-width: 0; }
+.card h2 { font-size: var(--font); }
+.ask-summary { font-size: calc(var(--font) * 1.27); font-weight: 600; line-height: 1.4; letter-spacing: -.01em; }
+.ask-summary .exact { font-family: inherit; font-size: inherit; }
 .card-body { padding: 14px 20px 18px; }
 .card-foot { padding: 16px 20px 18px; border-top: .5px solid var(--line); display: grid; gap: 12px; }
 .card.over { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
@@ -275,6 +280,7 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .card.over .outcome { order: -1; padding-top: 14px; }
 .argument { display: grid; gap: 4px; }
 .decide { gap: 12px 16px; }
+.reject { background: var(--sunken); box-shadow: none; }
 .approve, .reject { min-width: 110px; min-height: 42px; justify-content: center; font-weight: 600; }
 .left { color: var(--warn); font-weight: 550; }
 
@@ -315,54 +321,10 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .view-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; align-items: start; }
 .view-pair > section { min-width: 0; }
 /* 应用界面：框里是应用的内容，框外是系统的 */
-.app-ui { border-radius: var(--radius); background: var(--surface); box-shadow: 0 0 0 1px var(--edge); }
-.app-ui:focus { outline: none; }
-.app-ui-note { font-size: var(--text-xs); color: var(--muted); padding: 7px 18px 0; }
-.app-ui-body { padding: 10px 18px 18px; overflow-wrap: anywhere; contain: paint; border-radius: inherit; }
-.ui-column, .ui-card { display: grid; gap: 14px; min-width: 0; }
-.ui-column > *, .ui-card > * { min-width: 0; }
-.ui-card { border: 1px solid var(--line); border-radius: 6px; padding: 16px; align-content: start; }
-.ui-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
-.ui-row > * { min-width: 0; }
-.ui-row > .ui-card, .ui-row > .ui-column { flex: 1 1 220px; align-self: stretch; align-content: start; }
-.ui-row > .ui-form, .ui-row > .ui-chart, .ui-row > .ui-table, .ui-row > .ui-list { flex: 1 1 280px; }
-.ui-text p { min-height: 1.65em; unicode-bidi: isolate; white-space: pre-wrap; }
-.ui-text.title { font-size: var(--text-l); font-weight: 600; }
-.ui-text.strong { font-weight: 600; }
-.ui-text.hint { font-size: var(--text-s); }
-.ui-list { list-style: none; padding: 0; border-top: 1px solid var(--line); }
-.ui-list > li { padding: 10px 0; border-bottom: 1px solid var(--line); }
-.ui-list > li > :first-child { flex: 1 1 0; min-width: min(100%, 8em); }
-.ui-list button { min-height: 30px; padding: 4px 12px; font-size: var(--text-s); }
-.ui-list button.danger { background: none; color: var(--bad); border-color: var(--line-strong); }
-.ui-list button.danger:hover:not(:disabled) { background: var(--bad-soft); filter: none; }
-.ui-empty { color: var(--muted); }
-.ui-check input { width: 18px; height: 18px; flex: none; align-self: center; accent-color: var(--accent); }
-.ui-button button { white-space: normal; }
-.ui-form { max-width: 560px; }
-.ui-table { overflow-x: auto; }
-.ui-table table { border-collapse: collapse; min-width: 50%; font-size: var(--text-m); }
-.ui-table th, .ui-table td { text-align: left; padding: 7px 16px 7px 0; border-bottom: 1px solid var(--line); min-width: 4em; }
-.ui-table th { color: var(--muted); font-weight: 500; font-size: var(--text-s); }
-.ui-table .number { font-variant-numeric: tabular-nums; }
-.ui-chart { margin: 0; display: grid; gap: 4px; }
-.ui-chart figcaption { font-weight: 600; }
-.ui-readout { color: var(--muted); font-size: var(--text-s); font-variant-numeric: tabular-nums; }
-.ui-plot { min-height: 220px; overflow: hidden; }
-.ui-plot svg { display: block; }
-.ui-plot text { fill: var(--muted); font-size: var(--text-xs); }
-.ui-plot .grid { stroke: var(--line); }
-.ui-plot .base { stroke: var(--line-strong); }
-.ui-plot .stroke { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
-.ui-plot .mark { fill: var(--accent); }
-.ui-plot .dot { stroke: var(--surface); stroke-width: 2; }
-.ui-plot .far { visibility: hidden; }
-.ui-plot .mark.on { visibility: visible; stroke: var(--ink); stroke-width: 1.5; }
-.ui-plot .area { fill: transparent; }
 .ui-result:empty { display: none; }
 .ui-result { position: sticky; bottom: 8px; z-index: 2; margin-top: 12px; }
-.ui-told { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 6px; padding: 9px 14px; overflow-wrap: anywhere; }
-.ui-told.bad { background: var(--bad-soft); border-color: var(--bad); }
+.ui-told { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent), 0 10px 30px -10px var(--shade); border-radius: var(--radius-m); padding: 11px 16px; overflow-wrap: anywhere; }
+.ui-told.bad { background: var(--bad-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 30%, transparent), 0 10px 30px -10px var(--shade); }
 .ui-told > button:last-child { margin-left: auto; }
 
 /* 解释应用：左边是话，右边是代码；窄的时候代码在下面 */
@@ -412,10 +374,6 @@ dialog .buttons { justify-content: flex-end; }
   /* iOS 里小于 16px 的输入框一点就放大整页 */
   input:not([type=checkbox]), textarea, select { font-size: max(16px, var(--font)); min-height: 44px; }
   .steps, .result { padding: 16px; }
-  .app-ui-body { padding: 8px 14px 14px; }
-  .app-ui-note { padding-inline: 14px; }
-  .ui-list button { min-height: 40px; }
-  .ui-check { min-height: 40px; align-items: center; }
   .entry-tags { max-width: 110px; }
   .detail { padding-left: 0; }
   .filters { gap: 10px; }

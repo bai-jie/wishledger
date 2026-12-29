@@ -1,0 +1,12 @@
+{
+  "id": "focus",
+  "version": 1,
+  "name": "专注",
+  "description": "定一段时间专心做一件事，看每天专注了多久",
+  "icon": "hourglass",
+  "color": "indigo",
+  "ui": { "actor": "main" },
+  "permissions": {
+    "state": true
+  }
+}

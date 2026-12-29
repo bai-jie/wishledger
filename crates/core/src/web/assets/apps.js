@@ -64,7 +64,7 @@ export async function one(root, { id }) {
     ];
     const look = info.next_step === "agree_and_enable" && await drawn(id);
     // 改样子的，和正在用的比着看；正在用的画不出来就只看新的
-    if (look && info.active) look.now = (await run("app_view", { app: id }).catch(() => null))?.view;
+    if (look && info.active) look.now = await run("app_view", { app: id }).catch(() => undefined);
     // 取数据、画界面时可能开始填了
     if (force !== true && busy()) {
       seen = undefined;
@@ -95,10 +95,11 @@ export async function one(root, { id }) {
       info.pending ? (review.one_step ? together(info, review, settings, look, asks(info, models).length > 0, redraw)
         : steps(info, review, settings, redraw))
         : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review, info, redraw), settingsForm(info, settings, redraw, false, review.one_step)],
-      versionList(info, versions, redraw),
+      h("details", { class: "inner", open: !!info.pending && !!info.active }, h("summary", {}, "版本和代码"),
+        h("p", { class: "hint" }, "应用 ID：", u(info.app, "id"), info.active && `，正在用版本 ${info.active.version}`),
+        versionList(info, versions, redraw),
+        source(info)),
       info.pending && h("p", {}, "看不懂代码？", h("a", { href: explain(id) }, "让模型用大白话解释它")),
-      source(info),
-      h("p", { class: "hint" }, "应用 ID：", u(info.app, "id"), info.active && `，正在用版本 ${info.active.version}`),
       data && leaving(info, data, () => forget(id), redraw));
   }
   await draw(true);
@@ -437,7 +438,7 @@ const firstLook = (app, v) => {
   let look;
   let can = !v.error;
   try {
-    look = v.its ? cannotDraw(app, v.error) : v.error ? h("div", { class: "risk" }, u(v.error)) : still(v.view);
+    look = v.its ? cannotDraw(app, v.error) : v.error ? h("div", { class: "risk" }, u(v.error)) : still(v);
   } catch (e) {
     look = cannotDraw(app, message(e));
     can = false;

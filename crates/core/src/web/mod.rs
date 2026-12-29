@@ -122,6 +122,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/" => ("text/html; charset=utf-8", file!("index.html").as_bytes()),
         "/app.css" => css(file!("app.css")),
         "/shell.css" => css(file!("shell.css")),
+        "/view.css" => css(file!("view.css")),
         "/effects.css" => css(file!("effects.css")),
         "/icon.svg" => ("image/svg+xml", file!("icon.svg").as_bytes()),
         "/main.js" => js(file!("main.js")),
@@ -141,6 +142,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/apps.js" => js(file!("apps.js")),
         "/fix.js" => js(file!("fix.js")),
         "/view.js" => js(file!("view.js")),
+        "/widgets.js" => js(file!("widgets.js")),
         "/progress.js" => js(file!("progress.js")),
         "/wish.js" => js(file!("wish.js")),
         "/explain.js" => js(file!("explain.js")),
@@ -200,6 +202,8 @@ fn samples() -> Vec<Package> {
         sample!("page-digest"),
         sample!("expense"),
         sample!("todo"),
+        sample!("habits"),
+        sample!("focus"),
         sample!("notes-digest"),
     ]
     .into_iter()
@@ -241,6 +245,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | ClearAppData { .. }
         | Trigger { .. }
         | AppView { .. }
+        | Glance { .. }
         | AppAct { .. }
         | UndoRun { .. }
         | UndoRequest { .. }

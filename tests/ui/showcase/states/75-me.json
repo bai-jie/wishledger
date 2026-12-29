@@ -1,7 +1,7 @@
 {
   "title": "我的",
   "states": [
-    { "id": "me", "title": "平常", "page": "#/me", "answers": { "rules": [{ "id": 3, "outcome": "deny", "app": null, "capability": "net.get", "note": "", "switch": false }], "approvals": [{ "$like": "approval" }, { "$like": "approval.move" }] } },
+    { "id": "me", "title": "平常", "page": "#/me", "answers": { "rules": [{ "id": 3, "outcome": "deny", "capability": "net.get" }], "approvals": [{ "$like": "approval" }, { "$like": "approval.move" }] } },
     { "id": "me-first", "title": "还没有模型", "page": "#/me", "answers": { "models": { "services": [], "configs": [], "uses": [] }, "secrets": [] } },
     { "id": "help", "title": "帮助", "page": "#/help", "steps": [{ "click": "应用会不会乱动我的东西？" }] }
   ]

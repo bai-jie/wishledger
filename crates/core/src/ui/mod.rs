@@ -4,6 +4,7 @@
 //! 也不等应用正在进行的运行。界面操作（`AppAct`）走平常的路：一个 `ui.action` 事件，
 //! 一次运行，应用发出的请求照常送审、记账、可以撤销。点按钮不等于批准。
 
+pub(crate) mod glance;
 pub mod look;
 pub mod view;
 pub(crate) mod walk;
@@ -177,6 +178,11 @@ impl Reader<'_> {
     }
 }
 
+/// 是它自己画不出来，不是系统正忙。
+fn by_app(e: &Stopped) -> bool {
+    matches!(e.by, StoppedBy::App | StoppedBy::Input | StoppedBy::Limit)
+}
+
 fn not_ready(m: impl Into<String>) -> CommandError {
     CommandError::new(CommandErrorCode::NotReady, m)
 }
@@ -209,23 +215,32 @@ impl Core {
             requests: AtomicU32::new(0),
             stop: &|| self.closing_reason(),
         };
+        let mark = match preview {
+            true => None,
+            false => Some(self.before_glance(app, &loaded.config)?),
+        };
         let context = Context {
             settings: loaded.config.settings.clone(),
         };
-        let view = draw(
+        let drawn = draw(
             self.options.helper.as_ref(),
             &loaded.code,
             &context,
             &host,
             time,
             &self.sandbox_limits(),
-        )
-        .map_err(|e| {
-            let code = match e.by {
-                StoppedBy::App | StoppedBy::Input | StoppedBy::Limit => {
-                    CommandErrorCode::CannotDraw
-                }
-                _ => CommandErrorCode::NotReady,
+        );
+        if let Some(m) = &mark {
+            match &drawn {
+                Ok(v) => self.keep_glance(app, m, v.glance())?,
+                Err(e) if by_app(e) => self.keep_glance(app, m, None)?,
+                Err(_) => {}
+            }
+        }
+        let view = drawn.map_err(|e| {
+            let code = match by_app(&e) {
+                true => CommandErrorCode::CannotDraw,
+                false => CommandErrorCode::NotReady,
             };
             let m = format!("界面画不出来：{}", clip(&e.reason, 2000));
             CommandError::new(code, m)

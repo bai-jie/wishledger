@@ -38,6 +38,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "preview" => "plan",
         "confirm_plan" | "agree_and_enable" | "undo_run" | "undo_request" => "executed",
         "app_view" => "app_view",
+        "glance" => "glance",
         "trigger" | "app_act" => "triggered",
         "timeline" => "timeline",
         "run" => "run",
@@ -194,12 +195,12 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
                 a.iter().all(|s| {
                     let mut keys: Vec<_> = s.as_object().into_iter().flat_map(Map::keys).collect();
                     keys.sort();
-                    keys == ["description", "id", "name"]
+                    keys == ["color", "description", "icon", "id", "name", "ui"]
                 })
             });
             return ok
                 .then_some(())
-                .ok_or("每个样例只有 id、name、description".into());
+                .ok_or("每个样例只有 id、name、description、icon、color、ui".into());
         }
         _ => {}
     }

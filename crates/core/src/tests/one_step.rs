@@ -326,7 +326,7 @@ fn what_was_agreed_is_kept() {
 #[test]
 fn samples_take_the_right_way() {
     let e = Env::new();
-    for name in ["todo", "expense"] {
+    for name in ["todo", "expense", "habits", "focus"] {
         e.install(sample(name));
         assert_eq!(
             e.app(name).next_step,

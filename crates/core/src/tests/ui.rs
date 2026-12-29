@@ -90,7 +90,7 @@ fn state_list_is_limited_in_size_and_to_the_app() {
 
 // ---------- 应用界面 ----------
 
-use crate::ui::view::View;
+use crate::ui::view::{Glance, View};
 
 pub(super) const NOTES: &str = r#"
 export async function view(context: Context): Promise<View> {
@@ -150,6 +150,14 @@ pub(super) fn see(e: &Env, app: &str) -> CommandResult<AppView> {
     };
     match e.sys().execute(c)? {
         Response::AppView(v) => Ok(*v),
+        r => panic!("{r:?}"),
+    }
+}
+
+/// 首页要的要点，旧了就再算。
+pub(super) fn glance(e: &Env, app: &str) -> Option<Glance> {
+    match e.run(Command::Glance { app: app.into() }) {
+        Response::Glance(g) => g,
         r => panic!("{r:?}"),
     }
 }
@@ -989,4 +997,95 @@ fn numbers_too_big_to_draw_are_refused() {
     show_ui(&e, "big", json!({"state": true}), body);
     let r = see(&e, "big").unwrap_err();
     assert!(r.message.contains("的数太大，画不出来"), "{r}");
+}
+
+// ---------- 要点 ----------
+
+const GLANCES: &str = r#"
+export async function view(): Promise<View> {
+  const v = (await state.get({ key: "v" })).value;
+  if (v === "坏") throw new Error("画不出来");
+  return { type: "column", glance: { label: "还有", value: String(v ?? "") }, children: [] };
+}
+export async function act(a: UiAction): Promise<void> { await state.set({ key: "v", value: a.data }); }"#;
+
+/// 首页读存下的，不运行应用；数据变了、过了一阵、换了一天才要再算。
+#[test]
+fn glances_are_kept_until_something_changes() {
+    let e = Env::new();
+    let kept = || {
+        let a = e.app("g");
+        (a.glance.map(|g| g.value), a.glance_stale)
+    };
+    let set = |v: &str| act(&e, "g", "set", json!(v), json!({})).unwrap();
+    let some = |v: &str| Some(v.to_string());
+    e.enable(ui_package("g", json!({"state": true}), GLANCES));
+    assert_eq!(kept(), (None, true), "还没有画过");
+    assert!(glance(&e, "g").is_none());
+    assert_eq!(kept(), (None, false), "它没有要点，也不用再问");
+    set("3 件");
+    assert!(kept().1);
+    assert_eq!(glance(&e, "g").unwrap().value, "3 件");
+    assert_eq!(kept(), (some("3 件"), false));
+    // 打开它的界面也会更新
+    set("2 件");
+    assert_eq!(kept(), (some("3 件"), true), "再算之前先用旧的");
+    see(&e, "g").unwrap();
+    assert_eq!(kept(), (some("2 件"), false));
+    e.clock.fetch_add(2 * 3_600_000, Ordering::SeqCst);
+    assert!(kept().1, "过了一阵");
+    glance(&e, "g");
+    assert!(!kept().1);
+    // 画不出来不会每次打开首页都试
+    set("坏");
+    assert!(glance(&e, "g").is_none());
+    assert_eq!(kept(), (None, false));
+    // 停用了就不显示
+    set("1 件");
+    glance(&e, "g");
+    e.run(Command::Disable { app: "g".into() });
+    assert_eq!(kept(), (None, false));
+    e.run(Command::Enable { app: "g".into() });
+    assert_eq!(kept(), (some("1 件"), false));
+    e.run(Command::ClearAppData { app: "g".into() });
+    assert_eq!(kept(), (None, true));
+    // 不记账
+    let n = e.records(RecordType::RunStart).len();
+    glance(&e, "g");
+    assert_eq!(e.records(RecordType::RunStart).len(), n);
+}
+
+/// 要点里多半是用户的数据：太长就截短，像系统提示的不显示，都不算画不出来。
+#[test]
+fn glances_cannot_look_like_the_system() {
+    let e = Env::new();
+    e.enable(ui_package("g", json!({"state": true}), GLANCES));
+    for (v, shown) in [
+        ("一二三四五六七八九十一二三四五六", true),
+        ("a\nb\u{202e}c", true),
+        ("等你批准", false),
+        ("等你批\u{200b}准", false),
+        ("等你 批 准", false),
+        ("Ｗishledger 更新", false),
+        ("  ", false),
+    ] {
+        act(&e, "g", "set", json!(v), json!({})).unwrap();
+        let g = glance(&e, "g");
+        assert_eq!(g.is_some(), shown, "{v:?} {g:?}");
+        if let Some(g) = g {
+            assert!(g.value.chars().count() <= 15, "{g:?}");
+            assert!(!g.value.chars().any(crate::text::is_deceptive), "{g:?}");
+        }
+        see(&e, "g").unwrap();
+    }
+    // 要做的事里有这样的话很平常，只去掉那一件
+    let g = r#"{ label: "还有", value: "2 件", todos: [{ text: "等 批准" }, { text: "买菜", done: true }] }"#;
+    show_ui(
+        &e,
+        "h",
+        json!({"state": true}),
+        &format!("return {{ type: 'column', glance: {g}, children: [] }};"),
+    );
+    let todos = glance(&e, "h").unwrap().todos;
+    assert_eq!(json!(todos), json!([{"text": "买菜", "done": true}]));
 }

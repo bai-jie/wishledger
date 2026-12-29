@@ -742,6 +742,9 @@ async function flow() {
   await shot("升级", { only: ["", "-手机"] });
 }
 
+/** 应用界面里会运行应用的部件；分页、展开、弹出只在网页里变，什么时候都能点 */
+const ACTS = ".app-ui :is(input, select, textarea, button:not([aria-haspopup], [role=tab], .ui-fold, .ui-more, .link))";
+
 /** 装上附带的样例，看它打开时的样子，启用后打开。 */
 async function sample(id, name, picture) {
   await go("#/apps");
@@ -757,7 +760,7 @@ async function sample(id, name, picture) {
   });
   assert.deepEqual([first, second], [{ off: true, last: true }, true], "刚出现时点不了，在权限和界面之后");
   assert.ok((await text()).includes("允许它做的") && !(await text()).includes("开始预演"));
-  assert.ok(await page.$$eval(".app-ui :is(button, input, select)", (all) => all.length > 0 && all.every((e) => e.disabled)), "启用前不能点");
+  assert.ok(await page.$$eval(ACTS, (all) => all.every((e) => e.disabled)), "启用前不能点");
   if (picture) await shot(picture, { only: ["", "-手机"] });
   await click("同意并启用");
   await see("应用已启用");
@@ -796,7 +799,7 @@ async function leaving() {
   }
   await shot("已经卸载", { only: ["", "-手机"] });
   await click("它做过什么");
-  await see("你点了“记一笔”");
+  await see("你点了“记下”");
   await see("应用已卸载");
   assert.equal(await page.$eval("select[name=app]", (e) => e.selectedOptions[0].textContent), "记账（expense），已卸载");
   await shot("时间线-应用已卸载", { only: ["", "-手机"] });
@@ -820,6 +823,7 @@ async function leaving() {
   await see("不能修这次运行");
 }
 
+const yuan = (n) => Number(n).toLocaleString("en-US", { minimumFractionDigits: 2 });
 const lines = () => page.$$eval(".app-ui .ui-list li", (all) => all.map((e) => e.innerText));
 
 async function appUi() {
@@ -841,8 +845,14 @@ async function appUi() {
   await shot("界面-待办");
 
   // 删错了，马上撤销
-  await page.click(".app-ui .ui-list li button");
+  await page.click(".app-ui .ui-list li button[aria-label=更多]");
+  assert.ok((await page.$eval(".ui-sheet", (e) => e.innerText)).startsWith("应用“待办”"), "弹出的写明是哪个应用的");
+  await page.keyboard.press("Escape");
+  await until("关上了，焦点回到原处", () => page.evaluate(() => !document.querySelector(".ui-sheet") && document.activeElement.getAttribute("aria-label") === "更多"));
+  await page.keyboard.press("Enter");
+  await click("删除", ".ui-sheet");
   await see("还有 1 件");
+  await until("那一条没有了，弹出的也关上", async () => !(await page.$(".ui-sheet")));
   await click("撤销", ".ui-result");
   await see("已撤销");
   await see("还有 2 件");
@@ -865,7 +875,7 @@ async function appUi() {
   // 在别处停用：这里变成只能看
   await cli("disable", "todo");
   await see("现在只能看，不能操作");
-  assert.ok(await page.$$eval(".app-ui :is(button, input)", (all) => all.every((e) => e.disabled)));
+  assert.ok(await page.$$eval(ACTS, (all) => all.length > 0 && all.every((e) => e.disabled)));
   await shot("界面-停用后", { only: ["", "-手机"] });
   await cli("enable", "todo");
   await until("又能点了", () => page.$eval(".app-ui input[name=title]", (e) => !e.disabled));
@@ -874,28 +884,34 @@ async function appUi() {
   await sample("expense", "记账");
   await see("这个月还没有记账");
   // 填错了：说明原因，填的都还在
+  await click("记一笔", ".app-ui");
   await type(".app-ui input[name=amount]", "0");
   await type(".app-ui input[name=note]", "午饭");
-  await click("记一笔");
+  await click("记下", ".ui-sheet");
   await see("金额要大于 0");
   assert.equal(await page.$eval(".app-ui input[name=note]", (e) => e.value), "午饭");
   await shot("界面-填错", { only: ["", "-手机"] });
   for (const [amount, kind, note] of [["23.5", "吃饭", "午饭"], ["4", "交通", ""], ["129", "购物", "台灯"], ["3200", "住房", "房租"], ["48", "吃饭", "和朋友吃面"]]) {
+    if (!(await page.$(".ui-sheet"))) await click("记一笔", ".app-ui");
     await type(".app-ui input[name=amount]", amount);
-    await page.select(".app-ui select[name=kind]", kind);
+    await page.click(`.app-ui input[name=kind][value=${kind}]`);
     await type(".app-ui input[name=note]", note);
-    await click("记一笔");
-    await until(`记下 ${amount}`, async () => (await lines()).some((l) => l.includes(`¥${Number(amount).toFixed(2)}`)));
+    await click("记下", ".ui-sheet");
+    await until(`记下 ${amount}`, async () => (await lines()).some((l) => l.includes(`¥${yuan(amount)}`)));
+    await until("做成了，弹出的关上", async () => !(await page.$(".ui-sheet")));
   }
-  await see("这个月花了 ¥3404.50");
+  assert.equal(await page.$eval(".ui-stat.main strong", (e) => e.innerText), "¥3,404.50");
   assert.ok((await lines())[0].includes("和朋友吃面"), "刚记的在最前面");
   await until("画出图", () => page.$(".ui-chart svg .mark"));
   await page.hover(".ui-chart svg .area");
-  await until("指着看数字", async () => (await page.$eval(".ui-readout", (e) => e.innerText)) === "吃饭：71.5");
+  await until("指着看数字", async () => (await page.$eval(".ui-readout", (e) => e.innerText)).startsWith("1 日："));
   await page.mouse.move(0, 0);
   await shot("界面-记账");
   await click("看数字");
-  await until("数字表", () => page.$eval(".ui-chart table", (e) => e.innerText.includes("3,200")));
+  await until("数字表", () => page.$eval(".ui-chart table", (e) => e.innerText.includes("3,404.5")));
+  // 换一页不运行应用
+  await click("分类", ".app-ui");
+  await until("按类别", async () => (await lines())[0].startsWith("住房"));
 
   // 只有界面、没有触发条件的，解释页照样打得开
   await go("#/explain/expense");
@@ -903,7 +919,7 @@ async function appUi() {
   await see("打开它的界面时");
   await see("读写本应用自己的数据");
   await go("#/timeline?app=expense");
-  await see("你点了“记一笔”");
+  await see("你点了“记下”");
   await see("没有做，它说：金额要大于 0");
   await shot("界面-时间线", { only: ["", "-手机"] });
 

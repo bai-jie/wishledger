@@ -26,6 +26,7 @@ use crate::{
     ledger::{DbResult, field},
     manifest::{Package, Scope},
     review::trigger_text,
+    ui::glance,
 };
 
 pub(crate) const STATE_SET: &str = "state.set";
@@ -188,6 +189,7 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
         "used_versions",
         "timers",
         "app_data",
+        "glances",
         "seen_behaviors",
         "explanations",
         "app_looks",
@@ -560,6 +562,7 @@ impl Core {
             }
             let data = data_of(tx, app)?;
             tx.execute("DELETE FROM app_data WHERE app = ?1", [app])?;
+            glance::forget(tx, Some(app))?;
             // 按旧的数据预演出来的，要重新预演
             for id in plans_with(tx, app)? {
                 let sql = "DELETE FROM plans WHERE id = ?1 AND status <> 'executing'";

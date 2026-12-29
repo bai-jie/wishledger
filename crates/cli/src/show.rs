@@ -1238,6 +1238,9 @@ pub fn response(r: &Response) -> String {
         Response::AppView(v) => {
             json_text(&serde_json::to_string_pretty(&v.view).unwrap_or_default())
         }
+        Response::Glance(g) => g.as_ref().map_or("没有".into(), |g| {
+            clean(&format!("{} {}", esc(&g.label), esc(&g.value)))
+        }),
         Response::Timeline(t) => lines(t, entry, "还没有历史"),
         Response::Rules(r) => lines(r, rule, "没有规则"),
         Response::RuleAdded { rule: r, notice } => clean(&match notice {

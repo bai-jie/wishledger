@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 
 use super::{
     READS, draw, not_in_view,
-    view::{Action, Field, FieldKind, Found, FoundKind, UiAction, View, is_date},
+    view::{
+        Action, Field, FieldKind, Found, FoundKind, UiAction, View, are_options, is_date, is_time,
+    },
 };
 use crate::{
     builtin::{state::Memory, time},
@@ -545,16 +547,30 @@ fn values_of(f: &Found) -> BTreeMap<String, String> {
         }
         FoundKind::Form(fields) => fields
             .iter()
-            .map(|x| (x.name.clone(), x.value.clone().unwrap_or_default()))
+            .map(|x| (x.name.clone(), untouched(x)))
             .collect(),
     }
+}
+
+/// 没有动过的字段交出去的值。开关总有一个样子。
+fn untouched(f: &Field) -> String {
+    let empty = match f.kind {
+        FieldKind::Toggle => "false",
+        _ => "",
+    };
+    (f.value.clone().filter(|v| !v.is_empty())).unwrap_or_else(|| empty.into())
 }
 
 /// 网页上填不出来的值，例子里也不能写。
 fn check_value(f: &Field, v: &str) -> Result<(), String> {
     let ok = v.is_empty()
         || match f.kind {
-            FieldKind::Number => v.parse::<f64>().is_ok(),
+            FieldKind::Number => v.parse::<f64>().is_ok_and(|n| {
+                f.min.is_none_or(|min| n >= min) && f.max.is_none_or(|max| n <= max)
+            }),
+            FieldKind::Time => is_time(v),
+            FieldKind::Toggle => ["true", "false"].contains(&v),
+            FieldKind::Multi => are_options(f.options.as_deref().unwrap_or_default(), v),
             FieldKind::Date => is_date(v),
             FieldKind::Select => f.options.iter().flatten().any(|o| o == v),
             FieldKind::Text => !v.contains('\n'),
@@ -579,13 +595,21 @@ fn fill(fields: &[Field], how: Sample, world: &World) -> BTreeMap<String, String
         let first = f.options.iter().flatten().next();
         match (how, f.kind) {
             (Sample::Good, _) if filled.is_some() => filled.unwrap_or_default(),
+            (Sample::Empty, FieldKind::Toggle) => "false".into(),
+            (_, FieldKind::Toggle) => "true".into(),
             (Sample::Empty, _) if !f.required => String::new(),
-            (_, FieldKind::Select) => first.cloned().unwrap_or_default(),
-            (Sample::Odd, FieldKind::Number) => "-1e300".into(),
+            (_, FieldKind::Select | FieldKind::Multi) => first.cloned().unwrap_or_default(),
+            (Sample::Odd, FieldKind::Time) => "23:59".into(),
+            (_, FieldKind::Time) => "09:30".into(),
+            // 填得进去的最小的数
+            (Sample::Odd, FieldKind::Number) => f.min.unwrap_or(-1e300).to_string(),
             (Sample::Odd, FieldKind::Date) => "0001-02-03".into(),
             (Sample::Odd, _) => format!("<b>'\"\\{{}}\u{1F600}\u{202E}{}", "很长".repeat(500)),
             (Sample::Empty, FieldKind::Text | FieldKind::Multiline) => " ".into(),
-            (_, FieldKind::Number) => "1".into(),
+            (_, FieldKind::Number) => (1.0_f64
+                .max(f.min.unwrap_or(1.0))
+                .min(f.max.unwrap_or(f64::MAX)))
+            .to_string(),
             (_, FieldKind::Date) => world.now.format("%Y-%m-%d").to_string(),
             (_, FieldKind::Text | FieldKind::Multiline) => "测试".into(),
         }

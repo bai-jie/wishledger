@@ -22,6 +22,7 @@ use crate::{
     looks,
     manifest::is_name,
     models::Cost,
+    ui::glance,
     uninstall::{STATE_SET, is_cleared},
     wish::{Wish, WishStatus},
 };
@@ -1449,6 +1450,8 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
     // 预览也真的改一遍再退回，这样说的和之后做的一致
     tx.execute_batch("SAVEPOINT erasing")?;
     tx.execute("INSERT INTO flags(name) VALUES('deleting_contents')", [])?;
+    // 要点是从应用的数据里来的，可能就是要删的内容
+    glance::forget(tx, None)?;
     let mut explained: BTreeSet<i64> = p.explanations.iter().copied().collect();
     let mut looked = BTreeSet::new();
     let asked = format!(
