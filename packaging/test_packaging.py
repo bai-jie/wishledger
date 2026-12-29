@@ -47,11 +47,13 @@ class Release(unittest.TestCase):
 
     def test_notes_say_what_is_missing(self):
         n = "wishledger-0.1.0-dev-2026-12-29-071205-60f1008"
-        text = d.notes("dev-x", SHA, [f"{n}_amd64.deb", f"{n}-linux-amd64.tar.gz", f"{n}-android-test-signed.apk"], ["谢谢 @someone"])
+        text = d.notes("dev-x", SHA, [f"{n}_amd64.deb", f"{n}-linux-amd64.tar.gz", f"{n}-android-arm64-test-signed.apk"], ["谢谢 @someone"])
         self.assertIn("**这次没有**：Mac", text)
         self.assertIn("换版本要先卸载", text)
         self.assertNotIn("@someone", text)
-        text = d.notes("dev-x", SHA, [f"{n}-android.apk", f"{n}-macos-arm64.zip"], [])
+        text = d.notes("dev-x", SHA, [f"{n}-android-universal.apk", f"{n}-android-arm64.apk", f"{n}-android-x86_64.apk", f"{n}-macos-arm64.zip"], [])
+        for kind in ["android-arm64.apk", "android-x86_64.apk", "android-universal.apk", "macos-arm64.zip"]:
+            self.assertEqual(text.count(f"`{n}-{kind}`"), 1, kind)
         self.assertIn("**这次没有**：Linux", text)
         self.assertIn("仍要打开", text)
         self.assertNotIn("换版本要先卸载", text)
