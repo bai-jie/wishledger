@@ -462,6 +462,14 @@ type View = {
   /** 一件都没有时显示的话 */
   empty: string;
 } | {
+  type: "canvas";
+  /** 用哪块画布：`main.ts` 里 `export const 名字: Canvas` 的名字 */
+  name: string;
+  /** 是什么，如 "看板"；看不见屏幕的人靠它，时间线里也写它 */
+  label: string;
+  /** 交给它显示的内容 */
+  data?: JsonValue;
+} | {
   type: "timer";
   label?: string | null;
   from?: number | null;
@@ -634,6 +642,167 @@ type UiAction = {
   /** 表单里填的，都是文字，没填的是空文字；开关是 "true" 或 "false"，多选的一行一个； 勾选框是 `checked`："true" 或 "false"，勾选之后的样子 */
   values: Record<string, string>;
 };
+
+/** 画布：应用自己画的一块，能动、能拖。写法：export const board: Canvas = { draw(stage, env) { … }, … }，
+ * 再在 view 里放 { type: "canvas", name: "board", … }。它在打开着的界面里一直开着，状态放在模块的变量里；
+ * 不能用任何能力（state、time 等），要显示的从 data 来，用户做了什么用 env.send 交给 act */
+interface Canvas {
+  /** 把现在该有的图形全部摆一遍。每次有事件、数据变了之后都会自动再叫；没再摆的图形会消失 */
+  draw(stage: Stage, env: CanvasEnv): void;
+  /** 用户做了什么 */
+  event?(e: CanvasEvent, env: CanvasEnv): void;
+  /** 打开时、数据变了、发出的操作做完后叫：照它重设自己的状态 */
+  data?(data: any, env: CanvasEnv): void;
+}
+
+interface CanvasEnv {
+  /** 部件里写的 data */
+  data: any;
+  theme: CanvasTheme;
+  /** 有多宽（像素），不能改；手机上约 340，宽的到 900。高度用 stage.height 定 */
+  width: number;
+  /** 现在的毫秒数 */
+  now: number;
+  /** 告诉应用用户做完了一件事，会调用 act：name 是操作名，data 是带的数据。拖动时不发，松手才发 */
+  send(name: string, data?: JsonValue): void;
+  /** true：以后每一帧叫一次 event（type 是 "frame"），只给游戏用，不玩时关掉 */
+  frames(on: boolean): void;
+  /** 0 到 1 的随机数 */
+  random(): number;
+  /** 一段字大约多宽 */
+  textWidth(text: string, size?: number, weight?: number): number;
+}
+
+/** 都是能直接用的颜色，跟着用户的外观和深浅变；不要写死别的底色和字的颜色 */
+interface CanvasTheme {
+  bg: string;
+  /** 卡片的底 */
+  surface: string;
+  /** 凹下去的底，如一栏 */
+  sunken: string;
+  ink: string;
+  /** 次要的字 */
+  muted: string;
+  faint: string;
+  line: string;
+  /** 突出的颜色，和放在它上面的字 */
+  accent: string;
+  accentInk: string;
+  accentSoft: string;
+  bad: string;
+  badSoft: string;
+  /** 每种颜色有实色、浅底、浅底上的字 */
+  hues: Record<Color, { solid: string; soft: string; ink: string }>;
+  dark: boolean;
+  /** 用户要减少动态 */
+  reduced: boolean;
+  /** 圆角 */
+  radius: number;
+}
+
+interface Stage {
+  /** 整块多高 */
+  height(n: number): void;
+  /** 放一个图形。id 每个不同，同一样东西一直用同一个 id，它才会滑过去。paint 里左上角是 (0, 0)；影子可以画出框外 36 像素 */
+  put(id: string, props: ShapeProps, paint?: (g: Pen, w: number, h: number) => void): void;
+}
+
+interface ShapeProps {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** 谁在上面 */
+  z?: number;
+  /** 绕中心缩放 */
+  scale?: number;
+  /** 绕中心转，弧度 */
+  rotate?: number;
+  opacity?: number;
+  /** 上面这些数变了会自己动过去：用多少毫秒，默认 220；0 是马上（用了 frames 时默认 0） */
+  ease?: number;
+  curve?: "out" | "linear" | "inout" | "spring";
+  /** 动到了，发一个 arrived */
+  told?: boolean;
+  /** 是什么，给看不见屏幕的人；能按、能拖的一定要写 */
+  label?: string;
+  /** 能点，点了收到 tap。按下的样子由系统画 */
+  tap?: boolean;
+  /** 能拖：true 是手指按住一会儿拿起来（不妨碍滚动页面），"now" 是马上。拖的时候系统让它跟手，松手收到 drop，再滑到 put 里写的位置 */
+  drag?: boolean | "now";
+  axis?: "x" | "y";
+  /** 拖的时候不出画布 */
+  inside?: boolean;
+  /** 收到 down、move、up：要一直知道手指在哪时用，如画画、滑着选 */
+  pointer?: boolean;
+  /** 自己跟着手指或鼠标，如游戏的挡板；位置从 follow 事件得到；手指没在动时也听 put 里写的 */
+  follow?: "x" | "y";
+  /** 在这里放一个真的输入框 */
+  input?: { value?: string; placeholder?: string; focus?: boolean };
+}
+
+type CanvasEvent =
+  | { type: "tap"; id: string; x: number; y: number }
+  /** move 的 over 是手指现在在哪个图形上 */
+  | { type: "down" | "move" | "up"; id: string; x: number; y: number; over: string | null }
+  /** cx、cy 是它的中心现在在哪；back 是拖到一半取消了 */
+  | { type: "grab" | "drag" | "drop" | "back" | "follow"; id: string; x: number; y: number; cx: number; cy: number }
+  /** id 是焦点在哪个图形上，没有就是 null */
+  | { type: "key"; key: string; down: boolean; repeat: boolean; id: string | null }
+  | { type: "input" | "submit" | "blur"; id: string; value: string }
+  | { type: "cancel" | "arrived"; id: string }
+  /** 刚才看不见，停过；游戏这时该先暂停 */
+  | { type: "resume" }
+  /** dt 是离上一帧多少秒 */
+  | { type: "frame"; dt: number };
+
+interface CanvasGradient {
+  addColorStop(at: number, color: string): void;
+}
+
+/** 和网页的 Canvas 2D 一样，只有这些；没有 drawImage。写字用 text，画图标用 path */
+interface Pen {
+  /** y 是字的上边，middle 时是中间。给了 width：太长就换行（最多 lines 行，默认 1）再省略，align 是在 x 到 x+width 之间怎么排 */
+  text(text: string, x: number, y: number, o?: { size?: number; weight?: number; color?: string; align?: "left" | "center" | "right"; width?: number; lines?: number; middle?: boolean }): void;
+  /** SVG 的路径 */
+  path(d: string, o: { fill?: string; stroke?: string; width?: number }): void;
+  fillStyle: string | CanvasGradient;
+  strokeStyle: string | CanvasGradient;
+  lineWidth: number;
+  lineCap: "butt" | "round" | "square";
+  lineJoin: "bevel" | "round" | "miter";
+  lineDashOffset: number;
+  globalAlpha: number;
+  shadowColor: string;
+  shadowBlur: number;
+  shadowOffsetX: number;
+  shadowOffsetY: number;
+  beginPath(): void;
+  closePath(): void;
+  moveTo(x: number, y: number): void;
+  lineTo(x: number, y: number): void;
+  quadraticCurveTo(cx: number, cy: number, x: number, y: number): void;
+  bezierCurveTo(ax: number, ay: number, bx: number, by: number, x: number, y: number): void;
+  arc(x: number, y: number, r: number, from: number, to: number, back?: boolean): void;
+  arcTo(ax: number, ay: number, bx: number, by: number, r: number): void;
+  ellipse(x: number, y: number, rx: number, ry: number, turn: number, from: number, to: number): void;
+  rect(x: number, y: number, w: number, h: number): void;
+  roundRect(x: number, y: number, w: number, h: number, r: number | number[]): void;
+  fill(): void;
+  stroke(): void;
+  clip(): void;
+  fillRect(x: number, y: number, w: number, h: number): void;
+  strokeRect(x: number, y: number, w: number, h: number): void;
+  clearRect(x: number, y: number, w: number, h: number): void;
+  save(): void;
+  restore(): void;
+  translate(x: number, y: number): void;
+  rotate(a: number): void;
+  scale(x: number, y: number): void;
+  setLineDash(dash: number[]): void;
+  createLinearGradient(ax: number, ay: number, bx: number, by: number): CanvasGradient;
+  createRadialGradient(ax: number, ay: number, ar: number, bx: number, by: number, br: number): CanvasGradient;
+}
 
 /** 写法：export async function view(context: Context): Promise<View> { ... }。描述现在的界面，打开和每次变化后都会调用。
  * 只能用 state.get、state.list、time.now */

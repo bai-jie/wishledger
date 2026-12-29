@@ -15,4 +15,4 @@ export CARGO_ENCODED_RUSTFLAGS="$(printf '%s\037' \
 export CFLAGS_wasm32_wasip1="-ffile-prefix-map=$PWD=/engine"
 cargo "+$TOOLCHAIN" build -j2 --locked --release --target wasm32-wasip1
 cp "target/wasm32-wasip1/release/engine.wasm" ../core/src/sandbox/engine.wasm
-cat Cargo.toml Cargo.lock build.sh src/main.rs | shasum -a 256 | cut -d' ' -f1 > ../core/src/sandbox/engine.sources
+cat Cargo.toml Cargo.lock build.sh src/lib.rs | shasum -a 256 | cut -d' ' -f1 > ../core/src/sandbox/engine.sources

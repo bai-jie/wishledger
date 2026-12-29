@@ -1089,3 +1089,93 @@ fn glances_cannot_look_like_the_system() {
     let todos = glance(&e, "h").unwrap().todos;
     assert_eq!(json!(todos), json!([{"text": "买菜", "done": true}]));
 }
+
+const DRAWN: &str = r#"
+    export const pad: Canvas = {
+        draw(stage, env) {
+            stage.height(200);
+            stage.put("one", { x: 0, y: 0, w: 60, h: 60, tap: true, drag: true, label: "一号" }, (g) => g.text("画布上的字", 0, 0));
+            stage.put("two", { x: 200, y: 100, w: 60, h: 60 });
+        },
+        event(e, env) {
+            if (e.type === "tap") env.send("add", { from: "tap" });
+            if (e.type === "drop") env.send("add", { from: Math.round(e.cx) + "," + Math.round(e.cy) });
+        },
+    };
+    export async function view(): Promise<View> {
+        const n = (await state.get({ key: "n" })).value;
+        return { type: "canvas", name: "pad", label: "一块画布", data: { n } };
+    }
+    export async function act(a: UiAction) {
+        if (a.data.from !== "tap" && a.data.from !== "230,130") throw new Error("不对：" + a.data.from);
+        await state.set({ key: "n", value: a.data.from });
+    }
+"#;
+
+/// 例子里在画布上点、拖，发出的操作照常交给应用。
+#[test]
+fn examples_touch_canvases() {
+    let e = Env::new();
+    let good = json!([
+        {"shows": ["画布上的字", "一号"], "hides": ["没有的字"]},
+        {"canvas": [{"tap": "one"}], "act": {"name": "add", "data": {"from": "tap"}}},
+        {"canvas": [{"drag": "one", "to": "two"}]},
+    ]);
+    assert_eq!(
+        problems_of(&e, DRAWN, vec![walk("好的", good)]),
+        Vec::<String>::new()
+    );
+    for (step, want) in [
+        (json!({"canvas": [{"tap": "three"}]}), "没有图形“three”"),
+        (json!({"canvas": [{"tap": "two"}]}), "点不动"),
+        (
+            json!({"canvas": [{"tap": "one"}], "act": {"name": "add"}}),
+            "画布应当发出",
+        ),
+        (json!({"canvas": [{"tap": "one", "wait": 5}]}), "中的一样"),
+        (json!({"canvas": [{"tap": "one", "name": "x"}]}), "没有画布"),
+    ] {
+        let p = problems_of(&e, DRAWN, vec![walk("错的", json!([step]))]);
+        assert!(p.iter().any(|p| p.contains(want)), "{want}：{p:?}");
+    }
+}
+
+/// 画布写错了，不用写例子也说得出来。
+#[test]
+fn broken_canvases_are_told_before_enabling() {
+    let e = Env::new();
+    for (from, to, want) in [
+        ("x: 0, y: 0, w: 60", "x: NaN, y: 0, w: 60", "不是数"),
+        (r#", label: "一号""#, "", "label"),
+        ("stage.height(200)", "while (true);", "超过 5 秒"),
+        ("stage.height(200)", r#"env.send("add")"#, "没有人碰它"),
+        ("stage.height(200)", "state.get({ key: 'n' })", "画布"),
+        ("export const pad", "export const pat", "pad"),
+    ] {
+        let source = DRAWN.replace(from, to);
+        assert_ne!(source, DRAWN);
+        let p = problems_of(&e, &source, vec![walk("看一眼", json!([{"shows": []}]))]);
+        assert!(p.iter().any(|p| p.contains(want)), "{want}：{p:?}");
+    }
+}
+
+/// 网页取到的代码，和看着的界面是同一个版本。
+#[test]
+fn the_page_gets_the_code_of_the_version_it_shows() {
+    let e = Env::new();
+    e.enable(ui_package("notes", json!({"state": true}), DRAWN));
+    let version = see(&e, "notes").unwrap().version;
+    let get = |version| {
+        let app = "notes".into();
+        e.sys().execute(Command::AppCanvas {
+            app,
+            version,
+            preview: false,
+        })
+    };
+    let Ok(Response::AppCanvas(code)) = get(version) else {
+        panic!()
+    };
+    assert!(code.contains("画布上的字"));
+    assert_eq!(get(version + 1).unwrap_err().code, CommandErrorCode::Stale);
+}

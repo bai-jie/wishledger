@@ -289,6 +289,15 @@ button.ui-day { cursor: pointer; }
 .ui-schedule .now { position: absolute; top: calc(var(--from) * var(--hour)); left: 2.9em; right: 0; height: 1.5px; background: var(--bad); opacity: .7; z-index: 1; }
 .ui-schedule .now::before { content: ""; position: absolute; left: -4px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: inherit; }
 
+/* 应用自己画的一块：画不到框外，也盖不住别的 */
+.ui-canvas { position: relative; isolation: isolate; contain: paint; overflow: hidden; min-height: 40px; border-radius: var(--radius); }
+.ui-canvas > canvas { display: block; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.ui-canvas-over { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.app-ui .ui-canvas-over > * { position: absolute; margin: 0; padding: 0; min-width: 0; min-height: 0; border: 0; background: none; box-shadow: none; color: transparent; }
+.app-ui .ui-canvas-over > .ui-canvas-input { pointer-events: auto; padding: 0 10px; border-radius: 10px; background: var(--surface); color: var(--ink); font-size: max(16px, var(--text)); }
+.ui-canvas:focus-visible, .ui-canvas-over > :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-small, 10px); }
+.ui-canvas-stopped { display: grid; gap: 6px; justify-items: center; padding: 28px 16px; text-align: center; background: var(--sunken); }
+
 /* 走动的时间 */
 .ui-timer { text-align: center; padding: 6px 0; }
 .ui-timer strong { display: block; font-size: calc(var(--text) * 2.9); font-weight: 550; letter-spacing: -.035em; line-height: 1.1; }

@@ -1,0 +1,124 @@
+// 跑例子时接在 prelude.js 后面：没有浏览器，照着画布的规矩摆图形、点和拖，看它发什么、有没有写错。
+(() => {
+  const open = globalThis.__canvas;
+  const { parse, stringify } = JSON;
+  const hues = ["red", "orange", "amber", "green", "teal", "blue", "indigo", "purple", "pink", "brown", "gray"];
+  const theme = {
+    bg: "#f5f6f7", surface: "#ffffff", sunken: "#eef0f2", ink: "#131416", muted: "#5f636b", faint: "#9a9ea6", line: "#0000000f",
+    accent: "#0f6e53", accentInk: "#ffffff", accentSoft: "#e2f2ec", bad: "#b0271d", badSoft: "#fbe9e7",
+    hues: Object.fromEntries(hues.map((k) => [k, { solid: "#2f6ad9", ink: "#2353b0", soft: "#e6edfb" }])),
+    dark: false, reduced: false, radius: 20,
+  };
+  const name = (id) => `“${id}”`;
+  const some = (ids) => [...ids].slice(0, 20).join("、") || "（一个都没有）";
+
+  function look(widget, { data, now, width, limits }) {
+    const handle = open(widget);
+    const nodes = new Map();
+    const problems = new Set();
+    const sends = [];
+    let height = 360;
+    let frames = false;
+    let clock = now;
+    const env = (again) => ["env", { data, theme, width, height, now: clock, seed: 7 }, again];
+    const tell = (...events) => {
+      const text = handle(stringify(events));
+      if (text.length > limits.batch) throw new Error(`一次要画的超过 ${limits.batch >> 10} KB`);
+      const b = parse(text);
+      if (b.height !== undefined) {
+        if (!(b.height >= 1 && b.height <= limits.height)) problems.add(`stage.height(${b.height})：要在 1 到 ${limits.height} 之间`);
+        else height = b.height;
+      }
+      if (b.frames !== undefined) frames = b.frames;
+      for (const id of b.remove) nodes.delete(id);
+      for (const [id, props, pen] of b.put) {
+        const n = nodes.get(id) ?? {};
+        nodes.set(id, { props: props ?? n.props, pen: pen ?? n.pen });
+        if (props) check(id, props);
+      }
+      if (nodes.size > limits.nodes) throw new Error(`图形超过 ${limits.nodes} 个`);
+      let total = 0;
+      for (const { pen } of nodes.values()) total += pen.length;
+      if (total > limits.commands) throw new Error(`画图的指令超过 ${limits.commands} 条`);
+      sends.push(...b.send);
+      if (b.send.length > 0 && !touched) problems.add("没有人碰它就发了操作；只在用户做完一件事时发");
+    };
+    function check(id, p) {
+      for (const k of ["x", "y", "w", "h"]) if (typeof p[k] !== "number" || !Number.isFinite(p[k])) problems.add(`${name(id)} 的 ${k} 不是数：${p[k]}`);
+      for (const k of ["z", "scale", "rotate", "opacity", "ease"]) if (p[k] != null && !Number.isFinite(p[k])) problems.add(`${name(id)} 的 ${k} 不是数`);
+      if ((p.tap || p.drag) && !p.label) problems.add(`${name(id)} 能按或能拖，要写 label，看不见的人靠它`);
+      if (p.tap && Math.min(p.w, p.h) < 24) problems.add(`${name(id)} 太小，手指点不准：至少 24 × 24，最好 44 × 44`);
+      if ((p.tap || p.drag) && (p.x + p.w <= 0 || p.x >= width)) problems.add(`${name(id)} 在画布外面，按不到（宽 ${width}）`);
+    }
+    let touched = false;
+    tell(env());
+    const has = (id, what) => nodes.get(id) ?? (() => { throw new Error(`画布上没有图形${name(id)}，不能${what}；有的是：${some(nodes.keys())}`); })();
+    const middle = ({ props: p }) => ({ x: p.x, y: p.y, cx: p.x + p.w / 2, cy: p.y + p.h / 2 });
+    const pass = (ms) => {
+      for (let left = Math.min(ms, 20000); left > 0; left -= 50) {
+        clock += 50;
+        if (frames) tell(["event", { type: "frame", dt: 0.05 }]);
+        else if (left % 1000 === 0) tell(env());
+      }
+    };
+    const touch = (t) => {
+      touched = true;
+      if (t.tap !== undefined) {
+        const n = has(t.tap, "点");
+        const p = n.props;
+        if (!p.tap && !p.pointer) throw new Error(`${name(t.tap)} 没有写 tap 或 pointer，点不动`);
+        const at = { id: t.tap, x: p.x + p.w / 2, y: p.y + p.h / 2, over: t.tap };
+        if (p.pointer) tell(["event", { type: "down", ...at }]);
+        if (p.pointer) tell(["event", { type: "up", ...at }]);
+        if (p.tap) tell(["event", { type: "tap", ...at }]);
+      } else if (t.drag !== undefined) {
+        const n = has(t.drag, "拖");
+        if (!n.props.drag) throw new Error(`${name(t.drag)} 没有写 drag，拖不动`);
+        const from = middle(n);
+        const to = middle(has(t.to, "拖过去"));
+        tell(["event", { type: "grab", id: t.drag, ...from }]);
+        const at = (k) => {
+          const [cx, cy] = [from.cx + (to.cx - from.cx) * k, from.cy + (to.cy - from.cy) * k];
+          return { cx, cy, x: cx - n.props.w / 2, y: cy - n.props.h / 2 };
+        };
+        for (const k of [0.3, 0.7, 1]) tell(["event", { type: "drag", id: t.drag, ...at(k) }]);
+        tell(["event", { type: "drop", id: t.drag, ...at(1) }]);
+      } else if (t.key !== undefined) {
+        for (const down of [true, false]) tell(["event", { type: "key", key: t.key, down, repeat: false, id: t.on ?? null }]);
+      } else if (t.input !== undefined) {
+        const id = t.on ?? [...nodes].find(([, n]) => n.props.input)?.[0];
+        if (!has(id ?? "", "填").props.input) throw new Error(`${name(id)} 不是输入框`);
+        tell(["event", { type: "input", id, value: t.input }]);
+        tell(["event", { type: "submit", id, value: t.input }]);
+      } else pass(t.wait ?? 0);
+    };
+    return { nodes, problems, sends, touch };
+  }
+
+  globalThis.__canvas = (widget) => (job) => {
+    const problems = new Set();
+    // 窄的、宽的都画一遍
+    for (const width of job.widths.slice(1)) for (const p of look(widget, { ...job, width }).problems) problems.add(`宽 ${width} 时，${p}`);
+    const l = look(widget, { ...job, width: job.widths[0] });
+    if (l.nodes.size === 0) problems.add("什么都没有画");
+    for (const t of job.touches) l.touch(t);
+    for (const p of l.problems) problems.add(p);
+    const texts = [];
+    const [taps, drags] = [[], []];
+    for (const [id, { props, pen }] of l.nodes) {
+      for (const [what, text] of pen) if (what === "text") texts.push(text);
+      if (props.label) texts.push(String(props.label));
+      if (props.tap) taps.push(id);
+      if (props.drag) drags.push(id);
+    }
+    // 自动试着拖时：第一个能拖的，拖到最远的地方
+    const far = [];
+    if (drags.length > 0) {
+      const middle = (id) => { const { props: p } = l.nodes.get(id); return [p.x + p.w / 2, p.y + p.h / 2]; };
+      const [x, y] = middle(drags[0]);
+      const away = (id) => { const [a, b] = middle(id); return Math.hypot(a - x, b - y); };
+      far.push(drags[0], [...l.nodes.keys()].reduce((a, b) => (away(b) > away(a) ? b : a)));
+    }
+    return { problems: [...problems].slice(0, 8), sends: l.sends.slice(0, 20), texts, taps, far };
+  };
+})();

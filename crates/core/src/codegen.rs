@@ -254,6 +254,7 @@ fn ui_types() -> String {
         }
         let _ = writeln!(out, "type {name} = {};\n", ts(&s, 0));
     }
+    out.push_str(include_str!("ui/canvas_js/canvas.d.ts"));
     out.push_str(
         "/** 写法：export async function view(context: Context): Promise<View> { ... }。描述现在的界面，打开和每次变化后都会调用。\n \
          * 只能用 state.get、state.list、time.now */\n\

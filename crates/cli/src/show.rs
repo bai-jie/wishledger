@@ -1481,6 +1481,7 @@ pub fn response(r: &Response) -> String {
         }
         // 只有网页会取
         Response::AppPicture(_) => "图片".into(),
+        Response::AppCanvas(_) => "画布的代码".into(),
         Response::Glance(g) => g.as_ref().map_or("没有".into(), |g| {
             clean(&format!("{} {}", esc(&g.label), esc(&g.value)))
         }),

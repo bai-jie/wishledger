@@ -423,6 +423,11 @@ impl System {
             } => {
                 Response::AppPicture(c.app_picture(&app, drawing, &path, large, have.as_deref())?)
             }
+            Command::AppCanvas {
+                app,
+                version,
+                preview,
+            } => Response::AppCanvas(c.app_canvas(&app, version, preview)?),
             Command::Glance { app } => Response::Glance(c.fresh_glance(&app)?),
             Command::AppAct {
                 app,

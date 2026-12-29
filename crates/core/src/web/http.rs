@@ -44,6 +44,8 @@ pub struct Reply {
     pub status: u16,
     pub content_type: &'static str,
     pub cookie: Option<String>,
+    /// 是哪个文件；不是文件的为空
+    pub path: &'static str,
     pub body: Cow<'static, [u8]>,
 }
 
@@ -57,6 +59,7 @@ impl Reply {
             status,
             content_type,
             cookie: None,
+            path: "",
             body: body.into(),
         }
     }
@@ -157,8 +160,8 @@ fn parse(buf: &[u8]) -> Result<(Request, usize, usize), Reply> {
 
 /// 每个回答都带的：不许内联和外部内容、不许被别的网页嵌入、不缓存。
 const SECURITY: &str = "Content-Security-Policy: default-src 'none'; script-src 'self'; \
-     style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; \
-     frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'\r\n\
+     style-src 'self'; img-src 'self' blob:; connect-src 'self'; worker-src 'self'; base-uri 'none'; \
+     form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types canvas\r\n\
      X-Frame-Options: DENY\r\n\
      X-Content-Type-Options: nosniff\r\n\
      Referrer-Policy: no-referrer\r\n\
@@ -167,9 +170,20 @@ const SECURITY: &str = "Content-Security-Policy: default-src 'none'; script-src 
      Cross-Origin-Opener-Policy: same-origin\r\n\
      Permissions-Policy: camera=(), microphone=(), geolocation=()\r\n";
 
-/// 同样这些，一项一项的。
-pub fn security() -> impl Iterator<Item = (&'static str, &'static str)> {
-    SECURITY.lines().filter_map(|l| l.split_once(": "))
+/// 画布的引擎在这个 Worker 里跑。
+pub const WORKER: &str = "/canvas-worker.js";
+/// 它不能联网，也不能取别的文件，只多一样：能编译 WASM。
+const WORKER_SECURITY: &str = "default-src 'none'; script-src 'wasm-unsafe-eval'";
+
+/// `path` 这个文件要带的，一项一项的。
+pub fn security(path: &str) -> impl Iterator<Item = (&'static str, &'static str)> + use<> {
+    let worker = path == WORKER;
+    (SECURITY.lines().filter_map(|l| l.split_once(": "))).map(move |(k, v)| {
+        match worker && k == "Content-Security-Policy" {
+            true => (k, WORKER_SECURITY),
+            false => (k, v),
+        }
+    })
 }
 
 pub fn write(s: &mut TcpStream, r: &Reply, head_only: bool) -> io::Result<()> {
@@ -178,8 +192,11 @@ pub fn write(s: &mut TcpStream, r: &Reply, head_only: bool) -> io::Result<()> {
         Some(c) => format!("Set-Cookie: {c}\r\n"),
         None => String::new(),
     };
+    let security: String = security(r.path)
+        .map(|(k, v)| format!("{k}: {v}\r\n"))
+        .collect();
     let head = format!(
-        "HTTP/1.1 {} -\r\nContent-Type: {}\r\nContent-Length: {}\r\n{SECURITY}Connection: close\r\n{cookie}\r\n",
+        "HTTP/1.1 {} -\r\nContent-Type: {}\r\nContent-Length: {}\r\n{security}Connection: close\r\n{cookie}\r\n",
         r.status,
         r.content_type,
         r.body.len()
