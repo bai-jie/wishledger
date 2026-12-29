@@ -13,6 +13,9 @@ export class ApiError extends Error {
 /** 在安卓版里。这个地址不存在，只有 app 自己的 WebView 打得开（android/ 里的 Page.kt）。 */
 export const onPhone = () => location.hostname === "wishledger.invalid";
 
+/** 在桌面版的窗口里：打开窗口时它先写好的（那边的 `main.rs`）。 */
+export const onDesktop = () => globalThis.wishledgerDesktop === true;
+
 let port;
 const asked = new Map();
 /** 在等了才向 app 要通道，免得给早了收不到。 */

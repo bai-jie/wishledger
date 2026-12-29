@@ -52,6 +52,10 @@ pub enum Event {
     Give,
     /// 用户打开或关掉登录后自动启动
     Autostart(bool),
+    /// 用户要打开数据目录
+    Folder,
+    /// 没有打开，原因
+    NotOpened(String),
 }
 
 pub type Tell = Arc<dyn Fn(Event) + Send + Sync>;
@@ -295,6 +299,8 @@ impl Shell {
                 self.tell_user("saved", title, &body);
             }
             Event::Autostart(on) => self.set_autostart(on),
+            Event::Folder => self.open_data(),
+            Event::NotOpened(why) => self.tell_user("folder", "打不开数据目录", &why),
         }
     }
 
@@ -544,6 +550,24 @@ impl Shell {
         if let Some(d) = self.notices.notice(n, Instant::now()) {
             self.act(d);
         }
+    }
+
+    /// 只打开正在用的这个数据目录，路径是 `wishledger` 说的。
+    fn open_data(&self) {
+        let Status::Running { data_dir, .. } = &self.status else {
+            return;
+        };
+        let (dir, tell) = (data_dir.clone(), self.tell.clone());
+        // 文件管理器可能很久才答应
+        std::thread::spawn(move || {
+            let opened = match dir.is_dir() {
+                true => sys::open_folder(&dir),
+                false => Err(format!("{} 不在了", dir.display())),
+            };
+            if let Err(e) = opened {
+                tell(Event::NotOpened(e));
+            }
+        });
     }
 
     fn tell_user(&self, what: &'static str, title: &str, body: &str) {

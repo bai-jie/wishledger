@@ -390,11 +390,14 @@ fn pdf_files_that_cannot_be_read_say_why() {
             "内容太复杂",
         ),
     ];
-    let files: Vec<_> = cases.iter().map(|(f, _)| f.clone()).collect();
-    for (r, (_, why)) in read(&files).iter().zip(&cases) {
-        let problem = r["problem"].as_str().unwrap_or("读出来了");
-        assert!(problem.contains(why), "{why}：{problem}");
-        assert_eq!(r["pages"], json!([]));
+    // 有几个很费时间，放在一次运行里，慢的机器上会超过一次运行的上限
+    for cases in cases.chunks(3) {
+        let files: Vec<_> = cases.iter().map(|(f, _)| f.clone()).collect();
+        for (r, (_, why)) in read(&files).iter().zip(cases) {
+            let problem = r["problem"].as_str().unwrap_or("读出来了");
+            assert!(problem.contains(why), "{why}：{problem}");
+            assert_eq!(r["pages"], json!([]));
+        }
     }
 
     // 套得很深、数字很怪、断在半路的，都有回复就行，不管读出多少

@@ -45,6 +45,10 @@ pub struct Limits {
     pub events: u32,
     /// 应用一次运行最多读多少字节的文件内容
     pub file_bytes: u64,
+    /// 问一次模型最多带几张图片，每张和合计最多多少字节；写成 base64 后要放得进一条消息
+    pub pictures: usize,
+    pub picture_bytes: u64,
+    pub pictures_bytes: u64,
     /// 一个应用最多有几个事件在排队
     pub queue: usize,
     /// 一次运行最多往账本里写多少字节
@@ -115,6 +119,9 @@ impl Default for Limits {
             message_bytes: 4 << 20,
             events: 100,
             file_bytes: 20 << 20,
+            pictures: 8,
+            picture_bytes: 1_000_000,
+            pictures_bytes: 2_800_000,
             queue: 100,
             run_bytes: 20 << 20,
             app_bytes: 100 << 20,
@@ -190,7 +197,7 @@ pub struct SystemOptions {
     pub notifier: Notifier,
     pub clock: Clock,
     pub file_access: FileAccess,
-    /// 用户的文件夹能不能一步换掉整个文件。不能时 `fs.replace` 做不成，启用前要说
+    /// 用户的文件夹能不能一步换掉整个文件。不能时 `fs.replace` 做不成，见 `unavailable`
     pub swaps_files: bool,
     pub limits: Limits,
     pub net: NetPolicy,
@@ -209,13 +216,38 @@ pub struct SystemOptions {
     pub config_dir: Option<PathBuf>,
     /// 主密钥存在哪个钥匙串里。默认没有；程序自己的 main 用 `keyring::system()`
     pub keyring: Arc<dyn Keyring>,
+    /// 是平常用的那个数据目录，不是另外指定的
+    pub usual: bool,
     /// 第一次存密钥时就试着用钥匙串。用户随时可以换
     pub keyring_first: bool,
     /// 等钥匙串多久
     pub keyring_wait: Duration,
 }
 
+/// 这台设备上做不到的一种能力。
+pub struct Unavailable {
+    pub capability: &'static str,
+    /// 启用前告诉用户
+    pub why: &'static str,
+    /// 许愿时告诉模型：为什么、改用什么
+    pub instead: &'static str,
+}
+
+const NO_SWAP: Unavailable = Unavailable {
+    capability: "fs.replace",
+    why: "它要换掉整个文件，这部手机的存储做不到：做到那一步会失败，原来的文件不动。新建、在末尾加、移动不受影响",
+    instead: "手机的存储换不了整个文件，一请求就失败。用户要“更新同一个文件”时，改成用 `fs.create` 每次写一个文件名带日期的新文件，或用 `fs.append` 在末尾加，并在 `message` 里说明为什么这样做；非要改同一个文件不可的，就是做不到",
+};
+
 impl SystemOptions {
+    /// 这台设备上做不到的能力。以后又有做不到的，加在这里，启用前和许愿时就都会说。
+    pub fn unavailable(&self) -> Vec<&'static Unavailable> {
+        (!self.swaps_files)
+            .then_some(&NO_SWAP)
+            .into_iter()
+            .collect()
+    }
+
     pub fn new(data_dir: impl Into<PathBuf>, home: impl Into<PathBuf>) -> Self {
         Self {
             data_dir: data_dir.into(),
@@ -233,6 +265,7 @@ impl SystemOptions {
             contracts: Catalog::bundled().clone(),
             config_dir: crate::autostart::config_dir().ok(),
             keyring: Arc::new(NoKeyring),
+            usual: false,
             keyring_first: false,
             keyring_wait: keyring::WAIT,
         }

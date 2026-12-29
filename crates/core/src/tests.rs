@@ -34,6 +34,8 @@ mod app_file;
 mod contents;
 /// 能力的约定。
 mod contracts;
+/// 数据在哪、占多大。
+mod data_place;
 /// 删除内容之后，哪里都找不到原文。
 mod erasure;
 /// 解释应用。
@@ -57,6 +59,8 @@ mod office;
 /// 只有界面的应用一步启用。
 mod one_step;
 mod pdf;
+#[path = "tests/pictures.rs"]
+mod pictures;
 
 mod providers;
 /// 密钥库和带密钥的请求。

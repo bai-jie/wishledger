@@ -343,6 +343,16 @@ impl Core {
         }
     }
 
+    /// 密钥文件里提到的主密钥的名字：钥匙串里应该有它们。不去问钥匙串。
+    pub(crate) fn master_keys(&self) -> BTreeSet<String> {
+        let kept = self.read_kept().unwrap_or_default();
+        let used = kept.values.into_values().filter_map(|v| match v {
+            KeptValue::Sealed { master, .. } => Some(master),
+            KeptValue::Plain(_) => None,
+        });
+        used.chain(kept.master).collect()
+    }
+
     /// 先写好新文件再换过去，中途退出不会丢掉已有的。换下来的旧文件、没写成的新文件都抹掉。
     fn write_kept(&self, kept: &Kept) -> CommandResult<()> {
         let _io = self.secrets_file.lock().unwrap();

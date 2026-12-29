@@ -5,7 +5,7 @@
 use std::{
     cell::RefCell,
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc, Mutex, OnceLock,
@@ -834,6 +834,19 @@ pub fn ask_to_close(w: &WebviewWindow, _: Tell, _: Option<bool>) {
 
 pub fn show_minimized(w: &WebviewWindow) {
     let _ = w.minimize();
+}
+
+/// 指明用访达：文件夹的名字像程序（`.app`）时也不会运行它。
+pub fn open_folder(dir: &Path) -> Result<(), String> {
+    let done = std::process::Command::new("/usr/bin/open")
+        .args(["-a", "Finder"])
+        .arg(dir)
+        .status();
+    match done {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(s.to_string()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 pub fn downloads() -> Option<PathBuf> {

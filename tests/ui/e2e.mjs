@@ -1042,6 +1042,14 @@ async function homePage() {
   await go("#/me");
   await see("待批准");
   await shot("我的", { only: ["", "-手机"] });
+  await click("数据在哪", "#main", false);
+  await see("卸载以后");
+  const { dir } = JSON.parse(await cli("--json", "place")).data;
+  assert.ok((await text()).includes(dir), "写的是实际的路径");
+  assert.equal(await find("打开文件夹"), null, "只有桌面版的窗口里有");
+  await click("复制路径");
+  await until("复制有反应", () => page.$eval("#notice", (e) => /复制/.test(e.innerText)));
+  await shot("数据在哪", { only: ["", "-手机"] });
   await cli("look", "reset");
   await until("改回来", async () => (await chosen()) === "system,soft");
   await go("#/apps");

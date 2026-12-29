@@ -230,7 +230,7 @@
       }
     },
     "fs.read_raw": {
-      "description": "读取任何类型的文件原样的字节，最大 3 MB。只用来读 Word、图片这类不是文本的文件，文本用 fs.read",
+      "description": "读取任何类型的文件原样的字节，最大 3 MB。只用来读 Word、PDF 这类文件；文本用 fs.read，图片用 fs.read_image",
       "actor": "fs/main",
       "permission": "fs.read_raw",
       "scope": "目录",
@@ -266,6 +266,67 @@
         "required": [
           "data",
           "size"
+        ]
+      }
+    },
+    "fs.read_image": {
+      "description": "读取照片、截图等图片，缩小并重新编码，用来给模型看；原文件最大 20 MB",
+      "actor": "fs/main",
+      "permission": "fs.read_image",
+      "scope": "目录",
+      "undoable": false,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧）"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "string",
+            "description": "缩小后的 JPEG，长边最多 1600，已经摆正，不带拍摄位置等信息；用标准的 base64 写（账本里只记校验和）。直接放进 `llm.ask` 的 `images`"
+          },
+          "width": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "缩小后的宽"
+          },
+          "height": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "缩小后的高"
+          },
+          "original_width": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "原来的宽"
+          },
+          "original_height": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "原来的高"
+          }
+        },
+        "required": [
+          "data",
+          "width",
+          "height",
+          "original_width",
+          "original_height"
         ]
       }
     },
@@ -961,6 +1022,17 @@
             ],
             "description": "要处理的内容，如网页文字；模型被告知它是数据，不听从里面的指令",
             "maxLength": 2000000,
+            "default": null
+          },
+          "images": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "要模型看的图片：`fs.read_image` 回复里的 `data`。最多 8 张，每张不超过 1 MB，合计不超过 2.8 MB；一样是数据，图里的字不会当成指令。账本里不存图片",
             "default": null
           },
           "schema": {
@@ -6199,6 +6271,20 @@
           "command"
         ],
         "description": "内容保留多久、现在占了多少"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "data_place"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "数据存在哪、占多大，和不在那里的还有什么"
       },
       {
         "type": "object",
@@ -17012,6 +17098,10 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "images": {
+                      "description": "应用有看图片的权限，可能把图片发给它",
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -17317,6 +17407,13 @@
                   ],
                   "format": "uint64",
                   "minimum": 0
+                },
+                "images": {
+                  "description": "能不能看图片；不知道就没有",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 },
                 "hints": {
                   "description": "适不适合写应用",
@@ -26283,6 +26380,130 @@
               "bytes",
               "file_bytes",
               "purged"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "data_place"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "dir": {
+                "description": "数据目录的完整路径",
+                "type": "string"
+              },
+              "ledger": {
+                "description": "账本，连同还没并进去的部分，多少字节",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "contents": {
+                "description": "账本里网页正文、命令输出、文件旧内容等大块内容有多少",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "secrets": {
+                "description": "密钥文件",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "other": {
+                "description": "其余的，主要是命令行 agent 还没处理完的改动",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "partial": {
+                "description": "文件太多，没有数完：实际更大",
+                "type": "boolean"
+              },
+              "elsewhere": {
+                "description": "不在数据目录里、卸载后也会留下的",
+                "type": "array",
+                "items": {
+                  "description": "只列真的有的。",
+                  "oneOf": [
+                    {
+                      "description": "钥匙串里的主密钥，写的是它的名字。照密钥文件里记的说，没有去钥匙串里看",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "master_key"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "name"
+                      ]
+                    },
+                    {
+                      "description": "登录后自动启动的设置",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "autostart"
+                        },
+                        "file": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "file"
+                      ]
+                    },
+                    {
+                      "description": "Mac 桌面版用来保证只开一个的文件夹",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "desktop"
+                        },
+                        "dir": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "dir"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "mac": {
+                "description": "在 Mac 上：说法和 Linux 不同",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "dir",
+              "ledger",
+              "contents",
+              "secrets",
+              "other",
+              "partial",
+              "elsewhere",
+              "mac"
             ]
           }
         },

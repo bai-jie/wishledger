@@ -30,7 +30,7 @@ use crate::{
     failure::{self, ASKER, NOT_IN_MANIFEST, WITHDRAWN},
     ledger::{NewRecord, RecordType, append},
     runs::ForRequest,
-    sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stopped, StoppedBy},
+    sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stop, Stopped, StoppedBy},
     text::clip,
     types::{ErrorCode, Message, Preview, Reply, RequestError, RequestResult, Resource},
     uninstall::is_cleared,
@@ -82,7 +82,7 @@ pub struct Run {
     pub idle_ms: AtomicU64,
     /// 读到的文件内容有多少字节
     pub file_bytes: AtomicU64,
-    /// 原样读过的文件，待批准时用来认出交出的是哪一个
+    /// 原样读过的文件、看过的图片，待批准时用来认出交出的是哪一个
     pub raw_files: Mutex<RawFiles>,
     /// 已发出的事件数
     pub events: AtomicU32,
@@ -194,11 +194,11 @@ struct Step<'a> {
     model_time: Duration,
     /// 这次运行读到的文件内容有多少字节
     file_bytes: &'a AtomicU64,
-    /// 这次运行里原样读过的文件；计划执行时没有
+    /// 这次运行里原样读过的文件、看过的图片；计划执行时没有
     raw_files: Option<&'a Mutex<RawFiles>>,
     /// 得到允许时，哪些规则要求过询问；还没有决定时为空
     asked_by: OnceLock<BTreeSet<i64>>,
-    /// 应用读了哪个文件，`fs.read`、`fs.read_raw` 执行后才有
+    /// 应用读了哪个文件，`fs.read`、`fs.read_raw`、`fs.read_image` 执行后才有
     read: OnceLock<FileRead>,
 }
 
@@ -263,6 +263,7 @@ impl Core {
                     Some(c) => for_ledger(c, false, &args),
                     None => args.clone(),
                 };
+                capability::hide_pictures(capability, &mut body["args"], false);
                 if capability == "llm.ask" {
                     let on = self.records_input(Some(run.app.id())).map_err(internal)?;
                     if on {
@@ -274,7 +275,8 @@ impl Core {
             }
             Err(_) => {
                 // 有不记账的字段时，格式不对也只记大小和校验和
-                let args = contract.map_or(args.clone(), |c| for_ledger(c, false, &args));
+                let mut args = contract.map_or(args.clone(), |c| for_ledger(c, false, &args));
+                capability::hide_pictures(capability, &mut args, true);
                 body["bad_args"] = match args {
                     Value::String(s) => json!(clip(&s, 500)),
                     v => json!(clip(&v.to_string(), 500)),
@@ -418,14 +420,15 @@ impl Core {
                     run.model_ms
                         .fetch_add(ms.as_millis() as u64, Ordering::Relaxed);
                 }
-                if let (capability::RAW_CONTENT, Ok(_), Some(read), Some(Resource::Path(at))) = (
-                    step.capability,
-                    &r,
-                    step.read.get(),
-                    preview.resources.first(),
-                ) {
-                    let mut files = run.raw_files.lock().unwrap();
-                    files.insert(read.sha256.clone(), at.clone());
+                if let (Ok(_), Some(read), Some(Resource::Path(at))) =
+                    (&r, step.read.get(), preview.resources.first())
+                {
+                    let known = match (step.capability, &read.shrunk) {
+                        (capability::RAW_CONTENT, _) => Some((read.sha256.clone(), at.clone())),
+                        (_, Some(sum)) => Some((sum.clone(), format!("{at}（缩小后的图片）"))),
+                        _ => None,
+                    };
+                    run.raw_files.lock().unwrap().extend(known);
                 }
                 r
             }
@@ -495,7 +498,7 @@ impl Core {
         c: Option<&'a Collector>,
         approve: &'a dyn Fn(String, Vec<Resource>) -> RequestResult<()>,
         record_data: &'a dyn Fn(&Value) -> RequestResult<()>,
-        cancelled: &'a dyn Fn() -> Option<String>,
+        cancelled: Stop<'a>,
     ) -> Cx<'a> {
         Cx {
             core: self,
@@ -531,7 +534,11 @@ impl Core {
             items: (step.app.manifest).items(&step.app.config.settings),
             askers: step.askers.iter().map(|a| a.by.clone()).collect(),
             agreed: step.app.contracts.get(step.capability).cloned(),
-            raw_files: (step.app.contracts.get(step.capability).and(step.raw_files))
+            raw_files: (step.raw_files)
+                .filter(|_| {
+                    step.capability == capability::LLM
+                        || step.app.contracts.contains_key(step.capability)
+                })
                 .map(|f| f.lock().unwrap().clone())
                 .unwrap_or_default(),
             contract: (step.app.contracts.get(step.capability)).map(|c| RequestedContract {

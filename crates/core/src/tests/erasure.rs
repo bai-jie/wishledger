@@ -145,6 +145,24 @@ fn steps() -> Vec<(&'static str, Value, String, OperationStatus)> {
             Succeeded,
         ),
         (
+            "llm.ask",
+            json!({"use": "u", "instructions": "说明", "images": [big("req-image"), mark("req-image-short")]}),
+            String::new(),
+            Failed,
+        ),
+        (
+            "llm.ask",
+            json!({"use": "u", "instructions": "说明", "images": big("req-image-bad")}),
+            String::new(),
+            Failed,
+        ),
+        (
+            "fs.read_image",
+            json!({"path": format!("~/Downloads/{}.png", mark("req-image-path"))}),
+            String::new(),
+            Denied,
+        ),
+        (
             "aa.none",
             json!({"x": mark("req-unknown")}),
             String::new(),

@@ -466,6 +466,7 @@ impl Core {
                 Instead::DigestByDefault => {
                     "不记账，只记大小和校验和；可以为这个应用打开完整的记录".into()
                 }
+                Instead::Pictures => "不记账，只记每张的大小和校验和；打开记录也不存图片".into(),
                 Instead::Count => "不记账，只记几条、多大".into(),
                 Instead::SizeInAction => "在应用的界面里点出来的，不记账，只记大小".into(),
             })
