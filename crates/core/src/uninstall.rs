@@ -627,6 +627,7 @@ impl Core {
         })?;
         if by.is_some() {
             self.fault_point("uninstalled");
+            self.pictures.forget(&c.app);
         }
         r
     }

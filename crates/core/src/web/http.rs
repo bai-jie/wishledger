@@ -157,7 +157,7 @@ fn parse(buf: &[u8]) -> Result<(Request, usize, usize), Reply> {
 
 /// 每个回答都带的：不许内联和外部内容、不许被别的网页嵌入、不缓存。
 const SECURITY: &str = "Content-Security-Policy: default-src 'none'; script-src 'self'; \
-     style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
+     style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; \
      frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'\r\n\
      X-Frame-Options: DENY\r\n\
      X-Content-Type-Options: nosniff\r\n\

@@ -1478,6 +1478,8 @@ pub fn response(r: &Response) -> String {
         Response::AppView(v) => {
             json_text(&serde_json::to_string_pretty(&v.view).unwrap_or_default())
         }
+        // 只有网页会取
+        Response::AppPicture(_) => "图片".into(),
         Response::Glance(g) => g.as_ref().map_or("没有".into(), |g| {
             clean(&format!("{} {}", esc(&g.label), esc(&g.value)))
         }),

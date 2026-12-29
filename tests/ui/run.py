@@ -9,7 +9,7 @@ UI_BROWSER=webkit 或 firefox 换别的浏览器，要另一个镜像，做法�
 两边经标准输入输出各写一行 JSON。
 """
 
-import http.server, json, os, pathlib, shutil, signal, subprocess, sys, tempfile, threading, time
+import http.server, json, os, pathlib, shutil, signal, struct, subprocess, sys, tempfile, threading, time, zlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BIN = ROOT / "target/debug/wishledger"
@@ -150,6 +150,40 @@ export async function act(a: UiAction): Promise<string> {
 """,
 }
 # 各种边角情况的应用；第二版只改了说法
+# 界面里有相册、单独一张和列表里的缩略图；有的打不开。点按钮换掉第一张
+ALBUM = {
+    "manifest.json": json.dumps({
+        "id": "album", "version": 1, "name": "相册<b>", "icon": "camera", "triggers": [], "ui": {"actor": "main"},
+        "settings": {"folder": {"title": "照片在哪里", "type": "folder", "required": True}},
+        "permissions": {"fs.read_image": [{"setting": "folder"}], "state": True}}),
+    "main.ts": """export async function view(context: Context): Promise<View> {
+  const at = (n: string) => context.settings.folder + '/' + n;
+  const first = (await state.get({ key: 'first' })).value ?? '1.png';
+  const image = (n: string): View => ({ type: 'image', path: at(n), alt: '第 ' + n + ' 张', caption: n });
+  return { type: 'column', children: [
+    { type: 'grid', children: [String(first), ...Array.from({ length: 40 }, (_, i) => (i + 2) + '.png')].map(image) },
+    { type: 'list', empty: '', items: [
+      { key: 'a', title: '一张竖的', image: at('3.png'), detail: [image('3.png')] },
+      { key: 'b', title: '没有了的', image: at('没有.png') },
+      { key: 'c', title: '别处的', image: '~/别处的.png' },
+      { key: 'd', title: '其实是网页', image: at('网页.svg') },
+    ] },
+    { type: 'button', label: '换第一张', action: { name: 'swap' } },
+  ] };
+}
+export async function act(): Promise<void> { await state.set({ key: 'first', value: '5.png' }); }
+""",
+}
+
+
+def picture(w, h, n):
+    """一张 PNG：不同的 n 颜色不同。"""
+    row = lambda y: b"\0" + b"".join(bytes(((n * 37 + x * 90 // w) % 256, (n * 91 + y * 120 // h) % 256, (n * 53 + 80) % 256)) for x in range(w))
+    part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + part(b"IDAT", zlib.compress(b"".join(row(y) for y in range(h)))) + part(b"IEND", b""))
+
+
 def tricky(version):
     names = ["append", "replaceChildren", "submit", "elements", "children", "name", "id", "action", "method", "length",
              "addEventListener", "querySelectorAll", "contains", "remove", "setAttribute", "__proto__", "constructor", "innerHTML"]
@@ -385,6 +419,16 @@ class Host:
 
     def tricky(self, version):
         self.install(f"tricky{version}", tricky(version))
+
+    def album(self):
+        d = HOME / "照片"
+        d.mkdir()
+        for n in range(1, 42):
+            (d / f"{n}.png").write_bytes(picture(*((90, 120) if n % 3 == 0 else (120, 90)), n))
+        (d / "网页.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+        (HOME / "别处的.png").write_bytes(picture(60, 60, 99))
+        self.install("album", ALBUM)
+
     def notes(self):
         for f in ["笔记/周会.md", "笔记/家里/装修.txt", "笔记/<b>粗/x.jpg", "笔记/末尾有空格 /x.jpg", ".ssh/config"]:
             old(HOME / f)

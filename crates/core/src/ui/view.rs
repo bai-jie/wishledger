@@ -1,4 +1,5 @@
-//! 界面描述的格式，和收到后的检查。种类固定，没有链接、图片和网页代码；由前端照着画。
+//! 界面描述的格式，和收到后的检查。种类固定，没有链接和网页代码；由前端照着画。
+//! 图片只写是哪个文件，由核心查过权限再交给前端（picture.rs）。
 //! TypeScript 声明和 JSON Schema 都由这里的类型生成（见 codegen.rs）。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,6 +29,9 @@ const MAX_TABS: usize = 8;
 const MAX_TAGS: usize = 6;
 const MAX_MINI: usize = 120;
 const MAX_ENTRIES: usize = 100;
+/// 整个界面的图片，同一张出现几次算几张。
+const MAX_PICTURES: usize = 200;
+const MAX_PATH: usize = 4096;
 /// 图里最多几组数。
 const MAX_SERIES: usize = 4;
 const MAX_TEXT: usize = 20_000;
@@ -228,6 +232,9 @@ pub struct ListItem {
     pub key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<Icon>,
+    /// 代替图标的缩略图，写法和 `image` 的 `path` 一样；要有 `title`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
     /// 属于哪一类，同一类用同一种颜色；不写就是应用的颜色
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<Color>,
@@ -390,6 +397,16 @@ pub enum View {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mini: Option<Mini>,
     },
+    /// 用户文件夹里的一张图片，点了看大的；`grid` 里全是它就是相册。要有权限 `fs.read_image`
+    Image {
+        /// 绝对路径或以 `~/` 开头，不能写网址
+        path: String,
+        /// 图里是什么，看不见图的人靠它
+        alt: String,
+        /// 图下面的话
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caption: Option<String>,
+    },
     List {
         /// 这一组的标题，如日期
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -499,6 +516,7 @@ pub fn check(v: &Value) -> Result<View, String> {
     let mut w = Walk {
         nodes: 0,
         parts: 0,
+        pictures: 0,
         forms: BTreeSet::new(),
         main: false,
         popped: false,
@@ -510,6 +528,7 @@ pub fn check(v: &Value) -> Result<View, String> {
 struct Walk {
     nodes: usize,
     parts: usize,
+    pictures: usize,
     /// 已经有的表单：操作名 + 数据
     forms: BTreeSet<String>,
     /// 已经有最常做的事
@@ -697,6 +716,25 @@ fn array<'a>(o: &'a Map<String, Value>, key: &str) -> &'a [Value] {
 }
 
 impl Walk {
+    fn picture(&mut self, at: &str, path: &str) -> Result<(), String> {
+        if !(path.starts_with('/') || path.starts_with("~/")) {
+            return Err(format!(
+                "{at} 要写图片文件的绝对路径，或以 ~/ 开头；不能写网址、base64，得到的是 {:?}",
+                clip(path, 60)
+            ));
+        }
+        if path.len() > MAX_PATH || path.chars().any(char::is_control) {
+            return Err(format!("{at} 的图片路径太长，或有控制字符"));
+        }
+        self.pictures += 1;
+        match self.pictures > MAX_PICTURES {
+            true => Err(format!(
+                "界面里的图片超过 {MAX_PICTURES} 张；多的分页，或只放最近的"
+            )),
+            false => Ok(()),
+        }
+    }
+
     /// 又有 `n` 样要画的东西。
     fn parts(&mut self, n: usize) -> Result<(), String> {
         self.parts += n;
@@ -867,6 +905,11 @@ impl Walk {
                 }
                 self.popped(children, at, level + 1)?;
             }
+            View::Image { path, alt, caption } => {
+                self.picture(at, &path)?;
+                label(at, "alt", &alt, 200)?;
+                line(at, "caption", &caption.unwrap_or_default(), 200)?;
+            }
             View::Text { text, .. } => {
                 line(at, "text", &text, MAX_TEXT)?;
                 self.parts(text.split('\n').count())?;
@@ -897,6 +940,12 @@ impl Walk {
                     let small = item.value_note.as_deref().unwrap_or_default();
                     line(&at, "value_note", small, 60)?;
                     line(&at, "value", item.value.as_deref().unwrap_or_default(), 60)?;
+                    if let Some(p) = &item.image {
+                        self.picture(&at, p)?;
+                        if title.trim().is_empty() || item.icon.is_some() {
+                            return Err(format!("{at} 写了 image，要有 title，也不能再写 icon"));
+                        }
+                    }
                     if title.trim().is_empty() {
                         if item.action.is_some() {
                             return Err(format!("{at} 写了 action，要有 title，不然没有地方点"));
@@ -1185,6 +1234,19 @@ impl View {
         }
     }
 
+    /// 里面全部图片的路径，照应用写的。
+    pub fn pictures(&self) -> BTreeSet<&str> {
+        let mut out = BTreeSet::new();
+        self.visit(&mut |v| match v {
+            View::Image { path, .. } => {
+                out.insert(path.as_str());
+            }
+            View::List { items, .. } => out.extend(items.iter().filter_map(|i| i.image.as_deref())),
+            _ => {}
+        });
+        out
+    }
+
     /// 全部文字，一处一行，别的分页和点了才弹出的也算；例子用它核对。
     pub fn text(&self) -> String {
         self.words(true)
@@ -1200,6 +1262,10 @@ impl View {
         self.visit(&mut |v| match v {
             View::Card { title, .. } => out.extend(title.clone()),
             View::Text { text, .. } => out.push(text.clone()),
+            View::Image { alt, caption, .. } => {
+                out.push(alt.clone());
+                out.extend(caption.clone());
+            }
             View::List {
                 title,
                 note,
@@ -1472,6 +1538,22 @@ mod tests {
     }
 
     #[test]
+    fn finds_every_picture() {
+        let image = |p: &str| json!({"type": "image", "path": p, "alt": p, "caption": "说明"});
+        let v = check(&json!({"type": "tabs", "tabs": [
+            {"label": "一", "children": [{"type": "grid", "children": [image("~/a"), image("~/b"), image("~/a")]}]},
+            {"label": "二", "children": [{"type": "list", "empty": "", "items": [
+                {"key": "1", "title": "午饭", "image": "~/c", "detail": [image("~/d")]}]}]},
+        ]}))
+        .unwrap();
+        assert_eq!(
+            v.pictures().into_iter().collect::<Vec<_>>(),
+            ["~/a", "~/b", "~/c", "~/d"]
+        );
+        assert!(v.text().contains("~/d\n说明"));
+    }
+
+    #[test]
     fn sizes_are_limited() {
         let mut deep = json!({"type": "text", "text": "a"});
         for _ in 0..12 {
@@ -1514,7 +1596,30 @@ mod tests {
             |f: Value| json!({"type": "form", "submit": "好", "action": act, "fields": [f]});
         let item = |i: Value| json!({"type": "list", "empty": "无", "items": [i]});
         let days = |d: Value| json!({"type": "calendar", "month": "2026-12", "days": [d]});
+        let image = |path: &str| json!({"type": "image", "path": path, "alt": "收据"});
         for (v, why) in [
+            (image("https://example.com/a.png"), "不能写网址"),
+            (image("data:image/png;base64,AAAA"), "不能写网址"),
+            (image("收据/a.png"), "绝对路径"),
+            (image("undefined"), "绝对路径"),
+            (image("~/a\nb.png"), "控制字符"),
+            (
+                json!({"type": "image", "path": "~/a.png", "alt": " "}),
+                "alt 是空的",
+            ),
+            (json!({"type": "image", "path": "~/a.png"}), "alt"),
+            (
+                item(json!({"key": "a", "image": "~/a.png", "children": text})),
+                "要有 title",
+            ),
+            (
+                item(json!({"key": "a", "image": "//x", "title": "t", "icon": "wallet"})),
+                "不能再写 icon",
+            ),
+            (
+                json!({"type": "grid", "children": vec![image("~/a.png"); 201]}),
+                "超过 200 张",
+            ),
             (
                 json!({"type": "grid", "children": [{"type": "column", "glance": {"label": "a", "value": "b"}, "children": []}]}),
                 "只能写在最外面",
