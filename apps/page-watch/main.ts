@@ -99,7 +99,7 @@ export async function view(context: Context): Promise<View> {
         type: "text",
         style: "hint",
         text: [
-          last ? `${near(last.at, today)}看过：${last.failed ? "没有做成" : last.says}` : "还没有看过",
+          last ? `${near(last.at, today)} 看过：${last.failed ? "没有做成" : last.says}` : "还没有看过",
           next_run && `下次 ${near(next_run, today)}`,
         ].filter(Boolean).join("。"),
       },
