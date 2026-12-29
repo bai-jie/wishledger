@@ -33,7 +33,7 @@ const ITEMS: &[(&str, &str, &str)] = &[
     (
         "background",
         "底色",
-        "`#rrggbb`，整页的底色。`light` 时要很浅，`dark` 时要很深；`system` 时写浅的，深色时的由系统换算",
+        "`#rrggbb`，整页的底色。`light` 时要很浅，`dark` 时要很深，反过来写会被系统调回去，所以纯黑、深色的底要配 `dark`；`system` 时写浅的，深色时的由系统换算",
     ),
     (
         "glow",
@@ -81,7 +81,7 @@ const ITEMS: &[(&str, &str, &str)] = &[
     (
         "large",
         "放大的应用",
-        "卡片要放大的应用的编号，最多 {large} 个，应当也在 `pinned` 里",
+        "卡片要放大的应用的编号，最多 {large} 个，应当也在 `pinned` 里。只有 `layout` 是 `cards` 时才有卡片，才能放大",
     ),
     (
         "nav",
@@ -114,7 +114,7 @@ pub fn output_schema() -> Value {
         "properties": {
             "change": {
                 "type": "object",
-                "description": "只写要改的项；写 null 是恢复这一项的默认",
+                "description": "只写要改的项；颜色写 null 是用默认的",
                 "properties": {
                     "mode": one_of(&["system", "light", "dark"]),
                     "accent": color,
@@ -164,7 +164,10 @@ pub(super) fn prompt(text: &str, base: &Look, names: &Names, nonce: &str) -> Str
     let mut out = format!("## 可以改的项\n\n{}\n", items());
     out += "只能改这些。改不了的例如：加图片、换字体、改文字、加新的功能、改某个应用里面的样子（那要对那个应用许愿）、藏起待批准和出错的提示、改批准和确认权限的页面。用户要的里面有这样的，能做的照做，其余的在 `cannot` 里用日常的话说清是哪一部分、为什么。全都做不到时 `change` 写 `{}`。\n\n\
         - 只改和用户的话有关的项，别的不要动。用户要一种感觉（如“暖一点”“像报纸”）时，可以一起改颜色、背景光、圆角和特效，让它们相配。\n\
-        - 字和底色要看得清：系统会把看不清的颜色调明或调暗。\n\n\
+        - 字和底色要看得清：系统会把看不清的颜色调明或调暗。\n\
+        - 要求互相矛盾、不能都做到时，选最接近的一种，在 `cannot` 里说明哪两样不能同时有、你选了哪样。\n\
+        - 要变回默认的、原来的样子时，把下面和默认不同的项都写成默认的值，`pinned` 除非提到否则不动。更早换过的样子你看不到，可以告诉用户在“以前的”里找。\n\
+        - `message` 只说真的会有的变化；`message` 和 `cannot` 里说到应用时写名称，不写编号。\n\n\
         ## 装着的应用\n\n";
     let list: Vec<_> = names
         .values()
@@ -175,6 +178,8 @@ pub(super) fn prompt(text: &str, base: &Look, names: &Names, nonce: &str) -> Str
         true => out += "还没有。\n\n",
         false => fence(&mut out, nonce, &list.join("\n")),
     }
+    let usual = to_value(&Look::default());
+    let _ = writeln!(out, "## 默认的外观\n\n{usual}\n");
     let _ = writeln!(out, "## 正在改的外观\n\n{now}\n");
     let _ = writeln!(out, "## 用户的话\n\n{}", text.trim());
     out
