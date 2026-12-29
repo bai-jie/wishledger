@@ -34,6 +34,9 @@ const MAX_QUICK: usize = 3;
 const MAX_TAGS: usize = 6;
 const MAX_MINI: usize = 120;
 const MAX_ENTRIES: usize = 100;
+/// 画布有几块，每块的 data 多大。
+const MAX_CANVASES: usize = 4;
+const MAX_CANVAS_DATA: usize = 256 * 1024;
 /// 整个界面的图片，同一张出现几次算几张。
 const MAX_PICTURES: usize = 200;
 const MAX_PATH: usize = 4096;
@@ -561,6 +564,16 @@ pub enum View {
         /// 一件都没有时显示的话
         empty: String,
     },
+    /// 应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏
+    Canvas {
+        /// 用哪块画布：`main.ts` 里 `export const 名字: Canvas` 的名字
+        name: String,
+        /// 是什么，如 "看板"；看不见屏幕的人靠它，时间线里也写它
+        label: String,
+        /// 交给它显示的内容
+        #[serde(default)]
+        data: Value,
+    },
     /// 自己走动的时间：只写 `to` 是倒计时，只写 `from` 是从那时起过了多久，都写还有进度。
     /// 都是 `time.now` 那样的毫秒数。到点不会运行应用，也不会通知
     Timer {
@@ -596,6 +609,7 @@ pub fn check(v: &Value) -> Result<View, String> {
         nodes: 0,
         parts: 0,
         pictures: 0,
+        canvases: BTreeSet::new(),
         forms: BTreeSet::new(),
         main: false,
         popped: false,
@@ -609,6 +623,8 @@ struct Walk {
     nodes: usize,
     parts: usize,
     pictures: usize,
+    /// 已经有的画布
+    canvases: BTreeSet<String>,
     /// 已经有的表单：操作名 + 数据
     forms: BTreeSet<String>,
     /// 已经有最常做的事
@@ -1176,6 +1192,37 @@ impl Walk {
                     self.popped(detail, &format!("{at}.detail"), level + 1)?;
                 }
             }
+            View::Canvas {
+                name,
+                label: l,
+                data,
+            } => {
+                let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
+                if name.is_empty()
+                    || name.len() > 40
+                    || !name.chars().all(plain)
+                    || ["view", "act", "default"].contains(&name.as_str())
+                {
+                    return Err(format!(
+                        "{at} 的 name 要写 main.ts 里 export const 的名字，得到的是 {:?}",
+                        clip(&name, 40)
+                    ));
+                }
+                label(at, "label", &l, MAX_LABEL)?;
+                if self.popped {
+                    return Err(format!("{at}：画布不能放在弹出的内容里"));
+                }
+                if data.to_string().len() > MAX_CANVAS_DATA {
+                    return Err(format!(
+                        "{at} 的 data 超过 {} KB；只给要显示的",
+                        MAX_CANVAS_DATA / 1024
+                    ));
+                }
+                if !self.canvases.insert(name.clone()) {
+                    return Err(format!("{at} 的 name 和前面的重复：{name}"));
+                }
+                count(at, "块画布", self.canvases.len(), MAX_CANVASES)?;
+            }
             View::Timer {
                 label: l,
                 from,
@@ -1379,6 +1426,17 @@ impl View {
         }
     }
 
+    /// 里面的画布：名字、是什么、交给它的内容。
+    pub fn canvases(&self) -> Vec<(&str, &str, &Value)> {
+        let mut out = vec![];
+        self.visit(&mut |v| {
+            if let View::Canvas { name, label, data } = v {
+                out.push((name.as_str(), label.as_str(), data));
+            }
+        });
+        out
+    }
+
     /// 里面全部图片的路径，照应用写的。
     pub fn pictures(&self) -> BTreeSet<&str> {
         let mut out = BTreeSet::new();
@@ -1469,6 +1527,7 @@ impl View {
             }
             View::Timer { label, done, .. } => out.extend(label.iter().chain(done).cloned()),
             View::Button { label, .. }
+            | View::Canvas { label, .. }
             | View::Popup { label, .. }
             | View::Checkbox { label, .. } => out.push(label.clone()),
             View::Form { fields, submit, .. } => {

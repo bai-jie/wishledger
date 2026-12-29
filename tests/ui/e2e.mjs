@@ -39,7 +39,7 @@ function watch(p) {
   p.on("console", (m) => {
     // 连不上时浏览器自己会报
     if (!HARMLESS.test(m.text()) && ["error", "warn"].includes(m.type()) && !(expectErrors && /Failed to load resource/.test(m.text()))) {
-      const at = errors.push(`控制台（${doing}）：${m.text()}`) - 1;
+      const at = errors.push(`控制台（${doing}）：${m.text()} ${m.location()?.url ?? ""}`) - 1;
       m.args()[0]?.evaluate((e) => e?.stack).then((stack) => { if (stack) errors[at] += `\n${stack}`; }, () => {});
     }
   });
@@ -517,6 +517,8 @@ async function appPages() {
 
   step("应用的界面：图片");
   await album();
+  step("应用自己画的");
+  await canvases();
 }
 
 /** 读文件、和附带的应用一起启用、密钥。接着 basics。 */
@@ -1049,7 +1051,7 @@ async function homePage() {
   // 等它停稳时页面可能重画，那就点新画的
   const tap = async (sel) => {
     for (let left = 5; ; left--) {
-      try { return await (await page.waitForSelector(sel)).click(); } catch (e) { if (!left || !/not attached/.test(e.message)) throw e; }
+      try { return await (await page.waitForSelector(sel)).click(); } catch (e) { if (!left || !/not attached|detached/.test(e.message)) throw e; }
     }
   };
   const cards = () => page.$$eval(".app-card strong", (all) => all.map((e) => e.innerText));
@@ -1290,6 +1292,7 @@ async function phoneShell(at = "") {
   });
   await p.setRequestInterception(true);
   p.on("request", async (r) => {
+    if (r.url().startsWith("data:")) return r.continue();
     const path = new URL(r.url()).pathname;
     if (path !== "/channel") {
       const { headers, body } = await page.evaluate(async (path) => {
@@ -1321,6 +1324,9 @@ async function phoneBack() {
   /** 到了，路也对：没有重复的，外壳也知道还有没有上一页。 */
   const on = async (...want) => {
     await until(`在 ${want.at(-1)}`, () => p.evaluate((h) => history.state?.trail?.at(-1) === h, want.at(-1)));
+    // 内容也画出来了：没画完就离开的那一页，不留样子
+    const name = want.at(-1).slice(2).split(/[/?]/)[0];
+    await until(`画出 ${name}`, () => p.evaluate((n) => !!document.querySelector(`#main > .page-${n}:not([inert])`), name));
     await still();
     assert.deepEqual(await way(), want);
     assert.equal(new Set(want).size, want.length);
@@ -1338,6 +1344,8 @@ async function phoneBack() {
 
   // 刚打开就点三下“应用”：没有多记，再返回就是桌面
   await on(APPS);
+  // 浏览器过一会儿才数进刚打开的这一页
+  await sleep(300);
   const long = await p.evaluate(() => history.length);
   for (let i = 0; i < 3; i++) await tap("apps");
   await on(APPS);
@@ -1432,7 +1440,7 @@ async function phoneBack() {
 }
 
 /** 应用界面里会运行应用的部件；分页、展开、弹出只在网页里变，什么时候都能点 */
-const ACTS = ".app-ui :is(input, select, textarea, button:not([aria-haspopup], [role=tab], .ui-fold, .ui-more, .link))";
+const ACTS = ".app-ui :is(input, select, textarea, button:not([aria-haspopup], [role=tab], .ui-fold, .ui-more, .link):not([inert] *))";
 
 /** 装上附带的样例，看它打开时的样子，启用后打开。 */
 async function sample(id, name, picture) {
@@ -1830,6 +1838,71 @@ async function enable(p, id) {
   throw new Error(`没有启用：\n${await text(p)}`);
 }
 
+/** 画布上叫这个名字的图形，正中间在哪里。 */
+const spot = (label) => page.evaluate((l) => {
+  const e = [...document.querySelectorAll(".ui-canvas-over [aria-label]")].find((x) => x.getAttribute("aria-label").startsWith(l));
+  const r = e?.getBoundingClientRect();
+  return r && [r.x + r.width / 2, r.y + r.height / 2];
+}, label);
+const painted = () => page.waitForSelector(".page-open .ui-canvas > canvas[data-drawn]");
+
+/** 应用自己画的：点、拖、键盘都和真的操作一样；停不下来的拆掉，页面不受影响。 */
+async function canvases() {
+  await sample("board", "看板", "画布-启用前");
+  await painted();
+  const tap = async (label) => {
+    await until(`有“${label}”`, () => spot(label));
+    await sleep(300); // 等它滑到位
+    await page.mouse.click(...await spot(label));
+  };
+  const told = (t) => until(t, () => page.$eval(".ui-result", (e, t) => e.innerText.includes(t), t));
+  await tap("在“要做”里加");
+  for (const t of ["买牛奶", "照片\u202egpj.exe"]) {
+    await until("输入框有焦点", () => page.evaluate(() => document.activeElement.matches(".ui-canvas-input") && !document.activeElement.value));
+    await page.keyboard.type(t);
+    await page.keyboard.press("Enter");
+    await until(`加上 ${t}`, () => spot(t.slice(0, 2)));
+  }
+  await page.keyboard.press("Escape");
+  assert.ok(await spot("照片\\u{202e}gpj.exe"), "双向控制符要显示出来");
+  await sleep(400);
+  // 拖到另一栏，再撤销
+  const [from, to] = [await spot("买牛奶"), await spot("在“做完”里加")];
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  await page.mouse.move((from[0] + to[0]) / 2, to[1] + 30, { steps: 5 });
+  await page.mouse.move(...to, { steps: 5 });
+  await page.mouse.up();
+  await told("挪到“做完”：买牛奶");
+  await see("清掉“做完”的 1 张");
+  await sleep(400);
+  await shot("画布-看板");
+  await click("撤销", ".ui-result");
+  await see("已撤销");
+  await until("退回原来的一栏", async () => { const [a, b] = [await spot("买牛奶"), await spot("在“要做”里加")]; return a && Math.abs(a[0] - b[0]) < 2; });
+  // 只用键盘
+  await page.evaluate(() => [...document.querySelectorAll(".ui-canvas-over > button")].find((e) => e.getAttribute("aria-label").startsWith("买牛奶")).focus());
+  await page.keyboard.press("ArrowRight");
+  await told("挪到“在做”：买牛奶");
+
+  await sample("breakout", "打砖块");
+  await painted();
+  await tap("开始");
+  await tap("发球");
+  await until("球在飞", () => spot("正在玩"));
+  await until("没接住，回到发球", () => spot("发球"), 30000);
+  await shot("画布-打砖块", { only: ["", "-手机"] });
+
+  await host.stuck();
+  await enable(page, "stuck");
+  await painted();
+  await page.focus(".ui-canvas");
+  await page.keyboard.press("x");
+  await until("拆掉了", () => page.evaluate(() => document.querySelector(".ui-canvas-stopped")?.innerText.includes("没有回应")));
+  await click("好的按钮", ".app-ui");
+  await told("收到了");
+}
+
 async function album() {
   await host.album();
   await cli("settings", "album", "folder=~/照片");
@@ -2002,9 +2075,9 @@ async function trickyUi() {
   const scroll = async (d) => { await page.evaluate((d) => scrollBy(0, d), d); await sleep(60); };
   const small = () => page.$eval(".ui-float", (e) => e.classList.contains("small"));
   for (let i = 0; i < 6; i++) await scroll(20);
-  assert.equal(await small(), true, "往下看时只留图标");
+  await until("往下看时只留图标", small);
   for (let i = 0; i < 4; i++) await scroll(-3);
-  assert.equal(await small(), false, "慢慢往回滚一点就带字");
+  await until("慢慢往回滚一点就带字", async () => !(await small()));
   await scroll(200);
   await page.evaluate(() => scrollTo(0, 0));
   await sleep(500);

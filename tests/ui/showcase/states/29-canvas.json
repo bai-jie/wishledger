@@ -1,0 +1,107 @@
+{
+  "title": "画布",
+  "templates": {
+    "view.w-canvas": {
+      "app": "w",
+      "name": "座位",
+      "version": 1,
+      "icon": "people",
+      "color": "blue",
+      "enabled": true,
+      "sends_to": [],
+      "view": {
+        "type": "column",
+        "children": [
+          {
+            "type": "canvas",
+            "name": "plan",
+            "label": "座位",
+            "data": {
+              "items": [
+                {
+                  "name": "外婆",
+                  "color": "red"
+                },
+                {
+                  "name": "小满",
+                  "color": "amber"
+                },
+                {
+                  "name": "表姐",
+                  "color": "pink"
+                },
+                {
+                  "name": "老周",
+                  "color": "blue"
+                },
+                {
+                  "name": "阿宁",
+                  "color": "green"
+                },
+                {
+                  "name": "舅舅",
+                  "color": "purple"
+                }
+              ]
+            }
+          },
+          {
+            "type": "form",
+            "submit": "加上",
+            "action": {
+              "name": "add"
+            },
+            "fields": [
+              {
+                "name": "name",
+                "label": "还有谁",
+                "kind": "text",
+                "required": true
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "answers": {
+    "app_view": {
+      "$like": "view.w-canvas"
+    },
+    "app_canvas": "export const plan = {\n  data(d) { plan.items = d.items; },\n  draw(stage, env) {\n    const t = env.theme;\n    const cell = env.width / 3;\n    stage.height(230);\n    stage.put(\"floor\", { x: 0, y: 0, w: env.width, h: 230 }, (g, w, h) => {\n      g.fillStyle = t.sunken; g.beginPath(); g.roundRect(0, 0, w, h, t.radius); g.fill();\n    });\n    plan.items.forEach((item, i) => {\n      const [w, x, y] = [Math.min(120, cell - 16), (i % 3) * cell + cell / 2, Math.floor(i / 3) * 105 + 60];\n      stage.put(item.name, { x: x - w / 2, y: y - 42, w, h: 84, z: 1, drag: true, label: item.name }, (g, w, h) => {\n        g.shadowColor = \"rgba(20,30,50,.14)\"; g.shadowBlur = 14; g.shadowOffsetY = 4;\n        g.fillStyle = t.surface; g.beginPath(); g.roundRect(0, 0, w, h, 16); g.fill();\n        g.shadowColor = \"transparent\";\n        g.fillStyle = t.hues[item.color].solid; g.beginPath(); g.arc(w / 2, 30, 13, 0, 7); g.fill();\n        g.text(item.name, 6, 52, { size: 14, weight: 600, align: \"center\", width: w - 12 });\n      });\n    });\n  },\n};\n"
+  },
+  "states": [
+    {
+      "id": "canvas",
+      "title": "应用自己画的一块",
+      "page": "#/open/w"
+    },
+    {
+      "id": "canvas-off",
+      "title": "停用了，只能看",
+      "page": "#/open/w",
+      "answers": {
+        "app_view": {
+          "$like": "view.w-canvas",
+          "enabled": false
+        }
+      }
+    },
+    {
+      "id": "canvas-stopped",
+      "title": "画布没有回应，拆掉了",
+      "page": "#/open/w",
+      "answers": {
+        "app_canvas": "export const plan = { draw() { for (;;); } };"
+      }
+    },
+    {
+      "id": "canvas-wrong",
+      "title": "画布的代码出错",
+      "page": "#/open/w",
+      "answers": {
+        "app_canvas": "export const plan = { draw(stage) { stage.put('a', { x: 0, y: 0 }); stage.put('a', {}); } };"
+      }
+    }
+  ]
+}

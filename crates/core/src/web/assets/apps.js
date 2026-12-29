@@ -103,7 +103,7 @@ export async function one(root, { id }) {
       info.failures > 0 && h("div", { class: "risk" },
         h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", failure(info.last_error ?? ""),
         h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
-      info.reminders && h("p", { class: "hint" }, `它定了 ${info.reminders.count} 个提醒，最近的：`, time(info.reminders.next), " “", u(info.reminders.title), "”"),
+      info.reminders && reminders(info.reminders, info.status === "enabled"),
       phone,
       !info.pending && review.together && bringBack(info, review, redraw),
       results.has(id) && executed(results.get(id), info, redraw),
@@ -131,6 +131,14 @@ export async function one(root, { id }) {
  * 按设置行事的按钮。设置改了还没保存就先不做：做的不会是用户以为的那样，做完换了一步，填的也没了。
  * 停用、收紧权限这类要马上能做的不用它，重画时填的留着（`refill`）。
  */
+/** 它定好的提醒：会不会响，新版本还留不留。 */
+const reminders = (r, on) => [
+  h("p", { class: "hint" }, `它定了 ${r.count} 个提醒，`, !r.silent
+    ? ["最近的：", time(r.next), " “", u(r.title), "”"]
+    : on ? "现在不允许提醒，先留着；重新允许后，还没到的照常提醒" : "停用期间先留着，不会响；再启用后，还没到的照常提醒"),
+  r.dropped_by_pending && h("div", { class: "risk" }, `新版本不再要“定时提醒你”这项权限，启用它以后，这 ${r.count} 个提醒会取消。`),
+];
+
 const acting = (text, f, ...more) => action(text, () => {
   const form = document.querySelector("section.settings form[data-changed]");
   if (!form) return f();
@@ -228,7 +236,7 @@ const more = (info, redraw) => {
     ["分享…", "file", sharePage(app)],
     info.status === "enabled" && ["停用", "stop", async () => {
       if (!await turnOff(app)) return;
-      toast(`停用了。正在进行的运行也中止了，已经做完的不会退回${info.reminders ? "；它定的提醒都取消了" : ""}`);
+      toast(`停用了。正在进行的运行也中止了，已经做完的不会退回${info.reminders ? "；它定的提醒先留着，不会响，再启用就恢复" : ""}`);
       await redraw();
     }],
     ["卸载…", "trash", async () => document.querySelector("[data-uninstall]")?.click(), "bad"],
@@ -578,7 +586,7 @@ const firstLook = (app, v) => {
   }
   if (can && v.now) {
     try {
-      const old = still(v.now);
+      const old = still(v.now, false);
       return [h("div", { class: "view-pair" },
         h("section", {}, h("h3", {}, "现在的样子"), old), h("section", {}, h("h3", {}, "新的样子（启用后才能点）"), look)), can];
     } catch {
