@@ -67,8 +67,11 @@ function watch() {
   });
 }
 
-// 看不见时停下来
-document.addEventListener("visibilitychange", () => light.classList.toggle("paused", document.hidden));
+// 看不见，或窗口不在前台时，一直在动的都停下来
+const away = () => document.documentElement.toggleAttribute("data-away", document.hidden || !document.hasFocus());
+document.addEventListener("visibilitychange", away);
+for (const e of ["focus", "blur"]) addEventListener(e, away);
+away();
 
 let from;
 /** 从首页点开的那张卡片。 */
