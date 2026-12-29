@@ -731,7 +731,7 @@ impl Core {
         pricing: &Pricing,
     ) -> RequestResult<Option<i64>> {
         let c = &m.config;
-        let now = self.now();
+        let now = self.steady_now().map_err(RequestError::failed)?;
         let r = self.store.tx(|tx| {
             tx.execute("DELETE FROM model_calls WHERE time < ?1", [now - 90 * DAY])?;
             let u = usage_of(tx, "service", &c.service, now - DAY)?;
@@ -940,6 +940,7 @@ impl Core {
         };
         self.store
             .tx(|tx| {
+                let now = now + crate::clock::ahead(tx)?;
                 if !sent {
                     return tx.execute("DELETE FROM model_calls WHERE rowid = ?1", [call]);
                 }

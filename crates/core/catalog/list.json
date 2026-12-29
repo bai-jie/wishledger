@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "name": "wishledger 附带",
+  "contracts": {
+    "docx.text@1": {
+      "file": "contracts/docx.text@1.json",
+      "sha256": "cef4b882d5b8f2430fbbb5d960d3dc2c5860059d54e687928776a9bfc11f0ce5"
+    },
+    "xlsx.cells@1": {
+      "file": "contracts/xlsx.cells@1.json",
+      "sha256": "794a82e6447618161817930affaf7ea9bab4bed362e2b286684bf2d53bb0fa2b"
+    }
+  },
+  "apps": []
+}

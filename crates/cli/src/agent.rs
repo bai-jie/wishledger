@@ -156,7 +156,9 @@ fn check_own_program(o: &SystemOptions, workdir: &str) -> Result<(), String> {
     });
     me.iter()
         .chain(&called)
-        .try_for_each(|p| agent::check_own_program(&workdir, p))
+        .try_for_each(|p| agent::check_own_program(&workdir, p))?;
+    // 常驻进程看到的配置可能不是同一处
+    agent::check_autostart(&workdir, o.config_dir.as_deref())
 }
 
 pub fn mcp(mut o: SystemOptions, a: McpArgs) -> Result<(), String> {

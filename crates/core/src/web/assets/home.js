@@ -2,13 +2,14 @@
 // 每个区块是一个函数，返回一个元素，有哪些、什么顺序由外观决定。要你处理的不在里面：它总在最上面。
 
 import { run } from "/api.js";
-import { button, h, fill, toast, u } from "/dom.js";
+import { button, h, fill, toast, turns, u } from "/dom.js";
 import { icon, tile, hue } from "/icons.js";
 import { arrange as setPinned, isPinned, look, pin, sorted, watch } from "/look.js";
 import { carry as restyle, choice } from "/looks.js";
 import { placeOf } from "/nav.js";
 import { mini } from "/widgets.js";
 import { samples } from "/samples.js";
+import { importing } from "/saved.js";
 import { nextStep, saidOrDid, time } from "/words.js";
 import { carry } from "/wish.js";
 
@@ -23,7 +24,10 @@ const short = (text, max = 160) => text.split("\n")[0].slice(0, max);
 export async function show(root, { shared }) {
   let data;
   let seen;
+  const begin = turns();
   let arranging = false;
+  /** 选好的应用文件，重画之后还在 */
+  const file = importing();
   /** 正在输入的，重画时不能丢 */
   const text = h("input", {
     type: "search", name: "ask", maxlength: "2000", autocomplete: "off", enterkeyhint: "go", role: "combobox",
@@ -190,6 +194,9 @@ export async function show(root, { shared }) {
       if (same) same.count += 1;
       else out.push({ ask: true, app: p.app, look: a, name: a?.name ?? p.app, count: 1, text: short(p.summary), href: "#/approvals", go: "去看看" });
     }
+    if (data.late > 0) {
+      out.push({ sign: "approve", name: `${data.late} 件事没等到你答复`, title: "", text: "那时没有做。看一眼，可以批准并重新运行", href: "#/approvals", go: "看看" });
+    }
     for (const w of wishes) {
       out.push({ sign: "wish", name: "许愿", title: "，等你回答", text: short(w.messages.findLast((m) => m.by !== "user")?.text ?? w.messages[0]?.text ?? ""), href: `#/wish/${w.id}`, go: "回答" });
     }
@@ -197,6 +204,9 @@ export async function show(root, { shared }) {
       const a = named.get(p.app);
       // 核对不出的那次运行，应用可能已经卸载
       out.push({ bad: true, look: a, name: a?.name ?? p.app, text: short(p.text), href: p.run_id && !p.failure ? `#/timeline?run=${p.run_id}` : a ? page(p.app) : "#/timeline", go: "看看" });
+    }
+    for (const a of apps.filter((x) => x.watch_problem && !problems.some((p) => p.app === x.app))) {
+      out.push({ bad: true, look: a, name: a.name, title: "，不会因新文件运行", text: short(a.watch_problem), href: page(a.app), go: "看看" });
     }
     for (const a of apps.filter((x) => x.next_step)) {
       out.push({ look: a, name: a.name, title: a.active ? "，有新版本" : "，还没启用", text: `下一步：${nextStep[a.next_step]}`, href: page(a.app), go: a.active ? "看看" : "继续" });
@@ -240,20 +250,22 @@ export async function show(root, { shared }) {
         : h("div", { class: "result" }, h("h2", {}, "比如"),
           h("ul", { class: "ideas" }, ["记下每天的血压，高了提醒我", "这个网页降价了告诉我", "下载文件夹每晚自动整理"].map((x) => h("li", {}, button(x, () => carry("", x))))),
           h("div", { class: "buttons" }, h("a", { class: "button primary", href: "#/wish" }, "去许愿"))),
-      first, samples(shared.samples, [], noModel ? "还没有模型？先装一个现成的看看" : undefined));
+      first, samples(shared.samples, [], noModel ? "还没有模型？先装一个现成的看看" : undefined), file);
   }
 
   async function draw(force) {
-    const [apps, problems, entries, wishes] = await Promise.all([
-      run("apps"), run("problems"), run("timeline", { app: null, limit: 40, attention_first: false }), run("wishes", { limit: 10 })]);
+    const turn = begin(force === true);
+    const [apps, problems, entries, wishes, late] = await Promise.all([
+      run("apps"), run("problems"), run("timeline", { app: null, limit: 40, attention_first: false }), run("wishes", { limit: 10 }), run("unanswered")]);
     const last = new Map();
     for (const e of entries) if (!last.has(e.app_id) && !e.uninstalled) last.set(e.app_id, e);
-    const next = { apps, problems, recent: entries, last, wishes: wishes.filter((w) => w.status === "question" && !w.uninstalled),
+    const next = { apps, problems, recent: entries, last, wishes: wishes.filter((w) => w.status === "question" && !w.uninstalled && !w.stuck), late: late.length,
       notice: apps.length === 0 ? await run("wish_notice") : null };
     // 正在整理时不挪动
-    if (force !== true && arranging) return;
+    if (turn.late() || !turn.must() && arranging) return;
     const now = JSON.stringify([next, [...last], shared.approvals.map((p) => p.digest)]);
-    if (force !== true && now === seen) return;
+    if (!turn.must() && now === seen) return;
+    turn.drawn();
     seen = now;
     data = next;
     shared.apps = apps;

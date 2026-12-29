@@ -308,7 +308,7 @@ fn what_was_agreed_is_kept() {
         .collect();
     e.install(ui_package("notes", json!({"net.get": sites}), VIEW));
     let run = e.agree("notes", &seen(&e, "notes")).unwrap().run_id;
-    e.clock.fetch_add(400 * 86_400_000, Ordering::SeqCst);
+    e.days_pass(40);
     e.sys().core().purge().unwrap();
     let cause = || match e.run(Command::Run { run }) {
         Response::Run(d) => d.cause,

@@ -19,6 +19,7 @@ function place(go, app) {
     settings: [`#/app/${encodeURIComponent(app)}`, "去它的设置"],
     models: ["#/resources", "去看模型"],
     rules: ["#/rules", "去看规则"],
+    approvals: ["#/approvals", "去答复"],
   }[go];
   return h("a", { href }, text);
 }
@@ -176,7 +177,10 @@ export async function one(root, { id }) {
     // 可能正在勾选、填写：只提示，不换掉
     changed: async () => {
       if (root.querySelector("button:disabled")) return;
-      if (JSON.stringify(await run("check_fix", { run: wanted })) !== shown) changedSince();
+      const before = shown;
+      const now = JSON.stringify(await run("check_fix", { run: wanted }));
+      // 等的时候可能重新看过了
+      if (shown === before && now !== before) changedSince();
     },
   };
 }
@@ -185,7 +189,7 @@ export async function one(root, { id }) {
 export function fixOf(w) {
   if (!w.fix) return null;
   return [h("p", {}, "在修 ", h("a", { href: runLink(w.fix.run) }, `运行 ${w.fix.run}`)),
-    w.status === "question" && !w.erased && !w.uninstalled && h("p", { class: "hint" }, "如果它要看没有带上的内容，",
+    w.status === "question" && !w.erased && !w.uninstalled && !w.stuck && h("p", { class: "hint" }, "如果它要看没有带上的内容，",
       h("a", { href: link(w.fix.run) }, "回到那次运行勾选"), "，重新开始；如果是别的问题，在下面回答。")];
 }
 

@@ -46,7 +46,7 @@ impl Core {
 
     /// 用户打开了一次应用。只记常用程度，不记每一次是什么时候。
     pub fn note_opened(&self, app: &str) -> CommandResult<Home> {
-        self.installed(app)?;
+        self.must_have(app)?;
         let now = self.now();
         self.store.tx(|tx| {
             let old: Option<(f64, i64)> = tx
@@ -63,7 +63,7 @@ impl Core {
         self.home_page()
     }
 
-    fn installed(&self, app: &str) -> CommandResult<()> {
+    fn must_have(&self, app: &str) -> CommandResult<()> {
         match self.app(app)? {
             Some(_) => Ok(()),
             None => Err(CommandError::new(

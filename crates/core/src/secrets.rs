@@ -1,15 +1,16 @@
 //! 密钥库：用户存的密钥，如 API key。
 //!
 //! 名称和能发往的网站在账本数据库的 `secrets` 表里，值单独放在数据目录的 `secrets.json`
-//! （只有自己能读）。应用、审批、账本和界面都只看得到名字；没有“读取密钥”的能力，
-//! 只有内置 actor 在发出请求时用 `Core::credential` 取值，而且先核对网站。
+//! （只有自己能读）：能用系统的钥匙串时是加密的，主密钥在钥匙串里（`keyring.rs`）。
+//! 应用、审批、账本和界面都只看得到名字；没有“读取密钥”的能力，只有内置 actor 在发出请求时用 `Core::credential` 取值，而且先核对网站。
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt,
-    io::{ErrorKind, Write},
+    fs::File,
+    io::{self, ErrorKind, Write},
     os::unix::fs::OpenOptionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use rusqlite::{OptionalExtension, params};
@@ -21,6 +22,7 @@ use crate::{
     capability::to_value,
     command::{CommandError, CommandErrorCode, CommandResult},
     core::{Core, json_column},
+    keyring::{MasterKey, Trouble},
     ledger::DbResult,
     manifest::{Config, Manifest, SettingKind},
     text::is_deceptive,
@@ -175,7 +177,72 @@ pub struct SecretInfo {
     pub services: Vec<String>,
     /// 值不见了，要重新填
     pub missing: bool,
+    /// 刚存完时要告诉用户的话：用不了钥匙串，存成了明文
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
+
+/// 密钥的值怎么存。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretPlace {
+    /// 加密，主密钥在系统的钥匙串里
+    Keyring,
+    /// 明文，只有用户自己的账号能读
+    File,
+}
+
+/// 密钥的值现在存在哪里。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SecretStore {
+    /// 没有就是还没存过，第一次存时决定
+    pub place: Option<SecretPlace>,
+    /// 存明文时：为什么没有用钥匙串。没有就是用户选的
+    pub why: Option<String>,
+    /// 有加密的，但现在取不到主密钥的原因；还在等用户解锁也算
+    pub trouble: Option<String>,
+    /// 打不开的那几条：钥匙串里没有它的主密钥，或内容对不上。用过一次才知道
+    pub lost: Vec<String>,
+    /// 改成存明文后，还加密着的那几条（不含 `lost`）
+    pub sealed: Vec<String>,
+}
+
+/// `secrets.json` 的内容。
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Kept {
+    /// 新的值怎么存
+    #[serde(default)]
+    place: Option<SecretPlace>,
+    #[serde(default)]
+    why: Option<String>,
+    /// 主密钥在钥匙串里的名字。换成明文后也留着，换回来时接着用。
+    /// 从不删它：别处（复制的数据目录、备份）可能还在用
+    #[serde(default)]
+    master: Option<String>,
+    #[serde(default)]
+    values: BTreeMap<String, KeptValue>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum KeptValue {
+    Plain(SecretValue),
+    Sealed {
+        /// 用哪把主密钥
+        master: String,
+        /// 加密后的，十六进制
+        sealed: String,
+    },
+}
+
+/// 加密的值和它绑在一起：名字和网站改了、两条对调了，都解不开。
+fn bound(id: &str, site: &str) -> String {
+    format!("{id}\n{site}")
+}
+
+/// 取不出值的错误都这样开头，`failure.rs` 靠它认出不是应用的错。
+pub(crate) const CANNOT_OPEN: &str = "密钥打不开：";
 
 fn invalid(m: impl Into<String>) -> CommandError {
     CommandError::new(CommandErrorCode::Invalid, m)
@@ -206,47 +273,292 @@ pub fn used<'a>(m: &'a Manifest, c: &'a Config) -> impl Iterator<Item = (&'a str
         .filter_map(|(k, _)| Some((k.as_str(), c.settings.get(k)?.as_str())))
 }
 
+fn failed(m: String) -> CommandError {
+    CommandError::new(CommandErrorCode::Internal, m)
+}
+
+fn not_open(t: Trouble) -> CommandError {
+    let m = format!("{CANNOT_OPEN}{t}");
+    CommandError::new(CommandErrorCode::KeyringUnavailable, m)
+}
+
+fn not_saved(t: Trouble) -> CommandError {
+    let m = format!("系统的钥匙串用不了，没有改动：{t}");
+    CommandError::new(CommandErrorCode::KeyringUnavailable, m)
+}
+
+/// 不跟着符号链接走，免得抹掉别的文件。
+fn existing(path: &Path) -> io::Result<File> {
+    File::options()
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+/// 抹成零：里面可能有明文。
+fn blank(mut f: File) -> io::Result<()> {
+    f.write_all(&vec![0; f.metadata()?.len() as usize])?;
+    f.sync_all()
+}
+
+fn wipe(path: &Path) -> io::Result<()> {
+    let _ = existing(path).and_then(blank);
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+fn seal(
+    master: &str,
+    key: &MasterKey,
+    id: &str,
+    site: &str,
+    v: &SecretValue,
+) -> CommandResult<KeptValue> {
+    let sealed = key.seal(&bound(id, site), &v.0).map_err(failed)?;
+    Ok(KeptValue::Sealed {
+        master: master.into(),
+        sealed: crate::builtin::changes::hex(&sealed),
+    })
+}
+
+fn unseal(key: &MasterKey, id: &str, site: &str, sealed: &str) -> Option<SecretValue> {
+    let b = crate::builtin::changes::unhex(sealed)?;
+    key.open(&bound(id, site), &b).map(SecretValue)
+}
+
 impl Core {
-    fn secrets_file(&self) -> PathBuf {
+    fn secrets_file_path(&self) -> PathBuf {
         self.options.data_dir.join("secrets.json")
     }
 
-    fn read_values(&self) -> Result<BTreeMap<String, SecretValue>, String> {
-        match std::fs::read(self.secrets_file()) {
+    fn read_kept(&self) -> Result<Kept, String> {
+        let _io = self.secrets_file.lock().unwrap();
+        match std::fs::read(self.secrets_file_path()) {
             // 出错时不带上内容
             Ok(b) => serde_json::from_slice(&b).map_err(|_| "secrets.json 的格式坏了".into()),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Kept::default()),
             Err(e) => Err(format!("读不了 secrets.json：{e}")),
         }
     }
 
-    /// 先写好新文件再换过去，中途退出不会丢掉已有的。
-    fn change_values(
-        &self,
-        f: impl FnOnce(&mut BTreeMap<String, SecretValue>),
-    ) -> CommandResult<()> {
-        let _one = self.secrets.lock().unwrap();
-        let failed = |e: String| CommandError::new(CommandErrorCode::Internal, e);
-        let mut values = self.read_values().map_err(failed)?;
-        f(&mut values);
-        let file = self.secrets_file();
+    /// 先写好新文件再换过去，中途退出不会丢掉已有的。换下来的旧文件、没写成的新文件都抹掉。
+    fn write_kept(&self, kept: &Kept) -> CommandResult<()> {
+        let _io = self.secrets_file.lock().unwrap();
+        let file = self.secrets_file_path();
         let new = file.with_extension("json.new");
         let write = || {
-            match std::fs::remove_file(&new) {
-                Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
-                _ => {}
-            }
-            let mut out = std::fs::OpenOptions::new()
+            wipe(&new)?;
+            let mut out = File::options()
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
                 .open(&new)?;
-            out.write_all(&serde_json::to_vec(&values)?)?;
+            out.write_all(&serde_json::to_vec(kept)?)?;
             out.sync_all()?;
+            let old = existing(&file);
             std::fs::rename(&new, &file)?;
-            std::fs::File::open(&self.options.data_dir)?.sync_all()
+            File::open(&self.options.data_dir)?.sync_all()?;
+            Ok(old.ok())
         };
-        write().map_err(|e: std::io::Error| failed(format!("存不了密钥：{e}")))
+        match write() {
+            Ok(old) => {
+                let _ = old.map(blank);
+                Ok(())
+            }
+            Err(e) => {
+                let e: io::Error = e;
+                let _ = wipe(&new);
+                Err(failed(format!("存不了密钥：{e}")))
+            }
+        }
+    }
+
+    /// 启动时清掉没做完的改动留下的：写到一半的文件，和存了值却没登记的。都可能是明文。
+    pub(crate) fn clean_secrets(&self) {
+        let _one = self.secrets.lock().unwrap();
+        let _ = wipe(&self.secrets_file_path().with_extension("json.new"));
+        let (Ok(mut kept), Ok(specs)) = (self.read_kept(), self.secret_specs()) else {
+            return;
+        };
+        let n = kept.values.len();
+        kept.values.retain(|id, _| specs.contains_key(id));
+        if kept.values.len() < n {
+            let _ = self.write_kept(&kept);
+        }
+    }
+
+    /// 决定新的值怎么存，准备好要用的主密钥。会弹窗、会等。
+    fn prepare(&self, kept: &mut Kept) -> CommandResult<Option<(String, MasterKey)>> {
+        let fresh = |kept: &mut Kept| -> Result<_, Trouble> {
+            let (name, key) = self.keys.create()?;
+            kept.place = Some(SecretPlace::Keyring);
+            kept.why = None;
+            kept.master = Some(name.clone());
+            Ok(Some((name, key)))
+        };
+        match (kept.place, kept.master.clone()) {
+            (Some(SecretPlace::File), _) => Ok(None),
+            (Some(SecretPlace::Keyring), Some(name)) => {
+                let key = self.keys.get(&name, true).map_err(not_saved)?;
+                match key {
+                    Some(key) => Ok(Some((name, key))),
+                    // 找不回来了：旧的留着，新的用一把新的
+                    None => fresh(kept).map_err(not_saved),
+                }
+            }
+            (Some(SecretPlace::Keyring), None) => fresh(kept).map_err(not_saved),
+            (None, _) => {
+                let why = match self.options.keyring_first {
+                    true => match fresh(kept) {
+                        Ok(k) => return Ok(k),
+                        Err(Trouble::Missing(m) | Trouble::NoDesktop(m)) => m,
+                        // 有钥匙串，只是这次没成：不能不问用户就存明文
+                        Err(t) => return Err(not_saved(t)),
+                    },
+                    false => "数据目录不是默认的那个，没有自动用".into(),
+                };
+                kept.place = Some(SecretPlace::File);
+                kept.why = Some(why);
+                Ok(None)
+            }
+        }
+    }
+
+    /// 要拿着 `secrets` 的锁。返回要告诉用户的话。
+    fn save_value(
+        &self,
+        id: &str,
+        site: &str,
+        value: SecretValue,
+    ) -> CommandResult<Option<String>> {
+        let mut kept = self.read_kept().map_err(failed)?;
+        let v = match self.prepare(&mut kept)? {
+            None => KeptValue::Plain(value),
+            Some((master, key)) => seal(&master, &key, id, site, &value)?,
+        };
+        kept.values.insert(id.into(), v);
+        self.write_kept(&kept)?;
+        Ok(kept
+            .why
+            .map(|why| format!("密钥存成了明文，只有你的账号能读。没有用系统的钥匙串：{why}")))
+    }
+
+    /// 解开一条；主密钥不在了、内容对不上时是 `None`。
+    fn open_value(
+        &self,
+        id: &str,
+        site: &str,
+        v: &KeptValue,
+        user: bool,
+    ) -> Result<Option<SecretValue>, Trouble> {
+        let (master, sealed) = match v {
+            KeptValue::Plain(v) => return Ok(Some(v.clone())),
+            KeptValue::Sealed { master, sealed } => (master, sealed),
+        };
+        let key = self.keys.get(master, user)?;
+        Ok(key.and_then(|k| unseal(&k, id, site, sealed)))
+    }
+
+    /// 只看已经知道的，不去问钥匙串。
+    pub fn secret_store(&self) -> CommandResult<SecretStore> {
+        let kept = self.read_kept().map_err(failed)?;
+        let specs = self.secret_specs()?;
+        let (mut waiting, mut lost, mut sealed) = (false, vec![], vec![]);
+        for (id, v) in &kept.values {
+            let (KeptValue::Sealed { master, sealed: s }, Some(spec)) = (v, specs.get(id)) else {
+                continue;
+            };
+            let key = self.keys.peek(master);
+            // 已经取到的就能用，别的弹窗还没有答复也不要紧
+            waiting |= !matches!(key, Some(Some(_)));
+            match key {
+                Some(k)
+                    if k.as_ref()
+                        .and_then(|k| unseal(k, id, &spec.send_to, s))
+                        .is_none() =>
+                {
+                    lost.push(id.clone());
+                }
+                _ if kept.place == Some(SecretPlace::File) => sealed.push(id.clone()),
+                _ => {}
+            }
+        }
+        Ok(SecretStore {
+            place: kept.place,
+            why: kept.why,
+            trouble: waiting
+                .then(|| self.keys.trouble().map(|t| t.to_string()))
+                .flatten(),
+            lost,
+            sealed,
+        })
+    }
+
+    /// 用户点了“解锁”：再向钥匙串要一次。
+    pub fn unlock_secrets(&self) -> CommandResult<SecretStore> {
+        let kept = self.read_kept().map_err(failed)?;
+        let masters: BTreeSet<&String> = (kept.values.values())
+            .filter_map(|v| match v {
+                KeptValue::Sealed { master, .. } => Some(master),
+                KeptValue::Plain(_) => None,
+            })
+            .collect();
+        for m in masters {
+            // 要不到时原因在回复里
+            if self.keys.get(m, true).is_err() {
+                break;
+            }
+        }
+        self.secret_store()
+    }
+
+    /// 换一种存法，已有的也换过去。主密钥不在了的原样留着，等找回来或用户重新填；
+    /// `leave_locked` 时，还没取到主密钥的也留着，不去问钥匙串。
+    pub fn move_secrets(&self, to: SecretPlace, leave_locked: bool) -> CommandResult<SecretStore> {
+        let one = self.secrets.lock().unwrap();
+        self.move_kept(to, leave_locked).map_err(|e| match e.code {
+            // 就是要用钥匙串，不用提议改成明文
+            CommandErrorCode::KeyringUnavailable if to == SecretPlace::Keyring => {
+                CommandError::new(CommandErrorCode::NotReady, e.message)
+            }
+            _ => e,
+        })?;
+        drop(one);
+        self.secret_store()
+    }
+
+    fn move_kept(&self, to: SecretPlace, leave_locked: bool) -> CommandResult<()> {
+        let mut kept = self.read_kept().map_err(failed)?;
+        let specs = self.secret_specs()?;
+        // 没有登记的是没做完的改动留下的，可能是明文
+        kept.values.retain(|id, _| specs.contains_key(id));
+        // 先全部解开：有一条要等解锁就什么也不改
+        let mut open = vec![];
+        for (id, v) in &kept.values {
+            let site = &specs[id].send_to;
+            if let KeptValue::Sealed { master, .. } = v
+                && leave_locked
+                && self.keys.peek(master).flatten().is_none()
+            {
+                continue;
+            }
+            if let Some(value) = self.open_value(id, site, v, true).map_err(not_open)? {
+                open.push((id.clone(), site, value));
+            }
+        }
+        kept.place = Some(to);
+        kept.why = None;
+        let key = self.prepare(&mut kept)?;
+        for (id, site, value) in open {
+            let v = match &key {
+                None => KeptValue::Plain(value),
+                Some((master, key)) => seal(master, key, &id, site, &value)?,
+            };
+            kept.values.insert(id, v);
+        }
+        self.write_kept(&kept)
     }
 
     pub fn secret(&self, id: &str) -> DbResult<Option<SecretSpec>> {
@@ -273,9 +585,7 @@ impl Core {
     }
 
     pub fn list_secrets(&self) -> CommandResult<Vec<SecretInfo>> {
-        let values = self
-            .read_values()
-            .map_err(|e| CommandError::new(CommandErrorCode::Internal, e))?;
+        let values = self.read_kept().map_err(failed)?.values;
         let mut users: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for a in self.apps()? {
             let pending = a.pending.as_ref().map(|p| &p.config);
@@ -302,14 +612,15 @@ impl Core {
                     .collect(),
                 used_by: users.remove(&id).unwrap_or_default(),
                 missing: !values.contains_key(&id),
+                notice: None,
                 id,
                 spec,
             })
             .collect())
     }
 
-    /// 新建（`id` 为空）或修改一条密钥。不写值表示保持原来的；换网站必须重新填值，
-    /// 免得只改一个字段就把已有的密钥发到别处。
+    /// 新建（`id` 为空）或修改一条密钥。不写值表示保持原来的。
+    /// 已有的不能换网站：只发给登记的那个，中途退出也不会让新值配上旧网站。
     pub fn set_secret(
         &self,
         id: Option<String>,
@@ -333,14 +644,19 @@ impl Core {
             },
             send_to: site,
         };
+        // 从起名字到登记完，中间不能有别的改动
+        let _one = self.secrets.lock().unwrap();
         let id = match id {
             Some(id) => {
                 let old = self.secret(&id)?.ok_or(CommandError::new(
                     CommandErrorCode::NotFound,
                     "没有这条密钥",
                 ))?;
-                if old.send_to != spec.send_to && value.is_none() {
-                    return Err(invalid("换网站时要重新填密钥"));
+                if old.send_to != spec.send_to {
+                    return Err(invalid(format!(
+                        "这条密钥只能发给 {}，不能换网站；请新建一条",
+                        old.send_to
+                    )));
                 }
                 id
             }
@@ -364,11 +680,10 @@ impl Core {
                     .expect("总有没用过的名字")
             }
         };
-        if let Some(v) = value {
-            self.change_values(|all| {
-                all.insert(id.clone(), v);
-            })?;
-        }
+        let notice = match value {
+            Some(v) => self.save_value(&id, &spec.send_to, v)?,
+            None => None,
+        };
         self.store.tx(|tx| {
             tx.execute(
                 "INSERT OR REPLACE INTO secrets(id, body) VALUES(?1, ?2)",
@@ -378,27 +693,29 @@ impl Core {
         let all = self.list_secrets()?;
         all.into_iter()
             .find(|s| s.id == id)
+            .map(|s| SecretInfo { notice, ..s })
             .ok_or(CommandError::new(CommandErrorCode::Internal, "没有存进去"))
     }
 
+    /// 先删值再删登记：中途失败时还看得到它，可以再删一次。
     pub fn remove_secret(&self, id: &str) -> CommandResult<()> {
-        let n = self
-            .store
-            .tx(|tx| tx.execute("DELETE FROM secrets WHERE id = ?1", [id]))?;
-        if n == 0 {
+        let _one = self.secrets.lock().unwrap();
+        if self.secret(id)?.is_none() {
             return Err(CommandError::new(
                 CommandErrorCode::NotFound,
                 "没有这条密钥",
             ));
         }
-        self.change_values(|all| {
-            all.remove(id);
-        })
+        let mut kept = self.read_kept().map_err(failed)?;
+        kept.values.remove(id);
+        self.write_kept(&kept)?;
+        (self.store).tx(|tx| tx.execute("DELETE FROM secrets WHERE id = ?1", [id]))?;
+        Ok(())
     }
 
     /// 登记过，但值不见了。
     pub fn secret_missing(&self, id: &str) -> bool {
-        self.read_values().is_ok_and(|v| !v.contains_key(id))
+        self.read_kept().is_ok_and(|k| !k.values.contains_key(id))
     }
 
     /// 这条密钥能不能发给这个网站；不能时是原因。
@@ -435,10 +752,17 @@ impl Core {
         self.check_secret(id, site)
             .map_err(RequestError::failed)?
             .map_err(|e| RequestError::new(ErrorCode::Denied, e))?;
-        self.read_values()
-            .map_err(RequestError::failed)?
-            .remove(id)
-            .ok_or_else(|| RequestError::failed(format!("密钥 {id} 的值不见了，请重新填")))
+        let kept = self.read_kept().map_err(RequestError::failed)?;
+        let gone = |why: &str| RequestError::failed(format!("{CANNOT_OPEN}{why}，请重新填 {id}"));
+        let v = kept.values.get(id).ok_or_else(|| gone("值不见了"))?;
+        self.open_value(id, site, v, false)
+            .map_err(|t| {
+                let m = format!(
+                    "{CANNOT_OPEN}{t}。到“模型”页的“密钥”那里点“解锁”，或运行 wishledger secrets unlock"
+                );
+                RequestError::new(ErrorCode::Unavailable, m)
+            })?
+            .ok_or_else(|| gone("钥匙串里没有它的主密钥，或内容对不上"))
     }
 }
 

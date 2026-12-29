@@ -203,7 +203,7 @@ fn without_the_input_it_says_why() {
     f.says("购物");
     e.ask_again(trial(&e, id, &c));
     // 清理：输入和试问的回答都没了，花费还在
-    e.clock.fetch_add(31 * 86_400_000, Ordering::SeqCst);
+    e.days_pass(31);
     e.sys().tick().unwrap();
     let t = refused(id, "按保留时间清理").trials.remove(0);
     assert_eq!((t.text, t.missing.as_deref()), (None, Some("内容已清理")));
@@ -633,7 +633,7 @@ fn only_good_answers_can_be_used() {
     f.says(r#"{"kind":"购物"}"#);
     let good = e.ask_again(trial(&e, id, &c));
     assert!(broken.adopt.is_none() && shape.adopt.is_none() && good.adopt.is_some());
-    e.clock.fetch_add(31 * 86_400_000, Ordering::SeqCst);
+    e.days_pass(31);
     e.sys().tick().unwrap();
     let after = e.trials(id).trials;
     let failed: Vec<_> = after.iter().map(|t| (t.failed, t.format)).collect();

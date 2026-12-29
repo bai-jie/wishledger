@@ -26,21 +26,18 @@ fn pending(c: &Client, run: Option<i64>) -> Result<Vec<PendingApproval>, String>
 }
 
 fn ask(c: &Client, p: &PendingApproval, stop: &dyn Fn() -> bool) -> Result<(), String> {
-    let question = match (&p.command, p.truncated) {
-        (_, true) => "只能拒绝。n = 拒绝，也可以直接写拒绝的理由：",
-        (Some(_), _) => {
-            "允许吗？y = 允许，n = 拒绝，也可以直接写拒绝的理由，\
-             a = 以后在这个目录（不含子目录）都允许完全相同的命令："
-        }
-        _ if p.whole_run.is_some() => {
-            "允许吗？y = 允许，n = 拒绝，也可以直接写拒绝的理由，\
-             r = 这次运行里，这一条都允许："
-        }
-        _ => "允许吗？y = 允许，n = 拒绝，也可以直接写拒绝的理由：",
+    let more = match (&p.command, show::whole_run(p)) {
+        (Some(_), _) => "，a = 以后在这个目录（不含子目录）都允许完全相同的命令".into(),
+        (None, Some(what)) => format!("，r = {what}"),
+        (None, None) => String::new(),
+    };
+    let question = match p.truncated {
+        true => "只能拒绝。n = 拒绝，也可以直接写拒绝的理由：".into(),
+        false => format!("允许吗？y = 允许，n = 拒绝，也可以直接写拒绝的理由{more}："),
     };
     let gone = || stop() || pending(c, None).is_ok_and(|v| v.iter().all(|x| x.id != p.id));
     let text = format!("\n等你批准：\n{}", show::approval(p));
-    let Some(line) = terminal::ask(&text, question, &gone) else {
+    let Some(line) = terminal::ask(&text, &question, &gone) else {
         println!("（不用答复了）");
         return Ok(());
     };
@@ -118,6 +115,14 @@ pub fn answer_all(c: &Client) -> Result<(), String> {
         if let Err(e) = ask(c, &p, &|| false) {
             println!("{}", show::clean(&e));
         }
+    }
+    if let Response::Unanswered(v) = c.run(Command::Unanswered {})?
+        && !v.is_empty()
+    {
+        println!(
+            "另有 {} 个没等到你答复的，可以批准并重新运行：wishledger unanswered",
+            v.len()
+        );
     }
     Ok(())
 }

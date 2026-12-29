@@ -2,7 +2,7 @@
 
 import { run } from "/api.js";
 import {
-  action, block, button, confirm, empty, exact, failure, field, fill, h, inlineOrBlock, list as ul, message, named, u,
+  action, block, button, confirm, empty, exact, failure, field, fill, h, inlineOrBlock, list as ul, message, named, turns, u,
 } from "/dom.js";
 import { skipped } from "/apps.js";
 import { deleteContents, ERASED } from "/contents.js";
@@ -24,6 +24,7 @@ export async function show(root, { query }) {
   let sort = false;
   let limit = 30;
   let seen;
+  const begin = turns();
   const rows = h("div", {});
   const news = h("div", { role: "status" });
 
@@ -40,18 +41,39 @@ export async function show(root, { query }) {
   const order = h("select", { name: "order", onchange: () => { sort = order.value === "attention"; refresh(); } },
     h("option", { value: "time" }, "新的在前"), h("option", { value: "attention" }, "要留意的在前"));
 
-  async function refresh() {
-    fill(news);
+  /** 正在看一行的明细，或撤销的结果。 */
+  const reading = () => rows.querySelector("[aria-expanded=true]");
+  const hint = () => news.hasChildNodes() || fill(news, button("有新的记录，点这里刷新", () => refresh()));
+
+  /** `auto`：不是用户要的，只是有了新的记录。 */
+  async function refresh(auto = false) {
+    const turn = begin(!auto);
     let entries;
+    let problem;
     try {
       entries = await run("timeline", { app, limit, attention_first: sort });
     } catch (e) {
-      fill(rows, h("p", { class: "error-text" }, message(e)));
+      problem = e;
+    }
+    if (turn.late()) return;
+    const now = problem ? undefined : JSON.stringify([entries, limit]);
+    if (now && now === seen) {
+      turn.drawn();
+      fill(news);
       return;
     }
-    const now = JSON.stringify([entries, limit]);
-    if (now === seen) return;
+    // 等的时候可能展开了一行
+    if (!turn.must() && reading()) {
+      hint();
+      return;
+    }
+    turn.drawn();
+    fill(news);
     seen = now;
+    if (problem) {
+      fill(rows, h("p", { class: "error-text" }, message(problem)));
+      return;
+    }
     const important = sort ? entries.filter((e) => e.flags.length > 0) : [];
     const rest = entries.slice(important.length);
     /** 按哪一天分开。 */
@@ -95,10 +117,7 @@ export async function show(root, { query }) {
   return {
     title: "动态",
     // 正在看明细时不挪动页面，只提示有新的
-    changed: () => {
-      if (!rows.querySelector("[aria-expanded=true]")) return refresh();
-      if (!news.hasChildNodes()) fill(news, button("有新的记录，点这里刷新", refresh));
-    },
+    changed: () => (reading() ? hint() : refresh(true)),
   };
 }
 
@@ -133,7 +152,7 @@ function entryRow(e, detail) {
       h("span", { class: "entry-app" }, u(e.app_name, "name"), "，", time(e.time),
         e.requested_by && ["（应 ", u(e.requested_by), " 的请求）"]),
       h("span", { class: "entry-summary" }, clicked(e) && [h("b", {}, clicked(e)), "："], kinds[e.kind] && !e.summary.startsWith(kinds[e.kind]) && [h("b", {}, kinds[e.kind]), "："], u(e.summary),
-        e.merged > 1 && `（合并了 ${e.merged} 次${e.net_reads > 0 ? `，共读取网页 ${e.net_reads} 次` : ""}）`),
+        e.merged > 1 && `（这样的有 ${e.merged} 次${e.net_reads > 0 ? `，一共读取网页 ${e.net_reads} 次` : ""}）`),
       e.task && h("span", { class: "entry-more" }, "任务：", u(e.task.split("\n")[0].slice(0, 80))),
       e.input_error && h("span", { class: "entry-more" }, `${notDone(e)}，它说：`, u(e.input_error.slice(0, 200))),
       e.error && h("span", { class: "entry-more error-text" }, u(e.error.split("\n")[0].slice(0, 200))),
@@ -204,19 +223,23 @@ function runDetail(d, renew, body, merged = 1) {
     d.logs && h("details", {}, h("summary", {}, agent ? "agent 说过的话" : "应用的日志"), block(d.logs, { max: 200 })),
     !e.erased && !e.in_progress && h("p", { class: "erase" }, action("删除这次运行的内容…",
       erase({ run: e.run_id }, "删除这次运行的内容？", merged > 1
-        && `这一行合并了 ${merged} 次没有变化的运行，这里只删最近一次的；其余的在“我的 → 记录”里按应用和时间删。`),
+        && `这一行是 ${merged} 次没有变化的运行，这里只删最近一次的；其余的在“我的 → 记录”里按应用和时间删。`),
       { class: "link" }, "正在看有哪些内容…")));
 }
 
 const fact = (name, value) => [h("dt", {}, name), h("dd", {}, value)];
 
 function undone(r, e) {
+  const still = h("p", {}, "应用还在启用中，下次运行可能又会这样做。",
+    action("停用它", async () => {
+      await run("disable", { app: e.app_id });
+      fill(still, "应用停用了，不会再自己运行。");
+    }, {}, "正在停用…"));
   return h("div", { class: "result", role: "status" },
     h("strong", {}, r.done.length > 0 ? `撤销了 ${r.done.length} 项` : "没有撤销成"),
     ul(r.done.map((x) => exact(x)), "plain"), skipped(r),
     r.removed_dirs.length > 0 && [h("p", {}, "顺便删掉了已经空了的文件夹："), ul(r.removed_dirs.map((x) => exact(x)), "plain")],
-    r.enabled && h("p", {}, "应用还在启用中，下次运行可能又会这样做。",
-      action("停用它", async () => { await run("disable", { app: e.app_id }); }, {}, "正在停用…")));
+    r.enabled && still);
 }
 
 function operation(o, e, undo, erase) {
@@ -234,6 +257,8 @@ function operation(o, e, undo, erase) {
   return h("li", {},
     h("div", { class: "operation-head" }, status(state), h("strong", {}, capability(o.capability)),
       o.app_id !== e.app_id && u(o.app_id, "id")),
+    o.contract && h("p", { class: "hint" }, o.contract.ours ? "wishledger 定的约定：" : "应用自己定的约定，它自己说是：",
+      u(o.contract.title ?? "（内容已删除）"), o.contract.handled_by && ["，交给了 ", u(o.contract.handled_by)]),
     command ? block(command, { max: 40 }) : h("p", { class: "operation-summary" }, exact(o.summary)),
     o.error && h("div", { class: "error-text" }, inlineOrBlock(o.error)),
     h("dl", { class: "facts" },
@@ -242,7 +267,7 @@ function operation(o, e, undo, erase) {
       o.reason && fact("它说的原因", u(o.reason)),
       r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
       r.stopped && fact("被中止", u(r.stopped)),
-      o.capability === "fs.read" && read(r)),
+      ["fs.read", "fs.read_raw"].includes(o.capability) && read(r)),
     question(o),
     o.capability === "llm.ask" && o.status !== "in_progress" && trying(o),
     changes(r),
@@ -261,13 +286,13 @@ function operation(o, e, undo, erase) {
 }
 
 const PARTS = {
-  args: "请求的内容", reply: "回复", "reply.body": "网页正文", "reply.content": "文件内容", "reply.diff": "改动内容",
+  args: "请求的内容", reply: "回复", "reply.body": "网页正文", "reply.content": "文件内容", "reply.data": "文件内容", "reply.diff": "改动内容",
   "reply.stdout": "标准输出", "reply.stderr": "标准错误", "reply.text": "模型的回答", "args.instructions": "发给模型的要求",
 };
 const parts = (names) => u(names.map((n) => PARTS[n] ?? (n === "args.content" ? "发出去的内容" : n)).join("、"));
 
-/** 读到的文件：内容不记，只有编码、大小和校验和。 */
-const read = (r) => [r.encoding && fact("编码", encoding(r.encoding)), r.content && fact("内容", u(r.content))];
+/** 读到的文件：内容不记，只有大小和校验和，文本还有编码。 */
+const read = (r) => [r.encoding && fact("编码", encoding(r.encoding)), (r.content ?? r.data) && fact("内容", u(r.content ?? r.data))];
 
 /** 用的模型、词元数和花费。 */
 function used(o) {

@@ -13,6 +13,7 @@ import * as looks from "/looks.js";
 import * as me from "/me.js";
 import { drawNav as draw } from "/nav.js";
 import * as resources from "/resources.js";
+import * as saved from "/saved.js";
 import * as rules from "/rules.js";
 import * as settings from "/settings.js";
 import * as timeline from "/timeline.js";
@@ -24,6 +25,7 @@ const pages = [
   ["apps", "应用", home.show],
   ["app", null, apps.one],
   ["open", null, view.show],
+  ["data", null, saved.show],
   ["explain", null, explain.show],
   ["wish", "许愿", wish.show],
   ["fix", null, fix.one],
@@ -94,7 +96,7 @@ async function show(focus = true) {
     if (current !== here) return;
     if (e.code === "logged-out") return loggedOut();
     // 应用不在了：应用页会说明
-    if (e.code === "not_found" && ["open", "explain"].includes(name)) return location.replace(`#/app/${encodeURIComponent(id)}`);
+    if (e.code === "not_found" && ["open", "explain", "data"].includes(name)) return location.replace(`#/app/${encodeURIComponent(id)}`);
     enter(name, id);
     effects.at(name, dressed(name, id));
     fill(main, h("div", { class: "page" }, empty("这一页没有打开",
@@ -109,8 +111,10 @@ async function show(focus = true) {
 }
 
 let ended = false;
-/** 有变化而页面还没有跟着重画（取数据出错了）：下次再试。 */
+/** 有变化而页面还没有跟着重画（正在画，或取数据出错了）：下次再试。 */
 let behind = false;
+/** 正在跟着变化重画的页面。 */
+let drawing;
 /** 数过等你回答的许愿了。 */
 let counted = false;
 function loggedOut() {
@@ -143,6 +147,23 @@ function online(yes) {
   Promise.resolve(current.changed?.(shared)).catch((e) => e.code || console.error(e));
 }
 
+/** 不让 `poll` 等它：重画可能很慢，这期间也要马上看到新的待批准。 */
+async function redraw(page) {
+  drawing = page;
+  behind = false;
+  try {
+    await page.changed?.(shared);
+  } catch (e) {
+    behind = true;
+    if (e.code === "logged-out") loggedOut();
+    else if (e.code === "offline") online(false);
+    // 应用在取数据的途中卸载了：下次就会说它不在了
+    else if (!["not_ready", "not_found"].includes(e.code)) console.error(e);
+  } finally {
+    if (drawing === page) drawing = undefined;
+  }
+}
+
 async function poll() {
   if (ended) return;
   try {
@@ -157,28 +178,29 @@ async function poll() {
     online(true);
     if (news || !counted) {
       const w = await run("wishes", { limit: 10 });
-      wishes = w.filter((x) => x.status === "question" && !x.uninstalled).length;
+      wishes = w.filter((x) => x.status === "question" && !x.uninstalled && !x.stuck).length;
     }
     // 左边固定的应用要有名称和图标
     if ((news || !counted) && look().pinned.length > 0 && current.name !== "apps") shared.apps = await run("apps");
     if (news || other || !counted) drawNav();
     counted = true;
-    if (behind) {
-      await current.changed?.(shared);
-      behind = false;
-    }
+    if (behind && drawing !== current) redraw(current);
   } catch (e) {
     if (e.code === "logged-out") return loggedOut();
     if (e.code === "offline") online(false);
-    else console.error(e);
+    // 正在退出：下次就连不上了
+    else if (e.code !== "not_ready") console.error(e);
   }
   setTimeout(poll, shared.online ? 2000 : 1500);
 }
 
 // 底栏的顺序、固定的应用会跟着外观变
-watch(() => {
+watch(async () => {
   looks.bar();
-  if (!ended) drawNav();
+  if (ended) return;
+  // 别的窗口固定了刚装的
+  if (look().pinned.some((id) => !shared.apps.some((a) => a.app === id))) shared.apps = await run("apps").catch(() => shared.apps);
+  drawNav();
 });
 
 async function start() {

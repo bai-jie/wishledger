@@ -9,6 +9,22 @@ pub fn is_deceptive(c: char) -> bool {
             | '\u{e0000}'..='\u{e007f}')
 }
 
+/// JSON 输出：危险字符写成 `\\uXXXX`，解析出来还是原样。
+pub fn json_text(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    let mut units = [0; 2];
+    for c in json.chars() {
+        if c != '\n' && is_deceptive(c) {
+            for u in c.encode_utf16(&mut units) {
+                out += &format!("\\u{u:04x}");
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// 看不见或看不出和普通空格有区别的字符。`is_deceptive` 之外的多半没有恶意（如表情里的
 /// 连接符），但在要逐字核对的地方必须标出来。
 pub fn is_invisible(c: char) -> bool {

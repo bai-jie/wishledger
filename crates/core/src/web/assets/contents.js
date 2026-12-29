@@ -3,6 +3,7 @@
 import { run } from "/api.js";
 import { action, confirm, field, fill, h, list as ul, message, toast, u } from "/dom.js";
 import { goneOptions } from "/uninstall.js";
+import { time } from "/words.js";
 
 /** 字节数。 */
 export const size = (n) => n < 1024 ? `${n} 字节`
@@ -109,6 +110,8 @@ export async function keeping() {
       h("p", {}, `网页正文、命令输出、文件的旧内容、记录下来的模型输入等大块内容单独存放，现在有 ${s.contents} 份，占 ${size(s.bytes)}。整个账本文件 ${size(s.file_bytes)}。`),
       h("p", { class: "hint" }, "清理之后，用到它们的操作不能再撤销；做过什么的记录和小段的内容一直留着。"),
       field("多久以后自动清理", days), field("一共最多占", most), note,
+      s.waits_until && s.days !== null && h("p", { class: "hint" },
+        "离上次运行隔了很久，也可能是系统时间不对。过期的内容先不清理，等到 ", time(s.waits_until), " 时间还是没有改回去，再照常清理。"),
       h("div", { class: "buttons" }, action("保存", save)));
   }
   await draw();

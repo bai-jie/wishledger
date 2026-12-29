@@ -372,7 +372,7 @@ impl BuiltinActor for CmdActor {
         if changes.is_empty() {
             return Ok(json!({"restored": 0, "skipped": []}));
         }
-        restore(&self.fs, cx.request_id, &changes)
+        restore(&self.fs, cx.request_id, &changes, None)
     }
 
     /// 命令自己碰不到工作目录，所以只要看写回做到哪了。

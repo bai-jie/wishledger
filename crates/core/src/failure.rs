@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     approver::{ASK_USER, Answer, Asked, BasisKind},
+    builtin::fs::BRINGS_IN,
     capability,
     core::Core,
     ledger::{DbResult, Record, RecordType},
@@ -38,9 +39,14 @@ pub enum Place {
     Rules,
     /// 这个应用的权限（权限开关）
     Permissions(String),
+    /// 没等到答复的请求
+    Approvals,
     /// 另一次运行
     Run(i64),
 }
+
+/// 请求了清单没写的、别的应用实现的能力。
+pub(crate) const NOT_IN_MANIFEST: &str = "清单里没有写它";
 
 fn code(reason: impl Into<String>) -> Failure {
     Failure {
@@ -64,6 +70,8 @@ fn other(reason: impl Into<String>, advice: impl Into<String>, go: Option<Place>
 pub(crate) const ASKER: &str = "请求它的应用 ";
 /// 请求已经允许、还没做完时又收紧了：给应用的错误信息里这样写。
 pub(crate) const WITHDRAWN: &str = "做到一半时不再允许";
+/// 系统退出时，没有做完的说的原因。
+pub(crate) const CLOSING: &str = "系统正在退出";
 /// 正在等用户答复时又收紧了，不再等：答复的理由里这样写。
 pub(crate) const CLOSED: &str = "等你答复时改成了不允许";
 const AGAIN: &str = "过一会儿再运行一次。";
@@ -134,6 +142,21 @@ pub(crate) fn engine_error(e: &str) -> bool {
 impl Core {
     /// 做完了的不说是代码的错：请求没做成可能是应用料到的，结果对不对只有用户知道。
     pub(crate) fn failure_of(&self, start: &Record, d: &RunDetail) -> DbResult<Option<Failure>> {
+        let mut found = self.find_failure(start, d)?;
+        if let Some(f) = found.as_mut().filter(|f| !f.code)
+            && let Some(event) = start.parent_id
+            && self.has_unanswered(event, &d.entry.app_id)?
+        {
+            f.advice = Some(
+                "想让它做，就到“待批准”里答复，它会重新运行一次；不想让它做，就在那里选“不允许”。"
+                    .into(),
+            );
+            f.go = Some(Place::Approvals);
+        }
+        Ok(found)
+    }
+
+    fn find_failure(&self, start: &Record, d: &RunDetail) -> DbResult<Option<Failure>> {
         let e: &TimelineEntry = &d.entry;
         let ours = matches!(
             e.kind,
@@ -241,6 +264,9 @@ impl Core {
                 None,
             ));
         }
+        if error == CLOSING {
+            return Ok(other("运行到一半时系统退出了。", "再运行一次就行。", None));
+        }
         if o.status == OperationStatus::Denied {
             return Ok(denied(what, o, error));
         }
@@ -258,16 +284,34 @@ impl Core {
                         "要看的是那个应用的那次运行，改这个应用没有用。",
                         Some(Place::Run(run)),
                     ),
-                    None => other(
-                        "它要请求的能力，现在没有启用中的应用提供。",
-                        "先安装、启用提供它的应用。",
+                    None if o.code == Some(ErrorCode::Timeout) => other(
+                        "它请求的另一个应用一直在忙，没有等到。",
+                        "先看看那个应用在做什么，是不是在等你批准；做完了再运行一次。",
                         None,
+                    ),
+                    None if error.contains(NOT_IN_MANIFEST) => {
+                        code(format!("它请求 {}，但清单里没有写。", o.capability))
+                    }
+                    None if o.code == Some(ErrorCode::Denied) => other(
+                        format!("你不允许它请求 {}。", o.capability),
+                        "想让它做，就到权限那里改回来。",
+                        Some(Place::Permissions(o.app_id.clone())),
+                    ),
+                    None => other(
+                        "它要请求的能力，现在没有应用来做。",
+                        "到它的权限那里，选用一个能做的应用；没有就先装一个。",
+                        Some(Place::Permissions(o.app_id.clone())),
                     ),
                 }
             }
             ErrorCode::InvalidArgs | ErrorCode::AlreadyExists | ErrorCode::Deadlock => {
                 code(format!("它要{what}，但代码里的请求写得不对。"))
             }
+            _ if error.contains(crate::secrets::CANNOT_OPEN) => other(
+                "它要用的密钥现在打不开，不是应用的错。",
+                "到“模型”页的“密钥”那里解锁，或重新填。",
+                Some(Place::Models),
+            ),
             _ if model && error.starts_with("模型没有按要求的格式回答") => {
                 code("模型没有按代码要求的格式回答；要求可能写得不清楚或太严。")
             }
@@ -290,6 +334,21 @@ impl Core {
             ErrorCode::Network | ErrorCode::Timeout => other(
                 "网断了，或者网站连不上。",
                 AGAIN.to_string() + "一直这样，就看看设置里的网址对不对、网站还在不在。",
+                None,
+            ),
+            // 要改的是用户的文件，改代码没有用
+            ErrorCode::LimitExceeded
+                if capability::SAVES.contains(&&*o.capability) && error.contains("1 MB") =>
+            {
+                other(
+                    "它写的那个文件太大了，最多 1 MB。",
+                    "把那个文件改名或移走，它可以从新的文件写起；或在设置里换一个文件夹。",
+                    Some(Place::Settings),
+                )
+            }
+            ErrorCode::Unsupported if capability::SAVES.contains(&&*o.capability) => other(
+                format!("那个文件它改不了：{error}。"),
+                "看看是不是你想让它写的那个；想让它写，就把原来的改名、移走，或按上面说的改好。",
                 None,
             ),
             ErrorCode::NotFound if file && self.is_chosen(start, error) => other(
@@ -351,7 +410,7 @@ impl Core {
 }
 
 /// 问过，对方同意了，或没等到答复就收紧了：不允许是因为别的原因。
-fn allowed(a: &Asked) -> bool {
+pub(crate) fn allowed(a: &Asked) -> bool {
     a.answer == Answer::Allow || (a.answer == Answer::NoAnswer && a.reason == CLOSED)
 }
 
@@ -408,6 +467,9 @@ fn denied(what: &str, o: &Operation, error: &str) -> Failure {
             .is_some_and(|b| b.contains("设置里没有选这个密钥")) =>
         {
             code("它要用一个设置里没有的密钥。")
+        }
+        _ if error.contains(BRINGS_IN) => {
+            code("它要把别处的文件移进它能读的文件夹。不许这样做：不然它就能读到你没有选的文件。")
         }
         BasisKind::Permission => code(format!(
             "它要“{what}”，超出了你同意过的权限。可能是代码写错了，也可能是真的需要更多权限。"

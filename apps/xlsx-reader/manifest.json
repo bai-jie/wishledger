@@ -1,0 +1,9 @@
+{
+  "id": "xlsx-reader",
+  "version": 1,
+  "name": "Excel 读取",
+  "description": "读出 Excel 文件（xlsx）里的内容，交给别的应用用。自己不读文件，也不联网",
+  "icon": "chart",
+  "color": "green",
+  "provides": { "xlsx.cells@1": { "actor": "main" } }
+}

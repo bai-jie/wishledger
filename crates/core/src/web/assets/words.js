@@ -59,6 +59,7 @@ export const appStatus = {
 
 export const nextStep = {
   fill_settings: "填设置",
+  choose_provider: "选由谁来做",
   confirm_permissions: "看权限",
   preview: "预演",
   add_model: "添加模型",

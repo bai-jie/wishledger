@@ -192,6 +192,22 @@ pub fn check_own_program(workdir: &Path, program: &Path) -> Result<(), String> {
     ))
 }
 
+/// 登录后自动启动的程序也不能在工作目录里：agent 换掉后，下次登录就在沙箱外运行。
+/// `config`：用户的配置在哪里。
+pub fn check_autostart(workdir: &Path, config: Option<&Path>) -> Result<(), String> {
+    let dirs = [workdir.into()];
+    let all = config.map(crate::autostart::programs).unwrap_or_default();
+    match all.iter().find(|(_, p)| is_inside(p, &dirs)) {
+        None => Ok(()),
+        Some((file, p)) => Err(format!(
+            "登录后自动启动的程序在这个工作目录里（{}），agent 能换掉它，下次登录就会执行 agent 写的程序。\
+             请先关掉自动启动，或改成别处的程序；写在 {}",
+            p.display(),
+            file.display()
+        )),
+    }
+}
+
 fn app(workdir: &str) -> LoadedApp {
     let permissions: Permissions = CAPABILITIES
         .iter()
@@ -211,6 +227,8 @@ fn app(workdir: &str) -> LoadedApp {
                 daily: None,
                 every: None,
                 if_missed: None,
+                folder: None,
+                only_if: None,
                 actor: "main".into(),
             }],
             ui: None,
@@ -224,6 +242,8 @@ fn app(workdir: &str) -> LoadedApp {
         },
         permissions,
         code: String::new(),
+        contracts: Default::default(),
+        selected: Default::default(),
     }
 }
 
@@ -239,6 +259,7 @@ impl Core {
         if let Some(h) = &self.options.helper {
             check_own_program(&workdir, h.path()).map_err(invalid)?;
         }
+        check_autostart(&workdir, self.options.config_dir.as_deref()).map_err(invalid)?;
         let shown = workdir.to_string_lossy().into_owned();
         let app = Arc::new(app(&shown));
         let mut body = Self::start_body(&app, RunKind::Agent);
@@ -280,7 +301,10 @@ impl Core {
             budget: Budget::new(Duration::from_secs(365 * 86400)),
             requests: AtomicU32::new(0),
             model_ms: AtomicU64::new(0),
+            app_ms: AtomicU64::new(0),
+            idle_ms: AtomicU64::new(0),
             file_bytes: AtomicU64::new(0),
+            raw_files: Default::default(),
             events: AtomicU32::new(0),
             stops: 0,
             askers: vec![],

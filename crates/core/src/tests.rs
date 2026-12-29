@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::{
     approver::{Outcome, RuleSpec},
     command::*,
+    contract_file::ContractFile,
     core::{Limits, Notification, SystemOptions},
     ledger::{Record, RecordType},
     manifest::{Example, Package},
@@ -27,8 +28,12 @@ use crate::{
     timeline::{EntryKind, Flag, OperationStatus, RunDetail},
 };
 
+/// 导出应用、装应用文件，看和删它保存的数据。
+mod app_file;
 /// 记录发给模型的内容、内容保留多久、删除内容。
 mod contents;
+/// 能力的约定。
+mod contracts;
 /// 删除内容之后，哪里都找不到原文。
 mod erasure;
 /// 解释应用。
@@ -39,14 +44,20 @@ mod files;
 mod fix;
 /// 外部审查发现的问题的回归测试。
 mod hardening;
+/// 历史很长、系统时间不对、退出和中断时的账本。
+mod history;
 /// 首页上常用的排在前面。
 mod home;
 /// 外观：换上、试用、恢复。
 mod looks;
 /// 模型服务、模型配置和 `llm.ask`。
 mod models;
+/// 附带的“Word 读取”等读办公文件的应用。
+mod office;
 /// 只有界面的应用一步启用。
 mod one_step;
+
+mod providers;
 /// 密钥库和带密钥的请求。
 mod secrets;
 /// 边出边收模型的回答，和进度。
@@ -57,13 +68,18 @@ mod switches;
 mod trials;
 /// 按条存取的数据和应用界面。
 mod ui;
+/// 没等到答复的请求，和重新运行一次。
+mod unanswered;
 /// 卸载应用，和清除它保存的数据。
 mod uninstall;
+/// 文件夹里出现新文件时运行。
+mod watching;
 /// 许愿和类型检查。
 mod wish;
 /// 命令写回途中崩溃。
 #[cfg(target_os = "linux")]
 mod write_back;
+mod write_files;
 
 struct Env {
     root: tempfile::TempDir,
@@ -139,6 +155,13 @@ impl Env {
         self.sys().wait_idle();
         self.system = None;
         self.system = Some(System::open(self.options.clone()).unwrap());
+    }
+    /// 过了几天，常驻进程一直开着。
+    fn days_pass(&self, days: usize) {
+        for _ in 0..days {
+            self.clock.fetch_add(86_400_000, Ordering::SeqCst);
+            self.sys().core().check_clock().unwrap();
+        }
     }
     fn dl(&self, name: &str) -> PathBuf {
         self.root.path().join("home/Downloads").join(name)
@@ -291,15 +314,136 @@ fn package(id: &str, version: u32, manifest: Value, source: &str) -> Package {
     m.as_object_mut()
         .unwrap()
         .extend(manifest.as_object().unwrap().clone());
+    let (contracts, source) = contracts_of(&mut m, source);
     Package {
         manifest: serde_json::from_value(m).unwrap(),
-        sources: BTreeMap::from([("main".into(), source.into())]),
+        sources: BTreeMap::from([("main".into(), source)]),
         examples: vec![],
+        contracts,
     }
+}
+
+thread_local! {
+    /// 这个测试里定过的约定：请求方的包里要带同一份
+    static AGREED: std::cell::RefCell<BTreeMap<String, ContractFile>> = Default::default();
+}
+
+/// 给每个字段补上说明。
+fn explained(s: &mut Value) {
+    if let Some(all) = s.get_mut("properties").and_then(Value::as_object_mut) {
+        for (k, p) in all {
+            for what in ["title", "description"] {
+                if p.get(what).is_none() {
+                    p[what] = json!(k);
+                }
+            }
+            explained(p);
+        }
+    }
+}
+
+/// 测试里省事的写法：`provides` 直接写说明和格式，名字不写号。变成清单、约定和代码里的真名字。
+fn contracts_of(m: &mut Value, source: &str) -> (BTreeMap<String, ContractFile>, String) {
+    let mut source = source.to_string();
+    let mut used = vec![];
+    for part in ["provides", "permissions"] {
+        let Some(all) = m.get_mut(part).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        for (k, mut v) in std::mem::take(all) {
+            let app = crate::capability::permission_scope(&k).is_none()
+                && !crate::capability::RESERVED.contains(&k.split('.').next().unwrap());
+            if !app || !k.contains('.') {
+                all.insert(k, v);
+                continue;
+            }
+            let name = match k.contains('@') {
+                true => k.clone(),
+                false => format!("{k}@1"),
+            };
+            for q in ['"', '\''] {
+                source = source.replace(&format!("{q}{k}{q}"), &format!("{q}{name}{q}"));
+            }
+            if v.get("request").is_some() {
+                let (mut request, mut reply) = (v["request"].take(), v["reply"].take());
+                explained(&mut request);
+                explained(&mut reply);
+                let title = v["description"]
+                    .as_str()
+                    .filter(|d| !d.is_empty())
+                    .unwrap_or("测试");
+                let file = ContractFile {
+                    id: name.clone(),
+                    title: title.into(),
+                    notes: vec![],
+                    request,
+                    reply,
+                    examples: vec![],
+                    any_answer: false,
+                };
+                AGREED.with_borrow_mut(|a| a.insert(name.clone(), file));
+                v = json!({"actor": v["actor"]});
+            }
+            all.insert(name.clone(), v);
+            used.push(name);
+        }
+    }
+    let any = |name: &String| ContractFile {
+        id: name.clone(),
+        title: "测试".into(),
+        notes: vec![],
+        request: json!({}),
+        reply: json!({}),
+        examples: vec![],
+        any_answer: false,
+    };
+    let contracts = AGREED.with_borrow_mut(|a| {
+        (used.into_iter())
+            .map(|n| {
+                (
+                    n.clone(),
+                    a.entry(n.clone()).or_insert_with(|| any(&n)).clone(),
+                )
+            })
+            .collect()
+    });
+    (contracts, source)
+}
+
+/// 让做好的包再要一种别的应用实现的能力。
+fn ask_for(p: &mut Package, capability: &str) {
+    let mut m = json!({"permissions": {capability: true}});
+    p.contracts.extend(contracts_of(&mut m, "").0);
+    let more: BTreeMap<String, crate::manifest::PermissionSpec> =
+        serde_json::from_value(m["permissions"].take()).unwrap();
+    p.manifest.permissions.extend(more);
 }
 
 fn actor(body: &str) -> String {
     format!("export default async function main(message: Message, context: Context) {{ {body} }}")
+}
+
+/// 选用 `app` 来做 `capability`。
+fn select(e: &Env, capability: &str, app: &str) {
+    let Response::Providers(all) = e.run(Command::Providers {}) else {
+        panic!()
+    };
+    let of = |s: &&crate::providers::Selection| {
+        s.capability == capability && s.candidates.iter().any(|c| c.app == app)
+    };
+    let sha256 = all.iter().find(of).unwrap().sha256.clone();
+    let c = Command::CheckProvider {
+        sha256: sha256.clone(),
+        app: app.into(),
+    };
+    let Response::ProviderCheck(p) = e.run(c) else {
+        panic!()
+    };
+    e.run(Command::ChooseProvider {
+        sha256,
+        app: app.into(),
+        seen: p.seen,
+    });
 }
 
 /// 直接运行一段代码，返回结果。
@@ -530,7 +674,9 @@ fn invalid_manifests_are_rejected() {
         json!({"permissions": {"net.get": ["127.0.0.1"]}}),
         json!({"permissions": {"event.emit": ["other.x"]}}),
         json!({"permissions": {"time.now": true}}),
-        json!({"provides": {"fs.x": {"actor": "main", "description": "", "request": {}, "reply": {}}}}),
+        json!({"provides": {"fs.x@1": {"actor": "main"}}}),
+        json!({"provides": {"x.a@0": {"actor": "main"}}}),
+        json!({"permissions": {"x.a@b": true}}),
     ] {
         let p = package("x", 1, m.clone(), &actor(""));
         assert_eq!(
@@ -557,12 +703,16 @@ fn samples_pass_their_examples() {
         "todo",
         "habits",
         "focus",
+        "docx-reader",
+        "xlsx-reader",
+        "quick-notes",
         "notes-digest",
+        "word-digest",
     ] {
         let r = e.install(sample(s));
         assert!(r.examples.len() >= 2);
-        // 只有笔记总结会把文件内容发给模型
-        let risky = s == "notes-digest";
+        // 只有这两个会把文件内容发给模型
+        let risky = ["notes-digest", "word-digest"].contains(&s);
         assert_eq!(r.review.risks.len(), risky as usize, "{:?}", r.review.risks);
     }
 }
@@ -815,15 +965,13 @@ fn risks_are_pointed_out() {
         r.review.risks
     );
     assert!(r.review.risks.iter().any(|r| r.contains("整个个人文件夹")));
-    // 同一种能力只能由一个应用实现
-    let copy = package("web2", 1, json!({"provides": provides}), &actor(""));
-    assert!(
-        e.fail(Command::Install {
-            package: copy.into()
-        })
-        .message
-        .contains("已由应用 web 实现")
-    );
+    // 别的应用也能实现同一种能力；还没有选过时，哪个都可能
+    e.install(package(
+        "web2",
+        1,
+        json!({"provides": provides}),
+        &actor(""),
+    ));
 }
 
 // ---------- 应用之间 ----------
@@ -889,7 +1037,7 @@ fn apps_can_request_each_other() {
     let d = run_code(
         &e,
         json!({}),
-        "try { await request('counter.add', { n: 1 }); } catch (e) { return (e as RequestError).code; }",
+        "try { await request('counter.add@1', { n: 1 }); } catch (e) { return (e as RequestError).code; }",
     );
     assert_eq!(says(&d), "denied");
     // 对方停用
@@ -901,7 +1049,7 @@ fn apps_can_request_each_other() {
             .entry
             .error
             .unwrap()
-            .contains("没有启用中的应用实现")
+            .contains("选用的“counter”已停用")
     );
 }
 
@@ -915,18 +1063,20 @@ fn deadlock_fails_the_later_request() {
                try {{ return await request("{to}", {{ n: 1 }}); }} catch (e) {{ return {{ n: 1, code: (e as RequestError).code }}; }}"#
         )
     };
-    e.enable(provider(
-        "aa",
-        "aa.go",
-        json!({"state": true, "bb.go": true}),
-        &forward("bb.go"),
-    ));
-    e.enable(provider(
-        "bb",
-        "bb.go",
-        json!({"state": true, "aa.go": true}),
-        &forward("aa.go"),
-    ));
+    // 互相请求的，总要有一个先启用：都装好了就行
+    for (id, to) in [("aa", "bb"), ("bb", "aa")] {
+        let (mine, other) = (format!("{id}.go"), format!("{to}.go"));
+        let mut m = json!({"state": true});
+        m[&other] = json!(true);
+        let mut p = provider(id, &mine, m, &forward(&other));
+        // 请求的那份和对方实现的是同一份
+        let theirs = provider(to, &other, json!({}), "");
+        p.contracts.extend(theirs.contracts);
+        e.install(p);
+    }
+    e.finish_pending("aa");
+    e.finish_pending("bb");
+    select(&e, "bb.go@1", "bb");
     let d = e.trigger("aa");
     assert!(says(&d).contains("deadlock"), "{d:?}");
     assert_eq!(d.entry.error, None);
@@ -1460,6 +1610,20 @@ fn crash_child() {
         write_back::crash_child(&s, step.parse().unwrap());
         return;
     }
+    if point == "wish_installed" {
+        *s.core().fault.lock().unwrap() = Some("wish_installed");
+        let _ = s.execute(Command::Wish {
+            text: "提醒我喝水".into(),
+            app: None,
+        });
+        s.wait_idle();
+        unreachable!("应当已经崩溃");
+    }
+    if point == "installing" {
+        *s.core().fault.lock().unwrap() = Some("installing");
+        let package = Box::new(package("x", 1, json!({}), &actor("return '旧的'")));
+        let _ = s.execute(Command::Install { package });
+    }
     let app = s.core().apps().unwrap()[0].app.clone();
     if point == "while_asking" {
         std::thread::scope(|t| {
@@ -1489,6 +1653,14 @@ fn crash_child() {
             digest: c.digest,
             contents: true,
         });
+    } else if point == "put_back" {
+        s.execute(Command::Preview { app: app.clone() }).unwrap();
+        let sql = "SELECT id FROM plans WHERE status = 'ready'";
+        let plan = (s.core().store)
+            .tx(|tx| tx.query_row(sql, [], |r| r.get(0)))
+            .unwrap();
+        *s.core().fault.lock().unwrap() = Some("put_back");
+        let _ = s.execute(Command::ConfirmPlan { plan });
     } else if let Some(point) = ["enabling", "enabled"].into_iter().find(|x| *x == point) {
         let c = Command::Permissions {
             app: app.clone(),
@@ -1684,7 +1856,12 @@ fn ledger_is_append_only_and_contents_can_be_purged() {
     );
     // 清理后不能撤销，并且说明原因
     let day = 86_400_000;
-    assert!(store.purge(T0 + 31 * day, 30 * day, i64::MAX).unwrap() > 0);
+    assert!(
+        store
+            .purge(T0 + 31 * day, T0 + 31 * day, 30 * day, i64::MAX)
+            .unwrap()
+            > 0
+    );
     assert_eq!(e.records(RecordType::ContentPurged).len(), 1);
     let u = e.undo(d.entry.run_id.unwrap());
     assert!(u.skipped[0].reason.contains("已清理"), "{u:?}");
@@ -2056,9 +2233,22 @@ fn prompt_fences_untrusted_data() {
         workdir: None,
         items: vec![],
         askers: vec![],
+        contract: None,
+        agreed: None,
+        raw_files: Default::default(),
     };
     let p = crate::llm::prompt(&q, "标准", "abc").unwrap();
     assert_eq!(p.matches("</untrusted-abc>").count(), 1);
+    assert!(!p.contains("requested_by"));
+    // 别的应用引起的，也告诉模型是谁
+    let mut caused = q.clone();
+    caused.askers = vec![crate::approver::AskedBy {
+        app_id: "aa".into(),
+        app_version: 1,
+        capability: "x.do".into(),
+    }];
+    let p = crate::llm::prompt(&caused, "", "abc").unwrap();
+    assert!(p.contains("requested_by") && p.contains("\"x.do\""), "{p}");
     let mut long = q.clone();
     long.args = json!({"command": "x".repeat(100_000)});
     assert!(crate::llm::prompt(&long, "", "abc").is_none());

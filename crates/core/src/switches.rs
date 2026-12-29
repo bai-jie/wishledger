@@ -4,7 +4,10 @@
 //! 它管的范围跟着换。“允许”就是没有这条规则。查的时候见 approver.rs；这里是给用户看的
 //! 那一份，和改开关。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use rusqlite::Transaction;
 use schemars::JsonSchema;
@@ -13,16 +16,18 @@ use serde_json::json;
 
 use crate::{
     approver::{
-        ASK_LLM, Choice, Outcome, Rule, RuleSpec, add_rule, covers, domain_matches, list_rules,
-        rules_in,
+        ASK_LLM, Choice, Outcome, Rule, RuleSpec, add_rule, domain_matches, list_rules,
+        rule_covers, rules_in,
     },
-    builtin::fs::resolve_scope,
-    capability,
+    builtin::fs::{chosen_place, resolve_scope},
+    capability::{self, FS_ADDED},
     command::{CommandError, CommandErrorCode, CommandResult},
     core::{Core, LoadedApp, find_app, save_app},
     ledger::DbResult,
     manifest::{Config, ItemNow, Manifest, PermissionItem, SECRET, Scope, ScopeItem},
-    review::{PermissionReview, Risk, Secrets, about, hash, more, risks, scope_text, trigger_text},
+    review::{
+        PermissionReview, Risk, Secrets, hash, more, risks, said_about, scope_text, trigger_texts,
+    },
 };
 
 /// 权限里的一条，和它选了什么。
@@ -68,7 +73,7 @@ pub struct PermissionEntry {
     /// 标识会放开什么（`opens`、两个版本里各管到哪里），放回“允许”时要带上
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<String>,
-    /// 它能请求哪些内置能力，约定用 `Contract` 看
+    /// 它能请求哪些能力，约定用 `Contract` 看
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contracts: Vec<String>,
 }
@@ -180,13 +185,17 @@ fn without(a: &LoadedApp, denied: &BTreeSet<PermissionItem>, home: &std::path::P
             }
             continue;
         }
-        let gone = match (&i.scope, permissions.get_mut(key)) {
-            (Some(Scope::On), Some(_)) => true,
-            (Some(s), Some(now)) => !more(now, Some(s), home),
-            _ => false,
-        };
-        if gone {
-            permissions.remove(key);
+        // 收紧读内容，连原样读也收紧（D240）
+        let raw = (key == capability::FILE_CONTENT).then_some(capability::RAW_CONTENT);
+        for key in std::iter::once(key.as_str()).chain(raw) {
+            let gone = match (&i.scope, permissions.get_mut(key)) {
+                (Some(Scope::On), Some(_)) => true,
+                (Some(s), Some(now)) => !more(now, Some(s), home),
+                _ => false,
+            };
+            if gone {
+                permissions.remove(key);
+            }
         }
     }
     LoadedApp {
@@ -194,6 +203,8 @@ fn without(a: &LoadedApp, denied: &BTreeSet<PermissionItem>, home: &std::path::P
         config: a.config.clone(),
         permissions,
         code: String::new(),
+        contracts: a.contracts.clone(),
+        selected: a.selected.clone(),
     }
 }
 
@@ -271,8 +282,8 @@ impl Look<'_> {
                     .find(|x| x.of == i.of && (&x.scope, &x.shown) != (&i.scope, &i.shown));
                 PermissionEntry {
                     key: i.of.to_string(),
-                    title: capability::permission_title(&i.of.permission).into(),
-                    about: about(&i.of.permission).into(),
+                    title: self.app.permission_title(&i.of.permission),
+                    about: said_about(self.app, self.others, &i.of.permission),
                     scope: self.scope(i),
                     unset: i.scope.is_none(),
                     choice,
@@ -282,7 +293,7 @@ impl Look<'_> {
                     added: active == Some(false),
                     in_use: active == Some(true),
                     if_ask: self.if_ask(&i.of),
-                    if_deny: if_deny(&i.of),
+                    if_deny: [self.beyond(&i.of), if_deny(&i.of)].concat(),
                     other_scope: other.and_then(|x| self.scope(x)),
                     seen: (choice != Choice::Allow)
                         .then(|| hash(&json!([i.of, everywhere, choice, opens]))),
@@ -290,6 +301,12 @@ impl Look<'_> {
                     contracts: capability::for_apps()
                         .filter(|c| c.permission == i.of.permission)
                         .map(|c| c.name.to_string())
+                        .chain(
+                            self.app
+                                .contracts
+                                .get(&i.of.permission)
+                                .map(|c| c.file.id.clone()),
+                        )
                         .collect(),
                     of: i.of.clone(),
                 }
@@ -321,6 +338,28 @@ impl Look<'_> {
         }
     }
 
+    /// 有新文件时运行，看的是不是这一条权限里的文件夹。
+    fn watches(&self, of: &PermissionItem) -> bool {
+        of.permission == "fs.list"
+            && (self.app.manifest.triggers.iter())
+                .any(|t| t.folder == of.item && t.watches(&self.app.config.settings).is_some())
+    }
+
+    /// 收紧这一条，还会影响什么。
+    fn beyond(&self, of: &PermissionItem) -> Vec<String> {
+        let mut out = vec![];
+        // 看文件夹没有请求可以批准，所以选“每次问我”也不行，见 watching.rs 的 `refused`
+        if self.watches(of) {
+            out.push("这个文件夹里有新文件时，它不会再自动运行。".into());
+        }
+        let raw = capability::RAW_CONTENT;
+        if of.permission == capability::FILE_CONTENT && self.app.permissions.contains_key(raw) {
+            let title = capability::permission_title(raw);
+            out.push(format!("“{title}”在这个文件夹里也一样收紧。"));
+        }
+        out
+    }
+
     fn if_ask(&self, of: &PermissionItem) -> Vec<String> {
         let m: &Manifest = &self.app.manifest;
         let seconds = self.core.limits().ask_user_time.as_secs();
@@ -329,19 +368,24 @@ impl Look<'_> {
             _ => format!("{seconds} 秒"),
         };
         let late = format!("那时会来问你，{wait}没有答复就算不允许，那一次可能做不成。");
-        let mut out = vec![];
-        let alone: Vec<_> = (m.triggers.iter())
-            .filter(|t| t.event != "manual")
-            .map(|t| {
-                let text = trigger_text(t);
-                text.split('（').next().unwrap_or_default().to_string()
+        let mut out: Vec<String> = self.beyond(of);
+        let settings = &self.app.config.settings;
+        let alone: Vec<_> = (m.triggers.iter().zip(trigger_texts(m, Some(settings))))
+            .filter(|(t, _)| match t.event.as_str() {
+                "manual" => false,
+                FS_ADDED => t.watches(settings).is_some() && !self.watches(of),
+                _ => true,
             })
+            .map(|(_, text)| text.split('（').next().unwrap_or_default().to_string())
             .collect();
         if !alone.is_empty() {
             out.push(format!("它{} 会自己运行。{late}", alone.join("、")));
         }
         if !m.provides.is_empty() {
             out.push(format!("别的应用请求它时，它也会运行。{late}"));
+        }
+        if capability::SAVES.contains(&&*of.permission) {
+            out.push("一次改动超过 64 KB 时看不全，只能拒绝。".into());
         }
         if of.permission == capability::LLM {
             out.push("发给模型的内容超过 100 KB 时看不全，只能拒绝。".into());
@@ -397,8 +441,8 @@ impl Look<'_> {
                 let known = capability::for_apps().any(|k| k.permission == i.of.permission);
                 match known {
                     true => capability::for_apps()
-                        .any(|k| k.permission == i.of.permission && covers(c, k.name)),
-                    false => i.of.permission != SECRET && covers(c, &i.of.permission),
+                        .any(|k| k.permission == i.of.permission && rule_covers(c, k.name)),
+                    false => i.of.permission != SECRET && rule_covers(c, &i.of.permission),
                 }
             });
             let part = match scope {
@@ -428,7 +472,9 @@ impl Look<'_> {
         }
         for o in items.iter().filter(|o| o.of != i.of) {
             let theirs = choices.get(&o.of).copied().unwrap_or_default();
-            if o.of.permission != i.of.permission || theirs <= choice {
+            let both = [&*o.of.permission, &*i.of.permission];
+            let other_way = both == [capability::FILE_CONTENT, capability::RAW_CONTENT];
+            if o.of.permission != i.of.permission && !other_way || theirs <= choice {
                 continue;
             }
             // 没有范围的不会重叠；问模型的各个用途互不相干
@@ -436,7 +482,10 @@ impl Look<'_> {
                 continue;
             };
             if let Some(all) = overlap(scope, s, home) {
-                let what = o.shown.as_deref().unwrap_or_default();
+                let mut what = o.shown.clone().unwrap_or_default();
+                if other_way {
+                    what = format!("{}：{what}", capability::permission_title(&o.of.permission));
+                }
                 let only = if all {
                     "这里也算"
                 } else {
@@ -495,7 +544,12 @@ impl Look<'_> {
     pub fn unmatched(&self) -> Vec<String> {
         let items = |a: &LoadedApp| a.manifest.items(&a.config.settings);
         let before = self.active.map(items);
-        mismatches(&self.choices(), before.as_deref(), &items(self.app))
+        mismatches(
+            &self.choices(),
+            before.as_deref(),
+            &items(self.app),
+            self.home(),
+        )
     }
 }
 
@@ -505,6 +559,7 @@ pub(crate) fn mismatches(
     choices: &Choices,
     before: Option<&[ItemNow]>,
     now: &[ItemNow],
+    home: &Path,
 ) -> Vec<String> {
     (choices.iter())
         .filter_map(|(of, c)| {
@@ -513,7 +568,7 @@ pub(crate) fn mismatches(
                 (Some(None), _) => None,
                 (_, None) => Some(lost(of, *c)),
                 (Some(Some(old)), Some(new)) if old.scope != new.scope => {
-                    Some(shifted(*c, old, new))
+                    Some(shifted(*c, old, new, home))
                 }
                 _ => None,
             }
@@ -521,18 +576,45 @@ pub(crate) fn mismatches(
         .collect()
 }
 
-fn shifted(c: Choice, old: &ItemNow, new: &ItemNow) -> String {
+/// 原来管的地方，现在是不是还都管着。
+fn still_covers(new: &Scope, old: &Scope, home: &Path) -> bool {
+    match (new, old) {
+        (Scope::Folders(new), Scope::Folders(old)) => old.iter().all(|o| {
+            let o = chosen_place(o, home);
+            new.iter().any(|n| o.starts_with(chosen_place(n, home)))
+        }),
+        (Scope::Domains(new), Scope::Domains(old)) => old.iter().all(|o| {
+            new.iter().any(|n| match o.strip_prefix("*.") {
+                Some(base) => n == o || n.starts_with("*.") && domain_matches(n, base),
+                None => domain_matches(n, o),
+            })
+        }),
+        _ => new == old,
+    }
+}
+
+fn shifted(c: Choice, old: &ItemNow, new: &ItemNow, home: &Path) -> String {
     let place = |i: &ItemNow| match (&i.scope, &i.shown) {
         (None, _) => "还没有填".to_string(),
         (Some(Scope::Secrets(ids)), _) => ids.join("、"),
         (_, shown) => shown.clone().unwrap_or_default(),
     };
+    let lost = match (&old.scope, &new.scope) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(old), Some(new)) => !still_covers(new, old, home),
+    };
     format!(
-        "“{}”选的是“{}”，它管的地方变了：原来是 {}，现在是 {}。原来的地方不再归它管",
+        "“{}”选的是“{}”，它管的地方变了：原来是 {}，现在是 {}{}",
         item_text(&new.of),
         c.title(),
         place(old),
-        place(new)
+        place(new),
+        if lost {
+            "。原来的地方不再归它管"
+        } else {
+            ""
+        }
     )
 }
 

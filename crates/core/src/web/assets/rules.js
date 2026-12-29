@@ -1,7 +1,7 @@
 // 规则：哪些请求允许、拒绝，或先问用户、问模型。
 
 import { run } from "/api.js";
-import { action, confirm, empty, exact, field, fill, h, toast, u } from "/dom.js";
+import { action, confirm, empty, exact, field, fill, h, toast, turns, u } from "/dom.js";
 import { openAgain } from "/permissions.js";
 import { capabilities, choices, permissionTitle, tag } from "/words.js";
 
@@ -17,8 +17,14 @@ export async function show(root) {
   const apps = await run("apps");
   const box = h("div", {});
 
+  let seen;
+  const begin = turns();
   async function draw() {
+    const turn = begin();
     const all = await run("rules");
+    const now = JSON.stringify(all);
+    if (now === seen || turn.late()) return;
+    seen = now;
     const rules = all.filter((r) => !r.switch);
     const switches = all.filter((r) => r.switch);
     fill(box, rules.length === 0 ? empty("还没有规则", h("p", {}, "没有规则时，应用只能做你在权限里同意过的事；agent 执行命令会逐条问你。"))
@@ -52,9 +58,10 @@ export async function show(root) {
     h("option", { value: k, selected: k === "user" }, t)));
   const app = h("select", { name: "app" }, h("option", { value: "" }, "所有应用和 agent"),
     apps.map((a) => h("option", { value: a.app }, `${a.name}（${a.app}）`)), h("option", { value: "agent" }, "agent"));
+  // 应用和 agent 写文件是不同的能力，只拦一种就拦不住另一种
   const what = h("select", { name: "capability" }, h("option", { value: "" }, "做任何事"),
-    h("option", { value: "fs.*" }, "所有文件操作"),
-    Object.entries(capabilities).filter(([k]) => !["time.now", "random.bytes", "state.get", "state.list", "state.set"].includes(k))
+    h("option", { value: "fs.*" }, "所有文件操作（应用和 agent 的读、写、移动）"),
+    Object.entries(names).filter(([k]) => !["time.now", "random.bytes", "state.get", "state.list", "state.set"].includes(k))
       .map(([k, t]) => h("option", { value: k }, `${t}（${k}）`)));
   const input = (name, placeholder) => h("input", { name, placeholder, autocomplete: "off", spellcheck: "false" });
   const folder = input("folder", "~/Documents");
@@ -99,12 +106,17 @@ export async function show(root) {
 /** 清单里的哪一条。 */
 const item = ({ permission, item: x }) => [u(permissionTitle(permission)),
   typeof x === "string" ? ["：", exact(x)] : x && ["：设置“", u(x.setting), "”决定的"]];
+/** 规则里要分得清是谁写的文件。 */
+const names = Object.fromEntries(Object.entries(capabilities).map(([k, t]) => {
+  const who = { "fs.create": "应用", "fs.append": "应用", "fs.replace": "应用", "fs.write": "agent ", "fs.edit": "agent " }[k];
+  return [k, who ? who + t : t];
+}));
 
 function describe(r) {
   const list = (items) => items.map((x, i) => [i > 0 && "、", exact(x)]);
   return [
     r.app ? u(r.app, "name") : "所有应用和 agent", " ",
-    r.capability ? (capabilities[r.capability] ?? (r.capability === "fs.*" ? "所有文件操作" : u(r.capability))) : "做任何事",
+    r.capability ? (names[r.capability] ?? (r.capability === "fs.*" ? "所有文件操作" : u(r.capability))) : "做任何事",
     r.folders?.length > 0 && ["，在 ", list(r.folders)],
     r.domains?.length > 0 && ["，对 ", list(r.domains)],
     r.commands?.length > 0 && ["，命令正好是 ", list(r.commands)],

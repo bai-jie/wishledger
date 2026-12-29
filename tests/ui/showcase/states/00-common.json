@@ -8,7 +8,7 @@
     },
     "app.tidy": {
       "$like": "app", "app": "tidy-downloads", "icon": "download", "color": "blue", "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动",
-      "active": { "version": 1, "settings": { "folder": "~/Downloads" } }, "triggers": ["每天 21:00（错过了补一次）"], "next_run": "@390m"
+      "active": { "version": 1, "settings": { "folder": "~/Downloads" } }, "triggers": ["每天 21:00（错过了补一次）", "出现新文件时不运行：设置“有新文件就整理”关着"], "next_run": "@390m"
     },
     "app.digest": {
       "$like": "app", "app": "page-digest", "icon": "news", "color": "indigo", "name": "网页总结", "description": "每天早上把一个网页的内容总结成几句话通知你",
@@ -74,6 +74,10 @@
       "key": "folder", "spec": { "title": "要整理的文件夹", "type": "folder", "default": "~/Downloads", "required": true },
       "value": "~/Downloads", "active_value": "~/Downloads"
     },
+    "setting.auto": {
+      "key": "auto", "spec": { "title": "有新文件就整理", "type": "switch", "description": "不等到晚上：下载完就整理。关着时只在每天 21:00 整理", "required": false },
+      "value": null, "active_value": null
+    },
     "manifest": {
       "id": "drink-water", "version": 1, "name": "喝水提醒", "description": "定时提醒喝水",
       "settings": { "quiet": { "title": "填了就不提醒", "type": "text", "required": false } },
@@ -131,6 +135,7 @@
     "last_record": 900,
     "look": { "$like": "look.info" },
     "approvals": [],
+    "unanswered": [],
     "samples": [
       { "id": "tidy-downloads", "icon": "download", "color": "blue", "ui": false, "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动" },
       { "id": "page-watch", "icon": "globe", "color": "teal", "ui": false, "name": "网页更新提醒", "description": "定期读一个网页，关心的那部分文字变了就通知" },
@@ -147,7 +152,7 @@
     "permissions tidy-downloads": { "$like": "review.tidy" },
     "permissions page-digest": { "$like": "review.digest" },
     "settings": [{ "$like": "setting" }],
-    "settings tidy-downloads": [{ "$like": "setting.folder" }],
+    "settings tidy-downloads": [{ "$like": "setting.folder" }, { "$like": "setting.auto" }],
     "settings page-digest": [
       { "$like": "setting", "key": "url", "spec": { "title": "网址", "type": "url", "required": true }, "value": "https://news.example.com/", "active_value": "https://news.example.com/" },
       { "$like": "setting", "key": "focus", "spec": { "title": "最关心什么", "description": "如“价格和日期”；不填就总结重点", "type": "text", "required": false } }
@@ -156,6 +161,7 @@
     "package": { "$like": "package" },
     "models": { "$like": "models" },
     "secrets": [{ "$like": "secret" }],
+    "secret_store": { "place": "keyring", "why": null, "trouble": null, "lost": [], "sealed": [] },
     "rules": [],
     "wishes": [],
     "timeline": [],

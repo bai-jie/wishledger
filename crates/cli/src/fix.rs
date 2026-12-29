@@ -48,6 +48,7 @@ pub fn failure(f: &Failure, app: &str) -> String {
             format!("\n  wishledger permissions {app}")
         }
         Some(Place::Rules) => "\n  wishledger rules".into(),
+        Some(Place::Approvals) => "\n  wishledger unanswered".into(),
         Some(Place::Run(run)) => format!("\n  wishledger run {run}"),
         _ => String::new(),
     };
