@@ -1,0 +1,134 @@
+{
+  "id": "pdf.text@1",
+  "title": "读出 PDF 文件里的文字",
+  "notes": [
+    "按页读出 PDF 里的文字，填好的表单和批注上的字也读。不做文字识别：扫描件、画成图形的字读不出来，会说明",
+    "PDF 只记着每个字画在哪里，行、列、先后是按位置推出来的，复杂的版面可能排错；要紧的数字让用户核对原文",
+    "字的编码认不出来的页不给文字，只说原因；默认不显示的图层不读",
+    "看不见的字照读：多半是扫描后识别的，也可能是有人藏的。每一页的 hidden 是有几个；白色的、被盖住的分不出来，不算在里面",
+    "打开要密码的、设了不许复制文字的不读，会说明"
+  ],
+  "request": {
+    "type": "object",
+    "required": [
+      "file"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "file": {
+        "type": "string",
+        "title": "文件",
+        "description": "整个文件，base64，就是 fs.read_raw 返回的 data",
+        "contentEncoding": "base64",
+        "unrecorded": true
+      },
+      "first": {
+        "type": "integer",
+        "title": "从第几页",
+        "description": "从第几页读起，第一页是 1；不写就从头读",
+        "minimum": 1
+      },
+      "last": {
+        "type": "integer",
+        "title": "到第几页",
+        "description": "读到第几页，这一页也读；不写就读到最后",
+        "minimum": 1
+      }
+    }
+  },
+  "reply": {
+    "type": "object",
+    "required": [
+      "pages",
+      "page_count",
+      "skipped",
+      "problem"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "pages": {
+        "type": "array",
+        "title": "每一页",
+        "description": "读到的页，按先后",
+        "unrecorded": true,
+        "items": {
+          "type": "object",
+          "required": [
+            "page",
+            "text",
+            "hidden",
+            "problem"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "page": {
+              "type": "integer",
+              "title": "第几页",
+              "description": "文件里的第几页，从 1 开始"
+            },
+            "text": {
+              "type": "string",
+              "title": "文字",
+              "description": "这一页的文字，版面上的一行是一行，同一行里隔得远的用制表符分开，分栏的一栏一栏读；没有就是 \"\""
+            },
+            "hidden": {
+              "type": "integer",
+              "title": "看不见的字",
+              "description": "这一页读出的字里有几个是画成看不见的；没有就是 0"
+            },
+            "problem": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "title": "这一页读不了的原因",
+              "description": "这一页读不出文字的原因，如没有文字层；读得了，或本来就是空白页时为 null"
+            }
+          }
+        }
+      },
+      "page_count": {
+        "type": "integer",
+        "title": "总页数",
+        "description": "整个文件有多少页；文件读不了时是 0"
+      },
+      "skipped": {
+        "type": "array",
+        "title": "没读出来的",
+        "description": "没读出来的和可能不准的，如“第 3～5 页：没有文字层”；给用户看结果时要一起说",
+        "items": {
+          "type": "string"
+        }
+      },
+      "problem": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "title": "读不了的原因",
+        "description": "整个文件读不了的原因，如要密码、全部是扫描的图片；读得了时为 null"
+      }
+    }
+  },
+  "examples": [
+    {
+      "name": "读一份一页的合同",
+      "request": {
+        "file": "JVBERi0xLjQKJeLjz9MKMSAwIG9iago8PC9UeXBlL0NhdGFsb2cvUGFnZXMgMiAwIFI+PgplbmRvYmoKMiAwIG9iago8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PgplbmRvYmoKMyAwIG9iago8PC9UeXBlL1BhZ2UvUGFyZW50IDIgMCBSL01lZGlhQm94WzAgMCA1OTUgODQyXS9Db250ZW50cyA0IDAgUi9SZXNvdXJjZXM8PC9Gb250PDwvRiA1IDAgUj4+Pj4+PgplbmRvYmoKNCAwIG9iago8PC9MZW5ndGggMTgxPj5zdHJlYW0KQlQgL0YgMTIgVGYgMSAwIDAgMSA3MiA3NjAgVG0gPEI3QkZDRURERDdFMkMxREVCQUNGQ0RBQz4gVGogMSAwIDAgMSA3MiA3MzAgVG0gPEQ0QzJEN0UyQkRGMD4gVGogMSAwIDAgMSAzMDAgNzMwIFRtIDwzMzMwMzAzMDIwRDRBQT4gVGogMSAwIDAgMSA3MiA3MDAgVG0gPEQ3RTJDNkRBRDJCQkM0RUFBMUEzPiBUaiBFVAplbmRzdHJlYW0KZW5kb2JqCjUgMCBvYmoKPDwvVHlwZS9Gb250L1N1YnR5cGUvVHlwZTAvQmFzZUZvbnQvU2ltU3VuL0VuY29kaW5nL0dCSy1FVUMtSC9EZXNjZW5kYW50Rm9udHNbNiAwIFJdPj4KZW5kb2JqCjYgMCBvYmoKPDwvVHlwZS9Gb250L1N1YnR5cGUvQ0lERm9udFR5cGUyL0Jhc2VGb250L1NpbVN1bi9DSURTeXN0ZW1JbmZvPDwvUmVnaXN0cnkoQWRvYmUpL09yZGVyaW5nKEdCMSkvU3VwcGxlbWVudCAyPj4vRFcgMTAwMC9XWzgxNCA5MDcgNTAwXT4+CmVuZG9iagp4cmVmCjAgNwowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA2MCAwMDAwMCBuIAowMDAwMDAwMTExIDAwMDAwIG4gCjAwMDAwMDAyMjIgMDAwMDAgbiAKMDAwMDAwMDQ1MSAwMDAwMCBuIAowMDAwMDAwNTUzIDAwMDAwIG4gCnRyYWlsZXIKPDwvU2l6ZSA3L1Jvb3QgMSAwIFI+PgpzdGFydHhyZWYKNzA0CiUlRU9GCg=="
+      },
+      "reply": {
+        "pages": [
+          {
+            "page": 1,
+            "text": "房屋租赁合同\n\n月租金\t3000 元\n\n租期一年。",
+            "hidden": 0,
+            "problem": null
+          }
+        ],
+        "page_count": 1,
+        "skipped": [],
+        "problem": null
+      }
+    }
+  ]
+}

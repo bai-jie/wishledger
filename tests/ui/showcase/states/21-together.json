@@ -4,6 +4,8 @@
     "offer.word": {"app": "docx-reader", "name": "Word 读取", "description": "读出 Word 文件（docx）里的文字，交给别的应用用。自己不读文件，也不联网", "version": 1, "installed": false, "powers": "没有任何权限：拿不到你的文件，不能联网，也留不下内容", "provides": ["读出 Word 文件里的文字"], "package": "c1c1"},
     "need.plain": {"capability": "docx.text@1", "title": "读出 Word 文件里的文字", "sha256": "b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7", "state": "missing", "candidates": [], "problem": "docx.text@1 没有应用来做：没有装能做它的应用"},
     "need.word": {"$like": "need.plain", "problem": "docx.text@1 没有应用来做：没有装能做它的应用；wishledger 附带的“Word 读取”能做", "offer": {"$like": "offer.word"}},
+    "offer.pdf": {"$like": "offer.word", "app": "pdf-reader", "name": "PDF 读取", "description": "读出 PDF 文件里的文字，交给别的应用用。扫描件读不出字。自己不读文件，也不联网", "provides": ["读出 PDF 文件里的文字"], "package": "d2d2"},
+    "need.pdf": {"$like": "need.plain", "capability": "pdf.text@1", "title": "读出 PDF 文件里的文字", "sha256": "c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8", "problem": "pdf.text@1 没有应用来做：没有装能做它的应用；wishledger 附带的“PDF 读取”能做", "offer": {"$like": "offer.pdf"}},
     "review.word.plain": {"$like": "review", "app": "word-digest", "name": "Word 总结", "needs_confirmation": true, "needs": [{"$like": "need.word"}], "permissions": ["fs.list（列出目录里的文件）：~/合同（即 /home/me/合同）", "notify（给用户发通知）"], "items": [{"$like": "perm.fs.list", "of": {"permission": "fs.list", "item": {"setting": "folder"}}, "key": "fs.list:@folder", "scope": "~/合同（即 /home/me/合同）"}, {"$like": "perm.notify"}], "triggers": ["“~/合同”里出现新文件时（停止变化 10 秒后，一起处理）"], "risks": ["读到的文件内容会发给你选的模型服务；选本机的模型才不离开这台电脑"]},
     "review.word": {"$like": "review.word.plain", "together": "t1"},
     "app.word": {"$like": "app", "app": "word-digest", "name": "Word 总结", "description": "文件夹里有新的 Word 文件（docx）时，读出文字，总结成几句话通知你。读 Word 由“Word 读取”来做", "icon": "news", "status": "not_enabled_yet", "active": null, "pending": {"version": 1, "settings": {"folder": "~/合同"}}, "triggers": ["“~/合同”里出现新文件时（停止变化 10 秒后，一起处理）"], "next_run": null, "next_step": "confirm_permissions", "asks_models": true}
@@ -14,6 +16,7 @@
   },
   "states": [
     {"id": "together", "title": "会自己运行的：附带的还没装", "page": "#/app/word-digest"},
+    {"id": "together-two", "title": "要两个附带的：读 Word 和 PDF", "page": "#/app/word-digest", "answers": {"permissions": {"$like": "review.word", "needs": [{"$like": "need.word"}, {"$like": "need.pdf"}]}}},
     {"id": "together-done", "title": "启用了附带的，接着预演", "page": "#/app/word-digest", "answers": {"enable_together": {"helpers": ["Word 读取"], "app": {"$like": "app.word", "next_step": "preview"}}}, "steps": [{"click": "同意，启用“Word 读取”", "answers": {"apps": [{"$like": "app.word", "next_step": "preview"}]}}]},
     {"id": "together-stale", "title": "看过后变了，重新看", "page": "#/app/word-digest", "answers": {"enable_together": {"$error": "stale", "message": "看过之后，其中一个应用的版本、设置、权限或由谁来做变了，什么都没有做，请重新看"}}, "steps": [{"click": "同意，启用“Word 读取”"}]},
     {"id": "together-failed", "title": "附带的装不了", "page": "#/app/word-digest", "answers": {"enable_together": {"$error": "invalid", "message": "“Word 读取”装不了，什么都没有做：例子“一段文字”不通过：读错了"}}, "steps": [{"click": "同意，启用“Word 读取”"}]},

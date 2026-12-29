@@ -56,6 +56,7 @@ mod models;
 mod office;
 /// 只有界面的应用一步启用。
 mod one_step;
+mod pdf;
 
 mod providers;
 /// 密钥库和带密钥的请求。
@@ -707,6 +708,7 @@ fn samples_pass_their_examples() {
         "focus",
         "docx-reader",
         "xlsx-reader",
+        "pdf-reader",
         "quick-notes",
         "notes-digest",
         "word-digest",

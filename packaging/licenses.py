@@ -24,6 +24,7 @@ EXTRA = [
     ("Rust 标准库", "MIT OR Apache-2.0", "https://github.com/rust-lang/rust", ["Apache-2.0"]),
     ("wasi-libc（在应用沙箱的 engine.wasm 里）", "MIT", "https://github.com/WebAssembly/wasi-libc", ["wasi-libc"]),
     ("Phosphor Icons", "MIT", "https://github.com/phosphor-icons/core", ["phosphor-icons"]),
+    ("Adobe cmap-resources（“PDF 读取”里的中文编码表）", "BSD-3-Clause", "https://github.com/adobe-type-tools/cmap-resources", ["adobe-cmap"]),
 ]
 KOTLIN = ("Kotlin 标准库", "Apache-2.0", "https://github.com/JetBrains/kotlin", ["Apache-2.0"])
 

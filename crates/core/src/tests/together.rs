@@ -326,3 +326,26 @@ fn a_crash_in_the_middle_leaves_nothing_or_everything() {
         }
     }
 }
+
+/// 要用几个附带的，一次都装好。
+#[test]
+fn several_helpers_come_together() {
+    let e = Env::new();
+    let read = "const a = await request('docx.text@1', { file: 'AAAA' });
+        const b = await request('pdf.text@1', { file: 'AAAA' });
+        return `${a.problem}；${b.problem}`;";
+    let m = json!({"permissions": {DOCX: true, "pdf.text@1": true}});
+    e.install(own(with(package("w", 1, m, &actor(read)), &[])));
+    let done = together(&e);
+    assert_eq!(done.helpers, ["Word 读取", "PDF 读取"]);
+    assert!(enabled(&e, HELPER) && enabled(&e, "pdf-reader"));
+    let plan = e.preview("w");
+    assert_eq!(plan.error, None);
+    e.confirm(plan.id);
+    let ran = e.trigger("w");
+    let said = says(&ran);
+    assert!(
+        said.contains("不是 Word 文件") && said.contains("不是 PDF 文件"),
+        "{said}"
+    );
+}

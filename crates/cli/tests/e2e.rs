@@ -1790,7 +1790,8 @@ fn wishes_through_server() {
     assert!(e.ok(&["source", "hello"]).contains("await notify"));
     assert!(e.ok(&["versions", "hello"]).contains("由许愿"));
     assert!(e.err(&["preview", "hello"]).contains("还没有确认权限"));
-    assert!(e.ok(&["licenses"]).contains("Apache License"));
+    let licenses = e.ok(&["licenses"]);
+    assert!(licenses.contains("Apache License") && licenses.contains("Adobe. All rights reserved"));
 }
 
 /// 等的时候按 Ctrl-C：说是你取消的，不说没有做成。

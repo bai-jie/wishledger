@@ -1,0 +1,9 @@
+{
+  "id": "pdf-reader",
+  "version": 1,
+  "name": "PDF 读取",
+  "description": "读出 PDF 文件里的文字，交给别的应用用。扫描件读不出字。自己不读文件，也不联网",
+  "icon": "file",
+  "color": "red",
+  "provides": { "pdf.text@1": { "actor": "main" } }
+}

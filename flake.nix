@@ -37,11 +37,12 @@
           preBuild = "unset AWS_LC_SYS_USE_SYSTEM LIBSQLITE3_SYS_USE_PKG_CONFIG";
           # 测试要建 namespace，nix 的构建沙箱里跑不了；由 CI 直接跑 cargo test
           doCheck = false;
-          # 程序里内嵌了 tsrs。全部第三方许可证的清单这里没有做，见 docs/status.md
+          # 程序里内嵌了 tsrs 和 Adobe 的编码表。全部第三方许可证的清单这里没有做，见 docs/status.md
           postInstall = ''
             install -Dm644 -t $out/share/licenses/wishledger LICENSE
             install -Dm644 -t $out/share/licenses/wishledger/tsrs \
               crates/core/licenses/tsrs/{LICENSE,NOTICE}
+            install -Dm644 -t $out/share/licenses/wishledger/adobe-cmap crates/core/licenses/adobe-cmap/LICENSE
           '';
           meta = {
             mainProgram = "wishledger";
