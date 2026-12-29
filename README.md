@@ -114,7 +114,7 @@ wl explain tidy-downloads "它会删除文件吗？"
 wl explain tidy-downloads "这里在做什么？" --lines 35-51
 ```
 
-账本里的内容（界面里在“时间线”、许愿的页面和“设置”）：
+账本里的内容（界面里在“动态”、许愿的页面和“我的 → 记录”）：
 
 ```sh
 wl contents                                      # 保留多久、占了多少
@@ -127,7 +127,7 @@ wl contents delete --run <编号>                  # 删除内容，留下记录
 卸载和清除数据（界面里在应用页最下面；先说明会怎样再确认，都不能恢复）：
 
 ```sh
-wl uninstall tidy-downloads              # 做过的事还在时间线里，也还能撤销；--contents 把记录里的内容也一起删
+wl uninstall tidy-downloads              # 做过的事还在“动态”里，也还能撤销；--contents 把记录里的内容也一起删
 wl clear-data page-watch                 # 只清除应用保存的数据
 wl apps --uninstalled                    # 卸载过的
 ```
@@ -171,7 +171,7 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 - 检查：`cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
 - 崩溃时默认不留核心转储，里面可能有密钥和用户的内容。要查崩溃就用 `WISHLEDGER_CORE_DUMPS=1` 启动，用完删掉转储；沙箱里仍然不留。
 - 推送到 `main` 或开 PR 时，GitHub Actions（`.github/workflows/ci.yml`）在 Linux 和 macOS 上跑同样的检查，通过后构建 release 版（Linux x64、macOS arm64，未签名），在那次运行页面的 Artifacts 里下载，保留 14 天。界面的端到端测试不在里面。`nix.yml` 只在相关文件变动时构建 flake，并在 NixOS 虚拟机里试一遍（`tests/nix/smoke.sh`）。
-- 界面：服务在 `crates/core/src/web/`，前端在它的 `assets/`（原生 ES 模块，没有构建步骤，编译时内嵌）。改了要重新 `cargo build`。
+- 界面：服务在 `crates/core/src/web/`，前端在它的 `assets/`（原生 ES 模块，没有构建步骤，编译时内嵌）。改了要重新 `cargo build`。`home.js` 首页，`nav.js` 导航，`me.js`“我的”，`appbar.js` 打开应用时顶上的一条，`widgets.js` 应用界面的部件；样子在 `app.css`（颜色、字号等变量）、`shell.css`、`view.css` 和 `effects.css`（特效，可以整个关掉）。
 - 桌面版：检查和测试要在 `nix develop .#desktop` 里，命令加上 `--manifest-path crates/desktop/Cargo.toml --target-dir target`；CI 是 `desktop.yml`。它和 `wishledger` 之间传什么在 `crates/cli/src/desktop.rs`。窗口、任务栏和通知的图标来自 `wishledger-desktop.desktop`，要看就把它和 `icons/icon.png`（改名 `wishledger-desktop.png`）放进 `~/.local/share` 的 `applications/`、`icons/hicolor/256x256/apps/`。
 - 展示页：`python3 tests/ui/showcase.py`，打开它给的网址，不用编译、不启动常驻进程，就能看每个界面的各种状态（换宽度、深浅色；网址 `#状态编号` 直接指到一个状态），改了前端刷新就行。`--shots 输出目录` 给全部状态截图、拼成一张，并列出脚本错误和横向溢出，约一分钟，要 Docker。示意数据在 `tests/ui/showcase/states/`，由 `cargo test` 核对没有过时。
 - 改了许愿的提示词或部件，想知道做出来的界面好不好看：`tests/ui/looks.py`，同样几句愿望用新旧两个程序各做一遍，截图并排放，会花模型的钱。
