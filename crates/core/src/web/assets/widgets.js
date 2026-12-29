@@ -6,13 +6,19 @@
 import { escape, fill, h } from "/dom.js";
 import { SVG, appIcon, hue, icon, tile } from "/icons.js";
 import { frame, pictures, viewer } from "/pictures.js";
-import { glide, pull } from "/touch.js";
+import { glide, pull, slide } from "/touch.js";
 
 /** 列表先显示几条。 */
 const FIRST = 50;
 /** 单选项不多、都短时，摊开成一排。 */
 const CHIPS = 6;
 const CHIP_TEXT = 26;
+/** 带图标的选项更好认，再多几个也摊开。 */
+const PICTURED = 24;
+/** 快速输入里，第一项之外最多再带几样。 */
+const EXTRAS = 3;
+/** 能搜索的列表，一共有这么多条才显示搜索框。 */
+const SEARCH = 8;
 /** 环形图最多分几块，其余并成“其他”。 */
 const SLICES = 6;
 const SLICE_COLORS = ["orange", "blue", "purple", "teal", "pink", "amber", "green"];
@@ -184,6 +190,27 @@ function roomy(page) {
   if (all.length !== 1 || all[0].closest(".ui-card, .ui-chart") || page.querySelector(".ui-list, .ui-schedule, .ui-table, .ui-form, .ui-chart, .ui-timer, .ui-image, .ui-album")) return null;
   all[0].classList.add("large");
   return all[0];
+}
+
+/** 选项写成一样的样子：只有字的没有图标。 */
+const choice = (o) => (typeof o === "string" ? { label: o } : o);
+/** 放进快速输入里也说得清的：不用解释，不填也行。 */
+const brisk = (f) => ["text", "date", "time", "select"].includes(f.kind) && !f.hint && (!f.required || !!f.value);
+
+/** 这一条里能搜到的字。 */
+const wordsOf = (i) => [i.title, i.subtitle, i.value, i.value_note, i.category, ...(i.tags ?? []).map((t) => t.text), ...(i.children ?? []).flatMap((c) => [c.label, c.text])]
+  .filter(Boolean).join("\n").toLowerCase();
+const listed = (v) => (v.type === "list" ? v.items : [...(v.children ?? []), ...(v.tabs ?? []).flatMap((t) => t.children)].flatMap(listed));
+/** 只留下 `fits` 的条目。合计对不上了，不显示；空了的一组去掉；收起的打开。 */
+function sift(v, fits) {
+  if (v.type === "list") {
+    const items = v.items.filter(fits);
+    return items.length > 0 ? { ...v, items, note: undefined } : null;
+  }
+  if (v.type === "tabs") return { ...v, tabs: v.tabs.map((t) => ({ ...t, children: t.children.map((c) => sift(c, fits)).filter(Boolean) })) };
+  if (!v.children || listed(v).length === 0) return v;
+  const children = v.children.map((c) => sift(c, fits)).filter(Boolean);
+  return children.some((c) => listed(c).length > 0) ? { ...v, children, collapsed: undefined } : null;
 }
 
 const valuesOf = (p) => [p.value].flat();
@@ -373,6 +400,12 @@ const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 const dateOf = (s) => new Date(`${s}T12:00:00`);
 const nameOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const later = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12);
+/** 离今天近的说“今天”，不写日期。 */
+const near = (s) => {
+  const d = dateOf(s);
+  const word = ["昨天", "今天", "明天", "后天"][Math.round((d - dateOf(nameOf(new Date()))) / 86400000) + 1];
+  return word ?? `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+};
 const monday = (d) => later(d, -((d.getDay() + 6) % 7));
 
 // ---------- 一块界面 ----------
@@ -388,6 +421,10 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   const opened = new Set();
   const tabs = new Map();
   const folds = new Map();
+  /** 在哪一处搜什么、只看哪一类 */
+  const finds = new Map();
+  /** 哪一条滑开着，露出多宽 */
+  let slid = null;
   /** 弹出了哪一个；画的时候找到它，内容放在 `sheet` */
   let up = null;
   let sheet = null;
@@ -410,6 +447,18 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   pull(over, (e) => e.closest(".ui-sheet"), (box) => glide(box, "translateY(110%)", 160).then(close));
   const root = h("section", { class: "app-ui", tabindex: "-1" },
     h("p", { class: "app-ui-note guard" }, "以下内容由这个应用提供"), body, over);
+  slide(body, (e) => e.closest(".ui-item.slides"), (row, width) => {
+    slid = width > 0 ? { key: noteOf(row).slide, width } : null;
+    again();
+  });
+  // 有一条滑开着时，点别处只是合上
+  root.addEventListener("click", (e) => {
+    if (!slid || e.target.closest(".ui-swipe")) return;
+    e.stopPropagation();
+    e.preventDefault();
+    slid = null;
+    again();
+  }, true);
   root.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && up && !e.isComposing) close();
   });
@@ -439,7 +488,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
 
   function widget(v, at) {
     switch (v.type) {
-      case "column": return h("div", { class: "ui-column" }, each(v.children, at));
+      case "column": return v.search ? finder(v, at) : h("div", { class: "ui-column" }, each(v.children, at));
       case "row": return h("div", { class: "ui-row" }, each(v.children, at));
       case "grid": return v.children.length > 0 && v.children.every((c) => c.type === "image") ? album(v) : h("div", { class: v.children.every((c) => ["stat", "button", "popup", "text", "checkbox"].includes(c.type)) ? "ui-grid" : "ui-grid wide" }, each(v.children, at));
       case "card": return card(v, at);
@@ -459,6 +508,38 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       case "image": return image(v);
       default: return h("p", { class: "error-text" }, "不认识的部件，请刷新页面");
     }
+  }
+
+  // ---------- 搜索 ----------
+
+  /** 一块能搜索的：直接在这里筛，不运行应用。 */
+  function finder(v, at) {
+    const key = local("search", at);
+    const all = listed(v);
+    const now = finds.get(key) ?? { words: "", kind: "" };
+    const set = (more) => finds.set(key, { ...now, ...finds.get(key), ...more });
+    const kinds = new Map(all.filter((i) => i.category).map((i) => [i.category, i]));
+    const kind = kinds.has(now.kind) ? now.kind : "";
+    const words = now.words.toLowerCase().split(/\s+/).filter(Boolean);
+    if (all.length < SEARCH && !now.words && !kind) return h("div", { class: "ui-column" }, each(v.children, at));
+    const found = words.length > 0 || kind;
+    const fits = (i) => (!kind || i.category === kind) && words.every((w) => wordsOf(i).includes(w));
+    const pill_ = (name, i) => note(el("button", { type: "button", "aria-pressed": String(kind === name), onclick: () => { set({ kind: name }); again(); } }, i && glyph(i.icon, i.color), name || "全部"), { spot: `${key}/${name}`, key: name });
+    const clear = () => {
+      finds.delete(key);
+      again();
+      find(root, key)?.focus();
+    };
+    return h("div", { class: "ui-column" }, note(h("div", { class: "ui-find", role: "search" },
+      h("label", {}, icon("search"), note(el("input", {
+        type: "search", name: "ui-search", "aria-label": "搜索", placeholder: "搜索", autocomplete: "off", enterkeyhint: "search", value: now.words,
+        // 拼音还没选好字时先不筛
+        oninput: (e) => { set({ words: e.currentTarget.value }); if (!e.isComposing) again(); },
+        oncompositionend: (e) => { set({ words: e.currentTarget.value }); again(); },
+      }), { spot: key }), now.words && el("button", { type: "button", class: "ui-more", "aria-label": "清空搜索", onclick: clear }, icon("close"))),
+      kinds.size > 1 && h("div", { class: "ui-pills", role: "group", "aria-label": "只看哪一类" }, pill_(""), [...kinds].map(([name, i]) => pill_(name, i))),
+      h("p", { class: "ui-found", role: "status" }, found && (all.some(fits) ? `找到 ${all.filter(fits).length} 条` : "没有找到"))), { key }),
+    each(found ? v.children.map((c) => sift(c, fits)).filter(Boolean) : v.children, at));
   }
 
   // ---------- 图片 ----------
@@ -500,9 +581,23 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       shown && each(v.children, at)), { key });
   }
 
+  /** 前后翻的一排：上一个、现在是哪个、下一个。到头了的按钮还在，焦点不会丢。 */
+  function turner(key, says, now, count, go) {
+    const by = (step, name, picture) => {
+      const end = now + step < 0 || now + step >= count;
+      return note(el("button", { type: "button", class: "ui-more", "aria-label": name, "aria-disabled": String(end), onclick: () => !end && go(now + step) }, icon(picture)), { spot: `${key}${step}` });
+    };
+    return h("div", { class: "ui-turn" }, count > 1 && by(-1, "前一个", "back"), h("strong", { class: "ui-title", "aria-live": "polite" }, says), count > 1 && by(1, "后一个", "next"));
+  }
+
   function pages(v, at) {
     const key = local("tabs", v.tabs.map((t) => t.label));
-    const now = Math.max(0, v.tabs.findIndex((t) => t.label === tabs.get(key)));
+    const now = Math.max(0, v.tabs.findIndex((t) => t.label === (tabs.get(key) ?? v.start)));
+    if (v.style === "pages") {
+      const { label, children } = v.tabs[now];
+      return note(h("div", { class: "ui-tabs" }, turner(key, label, now, v.tabs.length, (i) => { tabs.set(key, v.tabs[i].label); again(); }),
+        note(h("div", { class: "ui-column", role: "group", "aria-label": label }, each(children, `${at}/${now}`)), { key: label })), { key });
+    }
     const go = (i, focus) => {
       tabs.set(key, v.tabs[i].label);
       again();
@@ -565,6 +660,20 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     return !all || i.action || i.detail?.length > 0 ? h("span", { class: "ui-look small" }, small) : view(v, all, local("image"), small, "small");
   }
 
+  /** 对一条常做的操作：弹出的内容里和滑开后各有一个。做了就收起来。 */
+  function handy(q, at, slides) {
+    const key = `b${keyOf(q.action)}`;
+    return note(place(el("button", {
+      type: "button", class: slides ? q.style ?? "" : `ui-press ${q.style ?? ""}`, tabindex: slides ? "-1" : undefined, disabled: off(key),
+      onclick: () => {
+        act(q.action, {}, q.label, key);
+        slid = null;
+        if (!slides) close();
+        else again();
+      },
+    }, q.icon && appIcon(q.icon), h("span", {}, q.label)), at, q.action, q.label, q.style === "danger"), { spot: slides ? `s${key}` : key, key });
+  }
+
   function row(i, at, all) {
     const says = [i.title && h("span", { class: "t" }, i.title), i.subtitle && h("span", { class: "s" }, i.subtitle),
       i.tags?.length > 0 && h("span", { class: "tags" }, i.tags.map(pill))];
@@ -574,15 +683,30 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       i.mini?.kind === "trend" && i.mini.values.length > 1 && mini(i.mini),
       (i.value || i.value_note) && aside(i, true)];
     const detail = i.detail?.length > 0;
+    const quick = i.quick?.length > 0;
+    const kids = i.children ?? [];
+    // 要做的事：勾选框在最前面，勾了划掉标题
+    const task = main && kids[0]?.type === "checkbox" && kids[0].style === "task";
     const key = local("item");
-    if (detail) lift(key, i.title ?? "更多", () => [i.title !== undefined && h("div", { class: "ui-row head" }, mark(i), h("span", { class: "names" }, i.subtitle && h("span", { class: "s" }, i.subtitle)), i.value && aside({ value: i.value })), each(i.detail, `${at}/detail`)]);
+    if (detail || quick) {
+      lift(key, i.title ?? kids.find((c) => c.type === "checkbox")?.label ?? "更多", () => [
+        i.title !== undefined && h("div", { class: "ui-row head" }, mark(i), h("span", { class: "names" }, i.subtitle && h("span", { class: "s" }, i.subtitle)), i.value && aside({ value: i.value })),
+        each(i.detail ?? [], `${at}/detail`),
+        quick && h("div", { class: "ui-row" }, i.quick.map((q) => handy(q, at)))]);
+    }
     const act_ = i.action && `b${keyOf(i.action)}`;
     let hit = main && h("div", { class: "ui-hit" }, main);
     if (main && detail) hit = note(el("button", { type: "button", class: "ui-hit", "aria-haspopup": "dialog", onclick: () => open(key) }, main), { spot: key });
     if (main && act_) hit = note(place(el("button", { type: "button", class: "ui-hit", disabled: off(act_), onclick: () => act(i.action, {}, i.title, act_) }, main), at, i.action, i.title), { spot: act_ });
-    return h("li", { class: "ui-item" }, h("div", { class: main ? "ui-line titled" : "ui-line" }, hit, each(i.children ?? [], at),
-      !main && detail && note(el("button", { type: "button", class: "ui-more", "aria-label": "更多", "aria-haspopup": "dialog", onclick: () => open(key) }, icon("more")), { spot: key })),
-    progress(i.progress, i.title ?? ""), i.mini?.kind === "days" && mini(i.mini));
+    const more = (quick || !main) && !(main && detail) && (quick || detail)
+      && note(el("button", { type: "button", class: "ui-more", "aria-label": "更多", "aria-haspopup": "dialog", onclick: () => open(key) }, icon("more")), { spot: key });
+    const drawn = each(kids, at);
+    const line = h("div", { class: ["ui-line", main && "titled", task && "task"].filter(Boolean).join(" ") }, task && drawn.shift(), hit, drawn, more,
+      // 同样的操作在“更多”或点开后也有，读屏和键盘用那里的
+      quick && h("div", { class: "ui-swipe", "aria-hidden": "true" }, i.quick.map((q) => handy(q, at, true))));
+    if (slid?.key === key) styled(line, { transform: `translateX(${-slid.width}px)` });
+    return note(h("li", { class: ["ui-item", quick && "slides", task && !i.icon && i.color && hue(i.color)].filter(Boolean).join(" ") }, line,
+      progress(i.progress, i.title ?? ""), i.mini?.kind === "days" && mini(i.mini)), { slide: key });
   }
 
   function items(v, at) {
@@ -619,6 +743,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   function form(v, at) {
     const key = `f${keyOf(v.action)}`;
     if (inSheet) sheetForms.add(key);
+    const fields = v.fields.map((f) => (f.options ? { ...f, looks: f.options.map(choice), options: f.options.map((o) => choice(o).label) } : f));
     const typed = drafts.get(key) ?? drafts.set(key, new Map()).get(key);
     const valueOf = (f) => {
       const kept = typed.get(f.name);
@@ -629,15 +754,32 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     const submit = (event) => {
       event.preventDefault();
       if (off(key)) return;
-      act(v.action, Object.fromEntries(v.fields.map((f) => [f.name, valueOf(f)])), v.submit, key);
+      act(v.action, Object.fromEntries(fields.map((f) => [f.name, valueOf(f)])), v.submit, key);
     };
-    const quick = v.fields.length === 1 && v.fields[0].kind === "text" && !v.fields[0].hint && !inSheet;
-    return note(el("form", { class: quick ? "ui-form quick" : "ui-form", onsubmit: submit },
-      v.fields.map((f) => field(f, `${key}/${f.name}`, valueOf(f), (x, draw) => {
+    const [lead, ...rest] = fields;
+    // 填一两样就能交的画成一行；日期、类别这些附在下面，不改也行
+    const quick = !inSheet && !lead.hint && (lead.kind === "text" || (lead.kind === "number" && rest.length > 0 && lead.max === undefined))
+      && rest.length <= EXTRAS && rest.every(brisk);
+    return note(el("form", { class: `ui-form ${quick ? "quick" : ""} ${quick && rest.length > 0 ? "with" : ""}`, onsubmit: submit },
+      fields.map((f) => (quick && f !== lead ? extra : field)(f, `${key}/${f.name}`, valueOf(f), (x, draw) => {
         typed.set(f.name, x);
         if (draw) again();
       }, quick)),
       note(place(h("button", { type: "submit", class: "ui-press primary", disabled: off(key) }, h("span", {}, v.submit)), at, v.action, v.submit), { spot: key })), { key });
+  }
+
+  /** 快速输入里附带的一样。日期、时间是一个小按钮，点了用系统的选择器。 */
+  function extra(f, spot, value, set) {
+    if (f.kind !== "date" && f.kind !== "time") return field(f, spot, value, set, true);
+    const off_ = !act || !enabled();
+    return note(h("div", { class: `ui-pick ${value ? "on" : ""}` },
+      h("label", {}, appIcon(f.kind === "date" ? "calendar" : "clock"), h("span", { class: "label" }, f.label),
+        note(el("input", {
+          type: f.kind, name: `field-${f.name}`, required: f.required, disabled: off_, value,
+          oninput: (e) => set(e.currentTarget.value, true),
+          onclick: (e) => { try { e.currentTarget.showPicker(); } catch { /* 有的浏览器自己会弹 */ } },
+        }), { spot }), h("b", { "aria-hidden": "true" }, value ? (f.kind === "date" ? near(value) : value) : f.label)),
+      value && !f.required && el("button", { type: "button", class: "ui-more", disabled: off_, "aria-label": `不填${f.label}`, onclick: () => { set("", true); find(root, spot)?.focus(); } }, icon("close"))), { key: f.name });
   }
 
   function field(f, spot, value, set, quick) {
@@ -647,16 +789,18 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     const props = { name: `field-${f.name}`, required: f.required, autocomplete: "off", disabled: !act || !enabled() };
     const keep = (e) => set(e.currentTarget.value);
     const wrap = (control, cls = "") => note(h("label", { class: `ui-field ${cls}` }, label, control, hint), { key: f.name });
+    const pictured = f.looks?.some((o) => o.icon) && f.options.length <= PICTURED;
     const flat = f.options && f.options.length <= CHIPS && f.options.join("").length <= CHIP_TEXT;
     if (f.kind === "toggle") {
       return wrap(note(el("input", { ...props, required: false, type: "checkbox", role: "switch", checked: value === "true", onchange: (e) => set(String(e.currentTarget.checked)) }), { spot }), "toggle");
     }
-    if (f.kind === "multi" || (f.kind === "select" && flat && f.required)) {
+    if (f.kind === "multi" || (f.kind === "select" && (pictured || (flat && f.required)))) {
       const multi = f.kind === "multi";
       const chosen = value.split("\n");
+      const looks = new Map(pictured ? f.looks.map((o) => [o.label, glyph(o.icon, o.color)]) : []);
       const pick = (o) => (e) => set(multi ? f.options.filter((x) => (x === o ? e.currentTarget.checked : chosen.includes(x))).join("\n") : o, true);
-      return note(h("fieldset", { class: "ui-field" }, h("legend", {}, label), h("div", { class: "ui-chips" }, f.options.map((o) =>
-        note(h("label", {}, note(el("input", { ...props, type: multi ? "checkbox" : "radio", required: multi ? false : f.required, value: o, checked: chosen.includes(o), onchange: pick(o) }), { spot: `${spot}/${o}` }), h("span", {}, o)), { key: o }))), hint), { key: f.name });
+      return note(h("fieldset", { class: "ui-field" }, h("legend", {}, label), h("div", { class: "ui-chips" }, [...(multi || f.required ? [] : [""]), ...f.options].map((o) =>
+        note(h("label", {}, note(el("input", { ...props, type: multi ? "checkbox" : "radio", required: multi ? false : f.required, value: o, checked: chosen.includes(o), onchange: pick(o) }), { spot: `${spot}/${o}` }), h("span", {}, looks.get(o), o || "不选")), { key: o }))), hint), { key: f.name });
     }
     if (f.kind === "select") {
       const input = el("select", { ...props, onchange: keep },
@@ -678,7 +822,14 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
 
   // ---------- 日历 ----------
 
-  function calendar(v, at) {
+  /** 能翻的月都在一次给的内容里，翻的时候不运行应用。 */
+  function calendar(all, at) {
+    const monthAt = (n) => `${Math.floor(n / 12)}-${pad((n % 12) + 1)}`;
+    const no = (m) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5)) - 1;
+    const turn = local("calendar", all.month);
+    const [from, to] = all.month ? [no(all.from ?? all.month), no(all.to ?? all.month)] : [];
+    const at_ = all.month && Math.min(to, Math.max(from, no(tabs.get(turn) ?? all.month)));
+    const v = all.month ? { ...all, month: monthAt(at_) } : all;
     const known = new Map(v.days.map((d) => [d.date, d]));
     const today = nameOf(new Date());
     const start = monday(dateOf(v.week ?? `${v.month}-01`));
@@ -705,7 +856,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       });
     });
     const [year, month] = (v.month ?? "").split("-").map(Number);
-    return h("div", { class: v.week ? "ui-calendar week" : "ui-calendar" }, v.month && h("span", { class: "ui-title" }, `${year} 年 ${month} 月`),
+    return h("div", { class: v.week ? "ui-calendar week" : "ui-calendar" }, v.month && turner(turn, `${year} 年 ${month} 月`, at_ - from, to - from + 1, (i) => { tabs.set(turn, monthAt(from + i)); again(); }),
       h("div", { class: "days" }, WEEK.map((w) => h("span", { class: "w", "aria-hidden": "true" }, w)), cells));
   }
 

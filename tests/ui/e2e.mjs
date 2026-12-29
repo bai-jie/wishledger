@@ -121,7 +121,8 @@ async function shot(name, { only } = {}) {
     await sleep(200);
     const wide = await page.evaluate(() => {
       const w = document.documentElement.clientWidth;
-      return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *, .look-choice .look-presets *") && e.getBoundingClientRect().right > w + 1)
+      // 自己能左右滚的一排，和收在行外面、往左滑才出来的操作，不算
+      return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *, .look-choice .look-presets *, .ui-pills *, .ui-form.with .ui-chips *, .ui-swipe, .ui-swipe *") && e.getBoundingClientRect().right > w + 1)
         .slice(0, 5).map((e) => `${e.tagName}.${e.className} ${e.innerText?.slice(0, 40)}`);
     });
     assert.deepEqual(wide, [], `${name}${suffix} 横向溢出`);
@@ -1413,10 +1414,10 @@ async function appUi() {
   await shot("界面-待办");
 
   // 删错了，马上撤销
-  await page.click(".app-ui .ui-list li button[aria-label=更多]");
+  await page.click(".app-ui .ui-list li button.ui-hit");
   assert.ok((await page.$eval(".ui-sheet", (e) => e.innerText)).startsWith("应用“待办”"), "弹出的写明是哪个应用的");
   await page.keyboard.press("Escape");
-  await until("关上了，焦点回到原处", () => page.evaluate(() => !document.querySelector(".ui-sheet") && document.activeElement.getAttribute("aria-label") === "更多"));
+  await until("关上了，焦点回到原处", () => page.evaluate(() => !document.querySelector(".ui-sheet") && document.activeElement.matches(".ui-hit")));
   await page.keyboard.press("Enter");
   await click("删除", ".ui-sheet");
   await see("还有 1 件");
@@ -1452,24 +1453,23 @@ async function appUi() {
   await sample("expense", "记账");
   await see("这个月还没有记账");
   // 填错了：说明原因，填的都还在
-  await click("记一笔", ".app-ui");
   await type(".app-ui input[name=field-amount]", "0");
   await type(".app-ui input[name=field-note]", "午饭");
-  await click("记下", ".ui-sheet");
+  await click("记下", ".app-ui");
   await see("金额要大于 0");
   assert.equal(await page.$eval(".app-ui input[name=field-note]", (e) => e.value), "午饭");
   await shot("界面-填错", { only: ["", "-手机"] });
   for (const [amount, kind, note] of [["23.5", "吃饭", "午饭"], ["4", "交通", ""], ["129", "购物", "台灯"], ["3200", "住房", "房租"], ["48", "吃饭", "和朋友吃面"]]) {
-    if (!(await page.$(".ui-sheet"))) await click("记一笔", ".app-ui");
     await type(".app-ui input[name=field-amount]", amount);
     await page.click(`.app-ui input[name=field-kind][value=${kind}]`);
     await type(".app-ui input[name=field-note]", note);
-    await click("记下", ".ui-sheet");
+    await click("记下", ".app-ui");
     await until(`记下 ${amount}`, async () => (await lines()).some((l) => l.includes(`¥${yuan(amount)}`)));
-    await until("做成了，弹出的关上", async () => !(await page.$(".ui-sheet")));
+    await until("做成了，填的清空", () => page.$eval(".app-ui input[name=field-amount]", (e) => e.value === ""));
   }
   assert.equal(await page.$eval(".ui-stat.main strong", (e) => e.innerText), "¥3,404.50");
   assert.ok((await lines())[0].includes("和朋友吃面"), "刚记的在最前面");
+  await click("走势", ".app-ui");
   await until("画出图", () => page.$(".ui-chart svg .mark"));
   await page.hover(".ui-chart svg .area");
   await until("指着看数字", async () => (await page.$eval(".ui-readout", (e) => e.innerText)).startsWith("1 日："));
@@ -1530,7 +1530,7 @@ async function appUi() {
   for (const [i, left] of [2, 1, 0].entries()) {
     await page.mouse.down({ clickCount: i + 1 });
     await page.mouse.up({ clickCount: i + 1 });
-    await Promise.all([see(`还有 ${left} 件`), sleep(400)]);
+    await Promise.all([see(left > 0 ? `还有 ${left} 件` : "没有要做的事，都做完了"), sleep(400)]);
   }
   assert.equal(await page.$("#too-fast"), null);
 }
@@ -1717,8 +1717,15 @@ async function trickyUi() {
   await click("知道了", "#late");
   assert.equal(await page.$("#late"), null);
   // 悬浮的按钮：往下看只留图标，往回一点就带字，不必回到顶上
+  await page.setViewport({ width: 1200, height: 860 });
+  await sample("habits", "习惯");
+  await page.evaluate(async () => {
+    const { run } = await import("/api.js");
+    const { version } = await run("app_view", { app: "habits" });
+    for (const data of [0, 1, 2, 3]) await run("app_act", { app: "habits", version, action: "idea", data, values: {}, label: "加上" });
+  });
+  await see("做到了 0/4");
   await page.setViewport({ width: 375, height: 420 });
-  await go("#/open/expense");
   await page.waitForSelector(".ui-float");
   await sleep(300);
   const scroll = async (d) => { await page.evaluate((d) => scrollBy(0, d), d); await sleep(60); };
