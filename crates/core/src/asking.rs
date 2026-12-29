@@ -72,8 +72,8 @@ pub struct PendingApproval {
     pub expires: i64,
     /// 标识看到的这份内容，答复时要带上
     pub digest: String,
-    /// 由哪些应用一层层请求出来的
-    #[serde(skip)]
+    /// 由哪些应用一层层请求出来的：第一个是引起它的，后面是经过的。没有就是 `app` 自己要做的
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub askers: Vec<String>,
 }
 
@@ -93,7 +93,7 @@ pub struct CommandView {
     pub timeout_seconds: u32,
 }
 
-/// 请求的参数写成 JSON 超过它就不能批准：太长，用户核对不了。
+/// 请求的参数写成 JSON，连同要做什么的说明，超过它就不能批准：太长，用户核对不了。
 const MAX_SHOWN: usize = 100_000;
 
 fn command_view(q: &DecideRequest) -> Option<CommandView> {
@@ -180,7 +180,7 @@ fn about(q: &DecideRequest, touched: &[&ItemNow]) -> String {
     }
 }
 
-fn digest(p: &PendingApproval) -> String {
+pub(crate) fn digest(p: &PendingApproval) -> String {
     let v = json!([
         p.id,
         p.app,
@@ -192,7 +192,8 @@ fn digest(p: &PendingApproval) -> String {
         p.resources,
         p.command,
         p.truncated,
-        p.whole_run
+        p.whole_run,
+        p.askers
     ]);
     Sha256::digest(v.to_string().as_bytes())
         .iter()
@@ -344,9 +345,12 @@ impl Core {
         if !self.can_answer() {
             return Ok(no_answer(NOBODY.into()));
         }
-        // 写文件看的是完整的 diff，其他的看参数
-        let truncated = q.preview.truncated
-            || q.preview.detail.is_empty() && q.args.to_string().len() > MAX_SHOWN;
+        // 写文件看的是完整的 diff，其他的看参数；重定向到哪里只在 summary 里
+        let args = match q.preview.detail.is_empty() {
+            true => q.args.to_string().len(),
+            false => 0,
+        };
+        let truncated = q.preview.truncated || q.preview.summary.len() + args > MAX_SHOWN;
         let approver = self.approver();
         let touched = approver.touched(q);
         if let Some(r) = a.in_run {
@@ -390,8 +394,12 @@ impl Core {
         };
         p.digest = digest(&p);
         let title = format!("等你批准（{} 秒内）", limit.as_secs());
+        let by = match p.askers.first() {
+            Some(a) => format!("（由应用 {a} 引起）"),
+            None => String::new(),
+        };
         let body = format!(
-            "{}；查看和答复：wishledger ui 或 wishledger approvals",
+            "{}{by}；查看和答复：wishledger ui 或 wishledger approvals",
             clip(&p.summary, 200)
         );
         let mut s = self.approvals.state.lock().unwrap();

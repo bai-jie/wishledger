@@ -5,7 +5,7 @@ import { appBar } from "/appbar.js";
 import { colored } from "/effects.js";
 import { opened } from "/look.js";
 import { run } from "/api.js";
-import { action, button, empty, escape, fill, h, message, u } from "/dom.js";
+import { action, button, empty, escape, fill, h, message, turns, u } from "/dom.js";
 import { board } from "/widgets.js";
 import { skipped } from "/apps.js";
 import { cannotDraw, failedRun } from "/fix.js";
@@ -128,6 +128,7 @@ export async function show(root, { id, reload }) {
   const body = h("div", {});
   const foot = h("div", {});
   const queue = queueOf(id);
+  const begin = turns();
   const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing });
   // 说结果时，弹出的和悬浮的往上让，不被它盖住
   const lifting = new ResizeObserver(() => paint.root.style.setProperty("--told", `${result.offsetHeight}px`));
@@ -170,16 +171,18 @@ export async function show(root, { id, reload }) {
   async function refresh(own) {
     clearTimeout(timer);
     last = Date.now();
+    const turn = begin(own);
     try {
       const next = await run("app_view", { app: id });
-      if (stopped) return;
+      if (stopped || turn.late()) return;
       info = next;
       const was = broken;
       broken = false;
-      if (!own && picking()) return later();
-      draw(own || was);
+      if (!turn.must() && picking()) return later();
+      draw(turn.must() || was);
+      turn.drawn();
     } catch (e) {
-      if (stopped || e.code === "offline" || e.code === "logged-out") return;
+      if (stopped || turn.late() || e.code === "offline" || e.code === "logged-out") return;
       cannot(message(e), e.code === "cannot_draw");
     }
   }

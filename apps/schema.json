@@ -11375,6 +11375,13 @@
                 "digest": {
                   "description": "标识看到的这份内容，答复时要带上",
                   "type": "string"
+                },
+                "askers": {
+                  "description": "由哪些应用一层层请求出来的：第一个是引起它的，后面是经过的。没有就是 `app` 自己要做的",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
@@ -14232,6 +14239,13 @@
               "uninstalled": {
                 "description": "它修改或做出来的应用后来卸载了；现在就算有同名的，也不是那一个",
                 "type": "boolean"
+              },
+              "stuck": {
+                "description": "不能再回答、不能接着做的原因，如应用换了版本。读的时候算出来，不存",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -15341,6 +15355,13 @@
                 "uninstalled": {
                   "description": "它修改或做出来的应用后来卸载了；现在就算有同名的，也不是那一个",
                   "type": "boolean"
+                },
+                "stuck": {
+                  "description": "不能再回答、不能接着做的原因，如应用换了版本。读的时候算出来，不存",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [

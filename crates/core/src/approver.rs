@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    builtin::fs::{chosen_place, moved_to, resolve_scope},
+    builtin::fs::{chosen_place, moved_to, readable, resolve_scope},
     capability::{self, ScopeKind},
     failure::ASKER,
     ledger::{DbResult, Store},
@@ -464,10 +464,7 @@ impl Approver<'_> {
 
     /// 选定的文件夹：只认选的时候的实际位置。
     fn chosen<'q>(&self, q: &'q DecideRequest) -> &'q [String] {
-        match q.permissions.get(capability::FILE_CONTENT) {
-            Some(Scope::Folders(f)) => f,
-            _ => &[],
-        }
+        readable(&q.permissions)
     }
 
     /// 请求碰到了清单里的这一条权限。有一处碰到就算，如移动的一头。

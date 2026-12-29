@@ -2,7 +2,7 @@
 
 import { run } from "/api.js";
 import {
-  action, block, button, confirm, empty, exact, failure, field, fill, h, inlineOrBlock, list as ul, message, named, u,
+  action, block, button, confirm, empty, exact, failure, field, fill, h, inlineOrBlock, list as ul, message, named, turns, u,
 } from "/dom.js";
 import { skipped } from "/apps.js";
 import { deleteContents, ERASED } from "/contents.js";
@@ -24,6 +24,7 @@ export async function show(root, { query }) {
   let sort = false;
   let limit = 30;
   let seen;
+  const begin = turns();
   const rows = h("div", {});
   const news = h("div", { role: "status" });
 
@@ -40,18 +41,39 @@ export async function show(root, { query }) {
   const order = h("select", { name: "order", onchange: () => { sort = order.value === "attention"; refresh(); } },
     h("option", { value: "time" }, "新的在前"), h("option", { value: "attention" }, "要留意的在前"));
 
-  async function refresh() {
-    fill(news);
+  /** 正在看一行的明细，或撤销的结果。 */
+  const reading = () => rows.querySelector("[aria-expanded=true]");
+  const hint = () => news.hasChildNodes() || fill(news, button("有新的记录，点这里刷新", () => refresh()));
+
+  /** `auto`：不是用户要的，只是有了新的记录。 */
+  async function refresh(auto = false) {
+    const turn = begin(!auto);
     let entries;
+    let problem;
     try {
       entries = await run("timeline", { app, limit, attention_first: sort });
     } catch (e) {
-      fill(rows, h("p", { class: "error-text" }, message(e)));
+      problem = e;
+    }
+    if (turn.late()) return;
+    const now = problem ? undefined : JSON.stringify([entries, limit]);
+    if (now && now === seen) {
+      turn.drawn();
+      fill(news);
       return;
     }
-    const now = JSON.stringify([entries, limit]);
-    if (now === seen) return;
+    // 等的时候可能展开了一行
+    if (!turn.must() && reading()) {
+      hint();
+      return;
+    }
+    turn.drawn();
+    fill(news);
     seen = now;
+    if (problem) {
+      fill(rows, h("p", { class: "error-text" }, message(problem)));
+      return;
+    }
     const important = sort ? entries.filter((e) => e.flags.length > 0) : [];
     const rest = entries.slice(important.length);
     /** 按哪一天分开。 */
@@ -95,10 +117,7 @@ export async function show(root, { query }) {
   return {
     title: "动态",
     // 正在看明细时不挪动页面，只提示有新的
-    changed: () => {
-      if (!rows.querySelector("[aria-expanded=true]")) return refresh();
-      if (!news.hasChildNodes()) fill(news, button("有新的记录，点这里刷新", refresh));
-    },
+    changed: () => (reading() ? hint() : refresh(true)),
   };
 }
 
@@ -211,12 +230,16 @@ function runDetail(d, renew, body, merged = 1) {
 const fact = (name, value) => [h("dt", {}, name), h("dd", {}, value)];
 
 function undone(r, e) {
+  const still = h("p", {}, "应用还在启用中，下次运行可能又会这样做。",
+    action("停用它", async () => {
+      await run("disable", { app: e.app_id });
+      fill(still, "应用停用了，不会再自己运行。");
+    }, {}, "正在停用…"));
   return h("div", { class: "result", role: "status" },
     h("strong", {}, r.done.length > 0 ? `撤销了 ${r.done.length} 项` : "没有撤销成"),
     ul(r.done.map((x) => exact(x)), "plain"), skipped(r),
     r.removed_dirs.length > 0 && [h("p", {}, "顺便删掉了已经空了的文件夹："), ul(r.removed_dirs.map((x) => exact(x)), "plain")],
-    r.enabled && h("p", {}, "应用还在启用中，下次运行可能又会这样做。",
-      action("停用它", async () => { await run("disable", { app: e.app_id }); }, {}, "正在停用…")));
+    r.enabled && still);
 }
 
 function operation(o, e, undo, erase) {

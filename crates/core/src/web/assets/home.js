@@ -2,7 +2,7 @@
 // 每个区块是一个函数，返回一个元素，顺序由 `order` 决定。要你处理的不在里面：它总在最上面。
 
 import { run } from "/api.js";
-import { button, h, fill, toast, u } from "/dom.js";
+import { button, h, fill, toast, turns, u } from "/dom.js";
 import { icon, tile, hue } from "/icons.js";
 import { isPinned, look, pin, save, sorted } from "/look.js";
 import { placeOf } from "/nav.js";
@@ -23,6 +23,7 @@ const short = (text, max = 160) => text.split("\n")[0].slice(0, max);
 export async function show(root, { shared }) {
   let data;
   let seen;
+  const begin = turns();
   let arranging = false;
   /** 正在输入的，重画时不能丢 */
   const text = h("input", {
@@ -239,6 +240,7 @@ export async function show(root, { shared }) {
   }
 
   async function draw(force) {
+    const turn = begin(force === true);
     const [apps, problems, entries, wishes] = await Promise.all([
       run("apps"), run("problems"), run("timeline", { app: null, limit: 40, attention_first: false }), run("wishes", { limit: 10 })]);
     const last = new Map();
@@ -246,9 +248,10 @@ export async function show(root, { shared }) {
     const next = { apps, problems, recent: entries, last, wishes: wishes.filter((w) => w.status === "question" && !w.uninstalled),
       notice: apps.length === 0 ? await run("wish_notice") : null };
     // 正在整理时不挪动
-    if (force !== true && arranging) return;
+    if (turn.late() || !turn.must() && arranging) return;
     const now = JSON.stringify([next, [...last], shared.approvals.map((p) => p.digest)]);
-    if (force !== true && now === seen) return;
+    if (!turn.must() && now === seen) return;
+    turn.drawn();
     seen = now;
     data = next;
     shared.apps = apps;

@@ -48,7 +48,7 @@ export async function show(root, { id, shared }) {
     }
     for (const p of shared.approvals) {
       if (cards.has(key(p))) continue;
-      const c = card(p, apps.get(p.app) ?? { name: p.app }, rearm);
+      const c = card(p, apps, rearm);
       cards.set(key(p), c);
       box.append(c.element);
       moved = true;
@@ -101,8 +101,13 @@ const shown = ({ lines, special }) => [
   verbatim(lines),
 ];
 
-/** 先一句话说清要做什么，再列细节，最后是按钮。`app`：名称、图标和颜色。 */
-function card(p, app, rearm) {
+/** 先一句话说清要做什么，再列细节，最后是按钮。`apps`：各应用的名称、图标和颜色。 */
+function card(p, apps, rearm) {
+  const app = apps.get(p.app) ?? { name: p.app };
+  const called = (id) => named(apps.get(id)?.name ?? id, id);
+  // 别的应用请求它做的：第一个是引起的，后面是经过的
+  const [by, ...through] = p.askers ?? [];
+  const from = by && (() => [called(by), through.length > 0 && ["（经过 ", through.map((a, i) => [i > 0 && "、", called(a)]), "）"]]);
   let over = false;
   let locked = true;
   let sending = false;
@@ -121,13 +126,13 @@ function card(p, app, rearm) {
       await run("answer", { id: p.id, digest: p.digest, allow, note: allow ? "" : note.value, whole_run });
       let more = "";
       if (always) {
-        await run("add_rule", { rule: {
+        // 已经批准了：规则加不上也不能说成没有答复
+        more = await run("add_rule", { rule: {
           outcome: "allow", app: p.app, capability: "cmd.run",
           folders: [p.command.dir], commands: [p.command.text], note: "批准时选了以后都允许",
-        } });
-        more = "，并加了一条规则";
+        } }).then(() => "，并加了一条规则", (e) => `，但规则没有加上，下次还会问你：${message(e)}`);
       }
-      if (whole_run) more = "，这次运行里这一条都允许";
+      if (whole_run) more = from ? "，这次运行引起的这一条都允许" : "，这次运行里这一条都允许";
       finish(allow ? `你批准了${more}` : "你拒绝了");
     } catch (e) {
       sending = false;
@@ -140,7 +145,9 @@ function card(p, app, rearm) {
   const approve = button("批准", answer(true), { class: "approve" });
   const reject = button("拒绝", answer(false), { class: "reject" });
   const always = button("批准，以后在这个目录都允许完全相同的命令", answer(true, { always: true }), { class: "link" });
-  const whole = button(["批准，这次运行里都允许：", u(p.whole_run)], answer(true, { whole_run: true }), { class: "link" });
+  const whole = button(from
+    ? ["批准，", from(), " 这次运行引起的，", called(p.app), " 的这一条都允许：", u(p.whole_run)]
+    : ["批准，这次运行里都允许：", u(p.whole_run)], answer(true, { whole_run: true }), { class: "link" });
   const buttons = [reject, ...(p.truncated ? [] : [approve]), ...(p.command && !p.truncated ? [always] : []),
     ...(p.whole_run && !p.truncated ? [whole] : [])];
   const update = () => buttons.forEach((b) => { b.disabled = locked || over || sending; });
@@ -148,6 +155,7 @@ function card(p, app, rearm) {
   const c = p.command;
   const body = h("div", { class: "card-body" },
     h("p", { class: "ask-summary" }, c ? c.lines.length === 1 ? "在你的电脑上执行这条命令" : `在你的电脑上执行这 ${c.lines.length} 行命令` : exact(p.summary)),
+    from && h("p", {}, "由应用 ", from(), " 引起，不是它自己要做的。"),
     c ? [
       shown(c),
       facts([["执行目录", exact(c.dir)], c.dir !== c.workdir && ["能改的范围", exact(c.workdir)],
@@ -171,7 +179,7 @@ function card(p, app, rearm) {
     h("div", { class: "buttons decide" }, buttons));
   const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": title },
     h("header", {}, tile(p.app === "agent" ? { icon: "terminal" } : app),
-      h("div", {}, h("h2", { id: title }, p.app === "agent" ? named(app.name, p.app) : appTitle(app.name, p.app), " 想要", u(capability(p.capability))),
+      h("div", {}, h("h2", { id: title }, p.app === "agent" ? called(p.app) : appTitle(app.name, p.app), " 想要", u(capability(p.capability))),
         h("span", { class: "meta" }, time(p.since), left))),
     body, foot, outcome);
 
