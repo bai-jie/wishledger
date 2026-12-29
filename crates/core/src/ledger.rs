@@ -714,7 +714,8 @@ impl Store {
         })
     }
 
-    /// 在一个事务里执行。不要在里面等待任何东西。
+    /// 在一个事务里执行。不要在里面等待任何东西。前面可能要排队：判断有没有到期用的时间在 `f` 里取，
+    /// 不然会比先做完的那个存下的还早。
     pub fn tx<T>(&self, f: impl FnOnce(&Transaction) -> DbResult<T>) -> DbResult<T> {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction()?;

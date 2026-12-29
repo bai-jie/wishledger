@@ -20,7 +20,7 @@ use crate::{
     approver::{Outcome, RuleSpec},
     command::*,
     contract_file::ContractFile,
-    core::{Limits, Notification, SystemOptions},
+    core::{Core, Limits, Notification, SystemOptions},
     ledger::{Record, RecordType},
     manifest::{Example, Package},
     review::PermissionReview,
@@ -172,6 +172,31 @@ impl Env {
             self.clock.fetch_add(86_400_000, Ordering::SeqCst);
             self.sys().core().check_clock().unwrap();
         }
+    }
+    /// `f` 排队等数据库的时候，先拿到的那个做完了 `first`，时间也走了 `ms`。
+    fn queued<T: Send>(
+        &self,
+        ms: i64,
+        first: impl FnOnce(&rusqlite::Transaction, i64),
+        f: impl FnOnce(&Core) -> T + Send,
+    ) -> T {
+        let core = self.sys().core();
+        std::thread::scope(|s| {
+            let waiting = core.store.tx(|tx| {
+                let (started, start) = mpsc::channel();
+                let waiting = s.spawn(move || {
+                    started.send(()).unwrap();
+                    f(core)
+                });
+                start.recv().unwrap();
+                // 让它走到排队的地方；还没走到的话，这次只是测不出来，不会误报
+                std::thread::sleep(Duration::from_millis(200));
+                let now = self.clock.fetch_add(ms, Ordering::SeqCst) + ms;
+                first(tx, now);
+                Ok(waiting)
+            });
+            waiting.unwrap().join().unwrap()
+        })
     }
     fn dl(&self, name: &str) -> PathBuf {
         self.root.path().join("home/Downloads").join(name)
