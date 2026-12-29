@@ -1,4 +1,4 @@
-// 来回换页：走到了第几页、往哪边走、每一页离开时的样子和滚到哪里；安卓的返回手势也在这里。
+// 来回换页：手机上返回去哪里（规则见 docs/android.md），走到了第几页、往哪边走、每一页离开时的样子和滚到哪里；安卓的返回手势也在这里。
 // 只决定往哪边，怎么动在 effects.js。
 
 import { hears, onPhone, shell } from "/api.js";
@@ -14,13 +14,21 @@ export const STILL = ["approvals"];
 /** 最多留几页的样子。 */
 const MOST = 6;
 
+/** 现在是第几页，从 0 数。 */
 let at = 0;
 let page;
 /** 上一下点的是哪种链接：导航（side）、返回（back）。 */
 let via;
 let replacing = false;
+/** 外壳直接叫来的，不是从现在这页走过去的。 */
+let direct = false;
 /** 第几页 → { y 滚到哪里, nodes 离开时的样子 } */
 const left = new Map();
+/**
+ * 手机上走过的路，从“应用”到现在这页，返回只看它，不看浏览器的历史：底栏四页是平级的，
+ * 除了“应用”都只在它上面一层；一页不会出现两次。别处是 undefined，照浏览器的习惯。
+ */
+let trail;
 
 history.scrollRestoration = "manual";
 const hash = () => (location.hash.length > 2 ? location.hash : "#/apps");
@@ -30,18 +38,68 @@ document.addEventListener("click", (e) => {
   // 在底栏上拖着松手，跟着来的那一下不算
   if (!a && e.target.id === "nav") return;
   via = !a ? undefined : a.closest("#nav") ? "side" : a.matches(".back, .app-bar > a") ? "back" : undefined;
-  if (via !== "back" || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  if (!via || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  if (via === "side" && a.getAttribute("href") === hash()) {
+    // 已经在这一页：滚到顶上，不多记一页
+    e.preventDefault();
+    window.scrollTo({ top: 0, behavior: moving() ? "smooth" : "instant" });
+    return;
+  }
   // 正是从那里来的：真的退回去，不在历史里再加一页
-  if (at === 0 || history.state?.from !== a.getAttribute("href")) return;
+  if (via !== "back" || trail || at === 0 || history.state?.from !== a.getAttribute("href")) return;
   e.preventDefault();
   history.back();
 }, true);
 
-/** 换掉这一页，不能再退回来。多半是刚做成了什么，以前留的样子已经不对了，也不要。 */
+/** 换掉这一页，不能再退回来：这一步做完了，或它已经不在了。以前留的样子多半也不对了，不要。 */
 export function replace(to) {
   for (const x of left.values()) x.nodes = undefined;
+  // 正是从那里来的
+  if (!trail && at > 0 && history.state?.from === to) return history.back();
   replacing = true;
   location.replace(to);
+}
+
+/** 外壳叫来的一页（点了通知）：返回时去它的上一层，不管现在在哪。 */
+function come(to) {
+  if (typeof to !== "string" || !/^[a-z]+([/?][\w.=-]{1,200})?$/.test(to)) return;
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  if (hash() === `#/${to}`) return;
+  direct = true;
+  location.hash = `#/${to}`;
+}
+
+const UNDER_ME = ["approvals", "rules", "resources", "settings", "place", "look", "phone", "help"];
+/** 一页的上一层，直接进到它时用。 */
+function above(to) {
+  const [path, query] = to.slice(2).split("?");
+  const [name, ...rest] = path.split("/");
+  const id = rest.join("/");
+  if (name === "app" || name === "open" || name === "received") return "#/apps";
+  if (["explain", "data", "share"].includes(name)) return `#/app/${id}`;
+  if (name === "fix") return "#/timeline";
+  if (id || query) return `#/${name}`;
+  if (UNDER_ME.includes(name)) return "#/me";
+  return name === "apps" ? undefined : "#/apps";
+}
+function wayTo(to) {
+  const way = [to];
+  for (let up = above(to); up; up = above(up)) way.unshift(up);
+  return way;
+}
+
+/** 手机上：从现在这页到 `to`，新的一条路和往哪边动。 */
+function step(to, tab, link) {
+  const known = trail.lastIndexOf(to);
+  // 收到的文件都是外面交来的
+  if (direct || to === "#/received") return { how: "forward", way: wayTo(to) };
+  if (link === "side") return { how: "side", way: wayTo(to) };
+  if (known >= 0) return { how: "back", way: trail.slice(0, known + 1) };
+  if (replacing) return { how: "forward", way: [...trail.slice(0, -1), to] };
+  if (tab) return { how: link ?? "side", way: wayTo(to) };
+  // 往上走，去的却不是来的那页：现在这页也不要了
+  if (link === "back") return { how: "back", way: [...trail.slice(0, -1), to] };
+  return { how: "forward", way: [...trail, to] };
 }
 
 /**
@@ -54,44 +112,72 @@ export function arrive(now, done) {
   const was = page;
   const state = history.state ?? {};
   page = { ...now, hash: hash(), entered: state.how };
+  if (onPhone()) return walk(was, link, state, done);
   if (!was) {
     at = state.n ?? 0;
     history.replaceState({ ...state, n: at }, "");
-    tell();
     return { how: "none" };
   }
   if (state.n === at) return { how: "none" };
   if (state.n === undefined) {
     const how = replacing ? was.entered : link ?? (was.tab && now.tab ? "side" : "forward");
-    const from = replacing ? undefined : was.hash;
+    const from = replacing ? history.state?.from : was.hash;
     if (!replacing) {
-      keep(done);
+      keep(was, done);
       at += 1;
     }
     replacing = false;
     for (const n of [...left.keys()]) if (n >= at) left.delete(n);
     page.entered = how;
     history.replaceState({ n: at, how, from }, "");
-    tell();
     return { how: how ?? "none" };
   }
-  keep(done);
+  keep(was, done);
   const back = state.n < at;
   const how = (back ? was.entered : page.entered) === "side" ? "side" : back ? "back" : "forward";
   at = state.n;
-  tell();
-  const kept = back ? left.get(at) : undefined;
+  return shown(how, back ? left.get(at) : undefined);
+}
+
+function walk(was, link, state, done) {
+  const to = page.hash;
+  if (!was) {
+    // 系统收回内存以后重新打开的，接着原来的路
+    trail = state.trail?.at(-1) === to ? state.trail : wayTo(to);
+    at = trail.length - 1;
+    return settle({ how: "none" });
+  }
+  const { how, way } = to === trail[at] ? { how: "none", way: trail } : step(to, page.tab, link);
+  const same = (n) => trail[n] === way[n];
+  // 退回来时才放出原来的样子；别的多半是刚做成了什么，那时的已经不对了
+  const kept = how === "back" && (hand || link === "back" || returning) ? left.get(way.length - 1) : undefined;
+  if (how !== "none") keep(was, done);
+  for (const n of [...left.keys()]) if (n >= way.length - 1 || !same(n)) left.delete(n);
+  trail = way;
+  at = way.length - 1;
+  return settle(shown(how, kept));
+
+  function settle(answer) {
+    replacing = direct = returning = false;
+    history.replaceState({ trail }, "");
+    tell();
+    return answer;
+  }
+}
+
+function shown(how, kept) {
   for (const e of kept?.nodes ?? []) e.inert = true;
   return { how: hand?.out ? "none" : how, y: kept?.y, nodes: kept?.nodes, out: hand?.out };
+}
 
-  function keep(done) {
-    const whole = done && small() && KEEP.includes(was.name);
-    if (whole) for (const e of main.querySelectorAll("input[type=password]")) e.value = "";
-    left.delete(at);
-    left.set(at, { y: window.scrollY, nodes: whole ? [...main.children].filter((e) => !e.matches(".held-light")) : undefined });
-    const full = [...left.values()].filter((x) => x.nodes);
-    if (full.length > MOST) full[0].nodes = undefined;
-  }
+/** 记下离开的那一页滚到哪里、什么样子。 */
+function keep(was, done) {
+  const whole = done && small() && KEEP.includes(was.name);
+  if (whole) for (const e of main.querySelectorAll("input[type=password]")) e.value = "";
+  left.delete(at);
+  left.set(at, { y: window.scrollY, nodes: whole ? [...main.children].filter((e) => !e.matches(".held-light")) : undefined });
+  const full = [...left.values()].filter((x) => x.nodes);
+  if (full.length > MOST) full[0].nodes = undefined;
 }
 
 // ---------- 安卓的返回 ----------
@@ -103,7 +189,10 @@ function layer() {
   const sheet = document.querySelector("#main .ui-sheet");
   if (sheet) return { on: sheet, close: () => glide(sheet, "translateY(110%)", 160).then(() => sheet.querySelector(".ui-sheet-head button")?.click()) };
   const menu = document.querySelector("#main .menu[open]");
-  return menu && { close: () => { menu.open = false; } };
+  if (menu) return { close: () => { menu.open = false; } };
+  // 正在整理首页
+  const done = document.querySelector("#main [data-done]");
+  return done && { close: () => done.click() };
 }
 
 let told;
@@ -116,6 +205,8 @@ function tell() {
   shell("back", { on }).catch(() => { told = undefined; });
 }
 
+/** 正在退回上一页。 */
+let returning = false;
 /** 手指正拖着返回。`p`：到哪里了；`out`：松手了，正在移走。 */
 let hand;
 
@@ -183,7 +274,11 @@ const did = {
       hand = undefined;
       return up.close();
     }
-    if (at === 0) return tell();
+    // 刚好没有上一页了，外壳还不知道：请它回到桌面，不能没有反应
+    if (at === 0) {
+      told = false;
+      return void shell("back", { on: false, leave: true }).catch((e) => e.code || console.error(e));
+    }
     const mine = hand;
     if (!mine || mine.p === 0) drop();
     else {
@@ -194,13 +289,17 @@ const did = {
       // 没有换成页就放回来
       setTimeout(() => hand === mine && drop(), 3000);
     }
-    history.back();
+    returning = true;
+    location.replace(trail[at - 1]);
   },
 };
 
 /** 安卓版里才用。 */
 export function listen() {
   if (!onPhone()) return;
-  hears((e) => { if (Object.hasOwn(did, e.back)) did[e.back](e); });
-  new MutationObserver(tell).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
+  hears((e) => {
+    if (e.open) come(e.open);
+    else if (Object.hasOwn(did, e.back)) did[e.back](e);
+  });
+  new MutationObserver(tell).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-done"] });
 }

@@ -852,6 +852,7 @@ async function flow() {
   step("首页：找应用、固定、整理、外观");
   await homePage();
   if (NAME === "chromium") await phoneMoves();
+  if (NAME === "chromium") await phoneBack();
 
   step("断开：暂时没有响应会自己恢复");
   await go("#/approvals/99999");
@@ -1165,6 +1166,160 @@ async function phoneMoves() {
   await p.touchscreen.tap(195, 20);
   await until("点外面也是取消", async () => (await say()) === false);
   await p.close();
+}
+
+/** 像在安卓的外壳里那样打开：同样的地址和消息通道，命令由登录着的那一页转给核心。 */
+async function phoneShell(at = "") {
+  const p = await context.newPage();
+  p.on("pageerror", (e) => errors.push(`页面出错（安卓）：${e.message}\n${e.stack}`));
+  await p.setViewport({ width: 390, height: 600, isMobile: true, hasTouch: true });
+  /** 外壳听到的：返回现在归不归页面，请它回过几次桌面。 */
+  const shell = { on: false, left: 0 };
+  await p.exposeFunction("toShell", async (said) => {
+    const { id, path, body } = JSON.parse(said);
+    if (!path.startsWith("/shell/")) {
+      const r = await page.evaluate(async (path, body) => {
+        const headers = { "Content-Type": "application/json", "X-Wishledger-Token": localStorage.getItem("wishledger-token") };
+        const r = await fetch(path, { method: "POST", headers, body });
+        return { status: r.status, body: await r.text() };
+      }, path, body);
+      return JSON.stringify({ id, ...r });
+    }
+    const args = JSON.parse(body);
+    if (path === "/shell/back") {
+      shell.on = args.on;
+      if (args.leave) shell.left += 1;
+    }
+    const answer = path === "/shell/status" ? { files: true, notifications: true, exact: true, battery: true, keep: false, stopped: false, maker: "Google", failure: null }
+      : path === "/shell/received" ? {} : null;
+    return JSON.stringify({ id, status: 200, body: JSON.stringify(answer) });
+  });
+  await p.setRequestInterception(true);
+  p.on("request", async (r) => {
+    const path = new URL(r.url()).pathname;
+    if (path !== "/channel") {
+      const { headers, body } = await page.evaluate(async (path) => {
+        const r = await fetch(path);
+        return { headers: Object.fromEntries(r.headers), body: await r.text() };
+      }, path);
+      return r.respond({ status: 200, headers, body });
+    }
+    await r.respond({ status: 200, body: "" });
+    await p.evaluate(() => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = async ({ data }) => port1.postMessage(await window.toShell(data));
+      window.shellSays = (x) => port1.postMessage(JSON.stringify(x));
+      window.postMessage("wishledger", "*", [port2]);
+    });
+  });
+  await p.goto(`https://wishledger.invalid/${at}`);
+  await p.waitForSelector("#main > .page:not(.waiting)");
+  return { p, shell };
+}
+
+/** 安卓版的返回：规则见 docs/android.md 的“返回”。 */
+async function phoneBack() {
+  step("安卓版的返回");
+  const { p, shell } = await phoneShell();
+  const says = (x) => p.evaluate((x) => window.shellSays(x), x);
+  const way = () => p.evaluate(() => history.state?.trail);
+  const still = () => until("停下来", () => p.evaluate(() => !document.documentElement.dataset.go && !document.querySelector(".waiting, #behind, #main > [inert]")));
+  /** 到了，路也对：没有重复的，外壳也知道还有没有上一页。 */
+  const on = async (...want) => {
+    await until(`在 ${want.at(-1)}`, () => p.evaluate((h) => history.state?.trail?.at(-1) === h, want.at(-1)));
+    await still();
+    assert.deepEqual(await way(), want);
+    assert.equal(new Set(want).size, want.length);
+    await until("外壳知道", () => shell.on === want.length > 1);
+  };
+  /** 按一次返回。没有上一页时系统自己回到桌面，不经过页面。 */
+  const back = async (...want) => {
+    assert.ok(shell.on, "还有上一页");
+    await says({ back: "go" });
+    await on(...want);
+  };
+  const tap = async (name) => { await p.$eval(`#nav a[href='#/${name}']`, (e) => e.click()); };
+  const to = (hash) => p.evaluate((h) => { location.hash = h; }, hash);
+  const [APPS, ME] = ["#/apps", "#/me"];
+
+  // 刚打开就点三下“应用”：没有多记，再返回就是桌面
+  await on(APPS);
+  const long = await p.evaluate(() => history.length);
+  for (let i = 0; i < 3; i++) await tap("apps");
+  await on(APPS);
+  assert.equal(await p.evaluate(() => history.length), long);
+  // 底栏四页平级
+  await tap("wish");
+  await on(APPS, "#/wish");
+  await tap("timeline");
+  await on(APPS, "#/timeline");
+  await back(APPS);
+  // 下一层回上一层；切走再回来是第一页；在下层点当前这一项回到第一页
+  await tap("me");
+  await on(APPS, ME);
+  await to("#/help");
+  await on(APPS, ME, "#/help");
+  await back(APPS, ME);
+  await to("#/help");
+  await on(APPS, ME, "#/help");
+  await tap("timeline");
+  await on(APPS, "#/timeline");
+  await tap("me");
+  await on(APPS, ME);
+  await to("#/help");
+  await on(APPS, ME, "#/help");
+  await tap("me");
+  await on(APPS, ME);
+  // 已经在第一页：滚到顶上
+  await p.evaluate(() => window.scrollTo(0, 100));
+  await tap("me");
+  await until("滚上去了", () => p.evaluate(() => scrollY === 0));
+  await on(APPS, ME);
+  // 先关弹出的
+  await p.evaluate(async () => { const { confirm } = await import("/dom.js"); confirm({ title: "试一下", body: "看看", ok: "好" }); });
+  await says({ back: "go" });
+  await until("对话框关了", () => p.evaluate(() => !document.querySelector("dialog[open]")));
+  await on(APPS, ME);
+  // 露出来的就是要回到的那一页，没松手不算
+  await to("#/help");
+  await on(APPS, ME, "#/help");
+  await says({ back: "start", left: true });
+  await says({ back: "move", progress: 0.5, left: true });
+  await until("露出“我的”", () => p.evaluate(() => !!document.querySelector("#behind .page-me")));
+  await says({ back: "cancel" });
+  await on(APPS, ME, "#/help");
+  // 应用页左上角的返回、做完一步后换掉的
+  await tap("apps");
+  await to("#/app/expense");
+  await on(APPS, "#/app/expense");
+  await to("#/explain/expense");
+  await on(APPS, "#/app/expense", "#/explain/expense");
+  await p.waitForSelector("#main a.back");
+  await p.$eval("#main a.back", (e) => e.click());
+  await on(APPS, "#/app/expense");
+  await p.evaluate(async () => (await import("/moves.js")).replace("#/open/expense"));
+  await on(APPS, "#/open/expense");
+  await back(APPS);
+  // 点了通知：回它的上一层
+  await tap("timeline");
+  await on(APPS, "#/timeline");
+  await says({ open: "approvals" });
+  await on(APPS, ME, "#/approvals");
+  await back(APPS, ME);
+  await says({ open: "javascript:alert(1)" });
+  await back(APPS);
+  assert.equal(shell.left, 0);
+  // 外壳还以为有上一页时：请它回到桌面
+  await says({ back: "go" });
+  await until("回到桌面", () => shell.left === 1);
+  await p.close();
+
+  // 从通知冷启动
+  const cold = await phoneShell("#/app/expense");
+  await until("路是补上的", () => cold.p.evaluate(() => history.state?.trail?.join() === "#/apps,#/app/expense"));
+  await cold.p.evaluate(() => window.shellSays({ back: "go" }));
+  await until("回到首页", () => cold.p.evaluate(() => location.hash === "#/apps" && !!document.querySelector("#main > .page-apps:not([inert])")));
+  await cold.p.close();
 }
 
 /** 应用界面里会运行应用的部件；分页、展开、弹出只在网页里变，什么时候都能点 */

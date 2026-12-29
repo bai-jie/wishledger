@@ -6,6 +6,7 @@ import { action, button, confirm, escape, exact, field, fill, h, handIn, list as
 import { deleteContents, ERASED } from "/contents.js";
 import { dim, tired } from "/effects.js";
 import { change, dress, endTrying, inUse, look, preview, previewing, reset, secondsLeft, use, watch } from "/look.js";
+import { replace } from "/moves.js";
 import { money, tag, time } from "/words.js";
 
 /** 选项和说法，同 looks/mod.rs（有测试）。 */
@@ -130,7 +131,7 @@ function rescue(root) {
     h("p", {}, "这一页不受你换过的外观影响。看不清、点不到时，从这里回来。以前的样子还存着，可以再换上。"),
     h("div", { class: "buttons" }, action("恢复默认", async () => {
       await restore();
-      location.hash = "#/look";
+      replace("#/look");
     }, { class: "primary" }), h("a", { class: "button", href: "#/look" }, "回到外观")),
     h("p", { class: "hint" }, "也可以在终端里运行 ", exact("wishledger look reset"), "。"));
   return { title: "恢复默认的外观" };

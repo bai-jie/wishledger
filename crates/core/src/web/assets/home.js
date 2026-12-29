@@ -109,7 +109,7 @@ export async function show(root, { shared }) {
 
   const heading = (id, title, more) => h("div", { class: "heading" }, h("h2", { id }, title), more);
   const tools = () => (arranging
-    ? button("整理好了", () => { arranging = false; draw(true); }, { class: "quiet" })
+    ? button("整理好了", () => { arranging = false; draw(true); }, { class: "quiet", "data-done": "" })
     : h("div", { class: "tools" },
       button("整理", () => { arranging = true; draw(true); }, { class: "quiet" }),
       h("a", { class: "button quiet round", href: "#/look", "aria-label": "换外观" }, icon("look"))));

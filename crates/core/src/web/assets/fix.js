@@ -4,6 +4,7 @@ import { run } from "/api.js";
 import { source } from "/apps.js";
 import { size } from "/contents.js";
 import { action, block, button, empty, escape, exact, failure, field, fill, h, list as ul, message, named, toast, u } from "/dom.js";
+import { replace } from "/moves.js";
 import { agree, carry } from "/wish.js";
 import { permission } from "/words.js";
 
@@ -132,7 +133,7 @@ export async function one(root, { id }) {
           run: c.run, text: text.value, with: chosen().map((p) => p.id), to: c.to, digest: c.digest,
           anyway: !!c.failure && !c.failure.code,
         });
-        if (location.hash === at) location.hash = `#/wish/${w.id}`;
+        if (location.hash === at) replace(`#/wish/${w.id}`);
       } catch (e) {
         if (e.code === "stale") changedSince();
         throw e;

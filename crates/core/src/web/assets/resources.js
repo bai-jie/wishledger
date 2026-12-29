@@ -2,6 +2,7 @@
 
 import { ApiError, run } from "/api.js";
 import { action, button, confirm, empty, exact, field, fill, h, handIn, message, named, refill, thenGo, toast, turns, u } from "/dom.js";
+import { replace } from "/moves.js";
 import { kept, storing } from "/secret.js";
 import { money, tag, total } from "/words.js";
 
@@ -323,11 +324,11 @@ async function configPage(root, id, query) {
     return { title: "模型" };
   }
   if (data.services.length === 0) {
-    location.hash = page();
+    replace(page());
     return { title: "模型" };
   }
   fill(root, back, h("h1", {}, old ? ["修改 ", u(old.title)] : "添加模型配置"),
-    configForm({ data, old, use: query.get("use"), done: () => { location.hash = page(); } }));
+    configForm({ data, old, use: query.get("use"), done: () => { replace(page()); } }));
   return { title: "模型" };
 }
 
@@ -618,7 +619,7 @@ async function servicePage(root, id) {
     fill(root, back, empty("没有这个模型服务", h("p", {}, "可能已经删除了。")));
   } else {
     fill(root, back, h("h1", {}, old ? ["修改 ", u(old.title)] : "添加模型服务"),
-      serviceForm({ data, old, done: () => { location.hash = page(); } }));
+      serviceForm({ data, old, done: () => { replace(page()); } }));
   }
   return { title: "模型" };
 }
