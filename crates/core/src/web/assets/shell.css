@@ -112,7 +112,8 @@ section > .heading + * { margin-top: -6px; }
 #nav a { color: var(--muted); text-decoration: none; }
 #nav a[aria-current] { color: var(--ink); }
 @media (min-width: 761px) {
-  html { scrollbar-gutter: stable; }
+  /* 有没有滚动条都一样宽，换页时不跳。不用 scrollbar-gutter：留出的那条画不上背景光 */
+  #main { margin-right: max(0px, calc(100% - 100vw + 15px)); }
   #nav { inset: 0 auto 0 0; width: 224px; padding: 24px 14px 18px; display: flex; flex-direction: column; gap: 3px; overflow-y: auto; }
   #nav:not([hidden]) ~ #main { margin-left: 224px; }
   .brand { font-weight: 600; font-size: var(--text-l); padding: 0 12px 14px; }
