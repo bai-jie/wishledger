@@ -324,7 +324,7 @@ function lateCard(x, apps, rearm) {
       : x.ask_again && h("p", { class: "warning" }, "不能直接批准：", u(x.ask_again), "。可以重新运行，到时再问你。"),
     h("div", { class: "buttons decide" }, buttons));
   const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": `ask-${p.id}` },
-    heading(p, apps, h("span", { class: "meta" }, time(p.since), "，留到 ", time(x.until))),
+    heading(p, apps, h("span", { class: "meta" }, time(p.since), h("span", {}, "留到 ", time(x.until)))),
     contents(p, causedBy(p, (id) => named(apps.get(id)?.name ?? id, id))), foot, outcome);
 
   function finish(text) {

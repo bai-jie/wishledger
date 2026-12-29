@@ -156,7 +156,8 @@ async function redraw(page) {
     behind = true;
     if (e.code === "logged-out") loggedOut();
     else if (e.code === "offline") online(false);
-    else if (e.code !== "not_ready") console.error(e);
+    // 应用在取数据的途中卸载了：下次就会说它不在了
+    else if (!["not_ready", "not_found"].includes(e.code)) console.error(e);
   } finally {
     if (drawing === page) drawing = undefined;
   }

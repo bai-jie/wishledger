@@ -124,8 +124,8 @@ function providers(r, redraw) {
           n.will_choose && h("span", { class: "hint" }, "（你同意以后就选用它）")),
         n.by && h("p", { class: "hint" }, u(n.by.powers)),
         n.denied ? h("p", { class: "hint" }, "你不允许它请求，所以不需要。") : n.problem && h("p", { class: "error-text" }, u(n.problem)),
-        others.length > 0 && h("ul", { class: "plain" }, others.map((x) => h("li", {},
-          link(x), h("span", { class: "hint" }, "：", u(x.powers), x.waiting && ["；现在用不了：", u(x.waiting)]), " ",
+        others.length > 0 && h("ul", { class: "plain candidates" }, others.map((x) => h("li", {},
+          h("div", {}, link(x), h("p", { class: "hint" }, u(x.powers), x.waiting && ["；现在用不了：", u(x.waiting)])),
           x.waiting ? h("a", { class: "button", href: `#/app/${encodeURIComponent(x.app)}` }, "去看看")
             : action(n.by ? "换成它" : "选用它", async () => { if (await choose(n, x)) await redraw(); }, { "aria-label": `选用${x.name}` })))));
     }))];

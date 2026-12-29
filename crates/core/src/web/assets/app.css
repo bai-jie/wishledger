@@ -287,6 +287,11 @@ button.entry-head:hover .entry-summary { text-decoration: underline; text-underl
 .contract-fields .contract-fields { padding: 4px 0 4px 16px; }
 .contract-fields li { overflow-wrap: anywhere; }
 .providers > li { display: grid; gap: 4px; padding: 12px 0; overflow-wrap: anywhere; }
+.candidates { margin-top: 6px; }
+.candidates > li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 0; }
+.candidates > li > div { min-width: 0; }
+.candidates .button, .candidates button { flex: none; }
+.importing form { display: grid; gap: var(--gap); margin-top: 8px; }
 .llm-command { border-top: .5px solid var(--line); padding-top: 14px; display: grid; gap: 10px; }
 
 /* 模型和密钥 */

@@ -13,8 +13,8 @@ const browser = await launch();
 async function enable(page, app) {
   await page.evaluate((app) => { location.hash = `#/app/${app}`; }, app);
   for (let i = 0; i < 300; i++) {
-    if (await page.evaluate(async (app) => (await (await import("/api.js")).run("apps")).some((a) => a.id === app && a.enabled), app)) return true;
-    await page.evaluate((next) => [...document.querySelectorAll("#main button")].find((b) => next.includes(b.innerText.trim()) && !b.disabled)?.click(), NEXT);
+    if (await page.evaluate(async (app) => (await (await import("/api.js")).run("apps")).some((a) => a.app === app && a.status === "enabled"), app)) return true;
+    await page.evaluate((next) => [...document.querySelectorAll("#main button")].find((b) => (next.includes(b.innerText.trim()) || /^执行这 \d+ 项并启用$/.test(b.innerText.trim())) && !b.disabled)?.click(), NEXT);
     await sleep(200);
   }
   return false;
@@ -34,17 +34,22 @@ const act = (page, app, steps) => page.evaluate(async (app, steps) => {
   return done;
 }, app, steps);
 
+// 网址里的口令很快过期，先都登录
 for (const side of sides) {
-  const page = await (await browser.createBrowserContext()).newPage();
-  await page.goto(side.url, { waitUntil: "load" });
-  await page.waitForSelector("#main");
-  await sleep(1000);
+  side.page = await (await browser.createBrowserContext()).newPage();
+  await side.page.goto(side.url, { waitUntil: "load" });
+  await side.page.waitForSelector("#main");
+}
+await sleep(1000);
+for (const side of sides) {
+  const { page } = side;
+  await page.bringToFront();
   for (const [i, m] of side.made.entries()) {
     if (!m.app) continue;
     const say = (t) => problems.push(`${side.name}，${m.wish}：${t}`);
     try {
       if (!(await enable(page, m.app))) {
-        say("没有启用，可能要先填设置");
+        say(`没有启用：${await page.$eval("#main", (e) => e.innerText.slice(0, 300).replace(/\n/g, " "))}`);
         continue;
       }
       m.done = await act(page, m.app, m.steps);

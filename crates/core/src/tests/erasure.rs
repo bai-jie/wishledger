@@ -562,7 +562,7 @@ impl World {
         // 要点存下后数据又没有了：还没有再算，存着的就是删掉的内容
         let store = &e.sys().core().store;
         let value = json!(mark("run-g")).to_string();
-        let put = "INSERT INTO app_data VALUES('uu', 'glance', ?1)";
+        let put = "INSERT INTO app_data VALUES('uu', 'glance', ?1, 0)";
         store.tx(|tx| tx.execute(put, [value])).unwrap();
         assert!(super::ui::glance(e, "uu").unwrap().value.contains(MARK));
         let drop = "DELETE FROM app_data WHERE app = 'uu'";

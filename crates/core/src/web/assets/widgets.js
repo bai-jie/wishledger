@@ -566,7 +566,7 @@ export function board({ act, enabled = () => !!act, busy = new Map() }) {
       if (off(key)) return;
       act(v.action, Object.fromEntries(v.fields.map((f) => [f.name, valueOf(f)])), v.submit, key);
     };
-    const quick = v.fields.length === 1 && v.fields[0].kind === "text" && !inSheet;
+    const quick = v.fields.length === 1 && v.fields[0].kind === "text" && !v.fields[0].hint && !inSheet;
     return note(el("form", { class: quick ? "ui-form quick" : "ui-form", onsubmit: submit },
       v.fields.map((f) => field(f, `${key}/${f.name}`, valueOf(f), (x, draw) => {
         typed.set(f.name, x);
