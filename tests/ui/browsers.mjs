@@ -50,7 +50,11 @@ function wrapPage(p) {
     waitForSelector: async (s, o) => handle(await p.waitForSelector(s, { state: "attached", ...o })),
     click: (s) => p.click(s, { timeout: LIMIT }),
     select: (s, value) => p.selectOption(s, { value }, { timeout: LIMIT }),
-    setViewport: ({ width, height }) => p.setViewportSize({ width, height }),
+    // 没有窗口的 WebKit 换了大小也不画下一帧，页面就不知道变了：催它画两帧
+    setViewport: async ({ width, height }) => {
+      await p.setViewportSize({ width, height });
+      await p.evaluate(() => Promise.race([new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))), new Promise((ok) => setTimeout(ok, 1000))]));
+    },
     emulateMediaFeatures: ([scheme]) => p.emulateMedia({ colorScheme: scheme?.value ?? null }),
     frames: () => p.frames().map(frame),
     // 默认会加一段样式把光标藏起来，被页面的 CSP 拦下，留一条报错

@@ -69,8 +69,7 @@
       "run 108": { "entry": { "$like": "entry.encodings", "app_says": "总结了 1 份合同，已通知；1 份读不了" }, "cause": "定时", "operations": [{ "$like": "op.list" }, { "$like": "op.read.raw" }, { "$like": "op.read.raw.big" }], "logs": null } } },
     { "id": "files-pictures", "title": "时间线：看图片并发给模型", "page": "#/timeline?run=108", "answers": {
       "apps": [{ "$like": "app.notes" }], "timeline": [{ "$like": "entry.encodings", "app_says": "记了 1 张收据，合计没认出来，已通知；1 张读不了" }],
-      "run 108": { "entry": { "$like": "entry.encodings", "app_says": "记了 1 张收据，合计没认出来，已通知；1 张读不了" }, "cause": "定时", "operations": [{ "$like": "op.see" }, { "$like": "op.see.heic" }, { "$like": "op.see.ask" }], "logs": null } },
-      "steps": [{ "click": "发给模型的图片：1 张" }] },
+      "run 108": { "entry": { "$like": "entry.encodings", "app_says": "记了 1 张收据，合计没认出来，已通知；1 张读不了" }, "cause": "定时", "operations": [{ "$like": "op.see" }, { "$like": "op.see.heic" }, { "$like": "op.see.ask" }], "logs": null } } },
     { "id": "files-denied", "title": "时间线：文件夹换了位置，被拒绝", "page": "#/timeline?run=108", "answers": {
       "apps": [{ "$like": "app.notes" }], "timeline": [{ "$like": "entry.notes", "summary": "1 个请求被拒绝", "app_says": null, "error": "没有得到允许：fs.list", "flags": ["failed", "denied"] }],
       "run 108": { "entry": { "$like": "entry.notes", "summary": "1 个请求被拒绝", "app_says": null, "error": "没有得到允许：fs.list", "flags": ["failed", "denied"] }, "cause": "定时", "logs": null,

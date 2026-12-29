@@ -271,7 +271,8 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .ui-legend i { width: 14px; border-top: 2.5px solid var(--hue); }
 .ui-legend .s1 i { border-top-style: dashed; border-color: var(--muted); }
 .ui-plot { min-height: 168px; overflow: hidden; }
-.ui-plot svg { display: block; overflow: visible; }
+/* 换了宽度、还没按新的画好时，先跟着缩小，不被切掉（WebKit 忙时会晚） */
+.ui-plot svg { display: block; overflow: visible; max-width: 100%; }
 .ui-plot text { fill: var(--muted); font-size: 11.5px; }
 .ui-plot .grid { stroke: var(--hair); }
 .ui-plot .stroke { fill: none; stroke: var(--hue); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
@@ -416,15 +417,11 @@ dialog.ui-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) 
 .app-ui button.ui-viewer-button.left { justify-self: start; } .app-ui button.ui-viewer-button.right { justify-self: end; }
 .app-ui button.ui-viewer-button:disabled { opacity: 0; pointer-events: none; }
 
-/* 弹出：在框里面，盖不住系统的外框 */
-.ui-layer { display: grid; pointer-events: auto; z-index: 1; min-width: 0; }
-.ui-dim { grid-area: 1 / 1; background: #0000003d; animation: ui-show .2s; }
-.ui-sheet {
-  grid-area: 1 / 1; align-self: end; justify-self: center; position: sticky; bottom: calc(var(--below, 0px) + var(--told, 0px) + 8px); width: min(100% - 16px, 480px); max-height: min(72vh - var(--told, 0px), 620px); overflow: auto; overscroll-behavior: contain;
-  margin: 8px; border-radius: calc(var(--round) * 1.2); padding: 14px 16px 18px; display: grid; gap: 14px; align-content: start; background: var(--surface); box-shadow: 0 20px 50px -12px #00000066; animation: ui-up .26s cubic-bezier(.2, .9, .3, 1);
-}
+/* 弹出的面板：系统的对话框，样子和遮罩同 app.css 的 dialog；应用只给里面的内容，画不到它外面 */
+.ui-sheet { width: min(100vw - 32px, 480px); max-height: min(86vh, 620px); overflow: auto; overscroll-behavior: contain; padding: 14px 16px 18px; align-content: start; pointer-events: auto; }
+.ui-sheet-told:not(:has(.ui-told)) { display: none; }
+.ui-sheet .ui-result { position: static; margin: 0; }
 .app-ui .ui-sheet:focus-visible { outline: none; }
-.ui-sheet::before { content: none; }
 .ui-sheet-head { display: flex; align-items: center; gap: 12px; }
 .ui-sheet-head > div { flex: 1; min-width: 0; display: grid; line-height: 1.35; overflow-wrap: anywhere; }
 .ui-sheet-head small { color: var(--muted); font-size: var(--small); }
@@ -449,7 +446,6 @@ dialog.ui-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) 
 @container (min-width: 700px) {
   .app-ui-body { padding: 18px 26px 28px; }
   .ui-album { gap: 8px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
-  .ui-sheet { margin-bottom: 40px; }
 }
 /* 宽屏：从上到下分到两栏，一块不拆开；最要紧的数和说明它的图在一起 */
 .page-open:not(:has(.app-ui.wide)) { max-width: 780px; }
@@ -460,13 +456,13 @@ dialog.ui-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) 
   .wide .app-ui-body > .ui-column > :is(.ui-stat.main, .ui-text.title, .ui-text.strong) { break-after: avoid; }
 }
 @media (max-width: 760px) {
-  .ui-sheet::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--muted); opacity: .4; justify-self: center; margin-bottom: -6px; }
+  .ui-sheet { width: 100%; max-height: 86vh; padding: 10px 16px calc(18px + var(--safe-bottom)); }
   .app-ui { --below: var(--safe-bottom); margin-inline: -8px; }
   .page-open .app-ui { margin-inline: -16px; }
   .page-open .app-ui-body { padding-inline: 16px; }
   .page-open .app-ui.floats .app-ui-body { padding-bottom: calc(92px + var(--below) + var(--told, 0px)); }
   /* 启用前只是看一眼，不用拉得很长，按钮在它下面 */
   .steps .app-ui { max-height: 340px; -webkit-mask-image: linear-gradient(#000 82%, transparent); mask-image: linear-gradient(#000 82%, transparent); }
-  body:not([data-page="open"]) .app-ui { --below: calc(80px + var(--safe-bottom)); }
+  body:not([data-page="open"]) .app-ui { --below: calc(6px + var(--bar) + var(--safe-bottom)); }
   .app-ui-body { padding: 12px 14px 20px; }
 }

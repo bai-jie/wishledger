@@ -8,7 +8,8 @@
 5. `docs/capabilities.md`：具体的 actor、能力和事件类型
 6. `docs/status.md`：还没实现的部分；`docs/decisions.md`：代用户做的决定
 7. 做能力的约定、按需装的应用、权限开关时：`docs/capability-contracts.md`（第 1～5 步已实现；用户同意先按它试试）
-8. 做 Android 相关的，或写 `cfg(target_os = "linux")` 时：`docs/android.md`
+8. 改界面时：`docs/interaction.md`（怎么动、怎么分层、什么放卡片）
+9. 做 Android 相关的，或写 `cfg(target_os = "linux")` 时：`docs/android.md`
 
 ## 现状（2026-12-29）
 
@@ -21,6 +22,7 @@
 - 界面显示任何字段都要转义，约定见 `command.rs` 开头；网页里只用 `dom.js` 的 `h`、`u`、`exact`、`block` 放文字，不用 `innerHTML`、内联脚本和样式。
 - 会自己重画的页面用 `turns` 只认最后一次回答，用 `refill` 留下没保存的表单；保存后要清空的输入框用 `handIn`，等结果时又填的不能丢。
 - 新增 `Command` 要在 `web/mod.rs` 的白名单里表态。
+- 换页、弹出、展开和列表照 `docs/interaction.md`，不另做一种。
 - 改界面后跑 `tests/ui/run.py` 并看截图。
 - 界面多了一种状态，或 `Response` 里的类型变了，要在展示页（`tests/ui/showcase/states/`，写法见那里的 `README.md`）里加上，再用 `tests/ui/showcase.py --shots` 看一遍。
 - 数据的上限在 `core.rs` 的 `Limits` 和 `bounds.rs`。
@@ -70,7 +72,7 @@
 
 ## 代码在哪：界面
 
-- 网页界面：`web/`（`http.rs` 收发，`mod.rs` 登录和白名单，`assets/` 前端；首页 `home.js`，导航 `nav.js`，来回换页和返回手势 `moves.js`，手机上的拖动 `touch.js`，“我的” `me.js`，图标 `icons.js`）。
+- 网页界面：`web/`（`http.rs` 收发，`mod.rs` 登录和白名单，`assets/` 前端；首页 `home.js`，导航 `nav.js`，来回换页和返回手势 `moves.js`，手机上的拖动 `touch.js`，手机底栏 `bar.js`、玻璃 `glass.js`，弹性的参数只在 `motion.js`，“我的” `me.js`，图标 `icons.js`）。
 - 应用界面：`ui/`（`mod.rs` 画界面和界面操作，`view.rs` 部件的格式和检查，`walk.rs` 界面的例子，`glance.rs` 首页的要点，`picture.rs` 查权限、取图片），前端在 `web/assets/`（`view.js` 外框和操作，`widgets.js` 部件，`pictures.js` 取图片和看大图，`view.css` 样子）；加部件要一起改 `view.rs`、`widgets.js`、展示页和提示词。部件的字段只说意思，不写外观。
 - 画布：`ui/canvas.rs`（把代码交给网页、启用前试一遍），`ui/canvas_js/`（引擎里先执行的 `prelude.js`、没有浏览器时检查的 `check.js`、给应用看的声明），网页里 `canvas.js` 核对单子并画、`canvas-worker.js` 开引擎；单子不可信，加一种画法要三处一起改；上限写在 `canvas.rs` 和 `canvas.js` 两处，有测试核对。
 - 首页的常用：`home.rs`。

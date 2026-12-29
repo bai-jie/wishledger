@@ -74,7 +74,12 @@ export function fill(e, ...children) {
 /** 正按着的，和从什么时候开始按；正在用输入法的输入框。 */
 let pressed;
 let composing;
-const letGo = () => setTimeout(() => { pressed = undefined; });
+/** 等着用户松手的。 */
+let held = [];
+const letGo = () => setTimeout(() => {
+  pressed = undefined;
+  for (const go of held.splice(0)) go();
+});
 for (const [name, f] of Object.entries({
   pointerdown: (e) => { if (e.button === 0) pressed = Date.now(); },
   pointerup: letGo,
@@ -87,6 +92,11 @@ for (const [name, f] of Object.entries({
 })) document.addEventListener(name, f, true);
 /** 按下去还没松开时换掉元素，这一下就没有反应；正在用输入法时，没选好的字就没了。按太久的不等。 */
 const handsOn = () => (pressed && Date.now() - pressed < 3000) || (composing?.isConnected && document.activeElement === composing);
+/** 等正按着的松开，按太久的不等。 */
+const released = () => (pressed ? new Promise((go) => {
+  held.push(go);
+  setTimeout(go, Math.max(0, pressed + 3000 - Date.now()));
+}) : undefined);
 let put = false;
 /** 上次问过以后，有没有因为用户正按着而没有画的：要再画一次。 */
 export function putOff() {
@@ -98,6 +108,7 @@ export function putOff() {
 /**
  * 一页可能同时有几次在取数据，回来的先后不一定。每次取之前要一个号，取完发现已经有更晚的一次（`late`）
  * 就不画：旧的回答不会盖掉新的。用户正按着、正在用输入法时也不画，过一会儿再来。`must`：用户刚做了什么，一定要画；被更晚的一次取代了，就由那一次来画。
+ * 一定要画的，画之前 `await free()`：他可能已经按着下一个了，等他松手再换掉，那一下才有反应。
  */
 export function turns() {
   let last = 0;
@@ -111,7 +122,7 @@ export function turns() {
       put = true;
       return true;
     };
-    return { late, must: () => owed, drawn: () => { owed = false; } };
+    return { late, free: () => (owed ? released() : undefined), must: () => owed, drawn: () => { owed = false; } };
   };
 }
 
@@ -286,9 +297,24 @@ export const message = (e) => {
 
 /** 弹出后这么久才能点，免得连点两下时第二下正好点在刚升起来的按钮上；不靠动画计时。 */
 const RISE_MS = 350;
-/** 弹出对话框，关掉后调用 `closed`。手机上从底部升起，可以往下拖着、或点外面关掉，都等于取消。 */
-export function raise(d, closed) {
+/** 对话框共用的：点遮罩、手机上往下拖，都等于取消；刚升起来时点的不算。`d` 每次 `showModal` 之前调用。 */
+export function dismissable(d) {
   const since = performance.now();
+  d.addEventListener("click", (e) => {
+    const r = d.getBoundingClientRect();
+    const outside = e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+    if (small() && e.detail > 0 && performance.now() - since < RISE_MS) {
+      e.preventDefault();
+      e.stopPropagation();
+    } else if (outside && e.detail > 0) d.close();
+  }, true);
+  pull(d, () => d, () => {
+    d.style.transform = "";
+    d.close();
+  });
+}
+/** 弹出对话框，关掉后调用 `closed`。手机上从底部升起。 */
+export function raise(d, closed) {
   const sheet = small();
   d.addEventListener("close", () => {
     closed?.();
@@ -297,18 +323,7 @@ export function raise(d, closed) {
     d.inert = true;
     setTimeout(() => d.remove(), 240);
   });
-  if (sheet) {
-    d.addEventListener("click", (e) => {
-      if (e.detail > 0 && performance.now() - since < RISE_MS) {
-        e.preventDefault();
-        e.stopPropagation();
-      } else if (e.target === d && e.clientY < d.getBoundingClientRect().top) d.close();
-    }, true);
-    pull(d, () => d, () => {
-      d.style.transform = "";
-      d.close();
-    });
-  }
+  dismissable(d);
   document.body.append(d);
   d.showModal();
 }
@@ -389,15 +404,15 @@ export const field = (label, control, hint) =>
 
 export const empty = (title, ...rest) => h("div", { class: "empty" }, h("p", { class: "empty-title" }, title), rest);
 
-/** 做完一件事后跳到结果；其间用户去过别的页面就不打扰（又回来了也一样），免得他正要点的东西被换掉。 */
-export async function thenGo(f, where) {
+/** 做完一件事后跳到结果，`jump`：怎么跳，做完就不该再退回来的用 moves.js 的 `replace`；其间用户去过别的页面就不打扰（又回来了也一样），免得他正要点的东西被换掉。 */
+export async function thenGo(f, where, jump = (to) => { location.hash = to; }) {
   let stayed = true;
   const left = () => { stayed = false; };
   addEventListener("hashchange", left);
   try {
     const to = where(await f());
     if (!stayed || to === location.hash) return;
-    location.hash = to;
+    jump(to);
   } finally {
     removeEventListener("hashchange", left);
   }

@@ -3,14 +3,16 @@
 
 import { h } from "/dom.js";
 import { hue } from "/icons.js";
-import { moving as on, small } from "/touch.js";
+import { moving as on, sheet, small } from "/touch.js";
 
 const light = h("div", { id: "light", "aria-hidden": "true" }, h("i"), h("i"), h("i"));
 document.body.prepend(light);
 
 /** 换到哪一页了：光移到那一部分的位置。`lit`：不是的话实底，没有光（看清楚再决定的、要读长文字的）。 */
-export function at(page, lit) {
+export function at(page, lit, tab = false) {
   document.body.dataset.page = page;
+  // 底栏只在四个第一页有（shell.css）
+  document.body.toggleAttribute("data-tab", tab);
   document.body.toggleAttribute("data-lit", lit);
   if (page !== "open") light.className = "";
 }
@@ -84,7 +86,42 @@ const NAME = "opened-app";
 const mark = (e, name) => { if (e) e.style.viewTransitionName = name; };
 
 /** 手机上：进下一页从右边推入，返回往右退，同级的淡入。动的时候按不到东西，免得点到还在移动的。 */
+/** 一页里从上到下的几块，和它们的名字。 */
+function blocks(box) {
+  const page = box.matches(".page") ? box : box.querySelector(".page");
+  const all = [...page?.children ?? []].flatMap((e) => (e.matches(".home-main, .home-side") ? [...e.children] : [e]));
+  const seen = new Map();
+  return new Map(all.map((e) => {
+    const name = `${e.tagName}.${e.classList[0] ?? ""}.${e.getAttribute("aria-labelledby") ?? ""}`;
+    seen.set(name, (seen.get(name) ?? 0) + 1);
+    return [`${name} ${seen.get(name)}`, e];
+  }));
+}
+/**
+ * 重画 `box` 里的一页，位置不突然变：正在看中间时，看着的那块留在原处；在顶上时，变了位置的滑过去，新来的淡入。
+ */
+export function ease(box, change) {
+  if (!box.isConnected || !on() || document.hidden) return change();
+  const seen = (r) => r.height > 0 && r.bottom > 0 && r.top < innerHeight;
+  const before = new Map([...blocks(box)].map(([k, e]) => [k, e.getBoundingClientRect()]).filter(([, r]) => seen(r)));
+  change();
+  const now = blocks(box);
+  if (scrollY > 0) {
+    const [k, r] = [...before].find(([k]) => now.has(k)) ?? [];
+    if (k) scrollBy(0, now.get(k).getBoundingClientRect().top - r.top);
+  }
+  for (const [k, e] of now) {
+    const [was, is] = [before.get(k), e.getBoundingClientRect()];
+    if (!was && before.size > 0 && seen(is)) e.animate([{ opacity: 0 }, {}], sheet);
+    else if (was && Math.abs(was.top - is.top) >= 1) e.animate([{ transform: `translateY(${was.top - is.top}px)` }, { transform: "none" }], sheet);
+  }
+}
+
 let going;
+/** 上一次换页动画什么时候放完的。 */
+let ended = -Infinity;
+/** 换页动画放完多少毫秒了；还在放是 0。 */
+export const rested = () => (going ? 0 : performance.now() - ended);
 async function slide(how, change) {
   const root = document.documentElement;
   root.dataset.go = how;
@@ -95,6 +132,8 @@ async function slide(how, change) {
   t.ready.catch(() => {});
   t.finished.catch(() => {}).finally(() => {
     if (going !== t) return;
+    going = undefined;
+    ended = performance.now();
     delete root.dataset.go;
     light.classList.remove("scrolling");
   });

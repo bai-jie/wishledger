@@ -197,7 +197,7 @@ const opened = new Set();
 /** 它能做什么，每一条都能收紧。`redraw` 重画整页。 */
 export function abilities(r, info, redraw) {
   const part = (title, items, empty) => (items.length > 0 || empty) && [
-    h("h3", {}, title), items.length ? ul(items, "plain dots") : h("p", {}, empty)];
+    h("h3", {}, title), items.length ? ul(items, "rows lines-list") : h("p", { class: "hint" }, empty)];
   const both = info.active && info.pending;
   const changed = async (now, at) => {
     // 设置改了还没保存：只换这一块，不丢掉填的
@@ -216,7 +216,7 @@ export function abilities(r, info, redraw) {
     r.changes.length > 0 && h("div", { class: "changes" },
       h("strong", {}, "和正在用的版本相比"), ul(r.changes.map(permission))),
     r.needs?.length > 0 && h("h3", {}, "允许它做的"),
-    h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && ["每一条都可以单独收紧，选了马上生效",
+    h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && ["可以单独收紧，马上生效",
       both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"],
       info.status === "enabled" && h("a", { href: `#/auto/${encodeURIComponent(info.app)}` }, "哪些不问你就会做、用过几次")),
     entries(r, changed),

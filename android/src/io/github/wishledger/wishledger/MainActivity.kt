@@ -6,6 +6,8 @@ import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.WindowInsets
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
@@ -29,6 +31,8 @@ class MainActivity : Activity() {
     /** 第一屏画好了，启动画面可以收起来。 */
     private var drawn = false
     private var splash: SplashScreenView? = null
+    private var calm = 0L
+    private var early = false
     /** 装着时返回由页面来做；没装时系统自己回到桌面，也有它的预览。 */
     private var back: OnBackInvokedCallback? = null
 
@@ -81,7 +85,14 @@ class MainActivity : Activity() {
         drawn = true
         val s = splash ?: return
         splash = null
+        calm = SystemClock.uptimeMillis() + 400
         s.animate().alpha(0f).setDuration(180).withEndAction(s::remove)
+    }
+
+    /** 按在启动画面上、它刚收起来时按下的都不算，整个手势一起丢掉：不然会点中下面刚露出来的东西。 */
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) early = !drawn || e.eventTime < calm
+        return early || super.dispatchTouchEvent(e)
     }
 
     /** 页面说的：返回由它来做（还有上一页，或开着弹出的），还是回到桌面。 */
@@ -96,8 +107,8 @@ class MainActivity : Activity() {
     }
 
     private fun goBack() {
-        if (page.back("go")) return
-        if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
+        // 返回去哪里只有页面知道；它还没好就回到桌面
+        if (!page.back("go")) moveTaskToBack(true)
     }
 
     /** 换了外观。 */
