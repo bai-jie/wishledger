@@ -459,6 +459,8 @@ dialog .buttons { justify-content: flex-end; }
   .picked, .ui-result { bottom: calc(88px + var(--safe-bottom)); }
   #offline { bottom: calc(84px + var(--safe-bottom)); inset-inline: 12px; border-radius: var(--radius-m); padding: 10px 16px; text-align: left; }
   #notice, #incoming { left: 16px; right: 16px; bottom: calc(92px + var(--safe-bottom)); }
+  #notice { display: grid; justify-items: center; pointer-events: none; }
+  #notice p { border-radius: 99px; padding: 10px 18px; }
 }
 
 /* 让模型修 */

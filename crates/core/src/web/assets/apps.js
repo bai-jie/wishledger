@@ -336,7 +336,9 @@ function together(info, review, settings, look, needsModel, redraw) {
       // 第一次启用就是为了用它：直接打开，返回时回到装它之前的地方
       if (!before && done.enabled && done.skipped.length === 0 && location.hash === here) {
         toast(`“${escape(info.name)}”启用了`);
-        return replace(opening(app));
+        replace(opening(app));
+        // 换页之前按钮一直转着，不变回能点的样子
+        return new Promise(() => {});
       }
       results.set(app, { ...done, before });
     } catch (e) {

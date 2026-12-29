@@ -20,6 +20,7 @@
 .app-ui-note { font-size: var(--tiny); color: color-mix(in srgb, var(--muted) 80%, var(--ink)); text-align: center; padding: 9px 18px 0; }
 /* 打开着的应用占满整页，没有框。顶上那条一直在，由系统画，写着是哪个应用；应用画不到它那里（overflow: clip）。
    所以那行说明只留给读屏的；启用前看的那一份在系统的页面里，仍然有框和说明 */
+.page-open > :has(> .app-ui) { flex: 1; display: flex; flex-direction: column; }
 .page-open .app-ui { border-radius: 0; box-shadow: none; flex: 1; grid-template-rows: auto 1fr; }
 .page-open .app-ui-note { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .app-ui-body, .app-ui-over { grid-column: 1; grid-row: 2; min-width: 0; }
