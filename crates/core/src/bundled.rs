@@ -37,6 +37,7 @@ fn read() -> Vec<Package> {
         app!("focus"),
         app!("docx-reader"),
         app!("xlsx-reader"),
+        app!("pdf-reader"),
         app!("quick-notes"),
         app!("notes-digest"),
         app!("word-digest"),

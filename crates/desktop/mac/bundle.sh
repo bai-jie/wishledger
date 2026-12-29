@@ -21,6 +21,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$built/wishledger" "$built/wishledger-desktop" "$app/Contents/MacOS/"
 cp "$root/crates/core/licenses/tsrs/LICENSE" "$app/Contents/Resources/tsrs-LICENSE.txt"
 cp "$root/crates/core/licenses/tsrs/NOTICE" "$app/Contents/Resources/tsrs-NOTICE.txt"
+cp "$root/crates/core/licenses/adobe-cmap/LICENSE" "$app/Contents/Resources/adobe-cmap-LICENSE.txt"
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$here/../Cargo.toml" | head -n 1)
 sed "s/@VERSION@/$version/" "$here/Info.plist" >"$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"

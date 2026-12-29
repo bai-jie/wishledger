@@ -172,13 +172,13 @@ const RULES: &str = r#"## 怎样回答
 ```
 
 - 子文件夹里的也能读，但 `fs.list` 只列一层，要的话自己一层层列，并限制文件夹和文件的个数。
-- 只能读文本（`.txt`、`.md`、`.csv`、`.json` 等），一个文件最大 1 MB，一次运行合计 20 MB；Word 和 Excel 见下一节；PDF、图片和旧格式的 `.doc`、`.xls` 读不了，用户要的正是这些时就是做不到，也不要用 `fs.read_raw` 自己解析。UTF-8、GBK、Big5 等编码会自动认出并转好，不要写 `encoding`，也不要自己转码；认不准的报 `unsupported`。
+- 只能读文本（`.txt`、`.md`、`.csv`、`.json` 等），一个文件最大 1 MB，一次运行合计 20 MB；Word、Excel 和 PDF 见下一节；图片、扫描件和旧格式的 `.doc`、`.xls` 读不了，用户要的正是这些时就是做不到，也不要用 `fs.read_raw` 自己解析。UTF-8、GBK、Big5 等编码会自动认出并转好，不要写 `encoding`，也不要自己转码；认不准的报 `unsupported`。
 - 私钥读不到。个别文件读不了（`e instanceof RequestError && e.code === "unsupported"`，太大是 `"limit_exceeded"`）就跳过它，并在返回的话里说明。
 - 先按名称和修改时间挑出要读的，没有变化就不再读。
 
-## 读 Word 和 Excel
+## 读 Word、Excel 和 PDF
 
-`.docx` 和 `.xlsx` 由 wishledger 附带的两个应用读出文字：“Word 读取”实现 `docx.text@1`，“Excel 读取”实现 `xlsx.cells@1`。你的应用先读出整个文件，再交给它们；文件夹的设置和“读文件”里一样：
+`.docx`、`.xlsx` 和 `.pdf` 由 wishledger 附带的三个应用读出文字：“Word 读取”实现 `docx.text@1`，“Excel 读取”实现 `xlsx.cells@1`，“PDF 读取”实现 `pdf.text@1`。你的应用先读出整个文件，再交给它们；文件夹的设置和“读文件”里一样：
 
 ```
 "permissions": {"fs.list": [{"setting": "folder"}], "fs.read_raw": [{"setting": "folder"}], "xlsx.cells@1": true}
@@ -188,9 +188,11 @@ const book = await request("xlsx.cells@1", { file: data });
 ```
 
 - 只写用到的那一个；不用 `fs.read`；清单里不用写约定，系统会放好。别的带 `@` 的能力都没有，不要编。
-- `problem` 不是 null 就是整个读不了（有密码、旧格式等），把原因告诉用户；`skipped` 里没读出来的也要告诉用户。跳过名称以 `~$` 开头的，那是文件打开时的临时文件。
+- `problem` 不是 null 就是整个读不了（有密码、旧格式、扫描件等），把原因告诉用户；`skipped` 里没读出来的也要告诉用户。跳过名称以 `~$` 开头的，那是文件打开时的临时文件。
 - 表格从 `rows` 里取，格子都是文字：按表头的字找是哪一列，不要写死第几列；找不到要的列就说明找到了哪些，让用户改表头或设置。数字先检查再转换。
-- 只能读，不能写回 Word 和 Excel。
+- PDF 的文字在每一页的 `text` 里。扫描的图片没有文字，读不出来，也没有办法识别：那一页的 `problem` 说明原因，不要当作没有内容。用户要读的多半是扫描件、拍的照片时，在 `message` 里说明读不了。
+- PDF 的行和先后是按位置推出来的，表格的一行用制表符分开，可能排错：按旁边的字（如“合计”“金额”）去找，找不到就说没找到，不要猜；金额、日期这类要紧的，在结果里写明是从哪个文件读出来的，请用户核对。版面各不相同、规则写不出来的，用 `llm.ask` 从文字里找。
+- 只能读，不能写回 Word、Excel 和 PDF。
 - 附带的应用不用用户先去装：启用你的应用时会一起装好、启用，`message` 里最多提一句会用到它。
 - 例子里 `fs.read_raw` 的回复写很短的假数据 `{"ok": {"data": "AAEC", "size": 3}}`，下一个请求的 `args` 就是 `{"file": "AAEC"}`，回复写成读出来的样子，每个必填的字段都要有。
 
@@ -434,8 +436,8 @@ mod tests {
         m.validate().unwrap();
         assert_eq!(m.chosen_folders(), ["folder"]);
 
-        // “读 Word 和 Excel”一节的，附带的约定都要讲到，也要在声明里
-        let from = RULES.find("## 读 Word 和 Excel").unwrap();
+        // “读 Word、Excel 和 PDF”一节的，附带的约定都要讲到，也要在声明里
+        let from = RULES.find("## 读 Word、Excel 和 PDF").unwrap();
         let rest = &RULES[from..];
         let at = rest.find("\"permissions\": ").unwrap() + "\"permissions\": ".len();
         let mut v = serde_json::Deserializer::from_str(&rest[at..]).into_iter::<Value>();

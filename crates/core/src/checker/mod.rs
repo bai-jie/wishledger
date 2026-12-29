@@ -22,12 +22,14 @@ use crate::{
     text::clip,
 };
 
-/// 内嵌的编译器的许可证，要随程序一起提供。升级 tsrs 时从 `tsrs_core` 的包里重新复制。
+/// 内嵌的编译器、中文编码表的许可证，要随程序一起提供。升级 tsrs 时从 `tsrs_core` 的包里重新复制。
 pub const LICENSES: &str = concat!(
     "本程序内嵌了 tsrs（TypeScript 的 Rust 移植，含微软的标准库声明），许可证如下。\n\n",
     include_str!("../../licenses/tsrs/LICENSE"),
     "\n\n",
-    include_str!("../../licenses/tsrs/NOTICE")
+    include_str!("../../licenses/tsrs/NOTICE"),
+    "\n\n附带的“PDF 读取”里，一部分中文编码表整理自 Adobe 的 cmap-resources，许可证如下。\n\n",
+    include_str!("../../licenses/adobe-cmap/LICENSE")
 );
 
 /// 内存上限。平常一共用约 15 MB，复杂的类型运算会多很多。

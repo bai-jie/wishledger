@@ -79,6 +79,8 @@ wl next notes-digest
 wl install apps/word-digest && wl settings word-digest "folder=~/笔记" && wl next word-digest
 ```
 
+Excel 和 PDF 也有附带的“Excel 读取”“PDF 读取”，许愿时直接说要读什么就行。扫描成图片的 PDF 读不出字。
+
 写文件也一样要你选文件夹，只能写几种纯文本，每次写了什么都能看到、能撤销。样例 `apps/quick-notes`（随手记）在文件末尾一行行地加。
 
 界面只在本机、只对打开它的浏览器有效；常驻进程重启后要再运行一次 `wl ui`。浏览器没有自动打开时用 `wl ui --no-open` 得到网址（只能用一次，不要给别人）。
@@ -246,6 +248,7 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 - 界面的端到端测试要 Docker 和带 chromium、puppeteer-core 的镜像，不在 `cargo test` 里：`cargo build && python3 tests/ui/run.py [输出目录]`，约 7 分钟（`UI_FAST=1` 跳过等过期，约 2 分钟），说明见脚本开头。`UI_BROWSER=webkit`（或 `firefox`）用别的浏览器走同一遍，`showcase.py --shots` 也认；要先按 `tests/ui/browsers.Containerfile` 开头的命令做一个镜像。改了样式、焦点、滚动或很长的内容，三种都跑一遍。
 - 改了 `crates/engine` 要运行 `crates/engine/build.sh`，把新的 `engine.wasm` 一起提交（要 rustup，会下载约 100 MB 的 wasi-sdk）；平时构建不需要。`engine.yml` 会重新编译一遍，核对提交的文件逐字节相同。
 - 类型检查用 tsrs（TypeScript 7 的 Rust 移植）。升级时各个 `tsrs_*` 一起改，并从 `tsrs_core` 的包里重新复制 `crates/core/licenses/tsrs/`。
+- “PDF 读取”里的中文编码表：Adobe-GB1 的编号整理自 Adobe 的 [cmap-resources](https://github.com/adobe-type-tools/cmap-resources)（`UniGB-UTF16-H`、`GBK-EUC-H`，BSD-3-Clause，许可证在 `crates/core/licenses/adobe-cmap/`），GB 2312 和 GBK 的字是照国家标准排的。不要用 poppler-data 的 `cidToUnicode`，那是 GPL 的。
 - 能力只在 `crates/core/src/capability.rs` 定义。改了之后运行 `UPDATE_GENERATED=1 cargo test -p wishledger-core generated`，更新 `apps/wishledger.d.ts`、`apps/schema.json` 和 `docs/capabilities.md` 的表格。
 
 ## 文档

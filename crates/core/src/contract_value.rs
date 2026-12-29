@@ -182,12 +182,14 @@ fn open(schema: &Value, at: &str, v: &mut Value, files: &RawFiles, out: &mut Vec
             decoded: false,
             binary: None,
         };
+        // 有的 PDF 从头到尾都是文字，看那些看不懂；是它读过的文件就写文件名，不是的照样给你看
+        let pdf = raw.starts_with(b"%PDF-") && files.contains_key(&sha256(&raw));
         match encoding::decode(&raw, None) {
-            Ok((text, _)) => {
+            Ok((text, _)) if !pdf => {
                 (f.text, f.decoded) = (Some(text), true);
                 *v = json!(format!("（解开后是文字，见“{at}”）"));
             }
-            Err(_) => {
+            _ => {
                 let sum = sha256(&raw);
                 let what = what(&sum, files);
                 *v = json!(format!("（{} 字节的二进制内容，{what}）", raw.len()));

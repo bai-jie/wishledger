@@ -464,6 +464,7 @@ fn samples_are_valid() {
             "focus",
             "docx-reader",
             "xlsx-reader",
+            "pdf-reader",
             "quick-notes",
             "notes-digest",
             "word-digest"

@@ -19,9 +19,10 @@ files() { # 目录 程序放在哪 其他的放在哪
   install -Dm755 -t "$1/$2" "$bin/wishledger" "$bin/wishledger-desktop"
   install -Dm644 -t "$1/$3/applications" "$root/crates/desktop/wishledger-desktop.desktop"
   install -Dm644 "$root/crates/desktop/icons/icon.png" "$1/$3/icons/hicolor/256x256/apps/wishledger-desktop.png"
-  # 程序里内嵌了 tsrs，要带上它的许可证
+  # 程序里内嵌了 tsrs 和 Adobe 的编码表，要带上它们的许可证
   install -Dm644 "$root/crates/core/licenses/tsrs/LICENSE" "$1/$3/doc/wishledger/tsrs-LICENSE"
   install -Dm644 "$root/crates/core/licenses/tsrs/NOTICE" "$1/$3/doc/wishledger/tsrs-NOTICE"
+  install -Dm644 "$root/crates/core/licenses/adobe-cmap/LICENSE" "$1/$3/doc/wishledger/adobe-cmap-LICENSE"
 }
 
 # deb：没有安装和卸载脚本，卸载只删这里装的文件，不碰用户的数据

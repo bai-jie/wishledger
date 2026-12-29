@@ -130,7 +130,7 @@ const EXCEL: (&str, &str) = ("xlsx-reader", "xlsx.cells@1");
 
 /// 装上 `with` 这个应用，再让另一个应用读出这些文件交给它；`more` 是另外的参数。
 /// 每个回复用 `each` 算出一小段，合在一起返回。
-fn run(with: (&str, &str), files: &[Vec<u8>], more: &str, each: &str) -> RunDetail {
+pub(super) fn run(with: (&str, &str), files: &[Vec<u8>], more: &str, each: &str) -> RunDetail {
     // 当作应用自己定的：回复原样记账，才看得到读出了什么
     let e = Env::with(|o| o.contracts = Default::default());
     e.enable(sample(with.0));
@@ -167,7 +167,7 @@ fn run(with: (&str, &str), files: &[Vec<u8>], more: &str, each: &str) -> RunDeta
 }
 
 /// 每个文件的回复。
-fn read_with(with: (&str, &str), files: &[Vec<u8>], more: &str) -> Vec<Value> {
+pub(super) fn read_with(with: (&str, &str), files: &[Vec<u8>], more: &str) -> Vec<Value> {
     let d = run(with, files, more, "''");
     let replies: Vec<_> = d
         .operations
