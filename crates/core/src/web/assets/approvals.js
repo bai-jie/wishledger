@@ -122,6 +122,8 @@ export async function show(root, { id, shared }) {
     title: "待批准",
     changed,
     focus,
+    // 换页动画放完才算看得见，从这时起重新数
+    placed: rearm,
     stop: () => {
       clearInterval(clock);
       clearTimeout(armed);
