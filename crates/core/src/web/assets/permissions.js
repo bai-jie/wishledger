@@ -10,65 +10,92 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** “读取网页：example.com”。 */
 const named = (e) => [u(e.title), e.scope ? ["：", exact(e.scope)] : e.unset ? h("span", { class: "hint" }, "（设置还没有填）") : null];
 
-/** 往网站提交的：能提交什么。写死的内容很长，全文收起来。 */
+/** 往网站提交的能提交什么，读取网页的只能读哪些。写死的内容很长，全文收起来。 */
 export const whole = (text) => text && h("details", { class: "inner" }, h("summary", {}, "看全文"), block(text, { max: 200 }));
-const canSend = (e) => (e.can_send ?? []).map((x) => h("p", { class: "hint" }, u(x)));
+const allows = (e) => (e.allows ?? []).map((x) => h("p", { class: "hint" }, u(x)));
 
 const other = (e) => e.other_scope && h("p", { class: "hint" }, "正在用的和待启用的版本里，这一条管的地方不一样，另一处是：", exact(e.other_scope));
 
 /** 一组用到时才要的权限里都有什么；给之前看的，把后果也写上。 */
 export const optionalItems = (items, all) => h("ul", { class: "plain dots optional-items" }, items.map((e) => {
   // “以后不会先给你看”说的是选“允许”；这里给了它，提交的仍然每次问。上面写过的不重复
-  const opens = (e.opens ?? []).filter((x) => !x.startsWith("以后它往这里提交") && !e.can_send?.includes(x));
-  return h("li", {}, h("p", {}, named(e)), canSend(e), whole(e.send_full),
+  const opens = (e.opens ?? []).filter((x) => !x.startsWith("以后它往这里提交") && !e.allows?.includes(x));
+  return h("li", {}, h("p", {}, named(e)), allows(e), whole(e.allows_full),
     all && opens.length > 0 && [h("p", { class: "hint" }, "注意："), ul(opens.map((x) => u(x)), "hint")]);
 }));
 
-/** 不逐条问时，24 小时内最多自动提交几次。`auto` 是现在的；`value()` 是填好的，填得不对就说明并返回 null。 */
-export function perDay(auto) {
+const DAY = 86400000;
+const spans = { always: "一直", day: "一天", week: "一周", month: "一个月" };
+const days = { day: 1, week: 7, month: 30 };
+
+/** 不逐条问时，自动提交到什么程度：几次、多久、什么时候。`auto` 是现在的；`value()` 是填好的，填得不对就说明并返回 null。
+ * `when`：在这里选是不是只在操作时。 */
+export function terms(auto, when = auto.can_limit) {
+  const kept = !auto.expired && auto.until;
   const about = h("div", { "aria-live": "polite" });
-  const explain = () => fill(about, none.checked
-    ? h("div", { class: "risk" },
-      h("p", {}, "不限的话，提交多少次都不会再问你，发出去的收不回。"),
-      h("p", {}, `24 小时内到了 ${auto.notice} 次会通知你一声（一天最多一次），但不会停下来。`),
-      h("p", {}, "在“我的”里的“自动同意”，能看到提交了几次，也能改回“每次问我”。"))
-    : h("p", { class: "hint" }, "到了次数就先问你，不会出错。"));
+  const explain = () => {
+    const until = lasts.value === "" ? kept : days[lasts.value] && Date.now() + days[lasts.value] * DAY;
+    const ends = [until && "期限", !none.checked && "次数"].filter(Boolean).join("或");
+    fill(about,
+      none.checked && h("div", { class: "risk" },
+        h("p", {}, `不限的话，${until ? "到期以前" : ""}提交多少次都不会再问你，发出去的收不回。`),
+        h("p", {}, `24 小时内到了 ${auto.notice} 次会通知你一声（一天最多一次），但不会停下来。`),
+        h("p", {}, "在“我的”里的“自动同意”，能看到提交了几次，也能改回“每次问我”。")),
+      ends && h("p", { class: "hint" }, until && ["到 ", time(until), " 为止。"], `到了${ends}就先问你，不会出错。`));
+  };
   const most = h("input", { type: "number", name: "per-day", min: 1, max: 1000000, step: 1, value: auto.per_day.most ?? 20, disabled: auto.per_day.most === null });
   const none = h("input", { type: "checkbox", name: "no-limit", checked: auto.per_day.most === null, onchange: () => { most.disabled = none.checked; explain(); } });
+  const lasts = h("select", { name: "lasts", onchange: explain },
+    kept && h("option", { value: "" }, "不变"), Object.entries(spans).map(([k, t]) => h("option", { value: k }, t)));
+  const only = when && h("input", { type: "checkbox", name: "only-action", checked: Boolean(auto.when) });
   explain();
-  const element = h("div", { class: "per-day" },
-    h("label", { class: "check" }, "24 小时内最多自动提交", most, "次"),
+  const element = h("div", { class: "terms" },
+    h("label", { class: "term" }, "24 小时内最多", h("span", { class: "check" }, most, "次")),
     h("label", { class: "check" }, none, "不限次数"),
+    h("label", { class: "term" }, "允许多久", lasts),
+    only && h("label", { class: "check" }, only, "只在我操作它时直接提交，它自己运行时先问我"),
     auto.used > 0 && h("p", { class: "hint" }, `24 小时内已经自动提交 ${auto.used} 次。`),
     about);
-  return { element, value: () => (none.checked ? { most: null } : most.reportValidity() && most.value !== "" ? { most: Number(most.value) } : null) };
+  return {
+    element,
+    value: () => (none.checked || most.reportValidity() && most.value !== "" ? {
+      most: none.checked ? null : Number(most.value),
+      ...(lasts.value ? { lasts: lasts.value } : {}), ...(only ? { only_action: only.checked } : {}),
+    } : null),
+  };
 }
-export const limit = (n) => (n.most === null ? "自动提交不限次数" : `24 小时内最多自动提交 ${n.most} 次，到了就先问你`);
-export const limited = (n) => n && `，${limit(n)}`;
+const chosen = ({ most, ...rest }) => ({ per_day: { most }, ...rest });
+
+/** 自动提交到什么程度，一样一句；到期了的只有一句。 */
+export const told = (auto) => (auto.expired
+  ? [["你允许过它自动提交，到 ", time(auto.until), " 为止。已到期，现在每次问你"]]
+  : [auto.per_day.most === null ? "自动提交不限次数" : `24 小时内最多自动提交 ${auto.per_day.most} 次，到了就先问你`,
+    auto.until && ["到 ", time(auto.until), " 为止，之后每次问你"],
+    auto.when && "只在你操作它时直接提交，它自己运行时先问你"].filter(Boolean));
 
 /** 改一条；返回新的权限，没有改就是 null。`e` 是看着的那一条，没有时由核心核对。 */
 async function set(app, of, choice, e, active = false) {
-  let most;
+  let how;
   if (choice === "allow" && e && (e.choice !== "allow" || e.auto)) {
     // 本来就不是“允许”的，谈不上放回
     const back = unset(of.permission) === "allow" ? "放回" : "改成";
-    const times = e.auto && perDay(e.auto);
+    const form = e.auto && terms(e.auto);
     const now = e.choice === "allow";
     const yes = await confirm({
-      title: now ? "最多自动提交几次？" : `${back}“允许”？`,
+      title: now ? "自动提交到什么程度？" : `${back}“允许”？`,
       body: [
         h("p", {}, named(e), now ? "。" : ["，现在是“", choices[e.choice][0], `”。${back}以后，它能直接做，不再问你。`]),
-        times?.element,
+        form?.element,
         other(e),
-        e.opens?.length > 0 && h("div", { class: "risk" }, h("strong", {}, back === "放回" ? "注意，放回以后可能会" : "注意"), ul(e.opens.map((x) => u(x))), whole(e.send_full)),
+        e.opens?.length > 0 && h("div", { class: "risk" }, h("strong", {}, back === "放回" ? "注意，放回以后可能会" : "注意"), ul(e.opens.map((x) => u(x))), whole(e.allows_full)),
       ],
       ok: now ? "保存" : `${back}“允许”`,
       danger: !now && back === "改成",
-      ready: times && (() => (most = times.value()) !== null),
+      ready: form && (() => (how = form.value()) !== null),
     });
     if (!yes) return null;
   }
-  return run("set_permission", { app, of, choice, active, ...(e?.seen ? { seen: e.seen } : {}), ...(most ? { per_day: most } : {}) });
+  return run("set_permission", { app, of, choice, active, ...(e?.seen ? { seen: e.seen } : {}), ...(how ? chosen(how) : {}) });
 }
 
 /** 规则页的“改回允许”：先找到它现在是哪一条，好说清楚会放开什么。 */
@@ -131,19 +158,20 @@ function rows(r, changed, active, items, then) {
         later && h("p", { class: "hint" }, "用于“", u(later.title), "”，", later.switch?.on ? ["设置“", u(later.switch.title), "”打开着，它自己运行时也有。"] : "用到时才要。"),
         old ? null : e.scope ? h("p", { class: "hint" }, exact(e.scope)) : e.unset && h("p", { class: "hint" }, "（设置还没有填）"),
         first && h("p", { class: "hint" }, u(e.about)),
-        !old && !r.asked_below && (e.send_full || e.choice === "allow") && canSend(e), !r.asked_below && whole(e.send_full),
+        !old && !e.below && (e.allows_full || e.choice === "allow") && allows(e), !e.below && whole(e.allows_full),
         !(e.contracts?.length > 0) && e.fixed && h("p", { class: "hint" }, "不能单独关：", u(e.fixed)),
         other(e),
-        e.auto && e.choice === "allow" && !r.asked_below && h("p", { class: "hint" }, limit(e.auto.per_day), `；已经 ${e.auto.used} 次。`,
-          action("改次数", async () => {
+        e.auto && !e.below && (e.auto.expired || e.choice === "allow") && told(e.auto).map((x, i, all) => h("p", { class: "hint" }, x,
+          i === 0 && !e.auto.expired && `；已经 ${e.auto.used} 次`, "。",
+          !e.auto.expired && i === all.length - 1 && action("改次数、期限", async () => {
             const now = await set(r.app, e.of, "allow", e, active);
             if (now) await changed(now, e.key);
-          }, { class: "link", "aria-label": `改次数：${e.title}${e.scope ? `：${e.scope}` : ""}` })),
+          }, { class: "link", "aria-label": `改次数、期限：${e.title}${e.scope ? `：${e.scope}` : ""}` }))),
         (e.stricter ?? []).map((s) => h("p", { class: "hint" }, s.rule ? h("a", { href: "#/rules" }, u(s.text)) : u(s.text))),
         notes.map((n) => h("p", { class: "hint" }, u(n))),
         problem),
       pick || (later ? null : tag(choices.allow)),
-      old && compared(old, [e.scope ? exact(e.scope) : e.unset ? "设置还没有填" : "有这一条", ...(e.can_send ?? []).map((x) => u(x))]));
+      old && compared(old, [e.scope ? exact(e.scope) : e.unset ? "设置还没有填" : "有这一条", ...(e.allows ?? []).map((x) => u(x))]));
   }));
 }
 
@@ -190,25 +218,26 @@ function optional(r, changed) {
 
 /**
  * 启用前：会自己运行的应用往网站提交时，先问还是自动。和权限里的开关是同一个，只为待启用的版本选，启用了才生效。
- * `ready()`：填的次数存好了没有，没填好时返回 false。
+ * `ready()`：填的几样存好了没有，没填好时返回 false。
  */
 export function sending(r, changed) {
-  const all = r.runs_alone ? r.items.filter((e) => e.auto && !e.optional && e.scope && e.choice !== "deny") : [];
+  const all = r.runs_alone ? r.items.filter((e) => e.auto?.alone && !e.optional && e.scope && e.choice !== "deny") : [];
   let saving = Promise.resolve(true);
   const ready = () => saving;
   if (all.length === 0) return { element: null, ready };
-  // 次数在这里改，上面那一条不再写
-  r.asked_below = true;
+  // 能提交什么、几次、多久写在这里，上面那一条不再写
+  for (const e of all) e.below = true;
   const one = (e) => {
     const auto = e.choice === "allow";
+    const way = !auto ? "ask" : e.auto.can_limit && e.auto.when ? "action" : "allow";
     const problem = h("p", { class: "error-text", role: "alert" });
-    const save = (choice, per_day) => {
+    const save = (choice, more) => {
       const before = saving;
       saving = before.then(async () => {
         fill(problem);
         try {
-          // 只改次数的先不重画：正要点“同意”的按钮不能换掉
-          const now = await run("set_permission", { app: r.app, of: e.of, choice, ...(e.seen ? { seen: e.seen } : {}), ...(per_day ? { per_day } : {}) });
+          // 只改这几样的先不重画：正要点“同意”的按钮不能换掉
+          const now = await run("set_permission", { app: r.app, of: e.of, choice, ...(e.seen ? { seen: e.seen } : {}), ...more });
           if (choice !== e.choice) await changed(now, e.key);
           return true;
         } catch (x) {
@@ -220,20 +249,22 @@ export function sending(r, changed) {
         }
       });
     };
-    const times = perDay(e.auto);
-    times.element.addEventListener("change", () => {
-      const n = times.value();
-      if (n) save("allow", n);
+    const form = terms(e.auto, false);
+    form.element.addEventListener("change", () => {
+      const how = form.value();
+      if (how) save("allow", chosen(how));
       else saving = Promise.resolve(false);
     });
-    const pick = (choice, ...text) => h("label", { class: "check" }, h("input", {
-      type: "radio", name: `sending ${e.key}`, value: choice, checked: (choice === "allow") === auto, onchange: () => save(choice),
+    const pick = (value, text) => h("label", { class: "check" }, h("input", {
+      type: "radio", name: `sending ${e.key}`, value, checked: value === way,
+      onchange: () => (value === "ask" ? save("ask") : save("allow", e.auto.can_limit ? { only_action: value === "action" } : {})),
     }), h("span", {}, text));
     return h("fieldset", { class: "how-long sending" }, h("legend", {}, "往 ", exact(e.scope.split("（")[0]), " 提交内容"),
-      e.can_send.map((x) => h("p", {}, u(x))), whole(e.send_full),
+      e.allows.map((x) => h("p", {}, u(x))), whole(e.allows_full),
       pick("ask", "每次问我（你不在时会等着，不会发）"),
-      pick("allow", "自动提交，不问我"),
-      auto && h("div", { class: "risk" }, h("p", {}, "以后的内容不会先给你看，发出去收不回。"), times.element),
+      e.auto.can_limit && pick("action", "我操作它时直接提交，它自己运行时先问我"),
+      pick("allow", e.auto.can_limit ? "都自动提交，不问我" : "自动提交，不问我"),
+      auto && h("div", { class: "risk" }, h("p", {}, "以后的内容不会先给你看，发出去收不回。"), form.element),
       problem);
   };
   return { element: h("section", { class: "sendings" }, h("h2", {}, "它自己运行时，要提交的内容先问你吗？"), all.map(one),

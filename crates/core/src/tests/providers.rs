@@ -277,6 +277,8 @@ fn a_denied_permission_needs_nobody() {
         choice: crate::approver::Choice::Deny,
         seen: None,
         per_day: None,
+        lasts: None,
+        only_action: None,
         active: false,
     });
     assert!(e.permissions("a").needs[0].denied);

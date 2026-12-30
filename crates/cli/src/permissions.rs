@@ -10,7 +10,7 @@ use wishledger_core::{
     contract::{Contract, ContractField},
     manifest::PermissionItem,
     optional::{OptionalChoice, OptionalNow},
-    sends::PerDay,
+    sends::{Lasts, PerDay, Terms},
     switches::PermissionEntry,
 };
 
@@ -61,19 +61,72 @@ pub fn refuse(s: &str) -> Result<bool, String> {
     }
 }
 
-pub fn per_day(s: &str) -> Result<PerDay, String> {
-    let most = match s {
-        "unlimited" => None,
-        n => Some(
-            n.parse()
-                .map_err(|_| format!("{s:?} 要写成一个数，或 unlimited（不限）"))?,
-        ),
-    };
-    Ok(PerDay { most })
+/// 往网站提交的选 allow 时，自动提交到什么程度。没写的照现在的。
+#[derive(clap::Args)]
+pub struct AutoArgs {
+    /// 往网站提交的选 allow 时：24 小时内最多自动提交几次，或 unlimited（不限）；到了就先问你。默认 20
+    #[arg(long, requires = "set", value_name = "次数|unlimited")]
+    per_day: Option<String>,
+    /// 往网站提交的选 allow 时：自动提交多久，从现在算起；到期就回到每次问你。默认 always（一直）
+    #[arg(long, requires = "set", value_name = "always|day|week|month")]
+    lasts: Option<String>,
+    /// 往网站提交的选 allow 时：action 只在你操作它时直接提交，它自己运行时先问你；any 都直接提交。默认 any
+    #[arg(long, requires = "set", value_name = "any|action")]
+    when: Option<String>,
 }
 
-/// 自动提交的上限。
-pub fn limit(n: &PerDay) -> String {
+impl AutoArgs {
+    fn per_day(&self) -> Result<Option<PerDay>, String> {
+        let one = |s: &String| match s.as_str() {
+            "unlimited" => Ok(PerDay { most: None }),
+            n => (n.parse().map(|n| PerDay { most: Some(n) }))
+                .map_err(|_| format!("{s:?} 要写成一个数，或 unlimited（不限）")),
+        };
+        self.per_day.as_ref().map(one).transpose()
+    }
+
+    fn lasts(&self) -> Result<Option<Lasts>, String> {
+        let one = |s: &String| {
+            Ok(match s.as_str() {
+                "always" => Lasts::Always,
+                "day" => Lasts::Day,
+                "week" => Lasts::Week,
+                "month" => Lasts::Month,
+                _ => {
+                    return Err(format!(
+                        "{s:?} 要写成 always（一直）、day（一天）、week（一周）或 month（一个月）"
+                    ));
+                }
+            })
+        };
+        self.lasts.as_ref().map(one).transpose()
+    }
+
+    fn only_action(&self) -> Result<Option<bool>, String> {
+        let one = |s: &String| match s.as_str() {
+            "any" => Ok(false),
+            "action" => Ok(true),
+            _ => Err(format!("{s:?} 要写成 any 或 action（只在你操作它时）")),
+        };
+        self.when.as_ref().map(one).transpose()
+    }
+}
+
+/// 自动提交到什么程度。
+pub fn terms(t: &Terms) -> String {
+    let mut out = times(&t.per_day);
+    if let Some(until) = t.until {
+        let _ = write!(out, "；到 {} 为止", show::time(until));
+    }
+    if t.when.is_some() {
+        out += ONLY_ACTION;
+    }
+    out
+}
+
+const ONLY_ACTION: &str = "；只在你操作它时直接提交，它自己运行时先问你";
+
+fn times(n: &PerDay) -> String {
     match n.most {
         Some(n) => format!("24 小时内最多自动提交 {n} 次，到了就先问你"),
         None => "自动提交不限次数".into(),
@@ -103,11 +156,12 @@ pub fn set(
     app: String,
     key: &str,
     to: &str,
-    per_day: Option<PerDay>,
+    auto: &AutoArgs,
     yes: bool,
     json: bool,
 ) -> Result<Option<Command>, String> {
     let to = choice(to)?;
+    let (per_day, lasts, only_action) = (auto.per_day()?, auto.lasts()?, auto.only_action()?);
     let of = PermissionItem::from(key);
     let mut entry: Option<PermissionEntry> = None;
     // 待启用的版本里没有的，可能在正在用的版本里
@@ -132,6 +186,8 @@ pub fn set(
         choice: to,
         seen: entry.as_ref().and_then(|e| e.seen.clone()),
         per_day,
+        lasts,
+        only_action,
         active: false,
     };
     let Some(e) = entry else {
@@ -151,7 +207,8 @@ pub fn set(
         }
         return Ok(Some(command));
     }
-    if e.choice == Choice::Allow && per_day.is_none() || yes {
+    let same = per_day.is_none() && lasts.is_none() && only_action.is_none();
+    if e.choice == Choice::Allow && same || yes {
         return Ok(Some(command));
     }
     // 本来就不是“允许”的，谈不上放回
@@ -165,8 +222,22 @@ pub fn set(
         e.choice.title()
     );
     if let Some(a) = &e.auto {
-        let n = per_day.unwrap_or(a.per_day);
-        let _ = write!(text, "\n{}。", limit(&n));
+        let n = per_day.unwrap_or(a.terms.per_day);
+        let _ = write!(text, "\n{}", times(&n));
+        let still = a.terms.until.filter(|_| !a.expired);
+        match (lasts, still) {
+            (Some(Lasts::Day), _) => text += "；从现在起一天，之后每次问你",
+            (Some(Lasts::Week), _) => text += "；从现在起一周，之后每次问你",
+            (Some(Lasts::Month), _) => text += "；从现在起 30 天，之后每次问你",
+            (None, Some(t)) => {
+                let _ = write!(text, "；到 {} 为止", show::time(t));
+            }
+            _ => {}
+        }
+        if only_action.unwrap_or(a.terms.when.is_some()) {
+            text += ONLY_ACTION;
+        }
+        text += "。";
         if n.most.is_none() {
             let _ = write!(
                 text,
@@ -184,7 +255,7 @@ pub fn set(
         for o in &e.opens {
             let _ = write!(text, "\n  - {}", esc(o));
         }
-        text += &whole(&e.send_full);
+        text += &whole(&e.allows_full);
     }
     let text = clean(&text);
     if json || !std::io::stdin().is_terminal() {
@@ -205,13 +276,13 @@ pub fn name(e: &PermissionEntry) -> String {
     format!("{}{scope}", esc(&e.title))
 }
 
-/// 往网站提交的全文：写死的内容都在里面。
+/// 限定的全文：写死的内容都在里面。
 pub fn whole(full: &str) -> String {
     match full.is_empty() {
         true => String::new(),
         false => {
             let lines = full.lines().map(|l| format!("\n    {}", esc(l)));
-            format!("\n能提交的全文：{}", lines.collect::<String>())
+            format!("\n限定的全文：{}", lines.collect::<String>())
         }
     }
 }
@@ -240,7 +311,7 @@ pub fn optional(app: &str, all: &[OptionalNow], entries: &[PermissionEntry]) -> 
         let _ = writeln!(out, "      {alone}");
         for e in entries.iter().filter(|e| g.items.contains(&e.key)) {
             let _ = writeln!(out, "      {}", name(e));
-            for s in &e.can_send {
+            for s in &e.allows {
                 let _ = writeln!(out, "        {}", esc(s));
             }
         }
@@ -275,10 +346,17 @@ pub fn entries(app: &str, all: &[PermissionEntry]) -> String {
             ""
         };
         let _ = writeln!(out, "  - [{}] {}{added}", e.choice.title(), name(e));
-        if let (Some(a), Choice::Allow) = (&e.auto, e.choice) {
-            let _ = writeln!(out, "      {}；已经 {} 次", limit(&a.per_day), a.used);
+        match (&e.auto, e.auto.as_ref().and_then(|a| a.terms.until)) {
+            (Some(a), _) if e.choice == Choice::Allow => {
+                let _ = writeln!(out, "      {}；已经 {} 次", terms(&a.terms), a.used);
+            }
+            (Some(a), Some(t)) if a.expired => {
+                let t = show::time(t);
+                let _ = writeln!(out, "      你允许它自动提交到 {t}，已到期，现在每次问你");
+            }
+            _ => {}
         }
-        for s in &e.can_send {
+        for s in &e.allows {
             let _ = writeln!(out, "      {}", esc(s));
         }
         if before != e.of.permission {
@@ -452,7 +530,7 @@ fn auto_item(app: Option<&str>, i: &AutoItem) -> String {
                 "{} 往 {} 提交内容，{}{}",
                 show::named(name, app),
                 esc(site),
-                limit(&auto.per_day),
+                terms(&auto.terms),
                 (can_send.iter())
                     .map(|s| format!("\n    {}", esc(s)))
                     .collect::<String>()

@@ -24,7 +24,7 @@ use ureq::{
 };
 use url::Url;
 
-use super::{Credential, NetActor, decode, network};
+use super::{Credential, NetActor, decode, items_now, names, network};
 use crate::{
     approver::domain_matches,
     broker::internal,
@@ -92,11 +92,12 @@ pub(crate) fn items_of(a: &NetSendArgs) -> Option<SendItems> {
     send_items::list(b.kind?, &b.body?)
 }
 
-/// 例子里写的提交，不合清单里写的限定的地方。
+/// 例子里写的提交，不合清单里写的限定的地方。`tapped`：是在界面上操作的那一步。
 pub(crate) fn beyond_limits(
     m: &Manifest,
     settings: &BTreeMap<String, String>,
     a: &NetSendArgs,
+    tapped: bool,
 ) -> Option<String> {
     let items = m.items(settings);
     let url = a.url.as_deref().and_then(|u| Url::parse(u).ok());
@@ -117,6 +118,7 @@ pub(crate) fn beyond_limits(
         })
         .collect();
     let sent = Sent {
+        tapped,
         method: a.method,
         url: url.as_ref(),
         headers,
@@ -247,7 +249,7 @@ impl Outgoing {
     }
 
     /// 清单的哪几条“往网站提交”管得到它，合不合那几条的限定。
-    fn fitting<'a>(&self, items: &'a [ItemNow]) -> RequestResult<Vec<&'a ItemNow>> {
+    fn fitting<'a>(&self, cx: &Cx, items: &'a [ItemNow]) -> RequestResult<Vec<&'a ItemNow>> {
         let here = |d: &String| match &self.to {
             To::Url(_) => domain_matches(d, &self.host),
             To::Address { mark, .. } => same_address(d, mark),
@@ -259,6 +261,7 @@ impl Outgoing {
         let kind = self.headers.iter().find(|(k, _)| k == CONTENT_TYPE);
         let headers = self.headers.iter().filter(|(k, _)| k != CONTENT_TYPE);
         let sent = Sent {
+            tapped: cx.tapped,
             method: self.method,
             url: match &self.to {
                 To::Url(u) => Some(u),
@@ -361,16 +364,6 @@ impl<T: Transport> Transport for Watched<T> {
     }
 }
 
-/// 清单的各条权限；agent 没有。
-fn items_now(cx: &Cx) -> RequestResult<Vec<ItemNow>> {
-    let items = cx.app.map(|a| cx.core.items_of(a)).transpose();
-    Ok(items.map_err(internal)?.unwrap_or_default())
-}
-
-fn names(items: &[&ItemNow]) -> Vec<String> {
-    items.iter().map(|i| i.of.to_string()).collect()
-}
-
 const UNSURE: &str = "不知道有没有成功：先到那边看看有没有，不要直接再提交";
 
 impl NetActor {
@@ -407,7 +400,8 @@ impl NetActor {
             None => "，不带密钥".into(),
         };
         let items = items_now(cx);
-        let fitting = match (items.as_ref().map_err(Clone::clone)).and_then(|i| out.fitting(i)) {
+        let fitting = match (items.as_ref().map_err(Clone::clone)).and_then(|i| out.fitting(cx, i))
+        {
             Ok(f) => f,
             Err(e) => return Preview::failed(summary, e).resources(resources),
         };
@@ -481,7 +475,7 @@ impl NetActor {
         }
         // 再核对一遍真正要发的
         let items = items_now(cx)?;
-        let fitting = out.fitting(&items)?;
+        let fitting = out.fitting(cx, &items)?;
         if json!(names(&fitting)) != approved.check["within"] {
             return Err(RequestError::new(
                 ErrorCode::Changed,

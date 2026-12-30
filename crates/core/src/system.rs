@@ -17,7 +17,9 @@ use serde_json::{Value, json};
 
 use crate::{
     app_file::{Brought, put_back},
-    approver::{BasisKind, Decision, Rule, RuleSpec, add_rule, covers, list_rules, moved_text},
+    approver::{
+        BasisKind, Decision, ListedRule, Rule, RuleSpec, add_rule, covers, list_rules, moved_text,
+    },
     asking::{AskedInRun, Said},
     broker::{Asker, Collector, PlanItem},
     builtin::{
@@ -49,12 +51,12 @@ use crate::{
     sandbox::{self, Stop},
     secrets,
     secrets::HIDDEN,
-    sends,
+    sends::{self, Chosen},
     switches::apply_staged,
     switches::{chosen_lines, item_text},
     text::clip,
     timeline::{Operation, OperationStatus, RunDetail},
-    types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
+    types::{ErrorCode, Event, Message, Preview, Reply, RequestError, RequestResult},
     ui::{look::look, view::UiAction},
     uninstall::{STATE_SET, is_cleared, is_gone},
     updates,
@@ -351,9 +353,16 @@ impl System {
                 choice,
                 seen,
                 per_day,
+                lasts,
+                only_action,
                 active,
             } => {
-                c.set_permission(&app, &of, choice, seen.as_deref(), per_day, active)?;
+                let chosen = Chosen {
+                    per_day,
+                    lasts,
+                    only_action,
+                };
+                c.set_permission(&app, &of, choice, seen.as_deref(), chosen, active)?;
                 // 去掉的是卸载以后留下的：没有权限可列
                 if c.app(&app)?.is_none() {
                     return Ok(Response::Done);
@@ -523,7 +532,7 @@ impl System {
                 let d = c.run_detail(run)?.ok_or(not_found("没有这次运行"))?;
                 Response::Run(Box::new(d))
             }
-            Command::Rules {} => Response::Rules(list_rules(&c.store)?),
+            Command::Rules {} => Response::Rules(c.listed_rules()?),
             Command::AddRule { rule } => {
                 rule.validate().map_err(invalid)?;
                 let notice = c.rule_notice(&rule)?;
@@ -534,7 +543,7 @@ impl System {
                         id,
                         spec: rule,
                         switch: None,
-                        per_day: None,
+                        terms: None,
                         limits: None,
                     },
                 }
@@ -929,6 +938,15 @@ impl Core {
         }
         self.app(app)?
             .ok_or_else(|| not_found(format!("没有安装应用 {app}")))
+    }
+
+    fn listed_rules(&self) -> DbResult<Vec<ListedRule>> {
+        let now = self.latest_now()?;
+        let listed = |rule: Rule| ListedRule {
+            expired: rule.expired(now),
+            rule,
+        };
+        Ok((list_rules(&self.store)?.into_iter()).map(listed).collect())
     }
 
     /// 添加规则时要让用户知道的：内容会发给谁，规则现在有没有用。
@@ -2175,7 +2193,7 @@ impl Core {
                 .store
                 .tx(|tx| is_cleared(tx, &o.app_id, o.request_id))
                 .map_err(RequestError::failed)?;
-        let approve = |_, _| Ok(());
+        let approve = |_: Preview| Ok(());
         let cx = Cx {
             chat: None,
             core: self,
@@ -2192,6 +2210,7 @@ impl Core {
             sending: None,
             read: &OnceLock::new(),
             picked: None,
+            tapped: false,
             session: None,
             record_data: &|_| Ok(()),
         };

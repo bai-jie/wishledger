@@ -43,6 +43,8 @@ pub fn change(app: &str, key: &str, choice: Choice, seen: Option<String>) -> Com
         choice,
         seen,
         per_day: None,
+        lasts: None,
+        only_action: None,
         active: false,
     }
 }
@@ -61,7 +63,7 @@ fn deny(e: &Env, app: &str, key: &str) {
 
 fn rules(e: &Env) -> Vec<crate::approver::Rule> {
     match e.run(Command::Rules {}) {
-        Response::Rules(r) => r,
+        Response::Rules(r) => r.into_iter().map(|r| r.rule).collect(),
         r => panic!("{r:?}"),
     }
 }

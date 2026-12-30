@@ -112,9 +112,8 @@ enum Sub {
         /// 放回允许时不再询问
         #[arg(long, requires = "set")]
         yes: bool,
-        /// 往网站提交的选 allow 时：24 小时内最多自动提交几次，或 unlimited（不限）；到了就先问你。默认 20
-        #[arg(long, requires = "set", value_name = "次数|unlimited")]
-        per_day: Option<String>,
+        #[command(flatten)]
+        auto: permissions::AutoArgs,
         /// 用到时才要的一组，马上生效：ask 收回，用到时再问；deny 不给，也不再问。给它要在它的界面里用到时给
         #[arg(long, num_args = 2, value_names = ["哪一组", "ask|deny"], conflicts_with_all = ["confirm", "set"])]
         optional: Vec<String>,
@@ -905,11 +904,10 @@ fn run(args: Args) -> Result<(), String> {
             app,
             set,
             yes,
-            per_day,
+            auto,
             ..
         } if !set.is_empty() => {
-            let per_day = per_day.as_deref().map(permissions::per_day).transpose()?;
-            match permissions::set(&c, app, &set[0], &set[1], per_day, yes, args.json)? {
+            match permissions::set(&c, app, &set[0], &set[1], &auto, yes, args.json)? {
                 Some(c) => c,
                 None => return Ok(()),
             }

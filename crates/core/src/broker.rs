@@ -442,7 +442,7 @@ impl Core {
         if let (Some(c), Handler::Builtin(spec, actor)) = (collector, handler)
             && spec.effect == Effect::Mutating
         {
-            let (approve, record) = (|_: String, _: Vec<Resource>| Ok(()), |_: &Value| Ok(()));
+            let (approve, record) = (|_: Preview| Ok(()), |_: &Value| Ok(()));
             let cx = self.cx(step, collector, &approve, &record, &|| None);
             let kept = actor.planned(&cx, step.capability, step.args, &preview);
             let most = self.limits().run_bytes;
@@ -556,7 +556,7 @@ impl Core {
     fn preview(&self, step: &Step, handler: &Handler, c: Option<&Collector>) -> Preview {
         match handler {
             Handler::Builtin(_, actor) => {
-                let approve = |_, _| Ok(());
+                let approve = |_: Preview| Ok(());
                 let record = |_: &Value| Ok(());
                 let cx = self.cx(step, c, &approve, &record, &|| None);
                 actor.preview(&cx, step.capability, step.args)
@@ -578,7 +578,7 @@ impl Core {
         &'a self,
         step: &'a Step,
         c: Option<&'a Collector>,
-        approve: &'a dyn Fn(String, Vec<Resource>) -> RequestResult<()>,
+        approve: &'a dyn Fn(Preview) -> RequestResult<()>,
         record_data: &'a dyn Fn(&Value) -> RequestResult<()>,
         cancelled: Stop<'a>,
     ) -> Cx<'a> {
@@ -599,6 +599,7 @@ impl Core {
             read: &step.read,
             picked: (step.asked.filter(|_| self.tapped(step)))
                 .and_then(|a| self.approvals.picks(a)),
+            tapped: self.tapped(step),
             session: step.session,
             record_data,
         }
@@ -1071,10 +1072,7 @@ impl Core {
         c: Option<&Collector>,
     ) -> RequestResult {
         self.start(step, preview)?;
-        let approve = |summary: String, resources: Vec<Resource>| {
-            let p = Preview::ok(summary, "", Value::Null).resources(resources);
-            self.decide(step, &p, Asks::Ask)
-        };
+        let approve = |p: Preview| self.decide(step, &p, Asks::Ask);
         let record = |data: &Value| {
             let p = Preview {
                 data: data.clone(),

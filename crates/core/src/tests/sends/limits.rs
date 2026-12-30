@@ -85,15 +85,19 @@ fn it_is_told_before_agreeing() {
     let r = e.permissions("post");
     let i = r.items.iter().find(|i| i.key == KEY).unwrap();
     assert_eq!(
-        i.can_send,
+        i.allows,
         [
             "只能往 a.example.com 提交下面这样的，别的一律拒绝。",
             "它叫这件事“记一条”：POST /hook。每次变的：“内容”（最多 5 字）。其余写死。",
             "一次运行最多 3 次。",
         ]
     );
-    assert!(i.send_full.contains("\"to\": \"me\""), "{}", i.send_full);
-    assert!(i.opens.iter().any(|o| o.contains("记一条")));
+    assert!(
+        i.allows_full.contains("\"to\": \"me\""),
+        "{}",
+        i.allows_full
+    );
+    assert_eq!(i.opens[1..4], i.allows, "照这个先后");
     assert!(r.permissions.iter().any(|l| l.contains("记一条")), "{r:?}");
     let (_, asked) = run_and_agree(&e, "post", &[ONCE]);
     let notes = &asked[0].send.as_ref().unwrap().notes;
@@ -102,7 +106,7 @@ fn it_is_told_before_agreeing() {
     e.enable(sender("any", "return '';"));
     let r = e.permissions("any");
     let i = r.items.iter().find(|i| i.key == KEY).unwrap();
-    assert!(i.can_send[0].contains("提交什么不限") && i.send_full.is_empty());
+    assert!(i.allows[0].contains("提交什么不限") && i.allows_full.is_empty());
 }
 
 /// 限定变了，“以后都允许”就不算了；只是数字变小的还算。
@@ -203,7 +207,7 @@ fn choosing_before_enabling_remembers_the_limits() {
     let Response::Rules(r) = e.run(Command::Rules {}) else {
         panic!()
     };
-    assert_eq!(r[0].limits.as_ref().unwrap().per_run, Some(3));
+    assert_eq!(r[0].rule.limits.as_ref().unwrap().per_run(), Some(3));
     assert_eq!((run_and_agree(&e, "post", &[]).1.len(), hits(&s)), (0, 1));
 }
 
@@ -452,14 +456,14 @@ fn an_address_kept_as_a_secret_can_be_limited() {
     let r = e.permissions("post");
     let i = r.items.iter().find(|i| i.key == "net.send:@to").unwrap();
     assert!(
-        i.can_send[0].contains("就这一个地址，而且只能提交下面这样的"),
+        i.allows[0].contains("就这一个地址，而且只能提交下面这样的"),
         "{:?}",
-        i.can_send
+        i.allows
     );
     assert!(
-        i.can_send[1].contains("“消息”（最多 3 字）"),
+        i.allows[1].contains("“消息”（最多 3 字）"),
         "{:?}",
-        i.can_send
+        i.allows
     );
     choose(&e, "post", "net.send:@to", Choice::Allow);
     e.finish_pending("post");

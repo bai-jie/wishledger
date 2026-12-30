@@ -1026,9 +1026,13 @@ async function home() {
 /** 暂时没有响应。接着 approving。 */
 async function offline() {
   step("断开：暂时没有响应会自己恢复");
+  // 最早的那一个等了一路，机器忙时可能快满五分钟了：换一个新的
+  const waiting = async () => JSON.parse(await cli("--json", "approvals")).data;
+  for (const p of await waiting()) await cli("reject", String(p.id), p.digest, "换一个");
+  await host.agent("true");
+  const left = await until("新的一个", async () => (await waiting())[0]);
   await go("#/approvals/99999");
   await see("你要看的那个请求已经答复过");
-  const [left] = JSON.parse(await cli("--json", "approvals")).data;
   await page.evaluate((h) => { location.hash = h; }, `#/approvals/${left.id}`);
   // 换页动画还在放、刚放完时都锁着：在页面里一直看，分两步查会晚
   const locked = await page.evaluate(async () => {
@@ -1459,6 +1463,8 @@ async function optional() {
   await closed();
   await see("你没有给它这个权限");
   await shot("用到时要权限-不给", { only: ["", "-手机"] });
+  // 先收起这一句：下面等到的要是新的一句，不然点它时正好被换掉
+  await click("知道了", "#main");
   await click("抄第二条", "#main");
   await see("改主意了");
   assert.equal(await card(), null, "不给以后不再弹");
@@ -1666,7 +1672,7 @@ async function sending() {
   // 到了次数：先问，不是失败
   card = await ask();
   await count(6, "到了上限要先问");
-  assert.ok(await card.evaluate((e) => e.innerText.includes("24 小时内已经自动提交 2 次，到了你定的上限，所以又问你。想改次数，选“以后都允许”。")), "不用点开细节");
+  assert.ok(await card.evaluate((e) => e.innerText.includes("24 小时内已经自动提交 2 次，到了你定的上限，所以又问你。想改的话，选“以后都允许”。")), "不用点开细节");
   await shot("提交-满次数又问", { only: ["", "-手机"] });
   await answer(card, ".reject");
 
@@ -1690,7 +1696,7 @@ async function sending() {
   await page.select(sel, "allow");
   await click("改成“允许”", "dialog");
   await see("最多自动提交 20 次");
-  await click("改次数");
+  await click("改次数、期限");
   await page.click("dialog input[name=no-limit]");
   await until("说清不限会怎样", () => page.$eval("dialog[open]", (e) => /都不会再问你.*1000 次会通知你.*自动同意/s.test(e.innerText)));
   await shot("提交-不限次数", { only: ["", "-手机"] });
@@ -1849,6 +1855,67 @@ async function webhooks() {
   await page.click("dialog.asking .approve");
   await until("批准的发了", async () => (await got()).length === 4);
   await see("提交了，收不回");
+  await onTerms(got);
+}
+
+/** 以后都允许，一周，只在操作时直接提交：再点就不问，它自己运行照样先问。接着上面的“开播提醒”。 */
+async function onTerms(got) {
+  const tap = async () => {
+    await go("#/app/webhook");
+    await go("#/open/webhook");
+    await click("告诉大家", "#main");
+  };
+  await tap();
+  await page.waitForSelector("dialog.asking[open]");
+  await page.click("dialog.asking .how-long input[value=always]");
+  const form = "dialog.asking .terms";
+  assert.deepEqual(await page.$eval(form, (e) => [e.querySelector("select").value, e.querySelector("input[name=only-action]").checked]), ["always", false], "默认一直、都直接提交");
+  await page.select(`${form} select[name=lasts]`, "week");
+  await page.click(`${form} input[name=only-action]`);
+  await until("写明到哪天", () => page.$eval(form, (e) => /到 (\d+年)?\d+月\d+日 \d+:\d+ 为止。到了期限或次数就先问你/.test(e.innerText)));
+  await shot("自动提交-期限和什么时候", { only: ["", "-手机"] });
+  await until("可以点了", () => page.$eval("dialog.asking .approve", (e) => !e.disabled));
+  await page.click("dialog.asking .approve");
+  await until("批准的发了", async () => (await got()).length === 5);
+  await tap();
+  await until("不问就发了", async () => (await got()).length === 6);
+  assert.equal(await page.$("dialog.asking[open]"), null, "操作时不再问");
+
+  await go("#/app/webhook");
+  await see("为止，之后每次问你");
+  await see("只在你操作它时直接提交，它自己运行时先问你");
+  await shot("自动提交-权限", { only: ["", "-手机"] });
+  await click("运行一次");
+  await go("#/approvals");
+  const card = await until("它自己运行的又问", async () => {
+    for (const c of await page.$$(".card:not(.over)")) if (await c.evaluate((e) => e.innerText.includes("这一次不是，所以问你。想改的话"))) return c;
+    return null;
+  });
+  assert.equal((await got()).length, 6, "没批准不能发");
+  // 批准这一次，不拒绝：失败了会占掉首页“要你处理的”一行，后面要看那里
+  await until("可以点了", () => card.$eval(".approve", (e) => !e.disabled));
+  await (await card.$(".approve")).click();
+  await until("批准的这一次发了", async () => (await got()).length === 7);
+
+  // 只改次数，期限不变；改成一直，就没有期限了
+  const rule = async () => JSON.parse(await cli("--json", "rules")).data.find((r) => r.app === "webhook");
+  const before = await rule();
+  assert.ok(before.until > Date.now() + 6 * 86400000 && before.when === "action", JSON.stringify(before));
+  await go("#/app/webhook");
+  await click("改次数、期限");
+  assert.equal(await page.$eval("dialog[open] select[name=lasts]", (e) => e.selectedOptions[0].text), "不变");
+  const most = await page.$("dialog[open] input[name=per-day]");
+  await most.evaluate((e) => { e.value = ""; });
+  await most.type("7");
+  await shot("自动提交-改", { only: ["", "-手机"] });
+  await click("保存", "dialog");
+  await see("24 小时内最多自动提交 7 次");
+  assert.deepEqual([(await rule()).until, (await rule()).per_day.most], [before.until, 7]);
+  await click("改次数、期限");
+  await page.select("dialog[open] select[name=lasts]", "always");
+  await click("保存", "dialog");
+  await unseen("为止，之后每次问你");
+  assert.deepEqual([(await rule()).until, (await rule()).when], [undefined, "action"]);
 }
 
 async function homePage() {

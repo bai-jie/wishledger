@@ -4,7 +4,7 @@
 import { run } from "/api.js";
 import { action, empty, exact, fill, h, toast, turns, u } from "/dom.js";
 import { icon } from "/icons.js";
-import { limit } from "/permissions.js";
+import { told as how } from "/permissions.js";
 import { describe } from "/rules.js";
 import { status, time } from "/words.js";
 
@@ -38,7 +38,7 @@ function told({ what: w }, app) {
   if (w.kind === "send") {
     return [[!app && [h("a", { href: `#/app/${encodeURIComponent(w.app)}` }, u(w.name)), " "], "往 ", exact(w.site), " 提交内容",
       w.can_send?.length > 0 && h("details", { class: "inner" }, h("summary", {}, "能提交什么"), w.can_send.map((x) => h("p", { class: "hint" }, u(x)))),
-      h("p", { class: "hint" }, limit(w.auto.per_day), "。")],
+      how(w.auto).map((x) => h("p", { class: "hint" }, x, "。"))],
     "改回每次问我", () => run("set_permission", { app: w.app, of: w.of, choice: "ask" }), "改好了，以后每次问你"];
   }
   if (w.optional) {
