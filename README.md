@@ -13,7 +13,8 @@
 > 2. 删掉 `crates/core/src/migrate/`、`tests/migrate.rs` 和它的测试数据，再照编译错误删掉只为它写的代码（`upgrading`、`upgrade_backup` 等，外壳里也有），更旧的格式拒绝打开；
 > 3. 把应用接口整理一遍再定为第 1 版：清单、能力和它们的参数、应用界面的部件、`crates/core/catalog/` 里的约定，不好的名字改掉，没用的删掉；
 > 4. 查一遍文档和代码里只为开发阶段写的话（`grep` “试用版”“开发阶段”“试验中”）；
-> 5. 从这一版起才承诺兼容，把 [AGENTS.md](AGENTS.md) 里“数据迁移”那条约定改成正式的做法。
+> 5. 正式发布的安装包从头编译，去掉 `package.yml` 里的缓存；
+> 6. 从这一版起才承诺兼容，把 [AGENTS.md](AGENTS.md) 里“数据迁移”那条约定改成正式的做法。
 
 ## 试用版下载
 
@@ -269,7 +270,7 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 - 测试联网的应用：调试版（不含发布的程序）认 `WISHLEDGER_TEST_SITE=127.0.0.1:端口`，应用要去的网站全都换成本机这个假的，`tests/ui/run.py` 用它。
 - 试“过了几天会怎样”：调试版认 `WISHLEDGER_TEST_DAYS_AHEAD=天数`，程序的时间快这么多天，系统时间不动。
 - 崩溃时默认不留核心转储，里面可能有密钥和用户的内容。要查崩溃就用 `WISHLEDGER_CORE_DUMPS=1` 启动，用完删掉转储；沙箱里仍然不留。
-- 推送到 `main` 或开 PR 时，GitHub Actions（`.github/workflows/ci.yml`）在 Linux 和 macOS 上跑同样的检查，通过后构建 release 版（Linux x64、macOS arm64，未签名），在那次运行页面的 Artifacts 里下载，保留 14 天。界面的端到端测试不在里面。`nix.yml` 只在相关文件变动时构建 flake，并在 NixOS 虚拟机里试一遍（`tests/nix/smoke.sh`）。
+- 推送到 `main` 或开 PR 时，GitHub Actions（`.github/workflows/ci.yml`）在 Linux 和 macOS 上跑同样的检查；PR 的还会构建 release 版（Linux x64、macOS arm64，未签名），在那次运行页面的 Artifacts 里下载，保留 14 天。`main` 的由 `release.yml` 打包成试用版。界面的端到端测试不在里面。`nix.yml` 只在相关文件变动时构建 flake，并在 NixOS 虚拟机里试一遍（`tests/nix/smoke.sh`）。
 - 界面：服务在 `crates/core/src/web/`，前端在它的 `assets/`（原生 ES 模块，没有构建步骤，编译时内嵌）。改了要重新 `cargo build`。`home.js` 首页，`nav.js` 导航，`me.js`“我的”，`place.js`“数据在哪”，`appbar.js` 打开应用时顶上的一条，`widgets.js` 应用界面的部件，`canvas.js` 其中的画布；样子在 `app.css`（颜色、字号等变量）、`shell.css`、`view.css` 和 `effects.css`（特效，可以整个关掉）。
 - 桌面版：检查和测试要在 nix 的 `desktop` 开发环境里（见“试用”），命令加上 `--manifest-path crates/desktop/Cargo.toml --target-dir target`；CI 是 `desktop.yml`（Linux 和 Mac）；打包是 `crates/desktop/packaging/linux.sh` 和 `flake.nix` 的 `desktop`，Mac 是 `crates/desktop/mac/bundle.sh`，由 `package.yml` 试一遍（发试用版时，或手动运行）。它和 `wishledger` 之间传什么在 `crates/cli/src/desktop.rs`。窗口、任务栏和通知的图标来自 `wishledger-desktop.desktop`，要看就把它和 `icons/icon.png`（改名 `wishledger-desktop.png`）放进 `~/.local/share` 的 `applications/`、`icons/hicolor/256x256/apps/`。
 - 安卓版：外壳在 `android/`（Kotlin，不用 Gradle），和核心之间传什么写在 `crates/cli/src/android.rs`，做法见 [docs/android.md](docs/android.md)。先用 NDK（API 33）编译 `cargo build -p wishledger --target aarch64-linux-android`，再用 `android/build.sh arm64-v8a=…` 打安装包，要的工具见脚本开头。平时编译别的部分不需要这些。
