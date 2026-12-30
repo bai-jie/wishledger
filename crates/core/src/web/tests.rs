@@ -521,6 +521,19 @@ fn app_files_go_through_their_own_path() {
     assert!(a.body.contains("沙箱"), "{}", a.body);
 }
 
+/// 外壳转交的也一样：装之前看和装，收得下一样大的文件。
+#[test]
+fn the_shell_can_pass_on_a_whole_app_file() {
+    let e = Env::new();
+    let big = " ".repeat(http::MAX_BODY + 1);
+    for path in [IMPORT, INSPECT] {
+        let (status, r) = e.web.call(path, big.as_bytes());
+        assert_eq!(status, 200, "{path}");
+        assert!(String::from_utf8_lossy(&r).contains("不完整"), "{path}");
+    }
+    assert_eq!(e.web.call("/api/command", big.as_bytes()).0, 413);
+}
+
 /// 每一页都要表态：整套外观都用，还是要看清再决定、只换底色。漏了的当成后一种。
 #[test]
 fn every_page_says_how_much_of_the_look_it_takes() {

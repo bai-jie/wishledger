@@ -513,7 +513,7 @@ impl Web {
     /// 外壳转交的一个请求，返回状态和 JSON。调用的人要保证它来自我们自己的页面。
     pub fn call(self: &Arc<Self>, path: &str, body: &[u8]) -> (u16, Cow<'static, [u8]>) {
         let most = match path {
-            IMPORT => app_file::MAX_FILE,
+            IMPORT | INSPECT => app_file::MAX_FILE,
             ACT => picking::MAX_BODY,
             _ => http::MAX_BODY,
         };
