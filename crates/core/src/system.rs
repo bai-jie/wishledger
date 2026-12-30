@@ -53,6 +53,7 @@ use crate::{
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
     ui::{look::look, view::UiAction},
     uninstall::{STATE_SET, is_cleared, is_gone},
+    updates,
     wish::fix::FixRequest,
 };
 
@@ -157,7 +158,7 @@ impl System {
         &self.core.options
     }
 
-    /// 常驻进程每秒调用一次：发出到期的定时事件，每小时清理一次过期内容。
+    /// 常驻进程每秒调用一次：发出到期的定时事件，每小时清理一次过期内容、看看该不该检查更新。
     pub fn tick(&self) -> CommandResult<()> {
         self.core.check_clock()?;
         self.core.tick()?;
@@ -166,6 +167,7 @@ impl System {
         let hour = (self.core.now() / 3_600_000) as u64;
         if self.last_purge.swap(hour, Ordering::Relaxed) != hour {
             self.core.purge()?;
+            self.core.check_updates_daily()?;
         }
         Ok(())
     }
@@ -784,6 +786,10 @@ impl System {
                 crate::migrate::backup::remove(c.store.backup_dir())?;
                 Response::Done
             }
+            Command::About {} => Response::About(c.about()?),
+            Command::Licenses {} => Response::Licenses(updates::licenses()),
+            Command::CheckUpdates {} => Response::About(c.check_updates()?),
+            Command::SetDailyUpdates { on } => Response::About(c.set_daily_updates(on)?),
             Command::SetContentRetention { days, max_mb } => {
                 Response::Storage(c.set_retention(days, max_mb)?)
             }

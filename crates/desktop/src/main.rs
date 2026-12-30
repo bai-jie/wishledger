@@ -258,6 +258,10 @@ fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell, visible: bool) ->
                 on_go(Event::Folder);
                 false
             }
+            Go::Release(name) => {
+                on_go(Event::Release(name));
+                false
+            }
         })
         // 拖进来的文件由网页自己接
         .disable_drag_drop_handler()

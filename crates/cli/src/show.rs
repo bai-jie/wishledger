@@ -1669,6 +1669,8 @@ pub fn response(r: &Response) -> String {
         Response::Home(h) => format!("常用的：{}", esc(&h.used.join("、"))),
         Response::Storage(s) => contents::storage(s),
         Response::DataPlace(p) => contents::place(p),
+        Response::About(a) => format!("{}\n数据格式：{}", esc(&a.version), a.format),
+        Response::Licenses(l) => format!("{}\n{}", l.own, l.built_in),
         Response::AutoAllowed(a) => permissions::auto(a),
         Response::ContentsToDelete(r) => clean(&contents::report(r, false)),
         Response::ContentsDeleted(r) => clean(&contents::report(r, true)),

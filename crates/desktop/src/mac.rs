@@ -842,6 +842,19 @@ pub fn open_folder(dir: &Path) -> Result<(), String> {
         .args(["-a", "Finder"])
         .arg(dir)
         .status();
+    opened(done)
+}
+
+/// 用默认的浏览器打开。
+pub fn open_page(url: &str) -> Result<(), String> {
+    opened(
+        std::process::Command::new("/usr/bin/open")
+            .arg(url)
+            .status(),
+    )
+}
+
+fn opened(done: std::io::Result<std::process::ExitStatus>) -> Result<(), String> {
     match done {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => Err(s.to_string()),

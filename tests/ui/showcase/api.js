@@ -80,6 +80,8 @@ export const status = async () => ({
   approvals: await answer("approvals"), last_record: await answer("last_record"), samples: await answer("samples"), home: await answer("home"),
   look: (await answer("look")).now, home_folder: "/home/me",
 });
+/** 第三方的许可证清单；没有准备的就是自己编译的。 */
+export const thirdParty = tracked(async () => ("third_party" in answers ? answers.third_party.join("\n") : undefined));
 export const importApp = () => run("import_app");
 export const inspectApp = () => run("inspect_app_file");
 export const installSample = (sample) => run("install_sample", { sample });

@@ -22,7 +22,7 @@ main 有更新、检查通过后，会自动在 [Releases](../../releases) 发�
 - 数据格式随时会变。从格式 24（2026-12-29 起的版本）开始，更新后第一次打开会自动升级数据，之前先备份；更旧的打不开，要删掉数据目录，或换一个。升级后不能再用回旧版本，除非换回备份，见 [docs/design.md](docs/design.md) 的“升级数据”。
 - 应用会真的移动、改写文件，重要的先备份。
 
-名字如 `dev-2026-12-29-071205-60f1008`，是提交时间（UTC）和提交号，`wishledger --version` 里也有；自己编译的写“自己编译的”。
+名字如 `dev-2026-12-29-071205-60f1008`，是提交时间（UTC）和提交号，`wishledger --version` 里也有；自己编译的写“自己编译的”。有没有新的，在“我的 → 关于”里点“检查更新”；默认不会自己去看。
 
 ## 试用
 
@@ -272,6 +272,7 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 - 界面：服务在 `crates/core/src/web/`，前端在它的 `assets/`（原生 ES 模块，没有构建步骤，编译时内嵌）。改了要重新 `cargo build`。`home.js` 首页，`nav.js` 导航，`me.js`“我的”，`place.js`“数据在哪”，`appbar.js` 打开应用时顶上的一条，`widgets.js` 应用界面的部件，`canvas.js` 其中的画布；样子在 `app.css`（颜色、字号等变量）、`shell.css`、`view.css` 和 `effects.css`（特效，可以整个关掉）。
 - 桌面版：检查和测试要在 nix 的 `desktop` 开发环境里（见“试用”），命令加上 `--manifest-path crates/desktop/Cargo.toml --target-dir target`；CI 是 `desktop.yml`（Linux 和 Mac）；打包是 `crates/desktop/packaging/linux.sh` 和 `flake.nix` 的 `desktop`，Mac 是 `crates/desktop/mac/bundle.sh`，由 `package.yml` 试一遍（发试用版时，或手动运行）。它和 `wishledger` 之间传什么在 `crates/cli/src/desktop.rs`。窗口、任务栏和通知的图标来自 `wishledger-desktop.desktop`，要看就把它和 `icons/icon.png`（改名 `wishledger-desktop.png`）放进 `~/.local/share` 的 `applications/`、`icons/hicolor/256x256/apps/`。
 - 安卓版：外壳在 `android/`（Kotlin，不用 Gradle），和核心之间传什么写在 `crates/cli/src/android.rs`，做法见 [docs/android.md](docs/android.md)。先用 NDK（API 33）编译 `cargo build -p wishledger --target aarch64-linux-android`，再用 `android/build.sh arm64-v8a=…` 打安装包，要的工具见脚本开头。平时编译别的部分不需要这些。
+- 去哪里检查更新：编译时的环境变量 `WISHLEDGER_REPO`（`package.yml` 给的），和发布的名字 `WISHLEDGER_BUILD` 都有才会检查。
 - 试用版：`release.yml` 在 `main` 的 CI 结束后运行，用 `package.yml` 打包；该不该发、说明怎么写、清理哪些旧的都在 `packaging/dev_release.py`。只改了文档的不发。某一版缺 Mac 的包时，在 GitHub 上重跑那个提交的 CI 里的 `macos-arm64`（CI 里通过了、只是打包没成的，也可以重跑那次 Release 里失败的任务），成功后会自动补进那一版并改好说明；只能补还留着的版本，要在 30 天内重跑。
 - 许可证：各安装包里的 `THIRD-PARTY-LICENSES.txt` 由 `packaging/licenses.py` 在打包时生成；新的依赖许可证不认识或缺原文时会失败，照它说的补。
 - 展示页：`python3 tests/ui/showcase.py`，打开它给的网址，不用编译、不启动常驻进程，就能看每个界面的各种状态（换宽度、深浅色；网址 `#状态编号` 直接指到一个状态），改了前端刷新就行。`--shots 输出目录` 给全部状态截图、拼成一张，并列出脚本错误、横向溢出和不合布局约定的地方（见 `docs/interaction.md` 的“布局”），约一分钟，要 Docker；再加 `--frames` 就不截图，改量滚动、换页每帧要多久。示意数据在 `tests/ui/showcase/states/`，由 `cargo test` 核对没有过时。

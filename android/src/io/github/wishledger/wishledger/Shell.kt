@@ -76,6 +76,7 @@ class Shell(private val at: MainActivity) {
             "end" -> writer.execute { done(saved(end(args.getBoolean("ok")))) }
             "share" -> share(args.getString("name"), args.getString("text"), done)
             "received" -> done(Received.take())
+            "browse" -> done(JSONObject().put("opened", browse(args.getString("page"))))
             else -> Log.w("wishledger", "页面要的事做不了：$what")
         }
     }
@@ -139,6 +140,13 @@ class Shell(private val at: MainActivity) {
     private fun open(vararg pages: Intent) {
         val last = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", at.packageName, null))
         for (page in pages.toList() + last) if (runCatching { at.startActivity(page) }.isSuccess) return
+    }
+
+    /** 用浏览器打开一版的下载页。别的网址都不去。 */
+    private fun browse(page: String): Boolean {
+        if (!RELEASE.matches(page)) return false
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse(page)).addCategory(Intent.CATEGORY_BROWSABLE)
+        return runCatching { at.startActivity(i) }.isSuccess
     }
 
     /** 打开系统的分享面板，交给谁由用户选。 */
@@ -217,6 +225,8 @@ class Shell(private val at: MainActivity) {
         const val SAVE = 1
         const val ASK_NOTIFY = 2
         const val OPEN = 3
+        /** 和核心的 `version::release_page` 拼出来的一样。 */
+        private val RELEASE = Regex("https://github\\.com/[\\w-][\\w.-]*/[\\w-][\\w.-]*/releases/tag/dev-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}-[0-9a-f]{7}")
         private const val NOTIFY = Manifest.permission.POST_NOTIFICATIONS
     }
 }

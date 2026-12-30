@@ -19,6 +19,7 @@ use crate::{
     received::{self, Got, Received},
     server::{self, Asks, Line, News, Next, Notice, Restarts, Said, Server},
     sys::{self, HAS_DOCK, ICON, LEAVE, PLACE, Shows},
+    version,
 };
 
 pub enum Event {
@@ -54,8 +55,10 @@ pub enum Event {
     Autostart(bool),
     /// 用户要打开数据目录
     Folder,
-    /// 没有打开，原因
-    NotOpened(String),
+    /// 用户要看这一版的下载页
+    Release(String),
+    /// 没有打开：是什么，原因
+    NotOpened(&'static str, String),
 }
 
 pub type Tell = Arc<dyn Fn(Event) + Send + Sync>;
@@ -300,7 +303,8 @@ impl Shell {
             }
             Event::Autostart(on) => self.set_autostart(on),
             Event::Folder => self.open_data(),
-            Event::NotOpened(why) => self.tell_user("folder", "打不开数据目录", &why),
+            Event::Release(name) => self.open_release(&name),
+            Event::NotOpened(what, why) => self.tell_user("folder", what, &why),
         }
     }
 
@@ -566,7 +570,19 @@ impl Shell {
                 false => Err(format!("{} 不在了", dir.display())),
             };
             if let Err(e) = opened {
-                tell(Event::NotOpened(e));
+                tell(Event::NotOpened("打不开数据目录", e));
+            }
+        });
+    }
+
+    fn open_release(&self, name: &str) {
+        let Some(page) = version::repo().and_then(|r| version::release_page(r, name)) else {
+            return;
+        };
+        let tell = self.tell.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = sys::open_page(&page) {
+                tell(Event::NotOpened("打不开下载页", e));
             }
         });
     }

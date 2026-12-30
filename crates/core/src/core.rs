@@ -31,6 +31,7 @@ use crate::{
     providers::Selections,
     sends::StagedSend,
     types::RequestResult,
+    updates::Channel,
 };
 
 /// 各种上限。
@@ -230,6 +231,8 @@ pub struct SystemOptions {
     pub keyring_wait: Duration,
     /// 打开时发现数据是旧格式的，要开始升级了：可能要一会儿，告诉用户
     pub upgrading: Arc<dyn Fn() + Send + Sync>,
+    /// 去哪里检查更新。自己编译的没有
+    pub updates: Option<Channel>,
 }
 
 /// 这台设备上做不到的一种能力。
@@ -278,6 +281,7 @@ impl SystemOptions {
             keyring_first: false,
             keyring_wait: keyring::WAIT,
             upgrading: Arc::new(|| {}),
+            updates: Channel::ours(),
         }
     }
 }

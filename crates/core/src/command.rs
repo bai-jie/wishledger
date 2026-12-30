@@ -48,6 +48,7 @@ use crate::{
     },
     unanswered::Unanswered,
     uninstall::{AppData, AppDataList, AppDataValue, UninstallCheck, UninstalledApp},
+    updates::{About, Licenses},
     wish::{Wish, WishNotice, fix::FixCheck},
 };
 
@@ -643,6 +644,16 @@ pub enum Command {
     DataPlace {},
     /// 现在就删掉升级数据之前的备份
     DeleteUpgradeBackup {},
+    /// 这是哪一版、有没有新的（上次看到的，不联网）
+    About {},
+    /// 编译在程序里的许可证
+    Licenses {},
+    /// 现在联网看一次有没有新的试用版。只看，不下载
+    CheckUpdates {},
+    /// 要不要每天自动看一次
+    SetDailyUpdates {
+        on: bool,
+    },
     /// 大块内容多少天后自动清理、一共最多多少 MB；不写表示不按它清理。马上按新的清理一次
     SetContentRetention {
         #[serde(default)]
@@ -782,6 +793,7 @@ impl Command {
                 | Explain { .. }
                 | Rollback { .. }
                 | SetContentRetention { .. }
+                | SetDailyUpdates { .. }
                 | SetRecordInput { .. }
                 | DeleteUpgradeBackup {}
                 | DeleteContents { .. }
@@ -1148,6 +1160,8 @@ pub enum Response {
     Home(Home),
     Storage(StorageInfo),
     DataPlace(DataPlace),
+    About(About),
+    Licenses(Licenses),
     AutoAllowed(AutoAllowed),
     WishCalls(Vec<WishCallContent>),
     /// 会删掉的，什么也没有改

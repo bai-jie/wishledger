@@ -43,7 +43,7 @@ use crate::{
     llm::{LlmConfig, LlmUse},
     sandbox::engine,
     system::System,
-    text, ui,
+    text, ui, updates,
 };
 use http::{Reply, Request};
 
@@ -139,6 +139,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/api.js" => js(file!("api.js")),
         "/dom.js" => js(file!("dom.js")),
         "/home.js" => js(file!("home.js")),
+        "/about.js" => js(file!("about.js")),
         "/me.js" => js(file!("me.js")),
         "/place.js" => js(file!("place.js")),
         "/look.js" => js(file!("look.js")),
@@ -322,6 +323,10 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Storage {}
         | DataPlace {}
         | DeleteUpgradeBackup {}
+        | About {}
+        | Licenses {}
+        | CheckUpdates {}
+        | SetDailyUpdates { .. }
         | SetContentRetention { .. }
         | SetRecordInput { .. }
         | WishCalls { .. }
@@ -599,6 +604,12 @@ impl Web {
         }
         if matches!(r.method.as_str(), "GET" | "HEAD") {
             // 页面本身没有秘密，数据都要登录后才能取
+            if r.path == "/licenses.txt" {
+                return match updates::third_party() {
+                    Some(t) => Reply::new(200, "text/plain; charset=utf-8", t),
+                    None => Reply::text(404, "没有带清单"),
+                };
+            }
             return match asset(&r.path) {
                 Some((kind, body)) => Reply {
                     path: if r.path == http::WORKER {

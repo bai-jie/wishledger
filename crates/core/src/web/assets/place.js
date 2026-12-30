@@ -11,7 +11,8 @@ export const taken = (p) => `${p.partial ? "至少 " : ""}${size(p.ledger + p.se
 /** 只在桌面版里有用（那边的 `pages.rs`）：由它打开自己知道的那个数据目录，这里不说是哪个。 */
 const OPEN = "desktop://localhost/open-data";
 
-async function copy(text, shown) {
+/** 复制一段文字；复制不了就选中 `shown`。 */
+export async function copy(text, shown) {
   try {
     await navigator.clipboard.writeText(text);
     toast("复制了");

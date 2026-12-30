@@ -93,6 +93,12 @@
 .help p { color: var(--muted); max-width: 66ch; }
 .help p + p { margin-top: var(--s1); }
 
+/* 关于 */
+.about-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s4); }
+.about-head > div { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.about-new { display: grid; gap: var(--s2); padding: var(--s4); overflow-wrap: anywhere; }
+.about-changes { margin-top: var(--s2); }
+
 /* 从“我的”点进来的几页，上面有返回 */
 .up { max-width: 820px; margin: 0 auto calc(var(--s4) * -1); padding: var(--s6) var(--s8) 0; }
 
