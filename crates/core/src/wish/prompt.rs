@@ -407,10 +407,13 @@ if (r.result !== "preview" && (r.status < 200 || r.status > 299)) throw new Erro
 ```
 
 - `optional` 只是分组，清单里该写的照样要写：能力写在 `permissions`，密钥写在 `settings`，问模型的用途写在 `llm_uses`（不写进 `permissions`），一样都不能少。
-- 一个功能一组，写全它要的几条：有范围的写 `能力:范围`（由设置决定的是 `:@设置名`），密钥是 `secret:@设置名`，问模型是 `llm.ask:用途`，没有范围的只写名字，如 `notify`。`state`、`remind` 不能写进去，一条只能在一组里。只有这个功能用得着的设置照样写 `required`，没填也能启用，用到时系统会提醒去填。
+- 一个功能一组，写全它要的几条：有范围的写 `能力:范围`（由设置决定的是 `:@设置名`），密钥是 `secret:@设置名`，问模型是 `llm.ask:用途`，没有范围的只写名字，如 `notify`。`state`、`remind` 不能写进去，一条只能在一组里。只有这个功能用得着的设置照样写 `required`，没填也能启用：用到时系统当场让他填，填好再点一次就行。所以不要判断设置填没填，更不要写“请先去填设置”，照常请求就好。
 - 代码照常请求，不用先问、不用判断：没有给时那个请求得到 `denied`，和别的拒绝一样，原因由系统告诉用户。不要在界面上写“去开权限”，不要反复再请求。
 - 先请求，成功了再保存“已导出”这类状态。
-- 定时、有新文件、别的应用请求时用不了，一律 `denied`，给过也一样：既要点了导出、又要每晚自动导出的，不要写进 `optional`。
+- 定时、有新文件、别的应用请求时用不了，一律 `denied`，给过也一样。
+- 同一件事既可以点、也可以选择让它自动做的（点了导出，另外可以每晚自动导出），加一个开关设置 `"nightly": {"title": "每晚自动导出", "type": "switch"}`，这一组多写 `"switch": "nightly"`，定时的 trigger 多写 `"only_if": "nightly"`。开关由用户打开，打开着时它自己运行也能用这一组；关着时不定时运行。开关不写 `required`、`default`，一个开关只管一组，应用自己改不了。用户说了就是要自动做的，不要写进 `optional`，也不用开关。
+- 只为 `only_if` 的定时写的代码里不用再判断开关。应用还有别的定时的，两个时间要错开，代码里凭设置和时间分清该做哪一件。
+- 它自己运行、用到这一组的例子，要在例子的 `settings` 里写上开关打开着：`"nightly": "on"`；不写就是关着，那时请求一定得到 `denied`。
 - 用到它的例子写成 `steps`；系统会自动再试一遍“没有给”的，那时界面也要画得出来。
 
 ## 例子
@@ -731,6 +734,30 @@ mod tests {
         let m: Manifest = serde_json::from_value(m).unwrap();
         m.validate().unwrap();
         assert!(m.permissions.contains_key("fs.read_image"));
+
+        // “用到时才问”一节的开关
+        let from = RULES.find("### 可选权限：用到时才问").unwrap();
+        let after = |s: &str| {
+            let rest = &RULES[from..];
+            let rest = &rest[rest.find(s).expect(s) + s.len()..];
+            let mut v = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+            v.next().unwrap().unwrap()
+        };
+        let mut optional = after("\"optional\": ");
+        optional["export"]["switch"] = after("`\"switch\": ");
+        let m = json!({
+            "id": "a", "version": 1, "name": "a", "ui": {"actor": "main"},
+            "triggers": [{"event": "timer", "daily": "21:00", "actor": "main", "only_if": after("`\"only_if\": ")}],
+            "settings": {
+                "nightly": after("`\"nightly\": "),
+                "token": {"title": "密钥", "type": "secret", "required": true,
+                    "send_to": "api.notion.com", "send_as": {"header": "Authorization", "prefix": "Bearer "}},
+            },
+            "permissions": after("\"permissions\": "),
+            "optional": optional,
+        });
+        let m: Manifest = serde_json::from_value(m).unwrap();
+        m.validate().unwrap();
 
         // “有新文件时运行”一节的片段
         let from = RULES.find("## 有新文件时运行").unwrap();

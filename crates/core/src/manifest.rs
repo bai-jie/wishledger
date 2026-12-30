@@ -92,7 +92,7 @@ pub struct LlmUseSpec {
     pub title: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SettingSpec {
     pub title: String,
@@ -145,17 +145,22 @@ pub struct Trigger {
     /// 只用于 fs.added：看哪个文件夹（不含子文件夹），如 {"setting": "folder"}；要和 fs.list 权限里的一项相同
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<ScopeItem>,
-    /// 只用于 fs.added：一个 "type": "switch" 的设置，开着才因新文件运行；不写就是一直开着
+    /// 只用于 timer、fs.added：一个 "type": "switch" 的设置，开着才定时或因新文件运行；不写就是一直开着
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only_if: Option<String>,
     pub actor: String,
 }
 
 impl Trigger {
+    /// `only_if` 的开关开着，或没有写。
+    pub fn is_on(&self, settings: &BTreeMap<String, String>) -> bool {
+        (self.only_if.as_ref()).is_none_or(|k| settings.get(k).is_some_and(|v| !v.is_empty()))
+    }
+
     /// 因新文件运行的：现在看哪个文件夹（设置里写的样子）。用户关着、还没填的返回 None。
     pub fn watches(&self, settings: &BTreeMap<String, String>) -> Option<String> {
         let get = |k: &String| settings.get(k).filter(|v| !v.is_empty());
-        if self.event != FS_ADDED || self.only_if.as_ref().is_some_and(|k| get(k).is_none()) {
+        if self.event != FS_ADDED || !self.is_on(settings) {
             return None;
         }
         match self.folder.as_ref()? {
@@ -249,6 +254,13 @@ pub struct ItemNow {
     /// 用到时才要的：清单的 `optional` 里的哪一组
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<Group>,
+}
+
+impl ItemNow {
+    /// 用到时才要的：在一组里，那一组的开关没有打开着。
+    pub fn later(&self) -> bool {
+        self.group.as_ref().is_some_and(|g| !g.on)
+    }
 }
 
 /// 应用实现的一种能力。格式和说明在应用包的约定里。
@@ -803,9 +815,10 @@ impl Manifest {
         for t in &self.triggers {
             if t.event == FS_ADDED {
                 self.check_watch(t)?;
-            } else if t.folder.is_some() || t.only_if.is_some() {
+            } else if t.folder.is_some() || t.only_if.is_some() && t.event != "timer" {
                 return Err(format!("{} 事件不能写 folder 和 only_if", t.event));
             }
+            self.check_only_if(t)?;
             if t.event == "timer" {
                 match (&t.daily, &t.every) {
                     (Some(d), None) if parse_daily(d).is_some() => {}
@@ -831,6 +844,14 @@ impl Manifest {
         for (i, t) in self.triggers.iter().enumerate() {
             if self.triggers[..i].contains(t) {
                 return Err(format!("重复的 trigger：{}", t.event));
+            }
+            // 进度按时间记，同一个时间的两条会混在一起
+            let same_time =
+                |o: &&Trigger| o.event == "timer" && (&o.daily, &o.every) == (&t.daily, &t.every);
+            if t.event == "timer"
+                && (self.triggers[..i].iter().filter(same_time)).any(|o| o.only_if != t.only_if)
+            {
+                return Err("同一个时间的两条定时，only_if 要一样".into());
             }
             if t.event != "timer" && self.triggers[..i].iter().any(|o| o.event == t.event) {
                 return Err(format!("同一个事件只能写一个 trigger：{}", t.event));
@@ -911,6 +932,10 @@ impl Manifest {
         if !matches!(may, Some(PermissionSpec::Scope(items)) if items.contains(folder)) {
             return Err("fs.added 的 folder 要和 fs.list 权限里的一项相同".into());
         }
+        Ok(())
+    }
+
+    fn check_only_if(&self, t: &Trigger) -> Result<(), String> {
         let switch = |k: &String| {
             (self.settings.get(k)).is_some_and(|s| s.kind == SettingKind::Switch && !s.required)
         };
@@ -1012,7 +1037,7 @@ impl Manifest {
 
     pub fn missing_settings(&self, settings: &BTreeMap<String, String>) -> Vec<String> {
         // 只有用到时才要的权限用得着的，那时再填
-        let later = optional::only_optional(self);
+        let later = optional::only_optional(self, settings);
         self.settings
             .iter()
             .filter(|(k, _)| !later.contains(*k))
@@ -1088,7 +1113,7 @@ impl Manifest {
             if !out.iter().any(|i| i.of == of) {
                 let limits = self.limits.get(&of.to_string());
                 out.push(ItemNow {
-                    group: optional::group_of(self, &of.to_string()),
+                    group: optional::group_of(self, &of.to_string(), settings),
                     limits: limits.map(|l| l.now(&of, settings)),
                     of,
                     scope,
@@ -1144,7 +1169,7 @@ impl Manifest {
         lenient: bool,
     ) -> Result<Permissions, String> {
         let mut out = BTreeMap::new();
-        let later = optional::only_optional(self);
+        let later = optional::only_optional(self, settings);
         for (key, spec) in &self.permissions {
             let items = match spec {
                 PermissionSpec::Switch(false) => continue,

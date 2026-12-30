@@ -123,6 +123,7 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/api.js",
         "/dom.js",
         "/secret.js",
+        "/inputs.js",
         "/words.js",
         "/home.js",
         "/me.js",

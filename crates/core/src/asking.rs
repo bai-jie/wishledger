@@ -30,11 +30,12 @@ use crate::{
     contract_value::AskedField,
     core::Core,
     failure::CLOSED,
+    filling::Draft,
     ledger::{DbResult, NewRecord, RecordType},
     llm::{self, LlmConfig, LlmUse},
     manifest::{ItemNow, PermissionItem},
     models::Chosen,
-    optional::{Closed, Group, OptionalAnswer, OptionalOffer},
+    optional::{self, Closed, Group, OptionalAnswer, OptionalOffer},
     secrets::site_shown,
     send_items::SendItems,
     sends::{self, InRun, PerDay},
@@ -181,6 +182,8 @@ fn command_view(q: &DecideRequest) -> Option<CommandView> {
 struct State {
     /// 答复，和是不是“这次运行里，这一条都允许”
     pending: BTreeMap<i64, (PendingApproval, Option<(Asked, bool)>)>,
+    /// 正在答复、要先存点什么的（给不给一组权限、填的设置）：存完之前不作废
+    answering: BTreeSet<i64>,
 }
 
 /// 一次运行里问用户的情况。它请求别的应用引起的运行也共用这一份。
@@ -197,6 +200,8 @@ pub struct AskedInRun {
     pub(crate) sends: InRun,
     /// 用到时才要的权限，用户说了只这一次的：应用和哪一组
     once: Mutex<BTreeSet<(String, String)>>,
+    /// 刚在卡上填好设置的：这次操作还是照没填时跑的，不再问，要再点一次
+    filled: Mutex<BTreeSet<(String, String)>>,
     /// 有请求因为用到时才要的权限没有做，而那时没有用户可以问
     pub(crate) lacked: AtomicBool,
 }
@@ -270,6 +275,14 @@ impl AskedInRun {
 
     pub(crate) fn once(&self, app: &str, name: &str) {
         self.once.lock().unwrap().insert((app.into(), name.into()));
+    }
+
+    pub(crate) fn note_filled(&self, app: &str, name: &str) {
+        (self.filled.lock().unwrap()).insert((app.into(), name.into()));
+    }
+
+    pub(crate) fn just_filled(&self, app: &str, name: &str) -> bool {
+        (self.filled.lock().unwrap()).contains(&(app.into(), name.into()))
     }
 
     pub(crate) fn once_of(&self, app: &str) -> BTreeSet<String> {
@@ -361,6 +374,18 @@ pub struct Approvals {
     whole_runs: Mutex<Vec<Weak<Mutex<Vec<Allowed>>>>>,
     /// 正在做的界面操作：事件 → 界面给那一下起的名字
     taps: Mutex<BTreeMap<i64, String>>,
+    /// 正在填设置的卡，填到了哪里：答复之前只在这里
+    pub(crate) filling: Mutex<BTreeMap<i64, Draft>>,
+}
+
+/// 正在答复一个请求；丢掉就是答复完了，或没有答复成。
+struct Answering<'a>(&'a Approvals, i64);
+
+impl Drop for Answering<'_> {
+    fn drop(&mut self) {
+        self.0.state.lock().unwrap().answering.remove(&self.1);
+        self.0.changed.notify_all();
+    }
 }
 
 /// 那次操作还没做完；丢掉就是做完了。
@@ -373,6 +398,12 @@ impl Drop for Tapped<'_> {
 }
 
 impl Approvals {
+    /// 有人正在答复它时为空。
+    fn answering(&self, id: i64) -> Option<Answering<'_>> {
+        let new = self.state.lock().unwrap().answering.insert(id);
+        new.then_some(Answering(self, id))
+    }
+
     pub(crate) fn tapped(&self, event: i64, tap: String) -> Tapped<'_> {
         self.taps.lock().unwrap().insert(event, tap);
         Tapped(self, event)
@@ -622,6 +653,130 @@ impl Core {
         }))
     }
 
+    /// 问用户填一组权限要用的设置、给不给它。应用的请求是照没填时写的，不显示，也不会做。
+    pub(crate) fn ask_to_fill(
+        &self,
+        a: &Asking,
+        q: &DecideRequest,
+        g: &Group,
+    ) -> RequestResult<Asked> {
+        let no_answer = |reason: String| Asked {
+            capability: ASK_USER.into(),
+            answer: Answer::NoAnswer,
+            reason,
+            model: None,
+        };
+        let event = a.in_run.and_then(|r| r.event);
+        if !self.can_answer() {
+            return Ok(no_answer("没有人能答复：没有常驻进程，也不在终端里".into()));
+        }
+        if a.in_run.is_some_and(|r| r.missed.load(Ordering::Relaxed)) {
+            return Ok(no_answer(
+                "这次运行里已经有一次没等到你答复，没有再问".into(),
+            ));
+        }
+        let draft = (self.start_filling(&q.app_id, &g.name)).map_err(RequestError::failed)?;
+        let offer = (self.offer_draft(&q.app_id, g, &draft)).map_err(RequestError::failed)?;
+        let limit = self.limits().ask_user_time;
+        let now = self.now();
+        let basis = optional::must_fill(&g.title, &draft.unset);
+        let mut p = PendingApproval {
+            id: a.request_id,
+            run_id: a.run_id,
+            app: q.app_id.clone(),
+            capability: q.capability.clone(),
+            contract: None,
+            args: Value::Null,
+            fields: vec![],
+            summary: format!("先填好设置，才能用“{}”", g.title),
+            detail: String::new(),
+            items: None,
+            resources: vec![],
+            command: None,
+            truncated: false,
+            basis: basis.shown(),
+            reason: None,
+            task: None,
+            asked: vec![],
+            whole_run: None,
+            send: None,
+            since: now,
+            expires: now + limit.as_millis() as i64,
+            digest: String::new(),
+            askers: vec![],
+            optional: Some(offer),
+            tap: None,
+        };
+        p.digest = digest(&p, &p.args);
+        p.tap = event.and_then(|e| self.approvals.taps.lock().unwrap().get(&e).cloned());
+        self.record_ask(a, ASK_USER, &basis, None)?;
+        let id = a.request_id;
+        (self.approvals.questions.lock().unwrap()).insert(id, q.clone());
+        (self.approvals.filling.lock().unwrap()).insert(id, draft);
+        (self.approvals.state.lock().unwrap().pending).insert(id, (p.clone(), None));
+        let title = format!("等你批准（{} 秒内）", limit.as_secs());
+        let body = format!("{}；到网页界面里填", clip(&p.summary, 200));
+        self.notify_here(&q.app_id, &title, &body);
+        // 设置没填时规则说不清是哪一组，只看用户有没有在别处选了不给
+        let gone = || {
+            let kept = self.optional_kept(&q.app_id).ok()?;
+            let refused = kept.get(&g.name).is_some_and(|k| k.is_refused());
+            refused.then(|| CLOSED.into())
+        };
+        let end = self.wait_for_answer(a, &gone, Instant::now() + limit);
+        // 没有批准的，填过的什么都不留
+        self.approvals.filling.lock().unwrap().remove(&id);
+        self.approvals.questions.lock().unwrap().remove(&id);
+        Ok(match end {
+            End::Answered(answer, _) => answer,
+            End::Missed(why) => {
+                if let Some(r) = a.in_run {
+                    r.missed.store(true, Ordering::Relaxed);
+                }
+                no_answer(why)
+            }
+            End::Cancelled(why) => no_answer(why),
+        })
+    }
+
+    pub(crate) fn is_filling(&self, id: i64) -> bool {
+        self.approvals.filling.lock().unwrap().contains_key(&id)
+    }
+
+    /// 正在等的这张卡，看到的是这一份才返回。
+    pub(crate) fn asked_now(&self, id: i64, digest: &str) -> CommandResult<PendingApproval> {
+        let s = self.approvals.state.lock().unwrap();
+        match s.pending.get(&id) {
+            Some((p, None)) if p.digest == digest => Ok(p.clone()),
+            _ => Err(CommandError::new(
+                CommandErrorCode::Stale,
+                "这个请求已经答复过、过期了，或在别处改过了，请重新看",
+            )),
+        }
+    }
+
+    /// 换成重画过的那一份；中间被答复、在别处改过的不换。
+    pub(crate) fn redraw_asked(
+        &self,
+        seen: &str,
+        mut p: PendingApproval,
+        draft: Draft,
+    ) -> CommandResult<PendingApproval> {
+        p.digest = digest(&p, &p.args);
+        let mut s = self.approvals.state.lock().unwrap();
+        match s.pending.get_mut(&p.id) {
+            Some((old, None)) if old.digest == seen => *old = p.clone(),
+            _ => {
+                return Err(CommandError::new(
+                    CommandErrorCode::Stale,
+                    "这个请求已经答复过、过期了，或在别处改过了，请重新看",
+                ));
+            }
+        }
+        (self.approvals.filling.lock().unwrap()).insert(p.id, draft);
+        Ok(p)
+    }
+
     /// 等用户答复。没有人能答复时立刻返回。
     fn ask_user(
         &self,
@@ -714,7 +869,7 @@ impl Core {
         p.digest = digest(&p, &q.args);
         let event = a.in_run.and_then(|r| r.event);
         // 靠用到时才要的权限的，只有用户操作时能做：重新运行也做不成，不留着等他之后批准
-        let later = event.filter(|_| touched.iter().all(|i| i.group.is_none()));
+        let later = event.filter(|_| !touched.iter().any(|i| i.later()));
         // 不等了。一次运行只存第一个：重新运行时，后面的会当场再问
         let not_waiting = |why: &str| {
             let missed = |r: &AskedInRun| r.missed.swap(true, Ordering::Relaxed);
@@ -771,7 +926,8 @@ impl Core {
         drop(s);
         // 桌面版自己看待批准列表，通知里不带内容
         self.notify_here(&q.app_id, &title, &body);
-        let end = self.wait_for_answer(a, q, Instant::now() + limit);
+        let gone = || self.closed(q).map(|_| CLOSED.into());
+        let end = self.wait_for_answer(a, &gone, Instant::now() + limit);
         // 没有另外存过的（agent 的），下面几处什么也不做
         match end {
             End::Answered(answer, whole_run) => {
@@ -843,6 +999,7 @@ impl Core {
             name: g.name.clone(),
             title: g.title.clone(),
             items,
+            fill: vec![],
         })
     }
 
@@ -900,7 +1057,13 @@ impl Core {
         Ok(self.approver().closed(&lasting)?.is_some())
     }
 
-    fn wait_for_answer(&self, a: &Asking, q: &DecideRequest, until: Instant) -> End {
+    /// `gone`：现在已经不允许了的原因。
+    fn wait_for_answer(
+        &self,
+        a: &Asking,
+        gone: &dyn Fn() -> Option<String>,
+        until: Instant,
+    ) -> End {
         let mut s = self.approvals.state.lock().unwrap();
         loop {
             if let Some((_, Some(_))) = s.pending.get(&a.request_id) {
@@ -917,16 +1080,20 @@ impl Core {
             } else {
                 // 查应用状态要读数据库，不能占着待批准列表的锁
                 drop(s);
-                let c = (a.cancelled)().or_else(|| self.closed(q).map(|_| CLOSED.into()));
+                let c = (a.cancelled)().or_else(gone);
                 s = self.approvals.state.lock().unwrap();
                 c.map(End::Cancelled)
             };
             if matches!(s.pending.get(&a.request_id), Some((_, None))) {
-                if let Some(end) = end {
+                let busy = s.answering.contains(&a.request_id);
+                if let Some(end) = end.filter(|_| !busy) {
                     s.pending.remove(&a.request_id);
                     return end;
                 }
-                let wait = left.min(Duration::from_millis(300));
+                let wait = match busy {
+                    true => Duration::from_millis(20),
+                    false => left.min(Duration::from_millis(300)),
+                };
                 s = self.approvals.changed.wait_timeout(s, wait).unwrap().0;
             }
         }
@@ -1017,7 +1184,8 @@ impl Core {
     }
 
     /// 用户的答复。必须对应看过的那份请求，而且只能答复一次。
-    pub fn answer(&self, id: i64, digest: &str, said: Said) -> CommandResult<()> {
+    /// 返回要告诉用户的话，如密钥存成了明文。
+    pub fn answer(&self, id: i64, digest: &str, said: Said) -> CommandResult<Option<String>> {
         let Said {
             allow,
             note,
@@ -1026,8 +1194,18 @@ impl Core {
             optional,
         } = said;
         self.check_per_day(always)?;
+        let mut notice = None;
+        let Some(_answering) = self.approvals.answering(id) else {
+            return Err(CommandError::new(
+                CommandErrorCode::Stale,
+                "这个请求正在别处答复",
+            ));
+        };
         let q = self.approvals.questions.lock().unwrap().get(&id).cloned();
-        if allow && let Some(basis) = q.as_ref().and_then(|q| self.closed(q)) {
+        if allow
+            && !self.is_filling(id)
+            && let Some(basis) = q.as_ref().and_then(|q| self.closed(q))
+        {
             return Err(CommandError::new(
                 CommandErrorCode::Stale,
                 format!("已经不允许了，这次批准没有生效：{}", basis.shown()),
@@ -1061,21 +1239,29 @@ impl Core {
                 let p = p.filter(|(p, answer)| answer.is_none() && p.digest == digest);
                 p.map(|(p, _)| {
                     let o = p.optional.as_ref().filter(|_| !(allow && p.truncated));
-                    o.map(|o| o.name.clone())
+                    o.map(|o| (o.name.clone(), !o.fill.is_empty()))
                 })
             };
             // 不是正在等的、看到的不是这一份的，下面会报错
             if let Some(group) = group {
                 let fits = allow == (o == OptionalAnswer::Give) && !whole_run && always.is_none();
-                let (Some(name), Some(q), true) = (group, &q, fits) else {
+                let (Some((name, fill)), Some(q), true) = (group, &q, fits) else {
                     return Err(CommandError::new(
                         CommandErrorCode::Invalid,
                         "这个请求不能这样答复：“给它”要和批准一起，“不给”要和拒绝一起",
                     ));
                 };
                 // 先存好再答复：应用接着做的就不会又来问
-                self.answer_optional(&q.app_id, &name, &q.items, o)?;
+                match (fill, o) {
+                    (true, OptionalAnswer::Give) => notice = self.save_filled(id, digest)?,
+                    _ => self.answer_optional(&q.app_id, &name, &q.items, o)?,
+                }
             }
+        } else if allow && self.is_filling(id) {
+            return Err(CommandError::new(
+                CommandErrorCode::Invalid,
+                "这张卡要填好设置、选“给它”",
+            ));
         }
         let mut s = self.approvals.state.lock().unwrap();
         match s.pending.get_mut(&id) {
@@ -1109,7 +1295,7 @@ impl Core {
                 };
                 *answer = Some((asked, whole_run));
                 self.approvals.changed.notify_all();
-                Ok(())
+                Ok(notice)
             }
             _ => {
                 drop(s);

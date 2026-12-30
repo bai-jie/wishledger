@@ -36,9 +36,12 @@ use crate::{
     failure::ASKER,
     ledger::{DbResult, NewRecord, RecordType, append, field},
     locks::Guard,
-    manifest::{Config, Manifest, Package, SettingKind, check_setting, expand_home, valid_folder},
+    manifest::{
+        Config, Manifest, Package, SettingKind, Trigger, check_setting, expand_home, valid_folder,
+    },
     model_call::Question,
     news::{Notice, Waiting},
+    optional::is_on,
     providers::{Need, forget_dropped, remember},
     review::{PermissionReview, trigger_texts},
     runs::{RunKind, RunStart, end_record},
@@ -636,9 +639,17 @@ impl System {
                     always,
                     optional,
                 };
-                c.answer(id, &digest, said)?;
-                Response::Done
+                match c.answer(id, &digest, said)? {
+                    Some(notice) => Response::Answered { notice },
+                    None => Response::Done,
+                }
             }
+            Command::FillOptional {
+                id,
+                digest,
+                values,
+                secrets,
+            } => Response::Approvals(vec![c.fill_optional(id, &digest, values, secrets)?]),
             Command::Unanswered {} => Response::Unanswered(c.unanswered()?),
             Command::Rerun {
                 request,
@@ -1293,8 +1304,9 @@ impl Core {
             return Err(not_ready(r));
         }
         let mut collector = Arc::new(Collector::default());
-        // 没有 trigger、只提供能力或只有界面的应用没什么可预演的
-        let (run_id, result) = if loaded.manifest.triggers.is_empty() {
+        // 没有 trigger、都关着、只提供能力或只有界面的应用没什么可预演的
+        let on = |t: &Trigger| t.is_on(&loaded.config.settings);
+        let (run_id, result) = if !loaded.manifest.triggers.iter().any(on) {
             let body = Self::start_body(&loaded, RunKind::Preview);
             let id = self.append(NewRecord::new(RecordType::RunStart, body).parent(parent))?;
             self.end_run(id, &Ok(Value::Null), String::new())?;
@@ -1387,7 +1399,7 @@ impl Core {
 
     /// 预演时交给 actor 的消息：像它的第一个 trigger 刚发生一样。
     fn preview_message(&self, a: &LoadedApp) -> Message {
-        let timer = a.manifest.triggers.iter().any(|t| t.event == "timer");
+        let timer = !a.timers().is_empty();
         let now = self.now();
         let (event_type, payload, source) = if timer {
             let p = json!({"scheduled_ms": now, "actual_ms": now, "missed": 0});
@@ -1609,7 +1621,7 @@ impl Core {
             hold_reminders(tx, app, self.now())?;
         }
         tx.execute("DELETE FROM from_files WHERE app = ?1", [app])?;
-        self.reset_timers(tx, app, &loaded.manifest.triggers, was_running)?;
+        self.reset_timers(tx, app, &loaded.timers(), was_running)?;
         self.reset_watches(tx, app, if was_running { places } else { &[] })
     }
 
@@ -1717,24 +1729,14 @@ impl Core {
     }
 
     fn set_settings(&self, app: &str, values: BTreeMap<String, String>) -> CommandResult<()> {
+        let closing = self.closing(app, &values)?;
         let a = self.known(app)?;
         let (mut config, _) = self.target(&a)?;
         let (p, _) = self
             .package(app, config.version)?
             .ok_or(not_found("没有这个版本"))?;
-        for (k, mut v) in values {
-            let spec = p
-                .manifest
-                .settings
-                .get(&k)
-                .ok_or_else(|| invalid(format!("没有设置 {k}")))?;
-            check_setting(&format!("“{}”", spec.title), spec, &v).map_err(invalid)?;
-            if spec.kind == SettingKind::Secret && !v.is_empty() {
-                self.check_setting_secret(&v, spec)?.map_err(invalid)?;
-            }
-            if !v.is_empty() && p.manifest.chosen_folders().contains(&k.as_str()) {
-                v = self.choose_folder(&v).map_err(invalid)?;
-            }
+        for (k, v) in values {
+            let v = self.checked_setting(&p.manifest, &k, v)?;
             if v.is_empty() {
                 config.settings.remove(&k);
             } else {
@@ -1744,6 +1746,8 @@ impl Core {
         p.manifest
             .effective_permissions(&config.settings, true)
             .map_err(invalid)?;
+        // 关掉一组用到时才要的权限的开关，马上生效；同时改的别的设置照样要确认
+        self.switch_off(app, &closing)?;
         self.update_app(app, |_, a| {
             let (confirmed, sends) = (a.pending.take())
                 .map(|p| (p.confirmed, p.sends))
@@ -1756,6 +1760,38 @@ impl Core {
             Ok(())
         })?;
         Ok(())
+    }
+
+    /// 用户填的一项设置，核对过、要存的样子。
+    pub(crate) fn checked_setting(
+        &self,
+        m: &Manifest,
+        k: &str,
+        v: String,
+    ) -> CommandResult<String> {
+        let spec = (m.settings.get(k)).ok_or_else(|| invalid(format!("没有设置 {k}")))?;
+        check_setting(&format!("“{}”", spec.title), spec, &v).map_err(invalid)?;
+        if spec.kind == SettingKind::Secret && !v.is_empty() {
+            self.check_setting_secret(&v, spec)?.map_err(invalid)?;
+        }
+        if !v.is_empty() && m.chosen_folders().contains(&k) {
+            return self.choose_folder(&v).map_err(invalid);
+        }
+        Ok(v)
+    }
+
+    /// 这些设置里，正在用的版本开着、现在要关掉的 `optional` 的开关。
+    fn closing(&self, app: &str, values: &BTreeMap<String, String>) -> CommandResult<Vec<String>> {
+        let Some(c) = self.known(app)?.active else {
+            return Ok(vec![]);
+        };
+        let Some((p, _)) = self.package(app, c.version)? else {
+            return Ok(vec![]);
+        };
+        Ok((p.manifest.optional.values())
+            .filter_map(|o| o.switch.clone())
+            .filter(|k| is_on(&c.settings, k) && values.get(k).is_some_and(String::is_empty))
+            .collect())
     }
 
     /// 用户选定的文件夹要存进设置的样子：实际位置，以后换成符号链接也不跟过去。
@@ -1875,7 +1911,7 @@ impl Core {
         // 停用期间的定时不算错过，出现的文件不算新的
         self.reset_watches(tx, loaded.id(), &[])?;
         hold_reminders(tx, loaded.id(), self.now())?;
-        self.reset_timers(tx, loaded.id(), &loaded.manifest.triggers, false)
+        self.reset_timers(tx, loaded.id(), &loaded.timers(), false)
     }
 
     fn trigger(&self, app: &str, parent: i64) -> CommandResult<RunDetail> {
@@ -2189,7 +2225,9 @@ impl Core {
         let used = a.active.as_ref().or(config);
         let (when, triggers, ui) = manifest(used).map_or((vec![], vec![], false), |m| {
             let when = used.map(|c| trigger_texts(&m, Some(&c.settings)));
-            (when.unwrap_or_default(), m.triggers, m.ui.is_some())
+            let mut on = m.triggers;
+            on.retain(|t| used.is_some_and(|c| t.is_on(&c.settings)));
+            (when.unwrap_or_default(), on, m.ui.is_some())
         });
         let asks_models = manifest(config).is_some_and(|m| !m.llm_uses.is_empty());
         let next_run = match a.enabled && a.paused.is_none() {

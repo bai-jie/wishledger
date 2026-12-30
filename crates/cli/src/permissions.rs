@@ -222,14 +222,22 @@ pub fn optional(app: &str, all: &[OptionalNow], entries: &[PermissionEntry]) -> 
     if all.is_empty() {
         return out;
     }
-    out += "用到时才要的，在它的界面里用到时再问你，它自己运行时用不了：\n";
+    out += "用到时才要的，在它的界面里用到时再问你：\n";
     for g in all {
+        let on = g.switch.as_ref().is_some_and(|s| s.on);
         let now = match g.choice {
+            _ if on => "开关打开着",
             Some(OptionalChoice::Given) => "已经给了",
             Some(OptionalChoice::Refused) => "不给",
             None => "用到时问我",
         };
         let _ = writeln!(out, "  - [{now}] “{}”（{}）", esc(&g.title), esc(&g.name));
+        let alone = match &g.switch {
+            Some(s) if on => format!("它自己运行时也有；收回会关掉“{}”", esc(&s.title)),
+            Some(s) => format!("它自己运行时用不了，除非打开设置“{}”", esc(&s.title)),
+            None => "它自己运行时用不了".into(),
+        };
+        let _ = writeln!(out, "      {alone}");
         for e in entries.iter().filter(|e| g.items.contains(&e.key)) {
             let _ = writeln!(out, "      {}", name(e));
             for s in &e.can_send {

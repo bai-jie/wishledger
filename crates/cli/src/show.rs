@@ -18,7 +18,7 @@ use wishledger_core::{
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore, site_in},
     send_items::{ItemName, ItemValue, SendItems},
-    switches::item_text,
+    switches::{GrownItem, item_text},
     text::exact,
     timeline::{EntryKind, Flag, Operation, OperationStatus, RunDetail, TimelineEntry},
     types::Resource,
@@ -114,9 +114,23 @@ pub fn review(r: &PermissionReview) -> String {
     let risks: Vec<_> = (r.risks.iter())
         .map(|x| match r.closed.iter().find(|c| c.risk == *x) {
             Some(c) => format!("{x}（{}）", c.why),
-            None => x.clone(),
+            None => match r.later.iter().find(|c| c.risk == *x) {
+                Some(c) => format!("{x}（{}）", c.why),
+                None => x.clone(),
+            },
         })
         .collect();
+    if let Some(g) = &r.grown {
+        let one = |i: &GrownItem| match i.before.is_empty() {
+            true => format!("{}，原来没有", i.key),
+            false => format!("{}，原来是：{}", i.key, i.before.join("；")),
+        };
+        let items = g.items.iter().map(one);
+        let more = (g.triggers.iter().map(|t| format!("运行时机：{t}")))
+            .chain(g.provides.iter().map(|p| format!("供别的应用请求：{p}")));
+        let all: Vec<_> = items.chain(more).collect();
+        list(&mut out, "变大了，或说不准大小的", &all);
+    }
     list(&mut out, "注意", &risks);
     list(&mut out, "收紧以后还会", &r.left);
     list(&mut out, "还没填的必填设置", &r.missing_settings);
@@ -577,7 +591,15 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
     if p.truncated {
         out.push_str("\n        内容太长，上面的不完整，所以不能批准，只能拒绝");
     }
-    if let Some(o) = &p.optional {
+    if let Some(o) = p.optional.as_ref().filter(|o| !o.fill.is_empty()) {
+        let what: Vec<_> = o.fill.iter().map(|f| esc(&f.spec.title)).collect();
+        let _ = write!(
+            out,
+            "\n        “{}”要先填好 {} 才能用；在网页界面里填，也可以在它的设置里填好再点一次",
+            esc(&o.title),
+            what.join("、")
+        );
+    } else if let Some(o) = &p.optional {
         let _ = write!(
             out,
             "\n        用到时才要的权限“{}”还没有给，批准只是给这一次，这一组有：",
@@ -600,7 +622,8 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
             p.id, p.digest
         );
     }
-    let approve = if p.truncated {
+    let fill = p.optional.as_ref().is_some_and(|o| !o.fill.is_empty());
+    let approve = if p.truncated || fill {
         String::new()
     } else {
         format!("批准：wishledger approve {} {}；", p.id, p.digest)
@@ -1456,6 +1479,7 @@ fn lines<T>(items: &[T], f: impl Fn(&T) -> String, empty: &str) -> String {
 pub fn response(r: &Response) -> String {
     match r {
         Response::Done => "好了".into(),
+        Response::Answered { notice } => format!("好了。{notice}"),
         Response::EnabledTogether(t) => {
             let names: Vec<_> = t.helpers.iter().map(|n| format!("“{}”", esc(n))).collect();
             clean(&format!("启用了{}。\n{}", names.join("、"), app(&t.app)))
@@ -1832,6 +1856,7 @@ mod tests {
             name: "export".into(),
             title: "导出\n批准：".into(),
             items: vec![],
+            fill: vec![],
         });
         let t = approval_in(&p, 200);
         assert!(
@@ -1839,6 +1864,13 @@ mod tests {
             "{t}"
         );
         assert!(!t.contains("导出\n"), "{t}");
+        let one = serde_json::json!([{"key": "to", "spec": {"title": "发到\n哪"}, "value": null, "new_secret": false}]);
+        p.optional.as_mut().unwrap().fill = serde_json::from_value(one).unwrap();
+        let t = approval_in(&p, 200);
+        assert!(
+            t.contains("要先填好") && !t.contains("发到\n") && !t.contains("wishledger approve"),
+            "{t}"
+        );
         let mut p = pending("x", "/w");
         p.truncated = true;
         let t = approval_in(&p, 80);
