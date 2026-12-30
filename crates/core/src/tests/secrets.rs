@@ -16,6 +16,7 @@ fn set(e: &Env, id: Option<&str>, send_to: &str, value: Option<&str>) -> Command
         title: "测试".into(),
         send_to: send_to.into(),
         value: value.map(|v| SecretValue(v.into())),
+        address: false,
     }
 }
 

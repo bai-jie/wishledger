@@ -28,7 +28,7 @@ use crate::{
     contract_value::{RawFiles, for_ledger},
     core::{Core, LoadedApp},
     failure::{self, ASKER, NOT_IN_MANIFEST, WITHDRAWN},
-    ledger::{NewRecord, RecordType, append},
+    ledger::{DbResult, NewRecord, RecordType, append},
     runs::ForRequest,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stop, Stopped, StoppedBy},
     sends::{self, Sending},
@@ -362,7 +362,7 @@ impl Core {
     fn process(&self, run: &Run, step: &Step, handler: &Handler) -> RequestResult {
         let collector = run.preview.as_deref();
         if let Some(a) = sending_args(step)
-            && let Err(e) = (self.sending(step.app.id(), &a, &run.asked.sends))
+            && let Err(e) = (self.sending(step.app, &a, &run.asked.sends))
                 .map(|s| step.sending.get_or_init(|| s))
         {
             return self.finish(step, Err(e), None);
@@ -545,8 +545,8 @@ impl Core {
         }
     }
 
-    fn question(&self, step: &Step, preview: &Preview) -> DecideRequest {
-        DecideRequest {
+    fn question(&self, step: &Step, preview: &Preview) -> DbResult<DecideRequest> {
+        Ok(DecideRequest {
             request_id: step.request_id,
             app_id: step.app.id().into(),
             app_version: step.app.config.version,
@@ -559,7 +559,7 @@ impl Core {
             ask_by_default: step.capability == "cmd.run"
                 && step.session.is_some_and(|s| !s.allow_commands),
             workdir: step.session.map(|s| s.workdir.clone()),
-            items: (step.app.manifest).items(&step.app.config.settings),
+            items: self.items_of(step.app)?,
             askers: step.askers.iter().map(|a| a.by.clone()).collect(),
             agreed: step.app.contracts.get(step.capability).cloned(),
             raw_files: (step.raw_files)
@@ -579,12 +579,12 @@ impl Core {
                 by_app: step.to.map(|a| a.id().into()),
                 by_version: step.to.map(|a| a.config.version),
             }),
-        }
+        })
     }
 
     /// 已经允许、还没做完的请求，现在是不是不允许了，或多了一条要问的规则。查不了也算不允许。
     fn withdrawn(&self, step: &Step, preview: &Preview) -> Option<String> {
-        let now = self.approver().check(&self.question(step, preview));
+        let now = (self.question(step, preview)).and_then(|q| self.approver().check(&q));
         match now {
             Ok(Verdict::Final(d)) if !d.allowed => {
                 Some(format!("没有得到允许：{}，{WITHDRAWN}", step.capability))
@@ -611,7 +611,7 @@ impl Core {
 
     /// 送审并记账。得到“拒绝”时返回错误；给应用的说明里不含实际路径。
     fn decide(&self, step: &Step, preview: &Preview, asks: Asks) -> RequestResult<()> {
-        let q = self.question(step, preview);
+        let q = self.question(step, preview).map_err(internal)?;
         let mut pointless = false;
         let mut rules = BTreeSet::new();
         let mut verdict = self.approver().check(&q).map_err(internal)?;

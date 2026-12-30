@@ -9,6 +9,7 @@
 pub(crate) mod send;
 
 use std::{
+    collections::BTreeMap,
     io::Read,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     time::{Duration, Instant},
@@ -83,10 +84,15 @@ impl Credential {
         let send_as = (app.manifest.settings.iter())
             .find(|(k, s)| {
                 s.kind == SettingKind::Secret
+                    && !s.send_as.as_ref().is_some_and(SendAs::is_address)
                     && app.config.settings.get(*k).is_some_and(|v| v == id)
             })
             .and_then(|(_, s)| s.send_as.clone())
             .ok_or_else(|| {
+                if matches!(cx.core.address_of(app, Some(id)), Ok(Some(_))) {
+                    let m = "这个密钥本身就是完整的网址，只能用在 net.send 里，而且不要另外写 url";
+                    return RequestError::new(ErrorCode::InvalidArgs, m);
+                }
                 let m = "secret 要写“密钥”类型设置的值，如 context.settings.api_key";
                 RequestError::new(ErrorCode::InvalidArgs, m)
             })?;
@@ -236,6 +242,44 @@ impl NetActor {
         }
     }
 
+    /// 从密钥库取出来的网址，加上清单里固定的参数。出错时只说不行，不说是哪里：里面就是密钥。
+    fn address_url(
+        &self,
+        value: &SecretValue,
+        site: &str,
+        fixed: &BTreeMap<String, String>,
+    ) -> RequestResult<Url> {
+        let bad = || {
+            RequestError::new(
+                ErrorCode::Denied,
+                format!("存着的 {site} 的网址用不了，请重新填"),
+            )
+        };
+        let mut u = Url::parse(&value.0).map_err(|_| bad())?;
+        if self.testing() {
+            u.set_scheme("http").map_err(|_| bad())?;
+        }
+        let (mut u, host) = self.check_url(u.as_str()).map_err(|_| bad())?;
+        if host != site {
+            return Err(bad());
+        }
+        // 用户的网址里已经有同名的，换成清单写的：给他看过的是这一个
+        if u.query_pairs().any(|(k, _)| fixed.contains_key(&*k)) {
+            let left: Vec<(String, String)> = (u.query_pairs())
+                .filter(|(k, _)| !fixed.contains_key(&**k))
+                .map(|(k, v)| (k.into(), v.into()))
+                .collect();
+            u.set_query(None);
+            if !left.is_empty() {
+                u.query_pairs_mut().extend_pairs(left);
+            }
+        }
+        if !fixed.is_empty() {
+            u.query_pairs_mut().extend_pairs(fixed);
+        }
+        Ok(u)
+    }
+
     fn check_url(&self, url: &str) -> RequestResult<(Url, String)> {
         let bad = |m: &str| RequestError::new(ErrorCode::InvalidArgs, format!("{m}：{url}"));
         let mut u = Url::parse(url).map_err(|_| bad("不是有效的网址"))?;
@@ -292,7 +336,7 @@ impl NetActor {
                         SendAs::Header { header, prefix } => {
                             r.header(header, format!("{prefix}{}", c.value.0))
                         }
-                        SendAs::Query { .. } => r,
+                        SendAs::Query { .. } | SendAs::Address { .. } => r,
                     }
                 }
             };

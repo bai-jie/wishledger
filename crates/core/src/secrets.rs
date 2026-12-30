@@ -5,7 +5,7 @@
 //! 应用、审批、账本和界面都只看得到名字；没有“读取密钥”的能力，只有内置 actor 在发出请求时用 `Core::credential` 取值，而且先核对网站。
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fmt,
     fs::File,
     io::{self, ErrorKind, Write},
@@ -17,14 +17,15 @@ use rusqlite::{OptionalExtension, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ureq::http::HeaderName;
+use url::Url;
 
 use crate::{
     capability::to_value,
     command::{CommandError, CommandErrorCode, CommandResult},
-    core::{Core, json_column},
+    core::{Core, LoadedApp, json_column},
     keyring::{MasterKey, Trouble},
     ledger::DbResult,
-    manifest::{Config, Manifest, SettingKind},
+    manifest::{Config, ItemNow, Manifest, Scope, SettingKind, SettingSpec},
     text::is_deceptive,
     types::{ErrorCode, RequestError, RequestResult},
 };
@@ -56,6 +57,12 @@ impl SecretValue {
         Ok(())
     }
 
+    /// 值本身是一个网址：里面哪一段是密钥说不准，所以网站后面的都算。
+    fn address(&self) -> Option<Url> {
+        (Url::parse(&self.0).ok())
+            .filter(|u| matches!(u.scheme(), "https" | "http") && u.has_host())
+    }
+
     /// 可能出现在文字里的写法：原样，和放进网址时的写法。
     pub(crate) fn forms(&self) -> [String; 2] {
         let encoded = url::form_urlencoded::byte_serialize(self.0.as_bytes()).collect();
@@ -63,15 +70,213 @@ impl SecretValue {
     }
 
     pub fn is_in(&self, text: &str) -> bool {
-        self.forms().iter().any(|f| text.contains(f))
+        match self.address() {
+            Some(u) => !pieces_in(&self.0, &u, text).is_empty(),
+            None => self.forms().iter().any(|f| text.contains(f)),
+        }
     }
 
     /// 抹掉文字里的密钥。对方改写过的（如编码、截短）认不出来。
     pub fn hide(&self, text: &str) -> String {
+        if let Some(u) = self.address() {
+            let (mut out, mut at) = (String::new(), 0);
+            for (from, to) in pieces_in(&self.0, &u, text) {
+                out += &text[at..from];
+                out += HIDDEN;
+                at = to;
+            }
+            return out + &text[at..];
+        }
         self.forms()
             .iter()
             .fold(text.to_string(), |t, f| t.replace(f, HIDDEN))
     }
+}
+
+/// 网址的每一段（两个 `/`、`?`、`&`、`=` 之间）从头起每这么多个字节切一块，加上末尾的一块；文字里出现一块，就把它所在的一整串都抹掉。
+///
+/// 切开、不交叠，而且一抹就抹一整串，是为了不能拿来猜：有的网站会把应用提交的内容原样送回来，
+/// 如果知道前几个字节、猜对下一个就会被抹掉，应用可以一个一个字节地问出整个网址。
+/// 这样每一块都要一次猜对。代价是网站从一段的中间截出来的、不到两块长的，可能认不出。
+const PIECE: usize = 8;
+
+/// 短的段整段一样才抹，再短的只在整个路径里认。
+const SHORT_PIECE: usize = 6;
+
+/// 网址里网站后面的部分：路径和参数。
+fn after_site(u: &Url) -> &str {
+    &u[url::Position::BeforePath..url::Position::AfterQuery]
+}
+
+/// 认得出一段的那几块，小写。
+fn pieces_of(segment: &[u8]) -> Vec<Vec<u8>> {
+    let word = segment.iter().all(u8::is_ascii_lowercase);
+    let all = match segment.len() {
+        n if n < SHORT_PIECE || n < PIECE && word => vec![],
+        n if n <= PIECE => vec![segment],
+        n => (segment.windows(PIECE).step_by(PIECE))
+            .chain([&segment[n - PIECE..]])
+            .collect(),
+    };
+    all.iter().map(|p| p.to_ascii_lowercase()).collect()
+}
+
+/// 文字里哪几段和这个网址的路径、参数有一样的，从前往后，不重叠。不分大小写。
+fn pieces_in(raw: &str, u: &Url, text: &str) -> Vec<(usize, usize)> {
+    let raw = raw.split_once("://").map_or(raw, |(_, r)| r);
+    let raw = raw.find(['/', '?']).map_or("", |i| &raw[i..]);
+    let (mut whole, mut pieces) = (BTreeSet::new(), HashSet::new());
+    for s in [raw, after_site(u)] {
+        let encoded: String = url::form_urlencoded::byte_serialize(s.as_bytes()).collect();
+        for w in [
+            percent_decode(s),
+            s.into(),
+            encoded.into(),
+            s.replace('/', "\\/").into(),
+            s.replace('&', "&amp;").into(),
+            s.replace('&', "\\u0026").into(),
+        ] {
+            whole.insert(w.to_ascii_lowercase());
+        }
+        for segment in s.split(['/', '?', '&', '=']) {
+            pieces.extend(pieces_of(segment.as_bytes()));
+            pieces.extend(pieces_of(&percent_decode(segment)));
+        }
+    }
+    let lower = text.to_ascii_lowercase();
+    let lower = lower.as_bytes();
+    // 一整串：网址的一段里常见的字
+    let same_word = |b: &&u8| b.is_ascii_alphanumeric() || b"-_.~%+".contains(b);
+    let mut found = vec![];
+    for n in SHORT_PIECE..=PIECE {
+        let hits = lower.windows(n).enumerate();
+        for (i, _) in hits.filter(|(_, w)| pieces.contains(*w)) {
+            let before = lower[..i].iter().rev().take_while(same_word);
+            let after = lower[i + n..].iter().take_while(same_word);
+            found.push((i - before.count(), i + n + after.count()));
+        }
+    }
+    for w in whole.iter().filter(|w| w.len() > 1) {
+        let hits = lower.windows(w.len()).enumerate();
+        found.extend(hits.filter(|(_, x)| x == w).map(|(i, _)| (i, i + w.len())));
+    }
+    found.sort_unstable();
+    let mut out: Vec<(usize, usize)> = vec![];
+    for (from, to) in found {
+        // 不从一个字的中间切开
+        let (from, to) = (text.floor_char_boundary(from), text.ceil_char_boundary(to));
+        match out.last_mut() {
+            Some((_, end)) if *end >= from => *end = to.max(*end),
+            _ => out.push((from, to)),
+        }
+    }
+    out
+}
+
+fn percent_decode(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let (mut out, mut i) = (vec![], 0);
+    while i < b.len() {
+        let two = (b.get(i + 1..i + 3)).and_then(|h| std::str::from_utf8(h).ok());
+        match two.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            Some(x) if b[i] == b'%' => {
+                out.push(x);
+                i += 3;
+            }
+            _ => {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// 用户填的完整网址能不能当密钥存。原因里不带填的内容：它就是密钥。
+fn check_address(v: &SecretValue, site: &str) -> Result<(), String> {
+    let u = Url::parse(&v.0).ok().filter(|u| u.has_host());
+    let Some(u) = u else {
+        return Err("这不是完整的网址，要从 https:// 开始粘贴".into());
+    };
+    if u.scheme() != "https" {
+        return Err("网址要以 https:// 开头".into());
+    }
+    if !u.username().is_empty() || u.password().is_some() {
+        return Err("网址里不能带用户名和密码".into());
+    }
+    if site_of(&u).as_deref() != Some(site) {
+        return Err(format!("这个网址不是 {site} 的，请看看是不是贴错了"));
+    }
+    if after_site(&u).len() < PIECE + 1 {
+        return Err("这个网址太短了，没有复制全".into());
+    }
+    Ok(())
+}
+
+/// 网址是密钥的一个地址，在范围、规则、资源里的写法：`密钥的名字@网站?固定的参数#编号`。
+/// 网址换了，编号就变；清单里算不出编号，就没有那一段。
+pub(crate) fn address_mark(
+    id: &str,
+    site: &str,
+    fixed: &BTreeMap<String, String>,
+    number: Option<&str>,
+) -> String {
+    let mut out = format!("{id}@{site}");
+    if !fixed.is_empty() {
+        let mut s = url::form_urlencoded::Serializer::new(String::new());
+        s.extend_pairs(fixed);
+        out += &format!("?{}", s.finish());
+    }
+    if let Some(n) = number {
+        out += &format!("#{n}");
+    }
+    out
+}
+
+fn without_number(mark: &str) -> &str {
+    mark.split_once('#').map_or(mark, |(m, _)| m)
+}
+
+/// 是不是同一个设置决定的同一个地址，不管网址换过没有。
+pub(crate) fn same_address(a: &str, b: &str) -> bool {
+    a.contains('@') && without_number(a) == without_number(b)
+}
+
+/// 范围里的一条是哪个网站。普通的域名就是它自己。
+pub fn site_in(scope: &str) -> &str {
+    let s = scope.split_once('@').map_or(scope, |(_, s)| s);
+    s.split(['?', '#']).next().unwrap_or(s)
+}
+
+/// 清单里固定的网址参数。
+pub(crate) fn fixed_in(mark: &str) -> BTreeMap<String, String> {
+    let q = without_number(mark).split_once('?').map_or("", |(_, q)| q);
+    url::form_urlencoded::parse(q.as_bytes())
+        .into_owned()
+        .collect()
+}
+
+/// 范围里的一条，给人看的写法。普通的域名就是它自己。
+pub(crate) fn site_shown(scope: &str, secrets: Option<&BTreeMap<String, SecretSpec>>) -> String {
+    let Some((id, _)) = scope.split_once('@') else {
+        return scope.into();
+    };
+    let title = secrets.and_then(|s| s.get(id)).map_or(id, |s| &s.title);
+    let fixed: Vec<_> = (fixed_in(scope).iter())
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+    let more = match fixed.is_empty() {
+        true => String::new(),
+        false => format!("，发送时另加 {}", fixed.join("、")),
+    };
+    format!("{}（完整网址是密钥：{title}{more}）", site_in(scope))
+}
+
+/// 换一次网址就换一个；随机的，看不出网址。
+fn new_number() -> CommandResult<String> {
+    let mut b = [0; 8];
+    getrandom::fill(&mut b).map_err(|e| failed(format!("取不到随机数：{e}")))?;
+    Ok(crate::builtin::changes::hex(&b))
 }
 
 /// 密钥放在请求的哪里。
@@ -89,6 +294,11 @@ pub enum SendAs {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         prefix: String,
     },
+    /// 整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`
+    Address {
+        /// 发送时另加的固定网址参数，如 `{"wait": "true"}`，没有就写 `{}`；会给用户看，不能放密钥
+        url: BTreeMap<String, String>,
+    },
 }
 
 /// 由系统决定、不能拿来放密钥的请求头。
@@ -105,13 +315,31 @@ const SYSTEM_HEADERS: &[&str] = &[
     "accept-encoding",
 ];
 
+fn check_query_name(name: &str) -> Result<(), String> {
+    let ok = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+    match name.is_empty() || name.len() > 64 || !name.chars().all(ok) {
+        true => Err(format!("网址参数的名字 {name:?} 不合格")),
+        false => Ok(()),
+    }
+}
+
 impl SendAs {
+    pub fn is_address(&self) -> bool {
+        matches!(self, Self::Address { .. })
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         match self {
-            Self::Query { query } => {
-                let ok = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
-                if query.is_empty() || query.len() > 64 || !query.chars().all(ok) {
-                    return Err(format!("网址参数的名字 {query:?} 不合格"));
+            Self::Query { query } => check_query_name(query)?,
+            Self::Address { url } => {
+                if url.len() > 5 {
+                    return Err("固定的网址参数最多 5 个".into());
+                }
+                for (name, value) in url {
+                    check_query_name(name)?;
+                    if value.len() > 100 || !value.bytes().all(|b| b.is_ascii_graphic()) {
+                        return Err(format!("网址参数 {name} 的值不合格"));
+                    }
                 }
             }
             Self::Header { header, prefix } => {
@@ -163,6 +391,9 @@ pub struct SecretSpec {
     pub title: String,
     /// 只能发给这个网站，如 `api.example.com`
     pub send_to: String,
+    /// 有就是整个网址都是密钥。随机的编号，换了网址就变：以前同意的只对那时的网址算
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
 }
 
 /// 密钥库里的一条，不含值。
@@ -631,31 +862,35 @@ impl Core {
 
     /// 新建（`id` 为空）或修改一条密钥。不写值表示保持原来的。
     /// 已有的不能换网站：只发给登记的那个，中途退出也不会让新值配上旧网站。
+    /// `address`：值是完整的网址；只在新建时看，已有的不能换成另一种。
     pub fn set_secret(
         &self,
         id: Option<String>,
         title: String,
         send_to: &str,
         value: Option<SecretValue>,
+        address: bool,
     ) -> CommandResult<SecretInfo> {
         let title = title.trim().to_string();
         let site = site(send_to).ok_or(invalid("网站要写成 api.example.com 的样子"))?;
         if title.chars().count() > 100 || title.chars().any(is_deceptive) {
             return Err(invalid("密钥的名称太长，或含有换行等控制字符"));
         }
-        if let Some(v) = &value {
-            v.check().map_err(invalid)?;
+        if title.contains("://") {
+            return Err(invalid("名称里不要写网址，网址填在密钥那一栏"));
         }
-        let spec = SecretSpec {
+        let mut spec = SecretSpec {
             title: if title.is_empty() {
                 site.clone()
             } else {
                 title
             },
             send_to: site,
+            address: None,
         };
         // 从起名字到登记完，中间不能有别的改动
         let _one = self.secrets.lock().unwrap();
+        let is_new = id.is_none();
         let id = match id {
             Some(id) => {
                 let old = self.secret(&id)?.ok_or(CommandError::new(
@@ -668,6 +903,7 @@ impl Core {
                         old.send_to
                     )));
                 }
+                spec.address = old.address;
                 id
             }
             None if value.is_none() => return Err(invalid("没有填密钥")),
@@ -690,16 +926,31 @@ impl Core {
                     .expect("总有没用过的名字")
             }
         };
+        if let Some(v) = &value {
+            v.check().map_err(invalid)?;
+            // 新建的看用户选的，已有的照原来的
+            if spec.address.is_some() || is_new && address {
+                check_address(v, &spec.send_to).map_err(invalid)?;
+                spec.address = Some(new_number()?);
+            }
+        }
+        let register = |spec: &SecretSpec| {
+            self.store.tx(|tx| {
+                tx.execute(
+                    "INSERT OR REPLACE INTO secrets(id, body) VALUES(?1, ?2)",
+                    params![id, to_value(spec).to_string()],
+                )
+            })
+        };
+        // 先换编号再换网址：中途退出、存不进去，以前同意的也已经不算了，不会发到新网址去
+        if spec.address.is_some() && !is_new {
+            register(&spec)?;
+        }
         let notice = match value {
             Some(v) => self.save_value(&id, &spec.send_to, v)?,
             None => None,
         };
-        self.store.tx(|tx| {
-            tx.execute(
-                "INSERT OR REPLACE INTO secrets(id, body) VALUES(?1, ?2)",
-                params![id, to_value(&spec).to_string()],
-            )
-        })?;
+        register(&spec)?;
         let all = self.list_secrets()?;
         all.into_iter()
             .find(|s| s.id == id)
@@ -728,8 +979,13 @@ impl Core {
         self.read_kept().is_ok_and(|k| !k.values.contains_key(id))
     }
 
-    /// 这条密钥能不能发给这个网站；不能时是原因。
-    pub fn check_secret(&self, id: &str, send_to: &str) -> DbResult<Result<(), String>> {
+    /// 这条密钥能不能发给这个网站；不能时是原因。`address`：要的是不是完整的网址。
+    pub fn check_secret(
+        &self,
+        id: &str,
+        send_to: &str,
+        address: bool,
+    ) -> DbResult<Result<(), String>> {
         check_id(id).map_or_else(
             |e| Ok(Err(e)),
             |()| {
@@ -739,10 +995,80 @@ impl Core {
                         "密钥 {id} 只能发给 {}，不能发给 {send_to}",
                         s.send_to
                     )),
+                    Some(s) if s.address.is_some() != address => Err(match address {
+                        true => format!("密钥 {id} 不是完整的网址，请另外新建一条"),
+                        false => format!("密钥 {id} 是完整的网址，不能当别的密钥用"),
+                    }),
                     Some(_) => Ok(()),
                 })
             },
         )
+    }
+
+    /// 设置里选的密钥，合不合这项设置。
+    pub(crate) fn check_setting_secret(
+        &self,
+        id: &str,
+        s: &SettingSpec,
+    ) -> DbResult<Result<(), String>> {
+        let address = s.send_as.as_ref().is_some_and(SendAs::is_address);
+        self.check_secret(id, s.send_to.as_deref().unwrap_or_default(), address)
+    }
+
+    /// 清单里的每一条权限，和它现在的范围；网址是密钥的带上现在的编号。
+    pub(crate) fn items_of(&self, a: &LoadedApp) -> DbResult<Vec<ItemNow>> {
+        let mut items = a.manifest.items(&a.config.settings);
+        let secret = |i: &ItemNow| matches!(&i.scope, Some(Scope::Domains(d)) if d.iter().any(|d| d.contains('@')));
+        if items.iter().any(secret) {
+            number(&mut items, &self.secret_specs()?);
+        }
+        Ok(items)
+    }
+
+    /// 批准时的写法 `mark` 现在还是不是它：普通的网站总是，网址是密钥的要没有换过。
+    pub(crate) fn still_there(&self, mark: &str) -> DbResult<bool> {
+        let Some((id, _)) = mark.split_once('@') else {
+            return Ok(true);
+        };
+        let now = self.secret(id)?.and_then(|s| s.address);
+        Ok(now.as_deref() == mark.split_once('#').map(|(_, n)| n))
+    }
+
+    /// 应用要用的是网址本身是密钥的设置时：现在的写法，带编号。
+    pub(crate) fn address_of(&self, a: &LoadedApp, id: Option<&str>) -> DbResult<Option<String>> {
+        let found = id.and_then(|id| {
+            a.manifest
+                .settings
+                .iter()
+                .find_map(|(k, s)| match (&s.send_to, &s.send_as) {
+                    (Some(site), Some(SendAs::Address { url }))
+                        if a.config.settings.get(k).is_some_and(|v| v == id) =>
+                    {
+                        Some((id, site, url))
+                    }
+                    _ => None,
+                })
+        });
+        let Some((id, site, url)) = found else {
+            return Ok(None);
+        };
+        let number = self.secret(id)?.and_then(|s| s.address);
+        Ok(Some(address_mark(id, site, url, number.as_deref())))
+    }
+
+    /// 取出网址，准备往那里发；`mark` 是批准时的写法。网址后来换过的不给。
+    pub(crate) fn address(&self, id: &str, site: &str, mark: &str) -> RequestResult<SecretValue> {
+        let v = self.credential_of(id, site, true)?;
+        // 换网址时先换编号，所以取到值以后再看编号：对得上，值就是那时的
+        let now = self.secret(id).map_err(RequestError::failed)?;
+        let now = now.and_then(|s| s.address);
+        match mark.split_once('#').map(|(_, n)| n) {
+            Some(n) if now.as_deref() == Some(n) => Ok(v),
+            _ => Err(RequestError::new(
+                ErrorCode::Denied,
+                "网址刚刚换过，以前同意的不算了，没有提交",
+            )),
+        }
     }
 
     /// 选了但用不了的密钥，写成“设置（标题）：原因”。
@@ -750,7 +1076,7 @@ impl Core {
         let mut out = vec![];
         for (key, id) in used(m, c) {
             let s = &m.settings[key];
-            if let Err(e) = self.check_secret(id, s.send_to.as_deref().unwrap_or_default())? {
+            if let Err(e) = self.check_setting_secret(id, s)? {
                 out.push(format!("{key}（{}）：{e}", s.title));
             }
         }
@@ -759,7 +1085,11 @@ impl Core {
 
     /// 取出密钥，准备发给 `site`。只给内置 actor 用；取出的值不能放进回复、错误信息或账本。
     pub(crate) fn credential(&self, id: &str, site: &str) -> RequestResult<SecretValue> {
-        self.check_secret(id, site)
+        self.credential_of(id, site, false)
+    }
+
+    fn credential_of(&self, id: &str, site: &str, address: bool) -> RequestResult<SecretValue> {
+        self.check_secret(id, site, address)
             .map_err(RequestError::failed)?
             .map_err(|e| RequestError::new(ErrorCode::Denied, e))?;
         let kept = self.read_kept().map_err(RequestError::failed)?;
@@ -773,6 +1103,20 @@ impl Core {
                 RequestError::new(ErrorCode::Unavailable, m)
             })?
             .ok_or_else(|| gone("钥匙串里没有它的主密钥，或内容对不上"))
+    }
+}
+
+/// 给网址是密钥的那几条加上现在的编号。
+pub(crate) fn number(items: &mut [ItemNow], secrets: &BTreeMap<String, SecretSpec>) {
+    let domains = items.iter_mut().filter_map(|i| match &mut i.scope {
+        Some(Scope::Domains(d)) => Some(d),
+        _ => None,
+    });
+    for d in domains.flatten() {
+        let now = d.split_once('@').and_then(|(id, _)| secrets.get(id));
+        if let Some(n) = now.and_then(|s| s.address.as_ref()) {
+            *d = format!("{}#{n}", without_number(d));
+        }
     }
 }
 
@@ -805,6 +1149,106 @@ mod tests {
         let text = "x a+b/c=12345 y a%2Bb%2Fc%3D12345 z";
         assert!(v.is_in(text));
         assert_eq!(v.hide(text), format!("x {HIDDEN} y {HIDDEN} z"));
+    }
+
+    /// 网址是密钥：换了写法、截短了的也抹掉，网站留着。
+    #[test]
+    fn addresses_are_hidden_in_pieces() {
+        let v = SecretValue(
+            "https://Hooks.example.com/api/hooks/9081726354/Zq7-tok_EN%2Bx9Kfw?k=aa&z=Pq81mmNo4"
+                .into(),
+        );
+        for shown in [
+            v.0.as_str(),
+            "hooks.example.com/api/hooks/9081726354/Zq7-tok_EN%2Bx9Kfw?k=aa&z=Pq81mmNo4",
+            "/API/HOOKS/9081726354/ZQ7-TOK_EN%2BX9KFW",
+            "Zq7-tok_EN+x9Kfw",
+            "%2Fapi%2Fhooks%2F9081726354%2FZq7-tok_EN",
+            r"\/api\/hooks\/9081726354\/Zq7-tok_EN%2Bx9Kfw",
+            "?k=aa&amp;z=Pq81mmNo4",
+            "9081726354",
+            "只剩一段：q7-tok_EN%2Bx9Kfw?k",
+            "截短了：/hooks/9081726354/Zq7-tok_",
+        ] {
+            let hidden = v.hide(shown);
+            for piece in ["908172", "Zq7-", "tok_", "x9Kf", "Pq81", "ZQ7-", "mmNo"] {
+                assert!(!hidden.contains(piece), "{shown} → {hidden}");
+            }
+            assert!(v.is_in(shown) && hidden.contains(HIDDEN), "{hidden}");
+        }
+        let plain = "你好 https://hooks.example.com/ 没有别的 ok";
+        assert_eq!(v.hide(plain), plain);
+        assert_eq!(v.hide("前9081726354后"), format!("前{HIDDEN}后"));
+        let short = SecretValue("https://a.example.com/h/Ab1x".into());
+        assert_eq!(short.hide("在 /h/ab1x 里"), format!("在 {HIDDEN} 里"));
+    }
+
+    /// 网站把提交的内容原样送回来时，应用不能靠“猜对了就被抹掉”一个字节一个字节地问出网址。
+    #[test]
+    fn guessing_bit_by_bit_says_nothing() {
+        const TOKEN: &str = "Zq7tokENx9KfwQm2Lr8Ts";
+        let v = SecretValue(format!(
+            "https://a.example.com/api/webhooks/9081726354/{TOKEN}"
+        ));
+        // 已经知道前几个，再猜一个：不是正好猜满一块的，猜对和猜错看起来一样
+        for known in 0..TOKEN.len() - 1 {
+            if (known + 1) % PIECE == 0 {
+                continue;
+            }
+            for before in ["", "/", "/api/webhooks/9081726354/"] {
+                for skip in 0..=known {
+                    let shape = |last: &str| {
+                        let guess = format!("{before}{}{last}", &TOKEN[skip..known]);
+                        v.hide(&guess)
+                            .replace(&guess, "没有抹")
+                            .replace(&format!("{}{last}", &TOKEN[skip..known]), "没有抹")
+                    };
+                    assert_eq!(shape(&TOKEN[known..=known]), shape("~"), "{known} {skip}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn marks_do_not_mix_up() {
+        let wait = BTreeMap::from([("wait".to_string(), "a@b#c".to_string())]);
+        let m = address_mark("my-hook", "a.example.com", &wait, Some("12ab"));
+        assert_eq!(
+            (site_in(&m), site_in("a.example.com")),
+            ("a.example.com", "a.example.com")
+        );
+        assert!(same_address(
+            &m,
+            &address_mark("my-hook", "a.example.com", &wait, None)
+        ));
+        assert!(!same_address(
+            &m,
+            &address_mark("my-hook", "a.example.com", &BTreeMap::new(), None)
+        ));
+        assert!(!same_address("a.example.com", "a.example.com"));
+        assert_eq!(
+            site_shown(&m, None),
+            "a.example.com（完整网址是密钥：my-hook，发送时另加 wait=a@b#c）"
+        );
+    }
+
+    #[test]
+    fn wrong_addresses_are_not_echoed() {
+        let check = |v: &str| check_address(&SecretValue(v.into()), "a.example.com");
+        assert!(check("https://a.example.com/hooks/abc").is_ok());
+        for bad in [
+            "hooks-abcdef",
+            "a.example.com/hooks/abc",
+            "http://a.example.com/hooks/abc",
+            "https://b.example.com/hooks/abc",
+            "https://u:p@a.example.com/hooks/abc",
+            "https://a.example.com:8443/hooks/abc",
+            "https://a.example.com/x",
+            "mailto:hooks-abc",
+        ] {
+            let e = check(bad).unwrap_err();
+            assert!(!e.contains("hooks") && !e.contains("b.example"), "{e}");
+        }
     }
 
     #[test]

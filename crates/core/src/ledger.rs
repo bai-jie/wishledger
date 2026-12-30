@@ -33,7 +33,7 @@ use crate::{
 /// 20：`from_files` 多记应用文件是哪种（分享、备份）。
 /// 21：例子的步骤里可以有 `canvas`。
 /// 24：规则的 `per_day`，`auto_sends` 等往网站提交的几张表。
-pub const FORMAT_VERSION: u32 = 24;
+pub const FORMAT_VERSION: u32 = 25;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。

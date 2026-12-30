@@ -34,6 +34,7 @@ use crate::{
     llm::{self, LlmConfig, LlmUse},
     manifest::{ItemNow, PermissionItem},
     models::Chosen,
+    secrets::site_shown,
     send_items::SendItems,
     sends::{self, InRun, PerDay},
     switches::AutoSends,
@@ -195,11 +196,11 @@ struct Allowed {
     send: Option<(String, u32)>,
 }
 
-/// 往网站提交的，发给哪个网站。
+/// 往网站提交的，发给哪个网站；网址是密钥的是带编号的写法，换了网址就不一样。
 fn site(q: &DecideRequest) -> Option<&str> {
     let mut r = q.preview.resources.iter();
     let found = r.find_map(|r| match r {
-        Resource::Domain(d) => Some(&**d),
+        Resource::Domain(d) | Resource::Address(d) => Some(&**d),
         _ => None,
     });
     found.filter(|_| q.capability == capability::SEND)
@@ -745,7 +746,7 @@ impl Core {
             && need.rules.is_empty()
             && auto.per_day.most.is_some_and(|n| auto.used >= n);
         Ok(Some(SendOffer {
-            site: site.into(),
+            site: site_shown(site, Some(&self.secret_specs()?)),
             batch: sends::BATCH,
             always: need.rules.is_empty(),
             again: full.then(|| {
@@ -814,6 +815,12 @@ impl Core {
                 let left = a.send.as_ref().map(|(_, left)| *left);
                 // 用完了，接下来又会问
                 if left == Some(0) {
+                    continue;
+                }
+                // 网址换过了，也会再问
+                if let Some((mark, _)) = &a.send
+                    && !self.still_there(mark)?
+                {
                     continue;
                 }
                 let now = match self.approver().check(&a.q)? {

@@ -81,6 +81,9 @@ pub enum Command {
         /// 往网站提交的选“允许”时：最多自动提交几次。不写就照现在的，没有选过就是 20 次
         #[serde(default)]
         per_day: Option<PerDay>,
+        /// 往网站提交的选“允许”时：只改正在用的版本。不写时，有待启用的版本就只为它选，启用时才生效
+        #[serde(default)]
+        active: bool,
     },
     /// 看约定：交出去什么、拿回来什么、哪些不记账
     Contract {
@@ -335,6 +338,9 @@ pub enum Command {
         /// 不写则保持原来的。记账时去掉
         #[serde(default)]
         value: Option<SecretValue>,
+        /// 新建时：值是完整的网址，网址本身就是密钥，如 webhook。已有的不能改
+        #[serde(default)]
+        address: bool,
     },
     RemoveSecret {
         id: String,

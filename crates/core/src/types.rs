@@ -88,6 +88,8 @@ pub enum Resource {
     /// 解析符号链接后的实际路径
     Path(String),
     Domain(String),
+    /// 网址本身是密钥的一个地址，写法见 `secrets::address_mark`；里面没有网址
+    Address(String),
     /// 事件类型
     Event(String),
     /// 用到的密钥在密钥库里的名字

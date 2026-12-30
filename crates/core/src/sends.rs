@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::{
     approver::{Approver, Choice, DecideRequest, rules_in},
     capability::{self, NetSendArgs, NetSendReply, SendResult, to_value},
-    core::Core,
+    core::{Core, LoadedApp},
     ledger::DbResult,
     manifest::{ItemNow, PermissionItem},
     news::SYSTEM,
@@ -57,6 +57,15 @@ impl Default for PerDay {
     fn default() -> Self {
         Self { most: Some(20) }
     }
+}
+
+/// 用户给待启用的版本选的“自动提交”。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StagedSend {
+    pub of: PermissionItem,
+    /// 选的时候看到的是哪些网站
+    pub sites: Vec<String>,
+    pub per_day: PerDay,
 }
 
 /// 一次运行里往网站提交的情况。它请求别的应用引起的运行共用。
@@ -186,18 +195,25 @@ impl Core {
     /// 这个请求是哪件事，以前提交过没有。每个请求只能算一次。
     pub(crate) fn sending(
         &self,
-        app: &str,
+        from: &LoadedApp,
         a: &NetSendArgs,
         run: &InRun,
     ) -> RequestResult<Sending> {
-        let url = url::Url::parse(&a.url).map_or_else(|_| a.url.clone(), |u| u.to_string());
+        let app = from.id();
+        // 网址是密钥的，用它的编号代替：换了网址就是另一件事，又不会在这里留下网址
+        let mark = self.address_of(from, a.secret.as_deref());
+        let mark = mark.map_err(crate::broker::internal)?;
+        let url = a.url.clone().unwrap_or_default();
+        let url = url::Url::parse(&url).map_or(url, |u| u.to_string());
+        let url = mark.clone().unwrap_or(url);
         let s = match &a.once {
             Some(once) => {
                 let what = json!([a.method, url, once]);
                 self.sent_before(app, format!("{ONCE}{}", hash(&what)))
             }
             None => {
-                let what = format!("{}:{}:", run.origin, hash(&to_value(a)));
+                let what = hash(&json!([to_value(a), mark]));
+                let what = format!("{}:{what}:", run.origin);
                 let n = run.nth(&format!("{app}:{what}"));
                 self.sent_before_like(app, &what, n)
             }

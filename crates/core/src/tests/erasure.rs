@@ -806,17 +806,36 @@ impl World {
             title: mark("cmd-secret"),
             send_to: "example.com".into(),
             value: Some(SecretValue("v".repeat(20))),
+            address: false,
         };
         let Response::Secret(s) = e.run(secret) else {
             panic!()
         };
         e.run(Command::RemoveSecret { id: s.id });
+        // 整个网址都是密钥的：存进去的，和贴错了的
+        for (value, ok) in [
+            (format!("https://example.com/{}", mark("address")), true),
+            (format!("http://example.com/{}", mark("address-bad")), false),
+        ] {
+            let made = e.sys().execute(Command::SetSecret {
+                id: None,
+                title: mark("cmd-address"),
+                send_to: value.clone(),
+                value: Some(SecretValue(value)),
+                address: true,
+            });
+            assert_eq!(made.is_ok(), ok);
+            if let Ok(Response::Secret(s)) = made {
+                e.run(Command::RemoveSecret { id: s.id });
+            }
+        }
         e.fail(Command::SetPermission {
             app: "aa".into(),
             of: PermissionItem::from(format!("fs.list:~/{}", mark("cmd-switch")).as_str()),
             choice: Choice::Deny,
             seen: None,
             per_day: None,
+            active: false,
         });
         e.fail(Command::Trigger {
             app: mark("cmd-app") + " 不是名字",
@@ -1073,6 +1092,7 @@ fn nothing_is_left_after_deleting_everything() {
         "cmd-rule",
         "cmd-rule-note",
         "cmd-secret",
+        "cmd-address",
         "cmd-app",
         "cmd-package",
         "cmd-what",

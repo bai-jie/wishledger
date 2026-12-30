@@ -231,8 +231,8 @@ declare namespace net {
   }>;
   /** 往网站或服务提交内容（POST、PUT、PATCH、DELETE）；收不回。默认每次问用户，不跟随重定向。权限：域名。 */
   function send(args: {
-    /** 网址，只支持 `https://`；网站要写在清单里 */
-    url: string;
+    /** 网址，只支持 `https://`；网站要写在清单里。网址本身是密钥的（`send_as` 是 `url`）不写，只写 `secret` */
+    url?: string | null;
     /** POST、PUT、PATCH 或 DELETE；DELETE 不能带正文 */
     method: "POST" | "PUT" | "PATCH" | "DELETE";
     /** 正文是 JSON。`json`、`form`、`text` 最多写一个，不超过 100 KB */

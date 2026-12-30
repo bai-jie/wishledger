@@ -725,12 +725,12 @@ impl Core {
                 None => None,
             };
             let title = format!("{}的密钥", service.title);
-            let saved = self.set_secret(old, title, &site, Some(key))?;
+            let saved = self.set_secret(old, title, &site, Some(key), false)?;
             service.secret = Some(saved.id);
             notice = saved.notice;
         }
         if let Some(s) = &service.secret {
-            self.check_secret(s, &site)?.map_err(invalid)?;
+            self.check_secret(s, &site, false)?.map_err(invalid)?;
         }
         // 单价以写进去的那一刻为准：期间可能又填了别的
         self.store.tx(|tx| {
@@ -1017,7 +1017,7 @@ impl Core {
         let services = (self.model_services()?.into_iter())
             .map(|(id, service)| {
                 let problem = match (&service.secret, service.site()) {
-                    (Some(s), Ok(site)) => match self.check_secret(s, &site)? {
+                    (Some(s), Ok(site)) => match self.check_secret(s, &site, false)? {
                         Ok(()) if self.secret_missing(s) => Some("密钥的值不见了，要重新填".into()),
                         r => r.err(),
                     },

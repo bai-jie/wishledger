@@ -24,6 +24,8 @@ use crate::{
     },
     providers::{Need, offers},
     secrets::SecretSpec,
+    secrets::{number, site_in, site_shown},
+    switches::with_staged,
     switches::{ClosedRisk, Look, PermissionEntry, choices_of, mismatches, with_choices},
 };
 
@@ -94,7 +96,11 @@ pub(crate) fn scope_text(s: &Scope, home: &Path, secrets: &Secrets) -> String {
                 .collect();
             format!("：{}", v.join("、"))
         }
-        Scope::Domains(v) | Scope::Events(v) => format!("：{}", v.join("、")),
+        Scope::Domains(v) => {
+            let v: Vec<_> = v.iter().map(|d| site_shown(d, Some(secrets))).collect();
+            format!("：{}", v.join("、"))
+        }
+        Scope::Events(v) => format!("：{}", v.join("、")),
         Scope::Secrets(v) => {
             let v: Vec<_> = v
                 .iter()
@@ -313,7 +319,7 @@ fn sends(a: &LoadedApp) -> bool {
 
 fn domains(a: &LoadedApp, permission: &str) -> Vec<String> {
     match a.permissions.get(permission) {
-        Some(Scope::Domains(d)) => d.clone(),
+        Some(Scope::Domains(d)) => d.iter().map(|d| site_in(d).into()).collect(),
         _ => vec![],
     }
 }
@@ -814,15 +820,20 @@ impl Core {
         }
         // 以前收紧过的换了写法、换了地方，就变回“允许”了
         let rules = list_rules(&self.store).map_err(db)?;
-        let before = (old.as_ref()).map(|o| o.manifest.items(&o.config.settings));
-        let now = new.manifest.items(settings);
+        let secrets = self.secret_specs().map_err(db)?;
+        let items = |m: &Manifest, s: &BTreeMap<String, String>| {
+            let mut items = m.items(s);
+            number(&mut items, &secrets);
+            items
+        };
+        let before = (old.as_ref()).map(|o| items(&o.manifest, &o.config.settings));
+        let now = items(&new.manifest, settings);
         let lost = mismatches(
             &choices_of(&rules, app),
             before.as_deref(),
             &now,
             self.home(),
         );
-        let secrets = self.secret_specs().map_err(db)?;
         let (mut out, _, provides) = lines(&a, &others, self.home(), &secrets);
         out.extend(later);
         out.extend(provides.into_iter().map(|p| format!("供别的应用请求 {p}")));
@@ -901,6 +912,8 @@ impl Core {
         let others: Vec<&LoadedApp> = others.iter().collect();
         let text_of = |v: &[Risk]| -> Vec<String> { v.iter().map(|r| r.text.clone()).collect() };
         let rules = list_rules(&self.store).map_err(|e| e.to_string())?;
+        let mine = (row.pending.as_ref()).filter(|p| p.config == *config);
+        let rules = with_staged(rules, app, mine.map_or(&[], |p| &p.sends));
         let choices = choices_of(&rules, app);
         let all_risks = risks(&a, &others, self.home());
         let mut risks = text_of(&all_risks);
@@ -912,11 +925,11 @@ impl Core {
             ));
         }
         let base = digest(&a, &risks);
-        let items = a.manifest.items(&config.settings);
+        let items = self.items_of(&a).map_err(db)?;
         let digest = with_choices(&base, &items, &choices);
         let same = active.as_ref().is_some_and(|x| {
             let risks = text_of(&self::risks(x, &others, self.home()));
-            let items = x.manifest.items(&x.config.settings);
+            let items = self.items_of(x).unwrap_or_default();
             with_choices(&self::digest(x, &risks), &items, &choices) == digest
         });
         let waiting =
@@ -926,7 +939,7 @@ impl Core {
             .into_iter()
             .flatten()
             .filter_map(|c| self.load_with(app, c, true).ok())
-            .map(|a| a.manifest.items(&a.config.settings))
+            .filter_map(|a| self.items_of(&a).ok())
             .collect();
         let look = Look {
             core: self,

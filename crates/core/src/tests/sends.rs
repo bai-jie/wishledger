@@ -16,6 +16,8 @@ use crate::{
     timeline::{Operation, TimelineEntry},
 };
 
+mod addresses;
+
 const KEY: &str = "net.send:a.example.com";
 
 fn online(s: &Site, f: impl FnOnce(&mut SystemOptions)) -> Env {
@@ -252,6 +254,7 @@ fn allowing_is_for_the_sites_that_were_seen() {
         choice: Choice::Allow,
         seen: None,
         per_day: None,
+        active: false,
     };
     assert_eq!(e.fail(blind).code, CommandErrorCode::Stale);
     choose(&e, "hook", key, Choice::Allow);
@@ -786,6 +789,7 @@ fn agreeing_from_now_on() {
         choice: Choice::Allow,
         seen: None,
         per_day: Some(PerDay { most }),
+        active: false,
     };
     e.run(set(Some(4)));
     let (d, _) = run_and_agree(&e, "post", &[]);
@@ -846,6 +850,7 @@ fn a_runaway_sender_is_stopped_by_the_general_limits() {
             choice: Choice::Allow,
             seen,
             per_day: Some(PerDay { most: None }),
+            active: false,
         });
     };
     // 停下来以后再启动会被拒绝，写着为什么
@@ -992,6 +997,7 @@ fn counting_with_a_model_and_all_at_once() {
         choice: Choice::Allow,
         seen,
         per_day: Some(PerDay { most: Some(2) }),
+        active: false,
     });
     let (d, asked) = run_and_agree(&e, "post", &[]);
     assert_eq!(says(&d), "denied denied denied denied sent sent");
@@ -1006,6 +1012,7 @@ fn counting_with_a_model_and_all_at_once() {
         choice: Choice::Allow,
         seen,
         per_day: Some(PerDay { most: Some(1) }),
+        active: false,
     });
     e.run(Command::AddRule {
         rule: RuleSpec {
@@ -1048,6 +1055,7 @@ fn a_key_never_leaves_the_request() {
         title: "测试".into(),
         send_to: "a.example.com".into(),
         value: Some(SecretValue(SECRET.into())),
+        address: false,
     };
     let Response::Secret(k) = e.run(secret) else {
         panic!()
@@ -1276,6 +1284,7 @@ fn sends_agreed_to_are_listed() {
         choice,
         seen: None,
         per_day: most.map(|most| PerDay { most }),
+        active: false,
     };
     e.clock.fetch_add(1000, Ordering::SeqCst);
     e.run(set(Choice::Allow, Some(None)));

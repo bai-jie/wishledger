@@ -1100,8 +1100,11 @@
         "additionalProperties": false,
         "properties": {
           "url": {
-            "type": "string",
-            "description": "网址，只支持 `https://`；网站要写在清单里"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "网址，只支持 `https://`；网站要写在清单里。网址本身是密钥的（`send_as` 是 `url`）不写，只写 `secret`"
           },
           "method": {
             "type": "string",
@@ -1164,7 +1167,6 @@
           }
         },
         "required": [
-          "url",
           "method"
         ]
       },
@@ -1806,6 +1808,23 @@
                       "required": [
                         "header"
                       ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "url": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          },
+                          "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥"
+                        }
+                      },
+                      "required": [
+                        "url"
+                      ],
+                      "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`"
                     }
                   ],
                   "description": "密钥放在请求的哪里。"
@@ -2630,6 +2649,23 @@
                                   "required": [
                                     "header"
                                   ]
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "url": {
+                                      "type": "object",
+                                      "additionalProperties": {
+                                        "type": "string"
+                                      },
+                                      "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥"
+                                    }
+                                  },
+                                  "required": [
+                                    "url"
+                                  ],
+                                  "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`"
                                 }
                               ],
                               "description": "密钥放在请求的哪里。"
@@ -3536,6 +3572,23 @@
                                   "required": [
                                     "header"
                                   ]
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "url": {
+                                      "type": "object",
+                                      "additionalProperties": {
+                                        "type": "string"
+                                      },
+                                      "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥"
+                                    }
+                                  },
+                                  "required": [
+                                    "url"
+                                  ],
+                                  "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`"
                                 }
                               ],
                               "description": "密钥放在请求的哪里。"
@@ -4329,6 +4382,11 @@
             ],
             "description": "往网站提交的选“允许”时：最多自动提交几次。不写就照现在的，没有选过就是 20 次",
             "default": null
+          },
+          "active": {
+            "type": "boolean",
+            "description": "往网站提交的选“允许”时：只改正在用的版本。不写时，有待启用的版本就只为它选，启用时才生效",
+            "default": false
           }
         },
         "required": [
@@ -5435,6 +5493,11 @@
             ],
             "description": "不写则保持原来的。记账时去掉",
             "default": null
+          },
+          "address": {
+            "type": "boolean",
+            "description": "新建时：值是完整的网址，网址本身就是密钥，如 webhook。已有的不能改",
+            "default": false
           }
         },
         "required": [
@@ -10224,6 +10287,23 @@
                                 ]
                               },
                               {
+                                "description": "网址本身是密钥的一个地址，写法见 `secrets::address_mark`；里面没有网址",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "address"
+                                  },
+                                  "value": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "value"
+                                ]
+                              },
+                              {
                                 "description": "事件类型",
                                 "type": "object",
                                 "properties": {
@@ -10609,6 +10689,23 @@
                               "additionalProperties": false,
                               "required": [
                                 "header"
+                              ]
+                            },
+                            {
+                              "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`",
+                              "type": "object",
+                              "properties": {
+                                "url": {
+                                  "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥",
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "url"
                               ]
                             }
                           ]
@@ -11775,6 +11872,23 @@
                                   "additionalProperties": false,
                                   "required": [
                                     "header"
+                                  ]
+                                },
+                                {
+                                  "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`",
+                                  "type": "object",
+                                  "properties": {
+                                    "url": {
+                                      "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥",
+                                      "type": "object",
+                                      "additionalProperties": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "url"
                                   ]
                                 }
                               ]
@@ -17787,6 +17901,23 @@
                         ]
                       },
                       {
+                        "description": "网址本身是密钥的一个地址，写法见 `secrets::address_mark`；里面没有网址",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "address"
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "value"
+                        ]
+                      },
+                      {
                         "description": "事件类型",
                         "type": "object",
                         "properties": {
@@ -18416,6 +18547,23 @@
                               "kind": {
                                 "type": "string",
                                 "const": "domain"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "value"
+                            ]
+                          },
+                          {
+                            "description": "网址本身是密钥的一个地址，写法见 `secrets::address_mark`；里面没有网址",
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "address"
                               },
                               "value": {
                                 "type": "string"
@@ -20406,6 +20554,13 @@
                   "description": "只能发给这个网站，如 `api.example.com`",
                   "type": "string"
                 },
+                "address": {
+                  "description": "有就是整个网址都是密钥。随机的编号，换了网址就变：以前同意的只对那时的网址算",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "used_by": {
                   "description": "哪些应用在用（含待启用的）",
                   "type": "array",
@@ -20469,6 +20624,13 @@
               "send_to": {
                 "description": "只能发给这个网站，如 `api.example.com`",
                 "type": "string"
+              },
+              "address": {
+                "description": "有就是整个网址都是密钥。随机的编号，换了网址就变：以前同意的只对那时的网址算",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "used_by": {
                 "description": "哪些应用在用（含待启用的）",
@@ -25132,6 +25294,23 @@
                                   "required": [
                                     "header"
                                   ]
+                                },
+                                {
+                                  "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`",
+                                  "type": "object",
+                                  "properties": {
+                                    "url": {
+                                      "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥",
+                                      "type": "object",
+                                      "additionalProperties": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "url"
+                                  ]
                                 }
                               ]
                             },
@@ -28375,6 +28554,23 @@
                                     "additionalProperties": false,
                                     "required": [
                                       "header"
+                                    ]
+                                  },
+                                  {
+                                    "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`",
+                                    "type": "object",
+                                    "properties": {
+                                      "url": {
+                                        "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥",
+                                        "type": "object",
+                                        "additionalProperties": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "url"
                                     ]
                                   }
                                 ]

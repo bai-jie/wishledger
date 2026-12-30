@@ -837,6 +837,7 @@ fn word_digest_reads_and_sums_up_without_recording_the_text() {
         choice: Choice::Ask,
         seen: None,
         per_day: None,
+        active: false,
     });
     let pending = std::thread::scope(|s| {
         let run = s.spawn(|| e.trigger("word-digest"));

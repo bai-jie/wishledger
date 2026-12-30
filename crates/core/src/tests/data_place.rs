@@ -43,6 +43,7 @@ fn it_says_where_everything_is() {
         title: "k".into(),
         send_to: "api.example.com".into(),
         value: Some(crate::secrets::SecretValue("sk-hidden-value".into())),
+        address: false,
     });
     let config = e.options.config_dir.clone().unwrap();
     let ours = config.join("autostart/wishledger-desktop.desktop");

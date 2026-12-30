@@ -312,7 +312,7 @@ impl Core {
         let mut out = vec![];
         for (k, s) in &a.permissions {
             if let (true, Scope::Domains(d)) = (k.starts_with("net."), s) {
-                out.extend(d.iter().cloned());
+                out.extend(d.iter().map(|d| crate::secrets::site_in(d).to_string()));
             }
         }
         if !a.manifest.llm_uses.is_empty() {

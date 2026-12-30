@@ -678,6 +678,36 @@ impl Manifest {
         v
     }
 
+    /// 网址是密钥的设置只能用在 `net.send` 的权限里，而且要用上。
+    fn check_addresses(&self) -> Result<(), String> {
+        let is = |k: &str| {
+            let s = self.settings.get(k).and_then(|s| s.send_as.as_ref());
+            s.is_some_and(SendAs::is_address)
+        };
+        let uses = |permission: &str, k: &str| match self.permissions.get(permission) {
+            Some(PermissionSpec::Scope(items)) => {
+                (items.iter()).any(|i| matches!(i, ScopeItem::Setting { setting } if setting == k))
+            }
+            _ => false,
+        };
+        for (k, s) in &self.settings {
+            if is(k) && !uses(capability::SEND, k) {
+                return Err(format!(
+                    "设置 {k} 的网址是密钥，net.send 的权限里要写 {{\"setting\": \"{k}\"}}"
+                ));
+            }
+            for p in self.permissions.keys() {
+                if s.kind == SettingKind::Secret && uses(p, k) && !(is(k) && p == capability::SEND)
+                {
+                    return Err(format!(
+                        "{p} 的范围不能用密钥 {k} 决定；整个网址是密钥的，send_as 写 {{\"url\": {{}}}}，只用在 net.send"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// 除类型以外的检查。
     pub fn validate(&self) -> Result<(), String> {
         if !is_name(&self.id) || capability::RESERVED.contains(&self.id.as_str()) {
@@ -728,6 +758,7 @@ impl Manifest {
                 }
             }
         }
+        self.check_addresses()?;
         if self.llm_uses.len() > 20 {
             return Err("llm_uses 超过 20 项".into());
         }
@@ -977,6 +1008,14 @@ impl Manifest {
         };
         Ok(Some(match kind {
             ScopeKind::Domains => {
+                if let Some(SettingSpec {
+                    send_to: Some(site),
+                    send_as: Some(SendAs::Address { url }),
+                    ..
+                }) = setting
+                {
+                    return Ok(Some(secrets::address_mark(&value, site, url, None)));
+                }
                 let v = match setting {
                     Some(s) if s.kind == SettingKind::Url => url::Url::parse(&value)
                         .ok()
@@ -1031,7 +1070,12 @@ impl Manifest {
                             Some(ScopeKind::Domains) => Scope::Domains(vec![v]),
                             _ => Scope::Events(vec![v]),
                         });
-                        add(key, Some(i.clone()), scope, value);
+                        add(
+                            key,
+                            Some(i.clone()),
+                            scope,
+                            value.map(|v| secrets::site_shown(&v, None)),
+                        );
                     }
                 }
             }
