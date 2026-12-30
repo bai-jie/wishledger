@@ -1,6 +1,7 @@
 // 在容器里运行，由 showcase.py --shots 启动：给每个状态截图，查脚本错误、横向溢出和布局约定，拼成一张。
 import fs from "node:fs";
 import { layout } from "./layout.mjs";
+import { count, pressed } from "./press.mjs";
 import { NAME, launch } from "/ui/browsers.mjs";
 
 const [base, ...words] = process.argv.slice(2);
@@ -43,6 +44,7 @@ const jobs = Object.entries(SIZES).flatMap(([size, viewport]) => states.map((s) 
 async function worker() {
   // 各用一个窗口：同一个窗口里只有最前的标签页算看得见，按钮要看得见才能点
   const context = await browser.createBrowserContext();
+  const blank = await context.newPage();
   const page = await context.newPage();
   if (NAME === "chromium") await (await page.createCDPSession()).send("Emulation.setFocusEmulationEnabled", { enabled: true });
   // 还有操作在排队的状态，离开时会问一次；不回答就一直等着
@@ -77,6 +79,9 @@ async function worker() {
         done();
       }))));
       await page.screenshot({ path: `/out/${size}-${s.id}.png` });
+      if (size === "phone" && NAME === "chromium" && !look.has("large")) {
+        (await pressed(page, blank)).forEach(say);
+      }
     } catch (e) {
       say(e.message);
     }
@@ -118,6 +123,7 @@ for (const size of Object.keys(SIZES)) {
   }
 }
 await browser.close();
+if (count()) console.log(`按住试过 ${count()} 种`);
 console.log(`${states.length} 个状态，${Object.keys(SIZES).length} 种宽度。拼图是输出目录里的 contact-desktop.png 和 contact-phone.png，放不下的在 -2、-3 里`);
 if (worth.length) console.log(`看看要不要改的 ${worth.length} 处，不算没通过：\n${worth.map((p) => `- ${p}`).join("\n")}`);
 if (problems.length) console.log(`有 ${problems.length} 个问题：\n${problems.map((p) => `- ${p}`).join("\n")}`);

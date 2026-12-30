@@ -655,9 +655,16 @@ dialog .buttons { justify-content: flex-end; }
 [data-phone] :is(a, img) { -webkit-user-drag: none; }
 [data-phone] :is(input, textarea, pre, code, .exact, .verbatim, .prose, .error-text, .id, .dialog-body, .talk, .says, .says-it, .passage, .detail, .ui-text, .ui-table td, .ui-stat strong, .ui-told, .lead, .help p) { -webkit-user-select: text; user-select: text; }
 [data-phone] .verbatim li::before { -webkit-user-select: none; user-select: none; }
-[data-phone] :is(button, a, summary)[data-press] { background-color: var(--sunken); }
-[data-phone] :is(.primary, .approve)[data-press] { background-color: color-mix(in srgb, var(--primary) 82%, var(--bg)); }
-[data-phone] .danger[data-press] { background-color: color-mix(in srgb, var(--bad) 82%, var(--ink)); }
-[data-phone] :is(.link, .back, .menu > summary:not(.round))[data-press] { background: none; opacity: .5; }
-/* 一行一行的：按下时整行变色，一直到卡片边上 */
-[data-phone] :is(.row, .entry-head)[data-press] { box-shadow: 0 0 0 100vmax var(--sunken); clip-path: inset(0 -16px); }
+/* 按下时（phone.js 的 press）：在原来的底上加一层它自己字的颜色，深的变浅、浅的变深。自己有圆角的，照自己的形状 */
+[data-phone] { --pressed: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 100%); }
+[data-phone] :is(button, a, summary, label, .ui-check)[data-press=""]:not(.look-preset, .ui-look, #nav[data-drop] a) { background-image: var(--pressed) !important; }
+/* 占满一行的：画在卡片自己的底上，从左边到右边，圆角外面不会有，也不盖住这一行里别的东西和焦点框 */
+/* 每种卡片的底写在不同的地方，都要让过它 */
+[data-phone] [data-pressed] {
+  background-image: var(--pressed) !important; background-repeat: no-repeat !important; background-origin: border-box !important;
+  background-size: 100% var(--press-height) !important; background-position: 0 var(--press-top) !important;
+}
+/* 不在卡片里的一行 */
+[data-phone] [data-press="bare"] { border-radius: var(--radius-s); background-image: var(--pressed); }
+/* 一个词，或本来就没有底的 */
+[data-phone] :is([data-press="word"], :is(.link, .back, .menu > summary:not(.round))[data-press]) { background-image: none; opacity: .5; }
