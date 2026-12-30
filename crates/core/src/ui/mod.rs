@@ -343,8 +343,12 @@ impl Core {
         version: u32,
         a: UiAction,
         label: &str,
+        tap: Option<String>,
         parent: i64,
     ) -> CommandResult<RunDetail> {
+        if tap.as_ref().is_some_and(|t| t.is_empty() || t.len() > 64) {
+            return Err(invalid("tap 要有 1 到 64 个字节"));
+        }
         let action = Action {
             name: a.name.clone(),
             data: a.data.clone(),
@@ -406,6 +410,13 @@ impl Core {
             source: "ui/main".into(),
             target: Some(app.into()),
         };
-        self.publish_and_wait(event, parent, 0, |_, _| Ok(()))
+        let mut mine = None;
+        // 还没开始运行就记下，它一问就对得上
+        let r = self.publish_and_wait(event, parent, 0, |_, event| {
+            mine = tap.map(|t| self.approvals.tapped(event, t));
+            Ok(())
+        });
+        drop(mine);
+        r
     }
 }

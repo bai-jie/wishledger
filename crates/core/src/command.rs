@@ -280,6 +280,10 @@ pub enum Command {
         /// 按钮上的字，写进时间线
         #[serde(default)]
         label: String,
+        /// 界面给这一下起的名字；它引起的待批准请求带着它（`PendingApproval::tap`），界面好在原处问。
+        /// 只在内存里，不给应用看
+        #[serde(default)]
+        tap: Option<String>,
     },
     /// 撤销一次运行里所有可撤销的操作
     UndoRun {

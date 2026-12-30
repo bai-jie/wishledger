@@ -1420,3 +1420,109 @@ fn undoing_says_what_stays_out_there() {
     let (d, _) = run_and_answer(&e, "only", false);
     assert_eq!(kinds(&d.entry), (0, String::new(), String::new()));
 }
+
+/// 用户在界面里点的那一下引起的，带着那一下的名字，界面才好在原处问；别的都没有。
+#[test]
+fn only_what_the_tap_asks_for_is_marked() {
+    let s = site();
+    page(&s, "/hook", &answer("200 OK", ""));
+    let e = online(&s, |_| {});
+    let send =
+        "await net.send({ url: 'http://a.example.com/hook', method: 'POST', json: { a: 1 } });";
+    let source = format!(
+        "export async function view(): Promise<View> {{ return {{ type: 'text', text: 'x' }}; }}
+        export async function act(_a: UiAction) {{ {send} await event.emit({{ type: 'post.done', payload: {{}} }}); }}
+        export default async function main(message: Message) {{ {} }}",
+        only_by_hand(send)
+    );
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}], "ui": {"actor": "main"},
+        "permissions": {"net.send": ["a.example.com"], "event.emit": ["post.done"]}});
+    e.enable(package("post", 1, m, &source));
+    // 那一下引起的事件又让别的应用运行：不是用户点的，照旧只在待批准里
+    let m = json!({"triggers": [{"event": "post.done", "actor": "main"}],
+        "permissions": {"net.send": ["a.example.com"]}});
+    e.enable(package("after", 1, m, &actor(send)));
+    // 启用时执行了计划里的那一次
+    let before = hits(&s);
+
+    let tapped = |tap: Option<&str>| Command::AppAct {
+        app: "post".into(),
+        version: 1,
+        action: "go".into(),
+        data: Value::Null,
+        values: Default::default(),
+        label: "存".into(),
+        tap: tap.map(Into::into),
+    };
+    let allow = |p: &PendingApproval| {
+        e.run(Command::Answer {
+            id: p.id,
+            digest: p.digest.clone(),
+            allow: true,
+            note: String::new(),
+            whole_run: false,
+            always: None,
+        })
+    };
+    let one = |app: &str| {
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(p) = pending(&e).into_iter().find(|p| p.app == app) {
+                return p;
+            }
+            assert!(std::time::Instant::now() < end, "没有等到 {app} 的请求");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    std::thread::scope(|t| {
+        let act = t.spawn(|| e.sys().execute(tapped(Some("t-1"))));
+        let p = one("post");
+        assert_eq!(p.tap.as_deref(), Some("t-1"));
+        // 只决定在哪里问：看到的内容的标识和它无关
+        let other = PendingApproval {
+            tap: None,
+            ..p.clone()
+        };
+        assert_eq!(
+            crate::asking::digest(&p, &p.args),
+            crate::asking::digest(&other, &p.args)
+        );
+        // 没有答复之前不发，也不算拒绝
+        assert_eq!((hits(&s), pending(&e).len()), (before, 1));
+        allow(&p);
+        act.join().unwrap().unwrap();
+        let p = one("after");
+        assert_eq!(p.tap, None, "事件引起的");
+        allow(&p);
+        // 手动运行的也没有
+        let run = t.spawn(|| e.trigger("post"));
+        let p = one("post");
+        assert_eq!(p.tap, None);
+        allow(&p);
+        run.join().unwrap();
+        // 那一下做完了就忘掉；没给名字的就没有
+        let act = t.spawn(|| e.sys().execute(tapped(None)));
+        let p = one("post");
+        assert_eq!(p.tap, None);
+        allow(&p);
+        act.join().unwrap().unwrap();
+        allow(&one("after"));
+    });
+    for bad in [String::new(), "x".repeat(65)] {
+        let r = e.sys().execute(tapped(Some(&bad)));
+        assert_eq!(r.unwrap_err().code, CommandErrorCode::Invalid);
+    }
+    // 名字不进账本，也不给应用看
+    for kind in [
+        RecordType::Command,
+        RecordType::CommandResult,
+        RecordType::Event,
+        RecordType::RunStart,
+        RecordType::Request,
+        RecordType::Ask,
+    ] {
+        let all = e.records(kind);
+        assert!(!all.is_empty(), "{kind:?}");
+        assert!(all.iter().all(|r| !r.body.to_string().contains("t-1")));
+    }
+}

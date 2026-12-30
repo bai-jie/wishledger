@@ -879,6 +879,7 @@ fn a_question_asked_from_an_apps_page() {
         data: Value::Null,
         values: serde_json::from_value(json!({"text": "买牛奶"})).unwrap(),
         label: "分类".into(),
+        tap: None,
     };
     let Response::Triggered(d) = e.run(act) else {
         panic!()

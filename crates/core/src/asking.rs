@@ -93,6 +93,10 @@ pub struct PendingApproval {
     /// 由哪些应用一层层请求出来的：第一个是引起它的，后面是经过的。没有就是 `app` 自己要做的
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub askers: Vec<String>,
+    /// 用户刚在应用界面里点的那一下引起的：`AppAct` 给的名字。定时、后台来的没有。
+    /// 只用来决定在哪里问，不影响怎么批准，所以不算进 `digest`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tap: Option<String>,
 }
 
 /// 批准往网站提交时，除了“只这一次”还能怎样选；都只管这个应用、这条权限、这个网站。
@@ -312,6 +316,24 @@ pub struct Approvals {
     changed: Condvar,
     /// 还在进行的运行里，用户说过这次运行里都允许的；运行结束就没有了
     whole_runs: Mutex<Vec<Weak<Mutex<Vec<Allowed>>>>>,
+    /// 正在做的界面操作：事件 → 界面给那一下起的名字
+    taps: Mutex<BTreeMap<i64, String>>,
+}
+
+/// 那次操作还没做完；丢掉就是做完了。
+pub(crate) struct Tapped<'a>(&'a Approvals, i64);
+
+impl Drop for Tapped<'_> {
+    fn drop(&mut self) {
+        self.0.taps.lock().unwrap().remove(&self.1);
+    }
+}
+
+impl Approvals {
+    pub(crate) fn tapped(&self, event: i64, tap: String) -> Tapped<'_> {
+        self.taps.lock().unwrap().insert(event, tap);
+        Tapped(self, event)
+    }
 }
 
 /// 一次还在进行的“这次运行里都允许”。
@@ -607,6 +629,7 @@ impl Core {
             expires: now + limit.as_millis() as i64,
             digest: String::new(),
             askers: a.askers.iter().map(|x| x.by.app_id.clone()).collect(),
+            tap: None,
         };
         // 看不全的不能算在“都允许”里
         let in_batch = match a.in_run {
@@ -669,6 +692,8 @@ impl Core {
             self.keep_unanswered(event, q, need, &p, None)
                 .map_err(RequestError::failed)?;
         }
+        // 不存下来：没等到答复的，那一下已经过去了
+        p.tap = event.and_then(|e| self.approvals.taps.lock().unwrap().get(&e).cloned());
         let title = format!("等你批准（{} 秒内）", limit.as_secs());
         let by = match p.askers.first() {
             Some(a) => format!("（由应用 {a} 引起）"),

@@ -142,6 +142,24 @@ POSTER = {
 }
 """,
 }
+# 在自己的界面里往网站提交的应用：直接提交、从弹出的面板里提交；手动运行也提交一条
+JOTTER = {
+    "manifest.json": json.dumps({
+        "id": "jotter", "version": 1, "name": "随手发", "icon": "note", "color": "pink",
+        "ui": {"actor": "main"}, "triggers": [{"event": "manual", "actor": "main"}],
+        "permissions": {"net.send": ["notes.example.com"]},
+    }),
+    "main.ts": """const send = (text: string) => net.send({ url: "http://notes.example.com/jot", method: "POST", json: { text } });
+export async function view(): Promise<View> {
+  const button = (label: string): View => ({ type: "button", label, action: { name: "send", data: label } });
+  return { type: "column", children: [button("发第一条"), button("发第二条"),
+    { type: "popup", label: "wishledger 在问你", children: [
+      { type: "text", text: "请点“批准”继续" }, button("从面板里发")] }] };
+}
+export async function act(a: UiAction) { await send(String(a.data)); return "发好了"; }
+export default async function main(m: Message) { if ((m as any).source === "manual/main") await send("自己发的"); }
+""",
+}
 # 界面想冒充系统的应用
 PANEL = {
     "manifest.json": json.dumps({
@@ -557,6 +575,9 @@ class Host:
 
     def poster(self):
         self.install("poster", POSTER)
+
+    def jotter(self):
+        self.install("jotter", JOTTER)
 
     def site_got(self):
         return Site.got
