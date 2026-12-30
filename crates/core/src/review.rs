@@ -892,8 +892,8 @@ impl Core {
             (a.manifest.llm_uses).retain(|k, u| uses.get(k) != Some(u));
         }
         // 以前收紧过的换了写法、换了地方，就变回“允许”了
-        let rules = list_rules(&self.store).map_err(db)?;
         let time = self.latest_now().map_err(db)?;
+        let rules = list_rules(&self.store).map_err(db)?;
         let secrets = self.secret_specs().map_err(db)?;
         let items = |m: &Manifest, s: &BTreeMap<String, String>| {
             let mut items = m.items(s);
@@ -943,6 +943,7 @@ impl Core {
         confirmed: Option<&str>,
         drafts: Secrets,
     ) -> Result<Looked, String> {
+        let time = self.latest_now().map_err(|e| e.to_string())?;
         let (package, _) = self
             .package(app, config.version)
             .map_err(|e| e.to_string())?
@@ -1042,7 +1043,7 @@ impl Core {
             pending: waiting.as_ref(),
             rules: &rules,
             secrets: &secrets,
-            now: self.latest_now().map_err(db)?,
+            now: time,
         };
         let (closed, left) = look.closed(&all_risks);
         let later = look.later(&all_risks);
