@@ -2039,6 +2039,80 @@ async function phoneShell(at = "") {
   return { p, shell };
 }
 
+/** 换过外观时，返回露出来的那一页从头到尾都是离开时的颜色和光，不闪、不淡入。 */
+async function backLooks(p, { says, to, tap, on }) {
+  step("返回时上一页的颜色");
+  const [APPS, ME] = ["#/apps", "#/me"];
+  const seen = () => p.evaluate(() => {
+    window.looks ??= () => {
+      const body = getComputedStyle(document.body);
+      const light = document.querySelector("body > #light");
+      const of = (e) => { const s = getComputedStyle(e); return `${s.opacity} ${s.transform}`; };
+      return JSON.stringify({
+        page: document.body.dataset.page, vars: ["--bg", "--ink", "--surface", "--accent", "--glow-1", "--radius", "--s4"].map((v) => body.getPropertyValue(v)),
+        theme: [body.colorScheme, body.backgroundColor, document.documentElement.style.getPropertyValue("--font")], light: [light, ...light.children].map(of), hue: [...light.classList].filter((c) => c.startsWith("hue-")),
+      });
+    };
+    return window.looks();
+  });
+  /** 每画一次记一次，直到停下；只留不一样的。 */
+  const film = () => p.evaluate((name) => {
+    window.filmed = new Set();
+    window.shown = new Set();
+    (function frame() {
+      const l = window.looks();
+      if (JSON.parse(l).page === name) {
+        window.filmed.add(l);
+        if (document.documentElement.dataset.go) window.shown.add(getComputedStyle(document.documentElement, "::view-transition-new(root)").opacity);
+      }
+      window.filming = requestAnimationFrame(frame);
+    })();
+  }, below.slice(2));
+  const filmed = () => p.evaluate(() => { cancelAnimationFrame(window.filming); return [[...window.filmed], [...window.shown]]; });
+  let below;
+  for (const [name, font] of [["霓虹", "0.9375rem"], ["暖色大字", "1.0625rem"]]) {
+    await cli("look", "use", name);
+    await cli("look", "keep");
+    // 不套用外观的、应用自己有颜色的，两种都从首页进；再从“我的”进
+    for (const [from, way] of [[APPS, [APPS, "#/app/expense"]], [APPS, [APPS, "#/open/expense"]], [ME, [APPS, ME, "#/approvals"]]]) {
+      below = from;
+      await tap(from.slice(2));
+      await on(...way.slice(0, -1));
+      await until("换上了", () => p.evaluate((f) => document.body.style.getPropertyValue("--glow-1") !== "" && document.documentElement.style.getPropertyValue("--font") === f, font));
+      // 光移过来、变浓淡要一会儿
+      let was;
+      await until("光停下了", async () => was === (was = await seen()) || void await sleep(500));
+      await to(way.at(-1));
+      await on(...way);
+      const top = await seen();
+      // 拖着、放回去、再拖着松手
+      await says({ back: "start", left: true });
+      await says({ back: "move", progress: 0.4, left: true });
+      await until("露出来了", () => p.evaluate(() => !!document.querySelector("#behind")));
+      assert.equal(await seen(), was, `${name}：拖着时露出的 ${from}`);
+      await says({ back: "cancel" });
+      await on(...way);
+      assert.equal(await seen(), top, `${name}：放回去的 ${way.at(-1)}`);
+      for (const how of ["手势", "左上角"]) {
+        await film();
+        if (how === "手势") {
+          await says({ back: "start", left: true });
+          for (const progress of [0.1, 0.3, 0.5]) await says({ back: "move", progress, left: true });
+          await says({ back: "go" });
+        } else await p.$eval("#main a.back, #main .app-bar > a", (e) => e.click());
+        await on(...way.slice(0, -1));
+        await sleep(700);
+        assert.deepEqual(await filmed(), [[was], ["1"]], `${name}：用${how}从 ${way.at(-1)} 返回`);
+        await to(way.at(-1));
+        await on(...way);
+      }
+    }
+  }
+  await cli("look", "reset");
+  await tap("me");
+  await on(APPS, ME);
+}
+
 /** 安卓版的返回：规则见 docs/android.md 的“返回”。 */
 async function phoneBack() {
   step("安卓版的返回");
@@ -2052,7 +2126,9 @@ async function phoneBack() {
     // 内容也画出来了：没画完就离开的那一页，不留样子
     const name = want.at(-1).slice(2).split(/[/?]/)[0];
     await until(`画出 ${name}`, () => p.evaluate((n) => !!document.querySelector(`#main > .page-${n}:not([inert])`), name));
-    await still();
+    await still().catch(async (e) => {
+      throw new Error(`${await p.evaluate(() => JSON.stringify([document.documentElement.dataset.go, document.hidden, ...[...document.querySelectorAll(".waiting, #behind, #main > *")].map((x) => x.outerHTML.slice(0, 80))]))} ${e.message}`);
+    });
     assert.deepEqual(await way(), want);
     assert.equal(new Set(want).size, want.length);
     await until("外壳知道", () => shell.on === want.length > 1);
@@ -2138,18 +2214,71 @@ async function phoneBack() {
   await until("露出首页", () => p.evaluate(() => !!document.querySelector("#behind .page-apps")));
   assert.deepEqual(await tops("#behind"), before, "露出的首页");
   // 应用的颜色跟着应用走，露出来的首页这时已经是自己的光；没有返回就放回来
-  const lights = () => p.evaluate(() => ["body > #light", ".held-light #light"].map((s) => /hue-/.test(document.querySelector(s)?.className ?? "")));
-  assert.deepEqual(await lights(), [false, true], "拖着时的光");
+  const lights = () => p.evaluate(() => /hue-/.test(document.querySelector("body > #light").className));
+  assert.equal(await lights(), false, "拖着时的光");
   await says({ back: "cancel" });
   await on(APPS, "#/open/expense");
-  await until("颜色回来了", async () => (await lights())[0]);
+  await until("颜色回来了", lights);
   await back(APPS);
+  // 四个第一页平级：从许愿、动态、“我的”拖回“应用”，内容原地换，底栏和光都不动；系统的返回键和点底栏一样
+  const beside = () => p.evaluate(() => {
+    const of = (q) => { const e = document.querySelector(q); return e && getComputedStyle(e); };
+    const { x, y, width, height } = document.querySelector("#nav .nav-main").getBoundingClientRect();
+    return {
+      still: JSON.stringify([x, y, width, height, of("#nav").opacity, of("#nav .nav-main").visibility, document.querySelector("#nav [aria-current]").getAttribute("href"),
+        [...document.querySelectorAll("body > #light, body > #light i")].map((e) => [getComputedStyle(e).transform, getComputedStyle(e).opacity]), document.documentElement.dataset.go]),
+      main: [Number(of("#main").opacity), new DOMMatrix(of("#main").transform).a], behind: of("#behind") && [Number(of("#behind").opacity), new DOMMatrix(of("#behind").transform).a],
+    };
+  });
+  const near = (a, b, what) => a.forEach((x, i) => assert.ok(Math.abs(x - b[i]) < 0.01, `${what}：${a}，应该是 ${b}`));
+  for (const name of ["wish", "timeline", "me"]) {
+    await tap(name);
+    await on(APPS, `#/${name}`);
+    await p.evaluate(() => window.scrollTo(0, 60));
+    let was;
+    await until("光停下了", async () => was === (was = (await beside()).still) || void await sleep(500));
+    const y = await p.evaluate(() => scrollY);
+    await says({ back: "start", left: true });
+    for (const [progress, main, behind] of [[0.175, [0.5, 0.9825], [0, 1.0825]], [0.35, [0, 0.965], [0, 1.065]], [0.675, [0, 0.9325], [0.5, 1.0325]]]) {
+      await says({ back: "move", progress, left: true });
+      const now = await until("跟着手指", async () => { const s = await beside(); return s.behind && Math.abs(s.main[1] - main[1]) < 0.001 && s; });
+      near(now.main, main, `${name} 拖到 ${progress}`);
+      near(now.behind, behind, `“应用”拖到 ${progress}`);
+      assert.equal(now.still, was, `${name}：底栏和光不动`);
+    }
+    await says({ back: "cancel" });
+    await on(APPS, `#/${name}`);
+    const now = await beside();
+    assert.deepEqual([now.still, now.main, now.behind, await p.evaluate(() => scrollY)], [was, [1, 1], null, y], `${name}：放回去`);
+    // 一下子甩过去，中间也看得到换
+    await p.evaluate(() => {
+      window.passed = new Set();
+      (function frame() {
+        const e = document.querySelector("#behind");
+        if (e) window.passed.add(getComputedStyle(e).opacity);
+        window.passing = requestAnimationFrame(frame);
+      })();
+    });
+    await says({ back: "start", left: true });
+    await says({ back: "move", progress: 0.05, left: true });
+    await says({ back: "go" });
+    await on(APPS);
+    const passed = await p.evaluate(() => { cancelAnimationFrame(window.passing); return [...window.passed].map(Number); });
+    assert.ok(passed.some((x) => x > 0.05 && x < 0.95), `甩过去时淡入：${passed}`);
+    assert.equal(JSON.parse((await beside()).still)[6], APPS);
+  }
+  await tap("me");
+  await on(APPS, ME);
+  await p.evaluate(() => { window.went = []; new MutationObserver(() => window.went.push(document.documentElement.dataset.go)).observe(document.documentElement, { attributes: true, attributeFilter: ["data-go"] }); });
+  await back(APPS);
+  assert.equal(await p.evaluate(() => window.went[0]), "side");
   // 点了通知：回它的上一层
   await tap("timeline");
   await on(APPS, "#/timeline");
   await says({ open: "approvals" });
   await on(APPS, ME, "#/approvals");
   await back(APPS, ME);
+  await backLooks(p, { says, to, tap, on });
   // 每一页的返回手势都一样：拖到一半时缩到同样大
   const sizes = [];
   for (const h of ["#/help", "#/approvals", "#/settings", "#/rules"]) {
@@ -2158,7 +2287,7 @@ async function phoneBack() {
     await says({ back: "start", left: true });
     await says({ back: "move", progress: 0.5, left: true });
     await sleep(100);
-    sizes.push(await p.$eval("#main", (e) => new DOMMatrix(getComputedStyle(e).transform).toString()));
+    sizes.push(await p.evaluate(() => new DOMMatrix(getComputedStyle(document.documentElement, "::view-transition-old(root)").transform).toString()));
     await says({ back: "cancel" });
     await until("弹回去", () => p.evaluate(() => !document.querySelector("#main.held")));
     await back(APPS, ME);
@@ -3951,6 +4080,110 @@ async function looks() {
   await cli("look", "reset");
   await noBar();
   await like("命令行也能恢复", usual);
+  await grounds();
+}
+
+/**
+ * 要看清再决定的页面、对话框：不管底色多深、多浅、多艳，只跟着换底色、卡片和文字；没有光和特效，
+ * 提醒和批准、拒绝、危险的按钮颜色不变，看得清。应用自己的外观影响不到它们。
+ */
+async function grounds() {
+  step("看清再决定的页面，换了外观");
+  const [{ app: id }] = JSON.parse(await cli("--json", "apps")).data;
+  const pages = [`#/app/${id}`, `#/data/${id}`, `#/share/${id}`, "#/approvals", "#/rules", "#/auto", "#/resources", "#/resources/secrets", "#/settings", "#/about", "#/fix/1"];
+  /** 放一份提醒和按钮进去，量实际画出来的颜色。 */
+  const seen = (box) => until("量颜色", () => page.evaluate(async (box) => {
+    const { h } = await import("/dom.js");
+    const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    const rgb = (c) => {
+      dot.clearRect(0, 0, 1, 1);
+      dot.fillStyle = c;
+      dot.fillRect(0, 0, 1, 1);
+      return [...dot.getImageData(0, 0, 1, 1).data];
+    };
+    const light = (c) => c.slice(0, 3).map((x) => x / 255).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0);
+    const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+    const [to] = document.querySelectorAll(box);
+    const kinds = ["risk", "attention", "trouble"].map((c) => h("div", { class: c }, h("strong", {}, "留意"), h("span", {}, "字")));
+    const buttons = ["approve", "reject", "danger"].map((c) => h("button", { type: "button", class: c }, "按钮"));
+    const words = ["error-text", "warning", "hint", "meta"].map((c) => h("p", { class: c }, "字"));
+    const link = h("p", {}, h("a", { href: "#/about" }, "链接"));
+    const all = h("div", {}, kinds, buttons, words, link);
+    to.append(all);
+    /** 它的底：往外找第一层不透的。 */
+    const under = (e) => {
+      for (let x = e; x; x = x.parentElement) {
+        const c = rgb(getComputedStyle(x).backgroundColor);
+        if (c[3] > 0) return c;
+      }
+      return rgb(getComputedStyle(document.body).backgroundColor);
+    };
+    // 按钮的颜色会慢慢变，等它停下
+    await new Promise((r) => setTimeout(r, 250));
+    // 页面正好重画了：再来一次
+    if (!all.isConnected) return undefined;
+    const texts = [...all.querySelectorAll("strong, span, button, p, a")].map((e) => [e.className || e.parentElement.className || e.tagName, contrast(rgb(getComputedStyle(e).color), under(e))]);
+    const fixed = [...kinds, ...buttons].map((e) => [e.className, getComputedStyle(e).color, e.className === "reject" ? getComputedStyle(e).boxShadow : "", getComputedStyle(e).backgroundColor].join());
+    const base = under(to);
+    const edges = [[buttons[0], "backgroundColor"], [buttons[2], "backgroundColor"]].map(([e, k]) => contrast(rgb(getComputedStyle(e)[k]), base));
+    edges.push(contrast(rgb(getComputedStyle(buttons[1]).boxShadow.match(/^(rgba?|oklab|color)\([^)]*\)/)[0]), base));
+    all.remove();
+    const s = getComputedStyle(to);
+    const lamp = document.querySelector("body > #light");
+    return {
+      fixed, edges, texts: texts.filter(([, c]) => c < 4.5), base: base.slice(0, 3).join(),
+      plain: ["--accent", "--radius", "--space", "--primary", "--bad"].map((v) => s.getPropertyValue(v)).join(),
+      lit: document.body.hasAttribute("data-lit") || getComputedStyle(lamp).opacity !== "0",
+      extra: ["material", "edge", "density", "feel", "titles", "lists", "icons"].filter((k) => document.body.dataset[k]), level: document.body.dataset.level,
+      theme: s.colorScheme, size: s.fontSize,
+    };
+  }, box));
+  const { look } = (await page.evaluate(async () => (await import("/api.js")).run("look"))).now;
+  /** 直接换上并保留。 */
+  const put = (change) => page.evaluate(async (l) => {
+    const { endTrying, use } = await import("/look.js");
+    await use({ look: l });
+    await endTrying(true);
+  }, { ...look, ...change });
+  const usual = {};
+  for (const mode of ["light", "dark"]) {
+    await put({ mode });
+    await go("#/approvals");
+    await until("默认的", () => page.evaluate((m) => document.documentElement.dataset.theme === m && document.body.dataset.level === "ground", mode));
+    usual[mode] = await seen("#main > .page");
+  }
+  const loud = { accent: "#ff2bd6", glow: ["#ff0000", "#00ff00", "#0000ff"], effects: "strong", edge: "glow", material: "glass", radius: 0, density: "roomy", icons: "mono", titles: "large", lists: "apart", press: "glow" };
+  for (const [name, mode, background] of [["近黑", "dark", "#05030f"], ["最浅", "light", "#ffffff"], ["最艳", "light", "#ff0000"], ["深色时最艳", "dark", "#00ff40"]]) {
+    await put({ ...loud, mode, background });
+    let base;
+    for (const p of FAST ? pages.slice(0, 5) : pages) {
+      await go(p);
+      await until("换到这一页", () => page.evaluate((n) => document.body.dataset.page === n, p.slice(2).split("/")[0]));
+      const s = await seen("#main > .page");
+      const at = `${name} ${p}`;
+      assert.deepEqual([s.texts, s.lit, s.extra, s.level], [[], false, [], "ground"], at);
+      assert.deepEqual([s.fixed, s.plain], [usual[mode].fixed, usual[mode].plain], at);
+      assert.ok(s.edges.every((c) => c >= 3), `${at}：${s.edges}`);
+      assert.equal(s.base, base ??= s.base, at);
+    }
+    await go("#/apps");
+    await until("首页", () => page.evaluate(() => document.body.dataset.level === "full"));
+    assert.equal((await page.evaluate(() => getComputedStyle(document.body).backgroundColor.match(/\d+/g).join())), base, `${name}：和首页同一种底色`);
+    if (name === "近黑") assert.notEqual(base, usual.dark.base);
+  }
+  // 从自己有外观的应用里弹出来的，照整体的
+  await put({ ...loud, mode: "dark", background: "#05030f", font_size: 15 });
+  await page.evaluate(async (app) => (await import("/look.js")).change("set_app_look", { app, look: { accent: "#ff0000", font_size: 22, radius: 28 } }), id);
+  await go(`#/open/${id}`);
+  await until("应用自己的字号", () => page.evaluate(() => document.documentElement.style.getPropertyValue("--font") === "1.375rem"));
+  await page.evaluate(async () => { const { confirm } = await import("/dom.js"); confirm({ title: "试一下", body: "看看", ok: "好" }); });
+  await page.waitForSelector("dialog[open]");
+  const s = await seen("dialog[open]");
+  assert.deepEqual([s.texts, s.fixed, s.plain, s.theme, s.size], [[], usual.dark.fixed, usual.dark.plain, "dark", "15px"], "对话框");
+  await page.keyboard.press("Escape");
+  await page.evaluate(async (app) => (await import("/look.js")).change("set_app_look", { app, look: {} }), id);
+  await cli("look", "reset");
+  await go("#/apps");
 }
 
 /** 用 Tab 走到一个按钮（或 `t` 找到的元素），再按键。 */

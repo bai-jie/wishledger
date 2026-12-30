@@ -12,7 +12,7 @@ import * as approvals from "/approvals.js";
 import * as explain from "/explain.js";
 import * as fix from "/fix.js";
 import * as home from "/home.js";
-import { ask, dressed, enter, hear, look, watch } from "/look.js";
+import { ask, dressed, enter, hear, look, under, watch } from "/look.js";
 import * as looks from "/looks.js";
 import * as auto from "/auto.js";
 import * as me from "/me.js";
@@ -70,8 +70,8 @@ function drawNav() {
   document.title = `${n > 0 ? `（${n} 个待批准）` : ""}${current.title ?? "wishledger"}`;
 }
 
-function parse() {
-  const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
+function parse(to = location.hash) {
+  const [path, query] = to.replace(/^#\/?/, "").split("?");
   const [name, ...rest] = path.split("/");
   const page = pages.find(([p]) => p === name) ?? pages[0];
   let id;
@@ -253,7 +253,13 @@ watch(async () => {
 /** 外面交来的文件。还没登录完时先留着，登录完就看它。 */
 let early;
 async function start() {
-  moves.listen();
+  // 返回手势露出的上一页，照它自己的样子
+  moves.listen((to, color) => {
+    if (!to) return under(), effects.under();
+    const { page: [name], id, tab } = parse(to);
+    under({ name, id });
+    effects.under({ page: name, lit: dressed(name, id), tab, color });
+  });
   let ready = false;
   const got = (file) => {
     if (ended) return;

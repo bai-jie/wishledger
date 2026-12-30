@@ -205,8 +205,7 @@
   /* 只在四个第一页有，是那一页的一部分：进下一层时被盖住，返回时跟着露出来 */
   body { --bar: 0px; }
   body[data-tab] { --bar: 74px; }
-  body:not([data-tab], [data-under]) #nav { visibility: hidden; }
-  body[data-under] #nav { z-index: 0; }
+  body:not([data-tab]) #nav { visibility: hidden; }
   /* 安卓版的键盘弹出时，剩下的地方留给正在填的 */
   [data-keyboard] #nav { display: none; }
   .page.page-open { padding-bottom: calc(var(--s3) + var(--safe-bottom)); gap: var(--s2); }
