@@ -11,7 +11,7 @@ use crate::{
     capability,
     core::Core,
     ledger::{DbResult, Record, RecordType},
-    optional::{MUST_FILL, REFUSED},
+    optional::{FILLED, MUST_FILL, REFUSED},
     sandbox::StoppedBy,
     timeline::{EntryKind, Operation, OperationStatus, RunDetail, TimelineEntry},
     types::ErrorCode,
@@ -488,7 +488,12 @@ fn lacking(what: &str, o: &Operation, basis: &str) -> Failure {
     let refused = |a: &Asked| a.answer == Answer::Deny && a.reason == REFUSED_IT;
     let again = "想让它做，就再点一次，那时会问你。";
     match o.asked.last() {
-        _ if basis.starts_with(MUST_FILL) => other(
+        _ if basis.starts_with(FILLED) => other(
+            "填好了，也给了它这个权限。这一次没有做。",
+            "再点一次，就照新的设置做。",
+            None,
+        ),
+        None if basis.starts_with(MUST_FILL) => other(
             format!("没有做：{basis}。"),
             "到它的设置里填好，再点一次。",
             settings,

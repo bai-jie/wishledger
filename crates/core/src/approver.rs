@@ -18,6 +18,7 @@ use crate::{
     capability::{self, ScopeKind},
     contract_file::{Agreed, is_versioned},
     contract_value::{self, RawFiles, Shown},
+    core::find_app,
     failure::ASKER,
     ledger::{DbResult, Store},
     limits::LimitsNow,
@@ -25,7 +26,7 @@ use crate::{
         ItemNow, PermissionItem, Permissions, SECRET, Scope, ScopeItem, expand_home, valid_domain,
         valid_folder,
     },
-    optional::{Closed, OptionalChoice, Why, kept_in, of_group},
+    optional::{Closed, Group, OptionalChoice, Why, is_on, kept_in, of_group},
     secrets::{same_address, site_in, site_shown},
     sends::PerDay,
     types::{Preview, Resource},
@@ -262,6 +263,9 @@ pub struct DecideRequest {
     /// 用户刚在这个应用的界面里点的那一下引起的，而且是它自己请求的：用到时才要的权限只在这时有效
     #[serde(skip)]
     pub tapped: bool,
+    /// 应用真的在运行，不是预演、执行计划：开关以正在用的设置为准
+    #[serde(skip)]
+    pub live: bool,
     /// 用户说了只这一次的：用到时才要的权限里的哪几组
     #[serde(skip)]
     pub once: BTreeSet<String>,
@@ -621,8 +625,24 @@ impl Approver<'_> {
         if groups.is_empty() {
             return Ok(None);
         }
-        let kept = self.store.tx(|tx| kept_in(tx, &q.app_id))?;
-        let why = |name: &String| {
+        let (kept, now) = self.store.tx(|tx| {
+            let now = match q.live {
+                true => find_app(tx, &q.app_id)?.and_then(|a| a.active),
+                false => None,
+            };
+            Ok((kept_in(tx, &q.app_id)?, now))
+        })?;
+        // 开关以现在的为准：运行到一半时关掉了，后面的就没有了
+        let on = |g: &Group| {
+            g.on && (!q.live
+                || (now.as_ref().zip(g.switch.as_ref()))
+                    .is_some_and(|(c, k)| is_on(&c.settings, k)))
+        };
+        let why = |g: &Group| {
+            if on(g) {
+                return None;
+            }
+            let name = &g.name;
             let mine = of_group(&q.items, name);
             let choice = kept.get(name).and_then(|k| k.choice_for(&mine));
             match choice {
@@ -635,7 +655,7 @@ impl Approver<'_> {
         };
         let shut: BTreeMap<&String, Closed> = (groups.into_iter())
             .filter_map(|g| {
-                let why = why(&g.name)?;
+                let why = why(g)?;
                 let group = g.clone();
                 Some((&g.name, Closed { group, why }))
             })

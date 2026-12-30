@@ -25,7 +25,7 @@ use crate::{
     keyring::{self, Keyring, Keys, NoKeyring},
     ledger::{DbResult, NewRecord, RecordType, Store, append},
     locks::ActorLocks,
-    manifest::{Config, Manifest, Package, Permissions},
+    manifest::{Config, Manifest, Package, Permissions, Trigger},
     news::SYSTEM,
     os_sandbox,
     providers::Selections,
@@ -316,6 +316,11 @@ pub struct LoadedApp {
 impl LoadedApp {
     pub fn id(&self) -> &str {
         &self.manifest.id
+    }
+    /// 现在开着的定时。
+    pub fn timers(&self) -> Vec<Trigger> {
+        let on = |t: &&Trigger| t.event == "timer" && t.is_on(&self.config.settings);
+        self.manifest.triggers.iter().filter(on).cloned().collect()
     }
     /// 实现的是不是这份约定，不看名字。
     pub fn implements(&self, sha256: &str) -> Option<&Arc<Agreed>> {

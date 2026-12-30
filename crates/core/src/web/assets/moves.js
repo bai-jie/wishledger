@@ -297,10 +297,10 @@ function aside() {
   hand = mine;
   main.classList.add("beside");
   main.style.setProperty("--middle", `${middle}px`);
-  // 这一页到 35% 时淡完，“应用”从那里开始淡入（安卓的 Full screen surfaces）
+  // 照安卓的 Full screen surfaces，但淡出和淡入是同一段：手指停在哪里都看得到内容
   mine.moving = [
-    main.animate([{ opacity: 1, transform: "none" }, { opacity: 0, offset: 0.35 }, { opacity: 0, transform: "scale(.9)" }], { duration: 1000, fill: "both" }),
-    mine.behind.animate([{ opacity: 0, transform: "scale(1.1)" }, { opacity: 0, offset: 0.35 }, { opacity: 1, transform: "none" }], { duration: 1000, fill: "both" }),
+    main.animate([{ opacity: 1, transform: "none" }, { opacity: 1, offset: 0.15 }, { opacity: 0, offset: 0.45 }, { opacity: 0, transform: "scale(.9)" }], { duration: 1000, fill: "both" }),
+    mine.behind.animate([{ opacity: 0, transform: "scale(1.1)" }, { opacity: 0, offset: 0.15 }, { opacity: 1, offset: 0.45 }, { opacity: 1, transform: "none" }], { duration: 1000, fill: "both" }),
   ];
   for (const a of mine.moving) a.pause();
 }

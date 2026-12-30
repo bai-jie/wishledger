@@ -131,7 +131,7 @@ impl Core {
 
     /// 给应用看的下一次定时。
     pub(crate) fn next_run_shown(&self, app: &LoadedApp) -> DbResult<Option<String>> {
-        let next = self.next_run(app.id(), &app.manifest.triggers)?;
+        let next = self.next_run(app.id(), &app.timers())?;
         Ok(next.map(shown))
     }
 
@@ -139,7 +139,7 @@ impl Core {
     pub fn next_timer(&self) -> DbResult<Option<i64>> {
         let mut out = None;
         for app in self.enabled_apps()? {
-            let n = self.next_run(app.id(), &app.manifest.triggers)?;
+            let n = self.next_run(app.id(), &app.timers())?;
             let reminder = self.next_reminder(app.id())?;
             out = out.into_iter().chain(n).chain(reminder).min();
         }
@@ -160,7 +160,7 @@ impl Core {
         let now = self.now();
         for app in self.enabled_apps()? {
             self.restart_timers(app.id(), now)?;
-            for t in app.manifest.triggers.iter().filter(|t| t.event == "timer") {
+            for t in &app.timers() {
                 let key = timer_key(t);
                 let last = self.last_timer(app.id(), t)?;
                 let Some((scheduled, n)) = last.and_then(|l| due(t, l, now)) else {

@@ -524,6 +524,7 @@ impl Core {
             contract: None,
             agreed: None,
             tapped: false,
+            live: true,
             once: Default::default(),
             raw_files: Default::default(),
         };

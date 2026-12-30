@@ -120,6 +120,32 @@ pub struct ClosedRisk {
     pub why: String,
 }
 
+/// 和正在用的版本比，多出来的；说不准大小的也算。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Grown {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<GrownItem>,
+    /// 新的运行时机
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<String>,
+    /// 有新的时机时，原来有、现在没有了的
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers_before: Vec<String>,
+    /// 新实现的能力
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provides: Vec<String>,
+}
+
+/// 变大了的一条权限。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GrownItem {
+    /// `PermissionEntry::key`
+    pub key: String,
+    /// 原来是什么样，一行一句；空的就是原来没有
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<String>,
+}
+
 type Choices = BTreeMap<PermissionItem, Choice>;
 
 /// 一条权限现在选的是什么。
@@ -485,7 +511,7 @@ impl Look<'_> {
             .filter(|(t, _)| match t.event.as_str() {
                 "manual" => false,
                 FS_ADDED => t.watches(settings).is_some() && !self.watches(of),
-                _ => true,
+                _ => t.is_on(settings),
             })
             .map(|(_, text)| text.split('（').next().unwrap_or_default().to_string())
             .collect();
@@ -509,12 +535,16 @@ impl Look<'_> {
 
     /// 往网站提交的：能提交到哪里、提交什么；清单写了限定的，还有全文。
     fn can_send(&self, of: &PermissionItem) -> (Vec<String>, String) {
-        let here = self.items(self.app).into_iter().find(|i| i.of == *of);
+        self.can_send_in(self.app, of)
+    }
+
+    fn can_send_in(&self, a: &LoadedApp, of: &PermissionItem) -> (Vec<String>, String) {
+        let here = self.items(a).into_iter().find(|i| i.of == *of);
         let sites = match here.and_then(|i| i.scope) {
             Some(Scope::Domains(d)) if of.permission == capability::SEND => d,
             _ => vec![],
         };
-        let limits = self.app.manifest.limits.get(&of.to_string());
+        let limits = a.manifest.limits.get(&of.to_string());
         let limits = limits.filter(|_| of.permission == capability::SEND);
         let one = |d: &String| match (d.contains('@'), limits) {
             (true, None) => format!(
@@ -535,7 +565,7 @@ impl Look<'_> {
         if lines.is_empty() {
             lines.push("往哪里提交的设置还没有填。只能提交下面这样的，别的一律拒绝。".into());
         }
-        let told = limits::told(&self.app.manifest, &self.app.config.settings, l);
+        let told = limits::told(&a.manifest, &a.config.settings, l);
         lines.extend(told.lines);
         (lines, told.full)
     }
@@ -692,6 +722,98 @@ impl Look<'_> {
             .map(|r| r.text)
             .collect();
         (closed, left)
+    }
+
+    /// 哪些“注意”要给了用到时才要的权限以后才走得通，是哪几组。开关打开着的算已经给了。
+    pub fn later(&self, all: &[Risk]) -> Vec<ClosedRisk> {
+        let mut groups: BTreeMap<String, (String, BTreeSet<PermissionItem>)> = BTreeMap::new();
+        for i in self.items(self.app).into_iter().filter(ItemNow::later) {
+            if let Some(g) = i.group {
+                let g = groups.entry(g.name).or_insert((g.title, BTreeSet::new()));
+                g.1.insert(i.of);
+            }
+        }
+        if groups.is_empty() {
+            return vec![];
+        }
+        let home = self.home();
+        let left = |less: &BTreeSet<PermissionItem>| {
+            ways(&risks(&without(self.app, less, home), self.others, home))
+        };
+        let every = groups.values().flat_map(|(_, of)| of.clone()).collect();
+        let now = left(&every);
+        let each: Vec<_> = groups.values().map(|(t, of)| (t, left(of))).collect();
+        (all.iter())
+            .filter_map(|r| {
+                let shut: Vec<_> = r.ways.iter().filter(|w| !now.contains(*w)).collect();
+                if shut.is_empty() {
+                    return None;
+                }
+                let quoted = |t: &String| format!("“{}”", t.replace(['“', '”'], "'"));
+                // 去掉这一组就走不通了的；一组都没有时，是有几组各自都能走通
+                let mut need: Vec<_> = (each.iter())
+                    .filter(|(_, left)| shut.iter().any(|w| !left.contains(*w)))
+                    .map(|(t, _)| quoted(t))
+                    .collect();
+                need.dedup();
+                let what = match need.is_empty() {
+                    true => "用到时才要的权限".into(),
+                    false => format!("{}的权限", need.join("、")),
+                };
+                let some = match shut.len() == r.ways.len() {
+                    true => "",
+                    false => "其中有的，",
+                };
+                Some(ClosedRisk {
+                    risk: r.text.clone(),
+                    why: format!("{some}给了{what}以后才会"),
+                })
+            })
+            .collect()
+    }
+
+    /// 比正在用的 `old` 多出来的各条，和原来是什么样。范围、限定、什么时候能用，有一样变大、
+    /// 或说不准的都算。
+    pub fn grown(&self, old: &LoadedApp) -> Vec<GrownItem> {
+        let before = self.items(old);
+        let bigger = |i: &ItemNow, b: &ItemNow| {
+            let scope = match (&i.scope, &b.scope) {
+                (None, _) => false,
+                (Some(_), None) => true,
+                (Some(now), Some(old)) => more(&mut now.clone(), Some(old), self.home()),
+            };
+            let key = &i.of.permission;
+            // 用途的说明变了，就可能是另一件事
+            let other = key == capability::LLM && i.shown != b.shown
+                || old.contracts.get(key) != self.app.contracts.get(key);
+            scope || other || !kept(b, i) || b.later() && !i.later()
+        };
+        (self.items(self.app).iter())
+            .filter_map(|i| {
+                let old_one = before.iter().find(|b| b.of == i.of);
+                if old_one.is_some_and(|b| !bigger(i, b)) {
+                    return None;
+                }
+                let before = old_one.map_or(vec![], |b| self.said_before(old, b));
+                Some(GrownItem {
+                    key: i.of.to_string(),
+                    before,
+                })
+            })
+            .collect()
+    }
+
+    fn said_before(&self, old: &LoadedApp, b: &ItemNow) -> Vec<String> {
+        let mut out = vec![match (&b.scope, self.scope(b)) {
+            (None, _) => "设置还没有填".into(),
+            (_, Some(s)) => s,
+            (_, None) => "有这一条".into(),
+        }];
+        out.extend(self.can_send_in(old, &b.of).0);
+        if b.later() {
+            out.push("用到时才要，它自己运行时用不了".into());
+        }
+        out
     }
 
     /// 以前选过、和在看的这个版本对不上的。

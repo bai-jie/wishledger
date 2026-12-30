@@ -151,6 +151,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/effects.js" => js(file!("effects.js")),
         "/icons.js" => js(file!("icons.js")),
         "/secret.js" => js(file!("secret.js")),
+        "/inputs.js" => js(file!("inputs.js")),
         "/words.js" => js(file!("words.js")),
         "/apps.js" => js(file!("apps.js")),
         "/fix.js" => js(file!("fix.js")),
@@ -293,6 +294,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | CancelTrials { .. }
         | Approvals {}
         | Answer { .. }
+        | FillOptional { .. }
         | Unanswered {}
         | Rerun { .. }
         | Dismiss { .. }

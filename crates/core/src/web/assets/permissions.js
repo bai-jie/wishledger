@@ -82,16 +82,23 @@ export async function openAgain(app, of) {
 }
 
 /** 每一条权限和它的三档。`changed` 收到改过以后的权限；`active`：看的是正在用的版本。 */
-function entries(r, changed, active = false) {
-  const items = r.items.filter((e) => !e.optional);
+function entries(r, changed, active = false, items = r.items.filter((e) => !e.optional), then) {
+  if (then) return rows(r, changed, active, items, then);
   if (items.length === 0 && r.items.length > 0) return h("p", {}, "启用时没有要任何权限。");
   if (items.length === 0) return h("p", {}, r.pure ? "没有任何权限：拿不到你的文件，不能联网，也留不下内容。" : "没有申请任何权限。");
+  return rows(r, changed, active, items);
+}
+
+/** `then`：变大了的，每一条原来是什么样，和现在的并排。 */
+function rows(r, changed, active, items, then) {
   let before;
   return h("ul", { class: "rows permissions" }, items.map((e) => {
     const first = before !== e.of.permission;
     before = e.of.permission;
     const problem = h("p", { class: "error-text", role: "alert" });
-    const pick = e.choices.length > 0 && h("select", {
+    const later = e.optional && r.optional.find((g) => g.name === e.optional);
+    const old = then?.get(e.key);
+    const pick = !later && e.choices.length > 0 && h("select", {
       "aria-label": `${e.title}${e.scope ? `：${e.scope}` : ""}`, name: e.key, class: e.choice,
       onchange: async () => {
         pick.disabled = true;
@@ -115,14 +122,16 @@ function entries(r, changed, active = false) {
       },
     }, e.choices.map((c) => h("option", { value: c, selected: c === e.choice }, choices[c][0])));
     const notes = { ask: e.if_ask, deny: e.if_deny }[e.choice] ?? [];
+    const about = e.contracts?.length > 0
+      && h("button", { type: "button", class: "about", "aria-label": `看约定：${e.title}`, onclick: () => contract(e.contracts, r.app, e.fixed) }, u(e.title));
     return h("li", { class: "permission" },
-      h("div", {},
-        h("p", {}, e.contracts?.length > 0
-          ? h("button", { type: "button", class: "about", "aria-label": `看约定：${e.title}`, onclick: () => contract(e.contracts, r.app, e.fixed) }, u(e.title))
-          : h("strong", {}, u(e.title)), " ", e.added && tag(["新版本多要的", "new"])),
-        e.scope ? h("p", { class: "hint" }, exact(e.scope)) : e.unset && h("p", { class: "hint" }, "（设置还没有填）"),
+      // 名称很短，点它下面的说明也行；说明里的链接照旧，选中文字不算点
+      h("div", about ? { class: "opens", onclick: (x) => x.target.closest("a, button, summary, .verbatim") || !getSelection().isCollapsed || about.click() } : {},
+        h("p", {}, about || h("strong", {}, u(e.title)), " ", e.added && tag(["新版本多要的", "new"])),
+        later && h("p", { class: "hint" }, "用于“", u(later.title), "”，", later.switch?.on ? ["设置“", u(later.switch.title), "”打开着，它自己运行时也有。"] : "用到时才要。"),
+        old ? null : e.scope ? h("p", { class: "hint" }, exact(e.scope)) : e.unset && h("p", { class: "hint" }, "（设置还没有填）"),
         first && h("p", { class: "hint" }, u(e.about)),
-        !r.asked_below && (e.send_full || e.choice === "allow") && canSend(e), !r.asked_below && whole(e.send_full),
+        !old && !r.asked_below && (e.send_full || e.choice === "allow") && canSend(e), !r.asked_below && whole(e.send_full),
         !(e.contracts?.length > 0) && e.fixed && h("p", { class: "hint" }, "不能单独关：", u(e.fixed)),
         other(e),
         e.auto && e.choice === "allow" && !r.asked_below && h("p", { class: "hint" }, limit(e.auto.per_day), `；已经 ${e.auto.used} 次。`,
@@ -133,19 +142,26 @@ function entries(r, changed, active = false) {
         (e.stricter ?? []).map((s) => h("p", { class: "hint" }, s.rule ? h("a", { href: "#/rules" }, u(s.text)) : u(s.text))),
         notes.map((n) => h("p", { class: "hint" }, u(n))),
         problem),
-      pick || tag(choices.allow));
+      pick || (later ? null : tag(choices.allow)),
+      old && compared(old, [e.scope ? exact(e.scope) : e.unset ? "设置还没有填" : "有这一条", ...(e.can_send ?? []).map((x) => u(x))]));
   }));
 }
 
-/** 用到时才要的，一个功能一行。这里只能收回、改成不给，不能提前给：要在用到时看着内容给。 */
+const side = (title, all) => h("div", {}, h("p", { class: "hint" }, title), all.map((x) => h("p", {}, x)));
+/** 新旧并排。 */
+const compared = (old, now) => h("div", { class: "then-now" },
+  side("原来", old.length > 0 ? old.map((x) => u(x)) : ["没有"]), side("现在", now));
+
+/** 用到时才要的，一个功能一行。这里只能收回、改成不给，不能提前给：要在用到时看着内容给，或打开它的开关、看过再确认。 */
 function optional(r, changed) {
   if (!r.optional?.length) return null;
   return [h("h3", {}, "用到时才要的"),
-    h("p", { class: "hint" }, "现在不用决定。在它的界面里第一次用到时会问你；它自己运行时用不了。"),
+    h("p", { class: "hint" }, "现在不用决定。在它的界面里第一次用到时会问你；它自己运行时用不了，除非写着开关打开了。"),
     h("ul", { class: "rows permissions" }, r.optional.map((g) => {
       const problem = h("p", { class: "error-text", role: "alert" });
-      const now = g.choice ?? "ask";
-      const words = { ...(now === "given" ? { given: "已经给了" } : {}), ask: "用到时问我", refused: "不给" };
+      const on = g.switch?.on;
+      const now = on ? "on" : g.choice ?? "ask";
+      const words = { ...(on ? { on: "开关打开着" } : now === "given" ? { given: "已经给了" } : {}), ask: "用到时问我", refused: "不给" };
       const pick = h("select", {
         name: `optional ${g.name}`, "aria-label": `用到时才要：${g.title}`, class: now === "refused" ? "deny" : "allow",
         onchange: async () => {
@@ -153,6 +169,7 @@ function optional(r, changed) {
           fill(problem);
           try {
             await changed(await run("set_optional", { app: r.app, name: g.name, refuse: pick.value === "refused" }), pick.name);
+            if (on) toast("收回了，开关也关了，马上生效");
           } catch (x) {
             pick.value = now;
             fill(problem, message(x));
@@ -163,8 +180,9 @@ function optional(r, changed) {
       }, Object.entries(words).map(([k, t]) => h("option", { value: k, selected: k === now }, t)));
       return h("li", { class: "permission" }, h("div", {},
         h("p", {}, h("strong", {}, "“", u(g.title), "”")),
+        g.switch && h("p", { class: "hint" }, "设置“", u(g.switch.title), on ? "”打开着：它自己运行时也有。在这里收回，会把它一起关掉。" : "”打开以后，它自己运行时也有。"),
         g.unset?.length > 0 && h("p", { class: "hint" }, "用之前要先填好设置：", u(g.unset.join("、")), "。"),
-        g.missed && h("p", { class: "hint" }, "它自己运行时要用，没有得到（", time(g.missed), "）。"),
+        g.missed && !on && h("p", { class: "hint" }, "它自己运行时要用，没有得到（", time(g.missed), "）。"),
         h("details", { class: "inner" }, h("summary", {}, "要哪几条"), optionalItems(r.items.filter((e) => g.items.includes(e.key)))),
         problem), pick);
     }))];
@@ -226,7 +244,7 @@ export function sending(r, changed) {
 export const risks = (r) => [
   r.risks.length > 0 && h("div", { class: "risk", role: "note" }, h("strong", {}, "注意"),
     ul(r.risks.map((x) => {
-      const c = r.closed?.find((c) => c.risk === x);
+      const c = r.closed?.find((c) => c.risk === x) ?? r.later?.find((c) => c.risk === x);
       return [u(x), c && h("strong", {}, "（", u(c.why), "）")];
     })),
     r.left?.length > 0 && [h("p", {}, "收紧以后还会："), ul(r.left.map((x) => u(x)))]),
@@ -291,8 +309,6 @@ const opened = new Set();
 
 /** 它能做什么，每一条都能收紧。`redraw` 重画整页；`when`：什么时候运行也写在这里。 */
 export function abilities(r, info, redraw, when = true) {
-  const part = (title, items, empty) => (items.length > 0 || empty) && [
-    h("h3", {}, title), items.length ? ul(items, "rows lines-list") : h("p", { class: "hint" }, empty)];
   const both = info.active && info.pending;
   const changed = async (now, at) => {
     // 设置改了还没保存：只换这一块，不丢掉填的
@@ -308,13 +324,14 @@ export function abilities(r, info, redraw, when = true) {
     providers(r, redraw),
     r.unmatched?.length > 0 && h("div", { class: "risk" },
       h("strong", {}, "你收紧过的，和现在对不上，请看一下"), ul(r.unmatched.map((x) => u(x)))),
-    r.changes.length > 0 && h("div", { class: "changes" },
-      h("strong", {}, "和正在用的版本相比"), ul(r.changes.map(permission))),
-    r.needs?.length > 0 && h("h3", {}, "允许它做的"),
-    entries(r, changed),
-    optional(r, changed),
+    r.grown ? updated(r, changed) : [
+      r.changes.length > 0 && h("div", { class: "changes" },
+        h("strong", {}, "和正在用的版本相比"), ul(r.changes.map(permission))),
+      r.needs?.length > 0 && h("h3", {}, "允许它做的"),
+      entries(r, changed),
+      optional(r, changed)],
     h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && ["可以单独收紧，马上生效",
-      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"], r.items.some((e) => e.contracts?.length > 0) && "点一条的名称看它的约定。",
+      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"], r.items.some((e) => e.contracts?.length > 0) && "点一条看它的约定。",
       info.status === "enabled" && h("a", { href: `#/auto/${encodeURIComponent(info.app)}` }, "哪些不问你就会做、用过几次")),
     both && h("details", {
       open: opened.has(info.app),
@@ -330,9 +347,38 @@ export function abilities(r, info, redraw, when = true) {
         }
       },
     }, h("summary", {}, `正在用的版本 ${info.active.version} 的权限`), using),
-    when && part("什么时候运行", r.triggers.map((x) => u(x)), "自己不会运行。"),
-    part("供其他应用请求的", r.provides.map((x) => u(x))));
+    when && !r.grown && part("什么时候运行", r.triggers.map((x) => u(x)), "自己不会运行。"),
+    !r.grown && part("供其他应用请求的", r.provides.map((x) => u(x))));
   return section;
+}
+
+const part = (title, items, empty) => (items.length > 0 || empty) && [
+  h("h3", {}, title), items.length ? ul(items, "rows lines-list") : h("p", { class: "hint" }, empty)];
+
+/** 更新：先列变大的、说不准的，新旧并排；没有变大的收起来。 */
+function updated(r, changed) {
+  const { items = [], triggers = [], triggers_before = [], provides = [] } = r.grown;
+  const then = new Map(items.map((i) => [i.key, i.before ?? []]));
+  const same = r.items.filter((e) => !e.optional && !then.has(e.key));
+  const rest = same.length + r.triggers.length - triggers.length + r.provides.length - provides.length;
+  // 新增的上面都有
+  const smaller = r.changes.filter((x) => !x.startsWith("新增 "));
+  return [
+    h("h3", {}, "和正在用的版本比，变大了的"),
+    then.size + triggers.length + provides.length === 0
+      ? h("p", {}, "没有。它能做的不比现在多。")
+      : h("p", { class: "hint" }, "多出来的、范围大了的，和说不准大小的，都在这里。"),
+    then.size > 0 && entries(r, changed, false, r.items.filter((e) => then.has(e.key)), then),
+    triggers.length > 0 && h("div", { class: "grown" }, h("strong", {}, "什么时候运行"),
+      compared(triggers_before, triggers.map((x) => u(x)))),
+    provides.length > 0 && h("div", { class: "grown" }, h("strong", {}, "供其他应用请求的"), compared([], provides.map((x) => u(x)))),
+    optional(r, changed),
+    h("details", { class: "unchanged" }, h("summary", {}, `没有变大的${rest > 0 ? `，${rest} 条` : ""}`),
+      smaller.length > 0 && [h("h3", {}, "少了的，和别的变化"), ul(smaller.map(permission), "plain dots")],
+      same.length > 0 ? entries(r, changed, false, same) : h("p", { class: "hint" }, "没有别的权限。"),
+      part("什么时候运行", r.triggers.filter((x) => !triggers.includes(x)).map((x) => u(x)), triggers.length > 0 ? "" : "自己不会运行。"),
+      part("供其他应用请求的", r.provides.filter((x) => !provides.includes(x)).map((x) => u(x)))),
+  ];
 }
 
 const fields = (all) => (all.length === 0 ? h("p", {}, "没有。")

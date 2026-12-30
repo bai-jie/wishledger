@@ -56,7 +56,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "run" => "run",
         "rules" => "rules",
         "add_rule" => "rule_added",
-        "approvals" => "approvals",
+        "approvals" | "fill_optional" => "approvals",
         "unanswered" => "unanswered",
         "problems" => "problems",
         "models" => "models",

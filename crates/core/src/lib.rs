@@ -26,6 +26,7 @@ pub mod data_place;
 pub mod examples;
 pub mod explain;
 pub mod failure;
+pub mod filling;
 pub mod helper;
 pub mod home;
 pub mod keyring;
