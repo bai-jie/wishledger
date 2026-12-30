@@ -320,9 +320,15 @@ fn run_example(
             matches!(r.reply, Reply::Ok(_)) && optional::asks_for(m, &settings, c, &r.args, true);
         wrong.then(|| {
             let got = json!(Reply::Error(optional::denied(c)));
+            // 有开关的，多半是忘了在例子里打开它
+            let switch = (m.items(&settings).iter())
+                .filter(|i| i.of.permission == capability::permission_of(c))
+                .find_map(|i| i.group.as_ref()?.switch.clone())
+                .map(|k| format!("；要写开关打开着的，就在例子的 settings 里加 \"{k}\": \"on\""));
             format!(
                 "{c} 是用到时才要的权限，只有用户在界面里操作时才能用，自己运行时一定得不到：\
-                 这里的 reply 要写成 {got}；用户点了才做的，写成 steps 的例子"
+                 这里的 reply 要写成 {got}；用户点了才做的，写成 steps 的例子{}",
+                switch.unwrap_or_default()
             )
         })
     }));

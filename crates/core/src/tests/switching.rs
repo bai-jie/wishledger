@@ -444,7 +444,8 @@ fn examples_follow_the_switch() {
         }
     };
     let no = "自己运行时一定得不到";
-    assert!(check(json!({})).contains(no));
+    let r = check(json!({}));
+    assert!(r.contains(no) && r.contains(r#"auto\": \"on"#), "{r}");
     let r = check(json!({"auto": "on"}));
     assert!(!r.contains(no), "{r}");
 }
