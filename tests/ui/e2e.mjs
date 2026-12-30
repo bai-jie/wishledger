@@ -1002,7 +1002,7 @@ async function home() {
   if (NAME === "chromium") {
     await phoneMoves();
     await phoneBack();
-  } else ["手机上的换页和弹出", "安卓版的返回"].forEach(skip);
+  } else ["手机上的换页和弹出", "安卓版的返回", "返回时上一页的颜色"].forEach(skip);
 
   // 首页的到此为止
 }
