@@ -458,6 +458,7 @@ async function basics() {
   await see("你同意过它移动文件");
   await shot("时间线展开");
   await click("撤销全部 2 项");
+  await see("发出的通知收不回，撤销后还在");
   await shot("撤销确认", { only: ["", "-手机"] });
   await click("撤销", "dialog");
   await see("撤销了 2 项");
@@ -833,7 +834,7 @@ async function approving() {
   await shot("注入-计划", { only: ["", "-手机"] });
   await click("执行这 4 项并启用");
   await see("应用已启用");
-  await click("在“动态”里看，或撤销");
+  await click("在“动态”里看，能撤销的在那里撤销");
   await see("撤销全部 4 项");
   let t = await text();
   assert.ok(t.includes("照片\\u{202e}gpj.exe") && t.includes("第一行\\n批准") && t.includes("onerror=alert(1)>.txt"), t);
@@ -1206,7 +1207,8 @@ async function sending() {
   // 到了次数：先问，不是失败
   card = await ask();
   await count(6, "到了上限要先问");
-  assert.ok(await card.evaluate((e) => e.innerText.includes("到了你定的上限") || e.querySelector("details.ask-details")?.textContent.includes("到了你定的上限")));
+  assert.ok(await card.evaluate((e) => e.innerText.includes("24 小时内已经自动提交 2 次，到了你定的上限，所以又问你。想改次数，选“以后都允许”。")), "不用点开细节");
+  await shot("提交-满次数又问", { only: ["", "-手机"] });
   await answer(card, ".reject");
 
   // 改回来马上又要问；在权限里改成“允许”先说清后果，取消的不算
@@ -1222,6 +1224,9 @@ async function sending() {
   card = await ask();
   await answer(card, ".reject");
   await count(6, "取消了就还要问");
+  // 提交了又存了数据的：写明只能撤哪一样
+  await see("只能撤销保存的数据，提交的内容收不回");
+  await shot("提交-最近做了什么", { only: ["", "-手机"] });
   await setting("ask");
   await page.select(sel, "allow");
   await click("改成“允许”", "dialog");
@@ -1256,6 +1261,15 @@ async function sending() {
   const all = await got();
   assert.equal(all[8].once, all[7].once, "同一件事的编号不变");
   assert.equal(new Set(all.map((x) => x.once)).size, 8);
+
+  // 撤销前说清楚，撤销后也说
+  await go("#/timeline?app=poster");
+  await page.click(".timeline .entry-undo:not([hidden]) button");
+  await until("说清收不回的", () => page.$eval("dialog[open]", (e) => e.innerText.includes("提交的内容收不回，撤销后还在") && e.innerText.includes("notes.example.com")));
+  await shot("提交-撤销确认", { only: ["", "-手机"] });
+  await click("撤销", "dialog");
+  await see("撤销了 1 项，提交的内容收不回");
+  await count(9, "撤销不会再发");
 
   // 在“自动同意”里看得到，改回来马上又要问
   await go("#/auto");

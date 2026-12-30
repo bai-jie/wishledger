@@ -165,6 +165,12 @@ export const stepLine = (names, at) => names.length > 1 && h("div", { class: "st
     at + 1 < names.length ? `接下来是${names.slice(at + 1).join("、")}。` : "这是最后一步。"));
 
 /** 一行说完一次运行：应用自己说了什么就引它的话（加引号，不当成事实），没说就写记录里的事实。 */
+/** 撤销不了全部时：能撤什么，什么收不回。都能撤、都不能撤的不用说。 */
+export const undoLimits = (e) => {
+  const lost = e.lasting?.length > 0 && `${e.lasting.join("、")}收不回`;
+  return !lost ? "" : e.undoable > 0 ? `只能撤销${e.undo_kinds.join("、")}，${lost}` : e.undone > 0 ? lost : "";
+};
+
 export const saidOrDid = (e, max = 120) => (e.app_says && !e.error && !e.input_error
   ? ["“", u(e.app_says.split("\n")[0].slice(0, max)), "”"] : u(e.summary.split("\n")[0].slice(0, max)));
 

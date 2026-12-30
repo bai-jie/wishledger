@@ -291,7 +291,7 @@ impl Core {
         if let Some(n) = many {
             self.notify(
                 SYSTEM,
-                &format!("{app} 自动提交了很多次"),
+                &format!("{}自动提交了很多次", self.called(app)),
                 &format!(
                     "24 小时内已经往网站自动提交 {n} 次，没有停下来。不对的话，可以把它改回“每次问我”，或停用它"
                 ),

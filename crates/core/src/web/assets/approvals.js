@@ -262,7 +262,8 @@ function howLong(p, from, changed) {
     onchange: () => { way = w; fill(box, more[w]?.()); changed(); },
   }), words[w]);
   return {
-    element: h("fieldset", { class: "how-long" }, h("legend", {}, "批准的话"), pick("once"), pick("run"), s.always && pick("always"), box),
+    element: h("fieldset", { class: "how-long" }, h("legend", {}, "批准的话"),
+      s.again && h("p", { class: "warning" }, u(s.again), "。", s.always && "想改次数，选“以后都允许”。"), pick("once"), pick("run"), s.always && pick("always"), box),
     label: () => labels[way],
     value: () => {
       if (way === "run") return { whole_run: true };

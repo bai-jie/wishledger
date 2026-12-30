@@ -13,7 +13,7 @@ use crate::{
     secrets::SecretValue,
     sends::PerDay,
     switches::AutoSends,
-    timeline::Operation,
+    timeline::{Operation, TimelineEntry},
 };
 
 const KEY: &str = "net.send:a.example.com";
@@ -743,6 +743,13 @@ fn agreeing_from_now_on() {
         "{}",
         asked[1].basis
     );
+    // 批准页上直接写着
+    let again = |p: &PendingApproval| p.send.as_ref().and_then(|s| s.again.clone());
+    assert_eq!(again(&asked[0]), None);
+    assert_eq!(
+        again(&asked[1]).as_deref(),
+        Some("24 小时内已经自动提交 3 次，到了你定的上限，所以又问你")
+    );
     let ops = sent(&d);
     let basis = ops[2].basis.as_ref().unwrap();
     assert!(basis.contains("第 2 次，最多 3 次"), "{basis}");
@@ -801,7 +808,7 @@ fn agreeing_from_now_on() {
         e.restart();
     }
     let note = e.notes.lock().unwrap().last().unwrap().clone();
-    assert_eq!(note.title, "post 自动提交了很多次");
+    assert_eq!(note.title, "应用“post”（post）自动提交了很多次");
     assert!(note.body.contains("已经往网站自动提交 9 次"), "{note:?}");
     e.days_pass(2);
     for n in [1, 2] {
@@ -814,7 +821,9 @@ fn agreeing_from_now_on() {
 
     // 改回每次问，马上有效；再放开时次数不会重新数
     choose(&e, "post", KEY, Choice::Ask);
-    assert_eq!(run_and_agree(&e, "post", &[ONCE, ONCE]).1.len(), 5);
+    let asked = run_and_agree(&e, "post", &[ONCE, ONCE]).1;
+    assert_eq!(asked.len(), 5);
+    assert!(asked.iter().all(|p| again(p).is_none()), "不是因为次数");
     choose(&e, "post", KEY, Choice::Allow);
     e.run(set(Some(10)));
     assert_eq!(auto(&e, "post").used, 10);
@@ -1372,4 +1381,42 @@ fn items_shown_are_what_is_sent() {
     }
     let n = |i: usize| asked[i].items.as_ref().map(|x| x.items.len());
     assert_eq!((n(0), n(1), n(2)), (Some(4), Some(1), None));
+}
+
+/// 撤销时说清楚哪些能撤、哪些收不回；没有可撤的就不给撤销。
+#[test]
+fn undoing_says_what_stays_out_there() {
+    let s = site();
+    page(&s, "/hook", &answer("200 OK", ""));
+    let e = online(&s, |_| {});
+    let body = |more: &str| {
+        format!(
+            "await net.send({{ url: 'http://a.example.com/hook', method: 'POST', json: 1 }}); {more} return '好';"
+        )
+    };
+    e.enable(sender(
+        "both",
+        &body("await state.set({ key: 'n', value: 1 });"),
+    ));
+    e.enable(sender("only", &body("")));
+    let (d, _) = run_and_agree(&e, "both", &[ONCE]);
+    let run = d.entry.run_id.unwrap();
+    let kinds = |t: &TimelineEntry| (t.undoable, t.undo_kinds.concat(), t.lasting.concat());
+    let (data, sent_out) = ("保存的数据".to_string(), "提交的内容".to_string());
+    assert_eq!(kinds(&d.entry), (1, data, sent_out.clone()));
+    let lasting: Vec<_> = d.operations.iter().filter(|o| o.lasting).collect();
+    assert_eq!(lasting.len(), 1);
+    assert_eq!(lasting[0].capability, "net.send");
+    // 撤销以后，提交的还在那里
+    e.undo(run);
+    let Response::Run(after) = e.run(Command::Run { run }) else {
+        panic!()
+    };
+    assert_eq!(kinds(&after.entry), (0, String::new(), sent_out.clone()));
+
+    let (d, _) = run_and_agree(&e, "only", &[ONCE]);
+    assert_eq!(kinds(&d.entry), (0, String::new(), sent_out));
+    // 被拒绝的没有发出去
+    let (d, _) = run_and_answer(&e, "only", false);
+    assert_eq!(kinds(&d.entry), (0, String::new(), String::new()));
 }

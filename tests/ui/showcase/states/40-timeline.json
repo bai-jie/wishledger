@@ -5,12 +5,14 @@
       "kind": "run", "run_id": 101, "time": "@-5m", "app_id": "tidy-downloads", "app_name": "整理下载文件夹", "app_version": 1, "summary": "没有变化", "app_says": null, "task": null, "error": null, "did": true,
       "flags": [], "undoable": 0, "undone": 0, "merged": 1, "erased": false, "net_reads": 0, "in_progress": false
     },
-    "entry.files": { "$like": "entry", "summary": "移动了 2 个文件", "app_says": "移动了 2 个文件", "undoable": 2, "flags": ["first_seen"] },
+    "entry.files": { "$like": "entry", "summary": "移动了 2 个文件", "app_says": "移动了 2 个文件", "undoable": 2, "undo_kinds": ["对文件的改动"], "lasting": ["发出的通知"], "flags": ["first_seen"] },
+    "entry.sent": { "$like": "entry", "run_id": 110, "time": "@-3m", "app_id": "expense", "app_name": "记账", "summary": "往网站提交内容 1 次，更新数据 1 次", "app_says": "抄到 Notion 了", "undoable": 1, "undo_kinds": ["保存的数据"], "lasting": ["提交的内容"] },
     "entry.ask": { "$like": "entry", "run_id": 103, "time": "@-390m", "app_id": "page-digest", "app_name": "网页总结", "summary": "没有变化，读取网页 1 次，问了模型 1 次", "app_says": "总结成 3 句，已通知", "net_reads": 1 },
     "entry.agent": { "$like": "entry", "kind": "agent", "run_id": 104, "time": "@-1h", "app_id": "agent", "app_name": "agent", "app_version": null, "summary": "执行了 1 条命令", "task": "把测试修好，改完跑一遍\n不要动接口", "app_says": "修好了一处，还有一个测试不过。", "undoable": 1 },
     "entry.running": { "$like": "entry", "run_id": 107, "time": "@-20s", "app_id": "page-digest", "app_name": "网页总结", "summary": "读取网页 1 次，进行中", "net_reads": 1, "in_progress": true },
     "entry.erased": { "$like": "entry", "run_id": 90, "time": "@-3d", "summary": "移动了 1 个文件，问了模型 1 次", "erased": true },
     "entry.bad": { "$like": "entry", "run_id": 106, "time": "@-4m", "app_id": "photo-names", "app_name": "照片改名", "summary": "1 个请求被拒绝，1 个请求失败，1 个操作结果未知", "error": "Error: 改不了名字\n    at main (main.ts:9:3)", "flags": ["failed", "denied", "request_failed", "unknown"] },
+    "entry.long": { "$like": "entry", "summary": "没有变化，问了模型 1 次", "app_says": "城市图书馆从下周起延长开放到晚上十点，周末照旧；周六有小雨，周日转晴，气温十二到十八度；地铁三号线周日上午临时检修，去机场的请改坐机场大巴。城市图书馆从下周起延长开放到晚上十点，周末照旧；周六有小雨，周日转晴，气温十二到十八度；地铁三号线周日上午临时检修，去机场的请改坐机场大巴。城市图书馆从下周起延长开放到晚上十点，周末照旧；周六有小雨，周日转晴，气温十二到十八度；地铁三号线周日上午临时检修，去机场的请改坐机场大巴。", "lasting": ["发给模型的内容"] },
     "entry.odd": { "$like": "entry", "app_id": "evil", "app_name": "<img src=x onerror=alert(1)>", "summary": "移动了 1 个文件", "app_says": "<h1>一切正常</h1>\n没有失败", "undoable": 1 },
     "op": {
       "request_id": 111, "run_id": 101, "time": "@-5m", "app_id": "tidy-downloads", "capability": "notify", "args": { "title": "喝水", "body": "该喝水了" }, "reason": null, "summary": "通知“喝水”：该喝水了",
@@ -25,6 +27,9 @@
       "basis": "规则 3 （工作文件先问我）", "asked": [{ "capability": "approval.ask_llm", "answer": "unsure", "reason": "看不出是不是工作文件", "model": "acme/quick-4" }, { "capability": "approval.ask_user", "answer": "allow" }], "reason": "安装包放在一起",
       "reply": { "to": "/home/me/Downloads/安装包/setup.dmg", "created_dirs": [] }
     },
+    "op.sent": { "$like": "op", "request_id": 151, "run_id": 110, "app_id": "expense", "capability": "net.send", "args": { "url": "https://api.notion.com/v1/pages", "method": "POST", "json": { "标题": "午饭", "金额": 32 } }, "summary": "向 api.notion.com 提交内容：POST https://api.notion.com/v1/pages，不带密钥", "basis": "你在它的权限里选了“允许”", "lasting": true, "reply": { "status": 200, "result": "sent", "body": "" } },
+    "op.saved": { "$like": "op", "request_id": 152, "run_id": 110, "app_id": "expense", "capability": "state.set", "args": { "key": "last", "value": 12 }, "summary": "保存数据 last：12", "basis": "清单的 state 权限", "reply": {}, "undoable": true },
+    "run.sent": { "entry": { "$like": "entry.sent" }, "cause": "定时", "operations": [{ "$like": "op.sent" }, { "$like": "op.saved" }], "logs": null },
     "op.ask": {
       "$like": "op", "request_id": 131, "run_id": 103, "app_id": "page-digest", "capability": "llm.ask", "args": { "use": "summarize", "instructions": "用中文把网页内容总结成最多三句话。", "content": "今天的新闻：城市图书馆延长开放到晚上 10 点；周末有雨；地铁 3 号线临时检修。", "schema": null },
       "summary": "问模型（总结网页内容）：用“快速”，发给 router.example.com（router.example.com）", "basis": "清单的 llm.ask 权限", "input_recorded": true,
@@ -40,7 +45,7 @@
         "diff": "--- src/lib.rs\n+++ src/lib.rs\n@@ -1,3 +1,3 @@\n fn add(a: i32, b: i32) -> i32 {\n-    a+b\n+    a + b\n }\n"
       }, "undoable": true
     },
-    "run": { "entry": { "$like": "entry.files" }, "cause": "定时", "operations": [{ "$like": "op.move" }, { "$like": "op.move2" }, { "$like": "op", "args": { "title": "整理下载文件夹", "body": "移动了 2 个文件" }, "summary": "通知“整理下载文件夹”：移动了 2 个文件" }], "logs": "看到 5 个文件\n跳过 notes.txt\n" },
+    "run": { "entry": { "$like": "entry.files" }, "cause": "定时", "operations": [{ "$like": "op.move" }, { "$like": "op.move2" }, { "$like": "op", "args": { "title": "整理下载文件夹", "body": "移动了 2 个文件" }, "summary": "通知“整理下载文件夹”：移动了 2 个文件", "lasting": true }], "logs": "看到 5 个文件\n跳过 notes.txt\n" },
     "trial": {
       "id": 401, "time": "@-2m", "config": "careful", "with": { "title": "仔细", "service": "router-example-com", "model": "acme/deep-4", "params": { "effort": "high", "temperature": 0.2, "other": { "seed": 7 } } },
       "changed": false, "service": "router.example.com", "model": "acme/deep-4", "ms": 8420, "input_tokens": 312, "output_tokens": 236, "cost": { "$like": "cost", "amount": 0.0045 },
@@ -67,6 +72,7 @@
   "answers": {
     "timeline": [
       { "$like": "entry.running" },
+      { "$like": "entry.sent" },
       { "$like": "entry", "run_id": 105, "time": "@-1m", "app_id": "page-watch", "app_name": "网页更新提醒", "app_version": 2, "summary": "没有变化，读取网页 1 次", "error": "Error: 网站返回了状态码 503\n    at main (main.ts:21:11)", "flags": ["failed"], "net_reads": 1 },
       { "$like": "entry.bad" },
       { "$like": "entry.files" },
@@ -75,7 +81,8 @@
       { "$like": "entry.ask" },
       { "$like": "entry", "run_id": 109, "kind": "undo", "time": "@-1d", "summary": "撤销：移动了 1 个文件" },
       { "$like": "entry", "run_id": 102, "time": "@-25h", "summary": "移动了 1 个文件", "undone": 1 },
-      { "$like": "entry", "run_id": null, "kind": "notice", "did": false, "time": "@-2d", "app_id": "page-watch", "app_name": "page-watch", "app_version": null, "summary": "系统暂停了这个应用：10 分钟内运行了 31 次，超过 30 次", "flags": ["paused"] },
+      { "$like": "entry", "run_id": null, "kind": "notice", "did": false, "time": "@-2d", "app_id": "page-watch", "app_name": "网页更新提醒", "app_version": null, "summary": "系统暂停了这个应用：10 分钟内运行了 31 次，超过 30 次", "flags": ["paused"] },
+      { "$like": "entry", "run_id": null, "kind": "notice", "did": false, "time": "@-2d", "app_id": "focus", "app_name": "专注", "app_version": null, "summary": "到了定好的时刻，系统不让弹出通知，没有提醒到你“时间到了”：休息一下" },
       { "$like": "entry.erased" }
     ],
     "run 101": { "$like": "run" },
@@ -91,6 +98,10 @@
     {"id": "timeline-send", "title": "展开：往网站提交内容", "page": "#/timeline?run=101", "answers": {"timeline": [{"$like": "entry", "summary": "往网站提交内容 1 次，1 个操作结果未知", "app_says": "写好了 1 条，有 1 条不确定", "flags": ["unknown"]}], "run 101": {"$like": "run", "entry": {"$like": "entry", "summary": "往网站提交内容 1 次，1 个操作结果未知", "app_says": "写好了 1 条，有 1 条不确定", "flags": ["unknown"]}, "operations": [{"$like": "op", "request_id": 321, "capability": "net.send", "args": {"url": "https://api.notion.com/v1/pages", "method": "POST", "json": {"parent": {"database_id": "6f1c"}, "properties": {"标题": "买菜", "日期": "2026-12-29"}}, "secret": "notion-key", "headers": {"Notion-Version": "2022-06-28"}, "once": "2026-12-29 买菜"}, "summary": "向 api.notion.com 提交内容：POST https://api.notion.com/v1/pages，带上密钥 notion-key", "basis": "往网站提交内容收不回，每次都要问你", "asked": [{"capability": "approval.ask_user", "answer": "allow"}], "undoable": false, "reply": {"status": 200, "result": "sent", "content_type": "application/json", "body": "{\"id\":\"77\",\"url\":\"https://www.notion.so/77\"}"}}, {"$like": "op", "request_id": 322, "capability": "net.send", "args": {"url": "https://api.notion.com/v1/pages", "method": "POST", "json": {"parent": {"database_id": "6f1c"}, "properties": {"标题": "买菜", "日期": "2026-12-29"}}, "secret": "notion-key", "headers": {"Notion-Version": "2022-06-28"}, "once": "2026-12-29 买菜"}, "summary": "向 api.notion.com 提交内容：POST https://api.notion.com/v1/pages，带上密钥 notion-key", "basis": "往网站提交内容收不回，每次都要问你", "asked": [{"capability": "approval.ask_user", "answer": "allow"}], "undoable": false, "reply": {"status": 200, "result": "already_sent", "body": ""}}, {"$like": "op", "request_id": 323, "capability": "net.send", "args": {"url": "https://api.notion.com/v1/pages", "method": "POST", "json": {"parent": {"database_id": "6f1c"}, "properties": {"标题": "买菜", "日期": "2026-12-29"}}, "secret": "notion-key", "headers": {"Notion-Version": "2022-06-28"}, "once": "2026-12-29 买菜"}, "summary": "向 api.notion.com 提交内容：POST https://api.notion.com/v1/pages，带上密钥 notion-key", "basis": "往网站提交内容收不回，每次都要问你", "asked": [{"capability": "approval.ask_user", "answer": "allow"}], "undoable": false, "reply": {"status": 302, "result": "sent", "location": "https://login.example.com/?next=/", "body": ""}}, {"$like": "op", "request_id": 324, "capability": "net.send", "args": {"url": "https://api.notion.com/v1/pages", "method": "POST", "json": {"parent": {"database_id": "6f1c"}, "properties": {"标题": "买菜", "日期": "2026-12-29"}}, "secret": "notion-key", "headers": {"Notion-Version": "2022-06-28"}, "once": "2026-12-29 买菜"}, "summary": "向 api.notion.com 提交内容：POST https://api.notion.com/v1/pages，带上密钥 notion-key", "basis": "往网站提交内容收不回，每次都要问你", "asked": [{"capability": "approval.ask_user", "answer": "allow"}], "undoable": false, "status": "unknown", "reply": null, "error": "往 api.notion.com 提交时没有等到回复（超时），不知道有没有成功：先到那边看看有没有，不要直接再提交"}]}}},
     {"id": "timeline-tightened", "title": "展开：被收紧的权限挡住", "page": "#/timeline?run=101", "answers": {"timeline": [{"$like": "entry", "summary": "1 个请求被拒绝", "app_says": "有 1 个文件没能移动", "flags": ["denied"]}], "run 101": {"entry": {"$like": "entry", "summary": "1 个请求被拒绝", "app_says": "有 1 个文件没能移动", "flags": ["denied"]}, "cause": "定时", "logs": null, "operations": [{"$like": "op.move", "status": "denied", "basis": "你把它的“移动文件”设成了“不允许”：~/Downloads", "error": "没有得到允许", "reply": null, "undoable": false}], "failure": {"code": false, "reason": "你把它的“移动文件”设成了“不允许”，它的请求被拒绝了。", "advice": "想让它做，就放回“允许”。", "go": {"permissions": "tidy-downloads"}}}}},
     { "id": "timeline-undo", "title": "撤销（对话框）", "page": "#/timeline?run=101", "answers": { "timeline": [{ "$like": "entry.files" }] }, "steps": [{ "click": "撤销全部 2 项" }] },
+    { "id": "timeline-sent", "title": "展开：提交了，又存了数据", "page": "#/timeline?run=110", "answers": { "timeline": [{ "$like": "entry.sent" }], "run 110": { "$like": "run.sent" } } },
+    { "id": "timeline-undo-sent", "title": "撤销提交过的一次（对话框）", "page": "#/timeline?run=110", "answers": { "timeline": [{ "$like": "entry.sent" }], "run 110": { "$like": "run.sent" } }, "steps": [{ "click": "撤销" }] },
+    { "id": "timeline-undone-sent", "title": "提交过的一次，能撤的都撤销了", "page": "#/timeline?run=110", "answers": { "timeline": [{ "$like": "entry.sent" }], "run 110": { "$like": "run.sent", "entry": { "$like": "entry", "run_id": 110, "time": "@-3m", "app_id": "expense", "app_name": "记账", "summary": "往网站提交内容 1 次，更新数据 1 次", "app_says": "抄到 Notion 了", "lasting": ["提交的内容"], "undone": 1 }, "operations": [{ "$like": "op.sent" }, { "$like": "op.saved", "undoable": false, "undone_by": 160 }] } } },
+    { "id": "timeline-long", "title": "应用说的话很长", "page": "#/timeline?run=101", "answers": { "timeline": [{ "$like": "entry.long" }], "run 101": { "$like": "run", "entry": { "$like": "entry.long" } } } },
     { "id": "timeline-undone", "title": "撤销之后，有一项没做成", "page": "#/timeline?run=101", "answers": { "timeline": [{ "$like": "entry.files" }], "undo_run": { "run_id": 301, "done": ["把 ~/Downloads/图片/旅行.jpg 移回 ~/Downloads/旅行.jpg"], "skipped": [{ "summary": "把 ~/Downloads/安装包/setup.dmg 移回 ~/Downloads/setup.dmg", "reason": "~/Downloads/安装包/setup.dmg 已被改过或换成了别的文件" }], "removed_dirs": ["~/Downloads/图片"], "enabled": true } },
       "steps": [{ "click": "撤销全部 2 项" }, { "click": "撤销", "answers": { "run 101": { "$like": "run", "entry": { "$like": "entry", "summary": "移动了 2 个文件", "undoable": 1, "undone": 1 }, "operations": [{ "$like": "op.move", "undoable": false, "undone_by": 310 }, { "$like": "op.move2" }] } } }] },
     { "id": "timeline-model", "title": "展开：问模型，记录了内容", "page": "#/timeline?run=103", "answers": { "timeline": [{ "$like": "entry.ask" }] } },

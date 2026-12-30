@@ -281,6 +281,10 @@ fn entry(e: &TimelineEntry) -> String {
     }
     if e.undoable > 0 {
         let _ = write!(out, " 可撤销 {}", e.undoable);
+        if !e.lasting.is_empty() {
+            let (can, not) = (e.undo_kinds.join("、"), e.lasting.join("、"));
+            let _ = write!(out, "（只有{can}；{not}收不回）");
+        }
     }
     if e.undone > 0 {
         let _ = write!(out, " 已撤销 {}", e.undone);

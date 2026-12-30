@@ -20,8 +20,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     approver::{
-        ASK_LLM, ASK_USER, Answer, Approver, Asked, AskedBy, Basis, DecideRequest, Decision,
-        RequestedContract, ToAsk, Verdict,
+        ASK_LLM, ASK_USER, Answer, Approver, Asked, AskedBy, Basis, Choice, DecideRequest,
+        Decision, RequestedContract, ToAsk, Verdict,
     },
     broker::Asker,
     builtin::{cmd::DEFAULT_SECONDS, net::send::items_of},
@@ -107,6 +107,9 @@ pub struct SendOffer {
     pub auto: AutoSends,
     /// 选“以后都允许”要知道的
     pub notes: Vec<String>,
+    /// 允许过，但次数用完了，所以又问
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again: Option<String>,
 }
 
 /// 让用户逐字核对的命令，和实际执行的完全一致。
@@ -617,6 +620,12 @@ impl Core {
             p.send = self
                 .send_offer(q, &touched, need)
                 .map_err(RequestError::failed)?;
+            if let (InBatch::Spent, Some(s)) = (&in_batch, &mut p.send) {
+                let n = sends::BATCH;
+                s.again = Some(format!(
+                    "这次运行里你允许自动提交的 {n} 次已经用完，所以又问你"
+                ));
+            }
         }
         p.digest = digest(&p, &q.args);
         let event = a.in_run.and_then(|r| r.event);
@@ -726,15 +735,24 @@ impl Core {
         let Some(e) = mine.next() else {
             return Ok(None);
         };
+        let auto = e.auto.unwrap_or(AutoSends {
+            per_day: PerDay::default(),
+            used: 0,
+            notice: self.limits().many_sends,
+        });
+        // 别的规则要求问的，不是因为次数
+        let full = e.choice == Choice::Allow
+            && need.rules.is_empty()
+            && auto.per_day.most.is_some_and(|n| auto.used >= n);
         Ok(Some(SendOffer {
             site: site.into(),
             batch: sends::BATCH,
             always: need.rules.is_empty(),
-            auto: e.auto.unwrap_or(AutoSends {
-                per_day: PerDay::default(),
-                used: 0,
-                notice: self.limits().many_sends,
+            again: full.then(|| {
+                let n = auto.used;
+                format!("24 小时内已经自动提交 {n} 次，到了你定的上限，所以又问你")
             }),
+            auto,
             notes: e.opens,
         }))
     }

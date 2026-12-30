@@ -72,7 +72,7 @@
       "settings tidy-downloads": [{ "$like": "setting.folder" }, { "$like": "setting.auto", "value": "on", "active_value": "on" }] } },
     { "id": "app-running", "title": "点了“运行一次”，还在做", "page": "#/app/tidy-downloads", "answers": { "trigger": "$pending" }, "steps": [{ "click": "运行一次" }] },
     { "id": "app-lately", "title": "启用中，最近做过几件事", "page": "#/app/tidy-downloads",
-      "answers": { "timeline": [{ "$like": "entry.files" }, { "$like": "entry", "run_id": 98, "time": "@-1d", "summary": "移动了 1 个文件", "app_says": "移动了 1 个文件", "undoable": 1 }, { "$like": "entry.bad", "run_id": 97, "time": "@-2d", "app_id": "tidy-downloads", "app_name": "整理下载文件夹" }] } },
+      "answers": { "timeline": [{ "$like": "entry.sent", "app_id": "tidy-downloads", "app_name": "整理下载文件夹" }, { "$like": "entry.files" }, { "$like": "entry", "run_id": 98, "time": "@-1d", "summary": "移动了 1 个文件", "app_says": "移动了 1 个文件", "undoable": 1 }, { "$like": "entry.bad", "run_id": 97, "time": "@-2d", "app_id": "tidy-downloads", "app_name": "整理下载文件夹" }] } },
     { "id": "app-models", "title": "启用中，用到模型", "page": "#/app/page-digest" },
     { "id": "app-blind", "title": "要看图片，用的模型看不了", "page": "#/app/page-digest", "answers": { "models": { "$like": "models", "uses": [{ "$like": "use.default" }, { "$like": "use.digest" }, { "$like": "use.digest.sum", "title": "认收据", "images": true }] }, "list_models": [{ "$like": "listed", "images": false }] } },
     { "id": "app-no-model", "title": "要用模型但还没有设置", "page": "#/app/page-digest", "answers": { "models": { "$like": "no-models" } } },

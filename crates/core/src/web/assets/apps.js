@@ -17,7 +17,7 @@ import { abilities, helpers, names as quoted, offered } from "/permissions.js";
 import { tile } from "/icons.js";
 import { isPinned, pin } from "/look.js";
 import { still } from "/view.js";
-import { appStatus, flags, saidOrDid, status, stepLine, tag, time } from "/words.js";
+import { appStatus, flags, saidOrDid, status, stepLine, tag, time, undoLimits } from "/words.js";
 
 export const explain = (app) => `#/explain/${encodeURIComponent(app)}`;
 export const opening = (app) => `#/open/${encodeURIComponent(app)}`;
@@ -268,7 +268,7 @@ const lately = (entries, app) => h("section", { class: "app-did", "aria-labelled
   h("div", { class: "heading" }, h("h2", { id: "lately" }, "最近做了什么"), h("a", { href: `#/timeline?app=${encodeURIComponent(app)}`, "aria-label": "它做过的全部" }, "全部")),
   h("ul", { class: "rows" }, entries.map((e) => h("li", {}, h("a", { class: "row", href: e.run_id ? `#/timeline?run=${e.run_id}` : "#/timeline" },
       h("span", { class: "row-main" }, h("strong", {}, saidOrDid(e)),
-        h("p", {}, time(e.time), e.undoable > 0 && "，可以撤销", e.flags.filter((f) => f !== "first_seen").map((f) => [" ", tag(flags[f])]))))))));
+        h("p", {}, time(e.time), e.undoable > 0 ? ["，", undoLimits(e) || "可以撤销"] : undoLimits(e) && ["，", undoLimits(e)], e.flags.filter((f) => f !== "first_seen").map((f) => [" ", tag(flags[f])]))))))));
 
 /** 启用前画一次界面；画不出来时是原因，`its` 表示是应用的错。 */
 const drawn = (app) => run("app_view", { app, preview: true })
@@ -628,7 +628,7 @@ function executed(r, info, redraw) {
         await redraw();
         toast(`换回版本 ${r.before} 了`);
       })),
-    h("p", {}, r.done.length > 0 && [h("a", { href: `#/timeline?run=${r.run_id}` }, "在“动态”里看，或撤销"), " "],
+    h("p", {}, r.done.length > 0 && [h("a", { href: `#/timeline?run=${r.run_id}` }, "在“动态”里看，能撤销的在那里撤销"), " "],
       button("知道了", () => { results.delete(info.app); redraw(); }, { class: "link" })));
 }
 

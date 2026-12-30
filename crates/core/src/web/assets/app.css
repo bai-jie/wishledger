@@ -391,6 +391,7 @@ a.entry-head { color: inherit; text-decoration: none; }
 .run-top > div { display: grid; gap: var(--s1); }
 .result + .run { margin-top: var(--s3); }
 .run-top h1 { font-size: var(--text-figure); overflow-wrap: anywhere; }
+.run-top h1.long { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .run-top .entry-tags { justify-content: flex-start; max-width: none; }
 .trouble { background: var(--bad-soft); border-radius: var(--radius-m); padding: var(--s3) var(--s4); display: grid; gap: var(--s1); }
 .trouble strong { color: var(--bad); }
@@ -398,6 +399,7 @@ a.entry-head { color: inherit; text-decoration: none; }
 .run .saying { background: none; box-shadow: none; padding: 0; }
 .run-do { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center; }
 .run-do:empty { display: none; }
+.run-do > .hint { flex-basis: 100%; }
 .run-do > .why, .run-do > div { flex-basis: 100%; }
 .run section { gap: var(--s1); }
 .run section > :is(h2, h3) { font-size: var(--text-s); font-weight: 600; color: var(--muted); margin: 0; }

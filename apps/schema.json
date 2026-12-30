@@ -13589,6 +13589,20 @@
                     "format": "uint",
                     "minimum": 0
                   },
+                  "undo_kinds": {
+                    "description": "还能撤销的是哪几样，如“保存的数据”",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "lasting": {
+                    "description": "收不回来的是哪几样，如“提交的内容”；撤销时它们还在",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "undone": {
                     "type": "integer",
                     "format": "uint",
@@ -13841,6 +13855,10 @@
                     },
                     "undoable": {
                       "description": "可以撤销，且还没撤销",
+                      "type": "boolean"
+                    },
+                    "lasting": {
+                      "description": "已经发出去了，收不回来：提交的内容、通知、事件、发给模型的",
                       "type": "boolean"
                     },
                     "uninstalled": {
@@ -16712,6 +16730,20 @@
                   "format": "uint",
                   "minimum": 0
                 },
+                "undo_kinds": {
+                  "description": "还能撤销的是哪几样，如“保存的数据”",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "lasting": {
+                  "description": "收不回来的是哪几样，如“提交的内容”；撤销时它们还在",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "undone": {
                   "type": "integer",
                   "format": "uint",
@@ -16926,6 +16958,20 @@
                     "type": "integer",
                     "format": "uint",
                     "minimum": 0
+                  },
+                  "undo_kinds": {
+                    "description": "还能撤销的是哪几样，如“保存的数据”",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "lasting": {
+                    "description": "收不回来的是哪几样，如“提交的内容”；撤销时它们还在",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "undone": {
                     "type": "integer",
@@ -17179,6 +17225,10 @@
                     },
                     "undoable": {
                       "description": "可以撤销，且还没撤销",
+                      "type": "boolean"
+                    },
+                    "lasting": {
+                      "description": "已经发出去了，收不回来：提交的内容、通知、事件、发给模型的",
                       "type": "boolean"
                     },
                     "uninstalled": {
@@ -17956,6 +18006,13 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "again": {
+                      "description": "允许过，但次数用完了，所以又问",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -18589,6 +18646,13 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "again": {
+                          "description": "允许过，但次数用完了，所以又问",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
