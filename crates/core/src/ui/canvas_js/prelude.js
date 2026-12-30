@@ -20,6 +20,7 @@
     #out;
     constructor(out) { this.#out = out; }
     text(text, x, y, o = {}) { this.#out.push(["text", String(text), x, y, o]); }
+    image(name, x, y, w, h, o = {}) { this.#out.push(["image", String(name), x, y, w, h, o]); }
     path(d, o = {}) { this.#out.push(["path", String(d), o]); }
     createLinearGradient(...a) { return gradient("linear", a); }
     createRadialGradient(...a) { return gradient("radial", a); }

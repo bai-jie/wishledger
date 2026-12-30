@@ -85,6 +85,96 @@
       }
     },
     {
+      "id": "canvas-picture",
+      "title": "在图上画",
+      "page": "#/open/w",
+      "answers": {
+        "app_view": {
+          "$like": "view.w-canvas",
+          "name": "走过的路",
+          "icon": "pin",
+          "drawing": 1,
+          "view": {
+            "type": "column",
+            "children": [
+              {
+                "type": "canvas",
+                "name": "plan",
+                "label": "走过的路",
+                "images": {
+                  "photo": "~/照片/山路.jpg"
+                },
+                "data": {
+                  "pins": [
+                    {
+                      "name": "外婆家",
+                      "x": 0.24,
+                      "y": 0.42,
+                      "color": "red"
+                    },
+                    {
+                      "name": "看日出",
+                      "x": 0.68,
+                      "y": 0.38,
+                      "color": "amber"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "app_canvas": "let pins = [];\nexport const plan = {\n  data(d) { pins = d.pins; },\n  draw(stage, env) {\n    const t = env.theme;\n    const [w, high] = [env.width, Math.min(420, env.width * 0.75)];\n    stage.height(high);\n    stage.put(\"photo\", { x: 0, y: 0, w, h: high, pointer: true, label: \"老家的山\" }, (g, w, h) => {\n      g.image(\"photo\", 0, 0, w, h, { fit: \"cover\" });\n      g.strokeStyle = \"#ffffff\"; g.lineWidth = 5; g.lineCap = \"round\"; g.lineJoin = \"round\";\n      g.beginPath(); g.moveTo(w * 0.12, h * 0.8); g.bezierCurveTo(w * 0.3, h * 0.55, w * 0.45, h * 0.9, w * 0.62, h * 0.5); g.stroke();\n    });\n    for (const p of pins) stage.put(p.name, { x: p.x * w - 60, y: p.y * high - 40, w: 120, h: 44, z: 1, tap: true, label: p.name }, (g, w, h) => {\n      g.fillStyle = t.surface; g.beginPath(); g.roundRect(0, 6, w, h - 12, 16); g.fill();\n      g.fillStyle = t.hues[p.color].solid; g.beginPath(); g.arc(18, h / 2, 6, 0, 7); g.fill();\n      g.text(p.name, 30, h / 2, { size: 14, weight: 600, width: w - 38, middle: true });\n    });\n  },\n};\n"
+      }
+    },
+    {
+      "id": "canvas-picture-gone",
+      "title": "图片看不了：系统在原处说明",
+      "page": "#/open/w",
+      "answers": {
+        "app_view": {
+          "$like": "view.w-canvas",
+          "name": "走过的路",
+          "icon": "pin",
+          "drawing": 1,
+          "view": {
+            "type": "column",
+            "children": [
+              {
+                "type": "canvas",
+                "name": "plan",
+                "label": "走过的路",
+                "images": {
+                  "photo": "~/照片/山路.jpg"
+                },
+                "data": {
+                  "pins": [
+                    {
+                      "name": "外婆家",
+                      "x": 0.24,
+                      "y": 0.42,
+                      "color": "red"
+                    },
+                    {
+                      "name": "看日出",
+                      "x": 0.68,
+                      "y": 0.38,
+                      "color": "amber"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "app_canvas": "let pins = [];\nexport const plan = {\n  data(d) { pins = d.pins; },\n  draw(stage, env) {\n    const t = env.theme;\n    const [w, high] = [env.width, Math.min(420, env.width * 0.75)];\n    stage.height(high);\n    stage.put(\"photo\", { x: 0, y: 0, w, h: high, pointer: true, label: \"老家的山\" }, (g, w, h) => {\n      g.image(\"photo\", 0, 0, w, h, { fit: \"cover\" });\n      g.strokeStyle = \"#ffffff\"; g.lineWidth = 5; g.lineCap = \"round\"; g.lineJoin = \"round\";\n      g.beginPath(); g.moveTo(w * 0.12, h * 0.8); g.bezierCurveTo(w * 0.3, h * 0.55, w * 0.45, h * 0.9, w * 0.62, h * 0.5); g.stroke();\n    });\n    for (const p of pins) stage.put(p.name, { x: p.x * w - 60, y: p.y * high - 40, w: 120, h: 44, z: 1, tap: true, label: p.name }, (g, w, h) => {\n      g.fillStyle = t.surface; g.beginPath(); g.roundRect(0, 6, w, h - 12, 16); g.fill();\n      g.fillStyle = t.hues[p.color].solid; g.beginPath(); g.arc(18, h / 2, 6, 0, 7); g.fill();\n      g.text(p.name, 30, h / 2, { size: 14, weight: 600, width: w - 38, middle: true });\n    });\n  },\n};\n",
+        "app_picture": {
+          "state": "not_allowed",
+          "why": "它没有权限看这张图片"
+        }
+      }
+    },
+    {
       "id": "canvas-off",
       "title": "停用了，只能看",
       "page": "#/open/w",

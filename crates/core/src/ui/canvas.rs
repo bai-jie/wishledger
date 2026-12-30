@@ -16,7 +16,7 @@ use crate::{
     helper::Helper,
     manifest::Touch,
     sandbox::{self, Budget, SandboxLimits, Stop, Stopped},
-    ui::view::Action,
+    ui::view::{Action, Placed},
 };
 
 const PRELUDE: &str = include_str!("canvas_js/prelude.js");
@@ -27,6 +27,8 @@ const MAX_NODES: usize = 1000;
 const MAX_COMMANDS: usize = 20_000;
 const MAX_HEIGHT: usize = 4000;
 const MAX_BATCH: usize = 1 << 20;
+/// 一共画几处图片。
+const MAX_IMAGES: usize = 300;
 
 /// 例子里试哪几种宽度，第一个是手机。
 const WIDTHS: [u32; 2] = [340, 900];
@@ -75,8 +77,7 @@ pub(crate) struct Played {
 
 /// 要试的一块画布。
 pub(crate) struct Canvas<'a> {
-    pub name: &'a str,
-    pub data: &'a Value,
+    pub on: &'a Placed<'a>,
     /// 界面开着以来做过的
     pub past: Vec<&'a Played>,
     /// 现在的毫秒数
@@ -94,15 +95,16 @@ pub(crate) fn look(
     stop: Stop,
 ) -> Result<Looked, Stopped> {
     let job = json!({
-        "data": c.data,
+        "data": c.on.data,
+        "images": c.on.images,
         "past": c.past,
         "now": c.now,
         "widths": WIDTHS,
         "touches": touches,
-        "limits": {"nodes": MAX_NODES, "commands": MAX_COMMANDS, "height": MAX_HEIGHT, "batch": MAX_BATCH},
+        "limits": {"nodes": MAX_NODES, "commands": MAX_COMMANDS, "height": MAX_HEIGHT, "batch": MAX_BATCH, "images": MAX_IMAGES},
     });
     let budget = Budget::new(time);
-    let v = sandbox::try_canvas(helper, code, c.name, job, &budget, limits, stop)?;
+    let v = sandbox::try_canvas(helper, code, c.on.name, job, &budget, limits, stop)?;
     serde_json::from_value(v)
         .map_err(|e| Stopped::new(sandbox::StoppedBy::App, format!("画布的结果看不懂：{e}")))
 }
@@ -135,7 +137,7 @@ mod tests {
     fn limits_match_the_page() {
         let js = include_str!("../web/assets/canvas.js");
         let want = format!(
-            "const MAX = {{ nodes: {MAX_NODES}, commands: {MAX_COMMANDS}, height: {MAX_HEIGHT}, batch: {MAX_BATCH}"
+            "const MAX = {{ nodes: {MAX_NODES}, commands: {MAX_COMMANDS}, height: {MAX_HEIGHT}, batch: {MAX_BATCH}, images: {MAX_IMAGES},"
         );
         assert!(js.contains(&want), "{want}");
     }

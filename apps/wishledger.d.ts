@@ -570,6 +570,8 @@ type View = {
   label: string;
   /** 交给它显示的内容 */
   data?: JsonValue;
+  /** 画布里要画的图片，最多 12 张：名字（字母、数字、下划线）→ 文件，写法和 `image` 的 `path` 一样，也要权限 `fs.read_image`。画布的代码里用 `g.image(名字, …)` 画，只认名字 */
+  images?: Record<string, string>;
 } | /** 和模型的对话：两边的话，和下面的输入框。模型的回答由系统边生成边显示、可以停止，不用应用管； `act` 里用 `llm.ask` 的 `messages` 问。整个界面最多一个，写在最后；不能放在 `popup` 和 `detail` 里 */ {
   type: "chat";
   /** 存着的对话，旧的在前，只给最近 100 条左右。模型的话里的粗体、列表、代码块会画出来 */
@@ -905,10 +907,13 @@ interface CanvasGradient {
   addColorStop(at: number, color: string): void;
 }
 
-/** 和网页的 Canvas 2D 一样，只有这些；没有 drawImage。写字用 text，画图标用 path */
+/** 和网页的 Canvas 2D 一样，只有这些；图片用 image，不能读出画好的内容。写字用 text，画图标用 path */
 interface Pen {
   /** y 是字的上边，middle 时是中间。给了 width：太长就换行（最多 lines 行，默认 1）再省略，align 是在 x 到 x+width 之间怎么排 */
   text(text: string, x: number, y: number, o?: { size?: number; weight?: number; color?: string; align?: "left" | "center" | "right"; width?: number; lines?: number; middle?: boolean }): void;
+  /** 画一张图片，name 是部件的 images 里写的名字。默认整张放进这个框里（contain），cover 是填满、裁掉边。
+   * 图有多大、取到没有都不会告诉你；没取到时系统会在这里画出说明。只要一角的，先 clip 再画大一点。图形要写 label */
+  image(name: string, x: number, y: number, w: number, h: number, o?: { fit?: "contain" | "cover" }): void;
   /** SVG 的路径 */
   path(d: string, o: { fill?: string; stroke?: string; width?: number }): void;
   fillStyle: string | CanvasGradient;

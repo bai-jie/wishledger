@@ -12,7 +12,7 @@
   const name = (id) => `“${id}”`;
   const some = (ids) => [...ids].slice(0, 20).join("、") || "（一个都没有）";
 
-  function look(widget, { past = [], data: last, now, width, limits }) {
+  function look(widget, { past = [], data: last, now, width, limits, images = [] }) {
     let data = past[0]?.data ?? last;
     const handle = open(widget);
     const nodes = new Map();
@@ -38,8 +38,18 @@
         if (props) check(id, props);
       }
       if (nodes.size > limits.nodes) throw new Error(`图形超过 ${limits.nodes} 个`);
-      let total = 0;
-      for (const { pen } of nodes.values()) total += pen.length;
+      let [total, pictures] = [0, 0];
+      for (const [id, { props, pen }] of nodes) {
+        total += pen.length;
+        const drawn = pen.filter((c) => c[0] === "image");
+        pictures += drawn.length;
+        if (drawn.length > 0 && !props.label) problems.add(`${name(id)} 里画了图片，要写 label 说明是什么，看不见的人靠它`);
+        for (const [, picture, ...at] of drawn) {
+          if (!images.includes(picture)) problems.add(`没有叫${name(picture)}的图片；部件的 images 里写的有：${some(images)}`);
+          if (!at.slice(0, 4).every(Number.isFinite)) problems.add(`${name(id)} 里图片${name(picture)}的位置和大小不是数`);
+        }
+      }
+      if (pictures > limits.images) throw new Error(`一共画了 ${pictures} 处图片，最多 ${limits.images} 处`);
       if (total > limits.commands) throw new Error(`画图的指令超过 ${limits.commands} 条`);
       sends.push(...b.send);
       if (b.send.length > 0 && !touched) problems.add("没有人碰它就发了操作；只在用户做完一件事时发");

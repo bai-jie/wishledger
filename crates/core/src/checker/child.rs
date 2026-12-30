@@ -595,7 +595,7 @@ impl Walk<'_> {
                     }
                 }
             }
-            // 部件写 `type: "image"`，列表的条目写 `image`
+            // 部件写 `type: "image"`，列表的条目写 `image`，画布写 `images`
             Kind::PropertyAssignment | Kind::ShorthandPropertyAssignment => {
                 let name = node.name().unwrap();
                 let named = |want| {
@@ -603,6 +603,7 @@ impl Walk<'_> {
                         && name.text() == want
                 };
                 self.pictures |= named("image")
+                    || named("images")
                     || (named("type")
                         && node.kind() == Kind::PropertyAssignment
                         && node.initializer().is_some_and(|v| {

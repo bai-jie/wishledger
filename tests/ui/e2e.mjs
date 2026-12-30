@@ -528,6 +528,8 @@ async function appPages() {
 
   step("应用的界面：图片");
   await album();
+  step("应用自己画的，里面有图片");
+  await sketching();
   step("应用自己画的");
   await canvases();
 }
@@ -2793,6 +2795,42 @@ async function album() {
   assert.equal(seen.length, 1, "一天只记一条");
   // 后面的步骤要从没有收紧过的开始
   await cli("permissions", "album", "--set", "fs.read_image:@folder", "allow", "--yes");
+}
+
+/** 画布里的图片：代码只写名字，图由系统画；能在上面画；收紧以后跟着没有。接着 album。 */
+async function sketching() {
+  await cli("settings", "sketch", "folder=~/照片");
+  await go("#/app/sketch");
+  await page.waitForSelector(".ui-canvas > canvas[data-drawn]");
+  // 画布正中间那一点的颜色，[红, 绿, 蓝]
+  const color = (y = 100) => page.$eval(".ui-canvas > canvas", (c, y) => {
+    const k = c.width / c.clientWidth;
+    const one = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+    one.drawImage(c, -Math.round(c.width * 0.45), -Math.round(y * k));
+    return [...one.getImageData(0, 0, 1, 1).data.slice(0, 3)].join();
+  }, y);
+  const says = (l) => page.$$eval(".ui-canvas-over [aria-label]", (all, l) => all.map((e) => e.getAttribute("aria-label")).find((x) => x.startsWith(l)), l);
+  assert.equal(await says("地图"), "地图（图片启用后才显示）");
+  const empty = await color(30);
+  await enable(page, "sketch");
+  await go("#/open/sketch");
+  await painted();
+  await until("图出来了", async () => (await color(30)) !== empty && (await says("地图")) === "地图");
+  await until("没有了的", async () => (await says("gone")) === "gone（图片不在了）");
+  await until("不许看的", async () => (await says("far")) === "far（图片没有权限看）");
+  const drawn = await color(30);
+  const box = await (await page.$(".ui-canvas > canvas")).boundingBox();
+  await page.mouse.move(box.x + 40, box.y + 50);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 140, box.y + 90, { steps: 6 });
+  await page.mouse.up();
+  await see("画了 1 笔，最后一笔从 40,50 起");
+  assert.equal(await color(30), drawn, "画了一笔，图还在");
+  await shot("画布-图片", { only: ["", "-手机", "-深色"] });
+  // 代码那一边收不到路径、图多大、取到没有
+  await cli("permissions", "sketch", "--set", "fs.read_image:@folder", "deny");
+  await until("图收起来了", async () => (await says("地图")) === "地图（图片没有权限看）" && (await color(30)) !== drawn);
+  await cli("permissions", "sketch", "--set", "fs.read_image:@folder", "allow", "--yes");
 }
 
 async function trickyUi() {

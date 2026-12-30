@@ -10,10 +10,10 @@
 use serde_json::{Map, Value, json};
 
 use super::view::{
-    MAX_ACTION_DATA, MAX_BYTES, MAX_CANVAS_DATA, MAX_ENTRIES, MAX_GLANCE_MINI, MAX_ITEMS,
-    MAX_LABEL, MAX_LEVELS, MAX_LINE, MAX_MINI, MAX_OPTIONS, MAX_PAGES, MAX_PATH, MAX_PICTURES,
-    MAX_POINTS, MAX_ROWS, MAX_SAY, MAX_SAY_LINES, MAX_SAYS, MAX_SHORT, MAX_TABS, MAX_TAGS,
-    MAX_TEXT, MAX_TODOS,
+    MAX_ACTION_DATA, MAX_BYTES, MAX_CANVAS_DATA, MAX_CANVAS_IMAGES, MAX_ENTRIES, MAX_GLANCE_MINI,
+    MAX_ITEMS, MAX_LABEL, MAX_LEVELS, MAX_LINE, MAX_MINI, MAX_OPTIONS, MAX_PAGES, MAX_PATH,
+    MAX_PICTURES, MAX_POINTS, MAX_ROWS, MAX_SAY, MAX_SAY_LINES, MAX_SAYS, MAX_SHORT, MAX_TABS,
+    MAX_TAGS, MAX_TEXT, MAX_TODOS,
 };
 use crate::{builtin::changes::sha256, text::is_invisible};
 
@@ -346,6 +346,19 @@ impl Fit {
                         MAX_CANVAS_DATA / 1024
                     );
                     let hint = Some("画布的 data 太大；只给要显示的");
+                    return Ok(notice(text(o, "label"), m, hint));
+                }
+                let images = o.get("images").and_then(Value::as_object);
+                let n = images.map_or(0, Map::len);
+                let long = (images.into_iter().flatten())
+                    .any(|(_, p)| p.as_str().is_some_and(|p| p.len() > MAX_PATH));
+                // 少几张多半就画不成样子了，所以整块不画；每张都要数到
+                let fits = (0..n).filter(|_| self.picture()).count() == n;
+                if n > MAX_CANVAS_IMAGES || long || !fits {
+                    let m = format!(
+                        "这一块画不出来：要画的图片太多（一块最多 {MAX_CANVAS_IMAGES} 张），或路径太长。其余的照常能用。"
+                    );
+                    let hint = Some("画布的 images 太多，或 path 太长");
                     return Ok(notice(text(o, "label"), m, hint));
                 }
                 short(o, "label", MAX_LABEL);
@@ -713,6 +726,9 @@ mod tests {
             ),
             whole(
                 json!({"type": "canvas", "name": "c", "label": "画", "data": "x".repeat(300_000)}),
+            ),
+            whole(
+                json!({"type": "canvas", "name": "c", "label": "画", "images": (0..13).map(|i| (format!("a{i}"), json!("~/a.png"))).collect::<Map<_, _>>()}),
             ),
         ] {
             let sent = broken(&v, "太");

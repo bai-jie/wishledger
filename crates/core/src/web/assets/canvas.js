@@ -6,8 +6,9 @@
 // 而且要用户碰过才发得出去。
 
 import { button, escape, feel, fill, h, u } from "/dom.js";
+import { WORDS as WHY } from "/pictures.js";
 
-const MAX = { nodes: 1000, commands: 20000, height: 4000, batch: 1048576, text: 500, path: 20000, sends: 10 };
+const MAX = { nodes: 1000, commands: 20000, height: 4000, batch: 1048576, images: 300, text: 500, path: 20000, sends: 10 };
 /** 一块画布最多多少个点；高的、清楚的屏幕上画得粗一点。 */
 const PIXELS = 12e6;
 /** 留着的图一共最多多少个点。 */
@@ -20,6 +21,8 @@ const OPENING = 10000;
 /** 用户碰一下，最多发出几个操作。 */
 const CREDIT = 5;
 const MEMORY = 64 << 20;
+/** 画得比这大（屏幕上的点），就取大图；和 ui/picture.rs 的缩略图一样大。 */
+const SMALL = 480;
 
 const METHODS = new Set(["beginPath", "closePath", "moveTo", "lineTo", "quadraticCurveTo", "bezierCurveTo", "arc", "arcTo", "ellipse", "rect",
   "roundRect", "fill", "stroke", "clip", "fillRect", "strokeRect", "clearRect", "translate", "rotate", "scale", "setLineDash"]);
@@ -118,13 +121,39 @@ function trace(g, [d, o]) {
   }
 }
 
-function perform(g, theme, commands) {
+/** 一张图片。`shot`：{ img, state, enough(要多大) }；没有就由系统写明原因，应用不知道。 */
+function place(g, theme, shot, [, x, y, w, high, given]) {
+  const [left, top, wide, tall] = [num(x), num(y), num(w), num(high)];
+  if (!shot || !(wide > 0 && tall > 0)) return;
+  const m = g.getTransform();
+  shot.enough(Math.max(wide * Math.hypot(m.a, m.b), tall * Math.hypot(m.c, m.d)));
+  const { img, state } = shot;
+  if (img) {
+    const [a, b] = [img.naturalWidth, img.naturalHeight];
+    const cover = isObject(given) && given.fit === "cover";
+    const k = (cover ? Math.max : Math.min)(wide / a, tall / b);
+    const [sw, sh] = [Math.min(a, wide / k), Math.min(b, tall / k)];
+    const [dw, dh] = [sw * k, sh * k];
+    g.drawImage(img, (a - sw) / 2, (b - sh) / 2, sw, sh, left + (wide - dw) / 2, top + (tall - dh) / 2, dw, dh);
+    return;
+  }
+  g.save();
+  g.fillStyle = theme.sunken;
+  g.fillRect(left, top, wide, tall);
+  const why = WHY[state];
+  if (why) write(g, theme, wide > 80 && tall > 24 ? [why, left + 4, top + tall / 2, { width: wide - 8, align: "center", middle: true, size: 13, color: theme.muted }]
+    : ["×", left, top + tall / 2, { width: wide, align: "center", middle: true, size: Math.min(20, tall), color: theme.muted }]);
+  g.restore();
+}
+
+function perform(g, theme, commands, shots) {
   let depth = 0;
   for (const c of commands) {
     if (!Array.isArray(c)) continue;
     const [name, ...a] = c;
     if (name === "text") write(g, theme, a);
     else if (name === "path") trace(g, a);
+    else if (name === "image") place(g, theme, shots.get(a[0]), a);
     else if (name === "save") {
       depth++;
       g.save();
@@ -201,7 +230,7 @@ const worker = () => new Worker(policy ? policy.createScriptURL("") : "/canvas-w
  * 在 `box` 里打开。`code()` 取应用的代码；`send(name, data)`：用户做完了一件事，返回收没收下；
  * `ended(原因)`：拆掉了，已经不能用。
  */
-function start(box, { name, data, code, theme, send, ended }) {
+function start(box, { name, data, images, code, theme, pictures, send, ended }) {
   const canvas = h("canvas", { "aria-hidden": "true" });
   const over = h("div", { class: "ui-canvas-over" });
   fill(box, canvas, over);
@@ -230,6 +259,8 @@ function start(box, { name, data, code, theme, send, ended }) {
   let followedAt = -Infinity;
   let kept = 0;
   let count = 0;
+  /** 应用起的名字 → 图片。代码只知道名字；取到没有、多大，都不告诉它。 */
+  const shots = new Map();
   const end = new AbortController();
   const listen = (e, type, f, more) => e.addEventListener(type, f, { signal: end.signal, ...more });
 
@@ -242,6 +273,7 @@ function start(box, { name, data, code, theme, send, ended }) {
     size.disconnect();
     view.disconnect();
     end.abort();
+    pictures.release(box);
     if (why !== undefined) ended(why);
   };
 
@@ -274,6 +306,75 @@ function start(box, { name, data, code, theme, send, ended }) {
     events = events.filter(([what]) => what !== "env");
     events.push(["env", envNow(), again || !!before?.[2]]);
     flush();
+  };
+
+  // ---- 图片 ----
+
+  /** 向核心要用得着的几张，见 pictures.js；每次重画都会再问还能不能看。 */
+  const ask = () => pictures.hold(box, [...shots.values()].filter((s) => s.used), arrived);
+  function show(next) {
+    for (const name of shots.keys()) if (!Object.hasOwn(next, name)) shots.delete(name);
+    for (const [name, path] of Object.entries(next)) {
+      if (shots.get(name)?.path === path) continue;
+      const s = { path, large: false, used: false, state: "wait" };
+      s.enough = (points) => {
+        const large = s.large || points > SMALL;
+        if (s.used && s.large === large) return;
+        [s.used, s.large] = [true, large];
+        // 正在画，画完再要
+        queueMicrotask(() => !dead && shots.get(name) === s && (ask(), arrived()));
+      };
+      shots.set(name, s);
+    }
+    repaint(shots);
+    ask();
+  }
+  function arrived() {
+    const changed = new Set();
+    for (const [name, s] of shots) {
+      if (!s.used) continue;
+      let now = pictures.look(s);
+      // 大的还没到，先用小的
+      if (s.large && now.state === "wait") now = { ...now, url: pictures.look({ ...s, large: false }).url };
+      if (now.state !== s.state) changed.add(name);
+      s.state = now.state;
+      if (now.url === s.url) continue;
+      s.url = now.url;
+      if (!now.url) {
+        s.img = null;
+        changed.add(name);
+        continue;
+      }
+      const img = new Image();
+      const mine = () => !dead && shots.get(name) === s && s.url === now.url;
+      img.onload = () => {
+        if (!mine()) return;
+        s.img = img;
+        repaint(new Set([name]));
+      };
+      img.onerror = () => {
+        if (!mine()) return;
+        [s.img, s.state] = [null, "unreadable"];
+        repaint(new Set([name]));
+      };
+      img.src = now.url;
+    }
+    if (changed.size > 0) repaint(changed);
+  }
+  /** 画着这几张的图形重新画。`names`：能用 has 查的。 */
+  function repaint(names) {
+    for (const n of nodes.values()) {
+      if (!n.images?.some((x) => names.has(x))) continue;
+      forget(n);
+      access(n);
+      dirty = true;
+    }
+    want();
+  }
+  /** 看不见的人也要知道图片没有出来。 */
+  const lost = (n) => {
+    const s = n.images?.map((x) => shots.get(x)).find((x) => WHY[x?.state]);
+    return s ? `（${WHY[s.state].startsWith("图片") ? "" : "图片"}${WHY[s.state]}）` : "";
   };
 
   const drop = (id) => {
@@ -333,7 +434,7 @@ function start(box, { name, data, code, theme, send, ended }) {
       if (focus && !n.focused && performance.now() - touchedAt < 1000) e.focus({ preventScroll: true });
       n.focused = true;
     }
-    e.setAttribute("aria-label", said(p.label ?? p.input?.placeholder ?? "", 200));
+    e.setAttribute("aria-label", said(p.label ?? p.input?.placeholder ?? "", 200) + lost(n));
     Object.assign(e.style, { left: `${n.to.x}px`, top: `${n.to.y}px`, width: `${Math.max(0, n.to.w)}px`, height: `${Math.max(0, n.to.h)}px` });
   }
 
@@ -383,14 +484,15 @@ function start(box, { name, data, code, theme, send, ended }) {
         }
       }
       if (fresh || p.z !== old.z) order = null;
-      access(n);
     }
     if (Array.isArray(commands)) {
       n.commands = commands;
-      // 字和影子画起来慢，先画好留着
-      n.heavy = commands.length > 12 || commands.some((c) => c?.[0] === "text" || c?.[0] === "shadowBlur=");
+      n.images = commands.filter((c) => c?.[0] === "image").map((c) => c[1]);
+      // 字、影子、图片画起来慢，先画好留着
+      n.heavy = commands.length > 12 || n.images.length > 0 || commands.some((c) => c?.[0] === "text" || c?.[0] === "shadowBlur=");
       forget(n);
     }
+    if (isObject(props) || n.images?.length > 0) access(n);
     dirty = true;
   }
 
@@ -416,8 +518,12 @@ function start(box, { name, data, code, theme, send, ended }) {
       dirty = true;
     }
     for (const [id, props, commands] of b.put) put(id, props, commands, now);
-    let total = 0;
-    for (const n of nodes.values()) total += n.commands.length;
+    let [total, pictured] = [0, 0];
+    for (const n of nodes.values()) {
+      total += n.commands.length;
+      pictured += n.images?.length ?? 0;
+    }
+    if (pictured > MAX.images) throw new Error(`画的图片超过 ${MAX.images} 处`);
     if (total > MAX.commands) throw new Error(`画图的指令超过 ${MAX.commands} 条`);
     order ??= [...nodes.values()].sort((a, c) => num(a.p.z) - num(c.p.z) || a.at - c.at);
     // 放下的，去应用说的位置；没有换位置就滑回去
@@ -504,7 +610,7 @@ function start(box, { name, data, code, theme, send, ended }) {
       const c = h("canvas", { width: String(a), height: String(b) });
       const x = c.getContext("2d");
       x.setTransform(dpr, 0, 0, dpr, PAD * dpr, PAD * dpr);
-      perform(x, theme, n.commands);
+      perform(x, theme, n.commands, shots);
       n.bitmap = c;
       kept += a * b;
     }
@@ -526,7 +632,7 @@ function start(box, { name, data, code, theme, send, ended }) {
       g.scale(scale, scale);
       g.translate(-n.w / 2, -n.h / 2);
       if (n.bitmap) g.drawImage(n.bitmap, -PAD, -PAD, n.bitmap.width / dpr, n.bitmap.height / dpr);
-      else perform(g, theme, n.commands);
+      else perform(g, theme, n.commands, shots);
       g.restore();
     }
   }
@@ -752,8 +858,11 @@ function start(box, { name, data, code, theme, send, ended }) {
     running.postMessage({ seq, open: { wasm, job: JSON.stringify(job) } });
   }).catch((e) => stop(e.message));
 
+  show(images);
+
   return {
-    update(next, again) {
+    update(next, again, pictured) {
+      if (JSON.stringify(pictured) !== JSON.stringify(images)) show(images = pictured);
       const changed = JSON.stringify(next) !== JSON.stringify(data);
       data = next;
       if (changed || again) inform(again);
@@ -774,9 +883,9 @@ function start(box, { name, data, code, theme, send, ended }) {
 
 /**
  * `code()` 取应用的代码；`act(a, {}, label, key)`：做一个操作；`enabled()`：现在能不能操作；
- * `busy`：还没做完的操作，按名字；`calm()`：要不要减少动态。
+ * `busy`：还没做完的操作，按名字；`calm()`：要不要减少动态；`pictures`：取图片，见 pictures.js。
  */
-export function canvases({ code, act, enabled = () => false, busy = new Map(), calm }) {
+export function canvases({ code, act, enabled = () => false, busy = new Map(), calm, pictures }) {
   /** 元素 → { v, key, live, asked 发过还没有收到结果, count } */
   const all = new Map();
 
@@ -791,6 +900,8 @@ export function canvases({ code, act, enabled = () => false, busy = new Map(), c
     one.live = start(e, {
       name: one.v.name,
       data: one.v.data ?? null,
+      images: one.v.images ?? {},
+      pictures,
       code,
       theme: themeAt(e, calm()),
       send(name, data) {
@@ -835,7 +946,7 @@ export function canvases({ code, act, enabled = () => false, busy = new Map(), c
         one.v = v;
         // 它发出的还没做完，数据还是旧的：等做完再给，不然刚拖过去的又跳回来
         if ([...busy.keys()].some((k) => k.startsWith(`${key}#`))) continue;
-        one.live?.update(v.data ?? null, one.asked);
+        one.live?.update(v.data ?? null, one.asked, v.images ?? {});
         one.asked = false;
       }
       restyle();

@@ -451,7 +451,7 @@ const monday = (d) => later(d, -((d.getDay() + 6) % 7));
  */
 export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, look, chat, onsheet = () => {} }) {
   const pics = pictures(picture, stale);
-  const drawn = canvases({ code, act, enabled, busy, calm });
+  const drawn = canvases({ code, act, enabled, busy, calm, pictures: pics });
   const drafts = new Map();
   const opened = new Set();
   const tabs = new Map();

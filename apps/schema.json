@@ -17890,6 +17890,13 @@
                       "data": {
                         "description": "交给它显示的内容",
                         "default": null
+                      },
+                      "images": {
+                        "description": "画布里要画的图片，最多 12 张：名字（字母、数字、下划线）→ 文件，写法和 `image` 的 `path` 一样，也要权限\n`fs.read_image`。画布的代码里用 `g.image(名字, …)` 画，只认名字",
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
                       }
                     },
                     "additionalProperties": false,
@@ -43655,6 +43662,13 @@
               "data": {
                 "description": "交给它显示的内容",
                 "default": null
+              },
+              "images": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "画布里要画的图片，最多 12 张：名字（字母、数字、下划线）→ 文件，写法和 `image` 的 `path` 一样，也要权限\n`fs.read_image`。画布的代码里用 `g.image(名字, …)` 画，只认名字"
               }
             },
             "required": [
