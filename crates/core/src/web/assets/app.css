@@ -618,6 +618,8 @@ dialog .buttons { justify-content: flex-end; }
   .verbatim li { grid-template-columns: 32px minmax(0, 1fr); }
   .verbatim li::before { padding-right: var(--s2); }
   .card > header, .card-body, .card-foot { padding-inline: var(--s4); }
+  /* 大字时一行放不下的，折行，不撑宽整页 */
+  :is(.buttons, .decide) button:not(.link) { white-space: normal; max-width: 100%; }
   .decide .approve, .decide .reject { flex: 1 1 40%; min-height: 52px; font-size: var(--font); }
   .decide .link { min-height: 40px; }
   .inline, .pair, .resource { grid-template-columns: 1fr; }
