@@ -10,6 +10,8 @@
   color-scheme: light dark;
   --font: .9375rem; --leading: 1.5; --leading-title: 1.35;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Noto Sans Mono CJK SC", monospace;
+}
+:root, dialog:not(.ui-sheet), #look-bar {
   /* 系统的页面只用这几种大小（docs/interaction.md 的“布局”，展示页会查）：标签、说明、正文、应用顶栏、段标题、数、页名、最大的数 */
   --text-xs: calc(var(--font) * .8); --text-s: calc(var(--font) * .867); --text-bar: calc(var(--font) * 1.067); --text-l: calc(var(--font) * 1.2);
   --text-figure: calc(var(--font) * 1.467); --text-title: calc(var(--font) * 1.6); --text-most: calc(var(--font) * 2.4);
@@ -17,16 +19,17 @@
 /* 行高按字号取到 4 的倍数；不认识 round() 的旧浏览器用倍数 */
 @supports (line-height: round(1em, 4px)) { :root { --leading: round(1.5em, 4px); --leading-title: round(1.35em, 4px); } }
 /* 换过的外观写在 body 上（见 look.js）。对话框和带 guard 的不跟着换，所以在这里重新写成默认的。
+   提醒、批准、拒绝、危险这些，在哪里颜色都不变，也在这里重新写。
    不认识 light-dark() 的旧浏览器只有浅色 */
-:root, .guard, dialog:not(.ui-sheet), .sketch {
-  --space: 1; --radius: 20px;
+:root, .guard, dialog:not(.ui-sheet), .sketch { --space: 1; --radius: 20px; }
+:root, .guard, dialog:not(.ui-sheet), .sketch, .attention, .risk, .trouble, .approve, .reject, .danger, .asking-who, #late, #offline {
   --bg: #f5f6f7; --surface: #ffffff; --sunken: #eef0f2; --ink: #131416; --muted: #5f636b; --faint: #9a9ea6; --line: #0000000f; --line-strong: #8e939b;
   --primary: #131416; --primary-ink: #ffffff; --accent: #4f3fc4; --accent-ink: #ffffff; --accent-soft: #ebe8fc; --good: #0f6e53; --good-soft: #e2f2ec; --bad: #b0271d; --bad-soft: #fbe9e7;
-  --warn: #7a5100; --warn-soft: #fdf1d8; --warn-line: #d9a63a; --add: #e3f3e8; --del: #fae6e3; --edge: #0000000f; --shade: #1a24301a;
+  --warn: #7a5100; --warn-soft: #fdf1d8; --warn-line: #d9a63a; --add: #e3f3e8; --del: #fae6e3; --edge: #0000000f; --shade: #1a24301a; --reject-edge: #787d86;
   --glow-1: #cdc6ff; --glow-2: #c4d8ff; --glow-3: #ffd6e4;
 }
 @supports (color: light-dark(#fff, #000)) {
-  :root, .guard, dialog:not(.ui-sheet), .sketch {
+  :root, .guard, dialog:not(.ui-sheet), .sketch, .attention, .risk, .trouble, .approve, .reject, .danger, .asking-who, #late, #offline {
     --bg: light-dark(#f5f6f7, #0c0d0f); --surface: light-dark(#ffffff, #17181b); --sunken: light-dark(#eef0f2, #212327);
     --ink: light-dark(#131416, #f1f2f4); --muted: light-dark(#5f636b, #9ba0a8); --faint: light-dark(#9a9ea6, #656a72);
     --line: light-dark(#0000000f, #ffffff14); --line-strong: light-dark(#8e939b, #6a6f78); --primary: light-dark(#131416, #f1f2f4);
@@ -34,7 +37,7 @@
     --accent-soft: light-dark(#ebe8fc, #29244d); --good: light-dark(#0f6e53, #5fd0a5); --good-soft: light-dark(#e2f2ec, #17352b); --bad: light-dark(#b0271d, #ff9c8d); --bad-soft: light-dark(#fbe9e7, #3a201d);
     --warn: light-dark(#7a5100, #efc567); --warn-soft: light-dark(#fdf1d8, #33290f); --warn-line: light-dark(#d9a63a, #a47c26);
     --add: light-dark(#e3f3e8, #1c3627); --del: light-dark(#fae6e3, #40241f); --edge: light-dark(#0000000f, #ffffff14);
-    --shade: light-dark(#1a24301a, #00000080);
+    --shade: light-dark(#1a24301a, #00000080); --reject-edge: light-dark(#787d86, #8a8f98);
     --glow-1: light-dark(#cdc6ff, #2e2578); --glow-2: light-dark(#c4d8ff, #1b3a78); --glow-3: light-dark(#ffd6e4, #4d1d4c);
   }
 }
@@ -46,9 +49,20 @@
   --radius-m: calc(var(--radius) * .7); --radius-s: calc(var(--radius) * .45); --radius-round: calc(var(--radius) * 1.3);
   --shadow: 0 0 0 .5px var(--edge), 0 6px 20px -8px var(--shade);
 }
-.guard { color: var(--ink); }
+.guard, :where(.attention, .risk, .trouble, .asking-who) { color: var(--ink); }
 [data-theme="light"] { color-scheme: light; }
 [data-theme="dark"] { color-scheme: dark; }
+/* 要看清再决定的页面、对话框：外观的底色、卡片和文字（核心算好的，看得清），别的都是默认的。
+   从应用里弹出来时，深浅和字号也不跟着应用自己的外观 */
+@media not (prefers-contrast: more) {
+  [data-ground] :is(body[data-level="ground"], dialog:not(.ui-sheet), #look-bar) {
+    --bg: var(--ground-bg); --surface: var(--ground-surface); --sunken: var(--ground-sunken); --line: var(--ground-line); --line-strong: var(--ground-line-strong);
+    --ink: var(--ground-ink); --muted: var(--ground-muted); --faint: color-mix(in srgb, var(--ground-muted) 62%, var(--ground-bg));
+  }
+}
+[data-mode] :is(dialog:not(.ui-sheet), #look-bar) { color-scheme: light dark; --font: var(--ground-font); font-size: var(--font); }
+[data-mode="light"] :is(dialog:not(.ui-sheet), #look-bar) { color-scheme: light; }
+[data-mode="dark"] :is(dialog:not(.ui-sheet), #look-bar) { color-scheme: dark; }
 @media (prefers-contrast: more) { :root, .guard, dialog:not(.ui-sheet) { --muted: var(--ink); --faint: var(--muted); --edge: var(--line-strong); --line: var(--line-strong); } }
 /* 应用的颜色，名字同 ui/look.rs（有测试）。
    --hue：图标、图表的线和应用的主要按钮，上面的字用 --on-hue，够 4.5:1（有测试）；--hue-soft：图标的浅底；--hue-ink：浅底和卡片上的字，够 4.5:1 */
@@ -454,7 +468,7 @@ a.entry-head { color: inherit; text-decoration: none; }
 .clipped { display: grid; gap: var(--s1); }
 .ask-details[open] { display: grid; gap: var(--s2); }
 .decide { gap: var(--s3) var(--s4); }
-.reject { background: var(--sunken); box-shadow: none; }
+.reject { background: var(--sunken); box-shadow: inset 0 0 0 1px var(--reject-edge); }
 .approve, .reject { min-width: 110px; min-height: 42px; justify-content: center; font-weight: 600; }
 .left { color: var(--warn); font-weight: 600; }
 
@@ -522,7 +536,7 @@ a.entry-head { color: inherit; text-decoration: none; }
 /* 应用界面里弹出来问的（asking.js）：顶上一条深色的占满整个宽度，应用的面板里画不出来 */
 .asking { width: min(600px, calc(100vw - 32px)); max-width: none; max-height: 86vh; overflow-y: auto; overscroll-behavior: contain; padding-top: 0; }
 .asking::before { display: none; }
-.asking .asking-who { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--s3); margin: 0 calc(-1 * var(--s6)); padding: var(--s2) var(--s2) var(--s2) var(--s6); background: var(--ink); color: var(--bg); }
+.asking .asking-who { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--s3); margin: 0 calc(-1 * var(--s6)); padding: var(--s2) var(--s2) var(--s2) var(--s6); background: var(--primary); color: var(--primary-ink); }
 .asking-who > p { flex: 1; min-width: 0; display: grid; }
 .asking-who span { font-size: var(--text-s); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .asking-who > button { flex: none; width: 48px; min-height: 48px; padding: 0; border: 0; background: none; box-shadow: none; color: inherit; }

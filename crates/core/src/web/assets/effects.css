@@ -144,7 +144,7 @@ body.offline #light { opacity: 0 !important; }
 
 /* 许愿时等着的光球：只在真的在做时有 */
 .orb { display: none; }
-:root:not([data-effects="off"]) .orb { display: block; position: relative; width: 132px; height: 132px; margin: var(--s1) auto var(--s1); border-radius: 50%; overflow: hidden; box-shadow: 0 14px 50px -12px #6a5cff80; }
+:root:not([data-effects="off"]) body:not([data-level="ground"]) .orb { display: block; position: relative; width: 132px; height: 132px; margin: var(--s1) auto var(--s1); border-radius: 50%; overflow: hidden; box-shadow: 0 14px 50px -12px #6a5cff80; }
 .orb i { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 50% 118%, #ffb27d, transparent 52%), radial-gradient(circle at 12% 72%, #f0809a, transparent 56%), radial-gradient(circle at 90% 40%, #9a6bff, transparent 58%), #4c74f5; }
 .orb::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 34% 22%, #ffffffd0, #ffffff00 32%), radial-gradient(circle, transparent 58%, #ffffff66 71%); }
 

@@ -1,13 +1,17 @@
 // 现在的外观：从核心拿来，套在页面上；还有固定、常用的应用。换外观的页面在 looks.js。
 // 颜色由核心算好，这里只填进 CSS 变量，不会有别人写的样式。
-// 只有 `dressed` 里的页面套用；别的页面和带 `guard` 的部分只跟随深浅和字号。
+// 分三档（docs/design.md 的“外观”）：`FULL` 里的页面整套都用；别的只用底色、卡片和文字的颜色，对话框也是；
+// 批准、拒绝、危险的按钮和各种提醒的颜色，还有救急的那一页，不变。
 
 import { run } from "/api.js";
 import { toast } from "/dom.js";
 import { pace } from "/touch.js";
 
-/** 套用外观的页面。批准、权限、卸载、密钥等要看清再决定的不在里面，新加的页面默认也不在。 */
-export const dressed = (page, id) => ["apps", "open", "wish", "timeline", "me", "look", "explain", "help", "place"].includes(page) && !rescue(page, id);
+/** 整套外观都用的页面，背后有光。 */
+const FULL = ["apps", "open", "wish", "timeline", "me", "look", "explain", "help", "place", "phone"];
+/** 要看清再决定的：只用底色、卡片和文字的颜色，没有光和特效。不在 FULL 里的都这样，这里只是列出来，免得新加的页面忘了表态（有测试）。 */
+export const CAREFUL = ["app", "approvals", "rules", "auto", "resources", "settings", "data", "share", "received", "fix", "about"];
+export const dressed = (page, id) => FULL.includes(page) && !rescue(page, id);
 /** 救急的那一页：连深浅和字号都是默认的。 */
 const rescue = (page, id) => page === "look" && id === "default";
 
@@ -128,6 +132,9 @@ function paint() {
   // 不套用的页面本来就没有光，浓淡不用跟着换：换回来时光要接着原来的地方
   root.dataset.effects = all.effects;
   dress(document.body, on ? shown : undefined);
+  // 第二档和对话框用的；应用自己的外观不影响它们
+  ground(rescue(name, id) ? { look: plain } : draft ?? now);
+  document.body.dataset.level = on ? "full" : rescue(name, id) ? "plain" : "ground";
   pace(on ? all.motion : "normal");
 }
 
@@ -136,12 +143,26 @@ const vars = {
   accent: { accent: "accent", ink: "accent-ink", soft: "accent-soft" },
 };
 const both = CSS.supports("color", "light-dark(#fff, #000)");
+const pair = (light, dark) => (light && both ? `light-dark(${light}, ${dark})` : undefined);
+
+/** 底色这一组写在 <html> 上，谁用由 app.css 定。 */
+function ground({ look: l, paint }) {
+  const root = document.documentElement;
+  const [light, dark] = [paint?.light?.ground, paint?.dark?.ground];
+  for (const [k, name] of Object.entries(vars.ground)) {
+    const value = pair(light?.[k], dark?.[k]);
+    if (value) root.style.setProperty(`--ground-${name}`, value);
+    else root.style.removeProperty(`--ground-${name}`);
+  }
+  root.toggleAttribute("data-ground", !!light && both);
+  root.dataset.mode = l.mode;
+  root.style.setProperty("--ground-font", `${l.font_size / 16}rem`);
+}
 
 /** 把一份外观套在一个元素上；没有就去掉，回到默认的。 */
 export function dress(e, shown) {
   const { look: l, paint } = shown ?? {};
   const put = (name, value) => (value ? e.style.setProperty(`--${name}`, value) : e.style.removeProperty(`--${name}`));
-  const pair = (light, dark) => (light && both ? `light-dark(${light}, ${dark})` : undefined);
   const [light, dark] = [paint?.light ?? {}, paint?.dark ?? {}];
   for (const [part, names] of Object.entries(vars)) {
     for (const [k, name] of Object.entries(names)) put(name, pair(light[part]?.[k], dark[part]?.[k]));

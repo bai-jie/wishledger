@@ -140,7 +140,8 @@ impl Base {
             true => (w.l.clamp(0.08, 0.25), w.c.min(0.05)),
             false => (w.l.clamp(0.93, 1.0), w.c.min(0.06)),
         };
-        let ok = |x: Color| readable(x, &self.inks);
+        // 要看清再决定的页面、对话框只换底色，链接还是默认的主题色
+        let ok = |x: Color| readable(x, &self.inks) && self.accent.contrast(x) >= ENOUGH;
         let sunken = |l: f64| match self.dark {
             true => l + 0.075,
             false => l - 0.02,
@@ -443,6 +444,68 @@ mod tests {
             ":root[data-effects=\"strong\"] { --glow: .85; }",
         ] {
             assert!(css.contains(line), "和 lit 不同：{line}");
+        }
+    }
+
+    /// 不管底色是什么，批准、拒绝、危险的按钮和各种提醒看得清，它们自己的颜色不用变。
+    #[test]
+    fn decisions_stay_clear_on_any_ground() {
+        let css = include_str!("../web/assets/app.css");
+        let of = |name: &str, i: usize| {
+            let start = format!("--{name}: light-dark(");
+            let at = css.find(&start).unwrap_or_else(|| panic!("没有 {start}")) + start.len();
+            let (pair, _) = css[at..].split_once(')').unwrap();
+            let (a, b) = pair.split_once(", ").unwrap();
+            Color::try_from([a, b][i].to_string()).unwrap()
+        };
+        // 每个外观都要这样：不只在第二档里，应用界面上的危险按钮也是
+        let still = ".attention, .risk, .trouble, .approve, .reject, .danger, .asking-who, #late, #offline {";
+        assert_eq!(
+            css.matches(still).count(),
+            2,
+            "这些的颜色在哪里都重新写成默认的"
+        );
+        let steps: Vec<u8> = (0..=255).step_by(17).collect();
+        for (i, base) in [LIGHT, DARK].into_iter().enumerate() {
+            let c = |name: &str| of(name, i);
+            // 按钮、提醒自己带着底，字在上面
+            for (ink, on) in [
+                ("primary-ink", "primary"),
+                ("ink", "sunken"),
+                ("surface", "bad"),
+                ("bad", "bad-soft"),
+                ("ink", "bad-soft"),
+                ("warn", "warn-soft"),
+                ("ink", "warn-soft"),
+                ("muted", "warn-soft"),
+                ("muted", "bad-soft"),
+                ("accent", "accent-soft"),
+                ("good", "good-soft"),
+            ] {
+                assert!(c(ink).contrast(c(on)) >= ENOUGH, "{ink} 在 {on} 上");
+            }
+            assert!(c("reject-edge").contrast(c("sunken")) >= 3.0);
+            for r in &steps {
+                for g in &steps {
+                    for b in &steps {
+                        let t = base.ground(Color([*r, *g, *b]));
+                        for on in [t.bg, t.surface, t.sunken] {
+                            for ink in ["bad", "warn", "good", "accent"] {
+                                assert!(c(ink).contrast(on) >= ENOUGH, "{ink} 在 {on} 上");
+                            }
+                            for edge in ["primary", "bad", "reject-edge"] {
+                                assert!(c(edge).contrast(on) >= 3.0, "{edge} 在 {on} 旁边");
+                            }
+                            // 出错、普通的字也写在底上
+                            assert!(readable(on, &[t.ink, t.muted]), "{on}");
+                        }
+                        // 标出来的原文，底是固定的
+                        for on in ["warn-soft", "add", "del", "accent-soft"] {
+                            assert!(t.ink.contrast(c(on)) >= ENOUGH, "字在 {on} 上");
+                        }
+                    }
+                }
+            }
         }
     }
 

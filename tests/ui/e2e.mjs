@@ -3898,6 +3898,108 @@ async function looks() {
   await cli("look", "reset");
   await noBar();
   await like("命令行也能恢复", usual);
+  await grounds();
+}
+
+/**
+ * 要看清再决定的页面、对话框：不管底色多深、多浅、多艳，只跟着换底色、卡片和文字；没有光和特效，
+ * 提醒和批准、拒绝、危险的按钮颜色不变，看得清。应用自己的外观影响不到它们。
+ */
+async function grounds() {
+  step("看清再决定的页面，换了外观");
+  const [{ app: id }] = JSON.parse(await cli("--json", "apps")).data;
+  const pages = [`#/app/${id}`, `#/data/${id}`, `#/share/${id}`, "#/approvals", "#/rules", "#/auto", "#/resources", "#/resources/secrets", "#/settings", "#/about", "#/fix/1"];
+  /** 放一份提醒和按钮进去，量实际画出来的颜色。 */
+  const seen = (box) => page.evaluate(async (box) => {
+    const { h } = await import("/dom.js");
+    const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    const rgb = (c) => {
+      dot.clearRect(0, 0, 1, 1);
+      dot.fillStyle = c;
+      dot.fillRect(0, 0, 1, 1);
+      return [...dot.getImageData(0, 0, 1, 1).data];
+    };
+    const light = (c) => c.slice(0, 3).map((x) => x / 255).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0);
+    const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+    const [to] = document.querySelectorAll(box);
+    const kinds = ["risk", "attention", "trouble"].map((c) => h("div", { class: c }, h("strong", {}, "留意"), h("span", {}, "字")));
+    const buttons = ["approve", "reject", "danger"].map((c) => h("button", { type: "button", class: c }, "按钮"));
+    const words = ["error-text", "warning", "hint", "meta"].map((c) => h("p", { class: c }, "字"));
+    const link = h("p", {}, h("a", { href: "#/about" }, "链接"));
+    const all = h("div", {}, kinds, buttons, words, link);
+    to.append(all);
+    /** 它的底：往外找第一层不透的。 */
+    const under = (e) => {
+      for (let x = e; x; x = x.parentElement) {
+        const c = rgb(getComputedStyle(x).backgroundColor);
+        if (c[3] > 0) return c;
+      }
+      return rgb(getComputedStyle(document.body).backgroundColor);
+    };
+    // 按钮的颜色会慢慢变，等它停下
+    await new Promise((r) => setTimeout(r, 250));
+    const texts = [...all.querySelectorAll("strong, span, button, p, a")].map((e) => [e.className || e.parentElement.className || e.tagName, contrast(rgb(getComputedStyle(e).color), under(e))]);
+    const fixed = [...kinds, ...buttons].map((e) => [e.className, getComputedStyle(e).color, e.className === "reject" ? getComputedStyle(e).boxShadow : "", getComputedStyle(e).backgroundColor].join());
+    const base = under(to);
+    const edges = [[buttons[0], "backgroundColor"], [buttons[2], "backgroundColor"]].map(([e, k]) => contrast(rgb(getComputedStyle(e)[k]), base));
+    edges.push(contrast(rgb(getComputedStyle(buttons[1]).boxShadow.match(/^(rgba?|oklab|color)\([^)]*\)/)[0]), base));
+    all.remove();
+    const s = getComputedStyle(to);
+    const lamp = document.querySelector("body > #light");
+    return {
+      fixed, edges, texts: texts.filter(([, c]) => c < 4.5), base: base.slice(0, 3).join(),
+      plain: ["--accent", "--radius", "--space", "--primary", "--bad"].map((v) => s.getPropertyValue(v)).join(),
+      lit: document.body.hasAttribute("data-lit") || getComputedStyle(lamp).opacity !== "0",
+      extra: ["material", "edge", "density", "feel", "titles", "lists", "icons"].filter((k) => document.body.dataset[k]), level: document.body.dataset.level,
+      theme: s.colorScheme, size: s.fontSize,
+    };
+  }, box);
+  const { look } = (await page.evaluate(async () => (await import("/api.js")).run("look"))).now;
+  /** 直接换上并保留。 */
+  const put = (change) => page.evaluate(async (l) => {
+    const { endTrying, use } = await import("/look.js");
+    await use({ look: l });
+    await endTrying(true);
+  }, { ...look, ...change });
+  const usual = {};
+  for (const mode of ["light", "dark"]) {
+    await put({ mode });
+    await go("#/approvals");
+    await until("默认的", () => page.evaluate((m) => document.documentElement.dataset.theme === m && document.body.dataset.level === "ground", mode));
+    usual[mode] = await seen("#main > .page");
+  }
+  const loud = { accent: "#ff2bd6", glow: ["#ff0000", "#00ff00", "#0000ff"], effects: "strong", edge: "glow", material: "glass", radius: 0, density: "roomy", icons: "mono", titles: "large", lists: "apart", press: "glow" };
+  for (const [name, mode, background] of [["近黑", "dark", "#05030f"], ["最浅", "light", "#ffffff"], ["最艳", "light", "#ff0000"], ["深色时最艳", "dark", "#00ff40"]]) {
+    await put({ ...loud, mode, background });
+    let base;
+    for (const p of FAST ? pages.slice(0, 5) : pages) {
+      await go(p);
+      await until("换到这一页", () => page.evaluate((n) => document.body.dataset.page === n, p.slice(2).split("/")[0]));
+      const s = await seen("#main > .page");
+      const at = `${name} ${p}`;
+      assert.deepEqual([s.texts, s.lit, s.extra, s.level], [[], false, [], "ground"], at);
+      assert.deepEqual([s.fixed, s.plain], [usual[mode].fixed, usual[mode].plain], at);
+      assert.ok(s.edges.every((c) => c >= 3), `${at}：${s.edges}`);
+      assert.equal(s.base, base ??= s.base, at);
+    }
+    await go("#/apps");
+    await until("首页", () => page.evaluate(() => document.body.dataset.level === "full"));
+    assert.equal((await page.evaluate(() => getComputedStyle(document.body).backgroundColor.match(/\d+/g).join())), base, `${name}：和首页同一种底色`);
+    if (name === "近黑") assert.notEqual(base, usual.dark.base);
+  }
+  // 从自己有外观的应用里弹出来的，照整体的
+  await put({ ...loud, mode: "dark", background: "#05030f", font_size: 15 });
+  await page.evaluate(async (app) => (await import("/look.js")).change("set_app_look", { app, look: { accent: "#ff0000", font_size: 22, radius: 28 } }), id);
+  await go(`#/open/${id}`);
+  await until("应用自己的字号", () => page.evaluate(() => document.documentElement.style.getPropertyValue("--font") === "1.375rem"));
+  await page.evaluate(async () => { const { confirm } = await import("/dom.js"); confirm({ title: "试一下", body: "看看", ok: "好" }); });
+  await page.waitForSelector("dialog[open]");
+  const s = await seen("dialog[open]");
+  assert.deepEqual([s.texts, s.fixed, s.plain, s.theme, s.size], [[], usual.dark.fixed, usual.dark.plain, "dark", "15px"], "对话框");
+  await page.keyboard.press("Escape");
+  await page.evaluate(async (app) => (await import("/look.js")).change("set_app_look", { app, look: {} }), id);
+  await cli("look", "reset");
+  await go("#/apps");
 }
 
 /** 用 Tab 走到一个按钮（或 `t` 找到的元素），再按键。 */
