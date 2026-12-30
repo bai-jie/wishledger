@@ -135,6 +135,34 @@ pub enum EntryType {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum SendMethod {
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+impl SendMethod {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Post => "POST",
+            Self::Put => "PUT",
+            Self::Patch => "PATCH",
+            Self::Delete => "DELETE",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SendResult {
+    Sent,
+    AlreadySent,
+    Preview,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeKind {
     Created,
@@ -441,6 +469,48 @@ types! {
         /// 正文，按声明的字符集转成文本
         body: String,
     }
+    NetSendArgs {
+        /// 网址，只支持 `https://`；网站要写在清单里
+        url: String,
+        /// POST、PUT、PATCH 或 DELETE；DELETE 不能带正文
+        method: SendMethod,
+        /// 正文是 JSON。`json`、`form`、`text` 最多写一个，不超过 100 KB
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        json: Option<Value>,
+        /// 正文是表单（application/x-www-form-urlencoded）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        form: Option<std::collections::BTreeMap<String, String>>,
+        /// 正文是纯文字
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        /// 要带上的密钥：直接写“密钥”类型设置的值；放在哪里由清单的 `send_as` 决定
+        #[serde(default)]
+        secret: Option<String>,
+        /// 服务要求的请求头，只能是 Accept、Notion-Version、X-GitHub-Api-Version、Api-Version、X-Api-Version、Stripe-Version；Content-Type 由正文的格式决定
+        #[serde(default)]
+        headers: Option<std::collections::BTreeMap<String, String>>,
+        /// 这件事的固定编号，如 "2026-12-29 的待办"：同一个网址、同一个编号只提交一次，以后的运行也算，内容改了也不再提交。会给服务带上 Idempotency-Key
+        #[serde(default)]
+        #[schemars(length(min = 1, max = 200))]
+        once: Option<String>,
+    }
+    NetSendReply {
+        /// 状态码（非 2xx 也算成功的回复，由应用判断）
+        status: u16,
+        /// sent：提交了；already_sent：以前提交过一样的，这次没有提交，内容是那次的回复（可能已经清理，`body` 就是空的）；preview：在预演，没有提交，`status` 是假设的
+        result: SendResult,
+        /// 服务要转到哪个网址；不会跟着去
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        location: Option<String>,
+        /// Content-Type
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        content_type: Option<String>,
+        /// 正文，按声明的字符集转成文本
+        body: String,
+        /// 回复的正文没有收全：提交成功没有看 `status`
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        incomplete: bool,
+    }
     LlmAskArgs {
         /// 哪个用途：清单 `llm_uses` 里的名字
         r#use: String,
@@ -644,6 +714,8 @@ pub fn shorten_args_for_ledger(capability: &str, args: &mut Value) {
 
 /// 问模型的权限。清单里写了 `llm_uses` 就是申请，不用另写。
 pub const LLM: &str = "llm.ask";
+/// 往网站提交内容。和别的权限不同：没有选过就是“每次问我”。
+pub const SEND: &str = "net.send";
 
 /// 读文件内容的权限。应用只能引用由用户填的设置，不能自己写读哪里。
 pub const FILE_CONTENT: &str = "fs.read";
@@ -959,6 +1031,21 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "2",
         request: schema::<NetGetArgs>,
         reply: schema::<NetGetReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
+        name: SEND,
+        title: "往网站提交内容",
+        actor: "net/main",
+        description: "往网站或服务提交内容（POST、PUT、PATCH、DELETE）；收不回。默认每次问用户，不跟随重定向",
+        effect: Effect::Mutating,
+        undoable: false,
+        scope: ScopeKind::Domains,
+        permission: SEND,
+        done: "往网站提交内容 {n} 次",
+        milestone: "8",
+        request: schema::<NetSendArgs>,
+        reply: schema::<NetSendReply>,
         unrecorded: &[],
     },
     CapabilitySpec {

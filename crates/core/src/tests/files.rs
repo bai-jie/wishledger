@@ -142,6 +142,7 @@ fn a_folder_swapped_after_approval_is_not_followed() {
             allow: true,
             note: String::new(),
             whole_run: false,
+            always: None,
         });
         let d = t.join().unwrap();
         assert!(says(&d).starts_with("changed："), "{}", says(&d));

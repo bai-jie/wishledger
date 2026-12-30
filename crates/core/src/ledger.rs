@@ -32,6 +32,7 @@ use crate::{
 /// 19：外观单独存，首页的固定、深浅、特效并进去。
 /// 20：`from_files` 多记应用文件是哪种（分享、备份）。
 /// 21：例子的步骤里可以有 `canvas`。
+/// 24：规则的 `per_day`，`auto_sends` 等往网站提交的几张表。
 /// 25：外观多了材质、透明程度、底栏的样子等几项。
 pub const FORMAT_VERSION: u32 = 25;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
@@ -279,6 +280,20 @@ CREATE TABLE IF NOT EXISTS removed(
 CREATE TABLE IF NOT EXISTS unanswered(
   request_id INTEGER PRIMARY KEY, event INTEGER NOT NULL, apps TEXT NOT NULL, fingerprint TEXT NOT NULL,
   until INTEGER NOT NULL, partial INTEGER NOT NULL, why TEXT, rerun INTEGER, view TEXT NOT NULL);
+-- 往网站提交过什么，见 sends.rs。只有校验和，没有内容。`state`：unknown（不知道有没有成功）、done、no（没有提交成，可以再来）
+CREATE TABLE IF NOT EXISTS sends(
+  app TEXT NOT NULL, key TEXT NOT NULL, request INTEGER NOT NULL, time INTEGER NOT NULL,
+  state TEXT NOT NULL, status INTEGER, service_key TEXT NOT NULL,
+  PRIMARY KEY(app, key)) WITHOUT ROWID;
+-- 没有逐条问过用户的提交，一次一行；`item` 是哪条权限。只留 24 小时，用来数次数
+CREATE TABLE IF NOT EXISTS auto_sends(
+  app TEXT NOT NULL, item TEXT NOT NULL, time INTEGER NOT NULL, request INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS auto_sends_by_time ON auto_sends(app, item, time);
+-- 上次通知用户“自动提交得很多”是什么时候
+CREATE TABLE IF NOT EXISTS many_sends(app TEXT PRIMARY KEY, time INTEGER NOT NULL);
+-- 重新运行的事件、中断了的计划，原来是哪一次
+CREATE TABLE IF NOT EXISTS sent_from(
+  what TEXT PRIMARY KEY, app TEXT NOT NULL, origin TEXT NOT NULL, time INTEGER NOT NULL);
 "#;
 
 /// 不许改记录。例外是用户删除内容（有标志时）：只能去掉东西，不能新增键、改值，
@@ -453,9 +468,10 @@ pub(crate) fn app_id(table: &str) -> String {
 
 /// 用户同意了什么的命令，见 auto_allowed.rs。照这样写才用得上 `records_agreed` 索引。
 pub(crate) fn agreed_commands(table: &str) -> String {
-    let command = field(table, "$.command");
+    let (command, always) = (field(table, "$.command"), field(table, "$.always"));
     format!(
-        "type = 'command' AND {command} IN ('add_rule', 'set_permission', 'confirm_permissions')"
+        "type = 'command' AND ({command} IN ('add_rule', 'set_permission', 'confirm_permissions') \
+         OR {always} IS NOT NULL)"
     )
 }
 

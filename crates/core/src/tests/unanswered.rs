@@ -27,7 +27,7 @@ fn list(e: &Env) -> Vec<Unanswered> {
     }
 }
 
-fn only(e: &Env) -> Unanswered {
+pub fn only(e: &Env) -> Unanswered {
     let mut v = list(e);
     assert_eq!(v.len(), 1, "{v:#?}");
     v.pop().unwrap()
@@ -41,7 +41,7 @@ fn rerun_command(x: &Unanswered, allow: bool) -> Command {
     }
 }
 
-fn rerun(e: &Env, x: &Unanswered, allow: bool) -> RunDetail {
+pub fn rerun(e: &Env, x: &Unanswered, allow: bool) -> RunDetail {
     match e.run(rerun_command(x, allow)) {
         Response::Triggered(d) => *d,
         r => panic!("{r:?}"),

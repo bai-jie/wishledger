@@ -68,7 +68,9 @@ export function layout() {
     const after = beside(row, "nextElementSibling");
     if (!before || !after || before.matches("h1, h2, h3, .heading, .back, header, .now-steps")) continue;
     const here = row.getBoundingClientRect();
-    // 并排的不算上下
+    // 并排的不算上下，在另一栏里的也不算
+    const was = before.getBoundingClientRect();
+    if (was.right <= here.left || was.left >= here.right) continue;
     if (before.getBoundingClientRect().bottom > here.top + 1 || after.getBoundingClientRect().top < here.bottom - 6) continue;
     const above = Math.round(here.top - before.getBoundingClientRect().bottom);
     const below = Math.round(after.getBoundingClientRect().top - here.bottom);

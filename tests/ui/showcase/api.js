@@ -109,7 +109,7 @@ const visible = (e) => e.getClientRects().length > 0;
 function button(text, where) {
   const top = where ? document.querySelector(where) ?? document
     : [...document.querySelectorAll("dialog[open]")].at(-1) ?? document;
-  const all = [...top.querySelectorAll("button, a, summary, input[type=checkbox]")].filter(visible);
+  const all = [...top.querySelectorAll("button, a, summary, input[type=checkbox], input[type=radio]")].filter(visible);
   const names = (e) => [e.getAttribute("aria-label"), e.textContent.trim(), e.closest("label")?.textContent.trim()].filter(Boolean);
   return all.find((e) => names(e).includes(text)) ?? all.find((e) => names(e).some((n) => n.includes(text)));
 }

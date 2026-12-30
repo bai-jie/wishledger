@@ -78,6 +78,9 @@ pub struct Operation {
     pub trials: usize,
     /// 可以撤销，且还没撤销
     pub undoable: bool,
+    /// 已经发出去了，收不回来：提交的内容、通知、事件、发给模型的
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lasting: bool,
     /// 发出它的应用后来卸载了；现在就算有同名的，也不是那一个
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uninstalled: bool,
@@ -107,7 +110,11 @@ impl Operation {
     }
 
     pub fn changes(&self) -> bool {
+        // 以前提交过、这次没有再提交的不算
+        let already = self.capability == capability::SEND
+            && (self.reply.as_ref()).is_some_and(|r| r["result"] == "already_sent");
         self.status == OperationStatus::Succeeded
+            && !already
             && capability::find(&self.capability).is_some_and(|c| c.effect == Effect::Mutating)
     }
 }
@@ -179,6 +186,12 @@ pub struct TimelineEntry {
     pub flags: Vec<Flag>,
     /// 还能撤销的操作数
     pub undoable: usize,
+    /// 还能撤销的是哪几样，如“保存的数据”
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub undo_kinds: Vec<String>,
+    /// 收不回来的是哪几样，如“提交的内容”；撤销时它们还在
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lasting: Vec<String>,
     pub undone: usize,
     /// 合并了几次没有变化的运行
     pub merged: usize,
@@ -310,6 +323,7 @@ impl Core {
                 && o.undone_by.is_none()
                 && o.undo_of.is_none()
                 && capability::find(&o.capability).is_some_and(|c| c.undoable);
+            o.lasting = lasting(&o.capability).is_some() && o.did();
         }
         Ok(ops)
     }
@@ -414,6 +428,8 @@ impl Core {
             did: ops.iter().any(Operation::did) || body.get("brought").is_some(),
             flags,
             undoable: ops.iter().filter(|o| o.undoable).count(),
+            undo_kinds: kinds(&ops, |o| o.undoable.then(|| undo_kind(&o.capability))),
+            lasting: kinds(&ops, |o| lasting(&o.capability).filter(|_| o.lasting)),
             undone: ops.iter().filter(|o| o.undone_by.is_some()).count(),
             merged: 1,
             erased: start.erased(),
@@ -472,8 +488,14 @@ impl Core {
                     self.entry(&r, 0)?.0
                 } else {
                     let e = notice(&r);
+                    let uninstalled = self.is_gone(&e.app_id, r.id)?;
                     TimelineEntry {
-                        uninstalled: self.is_gone(&e.app_id, r.id)?,
+                        uninstalled,
+                        // 卸载以后又装的同名应用，不是那一个
+                        app_name: match uninstalled {
+                            true => e.app_id.clone(),
+                            false => self.name_of(&e.app_id),
+                        },
                         ..e
                     }
                 };
@@ -640,6 +662,37 @@ fn sorted(mut v: Vec<TimelineEntry>, attention_first: bool) -> Vec<TimelineEntry
     v
 }
 
+/// 发出去就收不回来的，是什么。读网页也会发出请求，但那是平常事，只在撤销前的确认里提。
+fn lasting(capability: &str) -> Option<&'static str> {
+    Some(match capability {
+        capability::SEND => "提交的内容",
+        "notify" => "发出的通知",
+        "event.emit" => "发出的事件",
+        "llm.ask" => "发给模型的内容",
+        _ => return None,
+    })
+}
+
+/// 能撤销的，是什么。
+fn undo_kind(capability: &str) -> &'static str {
+    match capability {
+        STATE_SET => "保存的数据",
+        "remind.set" | "remind.cancel" => "定好的提醒",
+        _ => "对文件的改动",
+    }
+}
+
+/// 有哪几样，不重复。
+fn kinds(ops: &[Operation], of: impl Fn(&Operation) -> Option<&'static str>) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for k in ops.iter().filter_map(of) {
+        if !out.iter().any(|x| x == k) {
+            out.push(k.into());
+        }
+    }
+    out
+}
+
 const NO_CHANGE: &str = "没有变化";
 
 fn notice(r: &Record) -> TimelineEntry {
@@ -674,6 +727,8 @@ fn notice(r: &Record) -> TimelineEntry {
         did: false,
         flags: if paused { vec![Flag::Paused] } else { vec![] },
         undoable: 0,
+        undo_kinds: vec![],
+        lasting: vec![],
         undone: 0,
         merged: 1,
         erased: false,
@@ -805,6 +860,7 @@ impl Core {
                     erased,
                     trials: 0,
                     undoable: false,
+                    lasting: false,
                     uninstalled: false,
                     undone_by: None,
                     undo_of: b["undo_of"].as_i64(),
@@ -852,6 +908,8 @@ impl Core {
                         o.error = Some(m.unwrap_or_default());
                         if denied {
                             OperationStatus::Denied
+                        } else if o.code == Some(ErrorCode::Uncertain) {
+                            OperationStatus::Unknown
                         } else {
                             OperationStatus::Failed
                         }

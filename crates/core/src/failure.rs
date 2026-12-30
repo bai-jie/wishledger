@@ -215,21 +215,39 @@ impl Core {
         if !engine_error(error) {
             // 应用自己抛的，而它读的网页没有正常返回
             let status = |o: &Operation| {
-                let ok = o.capability == "net.get" && o.status == OperationStatus::Succeeded;
+                let sent = o.capability == capability::SEND;
+                let ok =
+                    (sent || o.capability == "net.get") && o.status == OperationStatus::Succeeded;
                 let status = o.reply.as_ref()?["status"].as_u64()?;
-                (ok && status >= 400).then_some(status)
+                (ok && status >= 400).then_some((status, sent))
             };
-            if let Some(s) = own().filter_map(status).next_back() {
-                let why = format!("它读的网站没有给出网页（HTTP {s}）。");
+            if let Some((s, sent)) = own().filter_map(status).next_back() {
+                let why = match sent {
+                    true => format!("它往网站提交的，网站没有收下（HTTP {s}）。"),
+                    false => format!("它读的网站没有给出网页（HTTP {s}）。"),
+                };
                 return Ok(Some(match s {
                     404 | 410 => other(
                         why,
                         "多半是那个网页已经不在了：打开网址看看，再到设置里换成对的。",
                         Some(Place::Settings),
                     ),
+                    400 | 422 if sent => code(format!("{why}多半是提交的格式不合它的要求。")),
+                    500.. if sent => other(
+                        why,
+                        "可能已经收下了一部分：先到那个网站上看看有没有，再运行一次。",
+                        None,
+                    ),
                     401 | 403 => other(
                         why,
-                        "网站不让看：需要登录或密钥，或不许程序读取。看看设置里的网址和密钥对不对。",
+                        match sent {
+                            true => {
+                                "网站不许：密钥不对，或密钥没有写那里的权限。看看设置里的网址和密钥对不对。"
+                            }
+                            false => {
+                                "网站不让看：需要登录或密钥，或不许程序读取。看看设置里的网址和密钥对不对。"
+                            }
+                        },
                         Some(Place::Settings),
                     ),
                     _ => other(why, "多半是网站暂时有问题。".to_string() + AGAIN, None),
@@ -254,6 +272,13 @@ impl Core {
         let error = o.error.as_deref().unwrap_or_default();
         let model = o.capability == "llm.ask";
         let file = o.capability.starts_with("fs.");
+        if o.capability == capability::SEND && o.status == OperationStatus::Unknown {
+            return Ok(other(
+                "它往网站提交了内容，但没有等到回复，不知道有没有成功。",
+                "先到那个网站上看看有没有。没有的话再运行一次：它再提交同样的内容时，会先问你。",
+                None,
+            ));
+        }
         if matches!(
             o.status,
             OperationStatus::Unknown | OperationStatus::NotExecuted

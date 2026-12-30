@@ -1,0 +1,498 @@
+//! 往网站提交过什么（`net.send`）：同一件事不提交两次。
+//!
+//! 每次提交在连接之前先占一行，按 `key` 认是不是同一件事：
+//! - 应用写了 `once`：同一个应用、方法、网址、编号，以后的运行也算；
+//! - 没写：只在同一次运行里认，按内容和它是第几个相同的。没等到答复后重新运行、
+//!   计划执行到一半中断后重新预演，都算原来的那一次（`sent_from`）。
+//!
+//! 提交成功的不再提交，直接给出那次的回复；不知道有没有成功的，再问过用户才能再来。
+//!
+//! 没有逐条问过用户的提交另外数次数（`auto_sends`），到了用户定的上限就回到每次都问；
+//! 他选了不限就不问，特别多时通知他一声（`many_sends`）。
+//! 行里只有校验和，没有内容，所以清除应用的数据、删除内容时留着，卸载时删掉。
+
+use std::{collections::BTreeMap, sync::Mutex};
+
+use rusqlite::{OptionalExtension, Transaction, params};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    approver::{Approver, Choice, DecideRequest, rules_in},
+    capability::{self, NetSendArgs, NetSendReply, SendResult, to_value},
+    core::Core,
+    ledger::DbResult,
+    manifest::{ItemNow, PermissionItem},
+    news::SYSTEM,
+    review::hash,
+    types::RequestResult,
+};
+
+const DAY: i64 = 86_400_000;
+/// 没写 `once` 的只在重新运行时有用，而没等到答复的最多留 7 天。
+const KEEP: i64 = 30 * DAY;
+const ONCE: &str = "once:";
+
+/// 选一次“这次运行里都允许”，最多自动提交几次；到了再问一次。
+pub const BATCH: u32 = 20;
+pub(crate) const ASKS: &str = "往网站提交内容收不回，每次都要问你";
+
+/// 用户选了“以后都允许”时，24 小时内最多自动提交几次；到了就每次都问。逐条批准的不算。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PerDay {
+    /// null 是不限；一定要写，免得漏写了就成了不限
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schemars(required)]
+    pub most: Option<u32>,
+}
+
+impl PerDay {
+    /// 能填的最大的数，只防填错
+    pub const MOST: u32 = 1_000_000;
+}
+
+impl Default for PerDay {
+    fn default() -> Self {
+        Self { most: Some(20) }
+    }
+}
+
+/// 一次运行里往网站提交的情况。它请求别的应用引起的运行共用。
+#[derive(Default)]
+pub(crate) struct InRun {
+    /// 最初是哪一次：`event:编号` 或 `plan:编号`
+    origin: String,
+    /// 一样的内容到现在有几个
+    same: Mutex<BTreeMap<String, u32>>,
+}
+
+impl InRun {
+    pub fn of(origin: String) -> Self {
+        Self {
+            origin,
+            ..Self::default()
+        }
+    }
+
+    fn nth(&self, what: &str) -> u32 {
+        let mut same = self.same.lock().unwrap();
+        let n = same.entry(what.into()).or_default();
+        *n += 1;
+        *n
+    }
+}
+
+/// 以前有没有提交过。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Before {
+    No,
+    /// 提交成功了，是哪个请求
+    Done(i64),
+    /// 发出去过，不知道有没有成功
+    Unknown(i64),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Sending {
+    pub key: String,
+    pub before: Before,
+}
+
+/// 占住了没有。
+pub(crate) enum Claim {
+    /// 可以发了；带给服务的防重复编号
+    Go(String),
+    /// 刚刚已经提交过
+    Done(i64),
+    /// 刚刚有一次不知道有没有成功，或正在发
+    Unknown,
+}
+
+/// 提交的结局。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Outcome {
+    /// 对方收下了
+    Done(u16),
+    /// 没有发出去，或对方明确没有收
+    No,
+}
+
+/// 从状态码看对方收下了没有；看不出来的没有。
+pub(crate) fn outcome_of(status: u16) -> Option<Outcome> {
+    match status {
+        // 对方出错时，可能已经做了一半
+        408 | 500.. => None,
+        // 换个地方重发才算数的转向，和对方不收的
+        301 | 307 | 308 | 400.. => Some(Outcome::No),
+        _ => Some(Outcome::Done(status)),
+    }
+}
+
+/// 重新运行：新的事件算原来的那一次。
+pub(crate) fn rerun(
+    tx: &Transaction,
+    event: i64,
+    app: &str,
+    origin: &str,
+    now: i64,
+) -> DbResult<()> {
+    tx.execute(
+        "INSERT OR REPLACE INTO sent_from(what, app, origin, time) VALUES(?1, ?2, ?3, ?4)",
+        params![format!("event:{event}"), app, origin, now],
+    )?;
+    Ok(())
+}
+
+/// 执行到一半中断的计划：这个应用下一份计划算同一次。
+pub(crate) fn plans_interrupted(tx: &Transaction, now: i64) -> DbResult<()> {
+    tx.execute(
+        "INSERT OR IGNORE INTO sent_from(what, app, origin, time)
+         SELECT 'plan:' || p.app, p.app, 'plan:' || r.parent_id, ?1
+         FROM plans p JOIN records r ON r.id = json_extract(p.body, '$.run_id')
+         WHERE p.status = 'executing' AND r.parent_id IS NOT NULL",
+        [now],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn plan_done(tx: &Transaction, app: &str) -> DbResult<usize> {
+    tx.execute(
+        "DELETE FROM sent_from WHERE what = ?1",
+        [format!("plan:{app}")],
+    )
+}
+
+impl Core {
+    fn origin_or(&self, what: String, own: String) -> DbResult<String> {
+        let found = self.store.tx(|tx| {
+            tx.prepare_cached("SELECT origin FROM sent_from WHERE what = ?1")?
+                .query_row([what], |r| r.get(0))
+                .optional()
+        })?;
+        Ok(found.unwrap_or(own))
+    }
+
+    pub(crate) fn origin_of_event(&self, event: i64) -> DbResult<String> {
+        self.origin_or(format!("event:{event}"), format!("event:{event}"))
+    }
+
+    /// `command`：引起这次预演的命令。
+    pub(crate) fn origin_of_plan(&self, app: &str, command: i64) -> DbResult<String> {
+        self.origin_or(format!("plan:{app}"), format!("plan:{command}"))
+    }
+
+    /// 这个请求是哪件事，以前提交过没有。每个请求只能算一次。
+    pub(crate) fn sending(
+        &self,
+        app: &str,
+        a: &NetSendArgs,
+        run: &InRun,
+    ) -> RequestResult<Sending> {
+        let url = url::Url::parse(&a.url).map_or_else(|_| a.url.clone(), |u| u.to_string());
+        let s = match &a.once {
+            Some(once) => {
+                let what = json!([a.method, url, once]);
+                self.sent_before(app, format!("{ONCE}{}", hash(&what)))
+            }
+            None => {
+                let what = format!("{}:{}:", run.origin, hash(&to_value(a)));
+                let n = run.nth(&format!("{app}:{what}"));
+                self.sent_before_like(app, &what, n)
+            }
+        }
+        .map_err(crate::broker::internal)?;
+        Ok(s)
+    }
+
+    /// 用户选了“允许”，这一次不问他：记下一次。次数用完了，或他刚刚改了，就要先问，返回原因。
+    /// 查开关、数次数、记下在一个事务里，几个一起来也不会超过。
+    pub(crate) fn auto_send(
+        &self,
+        q: &DecideRequest,
+        request: i64,
+    ) -> DbResult<Result<String, String>> {
+        let now = self.steady_now()?;
+        let approver = self.approver();
+        let items = items(&approver, q);
+        let (said, many) = self.store.tx(|tx| {
+            let rules = rules_in(tx)?;
+            let mut said = String::new();
+            for i in &items {
+                let mut mine = rules
+                    .iter()
+                    .filter(|r| r.spec.app.as_ref() == Some(&q.app_id));
+                let rule = mine.find(|r| r.switch.as_ref() == Some(&i.of));
+                let Some(rule) = rule.filter(|r| r.choice_for(i) == Choice::Allow) else {
+                    return Ok((Err(ASKS.into()), None));
+                };
+                let most = rule.per_day.unwrap_or_default().most;
+                let used = auto_sent(tx, &q.app_id, &i.of, now)?;
+                if most.is_some_and(|most| used >= most) {
+                    let why = format!("24 小时内已经自动提交 {used} 次，到了你定的上限，先问你");
+                    return Ok((Err(why), None));
+                }
+                said = match most {
+                    Some(n) => format!("（24 小时内第 {} 次，最多 {n} 次）", used + 1),
+                    None => format!("（24 小时内第 {} 次，不限次数）", used + 1),
+                };
+            }
+            if items.is_empty() {
+                return Ok((Err(ASKS.into()), None));
+            }
+            let many = self.note(tx, &q.app_id, &items, request, now)?;
+            Ok((Ok(said), many))
+        })?;
+        self.tell_many(&q.app_id, many);
+        Ok(said)
+    }
+
+    /// “这次运行里都允许”的也没有逐条问过，算在一起数。
+    pub(crate) fn note_auto(&self, q: &DecideRequest, request: i64) -> DbResult<()> {
+        let now = self.steady_now()?;
+        let approver = self.approver();
+        let items = items(&approver, q);
+        let many = (self.store).tx(|tx| self.note(tx, &q.app_id, &items, request, now))?;
+        self.tell_many(&q.app_id, many);
+        Ok(())
+    }
+
+    /// 记下一次。24 小时内特别多、这 24 小时里又还没有说过的，返回多少次。
+    fn note(
+        &self,
+        tx: &Transaction,
+        app: &str,
+        items: &[&ItemNow],
+        request: i64,
+        now: i64,
+    ) -> DbResult<Option<u32>> {
+        let mut used = 0;
+        for i in items {
+            tx.execute(
+                "INSERT INTO auto_sends(app, item, time, request) VALUES(?1, ?2, ?3, ?4)",
+                params![app, i.of.to_string(), now, request],
+            )?;
+            used = used.max(auto_sent(tx, app, &i.of, now)?);
+        }
+        if used < self.limits().many_sends {
+            return Ok(None);
+        }
+        let new = tx.execute(
+            "INSERT INTO many_sends(app, time) VALUES(?1, ?2)
+             ON CONFLICT(app) DO UPDATE SET time = excluded.time WHERE time <= ?3",
+            params![app, now, now - DAY],
+        )?;
+        Ok((new > 0).then_some(used))
+    }
+
+    /// 只通知，不拦。
+    fn tell_many(&self, app: &str, many: Option<u32>) {
+        if let Some(n) = many {
+            self.notify(
+                SYSTEM,
+                &format!("{}自动提交了很多次", self.called(app)),
+                &format!(
+                    "24 小时内已经往网站自动提交 {n} 次，没有停下来。不对的话，可以把它改回“每次问我”，或停用它"
+                ),
+                &format!("app/{app}"),
+            );
+        }
+    }
+
+    /// 24 小时内自动提交了几次。
+    pub(crate) fn auto_sent(&self, app: &str, of: &PermissionItem) -> DbResult<u32> {
+        let now = self.steady_now()?;
+        self.store.tx(|tx| auto_sent(tx, app, of, now))
+    }
+
+    /// 最近一次自动提交是什么时候；只查得到 24 小时内的。
+    pub(crate) fn last_auto(&self, app: &str, of: &PermissionItem) -> DbResult<Option<i64>> {
+        self.store.tx(|tx| {
+            tx.prepare_cached("SELECT max(time) FROM auto_sends WHERE app = ?1 AND item = ?2")?
+                .query_row(params![app, of.to_string()], |r| r.get(0))
+        })
+    }
+
+    pub(crate) fn sent_before(&self, app: &str, key: String) -> DbResult<Sending> {
+        let before = self.store.tx(|tx| row(tx, app, &key))?;
+        Ok(Sending {
+            before: before.map_or(Before::No, |r| r.before()),
+            key,
+        })
+    }
+
+    /// 没写 `once` 的：同一次里一样的内容，只要有一个不知道有没有成功，就先弄清它。
+    fn sent_before_like(&self, app: &str, what: &str, n: u32) -> DbResult<Sending> {
+        // `what` 以冒号结尾，后面是第几个
+        let end = format!("{what}:");
+        let unknown: Option<(String, i64)> = self.store.tx(|tx| {
+            tx.prepare_cached(
+                "SELECT key, request FROM sends
+                 WHERE app = ?1 AND key >= ?2 AND key < ?3 AND state = 'unknown'",
+            )?
+            .query_row([app, what, &end], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+        })?;
+        match unknown {
+            Some((key, request)) => Ok(Sending {
+                key,
+                before: Before::Unknown(request),
+            }),
+            None => self.sent_before(app, format!("{what}{n}")),
+        }
+    }
+
+    /// 连接之前占住。`again`：用户知道那一次不知道有没有成功，同意再来。
+    pub(crate) fn claim_send(
+        &self,
+        app: &str,
+        key: &str,
+        request: i64,
+        again: Option<i64>,
+    ) -> DbResult<Claim> {
+        let now = self.steady_now()?;
+        let mut new = [0; 16];
+        getrandom::fill(&mut new).map_err(|e| {
+            rusqlite::Error::ToSqlConversionFailure(format!("取不到随机数：{e}").into())
+        })?;
+        let new: String = new.iter().map(|b| format!("{b:02x}")).collect();
+        self.store.tx(|tx| {
+            let old = row(tx, app, key)?;
+            // 同一次再来，编号不变，服务自己也认得出；对方明确没收的，算新的一次
+            let service_key = match &old {
+                Some(r) => match r.before() {
+                    Before::Done(request) => return Ok(Claim::Done(request)),
+                    Before::Unknown(x) if again != Some(x) => return Ok(Claim::Unknown),
+                    Before::Unknown(_) => r.service_key.clone(),
+                    Before::No => new,
+                },
+                None => new,
+            };
+            tx.execute(
+                "INSERT INTO sends(app, key, request, time, state, service_key)
+                 VALUES(?1, ?2, ?3, ?4, 'unknown', ?5)
+                 ON CONFLICT(app, key) DO UPDATE SET request = excluded.request, time = excluded.time,
+                   state = 'unknown', status = NULL, service_key = excluded.service_key",
+                params![app, key, request, now, service_key],
+            )?;
+            Ok(Claim::Go(service_key))
+        })
+    }
+
+    pub(crate) fn sent(&self, app: &str, key: &str, request: i64, o: Outcome) -> DbResult<()> {
+        let (state, status) = match o {
+            Outcome::Done(s) => ("done", Some(s)),
+            Outcome::No => ("no", None),
+        };
+        self.store.tx(|tx| {
+            tx.execute(
+                "UPDATE sends SET state = ?4, status = ?5 WHERE app = ?1 AND key = ?2 AND request = ?3",
+                params![app, key, request, state, status],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// 那次提交的回复。内容清理、删除了的，只剩状态码。
+    pub(crate) fn sent_reply(&self, app: &str, request: i64) -> DbResult<NetSendReply> {
+        let r = self
+            .store
+            .records(
+                "request_id = ?1 AND type = 'reply' ORDER BY id DESC LIMIT 1",
+                [request],
+            )?
+            .pop();
+        let kept = r
+            .and_then(|r| self.store.resolve(&r, "").ok())
+            .and_then(|mut b| serde_json::from_value(b["reply"]["ok"].take()).ok());
+        if let Some(r) = kept {
+            return Ok(NetSendReply {
+                result: SendResult::AlreadySent,
+                ..r
+            });
+        }
+        let status: Option<u16> = self.store.tx(|tx| {
+            tx.query_row(
+                "SELECT status FROM sends WHERE app = ?1 AND request = ?2",
+                params![app, request],
+                |r| r.get(0),
+            )
+            .optional()
+            .map(Option::flatten)
+        })?;
+        Ok(NetSendReply {
+            status: status.unwrap_or(200),
+            result: SendResult::AlreadySent,
+            location: None,
+            content_type: None,
+            body: String::new(),
+            incomplete: false,
+        })
+    }
+
+    pub(crate) fn purge_sends(&self) -> DbResult<()> {
+        let before = self.steady_now()? - KEEP;
+        self.store.tx(|tx| {
+            tx.execute(
+                "DELETE FROM sends WHERE time < ?1 AND substr(key, 1, length(?2)) <> ?2",
+                params![before, ONCE],
+            )?;
+            tx.execute("DELETE FROM sent_from WHERE time < ?1", [before])?;
+            tx.execute(
+                "DELETE FROM auto_sends WHERE time < ?1",
+                [before + KEEP - DAY],
+            )?;
+            Ok(())
+        })
+    }
+}
+
+struct Row {
+    request: i64,
+    state: String,
+    service_key: String,
+}
+
+impl Row {
+    fn before(&self) -> Before {
+        match self.state.as_str() {
+            "done" => Before::Done(self.request),
+            "no" => Before::No,
+            _ => Before::Unknown(self.request),
+        }
+    }
+}
+
+fn row(tx: &Transaction, app: &str, key: &str) -> DbResult<Option<Row>> {
+    tx.prepare_cached("SELECT request, state, service_key FROM sends WHERE app = ?1 AND key = ?2")?
+        .query_row([app, key], |r| {
+            Ok(Row {
+                request: r.get(0)?,
+                state: r.get(1)?,
+                service_key: r.get(2)?,
+            })
+        })
+        .optional()
+}
+
+/// 请求碰到的是哪几条“往网站提交”的权限。
+fn items<'a>(approver: &Approver, q: &'a DecideRequest) -> Vec<&'a ItemNow> {
+    (approver.touched(q).into_iter())
+        .filter(|i| i.of.permission == capability::SEND)
+        .collect()
+}
+
+fn auto_sent(tx: &Transaction, app: &str, of: &PermissionItem, now: i64) -> DbResult<u32> {
+    tx.prepare_cached("SELECT count(*) FROM auto_sends WHERE app = ?1 AND item = ?2 AND time > ?3")?
+        .query_row(params![app, of.to_string(), now - DAY], |r| r.get(0))
+}
+
+/// 已经提交过的，放进预演结果的 `data`。
+pub(crate) fn already(data: &Value) -> bool {
+    data["already_sent"] == true
+}
+/// 上次不知道有没有成功，这次要再来的是哪个请求。
+pub(crate) fn again(data: &Value) -> Option<i64> {
+    data["again"].as_i64()
+}

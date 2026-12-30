@@ -499,6 +499,7 @@ fn what_is_handed_over_is_shown_before_approval() {
             of: "doc.text@1".into(),
             choice: Choice::Ask,
             seen: None,
+            per_day: None,
         });
         std::thread::scope(|s| {
             let run = s.spawn(|| e.trigger(app));

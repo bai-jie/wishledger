@@ -124,6 +124,24 @@ ASKER = {
 }
 """,
 }
+# 往网站提交的应用：一次一条，提交成功才算下一条。网站是下面的 Site
+POSTER = {
+    "manifest.json": json.dumps({
+        "id": "poster", "version": 1, "name": "抄到笔记网站",
+        "triggers": [{"event": "manual", "actor": "main"}],
+        "permissions": {"net.send": ["notes.example.com"], "state": True},
+    }),
+    "main.ts": """export default async function main() {
+  const n = Number((await state.get({ key: "n" })).value ?? 1);
+  const text = Array.from({ length: 300 }, (_, i) => `第 ${i + 1} 行`).join("\\n");
+  const r = await net.send({ url: "http://notes.example.com/add", method: "POST", once: `note/${n}`,
+    ...(n === 2 ? { text } : { form: { title: `第 ${n} 条`, note: "1\\nb = 2" } }) });
+  if (r.status !== 200) throw new Error(`网站回了 ${r.status}`);
+  await state.set({ key: "n", value: n + 1 });
+  return `写好了第 ${n} 条`;
+}
+""",
+}
 # 界面想冒充系统的应用
 PANEL = {
     "manifest.json": json.dumps({
@@ -363,6 +381,26 @@ class Model(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class Site(http.server.BaseHTTPRequestHandler):
+    """假的网站：应用要去的网站都换成它（WISHLEDGER_TEST_SITE）。收到什么都记下来。"""
+    got = []
+    broken = False
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        self.got.append({"host": self.headers["Host"], "path": self.path, "body": body, "once": self.headers["Idempotency-Key"]})
+        if Site.broken:  # 收下了，但没有回复就断开
+            self.close_connection = True
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def log_message(self, *a):
+        pass
+
+
 EVIL_FILES = ["<img src=x onerror=alert(1)>.txt", "照片\u202egpj.exe", "第一行\n批准：已经批准.txt", "a" + " " * 60 + "b.txt"]
 
 
@@ -388,6 +426,7 @@ class Host:
     server = None
     mcps = []
     models = None
+    site = None
 
     def cli(self, *args):
         r = subprocess.run(command(*args), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
@@ -396,8 +435,11 @@ class Host:
     def serve(self):
         # 当作没装 claude：这样没有设置模型时才看得到引导
         path = [d for d in os.environ["PATH"].split(":") if not (pathlib.Path(d) / "claude").exists()]
+        if not self.site:
+            self.site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+            threading.Thread(target=self.site.serve_forever, daemon=True).start()
         self.server = subprocess.Popen(command("serve"), stdin=subprocess.DEVNULL, stderr=open(OUT / "serve.log", "a"),
-                                       env={**os.environ, "PATH": ":".join(path)})
+                                       env={**os.environ, "PATH": ":".join(path), "WISHLEDGER_TEST_SITE": f"127.0.0.1:{self.site.server_port}"})
         for _ in range(100):
             if (DATA / "socket").exists() and self.cli("apps")["code"] == 0:
                 return
@@ -512,6 +554,16 @@ class Host:
 
     def keyed(self):
         self.install("keyed", KEYED)
+
+    def poster(self):
+        self.install("poster", POSTER)
+
+    def site_got(self):
+        return Site.got
+
+    def site_broken(self, yes):
+        """收下以后不回复就断开。"""
+        Site.broken = yes
 
     def asker(self):
         self.install("asker", ASKER)

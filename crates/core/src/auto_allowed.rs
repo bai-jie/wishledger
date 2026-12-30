@@ -23,7 +23,7 @@ use crate::{
     ledger::{DbResult, Record, activations, agreed_commands, app_id},
     llm::LlmUse,
     manifest::{ItemNow, PermissionItem, Permissions, SECRET, Scope, ScopeItem},
-    switches::PermissionEntry,
+    switches::{AutoSends, PermissionEntry},
     types::{Preview, Resource},
 };
 
@@ -37,6 +37,8 @@ pub const FROM_APPROVAL: &str = "批准时选了以后都允许";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct AutoAllowed {
+    /// 用户选了以后都允许的“往网站提交”
+    pub sends: Vec<AutoItem>,
     /// agent：能直接执行的命令，和在工作目录里读写文件
     pub agent: Vec<AutoItem>,
     /// 用户交给模型决定的
@@ -96,6 +98,18 @@ pub enum AutoWhat {
         name: String,
         /// 是哪一条
         about: String,
+        /// 往网站提交的：还能自动提交几次，用完再问
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left: Option<u32>,
+    },
+    /// 一个应用往一个网站提交，用 `SetPermission` 改回每次都问
+    Send {
+        app: String,
+        name: String,
+        of: PermissionItem,
+        key: String,
+        site: String,
+        auto: AutoSends,
     },
     /// 应用的一条权限，用 `SetPermission` 收紧
     Permission {
@@ -479,6 +493,14 @@ impl Core {
                 out.push(probe(&a, name, Value::Null, resources));
             }
         }
+        // 只有用户选过“允许”的提交才会轮到模型决定，所以照真的应用看
+        if hits("net.send") && r.commands.is_empty() {
+            for a in self.enabled_apps().unwrap_or_default() {
+                let items = a.manifest.items(&a.config.settings);
+                let sends = items.iter().filter(|i| i.of.permission == capability::SEND);
+                out.extend(sends.flat_map(|i| self.item_probes(&a, i)));
+            }
+        }
         // 没碰到这条规则的不算：它写了文件夹，而那种能力和文件夹无关
         out.retain(|q| self.approver().rule_matches(r, q));
         out.truncate(200);
@@ -559,6 +581,11 @@ impl Core {
         for (i, e) in (a.manifest.items(&a.config.settings).iter())
             .filter_map(|i| Some((i, entries.iter().find(|e| e.of == i.of)?)))
         {
+            // 往网站提交的本来就要问，那不算收紧；选了“允许”的另外列，见 `send_items`
+            if i.of.permission == capability::SEND {
+                tightened += usize::from(e.choice == Choice::Deny);
+                continue;
+            }
             if e.choice != Choice::Allow {
                 tightened += 1;
                 continue;
@@ -570,13 +597,7 @@ impl Core {
                 j.partly = e.stricter.iter().map(|s| s.text.clone()).collect();
             }
             // 后来在权限里改回来的
-            let back = agreed.commands.iter().find(|r| {
-                r.body["command"] == "set_permission"
-                    && r.body["choice"] == "allow"
-                    && r.body["app"] == a.id()
-                    && (self.store.resolve(r, "/of").ok())
-                        .is_some_and(|of| of == capability::to_value(&i.of))
-            });
+            let back = (agreed.commands.iter()).find(|r| self.set_allow(r, a.id(), &i.of));
             let back = back.filter(|r| enabled.is_none_or(|(id, _)| r.id > id));
             out.push(AutoItem {
                 what: AutoWhat::Permission {
@@ -601,6 +622,94 @@ impl Core {
         Ok((out, tightened))
     }
 
+    /// 这条命令把这一条权限改成了“允许”。
+    fn set_allow(&self, r: &Record, app: &str, of: &PermissionItem) -> bool {
+        r.body["command"] == "set_permission"
+            && r.body["choice"] == "allow"
+            && r.body["app"] == app
+            && (self.store.resolve(r, "/of").ok()).is_some_and(|x| x == capability::to_value(of))
+    }
+
+    /// 这条命令是批准这个应用往 `site` 提交，并选了以后都允许。
+    fn agreed_always(&self, r: &Record, app: &str, site: &str) -> bool {
+        let to = || {
+            let q = self.store.record(r.body["id"].as_i64()?).ok()??;
+            let url = self.store.resolve(&q, "/args").ok()?["url"].clone();
+            let url = url::Url::parse(url.as_str()?).ok()?;
+            (q.body["app_id"] == app && q.body["capability"] == "net.send")
+                .then(|| url.host_str().map(str::to_string))?
+        };
+        r.body["command"] == "answer"
+            && !r.body["always"].is_null()
+            && to().as_deref() == Some(site)
+    }
+
+    /// 选了以后都允许的“往网站提交”。换了网站的，开关已经不算“允许”。
+    fn send_items(&self, agreed: &Agreed, a: &LoadedApp) -> DbResult<Vec<AutoItem>> {
+        let now = a.manifest.items(&a.config.settings);
+        let sends = now.iter().filter(|i| i.of.permission == capability::SEND);
+        let sends: Vec<_> = sends.collect();
+        if sends.is_empty() {
+            return Ok(vec![]);
+        }
+        let entries: Vec<PermissionEntry> = match self.look_at(a.id(), &a.config, None) {
+            Ok(l) => l.review.items,
+            Err(_) => return Ok(vec![]),
+        };
+        let mut out = vec![];
+        for i in sends {
+            let on = |e: &&PermissionEntry| e.of == i.of && e.choice == Choice::Allow;
+            let Some(e) = entries.iter().find(on) else {
+                continue;
+            };
+            let (Some(auto), Some(Scope::Domains(sites))) = (&e.auto, &i.scope) else {
+                continue;
+            };
+            let Some(mut j) = self.judge_all(self.item_probes(a, i))? else {
+                continue;
+            };
+            let site = sites.join("、");
+            // 次数用完了，和提交时的判断一样（`auto_send`）
+            if let (Some(most), Really::Auto | Really::Model) = (auto.per_day.most, j.really)
+                && auto.used >= most
+            {
+                j.really = Really::Ask;
+                j.why = Some(format!(
+                    "其实还会问你：24 小时内已经自动提交 {} 次，到了你定的上限",
+                    auto.used
+                ));
+            }
+            if j.really == Really::Auto {
+                j.partly = e.stricter.iter().map(|s| s.text.clone()).collect();
+            }
+            let since = agreed.commands.iter().find_map(|r| {
+                if self.set_allow(r, a.id(), &i.of) {
+                    return Some((r.time, AgreedHow::Permission));
+                }
+                let here = sites.iter().any(|s| self.agreed_always(r, a.id(), s));
+                here.then_some((r.time, AgreedHow::Approving))
+            });
+            out.push(AutoItem {
+                what: AutoWhat::Send {
+                    app: a.id().into(),
+                    name: a.manifest.name.clone(),
+                    of: i.of.clone(),
+                    key: e.key.clone(),
+                    site,
+                    auto: auto.clone(),
+                },
+                really: j.really,
+                why: j.why,
+                partly: j.partly,
+                since: since.map(|(t, _)| t),
+                how: since.map_or(AgreedHow::Permission, |(_, how)| how),
+                used: Used::default(),
+                fixed: None,
+            });
+        }
+        Ok(out)
+    }
+
     /// 现在哪些情况不问用户就会做。
     pub fn auto_allowed(&self) -> DbResult<AutoAllowed> {
         let agreed = self.agreements()?;
@@ -612,6 +721,7 @@ impl Core {
         let installed: Vec<String> = self.apps()?.into_iter().map(|a| a.app).collect();
         let mut t = Tallies::default();
         let mut out = AutoAllowed {
+            sends: vec![],
             agent: vec![],
             model: vec![],
             decider: None,
@@ -692,11 +802,24 @@ impl Core {
                     name: names.get(&w.app).unwrap_or(&w.app).clone(),
                     app: w.app,
                     about: w.what,
+                    left: w.left,
                 },
             });
         }
-        let mut apps_used = vec![];
+        let (mut apps_used, mut sends_used) = (vec![], vec![]);
         for a in &apps {
+            for item in self.send_items(&agreed, a)? {
+                if let AutoWhat::Send { site, .. } = &item.what {
+                    let site = site.clone();
+                    sends_used.push(t.add(move |s| {
+                        let to = |r: &Resource| matches!(r, Resource::Domain(d) if *d == site);
+                        s.app() == a.id()
+                            && s.capability() == "net.send"
+                            && s.resources.iter().any(to)
+                    }));
+                }
+                out.sends.push(item);
+            }
             let (items, tightened) = self.app_items(&agreed, a)?;
             let now = a.manifest.items(&a.config.settings);
             let mut mine = vec![];
@@ -728,6 +851,14 @@ impl Core {
                 i.used = t.0[*n].1;
             }
         };
+        fill(&mut out.sends, &sends_used);
+        for i in &mut out.sends {
+            // 次数和提交时数的是同一份，包括“这次运行里都允许”的
+            if let AutoWhat::Send { app, of, auto, .. } = &i.what {
+                i.used.day = auto.used;
+                i.used.last = i.used.last.max(self.last_auto(app, of)?);
+            }
+        }
         fill(&mut out.agent, &agent_used);
         fill(&mut out.model, &model_used);
         fill(&mut out.running, &running_used);
@@ -756,6 +887,7 @@ impl Core {
                     outcome,
                     ..rule.spec
                 },
+                None,
                 None,
             )?;
             Ok(true)

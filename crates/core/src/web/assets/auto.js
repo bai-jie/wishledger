@@ -4,6 +4,7 @@
 import { run } from "/api.js";
 import { action, empty, exact, fill, h, toast, turns, u } from "/dom.js";
 import { icon } from "/icons.js";
+import { limit } from "/permissions.js";
 import { describe } from "/rules.js";
 import { status, time } from "/words.js";
 
@@ -11,7 +12,8 @@ const hows = {
   enabling: "启用时同意的", permission: "你在权限里改回“允许”的", rule: "你加的规则", approving: "你批准时选的", starting: "你启动 agent 时选的",
 };
 
-const since = (i) => [hows[i.how], i.since ? ["，", time(i.since)] : "，不知道是什么时候"];
+// 往网站提交的默认就是每次问，谈不上“改回”
+const since = (i) => [i.what.kind === "send" && i.how === "permission" ? "你在权限里改成“允许”的" : hows[i.how], i.since ? ["，", time(i.since)] : "，不知道是什么时候"];
 const used = ({ last, day, partial }) => (last
   ? ["最近一次 ", time(last), `，24 小时内${partial ? "至少" : ""} ${day} 次`]
   : partial ? "最近没有用过" : "还没有用过");
@@ -30,8 +32,13 @@ function told({ what: w }, app) {
   }
   if (w.kind === "commands") return [["agent 在 ", exact(w.dir), " 里执行任何命令", w.task && h("p", { class: "hint" }, "你给它的任务：", u(w.task))]];
   if (w.kind === "whole_run") {
-    return [[h("a", { href: `#/timeline?app=${encodeURIComponent(w.app)}&run=${w.run}` }, u(w.name)), "：", u(w.about)],
+    return [[h("a", { href: `#/timeline?app=${encodeURIComponent(w.app)}&run=${w.run}` }, u(w.name)), "：", u(w.about), w.left !== undefined && `，最多再 ${w.left} 次`],
       "收回", () => run("end_whole_run", { request: w.request }), "收回了，这次运行接下来会问你"];
+  }
+  if (w.kind === "send") {
+    return [[!app && [h("a", { href: `#/app/${encodeURIComponent(w.app)}` }, u(w.name)), " "], "往 ", exact(w.site), " 提交内容",
+      h("p", { class: "hint" }, limit(w.auto.per_day), "。")],
+    "改回每次问我", () => run("set_permission", { app: w.app, of: w.of, choice: "ask" }), "改好了，以后每次问你"];
   }
   const ask = w.choices.includes("ask");
   return [[u(w.title), w.scope && ["：", exact(w.scope)]], ask ? "改回每次问我" : "改成不允许",
@@ -64,11 +71,12 @@ const part = (title, items, redraw, { before, after } = {}) => items.length > 0
 const straight = (a) => a.items.filter((i) => ["auto", "model"].includes(i.really)).length;
 
 function all(a, redraw) {
-  const nothing = [a.agent, a.model, a.running, a.apps].every((x) => x.length === 0);
+  const nothing = [a.sends, a.agent, a.model, a.running, a.apps].every((x) => x.length === 0);
   return [
     h("h1", {}, "自动同意"),
     h("p", { class: "lead" }, "下面这些不会先问你。收回马上生效。"),
     nothing && empty("没有不问你就会做的", h("p", {}, "启用了应用，或批准时选了“以后都允许”，就会出现在这里。")),
+    part("往网站提交", a.sends, redraw, { before: "内容不会先给你看，发出去的收不回。" }),
     part("agent", a.agent, redraw),
     part("交给模型决定的", a.model, redraw, { before: ["由 ", u(a.decider ?? ""), " 替你决定，它可能判断错；拿不准时才问你。"] }),
     part("只在正在进行的运行里", a.running, redraw, { after: "运行一结束就不算了。" }),
@@ -81,13 +89,14 @@ function all(a, redraw) {
 
 function one(a, id, redraw) {
   const x = a.apps.find((x) => x.app === id);
+  const sends = a.sends.filter((i) => i.what.app === id);
   const page = h("a", { href: `#/app/${encodeURIComponent(id)}` }, "它的页面");
-  if (!x) return [h("h1", {}, "自动同意"), empty("它没有不问你就会做的", h("p", {}, "没有启用，或者都收紧了。去看", page, "。"))];
+  if (!x && sends.length === 0) return [h("h1", {}, "自动同意"), empty("它没有不问你就会做的", h("p", {}, "没有启用，或者都收紧了。去看", page, "。"))];
   return [
-    h("h1", {}, u(x.name)),
+    h("h1", {}, u(x?.name ?? sends[0].what.name)),
     h("p", { class: "lead" }, "它做这些不会先问你。改了马上生效，想放回“允许”去", page, "。"),
-    h("section", {}, list(x.items, redraw, id),
-      x.tightened > 0 && h("p", { class: "hint" }, `另有 ${x.tightened} 条你收紧了，不在这里。`)),
+    h("section", {}, list([...sends, ...(x?.items ?? [])], redraw, id),
+      x?.tightened > 0 && h("p", { class: "hint" }, `另有 ${x.tightened} 条你收紧了，不在这里。`)),
   ];
 }
 

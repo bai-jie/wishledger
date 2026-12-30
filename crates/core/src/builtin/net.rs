@@ -1,10 +1,12 @@
-//! `net/main`：网络。只有 GET。
+//! `net/main`：网络。`net.get` 读取（只有 GET），`net.send` 提交（在 `send.rs`）。
 //!
-//! 重定向自己逐跳处理，每一跳的域名都重新送审；域名解析后先检查 IP，
+//! 读取时，重定向自己逐跳处理，每一跳的域名都重新送审；域名解析后先检查 IP，
 //! 连接用的就是检查过的那个 IP。
 //!
 //! 带密钥时：`url` 里始终没有密钥，只在发出前放进去，而且只发给它登记的网站；
 //! 回复和错误信息在返回前抹掉密钥。
+
+pub(crate) mod send;
 
 use std::{
     io::Read,
@@ -26,7 +28,7 @@ use url::Url;
 
 use super::{BuiltinActor, Cx};
 use crate::{
-    capability::{NetGetArgs, NetGetReply, parse, to_value},
+    capability::{NetGetArgs, NetGetReply, SEND, parse, to_value},
     manifest::SettingKind,
     net_error,
     secrets::{SecretValue, SendAs},
@@ -39,8 +41,8 @@ const MAX_REDIRECTS: usize = 5;
 pub struct NetPolicy {
     pub max_body: usize,
     pub timeout: Duration,
-    /// 只在本 crate 的测试里存在：允许 http 和本机地址，并把所有域名指到这里。
-    #[cfg(test)]
+    /// 只在测试和调试版里有：允许 http 和本机地址，并把所有域名指到这里。发布的程序里没有。
+    #[cfg(any(test, debug_assertions))]
     pub test_server: Option<std::net::SocketAddr>,
 }
 
@@ -49,10 +51,18 @@ impl Default for NetPolicy {
         Self {
             max_body: 2 << 20,
             timeout: Duration::from_secs(20),
-            #[cfg(test)]
-            test_server: None,
+            #[cfg(any(test, debug_assertions))]
+            test_server: test_server(),
         }
     }
+}
+
+/// 界面的端到端测试（tests/ui）用它把应用要去的网站换成本机的假网站。只认本机的地址。
+#[cfg(any(test, debug_assertions))]
+fn test_server() -> Option<std::net::SocketAddr> {
+    let set = std::env::var("WISHLEDGER_TEST_SITE").ok()?;
+    let addr: std::net::SocketAddr = set.parse().ok()?;
+    addr.ip().is_loopback().then_some(addr)
 }
 
 pub struct NetActor {
@@ -156,7 +166,7 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
 #[derive(Debug)]
 struct CheckedResolver {
     inner: DefaultResolver,
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     test_server: Option<std::net::SocketAddr>,
 }
 
@@ -167,7 +177,7 @@ impl Resolver for CheckedResolver {
         config: &Config,
         timeout: NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        #[cfg(test)]
+        #[cfg(any(test, debug_assertions))]
         if let Some(addr) = self.test_server {
             let mut out = self.empty();
             out.push(addr);
@@ -196,13 +206,34 @@ impl NetActor {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     fn testing(&self) -> bool {
         self.policy.test_server.is_some()
     }
-    #[cfg(not(test))]
+    #[cfg(not(any(test, debug_assertions)))]
     fn testing(&self) -> bool {
         false
+    }
+
+    /// 不用代理、不自动跟随重定向。
+    fn config(&self, time: Duration) -> Config {
+        Config::builder()
+            .proxy(None)
+            .https_only(!self.testing())
+            .max_redirects(0)
+            .max_redirects_will_error(false)
+            .http_status_as_error(false)
+            .timeout_global(Some(time))
+            .user_agent("wishledger")
+            .build()
+    }
+
+    fn resolver(&self) -> CheckedResolver {
+        CheckedResolver {
+            inner: DefaultResolver::default(),
+            #[cfg(any(test, debug_assertions))]
+            test_server: self.policy.test_server,
+        }
     }
 
     fn check_url(&self, url: &str) -> RequestResult<(Url, String)> {
@@ -246,23 +277,10 @@ impl NetActor {
             if left.is_zero() {
                 return Err(RequestError::new(ErrorCode::Timeout, "读取超时"));
             }
-            let config = Config::builder()
-                .proxy(None)
-                .https_only(!self.testing())
-                .max_redirects(0)
-                .max_redirects_will_error(false)
-                .http_status_as_error(false)
-                .timeout_global(Some(left))
-                .user_agent("wishledger")
-                .build();
             let agent = Agent::with_parts(
-                config,
+                self.config(left),
                 DefaultConnector::default(),
-                CheckedResolver {
-                    inner: DefaultResolver::default(),
-                    #[cfg(test)]
-                    test_server: self.policy.test_server,
-                },
+                self.resolver(),
             );
             let c =
                 key.filter(|c| url.host_str().map(|h| h.trim_end_matches('.')) == Some(&*c.host));
@@ -361,7 +379,10 @@ impl BuiltinActor for NetActor {
     fn id(&self) -> &'static str {
         "net/main"
     }
-    fn preview(&self, cx: &Cx, _capability: &str, args: &Value) -> Preview {
+    fn preview(&self, cx: &Cx, capability: &str, args: &Value) -> Preview {
+        if capability == SEND {
+            return self.preview_send(cx, args);
+        }
         let a = match parse::<NetGetArgs>(args) {
             Ok(a) => a,
             Err(e) => return Preview::failed("读取网页", e),
@@ -389,10 +410,13 @@ impl BuiltinActor for NetActor {
     fn execute(
         &self,
         cx: &Cx,
-        _capability: &str,
+        capability: &str,
         args: &Value,
-        _approved: &Preview,
+        approved: &Preview,
     ) -> RequestResult {
+        if capability == SEND {
+            return self.execute_send(cx, args, approved);
+        }
         let a: NetGetArgs = parse(args)?;
         self.get(cx, &a).map(|r| to_value(&r))
     }

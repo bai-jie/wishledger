@@ -3,22 +3,24 @@
 
   dev_release.py name [提交]        这个提交的发布名，如 dev-2026-12-29-071205-60f1008：提交时间（UTC）和提交号
   dev_release.py plan 提交 运行编号    该不该发。运行编号是 CI 的那一次
-  dev_release.py publish 提交 目录     把目录里的安装包发成一个预发布，再清理旧的
+  dev_release.py publish 提交 目录     把目录里的安装包发成一个预发布，再清理旧的；已经发过就只补 Mac 的包
+  dev_release.py add-mac 提交 目录     只补 Mac 的包：别的文件不动，不清理，没有可补的发布就不做
 
 按名字排就是按 main 的先后排，同一个提交总是同一个名字。用 git 和 gh（要 GH_TOKEN、GH_REPO）。
 """
 
-import datetime, json, os, pathlib, re, subprocess, sys
+import datetime, hashlib, json, os, pathlib, re, subprocess, sys
 
 KEEP = 10
 TAG = re.compile(r"dev-\d{4}-\d\d-\d\d-\d{6}-[0-9a-f]{7}")
 BOT = "github-actions[bot]"
+MAC = "-macos-arm64.zip"
 
 # 文件名里有它的、是给谁的、怎么装；顺序就是说明里的顺序
 PACKAGES = [
     (".deb", "Linux（Ubuntu 22.04、Debian 12 或更新，x86_64）", "`sudo apt install ./文件名`，带桌面版。"),
     (".tar.gz", "别的 Linux（x86_64）", "解开到 `~/.local`：`tar -xzf 文件名 -C ~/.local --strip-components=1`。桌面版要系统里有 WebKitGTK 4.1。"),
-    ("-macos-arm64.zip", "Mac（Apple 芯片，macOS 14 或更新）", "解压后把 `wishledger.app` 移到“应用程序”。**没有签名，第一次打开会被拦下**：到“系统设置 → 隐私与安全性”，在下面点“仍要打开”；或者运行 `xattr -dr com.apple.quarantine /Applications/wishledger.app`。"),
+    (MAC, "Mac（Apple 芯片，macOS 14 或更新）", "解压后把 `wishledger.app` 移到“应用程序”。**没有签名，第一次打开会被拦下**：到“系统设置 → 隐私与安全性”，在下面点“仍要打开”；或者运行 `xattr -dr com.apple.quarantine /Applications/wishledger.app`。"),
     ("-android-arm64", "安卓手机、平板（arm64，Android 13 或更新）", "差不多都是这种。在手机上打开它，允许安装未知来源的应用。"),
     ("-android-x86_64", "安卓（x86_64）", "模拟器，和少数用 Intel、AMD 处理器的设备。"),
     ("-android-universal", "安卓（两种都能用）", "不知道选哪个时用它，下载大一倍。三个装的是同一个应用，可以互相覆盖。"),
@@ -102,18 +104,79 @@ def releases():
     return api(f"repos/{os.environ['GH_REPO']}/releases?per_page=100", ".[] | {id, tag_name, prerelease, draft, target_commitish, author: {login: .author.login}} | tojson")
 
 
+def find(releases, this):
+    return next((r for r in releases if r["tag_name"] == this and not r["draft"]), None)
+
+
+def tag_at(tag):
+    return json.loads(run("gh", "api", f"repos/{os.environ['GH_REPO']}/git/ref/tags/{tag}"))["object"]["sha"]
+
+
+def why_not_add(commit, r):
+    """已有的发布 `r` 能不能动：要是自动发的试用版，正是这个提交的，标签也没有被移走。"""
+    if not ours(r) or r["target_commitish"] != commit:
+        return f"{r['tag_name']} 不是这个提交自动发的试用版，不碰"
+    if tag_at(r["tag_name"]) != commit:
+        return f"{r['tag_name']} 的标签不在原来的提交上，不碰"
+
+
+def full(r):
+    """连说明和附件一起取。"""
+    return json.loads(run("gh", "api", f"repos/{os.environ['GH_REPO']}/releases/{r['id']}"))
+
+
+def assets(r, uploaded=True):
+    """传完的附件；`uploaded=False` 是传到一半断了留下的。"""
+    return [a for a in r["assets"] if (a["state"] == "uploaded") == uploaded]
+
+
+def mac_of(r):
+    return next((a for a in assets(r) if a["name"].endswith(MAC)), None)
+
+
+def plan_mac(commit, r, checks, on_main):
+    """已经发过的，要不要补 Mac：不补的原因（没有就是补），和要不要打包。"""
+    if not on_main:
+        return "不在 main 上", False
+    if why := why_not_add(commit, r):
+        return why, False
+    r = full(r)
+    if there := mac_of(r):
+        # 传完了包、没来得及改说明的，只改说明
+        return ("已经发过了，Mac 的也有" if f"`{there['name']}`" in r["body"] else None), False
+    if checks.get("macos-arm64") != "success":
+        return "已经发过了，Mac 的检查还没有通过", False
+    return None, True
+
+
 def plan(commit, run_id):
+    # 重跑很久以前的 CI 时，提交可能已经不在仓库里
+    if not ok("git", "cat-file", "-e", f"{commit}^{{commit}}"):
+        print("不发，这个提交不在 main 上", file=sys.stderr)
+        print("go=false\nname=\nmac=false\nonly_mac=false")
+        return
     jobs = api(f"repos/{os.environ['GH_REPO']}/actions/runs/{int(run_id)}/jobs?per_page=100", ".jobs[] | {name, conclusion} | tojson")
     checks = {j["name"]: j["conclusion"] for j in jobs}
-    last, this = newest(releases()), name(commit)
+    on_main = ok("git", "merge-base", "--is-ancestor", commit, "origin/main")
+    all_releases, this = releases(), name(commit)
+    if done := find(all_releases, this):
+        why, mac = plan_mac(commit, done, checks, on_main)
+        print(f"{this}：{'不补，' + why if why else '补上 Mac 的包' if mac else '只改说明'}", file=sys.stderr)
+        print(f"go={str(not why).lower()}\nname={this}\nmac={str(mac).lower()}\nonly_mac=true")
+        return
+    last = newest(all_releases)
     before = last and last["target_commitish"]
     newer = bool(last) and ok("git", "merge-base", "--is-ancestor", before, commit)
     files = run("git", "diff", "--name-only", before, commit).splitlines() if newer else []
-    why = why_not(checks, ok("git", "merge-base", "--is-ancestor", commit, "origin/main"), this, last, newer, files)
+    why = why_not(checks, on_main, this, last, newer, files)
     # Mac 上的检查没通过或没轮到机器时，别的照发
     mac = checks.get("macos-arm64") == "success"
     print(f"{this}：{'不发，' + why if why else '发'}；Mac：{'做' if mac else '不做'}", file=sys.stderr)
-    print(f"go={str(not why).lower()}\nname={this}\nmac={str(mac).lower()}")
+    print(f"go={str(not why).lower()}\nname={this}\nmac={str(mac).lower()}\nonly_mac=false")
+
+
+def line(file, who, how):
+    return f"- **{who}**：`{file}`。{how}"
 
 
 def notes(this, commit, files, changes):
@@ -123,7 +186,7 @@ def notes(this, commit, files, changes):
         if not found:
             left.append(who)
             continue
-        out.append(f"- **{who}**：`{found}`。{how}")
+        out.append(line(found, who, how))
         if found.endswith(TEST_SIGNED):
             out.append("  - **换版本要先卸载，数据会清空**：这个包用临时的测试签名，每个版本的都不同，不能装在旧版本上面。")
     if left:
@@ -136,12 +199,30 @@ def notes(this, commit, files, changes):
     return "\n".join(out) + "\n"
 
 
+def with_mac(body, file):
+    """说明里加上 Mac 的包，从“这次没有”里去掉它。别的字不动：旧版的包可能不是现在这样命名的。认不出来就是 None。"""
+    body = body.replace("\r\n", "\n")
+    if f"`{file}`" in body:
+        return body
+    parts = re.fullmatch(r"(.*?\n\*\*下载\*\*\n\n)((?:(?:- |  ).*\n)*)\n\*\*这次没有\*\*：(.*?)。(.*?\n)(.*)", body, re.S)
+    if not parts:
+        return None
+    before, have, left, why, after = parts.groups()
+    kept = [x for x in left.split("；") if not x.startswith("Mac（")]
+    if kept == left.split("；"):
+        return None
+    _, who, how = next(p for p in PACKAGES if p[0] == MAC)
+    at = have.find("- **安卓")
+    at = len(have) if at < 0 else at
+    have = have[:at] + line(file, who, how) + "\n" + have[at:]
+    return before + have + (f"\n**这次没有**：{'；'.join(kept)}。{why}" if kept else "") + after
+
+
 def remove(r):
     """先删标签再删发布：中途失败的话，剩下的发布变成草稿，下次还认得出来。标签被移走过就都不碰。"""
     repo, tag = f"repos/{os.environ['GH_REPO']}", r["tag_name"]
     if not r["draft"]:
-        at = json.loads(run("gh", "api", f"{repo}/git/ref/tags/{tag}"))["object"]["sha"]
-        if at != r["target_commitish"]:
+        if tag_at(tag) != r["target_commitish"]:
             print(f"{tag} 的标签不在原来的提交上，不删", file=sys.stderr)
             return
         run("gh", "api", "-X", "DELETE", f"{repo}/git/refs/tags/{tag}")
@@ -149,15 +230,59 @@ def remove(r):
     print(f"删掉了旧的 {tag}", file=sys.stderr)
 
 
+def packages(directory):
+    return sorted(p for p in pathlib.Path(directory).rglob("*") if p.is_file())
+
+
+def add_mac(commit, directory):
+    """给已经发了的补上 Mac 的包：先传，核对过，最后才改说明。中途断了，再跑一次接着做。"""
+    repo = f"repos/{os.environ['GH_REPO']}"
+    commit = run("git", "rev-parse", commit).strip()
+    this = name(commit)
+    r = find(releases(), this)
+    if not r:
+        return print(f"{this} 已经不在了，不补", file=sys.stderr)
+    if why := why_not_add(commit, r):
+        sys.exit(why)
+    r = full(r)
+    there = mac_of(r)
+    # 先确认说明改得了，免得传完了说明还写着没有
+    if with_mac(r["body"], there["name"] if there else MAC) is None:
+        sys.exit(f"{this} 的说明认不出来，不知道怎么改，不补")
+    if not there:
+        file = next((f for f in packages(directory) if f.name.endswith(f"-{this}{MAC}")), None)
+        if not file:
+            return print(f"{this} 已经发过了，这次也没有 Mac 的包可补", file=sys.stderr)
+        for a in assets(r, uploaded=False):
+            if a["name"].endswith(MAC):
+                run("gh", "api", "-X", "DELETE", f"{repo}/releases/assets/{a['id']}")
+        run("gh", "release", "upload", this, str(file))
+        r = full(r)
+        a = mac_of(r)
+        if not a:
+            sys.exit(f"{file.name} 没有传完，说明没有改；再跑一次")
+        if a["size"] != file.stat().st_size or a.get("digest") not in (None, "sha256:" + hashlib.sha256(file.read_bytes()).hexdigest()):
+            run("gh", "api", "-X", "DELETE", f"{repo}/releases/assets/{a['id']}")
+            sys.exit(f"{file.name} 传上去的和做出来的不一样，删掉了，说明没有改；再跑一次")
+    file = mac_of(r)["name"]
+    if f"`{file}`" not in r["body"]:
+        # 只改说明这一项，是不是预发布、是不是最新都不动
+        subprocess.run(["gh", "api", "-X", "PATCH", f"{repo}/releases/{r['id']}", "--input", "-"], input=json.dumps({"body": with_mac(r["body"], file)}), text=True, check=True, stdout=subprocess.DEVNULL)
+    print(f"{this} 有 Mac 的包了", file=sys.stderr)
+
+
 def publish(commit, directory):
     commit = run("git", "rev-parse", commit).strip()
-    this, files = name(commit), sorted(p for p in pathlib.Path(directory).rglob("*") if p.is_file())
+    this, files = name(commit), packages(directory)
+    all_releases = releases()
+    if find(all_releases, this):
+        return add_mac(commit, directory)
     if not files:
         sys.exit("一个安装包都没有做出来，不发")
-    all_releases = releases()
     last = newest(all_releases)
-    if any(r["tag_name"] == this and not r["draft"] for r in all_releases):
-        sys.exit(f"{this} 已经发过了")
+    # 重跑的不和别的排队，打包时可能已经发了更新的
+    if last and last["tag_name"] > this:
+        return print(f"已经发过更新的（{last['tag_name']}），不发", file=sys.stderr)
     changes = run("git", "log", "--first-parent", "--format=%s", f"{last['target_commitish']}..{commit}").splitlines() if last else []
     text = notes(this, commit, [f.name for f in files], changes)
     # gh 先建草稿，全部传完才公开；标签由 GitHub 在公开时建，已有的不会移动
@@ -174,5 +299,7 @@ if __name__ == "__main__":
             plan(commit, run_id)
         case ["publish", commit, directory]:
             publish(commit, directory)
+        case ["add-mac", commit, directory]:
+            add_mac(commit, directory)
         case _:
             sys.exit(__doc__)

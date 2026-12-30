@@ -1089,6 +1089,135 @@
         ]
       }
     },
+    "net.send": {
+      "description": "往网站或服务提交内容（POST、PUT、PATCH、DELETE）；收不回。默认每次问用户，不跟随重定向",
+      "actor": "net/main",
+      "permission": "net.send",
+      "scope": "域名",
+      "undoable": false,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "网址，只支持 `https://`；网站要写在清单里"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ],
+            "description": "POST、PUT、PATCH 或 DELETE；DELETE 不能带正文"
+          },
+          "json": {
+            "description": "正文是 JSON。`json`、`form`、`text` 最多写一个，不超过 100 KB"
+          },
+          "form": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "正文是表单（application/x-www-form-urlencoded）"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "正文是纯文字"
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "要带上的密钥：直接写“密钥”类型设置的值；放在哪里由清单的 `send_as` 决定",
+            "default": null
+          },
+          "headers": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "服务要求的请求头，只能是 Accept、Notion-Version、X-GitHub-Api-Version、Api-Version、X-Api-Version、Stripe-Version；Content-Type 由正文的格式决定",
+            "default": null
+          },
+          "once": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "这件事的固定编号，如 \"2026-12-29 的待办\"：同一个网址、同一个编号只提交一次，以后的运行也算，内容改了也不再提交。会给服务带上 Idempotency-Key",
+            "minLength": 1,
+            "maxLength": 200,
+            "default": null
+          }
+        },
+        "required": [
+          "url",
+          "method"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535,
+            "description": "状态码（非 2xx 也算成功的回复，由应用判断）"
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "sent",
+              "already_sent",
+              "preview"
+            ],
+            "description": "sent：提交了；already_sent：以前提交过一样的，这次没有提交，内容是那次的回复（可能已经清理，`body` 就是空的）；preview：在预演，没有提交，`status` 是假设的"
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "服务要转到哪个网址；不会跟着去"
+          },
+          "content_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Content-Type"
+          },
+          "body": {
+            "type": "string",
+            "description": "正文，按声明的字符集转成文本"
+          },
+          "incomplete": {
+            "type": "boolean",
+            "description": "回复的正文没有收全：提交成功没有看 `status`"
+          }
+        },
+        "required": [
+          "status",
+          "result",
+          "body"
+        ]
+      }
+    },
     "llm.ask": {
       "description": "问模型；用哪个模型由用户决定",
       "actor": "llm/main",
@@ -1611,7 +1740,7 @@
                 {
                   "type": "string",
                   "const": "url",
-                  "description": "用在 net.get 的权限里时，范围是它的域名"
+                  "description": "用在 net.get、net.send 的权限里时，范围是它的域名"
                 },
                 {
                   "type": "string",
@@ -1964,6 +2093,11 @@
                                 "description": "没有应用实现这种能力，或实现它的应用已停用",
                                 "type": "string",
                                 "const": "unavailable"
+                              },
+                              {
+                                "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                "type": "string",
+                                "const": "uncertain"
                               }
                             ]
                           },
@@ -2195,6 +2329,11 @@
                                       "description": "没有应用实现这种能力，或实现它的应用已停用",
                                       "type": "string",
                                       "const": "unavailable"
+                                    },
+                                    {
+                                      "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                      "type": "string",
+                                      "const": "uncertain"
                                     }
                                   ]
                                 },
@@ -2425,7 +2564,7 @@
                             {
                               "type": "string",
                               "const": "url",
-                              "description": "用在 net.get 的权限里时，范围是它的域名"
+                              "description": "用在 net.get、net.send 的权限里时，范围是它的域名"
                             },
                             {
                               "type": "string",
@@ -2785,6 +2924,11 @@
                                             "description": "没有应用实现这种能力，或实现它的应用已停用",
                                             "type": "string",
                                             "const": "unavailable"
+                                          },
+                                          {
+                                            "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                            "type": "string",
+                                            "const": "uncertain"
                                           }
                                         ]
                                       },
@@ -3016,6 +3160,11 @@
                                                   "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                   "type": "string",
                                                   "const": "unavailable"
+                                                },
+                                                {
+                                                  "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                  "type": "string",
+                                                  "const": "uncertain"
                                                 }
                                               ]
                                             },
@@ -3321,7 +3470,7 @@
                             {
                               "type": "string",
                               "const": "url",
-                              "description": "用在 net.get 的权限里时，范围是它的域名"
+                              "description": "用在 net.get、net.send 的权限里时，范围是它的域名"
                             },
                             {
                               "type": "string",
@@ -3681,6 +3830,11 @@
                                             "description": "没有应用实现这种能力，或实现它的应用已停用",
                                             "type": "string",
                                             "const": "unavailable"
+                                          },
+                                          {
+                                            "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                            "type": "string",
+                                            "const": "uncertain"
                                           }
                                         ]
                                       },
@@ -3912,6 +4066,11 @@
                                                   "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                   "type": "string",
                                                   "const": "unavailable"
+                                                },
+                                                {
+                                                  "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                  "type": "string",
+                                                  "const": "uncertain"
                                                 }
                                               ]
                                             },
@@ -4141,7 +4300,7 @@
                 "description": "每次问我"
               }
             ],
-            "description": "一条权限选了什么（权限开关）。"
+            "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。"
           },
           "seen": {
             "type": [
@@ -4149,6 +4308,26 @@
               "null"
             ],
             "description": "放回“允许”时要带上看到的那一条的 `seen`",
+            "default": null
+          },
+          "per_day": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "most": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0,
+                "description": "null 是不限；一定要写，免得漏写了就成了不限"
+              }
+            },
+            "required": [
+              "most"
+            ],
+            "description": "往网站提交的选“允许”时：最多自动提交几次。不写就照现在的，没有选过就是 20 次",
             "default": null
           }
         },
@@ -5863,6 +6042,26 @@
             "type": "boolean",
             "description": "批准时：这次运行里，这一条都允许。只有应用的请求能选",
             "default": false
+          },
+          "always": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "most": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0,
+                "description": "null 是不限；一定要写，免得漏写了就成了不限"
+              }
+            },
+            "required": [
+              "most"
+            ],
+            "description": "批准往网站提交时：以后都允许。就是把这一条的权限开关改成“允许”",
+            "default": null
           }
         },
         "required": [
@@ -8323,7 +8522,7 @@
                           "type": "boolean"
                         },
                         "choice": {
-                          "description": "一条权限选了什么（权限开关）。",
+                          "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                           "oneOf": [
                             {
                               "type": "string",
@@ -8343,7 +8542,7 @@
                           "description": "可以选哪些；空的不能单独关，原因在 `fixed`",
                           "type": "array",
                           "items": {
-                            "description": "一条权限选了什么（权限开关）。",
+                            "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                             "oneOf": [
                               {
                                 "type": "string",
@@ -8430,6 +8629,48 @@
                           "type": [
                             "string",
                             "null"
+                          ]
+                        },
+                        "auto": {
+                          "description": "往网站提交的才有：选“允许”时最多自动提交几次，和已经自动提交了几次",
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "per_day": {
+                              "description": "选了“允许”的是现在的上限，不然是默认的",
+                              "type": "object",
+                              "properties": {
+                                "most": {
+                                  "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "most"
+                              ]
+                            },
+                            "used": {
+                              "description": "24 小时内已经自动提交几次",
+                              "type": "integer",
+                              "format": "uint32",
+                              "minimum": 0
+                            },
+                            "notice": {
+                              "description": "24 小时内自动提交到多少次会通知用户",
+                              "type": "integer",
+                              "format": "uint32",
+                              "minimum": 0
+                            }
+                          },
+                          "required": [
+                            "per_day",
+                            "used",
+                            "notice"
                           ]
                         },
                         "contracts": {
@@ -8871,7 +9112,7 @@
                       "type": "boolean"
                     },
                     "choice": {
-                      "description": "一条权限选了什么（权限开关）。",
+                      "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                       "oneOf": [
                         {
                           "type": "string",
@@ -8891,7 +9132,7 @@
                       "description": "可以选哪些；空的不能单独关，原因在 `fixed`",
                       "type": "array",
                       "items": {
-                        "description": "一条权限选了什么（权限开关）。",
+                        "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                         "oneOf": [
                           {
                             "type": "string",
@@ -8978,6 +9219,48 @@
                       "type": [
                         "string",
                         "null"
+                      ]
+                    },
+                    "auto": {
+                      "description": "往网站提交的才有：选“允许”时最多自动提交几次，和已经自动提交了几次",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "per_day": {
+                          "description": "选了“允许”的是现在的上限，不然是默认的",
+                          "type": "object",
+                          "properties": {
+                            "most": {
+                              "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                              "type": "integer",
+                              "format": "uint32",
+                              "minimum": 0
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "most"
+                          ]
+                        },
+                        "used": {
+                          "description": "24 小时内已经自动提交几次",
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "notice": {
+                          "description": "24 小时内自动提交到多少次会通知用户",
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "per_day",
+                        "used",
+                        "notice"
                       ]
                     },
                     "contracts": {
@@ -10037,6 +10320,11 @@
                                           "description": "没有应用实现这种能力，或实现它的应用已停用",
                                           "type": "string",
                                           "const": "unavailable"
+                                        },
+                                        {
+                                          "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                          "type": "string",
+                                          "const": "uncertain"
                                         }
                                       ]
                                     },
@@ -10252,7 +10540,7 @@
                           ]
                         },
                         {
-                          "description": "用在 net.get 的权限里时，范围是它的域名",
+                          "description": "用在 net.get、net.send 的权限里时，范围是它的域名",
                           "type": "string",
                           "const": "url"
                         },
@@ -10610,6 +10898,25 @@
                       "additionalProperties": false,
                       "required": [
                         "permission"
+                      ]
+                    },
+                    "per_day": {
+                      "description": "往网站提交的开关选了“允许”时，24 小时内最多自动提交几次",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "most": {
+                          "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "most"
                       ]
                     }
                   },
@@ -11399,7 +11706,7 @@
                               ]
                             },
                             {
-                              "description": "用在 net.get 的权限里时，范围是它的域名",
+                              "description": "用在 net.get、net.send 的权限里时，范围是它的域名",
                               "type": "string",
                               "const": "url"
                             },
@@ -11764,6 +12071,11 @@
                                             "description": "没有应用实现这种能力，或实现它的应用已停用",
                                             "type": "string",
                                             "const": "unavailable"
+                                          },
+                                          {
+                                            "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                            "type": "string",
+                                            "const": "uncertain"
                                           }
                                         ]
                                       },
@@ -11995,6 +12307,11 @@
                                                   "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                   "type": "string",
                                                   "const": "unavailable"
+                                                },
+                                                {
+                                                  "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                  "type": "string",
+                                                  "const": "uncertain"
                                                 }
                                               ]
                                             },
@@ -12525,7 +12842,7 @@
                               "type": "boolean"
                             },
                             "choice": {
-                              "description": "一条权限选了什么（权限开关）。",
+                              "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                               "oneOf": [
                                 {
                                   "type": "string",
@@ -12545,7 +12862,7 @@
                               "description": "可以选哪些；空的不能单独关，原因在 `fixed`",
                               "type": "array",
                               "items": {
-                                "description": "一条权限选了什么（权限开关）。",
+                                "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                                 "oneOf": [
                                   {
                                     "type": "string",
@@ -12632,6 +12949,48 @@
                               "type": [
                                 "string",
                                 "null"
+                              ]
+                            },
+                            "auto": {
+                              "description": "往网站提交的才有：选“允许”时最多自动提交几次，和已经自动提交了几次",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "per_day": {
+                                  "description": "选了“允许”的是现在的上限，不然是默认的",
+                                  "type": "object",
+                                  "properties": {
+                                    "most": {
+                                      "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "most"
+                                  ]
+                                },
+                                "used": {
+                                  "description": "24 小时内已经自动提交几次",
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "minimum": 0
+                                },
+                                "notice": {
+                                  "description": "24 小时内自动提交到多少次会通知用户",
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "required": [
+                                "per_day",
+                                "used",
+                                "notice"
                               ]
                             },
                             "contracts": {
@@ -13230,6 +13589,20 @@
                     "format": "uint",
                     "minimum": 0
                   },
+                  "undo_kinds": {
+                    "description": "还能撤销的是哪几样，如“保存的数据”",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "lasting": {
+                    "description": "收不回来的是哪几样，如“提交的内容”；撤销时它们还在",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "undone": {
                     "type": "integer",
                     "format": "uint",
@@ -13482,6 +13855,10 @@
                     },
                     "undoable": {
                       "description": "可以撤销，且还没撤销",
+                      "type": "boolean"
+                    },
+                    "lasting": {
+                      "description": "已经发出去了，收不回来：提交的内容、通知、事件、发给模型的",
                       "type": "boolean"
                     },
                     "uninstalled": {
@@ -16353,6 +16730,20 @@
                   "format": "uint",
                   "minimum": 0
                 },
+                "undo_kinds": {
+                  "description": "还能撤销的是哪几样，如“保存的数据”",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "lasting": {
+                  "description": "收不回来的是哪几样，如“提交的内容”；撤销时它们还在",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "undone": {
                   "type": "integer",
                   "format": "uint",
@@ -16567,6 +16958,20 @@
                     "type": "integer",
                     "format": "uint",
                     "minimum": 0
+                  },
+                  "undo_kinds": {
+                    "description": "还能撤销的是哪几样，如“保存的数据”",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "lasting": {
+                    "description": "收不回来的是哪几样，如“提交的内容”；撤销时它们还在",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "undone": {
                     "type": "integer",
@@ -16820,6 +17225,10 @@
                     },
                     "undoable": {
                       "description": "可以撤销，且还没撤销",
+                      "type": "boolean"
+                    },
+                    "lasting": {
+                      "description": "已经发出去了，收不回来：提交的内容、通知、事件、发给模型的",
                       "type": "boolean"
                     },
                     "uninstalled": {
@@ -17174,6 +17583,170 @@
                   "description": "细节，如文件改动",
                   "type": "string"
                 },
+                "items": {
+                  "description": "往网站提交 JSON、表单时：`detail` 里的正文逐项列出来",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "depth": {
+                            "description": "在第几层，最外面是 0",
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          },
+                          "name": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "description": "列表里的第几个，从 1 起",
+                                "type": "object",
+                                "properties": {
+                                  "nth": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "minimum": 0
+                                  }
+                                },
+                                "required": [
+                                  "nth"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "value": {
+                            "oneOf": [
+                              {
+                                "description": "只有一行。文字、数字、true 都是",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "text"
+                                  },
+                                  "text": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "text"
+                                ]
+                              },
+                              {
+                                "description": "太长或有几行：第一行的开头，一共多少",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "long"
+                                  },
+                                  "start": {
+                                    "type": "string"
+                                  },
+                                  "chars": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "minimum": 0
+                                  },
+                                  "lines": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "minimum": 0
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "start",
+                                  "chars",
+                                  "lines"
+                                ]
+                              },
+                              {
+                                "description": "里面还有几项，跟在后面，深一层",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "group"
+                                  },
+                                  "count": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "minimum": 0
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "count"
+                                ]
+                              },
+                              {
+                                "description": "空的文字",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "empty"
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ]
+                              },
+                              {
+                                "description": "JSON 的 null",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "null"
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ]
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "depth",
+                          "name",
+                          "value"
+                        ]
+                      }
+                    },
+                    "why": {
+                      "description": "没有列出来的原因；这时 `items` 是空的，只能看原始的",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                },
                 "resources": {
                   "description": "实际涉及的位置：解析符号链接后的路径、域名等",
                   "type": "array",
@@ -17366,6 +17939,88 @@
                   "type": [
                     "string",
                     "null"
+                  ]
+                },
+                "send": {
+                  "description": "往网站提交、能选“这次运行里都允许”时才有",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "site": {
+                      "type": "string"
+                    },
+                    "batch": {
+                      "description": "“这次运行里都允许”最多再自动提交几次，到了再问",
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    },
+                    "always": {
+                      "description": "能不能选“以后都允许”；有别的规则要求询问时不能",
+                      "type": "boolean"
+                    },
+                    "auto": {
+                      "description": "选“以后都允许”的上限先填什么，和 24 小时内已经自动提交几次",
+                      "type": "object",
+                      "properties": {
+                        "per_day": {
+                          "description": "选了“允许”的是现在的上限，不然是默认的",
+                          "type": "object",
+                          "properties": {
+                            "most": {
+                              "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                              "type": "integer",
+                              "format": "uint32",
+                              "minimum": 0
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "most"
+                          ]
+                        },
+                        "used": {
+                          "description": "24 小时内已经自动提交几次",
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "notice": {
+                          "description": "24 小时内自动提交到多少次会通知用户",
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "per_day",
+                        "used",
+                        "notice"
+                      ]
+                    },
+                    "notes": {
+                      "description": "选“以后都允许”要知道的",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "again": {
+                      "description": "允许过，但次数用完了，所以又问",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "site",
+                    "batch",
+                    "always",
+                    "auto",
+                    "notes"
                   ]
                 },
                 "since": {
@@ -17568,6 +18223,170 @@
                       "description": "细节，如文件改动",
                       "type": "string"
                     },
+                    "items": {
+                      "description": "往网站提交 JSON、表单时：`detail` 里的正文逐项列出来",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "depth": {
+                                "description": "在第几层，最外面是 0",
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              },
+                              "name": {
+                                "oneOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "description": "列表里的第几个，从 1 起",
+                                    "type": "object",
+                                    "properties": {
+                                      "nth": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "minimum": 0
+                                      }
+                                    },
+                                    "required": [
+                                      "nth"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ]
+                              },
+                              "value": {
+                                "oneOf": [
+                                  {
+                                    "description": "只有一行。文字、数字、true 都是",
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "text"
+                                      },
+                                      "text": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "text"
+                                    ]
+                                  },
+                                  {
+                                    "description": "太长或有几行：第一行的开头，一共多少",
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "long"
+                                      },
+                                      "start": {
+                                        "type": "string"
+                                      },
+                                      "chars": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "minimum": 0
+                                      },
+                                      "lines": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "minimum": 0
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "start",
+                                      "chars",
+                                      "lines"
+                                    ]
+                                  },
+                                  {
+                                    "description": "里面还有几项，跟在后面，深一层",
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "group"
+                                      },
+                                      "count": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "minimum": 0
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "count"
+                                    ]
+                                  },
+                                  {
+                                    "description": "空的文字",
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "empty"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind"
+                                    ]
+                                  },
+                                  {
+                                    "description": "JSON 的 null",
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "null"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "depth",
+                              "name",
+                              "value"
+                            ]
+                          }
+                        },
+                        "why": {
+                          "description": "没有列出来的原因；这时 `items` 是空的，只能看原始的",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ]
+                    },
                     "resources": {
                       "description": "实际涉及的位置：解析符号链接后的路径、域名等",
                       "type": "array",
@@ -17760,6 +18579,88 @@
                       "type": [
                         "string",
                         "null"
+                      ]
+                    },
+                    "send": {
+                      "description": "往网站提交、能选“这次运行里都允许”时才有",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "site": {
+                          "type": "string"
+                        },
+                        "batch": {
+                          "description": "“这次运行里都允许”最多再自动提交几次，到了再问",
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "always": {
+                          "description": "能不能选“以后都允许”；有别的规则要求询问时不能",
+                          "type": "boolean"
+                        },
+                        "auto": {
+                          "description": "选“以后都允许”的上限先填什么，和 24 小时内已经自动提交几次",
+                          "type": "object",
+                          "properties": {
+                            "per_day": {
+                              "description": "选了“允许”的是现在的上限，不然是默认的",
+                              "type": "object",
+                              "properties": {
+                                "most": {
+                                  "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "most"
+                              ]
+                            },
+                            "used": {
+                              "description": "24 小时内已经自动提交几次",
+                              "type": "integer",
+                              "format": "uint32",
+                              "minimum": 0
+                            },
+                            "notice": {
+                              "description": "24 小时内自动提交到多少次会通知用户",
+                              "type": "integer",
+                              "format": "uint32",
+                              "minimum": 0
+                            }
+                          },
+                          "required": [
+                            "per_day",
+                            "used",
+                            "notice"
+                          ]
+                        },
+                        "notes": {
+                          "description": "选“以后都允许”要知道的",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "again": {
+                          "description": "允许过，但次数用完了，所以又问",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "site",
+                        "batch",
+                        "always",
+                        "auto",
+                        "notes"
                       ]
                     },
                     "since": {
@@ -20130,6 +21031,11 @@
                                                     "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                     "type": "string",
                                                     "const": "unavailable"
+                                                  },
+                                                  {
+                                                    "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                    "type": "string",
+                                                    "const": "uncertain"
                                                   }
                                                 ]
                                               },
@@ -20361,6 +21267,11 @@
                                                           "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                           "type": "string",
                                                           "const": "unavailable"
+                                                        },
+                                                        {
+                                                          "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                          "type": "string",
+                                                          "const": "uncertain"
                                                         }
                                                       ]
                                                     },
@@ -20513,6 +21424,11 @@
                                                     "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                     "type": "string",
                                                     "const": "unavailable"
+                                                  },
+                                                  {
+                                                    "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                    "type": "string",
+                                                    "const": "uncertain"
                                                   }
                                                 ]
                                               },
@@ -20744,6 +21660,11 @@
                                                           "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                           "type": "string",
                                                           "const": "unavailable"
+                                                        },
+                                                        {
+                                                          "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                          "type": "string",
+                                                          "const": "uncertain"
                                                         }
                                                       ]
                                                     },
@@ -21406,6 +22327,11 @@
                                                       "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                       "type": "string",
                                                       "const": "unavailable"
+                                                    },
+                                                    {
+                                                      "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                      "type": "string",
+                                                      "const": "uncertain"
                                                     }
                                                   ]
                                                 },
@@ -21637,6 +22563,11 @@
                                                             "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                             "type": "string",
                                                             "const": "unavailable"
+                                                          },
+                                                          {
+                                                            "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                            "type": "string",
+                                                            "const": "uncertain"
                                                           }
                                                         ]
                                                       },
@@ -21789,6 +22720,11 @@
                                                       "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                       "type": "string",
                                                       "const": "unavailable"
+                                                    },
+                                                    {
+                                                      "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                      "type": "string",
+                                                      "const": "uncertain"
                                                     }
                                                   ]
                                                 },
@@ -22020,6 +22956,11 @@
                                                             "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                             "type": "string",
                                                             "const": "unavailable"
+                                                          },
+                                                          {
+                                                            "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                            "type": "string",
+                                                            "const": "uncertain"
                                                           }
                                                         ]
                                                       },
@@ -24121,7 +25062,7 @@
                               ]
                             },
                             {
-                              "description": "用在 net.get 的权限里时，范围是它的域名",
+                              "description": "用在 net.get、net.send 的权限里时，范围是它的域名",
                               "type": "string",
                               "const": "url"
                             },
@@ -24483,6 +25424,11 @@
                                             "description": "没有应用实现这种能力，或实现它的应用已停用",
                                             "type": "string",
                                             "const": "unavailable"
+                                          },
+                                          {
+                                            "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                            "type": "string",
+                                            "const": "uncertain"
                                           }
                                         ]
                                       },
@@ -24714,6 +25660,11 @@
                                                   "description": "没有应用实现这种能力，或实现它的应用已停用",
                                                   "type": "string",
                                                   "const": "unavailable"
+                                                },
+                                                {
+                                                  "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                  "type": "string",
+                                                  "const": "uncertain"
                                                 }
                                               ]
                                             },
@@ -25026,6 +25977,11 @@
                             "description": "没有应用实现这种能力，或实现它的应用已停用",
                             "type": "string",
                             "const": "unavailable"
+                          },
+                          {
+                            "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                            "type": "string",
+                            "const": "uncertain"
                           }
                         ]
                       },
@@ -25181,6 +26137,25 @@
                   "required": [
                     "permission"
                   ]
+                },
+                "per_day": {
+                  "description": "往网站提交的开关选了“允许”时，24 小时内最多自动提交几次",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "most": {
+                      "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "most"
+                  ]
                 }
               },
               "required": [
@@ -25323,6 +26298,25 @@
                     "additionalProperties": false,
                     "required": [
                       "permission"
+                    ]
+                  },
+                  "per_day": {
+                    "description": "往网站提交的开关选了“允许”时，24 小时内最多自动提交几次",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "most": {
+                        "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "most"
                     ]
                   }
                 },
@@ -27312,7 +28306,7 @@
                                 ]
                               },
                               {
-                                "description": "用在 net.get 的权限里时，范围是它的域名",
+                                "description": "用在 net.get、net.send 的权限里时，范围是它的域名",
                                 "type": "string",
                                 "const": "url"
                               },
@@ -28155,6 +29149,584 @@
           "data": {
             "type": "object",
             "properties": {
+              "sends": {
+                "description": "用户选了以后都允许的“往网站提交”",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "what": {
+                      "oneOf": [
+                        {
+                          "description": "用户的规则。“允许”的收回就是删掉，“先问模型”的改成先问用户（`AskInstead`）：删掉反而更松",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "rule"
+                            },
+                            "rule": {
+                              "description": "规则。没写的条件表示不限。",
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "integer",
+                                  "format": "int64"
+                                },
+                                "outcome": {
+                                  "description": "规则的结果。",
+                                  "oneOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "allow",
+                                        "deny"
+                                      ]
+                                    },
+                                    {
+                                      "description": "先请求指定的能力判断：approval.ask_user 或 approval.ask_llm",
+                                      "type": "object",
+                                      "properties": {
+                                        "ask": {
+                                          "type": "object",
+                                          "properties": {
+                                            "capability": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "capability"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "ask"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                },
+                                "app": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "capability": {
+                                  "description": "能力，可以写 \"fs.*\"；不写表示全部",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "folders": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "domains": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "commands": {
+                                  "description": "只对 cmd.run：命令和其中之一完全相同；允许规则还要求正好在 `folders` 里的目录执行，\n不含子目录",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "note": {
+                                  "description": "说明。询问模型时会作为用户的判断标准交给它",
+                                  "type": "string"
+                                },
+                                "switch": {
+                                  "description": "是权限开关：收紧 `app` 的哪一条权限。管到哪里每次按清单和设置现算，不写在规则里。\n只能在权限那里改，不能当规则添加、删除",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "permission": {
+                                      "type": "string"
+                                    },
+                                    "item": {
+                                      "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                      "anyOf": [
+                                        {
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "description": "引用一个设置的值",
+                                              "type": "object",
+                                              "properties": {
+                                                "setting": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "setting"
+                                              ]
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "permission"
+                                  ]
+                                },
+                                "per_day": {
+                                  "description": "往网站提交的开关选了“允许”时，24 小时内最多自动提交几次",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "most": {
+                                      "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "most"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "outcome"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "rule"
+                          ]
+                        },
+                        {
+                          "description": "agent 在工作目录里读写文件；`dirs` 是正在进行的会话的",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "files"
+                            },
+                            "dirs": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "dirs"
+                          ]
+                        },
+                        {
+                          "description": "一次 agent 会话，启动时说了执行命令不用问",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "commands"
+                            },
+                            "run": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "dir": {
+                              "type": "string"
+                            },
+                            "task": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "run",
+                            "dir",
+                            "task"
+                          ]
+                        },
+                        {
+                          "description": "这次运行里都允许，用 `EndWholeRun` 收回",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "whole_run"
+                            },
+                            "request": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "run": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "app": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "about": {
+                              "description": "是哪一条",
+                              "type": "string"
+                            },
+                            "left": {
+                              "description": "往网站提交的：还能自动提交几次，用完再问",
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "format": "uint32",
+                              "minimum": 0
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "request",
+                            "run",
+                            "app",
+                            "name",
+                            "about"
+                          ]
+                        },
+                        {
+                          "description": "一个应用往一个网站提交，用 `SetPermission` 改回每次都问",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "send"
+                            },
+                            "app": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "of": {
+                              "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                              "type": "object",
+                              "properties": {
+                                "permission": {
+                                  "type": "string"
+                                },
+                                "item": {
+                                  "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                  "anyOf": [
+                                    {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "description": "引用一个设置的值",
+                                          "type": "object",
+                                          "properties": {
+                                            "setting": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "setting"
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "permission"
+                              ]
+                            },
+                            "key": {
+                              "type": "string"
+                            },
+                            "site": {
+                              "type": "string"
+                            },
+                            "auto": {
+                              "description": "不经询问的提交。",
+                              "type": "object",
+                              "properties": {
+                                "per_day": {
+                                  "description": "选了“允许”的是现在的上限，不然是默认的",
+                                  "type": "object",
+                                  "properties": {
+                                    "most": {
+                                      "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "most"
+                                  ]
+                                },
+                                "used": {
+                                  "description": "24 小时内已经自动提交几次",
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "minimum": 0
+                                },
+                                "notice": {
+                                  "description": "24 小时内自动提交到多少次会通知用户",
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "required": [
+                                "per_day",
+                                "used",
+                                "notice"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "app",
+                            "name",
+                            "of",
+                            "key",
+                            "site",
+                            "auto"
+                          ]
+                        },
+                        {
+                          "description": "应用的一条权限，用 `SetPermission` 收紧",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "permission"
+                            },
+                            "of": {
+                              "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                              "type": "object",
+                              "properties": {
+                                "permission": {
+                                  "type": "string"
+                                },
+                                "item": {
+                                  "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                  "anyOf": [
+                                    {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "description": "引用一个设置的值",
+                                          "type": "object",
+                                          "properties": {
+                                            "setting": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "setting"
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "permission"
+                              ]
+                            },
+                            "key": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "choices": {
+                              "type": "array",
+                              "items": {
+                                "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
+                                "oneOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "allow",
+                                      "deny"
+                                    ]
+                                  },
+                                  {
+                                    "description": "每次问我",
+                                    "type": "string",
+                                    "const": "ask"
+                                  }
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "of",
+                            "key",
+                            "title",
+                            "choices"
+                          ]
+                        }
+                      ]
+                    },
+                    "really": {
+                      "description": "现在来一个这样的请求，会怎样。",
+                      "oneOf": [
+                        {
+                          "description": "直接做",
+                          "type": "string",
+                          "const": "auto"
+                        },
+                        {
+                          "description": "由模型决定，它拿不准才问用户",
+                          "type": "string",
+                          "const": "model"
+                        },
+                        {
+                          "description": "其实还会问用户：别的规则更严",
+                          "type": "string",
+                          "const": "ask"
+                        },
+                        {
+                          "description": "其实不会做",
+                          "type": "string",
+                          "const": "deny"
+                        }
+                      ]
+                    },
+                    "why": {
+                      "description": "不会直接做时，为什么",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "partly": {
+                      "description": "其中一部分管得更严",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "since": {
+                      "description": "什么时候同意的（毫秒时间戳）；账本里查不到就没有",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    },
+                    "how": {
+                      "oneOf": [
+                        {
+                          "description": "启用应用时，看过权限同意的",
+                          "type": "string",
+                          "const": "enabling"
+                        },
+                        {
+                          "description": "在权限里改回“允许”的",
+                          "type": "string",
+                          "const": "permission"
+                        },
+                        {
+                          "description": "自己加的规则",
+                          "type": "string",
+                          "const": "rule"
+                        },
+                        {
+                          "description": "批准一个请求时选的",
+                          "type": "string",
+                          "const": "approving"
+                        },
+                        {
+                          "description": "启动 agent 时选的",
+                          "type": "string",
+                          "const": "starting"
+                        }
+                      ]
+                    },
+                    "used": {
+                      "description": "没有问用户就做了的。",
+                      "type": "object",
+                      "properties": {
+                        "last": {
+                          "description": "最近一次（毫秒时间戳）",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int64"
+                        },
+                        "day": {
+                          "description": "24 小时内几次",
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "partial": {
+                          "description": "记录太多，没有往回看完：实际可能更多、更早用过",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "day"
+                      ]
+                    },
+                    "fixed": {
+                      "description": "不能单独收回的原因；没有就可以",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "what",
+                    "really",
+                    "how",
+                    "used"
+                  ]
+                }
+              },
               "agent": {
                 "description": "agent：能直接执行的命令，和在工作目录里读写文件",
                 "type": "array",
@@ -28290,6 +29862,25 @@
                                   "required": [
                                     "permission"
                                   ]
+                                },
+                                "per_day": {
+                                  "description": "往网站提交的开关选了“允许”时，24 小时内最多自动提交几次",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "most": {
+                                      "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "most"
+                                  ]
                                 }
                               },
                               "required": [
@@ -28374,6 +29965,15 @@
                             "about": {
                               "description": "是哪一条",
                               "type": "string"
+                            },
+                            "left": {
+                              "description": "往网站提交的：还能自动提交几次，用完再问",
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "format": "uint32",
+                              "minimum": 0
                             }
                           },
                           "required": [
@@ -28383,6 +29983,116 @@
                             "app",
                             "name",
                             "about"
+                          ]
+                        },
+                        {
+                          "description": "一个应用往一个网站提交，用 `SetPermission` 改回每次都问",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "send"
+                            },
+                            "app": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "of": {
+                              "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                              "type": "object",
+                              "properties": {
+                                "permission": {
+                                  "type": "string"
+                                },
+                                "item": {
+                                  "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                  "anyOf": [
+                                    {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "description": "引用一个设置的值",
+                                          "type": "object",
+                                          "properties": {
+                                            "setting": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "setting"
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "permission"
+                              ]
+                            },
+                            "key": {
+                              "type": "string"
+                            },
+                            "site": {
+                              "type": "string"
+                            },
+                            "auto": {
+                              "description": "不经询问的提交。",
+                              "type": "object",
+                              "properties": {
+                                "per_day": {
+                                  "description": "选了“允许”的是现在的上限，不然是默认的",
+                                  "type": "object",
+                                  "properties": {
+                                    "most": {
+                                      "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "most"
+                                  ]
+                                },
+                                "used": {
+                                  "description": "24 小时内已经自动提交几次",
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "minimum": 0
+                                },
+                                "notice": {
+                                  "description": "24 小时内自动提交到多少次会通知用户",
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "required": [
+                                "per_day",
+                                "used",
+                                "notice"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "app",
+                            "name",
+                            "of",
+                            "key",
+                            "site",
+                            "auto"
                           ]
                         },
                         {
@@ -28448,7 +30158,7 @@
                             "choices": {
                               "type": "array",
                               "items": {
-                                "description": "一条权限选了什么（权限开关）。",
+                                "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                                 "oneOf": [
                                   {
                                     "type": "string",
@@ -28730,6 +30440,25 @@
                                   "required": [
                                     "permission"
                                   ]
+                                },
+                                "per_day": {
+                                  "description": "往网站提交的开关选了“允许”时，24 小时内最多自动提交几次",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "most": {
+                                      "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "most"
+                                  ]
                                 }
                               },
                               "required": [
@@ -28814,6 +30543,15 @@
                             "about": {
                               "description": "是哪一条",
                               "type": "string"
+                            },
+                            "left": {
+                              "description": "往网站提交的：还能自动提交几次，用完再问",
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "format": "uint32",
+                              "minimum": 0
                             }
                           },
                           "required": [
@@ -28823,6 +30561,116 @@
                             "app",
                             "name",
                             "about"
+                          ]
+                        },
+                        {
+                          "description": "一个应用往一个网站提交，用 `SetPermission` 改回每次都问",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "send"
+                            },
+                            "app": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "of": {
+                              "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                              "type": "object",
+                              "properties": {
+                                "permission": {
+                                  "type": "string"
+                                },
+                                "item": {
+                                  "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                  "anyOf": [
+                                    {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "description": "引用一个设置的值",
+                                          "type": "object",
+                                          "properties": {
+                                            "setting": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "setting"
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "permission"
+                              ]
+                            },
+                            "key": {
+                              "type": "string"
+                            },
+                            "site": {
+                              "type": "string"
+                            },
+                            "auto": {
+                              "description": "不经询问的提交。",
+                              "type": "object",
+                              "properties": {
+                                "per_day": {
+                                  "description": "选了“允许”的是现在的上限，不然是默认的",
+                                  "type": "object",
+                                  "properties": {
+                                    "most": {
+                                      "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "most"
+                                  ]
+                                },
+                                "used": {
+                                  "description": "24 小时内已经自动提交几次",
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "minimum": 0
+                                },
+                                "notice": {
+                                  "description": "24 小时内自动提交到多少次会通知用户",
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "required": [
+                                "per_day",
+                                "used",
+                                "notice"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "app",
+                            "name",
+                            "of",
+                            "key",
+                            "site",
+                            "auto"
                           ]
                         },
                         {
@@ -28888,7 +30736,7 @@
                             "choices": {
                               "type": "array",
                               "items": {
-                                "description": "一条权限选了什么（权限开关）。",
+                                "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                                 "oneOf": [
                                   {
                                     "type": "string",
@@ -29177,6 +31025,25 @@
                                   "required": [
                                     "permission"
                                   ]
+                                },
+                                "per_day": {
+                                  "description": "往网站提交的开关选了“允许”时，24 小时内最多自动提交几次",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "most": {
+                                      "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "most"
+                                  ]
                                 }
                               },
                               "required": [
@@ -29261,6 +31128,15 @@
                             "about": {
                               "description": "是哪一条",
                               "type": "string"
+                            },
+                            "left": {
+                              "description": "往网站提交的：还能自动提交几次，用完再问",
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "format": "uint32",
+                              "minimum": 0
                             }
                           },
                           "required": [
@@ -29270,6 +31146,116 @@
                             "app",
                             "name",
                             "about"
+                          ]
+                        },
+                        {
+                          "description": "一个应用往一个网站提交，用 `SetPermission` 改回每次都问",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "send"
+                            },
+                            "app": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "of": {
+                              "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                              "type": "object",
+                              "properties": {
+                                "permission": {
+                                  "type": "string"
+                                },
+                                "item": {
+                                  "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                  "anyOf": [
+                                    {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "description": "引用一个设置的值",
+                                          "type": "object",
+                                          "properties": {
+                                            "setting": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "setting"
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "permission"
+                              ]
+                            },
+                            "key": {
+                              "type": "string"
+                            },
+                            "site": {
+                              "type": "string"
+                            },
+                            "auto": {
+                              "description": "不经询问的提交。",
+                              "type": "object",
+                              "properties": {
+                                "per_day": {
+                                  "description": "选了“允许”的是现在的上限，不然是默认的",
+                                  "type": "object",
+                                  "properties": {
+                                    "most": {
+                                      "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "most"
+                                  ]
+                                },
+                                "used": {
+                                  "description": "24 小时内已经自动提交几次",
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "minimum": 0
+                                },
+                                "notice": {
+                                  "description": "24 小时内自动提交到多少次会通知用户",
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "required": [
+                                "per_day",
+                                "used",
+                                "notice"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "app",
+                            "name",
+                            "of",
+                            "key",
+                            "site",
+                            "auto"
                           ]
                         },
                         {
@@ -29335,7 +31321,7 @@
                             "choices": {
                               "type": "array",
                               "items": {
-                                "description": "一条权限选了什么（权限开关）。",
+                                "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                                 "oneOf": [
                                   {
                                     "type": "string",
@@ -29628,6 +31614,25 @@
                                         "required": [
                                           "permission"
                                         ]
+                                      },
+                                      "per_day": {
+                                        "description": "往网站提交的开关选了“允许”时，24 小时内最多自动提交几次",
+                                        "type": [
+                                          "object",
+                                          "null"
+                                        ],
+                                        "properties": {
+                                          "most": {
+                                            "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                            "type": "integer",
+                                            "format": "uint32",
+                                            "minimum": 0
+                                          }
+                                        },
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "most"
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -29712,6 +31717,15 @@
                                   "about": {
                                     "description": "是哪一条",
                                     "type": "string"
+                                  },
+                                  "left": {
+                                    "description": "往网站提交的：还能自动提交几次，用完再问",
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "format": "uint32",
+                                    "minimum": 0
                                   }
                                 },
                                 "required": [
@@ -29721,6 +31735,116 @@
                                   "app",
                                   "name",
                                   "about"
+                                ]
+                              },
+                              {
+                                "description": "一个应用往一个网站提交，用 `SetPermission` 改回每次都问",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "send"
+                                  },
+                                  "app": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "of": {
+                                    "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                                    "type": "object",
+                                    "properties": {
+                                      "permission": {
+                                        "type": "string"
+                                      },
+                                      "item": {
+                                        "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                        "anyOf": [
+                                          {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "description": "引用一个设置的值",
+                                                "type": "object",
+                                                "properties": {
+                                                  "setting": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "setting"
+                                                ]
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "permission"
+                                    ]
+                                  },
+                                  "key": {
+                                    "type": "string"
+                                  },
+                                  "site": {
+                                    "type": "string"
+                                  },
+                                  "auto": {
+                                    "description": "不经询问的提交。",
+                                    "type": "object",
+                                    "properties": {
+                                      "per_day": {
+                                        "description": "选了“允许”的是现在的上限，不然是默认的",
+                                        "type": "object",
+                                        "properties": {
+                                          "most": {
+                                            "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                            "type": "integer",
+                                            "format": "uint32",
+                                            "minimum": 0
+                                          }
+                                        },
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "most"
+                                        ]
+                                      },
+                                      "used": {
+                                        "description": "24 小时内已经自动提交几次",
+                                        "type": "integer",
+                                        "format": "uint32",
+                                        "minimum": 0
+                                      },
+                                      "notice": {
+                                        "description": "24 小时内自动提交到多少次会通知用户",
+                                        "type": "integer",
+                                        "format": "uint32",
+                                        "minimum": 0
+                                      }
+                                    },
+                                    "required": [
+                                      "per_day",
+                                      "used",
+                                      "notice"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "app",
+                                  "name",
+                                  "of",
+                                  "key",
+                                  "site",
+                                  "auto"
                                 ]
                               },
                               {
@@ -29786,7 +31910,7 @@
                                   "choices": {
                                     "type": "array",
                                     "items": {
-                                      "description": "一条权限选了什么（权限开关）。",
+                                      "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
                                       "oneOf": [
                                         {
                                           "type": "string",
@@ -29950,6 +32074,7 @@
               }
             },
             "required": [
+              "sends",
               "agent",
               "model",
               "running",
