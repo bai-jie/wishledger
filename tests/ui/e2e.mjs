@@ -2676,16 +2676,22 @@ const ACTS = ".app-ui :is(input, select, textarea, button:not([aria-haspopup], [
 
 /** 装上附带的样例，看它打开时的样子，启用后打开。 */
 async function sample(id, name, picture) {
+  // 只有刚出现的一秒点不了：一出现就在页面里记下，不靠这边赶得及
+  await page.evaluate(() => {
+    window.first = undefined;
+    new MutationObserver((_, me) => {
+      const b = [...document.querySelectorAll(".steps button")].find((e) => e.innerText === "同意并启用");
+      const parts = [".abilities", ".app-ui"].map((sel) => document.querySelector(`#main ${sel}`));
+      if (!b || !parts.every(Boolean)) return;
+      me.disconnect();
+      const first = { off: b.disabled, last: parts.every((e) => e.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) };
+      b.click();
+      window.first = [first, b.isConnected && b.disabled];
+    }).observe(document.querySelector("#main"), { childList: true, subtree: true });
+  });
   await install(name);
   await see("打开时的样子", 60000);
-  const [first, second] = await page.evaluate(async () => {
-    const b = [...document.querySelectorAll(".steps button")].find((e) => e.innerText === "同意并启用");
-    const under = (sel) => !!(document.querySelector(sel).compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const first = { off: b.disabled, last: under(".abilities") && under(".app-ui") };
-    b.click();
-    return [first, b.isConnected && b.disabled];
-  });
-  assert.deepEqual([first, second], [{ off: true, last: true }, true], "刚出现时点不了，在权限和界面之后");
+  assert.deepEqual(await page.evaluate(() => window.first), [{ off: true, last: true }, true], "刚出现时点不了，在权限和界面之后");
   assert.ok((await text()).includes("没列出来的一律不行") && !(await text()).includes("开始预演"));
   assert.ok(await page.$$eval(ACTS, (all) => all.every((e) => e.disabled)), "启用前不能点");
   if (picture) await shot(picture, { only: ["", "-手机"] });
