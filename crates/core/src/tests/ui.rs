@@ -369,6 +369,7 @@ fn drawing_can_only_read_its_own_data() {
         title: "钥匙".into(),
         send_to: "api.example.com".into(),
         value: Some(serde_json::from_value(json!("sk-top-secret-1")).unwrap()),
+        address: false,
     }) else {
         panic!()
     };

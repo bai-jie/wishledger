@@ -500,6 +500,7 @@ fn what_is_handed_over_is_shown_before_approval() {
             choice: Choice::Ask,
             seen: None,
             per_day: None,
+            active: false,
         });
         std::thread::scope(|s| {
             let run = s.spawn(|| e.trigger(app));

@@ -29,6 +29,8 @@
       "configs": [{ "$like": "config", "usage": { "$like": "usage", "calls": 18, "costs": [], "unknown_cost": 18 } }, { "$like": "config.careful", "service": "points", "usage": { "$like": "usage", "calls": 6, "costs": [{ "$like": "cost", "amount": 3.4, "unit": "积分", "estimated": true, "partial": true }], "unknown_cost": 2, "failed": 1 } }] } } },
     { "id": "resources-secrets", "title": "密钥", "page": "#/resources/secrets" },
     { "id": "resources-secrets-none", "title": "还没有密钥", "page": "#/resources/secrets", "answers": { "secrets": [] } },
+    {"id": "resources-secrets-address", "title": "密钥：有整个网址都是密钥的，再加一条", "page": "#/resources/secrets", "answers": {"secrets": [{"$like": "secret"}, {"$like": "secret", "id": "my-channel", "title": "我的频道", "send_to": "discord.com", "address": "5a1f0c2b9d3e4f60", "services": [], "used_by": ["keyed"]}]}, "steps": [{"click": "添加密钥"}, {"click": "整个网址都是密钥，如 Discord、Slack 的 webhook"}]},
+    {"id": "resources-secrets-address-new", "title": "换掉整个网址（对话框）", "page": "#/resources/secrets", "answers": {"secrets": [{"$like": "secret", "id": "my-channel", "title": "我的频道", "send_to": "discord.com", "address": "5a1f0c2b9d3e4f60", "services": [], "used_by": ["keyed"]}]}, "steps": [{"click": "换掉我的频道的值"}]},
     { "id": "resources-costs", "title": "花费", "page": "#/resources/costs" },
     { "id": "resources-problems", "title": "有服务用不了、密钥丢了", "page": "#/resources", "answers": {
       "models": { "$like": "models", "services": [{ "$like": "service", "problem": "密钥的值不见了，要重新填" }, { "$like": "service.local", "problem": "接口地址要用 https；只有这台电脑或本地网络里的可以用 http" }] },

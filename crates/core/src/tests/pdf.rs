@@ -576,6 +576,7 @@ fn pdf_text_is_not_recorded_and_the_file_is_named() {
         choice: Choice::Ask,
         seen: None,
         per_day: None,
+        active: false,
     });
     let pending = std::thread::scope(|s| {
         let run = s.spawn(|| e.trigger("user"));

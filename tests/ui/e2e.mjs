@@ -908,6 +908,8 @@ async function approving() {
 
   step("往网站提交：计划、待批准、改成允许、不知道有没有成功");
   await sending();
+  step("整个网址都是密钥");
+  await webhooks();
 
   step("需要留意、设置、导出");
   await go("#/settings/command");
@@ -1264,8 +1266,7 @@ async function sending() {
 
   // 撤销前说清楚，撤销后也说
   await go("#/timeline?app=poster");
-  await page.waitForSelector(".timeline .entry-undo:not([hidden]) button");
-  await page.click(".timeline .entry-undo:not([hidden]) button");
+  await (await page.waitForSelector(".timeline .entry-undo:not([hidden]) button")).click();
   await until("说清收不回的", () => page.$eval("dialog[open]", (e) => e.innerText.includes("提交的内容收不回，撤销后还在") && e.innerText.includes("notes.example.com")));
   await shot("提交-撤销确认", { only: ["", "-手机"] });
   await click("撤销", "dialog");
@@ -1287,6 +1288,83 @@ async function sending() {
   card = await ask();
   await answer(card, ".reject");
   await count(9, "改回来以后没有同意就不能发");
+}
+
+/** 整个网址都是密钥：填进去就看不到，启用前选自动提交，换了网址又问。 */
+async function webhooks() {
+  const got = async () => (await host.site_got()).filter((x) => x.host === "hooks.example.com");
+  const to = (token) => `https://hooks.example.com/api/webhooks/90817263545/${token}`;
+  const hidden = async (where) => {
+    const text = await page.evaluate(() => document.documentElement.outerHTML);
+    assert.ok(!/90817263|Zq7tokEN|Another9/.test(text), `${where}里看得到网址`);
+  };
+  const run = async (n, why) => {
+    await go("#/app/webhook");
+    await click("运行一次");
+    await until(why, async () => (await got()).length === n);
+    await until("去了动态", () => page.evaluate(() => location.hash !== "#/app/webhook"));
+  };
+  await host.webhook();
+  await go("#/app/webhook");
+  await see("粘贴完整的网址");
+  // 贴错了网站：说清楚，不说出贴了什么
+  await page.type('input[aria-label="粘贴频道的网址"]', "https://other.example.com/api/webhooks/90817263545/Zq7tokENx9");
+  await click("保存，下一步");
+  await see("不是 hooks.example.com 的");
+  await page.$eval('input[aria-label="粘贴频道的网址"]', (e) => { e.value = ""; });
+  await page.type('input[aria-label="粘贴频道的网址"]', to("Zq7tokENx9KfwQm2"));
+  await click("保存，下一步");
+  await see("它自己运行时，要提交的内容先问你吗？");
+  await hidden("权限页");
+  const pick = (v) => `.sending input[value=${v}]`;
+  assert.ok(await page.$eval(pick("ask"), (e) => e.checked), "默认每次问");
+  await shot("网址是密钥-先问还是自动", { only: ["", "-手机"] });
+  await page.click(pick("allow"));
+  await see("以后的内容不会先给你看，发出去收不回。");
+  await see("就这一个地址，提交什么不限");
+  const times = await page.waitForSelector(".sending input[name=per-day]");
+  await times.evaluate((e) => { e.value = ""; });
+  await times.type("1");
+  await shot("网址是密钥-自动", { only: ["", "-手机"] });
+  // 还没启用，规则里没有它
+  assert.ok(!JSON.parse(await cli("--json", "rules")).data.some((r) => r.app === "webhook"));
+  await click("同意这些权限");
+  await click("开始预演");
+  await see("它打算做");
+  await hidden("计划");
+  await click("执行这 2 项并启用");
+  await see("应用已启用");
+  assert.equal((await got())[0].path, "/api/webhooks/90817263545/Zq7tokENx9KfwQm2?wait=true");
+  await run(2, "不问就发了");
+  await go("#/timeline?app=webhook");
+  await see("往网站提交内容");
+  await hidden("动态");
+
+  // 换了网址：又问
+  await go("#/resources/secrets");
+  await see("整个网址都是密钥");
+  await page.click('button[aria-label^="换掉频道的网址"]');
+  await page.type("dialog input[name=new_value]", to("Another9TokenValue"));
+  await shot("网址是密钥-换掉", { only: ["", "-手机"] });
+  const changed = page.waitForResponse((r) => r.request().postData()?.includes('"set_secret"'));
+  await click("换掉", "dialog");
+  assert.ok((await changed).ok());
+  await go("#/app/webhook");
+  await until("又是每次问", () => page.$eval('select[name="net.send:@to"]', (e) => e.value === "ask"));
+  await go("#/app/webhook");
+  await click("运行一次");
+  await go("#/approvals");
+  // 前面留下的别的请求也在这一页
+  const card = await until("这个应用的", async () => {
+    for (const c of await page.$$(".card:not(.over)")) if (await c.evaluate((e) => e.innerText.includes("开播提醒"))) return c;
+    return null;
+  });
+  assert.equal((await got()).length, 2, "没批准不能发");
+  await hidden("待批准");
+  await shot("网址是密钥-待批准", { only: ["", "-手机"] });
+  await until("可以点了", () => card.$eval(".approve", (e) => !e.disabled));
+  await (await card.$(".approve")).click();
+  await until("批准的发到新网址", async () => (await got())[2]?.path === "/api/webhooks/90817263545/Another9TokenValue?wait=true");
 }
 
 async function homePage() {

@@ -321,6 +321,8 @@ await net.get({ url: "https://api.github.com/user/issues", secret: context.setti
 
 放在网址参数里的写 `"send_as": {"query": "appid"}`，网址里不要再写这个参数。应用看不到密钥本身，`context.settings.token` 只是它的名字，例子里写成 `"my-token"` 这样的名字。不要让用户把密钥填进普通设置。要先用密钥换临时令牌的（OAuth）做不到。
 
+有的网址谁拿到都能用，本身就是密钥：Discord、Slack、飞书、钉钉、企业微信的群机器人（webhook）、IFTTT 等。整个网址做成密钥，见下面“往网站提交”。
+
 ## 往网站提交
 
 用户明确要把内容写到某个网站或服务时才用 `net.send`（POST、PUT、PATCH、DELETE）；只是读网页、查接口用 `net.get`。发出去的收不回。
@@ -333,13 +335,25 @@ const r = await net.send({ url: "https://api.notion.com/v1/pages", method: "POST
 if (r.result !== "preview" && (r.status < 200 || r.status > 299)) throw new Error(`没有写进去：HTTP ${r.status}`);
 ```
 
-- 发到哪里只能来自清单或设置，不能来自网页、文件或模型的回答。用户自己的 webhook 做成 `"type": "url"` 的设置，权限引用它：`"net.send": [{"setting": "webhook"}]`。网站不能写 `*.`。
+- 发到哪里只能来自清单或设置，不能来自网页、文件或模型的回答。网站不能写 `*.`。
+- 有了网址就能发的（群机器人、webhook），整个网址是密钥，用户粘贴完整的网址，应用看不到它。`send_as` 写 `{"url": {}}`，权限引用这项设置，请求里只写 `secret`，不写 `url`，也不能加路径和参数：
+  ```
+  "settings": {"webhook": {"title": "Discord 频道的 webhook 网址", "type": "secret", "required": true,
+    "send_to": "discord.com", "send_as": {"url": {"wait": "true"}}}}
+  "permissions": {"net.send": [{"setting": "webhook"}]}
+
+  await net.send({ secret: context.settings.webhook, method: "POST",
+    json: { content: text.slice(0, 2000), allowed_mentions: { parse: [] } }, once: `live/${id}` })
+  ```
+  `url` 里是发送时固定另加的参数，会给用户看，没有就空着；Discord 加上 `wait`，才知道有没有发成。`send_to`：Slack 是 `hooks.slack.com`，飞书 `open.feishu.cn`，钉钉 `oapi.dingtalk.com`，企业微信 `qyapi.weixin.qq.com`。飞书、钉钉、企业微信出错时也回 200，要看 `body` 里的 `code` 或 `errcode` 是不是 0。
+- 用户自己的服务器、不知道是哪个网站的 webhook，做成 `"type": "url"` 的设置，权限同样引用它，请求写 `url: context.settings.webhook`；在 `message` 里说明应用和记录里看得到这个网址，知道是哪个网站的话可以改成密钥。
+- 愿望里直接写了这种网址时，不要抄进清单、代码、例子和 `message`，照样做成设置，请用户自己粘贴。
 - 密钥用 `secret`（见上），不要写进 `headers`、网址或正文；`headers` 只能写类型声明里列的那几种，`Content-Type` 不用写。
 - `once` 是这件事固定的编号：同一件事每次运行都一样，如保存的那条数据的键、日期；不要用当前时间的时分秒或随机数。提交成功过的不会再发，`result` 是 `already_sent`。同一件事改了内容、要再提交一次的才换编号，如加上第几版。
 - 非 2xx 不会自己抛出错误，要看 `status`；不会跟着跳转。
 - 抛出的错误 `code` 是 `uncertain` 时，不知道有没有成功：不要重试，不要换编号再发，让这次运行失败。
 - 预演时没有真的发，`result` 是 `preview`，`body` 是空的：先看 `result`，不要去解析它。
-- 默认每次提交都会问用户（他批准时可以选这次运行里、或以后都允许），所以能合成一次的就合成一次；正文最大 100 KB。在 `message` 里说明会先问他，和要填的网址、密钥从哪里来。
+- 默认每次提交都会问用户，他不在时就等着、不会发；会自己运行的，启用前那一页可以改成自动提交。能合成一次的就合成一次；正文最大 100 KB。在 `message` 里说明默认会先问他、在哪里改，和要填的网址、密钥从哪里来。
 - 不能发邮件、上传文件，也不能发到内网地址。
 - 例子里回复写全：`{"ok": {"status": 200, "result": "sent", "location": null, "content_type": "application/json", "body": "{}", "incomplete": false}}`。
 
@@ -551,6 +565,23 @@ mod tests {
         p.validate().unwrap();
         let samples = samples();
         assert!(samples.contains("export async function act") && samples.contains("\"steps\""));
+
+        // “往网站提交”里整个网址是密钥的
+        let from = RULES.find("有了网址就能发的").unwrap();
+        let after = |s: &str| {
+            let rest = &RULES[from..];
+            let rest = &rest[rest.find(s).expect(s) + s.len()..];
+            let mut v = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+            v.next().unwrap().unwrap()
+        };
+        let m = json!({
+            "id": "a", "version": 1, "name": "a",
+            "settings": after("\"settings\": "),
+            "permissions": after("\"permissions\": "),
+            "triggers": [{"event": "manual", "actor": "main"}],
+        });
+        let m: Manifest = serde_json::from_value(m).unwrap();
+        m.validate().unwrap();
 
         // “读文件”一节的片段
         let from = RULES.find("## 读文件").unwrap();

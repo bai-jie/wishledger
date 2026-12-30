@@ -32,7 +32,7 @@ use crate::{
 /// 20：`from_files` 多记应用文件是哪种（分享、备份）。
 /// 21：例子的步骤里可以有 `canvas`。
 /// 24：规则的 `per_day`，`auto_sends` 等往网站提交的几张表。
-/// 25：打开旧数据时会升级；设置表里记着升级前的备份。
+/// 25：打开旧数据时会升级；设置表里记着升级前的备份。密钥可以是完整的网址，`apps` 的 `pending` 里有为它选的自动提交。
 pub const FORMAT_VERSION: u32 = 25;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;

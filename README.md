@@ -102,6 +102,7 @@ Excel 和 PDF 也有附带的“Excel 读取”“PDF 读取”，许愿时直�
 ```sh
 wl secrets add api.example.com   # 提示后粘贴；只会发给这个网站
 wl settings <应用> key=api-example-com
+wl secrets add --address discord.com   # 整个网址都是密钥的（如 webhook）：粘贴完整的网址
 wl secrets where                 # 值现在存在哪里
 ```
 

@@ -211,6 +211,14 @@ pub(crate) mod tests {
                 "密钥能发给的网站变了",
             ),
             (
+                "UPDATE secrets SET body = json_set(body, '$.address', '1')",
+                "密钥能发给的网站变了",
+            ),
+            (
+                "UPDATE apps SET pending = json_set(pending, '$.sends', json('[{\"of\":{\"permission\":\"net.send\",\"item\":\"a.example.com\"},\"sites\":[\"a.example.com\"],\"per_day\":{\"most\":null}}]')) WHERE app = 'tidy'",
+                "多出了启用后自动提交的网站",
+            ),
+            (
                 "UPDATE model_services SET body = json_set(body, '$.base_url', 'https://b.example.com/v1')",
                 "密钥能发给的网站变了",
             ),
@@ -228,7 +236,10 @@ pub(crate) mod tests {
         let root = crate::tests::migrate::old_data();
         let path = root.path().join("data/ledger.db");
         let sql = "UPDATE versions SET package = json_set(package, '$.manifest.permissions.\"fs.list\"', json('[\"~\"]'))
-                   WHERE app IN ('mover', 'tidy')";
+                   WHERE app IN ('mover', 'tidy');
+                   UPDATE apps SET pending = json_set(pending, '$.sends',
+                     json('[{\"of\":{\"permission\":\"net.send\",\"item\":\"a.example.com\"},\"sites\":[\"a.example.com\"],\"per_day\":{\"most\":null}}]'))
+                   WHERE app = 'tidy';";
         with(&path, sql).unwrap();
         let conn = Connection::open(&path).unwrap();
         let of = |app: &str| -> (bool, bool, Option<i64>, Option<String>) {
@@ -242,6 +253,14 @@ pub(crate) mod tests {
         // 等着确认的新版本还是那个
         assert_eq!(of("tidy"), (false, false, Some(2), None));
         assert_eq!(of("notes"), (true, true, None, None));
+        let sends: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM apps WHERE json_extract(pending, '$.sends') IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(sends, 0, "启用后自动提交的，也要重新选");
         let rows: i64 =
             (conn.query_row("SELECT COUNT(*) FROM app_data", [], |r| r.get(0))).unwrap();
         assert_eq!(rows, 2, "保存的数据还在");

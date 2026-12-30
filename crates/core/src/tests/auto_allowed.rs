@@ -198,6 +198,7 @@ fn every_kind_of_permission_is_listed() {
         title: "测试".into(),
         send_to: "a.example.com".into(),
         value: Some(crate::secrets::SecretValue("0123456789".into())),
+        address: false,
     };
     let Response::Secret(secret) = e.run(secret) else {
         panic!()

@@ -24,6 +24,7 @@ use crate::{
         ItemNow, PermissionItem, Permissions, SECRET, Scope, ScopeItem, expand_home, valid_domain,
         valid_folder,
     },
+    secrets::{same_address, site_in, site_shown},
     sends::PerDay,
     types::{Preview, Resource},
 };
@@ -132,7 +133,7 @@ impl Rule {
     }
 
     /// 权限开关现在算什么。往网站提交的“允许”只对选的时候看到的网站有效：
-    /// 设置换了别的网站，就回到每次都问。
+    /// 设置换了别的网站、别的网址，就回到每次都问。
     pub(crate) fn choice_for(&self, i: &ItemNow) -> Choice {
         let unset = Choice::unset(&i.of.permission);
         match (self.choice(), &i.scope) {
@@ -516,6 +517,7 @@ impl Approver<'_> {
                     || self.in_folders(&other, p)
             }
             (Scope::Domains(d), Resource::Domain(h)) => d.iter().any(|s| domain_matches(s, h)),
+            (Scope::Domains(d), Resource::Address(a)) => d.iter().any(|s| same_address(s, a)),
             (Scope::Events(e), Resource::Event(t)) => e.contains(t),
             (Scope::Secrets(s), Resource::Secret(id)) => s.contains(id),
             _ => false,
@@ -562,6 +564,9 @@ impl Approver<'_> {
         // 需要范围的能力：资源必须填了，而且全部在范围内
         match resources.iter().find(|r| !self.in_scope(scope, chosen, r)) {
             Some(Resource::Path(p)) if let Some(why) = moved(p) => deny(MOVED.into()).detail(&why),
+            Some(Resource::Address(a)) => {
+                deny(format!("超出清单的 {key} 权限")).detail(&site_shown(a, None))
+            }
             Some(
                 Resource::Path(r) | Resource::Domain(r) | Resource::Event(r) | Resource::Secret(r),
             ) => deny(format!("超出清单的 {key} 权限")).detail(r),
@@ -677,6 +682,7 @@ impl Approver<'_> {
                 .any(|f| resolve_scope(f, self.home) == Path::new(p)),
             Resource::Path(p) => self.in_folders(&r.folders, p),
             Resource::Domain(d) => r.domains.iter().any(|s| domain_matches(s, d)),
+            Resource::Address(a) => r.domains.iter().any(|s| domain_matches(s, site_in(a))),
             Resource::Event(_) | Resource::Secret(_) => false,
         };
         let resources = &q.preview.resources;

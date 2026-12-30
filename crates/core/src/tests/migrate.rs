@@ -64,6 +64,7 @@ fn lived_in() -> Env {
         title: "天气网站".into(),
         send_to: "a.example.com".into(),
         value: Some(SecretValue("not-a-real-key-000000".into())),
+        address: false,
     });
     e.run(Command::SetModelUse {
         what: "wish".into(),
@@ -132,6 +133,24 @@ fn lived_in() -> Env {
     choose(&e, "mover", "fs.list:~/Downloads", Choice::Deny);
     here.store(false, Ordering::SeqCst);
     e.trigger("mover");
+
+    // 提交过几次，有的不知道有没有成功，接着没等到答复
+    page("/two", "收到了");
+    site.pages
+        .lock()
+        .unwrap()
+        .insert("/gone".into(), "close".into());
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+        "permissions": {"net.send": ["a.example.com", "c.example.com"]}});
+    let body = "const send = async (site: string, path: string, once?: string) => {
+          try { return (await net.send({ url: `http://${site}.example.com${path}`, method: 'POST', text: 'x', ...(once ? { once } : {}) })).result; }
+          catch (e: any) { return e.code; } };
+        return [await send('a', '/hook'), await send('a', '/hook', 'k1'), await send('a', '/gone'), await send('a', '/gone', 'k2'),
+          await send('c', '/two')].join(' ');";
+    e.enable(package("poster", 1, m, &by_hand(body)));
+    choose(&e, "poster", "net.send:a.example.com", Choice::Allow);
+    let d = e.trigger("poster");
+    assert_eq!(says(&d), "sent sent uncertain uncertain denied");
     here.store(true, Ordering::SeqCst);
 
     // 以后都允许
@@ -345,6 +364,7 @@ fn everything_works_afterwards() {
             ("mover", Enabled),
             ("notes", Enabled),
             ("off", Disabled),
+            ("poster", Enabled),
             ("tidy", Enabled)
         ]
     );
@@ -353,7 +373,13 @@ fn everything_works_afterwards() {
     let Response::Rules(rules) = e.run(Command::Rules {}) else {
         panic!()
     };
-    assert_eq!(rules.len(), 4);
+    assert_eq!(rules.len(), 5);
+    let sends = rules.iter().filter(|r| r.per_day.is_some());
+    let sends: Vec<_> = sends
+        .map(|r| (r.spec.app.as_deref().unwrap(), &r.spec.domains[..]))
+        .collect();
+    let only = &["a.example.com".to_string()][..];
+    assert_eq!(sends, [("tidy", only), ("poster", only)], "没有变宽");
     let look = e.look().now;
     assert_eq!((look.look.font_size, look.trying), (18, None));
     assert_eq!(look.apps.len(), 1);
@@ -362,7 +388,10 @@ fn everything_works_afterwards() {
         panic!()
     };
     assert!(secrets.len() == 2 && secrets.iter().all(|s| !s.missing));
-    assert_eq!(super::unanswered::only(&e).app, "mover");
+    let left: Vec<_> = (super::unanswered::list(&e).into_iter())
+        .map(|x| x.app)
+        .collect();
+    assert_eq!(left, ["poster", "mover"]);
     let t = e.timeline();
     assert!(t.iter().any(|x| x.app_id == "gone"), "卸载了的，历史还在");
     assert!(e.records(RecordType::Unreadable).is_empty());
@@ -377,6 +406,56 @@ fn everything_works_afterwards() {
     e.clock.fetch_add(7_200_000, Ordering::SeqCst);
     e.sys().tick().unwrap();
     assert_eq!(e.note_titles(), ["吃药", "吃药"]);
+}
+
+/// 升级前提交过的，重新运行时认得出来：成功的不再发，不知道的先问；写没写 `once` 都一样。
+#[test]
+fn submissions_are_remembered() {
+    for allow in [false, true] {
+        let root = old_data();
+        let site = site();
+        for path in ["/hook", "/gone", "/two"] {
+            (site.pages.lock().unwrap()).insert(path.into(), html("好"));
+        }
+        let e = open(&root, |o| {
+            o.net.test_server = Some(site.addr);
+            can_answer(o);
+        });
+        let hits = |path: &str| {
+            let raw = site.raw.lock().unwrap();
+            raw.iter()
+                .filter(|r| r.starts_with(&format!("POST {path} ")))
+                .count()
+        };
+        let x = super::unanswered::list(&e);
+        let x = x.into_iter().find(|x| x.app == "poster").unwrap();
+        let mut asked = 0;
+        let d = std::thread::scope(|s| {
+            let t = s.spawn(|| super::unanswered::rerun(&e, &x, true));
+            while !t.is_finished() {
+                for p in pending(&e) {
+                    assert!(p.summary.contains("不知道有没有成功"), "{}", p.summary);
+                    assert_eq!(hits("/gone"), if allow { asked } else { 0 });
+                    asked += 1;
+                    e.run(Command::Answer {
+                        id: p.id,
+                        digest: p.digest,
+                        allow,
+                        note: String::new(),
+                        whole_run: false,
+                        always: None,
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            t.join().unwrap()
+        });
+        let gone = if allow { "sent sent" } else { "denied denied" };
+        assert_eq!(says(&d), format!("already_sent already_sent {gone} sent"));
+        assert_eq!(asked, 2);
+        assert_eq!((hits("/hook"), hits("/two")), (0, 1));
+        assert_eq!(hits("/gone"), if allow { 2 } else { 0 });
+    }
 }
 
 /// 停在哪里都一样：要么还是原来的，要么已经升好。

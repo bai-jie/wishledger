@@ -92,6 +92,8 @@ pub(super) struct Before {
     stricter: usize,
     /// 每个密钥能发到哪里
     sites: BTreeSet<String>,
+    /// 为待启用的版本选的“自动提交”，启用后就成了“允许”
+    staged: BTreeSet<String>,
 }
 
 impl Before {
@@ -113,6 +115,7 @@ impl Before {
             allowed,
             stricter,
             sites: sites(tx)?,
+            staged: staged(tx)?,
         })
     }
 
@@ -124,7 +127,8 @@ impl Before {
             }
             tx.execute(
                 "UPDATE apps SET enabled = 0, active = NULL,
-                   pending = json_set(COALESCE(pending, json_object('config', json(active))), '$.confirmed', NULL)
+                   pending = json_remove(json_set(COALESCE(pending, json_object('config', json(active))),
+                     '$.confirmed', NULL), '$.sends')
                  WHERE app = ?1",
                 [&app],
             )?;
@@ -215,6 +219,9 @@ impl Before {
         if !sites(tx)?.is_subset(&self.sites) {
             return Err(refused("密钥能发给的网站变了"));
         }
+        if !staged(tx)?.is_subset(&self.staged) {
+            return Err(refused("多出了启用后自动提交的网站"));
+        }
         // “允许”的规则要和原来一字不差：范围、网站、次数都不会变大
         let (allowed, stricter) = rules(tx)?;
         let mut left = self.allowed.clone();
@@ -304,9 +311,18 @@ fn agreed(tx: &Transaction) -> DbResult<BTreeMap<String, Value>> {
 /// 每个密钥、每个模型服务会把密钥发到哪里。
 fn sites(tx: &Transaction) -> DbResult<BTreeSet<String>> {
     tx.prepare(
-        "SELECT json_array('secret', id, json_extract(body, '$.send_to')) FROM secrets UNION ALL
+        "SELECT json_array('secret', id, json_extract(body, '$.send_to'), json_extract(body, '$.address')) FROM secrets UNION ALL
          SELECT json_array('service', id, json_extract(body, '$.base_url'), json_extract(body, '$.secret'))
            FROM model_services",
+    )?
+    .query_map([], |r| r.get(0))?
+    .collect()
+}
+
+fn staged(tx: &Transaction) -> DbResult<BTreeSet<String>> {
+    tx.prepare(
+        "SELECT json_array(app, json(s.value)) FROM apps, json_each(pending, '$.sends') s
+         WHERE pending IS NOT NULL",
     )?
     .query_map([], |r| r.get(0))?
     .collect()

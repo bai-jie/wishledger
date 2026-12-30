@@ -43,8 +43,10 @@ use crate::{
     review::{PermissionReview, trigger_texts},
     runs::{RunKind, RunStart, end_record},
     sandbox::{self, Stop},
+    secrets,
     secrets::HIDDEN,
     sends,
+    switches::apply_staged,
     switches::{chosen_lines, item_text},
     text::clip,
     timeline::{Operation, OperationStatus, RunDetail},
@@ -273,7 +275,25 @@ impl System {
                     body.as_object_mut().map(|o| o.shift_remove(k));
                 }
             }
-            Command::SetSecret { value: Some(_), .. } => body["value"] = json!(HIDDEN),
+            Command::SetSecret {
+                id,
+                title,
+                send_to,
+                value,
+                ..
+            } => {
+                if id.as_ref().is_some_and(|i| i.contains("://")) {
+                    body["id"] = json!(HIDDEN);
+                }
+                if value.is_some() {
+                    body["value"] = json!(HIDDEN);
+                }
+                // 完整的网址可能贴错了地方；存不进去，也不能留在账本里
+                body["send_to"] = json!(secrets::site(send_to));
+                if title.contains("://") {
+                    body["title"] = json!(HIDDEN);
+                }
+            }
             Command::SetModelService { key: Some(_), .. } => body["key"] = json!(HIDDEN),
             Command::SetSettings { app, values } => {
                 for key in c.misplaced_secrets(app, values)? {
@@ -320,11 +340,15 @@ impl System {
                 choice,
                 seen,
                 per_day,
+                active,
             } => {
-                c.set_permission(&app, &of, choice, seen.as_deref(), per_day)?;
+                c.set_permission(&app, &of, choice, seen.as_deref(), per_day, active)?;
                 // 去掉的是卸载以后留下的：没有权限可列
                 if c.app(&app)?.is_none() {
                     return Ok(Response::Done);
+                }
+                if active {
+                    return self.perform(Command::Permissions { app, active }, parent);
                 }
                 Response::Permissions(c.permissions(&app)?.0)
             }
@@ -571,7 +595,8 @@ impl System {
                 title,
                 send_to,
                 value,
-            } => Response::Secret(c.set_secret(id, title, &send_to, value)?),
+                address,
+            } => Response::Secret(c.set_secret(id, title, &send_to, value, address)?),
             Command::SecretStore {} => Response::SecretStore(c.secret_store()?),
             Command::UnlockSecrets {} => Response::SecretStore(c.unlock_secrets()?),
             Command::MoveSecrets { to, leave_locked } => {
@@ -1029,6 +1054,7 @@ impl Core {
                 a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
                     config,
                     confirmed: None,
+                    sends: vec![],
                 });
                 Ok(())
             })?;
@@ -1526,7 +1552,8 @@ impl Core {
         let app = loaded.id();
         let was_running = a.enabled && a.paused.is_none();
         a.active = Some(loaded.config.clone());
-        a.pending = None;
+        let staged = a.pending.take().filter(|p| p.config == loaded.config);
+        apply_staged(tx, app, staged.map(|p| p.sends).unwrap_or_default())?;
         a.enabled = true;
         a.paused = None;
         a.failures = 0;
@@ -1663,8 +1690,7 @@ impl Core {
                 .ok_or_else(|| invalid(format!("没有设置 {k}")))?;
             check_setting(&k, spec, &v).map_err(invalid)?;
             if spec.kind == SettingKind::Secret && !v.is_empty() {
-                self.check_secret(&v, spec.send_to.as_deref().unwrap_or_default())?
-                    .map_err(invalid)?;
+                self.check_setting_secret(&v, spec)?.map_err(invalid)?;
             }
             if !v.is_empty() && p.manifest.chosen_folders().contains(&k.as_str()) {
                 v = self.choose_folder(&v).map_err(invalid)?;
@@ -1679,9 +1705,14 @@ impl Core {
             .effective_permissions(&config.settings, true)
             .map_err(invalid)?;
         self.update_app(app, |_, a| {
-            let confirmed = a.pending.as_ref().and_then(|p| p.confirmed.clone());
-            a.pending =
-                (a.active.as_ref() != Some(&config)).then_some(Pending { config, confirmed });
+            let (confirmed, sends) = (a.pending.take())
+                .map(|p| (p.confirmed, p.sends))
+                .unwrap_or_default();
+            a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
+                config,
+                confirmed,
+                sends,
+            });
             Ok(())
         })?;
         Ok(())
@@ -2277,6 +2308,7 @@ impl Core {
             a.pending = Some(Pending {
                 config,
                 confirmed: None,
+                sends: vec![],
             });
             Ok(())
         })?;

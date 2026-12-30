@@ -473,8 +473,9 @@ types! {
         body: String,
     }
     NetSendArgs {
-        /// 网址，只支持 `https://`；网站要写在清单里
-        url: String,
+        /// 网址，只支持 `https://`；网站要写在清单里。网址本身是密钥的（`send_as` 是 `url`）不写，只写 `secret`
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
         /// POST、PUT、PATCH 或 DELETE；DELETE 不能带正文
         method: SendMethod,
         /// 正文是 JSON。`json`、`form`、`text` 最多写一个，不超过 100 KB

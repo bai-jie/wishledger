@@ -121,6 +121,7 @@ pub fn set(
         choice: to,
         seen: entry.as_ref().and_then(|e| e.seen.clone()),
         per_day,
+        active: false,
     };
     let Some(e) = entry else {
         // 不在清单里的只能去掉，由核心核对

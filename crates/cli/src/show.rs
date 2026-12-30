@@ -16,7 +16,7 @@ use wishledger_core::{
     manifest::{Example, ExampleRequest, ON, Package, SettingKind},
     progress::{StepKind, WishProgress},
     review::PermissionReview,
-    secrets::{SecretInfo, SecretPlace, SecretStore},
+    secrets::{SecretInfo, SecretPlace, SecretStore, site_in},
     send_items::{ItemName, ItemValue, SendItems},
     switches::item_text,
     text::exact,
@@ -682,6 +682,9 @@ fn asked_for(p: &PendingApproval) -> String {
             Resource::Path(s) | Resource::Domain(s) | Resource::Event(s) => {
                 format!("实际位置：{}", esc(s))
             }
+            Resource::Address(s) => {
+                format!("实际位置：{}（完整的网址是密钥）", esc(site_in(s)))
+            }
             Resource::Secret(s) => format!("带上密钥：{}", esc(s)),
         });
         for r in places {
@@ -1339,7 +1342,8 @@ pub fn rule(r: &Rule) -> String {
     add("应用", s.app.clone().unwrap_or_default());
     add("能力", s.capability.clone().unwrap_or_default());
     add("目录", s.folders.join("、"));
-    add("域名", s.domains.join("、"));
+    let sites: Vec<_> = s.domains.iter().map(|d| site_in(d)).collect();
+    add("域名", sites.join("、"));
     add("命令", s.commands.join("；"));
     add("说明", s.note.clone());
     out
@@ -1352,6 +1356,9 @@ fn secret(s: &SecretInfo) -> String {
         esc(&s.spec.title),
         esc(&s.spec.send_to)
     );
+    if s.spec.address.is_some() {
+        out += "；整个网址都是密钥";
+    }
     if s.missing {
         out += "；值不见了，要重新填";
     }
@@ -1531,9 +1538,11 @@ pub fn response(r: &Response) -> String {
                     );
                 }
                 if let Some(site) = &s.spec.send_to {
+                    let whole = s.spec.send_as.as_ref().is_some_and(|s| s.is_address());
                     let _ = write!(
                         out,
-                        "\n  填密钥库里的名字；没有就先运行 wishledger secrets add <网站>，网站是：{}",
+                        "\n  填密钥库里的名字；没有就先运行 wishledger secrets add {}<网站>，网站是：{}",
+                        if whole { "--address " } else { "" },
                         esc(site)
                     );
                 }

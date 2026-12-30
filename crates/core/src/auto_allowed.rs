@@ -23,6 +23,7 @@ use crate::{
     ledger::{DbResult, Record, activations, agreed_commands, app_id},
     llm::LlmUse,
     manifest::{ItemNow, PermissionItem, Permissions, SECRET, Scope, ScopeItem},
+    secrets::site_shown,
     switches::{AutoSends, PermissionEntry},
     types::{Preview, Resource},
 };
@@ -227,7 +228,10 @@ fn place_in(s: &Scope, home: &Path) -> Vec<Resource> {
             .map(|f| Resource::Path(resolve_scope(f, home).to_string_lossy().into_owned()))
             .collect(),
         Scope::Domains(d) => (d.iter())
-            .map(|d| Resource::Domain(d.replace('*', "wishledger-any")))
+            .map(|d| match d.contains('@') {
+                true => Resource::Address(d.clone()),
+                false => Resource::Domain(d.replace('*', "wishledger-any")),
+            })
             .collect(),
         Scope::Events(e) => e.iter().cloned().map(Resource::Event).collect(),
         Scope::Secrets(s) => s.iter().cloned().map(Resource::Secret).collect(),
@@ -496,7 +500,7 @@ impl Core {
         // 只有用户选过“允许”的提交才会轮到模型决定，所以照真的应用看
         if hits("net.send") && r.commands.is_empty() {
             for a in self.enabled_apps().unwrap_or_default() {
-                let items = a.manifest.items(&a.config.settings);
+                let items = self.items_of(&a).unwrap_or_default();
                 let sends = items.iter().filter(|i| i.of.permission == capability::SEND);
                 out.extend(sends.flat_map(|i| self.item_probes(&a, i)));
             }
@@ -578,7 +582,7 @@ impl Core {
         let enabled = self.enabled_since(agreed, a.id())?;
         let mut tightened = 0;
         let mut out = vec![];
-        for (i, e) in (a.manifest.items(&a.config.settings).iter())
+        for (i, e) in (self.items_of(a)?.iter())
             .filter_map(|i| Some((i, entries.iter().find(|e| e.of == i.of)?)))
         {
             // 往网站提交的本来就要问，那不算收紧；选了“允许”的另外列，见 `send_items`
@@ -634,10 +638,14 @@ impl Core {
     fn agreed_always(&self, r: &Record, app: &str, site: &str) -> bool {
         let to = || {
             let q = self.store.record(r.body["id"].as_i64()?).ok()??;
-            let url = self.store.resolve(&q, "/args").ok()?["url"].clone();
-            let url = url::Url::parse(url.as_str()?).ok()?;
-            (q.body["app_id"] == app && q.body["capability"] == "net.send")
-                .then(|| url.host_str().map(str::to_string))?
+            let args = self.store.resolve(&q, "/args").ok()?;
+            let to = match site.split_once('@') {
+                Some((id, _)) => (args["secret"] == id).then(|| site.to_string()),
+                None => (url::Url::parse(args["url"].as_str()?).ok()?)
+                    .host_str()
+                    .map(str::to_string),
+            };
+            to.filter(|_| q.body["app_id"] == app && q.body["capability"] == "net.send")
         };
         r.body["command"] == "answer"
             && !r.body["always"].is_null()
@@ -646,7 +654,7 @@ impl Core {
 
     /// 选了以后都允许的“往网站提交”。换了网站的，开关已经不算“允许”。
     fn send_items(&self, agreed: &Agreed, a: &LoadedApp) -> DbResult<Vec<AutoItem>> {
-        let now = a.manifest.items(&a.config.settings);
+        let now = self.items_of(a)?;
         let sends = now.iter().filter(|i| i.of.permission == capability::SEND);
         let sends: Vec<_> = sends.collect();
         if sends.is_empty() {
@@ -656,6 +664,7 @@ impl Core {
             Ok(l) => l.review.items,
             Err(_) => return Ok(vec![]),
         };
+        let secrets = self.secret_specs()?;
         let mut out = vec![];
         for i in sends {
             let on = |e: &&PermissionEntry| e.of == i.of && e.choice == Choice::Allow;
@@ -668,7 +677,11 @@ impl Core {
             let Some(mut j) = self.judge_all(self.item_probes(a, i))? else {
                 continue;
             };
-            let site = sites.join("、");
+            let shown: Vec<_> = sites
+                .iter()
+                .map(|s| site_shown(s, Some(&secrets)))
+                .collect();
+            let site = shown.join("、");
             // 次数用完了，和提交时的判断一样（`auto_send`）
             if let (Some(most), Really::Auto | Really::Model) = (auto.per_day.most, j.really)
                 && auto.used >= most
@@ -809,10 +822,14 @@ impl Core {
         let (mut apps_used, mut sends_used) = (vec![], vec![]);
         for a in &apps {
             for item in self.send_items(&agreed, a)? {
-                if let AutoWhat::Send { site, .. } = &item.what {
-                    let site = site.clone();
+                if let AutoWhat::Send { of, .. } = &item.what {
+                    let now = self.items_of(a)?.into_iter().find(|i| i.of == *of);
+                    let sites = match now.and_then(|i| i.scope) {
+                        Some(Scope::Domains(d)) => d,
+                        _ => vec![],
+                    };
                     sends_used.push(t.add(move |s| {
-                        let to = |r: &Resource| matches!(r, Resource::Domain(d) if *d == site);
+                        let to = |r: &Resource| matches!(r, Resource::Domain(d) | Resource::Address(d) if sites.contains(d));
                         s.app() == a.id()
                             && s.capability() == "net.send"
                             && s.resources.iter().any(to)
@@ -821,7 +838,7 @@ impl Core {
                 out.sends.push(item);
             }
             let (items, tightened) = self.app_items(&agreed, a)?;
-            let now = a.manifest.items(&a.config.settings);
+            let now = self.items_of(a)?;
             let mut mine = vec![];
             for x in &items {
                 let AutoWhat::Permission { of, .. } = &x.what else {
