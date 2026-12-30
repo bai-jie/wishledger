@@ -4,7 +4,7 @@
 import { appBar } from "/appbar.js";
 import { colored } from "/effects.js";
 import { opened } from "/look.js";
-import { run } from "/api.js";
+import { run, runWithFiles } from "/api.js";
 import { action, button, empty, escape, feel, fill, h, hush, message, turns, u } from "/dom.js";
 import { firstReminder, hearing } from "/phone.js";
 import { board } from "/widgets.js";
@@ -211,7 +211,7 @@ export async function show(root, { id, reload, shared }) {
     if (body.firstChild !== paint.root) fill(body, paint.root);
     window.scrollTo(0, y);
     fill(foot, info.sends_to.length > 0 && h("p", { class: "hint" },
-      "按它的权限，在这里填的内容可能会发给：", info.sends_to.map((x, i) => [i > 0 && "、", u(x)]), "。"));
+      `按它的权限，在这里填的内容${info.picks_up_to ? "、选的文件" : ""}可能会发给：`, info.sends_to.map((x, i) => [i > 0 && "、", u(x)]), "。"));
   }
 
   function searchFor(next, now) {
@@ -401,7 +401,7 @@ export async function show(root, { id, reload, shared }) {
   };
 
   /** 一次一个，按点的顺序；等着的时候别的还能点。 */
-  function act(a, values, label, key, chat = false) {
+  function act(a, values, label, key, { chat = false, files = new Map() } = {}) {
     if (queue.doing.has(key)) return;
     const back = paint.remember();
     // 对话自己会说在做什么
@@ -416,10 +416,11 @@ export async function show(root, { id, reload, shared }) {
       const tap = crypto.randomUUID();
       queue.tap = watchTap({ tap, label, here: () => !!queue.page, home: shared.home_folder, told: (mine, others) => queue.page?.working(mine, others, true) });
       try {
-        const d = await run("app_act", { app: id, version, action: a.name, data: a.data ?? null, values, label, tap });
+        const args = { app: id, version, action: a.name, data: a.data ?? null, values, label, tap };
+        const d = await (files.size > 0 ? runWithFiles("app_act", args, files) : run("app_act", args));
         clearTimeout(slow);
         queue.tap.end();
-        if (!d.entry.input_error && !d.entry.error) paint.submitted(key, values);
+        if (!d.entry.input_error && !d.entry.error) paint.submitted(key, values, files);
         if (queue.page) queue.page.done(d, chat);
         else if (d.entry.input_error || d.entry.error) late(failure(d.entry), " ", link(d.entry.run_id, "看详情"));
       } catch (e) {

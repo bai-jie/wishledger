@@ -66,7 +66,7 @@ pub(crate) fn about(permission: &str) -> &'static str {
     match permission {
         capability::RAW_CONTENT => "读你选的那个文件原样的内容，任何类型都行，最大 3 MB",
         capability::IMAGE_CONTENT => {
-            "看你选的那张图片（含 PDF 里扫描的页），读到的是缩小过的，没有拍摄位置等信息"
+            "看你选的那张图片或扫描的 PDF，缩小过，没有拍摄位置等信息"
         }
         _ => "读你选的那个文本文件的内容，最大 1 MB",
     }

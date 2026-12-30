@@ -141,6 +141,21 @@ export async function run(command, args = {}) {
   return r.data;
 }
 
+/** 带着当场选的文件的界面操作：`files` 是字段名 → 文件，这时才读出来，和那一下一起交给核心。 */
+export async function runWithFiles(command, args, files) {
+  const picked = {};
+  for (const [name, file] of files) picked[name] = { name: file.name, data: await base64(file) };
+  return (await finish(await post("/api/act", { command, ...args, picked }, 120_000))).data;
+}
+
+const base64 = (file) => new Promise((done, failed) => {
+  const r = new FileReader();
+  r.onload = () => done(r.result.slice(r.result.indexOf(",") + 1));
+  // 选了以后改过、删了，浏览器就不给读了
+  r.onerror = () => failed(new ApiError("invalid", "选的文件读不出来，可能改过或不在了，请重新选"));
+  r.readAsDataURL(file);
+});
+
 /**
  * 问安卓版的外壳：`status` 手机上打开了哪些、`ask` 去系统里打开、`keep` 保持运行、
  * `restart` 重新启动核心、`bars` 底色、`back` 返回由谁做、`feel` 轻轻震一下、`ready` 第一屏画好了；

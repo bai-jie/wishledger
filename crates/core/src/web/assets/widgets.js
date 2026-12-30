@@ -5,6 +5,7 @@
 
 import { canvases } from "/canvas.js";
 import { chats } from "/chat.js";
+import { size } from "/contents.js";
 import { copy, dismissable, escape, feel, fill, h, u } from "/dom.js";
 import { SVG, appIcon, hue, icon, tile } from "/icons.js";
 import { frame, pictures, viewer } from "/pictures.js";
@@ -445,7 +446,7 @@ const monday = (d) => later(d, -((d.getDay() + 6) % 7));
 
 /**
  * 应用的框：上面写明是应用提供的，部件、悬浮按钮和弹出的内容都在框里面。
- * `act(action, values, label, key)` 做一次操作，没有就是只看；`enabled()` 现在能不能操作；
+ * `act(action, values, label, key, { files })` 做一次操作，没有就是只看；`files` 是当场选的文件；`enabled()` 现在能不能操作；
  * `look(字, 不等)` 在写了 search_all 的地方搜的字变了，没有就不能搜；这一份 `info` 是搜什么画的在 `info.search`；
  * `chat` 问和停止正在写的回答，见 chat.js；`onsheet(放结果的地方)`：面板弹出了，关上时是 null；`picture` 向核心取一张图，`stale` 图已经换了一批，见 pictures.js；`busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
  */
@@ -453,6 +454,10 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   const pics = pictures(picture, stale);
   const drawn = canvases({ code, act, enabled, busy, calm });
   const drafts = new Map();
+  /** 表单里当场选的文件：哪个表单 → 字段名 → 文件。只在这里，点了提交才读 */
+  const given = new Map();
+  /** 刚选的太大，没有收 */
+  const refused = new Set();
   const opened = new Set();
   const tabs = new Map();
   const folds = new Map();
@@ -924,6 +929,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     if (inSheet) sheetForms.add(key);
     const fields = v.fields.map((f) => (f.options ? { ...f, looks: f.options.map(choice), options: f.options.map((o) => choice(o).label) } : f));
     const typed = drafts.get(key) ?? drafts.set(key, new Map()).get(key);
+    const files = given.get(key) ?? given.set(key, new Map()).get(key);
     const valueOf = (f) => {
       const kept = typed.get(f.name);
       // 填了一半时，选的那项没有了
@@ -933,7 +939,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     const submit = (event) => {
       event.preventDefault();
       if (off(key)) return;
-      act(v.action, Object.fromEntries(fields.map((f) => [f.name, valueOf(f)])), v.submit, key);
+      act(v.action, Object.fromEntries(fields.map((f) => [f.name, valueOf(f)])), v.submit, key, { files: new Map([...files].filter(([name]) => typed.get(name))) });
     };
     const [lead, ...rest] = fields;
     // 填一两样就能交的画成一行；日期、类别这些附在下面，不改也行
@@ -943,7 +949,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       fields.map((f) => (quick && f !== lead ? extra : field)(f, `${key}/${f.name}`, valueOf(f), (x, draw) => {
         typed.set(f.name, x);
         if (draw) again();
-      }, quick)),
+      }, quick, { files, first: f === fields.find((x) => x.kind === "file") })),
       note(place(h("button", { type: "submit", class: "ui-press primary", disabled: off(key) }, h("span", {}, v.submit)), at, v.action, v.submit), { spot: key })), { key });
   }
 
@@ -961,7 +967,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       value && !f.required && el("button", { type: "button", class: "ui-more", disabled: off_, "aria-label": `不填${f.label}`, onclick: () => { set("", true); find(root, spot)?.focus(); } }, icon("close"))), { key: f.name });
   }
 
-  function field(f, spot, value, set, quick) {
+  function field(f, spot, value, set, quick, picks) {
     const label = h("span", { class: "label" }, f.label, f.required && !quick && h("span", { class: "required" }, "（必填）"));
     const hint = f.hint && h("span", { class: "hint" }, f.hint);
     // 字段名由应用起，会盖住表单自己的方法和属性（有个字段叫 remove，form.remove 就成了那个输入框）：加上前缀
@@ -973,6 +979,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     if (f.kind === "toggle") {
       return wrap(note(el("input", { ...props, required: false, type: "checkbox", role: "switch", checked: value === "true", onchange: (e) => set(String(e.currentTarget.checked)) }), { spot }), "toggle");
     }
+    if (f.kind === "file") return note(h("div", { class: "ui-field" }, label, fileInput(f, props, spot, value, set, picks, hint)), { key: f.name });
     if (f.kind === "multi" || (f.kind === "select" && (pictured || (flat && f.required)))) {
       const multi = f.kind === "multi";
       const chosen = value.split("\n");
@@ -999,6 +1006,37 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     const step = (by) => () => set(String(Math.min(f.max, Math.max(f.min, (Number(value) || (value === "" ? f.min - by : 0)) + by))), true);
     const by = (n, name, says) => note(el("button", { type: "button", class: "ui-more", disabled: props.disabled, "aria-label": `${f.label}${says}`, onclick: step(n) }, name), { spot: `${spot}${n}` });
     return wrap(h("span", { class: "ui-stepper" }, by(-1, "−", "减一"), input, by(1, "＋", "加一")));
+  }
+
+  /** 选一个文件：选择框是系统的，应用不能指定、不能预选，也看不到路径。 */
+  function fileInput(f, props, spot, value, set, { files, first }, hint) {
+    const got = value && files.get(f.name);
+    const most = info.picks_up_to ?? 0;
+    const pick = (e) => {
+      const [file] = e.currentTarget.files;
+      // 不清掉的话，再选同一个文件不会有动静
+      e.currentTarget.value = "";
+      if (!file) return;
+      const fits = file.size <= most;
+      if (fits) files.set(f.name, file);
+      refused[fits ? "delete" : "add"](spot);
+      set(fits ? file.name : "", true);
+    };
+    const drop = () => {
+      files.delete(f.name);
+      set("", true);
+      find(root, spot)?.focus();
+    };
+    return [
+      h("div", { class: `ui-file ${got ? "on" : ""}` },
+        h("label", {}, note(el("input", { ...props, type: "file", required: f.required && !got, "aria-label": got ? `${f.label}，选了 ${escape(got.name)}` : f.label, onchange: pick }), { spot }),
+          appIcon("file"), h("b", {}, got ? u(got.name) : "选一个文件…"), got && h("small", {}, size(got.size))),
+        got && note(el("button", { type: "button", class: "ui-more", disabled: props.disabled, "aria-label": `不选${f.label}`, onclick: drop }, icon("close")), { spot: `${spot}/x` })),
+      refused.has(spot) && !got && h("span", { class: "hint bad", role: "alert" }, `这个文件超过 ${size(most)}，它读不了，没有选上。`),
+      hint,
+      // 一个表单里说一遍就够了
+      first && h("span", { class: "hint" }, `只有你选的会交给它，最大 ${size(most)}。读过的内容它可能会留着。`),
+    ];
   }
 
   // ---------- 日历 ----------
@@ -1096,7 +1134,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     again();
     const box = dialog;
     // 手机上自动进输入框会马上弹出键盘，挡住别的字段
-    const field = matchMedia("(pointer: fine)").matches && box?.querySelector(".ui-field input:not([type=radio], [type=checkbox]), .ui-field textarea");
+    const field = matchMedia("(pointer: fine)").matches && box?.querySelector(".ui-field input:not([type=radio], [type=checkbox], [type=file]), .ui-field textarea");
     (field || box)?.focus({ preventScroll: true });
   }
 
@@ -1292,9 +1330,14 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     /** 对话里没有回答成，为什么。 */
     unanswered: talk.failed,
     /** 做成了：交上去的内容不再保留，其间又改过的留着；弹出来填的关上。 */
-    submitted(key, values) {
+    submitted(key, values, files) {
       const typed = drafts.get(key);
-      for (const [k, v] of Object.entries(values)) if (typed?.get(k) === v) typed.delete(k);
+      const picked = given.get(key);
+      for (const [k, v] of Object.entries(values)) {
+        if (typed?.get(k) !== v || picked?.get(k) !== files.get(k)) continue;
+        typed.delete(k);
+        picked?.delete(k);
+      }
       if (sheetForms.has(key) && !(typed?.size > 0)) up = null;
     },
   };
