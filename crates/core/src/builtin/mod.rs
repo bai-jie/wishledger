@@ -50,6 +50,8 @@ pub struct FileRead {
     pub sha256: String,
     /// 应用拿到的是缩小后的图片时，那张的校验和
     pub shrunk: Option<String>,
+    /// 这张图片上有没画出来的
+    pub partial: bool,
 }
 
 /// 内置 actor 处理一个请求时能用到的东西。

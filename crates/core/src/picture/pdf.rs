@@ -1,7 +1,7 @@
-//! 从 PDF 里取出扫描的一页：只取页里现成的那张图片，不画整页。也在放弃了系统权限的子进程里运行。
+//! 从 PDF 里取出扫描的一页。也在放弃了系统权限的子进程里运行。
 //!
-//! 只有这一页看得见的东西就是一张图片时才给，其他的说明原因：给了少一半、被盖住、被裁掉的内容，
-//! 应用和用户都看不出来。认不准的一律当成不行。
+//! 这一页看得见的东西就是一张图片时，直接取这张。另外还有字、图形、公章、批注的，由 `overlay.rs` 照原样叠好；
+//! 它画不了哪些，由这里的 `Survey` 走一遍找出来：不能悄悄少一块，也不能露出被盖住的。认不准的一律当成不行。
 
 use std::{
     cell::{Cell, RefCell},
@@ -32,6 +32,29 @@ const PIECES: &str = "这一页由几张图片拼成，取不出完整的一张"
 const PART: &str = "这一页只露出图片的一部分，没有给";
 const BLEND: &str = "这一页的图片是半透明的，或和别的叠在一起，取不准";
 const COLOR: &str = "这一页的图片用的颜色不支持（如印刷用的 CMYK）";
+/// 这几种叠加的方式都画得准
+const BLENDS: [&[u8]; 15] = [
+    b"Multiply",
+    b"Screen",
+    b"Overlay",
+    b"Darken",
+    b"Lighten",
+    b"ColorDodge",
+    b"ColorBurn",
+    b"HardLight",
+    b"SoftLight",
+    b"Difference",
+    b"Exclusion",
+    b"Hue",
+    b"Saturation",
+    b"Color",
+    b"Luminosity",
+];
+const JBIG2: &str = "这一页的图片是 JBIG2 格式，读不了";
+const FAX: &str = "这一页的图片是传真用的 CCITT 格式，读不了";
+const JPX: &str = "这一页的图片是 JPEG 2000 格式，读不了";
+/// 取不出一张，但可以试着把整页叠起来的；别的（如颜色对不上、坏了）叠出来也不可靠
+const TRY: [&str; 7] = [EXTRA, PIECES, PART, BLEND, JBIG2, FAX, JPX];
 const LAYERS: &str = "这一页有能隐藏的图层，看不准哪些该显示";
 
 type Res<T> = Result<T, String>;
@@ -648,11 +671,9 @@ impl<'a> Pdf<'a> {
             out = match &name[..] {
                 b"FlateDecode" | b"Fl" => self.unpredict(unzip(&out, most)?, p)?,
                 b"ASCII85Decode" | b"A85" => ascii85(&out)?,
-                b"JBIG2Decode" => return no("这一页的图片是 JBIG2 格式，读不了"),
-                b"CCITTFaxDecode" | b"CCF" => {
-                    return no("这一页的图片是传真用的 CCITT 格式，读不了");
-                }
-                b"JPXDecode" => return no("这一页的图片是 JPEG 2000 格式，读不了"),
+                b"JBIG2Decode" => return no(JBIG2),
+                b"CCITTFaxDecode" | b"CCF" => return no(FAX),
+                b"JPXDecode" => return no(JPX),
                 _ => return no("这一页的内容用了不支持的压缩方式"),
             };
         }
@@ -834,6 +855,37 @@ struct State {
     blend: bool,
     mask: bool,
     faint: bool,
+    // 下面几样只在 `Survey` 时用
+    /// 最多画到哪里，形状不是长方形的取它的外框
+    bound: Area,
+    /// 填色、描边用的是图案等画不准的颜色
+    odd_fill: bool,
+    odd_stroke: bool,
+    /// 当前的字体画不出来
+    no_font: bool,
+    isolated: bool,
+    /// 叠加的方式画不准
+    unsure: bool,
+}
+
+/// 叠整页时，画不了、画不准的。
+#[derive(Default)]
+pub(super) struct Survey {
+    /// 图片一共占多大
+    images: f64,
+    /// 图片一共多少像素
+    pixels: u64,
+    /// 最大的一张：每个单位长多少像素
+    dense: f64,
+    biggest: f64,
+    /// 有字画不出来
+    pub words: bool,
+    /// 有批注没有写长什么样
+    pub notes: bool,
+    /// 画不准、可能盖住别的东西的地方
+    pub boxes: Vec<Area>,
+    /// 没带在文件里、换成别的字体会画错字的
+    pub blank: Vec<String>,
 }
 
 struct Placed {
@@ -854,11 +906,96 @@ struct Reader<'p, 'a> {
     /// 画过字，出错时说得准一些
     wrote: bool,
     image: Option<Placed>,
+    survey: Option<Survey>,
+}
+
+fn size(a: Area) -> f64 {
+    (a[2] - a[0]).max(0.0) * (a[3] - a[1]).max(0.0)
 }
 
 impl Reader<'_, '_> {
+    /// 这里画了东西；画不准的话记下来。
+    fn mark(&mut self, s: &State, area: Area, odd: bool) {
+        if let Some(v) = &mut self.survey
+            && (odd || s.unsure || s.mask || s.blend && s.isolated)
+        {
+            let a = both(both(area, s.bound), self.page);
+            if size(a) > 0.0 {
+                v.boxes.push(a);
+            }
+        }
+    }
+
+    /// 选了一种字体，返回画不画得出来。
+    fn font(&mut self, resources: &Dict, name: &[u8]) -> Res<bool> {
+        let Some(v) = &mut self.survey else {
+            return Ok(true);
+        };
+        let pdf = self.pdf;
+        let font = pdf.dict(&pdf.dict(resources, b"Font")?, name)?;
+        let kind = pdf.at(&font, b"Subtype")?;
+        if kind.name() == b"Type3" {
+            return Ok(true);
+        }
+        let composite = kind.name() == b"Type0";
+        let own = match composite {
+            true => (pdf.list(&font, b"DescendantFonts")?.first())
+                .and_then(Obj::dict)
+                .cloned()
+                .unwrap_or_default(),
+            false => font.clone(),
+        };
+        let about = pdf.dict(&own, b"FontDescriptor")?;
+        if [&b"FontFile"[..], b"FontFile2", b"FontFile3"]
+            .iter()
+            .any(|k| about.contains_key(*k))
+        {
+            return Ok(true);
+        }
+        let base = pdf.at(&font, b"BaseFont")?;
+        let base = String::from_utf8_lossy(base.name()).into_owned();
+        // 没带字体的：普通的西文换成样子相近的，字不会错；符号字体、中文这些不行
+        let symbols = pdf.at(&about, b"Flags")?.index().unwrap_or(0) & 4 != 0;
+        let known = matches!(&base[..], "Symbol" | "ZapfDingbats");
+        if !font.is_empty() && !composite && (known || !symbols) {
+            return Ok(true);
+        }
+        v.blank.push(base);
+        Ok(false)
+    }
+
+    /// 填色、描边的颜色画不画得准。
+    fn odd_color(&self, resources: &Dict, name: Option<&Obj>) -> Res<bool> {
+        let name = name.map(Obj::name).unwrap_or_default();
+        if matches!(name, b"DeviceGray" | b"DeviceRGB" | b"DeviceCMYK") {
+            return Ok(false);
+        }
+        let pdf = self.pdf;
+        let o = pdf.at(&pdf.dict(resources, b"ColorSpace")?, name)?;
+        let kind = match &o {
+            Obj::Arr(a) => pdf.get(a.first().unwrap_or(&Obj::Null))?,
+            o => o.clone(),
+        };
+        Ok(!matches!(
+            kind.name(),
+            b"DeviceGray"
+                | b"DeviceRGB"
+                | b"DeviceCMYK"
+                | b"CalGray"
+                | b"CalRGB"
+                | b"Lab"
+                | b"ICCBased"
+                | b"Indexed"
+                | b"Separation"
+                | b"DeviceN"
+        ))
+    }
+
     /// 画了图片以外的东西。
     fn paint(&mut self, s: &State) -> Res<()> {
+        if self.survey.is_some() {
+            return Ok(());
+        }
         if self.image.is_some() {
             return no(EXTRA);
         }
@@ -874,6 +1011,19 @@ impl Reader<'_, '_> {
         // 正在画的线：几段，和只有一个长方形时是哪里
         let (mut parts, mut rect) = (0, None);
         let mut clipping = false;
+        // 正在画的线占的范围
+        let mut path: Option<Area> = None;
+        let grow = |path: &mut Option<Area>, s: &State, a: Area| {
+            let (a, _) = placed(s.m, a);
+            let p = path.unwrap_or(a);
+            *path = Some([
+                p[0].min(a[0]),
+                p[1].min(a[1]),
+                p[2].max(a[2]),
+                p[3].max(a[3]),
+            ]);
+        };
+        let mut thick = 1.0f64;
         while let Some(o) = x.next()? {
             self.steps += 1;
             if self.steps > MAX_STEPS {
@@ -904,8 +1054,15 @@ impl Reader<'_, '_> {
                     ];
                     rect = (parts == 0).then_some(r);
                     parts += 1;
+                    grow(&mut path, &s, r);
                 }
-                b"m" | b"l" | b"c" | b"v" | b"y" => (parts, rect) = (parts + 1, None),
+                b"m" | b"l" | b"c" | b"v" | b"y" => {
+                    (parts, rect) = (parts + 1, None);
+                    for p in n.as_chunks::<2>().0 {
+                        grow(&mut path, &s, [p[0], p[1], p[0], p[1]]);
+                    }
+                }
+                b"w" => thick = n.first().map_or(1.0, |n| n.abs()),
                 b"W" | b"W*" => clipping = true,
                 b"n" | b"f" | b"F" | b"f*" | b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*" => {
                     if op[0] != b'n' && parts > 0 {
@@ -914,20 +1071,40 @@ impl Reader<'_, '_> {
                             white: s.white && fill,
                             ..s.clone()
                         })?;
+                        let fills = !matches!(op[0], b'S' | b's');
+                        let odd = fills && s.odd_fill || !fill && s.odd_stroke;
+                        let scale = s.m[..4].iter().fold(0.0, |n: f64, v| n.max(v.abs()));
+                        let edge = if fill { 0.0 } else { thick.max(1.0) * scale };
+                        let a = path.unwrap_or(self.page);
+                        let a = [a[0] - edge, a[1] - edge, a[2] + edge, a[3] + edge];
+                        self.mark(&s, a, odd);
                     }
                     if clipping {
                         s.clip = clipped(&s, rect);
+                        s.bound = both(s.bound, path.unwrap_or(s.bound));
                     }
-                    (parts, rect, clipping) = (0, None, false);
+                    (parts, rect, clipping, path) = (0, None, false, None);
                 }
-                b"g" => s.white = n == [1.0],
-                b"rg" => s.white = n == [1.0; 3],
-                b"k" => s.white = n == [0.0; 4],
-                b"cs" | b"sc" | b"scn" => s.white = false,
-                b"sh" => self.paint(&State {
-                    white: false,
-                    ..s.clone()
-                })?,
+                b"g" => (s.white, s.odd_fill) = (n == [1.0], false),
+                b"rg" => (s.white, s.odd_fill) = (n == [1.0; 3], false),
+                b"k" => (s.white, s.odd_fill) = (n == [0.0; 4], false),
+                b"G" | b"RG" | b"K" => s.odd_stroke = false,
+                b"cs" => {
+                    (s.white, s.odd_fill) = (false, self.odd_color(resources, args.last())?);
+                }
+                b"CS" => s.odd_stroke = self.odd_color(resources, args.last())?,
+                b"sc" | b"scn" => s.white = false,
+                b"sh" => {
+                    self.paint(&State {
+                        white: false,
+                        ..s.clone()
+                    })?;
+                    self.mark(&s, self.page, true);
+                }
+                b"Tf" => {
+                    let name = args.first().map(Obj::name).unwrap_or_default();
+                    s.no_font = !self.font(resources, name)?;
+                }
                 b"Tr" => s.text = n.first().map_or(0, |n| *n as i64),
                 b"Tj" | b"TJ" | b"'" | b"\"" => {
                     let some = |o: &Obj| matches!(o, Obj::Str(t) if !t.is_empty());
@@ -939,6 +1116,12 @@ impl Reader<'_, '_> {
                     if any && s.text != 3 {
                         self.wrote = true;
                         self.paint(&s)?;
+                        if let Some(v) = &mut self.survey {
+                            if s.text >= 4 {
+                                return no("这一页拿字的形状去裁别的内容，取不准");
+                            }
+                            v.words |= s.no_font || s.odd_fill || s.unsure || s.mask;
+                        }
                         if s.text >= 4 {
                             s.clip = None;
                         }
@@ -971,6 +1154,7 @@ impl Reader<'_, '_> {
             .dict(&all, name.map(Obj::name).unwrap_or_default())?;
         if let Some(how) = self.pdf.list(&d, b"BM")?.first() {
             s.blend = !matches!(how.name(), b"Normal" | b"Compatible");
+            s.unsure |= s.blend && !BLENDS.contains(&how.name());
         }
         match self.pdf.at(&d, b"SMask")? {
             Obj::Null => {}
@@ -995,24 +1179,13 @@ impl Reader<'_, '_> {
         }
         let kind = self.pdf.at(&d, b"Subtype")?;
         if kind.name() == b"Form" {
-            if depth >= MAX_FORMS {
-                return no("这一页的内容太复杂");
-            }
-            let mut s = s.clone();
-            if let Ok(m) = <[f64; 6]>::try_from(self.pdf.numbers(&d, b"Matrix")?) {
-                s.m = times(m, s.m);
-            }
-            let area = <[f64; 4]>::try_from(self.pdf.numbers(&d, b"BBox")?);
-            s.clip = clipped(&s, area.ok().map(ordered));
-            let own = match d.contains_key(&b"Resources"[..]) {
-                true => &self.pdf.dict(&d, b"Resources")?,
-                false => resources,
-            };
-            let code = self.pdf.unpack(&d, &self.pdf.b[from..to], MAX_UNPACKED)?;
-            return self.run(&code, own, s, depth + 1);
+            return self.form(&d, (from, to), resources, s, depth);
         }
         if kind.name() != b"Image" {
             return Ok(());
+        }
+        if self.survey.is_some() {
+            return self.see(&d, s);
         }
         if self.image.is_some() {
             return no(PIECES);
@@ -1039,6 +1212,84 @@ impl Reader<'_, '_> {
             m: s.m,
         });
         Ok(())
+    }
+
+    /// 叠整页时的一张图片。
+    fn see(&mut self, d: &Dict, s: &State) -> Res<()> {
+        if s.m.iter().any(|n| !n.is_finite()) {
+            return no(BROKEN);
+        }
+        let pdf = self.pdf;
+        let side = |k: &[u8]| -> Res<u64> {
+            let n = pdf.at(d, k)?.index().filter(|n| (1..=100_000).contains(n));
+            Ok(n.ok_or(BROKEN)? as u64)
+        };
+        let (w, h) = (side(b"Width")?, side(b"Height")?);
+        let stencil = matches!(pdf.at(d, b"ImageMask")?, Obj::Bool(true));
+        let solid = !stencil
+            && !(s.blend || s.mask || s.faint || s.unsure)
+            && matches!(pdf.at(d, b"SMask")?, Obj::Null)
+            && matches!(pdf.at(d, b"Mask")?, Obj::Null);
+        let (area, straight) = placed(s.m, [0.0, 0.0, 1.0, 1.0]);
+        let inside = within(self.page, s.clip.map_or([0.0; 4], |c| both(c, area)));
+        let page = self.page;
+        let shown = size(both(both(area, s.bound), page));
+        let Some(v) = &mut self.survey else {
+            return Ok(());
+        };
+        v.pixels += w * h;
+        if v.pixels > MAX_PIXELS {
+            return no("这一页的图片太大，解开要用太多内存");
+        }
+        if !stencil {
+            v.images += shown;
+            if shown > v.biggest {
+                v.biggest = shown;
+                v.dense = w as f64 / s.m[0].hypot(s.m[1]).max(1e-6);
+            }
+        }
+        // 整页盖住了：前面画不出来的本来就看不见，比如垫在扫描图下面、给搜索用的字
+        if solid && straight && inside {
+            v.words = false;
+            v.boxes.clear();
+        }
+        self.mark(s, area, stencil && s.odd_fill);
+        Ok(())
+    }
+
+    fn form(
+        &mut self,
+        d: &Dict,
+        (from, to): (usize, usize),
+        resources: &Dict,
+        s: &State,
+        depth: usize,
+    ) -> Res<()> {
+        if depth >= MAX_FORMS {
+            return no("这一页的内容太复杂");
+        }
+        let mut s = s.clone();
+        let group = self.pdf.dict(d, b"Group")?;
+        let is = |k: &[u8]| Ok::<_, String>(matches!(self.pdf.at(&group, k)?, Obj::Bool(true)));
+        s.unsure |= is(b"K")? || s.blend && s.isolated;
+        s.isolated |= is(b"I")?;
+        if !group.is_empty() {
+            // 整组一起叠上去，里面重新开始
+            s.blend = false;
+        }
+        if let Ok(m) = <[f64; 6]>::try_from(self.pdf.numbers(d, b"Matrix")?) {
+            s.m = times(m, s.m);
+        }
+        let area = <[f64; 4]>::try_from(self.pdf.numbers(d, b"BBox")?);
+        let area = area.ok().map(ordered);
+        s.clip = clipped(&s, area);
+        s.bound = area.map_or(s.bound, |a| both(s.bound, placed(s.m, a).0));
+        let own = match d.contains_key(&b"Resources"[..]) {
+            true => &self.pdf.dict(d, b"Resources")?,
+            false => resources,
+        };
+        let code = self.pdf.unpack(d, &self.pdf.b[from..to], MAX_UNPACKED)?;
+        self.run(&code, own, s, depth + 1)
     }
 }
 
@@ -1073,7 +1324,22 @@ pub(super) enum Kind {
     Raw(DynamicImage),
 }
 
-pub(super) fn page(raw: &[u8], n: u32) -> Res<Found> {
+pub(super) enum Page {
+    /// 就是一张图片
+    Scan(Found),
+    /// 图片上还有别的，要整页叠起来
+    Layers(Layers),
+}
+
+/// 要叠的一页，和其中画不了的。
+pub(super) struct Layers {
+    pub pages: u32,
+    /// 页面上每个单位，扫描的图片有多少像素
+    pub dense: f64,
+    pub missing: Survey,
+}
+
+pub(super) fn page(raw: &[u8], n: u32) -> Res<Page> {
     let pdf = Pdf::open(raw)?;
     let (page, pages) = pdf.page(n as usize)?;
     let area = |k: &[u8]| -> Res<Option<Area>> {
@@ -1083,7 +1349,6 @@ pub(super) fn page(raw: &[u8], n: u32) -> Res<Found> {
     };
     let whole = area(b"MediaBox")?.ok_or(BROKEN)?;
     let shown = area(b"CropBox")?.map_or(whole, |c| both(c, whole));
-    added(&pdf, &page)?;
 
     let mut code = vec![];
     for c in pdf.list(&page, b"Contents")? {
@@ -1092,6 +1357,7 @@ pub(super) fn page(raw: &[u8], n: u32) -> Res<Found> {
             code.push(10);
         }
     }
+    let pages = pages as u32;
     let mut r = Reader {
         pdf: &pdf,
         page: shown,
@@ -1100,6 +1366,7 @@ pub(super) fn page(raw: &[u8], n: u32) -> Res<Found> {
         before: false,
         wrote: false,
         image: None,
+        survey: None,
     };
     let start = State {
         m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
@@ -1109,37 +1376,154 @@ pub(super) fn page(raw: &[u8], n: u32) -> Res<Found> {
         blend: false,
         mask: false,
         faint: false,
+        bound: shown,
+        odd_fill: false,
+        odd_stroke: false,
+        no_font: false,
+        isolated: false,
+        unsure: false,
     };
-    r.run(&code, &pdf.dict(&page, b"Resources")?, start, 0)?;
-    let Some(p) = r.image else {
+    let resources = pdf.dict(&page, b"Resources")?;
+    let why = match scan(&mut r, &page, &code, &resources, start.clone(), pages) {
+        Ok(f) => return Ok(Page::Scan(f)),
+        Err(e) if TRY.contains(&&*e) => e,
+        Err(e) => return Err(e),
+    };
+    r.steps = 0;
+    r.survey = Some(Survey::default());
+    r.run(&code, &resources, start.clone(), 0)?;
+    r.annotations(&page, &start)?;
+    let missing = r.survey.take().unwrap_or_default();
+    // 图片只占一小块的，是带插图的文件，不是扫描的
+    if missing.images < size(shown) * 0.5 || missing.dense <= 0.0 {
+        return Err(why);
+    }
+    if missing.boxes.iter().map(|b| size(*b)).sum::<f64>() > size(shown) * 0.25 {
+        return no("这一页有大块画不准的内容，可能盖住了别的，所以没有给");
+    }
+    Ok(Page::Layers(Layers {
+        pages,
+        dense: missing.dense,
+        missing,
+    }))
+}
+
+/// 整页就是一张图片时，取出这张。
+fn scan(
+    r: &mut Reader,
+    page: &Dict,
+    code: &[u8],
+    resources: &Dict,
+    start: State,
+    pages: u32,
+) -> Res<Found> {
+    let pdf = r.pdf;
+    added(pdf, page)?;
+    r.run(code, resources, start, 0)?;
+    let Some(p) = r.image.take() else {
         return no(match (r.wrote, r.before) {
             (true, _) => "这一页是文字，不是扫描的图片；要读文字用 pdf.text@1",
             (_, true) => "这一页是画出来的图形，不是扫描的图片",
             _ => "这一页没有图片",
         });
     };
-    let turn = pdf.at(&page, b"Rotate")?.num().unwrap_or(0.0);
+    let turn = pdf.at(page, b"Rotate")?.num().unwrap_or(0.0);
     let (turned, shape) = facing(p.m, turn)?;
-    let (image, inverted) = pixels(&pdf, &p)?;
+    let (image, inverted) = pixels(pdf, &p)?;
     Ok(Found {
         image,
         inverted,
         turned,
         shape,
-        pages: pages as u32,
+        pages,
     })
+}
+
+/// 看不看得见，和它的样子写在哪里。
+fn look_of(pdf: &Pdf, d: &Dict) -> Res<(bool, Option<Obj>)> {
+    let flags = pdf.at(d, b"F")?.index().unwrap_or(0);
+    let r = pdf.numbers(d, b"Rect")?;
+    let empty = r.len() != 4 || r[0] == r[2] || r[1] == r[3];
+    let kind = pdf.at(d, b"Subtype")?;
+    let look = match pdf.at(&pdf.dict(d, b"AP")?, b"N")? {
+        o @ Obj::Stream(..) => Some(o),
+        // 有几种样子，如勾没勾上
+        Obj::Dict(all) => {
+            let now = pdf.at(d, b"AS")?;
+            let one = match pdf.at(&all, now.name())? {
+                Obj::Null => pdf.at(&all, b"Off")?,
+                o => o,
+            };
+            match one {
+                o @ Obj::Stream(..) => Some(o),
+                _ => return Ok((false, None)),
+            }
+        }
+        _ => None,
+    };
+    let quiet = match kind.name() {
+        b"Popup" => true,
+        b"Link" => look.is_none(),
+        // 没填的格子、看不见的签名
+        b"Widget" => look.is_none() && matches!(pdf.at(d, b"V")?, Obj::Null | Obj::Dict(_)),
+        _ => false,
+    };
+    // 2 是隐藏，32 是屏幕上不显示
+    Ok((!quiet && flags & 34 == 0 && !empty, look))
+}
+
+impl Reader<'_, '_> {
+    /// 叠整页时，另外加在页面上的那些。
+    fn annotations(&mut self, page: &Dict, start: &State) -> Res<()> {
+        let pdf = self.pdf;
+        for a in pdf.list(page, b"Annots")? {
+            let Some(d) = a.dict() else { continue };
+            let (seen, look) = look_of(pdf, d)?;
+            if !seen {
+                continue;
+            }
+            if self.hides && d.contains_key(&b"OC"[..]) {
+                return no(LAYERS);
+            }
+            let rect = <[f64; 4]>::try_from(pdf.numbers(d, b"Rect")?);
+            let rect = ordered(rect.map_err(|_| BROKEN)?);
+            let Some(Obj::Stream(form, from, to)) = look else {
+                // 看 PDF 的程序会自己画；这几种画出来可能盖住下面的
+                let kind = pdf.at(d, b"Subtype")?;
+                let covers = matches!(
+                    kind.name(),
+                    b"Square" | b"Circle" | b"Polygon" | b"Stamp" | b"FreeText" | b"Redact"
+                );
+                self.mark(start, rect, covers);
+                if let Some(v) = &mut self.survey {
+                    v.notes = true;
+                }
+                continue;
+            };
+            let own = <[f64; 6]>::try_from(pdf.numbers(&form, b"Matrix")?).unwrap_or(start.m);
+            let inner = <[f64; 4]>::try_from(pdf.numbers(&form, b"BBox")?);
+            let (b, _) = placed(own, ordered(inner.map_err(|_| BROKEN)?));
+            let (x, y) = (
+                (rect[2] - rect[0]) / (b[2] - b[0]),
+                (rect[3] - rect[1]) / (b[3] - b[1]),
+            );
+            if !x.is_finite() || !y.is_finite() {
+                self.mark(start, rect, true);
+                continue;
+            }
+            let mut s = start.clone();
+            s.m = [x, 0.0, 0.0, y, rect[0] - x * b[0], rect[1] - y * b[1]];
+            self.form(&form, (from, to), &Dict::new(), &s, 0)?;
+        }
+        Ok(())
+    }
 }
 
 /// 另外加在页面上的：盖章、签名、批注、填的表单。
 fn added(pdf: &Pdf, page: &Dict) -> Res<()> {
     for a in pdf.list(page, b"Annots")? {
         let Some(d) = a.dict() else { continue };
-        let flags = pdf.at(d, b"F")?.index().unwrap_or(0);
-        let r = pdf.numbers(d, b"Rect")?;
-        let empty = r.len() != 4 || r[0] == r[2] || r[1] == r[3];
-        let quiet = matches!(pdf.at(d, b"Subtype")?.name(), b"Link" | b"Popup");
-        // 2 是隐藏，32 是屏幕上不显示
-        if !quiet && flags & 34 == 0 && !empty && d.contains_key(&b"AP"[..]) {
+        if look_of(pdf, d)?.0 {
             return no(EXTRA);
         }
     }

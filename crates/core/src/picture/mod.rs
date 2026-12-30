@@ -4,6 +4,9 @@
 //! 解崩了也只是这一张读不了。这一侧只看文件开头是什么格式、有多大。
 
 mod child;
+#[cfg(feature = "heic")]
+mod heic;
+mod overlay;
 mod pdf;
 
 use std::{
@@ -60,6 +63,33 @@ pub(crate) struct Shrunk {
     pub original_height: u32,
     /// 是 PDF：一共几页
     pub page_count: Option<u32>,
+    #[serde(default)]
+    pub missing: Missing,
+}
+
+/// 叠整页时，哪几样没有照原样画出来。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Missing {
+    /// 有的字
+    pub words: bool,
+    /// 有的批注，文件里没写长什么样
+    pub notes: bool,
+    /// 有的图形，那里涂成了灰色
+    pub boxes: bool,
+}
+
+impl Missing {
+    /// 给应用和用户看的说明；都画出来了就没有。
+    pub fn told(self) -> Option<String> {
+        let all = [
+            (self.words, "有的字没有画出来，因为文件里没带它们的字体"),
+            (self.notes, "有的批注没有画出来，因为文件里没写它们长什么样"),
+            (self.boxes, "有的图形画不准，那里涂成了灰色"),
+        ];
+        let all: Vec<_> = all.iter().filter(|x| x.0).map(|x| x.1).collect();
+        (!all.is_empty()).then(|| format!("这一页另有没画出来的内容：{}", all.join("；")))
+    }
 }
 
 /// 同时只解一张：几张大图一起解会占很多内存。
@@ -78,14 +108,23 @@ pub(crate) fn turn(stop: Stop) -> RequestResult<MutexGuard<'static, ()>> {
     }
 }
 
+/// 这个版本读不读得了 HEIC。
+pub(crate) const HEIC: bool = cfg!(feature = "heic");
+
+fn is_heic(raw: &[u8]) -> bool {
+    let brand = raw.get(4..12).and_then(|b| b.strip_prefix(b"ftyp"));
+    let all = [
+        b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1",
+    ];
+    brand.is_some_and(|b| all.iter().any(|a| b == *a))
+}
+
 /// 读不了的格式是什么；能读的、认不出的都没有。
 fn unreadable(raw: &[u8]) -> Option<&'static str> {
     let brand = raw.get(4..12).filter(|b| b.starts_with(b"ftyp"));
     Some(match brand.map(|b| &b[4..]) {
         Some(b"avif" | b"avis") => "AVIF",
-        Some(b"heic" | b"heix" | b"hevc" | b"hevx" | b"heim" | b"heis" | b"mif1" | b"msf1") => {
-            "HEIC（苹果手机默认的照片格式）"
-        }
+        _ if is_heic(raw) => "HEIC（苹果手机默认的照片格式）",
         Some(_) => "视频，或别的格式",
         None if raw.starts_with(b"II*\0") || raw.starts_with(b"MM\0*") => "TIFF 或相机的 RAW",
         None if raw.starts_with(b"BM") => "BMP",
@@ -100,6 +139,7 @@ fn readable(raw: &[u8]) -> bool {
         || raw.starts_with(b"\x89PNG\r\n\x1a\n")
         || raw.starts_with(b"GIF8")
         || raw.starts_with(b"RIFF") && raw.get(8..12) == Some(b"WEBP")
+        || HEIC && is_heic(raw)
 }
 
 /// 缩小一张图片，或 PDF 里扫描的第 `page` 页。`longest`：长边最多多少像素；`most`：缩小后最多多大。
@@ -112,7 +152,10 @@ pub(crate) fn shrink(
     stop: Stop,
 ) -> RequestResult<Shrunk> {
     let no = |m: String| RequestError::new(ErrorCode::Unsupported, m);
-    const CAN: &str = "只能读 JPEG、PNG、WebP、GIF";
+    const CAN: &str = match HEIC {
+        true => "只能读 JPEG、PNG、WebP、GIF、HEIC",
+        false => "只能读 JPEG、PNG、WebP、GIF",
+    };
     let is_pdf = raw[..raw.len().min(1024)].windows(5).any(|w| w == b"%PDF-");
     if page.is_some() && !is_pdf {
         return Err(no("不是 PDF，不能写第几页（page）".into()));
@@ -150,7 +193,8 @@ pub(crate) fn shrink(
     // 子进程的结果不可信：确实是一张没有附带信息的 JPEG，大小也对得上
     let p = Picture::read(&out.data, most).map_err(|_| bad())?;
     let same = (p.kind, p.width, p.height) == ("jpeg", out.width, out.height);
-    match same && page.is_some() == out.page_count.is_some() {
+    let whole = page.is_some() || out.missing == Missing::default();
+    match same && whole && page.is_some() == out.page_count.is_some() {
         true => Ok(out),
         false => Err(bad()),
     }

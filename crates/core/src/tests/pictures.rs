@@ -437,6 +437,11 @@ fn pictures_count_towards_the_expected_cost() {
 
 /// 两页都是扫描的 PDF。
 pub(super) fn scanned() -> Vec<u8> {
+    scanned_with("")
+}
+
+/// `more` 写在第 1 页里。
+fn scanned_with(more: &str) -> Vec<u8> {
     let mut out = b"%PDF-1.4\n".to_vec();
     let mut table = String::from("xref\n0 7\n0000000000 65535 f \n");
     let content = b"600 0 0 450 0 0 cm /I Do";
@@ -453,7 +458,7 @@ pub(super) fn scanned() -> Vec<u8> {
     let objects = [
         b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
         b"<</Type/Pages/Count 2/MediaBox[0 0 600 450]/Kids[3 0 R 6 0 R]>>".to_vec(),
-        page(5).into_bytes(),
+        page(5).replacen("<<", &format!("<<{more}"), 1).into_bytes(),
         stream("", content),
         stream(picture, &packed),
         page(5).into_bytes(),
@@ -473,6 +478,56 @@ pub(super) fn scanned() -> Vec<u8> {
 }
 
 /// 扫描的页走看图片那条路：要那项权限，发之前照样问，写明是第几页；图片不进账本。
+/// 有没画出来的：应用拿得到说明，记进账本，发给模型前的询问里也写着。
+#[test]
+fn a_page_not_fully_drawn_says_so() {
+    let f = Fake::new();
+    let e = Env::with(|o| o.can_answer = true);
+    f.add(&e);
+    // 没写长什么样的批注
+    let raw = scanned_with("/Annots[<</Subtype/Highlight/Rect[9 9 90 90]>>]");
+    fs::write(e.dl("a.pdf"), raw).unwrap();
+    let body =
+        "const { data, not_drawn } = await fs.read_image({ path: folder + '/a.pdf', page: 1 });
+        const whole = await fs.read_image({ path: folder + '/a.pdf', page: 2 });
+        const r = await llm.ask({ use: 'see', instructions: '说明', images: [data] });
+        return [r.text, not_drawn, whole.not_drawn].join('|');";
+    ready(&e, viewer("see", json!({}), body));
+    let rule = json!({"outcome": {"ask": {"capability": ASK_USER}}, "capability": "llm.ask"});
+    e.run(Command::AddRule {
+        rule: serde_json::from_value(rule).unwrap(),
+    });
+    f.says("好");
+    let d = std::thread::scope(|s| {
+        let t = s.spawn(|| e.trigger("see"));
+        let p = wait_pending(&e);
+        let image = p.fields.iter().find_map(|f| f.binary.as_ref()).unwrap();
+        assert!(
+            image
+                .what
+                .contains("a.pdf 第 1 页（缩小后的图片，有没画出来的）"),
+            "{image:?}"
+        );
+        e.run(Command::Answer {
+            id: p.id,
+            digest: p.digest.clone(),
+            allow: true,
+            note: String::new(),
+            whole_run: false,
+            always: None,
+        });
+        t.join().unwrap()
+    });
+    let said = says(&d);
+    assert!(said.starts_with("好|这一页另有没画出来的内容："), "{said}");
+    assert!(said.ends_with('|'), "{said}");
+    let reply = op(&d, "fs.read_image").reply.as_ref().unwrap();
+    assert!(
+        reply["not_drawn"].as_str().unwrap().contains("批注"),
+        "{reply}"
+    );
+}
+
 #[test]
 fn a_scanned_page_is_shown_to_the_model() {
     let f = Fake::new();
