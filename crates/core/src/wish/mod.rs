@@ -245,7 +245,7 @@ const INSTALLING: u8 = 2;
 pub struct Running(pub(crate) Mutex<HashMap<i64, Arc<AtomicU8>>>);
 
 /// 设置表里记着用户同意过哪个程序。
-const ACCEPTED: &str = "wish_accepted";
+pub(crate) const ACCEPTED: &str = "wish_accepted";
 
 fn error(code: CommandErrorCode, m: impl Into<String>) -> CommandError {
     CommandError::new(code, m)

@@ -246,7 +246,19 @@ impl World {
         w.looking(&f);
         w.commands();
         w.e.sys().wait_idle();
+        w.backing_up();
         w
+    }
+
+    /// 升级前的备份：里面什么都还在。
+    fn backing_up(&self) {
+        let data = &self.e.options.data_dir;
+        let to = data.join("before-upgrade");
+        fs::create_dir(&to).unwrap();
+        let c = rusqlite::Connection::open(data.join("ledger.db")).unwrap();
+        let to = to.join("ledger-24.db");
+        c.execute("VACUUM INTO ?1", [to.to_str().unwrap()]).unwrap();
+        assert!(!self.e.left(MARK).is_empty());
     }
 
     fn page(&self, path: &str, body: &str) {

@@ -1,0 +1,574 @@
+//! 旧格式的数据升上来：什么都不丢，中途停下就和没有升过一样，权限不会变多。
+//!
+//! 旧数据是真的用那时的代码做出来的，在 `migrate/format-N/`。改格式之前，在还没有加
+//! `FORMAT_VERSION` 的代码上做一份这一格式的：
+//! `TMPDIR=/tmp WISHLEDGER_OLD_DATA=目录 cargo test -p wishledger-core make_old_data -- --ignored`
+
+use super::{
+    models::Fake,
+    switches::choose,
+    ui::{act, ui_package},
+    *,
+};
+use crate::{
+    approver::{ASK_USER, Choice},
+    command::AppStatus::{Disabled, Enabled},
+    ledger::{FORMAT_VERSION, Store},
+    secrets::SecretValue,
+};
+
+/// 每样来一点：应用（启用、停用、等着确认新版本、只有界面、别人来做的能力）、运行、撤销、没等到答复的、
+/// 开关和规则、“以后都允许”、提交、提醒、保存的数据、外观、模型、密钥（假的）、许愿、解释。
+#[test]
+#[ignore = "做一份这一格式的旧数据，见文件开头"]
+fn make_old_data() {
+    let to = PathBuf::from(std::env::var("WISHLEDGER_OLD_DATA").expect("要写做到哪个目录"));
+    let to = to.join(format!("format-{FORMAT_VERSION}"));
+    fs::create_dir_all(&to).unwrap();
+    let mut e = lived_in();
+    e.sys().wait_idle();
+    e.system = None;
+    let data = e.options.data_dir.clone();
+    rusqlite::Connection::open(data.join("ledger.db"))
+        .unwrap()
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE; VACUUM;")
+        .unwrap();
+    let all = fs::read(data.join("ledger.db")).unwrap();
+    fs::write(
+        to.join("ledger.db.z"),
+        miniz_oxide::deflate::compress_to_vec_zlib(&all, 10),
+    )
+    .unwrap();
+    fs::copy(data.join("secrets.json"), to.join("secrets.json")).unwrap();
+}
+
+fn lived_in() -> Env {
+    let (site, f) = (site(), Fake::new());
+    let here = Arc::new(AtomicBool::new(true));
+    let h = here.clone();
+    let e = Env::with(|o| {
+        o.net.test_server = Some(site.addr);
+        o.can_answer = true;
+        o.reachable = Arc::new(move || h.load(Ordering::SeqCst));
+    });
+    let page = |path: &str, body: &str| {
+        site.pages.lock().unwrap().insert(path.into(), html(body));
+    };
+    page("/hook", "收到了");
+    page("/page", &"网页里的字。".repeat(600));
+
+    // 模型、密钥、许愿、解释
+    let config = f.add(&e);
+    e.run(Command::SetSecret {
+        id: None,
+        title: "天气网站".into(),
+        send_to: "a.example.com".into(),
+        value: Some(SecretValue("not-a-real-key-000000".into())),
+    });
+    e.run(Command::SetModelUse {
+        what: "wish".into(),
+        config: Some(config),
+    });
+    let Response::WishNotice(n) = e.run(Command::WishNotice {}) else {
+        panic!()
+    };
+    e.run(Command::AcceptWishNotice { to: n.to });
+    e.run(Command::SetRecordInput {
+        app: None,
+        on: true,
+    });
+    f.says(&json!({"outcome": "question", "message": "几点提醒？"}).to_string());
+    e.run(Command::Wish {
+        text: "提醒我喝水".into(),
+        app: None,
+    });
+    e.sys().wait_idle();
+
+    // 别的应用来做的能力
+    let provides = json!({"echo.say": {"actor": "main", "description": "照样返回",
+        "request": {"type": "object"}, "reply": {"type": "object"}}});
+    e.enable(package(
+        "echo",
+        1,
+        json!({"provides": provides}),
+        &actor("if (message.kind === 'request') return message.args;"),
+    ));
+
+    // 移动文件、读网页、提交、存数据
+    let by_hand = |body: &str| {
+        actor(&format!(
+            "if ((message as any).source !== 'manual/main') return; {body}"
+        ))
+    };
+    let m = json!({
+        "settings": {"word": {"title": "关键词", "default": "发票"}},
+        "triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+        "permissions": {"fs.list": ["~/Downloads"], "fs.move": ["~/Downloads"], "net.get": ["a.example.com"],
+            "net.send": ["a.example.com"], "state": true, "echo.say": true},
+    });
+    let body = "const all = (await fs.list({ dir: '~/Downloads' })).entries;
+        for (const x of all) if (x.name.endsWith('.txt'))
+          await fs.move({ from: `~/Downloads/${x.name}`, to: `~/Downloads/done/${x.name}` });
+        const r = await net.get({ url: 'http://a.example.com/page' });
+        await net.send({ url: 'http://a.example.com/hook', method: 'POST', once: 'one', json: { n: all.length } });
+        await state.set({ key: 'last', value: { n: all.length, text: r.body } });
+        await request('echo.say', { x: 1 });
+        return `整理了 ${all.length} 个`;";
+    e.enable(package("tidy", 1, m.clone(), &by_hand(body)));
+    choose(&e, "tidy", "net.send:a.example.com", Choice::Allow);
+    e.file("a.txt", "一");
+    let d = e.trigger("tidy");
+    assert_eq!(d.entry.error, None);
+    e.undo(d.entry.run_id.unwrap());
+    // 新版本装好了，还没有确认
+    e.install(package("tidy", 2, m, &by_hand(&format!("{body} "))));
+
+    // 没等到答复的
+    ask_rule(&e, ASK_USER, "移动前问我");
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+        "permissions": {"fs.move": ["~/Downloads"], "fs.list": ["~/Downloads"]}});
+    let body = "await fs.move({ from: '~/Downloads/a.txt', to: '~/Downloads/b.txt' });";
+    e.enable(package("mover", 1, m, &by_hand(body)));
+    choose(&e, "mover", "fs.list:~/Downloads", Choice::Deny);
+    here.store(false, Ordering::SeqCst);
+    e.trigger("mover");
+    here.store(true, Ordering::SeqCst);
+
+    // 以后都允许
+    e.run(Command::AddRule {
+        rule: RuleSpec {
+            outcome: Outcome::Allow,
+            app: Some("mover".into()),
+            capability: Some("fs.move".into()),
+            folders: vec!["~/Downloads/好".into()],
+            domains: vec![],
+            commands: vec![],
+            note: String::new(),
+        },
+    });
+
+    // 只有界面的，有提醒
+    let code = "export async function view(): Promise<View> { return { type: 'text', text: '有' }; }
+        export async function act(a: UiAction): Promise<string> {
+          await remind.set(a.data); await state.set({ key: a.data.id, value: a.data.title }); return '好'; }";
+    e.enable(ui_package(
+        "notes",
+        json!({"remind": true, "state": true}),
+        code,
+    ));
+    for (id, daily) in [("once", false), ("daily", true)] {
+        let at = crate::scheduler::shown((T0 + 7_200_000) / 60_000 * 60_000);
+        let data = json!({"id": id, "at": at, "daily": daily, "title": "吃药", "body": "饭后"});
+        act(&e, "notes", "set", data, json!({})).unwrap();
+    }
+
+    // 停用的、出错停下来的、卸载了的
+    e.enable(package("off", 1, json!({}), &actor("return '好';")));
+    e.run(Command::Disable { app: "off".into() });
+    e.enable(package("gone", 1, json!({}), &actor("return '好';")));
+    e.trigger("gone");
+    let Response::UninstallCheck(c) = e.run(Command::CheckUninstall { app: "gone".into() }) else {
+        panic!()
+    };
+    e.run(Command::Uninstall {
+        app: "gone".into(),
+        digest: c.digest,
+        contents: false,
+    });
+
+    f.says(
+        &json!({"summary": "整理下载文件夹", "sections": [], "permissions": [], "warnings": []})
+            .to_string(),
+    );
+    super::explain::explain(&e, "tidy", crate::explain::ExplainAsk::Overview).unwrap();
+
+    // 外观
+    let mut look = e.look().now.look;
+    look.font_size = 18;
+    look.pinned = vec!["notes".into()];
+    e.run(Command::UseLook {
+        look: Box::new(look),
+        saved: None,
+    });
+    let id = e.look().now.trying.as_ref().unwrap().id;
+    e.run(Command::KeepLook { id });
+    e.run(Command::SetAppLook {
+        app: "notes".into(),
+        look: crate::looks::AppLook {
+            radius: Some(8),
+            ..Default::default()
+        },
+    });
+    e.run(Command::SetContentRetention {
+        days: Some(60),
+        max_mb: Some(500),
+    });
+    e
+}
+
+/// 用格式 24 时的代码做的那一份，解开在新的临时目录里。
+pub fn old_data() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    fs::create_dir(&data).unwrap();
+    let z = include_bytes!("migrate/format-24/ledger.db.z");
+    let all = miniz_oxide::inflate::decompress_to_vec_zlib(z).unwrap();
+    fs::write(data.join("ledger.db"), all).unwrap();
+    let secrets = include_str!("migrate/format-24/secrets.json");
+    fs::write(data.join("secrets.json"), secrets).unwrap();
+    fs::write(data.join("lock"), "").unwrap();
+    root
+}
+
+fn ledger(root: &tempfile::TempDir) -> PathBuf {
+    root.path().join("data/ledger.db")
+}
+fn backups(root: &tempfile::TempDir) -> PathBuf {
+    root.path().join("data/before-upgrade")
+}
+
+/// 只升级，不做别的。
+fn upgrade(root: &tempfile::TempDir) -> Result<(), String> {
+    let r = Store::open(&ledger(root), &|| {});
+    r.map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// 打开它，时间接着那时的。
+fn open(root: &tempfile::TempDir, f: impl FnOnce(&mut SystemOptions)) -> Env {
+    let data = root.path().join("data");
+    Env::with(|o| {
+        o.data_dir = data;
+        f(o);
+    })
+}
+
+/// 全部表的全部内容。格式号、备份的记号不算。
+fn dump(db: &Path) -> BTreeMap<String, Vec<String>> {
+    let c = rusqlite::Connection::open(db).unwrap();
+    let names = |sql: &str| -> Vec<String> {
+        let mut s = c.prepare(sql).unwrap();
+        let all = s.query_map([], |r| r.get(0)).unwrap();
+        all.map(Result::unwrap).collect()
+    };
+    let mut out = BTreeMap::new();
+    for t in names("SELECT name FROM sqlite_schema WHERE type = 'table'") {
+        let cols = names(&format!("SELECT name FROM pragma_table_info('{t}')"));
+        let cols: Vec<_> = (cols.iter())
+            .filter(|c| *c != "format_version")
+            .map(|c| format!("quote(\"{c}\")"))
+            .collect();
+        let mut rows = names(&format!("SELECT {} FROM \"{t}\"", cols.join("||'|'||")));
+        rows.retain(|r| !r.starts_with("'before_upgrade'"));
+        rows.sort();
+        out.insert(t, rows);
+    }
+    out
+}
+
+fn version(db: &Path) -> u32 {
+    let c = rusqlite::Connection::open(db).unwrap();
+    c.query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap()
+}
+
+/// 表、索引、触发器怎么写的。
+fn schema(db: &Path) -> Vec<String> {
+    let c = rusqlite::Connection::open(db).unwrap();
+    let sql = "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type, name";
+    let mut s = c.prepare(sql).unwrap();
+    let all = s.query_map([], |r| r.get(0)).unwrap();
+    all.map(Result::unwrap).collect()
+}
+
+fn mode(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    p.metadata().unwrap().permissions().mode() & 0o777
+}
+
+fn storage(e: &Env) -> Option<crate::migrate::backup::UpgradeBackup> {
+    match e.run(Command::DataPlace {}) {
+        Response::DataPlace(p) => p.upgrade_backup,
+        r => panic!("{r:?}"),
+    }
+}
+
+#[test]
+fn nothing_is_lost() {
+    let root = old_data();
+    let before = dump(&ledger(&root));
+    assert_eq!(version(&ledger(&root)), 24);
+    let told = AtomicUsize::new(0);
+    let tell = || {
+        told.fetch_add(1, Ordering::SeqCst);
+    };
+    drop(Store::open(&ledger(&root), &tell).unwrap());
+    assert_eq!(version(&ledger(&root)), FORMAT_VERSION);
+    assert_eq!(dump(&ledger(&root)), before);
+    let fresh = tempfile::tempdir().unwrap();
+    let new = fresh.path().join("ledger.db");
+    drop(Store::open(&new, &tell).unwrap());
+    assert_eq!(schema(&ledger(&root)), schema(&new));
+    drop(Store::open(&ledger(&root), &tell).unwrap());
+    assert_eq!(told.load(Ordering::SeqCst), 1, "只有旧的要升，只升一次");
+
+    // 账本还是只能追加
+    let c = rusqlite::Connection::open(ledger(&root)).unwrap();
+    c.execute("UPDATE records SET time = 0", []).unwrap_err();
+    c.execute("DELETE FROM records", []).unwrap_err();
+
+    // 备份是完整的一份，只有自己能读；换回去就和升级前一样
+    let copy = backups(&root).join("ledger-24.db");
+    assert_eq!((mode(&backups(&root)), mode(&copy)), (0o700, 0o600));
+    assert_eq!(fs::read_dir(backups(&root)).unwrap().count(), 1);
+    assert_eq!((version(&copy), dump(&copy)), (24, before.clone()));
+    let again = old_data();
+    fs::copy(&copy, ledger(&again)).unwrap();
+    upgrade(&again).unwrap();
+    assert_eq!(dump(&ledger(&again)), before);
+}
+
+#[test]
+fn everything_works_afterwards() {
+    let root = old_data();
+    let site = site();
+    let page = "网页";
+    (site.pages.lock().unwrap()).insert("/page".into(), html(page));
+    let e = open(&root, |o| o.net.test_server = Some(site.addr));
+    let Response::Apps(apps) = e.run(Command::Apps {}) else {
+        panic!()
+    };
+    let shown: Vec<_> = apps.iter().map(|a| (a.app.as_str(), a.status)).collect();
+    assert_eq!(
+        shown,
+        [
+            ("echo", Enabled),
+            ("mover", Enabled),
+            ("notes", Enabled),
+            ("off", Disabled),
+            ("tidy", Enabled)
+        ]
+    );
+    assert_eq!(e.app("tidy").next_step, Some(NextStep::Preview));
+    assert_eq!(e.app("notes").reminders.unwrap().count, 2);
+    let Response::Rules(rules) = e.run(Command::Rules {}) else {
+        panic!()
+    };
+    assert_eq!(rules.len(), 4);
+    let look = e.look().now;
+    assert_eq!((look.look.font_size, look.trying), (18, None));
+    assert_eq!(look.apps.len(), 1);
+    assert_eq!(super::models::info(&e).configs.len(), 1);
+    let Response::Secrets(secrets) = e.run(Command::Secrets {}) else {
+        panic!()
+    };
+    assert!(secrets.len() == 2 && secrets.iter().all(|s| !s.missing));
+    assert_eq!(super::unanswered::only(&e).app, "mover");
+    let t = e.timeline();
+    assert!(t.iter().any(|x| x.app_id == "gone"), "卸载了的，历史还在");
+    assert!(e.records(RecordType::Unreadable).is_empty());
+
+    // 接着用：照样运行，提交过的不再提交，到点照样提醒
+    let d = e.trigger("tidy");
+    assert_eq!(d.entry.error, None);
+    assert_eq!(says(&d), "整理了 0 个");
+    let sent = site.raw.lock().unwrap();
+    assert!(!sent.iter().any(|r| r.contains("/hook")), "{sent:?}");
+    drop(sent);
+    e.clock.fetch_add(7_200_000, Ordering::SeqCst);
+    e.sys().tick().unwrap();
+    assert_eq!(e.note_titles(), ["吃药", "吃药"]);
+}
+
+/// 停在哪里都一样：要么还是原来的，要么已经升好。
+#[test]
+fn stops_anywhere_without_harm() {
+    for point in ["copied", "backed_up", "step", "checked", "committed"] {
+        let root = old_data();
+        let before = dump(&ledger(&root));
+        crash(root.path(), &format!("migrate:{point}"));
+        let done = point == "committed";
+        let now = if done { FORMAT_VERSION } else { 24 };
+        assert_eq!(version(&ledger(&root)), now, "{point}");
+        assert_eq!(dump(&ledger(&root)), before, "{point}");
+        upgrade(&root).unwrap();
+        assert_eq!(version(&ledger(&root)), FORMAT_VERSION);
+        assert_eq!(dump(&ledger(&root)), before, "{point}");
+        let left: Vec<_> = (fs::read_dir(backups(&root)).unwrap().flatten())
+            .map(|f| f.file_name())
+            .collect();
+        assert_eq!(left, ["ledger-24.db"], "{point}");
+    }
+}
+
+#[test]
+fn says_why_it_cannot() {
+    let root = old_data();
+    let before = dump(&ledger(&root));
+    let same = |why: &str| {
+        let e = upgrade(&root).unwrap_err();
+        assert!(e.contains(why), "{e}");
+        assert_eq!(version(&ledger(&root)), 24);
+        assert_eq!(dump(&ledger(&root)), before);
+    };
+    let free = &crate::migrate::backup::FREE;
+    free.set(Some(3 << 20));
+    same("空间不够：要空出 18 MB，现在只有 3 MB");
+    assert!(!backups(&root).exists());
+    free.set(None);
+
+    // 备份的文件夹建不了
+    fs::write(backups(&root), "").unwrap();
+    same("升级前做不成备份");
+    fs::remove_file(backups(&root)).unwrap();
+
+    // 只读的目录
+    use std::os::unix::fs::PermissionsExt;
+    let data = root.path().join("data");
+    let set = |m| fs::set_permissions(&data, fs::Permissions::from_mode(m)).unwrap();
+    set(0o500);
+    upgrade(&root).unwrap_err();
+    set(0o700);
+    assert_eq!(version(&ledger(&root)), 24);
+    assert_eq!(dump(&ledger(&root)), before);
+
+    // 太旧、太新的
+    let c = rusqlite::Connection::open(ledger(&root)).unwrap();
+    for (v, why) in [(23, "太旧"), (FORMAT_VERSION + 1, "更新到最新版")] {
+        c.pragma_update(None, "user_version", v).unwrap();
+        let e = upgrade(&root).unwrap_err();
+        assert!(e.contains(why), "{e}");
+        assert_eq!(version(&ledger(&root)), v);
+        assert!(!backups(&root).exists());
+    }
+}
+
+/// 本来就坏的记录不拦着升级，也不会被当成好的。
+#[test]
+fn damaged_records_stay_damaged() {
+    let root = old_data();
+    let c = rusqlite::Connection::open(ledger(&root)).unwrap();
+    c.execute_batch(
+        "INSERT INTO records(time, type, format_version, body) VALUES(1, 'event', 7, '{}'), (1, 'event', 24, '{');",
+    )
+    .unwrap();
+    drop(c);
+    let e = open(&root, |_| {});
+    let bad: Vec<_> = (e.records(RecordType::Event).into_iter())
+        .filter(|r| r.damaged.is_some())
+        .map(|r| r.format_version)
+        .collect();
+    assert_eq!(bad, [7, FORMAT_VERSION]);
+}
+
+#[test]
+fn the_backup_goes_when_it_should() {
+    let days = |e: &Env, n: usize| {
+        e.days_pass(n);
+        e.sys().tick().unwrap();
+    };
+    // 7 天后
+    let root = old_data();
+    let e = open(&root, |_| {});
+    e.sys().tick().unwrap();
+    let b = storage(&e).unwrap();
+    assert!(b.bytes > 100_000);
+    assert_eq!(b.until, Some(T0 + 7 * 86_400_000));
+    days(&e, 6);
+    assert!(backups(&root).exists());
+    days(&e, 1);
+    assert!(!backups(&root).exists() && storage(&e).is_none());
+
+    // 用户自己删；删内容、卸载、清除数据、删历史、改保留时间时一起删
+    let run = |e: &Env| e.timeline()[0].run_id.unwrap();
+    type Make = Box<dyn Fn(&Env) -> Command>;
+    let ways: Vec<Make> = vec![
+        Box::new(|_| Command::DeleteUpgradeBackup {}),
+        Box::new(move |e| Command::DeleteContents {
+            what: crate::contents::ContentScope::Run(run(e)),
+        }),
+        Box::new(|e| Command::Uninstall {
+            app: "off".into(),
+            digest: super::uninstall::look(e, "off").digest,
+            contents: false,
+        }),
+        Box::new(|_| Command::ClearAppData {
+            app: "notes".into(),
+        }),
+        Box::new(|_| Command::DeleteHistory { before: T0 }),
+        Box::new(|_| Command::SetContentRetention {
+            days: Some(3),
+            max_mb: None,
+        }),
+    ];
+    for way in ways {
+        let root = old_data();
+        let e = open(&root, |_| {});
+        assert!(backups(&root).exists());
+        let c = way(&e);
+        e.run(c.clone());
+        assert!(!backups(&root).exists(), "{c:?}");
+    }
+}
+
+/// 备份删不掉时不说删干净了，以后还会再试。
+#[test]
+fn a_backup_that_stays_is_not_hidden() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = old_data();
+    let e = open(&root, |_| {});
+    let set = |m| fs::set_permissions(backups(&root), fs::Permissions::from_mode(m)).unwrap();
+    set(0o500);
+    let x = e.fail(Command::ClearAppData {
+        app: "notes".into(),
+    });
+    assert!(x.message.contains("备份删不掉"), "{x}");
+    set(0o700);
+    e.sys().tick().unwrap();
+    assert!(!backups(&root).exists());
+}
+
+/// 历史很长时要多久、占多少。
+#[test]
+#[ignore = "只用来量，要一会儿"]
+fn a_long_history_takes() {
+    let root = old_data();
+    let c = rusqlite::Connection::open(ledger(&root)).unwrap();
+    c.pragma_update(None, "synchronous", "OFF").unwrap();
+    c.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600)
+         INSERT INTO records(time, type, format_version, run_id, parent_id, request_id, body, refs)
+           SELECT time, type, format_version, run_id, parent_id, request_id, body, refs FROM records, n
+           LIMIT 100000;",
+    )
+    .unwrap();
+    drop(c);
+    let mb = |p: &Path| p.metadata().map_or(0, |m| m.len()) as f64 / 1e6;
+    let was = mb(&ledger(&root));
+    let wal = root.path().join("data/ledger.db-wal");
+    let most = Mutex::new(0f64);
+    let done = AtomicBool::new(false);
+    let t = std::time::Instant::now();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !done.load(Ordering::SeqCst) {
+                let all = mb(&ledger(&root))
+                    + mb(&wal)
+                    + mb(&backups(&root).join("new.db"))
+                    + mb(&backups(&root).join("ledger-24.db"));
+                let mut m = most.lock().unwrap();
+                *m = m.max(all);
+                drop(m);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let r = upgrade(&root);
+        done.store(true, Ordering::SeqCst);
+        r.unwrap();
+    });
+    println!(
+        "{:?}；账本 {was:.0} MB，途中最多一共 {:.0} MB，升完 {:.0} MB",
+        t.elapsed(),
+        most.lock().unwrap(),
+        mb(&ledger(&root))
+    );
+}

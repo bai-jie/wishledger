@@ -6966,6 +6966,20 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "delete_upgrade_backup"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "现在就删掉升级数据之前的备份"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "set_content_retention"
           },
           "days": {
@@ -29052,6 +29066,31 @@
                 "type": "integer",
                 "format": "uint64",
                 "minimum": 0
+              },
+              "upgrade_backup": {
+                "description": "升级数据之前的备份，到期自动删，也可以现在删",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "bytes": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "until": {
+                    "description": "什么时候自动删（毫秒时间戳）；还没有算出来就没有",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "bytes"
+                ]
               },
               "partial": {
                 "description": "文件太多，没有数完：实际更大",

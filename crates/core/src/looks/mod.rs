@@ -42,7 +42,7 @@ const MAX_SAVED: usize = 30;
 /// 试用多久没点“保留”就换回去（毫秒）。
 pub const TRY_TIME: i64 = 60_000;
 /// 设置表里记着现在用的是哪一份。
-const NOW: &str = "look";
+pub(crate) const NOW: &str = "look";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -481,7 +481,7 @@ pub struct LookPreview {
 
 /// 现在用哪一份；都没有就是默认的。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct State {
+pub(crate) struct State {
     /// 上一次保留的
     kept: Option<i64>,
     /// 正在试用的，和开始的时间

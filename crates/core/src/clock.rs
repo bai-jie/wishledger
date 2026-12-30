@@ -20,7 +20,7 @@ const JUMP: i64 = DAY;
 /// 多久存一次，重启后接着用。
 const SAVE_EVERY: i64 = 3_600_000;
 
-const KEY: &str = "clock";
+pub(crate) const KEY: &str = "clock";
 
 /// 看到的系统时间，和计时比它多多少。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -317,6 +317,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Opened { .. }
         | Storage {}
         | DataPlace {}
+        | DeleteUpgradeBackup {}
         | SetContentRetention { .. }
         | SetRecordInput { .. }
         | WishCalls { .. }

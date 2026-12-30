@@ -621,6 +621,8 @@ pub enum Command {
     Storage {},
     /// 数据存在哪、占多大，和不在那里的还有什么
     DataPlace {},
+    /// 现在就删掉升级数据之前的备份
+    DeleteUpgradeBackup {},
     /// 大块内容多少天后自动清理、一共最多多少 MB；不写表示不按它清理。马上按新的清理一次
     SetContentRetention {
         #[serde(default)]
@@ -760,6 +762,7 @@ impl Command {
                 | Rollback { .. }
                 | SetContentRetention { .. }
                 | SetRecordInput { .. }
+                | DeleteUpgradeBackup {}
                 | DeleteContents { .. }
                 | DeleteHistory { .. }
                 | WishLook { .. }

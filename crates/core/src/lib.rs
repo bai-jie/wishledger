@@ -35,6 +35,7 @@ pub mod locks;
 pub mod looks;
 pub mod manifest;
 pub mod mcp;
+pub mod migrate;
 pub mod model_call;
 pub mod model_hints;
 pub mod model_stream;
