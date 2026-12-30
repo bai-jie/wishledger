@@ -146,7 +146,7 @@ export async function one(root, { id }) {
       h("section", { "aria-labelledby": "sends" }, h("h2", { id: "sends" }, "会发出去的"),
         h("p", {}, "下面这些会", u(c.who), "。"),
         h("div", { class: "materials" },
-          h("div", { class: "material" }, h("strong", {}, "应用的代码、清单和例子"), source({ app: c.app }, c.version)),
+          h("div", { class: "material" }, h("strong", {}, "应用的清单、例子和代码"), source({ app: c.app }, c.version)),
           h("div", { class: "material" }, h("strong", {}, "这次运行做了哪些操作、结果怎样"), h("p", { class: "hint" }, "只有名称，没有具体内容。"),
             full(c.always)),
           boxes.map(([p, box]) => h("div", { class: "material" },
