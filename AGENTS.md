@@ -51,8 +51,8 @@
 
 ## 代码在哪：权限、审批、约定、密钥
 
-- 权限开关：`switches.rs`。
-- 可选权限（清单的 `optional`）：`optional.rs`（格式、存下来的、更新时），能不能用在 `approver.rs` 的 `closed`，问在 `broker.rs` 的 `ask_optional` 和 `asking.rs`。只有 broker 查过是用户刚点的，才把 `tapped` 填成真；别处编请求一律填假（“自动同意”那一页除外，它只看不做）。
+- 权限开关：`switches.rs`。更新时哪些变大了也在那里（`Look::grown`）。
+- 可选权限（清单的 `optional`）：`optional.rs`（格式、存下来的、更新时），能不能用在 `approver.rs` 的 `closed`，问在 `broker.rs` 的 `ask_optional` 和 `asking.rs`。只有 broker 查过是用户刚点的，才把 `tapped` 填成真；别处编请求一律填假（“自动同意”那一页除外，它只看不做）。它自己运行时有没有，看开关（`ItemNow::later`，运行中以正在用的设置为准），关掉走 `switch_off`；在卡上填设置在 `filling.rs`，网页里填设置的输入框共用 `inputs.js`。
 - 审批：`approver.rs`（查规则）、`asking.rs`（询问和待批准）、`unanswered.rs`（没等到答复的，重新运行）、`llm.rs`（含外部命令）。
 - 自动同意：`auto_allowed.rs`，网页在 `auto.js`。新加一种不问用户就会做的办法，要在这里列出来，并在 `tests/auto_allowed.rs` 里加上。
 - 看约定：`contract.rs`，由 `capability.rs` 的定义拼出来。两样的网页都在 `permissions.js`。
