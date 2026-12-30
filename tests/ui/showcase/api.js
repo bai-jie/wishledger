@@ -75,6 +75,12 @@ export const onPhone = () => "phone_status" in answers;
 /** 准备了 `desktop_window` 的状态，就是在桌面版里看。 */
 export const onDesktop = () => "desktop_window" in answers;
 export const shell = tracked((what, args) => answer(`phone_${what}`, args));
+/** 现画的一张照片，当作拍的、选的。 */
+const drawnPhoto = async (name) => {
+  const { data } = await photo(name, true);
+  return new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], name, { type: "image/jpeg" });
+};
+export const held = tracked(({ name }) => drawnPhoto(name));
 /** 外壳说的话：展示页里只有步骤里的 `gesture`。 */
 let hear = () => {};
 export const hears = (f) => { hear = f; };
@@ -156,7 +162,7 @@ async function steps() {
     if (s.pick) {
       const e = await until(`选文件 ${s.pick}`, () => document.querySelector(`input[type=file][name="${s.pick}"]`));
       const given = new DataTransfer();
-      given.items.add(new File([new Uint8Array(s.size)], s.name));
+      given.items.add(s.size === undefined ? await drawnPhoto(s.name) : new File([new Uint8Array(s.size)], s.name));
       e.files = given.files;
       e.dispatchEvent(new Event("change", { bubbles: true }));
     }

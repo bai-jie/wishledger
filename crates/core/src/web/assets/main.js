@@ -18,6 +18,7 @@ import * as auto from "/auto.js";
 import * as me from "/me.js";
 import { drawNav as draw } from "/nav.js";
 import * as phone from "/phone.js";
+import * as prefill from "/prefill.js";
 import * as resources from "/resources.js";
 import * as saved from "/saved.js";
 import * as rules from "/rules.js";
@@ -144,6 +145,7 @@ async function show(focus = true) {
     await put(!focus ? undefined : go.nodes ? window.scrollY : go.y ?? 0, up(), root);
     if (current !== here) return;
     here.done = true;
+    here.shown?.();
   } catch (e) {
     if (current !== here) return;
     if (e.code === "logged-out") return loggedOut();
@@ -152,6 +154,11 @@ async function show(focus = true) {
     await put(focus ? 0 : undefined, h("div", { class: "page" }, empty("这一页没有打开",
       h("p", {}, message(e)), button("再试一次", () => show()))));
     if (current !== here) return;
+    if (e.code === "offline") {
+      // 恢复以后自己再打开，不用等用户点
+      online(false);
+      here.changed = () => show(false);
+    }
   }
   if (focus && (go.y !== undefined || !here.focus?.())) main.focus({ preventScroll: true });
 }
@@ -293,6 +300,14 @@ async function start() {
     online(false);
   }
   if (onPhone()) await ask();
+  // 开着相机时系统收回过界面：照片交回来以后，回到原来那张表单接着填
+  if (onPhone()) phone.photoBack().then((back) => {
+    if (!back || ended) return;
+    prefill.put(back.app, back);
+    const at = `#/open/${encodeURIComponent(back.app)}`;
+    // 别的 app 刚交来的先看
+    if (location.hash !== at && !early) location.hash = at;
+  }).catch((e) => void (e.code || console.error(e)));
   if (early) {
     share.hold(early);
     history.replaceState(null, "", "#/received");

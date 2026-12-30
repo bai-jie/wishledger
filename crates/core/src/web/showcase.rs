@@ -220,7 +220,7 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
     match command {
         "last_record" => return data.as_i64().map(|_| ()).ok_or("要写一个整数".into()),
         // 安卓版的外壳给的，见 `android/` 里的 Shell.kt
-        "phone_received" => return Ok(()),
+        "phone_received" | "phone_photo" | "phone_photo-back" => return Ok(()),
         // 安装包里的许可证清单，一行一项；没写就是自己编译的
         "third_party" => return Ok(()),
         "phone_browse" => return Ok(()),

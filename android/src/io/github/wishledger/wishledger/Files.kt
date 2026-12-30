@@ -17,21 +17,13 @@ import java.io.FileNotFoundException
 import java.nio.ByteBuffer
 import java.util.UUID
 
-/** 分享出去的应用文件。别的 app 只读得到用户在分享面板里交给它的那一个。 */
-class SharedFiles : ContentProvider() {
+/** 借给别的 app 的文件：只有交给它的那一个，问得到的只有名字和大小。 */
+abstract class Lent : ContentProvider() {
+    protected abstract val type: String
+    /** 地址说的是哪一个；只认自己起的样子，出不了自己的文件夹。 */
+    protected abstract fun find(u: Uri): File
+
     override fun onCreate() = true
-
-    /** 地址是 /随机的编号/文件名，都只认自己起的样子，出不了这个文件夹。 */
-    private fun find(u: Uri): File {
-        val parts = u.pathSegments
-        if (parts.size != 2 || !ID.matches(parts[0]) || !NAME.matches(parts[1])) throw FileNotFoundException()
-        return File(File(folder(context!!), parts[0]), parts[1])
-    }
-
-    override fun openFile(u: Uri, mode: String): ParcelFileDescriptor {
-        if (mode != "r") throw FileNotFoundException("只能读")
-        return ParcelFileDescriptor.open(find(u), ParcelFileDescriptor.MODE_READ_ONLY)
-    }
 
     override fun query(u: Uri, want: Array<out String>?, s: String?, a: Array<out String>?, o: String?): Cursor {
         val f = find(u)
@@ -47,10 +39,27 @@ class SharedFiles : ContentProvider() {
         }
     }
 
-    override fun getType(u: Uri) = TYPE
+    override fun getType(u: Uri) = type
     override fun insert(u: Uri, v: ContentValues?): Uri? = throw UnsupportedOperationException()
     override fun delete(u: Uri, s: String?, a: Array<out String>?) = throw UnsupportedOperationException()
     override fun update(u: Uri, v: ContentValues?, s: String?, a: Array<out String>?) = throw UnsupportedOperationException()
+}
+
+/** 分享出去的应用文件。别的 app 只读得到用户在分享面板里交给它的那一个。 */
+class SharedFiles : Lent() {
+    override val type = TYPE
+
+    /** 地址是 /随机的编号/文件名。 */
+    override fun find(u: Uri): File {
+        val parts = u.pathSegments
+        if (parts.size != 2 || !ID.matches(parts[0]) || !NAME.matches(parts[1])) throw FileNotFoundException()
+        return File(File(folder(context!!), parts[0]), parts[1])
+    }
+
+    override fun openFile(u: Uri, mode: String): ParcelFileDescriptor {
+        if (mode != "r") throw FileNotFoundException("只能读")
+        return ParcelFileDescriptor.open(find(u), ParcelFileDescriptor.MODE_READ_ONLY)
+    }
 
     companion object {
         /** 系统不认识这种扩展名，说成别的类型有的 app 会改名字。 */
@@ -141,7 +150,7 @@ object Received {
         else -> "读不了这个文件"
     }
 
-    private fun name(files: ContentResolver, u: Uri): String {
+    fun name(files: ContentResolver, u: Uri): String {
         val said = runCatching {
             files.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
         }.getOrNull()

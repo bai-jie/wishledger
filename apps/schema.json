@@ -18012,6 +18012,10 @@
                                 }
                               ]
                             },
+                            "photo": {
+                              "description": "只用于 file：要的是一张照片。手机上用户可以当场拍，也可以从相册选；电脑上选一个图片文件。用 `fs.read_image` 读",
+                              "type": "boolean"
+                            },
                             "value": {
                               "description": "一开始填着的",
                               "type": [
@@ -45000,6 +45004,10 @@
                           "const": "file"
                         }
                       ]
+                    },
+                    "photo": {
+                      "description": "只用于 file：要的是一张照片。手机上用户可以当场拍，也可以从相册选；电脑上选一个图片文件。用 `fs.read_image` 读",
+                      "type": "boolean"
                     },
                     "value": {
                       "description": "一开始填着的",

@@ -158,11 +158,20 @@ const base64 = (file) => new Promise((done, failed) => {
 
 /**
  * 问安卓版的外壳：`status` 手机上打开了哪些、`ask` 去系统里打开、`keep` 保持运行、
+ * `photo` 拍一张或选一张照片，`photo-back` 界面被系统收回过、回来以后还有没有放回去的；
  * `restart` 重新启动核心、`bars` 底色、`back` 返回由谁做、`feel` 轻轻震一下、`ready` 第一屏画好了；
  * `save` 选一个文件，再用 `write` 一段段写，最后 `end`；
  * `share` 打开系统的分享面板；`browse` 用浏览器打开一版的下载页；`received` 取别的 app 交来的文件。
  */
-export const shell = (what, args = {}) => post(`/shell/${what}`, args, 600_000);
+export const shell = (what, args = {}, timeout = 600_000) => post(`/shell/${what}`, args, timeout);
+
+/** 外壳替页面拿着的一份内容，只给一次。不经消息通道：照片有好几 MB。 */
+export async function held({ id, name }) {
+  const r = await fetch(`/held/${id}`, { cache: "no-store" }).catch(() => undefined);
+  const body = r?.ok && await r.blob().catch(() => undefined);
+  if (!body) throw new ApiError("invalid", "没有拿到内容，请再来一次");
+  return new File([body], name, { type: body.type });
+}
 
 /** 安装包里的第三方许可证清单，几百 KB 的文字；自己编译的没有。不经过命令：安卓上由外壳直接给。 */
 export async function thirdParty() {

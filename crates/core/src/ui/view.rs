@@ -286,6 +286,9 @@ pub struct Field {
     pub label: String,
     /// file 是由用户当场选一个文件，值是文件名；`act` 里用 `fs.read` 等读它，`path` 写 `picked:字段名`，那项权限写 `[{"picked": "file"}]`
     pub kind: FieldKind,
+    /// 只用于 file：要的是一张照片。手机上用户可以当场拍，也可以从相册选；电脑上选一个图片文件。用 `fs.read_image` 读
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub photo: bool,
     /// 一开始填着的
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
@@ -845,6 +848,11 @@ fn check_field(at: &str, f: &Field) -> Result<(), String> {
         && a >= b
     {
         return Err(format!("{at} 的 min 要小于 max"));
+    }
+    if f.photo && f.kind != FieldKind::File {
+        return Err(format!(
+            "{at} 的 photo 只能和 kind: \"file\" 一起写：要的是照片"
+        ));
     }
     if f.kind == FieldKind::File && !value.is_empty() {
         return Err(format!(

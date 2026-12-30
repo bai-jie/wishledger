@@ -212,6 +212,32 @@ export async function act(a: UiAction): Promise<string> {
 }
 """,
 }
+# 要一张照片的应用：表单收在第二页弹出的面板里
+SNAPPER = {
+    "manifest.json": json.dumps({
+        "id": "snapper", "version": 1, "name": "拍收据", "icon": "camera", "color": "orange",
+        "ui": {"actor": "main"}, "triggers": [], "permissions": {"fs.read_image": [{"picked": "file"}], "state": True},
+    }),
+    "main.ts": """export async function view(): Promise<View> {
+  const { value } = await state.get({ key: "last" });
+  return { type: "tabs", tabs: [
+    { label: "记过的", children: [{ type: "text", text: value ? `上次：${value}` : "还没有记过" }] },
+    { label: "记一笔", children: [{ type: "popup", label: "新的一笔", children: [
+      { type: "form", submit: "记下", action: { name: "add" }, fields: [
+        { name: "shop", label: "哪家店", kind: "text" },
+        { name: "bill", label: "收据", kind: "file", photo: true, required: true },
+      ] },
+    ] }] },
+  ] };
+}
+export async function act(a: UiAction): Promise<string> {
+  const p = await fs.read_image({ path: "picked:bill" });
+  const said = `${a.values.shop}，${a.values.bill}，${p.original_width} × ${p.original_height}`;
+  await state.set({ key: "last", value: said });
+  return said;
+}
+""",
+}
 EXPORTER = {
     "manifest.json": json.dumps({
         "id": "exporter", "version": 1, "name": "读书笔记", "icon": "note", "color": "green",
@@ -749,6 +775,9 @@ class Host:
     def picker(self):
         old(HOME / "别处/旁边的.txt")
         self.install("picker", PICKER)
+
+    def snapper(self):
+        self.install("snapper", SNAPPER)
 
     def filler(self):
         self.install("filler", FILLER)

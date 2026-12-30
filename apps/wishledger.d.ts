@@ -708,6 +708,8 @@ type Field = {
   label: string;
   /** file 是由用户当场选一个文件，值是文件名；`act` 里用 `fs.read` 等读它，`path` 写 `picked:字段名`，那项权限写 `[{"picked": "file"}]` */
   kind: FieldKind;
+  /** 只用于 file：要的是一张照片。手机上用户可以当场拍，也可以从相册选；电脑上选一个图片文件。用 `fs.read_image` 读 */
+  photo?: boolean;
   /** 一开始填着的 */
   value?: string | null;
   required?: boolean;

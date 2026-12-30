@@ -996,6 +996,12 @@ async function approving() {
   await optional();
   step("当场选一个文件：只给这一个、只有这一次");
   await picking();
+  step("当场要一张照片：电脑上选图片文件");
+  const receipt = await snapping();
+  if (NAME === "chromium") {
+    step("手机上拍照、选照片：取消、拍不了、界面被收回过");
+    await snappingOnPhone(receipt);
+  } else skip("手机上拍照、选照片：取消、拍不了、界面被收回过");
   step("在要权限的卡上填设置；开关打开、收回");
   await filling();
 
@@ -1384,6 +1390,102 @@ async function picking() {
     await until("这一张收起来了", async () => !(await asking()) || !(await page.$eval("dialog.asking", (e) => e.innerText)).includes(name));
   }
   await tells("账单.csv 4 行，以前的 denied，旁边的 denied");
+}
+
+/** 应用要一张照片：电脑上选图片文件，看得到选的是哪一张。返回这张照片，手机上接着用。 */
+async function snapping() {
+  const receipt = await page.evaluate(() => {
+    const e = Object.assign(document.createElement("canvas"), { width: 300, height: 400 });
+    e.getContext("2d").fillRect(40, 60, 200, 30);
+    return e.toDataURL("image/jpeg").split(",")[1];
+  });
+  const box = ".ui-sheet input[name=field-bill]";
+  const give = (name, data) => page.$eval(box, (e, name, data) => {
+    const d = new DataTransfer();
+    d.items.add(new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], name, { type: "image/jpeg" }));
+    e.files = d.files;
+    e.dispatchEvent(new Event("change", { bubbles: true }));
+  }, name, data);
+  await host.snapper();
+  await host.enable("snapper");
+  await go("#/open/snapper");
+  await click("记一笔", ".app-ui");
+  await click("新的一笔", ".app-ui");
+  await page.waitForSelector(box);
+  assert.equal(await page.$eval(box, (e) => e.accept), "image/*");
+  // 名字像照片，其实不是：小图画不出来，换成图标；交上去由核心说
+  await give("假的.jpg", btoa("not a picture"));
+  await until("没有小图", async () => (await page.$(".ui-sheet .ui-file.on")) && !(await page.$(".ui-sheet .ui-thumb")));
+  await give("收据.jpg", receipt);
+  await until("看得到是哪一张", () => page.$eval(".ui-sheet .ui-thumb", (e) => e.naturalWidth === 300));
+  await type(".ui-sheet input[name=field-shop]", "巷口小馆");
+  await shot("要照片", { only: ["", "-深色", "-手机"] });
+  await click("记下", ".ui-sheet");
+  await tells("巷口小馆，收据.jpg，300 × 400");
+  return Buffer.from(receipt, "base64");
+}
+
+/** 手机上：拍、选都由外壳做，没有拍成也说得清；开着相机时界面被收回过，回来接着填。 */
+async function snappingOnPhone(receipt) {
+  const asked = [];
+  let next = {};
+  const { p, shell } = await phoneShell("#/open/snapper", { photo: (args) => { asked.push(args); return next; } });
+  const press = (sel) => p.$eval(sel, (e) => e.click());
+  const named = (name) => `.ui-sheet button[aria-label="${name}"]`;
+  const says = (p, t) => until(`写着“${t}”`, () => p.$eval(".app-ui", (e, t) => e.innerText.includes(t), t));
+  const thumb = (p) => until("看得到是哪一张", () => p.$eval(".ui-sheet .ui-thumb", (e) => e.naturalWidth === 300));
+  const told = (p, t) => until(`结果里有“${t}”`, () => p.$eval(".ui-result", (e, t) => e.innerText.includes(t), t));
+  await p.$$eval(".app-ui [role=tab], .app-ui .ui-tabs button", (all) => all.find((e) => e.textContent.includes("记一笔")).click());
+  await press(".app-ui [aria-haspopup=dialog]");
+  await p.waitForSelector(named("收据：拍照"));
+  assert.equal(await p.$(".ui-sheet input[type=file]"), null);
+  await p.type(".ui-sheet input[name=field-shop]", "巷口小馆");
+  await press(".ui-sheet button[type=submit]");
+  await says(p, "还没有照片，先拍一张，或选一张");
+  assert.equal(await p.evaluate(() => document.activeElement.getAttribute("aria-label")), "收据：拍照");
+  // 没拍就回来：和没点过一样
+  await press(named("收据：拍照"));
+  await until("请外壳拍", () => asked.length === 1);
+  assert.equal(asked[0].from, "camera");
+  assert.deepEqual(JSON.parse(asked[0].place), { app: "snapper", form: { name: "add" }, field: "bill", values: { shop: "巷口小馆" } });
+  next = { error: "这台手机上没有能拍照的 app" };
+  await until("能再点了", async () => { await press(named("收据：拍照")); return asked.length > 1; });
+  await says(p, "这台手机上没有能拍照的 app");
+  const taken = async (id, from) => {
+    next = { id, name: `IMG_${id}.jpg` };
+    shell.held.set(id, receipt);
+    await press(named(`收据：${from}`));
+    await thumb(p);
+    assert.equal(shell.held.size, 0);
+  };
+  await taken("1", "拍照");
+  await says(p, "IMG_1.jpg");
+  await sleep(300);
+  await p.screenshot({ path: "/box/shots/手机上拍照.png" });
+  await press(named("不选收据"));
+  await until("又是两个按钮", () => p.$(named("收据：选照片")));
+  await taken("2", "选照片");
+  assert.equal(asked.at(-1).from, "album");
+  await press(".ui-sheet button[type=submit]");
+  await told(p, "巷口小馆，IMG_2.jpg，300 × 400");
+  await p.close();
+
+  // 开着相机时界面被收回过：新开的页面从首页起，回到那张表单，外面的两层都打开；没有拍成的话，填过的字也在
+  const { place } = asked.at(-1);
+  const again = async (got) => {
+    const back = await phoneShell("", { "photo-back": { place, ...got }, held: new Map([["3", receipt]]) });
+    await until("回到那张表单", () => back.p.$eval(".ui-sheet[open] input[name=field-shop]", (e) => e.value === "巷口小馆"));
+    assert.equal(await back.p.evaluate(() => location.hash), "#/open/snapper");
+    return back.p;
+  };
+  const none = await again({ error: "相机没有交回照片，请再拍一次" });
+  await says(none, "相机没有交回照片，请再拍一次");
+  await none.close();
+  const back = await again({ id: "3", name: "IMG_3.jpg" });
+  await thumb(back);
+  await back.$eval(".ui-sheet button[type=submit]", (e) => e.click());
+  await told(back, "巷口小馆，IMG_3.jpg，300 × 400");
+  await back.close();
 }
 
 /** 清单里写了 optional 的：点到才问，和要发的内容在一张卡上；自己运行时得不到，也不来问。 */
@@ -2163,12 +2265,12 @@ async function phoneMoves() {
 }
 
 /** 像在安卓的外壳里那样打开：同样的地址和消息通道，命令由登录着的那一页转给核心。 */
-async function phoneShell(at = "") {
+async function phoneShell(at = "", more = {}) {
   const p = await context.newPage();
   p.on("pageerror", (e) => errors.push(`页面出错（安卓）：${e.message}\n${e.stack}`));
   await p.setViewport({ width: 390, height: 600, isMobile: true, hasTouch: true });
-  /** 外壳听到的：返回现在归不归页面，请它回过几次桌面。 */
-  const shell = { on: false, left: 0 };
+  /** 外壳听到的：返回现在归不归页面，请它回过几次桌面。`held` 是它替页面拿着的，只给一次；`more` 里写它怎么答。 */
+  const shell = { on: false, left: 0, held: new Map(), ...more };
   await p.exposeFunction("toShell", async (said) => {
     const { id, path, body } = JSON.parse(said);
     if (!path.startsWith("/shell/")) {
@@ -2185,13 +2287,19 @@ async function phoneShell(at = "") {
       if (args.leave) shell.left += 1;
     }
     const answer = path === "/shell/status" ? { files: true, notifications: true, exact: true, battery: true, keep: false, stopped: false, maker: "Google", failure: null }
-      : path === "/shell/received" ? {} : null;
+      : path === "/shell/photo" ? await shell.photo(args)
+      : ["/shell/received", "/shell/photo-back"].includes(path) ? shell[path.slice(7)] ?? {} : null;
     return JSON.stringify({ id, status: 200, body: JSON.stringify(answer) });
   });
   await p.setRequestInterception(true);
   p.on("request", async (r) => {
     if (r.url().startsWith("data:")) return r.continue();
     const path = new URL(r.url()).pathname;
+    if (path.startsWith("/held/")) {
+      const body = shell.held.get(path.slice(6));
+      shell.held.delete(path.slice(6));
+      return r.respond(body ? { status: 200, contentType: "image/jpeg", body } : { status: 404, body: "" });
+    }
     if (path !== "/channel") {
       const { headers, body } = await page.evaluate(async (path) => {
         const r = await fetch(path);

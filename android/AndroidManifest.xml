@@ -44,6 +44,9 @@
     </activity>
     <provider android:name=".SharedFiles" android:authorities="io.github.wishledger.wishledger.shared"
         android:exported="false" android:grantUriPermissions="true"/>
+    <!-- 相机 app 把拍的照片写进来 -->
+    <provider android:name=".Photos" android:authorities="io.github.wishledger.wishledger.photo"
+        android:exported="false" android:grantUriPermissions="true"/>
     <service android:name=".KeepService" android:exported="false" android:foregroundServiceType="specialUse">
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
           android:value="Runs the automations the user set up, at the times they chose, and waits for the user to approve what they do"/>

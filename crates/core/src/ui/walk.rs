@@ -428,14 +428,24 @@ impl Walker<'_> {
                 capability::IMAGE_CONTENT
             ));
         }
-        let picks = v.actions().iter().any(|f| {
-            matches!(&f.kind, FoundKind::Form(all) if all.iter().any(|x| x.kind == FieldKind::File))
-        });
+        let picks = |photo: bool| {
+            v.actions().iter().any(|f| {
+                matches!(&f.kind, FoundKind::Form(all)
+                    if all.iter().any(|x| x.kind == FieldKind::File && (x.photo || !photo)))
+            })
+        };
         let may = |s: &PermissionSpec| {
             matches!(s, PermissionSpec::Scope(all)
                 if all.iter().any(|i| matches!(i, ScopeItem::Picked { .. })))
         };
-        match picks && !self.package.manifest.permissions.values().any(may) {
+        let all = &self.package.manifest.permissions;
+        if picks(true) && !all.get(capability::IMAGE_CONTENT).is_some_and(may) {
+            return Err(format!(
+                "表单里有要照片的字段（photo），但清单里没有写能看它：\"{}\": [{{\"picked\": \"file\"}}]",
+                capability::IMAGE_CONTENT
+            ));
+        }
+        match picks(false) && !all.values().any(may) {
             false => Ok(v),
             true => Err(
                 "表单里有选文件的字段，但清单里没有写能读它：fs.read（或 fs.read_raw、fs.read_image）的范围里写 {\"picked\": \"file\"}"
@@ -1089,7 +1099,9 @@ fn fill(fields: &[Field], how: Sample, world: &World) -> BTreeMap<String, String
             // 填得进去的最小的数
             (Sample::Odd, FieldKind::Number) => f.min.unwrap_or(-1e300).to_string(),
             (Sample::Odd, FieldKind::Date) => "0001-02-03".into(),
-            (Sample::Odd, FieldKind::File) => "很长".repeat(90) + " <b>'\"\u{1F600}.txt",
+            (Sample::Odd, FieldKind::File) => {
+                "很长".repeat(90) + " <b>'\"\u{1F600}." + if f.photo { "jpg" } else { "txt" }
+            }
             (Sample::Odd, _) => format!("<b>'\"\\{{}}\u{1F600}\u{202E}{}", "很长".repeat(500)),
             (Sample::Empty, FieldKind::Text | FieldKind::Multiline) => " ".into(),
             (_, FieldKind::Number) => (1.0_f64
@@ -1097,6 +1109,7 @@ fn fill(fields: &[Field], how: Sample, world: &World) -> BTreeMap<String, String
                 .min(f.max.unwrap_or(f64::MAX)))
             .to_string(),
             (_, FieldKind::Date) => world.now.format("%Y-%m-%d").to_string(),
+            (_, FieldKind::File) if f.photo => "测试.jpg".into(),
             (_, FieldKind::File) => "测试.txt".into(),
             (_, FieldKind::Text | FieldKind::Multiline) => "测试".into(),
         }

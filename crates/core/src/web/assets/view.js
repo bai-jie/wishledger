@@ -4,9 +4,10 @@
 import { appBar } from "/appbar.js";
 import { colored } from "/effects.js";
 import { opened } from "/look.js";
-import { run, runWithFiles } from "/api.js";
+import { onPhone, run, runWithFiles } from "/api.js";
 import { action, button, empty, escape, feel, fill, h, hush, message, turns, u } from "/dom.js";
-import { firstReminder, hearing } from "/phone.js";
+import { firstReminder, hearing, photo } from "/phone.js";
+import * as prefill from "/prefill.js";
 import { board } from "/widgets.js";
 import { watchTap } from "/asking.js";
 import { skipped } from "/apps.js";
@@ -152,6 +153,7 @@ export async function show(root, { id, reload, shared }) {
   const queue = queueOf(id);
   const begin = turns();
   const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing, stale: later, look: searchFor, code: () => run("app_canvas", { app: id, version: drawn.version }), picture: (which) => run("app_picture", { app: id, drawing, ...which }),
+    photo: onPhone() ? photo : undefined,
     // 面板弹出时，下面的都点不了：没做成的要在面板里说
     chat: {
       progress: (request, from) => run("chat_progress", { app: id, request, from }),
@@ -456,11 +458,22 @@ export async function show(root, { id, reload, shared }) {
   draw(true);
   rouse();
   if (queue.doing.size > 0) working();
+  /** 有替用户先填好的：放进表单，他看过再交。 */
+  const bring = () => {
+    const ready = prefill.take(id);
+    if (ready && !paint.bring(ready)) tell("bad", h("strong", {}, "没有放进去："), h("span", {}, "它现在的界面上没有那张表单。"));
+  };
+  let deaf = () => {};
   return {
     title: `应用“${escape(info.name)}”`,
     changed: later,
+    shown: () => {
+      deaf = prefill.hear(bring);
+      bring();
+    },
     stop: () => {
       stopped = true;
+      deaf();
       if (queue.page === page) queue.page = null;
       queue.tap?.leave();
       paint.stop();
