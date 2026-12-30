@@ -249,7 +249,7 @@ fn what_was_chosen_at_a_wrong_time_ends_once_it_is_right_again() {
             }
             e.clock.store(back, Ordering::SeqCst);
             if stopped {
-                e.system = Some(System::open(e.options.clone()).unwrap());
+                e.system = Some(Arc::new(System::open(e.options.clone()).unwrap()));
             }
         };
         set(&e, Choice::Allow, Some(Lasts::Week), None);

@@ -42,6 +42,8 @@ mod contents;
 mod contracts;
 /// 数据在哪、占多大。
 mod data_place;
+/// 别的设备能做什么，账本里记是哪一台。
+mod devices;
 /// 删除内容之后，哪里都找不到原文。
 mod erasure;
 /// 解释应用。
@@ -116,7 +118,7 @@ mod write_files;
 struct Env {
     root: tempfile::TempDir,
     options: SystemOptions,
-    system: Option<System>,
+    system: Option<Arc<System>>,
     notes: Arc<Mutex<Vec<Notification>>>,
     clock: Arc<AtomicI64>,
 }
@@ -175,7 +177,7 @@ impl Env {
         Self {
             root,
             options: o,
-            system: Some(system),
+            system: Some(Arc::new(system)),
             notes,
             clock,
         }
@@ -186,7 +188,7 @@ impl Env {
     fn restart(&mut self) {
         self.sys().wait_idle();
         self.system = None;
-        self.system = Some(System::open(self.options.clone()).unwrap());
+        self.system = Some(Arc::new(System::open(self.options.clone()).unwrap()));
     }
     /// 过了几天，常驻进程一直开着。
     fn days_pass(&self, days: usize) {

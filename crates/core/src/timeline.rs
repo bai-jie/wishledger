@@ -11,6 +11,7 @@ use crate::{
     approver::{Asked, Basis, BasisKind, RequestedContract},
     capability::{self, Effect, FS_ADDED},
     core::Core,
+    devices::OnDevice,
     failure::Failure,
     ledger::{DbResult, ERASED, LISTED, Record, RecordType, app_id, field, has_field},
     runs::{RunKind, RunStatus},
@@ -59,6 +60,9 @@ pub struct Operation {
     /// 询问过谁、对方的答复；模型的理由是解读，不是事实
     #[serde(default)]
     pub asked: Vec<Asked>,
+    /// 用户在哪台别的设备上答复的
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_on: Option<OnDevice>,
     pub error: Option<String>,
     pub reply: Option<Value>,
     /// 太大没有放进来的部分，如 "args"、"reply.diff"；导出账本时可以看到
@@ -175,6 +179,9 @@ pub struct TimelineEntry {
     /// 应哪个应用的请求而运行
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_by: Option<String>,
+    /// 用户在哪台别的设备上让它运行的
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<OnDevice>,
     /// 由记录得出的事实
     pub summary: String,
     /// 应用自己的说法，仅供参考
@@ -333,6 +340,7 @@ impl Core {
                 && o.undo_of.is_none()
                 && capability::find(&o.capability).is_some_and(|c| c.undoable);
             o.lasting = lasting(&o.capability).is_some() && o.did();
+            o.answered_on = self.answered_on(o.request_id, &o.asked)?;
         }
         Ok(ops)
     }
@@ -403,6 +411,7 @@ impl Core {
             app_name: text(&body["app_name"]).unwrap_or_default(),
             app_version: body["app_version"].as_u64().map(|v| v as u32),
             requested_by,
+            device: self.device_behind(start.parent_id)?,
             summary: match &start.damaged {
                 Some(_) => "这次运行的记录已损坏，读不出内容".into(),
                 None if kind == RunKind::Enable => {
@@ -516,6 +525,7 @@ impl Core {
                         if quiet
                             && is_quiet(&out[i])
                             && out[i].urls == e.urls
+                            && out[i].device == e.device
                             && out[i].erased == e.erased =>
                     {
                         out[i].merged += 1;
@@ -716,6 +726,7 @@ fn notice(r: &Record) -> TimelineEntry {
         app_id: app,
         app_version: None,
         requested_by: None,
+        device: None,
         summary: if r.body["reminder"].is_i64() {
             reminded(r)
         } else if paused {
@@ -865,6 +876,7 @@ impl Core {
                     status: OperationStatus::InProgress,
                     basis: None,
                     asked: vec![],
+                    answered_on: None,
                     error: None,
                     reply: None,
                     omitted,

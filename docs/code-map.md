@@ -25,6 +25,7 @@
 - 可选权限（清单的 `optional`）：`optional.rs`（格式、存下来的、更新时），能不能用在 `approver.rs` 的 `closed`，问在 `broker.rs` 的 `ask_optional` 和 `asking.rs`。它自己运行时有没有，看开关（`ItemNow::later`，运行中以正在用的设置为准），关掉走 `switch_off`；在卡上填设置在 `filling.rs`，网页里填设置的输入框共用 `inputs.js`。
 - 审批：`approver.rs`（查规则）、`asking.rs`（询问和待批准）、`unanswered.rs`（没等到答复的，重新运行）、`llm.rs`（含外部命令）。
 - 自动同意：`auto_allowed.rs`，网页在 `auto.js`。
+- 别的设备：`devices.rs`（认得哪些、每个用户命令要它有什么权限、账本里记是哪一台），它们的请求从 `web/mod.rs` 的 `Web::call_from` 进来，归类的表在 `tests/devices.rs`。
 - 看约定：`contract.rs`，由 `capability.rs` 的定义拼出来。两样的网页都在 `permissions.js`。
 - 能力的约定（做法见 [capability-contracts.md](capability-contracts.md)）：`contract_file.rs`（格式、校验和、`crates/core/catalog/` 里附带的），`contract.rs`（看约定、比不同），`contract_value.rs`（不记账的字段、待批准里逐项显示），由谁来做在 `providers.rs`，和附带的应用一起启用在 `together.rs`（附带哪些在 `bundled.rs`；全在一个事务里）。
 - 密钥库：`secrets.rs`；系统的钥匙串在 `keyring/`；网页在 `secret.js`。

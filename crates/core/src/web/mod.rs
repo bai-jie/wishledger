@@ -11,6 +11,9 @@
 //!
 //! 安卓版不监听端口（`Web::inside`）：app 自己转交页面的请求，别的程序够不着，所以没有登录。
 //! 能用哪些命令、页面能做什么，规定是同一份。
+//!
+//! 别的设备打开的也是这个界面，请求从 `Web::call_from` 进来：路径要什么权限在 `path_needs`，
+//! 每个用户命令的在 `devices.rs` 的 `need`；结果只给发起的那一台。
 
 mod http;
 #[cfg(test)]
@@ -40,6 +43,7 @@ use crate::{
     bundled,
     capability::CAPABILITIES,
     command::{Command, CommandError, CommandErrorCode, CommandResult, Response},
+    devices::{DeviceKey, Need, need},
     llm::{LlmConfig, LlmUse},
     picking,
     sandbox::engine,
@@ -48,6 +52,12 @@ use crate::{
 };
 use http::{Reply, Request};
 
+const STATUS: &str = "/api/status";
+const COMMAND: &str = "/api/command";
+/// 上一个还没做完的命令怎样了
+const JOB: &str = "/api/job";
+/// 装一个附带的应用
+const SAMPLE: &str = "/api/sample";
 /// 装应用文件、装之前看里面有什么的接口：内容就是文件。
 const IMPORT: &str = "/api/import";
 const INSPECT: &str = "/api/inspect";
@@ -63,6 +73,8 @@ const MAX_SESSIONS: usize = 20;
 /// 命令多久没做完就先回答“还在做”，由页面再来问。
 const WAIT: Duration = Duration::from_millis(1500);
 const MAX_JOBS: usize = 32;
+/// 一台别的设备最多占几个，连同做完了还没来取的；不占这一台自己的。
+const MAX_DEVICE_JOBS: usize = 16;
 /// 做完的命令的结果留多久。
 const KEEP_RESULT: Duration = Duration::from_secs(600);
 
@@ -74,10 +86,48 @@ struct Session {
     used: Instant,
 }
 
+/// 一个正在做、或做完了等人来取结果的命令。
+struct Work {
+    /// 别的设备发起的：是哪一台，这个命令要它有什么权限
+    from: Option<(DeviceKey, Need)>,
+    /// 什么时候做完的，和结果；没做完时没有
+    done: Option<(Instant, Vec<u8>)>,
+}
+
+impl Work {
+    fn is_from(&self, who: Option<&DeviceKey>) -> bool {
+        self.from.as_ref().map(|(d, _)| d) == who
+    }
+}
+
 #[derive(Default)]
 struct Jobs {
-    /// 没做完的为 None
-    all: BTreeMap<u64, Option<(Instant, Vec<u8>)>>,
+    all: BTreeMap<u64, Work>,
+}
+
+impl Jobs {
+    /// 给 `who` 的一个命令腾出位子；满了就不行。编号是挨着的，猜得到，所以各管各的。
+    fn make_room(&mut self, who: Option<&DeviceKey>) -> bool {
+        let kept = |w: &Work| (w.done.as_ref()).is_none_or(|(t, _)| t.elapsed() < KEEP_RESULT);
+        self.all.retain(|_, w| kept(w));
+        let own = |w: &&Work| w.is_from(who);
+        if who.is_none() {
+            let doing = self.all.values().filter(own).filter(|w| w.done.is_none());
+            return doing.count() < MAX_JOBS;
+        }
+        // 没来取的结果可能很大：先丢最早的
+        while self.all.values().filter(own).count() >= MAX_DEVICE_JOBS {
+            let mut all = self.all.iter();
+            let Some(oldest) = all
+                .find(|(_, w)| own(w) && w.done.is_some())
+                .map(|(id, _)| *id)
+            else {
+                return false;
+            };
+            self.all.remove(&oldest);
+        }
+        true
+    }
 }
 
 pub struct Web {
@@ -353,7 +403,11 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | BackLook { .. }
         | ResetLook {}
         | SetAppLook { .. }
-        | PinApps { .. } => Ok(()),
+        | PinApps { .. }
+        | Devices {}
+        | RenameDevice { .. }
+        | SetDeviceRights { .. }
+        | RemoveDevice { .. } => Ok(()),
         SetLlmConfig { what, config } => match config {
             Some(c) if !is_default_but_model(*what, c) => Err(invalid(
                 "界面里只能换默认命令的模型和花费上限；换成别的程序要在终端里用 wishledger models external",
@@ -373,6 +427,24 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | FindContracts { .. }
         | Types {} => Err(invalid("界面不提供这个命令")),
     }
+}
+
+/// 一个请求的内容最多多大。
+fn most(path: &str) -> usize {
+    match path {
+        IMPORT | INSPECT => app_file::MAX_FILE,
+        ACT => picking::MAX_BODY,
+        _ => http::MAX_BODY,
+    }
+}
+
+/// 从别的设备来时，走这条路要有什么权限；没有写在这里的都不行。用户命令再各查各的。
+fn path_needs(path: &str) -> Option<Need> {
+    Some(match path {
+        STATUS | COMMAND | ACT | JOB => Need::Operate,
+        SAMPLE | INSPECT | IMPORT => Need::Approve,
+        _ => return None,
+    })
 }
 
 /// 和默认命令相比，只有模型和花费上限不同。它在沙箱外执行，不能让网页指定任意程序。
@@ -512,16 +584,49 @@ impl Web {
 
     /// 外壳转交的一个请求，返回状态和 JSON。调用的人要保证它来自我们自己的页面。
     pub fn call(self: &Arc<Self>, path: &str, body: &[u8]) -> (u16, Cow<'static, [u8]>) {
-        let most = match path {
-            IMPORT => app_file::MAX_FILE,
-            ACT => picking::MAX_BODY,
-            _ => http::MAX_BODY,
-        };
-        let r = match body.len() > most {
-            true => Reply::text(413, "内容太大"),
-            false => self.api(path, body),
+        let r = self.sized_api(None, path, body);
+        (r.status, r.body)
+    }
+
+    /// 别的设备发来的一个请求。和 [`Web::call`] 一样回答，但先看那台设备有没有权限。
+    /// 调用的人要保证对方真的是 `device`：安全层核对过它有那把私钥。
+    pub fn call_from(
+        self: &Arc<Self>,
+        device: &DeviceKey,
+        path: &str,
+        body: &[u8],
+    ) -> (u16, Cow<'static, [u8]>) {
+        let r = match self.may_ask(device, path) {
+            Some(Ok(())) => self.sized_api(Some(device), path, body),
+            Some(Err(e)) => error(e),
+            None => Reply::text(404, "没有这个接口"),
         };
         (r.status, r.body)
+    }
+
+    /// 认不认得这台设备。
+    pub fn knows(&self, device: &DeviceKey) -> bool {
+        self.system.knows_device(device)
+    }
+
+    /// 它走这条路，内容最多收多大：没有权限的，不用收大的。
+    pub fn accepts_from(&self, device: &DeviceKey, path: &str) -> usize {
+        match self.may_ask(device, path) {
+            Some(Ok(())) => most(path),
+            _ => http::MAX_BODY,
+        }
+    }
+
+    /// 没有这条路时没有。
+    fn may_ask(&self, device: &DeviceKey, path: &str) -> Option<CommandResult<()>> {
+        Some(self.system.check_device(device, path_needs(path)?))
+    }
+
+    fn sized_api(self: &Arc<Self>, from: Option<&DeviceKey>, path: &str, body: &[u8]) -> Reply {
+        match body.len() > most(path) {
+            true => Reply::text(413, "内容太大"),
+            false => self.api(from, path, body),
+        }
     }
 
     /// 开始监听。端口由系统分配。
@@ -603,14 +708,9 @@ impl Web {
 
     /// 内容最多收多大、收多久；只有登录后交来应用文件、当场选的文件的可以大。
     fn accepts(&self, r: &Request) -> (usize, Duration) {
-        let max = match &*r.path {
-            IMPORT | INSPECT => app_file::MAX_FILE,
-            ACT => picking::MAX_BODY,
-            _ => return (http::MAX_BODY, http::READ_TIME),
-        };
-        match self.logged_in(r) {
-            true => (max, Duration::from_secs(60)),
-            false => (http::MAX_BODY, http::READ_TIME),
+        match most(&r.path) {
+            max if max > http::MAX_BODY && self.logged_in(r) => (max, Duration::from_secs(60)),
+            _ => (http::MAX_BODY, http::READ_TIME),
         }
     }
 
@@ -659,30 +759,30 @@ impl Web {
         if !self.logged_in(r) {
             return Reply::text(401, "没有登录，或登录已失效");
         }
-        self.api(&r.path, &r.body)
+        self.api(None, &r.path, &r.body)
     }
 
-    /// 已经知道是谁发来的了。
-    fn api(self: &Arc<Self>, path: &str, content: &[u8]) -> Reply {
+    /// 已经知道是谁发来的了：`from` 是别的设备，没有就是这一台自己的页面。
+    fn api(self: &Arc<Self>, from: Option<&DeviceKey>, path: &str, content: &[u8]) -> Reply {
         match path {
-            "/api/status" => match self.status() {
+            STATUS => match self.status() {
                 Ok(v) => reply(v.to_string().into_bytes()),
                 Err(e) => error(e),
             },
-            "/api/command" => match body::<Command>(content).and_then(|c| {
+            COMMAND => match body::<Command>(content).and_then(|c| {
                 check_allowed(&c)?;
                 Ok(c)
             }) {
-                Ok(c) => self.run(c),
+                Ok(c) => self.run(from, c),
                 Err(e) => error(e),
             },
             // 带着当场选的文件的界面操作，别的命令不能这么大
             ACT => match body::<Command>(content) {
-                Ok(c @ Command::AppAct { .. }) => self.run(c),
+                Ok(c @ Command::AppAct { .. }) => self.run(from, c),
                 Ok(_) => error(invalid("这里只收界面操作")),
                 Err(e) => error(e),
             },
-            "/api/sample" => {
+            SAMPLE => {
                 let find = |s: Sample| {
                     (bundled::packages().iter())
                         .find(|p| p.manifest.id == s.sample)
@@ -690,23 +790,24 @@ impl Web {
                         .ok_or(invalid("没有这个样例"))
                 };
                 match body(content).and_then(find) {
-                    Ok(p) => self.run(Command::Install {
-                        package: Box::new(p),
-                    }),
+                    Ok(p) => {
+                        let package = Box::new(p);
+                        self.run(from, Command::Install { package })
+                    }
                     Err(e) => error(e),
                 }
             }
             INSPECT => match app_file::read(content) {
-                Ok(file) => self.run(Command::InspectAppFile { file }),
+                Ok(file) => self.run(from, Command::InspectAppFile { file }),
                 Err(e) => error(invalid(e)),
             },
             // 装应用文件：和装样例一样只到待启用，之后每一步都要用户确认
             IMPORT => match app_file::read(content) {
-                Ok(file) => self.run(Command::ImportApp { file }),
+                Ok(file) => self.run(from, Command::ImportApp { file }),
                 Err(e) => error(invalid(e)),
             },
-            "/api/job" => match body::<Job>(content) {
-                Ok(j) => self.job(j.job, Duration::from_millis(300)),
+            JOB => match body::<Job>(content) {
+                Ok(j) => self.job(from, j.job, Duration::from_millis(300)),
                 Err(e) => error(e),
             },
             _ => Reply::text(404, "没有这个接口"),
@@ -804,56 +905,73 @@ impl Web {
     }
 
     /// 在另一个线程里执行。等审批可能要几分钟，不能一直占着浏览器有限的连接。
-    fn run(self: &Arc<Self>, c: Command) -> Reply {
+    fn run(self: &Arc<Self>, from: Option<&DeviceKey>, c: Command) -> Reply {
         let not_ready = |m: &str| error(CommandError::new(CommandErrorCode::NotReady, m));
         // 拿着它期间，退出会等
         let Some(busy) = self.system.begin() else {
             return not_ready("常驻进程正在退出，这个命令没有执行");
         };
         let id = self.next_job.fetch_add(1, Ordering::Relaxed);
+        let device = from.copied();
         {
             let mut jobs = lock(&self.jobs);
-            jobs.all
-                .retain(|_, j| j.as_ref().is_none_or(|(t, _)| t.elapsed() < KEEP_RESULT));
-            if jobs.all.values().filter(|j| j.is_none()).count() >= MAX_JOBS {
+            if !jobs.make_room(from) {
                 return not_ready("正在进行的操作太多，等一些做完再试");
             }
-            jobs.all.insert(id, None);
+            let from = device.map(|d| (d, need(&c)));
+            jobs.all.insert(id, Work { from, done: None });
         }
         let web = self.clone();
         std::thread::spawn(move || {
             let _busy = busy;
-            let run = std::panic::AssertUnwindSafe(|| web.system.execute(c));
+            let run = std::panic::AssertUnwindSafe(|| match &device {
+                Some(d) => web.system.execute_from(d, c),
+                None => web.system.execute(c),
+            });
             let r = std::panic::catch_unwind(run).unwrap_or_else(|_| {
                 Err(CommandError::new(
                     CommandErrorCode::Internal,
                     "内部错误，命令可能没有做完",
                 ))
             });
-            let done = Some((Instant::now(), answer(&r)));
-            lock(&web.jobs).all.insert(id, done);
+            let done = (Instant::now(), answer(&r));
+            if let Some(w) = lock(&web.jobs).all.get_mut(&id) {
+                w.done = Some(done);
+            }
             web.changed.notify_all();
         });
-        self.job(id, WAIT)
+        self.job(from, id, WAIT)
     }
 
-    /// 等命令做完；没做完就回答编号。结果只给一次。
-    fn job(&self, id: u64, wait: Duration) -> Reply {
-        let jobs = lock(&self.jobs);
+    /// 等命令做完；没做完就回答编号。结果只给一次，只给发起的那一台。
+    fn job(&self, who: Option<&DeviceKey>, id: u64, wait: Duration) -> Reply {
+        let doing =
+            |j: &mut Jobs| (j.all.get(&id)).is_some_and(|w| w.is_from(who) && w.done.is_none());
         let (mut jobs, _) = self
             .changed
-            .wait_timeout_while(jobs, wait, |j| matches!(j.all.get(&id), Some(None)))
+            .wait_timeout_while(lock(&self.jobs), wait, doing)
             .unwrap_or_else(|e| e.into_inner());
-        match jobs.all.get(&id) {
-            Some(None) => reply(json!({"running": id}).to_string().into_bytes()),
-            Some(Some(_)) => match jobs.all.remove(&id) {
-                Some(Some((_, body))) => reply(body),
-                _ => unreachable!("刚查过"),
-            },
-            None => error(CommandError::new(
+        if doing(&mut jobs) {
+            return reply(json!({"running": id}).to_string().into_bytes());
+        }
+        let found = (jobs.all.get(&id))
+            .is_some_and(|w| w.is_from(who))
+            .then(|| jobs.all.remove(&id));
+        drop(jobs);
+        let Some(Work {
+            from,
+            done: Some((_, body)),
+        }) = found.flatten()
+        else {
+            return error(CommandError::new(
                 CommandErrorCode::NotFound,
                 "找不到这次操作的结果，请看时间线",
-            )),
+            ));
+        };
+        // 做的时候，可能移除了那台设备、收回了权限
+        match from.map(|(d, need)| self.system.check_device(&d, need)) {
+            Some(Err(e)) => error(e),
+            _ => reply(body),
         }
     }
 }

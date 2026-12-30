@@ -367,9 +367,9 @@ fn storage(e: &Env) -> Option<crate::migrate::backup::UpgradeBackup> {
     }
 }
 
-/// 从 24 升上来应该有的：多三张空表，只少一份还没确认、要往网站提交的计划，它要重新预演。
+/// 从 24 升上来应该有的：多几张空表，只少一份还没确认、要往网站提交的计划，它要重新预演。
 fn upgraded(before: &Dump) -> Dump {
-    let mut after = before.clone();
+    let mut after = with_devices(before);
     let plans = after.get_mut("plans").unwrap();
     let all = plans.len();
     plans.retain(|p| !p.contains("'ready'"));
@@ -380,11 +380,18 @@ fn upgraded(before: &Dump) -> Dump {
     after
 }
 
+/// 从 25 升上来应该有的：只多两张空表。
+fn with_devices(before: &Dump) -> Dump {
+    let mut after = before.clone();
+    after.insert("devices".into(), vec![]);
+    after.insert("device_commands".into(), vec![]);
+    after
+}
+
 #[test]
 fn nothing_is_lost() {
     nothing_is_lost_from(24, upgraded);
-    // 从 25 升上来，什么都不变
-    nothing_is_lost_from(25, Clone::clone);
+    nothing_is_lost_from(25, with_devices);
 }
 
 type Dump = BTreeMap<String, Vec<String>>;

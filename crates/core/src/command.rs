@@ -23,6 +23,7 @@ use crate::{
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
     contract::{Contract, FoundContract},
     data_place::DataPlace,
+    devices::{Device, DeviceKey, DeviceRights},
     examples::ExampleResult,
     explain::{ExplainAsk, ExplainInfo, Explanation},
     failure::Failure,
@@ -771,6 +772,22 @@ pub enum Command {
         app: String,
         look: AppLook,
     },
+    /// 认得的别的设备，见 devices.rs。配对以后才有
+    Devices {},
+    /// 给一台设备改个名字
+    RenameDevice {
+        device: DeviceKey,
+        name: String,
+    },
+    /// 改一台设备在这一台上能做什么，马上生效
+    SetDeviceRights {
+        device: DeviceKey,
+        rights: DeviceRights,
+    },
+    /// 移除一台设备：马上不再认得它，再要用得重新配对。它做过的事还在
+    RemoveDevice {
+        device: DeviceKey,
+    },
     /// 应用作者和 AI 用的类型声明
     Types {},
 }
@@ -853,6 +870,9 @@ impl Command {
                 | ResetLook {}
                 | SetAppLook { .. }
                 | PinApps { .. }
+                | RenameDevice { .. }
+                | SetDeviceRights { .. }
+                | RemoveDevice { .. }
         )
     }
 }
@@ -1232,6 +1252,7 @@ pub enum Response {
     LookPreview(Box<LookPreview>),
     LookWish(Box<LookWish>),
     LookNow(Box<LookNow>),
+    Devices(Vec<Device>),
     Types {
         typescript: String,
         json_schema: serde_json::Value,
@@ -1252,6 +1273,10 @@ pub enum CommandErrorCode {
     CannotDraw,
     /// 钥匙串锁着、没有回应等，密钥没有存。可以解锁后再试，或改成存明文
     KeyringUnavailable,
+    /// 从别的设备来的：这台没有给它那样的权限，或这件事只能在这一台上做
+    NotGranted,
+    /// 从别的设备来的：不认得那台，可能已经移除
+    UnknownDevice,
     Internal,
 }
 

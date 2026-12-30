@@ -5,6 +5,7 @@
 
 use super::{
     contents::{all, delete},
+    devices::{PHONE, new},
     models::Fake,
     *,
 };
@@ -12,6 +13,7 @@ use crate::{
     agent::AgentSpec,
     approver::{ASK_USER, Choice},
     contents::ContentScope,
+    devices::{DeviceRights, NewDevice},
     explain::ExplainAsk,
     ledger::NewRecord,
     manifest::PermissionItem,
@@ -923,6 +925,20 @@ impl World {
             what: Default::default(),
             config: Some(crate::llm::LlmConfig { command: vec![] }),
         });
+        // 设备：改过的名字、改不成的，和它自己报的。现在的名字是设置，不是内容；移除后因为做过事，还留着
+        let device = PHONE;
+        let pair = NewDevice {
+            said: mark("cmd-device-said"),
+            ..new(device, "手机", DeviceRights::Operate)
+        };
+        e.sys().core().add_device(pair).unwrap();
+        let rename = |name: String| Command::RenameDevice { device, name };
+        e.run(rename(mark("cmd-device-name")));
+        e.fail(rename(big("cmd-device-long")));
+        e.run(rename("手机".into()));
+        let c = Command::Trigger { app: "bb".into() };
+        e.sys().execute_from(&device, c).unwrap();
+        e.run(Command::RemoveDevice { device });
     }
 
     /// 文件、界面和导出里还有哪几处的文字。
@@ -1146,6 +1162,8 @@ fn nothing_is_left_after_deleting_everything() {
         "cmd-package",
         "cmd-what",
         "cmd-what-big",
+        "cmd-device-name",
+        "cmd-device-long",
         "agent-workdir",
         "agent-task",
         "agent-task-big",

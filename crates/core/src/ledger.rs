@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::{
     contents::{KEEP, LLM_USED, forget_rest, keeps, waiting_plans},
+    devices::OnDevice,
     types::{ErrorCode, RequestError, RequestResult},
 };
 
@@ -112,6 +113,9 @@ pub struct Record {
     /// 读不出内容的原因；有值时 `body` 是 null
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub damaged: Option<String>,
+    /// 用户命令是在哪台别的设备上做的；不在记录里，导出时才填
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<OnDevice>,
 }
 
 /// 内容被用户删除之后，界面和错误信息里的说法。
@@ -306,6 +310,16 @@ CREATE TABLE IF NOT EXISTS sent_from(
   what TEXT PRIMARY KEY, app TEXT NOT NULL, origin TEXT NOT NULL, time INTEGER NOT NULL);
 -- 附带的应用有新版，用户说这一版（内容的校验和）不再提醒，见 bundled_updates.rs
 CREATE TABLE IF NOT EXISTS muted_updates(app TEXT PRIMARY KEY, digest TEXT NOT NULL);
+-- 认得的别的设备，见 devices.rs。`key` 是设备公钥；`said` 是它自己报的名字；`removed` 是什么时候移除的，
+-- 只为以前的记录留着名字
+CREATE TABLE IF NOT EXISTS devices(
+  key TEXT PRIMARY KEY, name TEXT NOT NULL, said TEXT NOT NULL, kind TEXT NOT NULL, mine INTEGER NOT NULL,
+  rights TEXT NOT NULL, paired INTEGER NOT NULL, seen INTEGER NOT NULL, removed INTEGER);
+-- 从别的设备来的用户命令：记录的编号，和是哪一台；`request` 是它答复的请求
+CREATE TABLE IF NOT EXISTS device_commands(
+  command INTEGER PRIMARY KEY, device TEXT NOT NULL, request INTEGER);
+CREATE INDEX IF NOT EXISTS device_commands_device ON device_commands(device);
+CREATE INDEX IF NOT EXISTS device_commands_request ON device_commands(request) WHERE request IS NOT NULL;
 "#;
 
 /// 不许改记录。例外是用户删除内容（有标志时）：只能去掉东西，不能新增键、改值，
@@ -460,6 +474,7 @@ pub(crate) fn from_row(r: &Row) -> DbResult<Record> {
         body,
         refs,
         damaged,
+        device: None,
     })
 }
 
@@ -1050,6 +1065,7 @@ impl Store {
                 )?;
             }
             forget_rest(tx)?;
+            crate::devices::forget(tx)?;
             // 卸载前的记录都不在了，也就不用再分清
             tx.execute(
                 "DELETE FROM removed WHERE uninstalled < (SELECT MIN(id) FROM records)
