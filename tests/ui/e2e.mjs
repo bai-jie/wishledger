@@ -1504,7 +1504,7 @@ async function optional() {
   await until("写着不给", async () => (await choice().catch(() => "")) === "不给");
 }
 
-/** 要的权限还缺设置：在卡上填，看过再一起存；关掉就什么都不留。开关打开后自己运行也有，收回一起关。 */
+/** 要的权限还缺设置：在卡上填，看过再一起存；“这次先不做”就什么都不留（填到一半过期的见 expiry）。开关打开后自己运行也有，收回一起关。 */
 async function filling() {
   const KEY = "not-a-real-key-e2e-fill";
   const sent = async () => (await host.site_got()).filter((x) => x.path === "/fill").map((x) => JSON.parse(x.body));
