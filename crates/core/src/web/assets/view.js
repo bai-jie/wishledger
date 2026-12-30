@@ -327,11 +327,12 @@ export async function show(root, { id, reload, shared }) {
     // 刚看着内容批准过的，不用停下来再说一遍
     const agreed = queue.tap?.approved();
     const lasting = d.operations.filter((o) => o.status === "succeeded" && !o.undoable && !NOTHING_TO_UNDO.includes(o.capability));
-    const sent = agreed && lasting.length > 0 && lasting.every((o) => o.capability === "net.send");
+    const refused = lasting.some((o) => o.capability === "net.send" && o.reply?.status >= 400);
+    const sent = !refused && agreed && lasting.length > 0 && lasting.every((o) => o.capability === "net.send");
     if (odd.length === 0 && (lasting.length === 0 || sent)) {
       return brief(e.run_id, [sent && "提交了，收不回。", e.app_says ? it(e.app_says) : !sent && ["做好了：", u(e.summary)]], e.undoable > 0 && undo);
     }
-    tell("", h("strong", {}, "✓ 做好了"), " ", e.app_says && [it(e.app_says), " "], odd.map((f) => tag(flags[f])),
+    tell(refused ? "bad" : "", h("strong", {}, refused ? "发出去了，对方没有收下。" : "✓ 做好了"), " ", e.app_says && [it(e.app_says), " "], odd.map((f) => tag(flags[f])),
       lasting.length > 0 && h("span", {}, "不能撤销：", line(lasting[0].summary, SAYS), lasting.length > 1 && ` 等 ${lasting.length} 项`),
       e.undoable > 0 && undo, link(e.run_id, "看做了什么"));
   }
