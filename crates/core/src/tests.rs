@@ -80,6 +80,8 @@ mod updates;
 
 mod providers;
 mod remind;
+/// “现成的应用”里的小样。
+mod sample_looks;
 /// 密钥库和带密钥的请求。
 mod secrets;
 /// 往网站提交内容：不经同意不发，不发两次。

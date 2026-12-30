@@ -25,6 +25,7 @@ use crate::{
         fs::{FsActor, private_place},
         remind::{REMIND, drop_reminders, hold_reminders},
     },
+    bundled,
     capability::{self, FS_ADDED, FsRestoreReply, ManualEvent, to_value},
     checker, codegen,
     command::*,
@@ -334,6 +335,9 @@ impl System {
                 })
             }
             Command::Install { package } => Response::Installed(c.install(*package)?),
+            Command::BundledApp { app } => Response::BundledApp(Box::new(
+                bundled::info(&app).ok_or(invalid(format!("附带的应用里没有 {app}")))?,
+            )),
             Command::UpdateBundled { app } => Response::Installed(c.update_bundled(&app)?),
             Command::MuteBundled { app } => {
                 c.mute_bundled(&app)?;

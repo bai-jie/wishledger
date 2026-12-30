@@ -43,21 +43,26 @@ export async function show(root, { shared }) {
     if (said) carry("", said);
     else location.hash = "#/wish";
   };
-  /** 名称、说明、ID 里都有这些字的应用；名称里就有的在前。 */
-  function matches() {
+  /** 名称、说明、ID 里都有这些字的；名称里就有的在前。 */
+  function matches(all) {
     const words = text.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (words.length === 0) return [];
     const has = (s) => words.every((w) => s.toLowerCase().includes(w));
-    const all = sorted(data.apps);
     const first = all.filter((a) => has(a.name));
-    return [...first, ...all.filter((a) => !first.includes(a) && has(`${a.name} ${a.description} ${a.app}`))];
+    return [...first, ...all.filter((a) => !first.includes(a) && has(`${a.name} ${a.description} ${a.app ?? a.id}`))];
   }
+  const mine = () => matches(sorted(data.apps));
+  /** 现成的里还没装的。 */
+  const ready = () => matches(shared.samples.filter((s) => !data.apps.some((a) => a.app === s.id)));
+  const about = (s) => `#/sample/${encodeURIComponent(s.id)}`;
   function find() {
     const said = text.value.trim();
     found.hidden = !said;
     text.setAttribute("aria-expanded", String(!!said));
     // 一次最多列这么多，免得把整页推走
-    fill(found, said && h("ul", { class: "rows" }, matches().slice(0, 6).map((a) => h("li", {}, row(a))),
+    fill(found, said && h("ul", { class: "rows" }, mine().slice(0, 6).map((a) => h("li", {}, row(a))),
+      ready().slice(0, 3).map((s) => h("li", {}, h("a", { class: "row", href: about(s) }, tile(s),
+        h("span", { class: "row-main" }, h("strong", {}, s.name), h("p", {}, h("span", { class: "tag plain" }, "现成的，还没安装"), " ", s.description))))),
       h("li", {}, h("a", { class: "row found-wish", href: "#/wish", onclick: (e) => { e.preventDefault(); wish(); } },
         h("span", { class: "tile" }, icon("wish")),
         h("span", { class: "row-main" }, h("strong", {}, "许愿：做一个这样的应用"), h("p", {}, u(short(said)))))),
@@ -72,8 +77,9 @@ export async function show(root, { shared }) {
       class: "ask", role: "search",
       onsubmit: (e) => {
         e.preventDefault();
-        const [first] = matches();
-        if (first) location.hash = placeOf(first);
+        const [[a], [s]] = [mine(), ready()];
+        if (a) location.hash = placeOf(a);
+        else if (s) location.hash = about(s);
         else wish();
       },
     }, h("div", { class: "ask-box" }, icon("search"), text, h("button", { type: "submit", class: "primary round", "aria-label": "打开找到的，或许愿" }, icon("up"))), found),

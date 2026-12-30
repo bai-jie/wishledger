@@ -3,12 +3,18 @@
 import fs from "node:fs";
 import { NAME, launch } from "/ui/browsers.mjs";
 
-const [base, ...states] = process.argv.slice(2);
+const [base, ...words] = process.argv.slice(2);
+/** `slow=4`：处理器放慢到四分之一，更像手机 */
+const slow = Number(words.find((w) => w.startsWith("slow="))?.slice(5) ?? 1);
+const ids = words.filter((w) => !w.startsWith("slow="));
+const all = (await (await fetch(`${base}/showcase/states.json`)).json()).flatMap((g) => g.states);
+const states = (ids.length ? ids : ["home"]).map((id) => all.find((s) => s.id === id) ?? { id, page: "#/apps" });
 const SIZES = { phone: { width: 390, height: 844 }, desktop: { width: 1200, height: 860 } };
 /** 这个容器一共用了多少处理器时间（毫秒）。Chromium 画不过来时每帧的间隔看不出，要看这个。 */
 const used = () => Number(/usage_usec (\d+)/.exec(fs.readFileSync("/sys/fs/cgroup/cpu.stat", "utf8"))?.[1]) / 1000;
 const browser = await launch();
 const page = await (await browser.createBrowserContext()).newPage();
+if (slow > 1) await (await page.createCDPSession()).send("Emulation.setCPUThrottlingRate", { rate: slow });
 
 /** 每帧滚一点，或换几次页，记下相邻两帧隔了多少毫秒。 */
 async function measure(kind) {
@@ -49,18 +55,18 @@ async function measure(kind) {
 }
 
 console.log(`${NAME}：每帧毫秒数的 中位／95%／最长（每秒帧数，占几个核）`);
-for (const state of states.length ? states : ["home"]) {
+for (const { id: state, page: at } of states) {
   for (const [size, viewport] of Object.entries(SIZES)) {
     for (const effects of ["off", "soft", "strong"]) {
       await page.setViewport(viewport);
-      await page.goto(`${base}/?state=${state}#/apps`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${base}/?state=${state}${at}`, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(() => window.showcase?.done, { polling: 30, timeout: 15_000 });
       // 示意数据不多：重复几遍，才滚得动
       await page.evaluate((effects) => {
         document.documentElement.dataset.effects = effects;
-        const list = document.querySelector(".app-cards");
-        const all = [...list.children];
-        while (document.documentElement.scrollHeight < innerHeight * 3) list.append(...all.map((e) => e.cloneNode(true)));
+        const list = document.querySelector(".page-apps .app-cards");
+        const all = [...list?.children ?? []];
+        while (list && document.documentElement.scrollHeight < innerHeight * 3) list.append(...all.map((e) => e.cloneNode(true)));
       }, effects);
       await new Promise((r) => setTimeout(r, 400));
       // 停着时不能数帧：数帧本身就要它每帧都画

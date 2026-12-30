@@ -74,9 +74,35 @@
 .hello .lead { max-width: 24em; }
 .welcome h1 { text-wrap: balance; }
 .tile.store { width: 48px; height: 48px; border-radius: 13px; }
-.samples .row, .welcome > .rows .row { min-height: 72px; gap: var(--s3); }
-.samples .action-note:not(:has(.error-text)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.samples .action > button { background: var(--button-in, var(--sunken)); box-shadow: none; color: var(--accent); min-width: 72px; justify-content: center; }
+.welcome > .rows .row { min-height: 72px; gap: var(--s3); }
+/* 现成的应用：上面是小样，露出界面最上面的一截 */
+.sample { position: relative; gap: 0; min-height: 0; padding: 0; overflow: hidden; }
+.sample > .tag { position: absolute; top: var(--s2); right: var(--s2); box-shadow: 0 0 0 1px var(--line); }
+.sample-about { display: grid; gap: var(--s1); padding: var(--s3); }
+.sample-about > .hint { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* 看不到的不排版：来回翻页才不卡 */
+.sample-look { --shrunk: .5; position: relative; display: grid; place-items: center; height: calc(var(--font) * 9); overflow: hidden; background: var(--hue-soft); content-visibility: auto; }
+.sample-look.large { --shrunk: .85; height: calc(var(--font) * 24); border-radius: var(--radius); }
+.sample-frame { position: absolute; inset: var(--s3) var(--s3) 0; overflow: hidden; border-radius: var(--s3) var(--s3) 0 0; background: var(--bg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent), 0 6px 20px -8px var(--shade); }
+.large > .sample-frame { inset: var(--s6) max(var(--s4), 50% - 190px) 0; border-radius: var(--s6) var(--s6) 0 0; }
+.sample-frame > * { width: calc(100% / var(--shrunk)); transform: scale(var(--shrunk)); transform-origin: 0 0; }
+.sample-look .sample-frame > .app-ui { --below: 0px; margin: 0; box-shadow: none; border-radius: 0; }
+.sample-frame .app-ui-note, .sample-look:not(.large) .ui-float { display: none; }
+/* 看板、打砖块是照着画的 */
+.sample-drawing { display: block; font-size: 14px; fill: var(--ink); }
+.sample-drawing [class^="hue-"] { fill: var(--hue); stop-color: var(--hue); }
+.sample-drawing .lane { fill: var(--sunken); }
+.sample-drawing .paper { fill: var(--surface); }
+.sample-drawing text { font-weight: 600; }
+.sample-drawing .fine { font-size: 12px; font-weight: 400; }
+.sample-drawing .score { font-size: 24px; }
+.sample-drawing .trail { opacity: .25; }
+/* 展开的和上面几个是一样的格子，不缩进 */
+.samples.samples > details[open] { padding-left: 0; }
+.samples.samples > details[open] > summary { margin-left: 0; }
+.samples details > section { margin-top: var(--s4); }
+.sample-start { display: grid; gap: var(--s2); }
+.sample-start .action-note:not(:has(.error-text)) { margin-bottom: calc(var(--s2) * -1); }
 .found-wish .tile, .welcome > .rows .tile { color: var(--accent); background: var(--accent-soft); }
 .ideas { display: grid; gap: var(--s2); justify-items: start; }
 .ideas button { background: var(--sunken); box-shadow: none; font-weight: 400; white-space: normal; text-align: left; }

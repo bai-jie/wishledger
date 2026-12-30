@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::{
     bounds::{MAX_DEPTH, check_text_up_to},
     builtin::{Overlay, state::check_data},
-    capability::to_value,
+    capability::{LLM, to_value},
     command::{CommandError, CommandErrorCode, CommandResult, InstallResult, ItemProblem},
     contract_file::ContractFile,
     core::Core,
@@ -285,7 +285,10 @@ fn stays(m: &Manifest, key: &str) -> bool {
 }
 
 /// 清单里申请的权限，一项一行。范围照清单写，设置决定的只说是哪个设置。
-fn asked_for(p: &Package) -> Vec<String> {
+pub(crate) fn asked_for(
+    p: &Package,
+    contract: impl Fn(&str, &ContractFile) -> String,
+) -> Vec<String> {
     let m = &p.manifest;
     let item = |i: &ScopeItem| match i {
         ScopeItem::Literal(s) => s.clone(),
@@ -297,7 +300,7 @@ fn asked_for(p: &Package) -> Vec<String> {
     };
     let lines = |(k, spec): (&String, &PermissionSpec)| -> Vec<String> {
         let what = match p.contracts.get(k) {
-            Some(c) => format!("它自己说是：{}", c.title),
+            Some(c) => contract(k, c),
             None => about(k).into(),
         };
         match spec {
@@ -319,7 +322,12 @@ fn asked_for(p: &Package) -> Vec<String> {
             }
         }
     };
-    m.permissions.iter().flat_map(lines).collect()
+    // 用模型不写在权限里，写了用途就有
+    let uses: Vec<_> = m.llm_uses.values().map(|u| &*u.title).collect();
+    let model = format!("{LLM}（{}）：{}", about(LLM), uses.join("、"));
+    (m.permissions.iter().flat_map(lines))
+        .chain((!uses.is_empty()).then_some(model))
+        .collect()
 }
 
 /// 文件里的设置，用得了的和用不了的。
@@ -470,7 +478,7 @@ impl Core {
             color,
             kind: f.kind,
             exported_at,
-            permissions: asked_for(&p),
+            permissions: asked_for(&p, |_, c| format!("它自己说是：{}", c.title)),
             triggers,
             settings: f.settings.keys().take(MAX_LISTED).map(titled).collect(),
             data: AppData {

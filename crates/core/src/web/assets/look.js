@@ -8,7 +8,7 @@ import { toast } from "/dom.js";
 import { pace } from "/touch.js";
 
 /** 整套外观都用的页面，背后有光。 */
-const FULL = ["apps", "open", "wish", "timeline", "me", "look", "explain", "help", "place", "phone"];
+const FULL = ["apps", "open", "wish", "sample", "timeline", "me", "look", "explain", "help", "place", "phone"];
 /** 要看清再决定的：只用底色、卡片和文字的颜色，没有光和特效。不在 FULL 里的都这样，这里只是列出来，免得新加的页面忘了表态（有测试）。 */
 export const CAREFUL = ["app", "approvals", "rules", "auto", "resources", "settings", "data", "share", "received", "fix", "about"];
 export const dressed = (page, id) => FULL.includes(page) && !rescue(page, id);

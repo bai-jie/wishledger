@@ -133,6 +133,7 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/looks.js",
         "/nav.js",
         "/samples.js",
+        "/sample-looks.json",
         "/appbar.js",
         "/effects.js",
         "/moves.js",
@@ -458,32 +459,59 @@ fn characters_come_from_the_core() {
     }
 }
 
+/// 附带的应用都列得出来，各在一类里；给别的应用用的单独一类，在最后。
 #[test]
 fn samples_are_valid() {
-    let ids: Vec<_> = (crate::bundled::packages().iter())
-        .map(|p| p.manifest.id.clone())
+    let all = json!(crate::bundled::samples());
+    let all = all.as_array().unwrap();
+    let mut ids: Vec<_> = all.iter().map(|s| s["id"].as_str().unwrap()).collect();
+    ids.sort_unstable();
+    let mut want: Vec<_> = (crate::bundled::packages().iter())
+        .map(|p| &*p.manifest.id)
         .collect();
-    assert_eq!(
-        ids,
-        [
-            "tidy-downloads",
-            "chat",
-            "page-watch",
-            "page-digest",
-            "expense",
-            "todo",
-            "habits",
-            "focus",
-            "board",
-            "breakout",
-            "docx-reader",
-            "xlsx-reader",
-            "pdf-reader",
-            "quick-notes",
-            "notes-digest",
-            "word-digest"
-        ]
+    want.sort_unstable();
+    assert_eq!(ids, want);
+    assert_eq!(ids.len(), 16);
+
+    let last = &all.last().unwrap()["shelf"];
+    for s in all {
+        assert_eq!(s["helper"] == true, s["shelf"] == *last, "{s}");
+    }
+    assert_eq!(all.iter().filter(|s| s["usual"] == true).count(), 4);
+    assert!(
+        all.iter()
+            .all(|s| s["usual"] == false || s["helper"] == false)
     );
+}
+
+/// 装之前看的：要什么、什么时候运行、先要填什么，和清单对得上。
+#[test]
+fn a_bundled_app_can_be_read_before_installing() {
+    let e = Env::new();
+    let s = e.login();
+    let ask = |app: &str| e.command(&s, json!({"command": "bundled_app", "app": app}));
+    let word = &ask("word-digest")["ok"]["data"];
+    let said = word["permissions"].to_string();
+    for want in [
+        "fs.read_raw（",
+        "设置“看哪个文件夹”决定的",
+        "由“Word 读取”来做，和它一起启用",
+    ] {
+        assert!(said.contains(want), "{want}：{said}");
+    }
+    assert_eq!(word["settings"], json!(["看哪个文件夹"]));
+    let chat = &ask("chat")["ok"]["data"];
+    let said = chat["permissions"].to_string();
+    assert!(said.contains("llm.ask（问模型"), "{said}");
+    assert!(said.contains("）：陪你聊天"), "{said}");
+    let docx = &ask("docx-reader")["ok"]["data"];
+    assert_eq!(docx["helper"], true);
+    assert_eq!(docx["permissions"], json!([]));
+    assert_eq!(docx["triggers"], json!([]));
+    assert_eq!(ask("no-such-app")["error"]["code"], "invalid");
+    // 只是看，没有装
+    let apps = e.command(&s, json!({"command": "apps"}));
+    assert_eq!(apps["ok"]["data"], json!([]));
 }
 
 /// 应用文件可以大，但只有登录后、只在这一个接口。

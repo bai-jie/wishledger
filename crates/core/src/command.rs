@@ -19,6 +19,7 @@ use crate::{
     asking::PendingApproval,
     auto_allowed::AutoAllowed,
     broker::PlanItem,
+    bundled::BundledInfo,
     bundled_updates::BundledUpdate,
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
     contract::{Contract, FoundContract},
@@ -66,6 +67,10 @@ pub enum Command {
     /// 安装一个版本，成为待启用版本；例子不通过则拒绝
     Install {
         package: Box<Package>,
+    },
+    /// 附带的一个应用，装之前看它是什么、要什么
+    BundledApp {
+        app: String,
     },
     /// 附带的应用有新版（`AppInfo::bundled_update`）：装成待启用的版本，正在用的不变
     UpdateBundled {
@@ -1145,6 +1150,7 @@ pub enum Response {
     AppDataValue(AppDataValue),
     AppFile(Box<AppFile>),
     AppFileInfo(Box<FileInfo>),
+    BundledApp(Box<BundledInfo>),
     Imported(Box<ImportResult>),
     Triggered(Box<RunDetail>),
     AppView(Box<AppView>),

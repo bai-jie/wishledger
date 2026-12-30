@@ -286,6 +286,7 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 - 类型检查用 tsrs（TypeScript 7 的 Rust 移植）。升级时各个 `tsrs_*` 一起改，并从 `tsrs_core` 的包里重新复制 `crates/core/licenses/tsrs/`。
 - “PDF 读取”里的中文编码表：Adobe-GB1 的编号整理自 Adobe 的 [cmap-resources](https://github.com/adobe-type-tools/cmap-resources)（`UniGB-UTF16-H`、`GBK-EUC-H`，BSD-3-Clause，许可证在 `crates/core/licenses/adobe-cmap/`），GB 2312 和 GBK 的字是照国家标准排的。不要用 poppler-data 的 `cidToUnicode`，那是 GPL 的。
 - 能力只在 `crates/core/src/capability.rs` 定义。改了之后运行 `UPDATE_GENERATED=1 cargo test -p wishledger-core generated`，更新 `apps/wishledger.d.ts`、`apps/schema.json` 和 `docs/capabilities.md` 的表格。
+- “现成的应用”里的小样：编的数据在 `apps/<应用>/look.json`，用上面那条命令画进 `crates/core/src/web/assets/sample-looks.json`；附带的应用改了界面也要重画，测试会核对。用画布的没有 `look.json`，照样子画在 `samples.js`。新加附带的应用，要在 `bundled.rs` 的 `SHELVES` 里放进一类。
 
 ## 文档
 

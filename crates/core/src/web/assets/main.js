@@ -19,6 +19,7 @@ import * as me from "/me.js";
 import { drawNav as draw } from "/nav.js";
 import * as phone from "/phone.js";
 import * as resources from "/resources.js";
+import * as samples from "/samples.js";
 import * as saved from "/saved.js";
 import * as rules from "/rules.js";
 import * as settings from "/settings.js";
@@ -38,6 +39,7 @@ const pages = [
   ["received", "收到的应用", share.received],
   ["explain", null, explain.show],
   ["wish", "许愿", wish.show],
+  ["sample", "现成的应用", samples.one],
   ["fix", null, fix.one],
   ["timeline", "动态", timeline.show],
   ["approvals", "待批准", approvals.show],

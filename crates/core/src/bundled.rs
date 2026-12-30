@@ -2,15 +2,131 @@
 
 use std::sync::OnceLock;
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
+    app_file::asked_for,
     capability::to_value,
     contract_file::Catalog,
     core::LoadedApp,
     manifest::{Config, Package},
-    review::hash,
+    review::{HAS_UI, hash, trigger_texts},
+    ui::look::{Color, Icon},
 };
+
+/// “现成的应用”里分成几类，类和应用都按这里的先后列。最后一类是给别的应用用的。
+const SHELVES: &[(&str, &[&str])] = &[
+    (
+        "日常",
+        &["todo", "expense", "habits", "focus", "quick-notes", "board"],
+    ),
+    (
+        "网页和文件",
+        &[
+            "tidy-downloads",
+            "page-watch",
+            "page-digest",
+            "notes-digest",
+            "word-digest",
+        ],
+    ),
+    ("聊天和游戏", &["chat", "breakout"]),
+    (
+        "给别的应用用的",
+        &["docx-reader", "xlsx-reader", "pdf-reader"],
+    ),
+];
+/// 不展开就看得到的。
+const USUAL: &[&str] = &["todo", "expense", "tidy-downloads", "habits"];
+
+/// 网页里列的一个。
+#[derive(Serialize)]
+pub(crate) struct Sample {
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    icon: Icon,
+    color: Color,
+    shelf: &'static str,
+    /// 常用的，不展开就看得到
+    usual: bool,
+    /// 只给别的应用用，自己打开没有东西看
+    helper: bool,
+}
+
+pub(crate) fn samples() -> &'static [Sample] {
+    static ALL: OnceLock<Vec<Sample>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        (SHELVES.iter())
+            .flat_map(|(shelf, apps)| apps.iter().map(move |app| (shelf, app)))
+            .filter_map(|(shelf, app)| {
+                let m = &found(app)?.manifest;
+                let (icon, color) = m.look();
+                Some(Sample {
+                    id: &m.id,
+                    name: &m.name,
+                    description: &m.description,
+                    icon,
+                    color,
+                    shelf,
+                    usual: USUAL.contains(app),
+                    helper: m.is_pure(),
+                })
+            })
+            .collect()
+    })
+}
+
+pub(crate) fn found(app: &str) -> Option<&'static Package> {
+    packages().iter().find(|p| p.manifest.id == app)
+}
+
+/// 附带的一个应用，装之前看它是什么、要什么。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BundledInfo {
+    pub app: String,
+    pub version: u32,
+    pub name: String,
+    pub description: String,
+    pub icon: Icon,
+    pub color: Color,
+    /// 清单里申请的，一项一行
+    pub permissions: Vec<String>,
+    pub triggers: Vec<String>,
+    /// 启用前必须填的设置
+    pub settings: Vec<String>,
+    /// 只给别的应用用，自己打开没有东西看
+    pub helper: bool,
+}
+
+pub(crate) fn info(app: &str) -> Option<BundledInfo> {
+    let p = found(app)?;
+    let m = &p.manifest;
+    let (icon, color) = m.look();
+    let mut triggers = trigger_texts(m, None);
+    triggers.extend(m.ui.iter().map(|_| HAS_UI.into()));
+    let by = |key: &str| (packages().iter()).find(|x| x.manifest.provides.contains_key(key));
+    Some(BundledInfo {
+        app: m.id.clone(),
+        version: m.version,
+        name: m.name.clone(),
+        description: m.description.clone(),
+        icon,
+        color,
+        permissions: asked_for(p, |key, c| match by(key) {
+            Some(x) => format!("{}，由“{}”来做，和它一起启用", c.title, x.manifest.name),
+            None => c.title.clone(),
+        }),
+        triggers,
+        settings: (m.settings.values())
+            .filter(|s| s.required)
+            .map(|s| s.title.clone())
+            .collect(),
+        helper: m.is_pure(),
+    })
+}
 
 pub(crate) fn packages() -> &'static [Package] {
     static ALL: OnceLock<Vec<Package>> = OnceLock::new();

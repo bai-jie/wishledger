@@ -42,6 +42,8 @@ const number = (n) => n.toLocaleString("zh-CN", { maximumFractionDigits: 6 });
 const tied = (s) => s.replace(/(\d) (?=\p{Script=Han})/gu, "$1\u00a0");
 /** 列表右边的字短到该放在一行里：日期、金额。汉字算两格。 */
 const brief = (s = "") => [...s].reduce((n, c) => n + (c > "\u2e7f" ? 2 : 1), 0) <= 20;
+/** 只占一行的地方，换行写成空格。 */
+const oneLine = (s) => s.replace(/\s*\n\s*/g, " ");
 const pad = (n) => String(n).padStart(2, "0");
 /** 用户不想要动态效果。 */
 export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.effects === "off";
@@ -137,7 +139,7 @@ const find = (root, key) => [...root.querySelectorAll(inputs)].find((e) => noteO
 
 // ---------- 小的部分 ----------
 
-const svg = (tag, props, ...children) => {
+export const svg = (tag, props, ...children) => {
   const e = document.createElementNS(SVG, tag);
   for (const [k, v] of Object.entries(props)) if (v !== undefined) e.setAttribute(k, v);
   for (const c of children.filter(Boolean)) e.append(typeof c === "string" ? document.createTextNode(escape(c)) : c);
@@ -448,9 +450,9 @@ const monday = (d) => later(d, -((d.getDay() + 6) % 7));
  * 应用的框：上面写明是应用提供的，部件、悬浮按钮和弹出的内容都在框里面。
  * `act(action, values, label, key, { files, from })` 做一次操作，没有就是只看；`files` 是当场选的文件，`from` 是对话、画布引起的；`enabled()` 现在能不能操作；
  * `look(字, 不等)` 在写了 search_all 的地方搜的字变了，没有就不能搜；这一份 `info` 是搜什么画的在 `info.search`；
- * `chat` 问和停止正在写的回答，见 chat.js；`onsheet(放结果的地方)`：面板弹出了，关上时是 null；`picture` 向核心取一张图，`stale` 图已经换了一批，见 pictures.js；`busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
+ * `still` 只是小样，不会动；`chat` 问和停止正在写的回答，见 chat.js；`onsheet(放结果的地方)`：面板弹出了，关上时是 null；`picture` 向核心取一张图，`stale` 图已经换了一批，见 pictures.js；`busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
  */
-export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, look, chat, onsheet = () => {} }) {
+export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, look, chat, still, onsheet = () => {} }) {
   const pics = pictures(picture, stale);
   const drawn = canvases({ code, act, enabled, busy, calm, pictures: pics });
   const drafts = new Map();
@@ -851,7 +853,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   }
 
   function row(i, at, all, hold) {
-    const says = [i.title && h("span", { class: "t" }, i.title), i.subtitle && h("span", { class: "s" }, i.subtitle),
+    const says = [i.title && h("span", { class: "t" }, i.title), i.subtitle && h("span", { class: "s" }, oneLine(i.subtitle)),
       i.tags?.length > 0 && h("span", { class: "tags" }, i.tags.map(pill))];
     const main = i.title !== undefined && [
       mark(i, all),
@@ -866,7 +868,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     const key = local("item");
     if (detail || quick) {
       lift(key, i.title ?? kids.find((c) => c.type === "checkbox")?.label ?? "更多", () => [
-        i.title !== undefined && h("div", { class: "ui-row head" }, mark(i), h("span", { class: "names" }, i.subtitle && h("span", { class: "s" }, i.subtitle)), i.value && aside({ value: i.value })),
+        i.title !== undefined && h("div", { class: "ui-row head" }, mark(i), h("span", { class: "names" }, i.subtitle && h("span", { class: "s" }, oneLine(i.subtitle))), i.value && aside({ value: i.value })),
         each(i.detail ?? [], `${at}/detail`),
         quick && h("div", { class: "ui-row" }, i.quick.map((q) => handy(q, at)))]);
     }
@@ -1267,7 +1269,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       onsheet(told);
     }
     root.classList.toggle("floats", !!floating);
-    if (floating) {
+    if (floating && !still) {
       document.addEventListener("scroll", onScroll, { capture: true, passive: true });
       soon();
     }
@@ -1277,7 +1279,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       const { start, started } = noteOf(e);
       if (!start || started) return;
       note(e, { started: true });
-      start(first && !calm() && !document.querySelector("#main[data-again]"));
+      start(first && !still && !calm() && !document.querySelector("#main[data-again]"));
     });
     pics.settle(root);
     talk.settle();
