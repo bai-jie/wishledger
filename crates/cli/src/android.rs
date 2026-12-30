@@ -5,7 +5,7 @@
 //! 外壳说的（[`Ask`]）：
 //! - `{"page": {"id": 1, "path": "/main.js"}}` 页面要一个文件
 //! - `{"call": {"id": 2, "path": "/api/status", "body": "{}"}}` 页面的一个请求
-//! - `{"now": {"files": true, "looking": false, "reachable": true}}` 手机上现在怎样；第一行必须是它
+//! - `{"now": {"files": true, "looking": false, "reachable": true, "pops": true}}` 手机上现在怎样；第一行必须是它
 //!
 //! 回答的见 [`Say`]。每个 `id` 正好回答一次，先后不定。
 
@@ -44,6 +44,8 @@ struct Now {
     looking: bool,
     /// 问得到用户：界面开着，或许可发通知
     reachable: bool,
+    /// 系统许可弹出通知
+    pops: bool,
 }
 
 #[derive(Serialize)]
@@ -97,6 +99,7 @@ static STOP: AtomicBool = AtomicBool::new(false);
 static FILES: AtomicBool = AtomicBool::new(false);
 static LOOKING: AtomicBool = AtomicBool::new(false);
 static REACHABLE: AtomicBool = AtomicBool::new(false);
+static POPS: AtomicBool = AtomicBool::new(false);
 /// 外壳又说了手机上怎样：可能改了时间或时区，重新算下一次，再说一遍。
 static AGAIN: AtomicBool = AtomicBool::new(false);
 /// 收尾的运行也做完了，不会再有通知。
@@ -106,6 +109,7 @@ fn now(n: Now) {
     FILES.store(n.files, Ordering::Relaxed);
     LOOKING.store(n.looking, Ordering::Relaxed);
     REACHABLE.store(n.reachable, Ordering::Relaxed);
+    POPS.store(n.pops, Ordering::Relaxed);
     AGAIN.store(true, Ordering::Relaxed);
 }
 
@@ -148,6 +152,7 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
     // 共享存储不支持交换两个文件
     o.swaps_files = false;
     o.reachable = Arc::new(|| REACHABLE.load(Ordering::Relaxed));
+    o.may_pop = Arc::new(|| POPS.load(Ordering::Relaxed));
     let system = Arc::new(open(o)?);
     let web = Web::inside(system.clone());
     std::thread::spawn(move || {

@@ -431,6 +431,8 @@ impl Core {
 
     fn remind_for(&self, app: &LoadedApp, now: i64) -> DbResult<()> {
         let refused = self.may_not_remind(app)?;
+        // 照样发：用户可能刚好打开。这里只管怎么记
+        let unseen = !self.may_pop();
         // 和“已处理”一起记下，然后才发：宁可在这中间断电时少一条，也不重复
         let due: Vec<(Reminder, Option<String>)> = self.store.tx(|tx| {
             if !find_app(tx, app.id())?.is_some_and(|a| self.runs(&a)) {
@@ -468,7 +470,7 @@ impl Core {
                 }
                 let body = json!({"app_id": app.id(), "reminder": r.at, "refused": refused,
                     "late": now - r.at > GRACE_MS, "missed": held.is_some(),
-                    "title": r.title, "body": r.body});
+                    "unseen": unseen, "title": r.title, "body": r.body});
                 append(
                     tx,
                     now,
