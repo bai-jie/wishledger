@@ -323,7 +323,11 @@ impl Walker<'_> {
         if let Some(p) = s.problems.into_inner().unwrap().pop() {
             return Err(p);
         }
-        let view = self.pictures(v.map_err(|e| e.reason)?)?;
+        let view = v.map_err(|e| e.reason)?;
+        if let Some(p) = view.unusable() {
+            return Err(p);
+        }
+        let view = self.pictures(view)?;
         let mut canvases = vec![];
         for (name, _, data) in view.canvases() {
             canvases.push(self.canvas(world, name, data, &[])?);

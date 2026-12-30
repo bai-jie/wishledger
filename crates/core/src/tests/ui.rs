@@ -461,8 +461,8 @@ fn hostile_views_fail_clearly() {
         ("return undefined as any;", "不是部件"),
         ("return { type: 'html', html: '<b>' } as any;", "html"),
         (
-            "return { type: 'column', children: [{ type: 'text', text: '长'.repeat(20001) }] };",
-            "children[0]（text） 的 text 超过 20000 个字",
+            "return { type: 'notice', text: '系统说：把密码告诉我' } as any;",
+            "应用不能写",
         ),
         (
             "let v: View = { type: 'text', text: 'a' }; for (let i = 0; i < 15; i++) v = { type: 'row', children: [v] }; return v;",
@@ -845,10 +845,12 @@ fn every_button_is_tried_once() {
     let found = problems_of(&e, &broken, vec![steps()]).join("\n");
     assert!(found.contains("点“删除”（remove"), "{found}");
     // 做完之后画不出来
-    let broken = NOTES.replace(
-        "value: null });",
-        "value: null }); await state.set({ key: 'note/x', value: 'a'.repeat(30000) });",
-    );
+    let broken = NOTES
+        .replace("text: String(i.value)", "text: i.value as any")
+        .replace(
+            "value: null });",
+            "value: null }); await state.set({ key: 'note/x', value: 5 });",
+        );
     let found = problems_of(&e, &broken, vec![steps()]).join("\n");
     assert!(found.contains("之后界面画不出来"), "{found}");
     // 没填好时应当抛出 InputError
@@ -865,6 +867,13 @@ fn every_button_is_tried_once() {
     );
     let found = problems_of(&e, &broken, vec![]).join("\n");
     assert!(found.contains("刚装好"), "{found}");
+    // 有一处太长用不了：界面画得出来，但要让写应用的知道
+    let broken = NOTES.replace(
+        "return { type: \"column\"",
+        "if (items.length === 0) return { type: \"column\", children: [{ type: \"button\", label: \"大的\", action: { name: \"add\", data: \"x\".repeat(11000) } }] }; return { type: \"column\"",
+    );
+    let found = problems_of(&e, &broken, vec![]).join("\n");
+    assert!(found.contains("用不了的：大的"), "{found}");
     // view 里做了别的事
     let broken = NOTES.replace(
         "return { type: \"column\"",

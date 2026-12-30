@@ -5,6 +5,7 @@
 //! 一次运行，应用发出的请求照常送审、记账、可以撤销。点按钮不等于批准。
 
 pub(crate) mod canvas;
+mod fit;
 pub(crate) mod glance;
 pub mod look;
 pub mod picture;
