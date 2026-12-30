@@ -286,6 +286,7 @@ fn approving_shows_which_pictures_are_sent() {
         note: String::new(),
         whole_run,
         always: None,
+        optional: None,
     };
     let d = std::thread::scope(|s| {
         let t = s.spawn(|| e.trigger("see"));
@@ -516,6 +517,7 @@ fn a_page_not_fully_drawn_says_so() {
             note: String::new(),
             whole_run: false,
             always: None,
+            optional: None,
         });
         t.join().unwrap()
     });
@@ -562,6 +564,7 @@ fn a_scanned_page_is_shown_to_the_model() {
             note: String::new(),
             whole_run: false,
             always: None,
+            optional: None,
         });
         t.join().unwrap()
     });

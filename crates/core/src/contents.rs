@@ -1330,6 +1330,8 @@ const COMMAND_FIELDS: &[&str] = &[
     "/wish",
     "/allow",
     "/whole_run",
+    "/optional",
+    "/refuse",
     "/always/most",
     "/per_day/most",
     "/choice",
@@ -1429,7 +1431,7 @@ fn kept(kind: &str, b: &Value, capability: &str) -> Value {
         "command" => {
             let numbers = only(b, COMMAND_FIELDS);
             for (k, x) in numbers.as_object().into_iter().flatten() {
-                if !x.is_string() || k == "choice" {
+                if !x.is_string() || ["choice", "optional"].contains(&k.as_str()) {
                     v[k] = x.clone();
                 }
             }

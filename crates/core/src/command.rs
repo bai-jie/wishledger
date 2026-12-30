@@ -33,6 +33,7 @@ use crate::{
     models::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
     },
+    optional::OptionalAnswer,
     progress::{ChatProgress, ExplainProgress, TrialProgress, WishProgress},
     providers::{ProviderCheck, Selection},
     review::PermissionReview,
@@ -85,6 +86,14 @@ pub enum Command {
         /// 往网站提交的选“允许”时：只改正在用的版本。不写时，有待启用的版本就只为它选，启用时才生效
         #[serde(default)]
         active: bool,
+    },
+    /// 一组用到时才要的权限：收回给过的，改回用到时再问；`refuse` 是不给，也不再问。马上生效。
+    /// 这里不能给，要在用到时看着内容给
+    SetOptional {
+        app: String,
+        name: String,
+        #[serde(default)]
+        refuse: bool,
     },
     /// 看约定：交出去什么、拿回来什么、哪些不记账
     Contract {
@@ -454,6 +463,9 @@ pub enum Command {
         /// 批准往网站提交时：以后都允许。就是把这一条的权限开关改成“允许”
         #[serde(default)]
         always: Option<PerDay>,
+        /// 问的是用到时才要的权限时：“给它”和批准一起用，“不给”和拒绝一起用；不写就只算这一次
+        #[serde(default)]
+        optional: Option<OptionalAnswer>,
     },
     /// 没等到答复的请求
     Unanswered {},
@@ -749,6 +761,7 @@ impl Command {
             self,
             Install { .. }
                 | SetPermission { .. }
+                | SetOptional { .. }
                 | ChooseProvider { .. }
                 | ConfirmPermissions { .. }
                 | Preview { .. }

@@ -320,7 +320,7 @@ fn storage(e: &Env) -> Option<crate::migrate::backup::UpgradeBackup> {
     }
 }
 
-/// 升级后应该有的：多一张空表，只少一份还没确认、要往网站提交的计划，它要重新预演。
+/// 升级后应该有的：多两张空表，只少一份还没确认、要往网站提交的计划，它要重新预演。
 fn upgraded(before: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<String>> {
     let mut after = before.clone();
     let plans = after.get_mut("plans").unwrap();
@@ -328,6 +328,7 @@ fn upgraded(before: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<Stri
     plans.retain(|p| !p.contains("'ready'"));
     assert_eq!(plans.len(), all - 1);
     after.insert("run_sends".into(), vec![]);
+    after.insert("optional".into(), vec![]);
     after
 }
 
@@ -502,6 +503,7 @@ fn submissions_are_remembered() {
                         note: String::new(),
                         whole_run: false,
                         always: None,
+                        optional: None,
                     });
                 }
                 std::thread::sleep(Duration::from_millis(5));

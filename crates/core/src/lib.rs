@@ -43,6 +43,7 @@ pub mod model_stream;
 pub mod models;
 mod net_error;
 pub mod news;
+pub mod optional;
 pub mod os_sandbox;
 mod partial;
 pub(crate) mod picture;

@@ -9,6 +9,7 @@ use wishledger_core::{
     auto_allowed::{AgreedHow, AutoAllowed, AutoItem, AutoWhat},
     contract::{Contract, ContractField},
     manifest::PermissionItem,
+    optional::{OptionalChoice, OptionalNow},
     sends::PerDay,
     switches::PermissionEntry,
 };
@@ -48,6 +49,16 @@ fn choice(s: &str) -> Result<Choice, String> {
         "deny" => Choice::Deny,
         _ => return Err(format!("{s:?} 要写成 allow、ask（每次问我）或 deny")),
     })
+}
+
+/// `--optional` 的选择。
+pub fn refuse(s: &str) -> Result<bool, String> {
+    match s {
+        "ask" => Ok(false),
+        "deny" => Ok(true),
+        "allow" => Err("这里不能给：在它的界面里用到这个功能时，看着内容给".into()),
+        _ => Err(format!("{s:?} 要写成 ask（用到时问我）或 deny（不给）")),
+    }
 }
 
 pub fn per_day(s: &str) -> Result<PerDay, String> {
@@ -185,7 +196,7 @@ pub fn set(
 
 const OTHER: &str = "正在用的和待启用的版本里，这一条管的地方不一样，另一处是：";
 
-fn name(e: &PermissionEntry) -> String {
+pub fn name(e: &PermissionEntry) -> String {
     let scope = match &e.scope {
         Some(s) => format!("：{}", esc(s)),
         None if e.unset => "：设置还没有填".into(),
@@ -205,6 +216,42 @@ pub fn whole(full: &str) -> String {
     }
 }
 
+/// 用到时才要的，按功能一组一组。
+pub fn optional(app: &str, all: &[OptionalNow], entries: &[PermissionEntry]) -> String {
+    let mut out = String::new();
+    if all.is_empty() {
+        return out;
+    }
+    out += "用到时才要的，在它的界面里用到时再问你，它自己运行时用不了：\n";
+    for g in all {
+        let now = match g.choice {
+            Some(OptionalChoice::Given) => "已经给了",
+            Some(OptionalChoice::Refused) => "不给",
+            None => "用到时问我",
+        };
+        let _ = writeln!(out, "  - [{now}] “{}”（{}）", esc(&g.title), esc(&g.name));
+        for e in entries.iter().filter(|e| g.items.contains(&e.key)) {
+            let _ = writeln!(out, "      {}", name(e));
+            for s in &e.can_send {
+                let _ = writeln!(out, "        {}", esc(s));
+            }
+        }
+        if !g.unset.is_empty() {
+            let _ = writeln!(out, "      要先填好设置：{}", esc(&g.unset.join("、")));
+        }
+        if let Some(t) = g.missed {
+            let _ = writeln!(out, "      {} 它自己运行时要用，没有得到", show::time(t));
+        }
+    }
+    if plain(app) {
+        let _ = writeln!(
+            out,
+            "收回或不给，马上生效：wishledger permissions {app} --optional 哪一组 ask|deny"
+        );
+    }
+    out
+}
+
 /// 每一条权限：选了什么、为什么不能选、更严的规则，和看约定的命令。
 pub fn entries(app: &str, all: &[PermissionEntry]) -> String {
     if all.is_empty() {
@@ -212,7 +259,8 @@ pub fn entries(app: &str, all: &[PermissionEntry]) -> String {
     }
     let mut out = String::from("允许它做的：\n");
     let mut before = "";
-    for e in all {
+    // 用到时才要的另外列
+    for e in all.iter().filter(|e| e.optional.is_none()) {
         let added = if e.added {
             "（新版本多要的）"
         } else {
@@ -408,6 +456,7 @@ fn auto_item(app: Option<&str>, i: &AutoItem) -> String {
             title,
             scope,
             choices,
+            optional,
             ..
         } => {
             let to = match choices.contains(&Choice::Ask) {
@@ -415,14 +464,21 @@ fn auto_item(app: Option<&str>, i: &AutoItem) -> String {
                 false => "deny",
             };
             let scope = scope.as_ref().map(|s| format!("：{}", esc(s)));
-            (
-                format!("{}{}", esc(title), scope.unwrap_or_default()),
-                format!(
-                    "wishledger permissions {} --set {} {to}",
-                    app.unwrap_or_default(),
-                    esc(key)
+            let what = format!("{}{}", esc(title), scope.unwrap_or_default());
+            let app = app.unwrap_or_default();
+            match optional {
+                Some(g) => (
+                    format!("{what}（只在你操作时，用于“{}”）", esc(&g.title)),
+                    format!(
+                        "wishledger permissions {app} --optional {} ask",
+                        esc(&g.name)
+                    ),
                 ),
-            )
+                None => (
+                    what,
+                    format!("wishledger permissions {app} --set {} {to}", esc(key)),
+                ),
+            }
         }
     };
     let how = match i.how {

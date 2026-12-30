@@ -229,6 +229,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
     match c {
         Permissions { .. }
         | SetPermission { .. }
+        | SetOptional { .. }
         | Contract { .. }
         | Providers {}
         | CheckProvider { .. }

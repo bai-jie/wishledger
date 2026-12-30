@@ -503,6 +503,7 @@ fn commands_need_an_answer_by_default() {
         note: String::new(),
         whole_run: false,
         always: None,
+        optional: None,
     };
     e.system.execute(c).unwrap();
     ok(t.join().unwrap());

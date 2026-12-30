@@ -16,6 +16,7 @@ use crate::{
     core::Limits,
     helper::Helper,
     manifest::{Example, ExampleRequest, Package},
+    optional,
     runs::Context,
     sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
     text::clip,
@@ -312,6 +313,18 @@ fn run_example(
     // 格式不对时先不跑：一次说全，也免得引出一串“多出的请求”
     let mut bad = bad_formats(package, e, &e.requests);
     bad.extend(too_many(package, std::iter::once(&e.requests)));
+    // 这里是它自己运行，或别的应用请求它；用户点出来的写在 steps 里
+    bad.extend((e.requests.iter()).find_map(|r| {
+        let c = &r.capability;
+        let wrong = matches!(r.reply, Reply::Ok(_)) && optional::asks_for(m, c, &r.args, true);
+        wrong.then(|| {
+            let got = json!(Reply::Error(optional::denied(c)));
+            format!(
+                "{c} 是用到时才要的权限，只有用户在界面里操作时才能用，自己运行时一定得不到：\
+                 这里的 reply 要写成 {got}；用户点了才做的，写成 steps 的例子"
+            )
+        })
+    }));
     if !bad.is_empty() {
         return (bad, None);
     }

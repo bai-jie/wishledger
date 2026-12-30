@@ -6,10 +6,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     approver::{ASK_USER, Answer, Asked, BasisKind},
+    asking::REFUSED_IT,
     builtin::fs::BRINGS_IN,
     capability,
     core::Core,
     ledger::{DbResult, Record, RecordType},
+    optional::{MUST_FILL, REFUSED},
     sandbox::StoppedBy,
     timeline::{EntryKind, Operation, OperationStatus, RunDetail, TimelineEntry},
     types::ErrorCode,
@@ -87,7 +89,10 @@ fn asker_in(text: &str) -> Option<&str> {
 fn blocked(o: &Operation) -> bool {
     o.status == OperationStatus::Denied
         && (!o.asked.is_empty()
-            || matches!(o.basis_kind, Some(BasisKind::Rule | BasisKind::Switch))
+            || matches!(
+                o.basis_kind,
+                Some(BasisKind::Rule | BasisKind::Switch | BasisKind::Optional)
+            )
             || o.error.as_deref().is_some_and(|e| e.contains(WITHDRAWN)))
 }
 
@@ -432,7 +437,8 @@ impl Core {
         Ok(r.first().map(|r| r.id))
     }
 
-    /// 失败是因为有请求没等到答复。调用者已看过那个请求还留着（`has_unanswered`）。
+    /// 失败是因为有请求没等到答复，或用到时才要的权限没有给。调用者已看过那个请求还留着
+    /// （`has_unanswered`），或真的有没给的（`AskedInRun::lacked`）。
     pub(crate) fn failed_unanswered(&self, run: i64) -> DbResult<bool> {
         let Some(d) = self.run_detail(run)? else {
             return Ok(false);
@@ -440,8 +446,9 @@ impl Core {
         let error = d.entry.error.as_deref().unwrap_or_default();
         let silent = |o: &Operation| {
             o.status == OperationStatus::Denied
-                && (o.asked.last())
-                    .is_some_and(|a| a.answer == Answer::NoAnswer && a.reason != CLOSED)
+                && (o.basis_kind == Some(BasisKind::Optional)
+                    || (o.asked.last())
+                        .is_some_and(|a| a.answer == Answer::NoAnswer && a.reason != CLOSED))
         };
         let first = |o: &Operation| {
             let e = o.error.as_deref().unwrap_or_default();
@@ -474,6 +481,46 @@ pub(crate) fn allowed(a: &Asked) -> bool {
     a.answer == Answer::Allow || (a.answer == Answer::NoAnswer && a.reason == CLOSED)
 }
 
+/// 用到时才要的权限没有给：不是出错，也不用改代码。
+fn lacking(what: &str, o: &Operation, basis: &str) -> Failure {
+    let settings = Some(Place::Settings);
+    let permissions = Some(Place::Permissions(o.app_id.clone()));
+    let refused = |a: &Asked| a.answer == Answer::Deny && a.reason == REFUSED_IT;
+    let again = "想让它做，就再点一次，那时会问你。";
+    match o.asked.last() {
+        _ if basis.starts_with(MUST_FILL) => other(
+            format!("没有做：{basis}。"),
+            "到它的设置里填好，再点一次。",
+            settings,
+        ),
+        Some(a) if refused(a) => other(
+            "没有做：你没有给它这个权限。",
+            "以后不会再问你。改主意了，就到它的权限里改回来。",
+            permissions,
+        ),
+        Some(a) if a.answer == Answer::Deny => other(
+            format!("你拒绝了它“{what}”的请求，这个权限也没有给。"),
+            again,
+            None,
+        ),
+        Some(a) if !allowed(a) => other(
+            format!("没有做：要先给它“{what}”的权限，等你答复，没有等到。"),
+            again,
+            None,
+        ),
+        _ if basis.starts_with(REFUSED) => other(
+            "没有做：你没有给它这个权限。",
+            "改主意了，就到它的权限里改回来，再点一次。",
+            permissions,
+        ),
+        _ => other(
+            format!("没有做：{basis}。"),
+            "在它的界面里点到这个功能时，会问你给不给；它自己运行时用不了。",
+            permissions,
+        ),
+    }
+}
+
 fn denied(what: &str, o: &Operation, error: &str) -> Failure {
     let basis = o.basis.as_deref().unwrap_or_default();
     if error == HALTED {
@@ -485,6 +532,9 @@ fn denied(what: &str, o: &Operation, error: &str) -> Failure {
             "想让它做，就再运行一次；设成了“不允许”的，要先改回来。",
             Some(Place::Permissions(o.app_id.clone())),
         );
+    }
+    if o.basis_kind == Some(BasisKind::Optional) {
+        return lacking(what, o, basis);
     }
     if o.basis_kind == Some(BasisKind::Switch) && o.asked.last().is_none_or(allowed) {
         let app = asker_in(basis).unwrap_or(&o.app_id);

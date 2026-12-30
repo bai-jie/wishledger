@@ -86,6 +86,9 @@ pub struct PermissionEntry {
     /// 清单写了只能提交什么的，每一种的全文：写死的都在里面
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub send_full: String,
+    /// 用到时才要的：是 `PermissionReview::optional` 里的哪一组
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optional: Option<String>,
     /// 它能请求哪些能力，约定用 `Contract` 看
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contracts: Vec<String>,
@@ -414,6 +417,7 @@ impl Look<'_> {
                                 .map(|c| c.file.id.clone()),
                         )
                         .collect(),
+                    optional: i.group.as_ref().map(|g| g.name.clone()),
                     of: i.of.clone(),
                 }
             })

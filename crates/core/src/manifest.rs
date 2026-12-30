@@ -15,6 +15,7 @@ use crate::{
     capability::{self, FS_ADDED, ScopeKind},
     contract_file::{self, Catalog, ContractFile, NAME_RULE, is_versioned},
     limits::{self, LimitsNow, SendLimits},
+    optional::{self, Group, OptionalSpec},
     secrets::{self, SendAs},
     text::is_deceptive,
     types::Reply,
@@ -65,6 +66,9 @@ pub struct Manifest {
     /// 没有写的，提交什么不限
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub limits: BTreeMap<String, SendLimits>,
+    /// 用到时才问用户要的权限，按功能一组一组写：名字 → 哪几条。没有写进来的，启用时就给
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub optional: BTreeMap<String, OptionalSpec>,
     /// 用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub llm_uses: BTreeMap<String, LlmUseSpec>,
@@ -242,6 +246,9 @@ pub struct ItemNow {
     /// 往网站提交的：清单里写了只能提交什么
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<LimitsNow>,
+    /// 用到时才要的：清单的 `optional` 里的哪一组
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<Group>,
 }
 
 /// 应用实现的一种能力。格式和说明在应用包的约定里。
@@ -890,6 +897,7 @@ impl Manifest {
             }
         }
         limits::check(self)?;
+        optional::check(self)?;
         // 用默认设置试算一次，尽早发现写错的范围
         self.effective_permissions(&self.default_settings(), true)?;
         Ok(())
@@ -1003,8 +1011,11 @@ impl Manifest {
     }
 
     pub fn missing_settings(&self, settings: &BTreeMap<String, String>) -> Vec<String> {
+        // 只有用到时才要的权限用得着的，那时再填
+        let later = optional::only_optional(self);
         self.settings
             .iter()
+            .filter(|(k, _)| !later.contains(*k))
             .filter(|(k, s)| s.required && settings.get(*k).is_none_or(|v| v.trim().is_empty()))
             .map(|(k, s)| format!("{k}（{}）", s.title))
             .collect()
@@ -1077,6 +1088,7 @@ impl Manifest {
             if !out.iter().any(|i| i.of == of) {
                 let limits = self.limits.get(&of.to_string());
                 out.push(ItemNow {
+                    group: optional::group_of(self, &of.to_string()),
                     limits: limits.map(|l| l.now(&of, settings)),
                     of,
                     scope,
@@ -1125,13 +1137,14 @@ impl Manifest {
         out
     }
 
-    /// 代入设置，得到实际权限。`lenient`：跳过还没填的设置。
+    /// 代入设置，得到实际权限。`lenient`：跳过还没填的设置；只有用到时才要的权限用得着的总是跳过。
     pub fn effective_permissions(
         &self,
         settings: &BTreeMap<String, String>,
         lenient: bool,
     ) -> Result<Permissions, String> {
         let mut out = BTreeMap::new();
+        let later = optional::only_optional(self);
         for (key, spec) in &self.permissions {
             let items = match spec {
                 PermissionSpec::Switch(false) => continue,
@@ -1146,7 +1159,9 @@ impl Manifest {
             for item in items {
                 let value = match (self.scope_value(key, item, settings)?, item) {
                     (Some(v), _) => v,
-                    (None, ScopeItem::Setting { setting }) if !lenient => {
+                    (None, ScopeItem::Setting { setting })
+                        if !lenient && !later.contains(setting) =>
+                    {
                         return Err(format!("设置 {setting} 还没有填"));
                     }
                     _ => continue,

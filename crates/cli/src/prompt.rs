@@ -84,6 +84,7 @@ fn ask(c: &Client, p: &PendingApproval, stop: &dyn Fn() -> bool) -> Result<(), S
         note,
         whole_run,
         always: None,
+        optional: None,
     };
     c.run(answer)?;
     if let (true, Some(command)) = (always, &p.command) {

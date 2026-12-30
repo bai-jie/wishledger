@@ -85,6 +85,7 @@ fn run_and_answer(e: &Env, app: &str, allow: bool) -> (RunDetail, Vec<PendingApp
                     note: String::new(),
                     whole_run: false,
                     always: None,
+                    optional: None,
                 };
                 e.run(c);
                 seen.push(p);
@@ -650,6 +651,7 @@ fn agree(p: &PendingApproval, (whole_run, always): (bool, Option<PerDay>)) -> Co
         note: String::new(),
         whole_run,
         always,
+        optional: None,
     }
 }
 
@@ -676,6 +678,7 @@ fn run_and_agree(
                         note: String::new(),
                         whole_run: false,
                         always: None,
+                        optional: None,
                     },
                 };
                 e.run(c);
@@ -1472,6 +1475,7 @@ fn only_what_the_tap_asks_for_is_marked() {
             note: String::new(),
             whole_run: false,
             always: None,
+            optional: None,
         })
     };
     let one = |app: &str| {

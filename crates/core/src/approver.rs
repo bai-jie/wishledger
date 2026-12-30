@@ -4,7 +4,7 @@
 //! 它在请求方自己的线程里等，不持有任何锁，等待的时间不计入运行时限。
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -25,6 +25,7 @@ use crate::{
         ItemNow, PermissionItem, Permissions, SECRET, Scope, ScopeItem, expand_home, valid_domain,
         valid_folder,
     },
+    optional::{Closed, OptionalChoice, Why, kept_in, of_group},
     secrets::{same_address, site_in, site_shown},
     sends::PerDay,
     types::{Preview, Resource},
@@ -258,6 +259,12 @@ pub struct DecideRequest {
     /// 这次运行里原样读过的文件、看过的图片，用来认出交出的是哪一个
     #[serde(skip)]
     pub raw_files: RawFiles,
+    /// 用户刚在这个应用的界面里点的那一下引起的，而且是它自己请求的：用到时才要的权限只在这时有效
+    #[serde(skip)]
+    pub tapped: bool,
+    /// 用户说了只这一次的：用到时才要的权限里的哪几组
+    #[serde(skip)]
+    pub once: BTreeSet<String>,
 }
 
 impl DecideRequest {
@@ -321,6 +328,8 @@ pub enum BasisKind {
     Rule,
     /// 用户在权限那里选的“每次问我”或“不允许”
     Switch,
+    /// 用到时才要的权限：没有给，或刚问过
+    Optional,
     /// 用户直接下的命令（撤销）
     UserCommand,
     /// 没有规则匹配时的默认规则
@@ -439,6 +448,13 @@ impl Decision {
             asked: vec![],
         }
     }
+    pub(crate) fn by(allowed: bool, basis: Basis) -> Self {
+        Self {
+            allowed,
+            basis,
+            asked: vec![],
+        }
+    }
     fn detail(mut self, detail: &str) -> Self {
         self.basis.detail = Some(detail.into());
         self
@@ -545,6 +561,10 @@ impl Approver<'_> {
     }
 
     fn check_permission(&self, q: &DecideRequest) -> Decision {
+        self.permitted(q, &q.permissions)
+    }
+
+    fn permitted(&self, q: &DecideRequest, permissions: &Permissions) -> Decision {
         let deny = |t: String| Decision::new(false, BasisKind::Permission, None, t);
         let allow = |t: String| Decision::new(true, BasisKind::Permission, None, t);
         let spec = capability::find(&q.capability);
@@ -561,13 +581,13 @@ impl Approver<'_> {
         // 密钥另有一项权限，和能力自己的范围分开核对
         let (secrets, resources): (Vec<_>, Vec<_>) =
             (q.preview.resources.iter()).partition(|r| matches!(r, Resource::Secret(_)));
-        let secret_scope = q.permissions.get(SECRET);
+        let secret_scope = permissions.get(SECRET);
         if let Some(Resource::Secret(id)) =
             (secrets.iter()).find(|r| secret_scope.is_none_or(|s| !self.in_scope(s, &[], r)))
         {
             return deny("设置里没有选这个密钥".into()).detail(id);
         }
-        let Some(scope) = q.permissions.get(key) else {
+        let Some(scope) = permissions.get(key) else {
             return deny(format!("清单里没有 {key} 权限"));
         };
         if *scope == Scope::On && matches!(kind, ScopeKind::Switch | ScopeKind::OwnData) {
@@ -593,6 +613,80 @@ impl Approver<'_> {
             None if resources.is_empty() => deny("不清楚涉及什么资源".into()),
             None => allow(format!("清单的 {key} 权限")),
         }
+    }
+
+    /// 请求要靠用到时才要的权限，而那一组现在不能用。有几组时先说第一组。
+    pub(crate) fn closed(&self, q: &DecideRequest) -> DbResult<Option<Closed>> {
+        let groups: Vec<_> = q.items.iter().filter_map(|i| i.group.as_ref()).collect();
+        if groups.is_empty() {
+            return Ok(None);
+        }
+        let kept = self.store.tx(|tx| kept_in(tx, &q.app_id))?;
+        let why = |name: &String| {
+            let mine = of_group(&q.items, name);
+            let choice = kept.get(name).and_then(|k| k.choice_for(&mine));
+            match choice {
+                Some(OptionalChoice::Refused) => Some(Why::Refused),
+                _ if !q.tapped => Some(Why::NotTapped),
+                Some(OptionalChoice::Given) => None,
+                None if q.once.contains(name) => None,
+                None => Some(Why::NotGiven),
+            }
+        };
+        let shut: BTreeMap<&String, Closed> = (groups.into_iter())
+            .filter_map(|g| {
+                let why = why(&g.name)?;
+                let group = g.clone();
+                Some((&g.name, Closed { group, why }))
+            })
+            .collect();
+        let open = |i: &&ItemNow| (i.group.as_ref()).is_none_or(|g| !shut.contains_key(&g.name));
+        if shut.is_empty() || self.enough(&q.items.iter().filter(open).collect::<Vec<_>>(), q) {
+            return Ok(None);
+        }
+        let mut needed = (q.items.iter())
+            .filter(|i| self.touches(i, q))
+            .filter_map(|i| shut.get(&i.group.as_ref()?.name));
+        // 说不清是哪一组：也不能放过去
+        Ok(needed.next().cloned().or_else(|| {
+            let first = shut.into_values().next()?;
+            Some(Closed {
+                why: Why::Refused,
+                ..first
+            })
+        }))
+    }
+
+    /// 只靠这几条权限，够不够做这个请求。
+    fn enough(&self, open: &[&ItemNow], q: &DecideRequest) -> bool {
+        let key = capability::permission_of(&q.capability);
+        let mut permissions = Permissions::new();
+        for i in open {
+            // 往网站提交的，还要合得上那一条的限定；问模型的，要是那一个用途
+            let narrow = [capability::SEND, capability::LLM].contains(&&*i.of.permission);
+            if narrow && i.of.permission == key && !self.touches(i, q) {
+                continue;
+            }
+            let Some(scope) = i.scope.clone() else {
+                continue;
+            };
+            match (permissions.get_mut(&i.of.permission), scope) {
+                (Some(Scope::Folders(all)), Scope::Folders(s))
+                | (Some(Scope::Domains(all)), Scope::Domains(s))
+                | (Some(Scope::Events(all)), Scope::Events(s))
+                | (Some(Scope::Secrets(all)), Scope::Secrets(s)) => all.extend(s),
+                (_, scope) => {
+                    permissions.insert(i.of.permission.clone(), scope);
+                }
+            }
+        }
+        // 清单里没有对应的一条的（别的应用实现的能力等）照旧
+        for (k, s) in &q.permissions {
+            if !q.items.iter().any(|i| i.of.permission == *k) {
+                permissions.insert(k.clone(), s.clone());
+            }
+        }
+        self.permitted(q, &permissions).allowed
     }
 
     /// 选定的文件夹：只认选的时候的实际位置。
@@ -734,6 +828,9 @@ impl Approver<'_> {
         let base = self.check_permission(q);
         if !base.allowed {
             return Ok(Verdict::Final(base));
+        }
+        if let Some(c) = self.closed(q)? {
+            return Ok(Verdict::Final(Decision::by(false, c.basis())));
         }
         let basis = |rule: &Rule, switch: Option<&ItemNow>| match switch {
             Some(i) => Basis {

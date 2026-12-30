@@ -382,6 +382,7 @@ impl World {
                 note,
                 whole_run: false,
                 always: None,
+                optional: None,
             };
             e.run(say(false, mark("req-note") + &big("req-note-big")));
             e.fail(say(true, mark("req-late-note")));
@@ -859,6 +860,11 @@ impl World {
             per_day: None,
             active: false,
         });
+        e.fail(Command::SetOptional {
+            app: "aa".into(),
+            name: mark("cmd-optional"),
+            refuse: true,
+        });
         e.fail(Command::Trigger {
             app: mark("cmd-app") + " 不是名字",
         });
@@ -1045,6 +1051,7 @@ fn nothing_is_left_after_deleting_everything() {
         "cmd-moved",
         "cmd-closed",
         "cmd-switch",
+        "cmd-optional",
         "run-event",
         "run-event-big",
         "run-plan-says",

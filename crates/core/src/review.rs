@@ -23,6 +23,7 @@ use crate::{
         Config, IfMissed, ItemNow, Manifest, Package, PermissionSpec, SECRET, Scope, ScopeItem,
         Trigger,
     },
+    optional::{self, OptionalNow},
     providers::{Need, offers},
     secrets::SecretSpec,
     secrets::{number, site_in, site_shown},
@@ -47,6 +48,9 @@ pub struct PermissionReview {
     pub unmatched: Vec<String>,
     /// 什么时候运行
     pub triggers: Vec<String>,
+    /// 用到时才要的，按功能一组一组，和用户选了什么；各条也在 `items` 里
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optional: Vec<OptionalNow>,
     /// 你不在时它也会自己运行
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub runs_alone: bool,
@@ -228,6 +232,7 @@ fn lines(
             }
         })
         .chain(limits::lines(a))
+        .chain(optional::lines(a))
         .collect();
     let provides = (a.manifest.provides.keys())
         .filter_map(|k| a.contracts.get(k))
@@ -290,6 +295,9 @@ fn digest(a: &LoadedApp, risks: &[String]) -> String {
         .collect();
     if !limits.is_empty() {
         v["limits"] = json!(limits);
+    }
+    if !a.manifest.optional.is_empty() {
+        v["optional"] = json!(a.manifest.optional);
     }
     // 看哪个文件夹、开没开着，由设置决定
     let watched = |t: &Trigger| t.watches(&a.config.settings);
@@ -817,6 +825,7 @@ impl Core {
                 .collect();
             ways.retain(|r| r.ways.iter().any(|w| !seen.contains(w)));
             sending = limits::changed(old, &a, true);
+            sending.extend(optional::now_required(old, &a));
             let uses = &old.manifest.llm_uses;
             let new_use = (new.manifest.llm_uses.iter()).any(|(k, u)| uses.get(k) != Some(u));
             let home = self.home();
@@ -880,9 +889,14 @@ impl Core {
             self.unusable_secrets(&package.manifest, config)
                 .map_err(|e| e.to_string())?,
         );
-        let moved = package
+        // 用到时才要的权限才用得着的，不挡启用
+        let later = optional::only_optional(&package.manifest);
+        let needed =
+            |f: &String| (config.settings.iter()).any(|(k, v)| v == f && !later.contains(k));
+        let mut moved = package
             .manifest
             .moved_folders(&config.settings, self.home());
+        moved.retain(|(f, _)| needed(f));
         missing.extend(moved.iter().map(|(folder, now)| moved_text(folder, now)));
         let secrets = self.secret_specs().map_err(|e| e.to_string())?;
         let permissions = package
@@ -990,6 +1004,7 @@ impl Core {
                 );
             }
             changes.extend(limits::changed(old, &a, false));
+            changes.extend(optional::now_required(old, &a));
             changes.extend(contract_changes(&old.contracts, &a.contracts));
         }
         let package = self.package_hash(app, config.version);
@@ -1021,6 +1036,7 @@ impl Core {
             together,
             pure: a.manifest.is_pure(),
             needs,
+            optional: self.optional_now(&a, &items).map_err(db)?,
             items: entries,
             unmatched,
             closed,

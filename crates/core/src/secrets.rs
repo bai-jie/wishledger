@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ureq::http::HeaderName;
@@ -26,6 +26,7 @@ use crate::{
     keyring::{MasterKey, Trouble},
     ledger::DbResult,
     manifest::{Config, ItemNow, Manifest, Scope, SettingKind, SettingSpec},
+    optional::{carry, only_optional},
     text::is_deceptive,
     types::{ErrorCode, RequestError, RequestResult},
 };
@@ -559,6 +560,15 @@ fn unseal(key: &MasterKey, id: &str, site: &str, sealed: &str) -> Option<SecretV
     key.open(&bound(id, site), &b).map(SecretValue)
 }
 
+fn all_in(tx: &Transaction) -> DbResult<Vec<(String, SecretSpec)>> {
+    tx.prepare_cached("SELECT id, body FROM secrets ORDER BY id")?
+        .query_map([], |r| {
+            let body: String = r.get(1)?;
+            Ok((r.get(0)?, json_column(&body)?))
+        })?
+        .collect()
+}
+
 impl Core {
     fn secrets_file_path(&self) -> PathBuf {
         self.options.data_dir.join("secrets.json")
@@ -815,14 +825,7 @@ impl Core {
     }
 
     fn all_secrets(&self) -> DbResult<Vec<(String, SecretSpec)>> {
-        self.store.tx(|tx| {
-            tx.prepare_cached("SELECT id, body FROM secrets ORDER BY id")?
-                .query_map([], |r| {
-                    let body: String = r.get(1)?;
-                    Ok((r.get(0)?, json_column(&body)?))
-                })?
-                .collect()
-        })
+        self.store.tx(all_in)
     }
 
     pub fn list_secrets(&self) -> CommandResult<Vec<SecretInfo>> {
@@ -1025,6 +1028,20 @@ impl Core {
         Ok(items)
     }
 
+    /// 启用一个版本时，`before` 是换下来的那一版：见 `optional::carry`。
+    pub(crate) fn carry_optional(
+        &self,
+        tx: &Transaction,
+        a: &LoadedApp,
+        mut before: Vec<ItemNow>,
+    ) -> DbResult<()> {
+        let mut now = a.manifest.items(&a.config.settings);
+        let specs = all_in(tx)?.into_iter().collect();
+        number(&mut before, &specs);
+        number(&mut now, &specs);
+        carry(tx, a.id(), &before, &now, self.now())
+    }
+
     /// 批准时的写法 `mark` 现在还是不是它：普通的网站总是，网址是密钥的要没有换过。
     pub(crate) fn still_there(&self, mark: &str) -> DbResult<bool> {
         let Some((id, _)) = mark.split_once('@') else {
@@ -1074,7 +1091,8 @@ impl Core {
     /// 选了但用不了的密钥，写成“设置（标题）：原因”。
     pub fn unusable_secrets(&self, m: &Manifest, c: &Config) -> DbResult<Vec<String>> {
         let mut out = vec![];
-        for (key, id) in used(m, c) {
+        let later = only_optional(m);
+        for (key, id) in used(m, c).filter(|(k, _)| !later.contains(*k)) {
             let s = &m.settings[key];
             if let Err(e) = self.check_setting_secret(id, s)? {
                 out.push(format!("{key}（{}）：{e}", s.title));

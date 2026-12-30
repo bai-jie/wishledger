@@ -91,6 +91,9 @@ pub struct Operation {
     /// 失败时的错误代号
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<ErrorCode>,
+    /// 没有做，是因为用到时才要的权限没有给
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lacks_optional: bool,
     #[serde(skip)]
     pub basis_kind: Option<BasisKind>,
     /// “开始”记录的编号，撤销所需的信息在里面
@@ -876,6 +879,7 @@ impl Core {
                     undone_by: None,
                     undo_of: b["undo_of"].as_i64(),
                     code: None,
+                    lacks_optional: false,
                     basis_kind: None,
                     start: None,
                 },
@@ -902,6 +906,8 @@ impl Core {
                 }
                 o.basis = Basis::shown_of(&b["basis"]);
                 o.basis_kind = serde_json::from_value(b["basis"]["kind"].clone()).ok();
+                o.lacks_optional =
+                    o.basis_kind == Some(BasisKind::Optional) && b["allowed"] == false;
                 let asked = self.store.resolve(&r, "/asked").unwrap_or_default();
                 o.asked = serde_json::from_value(asked).unwrap_or_default();
             }
