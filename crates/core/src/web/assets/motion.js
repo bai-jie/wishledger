@@ -149,6 +149,9 @@ export function slider({ start = 0, look = LOOK, onpass = () => {}, onpick = () 
       // 刚拉开时粘得住，拉远了才跟得快
       tail.grip = .4 + .6 * Math.min(1, Math.abs(x.at - tail.at) / 20);
       tail.step(dt);
+      // 停下来时尾巴不甩到头尾两格外面去，不然会伸出底栏
+      const inside = clamp(tail.at, places[0], places.at(-1));
+      if (!held && inside !== tail.at) { tail.at = inside; tail.v = 0; }
       lift.step(dt);
       if (calm()) {
         tail.stop();

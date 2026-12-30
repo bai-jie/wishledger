@@ -1446,6 +1446,38 @@ async function phoneMoves() {
   await p.touchscreen.tap(...await middle("timeline"));
   await at("点到了动态", () => location.hash === "#/timeline" && !!document.querySelector("#main > .page-timeline"));
   await still();
+  // 水滴从头到尾是圆的：每一帧量它四角空出多少；换页的动画里不能还弯着背景，那样浏览器会把它画成方的
+  await p.evaluate(() => {
+    // 换页时底栏重画，格子是新的
+    const cell = document.querySelector("#nav .nav-main a");
+    const wanted = Math.min(1, 2 * parseFloat(getComputedStyle(cell).borderRadius) / cell.offsetHeight) / 2;
+    window.frames = { all: 0, turning: 0, moved: 0, bad: [] };
+    const drop = () => document.querySelector("#nav .glass-drop");
+    const from = drop().getBoundingClientRect().x;
+    const start = document.startViewTransition;
+    // 动画开始时浏览器先把底栏画下来，那时已经要是平的
+    document.startViewTransition = function (...a) {
+      if (drop().style.backdropFilter) frames.bad.push("开始换页时还弯着");
+      return start.apply(this, a);
+    };
+    (function look() {
+      if (!window.frames) { document.startViewTransition = start; return; }
+      const e = drop();
+      const points = [...e.style.clipPath.matchAll(/(-?[\d.]+)px (-?[\d.]+)px/g)].map((m) => [+m[1], +m[2]]);
+      const [xs, ys] = [0, 1].map((k) => points.map((q) => q[k]));
+      const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      const { a: sx, d: sy } = new DOMMatrix(getComputedStyle(e).transform);
+      const flat = xs.filter((_, i) => ys[i] < top + .5 / sy || ys[i] > bottom - .5 / sy);
+      const corner = Math.min(Math.min(...flat) - left, right - Math.max(...flat)) * sx / ((bottom - top) * sy);
+      const go = !!document.documentElement.dataset.go;
+      frames.all += 1;
+      frames.turning += go;
+      frames.moved = Math.max(frames.moved, Math.abs(e.getBoundingClientRect().x - from));
+      if (!(corner > wanted * .6)) frames.bad.push(`角只有 ${corner.toFixed(2)}`);
+      if (go && e.style.backdropFilter) frames.bad.push("动画里还弯着");
+      requestAnimationFrame(look);
+    })();
+  });
   // 点得快、点得慢都要到点的那格：水滴还在路上、冲过了头都不算
   for (const [name, ms] of [["wish", 0], ["timeline", 60], ["wish", 120], ["timeline", 30]]) {
     await p.touchscreen.touchStart(...await middle(name));
@@ -1454,6 +1486,9 @@ async function phoneMoves() {
     await until(`按 ${ms} 毫秒，点到了 ${name}`, () => p.evaluate((name) => location.hash === `#/${name}` && !!document.querySelector(`#main > .page-${name}`), name));
     await still();
   }
+  const frames = await p.evaluate(() => { const f = window.frames; window.frames = undefined; return f; });
+  assert.deepEqual(frames.bad, [], `${frames.all} 帧里都是圆的`);
+  assert.ok(frames.turning > 3 && frames.moved > 40, `看到了换页和滑动：${JSON.stringify(frames)}`);
   // 换页的动画还没放完就点下一个：浏览器那时把底栏当作画，不认按在它上面
   await p.evaluate(() => {
     const slow = new CSSStyleSheet();

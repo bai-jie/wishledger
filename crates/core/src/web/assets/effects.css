@@ -79,7 +79,7 @@ body.offline #light { opacity: 0 !important; }
   :root[data-effects="strong"] [data-lit] #light:not(.busy) i { animation: drift 18s steps(54) 4 alternate; }
   #light.scrolling i, [data-away] :is(#light i, .orb, .orb i, .ask-box::before, .now-last::before) { animation-play-state: paused !important; }
   :root:not([data-effects="off"]) :is(button, .button, .app-card, .app-icons a, #nav a) { transition: transform var(--spring-ms) var(--spring), background-color .12s; }
-  :root:not([data-effects="off"]) :is(button:not(.link, .approve, .reject, .danger), .button, .app-card, .app-icons a, #nav a):active:not(:disabled) { transform: scale(.965); transition-duration: .07s; }
+  :root:not([data-effects="off"]) :is(button:not(.link, .approve, .reject, .danger, .row, .entry-head, .ui-hit, .fold), .button, .app-card, .app-icons a, #nav a):active:not(:disabled) { transform: scale(.965); transition-duration: .07s; }
   /* 正在做的那一步 */
   .now-steps .now-last::before { animation: breathe-dot 1.1s ease-in-out infinite alternate; }
   .orb i { animation: turn 9s linear infinite; }
@@ -160,7 +160,7 @@ html:has(#main.held), body:has(#main.held) { overflow-x: clip; }
 
 /* 手机上按下：等不到 :active 就先有 */
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-effects="off"]) :is(button:not(.link, .approve, .reject, .danger, .entry-head, .ui-hit), .button, .app-card, .app-icons a, #nav a)[data-press] { transform: scale(.965); transition-duration: .07s; }
+  :root:not([data-effects="off"]) :is(button:not(.link, .approve, .reject, .danger), .button, .app-card, .app-icons a, #nav a)[data-press=""] { transform: scale(.965); transition-duration: .07s; }
 }
 
 /* 底栏的水滴（bar.js、glass.js）。层次：底栏、抄的一份选中的图标、影子、镜片、边上的光 */
