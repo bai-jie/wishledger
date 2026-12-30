@@ -37,7 +37,6 @@ pub struct BundledUpdate {
 
 struct Known {
     app: &'static str,
-    version: u32,
     /// 安卓上文件夹的名字不同，内容也就不同
     digests: Vec<&'static str>,
 }
@@ -51,8 +50,8 @@ fn known() -> &'static [Known] {
                 let mut parts = l.split_whitespace();
                 Some(Known {
                     app: parts.next()?,
-                    version: parts.next()?.parse().ok()?,
-                    digests: parts.collect(),
+                    // 中间是版本号，只给人和测试看
+                    digests: parts.skip(1).collect(),
                 })
             })
             .collect()
@@ -227,9 +226,10 @@ mod tests {
             let id = &p.manifest.id;
             let mut digests = vec![digest(p), digest(on_phone)];
             digests.dedup();
-            let last = known().iter().rfind(|k| k.app == id);
-            if last.is_none_or(|k| k.version != p.manifest.version || k.digests != digests) {
-                missing.push(format!("{id} {} {}", p.manifest.version, digests.join(" ")));
+            let line = format!("{id} {} {}", p.manifest.version, digests.join(" "));
+            let start = format!("{id} ");
+            if LIST.lines().rfind(|l| l.starts_with(&start)) != Some(&*line) {
+                missing.push(line);
             }
         }
         assert!(
