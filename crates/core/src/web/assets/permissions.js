@@ -3,7 +3,7 @@
 
 import { run } from "/api.js";
 import { action, block, button, confirm, exact, fill, h, list as ul, message, raise, toast, u } from "/dom.js";
-import { choices, permission, tag, unset } from "/words.js";
+import { choices, permission, tag, time, unset } from "/words.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -15,6 +15,14 @@ export const whole = (text) => text && h("details", { class: "inner" }, h("summa
 const canSend = (e) => (e.can_send ?? []).map((x) => h("p", { class: "hint" }, u(x)));
 
 const other = (e) => e.other_scope && h("p", { class: "hint" }, "正在用的和待启用的版本里，这一条管的地方不一样，另一处是：", exact(e.other_scope));
+
+/** 一组用到时才要的权限里都有什么；给之前看的，把后果也写上。 */
+export const optionalItems = (items, all) => h("ul", { class: "plain dots optional-items" }, items.map((e) => {
+  // “以后不会先给你看”说的是选“允许”；这里给了它，提交的仍然每次问。上面写过的不重复
+  const opens = (e.opens ?? []).filter((x) => !x.startsWith("以后它往这里提交") && !e.can_send?.includes(x));
+  return h("li", {}, h("p", {}, named(e)), canSend(e), whole(e.send_full),
+    all && opens.length > 0 && [h("p", { class: "hint" }, "注意："), ul(opens.map((x) => u(x)), "hint")]);
+}));
 
 /** 不逐条问时，24 小时内最多自动提交几次。`auto` 是现在的；`value()` 是填好的，填得不对就说明并返回 null。 */
 export function perDay(auto) {
@@ -75,9 +83,11 @@ export async function openAgain(app, of) {
 
 /** 每一条权限和它的三档。`changed` 收到改过以后的权限；`active`：看的是正在用的版本。 */
 function entries(r, changed, active = false) {
-  if (r.items.length === 0) return h("p", {}, r.pure ? "没有任何权限：拿不到你的文件，不能联网，也留不下内容。" : "没有申请任何权限。");
+  const items = r.items.filter((e) => !e.optional);
+  if (items.length === 0 && r.items.length > 0) return h("p", {}, "启用时没有要任何权限。");
+  if (items.length === 0) return h("p", {}, r.pure ? "没有任何权限：拿不到你的文件，不能联网，也留不下内容。" : "没有申请任何权限。");
   let before;
-  return h("ul", { class: "rows permissions" }, r.items.map((e) => {
+  return h("ul", { class: "rows permissions" }, items.map((e) => {
     const first = before !== e.of.permission;
     before = e.of.permission;
     const problem = h("p", { class: "error-text", role: "alert" });
@@ -127,12 +137,45 @@ function entries(r, changed, active = false) {
   }));
 }
 
+/** 用到时才要的，一个功能一行。这里只能收回、改成不给，不能提前给：要在用到时看着内容给。 */
+function optional(r, changed) {
+  if (!r.optional?.length) return null;
+  return [h("h3", {}, "用到时才要的"),
+    h("p", { class: "hint" }, "现在不用决定。在它的界面里第一次用到时会问你；它自己运行时用不了。"),
+    h("ul", { class: "rows permissions" }, r.optional.map((g) => {
+      const problem = h("p", { class: "error-text", role: "alert" });
+      const now = g.choice ?? "ask";
+      const words = { ...(now === "given" ? { given: "已经给了" } : {}), ask: "用到时问我", refused: "不给" };
+      const pick = h("select", {
+        name: `optional ${g.name}`, "aria-label": `用到时才要：${g.title}`, class: now === "refused" ? "deny" : "allow",
+        onchange: async () => {
+          pick.disabled = true;
+          fill(problem);
+          try {
+            await changed(await run("set_optional", { app: r.app, name: g.name, refuse: pick.value === "refused" }), pick.name);
+          } catch (x) {
+            pick.value = now;
+            fill(problem, message(x));
+          } finally {
+            pick.disabled = false;
+          }
+        },
+      }, Object.entries(words).map(([k, t]) => h("option", { value: k, selected: k === now }, t)));
+      return h("li", { class: "permission" }, h("div", {},
+        h("p", {}, h("strong", {}, "“", u(g.title), "”")),
+        g.unset?.length > 0 && h("p", { class: "hint" }, "用之前要先填好设置：", u(g.unset.join("、")), "。"),
+        g.missed && h("p", { class: "hint" }, "它自己运行时要用，没有得到（", time(g.missed), "）。"),
+        h("details", { class: "inner" }, h("summary", {}, "要哪几条"), optionalItems(r.items.filter((e) => g.items.includes(e.key)))),
+        problem), pick);
+    }))];
+}
+
 /**
  * 启用前：会自己运行的应用往网站提交时，先问还是自动。和权限里的开关是同一个，只为待启用的版本选，启用了才生效。
  * `ready()`：填的次数存好了没有，没填好时返回 false。
  */
 export function sending(r, changed) {
-  const all = r.runs_alone ? r.items.filter((e) => e.auto && e.scope && e.choice !== "deny") : [];
+  const all = r.runs_alone ? r.items.filter((e) => e.auto && !e.optional && e.scope && e.choice !== "deny") : [];
   let saving = Promise.resolve(true);
   const ready = () => saving;
   if (all.length === 0) return { element: null, ready };
@@ -241,7 +284,7 @@ export const helpers = (r) => offered(r).map((o) => h("section", { class: "helpe
   h("p", { class: "hint" }, `版本 ${o.version}，`, o.installed ? "装着，没有启用" : "还没有装", "。以后可以单独停用或卸载它。")));
 
 /** 收紧了哪些，一行一条。 */
-export const tightened = (r) => r.items.filter((e) => e.choice !== "allow" && e.choice !== unset(e.of.permission)).map((e) => [named(e), " ", tag(choices[e.choice])]);
+export const tightened = (r) => r.items.filter((e) => !e.optional && e.choice !== "allow" && e.choice !== unset(e.of.permission)).map((e) => [named(e), " ", tag(choices[e.choice])]);
 
 /** 展开着“正在用的版本”的应用：改过以后重画时照样展开。 */
 const opened = new Set();
@@ -269,6 +312,7 @@ export function abilities(r, info, redraw, when = true) {
       h("strong", {}, "和正在用的版本相比"), ul(r.changes.map(permission))),
     r.needs?.length > 0 && h("h3", {}, "允许它做的"),
     entries(r, changed),
+    optional(r, changed),
     h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && ["可以单独收紧，马上生效",
       both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"], r.items.some((e) => e.contracts?.length > 0) && "点一条的名称看它的约定。",
       info.status === "enabled" && h("a", { href: `#/auto/${encodeURIComponent(info.app)}` }, "哪些不问你就会做、用过几次")),
@@ -278,7 +322,9 @@ export function abilities(r, info, redraw, when = true) {
         if (!event.target.open) return opened.delete(info.app);
         opened.add(info.app);
         try {
-          fill(using, entries(await run("permissions", { app: info.app, active: true }), (_, at) => changed(null, at), true));
+          const now = await run("permissions", { app: info.app, active: true });
+          const again = (_, at) => changed(null, at);
+          fill(using, entries(now, again, true), optional(now, again));
         } catch (e) {
           fill(using, h("p", { class: "error-text" }, message(e)));
         }

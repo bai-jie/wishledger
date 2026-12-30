@@ -10,7 +10,7 @@ import { firstReminder, hearing } from "/phone.js";
 import { board } from "/widgets.js";
 import { watchTap } from "/asking.js";
 import { skipped } from "/apps.js";
-import { cannotDraw, failedRun } from "/fix.js";
+import { cannotDraw, failedRun, place } from "/fix.js";
 import { flick, moving } from "/touch.js";
 import { appTitle, flags, notDone, tag } from "/words.js";
 
@@ -336,6 +336,15 @@ export async function show(root, { id, reload, shared }) {
       else tell(r.done.length > 0 ? "" : "bad", h("strong", {}, r.done.length > 0 ? "已撤销。" : "没有撤销成。"), r.done.length > 0 && lost && `${lost}。`, skipped(r));
       await refresh(true);
     }, { class: "link" }, "正在撤销…");
+    // 应用可能接住了，自己不知道为什么：由系统说清楚
+    const lacks = d.failure && !d.failure.code && !e.input_error && d.operations.some((o) => o.lacks_optional);
+    if (lacks) {
+      const f = d.failure;
+      return tell("", h("strong", {}, u(f.reason)), f.advice && h("span", {}, u(f.advice)), " ", place(f.go, id), " ",
+        e.did && [h("span", {}, "账本里有：", u(e.summary.replace(/^没有变化，/, ""))), " ", e.undoable > 0 && undo],
+        // 它多半只是把“没有得到允许”照抄一遍
+        e.app_says && !e.app_says.includes("没有得到允许") && [it(e.app_says), " "], link(e.run_id, e.did ? "看做了什么" : "看详情"));
+    }
     if (e.input_error || e.error) {
       feel("error");
       return tell("bad", failure(e), " ",

@@ -980,6 +980,8 @@ async function approving() {
   await webhooks();
   step("应用界面里点了一下，就在原处问");
   await askingHere();
+  step("用到时才要的权限：给一次、给它、收回、不给");
+  await optional();
 
   step("需要留意、设置、导出");
   await go("#/settings/command");
@@ -1297,6 +1299,87 @@ async function askingHere() {
   await click("拒绝", "dialog.asking");
   await until("答复了", async () => (await waiting()).length === 0);
   assert.deepEqual(await sent(), ["发第一条"]);
+}
+
+/** 清单里写了 optional 的：点到才问，和要发的内容在一张卡上；自己运行时得不到，也不来问。 */
+async function optional() {
+  const sent = async () => (await host.site_got()).filter((x) => x.path === "/export").map((x) => JSON.parse(x.body).text);
+  const waiting = async () => JSON.parse(await cli("--json", "approvals")).data.filter((p) => p.app === "exporter");
+  const card = () => page.$("dialog.asking[open]");
+  const closed = () => until("收起来了", async () => !(await card()));
+  const says = () => page.$eval("dialog.asking", (e) => e.innerText);
+  const choice = () => page.$eval('select[name="optional export"]', (e) => e.selectedOptions[0].textContent);
+  const press = async (label) => {
+    await open();
+    await click(label, "#main");
+    await until("弹出来问", card);
+    await until("可以点了", () => page.$eval("dialog.asking .reject", (e) => !e.disabled));
+  };
+  const open = async () => { if (!page.url().endsWith("#/open/exporter")) await go("#/open/exporter"); await page.waitForSelector("#main .ui-row, #main button"); };
+
+  await host.exporter();
+  await host.enable("exporter");
+  assert.deepEqual(await sent(), [], "启用时没有给，计划里也没有做");
+  await go("#/app/exporter");
+  await see("用到时才要的");
+  await see("抄到笔记网站");
+  assert.equal(await choice(), "用到时问我");
+  assert.equal(await page.$('.permission select[name="net.send:notes.example.com"]'), null, "不和启用就有的混在一起");
+
+  // 自己运行：不弹、不等，记一条
+  await cli("trigger", "exporter");
+  assert.deepEqual([await waiting(), await sent()], [[], []]);
+  await go("#/apps");
+  await go("#/app/exporter");
+  await see("它自己运行时要用，没有得到");
+
+  // 只这一次：权限和内容在一张卡上，发一份
+  await press("抄第一条");
+  const first = await says();
+  for (const t of ["读书笔记", "要先给它权限，用于“抄到笔记网站”", "往网站提交内容：notes.example.com", "只这一次", "给它，以后也能用", "发出去收不回", '"text": "抄第一条"', "这次先不做"]) {
+    assert.ok(first.includes(t), `卡上没有写：${t}\n${first}`);
+  }
+  assert.ok(!first.includes("以后都允许"), "给它和以后都允许是两回事");
+  await shot("用到时要权限", { only: ["", "-深色", "-手机"] });
+  await click("批准", "dialog.asking");
+  await closed();
+  await until("发了一份", async () => (await sent()).length === 1);
+
+  // 给它：这次照样只有一张卡；下次还会给看内容，但不再要权限
+  await press("抄第二条");
+  await page.click('dialog.asking input[value="give"]');
+  assert.ok((await says()).includes("往网站提交的内容仍然每次先给你看"));
+  await page.$eval("dialog.asking .decide", (e) => e.scrollIntoView({ block: "end" }));
+  await shot("用到时要权限-给它", { only: ["-手机"] });
+  await until("可以点了", () => page.$eval("dialog.asking .approve", (e) => !e.disabled));
+  await click("批准，给它权限", "dialog.asking");
+  await closed();
+  await until("又发了一份", async () => (await sent()).length === 2);
+  await press("抄第一条");
+  assert.ok(!(await says()).includes("要先给它权限"), "权限给过了");
+  assert.ok((await says()).includes('"text": "抄第一条"'), "内容还是要看");
+  await click("拒绝", "dialog.asking");
+  await closed();
+  await cli("trigger", "exporter");
+  assert.deepEqual([(await waiting()).length, (await sent()).length], [0, 2], "给了它，自己运行时仍然不行");
+
+  // 收回，再用时又问；这次不给，以后点了也不弹，原处说清楚
+  await go("#/app/exporter");
+  await until("写着已经给了", async () => (await choice()) === "已经给了");
+  await page.select('select[name="optional export"]', "ask");
+  await until("收回了", async () => (await choice()) === "用到时问我" && !(await page.$('select[name="optional export"] option[value=given]')));
+  await press("抄第一条");
+  assert.ok((await says()).includes("要先给它权限"));
+  await click("不给", "dialog.asking");
+  await closed();
+  await see("你没有给它这个权限");
+  await shot("用到时要权限-不给", { only: ["", "-手机"] });
+  await click("抄第二条", "#main");
+  await see("改主意了");
+  assert.equal(await card(), null, "不给以后不再弹");
+  assert.equal((await sent()).length, 2);
+  await click("打开它的权限", "#main");
+  await until("写着不给", async () => (await choice().catch(() => "")) === "不给");
 }
 
 /** 往网站提交内容；网站是假的，收到什么由 run.py 记着。 */
