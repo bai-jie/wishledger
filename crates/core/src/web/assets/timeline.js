@@ -340,9 +340,11 @@ function undone(r, e) {
 function operation(o, e, undo, erase, only) {
   const r = o.reply ?? {};
   const fine = o.status === "succeeded";
-  const state = o.undone_by ? ["已撤销", "off"] : operationStatus[o.status];
+  // 应用先看看文件夹在不在，常常接着就新建它
+  const absent = o.capability === "fs.list" && o.code === "not_found";
+  const state = o.undone_by ? ["已撤销", "off"] : absent ? ["没有这个文件夹", "off"] : operationStatus[o.status];
   const command = !o.erased && o.capability === "cmd.run" && typeof o.args?.command === "string" && o.args.command;
-  const step = (...more) => h("li", {}, h("details", { class: "step", open: only || !["succeeded", "in_progress"].includes(o.status) },
+  const step = (...more) => h("li", {}, h("details", { class: "step", open: only || !(absent || ["succeeded", "in_progress"].includes(o.status)) },
     h("summary", {}, h("span", { class: "step-main" }, o.erased ? ERASED : exact(command ? command.split("\n")[0].slice(0, 120) : o.summary)),
       h("span", { class: "step-kind" }, capability(o.capability), o.app_id !== e.app_id && ["，", u(o.app_id, "id")]),
       (!fine || o.undone_by) && status(state)),
@@ -350,7 +352,7 @@ function operation(o, e, undo, erase, only) {
   const why = [o.basis && fact("依据", basis(o.basis)), o.asked.map((a) => fact("询问", asked(a)))];
   if (o.erased) return step(h("dl", { class: "facts" }, why, used(o), o.trials > 0 && fact("换模型试过", `${o.trials} 次`)));
   return step(
-    o.error && h("div", { class: "error-text" }, inlineOrBlock(o.error)),
+    o.error && !absent && h("div", { class: "error-text" }, inlineOrBlock(o.error)),
     o.contract && h("p", { class: "hint" }, o.contract.ours ? "wishledger 定的约定：" : "应用自己定的约定，它自己说是：",
       u(o.contract.title ?? "（内容已删除）"), o.contract.handled_by && ["，交给了 ", u(o.contract.handled_by)]),
     command && block(command, { max: 40 }),

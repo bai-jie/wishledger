@@ -33,6 +33,7 @@ use crate::{
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stop, Stopped, StoppedBy},
     sends::{self, Sending},
     text::clip,
+    timeline,
     types::{ErrorCode, Message, Preview, Reply, RequestError, RequestResult, Resource},
     uninstall::is_cleared,
 };
@@ -345,7 +346,9 @@ impl Core {
             Ok(h) => self.process(run, &step, h),
             Err(e) => self.finish(&step, Err(e.clone()), None),
         };
-        if let (Some(c), Err(e)) = (&run.preview, &result) {
+        if let (Some(c), Err(e)) = (&run.preview, &result)
+            && !timeline::no_folder(capability, e.code)
+        {
             let line = format!("{capability}：{}", e.message);
             c.problems.lock().unwrap().push(line);
         }

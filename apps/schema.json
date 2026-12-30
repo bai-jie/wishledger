@@ -13888,6 +13888,62 @@
                         "null"
                       ],
                       "format": "int64"
+                    },
+                    "code": {
+                      "description": "失败时的错误代号",
+                      "anyOf": [
+                        {
+                          "description": "失败回复的错误类型。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "not_found",
+                                "already_exists",
+                                "unsupported",
+                                "deadlock",
+                                "limit_exceeded",
+                                "network",
+                                "timeout",
+                                "failed"
+                              ]
+                            },
+                            {
+                              "description": "没有得到允许",
+                              "type": "string",
+                              "const": "denied"
+                            },
+                            {
+                              "description": "参数不符合能力的格式",
+                              "type": "string",
+                              "const": "invalid_args"
+                            },
+                            {
+                              "description": "执行前发现现状和预演时不同",
+                              "type": "string",
+                              "const": "changed"
+                            },
+                            {
+                              "description": "跨文件系统移动",
+                              "type": "string",
+                              "const": "cross_device"
+                            },
+                            {
+                              "description": "没有应用实现这种能力，或实现它的应用已停用",
+                              "type": "string",
+                              "const": "unavailable"
+                            },
+                            {
+                              "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                              "type": "string",
+                              "const": "uncertain"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -17258,6 +17314,62 @@
                         "null"
                       ],
                       "format": "int64"
+                    },
+                    "code": {
+                      "description": "失败时的错误代号",
+                      "anyOf": [
+                        {
+                          "description": "失败回复的错误类型。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "not_found",
+                                "already_exists",
+                                "unsupported",
+                                "deadlock",
+                                "limit_exceeded",
+                                "network",
+                                "timeout",
+                                "failed"
+                              ]
+                            },
+                            {
+                              "description": "没有得到允许",
+                              "type": "string",
+                              "const": "denied"
+                            },
+                            {
+                              "description": "参数不符合能力的格式",
+                              "type": "string",
+                              "const": "invalid_args"
+                            },
+                            {
+                              "description": "执行前发现现状和预演时不同",
+                              "type": "string",
+                              "const": "changed"
+                            },
+                            {
+                              "description": "跨文件系统移动",
+                              "type": "string",
+                              "const": "cross_device"
+                            },
+                            {
+                              "description": "没有应用实现这种能力，或实现它的应用已停用",
+                              "type": "string",
+                              "const": "unavailable"
+                            },
+                            {
+                              "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                              "type": "string",
+                              "const": "uncertain"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
