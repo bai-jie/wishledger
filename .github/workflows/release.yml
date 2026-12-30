@@ -1,7 +1,8 @@
 name: Release
 
 # 试用版：main 有更新，CI 过了，就打包发一个预发布，只留最近几个。该不该发、说明、清理都在 packaging/dev_release.py。
-# 看 CI 里的各个任务，不看整体的结论：没有轮到 Mac 的机器时整体是失败，别的平台照发
+# 看 CI 里的各个任务，不看整体的结论：没有轮到 Mac 的机器时整体是失败，别的平台照发。
+# 之后重跑 CI 或这里的 Mac 任务，成功了就把 Mac 的包补进已经发了的那一版
 on:
   workflow_run:
     workflows: [CI]
@@ -10,8 +11,10 @@ on:
 permissions: {}
 
 concurrency:
-  # 排队的由新的取代，正在做的不打断；不是 main 的自成一组，免得把真的挤掉
-  group: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && 'dev-release' || github.run_id }}
+  # 排队的由新的取代，正在做的不打断。不是 main 的、重跑的自成一组，免得把真的挤掉，或被挤掉
+  group: >-
+    ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'
+    && github.event.workflow_run.run_attempt == 1 && github.run_attempt == 1 && 'dev-release' || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -26,10 +29,12 @@ jobs:
       go: ${{ steps.plan.outputs.go }}
       name: ${{ steps.plan.outputs.name }}
       mac: ${{ steps.plan.outputs.mac }}
+      only_mac: ${{ steps.plan.outputs.only_mac }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          # main 上的脚本，和这个文件是同一个提交的；要发的提交可能更旧
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - id: plan
@@ -50,11 +55,12 @@ jobs:
       ref: ${{ github.event.workflow_run.head_sha }}
       name: ${{ needs.plan.outputs.name }}
       mac: ${{ needs.plan.outputs.mac == 'true' }}
+      only_mac: ${{ needs.plan.outputs.only_mac == 'true' }}
 
   # 换上固定的签名。密钥在 android-signing 环境里，只许 main 用；这里不检出代码、不编译。没有放密钥就留着测试签名
   sign:
     needs: [plan, package]
-    if: ${{ !cancelled() && needs.plan.outputs.go == 'true' }}
+    if: ${{ !cancelled() && needs.plan.outputs.go == 'true' && needs.plan.outputs.only_mac != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {}
@@ -95,12 +101,16 @@ jobs:
     if: ${{ !cancelled() && needs.plan.outputs.go == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # 发布、补包、清理一个一个来，都不取消
+    concurrency:
+      group: dev-release-publish
+      queue: max
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -108,8 +118,9 @@ jobs:
           pattern: wishledger-*
           merge-multiple: true
           path: dist
-      - run: python3 packaging/dev_release.py publish "$COMMIT" dist
+      - run: python3 packaging/dev_release.py "$DO" "$COMMIT" dist
         env:
+          DO: ${{ needs.plan.outputs.only_mac == 'true' && 'add-mac' || 'publish' }}
           COMMIT: ${{ github.event.workflow_run.head_sha }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}

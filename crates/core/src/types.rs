@@ -27,6 +27,8 @@ pub enum ErrorCode {
     LimitExceeded,
     Network,
     Timeout,
+    /// 往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试
+    Uncertain,
     Failed,
 }
 

@@ -411,7 +411,9 @@ fn one_that_could_not_pop_up_is_told_as_it_is() {
         let p = p.clone();
         o.may_pop = Arc::new(move || p.load(Ordering::SeqCst));
     });
-    install(&e, "a");
+    let m = json!({"triggers": [], "ui": {"actor": "main"}, "name": "专注",
+        "permissions": {"remind": true, "state": true}});
+    e.enable(package("a", 1, m, CODE));
     let at = from(10 * MIN);
     set(&e, "a", "一", at, false);
     set(&e, "a", "二", at + 5 * MIN, false);
@@ -425,4 +427,6 @@ fn one_that_could_not_pop_up_is_told_as_it_is() {
     ] {
         assert!(told.iter().any(|t| t == s), "{told:?}");
     }
+    // 写应用的名称，不写它的 ID
+    assert!(e.timeline().iter().all(|t| t.app_name == "专注"));
 }

@@ -9,6 +9,7 @@ use wishledger_core::{
     auto_allowed::{AgreedHow, AutoAllowed, AutoItem, AutoWhat},
     contract::{Contract, ContractField},
     manifest::PermissionItem,
+    sends::PerDay,
     switches::PermissionEntry,
 };
 
@@ -49,6 +50,25 @@ fn choice(s: &str) -> Result<Choice, String> {
     })
 }
 
+pub fn per_day(s: &str) -> Result<PerDay, String> {
+    let most = match s {
+        "unlimited" => None,
+        n => Some(
+            n.parse()
+                .map_err(|_| format!("{s:?} 要写成一个数，或 unlimited（不限）"))?,
+        ),
+    };
+    Ok(PerDay { most })
+}
+
+/// 自动提交的上限。
+pub fn limit(n: &PerDay) -> String {
+    match n.most {
+        Some(n) => format!("24 小时内最多自动提交 {n} 次，到了就先问你"),
+        None => "自动提交不限次数".into(),
+    }
+}
+
 /// 放进命令里给用户复制的参数。
 fn quoted(s: &str) -> String {
     let safe = |c: char| c.is_ascii_alphanumeric() || "-_./:@~*".contains(c);
@@ -72,6 +92,7 @@ pub fn set(
     app: String,
     key: &str,
     to: &str,
+    per_day: Option<PerDay>,
     yes: bool,
     json: bool,
 ) -> Result<Option<Command>, String> {
@@ -99,6 +120,7 @@ pub fn set(
         of,
         choice: to,
         seen: entry.as_ref().and_then(|e| e.seen.clone()),
+        per_day,
     };
     let Some(e) = entry else {
         // 不在清单里的只能去掉，由核心核对
@@ -117,19 +139,36 @@ pub fn set(
         }
         return Ok(Some(command));
     }
-    if e.choice == Choice::Allow || yes {
+    if e.choice == Choice::Allow && per_day.is_none() || yes {
         return Ok(Some(command));
     }
+    // 本来就不是“允许”的，谈不上放回
+    let back = match Choice::unset(&e.of.permission) {
+        Choice::Allow => "放回",
+        _ => "改成",
+    };
     let mut text = format!(
-        "“{}”现在是“{}”。放回“允许”，它就能直接做，不再问你。",
+        "“{}”现在是“{}”。{back}“允许”，它就能直接做，不再问你。",
         name(&e),
         e.choice.title()
     );
+    if let Some(a) = &e.auto {
+        let n = per_day.unwrap_or(a.per_day);
+        let _ = write!(text, "\n{}。", limit(&n));
+        if n.most.is_none() {
+            let _ = write!(
+                text,
+                "提交多少次都不会再问你，发出去的收不回；24 小时内到了 {} 次会通知你一声，但不会停下来。\n\
+                 用 wishledger auto 看提交了几次、改回每次问你。",
+                a.notice
+            );
+        }
+    }
     if let Some(s) = &e.other_scope {
         let _ = write!(text, "\n{OTHER}{}，也一起放开。", esc(s));
     }
     if !e.opens.is_empty() {
-        text += "\n注意，放回以后可能会：";
+        text += "\n注意：";
         for o in &e.opens {
             let _ = write!(text, "\n  - {}", esc(o));
         }
@@ -139,7 +178,7 @@ pub fn set(
         eprintln!("{text}\n还没有改。确定的话加上 --yes 再运行一次");
         return Ok(None);
     }
-    Ok(terminal::ask_yes(&text, "放回“允许”吗？").then_some(command))
+    Ok(terminal::ask_yes(&text, &format!("{back}“允许”吗？")).then_some(command))
 }
 
 const OTHER: &str = "正在用的和待启用的版本里，这一条管的地方不一样，另一处是：";
@@ -167,6 +206,9 @@ pub fn entries(app: &str, all: &[PermissionEntry]) -> String {
             ""
         };
         let _ = writeln!(out, "  - [{}] {}{added}", e.choice.title(), name(e));
+        if let (Some(a), Choice::Allow) = (&e.auto, e.choice) {
+            let _ = writeln!(out, "      {}；已经 {} 次", limit(&a.per_day), a.used);
+        }
         if before != e.of.permission {
             let _ = writeln!(out, "      {}：{}", esc(&e.of.permission), esc(&e.about));
             if let Some((first, more)) = e.contracts.split_first() {
@@ -311,10 +353,35 @@ fn auto_item(app: Option<&str>, i: &AutoItem) -> String {
             run,
             name,
             about,
+            left,
+            ..
+        } => {
+            let left = left.map(|n| format!("，最多再 {n} 次"));
+            (
+                format!(
+                    "{}（运行 {run}）：{}{}",
+                    esc(name),
+                    esc(about),
+                    left.unwrap_or_default()
+                ),
+                format!("wishledger auto --end-run {request}"),
+            )
+        }
+        AutoWhat::Send {
+            app,
+            name,
+            key,
+            site,
+            auto,
             ..
         } => (
-            format!("{}（运行 {run}）：{}", esc(name), esc(about)),
-            format!("wishledger auto --end-run {request}"),
+            format!(
+                "{} 往 {} 提交内容，{}",
+                show::named(name, app),
+                esc(site),
+                limit(&auto.per_day)
+            ),
+            format!("wishledger permissions {app} --set {} ask", quoted(key)),
         ),
         AutoWhat::Permission {
             key,
@@ -377,6 +444,11 @@ pub fn auto(a: &AutoAllowed) -> String {
             out += &format!("\n{title}\n{}", items.join("\n"));
         }
     };
+    part(
+        "往网站提交（内容不会先给你看，发出去的收不回）".into(),
+        None,
+        &a.sends,
+    );
     part("agent".into(), None, &a.agent);
     let decider = a.decider.as_deref().map(esc).unwrap_or_default();
     part(
@@ -392,7 +464,8 @@ pub fn auto(a: &AutoAllowed) -> String {
             &x.items,
         );
     }
-    match a.agent.is_empty() && a.model.is_empty() && a.running.is_empty() && a.apps.is_empty() {
+    let lists = [&a.sends, &a.agent, &a.model, &a.running];
+    match lists.iter().all(|x| x.is_empty()) && a.apps.is_empty() {
         true => "没有不问你就会做的".into(),
         false => out,
     }

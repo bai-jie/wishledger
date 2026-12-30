@@ -9,12 +9,15 @@ on:
       # 版本的名字，见 packaging/dev_release.py
       name: { type: string, required: true }
       mac: { type: boolean, required: true }
+      # 给已经发了的试用版补 Mac 的包，别的不做
+      only_mac: { type: boolean, default: false }
 
 permissions:
   contents: read
 
 jobs:
   linux:
+    if: ${{ !inputs.only_mac }}
     # 在旧一点的系统上编译，22.04、Debian 12 和更新的才都能装
     runs-on: ubuntu-22.04
     timeout-minutes: 60
@@ -88,6 +91,7 @@ jobs:
           retention-days: 14
 
   android:
+    if: ${{ !inputs.only_mac }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:

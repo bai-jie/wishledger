@@ -61,6 +61,19 @@ fn steps() -> Vec<(&'static str, Value, String, OperationStatus)> {
             Failed,
         ),
         (
+            "net.send",
+            json!({"url": "http://a.example.com/sent", "method": "POST", "once": mark("req-once"),
+                "json": {"x": mark("req-send") + &big("req-send-big")}}),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "net.send",
+            json!({"url": format!("http://a.example.com/sent?q={}", mark("req-send-url")), "method": "POST", "text": 1}),
+            String::new(),
+            Failed,
+        ),
+        (
             "fs.list",
             json!({"dir": format!("~/Downloads/{}", mark("req-list"))}),
             mark("req-reason"),
@@ -213,6 +226,10 @@ impl World {
             looks: vec![],
         };
         w.page("/page", &(mark("req-page") + &big("req-page-big")));
+        w.page(
+            "/sent",
+            &(mark("req-send-reply") + &big("req-send-reply-big")),
+        );
         w.apps();
         w.steps(&f);
         w.failing();
@@ -266,10 +283,11 @@ impl World {
         let m = json!({
             "llm_uses": {"u": {"title": "用途"}},
             "settings": {"x": {"title": "x"}},
-            "permissions": {"net.get": ["a.example.com"], "fs.move": ["~/Downloads"], "fs.list": ["~/Downloads"],
+            "permissions": {"net.get": ["a.example.com"], "net.send": ["a.example.com"], "fs.move": ["~/Downloads"], "fs.list": ["~/Downloads"],
                 "state": true, "event.emit": ["aa.done"], "bb.echo": true},
         });
         e.enable(package("aa", 1, m, &actor(FOLLOW)));
+        super::switches::choose(e, "aa", "net.send:a.example.com", Choice::Allow);
         e.run(Command::SetRecordInput {
             app: Some("aa".into()),
             on: true,
@@ -342,6 +360,7 @@ impl World {
                 allow,
                 note,
                 whole_run: false,
+                always: None,
             };
             e.run(say(false, mark("req-note") + &big("req-note-big")));
             e.fail(say(true, mark("req-late-note")));
@@ -797,6 +816,7 @@ impl World {
             of: PermissionItem::from(format!("fs.list:~/{}", mark("cmd-switch")).as_str()),
             choice: Choice::Deny,
             seen: None,
+            per_day: None,
         });
         e.fail(Command::Trigger {
             app: mark("cmd-app") + " 不是名字",

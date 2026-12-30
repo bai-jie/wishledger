@@ -8,8 +8,9 @@
 5. `docs/capabilities.md`：具体的 actor、能力和事件类型
 6. `docs/status.md`：还没实现的部分；`docs/decisions.md`：代用户做的决定
 7. 做能力的约定、按需装的应用、权限开关时：`docs/capability-contracts.md`（第 1～5 步已实现；用户同意先按它试试）
-8. 改界面时：`docs/interaction.md`（怎么动、怎么分层、什么放卡片）
-9. 做 Android 相关的，或写 `cfg(target_os = "linux")` 时：`docs/android.md`
+8. 改权限的范围、启用时或用到时怎么给权限时：`docs/grants.md`（设计，还没有实现）
+9. 改界面时：`docs/interaction.md`（怎么动、怎么分层、什么放卡片）
+10. 做 Android 相关的，或写 `cfg(target_os = "linux")` 时：`docs/android.md`
 
 ## 现状（2026-12-29）
 
@@ -26,7 +27,7 @@
 - 改界面后跑 `tests/ui/run.py` 并看截图。
 - 界面多了一种状态，或 `Response` 里的类型变了，要在展示页（`tests/ui/showcase/states/`，写法见那里的 `README.md`）里加上，再用 `tests/ui/showcase.py --shots` 看一遍。
 - 数据的上限在 `core.rs` 的 `Limits` 和 `bounds.rs`。
-- 改了存下来的格式（账本、设置、应用包、许愿等）要加 `ledger.rs` 的 `FORMAT_VERSION`（只多一张表不用）。
+- 改了存下来的格式（账本、设置、应用包、许愿等）要加 `ledger.rs` 的 `FORMAT_VERSION`（只多一张表不用），并写一步迁移，见下面的约定。
 - 给记录加字段时，想在用户删除内容后留下的，要写进 `contents.rs` 的 `KEEP`；没写的一律会删。
 - 新加会存内容的地方，在 `tests/erasure.rs` 里也放一处。
 - 在沙箱外启动程序要经过 `llm.rs` 的 `find_program`，不执行 agent 用过的工作目录里的。
@@ -35,6 +36,7 @@
 
 - 加用户操作：`crates/core/src/command.rs` 和 `system.rs`。
 - 加能力：`capability.rs` 和 `builtin/`（应用写文件在 `builtin/save.rs`，能写的类型也在那里）。
+- 往网站提交：`builtin/net/send.rs`，同一件事不提交两次在 `sends.rs`，谁能同意在 `approver.rs` 的 `check_send`，批准时逐项列出内容在 `send_items.rs`。
 - 到时刻提醒：`builtin/remind.rs`（定、改、撤销和到时发出都在这里，由 `scheduler.rs` 的 `tick` 调用）。
 - 有新文件时运行：`watching.rs`（应用往文件夹里放文件的能力，都要像 `fs.move` 那样先调用 `note_placed`，不然会循环）。
 - 导出备份、分享、看和装应用文件：`app_file.rs`，看和删它保存的数据：`uninstall.rs`，网页在 `saved.js`、`share.js`（分享、收到的）。外面来的文件只能到“看一看”那一页，不能直接装。
@@ -87,7 +89,7 @@
 
 - 用户用中文交流，文档用中文。
 - 文档和代码只用术语表里的词，同一件事不用两种说法；新增概念先加到术语表。
-- 目前没有真用户：不写兼容旧数据的代码，改格式就加 `FORMAT_VERSION`，旧的拒绝打开。有真用户时去掉这条，见 `README.md` 开头的 TODO。
+- 数据迁移（试验中，从格式 24→25 开始）：每改一次格式写一小步，全放在单独的目录里，用旧版真实生成的数据测试；**别处只认最新的格式**，不写“如果是旧的就……”，也不同时支持新旧两套应用接口。迁移只能让权限变严。哪次不值得迁移，先问用户。正式发布前的清理见 `README.md` 开头的 TODO。
 - 开发机是 Linux；Mac 应用的构建和签名要在 Mac 上做。
 - 文件操作类代码只在测试目录上跑，不要拿真实的下载文件夹试。
 - 有新的决定就更新对应文档。代用户做的决定记进 `docs/decisions.md` 的“待确认”，只有用户能移到后两节；没实现或与设计不同的记进 `docs/status.md`。用户很可能只看文档，不看代码。

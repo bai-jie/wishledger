@@ -177,7 +177,7 @@ button:is(.primary, .approve, .danger)[aria-busy]::after { border-color: var(--p
 .field { display: grid; gap: var(--s1); }
 .label { font-size: var(--text-s); font-weight: 600; }
 .required { color: var(--muted); font-weight: 400; }
-input:not([type=checkbox]), textarea, select {
+input:not([type=checkbox], [type=radio]), textarea, select {
   font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-s); padding: var(--s2) var(--s3); width: 100%; max-width: 560px;
 }
 /* 各浏览器自己画的下拉框差很多（WebKitGTK 会带上系统的边框），所以箭头自己画 */
@@ -187,7 +187,7 @@ select {
 }
 textarea { resize: vertical; max-width: none; }
 ::placeholder { color: var(--muted); opacity: 1; }
-input[type=checkbox] { accent-color: var(--primary); }
+input:is([type=checkbox], [type=radio]) { accent-color: var(--primary); }
 .secret { display: grid; gap: var(--s2); }
 .folder { display: flex; gap: var(--s2); align-items: center; }
 .folder input { flex: 1; min-width: 0; }
@@ -204,6 +204,10 @@ input[type=checkbox] { accent-color: var(--primary); }
 .pair { display: grid; align-items: start; grid-template-columns: 1fr 1fr; gap: var(--s3) var(--s4); max-width: 560px; }
 .more { display: grid; gap: var(--s3); }
 .check { display: flex; gap: var(--s2); align-items: baseline; }
+.how-long, .per-day { display: grid; gap: var(--s2); border: 0; padding: 0; margin: 0; }
+.how-long legend { font-weight: 600; padding: 0; margin-bottom: var(--s2); }
+.per-day input[type=number] { width: 6em; }
+.per-day input:disabled { opacity: .5; }
 .inline { grid-template-columns: 1fr 1fr; align-items: end; }
 .inline .buttons { grid-column: 1 / -1; }
 
@@ -236,6 +240,7 @@ h1 .tag { vertical-align: 4px; }
 .attention, .risk { display: grid; gap: var(--s1); background: var(--warn-soft); border-radius: var(--radius-m); padding: var(--s3) var(--s4); }
 .attention ul, .risk ul, .changes ul { padding-left: var(--s4); }
 .risk > strong:first-child { color: var(--warn); }
+.risk .risk { padding: 0; }
 .changes { padding: var(--s3) var(--s4); border-radius: var(--radius-m); }
 :is(.steps, .result, .card) .changes { background: var(--sunken); box-shadow: none; }
 .warning { color: var(--warn); font-weight: 600; }
@@ -386,6 +391,7 @@ a.entry-head { color: inherit; text-decoration: none; }
 .run-top > div { display: grid; gap: var(--s1); }
 .result + .run { margin-top: var(--s3); }
 .run-top h1 { font-size: var(--text-figure); overflow-wrap: anywhere; }
+.run-top h1.long { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .run-top .entry-tags { justify-content: flex-start; max-width: none; }
 .trouble { background: var(--bad-soft); border-radius: var(--radius-m); padding: var(--s3) var(--s4); display: grid; gap: var(--s1); }
 .trouble strong { color: var(--bad); }
@@ -393,6 +399,7 @@ a.entry-head { color: inherit; text-decoration: none; }
 .run .saying { background: none; box-shadow: none; padding: 0; }
 .run-do { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center; }
 .run-do:empty { display: none; }
+.run-do > .hint { flex-basis: 100%; }
 .run-do > .why, .run-do > div { flex-basis: 100%; }
 .run section { gap: var(--s1); }
 .run section > :is(h2, h3) { font-size: var(--text-s); font-weight: 600; color: var(--muted); margin: 0; }
@@ -431,6 +438,16 @@ a.entry-head { color: inherit; text-decoration: none; }
 .card.over .outcome { order: -1; padding-top: var(--s3); }
 .argument { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .argument > .label { color: var(--muted); font-weight: 400; }
+.send-items { list-style: none; padding: 0; display: grid; gap: var(--s1); }
+.send-items li { min-width: 0; overflow-wrap: anywhere; }
+.send-items .label { color: var(--muted); font-weight: 400; }
+.send-items .depth-1 { padding-left: calc(var(--s4) * 1); }
+.send-items .depth-2 { padding-left: calc(var(--s4) * 2); }
+.send-items .depth-3 { padding-left: calc(var(--s4) * 3); }
+.send-items .depth-4 { padding-left: calc(var(--s4) * 4); }
+.send-items .depth-5 { padding-left: calc(var(--s4) * 5); }
+.send-items .depth-6 { padding-left: calc(var(--s4) * 6); }
+.send-items .depth-7 { padding-left: calc(var(--s4) * 7); }
 .clipped { display: grid; gap: var(--s1); }
 .ask-details[open] { display: grid; gap: var(--s2); }
 .decide { gap: var(--s3) var(--s4); }
@@ -581,7 +598,7 @@ dialog .buttons { justify-content: flex-end; }
   .round::before { inset-inline: -4px; }
   :is(p, .hint, .action-note, .risk, .attention) > .link::before { content: none; }
   /* iOS 里小于 16px 的输入框一点就放大整页 */
-  input:not([type=checkbox]), textarea, select { font-size: max(16px, var(--font)); min-height: 48px; }
+  input:not([type=checkbox], [type=radio]), textarea, select { font-size: max(16px, var(--font)); min-height: 48px; }
   .steps, .result { padding: var(--s4); }
   .entry-tags { max-width: 110px; }
   .filters { gap: var(--s2); flex-wrap: nowrap; }

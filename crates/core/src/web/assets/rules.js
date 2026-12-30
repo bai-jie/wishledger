@@ -3,8 +3,8 @@
 import { run } from "/api.js";
 import { action, confirm, empty, exact, field, fill, h, toast, turns, u } from "/dom.js";
 import { replace } from "/moves.js";
-import { openAgain } from "/permissions.js";
-import { capabilities, choices, permissionTitle, tag } from "/words.js";
+import { limited, openAgain } from "/permissions.js";
+import { capabilities, choices, permissionTitle, tag, unset } from "/words.js";
 
 const outcomes = {
   deny: ["拒绝", "bad", "deny"],
@@ -50,11 +50,15 @@ async function overview(root) {
           await draw();
         }, { class: "link bad", "aria-label": `删除规则 ${r.id}` })))),
       h("p", { class: "hint" }, "同时符合几条时，最严格的算数。")),
-    switches.length > 0 && h("section", {}, h("h2", {}, "应用的权限里，你收紧的"),
+    switches.length > 0 && h("section", {}, h("h2", {}, "应用的权限里，你改过的"),
       h("ul", { class: "rows" }, switches.map((r) => h("li", { class: "rule" },
-        tag(choices[kind(r.outcome) === "deny" ? "deny" : "ask"]),
-        h("div", {}, h("a", { href: `#/app/${encodeURIComponent(r.app)}` }, u(r.app, "name")), " ", item(r.switch)),
-        action("改回允许", async () => {
+        tag(choices[{ deny: "deny", allow: "allow" }[kind(r.outcome)] ?? "ask"]),
+        h("div", {}, h("a", { href: `#/app/${encodeURIComponent(r.app)}` }, u(r.app, "name")), " ", item(r.switch), limited(r.per_day)),
+        unset(r.switch.permission) !== "allow" ? action("改回每次问我", async () => {
+          await run("set_permission", { app: r.app, of: r.switch, choice: "ask" });
+          await draw();
+        }, { class: "link", "aria-label": `改回每次问我：${r.app} ${permissionTitle(r.switch.permission)}` })
+        : action("改回允许", async () => {
           await openAgain(r.app, r.switch);
           await draw();
         }, { class: "link", "aria-label": `改回允许：${r.app} ${permissionTitle(r.switch.permission)}` })))),
