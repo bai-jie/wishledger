@@ -32,7 +32,7 @@ body.offline #light { opacity: 0 !important; }
 @keyframes breathe { to { opacity: calc(var(--glow) * .45); } }
 
 /* 直接写在光上的字深一些：最浓的光、两团叠在一起时也够 4.5:1。改了光的颜色或浓淡要重算 */
-:root:not([data-effects="off"]) body[data-lit] { --muted-plain: var(--muted); --accent-plain: var(--accent); --good-plain: var(--good); }
+:root:not([data-effects="off"]) body[data-lit] { --muted-plain: var(--muted); --accent-plain: var(--accent); --good-plain: var(--good); --bad-plain: var(--bad); --warn-plain: var(--warn); }
 :root:not([data-effects="off"]) body[data-lit] > :not(.guard, dialog) {
   --muted: color-mix(in srgb, var(--muted-plain) 70%, var(--ink)); --accent: color-mix(in srgb, var(--accent-plain) 70%, var(--ink));
   --good: color-mix(in srgb, var(--good-plain) 70%, var(--ink));
@@ -66,34 +66,47 @@ body.offline #light { opacity: 0 !important; }
   }
 }
 
-/* 材质是玻璃：内容是实的，只有浮着的才透：底栏、应用顶上的一条、浮动按钮、菜单、弹出的面板。大小、明暗照 iOS 27 的组件，
-   逐项的比较在 docs/design.md。
-   只在真的会模糊的引擎里（data-bends）、系统没要求少透明时有；弯折的镜片是 glass.js 的 pane，画不过来、正在换页时不弯。
-   字在最透时（--clear 是 2）、后面不管什么颜色都够 4.5:1，这里的数改了要重算（looks/paint.rs 有测试） */
+/* 材质是玻璃：内容是实的，只有浮着的才透：底栏、应用顶上的圆按钮、菜单、弹出的面板。明暗、大小照 iOS 27 的组件，
+   逐项的比较在 docs/design.md。只在真的会模糊的引擎里（data-bends）、系统没要求少透明时有；弯折的镜片是 glass.js 的
+   pane，画不过来、正在换页时不弯。
+   后面的先模糊，再改明暗，最后盖一层底色：浅色时四成灰以上照官方透，更暗的都当四成灰；深色时反过来，托住太亮的。
+   所以后面不管是什么，字都够 4.5:1，不用知道后面是什么。这里的数改了要重算（looks/paint.rs 有测试） */
 :root:not([data-effects="off"]) [data-lit][data-material="glass"] { --solid: 100%; }
 [data-lit][data-material="glass"] {
   --pick: light-dark(#78788029, #78788052);
-  --pane-solid: light-dark(color-mix(in srgb, var(--surface) 95%, var(--ink)), var(--surface));
-  /* 选中的那格下面多垫一点底栏的底色，后面再花，主题色也清楚 */
-  --cell: linear-gradient(var(--pick) 0 100%), linear-gradient(color-mix(in srgb, var(--pane-solid) 60%, transparent) 0 100%);
-  --rim: inset 0 1px 1px -.5px light-dark(#fff, #ffffff66), inset 0 -1px 1px -.5px light-dark(#fff, #ffffff40), inset 0 0 4px light-dark(#ffffff66, #ffffff1a), 0 0 0 .5px light-dark(#00000024, #00000066), 0 8px 15px light-dark(#0000000a, #0000001f);
+  --pane-solid: light-dark(color-mix(in srgb, var(--surface) 95%, var(--ink)), color-mix(in srgb, var(--surface) 93%, var(--ink)));
+  /* 照官方的边：外面一圈暗线，上下两道亮线，往里一点光，左右两头暗一点 */
+  --rim: inset 0 .5px .5px light-dark(#ffffffd9, #ffffff59), inset 0 -.5px .5px light-dark(#ffffffd9, #ffffff40), inset 0 8px 8px -8px light-dark(#ffffff80, #ffffff33), inset 0 -8px 8px -8px light-dark(#ffffff80, #ffffff26),
+    inset 14px 0 12px -14px light-dark(#0000001a, #0000004d), inset -14px 0 12px -14px light-dark(#0000001a, #0000004d), 0 0 0 .5px light-dark(#00000024, #00000066), 0 8px 15px light-dark(#0000000a, #0000001f);
+  --float: 0 18px 46px light-dark(#00000040, #00000073);
 }
 @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {
   :root[data-bends]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] {
-    --pane: light-dark(color-mix(in srgb, var(--pane-solid) calc(100% - 23% * var(--clear, 1)), transparent), color-mix(in srgb, var(--pane-solid) calc(100% - 18% * var(--clear, 1)), transparent));
-    --sheet-pane: color-mix(in srgb, var(--surface) calc(100% - 5% * var(--clear, 1)), transparent);
     --veil: color-mix(in srgb, var(--bg) calc(100% - 9% * var(--clear, 1)), transparent);
-    /* 后面太黑、太亮的先拉近一点，字才看得清 */
-    --frost: blur(6px) var(--even) saturate(200%);
-    --even: contrast(.45) brightness(1.35);
-    --float: 0 18px 46px light-dark(#00000040, #00000073);
+    /* --clear：0 不透，1 照官方，2 更透；拆成两段 */
+    --to: min(var(--clear, 1), 1); --past: max(var(--clear, 1) - 1, 0); --dim: 0;
 
+    & .page .app-bar .round, & #nav .nav-main, & .menu-items, & .ui-sheet {
+      /* 盖的底色有多实；深色时最亮到哪里；模糊 */
+      --hold: calc(1 - (.28 + .05 * var(--dim)) * var(--to) - (.15 + .12 * var(--dim)) * var(--past)); --cap: .38; --haze: calc(6px - 3px * var(--past));
+      --steep: calc(2.333 - .333 * var(--past));
+      --pane: color-mix(in srgb, var(--pane-solid) calc(100% * var(--hold)), transparent);
+      --frost: blur(var(--haze)) saturate(150%) brightness(calc(1.15 * var(--dim) + (1 - var(--dim)) * (.5 + .5 / var(--steep)))) contrast(calc(var(--dim) + (1 - var(--dim)) * var(--steep)))
+        brightness(max(1 - var(--dim), min(1, (var(--cap) - .152 * var(--hold)) / max(1 - var(--hold), .001))));
+    }
     & .page .app-bar .round { background: var(--pane); box-shadow: var(--rim); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); }
     @media (max-width: 760px) {
       & #nav .nav-main { background: var(--pane); box-shadow: var(--rim); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); }
     }
+    /* 官方的中号玻璃：更糊。里面有次要的字、出错的字，都往正文的颜色靠 */
+    & .menu-items, & .ui-sheet {
+      --haze: calc((15px + 10px * var(--dim)) * (1 - .4 * var(--past))); --hold: calc(1 - (.28 + .05 * var(--dim)) * var(--to) - (.02 + .13 * var(--dim)) * var(--past)); --cap: .32;
+      --muted: color-mix(in srgb, var(--muted-plain) 40%, var(--ink)); --bad: color-mix(in srgb, var(--bad-plain) 60%, var(--ink)); --warn: color-mix(in srgb, var(--warn-plain) 70%, var(--ink));
+      background: var(--pane); box-shadow: var(--rim), var(--float); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
+    }
+    /* 应用的内容在里面，各种颜色的字都有，所以实一些 */
+    & .ui-sheet { --hold: calc(1 - (.11 + .14 * var(--dim)) * var(--to) - (.07 + .08 * var(--dim)) * var(--past)); --cap: .25; }
     & .page .home-head .round, & .ask-box { background: var(--surface); box-shadow: var(--rim); }
-    & .menu-items, & .ui-sheet { background: var(--sheet-pane); box-shadow: var(--rim), var(--float); -webkit-backdrop-filter: blur(16px) saturate(190%); backdrop-filter: blur(16px) saturate(190%); }
     /* 应用自己的颜色要认得出，字要够清楚，所以不透，只有边上的光 */
     & .ui-float .ui-press.main { box-shadow: inset 0 1px 1px -.5px #ffffff99, inset 0 -1px 1px -.5px #ffffff59, inset 0 0 4px #ffffff33, 0 0 0 .5px #0000001f, 0 8px 15px #0000001a; }
     /* 顶上没有横条：内容滚到下面时慢慢淡掉，按钮各自是一片玻璃 */
@@ -104,8 +117,8 @@ body.offline #light { opacity: 0 !important; }
     }
     & .page-open > .app-head-stick::before { opacity: 0; transition: opacity .2s; }
   }
-  :root[data-bends][data-theme="dark"]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] { --even: contrast(.5) brightness(.5); }
-  @media (prefers-color-scheme: dark) { :root[data-bends]:not([data-theme="light"], [data-effects="off"], [data-tired]) [data-lit][data-material="glass"] { --even: contrast(.5) brightness(.5); } }
+  :root[data-bends][data-theme="dark"]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] { --dim: 1; }
+  @media (prefers-color-scheme: dark) { :root[data-bends]:not([data-theme="light"], [data-effects="off"], [data-tired]) [data-lit][data-material="glass"] { --dim: 1; } }
   :root[data-bends][data-scrolled]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] .page-open > .app-head-stick::before { opacity: 1; }
   @media (max-width: 760px) {
     /* 换页的动画里底栏是一张画，没有模糊，后面的字会透出来 */
@@ -118,12 +131,12 @@ body.offline #light { opacity: 0 !important; }
   /* 选中的是半透明的灰，叠在玻璃上；字和图标的颜色由主题色调到刚好看得清（looks/paint.rs） */
   [data-lit][data-material="glass"] {
     & #nav a:not([aria-current]) { color: var(--ink) !important; }
-    & #nav a[aria-current] { background: var(--cell); }
+    & #nav a[aria-current] { background: var(--pick); }
     & #nav[data-drop] a { background: none; }
     /* 垫在抄的那份图标下面，不盖住字 */
     & .glass-drop::before { background: none; }
     & .glass-lit { isolation: isolate; }
-    & .glass-lit::before { content: ""; position: absolute; z-index: -1; inset: 0; background: var(--cell); opacity: calc(1 - .7 * var(--lift, 0)); }
+    & .glass-lit::before { content: ""; position: absolute; z-index: -1; inset: 0; background: var(--pick); opacity: calc(1 - .7 * var(--lift, 0)); }
     & #nav .icon { display: none; }
     & #nav .full { display: block; width: 26px; height: 26px; }
   }

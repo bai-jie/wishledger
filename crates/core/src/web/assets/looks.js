@@ -381,6 +381,7 @@ function controls(look, apps, tweak) {
       tired() && h("p", { class: "hint" }, "这台设备滚动时画不过来，所以现在不画背后的光。", button("再试一次", () => { dim(false); draw(); }, { class: "link" })),
       line("材质", choose("material", mine.material, put("material", true))),
       range("透明程度", mine.clear, [0, 100], "%", put("clear")),
+      mine.material === "glass" && h("p", { class: "hint" }, "0 不透，50 和苹果的差不多，100 更透。后面不管是什么，字都看得清。"),
       line("首页的应用", choose("layout", mine.layout, put("layout"))),
       h("details", {}, h("summary", {}, "更多"), h("div", { class: "look-controls" },
         color("background", "底色", mine.background, "#f6f8f7", put("background", true)),
