@@ -500,6 +500,11 @@ fn a_bundled_app_can_be_read_before_installing() {
         assert!(said.contains(want), "{want}：{said}");
     }
     assert_eq!(word["settings"], json!(["看哪个文件夹"]));
+    let tidy = ask("tidy-downloads")["ok"]["data"]["permissions"].to_string();
+    assert!(
+        tidy.contains("：~/Downloads（设置“要整理的文件夹”，可以改）"),
+        "{tidy}"
+    );
     let chat = &ask("chat")["ok"]["data"];
     let said = chat["permissions"].to_string();
     assert!(said.contains("llm.ask（问模型"), "{said}");

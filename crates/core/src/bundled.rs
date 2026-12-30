@@ -115,7 +115,7 @@ pub(crate) fn info(app: &str) -> Option<BundledInfo> {
         description: m.description.clone(),
         icon,
         color,
-        permissions: asked_for(p, |key, c| match by(key) {
+        permissions: asked_for(p, true, |key, c| match by(key) {
             Some(x) => format!("{}，由“{}”来做，和它一起启用", c.title, x.manifest.name),
             None => c.title.clone(),
         }),

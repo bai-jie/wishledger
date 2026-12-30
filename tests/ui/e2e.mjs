@@ -118,11 +118,12 @@ async function more(t) {
 async function install(name) {
   await go("#/wish");
   await until(`打开现成的“${name}”`, async () => {
+    if (page.url().includes("#/sample/")) return true;
     const card = (await page.evaluateHandle((name) => [...document.querySelectorAll(".samples a")].find((e) => e.querySelector("strong").textContent === name), name)).asElement();
     if (!card) return false;
     if (!(await card.evaluate((e) => e.checkVisibility()))) await page.click(".samples summary");
     await card.click();
-    return page.url().includes("#/sample/");
+    return false;
   });
   await see("现成的，还没安装");
   await click("安装", ".sample-start");

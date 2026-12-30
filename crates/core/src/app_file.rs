@@ -284,17 +284,22 @@ fn stays(m: &Manifest, key: &str) -> bool {
     matches!(kind, Some(SettingKind::Secret | SettingKind::Folder))
 }
 
-/// 清单里申请的权限，一项一行。范围照清单写，设置决定的只说是哪个设置。
+/// 清单里申请的权限，一项一行。范围照清单写，设置决定的只说是哪个设置；`fresh`：装上时设置都是默认的，把默认值也写出来。
 pub(crate) fn asked_for(
     p: &Package,
+    fresh: bool,
     contract: impl Fn(&str, &ContractFile) -> String,
 ) -> Vec<String> {
     let m = &p.manifest;
     let item = |i: &ScopeItem| match i {
         ScopeItem::Literal(s) => s.clone(),
         ScopeItem::Setting { setting } => {
-            let title = m.settings.get(setting).map_or(setting, |s| &s.title);
-            format!("设置“{title}”决定的")
+            let spec = m.settings.get(setting);
+            let title = spec.map_or(setting, |s| &s.title);
+            match spec.and_then(|s| s.default.as_ref()) {
+                Some(value) if fresh => format!("{value}（设置“{title}”，可以改）"),
+                _ => format!("设置“{title}”决定的"),
+            }
         }
         ScopeItem::Picked { .. } => WHAT.into(),
     };
@@ -478,7 +483,7 @@ impl Core {
             color,
             kind: f.kind,
             exported_at,
-            permissions: asked_for(&p, |_, c| format!("它自己说是：{}", c.title)),
+            permissions: asked_for(&p, false, |_, c| format!("它自己说是：{}", c.title)),
             triggers,
             settings: f.settings.keys().take(MAX_LISTED).map(titled).collect(),
             data: AppData {
