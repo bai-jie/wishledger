@@ -779,8 +779,8 @@ class Host:
     def mails(self):
         self.install("mails", MAILS)
 
-    def mail_comes(self, sender, subject, text):
-        fake_mail.comes(sender, subject, text)
+    def mail_comes(self, *letters):
+        fake_mail.comes(*letters)
 
     def mail_code(self, code):
         """邮箱那边换了授权码，以前的作废。"""

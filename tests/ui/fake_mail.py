@@ -72,12 +72,15 @@ def start():
     return f"127.0.0.1:{server.server_address[1]}"
 
 
-def comes(sender, subject, text):
-    """收件箱来一封信。"""
-    m = email.message.EmailMessage(policy=email.policy.SMTP)
-    m["From"], m["To"], m["Subject"] = sender, "xiaoming@qq.com", subject
-    m.set_content(text)
-    folders["INBOX"].append((time.time(), m.as_bytes()))
+def comes(*letters):
+    """收件箱同时来几封信，每封是 [发件人, 主题, 正文]。"""
+    new = []
+    for sender, subject, text in letters:
+        m = email.message.EmailMessage(policy=email.policy.SMTP)
+        m["From"], m["To"], m["Subject"] = sender, "xiaoming@qq.com", subject
+        m.set_content(text)
+        new.append((time.time(), m.as_bytes()))
+    folders["INBOX"].extend(new)
 
 
 def change_code(new):

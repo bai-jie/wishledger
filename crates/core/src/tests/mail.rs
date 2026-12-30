@@ -437,6 +437,26 @@ fn mails_that_look_like_codes_are_held_back() {
     assert_eq!(e.permissions("a").sensitive_mail, Some(false));
 }
 
+/// 没给的有几封，和应用写的主题、发件人无关：不然换着字反复问，能把验证码一位位猜出来。
+#[test]
+fn withheld_mails_can_not_be_guessed() {
+    let (e, mail) = mail_env();
+    add(&e);
+    note(&mail, &e, "你的验证码是 482913");
+    note(&mail, &e, "晚上吃什么");
+    let got = ask(
+        &e,
+        "a",
+        "const out = [];
+         for (const f of [{}, { subject: '4829' }, { subject: '1111' }, { from: 'example.org' }, { from: 'nobody' }]) {
+           const l = await mail.list({ mailbox, ...f });
+           out.push(`${l.mails.length}-${l.hidden}`);
+         }
+         return out.join();",
+    );
+    assert_eq!(got, "1-1,0-1,0-1,1-1,0-1");
+}
+
 #[test]
 fn attachments_go_to_the_app_but_not_to_the_ledger() {
     let (e, mail) = mail_env();
@@ -511,6 +531,19 @@ fn new_mails_come_once() {
     pass(&e, 5 * MIN);
     assert_eq!(told(&e, "w")[1..], ["三+0-1", "四+0-0"]);
     assert!(!whole_ledger(&e).contains("登录验证码"));
+}
+
+/// 邮箱记的时间只到秒：刚启用的那一秒里来的也算新的。
+#[test]
+fn mails_right_after_enabling_are_new() {
+    let (e, mail) = mail_env();
+    add(&e);
+    e.clock.fetch_add(700, Ordering::SeqCst);
+    enable(&e, watcher("w", SUBJECTS));
+    e.clock.fetch_add(100, Ordering::SeqCst);
+    note(&mail, &e, "马上来的");
+    pass(&e, 0);
+    assert_eq!(told(&e, "w"), ["马上来的+0-0"]);
 }
 
 /// 关机、停用、换了编号、删了又加回来：不漏不重，停用期间的不算。

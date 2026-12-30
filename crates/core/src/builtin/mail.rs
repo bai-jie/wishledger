@@ -79,13 +79,15 @@ fn list(cx: &Cx, a: &MailListArgs) -> RequestResult<MailListReply> {
         let has = |text: &str, x: &Option<String>| {
             x.as_ref().is_none_or(|x| text.to_lowercase().contains(x))
         };
-        let asked = (!a.unread || m.unread)
-            && a.until_ms.is_none_or(|t| m.received_ms < t)
+        let in_time = (!a.unread || m.unread) && a.until_ms.is_none_or(|t| m.received_ms < t);
+        // 不给的有几封，不看应用写的发件人和主题：不然反复换着字去问，能猜出主题里的验证码
+        if head.sensitive && !gives_all {
+            hidden.set(hidden.get() + u32::from(in_time));
+            return false;
+        }
+        in_time
             && (has(&head.from.name, &from) || has(&head.from.address, &from))
-            && has(&head.subject, &subject);
-        let gives = gives_all || !head.sensitive;
-        hidden.set(hidden.get() + u32::from(asked && !gives));
-        asked && gives
+            && has(&head.subject, &subject)
     };
     let search = Search {
         after: id(&a.after)?,

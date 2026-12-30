@@ -687,8 +687,7 @@ async function mails() {
   await see("还没有应用用它");
 
   step("来信提醒：选邮箱和文件夹，看清能读什么；新来的才让它运行");
-  await host.mail_comes("妈妈 <mama@example.com>", "周末回来吗", "做了你爱吃的");
-  await host.mail_comes("银行 <bank@example.com>", "您的验证码是 123456", "5 分钟内有效");
+  await host.mail_comes(["妈妈 <mama@example.com>", "周末回来吗", "做了你爱吃的"], ["银行 <bank@example.com>", "您的验证码是 123456", "5 分钟内有效"]);
   await host.mails();
   await go("#/app/mails");
   await page.waitForSelector("select[name=inbox]");
@@ -711,8 +710,7 @@ async function mails() {
   assert.ok(!(await text()).includes("123456"));
   await click("启用", ".plan");
   await see("应用已启用");
-  await host.mail_comes("王老师 <wang@example.com>", "第 3 课作业", "明天交");
-  await host.mail_comes("银行 <bank@example.com>", "您的验证码是 654321", "5 分钟内有效");
+  await host.mail_comes(["王老师 <wang@example.com>", "第 3 课作业", "明天交"], ["银行 <bank@example.com>", "您的验证码是 654321", "5 分钟内有效"]);
   await go("#/timeline");
   await see("来了 1 封，没给看 1 封", 40000);
   await click("来了 1 封，没给看 1 封", ".timeline", false);
@@ -737,7 +735,7 @@ async function mails() {
   await noticed("登录成功");
   await unseen("现在收不了邮件");
   assert.ok(!(await page.content()).includes(next));
-  await host.mail_comes("妈妈 <mama@example.com>", "到家说一声", "路上慢点");
+  await host.mail_comes(["妈妈 <mama@example.com>", "到家说一声", "路上慢点"]);
   await go("#/timeline");
   await see("来了 1 封，没给看 0 封", 40000);
   await go("#/mail/xiaoming%40qq.com");

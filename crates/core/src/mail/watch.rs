@@ -248,10 +248,12 @@ impl Core {
             }) {
                 return Ok(());
             }
+            // 邮箱记的时间只到秒：同一秒里来的也算新的
+            let since = self.now() / 1000 * 1000;
             tx.execute(
                 "INSERT OR IGNORE INTO mail_watches(app, mailbox, validity, uid, since)
                  VALUES(?1, ?2, 0, 0, ?3)",
-                params![app.id(), mailbox, self.now()],
+                params![app.id(), mailbox, since],
             )?;
             // 早就在看的不用急
             if tx.changes() > 0 {

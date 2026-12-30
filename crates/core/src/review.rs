@@ -795,12 +795,16 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
         let is_source = |i: usize| reads(all[i]) && !sends(all[i]);
         let is_end = |i: usize| sends(all[i]);
         let others = || 1..all.len();
+        let reading: Vec<_> = others().filter(|i| is_source(*i)).collect();
+        if reading.is_empty() {
+            continue;
+        }
         // 避开每个会发的，哪些会读的到得了它；避开每个会读的，它到得了哪些会发的
         let before: BTreeMap<usize, _> = (others().filter(|j| is_end(*j)))
             .map(|j| (j, leading(&sending, 0, |x| same(x, j))))
             .collect();
         let (mut sources, mut ends) = (vec![], vec![]);
-        for i in others().filter(|i| is_source(*i)) {
+        for i in reading {
             for end in reachable(&sending, 0, |x| same(x, i)) {
                 let source =
                     (before.get(&end[end.len() - 1]).into_iter().flatten()).find(|p| p[0] == i);

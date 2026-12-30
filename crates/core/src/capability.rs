@@ -694,7 +694,7 @@ types! {
         mails: Vec<MailItem>,
         /// 前面可能还有：接着列时写进 `before`，这一次可能一封都没有；列完了为 null
         next: Option<String>,
-        /// 像验证码、重置密码、登录提醒而没有列出来的有几封
+        /// 像验证码、重置密码、登录提醒而没有列出来的有几封；不看 `from` 和 `subject`，这段时间里的都算
         hidden: u32,
     }
     MailReadArgs {
