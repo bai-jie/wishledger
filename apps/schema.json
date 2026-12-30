@@ -8135,7 +8135,7 @@
                 "format": "uint8",
                 "minimum": 0,
                 "maximum": 100,
-                "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                "description": "半透明的地方有多透：0 是不透，50 是平常的样子（玻璃时照苹果的），100 是最透；最透时字也看得清",
                 "default": 50
               },
               "radius": {
@@ -8534,7 +8534,7 @@
                 "format": "uint8",
                 "minimum": 0,
                 "maximum": 100,
-                "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                "description": "半透明的地方有多透：0 是不透，50 是平常的样子（玻璃时照苹果的），100 是最透；最透时字也看得清",
                 "default": 50
               },
               "radius": {
@@ -8939,7 +8939,7 @@
                 "format": "uint8",
                 "minimum": 0,
                 "maximum": 100,
-                "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                "description": "半透明的地方有多透：0 是不透，50 是平常的样子（玻璃时照苹果的），100 是最透；最透时字也看得清",
                 "default": 50
               },
               "radius": {
@@ -37336,7 +37336,7 @@
                         "default": "soft"
                       },
                       "clear": {
-                        "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                        "description": "半透明的地方有多透：0 是不透，50 是平常的样子（玻璃时照苹果的），100 是最透；最透时字也看得清",
                         "type": "integer",
                         "format": "uint8",
                         "minimum": 0,
@@ -38045,7 +38045,7 @@
                               "default": "soft"
                             },
                             "clear": {
-                              "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                              "description": "半透明的地方有多透：0 是不透，50 是平常的样子（玻璃时照苹果的），100 是最透；最透时字也看得清",
                               "type": "integer",
                               "format": "uint8",
                               "minimum": 0,
@@ -38737,7 +38737,7 @@
                           "default": "soft"
                         },
                         "clear": {
-                          "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                          "description": "半透明的地方有多透：0 是不透，50 是平常的样子（玻璃时照苹果的），100 是最透；最透时字也看得清",
                           "type": "integer",
                           "format": "uint8",
                           "minimum": 0,
@@ -39369,7 +39369,7 @@
                           "default": "soft"
                         },
                         "clear": {
-                          "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                          "description": "半透明的地方有多透：0 是不透，50 是平常的样子（玻璃时照苹果的），100 是最透；最透时字也看得清",
                           "type": "integer",
                           "format": "uint8",
                           "minimum": 0,
@@ -40033,7 +40033,7 @@
                     "default": "soft"
                   },
                   "clear": {
-                    "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                    "description": "半透明的地方有多透：0 是不透，50 是平常的样子（玻璃时照苹果的），100 是最透；最透时字也看得清",
                     "type": "integer",
                     "format": "uint8",
                     "minimum": 0,
@@ -40671,7 +40671,7 @@
                     "default": "soft"
                   },
                   "clear": {
-                    "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                    "description": "半透明的地方有多透：0 是不透，50 是平常的样子（玻璃时照苹果的），100 是最透；最透时字也看得清",
                     "type": "integer",
                     "format": "uint8",
                     "minimum": 0,
@@ -41373,7 +41373,7 @@
                     "default": "soft"
                   },
                   "clear": {
-                    "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                    "description": "半透明的地方有多透：0 是不透，50 是平常的样子（玻璃时照苹果的），100 是最透；最透时字也看得清",
                     "type": "integer",
                     "format": "uint8",
                     "minimum": 0,
@@ -42082,7 +42082,7 @@
                           "default": "soft"
                         },
                         "clear": {
-                          "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                          "description": "半透明的地方有多透：0 是不透，50 是平常的样子（玻璃时照苹果的），100 是最透；最透时字也看得清",
                           "type": "integer",
                           "format": "uint8",
                           "minimum": 0,

@@ -35,7 +35,7 @@
     --line: light-dark(#0000000f, #ffffff14); --line-strong: light-dark(#8e939b, #6a6f78); --primary: light-dark(#131416, #f1f2f4);
     --primary-ink: light-dark(#ffffff, #131416); --accent: light-dark(#4f3fc4, #b3a6ff); --accent-ink: light-dark(#ffffff, #17113a);
     --accent-soft: light-dark(#ebe8fc, #29244d); --good: light-dark(#0f6e53, #5fd0a5); --good-soft: light-dark(#e2f2ec, #17352b); --bad: light-dark(#b0271d, #ff9c8d); --bad-soft: light-dark(#fbe9e7, #3a201d);
-    --warn: light-dark(#7a5100, #efc567); --warn-soft: light-dark(#fdf1d8, #33290f); --warn-line: light-dark(#d9a63a, #a47c26); --count: light-dark(#ffb81f, #ffc53d);
+    --warn: light-dark(#7a5100, #efc567); --warn-soft: light-dark(#fdf1d8, #33290f); --warn-line: light-dark(#d9a63a, #a47c26);
     --add: light-dark(#e3f3e8, #1c3627); --del: light-dark(#fae6e3, #40241f); --edge: light-dark(#0000000f, #ffffff14);
     --shade: light-dark(#1a24301a, #00000080); --reject-edge: light-dark(#787d86, #8a8f98);
     --glow-1: light-dark(#cdc6ff, #2e2578); --glow-2: light-dark(#c4d8ff, #1b3a78); --glow-3: light-dark(#ffd6e4, #4d1d4c);
