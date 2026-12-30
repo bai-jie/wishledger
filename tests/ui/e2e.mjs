@@ -4759,5 +4759,7 @@ try {
   console.log(errors.join("\n"));
   await page.screenshot({ path: "/box/shots/failed.png", fullPage: true }).catch(() => {});
 }
+// 结果已经定了；替安卓那一页转的请求可能还没答完，关了就不管
+process.on("unhandledRejection", () => {});
 await browser.close();
 process.exit(code);
