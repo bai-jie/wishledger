@@ -121,7 +121,7 @@ body.offline #light { opacity: 0 !important; }
     & .glass-drop::before { background: none; }
     & #nav .glass-lit .nav-main { background: color-mix(in srgb, var(--pick) calc(100% - 70% * var(--lift, 0)), transparent) !important; }
     & #nav .icon { display: none; }
-    & #nav .full { display: block; }
+    & #nav .full { display: block; width: 26px; height: 26px; }
   }
   [data-lit][data-material="glass"][data-selected="tint"] {
     --picked: light-dark(color-mix(in srgb, var(--accent) 40%, var(--ink)), color-mix(in srgb, var(--accent) 35%, var(--ink)));
