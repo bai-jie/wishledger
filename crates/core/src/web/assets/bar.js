@@ -42,6 +42,8 @@ export function seat() {
   const { body } = document;
   live = small() && moving() && (body.hasAttribute("data-lit") || !body.hasAttribute("data-tab")) && !plain.matches;
   y = scrollY;
+  // 从滚下去的一页换到短的一页，不会再有滚动来放大它
+  if (y < 24) nav.removeAttribute("data-small");
   nav.toggleAttribute("data-drop", live);
   // 键盘弹出、打开着应用时整个收起来，量不到
   if (!live || ul.offsetWidth === 0) return;
@@ -78,7 +80,8 @@ document.addEventListener("click", (e) => {
   const a = row() && links().find(on);
   if (!a) return;
   e.preventDefault();
-  e.stopPropagation();
+  // 别的也在这里听点击的不能再看到它：moves.js 会当成没按在底栏上，回“应用”就成了返回
+  e.stopImmediatePropagation();
   a.click();
 }, true);
 
