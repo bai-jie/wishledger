@@ -1493,6 +1493,7 @@ async function filling() {
   await put();
   const seen = await says();
   for (const t of ["小本子", "刚才粘贴的", "往网站提交内容：notes.example.com", "用密钥：", "存好以后再点一次"]) assert.ok(seen.includes(t), `没有写：${t}\n${seen}`);
+  assert.match(seen.replace(/\s+/g, " "), /用密钥：网站的密钥（notes-example-com），只能发给 notes\.example\.com/, "名称只写一遍");
   assert.ok(!seen.includes(KEY) && !(await cli("--json", "approvals")).includes(KEY));
   await shot("在卡上填设置", { only: ["", "-深色", "-手机"] });
   // 这次先不做：什么都没有留下

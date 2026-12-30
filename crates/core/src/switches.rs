@@ -472,7 +472,14 @@ impl Look<'_> {
         let text = text.trim_start_matches('：');
         match (scope, &i.shown) {
             (Scope::On, shown) => shown.clone(),
-            (Scope::Secrets(_), Some(title)) => Some(format!("{title}：{text}")),
+            // 设置名和密钥同名时只写一遍
+            (Scope::Secrets(ids), Some(title)) => {
+                let named = |id: &String| self.secrets.get(id).is_some_and(|s| s.title == *title);
+                match &ids[..] {
+                    [id] if named(id) => Some(text.into()),
+                    _ => Some(format!("{title}：{text}")),
+                }
+            }
             _ => Some(text.into()),
         }
     }
