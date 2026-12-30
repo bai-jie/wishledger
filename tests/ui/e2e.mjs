@@ -3262,17 +3262,27 @@ async function canvases() {
     CanvasRenderingContext2D.prototype.fillText = function (...a) { window.wrote.push(a[0]); return was.apply(this, a); };
   });
   await tap("发球");
-  const { score } = JSON.parse(JSON.parse(before).text);
-  await until("碰到砖了", () => page.evaluate((s) => window.wrote.some((t) => Number(t) > s), score), 30000);
+  const hits = (was) => until("碰到砖了", () => page.evaluate((s) => window.wrote.some((t) => Number(t) > s), was), 30000);
+  await hits(JSON.parse(JSON.parse(before).text).score);
   assert.ok(await spot("正在玩"));
   await go("#/apps");
   await until("离开时记下了", async () => JSON.stringify(await kept()) !== before);
+  // 机器忙时，“看不见了”和“又看得见了”会一起来，照后来的算，不能停住不动
+  await page.evaluate(() => {
+    window.IntersectionObserver = class extends IntersectionObserver {
+      constructor(f, o) { super((all, me) => f([...all.map((e) => ({ target: e.target, isIntersecting: false, intersectionRatio: 0 })), ...all], me), o); }
+    };
+  });
   await go("#/open/breakout");
   await painted();
   await until("能接着玩", () => spot("接着玩"));
   await shot("画布-打砖块-接着玩", { only: ["", "-手机"] });
   await tap("接着玩");
   await until("接着上次的", () => spot("发球"));
+  const again = JSON.parse((await kept()).text).score;
+  await page.evaluate(() => { window.wrote = []; });
+  await tap("发球");
+  await hits(again);
 
   await host.stuck();
   await enable(page, "stuck");
@@ -4904,5 +4914,7 @@ try {
   console.log(errors.join("\n"));
   await page.screenshot({ path: "/box/shots/failed.png", fullPage: true }).catch(() => {});
 }
+// 结果已经定了；替安卓那一页转的请求可能还没答完，关了就不管
+process.on("unhandledRejection", () => {});
 await browser.close();
 process.exit(code);

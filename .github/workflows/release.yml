@@ -1,8 +1,9 @@
 name: Release
 
 # 试用版：main 有更新，CI 过了，就打包发一个预发布，只留最近几个。该不该发、说明、清理都在 packaging/dev_release.py。
-# CI 完成后发 Linux 和安卓的，不等 Mac。Mac 完成后另外运行一次，只打 Mac 的包，补进同一个提交的那一版。
-# 两边谁先做完都行，也不用互相等：Mac 的先把包留在 Artifacts 里，再看那一版发了没有；CI 的发布时看有没有留着的包。
+# CI 完成后发 Linux 和安卓的，不等 Mac。Mac 的由 mac.yml 打好包，留在它的 Artifacts 里；它完成后这里另外运行一次，
+# 取来补进同一个提交的那一版。
+# 两边谁先做完都行，也不用互相等：Mac 那次看那一版发了没有，CI 那次发布时看有没有留着的包。
 # 两步在同一组（dev-release-publish）里排队，所以总有一边看得到另一边
 on:
   workflow_run:
@@ -33,7 +34,6 @@ jobs:
     outputs:
       go: ${{ steps.plan.outputs.go }}
       name: ${{ steps.plan.outputs.name }}
-      mac: ${{ steps.plan.outputs.mac }}
       only_mac: ${{ steps.plan.outputs.only_mac }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,15 +52,13 @@ jobs:
 
   package:
     needs: plan
-    if: needs.plan.outputs.go == 'true'
+    if: needs.plan.outputs.go == 'true' && needs.plan.outputs.only_mac != 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/package.yml
     with:
       ref: ${{ github.event.workflow_run.head_sha }}
       name: ${{ needs.plan.outputs.name }}
-      mac: ${{ needs.plan.outputs.mac == 'true' }}
-      only_mac: ${{ needs.plan.outputs.only_mac == 'true' }}
 
   # 换上固定的签名。密钥在 android-signing 环境里，只许 main 用；这里不检出代码、不编译。没有放密钥就留着测试签名
   sign:
@@ -112,7 +110,7 @@ jobs:
       queue: max
     permissions:
       contents: write
-      # 找 Mac 那次留下的包
+      # 取 mac.yml 留下的包
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,7 +118,9 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # 这次运行里打的包。Mac 那次没有
+      - if: needs.plan.outputs.only_mac != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: wishledger-*
           merge-multiple: true
