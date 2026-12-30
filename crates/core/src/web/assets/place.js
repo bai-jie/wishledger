@@ -2,23 +2,13 @@
 
 import { onDesktop, onPhone, run } from "/api.js";
 import { size } from "/contents.js";
-import { button, exact, fill, h, toast } from "/dom.js";
+import { button, copy, exact, fill, h } from "/dom.js";
 
 /** 一共占多大。 */
 export const taken = (p) => `${p.partial ? "至少 " : ""}${size(p.ledger + p.secrets + p.other)}`;
 
 /** 只在桌面版里有用（那边的 `pages.rs`）：由它打开自己知道的那个数据目录，这里不说是哪个。 */
 const OPEN = "desktop://localhost/open-data";
-
-async function copy(text, shown) {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast("复制了");
-  } catch {
-    getSelection().selectAllChildren(shown);
-    toast("没能复制。已经选中了，请自己按复制的快捷键");
-  }
-}
 
 function sizes(p) {
   const row = (title, n, hint) => h("li", {}, h("div", { class: "place-size" }, h("span", {}, title), h("span", {}, size(n))),

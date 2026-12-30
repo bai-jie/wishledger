@@ -1657,7 +1657,7 @@ impl Core {
                 .settings
                 .get(&k)
                 .ok_or_else(|| invalid(format!("没有设置 {k}")))?;
-            check_setting(&k, spec, &v).map_err(invalid)?;
+            check_setting(&format!("“{}”", spec.title), spec, &v).map_err(invalid)?;
             if spec.kind == SettingKind::Secret && !v.is_empty() {
                 self.check_secret(&v, spec.send_to.as_deref().unwrap_or_default())?
                     .map_err(invalid)?;

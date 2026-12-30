@@ -4,16 +4,22 @@
 // 所以焦点、滚动位置、填了一半的都不丢。处理函数因此不能引用自己建的元素，要用 event.currentTarget。
 
 import { canvases } from "/canvas.js";
-import { dismissable, escape, feel, fill, h, u } from "/dom.js";
+import { copy, dismissable, escape, feel, fill, h, u } from "/dom.js";
 import { SVG, appIcon, hue, icon, tile } from "/icons.js";
 import { frame, pictures, viewer } from "/pictures.js";
 import { carry, moving, slide, small } from "/touch.js";
 
 /** 列表先显示几条。 */
 const FIRST = 50;
+/** 下面还有别的时，长的列表先显示几条，免得把下面的推得太远。 */
+const BRIEF_LIST = 8;
 /** 单选项不多、都短时，摊开成一排。 */
 const CHIPS = 6;
 const CHIP_TEXT = 26;
+/** 数最多有这么多种时，才给加减按钮。 */
+const STEPS = 100;
+/** 要读的文字有这么长，才带“复制”。 */
+const COPIED = 30;
 /** 带图标的选项更好认，再多几个也摊开。 */
 const PICTURED = 24;
 /** 快速输入里，第一项之外最多再带几样。 */
@@ -166,9 +172,24 @@ export function mini({ kind, values }) {
 const text = (s, style) => h("div", { class: `ui-text ${style ?? ""}`, role: style === "title" ? "heading" : undefined, "aria-level": style === "title" ? "3" : undefined },
   s.split("\n").map((l) => h("p", {}, l)));
 
+/** 要读的长文，可以复制。只复制这一段，和看到的一样；应用不知道，也不能读写剪贴板。 */
+const passage = (s) => {
+  const words = text(s, "article");
+  if ([...s].length < COPIED) return words;
+  return h("div", { class: "ui-passage" }, words, el("button", { type: "button", class: "ui-press", onclick: (e) => {
+    const b = e.currentTarget;
+    // 面板盖着页面底部的提示，所以写在按钮上
+    copy(s.split("\n").map(escape).join("\n"), b.previousElementSibling, (t) => {
+      const says = b.firstElementChild;
+      fill(says, t);
+      setTimeout(() => fill(says, "复制"), 3000);
+    });
+  } }, h("span", { role: "status" }, "复制")));
+};
+
 const table = (columns, rows) => h("div", { class: "ui-table", tabindex: "0", role: "region", "aria-label": "表格" }, h("table", {},
   h("thead", {}, h("tr", {}, columns.map((c) => h("th", { scope: "col" }, c)))),
-  h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", { class: /^[-+−¥$€]?[\d,. ]+%?$/.test(c) ? "number" : undefined }, c)))))));
+  h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", { class: /^[-+−]?[¥$€]?[\d,. ]+ ?(%|\p{Script=Han}{0,2})$/u.test(c) ? "number" : undefined }, c)))))));
 
 // ---------- 图 ----------
 
@@ -503,7 +524,21 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   const place = (e, at, action, label, danger = false) =>
     note(e, { place: { items: JSON.stringify(within), name: action.name, label, at, danger } });
   const off = (key) => !act || !enabled() || busy.has(key);
-  const each = (views, at) => views.map((v, i) => one(v, `${at}.${i}`));
+  /** 正在画的下面还有没有别的；列表用来决定先显示几条。 */
+  let above = false;
+  const each = (views, at) => {
+    const outer = above;
+    // 下面只剩一两个按钮、一句话的不算
+    const last = views.findLastIndex((v) => !["button", "popup", "text", "notice"].includes(v.type));
+    try {
+      return views.map((v, i) => {
+        above = outer || i < last;
+        return one(v, `${at}.${i}`);
+      });
+    } finally {
+      above = outer;
+    }
+  };
   const inside = (key, f) => {
     const outer = within;
     within = [...outer, key];
@@ -539,7 +574,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       case "grid": return v.children.length > 0 && v.children.every((c) => c.type === "image") ? album(v) : h("div", { class: v.children.every((c) => ["stat", "button", "popup", "text", "checkbox"].includes(c.type)) ? "ui-grid" : "ui-grid wide" }, each(v.children, at));
       case "card": return card(v, at);
       case "tabs": return pages(v, at);
-      case "text": return text(v.text, v.style);
+      case "text": return v.style === "article" ? passage(v.text) : text(v.text, v.style);
       case "stat": return stat(v);
       case "list": return items(v, at);
       case "notice": return h("div", { class: "ui-notice", role: "note" }, icon("help"), h("p", {}, v.label && h("strong", {}, u(v.label)), h("span", {}, v.text)));
@@ -853,17 +888,19 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     const sorted = order ? arranged(v, order) : v.items;
     const hold = (n) => order && { n, count: sorted.length, shift: (to, soon) => move(v, order, sorted, n, to, soon) };
     const images = sorted.filter((i) => i.image).map((i) => ({ path: i.image, alt: i.title, caption: i.subtitle }));
-    const all = opened.has(key) || v.items.length <= FIRST;
+    // 只多出几条就不收；能拖着排的、正在搜的也不收
+    const most = above && !order && !info.search && v.items.length > BRIEF_LIST + 4 ? BRIEF_LIST : FIRST;
+    const all = opened.has(key) || v.items.length <= most;
     return h("div", { class: "ui-group" }, head,
-      h("ul", { class: "ui-list" }, (all ? sorted : sorted.slice(0, FIRST)).map((i, n) => inside(i.key, () => note(row(i, `${at}/`, images, hold(n)), { key: i.key })))),
+      h("ul", { class: "ui-list" }, (all ? sorted : sorted.slice(0, most)).map((i, n) => inside(i.key, () => note(row(i, `${at}/`, images, hold(n)), { key: i.key })))),
       !all && note(el("button", { type: "button", class: "link", onclick: (e) => {
         const list = e.currentTarget.previousElementSibling;
         opened.add(key);
         again();
-        const next = list.children[FIRST];
+        const next = list.children[most];
         next?.setAttribute("tabindex", "-1");
         next?.focus();
-      } }, `显示其余 ${v.items.length - FIRST} 条`), { spot: key }));
+      } }, `还有 ${v.items.length - most} 条，全部显示`), { spot: key }));
   }
 
   function checkbox(v, at) {
@@ -953,7 +990,9 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       ...props, type: f.kind, step: f.kind === "number" ? "any" : undefined, min: f.min, max: f.max, value, oninput: keep,
       placeholder: quick ? f.label : undefined, inputmode: f.kind === "number" ? "decimal" : undefined,
     }), { spot });
-    if (f.kind !== "number" || f.min === undefined || f.max === undefined) return wrap(input);
+    // 加减按钮只给几下就能点到的整数
+    const whole = [f.min, f.max].every(Number.isInteger) && (value === "" || Number.isInteger(Number(value)));
+    if (f.kind !== "number" || !whole || f.max - f.min > STEPS) return wrap(input);
     const step = (by) => () => set(String(Math.min(f.max, Math.max(f.min, (Number(value) || (value === "" ? f.min - by : 0)) + by))), true);
     const by = (n, name, says) => note(el("button", { type: "button", class: "ui-more", disabled: props.disabled, "aria-label": `${f.label}${says}`, onclick: step(n) }, name), { spot: `${spot}${n}` });
     return wrap(h("span", { class: "ui-stepper" }, by(-1, "−", "减一"), input, by(1, "＋", "加一")));

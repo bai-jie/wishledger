@@ -68,6 +68,7 @@ button.ui-fold { all: unset; box-sizing: border-box; display: flex; align-items:
 .ui-text.strong { font-weight: 600; }
 .ui-text.hint { font-size: var(--small); color: var(--muted); }
 .ui-text.article { font-size: calc(var(--text) * 1.07); line-height: 1.75; max-width: 40em; }
+.ui-passage { display: grid; justify-items: start; gap: var(--s2); }
 .ui-text.article p { min-height: .6em; margin-bottom: .5em; }
 /* 系统的说明，应用写不出这个样子：没显示完、有一处用不了 */
 .ui-notice { display: flex; align-items: flex-start; gap: var(--s2); font-size: var(--small); color: var(--muted); padding: var(--s2) var(--s3); border: 1px dashed var(--line); border-radius: var(--s3); }
@@ -287,6 +288,7 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .ui-table { overflow-x: auto; padding: var(--s1) var(--s4); }
 .ui-table table { border-collapse: collapse; width: 100%; font-size: calc(var(--text) * .94); }
 .ui-table th, .ui-table td { text-align: left; padding: var(--s2) var(--s3) var(--s2) 0; border-bottom: .5px solid var(--hair); min-width: 4em; }
+.ui-table .number { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ui-table tr:last-child td { border-bottom: 0; }
 .ui-table th { color: var(--muted); font-weight: 600; font-size: var(--small); }
 

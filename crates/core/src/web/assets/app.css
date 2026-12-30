@@ -114,6 +114,8 @@ section, .abilities, .steps, .plan, form, .cards, .card-body, .wish-result { dis
 /* 段标题离上面 32、离下面 8；组名离上面 16、离下面 8 */
 :is(section, .steps, .card-body) > :is(h3, h4), form + h3 { margin-top: var(--s2); }
 section > :is(h2, .heading):first-child + h3 { margin-top: 0; }
+.moves { gap: var(--s1); }
+.moves li { padding: var(--s2) 0; }
 .says > h4 { margin: var(--s4) 0 var(--s2); }
 :is(section, .steps, .plan) > * + h2, .steps > :not(.stepper) + :is(section, .abilities) { margin-top: var(--s6); }
 .steps > .stepper + * { margin-top: var(--s4); }
@@ -517,7 +519,7 @@ a.entry-head { color: inherit; text-decoration: none; }
 .ui-told.bad { background: var(--bad-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 30%, transparent), 0 10px 30px -10px var(--shade); }
 .ui-told > button:last-child { margin-left: auto; }
 /* 顺利做完的只有一行，过几秒自己收走 */
-.ui-result:has(> .brief) { display: grid; justify-items: center; pointer-events: none; }
+.ui-result:has(> .brief) { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; pointer-events: none; }
 .ui-told.brief { pointer-events: auto; flex-wrap: nowrap; align-items: center; gap: 0; max-width: min(100%, 520px); min-height: 48px; padding: 0 var(--s2) 0 var(--s4); border-radius: var(--radius-round); background: var(--ink); color: var(--bg); box-shadow: 0 10px 30px -10px var(--shade); touch-action: none; user-select: none; -webkit-user-select: none; }
 .brief > a { flex: 1; min-width: 0; padding: var(--s3) var(--s3) var(--s3) 0; color: inherit; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ui-told.brief .link { flex: none; min-height: 44px; padding: 0 var(--s4); color: inherit; font-weight: 600; text-decoration: none; }
