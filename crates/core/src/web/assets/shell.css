@@ -28,6 +28,7 @@
 .tools { display: flex; align-items: center; }
 .ask { position: relative; }
 .ask-box { position: relative; display: flex; align-items: center; gap: var(--s2); height: 50px; padding: 0 var(--s1) 0 0; border-radius: var(--radius-round); background: var(--surface); box-shadow: var(--shadow); }
+.ask-box > .icon, #nav .full { display: none; }
 .ask-box input { flex: 1; max-width: none; height: 100%; min-height: 0; border: 0; background: none; border-radius: inherit; padding: 0 var(--s1) 0 var(--s4); outline: none; -webkit-appearance: none; appearance: none; }
 .ask-box:focus-within { box-shadow: var(--shadow), 0 0 0 2px var(--accent); }
 .ask-box input::-webkit-search-cancel-button { -webkit-appearance: none; }
@@ -205,8 +206,7 @@
   /* 只在四个第一页有，是那一页的一部分：进下一层时被盖住，返回时跟着露出来 */
   body { --bar: 0px; }
   body[data-tab] { --bar: 74px; }
-  body:not([data-tab], [data-under]) #nav { visibility: hidden; }
-  body[data-under] #nav { z-index: 0; }
+  body:not([data-tab]) #nav { visibility: hidden; }
   /* 安卓版的键盘弹出时，剩下的地方留给正在填的 */
   [data-keyboard] #nav { display: none; }
   .page.page-open { padding-bottom: calc(var(--s3) + var(--safe-bottom)); gap: var(--s2); }

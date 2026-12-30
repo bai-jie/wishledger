@@ -48,7 +48,7 @@ function likely({ manifest, code, examples, contracts, settings }) {
 const whole = (text) => {
   const box = h("div", {});
   return h("details", {
-    ontoggle: async (e) => { if (e.target.open && !box.firstChild) fill(box, block(await text(), { max: 300 })); },
+    ontoggle: async (e) => { if (e.target.open && !box.firstChild) fill(box, block(await text(), { max: 300, lang: "json" })); },
   }, h("summary", {}, "看文件的全文"), box);
 };
 

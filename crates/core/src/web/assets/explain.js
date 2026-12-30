@@ -366,7 +366,7 @@ function codePane(sources, onpick) {
 
   files.forEach((file, f) => {
     // 一直用 block 显示，和别处的代码一样转义
-    const box = block(sources[file]);
+    const box = block(sources[file], { lang: "ts" });
     boxes.set(file, box);
     box.setAttribute("role", "listbox");
     box.setAttribute("aria-multiselectable", "true");

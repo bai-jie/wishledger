@@ -30,7 +30,7 @@ export const words = {
 };
 
 let ticking;
-/** 预览或试用时，每一页都有的一条；它自己不套用外观。 */
+/** 预览或试用时，每一页都有的一条；它自己只用底色。 */
 export function bar() {
   const old = document.getElementById("look-bar");
   const [draft, { trying }] = [previewing(), inUse()];
@@ -288,7 +288,7 @@ async function main(root) {
     reload().catch((e) => e.code || console.error(e));
   });
   fill(root, h("h1", {}, "外观"),
-    h("p", { class: "hint" }, "换的是 wishledger 自己的界面。批准、权限、卸载、密钥这些要看清再决定的页面，只跟随深浅和字号。"),
+    h("p", { class: "hint" }, "换的是 wishledger 自己的界面。批准、权限、卸载、密钥这些要看清再决定的页面，只跟着换深浅、字号和底色。"),
     asking, answer, compare, presets, form, saved);
   return {
     title: "外观",

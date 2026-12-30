@@ -9,43 +9,62 @@ import { moving as on, sheet, small } from "/touch.js";
 const light = h("div", { id: "light", "aria-hidden": "true" }, h("i"), h("i"), h("i"));
 document.body.prepend(light);
 
+/** 现在这一页，和打开着的应用给光的颜色。 */
+let here = {};
+let own = "";
+/** 返回手势正露出上一页。 */
+let over = false;
+
 /** 换到哪一页了：光移到那一部分的位置。`lit`：不是的话实底，没有光（看清楚再决定的、要读长文字的）。 */
 export function at(page, lit, tab = false) {
+  here = { page, lit, tab };
+  over = false;
+  if (page !== "open") light.className = own = "";
+  // 平级的四页之间光移过去；进出下一层是另一页，一露出来就是它自己的样子
+  const beside = tab && document.body.hasAttribute("data-tab") && ["side", undefined].includes(document.documentElement.dataset.go);
+  if (document.body.dataset.page !== page && !beside) still();
+  put(here);
+}
+function put({ page, lit, tab }) {
   document.body.dataset.page = page;
   // 底栏只在四个第一页有（shell.css）
   document.body.toggleAttribute("data-tab", tab);
   document.body.toggleAttribute("data-lit", lit);
-  aside = undefined;
-  if (page !== "open") light.className = "";
 }
+const tone = (color) => {
+  light.classList.remove(...[...light.classList].filter((c) => c.startsWith("hue-")));
+  if (color) light.classList.add(color);
+};
 /** 打开着的应用是什么颜色，背后就是什么颜色的光。 */
 export const colored = (look) => {
-  aside = undefined;
-  light.className = hue(look.color);
+  own = hue(look.color);
+  if (!over) tone(own);
 };
-/** 返回手势拖着打开的应用时，先收起来的它的颜色。 */
-let aside;
+/** 离开这一页时记下，手势露出它时用。 */
+export const color = () => own;
+/** 返回手势露出上一页：背后换成它的光；不写就换回这一页的。 */
+export function under(shown) {
+  still();
+  over = !!shown;
+  put(shown ?? here);
+  tone(shown ? shown.color : own);
+}
+let stills = 0;
+/** 换上的样子马上就是，不慢慢变过去：下一次画出来以后才恢复。 */
+function still() {
+  const mine = ++stills;
+  const root = document.documentElement;
+  root.toggleAttribute("data-still", true);
+  requestAnimationFrame(() => requestAnimationFrame(() => mine === stills && root.toggleAttribute("data-still", false)));
+}
 /** 正在等模型：光慢慢起伏，做完就停。 */
 export const busy = (yes) => light.classList.toggle("busy", yes);
-
-/** 返回手势里正被拖走的那一页，自己带着一份背后的光；下面露出来的那一页这时就换成它自己的颜色，不等松手后突然变。 */
-export function glow() {
-  const held = h("div", { class: "held-light", "aria-hidden": "true" }, document.body.hasAttribute("data-lit") && !tired() && light.cloneNode(true));
-  aside = [...light.classList].find((c) => c.startsWith("hue-"));
-  if (aside) light.classList.remove(aside);
-  return held;
-}
-/** 没有返回，还在这个应用里：颜色放回来。 */
-export function unglow() {
-  if (aside) light.classList.add(aside);
-  aside = undefined;
-}
 
 // 滚动时光先停住：一边漂一边滚，没有显卡的电脑画不过来
 let settled;
 document.addEventListener("scroll", () => {
   // 手机上状态栏下面的那条遮罩（shell.css）
-  document.documentElement.toggleAttribute("data-scrolled", scrollY > 2);
+  if (!over) document.documentElement.toggleAttribute("data-scrolled", scrollY > 2);
   light.classList.add("scrolling");
   if (!watching && !tired() && on() && document.body.hasAttribute("data-lit")) watch();
   clearTimeout(settled);
@@ -153,7 +172,8 @@ async function slide(how, change) {
     if (going !== t) return;
     going = undefined;
     ended = performance.now();
-    delete root.dataset.go;
+    // 手势可能已经接着开始了
+    if (root.dataset.go === how) delete root.dataset.go;
     light.classList.remove("scrolling");
   });
   await t.updateCallbackDone;
