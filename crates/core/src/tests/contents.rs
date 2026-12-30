@@ -79,7 +79,8 @@ impl Env {
     /// 数据目录里的哪个文件还有这段文字（密钥库除外）。
     pub fn left(&self, text: &str) -> Vec<String> {
         let mut out = vec![];
-        let mut dirs = vec![self.root.path().join("data")];
+        let data = self.root.path().join("data");
+        let mut dirs = vec![data.clone()];
         while let Some(d) = dirs.pop() {
             for f in fs::read_dir(d).unwrap() {
                 let f = f.unwrap();
@@ -89,7 +90,9 @@ impl Env {
                 } else if kind.is_file() && f.file_name() != "secrets.json" {
                     let bytes = fs::read(f.path()).unwrap();
                     if bytes.windows(text.len()).any(|w| w == text.as_bytes()) {
-                        out.push(f.file_name().to_string_lossy().into_owned());
+                        let p = f.path();
+                        let p = p.strip_prefix(&data).unwrap();
+                        out.push(p.display().to_string());
                     }
                 }
             }

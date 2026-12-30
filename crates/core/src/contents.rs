@@ -122,14 +122,14 @@ pub struct WishCallContent {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-struct Retention {
-    days: Option<u32>,
+pub(crate) struct Retention {
+    pub days: Option<u32>,
     max_mb: Option<u32>,
 }
 
 /// 设置表里的键。
-const RETENTION: &str = "content_retention";
-const RECORD_INPUT: &str = "record_input";
+pub(crate) const RETENTION: &str = "content_retention";
+pub(crate) const RECORD_INPUT: &str = "record_input";
 
 const DAY: i64 = 86_400_000;
 /// 没有删的最多列出几处。
@@ -145,7 +145,7 @@ fn not_found(m: impl Into<String>) -> CommandError {
 }
 
 impl Core {
-    fn retention(&self) -> DbResult<Retention> {
+    pub(crate) fn retention(&self) -> DbResult<Retention> {
         let l = self.limits();
         Ok(self.config(RETENTION)?.unwrap_or(Retention {
             days: Some(l.content_days),
@@ -158,6 +158,10 @@ impl Core {
         self.purge_unanswered()?;
         self.purge_sends()?;
         let r = self.retention()?;
+        // 删不掉不耽误别的，下次再试
+        if let Err(e) = self.store.expire_backup(self.steady_now()?, r.days) {
+            eprintln!("{e}");
+        }
         self.store.purge(
             self.now(),
             self.steady_now()?,

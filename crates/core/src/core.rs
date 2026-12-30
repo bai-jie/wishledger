@@ -227,6 +227,8 @@ pub struct SystemOptions {
     pub keyring_first: bool,
     /// 等钥匙串多久
     pub keyring_wait: Duration,
+    /// 打开时发现数据是旧格式的，要开始升级了：可能要一会儿，告诉用户
+    pub upgrading: Arc<dyn Fn() + Send + Sync>,
 }
 
 /// 这台设备上做不到的一种能力。
@@ -274,6 +276,7 @@ impl SystemOptions {
             usual: false,
             keyring_first: false,
             keyring_wait: keyring::WAIT,
+            upgrading: Arc::new(|| {}),
         }
     }
 }
@@ -469,6 +472,12 @@ pub fn find_app(tx: &Transaction, id: &str) -> DbResult<Option<AppRow>> {
         .optional()
 }
 
+pub(crate) fn app_rows(tx: &Transaction) -> DbResult<Vec<AppRow>> {
+    tx.prepare_cached(&format!("SELECT {APP_COLUMNS} FROM apps ORDER BY app"))?
+        .query_map([], app_row)?
+        .collect()
+}
+
 /// 读出、修改、写回一个应用的状态。没有这个应用时出错，不新建：它可能刚刚卸载了。
 pub fn update_app<T>(
     tx: &Transaction,
@@ -491,7 +500,7 @@ pub fn package_hash(tx: &Transaction, app: &str, version: u32) -> DbResult<Optio
 
 impl Core {
     pub fn new(options: SystemOptions, data_dir_id: (u64, u64)) -> DbResult<Arc<Self>> {
-        let store = Store::open(&options.data_dir.join("ledger.db"))?;
+        let store = Store::open(&options.data_dir.join("ledger.db"), &*options.upgrading)?;
         let files = FsActor::new(&options, data_dir_id);
         let builtins = builtin::all(&options, files.clone());
         Ok(Arc::new_cyclic(|me| Self {
@@ -604,11 +613,7 @@ impl Core {
     }
 
     pub fn apps(&self) -> DbResult<Vec<AppRow>> {
-        self.store.tx(|tx| {
-            tx.prepare_cached(&format!("SELECT {APP_COLUMNS} FROM apps ORDER BY app"))?
-                .query_map([], app_row)?
-                .collect()
-        })
+        self.store.tx(app_rows)
     }
 
     /// 读出、修改、写回一个应用的状态。

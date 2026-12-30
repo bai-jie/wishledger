@@ -149,6 +149,8 @@ pub fn save_to(default: &Path, downloads: Option<&Path>, home: Option<&Path>) ->
 
 pub enum State<'a> {
     Starting,
+    /// 数据是旧格式的，正在换成新的
+    Upgrading,
     Stopped {
         own: bool,
         reason: &'a str,
@@ -182,6 +184,11 @@ pub fn page(s: &State) -> String {
     };
     let body = match s {
         State::Starting => "<h1>正在启动…</h1>".into(),
+        State::Upgrading => {
+            "<h1>正在升级数据…</h1><p>数据要换成新的格式，可能要一会儿，请不要关掉。\
+             换之前会先备份；中途停了也不要紧，下次打开会从头再来。</p>"
+                .into()
+        }
         State::Quitting => "<h1>正在退出…</h1><p>等正在进行的运行做完。</p>".into(),
         State::Stopped { own: true, reason } => format!(
             "<h1>常驻进程停了</h1><p>应用现在不会定时运行。已经做过的都在账本里，不会丢；\

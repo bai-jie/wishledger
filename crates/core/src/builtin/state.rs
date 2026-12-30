@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn only_one_swap_from_the_same_value_wins() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("ledger.db")).unwrap();
+        let store = Store::open(&dir.path().join("ledger.db"), &|| {}).unwrap();
         let mut old = Value::Null;
         for round in 0..20 {
             let start = std::sync::Barrier::new(8);

@@ -2,10 +2,11 @@
 
 import { onDesktop, onPhone, run } from "/api.js";
 import { size } from "/contents.js";
-import { button, exact, fill, h, toast } from "/dom.js";
+import { action, button, confirm, exact, fill, h, toast } from "/dom.js";
+import { time } from "/words.js";
 
 /** 一共占多大。 */
-export const taken = (p) => `${p.partial ? "至少 " : ""}${size(p.ledger + p.secrets + p.other)}`;
+export const taken = (p) => `${p.partial ? "至少 " : ""}${size(p.ledger + p.secrets + p.other + (p.upgrade_backup?.bytes ?? 0))}`;
 
 /** 只在桌面版里有用（那边的 `pages.rs`）：由它打开自己知道的那个数据目录，这里不说是哪个。 */
 const OPEN = "desktop://localhost/open-data";
@@ -20,14 +21,34 @@ async function copy(text, shown) {
   }
 }
 
-function sizes(p) {
+/** 升级数据之前的备份。`again`：删了以后重新画。 */
+function backup(b, again) {
+  const drop = async () => {
+    const yes = await confirm({
+      title: "删掉升级前的备份？",
+      body: [h("p", {}, "现在的数据不受影响。但以后发现升级有问题时，不能再换回升级前。")],
+      ok: "删掉", danger: true,
+    });
+    if (!yes) return;
+    await run("delete_upgrade_backup");
+    toast("删掉了");
+    await again();
+  };
+  return h("li", {}, h("div", { class: "place-size" }, h("span", {}, "升级前的备份"), h("span", {}, size(b.bytes))),
+    h("p", { class: "hint" }, "更新前的整份数据，到期清理的内容也还在里面。",
+      b.until ? [time(b.until), " 自动删"] : "几天后自动删", "，你删除内容时一起删。"),
+    h("div", { class: "buttons" }, action("现在就删", drop)));
+}
+
+function sizes(p, again) {
   const row = (title, n, hint) => h("li", {}, h("div", { class: "place-size" }, h("span", {}, title), h("span", {}, size(n))),
     hint && h("p", { class: "hint" }, hint));
   return h("ul", { class: "rows place-rows" },
     row("账本", p.ledger, ["应用、设置和做过的事。其中网页正文、命令输出、文件的旧内容等有 ", size(p.contents), "，",
       h("a", { href: "#/settings" }, "可以设多久后清理"), "。"]),
     row("密钥", p.secrets),
-    row("其余", p.other));
+    row("其余", p.other),
+    p.upgrade_backup && backup(p.upgrade_backup, again));
 }
 
 function kept(e, mac) {
@@ -59,9 +80,10 @@ function leaving(p) {
 
 export async function show(root) {
   const p = await run("data_place");
+  const again = () => show(root);
   const total = h("p", { class: "place-total" }, h("strong", {}, taken(p)));
   if (onPhone()) {
-    fill(root, h("h1", {}, "占用空间"), total, sizes(p),
+    fill(root, h("h1", {}, "占用空间"), total, sizes(p, again),
       h("section", {}, h("h2", {}, "卸载以后"),
         h("p", {}, "卸载时系统会一起删掉，想留的应用先导出：在应用的页面里点“导出备份”。"),
         h("p", { class: "hint" }, "应用整理过、新建过的文件是你自己的，不受影响。")));
@@ -73,7 +95,7 @@ export async function show(root) {
       h("div", { class: "buttons" }, onDesktop() && h("a", { class: "button", href: OPEN }, "打开文件夹"),
         button("复制路径", () => copy(p.dir, dir))),
       h("p", { class: "hint" }, "里面的文件不要自己改或删，不然 wishledger 可能打不开。")),
-    h("section", {}, h("h2", {}, "占多大"), total, sizes(p)),
+    h("section", {}, h("h2", {}, "占多大"), total, sizes(p, again)),
     p.elsewhere.length > 0 && h("section", {}, h("h2", {}, "不在这个文件夹里的"),
       h("ul", { class: "rows place-rows" }, p.elsewhere.map((e) => kept(e, p.mac)))),
     leaving(p));

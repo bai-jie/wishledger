@@ -9,6 +9,8 @@
         { "kind": "master_key", "name": "9f3c21d07ab4e856" },
         { "kind": "autostart", "file": "/home/小明/.config/autostart/wishledger-desktop.desktop" },
         { "kind": "autostart", "file": "/home/小明/.config/systemd/user/wishledger.service" }], "mac": false } } },
+    { "id": "place-upgraded", "title": "数据在哪：刚升级过，有备份", "page": "#/place", "answers": { "data_place": { "dir": "/home/小明/.local/share/wishledger", "ledger": 12599296, "contents": 7654321, "secrets": 412, "other": 0, "upgrade_backup": { "bytes": 11534336, "until": "@7d" }, "partial": false, "elsewhere": [], "mac": false } } },
+    { "id": "place-upgraded-drop", "title": "数据在哪：删掉升级前的备份", "page": "#/place", "answers": { "data_place": { "dir": "/home/小明/.local/share/wishledger", "ledger": 12599296, "contents": 7654321, "secrets": 412, "other": 0, "upgrade_backup": { "bytes": 11534336, "until": "@7d" }, "partial": false, "elsewhere": [], "mac": false } }, "steps": [{ "click": "现在就删" }] },
     { "id": "place-mac", "title": "数据在哪：Mac", "page": "#/place", "answers": { "desktop_window": null,
       "data_place": { "dir": "/Users/xiaoming/Library/Application Support/wishledger", "ledger": 12599296, "contents": 7654321, "secrets": 412, "other": 0, "partial": false, "elsewhere": [
         { "kind": "master_key", "name": "9f3c21d07ab4e856" },

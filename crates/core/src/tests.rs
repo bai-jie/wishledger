@@ -54,6 +54,8 @@ mod history;
 mod home;
 /// 外观：换上、试用、恢复。
 mod looks;
+/// 旧格式的数据升上来。
+pub(crate) mod migrate;
 /// 模型服务、模型配置和 `llm.ask`。
 mod models;
 #[cfg(target_os = "linux")]
@@ -1677,6 +1679,9 @@ fn crash_child() {
     // 故意的崩溃，不要在系统里留下转储和记录
     crate::core_dump::forbid().unwrap();
     let (root, point) = spec.split_once('|').unwrap();
+    if let Some(step) = point.strip_prefix("migrate:") {
+        *crate::migrate::tests::CRASH.lock().unwrap() = Some(step.into());
+    }
     let mut o = options(Path::new(root));
     o.can_answer = true;
     let s = System::open(o).unwrap();

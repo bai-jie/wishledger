@@ -343,7 +343,7 @@ fn other_ledger_formats_are_refused() {
     c.pragma_update(None, "user_version", 1).unwrap();
     drop(c);
     match System::open(e.options.clone()) {
-        Err(OpenError::Other(m)) => assert!(m.contains("格式是 1"), "{m}"),
+        Err(OpenError::Other(m)) => assert!(m.contains("太旧（1）"), "{m}"),
         r => panic!("{:?}", r.err()),
     }
 }

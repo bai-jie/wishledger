@@ -107,6 +107,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         | "set_model_use"
         | "set_model_price"
         | "set_record_input"
+        | "delete_upgrade_backup"
         | "cancel_look_wish" => "done",
         _ => return None,
     })

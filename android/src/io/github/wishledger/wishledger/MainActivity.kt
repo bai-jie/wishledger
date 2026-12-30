@@ -4,15 +4,18 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowInsets
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import android.webkit.WebView
 import android.widget.FrameLayout
+import android.widget.TextView
 import android.window.BackEvent
 import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
@@ -31,6 +34,8 @@ class MainActivity : Activity() {
     /** 第一屏画好了，启动画面可以收起来。 */
     private var drawn = false
     private var splash: SplashScreenView? = null
+    /** 升级数据时盖在网页上的说明。 */
+    private var wait: TextView? = null
     private var calm = 0L
     private var early = false
     /** 装着时返回由页面来做；没装时系统自己回到桌面，也有它的预览。 */
@@ -57,7 +62,8 @@ class MainActivity : Activity() {
             look()
         }
         frame(box)
-        Core.need(this, page::retry)
+        Core.need(this, ::changed)
+        upgrading()
         if (old == null || web.restoreState(old) == null) page.open(asked(intent))
         // 重建界面时已经收过了
         if (old == null) receive(intent)
@@ -77,8 +83,36 @@ class MainActivity : Activity() {
     /** 页面的第一屏好了；等它真的画出来再收起启动画面，不闪一下底色。 */
     fun shown() {
         web.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
-            override fun onComplete(id: Long) = ready()
+            override fun onComplete(id: Long) {
+                wait?.let((web.parent as FrameLayout)::removeView)
+                wait = null
+                ready()
+            }
         })
+    }
+
+    /** 核心的情况变了。 */
+    private fun changed() {
+        page.retry()
+        upgrading()
+    }
+
+    /** 这时页面要什么都没有回答，由我们说明；页面的第一屏好了再收起。 */
+    private fun upgrading() {
+        if (!Core.upgrading || wait != null) return
+        val (back, dark) = ground ?: Pair(getColor(R.color.back), night())
+        wait = TextView(this).apply {
+            text = "正在升级数据…\n\n可能要一会儿，请不要关掉。换之前会先备份，中途停了也不会坏。"
+            textSize = 17f
+            gravity = Gravity.CENTER
+            setPadding(96, 0, 96, 0)
+            setTextColor(if (dark) Color.WHITE else Color.BLACK)
+            setBackgroundColor(back)
+            // 不让点到下面的网页
+            isClickable = true
+        }
+        (web.parent as FrameLayout).addView(wait)
+        ready()
     }
 
     private fun ready() {
@@ -169,7 +203,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        Core.need(this, page::retry)
+        Core.need(this, ::changed)
         // 更新 app 或系统停掉它以后，趁在前台重新开着
         if (Choices.keep(this)) KeepService.start(this)
     }

@@ -393,6 +393,11 @@ fn options(args: &Args) -> Result<SystemOptions, String> {
     o.usual = usual;
     o.keyring_first = usual;
     o.notifier = Arc::new(print_notification);
+    o.upgrading = Arc::new(|| {
+        eprintln!(
+            "正在把数据升级到新的格式，可能要一会儿，请不要中断（中断了也不会坏，下次从头再来）…"
+        );
+    });
     o.can_answer = std::io::stdin().is_terminal();
     o.helper = Some(Helper::current().map_err(|e| format!("打不开自己的可执行文件：{e}"))?);
     Ok(o)

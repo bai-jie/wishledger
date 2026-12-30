@@ -748,6 +748,10 @@ impl System {
             Command::Opened { app } => Response::Home(c.note_opened(&app)?),
             Command::Storage {} => Response::Storage(c.storage()?),
             Command::DataPlace {} => Response::DataPlace(c.data_place()?),
+            Command::DeleteUpgradeBackup {} => {
+                crate::migrate::backup::remove(c.store.backup_dir())?;
+                Response::Done
+            }
             Command::SetContentRetention { days, max_mb } => {
                 Response::Storage(c.set_retention(days, max_mb)?)
             }

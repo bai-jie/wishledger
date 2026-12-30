@@ -317,6 +317,7 @@ impl Shell {
                 }
                 self.log_in();
             }
+            Said::Line(Line::Upgrading {}) => self.show_own(&State::Upgrading),
             Said::Line(Line::Elsewhere) => self.status = Status::Starting { own: false },
             Said::Line(Line::Url(u)) => match pages::origin(&u) {
                 Some((url, origin)) => {

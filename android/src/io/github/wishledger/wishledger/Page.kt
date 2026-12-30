@@ -100,7 +100,9 @@ class Page(
         val got = CompletableFuture<Reply?>()
         Core.page(r.url.path ?: "/") { got.complete(it) }
         // 核心刚启动时要先打开账本
-        val reply = runCatching { got.get(60, TimeUnit.SECONDS) }.getOrNull()
+        var reply: Reply?
+        do reply = runCatching { got.get(60, TimeUnit.SECONDS) }.getOrNull()
+        while (reply == null && Core.upgrading && !got.isDone)
         if (reply != null) return answer(reply.status, reply.kind, reply.headers, reply.bytes())
         failed = true
         // 说明写在页面上，不让启动画面挡着
