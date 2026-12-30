@@ -7441,6 +7441,35 @@
                 "description": "首页卡片的边。",
                 "default": "plain"
               },
+              "material": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "soft",
+                    "description": "白卡片加影子，稍微透一点"
+                  },
+                  {
+                    "type": "string",
+                    "const": "tonal",
+                    "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色"
+                  },
+                  {
+                    "type": "string",
+                    "const": "glass",
+                    "description": "内容是实的，浮在上面的底栏和按钮是玻璃"
+                  }
+                ],
+                "description": "卡片、按钮、底栏用什么做的。",
+                "default": "soft"
+              },
+              "clear": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                "default": 50
+              },
               "radius": {
                 "type": "integer",
                 "format": "uint8",
@@ -7464,6 +7493,82 @@
                   "normal",
                   "roomy"
                 ],
+                "default": "normal"
+              },
+              "titles": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "normal"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "large",
+                    "description": "更大更粗"
+                  }
+                ],
+                "description": "页名和段标题。",
+                "default": "normal"
+              },
+              "lists": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "joined",
+                    "description": "连成一片，中间一条细线"
+                  },
+                  {
+                    "type": "string",
+                    "const": "apart",
+                    "description": "一行一块，隔开一点"
+                  }
+                ],
+                "description": "列表的各行。",
+                "default": "joined"
+              },
+              "press": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "shrink",
+                    "description": "缩小一点"
+                  },
+                  {
+                    "type": "string",
+                    "const": "morph",
+                    "description": "圆角变方，颜色变深"
+                  },
+                  {
+                    "type": "string",
+                    "const": "glow",
+                    "description": "变大一点，亮起来"
+                  }
+                ],
+                "description": "按下时怎么变。",
+                "default": "shrink"
+              },
+              "motion": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "normal"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "calm",
+                    "description": "直接到位，不回弹"
+                  },
+                  {
+                    "type": "string",
+                    "const": "lively",
+                    "description": "回弹明显"
+                  }
+                ],
+                "description": "动作的弹性。",
                 "default": "normal"
               },
               "icons": {
@@ -7581,6 +7686,43 @@
                   "timeline",
                   "me"
                 ]
+              },
+              "bar": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "float",
+                    "description": "浮着的一条"
+                  },
+                  {
+                    "type": "string",
+                    "const": "dock",
+                    "description": "贴着底边，和屏幕一样宽"
+                  }
+                ],
+                "description": "手机上底栏的样子。",
+                "default": "float"
+              },
+              "selected": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "fill",
+                    "description": "整格垫一块灰底"
+                  },
+                  {
+                    "type": "string",
+                    "const": "tint",
+                    "description": "整格垫底，图标和字用主题色"
+                  },
+                  {
+                    "type": "string",
+                    "const": "pill",
+                    "description": "只在图标后面垫一块主题色的浅底"
+                  }
+                ],
+                "description": "选中的那一项。",
+                "default": "fill"
               }
             },
             "description": "一份外观。没写的项用默认的。"
@@ -7698,6 +7840,35 @@
                 "description": "首页卡片的边。",
                 "default": "plain"
               },
+              "material": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "soft",
+                    "description": "白卡片加影子，稍微透一点"
+                  },
+                  {
+                    "type": "string",
+                    "const": "tonal",
+                    "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色"
+                  },
+                  {
+                    "type": "string",
+                    "const": "glass",
+                    "description": "内容是实的，浮在上面的底栏和按钮是玻璃"
+                  }
+                ],
+                "description": "卡片、按钮、底栏用什么做的。",
+                "default": "soft"
+              },
+              "clear": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                "default": 50
+              },
               "radius": {
                 "type": "integer",
                 "format": "uint8",
@@ -7721,6 +7892,82 @@
                   "normal",
                   "roomy"
                 ],
+                "default": "normal"
+              },
+              "titles": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "normal"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "large",
+                    "description": "更大更粗"
+                  }
+                ],
+                "description": "页名和段标题。",
+                "default": "normal"
+              },
+              "lists": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "joined",
+                    "description": "连成一片，中间一条细线"
+                  },
+                  {
+                    "type": "string",
+                    "const": "apart",
+                    "description": "一行一块，隔开一点"
+                  }
+                ],
+                "description": "列表的各行。",
+                "default": "joined"
+              },
+              "press": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "shrink",
+                    "description": "缩小一点"
+                  },
+                  {
+                    "type": "string",
+                    "const": "morph",
+                    "description": "圆角变方，颜色变深"
+                  },
+                  {
+                    "type": "string",
+                    "const": "glow",
+                    "description": "变大一点，亮起来"
+                  }
+                ],
+                "description": "按下时怎么变。",
+                "default": "shrink"
+              },
+              "motion": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "normal"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "calm",
+                    "description": "直接到位，不回弹"
+                  },
+                  {
+                    "type": "string",
+                    "const": "lively",
+                    "description": "回弹明显"
+                  }
+                ],
+                "description": "动作的弹性。",
                 "default": "normal"
               },
               "icons": {
@@ -7838,6 +8085,43 @@
                   "timeline",
                   "me"
                 ]
+              },
+              "bar": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "float",
+                    "description": "浮着的一条"
+                  },
+                  {
+                    "type": "string",
+                    "const": "dock",
+                    "description": "贴着底边，和屏幕一样宽"
+                  }
+                ],
+                "description": "手机上底栏的样子。",
+                "default": "float"
+              },
+              "selected": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "fill",
+                    "description": "整格垫一块灰底"
+                  },
+                  {
+                    "type": "string",
+                    "const": "tint",
+                    "description": "整格垫底，图标和字用主题色"
+                  },
+                  {
+                    "type": "string",
+                    "const": "pill",
+                    "description": "只在图标后面垫一块主题色的浅底"
+                  }
+                ],
+                "description": "选中的那一项。",
+                "default": "fill"
               }
             },
             "description": "在哪份的基础上改；不写是现在用的",
@@ -7961,6 +8245,35 @@
                 "description": "首页卡片的边。",
                 "default": "plain"
               },
+              "material": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "soft",
+                    "description": "白卡片加影子，稍微透一点"
+                  },
+                  {
+                    "type": "string",
+                    "const": "tonal",
+                    "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色"
+                  },
+                  {
+                    "type": "string",
+                    "const": "glass",
+                    "description": "内容是实的，浮在上面的底栏和按钮是玻璃"
+                  }
+                ],
+                "description": "卡片、按钮、底栏用什么做的。",
+                "default": "soft"
+              },
+              "clear": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                "default": 50
+              },
               "radius": {
                 "type": "integer",
                 "format": "uint8",
@@ -7984,6 +8297,82 @@
                   "normal",
                   "roomy"
                 ],
+                "default": "normal"
+              },
+              "titles": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "normal"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "large",
+                    "description": "更大更粗"
+                  }
+                ],
+                "description": "页名和段标题。",
+                "default": "normal"
+              },
+              "lists": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "joined",
+                    "description": "连成一片，中间一条细线"
+                  },
+                  {
+                    "type": "string",
+                    "const": "apart",
+                    "description": "一行一块，隔开一点"
+                  }
+                ],
+                "description": "列表的各行。",
+                "default": "joined"
+              },
+              "press": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "shrink",
+                    "description": "缩小一点"
+                  },
+                  {
+                    "type": "string",
+                    "const": "morph",
+                    "description": "圆角变方，颜色变深"
+                  },
+                  {
+                    "type": "string",
+                    "const": "glow",
+                    "description": "变大一点，亮起来"
+                  }
+                ],
+                "description": "按下时怎么变。",
+                "default": "shrink"
+              },
+              "motion": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "normal"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "calm",
+                    "description": "直接到位，不回弹"
+                  },
+                  {
+                    "type": "string",
+                    "const": "lively",
+                    "description": "回弹明显"
+                  }
+                ],
+                "description": "动作的弹性。",
                 "default": "normal"
               },
               "icons": {
@@ -8101,6 +8490,43 @@
                   "timeline",
                   "me"
                 ]
+              },
+              "bar": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "float",
+                    "description": "浮着的一条"
+                  },
+                  {
+                    "type": "string",
+                    "const": "dock",
+                    "description": "贴着底边，和屏幕一样宽"
+                  }
+                ],
+                "description": "手机上底栏的样子。",
+                "default": "float"
+              },
+              "selected": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "fill",
+                    "description": "整格垫一块灰底"
+                  },
+                  {
+                    "type": "string",
+                    "const": "tint",
+                    "description": "整格垫底，图标和字用主题色"
+                  },
+                  {
+                    "type": "string",
+                    "const": "pill",
+                    "description": "只在图标后面垫一块主题色的浅底"
+                  }
+                ],
+                "description": "选中的那一项。",
+                "default": "fill"
               }
             },
             "description": "一份外观。没写的项用默认的。"
@@ -32562,6 +32988,35 @@
                         ],
                         "default": "plain"
                       },
+                      "material": {
+                        "description": "卡片、按钮、底栏用什么做的。",
+                        "oneOf": [
+                          {
+                            "description": "白卡片加影子，稍微透一点",
+                            "type": "string",
+                            "const": "soft"
+                          },
+                          {
+                            "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                            "type": "string",
+                            "const": "tonal"
+                          },
+                          {
+                            "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                            "type": "string",
+                            "const": "glass"
+                          }
+                        ],
+                        "default": "soft"
+                      },
+                      "clear": {
+                        "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                        "type": "integer",
+                        "format": "uint8",
+                        "minimum": 0,
+                        "maximum": 100,
+                        "default": 50
+                      },
                       "radius": {
                         "description": "卡片的圆角，0～28 像素",
                         "type": "integer",
@@ -32584,6 +33039,82 @@
                           "compact",
                           "normal",
                           "roomy"
+                        ],
+                        "default": "normal"
+                      },
+                      "titles": {
+                        "description": "页名和段标题。",
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "normal"
+                            ]
+                          },
+                          {
+                            "description": "更大更粗",
+                            "type": "string",
+                            "const": "large"
+                          }
+                        ],
+                        "default": "normal"
+                      },
+                      "lists": {
+                        "description": "列表的各行。",
+                        "oneOf": [
+                          {
+                            "description": "连成一片，中间一条细线",
+                            "type": "string",
+                            "const": "joined"
+                          },
+                          {
+                            "description": "一行一块，隔开一点",
+                            "type": "string",
+                            "const": "apart"
+                          }
+                        ],
+                        "default": "joined"
+                      },
+                      "press": {
+                        "description": "按下时怎么变。",
+                        "oneOf": [
+                          {
+                            "description": "缩小一点",
+                            "type": "string",
+                            "const": "shrink"
+                          },
+                          {
+                            "description": "圆角变方，颜色变深",
+                            "type": "string",
+                            "const": "morph"
+                          },
+                          {
+                            "description": "变大一点，亮起来",
+                            "type": "string",
+                            "const": "glow"
+                          }
+                        ],
+                        "default": "shrink"
+                      },
+                      "motion": {
+                        "description": "动作的弹性。",
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "normal"
+                            ]
+                          },
+                          {
+                            "description": "直接到位，不回弹",
+                            "type": "string",
+                            "const": "calm"
+                          },
+                          {
+                            "description": "回弹明显",
+                            "type": "string",
+                            "const": "lively"
+                          }
                         ],
                         "default": "normal"
                       },
@@ -32702,6 +33233,43 @@
                           "timeline",
                           "me"
                         ]
+                      },
+                      "bar": {
+                        "description": "手机上底栏的样子。",
+                        "oneOf": [
+                          {
+                            "description": "浮着的一条",
+                            "type": "string",
+                            "const": "float"
+                          },
+                          {
+                            "description": "贴着底边，和屏幕一样宽",
+                            "type": "string",
+                            "const": "dock"
+                          }
+                        ],
+                        "default": "float"
+                      },
+                      "selected": {
+                        "description": "选中的那一项。",
+                        "oneOf": [
+                          {
+                            "description": "整格垫一块灰底",
+                            "type": "string",
+                            "const": "fill"
+                          },
+                          {
+                            "description": "整格垫底，图标和字用主题色",
+                            "type": "string",
+                            "const": "tint"
+                          },
+                          {
+                            "description": "只在图标后面垫一块主题色的浅底",
+                            "type": "string",
+                            "const": "pill"
+                          }
+                        ],
+                        "default": "fill"
                       }
                     },
                     "additionalProperties": false
@@ -33097,6 +33665,35 @@
                               ],
                               "default": "plain"
                             },
+                            "material": {
+                              "description": "卡片、按钮、底栏用什么做的。",
+                              "oneOf": [
+                                {
+                                  "description": "白卡片加影子，稍微透一点",
+                                  "type": "string",
+                                  "const": "soft"
+                                },
+                                {
+                                  "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                                  "type": "string",
+                                  "const": "tonal"
+                                },
+                                {
+                                  "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                                  "type": "string",
+                                  "const": "glass"
+                                }
+                              ],
+                              "default": "soft"
+                            },
+                            "clear": {
+                              "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                              "type": "integer",
+                              "format": "uint8",
+                              "minimum": 0,
+                              "maximum": 100,
+                              "default": 50
+                            },
                             "radius": {
                               "description": "卡片的圆角，0～28 像素",
                               "type": "integer",
@@ -33119,6 +33716,82 @@
                                 "compact",
                                 "normal",
                                 "roomy"
+                              ],
+                              "default": "normal"
+                            },
+                            "titles": {
+                              "description": "页名和段标题。",
+                              "oneOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "normal"
+                                  ]
+                                },
+                                {
+                                  "description": "更大更粗",
+                                  "type": "string",
+                                  "const": "large"
+                                }
+                              ],
+                              "default": "normal"
+                            },
+                            "lists": {
+                              "description": "列表的各行。",
+                              "oneOf": [
+                                {
+                                  "description": "连成一片，中间一条细线",
+                                  "type": "string",
+                                  "const": "joined"
+                                },
+                                {
+                                  "description": "一行一块，隔开一点",
+                                  "type": "string",
+                                  "const": "apart"
+                                }
+                              ],
+                              "default": "joined"
+                            },
+                            "press": {
+                              "description": "按下时怎么变。",
+                              "oneOf": [
+                                {
+                                  "description": "缩小一点",
+                                  "type": "string",
+                                  "const": "shrink"
+                                },
+                                {
+                                  "description": "圆角变方，颜色变深",
+                                  "type": "string",
+                                  "const": "morph"
+                                },
+                                {
+                                  "description": "变大一点，亮起来",
+                                  "type": "string",
+                                  "const": "glow"
+                                }
+                              ],
+                              "default": "shrink"
+                            },
+                            "motion": {
+                              "description": "动作的弹性。",
+                              "oneOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "normal"
+                                  ]
+                                },
+                                {
+                                  "description": "直接到位，不回弹",
+                                  "type": "string",
+                                  "const": "calm"
+                                },
+                                {
+                                  "description": "回弹明显",
+                                  "type": "string",
+                                  "const": "lively"
+                                }
                               ],
                               "default": "normal"
                             },
@@ -33237,6 +33910,43 @@
                                 "timeline",
                                 "me"
                               ]
+                            },
+                            "bar": {
+                              "description": "手机上底栏的样子。",
+                              "oneOf": [
+                                {
+                                  "description": "浮着的一条",
+                                  "type": "string",
+                                  "const": "float"
+                                },
+                                {
+                                  "description": "贴着底边，和屏幕一样宽",
+                                  "type": "string",
+                                  "const": "dock"
+                                }
+                              ],
+                              "default": "float"
+                            },
+                            "selected": {
+                              "description": "选中的那一项。",
+                              "oneOf": [
+                                {
+                                  "description": "整格垫一块灰底",
+                                  "type": "string",
+                                  "const": "fill"
+                                },
+                                {
+                                  "description": "整格垫底，图标和字用主题色",
+                                  "type": "string",
+                                  "const": "tint"
+                                },
+                                {
+                                  "description": "只在图标后面垫一块主题色的浅底",
+                                  "type": "string",
+                                  "const": "pill"
+                                }
+                              ],
+                              "default": "fill"
                             }
                           },
                           "additionalProperties": false
@@ -33615,6 +34325,35 @@
                           ],
                           "default": "plain"
                         },
+                        "material": {
+                          "description": "卡片、按钮、底栏用什么做的。",
+                          "oneOf": [
+                            {
+                              "description": "白卡片加影子，稍微透一点",
+                              "type": "string",
+                              "const": "soft"
+                            },
+                            {
+                              "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                              "type": "string",
+                              "const": "tonal"
+                            },
+                            {
+                              "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                              "type": "string",
+                              "const": "glass"
+                            }
+                          ],
+                          "default": "soft"
+                        },
+                        "clear": {
+                          "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 100,
+                          "default": 50
+                        },
                         "radius": {
                           "description": "卡片的圆角，0～28 像素",
                           "type": "integer",
@@ -33637,6 +34376,82 @@
                             "compact",
                             "normal",
                             "roomy"
+                          ],
+                          "default": "normal"
+                        },
+                        "titles": {
+                          "description": "页名和段标题。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "normal"
+                              ]
+                            },
+                            {
+                              "description": "更大更粗",
+                              "type": "string",
+                              "const": "large"
+                            }
+                          ],
+                          "default": "normal"
+                        },
+                        "lists": {
+                          "description": "列表的各行。",
+                          "oneOf": [
+                            {
+                              "description": "连成一片，中间一条细线",
+                              "type": "string",
+                              "const": "joined"
+                            },
+                            {
+                              "description": "一行一块，隔开一点",
+                              "type": "string",
+                              "const": "apart"
+                            }
+                          ],
+                          "default": "joined"
+                        },
+                        "press": {
+                          "description": "按下时怎么变。",
+                          "oneOf": [
+                            {
+                              "description": "缩小一点",
+                              "type": "string",
+                              "const": "shrink"
+                            },
+                            {
+                              "description": "圆角变方，颜色变深",
+                              "type": "string",
+                              "const": "morph"
+                            },
+                            {
+                              "description": "变大一点，亮起来",
+                              "type": "string",
+                              "const": "glow"
+                            }
+                          ],
+                          "default": "shrink"
+                        },
+                        "motion": {
+                          "description": "动作的弹性。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "normal"
+                              ]
+                            },
+                            {
+                              "description": "直接到位，不回弹",
+                              "type": "string",
+                              "const": "calm"
+                            },
+                            {
+                              "description": "回弹明显",
+                              "type": "string",
+                              "const": "lively"
+                            }
                           ],
                           "default": "normal"
                         },
@@ -33755,6 +34570,43 @@
                             "timeline",
                             "me"
                           ]
+                        },
+                        "bar": {
+                          "description": "手机上底栏的样子。",
+                          "oneOf": [
+                            {
+                              "description": "浮着的一条",
+                              "type": "string",
+                              "const": "float"
+                            },
+                            {
+                              "description": "贴着底边，和屏幕一样宽",
+                              "type": "string",
+                              "const": "dock"
+                            }
+                          ],
+                          "default": "float"
+                        },
+                        "selected": {
+                          "description": "选中的那一项。",
+                          "oneOf": [
+                            {
+                              "description": "整格垫一块灰底",
+                              "type": "string",
+                              "const": "fill"
+                            },
+                            {
+                              "description": "整格垫底，图标和字用主题色",
+                              "type": "string",
+                              "const": "tint"
+                            },
+                            {
+                              "description": "只在图标后面垫一块主题色的浅底",
+                              "type": "string",
+                              "const": "pill"
+                            }
+                          ],
+                          "default": "fill"
                         }
                       },
                       "additionalProperties": false
@@ -34073,6 +34925,35 @@
                           ],
                           "default": "plain"
                         },
+                        "material": {
+                          "description": "卡片、按钮、底栏用什么做的。",
+                          "oneOf": [
+                            {
+                              "description": "白卡片加影子，稍微透一点",
+                              "type": "string",
+                              "const": "soft"
+                            },
+                            {
+                              "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                              "type": "string",
+                              "const": "tonal"
+                            },
+                            {
+                              "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                              "type": "string",
+                              "const": "glass"
+                            }
+                          ],
+                          "default": "soft"
+                        },
+                        "clear": {
+                          "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 100,
+                          "default": 50
+                        },
                         "radius": {
                           "description": "卡片的圆角，0～28 像素",
                           "type": "integer",
@@ -34095,6 +34976,82 @@
                             "compact",
                             "normal",
                             "roomy"
+                          ],
+                          "default": "normal"
+                        },
+                        "titles": {
+                          "description": "页名和段标题。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "normal"
+                              ]
+                            },
+                            {
+                              "description": "更大更粗",
+                              "type": "string",
+                              "const": "large"
+                            }
+                          ],
+                          "default": "normal"
+                        },
+                        "lists": {
+                          "description": "列表的各行。",
+                          "oneOf": [
+                            {
+                              "description": "连成一片，中间一条细线",
+                              "type": "string",
+                              "const": "joined"
+                            },
+                            {
+                              "description": "一行一块，隔开一点",
+                              "type": "string",
+                              "const": "apart"
+                            }
+                          ],
+                          "default": "joined"
+                        },
+                        "press": {
+                          "description": "按下时怎么变。",
+                          "oneOf": [
+                            {
+                              "description": "缩小一点",
+                              "type": "string",
+                              "const": "shrink"
+                            },
+                            {
+                              "description": "圆角变方，颜色变深",
+                              "type": "string",
+                              "const": "morph"
+                            },
+                            {
+                              "description": "变大一点，亮起来",
+                              "type": "string",
+                              "const": "glow"
+                            }
+                          ],
+                          "default": "shrink"
+                        },
+                        "motion": {
+                          "description": "动作的弹性。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "normal"
+                              ]
+                            },
+                            {
+                              "description": "直接到位，不回弹",
+                              "type": "string",
+                              "const": "calm"
+                            },
+                            {
+                              "description": "回弹明显",
+                              "type": "string",
+                              "const": "lively"
+                            }
                           ],
                           "default": "normal"
                         },
@@ -34213,6 +35170,43 @@
                             "timeline",
                             "me"
                           ]
+                        },
+                        "bar": {
+                          "description": "手机上底栏的样子。",
+                          "oneOf": [
+                            {
+                              "description": "浮着的一条",
+                              "type": "string",
+                              "const": "float"
+                            },
+                            {
+                              "description": "贴着底边，和屏幕一样宽",
+                              "type": "string",
+                              "const": "dock"
+                            }
+                          ],
+                          "default": "float"
+                        },
+                        "selected": {
+                          "description": "选中的那一项。",
+                          "oneOf": [
+                            {
+                              "description": "整格垫一块灰底",
+                              "type": "string",
+                              "const": "fill"
+                            },
+                            {
+                              "description": "整格垫底，图标和字用主题色",
+                              "type": "string",
+                              "const": "tint"
+                            },
+                            {
+                              "description": "只在图标后面垫一块主题色的浅底",
+                              "type": "string",
+                              "const": "pill"
+                            }
+                          ],
+                          "default": "fill"
                         }
                       },
                       "additionalProperties": false
@@ -34563,6 +35557,35 @@
                     ],
                     "default": "plain"
                   },
+                  "material": {
+                    "description": "卡片、按钮、底栏用什么做的。",
+                    "oneOf": [
+                      {
+                        "description": "白卡片加影子，稍微透一点",
+                        "type": "string",
+                        "const": "soft"
+                      },
+                      {
+                        "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                        "type": "string",
+                        "const": "tonal"
+                      },
+                      {
+                        "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                        "type": "string",
+                        "const": "glass"
+                      }
+                    ],
+                    "default": "soft"
+                  },
+                  "clear": {
+                    "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "default": 50
+                  },
                   "radius": {
                     "description": "卡片的圆角，0～28 像素",
                     "type": "integer",
@@ -34585,6 +35608,82 @@
                       "compact",
                       "normal",
                       "roomy"
+                    ],
+                    "default": "normal"
+                  },
+                  "titles": {
+                    "description": "页名和段标题。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "normal"
+                        ]
+                      },
+                      {
+                        "description": "更大更粗",
+                        "type": "string",
+                        "const": "large"
+                      }
+                    ],
+                    "default": "normal"
+                  },
+                  "lists": {
+                    "description": "列表的各行。",
+                    "oneOf": [
+                      {
+                        "description": "连成一片，中间一条细线",
+                        "type": "string",
+                        "const": "joined"
+                      },
+                      {
+                        "description": "一行一块，隔开一点",
+                        "type": "string",
+                        "const": "apart"
+                      }
+                    ],
+                    "default": "joined"
+                  },
+                  "press": {
+                    "description": "按下时怎么变。",
+                    "oneOf": [
+                      {
+                        "description": "缩小一点",
+                        "type": "string",
+                        "const": "shrink"
+                      },
+                      {
+                        "description": "圆角变方，颜色变深",
+                        "type": "string",
+                        "const": "morph"
+                      },
+                      {
+                        "description": "变大一点，亮起来",
+                        "type": "string",
+                        "const": "glow"
+                      }
+                    ],
+                    "default": "shrink"
+                  },
+                  "motion": {
+                    "description": "动作的弹性。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "normal"
+                        ]
+                      },
+                      {
+                        "description": "直接到位，不回弹",
+                        "type": "string",
+                        "const": "calm"
+                      },
+                      {
+                        "description": "回弹明显",
+                        "type": "string",
+                        "const": "lively"
+                      }
                     ],
                     "default": "normal"
                   },
@@ -34703,6 +35802,43 @@
                       "timeline",
                       "me"
                     ]
+                  },
+                  "bar": {
+                    "description": "手机上底栏的样子。",
+                    "oneOf": [
+                      {
+                        "description": "浮着的一条",
+                        "type": "string",
+                        "const": "float"
+                      },
+                      {
+                        "description": "贴着底边，和屏幕一样宽",
+                        "type": "string",
+                        "const": "dock"
+                      }
+                    ],
+                    "default": "float"
+                  },
+                  "selected": {
+                    "description": "选中的那一项。",
+                    "oneOf": [
+                      {
+                        "description": "整格垫一块灰底",
+                        "type": "string",
+                        "const": "fill"
+                      },
+                      {
+                        "description": "整格垫底，图标和字用主题色",
+                        "type": "string",
+                        "const": "tint"
+                      },
+                      {
+                        "description": "只在图标后面垫一块主题色的浅底",
+                        "type": "string",
+                        "const": "pill"
+                      }
+                    ],
+                    "default": "fill"
                   }
                 },
                 "additionalProperties": false
@@ -35027,6 +36163,35 @@
                     ],
                     "default": "plain"
                   },
+                  "material": {
+                    "description": "卡片、按钮、底栏用什么做的。",
+                    "oneOf": [
+                      {
+                        "description": "白卡片加影子，稍微透一点",
+                        "type": "string",
+                        "const": "soft"
+                      },
+                      {
+                        "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                        "type": "string",
+                        "const": "tonal"
+                      },
+                      {
+                        "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                        "type": "string",
+                        "const": "glass"
+                      }
+                    ],
+                    "default": "soft"
+                  },
+                  "clear": {
+                    "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "default": 50
+                  },
                   "radius": {
                     "description": "卡片的圆角，0～28 像素",
                     "type": "integer",
@@ -35049,6 +36214,82 @@
                       "compact",
                       "normal",
                       "roomy"
+                    ],
+                    "default": "normal"
+                  },
+                  "titles": {
+                    "description": "页名和段标题。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "normal"
+                        ]
+                      },
+                      {
+                        "description": "更大更粗",
+                        "type": "string",
+                        "const": "large"
+                      }
+                    ],
+                    "default": "normal"
+                  },
+                  "lists": {
+                    "description": "列表的各行。",
+                    "oneOf": [
+                      {
+                        "description": "连成一片，中间一条细线",
+                        "type": "string",
+                        "const": "joined"
+                      },
+                      {
+                        "description": "一行一块，隔开一点",
+                        "type": "string",
+                        "const": "apart"
+                      }
+                    ],
+                    "default": "joined"
+                  },
+                  "press": {
+                    "description": "按下时怎么变。",
+                    "oneOf": [
+                      {
+                        "description": "缩小一点",
+                        "type": "string",
+                        "const": "shrink"
+                      },
+                      {
+                        "description": "圆角变方，颜色变深",
+                        "type": "string",
+                        "const": "morph"
+                      },
+                      {
+                        "description": "变大一点，亮起来",
+                        "type": "string",
+                        "const": "glow"
+                      }
+                    ],
+                    "default": "shrink"
+                  },
+                  "motion": {
+                    "description": "动作的弹性。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "normal"
+                        ]
+                      },
+                      {
+                        "description": "直接到位，不回弹",
+                        "type": "string",
+                        "const": "calm"
+                      },
+                      {
+                        "description": "回弹明显",
+                        "type": "string",
+                        "const": "lively"
+                      }
                     ],
                     "default": "normal"
                   },
@@ -35167,6 +36408,43 @@
                       "timeline",
                       "me"
                     ]
+                  },
+                  "bar": {
+                    "description": "手机上底栏的样子。",
+                    "oneOf": [
+                      {
+                        "description": "浮着的一条",
+                        "type": "string",
+                        "const": "float"
+                      },
+                      {
+                        "description": "贴着底边，和屏幕一样宽",
+                        "type": "string",
+                        "const": "dock"
+                      }
+                    ],
+                    "default": "float"
+                  },
+                  "selected": {
+                    "description": "选中的那一项。",
+                    "oneOf": [
+                      {
+                        "description": "整格垫一块灰底",
+                        "type": "string",
+                        "const": "fill"
+                      },
+                      {
+                        "description": "整格垫底，图标和字用主题色",
+                        "type": "string",
+                        "const": "tint"
+                      },
+                      {
+                        "description": "只在图标后面垫一块主题色的浅底",
+                        "type": "string",
+                        "const": "pill"
+                      }
+                    ],
+                    "default": "fill"
                   }
                 },
                 "additionalProperties": false
@@ -35555,6 +36833,35 @@
                     ],
                     "default": "plain"
                   },
+                  "material": {
+                    "description": "卡片、按钮、底栏用什么做的。",
+                    "oneOf": [
+                      {
+                        "description": "白卡片加影子，稍微透一点",
+                        "type": "string",
+                        "const": "soft"
+                      },
+                      {
+                        "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                        "type": "string",
+                        "const": "tonal"
+                      },
+                      {
+                        "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                        "type": "string",
+                        "const": "glass"
+                      }
+                    ],
+                    "default": "soft"
+                  },
+                  "clear": {
+                    "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "default": 50
+                  },
                   "radius": {
                     "description": "卡片的圆角，0～28 像素",
                     "type": "integer",
@@ -35577,6 +36884,82 @@
                       "compact",
                       "normal",
                       "roomy"
+                    ],
+                    "default": "normal"
+                  },
+                  "titles": {
+                    "description": "页名和段标题。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "normal"
+                        ]
+                      },
+                      {
+                        "description": "更大更粗",
+                        "type": "string",
+                        "const": "large"
+                      }
+                    ],
+                    "default": "normal"
+                  },
+                  "lists": {
+                    "description": "列表的各行。",
+                    "oneOf": [
+                      {
+                        "description": "连成一片，中间一条细线",
+                        "type": "string",
+                        "const": "joined"
+                      },
+                      {
+                        "description": "一行一块，隔开一点",
+                        "type": "string",
+                        "const": "apart"
+                      }
+                    ],
+                    "default": "joined"
+                  },
+                  "press": {
+                    "description": "按下时怎么变。",
+                    "oneOf": [
+                      {
+                        "description": "缩小一点",
+                        "type": "string",
+                        "const": "shrink"
+                      },
+                      {
+                        "description": "圆角变方，颜色变深",
+                        "type": "string",
+                        "const": "morph"
+                      },
+                      {
+                        "description": "变大一点，亮起来",
+                        "type": "string",
+                        "const": "glow"
+                      }
+                    ],
+                    "default": "shrink"
+                  },
+                  "motion": {
+                    "description": "动作的弹性。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "normal"
+                        ]
+                      },
+                      {
+                        "description": "直接到位，不回弹",
+                        "type": "string",
+                        "const": "calm"
+                      },
+                      {
+                        "description": "回弹明显",
+                        "type": "string",
+                        "const": "lively"
+                      }
                     ],
                     "default": "normal"
                   },
@@ -35695,6 +37078,43 @@
                       "timeline",
                       "me"
                     ]
+                  },
+                  "bar": {
+                    "description": "手机上底栏的样子。",
+                    "oneOf": [
+                      {
+                        "description": "浮着的一条",
+                        "type": "string",
+                        "const": "float"
+                      },
+                      {
+                        "description": "贴着底边，和屏幕一样宽",
+                        "type": "string",
+                        "const": "dock"
+                      }
+                    ],
+                    "default": "float"
+                  },
+                  "selected": {
+                    "description": "选中的那一项。",
+                    "oneOf": [
+                      {
+                        "description": "整格垫一块灰底",
+                        "type": "string",
+                        "const": "fill"
+                      },
+                      {
+                        "description": "整格垫底，图标和字用主题色",
+                        "type": "string",
+                        "const": "tint"
+                      },
+                      {
+                        "description": "只在图标后面垫一块主题色的浅底",
+                        "type": "string",
+                        "const": "pill"
+                      }
+                    ],
+                    "default": "fill"
                   }
                 },
                 "additionalProperties": false
@@ -36090,6 +37510,35 @@
                           ],
                           "default": "plain"
                         },
+                        "material": {
+                          "description": "卡片、按钮、底栏用什么做的。",
+                          "oneOf": [
+                            {
+                              "description": "白卡片加影子，稍微透一点",
+                              "type": "string",
+                              "const": "soft"
+                            },
+                            {
+                              "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                              "type": "string",
+                              "const": "tonal"
+                            },
+                            {
+                              "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                              "type": "string",
+                              "const": "glass"
+                            }
+                          ],
+                          "default": "soft"
+                        },
+                        "clear": {
+                          "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 100,
+                          "default": 50
+                        },
                         "radius": {
                           "description": "卡片的圆角，0～28 像素",
                           "type": "integer",
@@ -36112,6 +37561,82 @@
                             "compact",
                             "normal",
                             "roomy"
+                          ],
+                          "default": "normal"
+                        },
+                        "titles": {
+                          "description": "页名和段标题。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "normal"
+                              ]
+                            },
+                            {
+                              "description": "更大更粗",
+                              "type": "string",
+                              "const": "large"
+                            }
+                          ],
+                          "default": "normal"
+                        },
+                        "lists": {
+                          "description": "列表的各行。",
+                          "oneOf": [
+                            {
+                              "description": "连成一片，中间一条细线",
+                              "type": "string",
+                              "const": "joined"
+                            },
+                            {
+                              "description": "一行一块，隔开一点",
+                              "type": "string",
+                              "const": "apart"
+                            }
+                          ],
+                          "default": "joined"
+                        },
+                        "press": {
+                          "description": "按下时怎么变。",
+                          "oneOf": [
+                            {
+                              "description": "缩小一点",
+                              "type": "string",
+                              "const": "shrink"
+                            },
+                            {
+                              "description": "圆角变方，颜色变深",
+                              "type": "string",
+                              "const": "morph"
+                            },
+                            {
+                              "description": "变大一点，亮起来",
+                              "type": "string",
+                              "const": "glow"
+                            }
+                          ],
+                          "default": "shrink"
+                        },
+                        "motion": {
+                          "description": "动作的弹性。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "normal"
+                              ]
+                            },
+                            {
+                              "description": "直接到位，不回弹",
+                              "type": "string",
+                              "const": "calm"
+                            },
+                            {
+                              "description": "回弹明显",
+                              "type": "string",
+                              "const": "lively"
+                            }
                           ],
                           "default": "normal"
                         },
@@ -36230,6 +37755,43 @@
                             "timeline",
                             "me"
                           ]
+                        },
+                        "bar": {
+                          "description": "手机上底栏的样子。",
+                          "oneOf": [
+                            {
+                              "description": "浮着的一条",
+                              "type": "string",
+                              "const": "float"
+                            },
+                            {
+                              "description": "贴着底边，和屏幕一样宽",
+                              "type": "string",
+                              "const": "dock"
+                            }
+                          ],
+                          "default": "float"
+                        },
+                        "selected": {
+                          "description": "选中的那一项。",
+                          "oneOf": [
+                            {
+                              "description": "整格垫一块灰底",
+                              "type": "string",
+                              "const": "fill"
+                            },
+                            {
+                              "description": "整格垫底，图标和字用主题色",
+                              "type": "string",
+                              "const": "tint"
+                            },
+                            {
+                              "description": "只在图标后面垫一块主题色的浅底",
+                              "type": "string",
+                              "const": "pill"
+                            }
+                          ],
+                          "default": "fill"
                         }
                       },
                       "additionalProperties": false
