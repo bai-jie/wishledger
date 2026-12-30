@@ -386,6 +386,61 @@ mod tests {
         }
     }
 
+    /// 代码的颜色写死在 `app.css` 里，不跟着外观变：在能选出来的每一种底色上，
+    /// 和加减行、标出来的行、选中的行上，都要看得清。
+    #[test]
+    fn code_colors_are_readable_everywhere() {
+        let css = include_str!("../web/assets/app.css");
+        let pair = |name: &str| -> [Color; 2] {
+            let start = format!("--{name}: light-dark(");
+            let at = css.find(&start).unwrap_or_else(|| panic!("没有 {start}")) + start.len();
+            let (pair, _) = css[at..].split_once(')').unwrap();
+            let (a, b) = pair.split_once(", ").unwrap();
+            [a, b].map(|c| Color::try_from(c.to_string()).unwrap())
+        };
+        let words = ["keyword", "string", "number", "comment", "name"];
+        let inks = words.map(|w| pair(&format!("code-{w}")));
+        let rows = ["add", "del", "warn-soft", "accent-soft", "sunken"].map(pair);
+        let steps: Vec<u8> = (0..=255).step_by(51).collect();
+        let all: Vec<Color> = (steps.iter())
+            .flat_map(|r| steps.iter().map(move |g| (r, g)))
+            .flat_map(|(r, g)| steps.iter().map(move |b| Color([*r, *g, *b])))
+            .collect();
+        for (i, base) in [LIGHT, DARK].into_iter().enumerate() {
+            let inks = inks.map(|c| c[i]);
+            let check = |on: Color, what: &str| {
+                for (ink, word) in inks.iter().zip(words) {
+                    let c = ink.contrast(on);
+                    assert!(c >= ENOUGH, "{word} 在 {what} {on} 上只有 {c:.2}");
+                }
+            };
+            for r in rows {
+                check(r[i], "固定的底色");
+            }
+            for (n, c) in all.iter().enumerate() {
+                let other = all[(n * 37 + 11) % all.len()];
+                for material in Material::ALL {
+                    let look = Look {
+                        accent: Some(*c),
+                        background: Some(other),
+                        glow: Some(vec![*c]),
+                        effects: Effects::Strong,
+                        material: *material,
+                        ..Look::default()
+                    };
+                    let t = base.tones(&look);
+                    let (g, a) = (t.ground.unwrap(), t.accent.unwrap());
+                    check(g.sunken, "代码的底色");
+                    check(a.soft, "选中的行");
+                    check(g.line, "指着的行");
+                    // 应用界面里的代码块：直接画在光上，加一点文字色
+                    let lit = g.bg.under(t.glow[0], lit(Effects::Strong));
+                    check(lit.under(g.ink, 0.05), "应用界面");
+                }
+            }
+        }
+    }
+
     /// 玻璃最透时（`effects.css` 的“材质是玻璃”），后面全黑、全白，字也看得清。
     #[test]
     fn glass_stays_readable_over_anything() {

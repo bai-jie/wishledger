@@ -715,8 +715,8 @@ export function source({ app, active, pending }, version) {
       try {
         const p = await run("package", { app, ...(version ? { version } : {}) });
         fill(body,
-          Object.entries(p.sources).map(([name, s]) => [h("h3", {}, u(`${name}.ts`)), block(s)]),
-          h("h3", {}, "清单"), block(JSON.stringify(p.manifest, null, 2)),
+          Object.entries(p.sources).map(([name, s]) => [h("h3", {}, u(`${name}.ts`)), block(s, { lang: "ts" })]),
+          h("h3", {}, "清单"), block(JSON.stringify(p.manifest, null, 2), { lang: "json" }),
           p.examples.length > 0 && h("h3", {}, "例子"),
           p.examples.map((x) => h("div", { class: "example" }, h("strong", {}, u(x.name)), example(x))));
       } catch (err) {
