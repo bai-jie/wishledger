@@ -27,7 +27,7 @@ ready.then(steps).catch((e) => problems.push(e.message)).finally(() => { window.
 // 前端一开始就要知道是不是在安卓版里
 await ready.catch(() => {});
 
-/** 网址里的 `wear`：不管哪个状态，都换上这一套现成的，深浅、固定的应用不变。 */
+/** 网址里的 `wear`：不管哪个状态，都换上这一套现成的，深浅、固定的应用不变。取壁纸颜色的只有色块才有，不换。 */
 const wearing = new URLSearchParams(location.search).get("wear");
 function wear(now) {
   const of = (part) => resolve({ $like: `${part}.${wearing}` }, shown.templates, 0);
@@ -52,7 +52,7 @@ async function answer(command, args = {}) {
   // 图片现画，不放进仓库
   if (command === "app_picture" && v.state === "ready") return { ...v, ...(await photo(args.path, args.large)) };
   if (v?.$error) throw new ApiError(v.$error, v.message);
-  if (command === "look" && wearing) return { ...v, now: wear(v.now) };
+  if (command === "look" && wearing && !("phone_wallpaper" in answers)) return { ...v, now: wear(v.now) };
   return v;
 }
 
