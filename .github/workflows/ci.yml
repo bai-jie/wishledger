@@ -13,20 +13,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # 每个平台一个任务，测过的才上传
+  # 不用 ubuntu-latest：构建出来的程序要能在 24.04 上运行。Mac 的在 mac.yml：机器常常要等，不让别的跟着等
   check:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # 不用 ubuntu-latest：构建出来的程序要能在 24.04 上运行
-          - { name: linux-x64, runner: ubuntu-24.04 }
-          - { name: macos-arm64, runner: macos-latest }
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.runner }}
+    name: linux-x64
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      PACKAGE: wishledger-${{ matrix.name }}
+      PACKAGE: wishledger-linux-x64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,12 +27,11 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.runner }}
+          key: ubuntu-24.04
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       # Ubuntu 默认限制非特权用户建 namespace，命令沙箱要用
-      - if: runner.os == 'Linux'
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: cargo test --locked --no-fail-fast
       - run: python3 -m unittest discover -s packaging
       # main 上的由 release.yml 另外编译、打包，这里只给 PR 留一份

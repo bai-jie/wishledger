@@ -1,0 +1,53 @@
+name: Mac
+
+# 和 ci.yml 里 Linux 的同样检查。单独一个工作流：Mac 的机器常常要等，等不到会被 GitHub 取消，不能拖着别的平台。
+# release.yml 认这个名字和任务的名字
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: macos-arm64
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      PACKAGE: wishledger-macos-arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: macos-latest
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked --no-fail-fast
+      - run: python3 -m unittest discover -s packaging
+      # main 上的由 release.yml 另外编译、打包，这里只给 PR 留一份
+      - if: github.event_name == 'pull_request'
+        run: cargo build --locked --release -p wishledger
+      # 先打包再上传，保留可执行权限
+      - if: github.event_name == 'pull_request'
+        run: |
+          mkdir "$PACKAGE"
+          cp target/release/wishledger "$PACKAGE/"
+          cp LICENSE "$PACKAGE/"
+          python3 packaging/licenses.py "$PACKAGE/THIRD-PARTY-LICENSES.txt" "$(rustc -vV | sed -n 's/^host: //p')" Cargo.toml
+          tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ env.PACKAGE }}.tar.gz
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
