@@ -8,8 +8,9 @@
 5. `docs/capabilities.md`：具体的 actor、能力和事件类型
 6. `docs/status.md`：还没实现的部分；`docs/decisions.md`：代用户做的决定
 7. 做能力的约定、按需装的应用、权限开关时：`docs/capability-contracts.md`（第 1～5 步已实现；用户同意先按它试试）
-8. 改界面时：`docs/interaction.md`（怎么动、怎么分层、什么放卡片）
-9. 做 Android 相关的，或写 `cfg(target_os = "linux")` 时：`docs/android.md`
+8. 改权限的范围、启用时或用到时怎么给权限时：`docs/grants.md`（设计，还没有实现）
+9. 改界面时：`docs/interaction.md`（怎么动、怎么分层、什么放卡片）
+10. 做 Android 相关的，或写 `cfg(target_os = "linux")` 时：`docs/android.md`
 
 ## 现状（2026-12-29）
 
