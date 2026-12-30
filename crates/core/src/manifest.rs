@@ -16,6 +16,7 @@ use crate::{
     contract_file::{self, Catalog, ContractFile, NAME_RULE, is_versioned},
     limits::{self, LimitsNow, SendLimits},
     optional::{self, Group, OptionalSpec},
+    picking::WHAT,
     secrets::{self, SendAs},
     text::is_deceptive,
     types::Reply,
@@ -166,6 +167,7 @@ impl Trigger {
         match self.folder.as_ref()? {
             ScopeItem::Literal(f) => Some(f.clone()),
             ScopeItem::Setting { setting } => get(setting).cloned(),
+            ScopeItem::Picked { .. } => None,
         }
     }
 }
@@ -196,6 +198,18 @@ pub enum ScopeItem {
     Setting {
         setting: String,
     },
+    /// 用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限
+    Picked {
+        picked: PickedKind,
+    },
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PickedKind {
+    File,
 }
 
 /// 清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。
@@ -208,13 +222,15 @@ pub struct PermissionItem {
     pub item: Option<ScopeItem>,
 }
 
-/// 命令行里的写法：`notify`、`net.get:example.com`、`fs.list:@folder`（由设置 folder 决定的）。
+/// 命令行里的写法：`notify`、`net.get:example.com`、`fs.list:@folder`（由设置 folder 决定的）、
+/// `fs.read:picked:file`（当场选的文件）。
 impl std::fmt::Display for PermissionItem {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match &self.item {
             None => write!(f, "{}", self.permission),
             Some(ScopeItem::Literal(s)) => write!(f, "{}:{s}", self.permission),
             Some(ScopeItem::Setting { setting }) => write!(f, "{}:@{setting}", self.permission),
+            Some(ScopeItem::Picked { .. }) => write!(f, "{}:{PICKED_FILE}", self.permission),
         }
     }
 }
@@ -228,6 +244,9 @@ impl From<&str> for PermissionItem {
                 Some(match i.strip_prefix('@') {
                     Some(setting) => ScopeItem::Setting {
                         setting: setting.into(),
+                    },
+                    None if i == PICKED_FILE => ScopeItem::Picked {
+                        picked: PickedKind::File,
                     },
                     None => ScopeItem::Literal(i.into()),
                 }),
@@ -622,10 +641,17 @@ pub enum Scope {
     Events(Vec<String>),
     /// 密钥库里的名字
     Secrets(Vec<String>),
+    /// 能用哪几种读法读当场选的文件，见 `PICKED`
+    Picked(Vec<String>),
 }
 
 /// 使用密钥的权限。清单里不用写：有“密钥”类型的设置就是申请，用户选了哪条就是哪条。
 pub const SECRET: &str = "secret";
+
+/// 读当场选的文件。实际权限里和 `fs.read` 等管的文件夹分开记，免得混在一起比；
+/// 清单里写在 `fs.read` 等的范围里：`{"picked": "file"}`。
+pub const PICKED: &str = "picked";
+const PICKED_FILE: &str = "picked:file";
 
 pub type Permissions = BTreeMap<String, Scope>;
 
@@ -895,10 +921,25 @@ impl Manifest {
                     }
                     PermissionSpec::Scope(items) if !items.is_empty() => {
                         for i in items {
-                            if let ScopeItem::Setting { setting } = i
-                                && !self.settings.contains_key(setting)
-                            {
-                                return Err(format!("权限 {key} 引用了不存在的设置 {setting}"));
+                            match i {
+                                ScopeItem::Setting { setting }
+                                    if !self.settings.contains_key(setting) =>
+                                {
+                                    return Err(format!("权限 {key} 引用了不存在的设置 {setting}"));
+                                }
+                                ScopeItem::Picked { .. }
+                                    if capability::file_content(key).is_none() =>
+                                {
+                                    return Err(format!(
+                                        "权限 {key} 不能写 {{\"picked\": \"file\"}}：当场选的文件只能读"
+                                    ));
+                                }
+                                ScopeItem::Picked { .. } if self.ui.is_none() => {
+                                    return Err(format!(
+                                        "权限 {key} 写了 {{\"picked\": \"file\"}}，要有 ui：文件是用户在界面里选的"
+                                    ));
+                                }
+                                _ => {}
                             }
                         }
                     }
@@ -954,6 +995,8 @@ impl Manifest {
     fn check_chosen(&self, key: &str, spec: &PermissionSpec) -> Result<(), String> {
         let chosen = |i: &ScopeItem| match i {
             ScopeItem::Literal(_) => false,
+            // 能不能写在这项权限里，`validate` 另外看
+            ScopeItem::Picked { .. } => true,
             ScopeItem::Setting { setting } => self.settings.get(setting).is_some_and(|s| {
                 s.kind == SettingKind::Folder && s.required && s.default.is_none()
             }),
@@ -962,11 +1005,14 @@ impl Manifest {
             PermissionSpec::Scope(items) if !items.is_empty() && items.iter().all(chosen) => Ok(()),
             _ => Err(format!(
                 "{}哪个文件夹只能由用户选：权限 {key} 要写成 [{{\"setting\": \"设置名\"}}]，\
-                 那个设置写 \"type\": \"folder\"、\"required\": true，不写 default",
-                if capability::file_content(key).is_some() {
-                    "读"
-                } else {
-                    "写进"
+                 那个设置写 \"type\": \"folder\"、\"required\": true，不写 default{}",
+                match capability::file_content(key) {
+                    Some(_) => "读",
+                    None => "写进",
+                },
+                match capability::file_content(key) {
+                    Some(_) => "；只读用户在界面里当场选的一个文件，写 [{\"picked\": \"file\"}]",
+                    None => "",
                 }
             )),
         }
@@ -982,7 +1028,7 @@ impl Manifest {
             .flatten()
             .filter_map(|i| match i {
                 ScopeItem::Setting { setting } => Some(setting.as_str()),
-                ScopeItem::Literal(_) => None,
+                ScopeItem::Literal(_) | ScopeItem::Picked { .. } => None,
             })
             .collect();
         out.sort_unstable();
@@ -1049,7 +1095,7 @@ impl Manifest {
             .collect()
     }
 
-    /// 范围里的一条代入设置后的值；设置还没填就为空。
+    /// 范围里的一条代入设置后的值；设置还没填、当场选的为空。
     fn scope_value(
         &self,
         key: &str,
@@ -1059,6 +1105,7 @@ impl Manifest {
         let kind = capability::permission_scope(key).ok_or("不认识的权限")?;
         let (value, setting) = match item {
             ScopeItem::Literal(s) => (s.clone(), None),
+            ScopeItem::Picked { .. } => return Ok(None),
             ScopeItem::Setting { setting } => {
                 match settings.get(setting).filter(|v| !v.is_empty()) {
                     Some(v) => (v.clone(), self.settings.get(setting)),
@@ -1131,6 +1178,11 @@ impl Manifest {
                 PermissionSpec::Scope(items) => {
                     let kind = capability::permission_scope(key);
                     for i in items {
+                        if let ScopeItem::Picked { .. } = i {
+                            let scope = Scope::Picked(vec![key.clone()]);
+                            add(key, Some(i.clone()), Some(scope), Some(WHAT.into()));
+                            continue;
+                        }
                         let value = self.scope_value(key, i, settings).ok().flatten();
                         let scope = value.clone().map(|v| match kind {
                             Some(ScopeKind::Folders) => Scope::Folders(vec![v]),
@@ -1173,6 +1225,7 @@ impl Manifest {
     ) -> Result<Permissions, String> {
         let mut out = BTreeMap::new();
         let later = optional::only_optional(self, settings);
+        let mut picked = vec![];
         for (key, spec) in &self.permissions {
             let items = match spec {
                 PermissionSpec::Switch(false) => continue,
@@ -1185,6 +1238,10 @@ impl Manifest {
             let kind = capability::permission_scope(key).ok_or("不认识的权限")?;
             let mut list = vec![];
             for item in items {
+                if let ScopeItem::Picked { .. } = item {
+                    picked.push(key.clone());
+                    continue;
+                }
                 let value = match (self.scope_value(key, item, settings)?, item) {
                     (Some(v), _) => v,
                     (None, ScopeItem::Setting { setting })
@@ -1204,6 +1261,10 @@ impl Manifest {
                 _ => Scope::Events(list),
             };
             out.insert(key.clone(), scope);
+        }
+        if !picked.is_empty() {
+            picked.dedup();
+            out.insert(PICKED.into(), Scope::Picked(picked));
         }
         if !self.llm_uses.is_empty() {
             out.insert(capability::LLM.into(), Scope::On);

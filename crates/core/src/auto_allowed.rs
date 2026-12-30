@@ -245,6 +245,7 @@ fn place_in(s: &Scope, home: &Path) -> Vec<Resource> {
             .collect(),
         Scope::Events(e) => e.iter().cloned().map(Resource::Event).collect(),
         Scope::Secrets(s) => s.iter().cloned().map(Resource::Secret).collect(),
+        Scope::Picked(_) => vec![Resource::Picked("任何文件".into())],
         Scope::On => vec![],
     }
 }
@@ -413,7 +414,7 @@ impl Core {
     }
 
     /// 应用的一条权限，编出来的请求。没有填范围的没有。
-    /// 用到时给的，照用户正在操作时看。
+    /// 用到时给的、当场选的，照用户正在操作时看。
     fn item_probes(&self, a: &LoadedApp, i: &ItemNow) -> DbResult<Vec<DecideRequest>> {
         let mut all = self.bare_probes(a, i);
         if i.group.is_some() {
@@ -422,6 +423,9 @@ impl Core {
                 q.tapped = i.later();
                 q.items = items.clone();
             }
+        }
+        if let Some(Scope::Picked(_)) = i.scope {
+            all.iter_mut().for_each(|q| q.tapped = true);
         }
         Ok(all)
     }

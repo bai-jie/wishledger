@@ -683,6 +683,22 @@ fn looking_at_a_file_changes_nothing() {
     assert!(all.contains("fs.move（"), "{all}");
     assert!(all.contains("：设置“放哪里”决定的"), "{all}");
     assert_eq!(i.settings, ["step（一次加几）"]);
+    // 当场选的另写一行，不说能读文件夹里的
+    let read = json!([{"setting": "from"}, {"picked": "file"}]);
+    let mut m = json!(f.manifest);
+    m["permissions"]["fs.read"] = read;
+    m["ui"] = json!({"actor": "main"});
+    let mut f3 = f.clone();
+    f3.manifest = serde_json::from_value(m).unwrap();
+    let all = inspect(&e, &f3).unwrap().permissions;
+    let lines: Vec<_> = all.iter().filter(|x| x.starts_with("fs.read")).collect();
+    assert_eq!(lines.len(), 2, "{all:?}");
+    assert!(
+        lines[0].contains("子文件夹")
+            && !lines[0].contains("当场")
+            && !lines[0].contains("那个文件")
+    );
+    assert!(lines[1].contains("你选的那个文本文件") && !lines[1].contains("子文件夹"));
     uninstall(&e, "counter", false);
     let mut f2 = f.clone();
     f2.manifest.id = "other".into();

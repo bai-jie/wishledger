@@ -702,6 +702,7 @@ fn a_tap_asks_without_showing_the_address() {
         });
     };
     let tap = |app: &str| Command::AppAct {
+        picked: Default::default(),
         app: app.into(),
         version: 1,
         action: "go".into(),

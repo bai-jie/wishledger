@@ -90,6 +90,7 @@ async function gesture(end) {
 }
 export const login = async () => {};
 export const run = tracked(answer);
+export const runWithFiles = run;
 export const status = async () => ({
   approvals: await answer("approvals"), last_record: await answer("last_record"), samples: await answer("samples"), home: await answer("home"),
   look: (await answer("look")).now, home_folder: "/home/me",
@@ -150,6 +151,13 @@ async function steps() {
       const e = await until(`填 ${s.fill}`, () => [...document.querySelectorAll(`[name="${s.fill}"]`)].find(visible));
       e.value = s.text;
       e.dispatchEvent(new Event("input", { bubbles: true }));
+      e.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    if (s.pick) {
+      const e = await until(`选文件 ${s.pick}`, () => document.querySelector(`input[type=file][name="${s.pick}"]`));
+      const given = new DataTransfer();
+      given.items.add(new File([new Uint8Array(s.size)], s.name));
+      e.files = given.files;
       e.dispatchEvent(new Event("change", { bubbles: true }));
     }
     if (s.carry) {

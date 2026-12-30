@@ -202,6 +202,7 @@ impl Core {
             model_time: Duration::ZERO,
             file_bytes: &count,
             read: &read,
+            picked: None,
             session: None,
             record_data: &|_| Ok(()),
         };

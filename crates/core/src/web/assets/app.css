@@ -25,7 +25,7 @@
 :root, .guard, dialog:not(.ui-sheet), .sketch, .attention, .risk, .trouble, .approve, .reject, .danger, .asking-who, #late, #offline {
   --bg: #f5f6f7; --surface: #ffffff; --sunken: #eef0f2; --ink: #131416; --muted: #5f636b; --faint: #9a9ea6; --line: #0000000f; --line-strong: #8e939b;
   --primary: #131416; --primary-ink: #ffffff; --accent: #4f3fc4; --accent-ink: #ffffff; --accent-soft: #ebe8fc; --good: #0f6e53; --good-soft: #e2f2ec; --bad: #b0271d; --bad-soft: #fbe9e7;
-  --warn: #7a5100; --warn-soft: #fdf1d8; --warn-line: #d9a63a; --add: #e3f3e8; --del: #fae6e3; --edge: #0000000f; --shade: #1a24301a; --reject-edge: #787d86;
+  --warn: #7a5100; --warn-soft: #fdf1d8; --warn-line: #d9a63a; --count: #ffb81f; --add: #e3f3e8; --del: #fae6e3; --edge: #0000000f; --shade: #1a24301a; --reject-edge: #787d86;
   --glow-1: #cdc6ff; --glow-2: #c4d8ff; --glow-3: #ffd6e4;
 }
 @supports (color: light-dark(#fff, #000)) {

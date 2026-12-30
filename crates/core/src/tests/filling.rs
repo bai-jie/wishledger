@@ -171,7 +171,9 @@ fn filled_and_given_together() {
             .iter()
             .find(|i| i.of.permission == "secret")
             .unwrap();
-        assert!(!key.unset && key.scope.as_ref().unwrap().contains("a.example.com"));
+        let scope = key.scope.as_ref().unwrap();
+        assert!(!key.unset && scope.contains("a.example.com"));
+        assert!(scope.starts_with("网站的密钥（"), "名称只写一遍：{scope}");
         let can = o.items.iter().flat_map(|i| i.can_send.clone());
         assert!(can.into_iter().any(|x| x.contains(TEXT)), "照新的范围重画");
         assert!(settings(&e).is_empty() && secrets(&e) == 0, "还没有存");

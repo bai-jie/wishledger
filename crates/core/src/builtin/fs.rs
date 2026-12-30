@@ -26,6 +26,7 @@ use crate::{
     },
     core::{FileAccess, LoadedApp, SystemOptions},
     manifest::{Permissions, Scope, expand_home},
+    picking,
     text::{is_invisible, same_name},
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
@@ -237,14 +238,11 @@ pub fn private_place(real: &Path, home: &Path) -> Option<&'static str> {
 fn private_in(real: &Path, home: &Path) -> Option<&'static str> {
     let inside = real.strip_prefix(home);
     let hidden = |c: Component| match c {
-        // 有的文件系统会忽略名字里看不见的字符
-        Component::Normal(n) => {
-            (n.to_string_lossy().chars().find(|c| !is_invisible(*c))) == Some('.')
-        }
+        Component::Normal(n) => is_hidden(&n.to_string_lossy()),
         _ => false,
     };
     if inside.clone().unwrap_or(real).components().any(hidden) {
-        return Some("名称以 . 开头的文件和文件夹常有密钥和设置");
+        return Some(HIDDEN);
     }
     match inside {
         Ok(p) if p.starts_with("Library") => Some("资源库里是系统和其他程序的数据"),
@@ -283,8 +281,16 @@ pub fn brings_in(readable: &[String], from: &Path, to: &Path, home: &Path) -> bo
     places.iter().any(|p| to.starts_with(&loose(p))) && !places.iter().any(|p| from.starts_with(p))
 }
 
+/// 有的文件系统会忽略名字里看不见的字符。
+pub(crate) fn is_hidden(name: &str) -> bool {
+    name.chars().find(|c| !is_invisible(*c)) == Some('.')
+}
+
+pub(crate) const HIDDEN: &str = "名称以 . 开头的文件和文件夹常有密钥和设置";
+pub(crate) const KEY: &str = "看名称像私钥或密码库";
+
 /// 看名称像私钥或密码库。
-fn is_key_file(path: &Path) -> bool {
+pub(crate) fn is_key_file(path: &Path) -> bool {
     let name = same_name(&path.file_name().unwrap_or_default().to_string_lossy());
     let end = name.rsplit_once('.').map_or("", |(_, e)| e);
     ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].contains(&name.as_str())
@@ -351,7 +357,6 @@ impl FsActor {
                 return Err(data_dir_error());
             }
         }
-        const KEY: &str = "看名称像私钥或密码库";
         match (capability, paths.as_slice()) {
             ("fs.read" | "fs.read_raw" | "fs.read_image", [p]) if is_key_file(p) => Err(deny(KEY)),
             // 真是文件夹的可以列；是文件和不存在的，报同样的错
@@ -766,6 +771,10 @@ impl BuiltinActor for FsActor {
 
     fn preview(&self, cx: &Cx, capability: &str, args: &Value) -> Preview {
         let bad = |e| Preview::failed(capability, e);
+        // 内容是随着那一下交来的，不碰文件系统，也不用文件权限；agent 没有这种写法
+        if let (Some(f), None) = (picking::field(capability, args), cx.session) {
+            return super::edit::preview_picked(cx, capability, f, args);
+        }
         let p = match capability {
             "fs.read" | "fs.read_raw" | "fs.read_image" | "fs.write" | "fs.edit" => {
                 self.preview_file(cx, capability, args)
@@ -802,8 +811,10 @@ impl BuiltinActor for FsActor {
         args: &Value,
         approved: &Preview,
     ) -> RequestResult {
-        // 等批准的时候权限可能收回了
-        self.check_access()?;
+        // 等批准的时候权限可能收回了；当场选的不靠它
+        if cx.session.is_some() || picking::field(capability, args).is_none() {
+            self.check_access()?;
+        }
         match capability {
             "fs.read_raw" => self.read_raw(cx, approved.data.as_str().unwrap_or_default()),
             "fs.read_image" => {

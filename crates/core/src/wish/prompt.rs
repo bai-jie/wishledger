@@ -208,6 +208,24 @@ return { type: "column", children: [{ type: "chat", messages: says, action: { na
 - 私钥读不到。个别文件读不了（`e instanceof RequestError && e.code === "unsupported"`，太大是 `"limit_exceeded"`）就跳过它，并在返回的话里说明。
 - 先按名称和修改时间挑出要读的，没有变化就不再读。
 
+## 当场选一个文件
+
+用户说的是“这个文件”“一份账单”“选一张照片”，每次自己挑一个来看的，不要做文件夹设置：表单里放一个 `kind: "file"` 的字段，用户点它，系统弹出选择，选了哪个，应用就只读得到这一个，不用给整个文件夹。几个文件一起看、有新文件就处理、自己定时运行的，仍用文件夹设置。
+
+```
+"permissions": {"fs.read": [{"picked": "file"}], "state": true}
+
+{ type: "form", submit: "看看", action: { name: "check" }, fields: [{ name: "doc", label: "账单", kind: "file", required: true }] }
+
+const { content } = await fs.read({ path: "picked:doc" }, { reason: "…" });
+```
+
+- `path` 写 `picked:` 加字段名。`a.values.doc` 是文件名，只用来显示、按扩展名分辨；没有路径。没有必填的字段空着时是 `""`，先判断再读。
+- `fs.read_raw`、`fs.read_image` 也这样写，把各自的权限写成 `[{"picked": "file"}]`；能读什么、多大和“读文件”“看图片”等节里一样。看不了的扩展名用 `throw new InputError("要选 .csv 文件")` 说清楚。不用 `fs.list`，也不能移动、改它或在界面里显示它。
+- 只有交上表单的那一次 `act` 读得到，以后要用的（取出来的数、摘要）当时就用 `state` 存下；`view`、定时运行、另一个按钮的 `act` 里都读不到。
+- 不要让用户填路径，不要说应用会替他找文件。`hint` 里说要选哪种文件、从哪里导出。
+- 例子里 `values` 写文件名，读它的请求照样写：`{"act": {"name": "check"}, "values": {"doc": "账单.csv"}, "shows": ["共 2 笔"], "requests": [{"capability": "fs.read", "args": {"path": "picked:doc"}, "reply": {"ok": {"content": "日期,金额\n12-01,20\n12-02,30", "total_lines": 3, "encoding": "utf-8"}}}]}`。
+
 ## 读 Word、Excel 和 PDF
 
 `.docx`、`.xlsx` 和 `.pdf` 由附带的三个应用读出文字：“Word 读取”实现 `docx.text@1`，“Excel 读取”实现 `xlsx.cells@1`，“PDF 读取”实现 `pdf.text@1`。你的应用先读出整个文件，再交给它们；文件夹的设置和“读文件”里一样：
@@ -723,6 +741,28 @@ mod tests {
         let reply = after("写很短的假数据 `");
         let data = reply["ok"]["data"].as_str().unwrap().to_string();
         assert_eq!(after("里就是 `\"images\": "), json!([data]));
+
+        // “当场选一个文件”一节的片段
+        let from = RULES.find("## 当场选一个文件").unwrap();
+        let after = |s: &str| {
+            let rest = &RULES[from..];
+            let rest = &rest[rest.find(s).expect(s) + s.len()..];
+            let mut v = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+            v.next().unwrap().unwrap()
+        };
+        let m = json!({
+            "id": "a", "version": 1, "name": "a", "ui": {"actor": "main"},
+            "permissions": after("\"permissions\": "),
+        });
+        let m: Manifest = serde_json::from_value(m).unwrap();
+        m.validate().unwrap();
+        let step = after("读它的请求照样写：`");
+        let field = step["requests"][0]["args"]["path"].as_str().unwrap();
+        let field = field.strip_prefix(crate::picking::PREFIX).unwrap();
+        assert!(step["values"][field].is_string());
+        let reply = &step["requests"][0]["reply"]["ok"];
+        let lines = reply["content"].as_str().unwrap().lines().count();
+        assert_eq!(reply["total_lines"], lines);
 
         // “在界面里显示图片”一节的，取图片的权限不能写漏
         let from = RULES.find("## 在界面里显示图片").unwrap();

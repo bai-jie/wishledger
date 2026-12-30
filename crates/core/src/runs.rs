@@ -891,6 +891,7 @@ impl Core {
             in_run: None,
             sending: None,
             read: &OnceLock::new(),
+            picked: None,
             session: None,
             record_data: &|_| Ok(()),
         };

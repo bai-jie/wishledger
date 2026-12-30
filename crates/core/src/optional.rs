@@ -333,6 +333,11 @@ pub(crate) fn check(m: &Manifest) -> Result<(), String> {
             if ["state", REMIND].contains(&&**key) || is_versioned(key) {
                 return Err(format!("{key} 不能写进 optional"));
             }
+            if let Some(ScopeItem::Picked { .. }) = i.of.item {
+                return Err(format!(
+                    "{p} 不能写进 optional：用户选了文件就算给了，不会另外问"
+                ));
+            }
             if !seen.insert(p) {
                 return Err(format!("{p} 在 optional 里写了两次，只能属于一组"));
             }
@@ -355,7 +360,7 @@ pub(crate) fn check(m: &Manifest) -> Result<(), String> {
                 // 网址由用户填的，说不准是不是那里
                 setting == key || m.settings.get(setting).is_some_and(|x| x.send_to.is_none())
             }
-            None => false,
+            Some(ScopeItem::Picked { .. }) | None => false,
         };
         let mut all = items.iter().filter(reaches).peekable();
         if all.peek().is_some() && all.all(|i| i.group.is_some()) {

@@ -20,7 +20,7 @@ use crate::{
     core::{Core, json_column},
     ledger::{DbResult, NewRecord, RecordType},
     llm,
-    manifest::{Package, Permissions, SECRET, SettingKind},
+    manifest::{PICKED, Package, Permissions, SECRET, SettingKind},
     model_call::Question,
     models::{Cost, DAY, EXPLAIN, Usage},
     text::clip,
@@ -201,7 +201,10 @@ fn facts(p: &Package, permissions: &Permissions) -> Vec<PermissionFact> {
         .filter(|(_, s)| s.kind == SettingKind::Secret)
         .map(|(k, _)| k.as_str())
         .collect();
-    let mut keys: BTreeSet<&str> = permissions.keys().map(String::as_str).collect();
+    // 当场选的文件也是用 `fs.read` 等读的
+    let mut keys: BTreeSet<&str> = (permissions.keys().map(String::as_str))
+        .filter(|k| *k != PICKED)
+        .collect();
     if !secrets.is_empty() {
         keys.insert(SECRET);
     }

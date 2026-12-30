@@ -620,7 +620,8 @@ impl World {
               if (how === 'error') throw new Error(says);
               return says;
             }";
-        let m = json!({"triggers": [], "ui": {"actor": "main"}, "permissions": {"state": true}});
+        let m = json!({"triggers": [], "ui": {"actor": "main"},
+            "permissions": {"state": true, "fs.read": [{"picked": "file"}]}});
         e.enable(package("uu", 1, m, source));
         // 要点存下后数据又没有了：还没有再算，存着的就是删掉的内容
         let store = &e.sys().core().store;
@@ -636,17 +637,27 @@ impl World {
             // 比分开存的上限大，比 data 的上限小
             let long = m("long").repeat(200);
             let c = Command::AppAct {
+                // 选的文件：文件名会记，内容不记
+                picked: [(
+                    "doc".into(),
+                    crate::picking::PickedFile {
+                        name: m("file"),
+                        data: crate::builtin::edit::base64(m("content").as_bytes()),
+                    },
+                )]
+                .into(),
                 app: "uu".into(),
                 version: if how == "refused" { 9 } else { 1 },
                 action: m("name"),
                 data: json!({"how": how, "key": m("key"), "says": m("says") + &long}),
                 values: [
                     (m("field"), m("value")),
+                    ("doc".into(), String::new()),
                     ("x".into(), big(&format!("run-act-{how}-big"))),
                 ]
                 .into(),
                 label: m("label"),
-                tap: None,
+                tap: Some(m("tap")),
             };
             if how == "refused" {
                 assert!(!e.fail(c).message.contains(MARK));

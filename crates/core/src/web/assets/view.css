@@ -259,9 +259,19 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .app-ui .ui-form.quick .ui-pick input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; cursor: pointer; }
 .ui-pick:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--hue); }
 .app-ui .ui-pick button.ui-more { width: 28px; height: 28px; margin: 0 3px 0 calc(var(--s2) * -1); background: none; color: var(--muted); }
+.ui-file { display: flex; align-items: center; min-height: 44px; border-radius: var(--round-small); background: var(--fill); color: var(--muted); min-width: 0; }
+.ui-file.on { color: var(--ink); }
+.ui-file label { position: relative; flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); }
+.ui-file b { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-file small { font-size: var(--small); color: var(--muted); white-space: nowrap; }
+.ui-file .icon { flex: none; width: 1.3em; height: 1.3em; }
+.app-ui .ui-file input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; opacity: 0; cursor: pointer; }
+.ui-file:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--hue); }
+.app-ui .ui-file button.ui-more { flex: none; width: 44px; height: 44px; background: none; box-shadow: none; color: var(--muted); }
 .ui-field { display: grid; gap: var(--s2); border: 0; padding: 0; margin: 0; min-width: 0; }
 .ui-field legend { padding: 0; margin-bottom: var(--s2); }
 .ui-field .label, .ui-field .hint { font-size: var(--small); color: var(--muted); }
+.ui-field .hint.bad { color: var(--bad); }
 .ui-field.toggle { grid-template-columns: 1fr auto; align-items: center; min-height: 40px; }
 .ui-field.toggle .label { font-size: var(--text); color: var(--ink); }
 .ui-field.toggle > .hint { grid-column: 1 / -1; }

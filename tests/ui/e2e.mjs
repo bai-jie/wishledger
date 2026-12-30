@@ -1,5 +1,6 @@
 // 在容器里运行，由 run.py 启动。每一步都像用户那样点和输入。
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
 import http from "node:http";
 import readline from "node:readline";
 import { NAME, launch } from "./browsers.mjs";
@@ -993,6 +994,8 @@ async function approving() {
   await askingHere();
   step("用到时才要的权限：给一次、给它、收回、不给");
   await optional();
+  step("当场选一个文件：只给这一个、只有这一次");
+  await picking();
   step("在要权限的卡上填设置；开关打开、收回");
   await filling();
 
@@ -1314,6 +1317,75 @@ async function askingHere() {
   assert.deepEqual(await sent(), ["发第一条"]);
 }
 
+/** 应用要一个文件时用户当场选：取消就是没给，只有那一次读得到。 */
+async function picking() {
+  const box = (name) => `.app-ui input[name=field-${name}]`;
+  const give = (field, name, lines, size = 0) => page.$eval(box(field), (e, name, lines, size) => {
+    const d = new DataTransfer();
+    d.items.add(new File(["一行\n".repeat(lines), new Uint8Array(size)], name));
+    e.files = d.files;
+    e.dispatchEvent(new Event("change", { bubbles: true }));
+  }, name, lines, size);
+  const shown = (t) => until(`选的那一栏写着“${t}”`, async () => (await page.$eval(".app-ui .ui-form", (e) => e.innerText)).includes(t));
+  const asking = () => page.$("dialog.asking[open]");
+  await host.picker();
+  await go("#/app/picker");
+  await see("你在它的界面里选的那个文件，只有选的那一次");
+  await host.enable("picker");
+  await go("#/open/picker");
+  await page.waitForSelector(box("doc"));
+  await shown("只有你选的会交给它，最大 1.0 MB");
+
+  // 真的由浏览器弹出选择框，取消就什么都没给（只有 Chromium 的驱动能替人选）
+  const choose = async () => (await Promise.all([page.waitForFileChooser(), page.click(box("doc"))]))[0];
+  if (page.waitForFileChooser) await (await choose()).cancel();
+  await click("数一数", ".app-ui");
+  assert.deepEqual([await page.$eval(box("doc"), (e) => e.validity.valueMissing), await told()], [true, ""], "没有选就交不上去");
+
+  // 太大的当场说，不收；选错了能去掉、能换
+  await give("doc", "大的.csv", 0, (1 << 20) + 1);
+  await shown("这个文件超过 1.0 MB");
+  if (page.waitForFileChooser) {
+    await writeFile("/tmp/bill.csv", "一行\n");
+    await (await choose()).accept(["/tmp/bill.csv"]);
+  } else await give("doc", "bill.csv", 1);
+  await shown("bill.csv");
+  assert.ok(!(await page.$eval(".app-ui .ui-form", (e) => e.innerText)).includes("这个文件超过"));
+  await click("不选哪一份", ".app-ui");
+  await until("去掉了", async () => !(await page.$(".app-ui .ui-file.on")));
+  await give("doc", "账单.csv", 3);
+  await page.type(".app-ui input[name=field-note]", "写到一半");
+  await shown("账单.csv");
+  await shot("当场选文件", { only: ["", "-深色", "-手机"] });
+  await click("数一数", ".app-ui");
+  await tells("账单.csv 3 行，以前的 没选，旁边的 denied");
+  await see("上次：账单.csv");
+  assert.equal(await page.$(".app-ui .ui-file.on"), null, "交上去以后不再留着");
+  await click("再读一次", ".app-ui");
+  await tells("再读：not_found");
+
+  // 改成每次问我：卡上写的是文件名，不是位置；答应了才读
+  await go("#/app/picker");
+  await page.waitForSelector('select[name="fs.read:picked:file"]');
+  await page.select('select[name="fs.read:picked:file"]', "ask");
+  await until("改好了", async () => (await cli("--json", "permissions", "picker")).includes('"ask"'));
+  await go("#/open/picker");
+  await page.waitForSelector(box("doc"));
+  await give("doc", "账单.csv", 4);
+  await give("old", "十一月.csv", 5);
+  await click("数一数", ".app-ui");
+  for (const name of ["账单.csv", "十一月.csv"]) {
+    await until(`问能不能读 ${name}`, async () => (await asking()) && (await page.$eval("dialog.asking", (e) => e.innerText)).includes(name));
+    const says = await page.$eval("dialog.asking", (e) => e.innerText);
+    assert.ok(says.includes("你选的") && !says.includes("picked:"), says);
+    if (name === "账单.csv") await shot("当场选文件-每次问我", { only: ["", "-手机"] });
+    await until("可以点了", () => page.$eval("dialog.asking .approve", (e) => !e.disabled));
+    await click(name === "账单.csv" ? "批准" : "拒绝", "dialog.asking");
+    await until("这一张收起来了", async () => !(await asking()) || !(await page.$eval("dialog.asking", (e) => e.innerText)).includes(name));
+  }
+  await tells("账单.csv 4 行，以前的 denied，旁边的 denied");
+}
+
 /** 清单里写了 optional 的：点到才问，和要发的内容在一张卡上；自己运行时得不到，也不来问。 */
 async function optional() {
   const sent = async () => (await host.site_got()).filter((x) => x.path === "/export").map((x) => JSON.parse(x.body).text);
@@ -1432,6 +1504,7 @@ async function filling() {
   await put();
   const seen = await says();
   for (const t of ["小本子", "刚才粘贴的", "往网站提交内容：notes.example.com", "用密钥：", "存好以后再点一次"]) assert.ok(seen.includes(t), `没有写：${t}\n${seen}`);
+  assert.match(seen.replace(/\s+/g, " "), /用密钥：网站的密钥（notes-example-com），只能发给 notes\.example\.com/, "名称只写一遍");
   assert.ok(!seen.includes(KEY) && !(await cli("--json", "approvals")).includes(KEY));
   await shot("在卡上填设置", { only: ["", "-深色", "-手机"] });
   // 这次先不做：什么都没有留下

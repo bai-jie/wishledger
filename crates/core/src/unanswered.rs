@@ -448,6 +448,11 @@ impl Core {
         {
             return Err(not_ready("应用已更新，请在它的界面里再点一次"));
         }
+        if event.payload["picked"] == true && event.event_type == ui::ACTION {
+            return Err(not_ready(
+                "那次用了你当场选的文件，文件没有留下，请在它的界面里重新选",
+            ));
+        }
         let event = Event {
             target: Some(app.into()),
             ..event

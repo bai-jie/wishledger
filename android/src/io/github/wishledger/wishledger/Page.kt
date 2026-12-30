@@ -54,7 +54,7 @@ class Page(
         }
         web.webChromeClient = object : WebChromeClient() {
             override fun onReceivedTitle(view: WebView, title: String?) = titled(title.orEmpty())
-            /** 装应用文件时选文件。 */
+            /** 装应用文件、应用要用户当场选一个文件时，由系统列出来选；只给选中的那一个，不用权限。 */
             override fun onShowFileChooser(view: WebView, done: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
                 choose(done::onReceiveValue)
                 return true

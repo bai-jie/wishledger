@@ -1361,6 +1361,7 @@ fn review_output(p: &Package, base: Option<&Package>) -> Vec<String> {
             let folder = |m: &Manifest| match i {
                 ScopeItem::Literal(s) => Some(s.clone()),
                 ScopeItem::Setting { setting } => m.settings.get(setting)?.default.clone(),
+                ScopeItem::Picked { .. } => None,
             };
             let Some(f) = folder(m) else { continue };
             // 用户已经确认过的范围
