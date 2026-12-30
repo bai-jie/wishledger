@@ -130,8 +130,8 @@ for (const size of Object.keys(SIZES)) {
   }
 }
 await browser.close();
-if (count()) console.log(`按住试过 ${count()} 种`);
 console.log(`${states.length} 个状态，${Object.keys(SIZES).length} 种宽度。拼图是输出目录里的 contact-desktop.png 和 contact-phone.png，放不下的在 -2、-3 里`);
 if (worth.length) console.log(`看看要不要改的 ${worth.length} 处，不算没通过：\n${worth.map((p) => `- ${p}`).join("\n")}`);
 if (problems.length) console.log(`有 ${problems.length} 个问题：\n${problems.map((p) => `- ${p}`).join("\n")}`);
+if (count()) console.log(`按住试过 ${count()} 种`);
 process.exit(problems.length ? 1 : 0);
