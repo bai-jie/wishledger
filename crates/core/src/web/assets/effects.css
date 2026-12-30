@@ -66,27 +66,33 @@ body.offline #light { opacity: 0 !important; }
   }
 }
 
-/* 材质是玻璃：内容是实的，只有浮着的才透：底栏、应用顶上的一条、浮动按钮、菜单、弹出的面板。边上一圈暗，里面一道亮。
+/* 材质是玻璃：内容是实的，只有浮着的才透：底栏、应用顶上的一条、浮动按钮、菜单、弹出的面板。大小、明暗照 iOS 27 的组件，
+   逐项的比较在 docs/design.md。
    只在真的会模糊的引擎里（data-bends）、系统没要求少透明时有；弯折的镜片是 glass.js 的 pane，画不过来、正在换页时不弯。
-   字在最透时（--clear 是 2）、后面不管多黑多白都够 4.5:1，百分比改了要重算（looks/paint.rs 有测试） */
+   字在最透时（--clear 是 2）、后面不管什么颜色都够 4.5:1，这里的数改了要重算（looks/paint.rs 有测试） */
 :root:not([data-effects="off"]) [data-lit][data-material="glass"] { --solid: 100%; }
+[data-lit][data-material="glass"] {
+  --pick: light-dark(#78788029, #78788052);
+  --rim: inset 0 1px 1px -.5px light-dark(#fff, #ffffff66), inset 0 -1px 1px -.5px light-dark(#fff, #ffffff40), inset 0 0 4px light-dark(#ffffff66, #ffffff1a), 0 0 0 .5px light-dark(#00000024, #00000066), 0 8px 15px light-dark(#0000000a, #0000001f);
+}
 @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {
   :root[data-bends]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] {
     --pane: light-dark(color-mix(in srgb, color-mix(in srgb, var(--surface) 95%, var(--ink)) calc(100% - 23% * var(--clear, 1)), transparent), color-mix(in srgb, var(--surface) calc(100% - 18% * var(--clear, 1)), transparent));
     --sheet-pane: color-mix(in srgb, var(--surface) calc(100% - 5% * var(--clear, 1)), transparent);
     --veil: color-mix(in srgb, var(--bg) calc(100% - 9% * var(--clear, 1)), transparent);
-    --rim: inset 0 1.5px 1px -.5px light-dark(#fff, #ffffff80), inset 0 -1px 1px -.5px light-dark(#ffffffd9, #ffffff47), inset 0 0 7px light-dark(#ffffff80, #ffffff1a), 0 0 0 .5px light-dark(#00000038, #000000b3), 0 8px 26px -8px #0000004d;
-    --frost: blur(5px) saturate(200%);
+    /* 后面太黑、太亮的先拉近一点，字才看得清 */
+    --frost: blur(6px) var(--even) saturate(200%);
+    --even: contrast(.45) brightness(1.35);
+    --float: 0 18px 46px light-dark(#00000040, #00000073);
 
     & .page .app-bar .round { background: var(--pane); box-shadow: var(--rim); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); }
     @media (max-width: 760px) {
       & #nav .nav-main { background: var(--pane); box-shadow: var(--rim); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); }
     }
-    & .page .home-head .round { background: var(--surface); box-shadow: var(--rim); }
-    & #nav .nav-main a:not([aria-current]) { color: var(--ink) !important; }
-    & .menu-items, & .ui-sheet { background: var(--sheet-pane); box-shadow: var(--rim); -webkit-backdrop-filter: blur(16px) saturate(190%); backdrop-filter: blur(16px) saturate(190%); }
+    & .page .home-head .round, & .ask-box { background: var(--surface); box-shadow: var(--rim); }
+    & .menu-items, & .ui-sheet { background: var(--sheet-pane); box-shadow: var(--rim), var(--float); -webkit-backdrop-filter: blur(16px) saturate(190%); backdrop-filter: blur(16px) saturate(190%); }
     /* 应用自己的颜色要认得出，字要够清楚，所以不透，只有边上的光 */
-    & .ui-float .ui-press.main { box-shadow: inset 0 1.5px 1px -.5px #ffffff99, inset 0 -1px 1px -.5px #ffffff59, inset 0 0 7px #ffffff33, 0 0 0 .5px #00000038, 0 10px 26px -8px #0000006b; }
+    & .ui-float .ui-press.main { box-shadow: inset 0 1px 1px -.5px #ffffff99, inset 0 -1px 1px -.5px #ffffff59, inset 0 0 4px #ffffff33, 0 0 0 .5px #0000001f, 0 8px 15px #0000001a; }
     /* 顶上没有横条：内容滚到下面时慢慢淡掉，按钮各自是一片玻璃 */
     & .page-open > .app-head-stick, & .day > h2[data-stuck] { background: none; box-shadow: none; }
     & .page-open > .app-head-stick::before, & .day > h2[data-stuck]::before {
@@ -95,6 +101,8 @@ body.offline #light { opacity: 0 !important; }
     }
     & .page-open > .app-head-stick::before { opacity: 0; transition: opacity .2s; }
   }
+  :root[data-bends][data-theme="dark"]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] { --even: contrast(.5) brightness(.5); }
+  @media (prefers-color-scheme: dark) { :root[data-bends]:not([data-theme="light"], [data-effects="off"], [data-tired]) [data-lit][data-material="glass"] { --even: contrast(.5) brightness(.5); } }
   :root[data-bends][data-scrolled]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] .page-open > .app-head-stick::before { opacity: 1; }
   @media (max-width: 760px) {
     /* 换页的动画里底栏是一张画，没有模糊，后面的字会透出来 */
@@ -104,13 +112,26 @@ body.offline #light { opacity: 0 !important; }
   :root[data-pane-round]:not([data-effects="off"], [data-tired], [data-go]) [data-lit][data-material="glass"] .page .app-bar .round { backdrop-filter: var(--frost) url(#glass-round); }
 }
 @media (max-width: 760px) {
-  /* 主题色只在实底上够清楚：垫在抄的那份图标下面 */
-  [data-lit][data-material="glass"] .glass-drop::before { background: none; }
-  [data-lit][data-material="glass"] #nav .glass-lit .nav-main { background: color-mix(in srgb, var(--sunken) calc(100% - 60% * var(--lift, 0)), transparent) !important; }
+  /* 选中的是半透明的灰，叠在玻璃上；主题色掺了字的颜色才看得清，图标只要 3:1，多留一点主题色 */
+  [data-lit][data-material="glass"] {
+    & #nav a:not([aria-current]) { color: var(--ink) !important; }
+    & #nav a[aria-current] { background: var(--pick); }
+    & #nav[data-drop] a { background: none; }
+    /* 垫在抄的那份图标下面，不盖住字 */
+    & .glass-drop::before { background: none; }
+    & #nav .glass-lit .nav-main { background: color-mix(in srgb, var(--pick) calc(100% - 70% * var(--lift, 0)), transparent) !important; }
+    & #nav .icon { display: none; }
+    & #nav .full { display: block; }
+  }
+  [data-lit][data-material="glass"][data-selected="tint"] {
+    --picked: light-dark(color-mix(in srgb, var(--accent) 40%, var(--ink)), color-mix(in srgb, var(--accent) 35%, var(--ink)));
+    & #nav a[aria-current] { color: var(--picked); }
+    & #nav :is(a[aria-current], .glass-lit a) .full { color: color-mix(in srgb, var(--accent) 60%, var(--ink)); }
+  }
 }
 /* 材质是色块：不透，没有光边 */
 :root:not([data-effects="off"]) [data-lit][data-material="tonal"] { --solid: 100%; --shine: 0 0 #0000; }
-[data-lit][data-material="tonal"] .ask-box::before { display: none; }
+[data-lit]:is([data-material="tonal"], [data-material="glass"]) .ask-box::before { display: none; }
 @media (max-width: 760px) {
   :root:not([data-effects="off"]) [data-material="tonal"] #nav .nav-main, :root:not([data-effects="off"]) [data-bar="dock"]:not([data-material="glass"]) #nav .nav-main { background: var(--surface); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 }

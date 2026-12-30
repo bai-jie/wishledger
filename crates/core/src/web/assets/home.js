@@ -76,7 +76,7 @@ export async function show(root, { shared }) {
         if (first) location.hash = placeOf(first);
         else wish();
       },
-    }, h("div", { class: "ask-box" }, text, h("button", { type: "submit", class: "primary round", "aria-label": "打开找到的，或许愿" }, icon("up"))), found),
+    }, h("div", { class: "ask-box" }, icon("search"), text, h("button", { type: "submit", class: "primary round", "aria-label": "打开找到的，或许愿" }, icon("up"))), found),
 
     pinned: () => {
       const { cards } = split();

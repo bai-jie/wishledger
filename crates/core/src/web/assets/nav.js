@@ -15,6 +15,9 @@ export const partOf = (page) => under[page] ?? "apps";
 
 const items = [["apps", "应用", "apps"], ["wish", "许愿", "wish"], ["timeline", "动态", "activity"], ["me", "我的", "me"]];
 
+/** 实心的那份，只在清透的底栏里显示（effects.css）。 */
+const full = (sign) => { const e = icon(`${sign}-full`); e.classList.add("full"); return e; };
+
 /** 打开应用最短的路：有界面的打开界面，还差一步的去补上，其余看它自己的一页。 */
 export const placeOf = (a) => `#/${a.ui && a.active && !a.next_step ? "open" : "app"}/${encodeURIComponent(a.app)}`;
 
@@ -30,7 +33,7 @@ export function drawNav(nav, { page, approvals, wishes, online, apps }) {
     h("ul", { class: "nav-main" }, sorted.map(([name, text, sign]) => {
       const [count, label] = counts[name] ?? [0];
       return h("li", {}, h("a", { href: `#/${name}`, "aria-current": at === name ? "page" : undefined },
-        icon(sign), h("span", {}, text), count > 0 && [h("span", { class: "count", "aria-hidden": "true" }, count), h("span", { class: "vh" }, label)]));
+        icon(sign), full(sign), h("span", {}, text), count > 0 && [h("span", { class: "count", "aria-hidden": "true" }, count), h("span", { class: "vh" }, label)]));
     })),
     approvals > 0 && h("a", { class: "nav-ask", href: "#/approvals", "aria-current": page.name === "approvals" ? "page" : undefined },
       icon("approve"), h("span", {}, "待批准"), h("span", { class: "count" }, approvals)),
