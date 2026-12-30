@@ -34,6 +34,21 @@ async function month(prefix: string) {
   return all;
 }
 
+/** 一共记过的里面找，新的在前。存的是分，搜的是数时也按元找一遍。 */
+async function find(words: string) {
+  const most = 200;
+  const cents = words.split(" ").map((w) => (/^\d+(\.\d{1,2})?$/.test(w) ? String(Math.round(Number(w) * 100)) : w)).join(" ");
+  const found = new Map<string, Entry>();
+  let more = false;
+  for (const contains of new Set([words, cents])) {
+    const r = await state.list({ prefix: "expense/", descending: true, limit: most, contains });
+    for (const i of r.items) found.set(i.key, { key: i.key, date: i.key.split("/")[1], value: i.value as Expense });
+    more ||= r.next !== null;
+  }
+  const all = [...found.values()].sort((a, b) => (a.key < b.key ? 1 : -1));
+  return { all: all.slice(0, most), more: more || all.length > most };
+}
+
 const sum = (all: Entry[]) => all.reduce((n, e) => n + e.value.cents, 0);
 /** 到这个月的几号为止一共花了多少。 */
 const until = (all: Entry[], day: number) => sum(all.filter((e) => Number(e.date.slice(8)) <= day));
@@ -51,14 +66,14 @@ const form = (submit: string, action: Action, e: { amount?: string; kind: string
   ],
 });
 
-/** 按天分组，一天一个列表。 */
-function days(all: Entry[], today: string): View[] {
+/** 按天分组，一天一个列表。`far`：可能是很久以前的，写上哪一年。 */
+function days(all: Entry[], today: string, far = false): View[] {
   const dates = [...new Set(all.map((e) => e.date))];
   return dates.map((date) => {
     const those = all.filter((e) => e.date === date);
     return {
       type: "list",
-      title: date === today ? "今天" : `${Number(date.slice(5, 7))} 月 ${Number(date.slice(8))} 日`,
+      title: date === today ? "今天" : `${far && date.slice(0, 4) !== today.slice(0, 4) ? `${date.slice(0, 4)} 年 ` : ""}${Number(date.slice(5, 7))} 月 ${Number(date.slice(8))} 日`,
       note: yuan(sum(those)),
       empty: "",
       items: those.map((e) => ({
@@ -109,9 +124,19 @@ function pace(all: Entry[], last: Entry[], days: number): View {
   };
 }
 
-export async function view(): Promise<View> {
+export async function view(context: Context): Promise<View> {
   const today = (await time.now()).iso.slice(0, 10);
   const day = Number(today.slice(8));
+  if (context.search) {
+    const { all, more } = await find(context.search);
+    return {
+      type: "column",
+      children: [
+        form("记下", { name: "add" }, { kind: names[0], date: today }),
+        { type: "column", search_all: true, children: [...days(all, today, true), ...(more ? [{ type: "text" as const, style: "hint" as const, text: `只列了最近的 ${all.length} 笔，多写几个字能找得更准` }] : [])] },
+      ],
+    };
+  }
   let months: { name: string; all: Entry[] }[] = [];
   for (let n = MONTHS - 1; n >= 0; n--) {
     const name = back(today.slice(0, 7), n);
@@ -151,7 +176,7 @@ export async function view(): Promise<View> {
     glance: { label: "这个月", value: yuan(total).replace(/\.\d+$/, ""), mini: { kind: "trend", values: Array.from({ length: day }, (_, i) => until(now, i + 1) / 100) } },
     children: [
       add,
-      {
+      { type: "column", search_all: true, children: [{
         type: "tabs",
         style: "pages",
         start: label(today.slice(0, 7)),
@@ -173,7 +198,7 @@ export async function view(): Promise<View> {
                   label: "明细",
                   children: [
                     all.length > 0 ? { type: "column", search: true, children: days(shown.get(name) ?? [], today) } : { type: "list", empty: "这个月没有记账", items: [] },
-                    ...((shown.get(name) ?? []).length < all.length ? [{ type: "text" as const, style: "hint" as const, text: `这个月有 ${all.length} 笔，太多了，这里没有列全` }] : []),
+                    ...((shown.get(name) ?? []).length < all.length ? [{ type: "text" as const, style: "hint" as const, text: `这个月有 ${all.length} 笔，太多了，这里没有列全，可以搜` }] : []),
                   ],
                 },
                 { label: "分类", children: [{ type: "list", empty: "记了账，这里会按类别加起来", items: byKind(all) }] },
@@ -207,7 +232,7 @@ export async function view(): Promise<View> {
             },
           ],
         })),
-      },
+      }] },
     ],
   };
 }

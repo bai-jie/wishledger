@@ -70,6 +70,7 @@
       "apps": [{ "$like": "app.tidy", "triggers": ["每天 21:00（错过了补一次）", "“~/Downloads”里出现新文件时（停止变化 10 秒后，一起处理）"], "watch_problem": "~/Downloads 不存在" }],
       "permissions tidy-downloads": { "$like": "review.tidy", "triggers": ["每天 21:00（错过了补一次）", "“~/Downloads”里出现新文件时（停止变化 10 秒后，一起处理）"] },
       "settings tidy-downloads": [{ "$like": "setting.folder" }, { "$like": "setting.auto", "value": "on", "active_value": "on" }] } },
+    { "id": "app-running", "title": "点了“运行一次”，还在做", "page": "#/app/tidy-downloads", "answers": { "trigger": "$pending" }, "steps": [{ "click": "运行一次" }] },
     { "id": "app-lately", "title": "启用中，最近做过几件事", "page": "#/app/tidy-downloads",
       "answers": { "timeline": [{ "$like": "entry.files" }, { "$like": "entry", "run_id": 98, "time": "@-1d", "summary": "移动了 1 个文件", "app_says": "移动了 1 个文件", "undoable": 1 }, { "$like": "entry.bad", "run_id": 97, "time": "@-2d", "app_id": "tidy-downloads", "app_name": "整理下载文件夹" }] } },
     { "id": "app-models", "title": "启用中，用到模型", "page": "#/app/page-digest" },

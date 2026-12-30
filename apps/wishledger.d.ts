@@ -319,6 +319,8 @@ declare namespace state {
     limit?: number | null;
     /** 倒过来列。键以日期开头时，就是新的在前 */
     descending?: boolean;
+    /** 只列值里有这些字的：几个词用空格隔开，每个都要有，不分大小写。只看值里的文字和数，不看字段名和键。比全部列出来自己找快得多 */
+    contains?: string | null;
   }, options?: RequestOptions): Promise<{
     /** 按键的顺序排好；一次最多 1 MB */
     items: {
@@ -393,6 +395,7 @@ type Message = {
   source: string;
 } | {
   kind: "request";
+  type?: undefined;
   capability: string;
   args: JsonValue;
   /** 发出请求的应用 */
@@ -417,6 +420,8 @@ type Context = {
   next_run?: string | null;
   /** 最近 10 次有结果的运行，新的在前，不含正在进行的。只有 view 和 act 里有 */
   runs?: PastRun[];
+  /** 用户正在写了 `search_all` 的地方搜的字，几个词用空格隔开。只有 view 里有，没有在搜就没有 */
+  search?: string | null;
 };
 
 /** 用户填的内容不对时在 act 里抛出，如 throw new InputError("金额要大于 0")：只提示用户，填的内容还在，不算运行失败。先检查，再开始做：已经做了的不会退回 */
@@ -429,11 +434,15 @@ type View = {
   glance?: Glance | null;
   /** 能搜索里面全部 `list` 的条目，条目写了 `category` 的还能按类别筛；在网页里筛，不运行应用。 只包住要搜的那几个列表，条目少时不显示 */
   search?: boolean;
+  /** 代替 `search`：存下的比界面上放得下的多时，也能搜到没显示出来的。用户在搜什么会交给 `view` 的 `context.search`，这时里面只放找到的，如用 `state.list` 的 `contains` 找；整个界面最多一处。 里面还可以有写了 `search` 的，那里只剩按类别筛 */
+  search_all?: boolean;
+  /** 界面开着时，到这个时刻再画一次，如倒计时结束、过了零点；是 `time.now` 那样的毫秒数， 只能写在最外面的 column 上。不会通知，也不运行 `act`；接连几次至少隔 10 秒 */
+  redraw_at?: number | null;
   children: View[];
 } | {
   type: "row";
   children: View[];
-} | {
+} | /** 按宽度自动分成几列 */ {
   type: "grid";
   children: View[];
 } | {
@@ -443,7 +452,7 @@ type View = {
   /** 写了就能收起、展开；true 是一开始收着，这时要有 `title` */
   collapsed?: boolean | null;
   children: View[];
-} | {
+} | /** 分页，切换时不运行应用 */ {
   type: "tabs";
   tabs: Tab[];
   style?: TabsStyle | null;
@@ -453,7 +462,7 @@ type View = {
   type: "text";
   text: string;
   style?: TextStyle | null;
-} | {
+} | /** 突出的一个数或一句话 */ {
   type: "stat";
   label: string;
   /** 写好单位，如 "¥3,404.50" */
@@ -468,7 +477,7 @@ type View = {
   tag?: Tag | null;
   /** 最近的走势，最多 120 个数 */
   mini?: Mini | null;
-} | {
+} | /** 用户文件夹里的一张图片，点了看大的；`grid` 里全是它就是相册。要有权限 `fs.read_image` */ {
   type: "image";
   /** 绝对路径或以 `~/` 开头，不能写网址 */
   path: string;
@@ -485,13 +494,15 @@ type View = {
   items: ListItem[];
   /** 一条都没有时显示的话 */
   empty: string;
+  /** 写了就能拖着换先后，排好后做这个操作：`values.order` 是全部条目新的先后，一行一个 `key`； `values.key` 是挪动的那一条。先后由应用自己存，存一份 `key` 的数组就够 */
+  reorder?: Action | null;
 } | {
   type: "button";
   label: string;
   action: Action;
   icon?: Icon | null;
   style?: ButtonStyle | null;
-} | {
+} | /** 一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。 里面和各处的 `detail` 里都不能再放 `popup`、`canvas`，列表不能写 `detail`、`quick`、`reorder`，按钮写进条目的 `children` */ {
   type: "popup";
   label: string;
   icon?: Icon | null;
@@ -522,7 +533,7 @@ type View = {
   /** 标出一段，如正常范围 [60, 140] 或一条线 [100, 100]；share 不能用 */
   band?: number[] | null;
   points: Point[];
-} | {
+} | /** 一个月的日历，或一周的日期条；`month` 和 `week` 只写一样 */ {
   type: "calendar";
   /** "2026-12" */
   month?: string | null;
@@ -534,14 +545,14 @@ type View = {
   to?: string | null;
   /** 只写有内容的那些天 */
   days: Day[];
-} | {
+} | /** 一天的时间轴，从早到晚按时刻排；是今天就标出现在 */ {
   type: "schedule";
   /** "2026-12-27" */
   date: string;
   entries: Entry[];
   /** 一件都没有时显示的话 */
   empty: string;
-} | {
+} | /** 应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏。 不能放在 `popup` 和 `detail` 里 */ {
   type: "canvas";
   /** 用哪块画布：`main.ts` 里 `export const 名字: Canvas` 的名字 */
   name: string;
@@ -549,7 +560,7 @@ type View = {
   label: string;
   /** 交给它显示的内容 */
   data?: JsonValue;
-} | {
+} | /** 自己走动的时间：只写 `to` 是倒计时，只写 `from` 是从那时起过了多久，都写还有进度。 都是 `time.now` 那样的毫秒数。到点不会运行应用，也不会通知 */ {
   type: "timer";
   label?: string | null;
   from?: number | null;
@@ -562,13 +573,13 @@ type View = {
 
 /** 应用现在最要紧的一条，如 { label: "这个月", value: "¥3,404" }。`mini` 和 `todos` 只能写一样。 */
 type Glance = {
-  /** 最多 10 个字 */
+  /** 最多 10 个字，超过会截短 */
   label: string;
   /** 写好单位，超过 14 个字会截短 */
   value: string;
-  /** 最多 31 个数 */
+  /** 最多 31 个数，多了只画最后的 */
   mini?: Mini | null;
-  /** 最前面的几件事，最多 3 件 */
+  /** 最前面的几件事，只显示前 3 件 */
   todos?: GlanceTodo[];
 };
 
@@ -602,6 +613,7 @@ type TextStyle = "title" | "strong" | "hint" | "article";
 type StatStyle = "main";
 
 type Tag = {
+  /** 最多 12 个字，超过会截短 */
   text: string;
   /** 是好事、坏事还是要留意；只是分类就不写 */
   tone?: Tone | null;
@@ -617,7 +629,7 @@ type ListItem = {
   image?: string | null;
   /** 属于哪一类，同一类用同一种颜色；不写就是应用的颜色 */
   color?: Color | null;
-  /** 类别的名字，最多 12 个字。外面的 column 写了 `search`，就能按它筛 */
+  /** 类别的名字，最多 12 个字，超过会截短。外面的 column 写了 `search`，就能按它筛 */
   category?: string | null;
   title?: string | null;
   subtitle?: string | null;
@@ -628,7 +640,7 @@ type ListItem = {
   tags?: Tag[];
   /** 0 到 1 */
   progress?: number | null;
-  /** 如每天有没有做到，最多 120 个数 */
+  /** 如每天有没有做到，最多 120 个数，多了只画最后的 */
   mini?: Mini | null;
   /** 直接放在这一行里的，如勾选框；和 `title` 至少写一样。 要做的事：写 `title`、`tags` 等，这里放一个 `"style": "task"` 的勾选框，它就在最前面 */
   children?: View[];
@@ -653,7 +665,7 @@ type Action = {
 
 /** 对列表里一条常做的操作，如“明天再做”。 */
 type QuickAction = {
-  /** 最多 12 个字 */
+  /** 最多 12 个字，超过会截短 */
   label: string;
   action: Action;
   icon?: Icon | null;
@@ -745,7 +757,7 @@ type UiAction = {
   name: string;
   /** 部件里写的 `data`，没写是 null */
   data: any;
-  /** 表单里填的，都是文字，没填的是空文字；开关是 "true" 或 "false"，多选的一行一个； 勾选框是 `checked`："true" 或 "false"，勾选之后的样子 */
+  /** 表单里填的，都是文字，没填的是空文字；开关是 "true" 或 "false"，多选的一行一个； 勾选框是 `checked`："true" 或 "false"，勾选之后的样子；换先后是 `order` 和 `key`，见 `list` 的 `reorder` */
   values: Record<string, string>;
 };
 

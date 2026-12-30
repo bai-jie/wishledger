@@ -71,6 +71,26 @@ fn wanted(a: &StateListArgs, k: &str) -> bool {
         })
 }
 
+/// 要找的几个词，都是小写；没有就是全部都要。
+fn words(a: &StateListArgs) -> Vec<String> {
+    let s = a.contains.as_deref().unwrap_or_default().to_lowercase();
+    s.split_whitespace().map(String::from).collect()
+}
+
+/// 这几个词，值里的文字和数里是不是都有。
+fn says(v: &Value, words: &[String]) -> bool {
+    fn within(v: &Value, word: &str) -> bool {
+        match v {
+            Value::String(s) => s.to_lowercase().contains(word),
+            Value::Number(n) => n.to_string().contains(word),
+            Value::Array(all) => all.iter().any(|v| within(v, word)),
+            Value::Object(all) => all.values().any(|v| within(v, word)),
+            _ => false,
+        }
+    }
+    words.iter().all(|w| within(v, w))
+}
+
 /// 一页的键和值，以及还有时从哪里接着。
 type Page = (Vec<(String, String)>, Option<String>);
 
@@ -82,11 +102,19 @@ fn page<E>(
     changed: &BTreeMap<String, Value>,
 ) -> Result<Page, E> {
     let limit = a.limit.unwrap_or(DEFAULT_ITEMS).clamp(1, MAX_ITEMS) as usize;
+    let words = words(a);
     let mut stored = stored
         .filter(|r| !matches!(r, Ok((k, _)) if changed.contains_key(k)))
+        // 读不出来的留着，让后面报错
+        .filter(|r| match r {
+            Ok((_, text)) if !words.is_empty() => {
+                serde_json::from_str(text).is_ok_and(|v| says(&v, &words))
+            }
+            _ => true,
+        })
         .peekable();
     let mut new: Vec<_> = (changed.iter())
-        .filter(|(k, v)| !v.is_null() && wanted(a, k))
+        .filter(|(k, v)| !v.is_null() && wanted(a, k) && says(v, &words))
         .collect();
     if !a.descending {
         new.reverse();

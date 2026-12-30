@@ -1249,6 +1249,7 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
             "/refused",
             "/late",
             "/missed",
+            "/unseen",
             "/reminders_dropped",
         ],
     ),

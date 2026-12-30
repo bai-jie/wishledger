@@ -13,44 +13,47 @@ use crate::text::{clip, is_deceptive};
 
 /// 整个界面写成 JSON 最多多少字节、嵌套几层、有几个部件。
 pub const MAX_BYTES: usize = 1 << 20;
-const MAX_LEVELS: usize = 12;
+pub(super) const MAX_LEVELS: usize = 12;
 const MAX_NODES: usize = 5000;
 /// 全部的行、格子、点、选项等加起来：再多网页会卡住。
 const MAX_PARTS: usize = 20_000;
-const MAX_ITEMS: usize = 500;
-const MAX_ROWS: usize = 500;
+pub(super) const MAX_ITEMS: usize = 500;
+pub(super) const MAX_ROWS: usize = 500;
 const MAX_COLUMNS: usize = 20;
-const MAX_POINTS: usize = 200;
+pub(super) const MAX_POINTS: usize = 200;
 const MAX_FIELDS: usize = 30;
 /// 图上的数再大，算坐标时会溢出，画不出来。
 const MAX_NUMBER: f64 = 1e15;
-const MAX_OPTIONS: usize = 200;
-const MAX_TABS: usize = 8;
+pub(super) const MAX_OPTIONS: usize = 200;
+pub(super) const MAX_TABS: usize = 8;
 /// 前后翻的分页最多几页，日历最多翻几个月。
-const MAX_PAGES: usize = 60;
+pub(super) const MAX_PAGES: usize = 60;
 const MAX_MONTHS: usize = 36;
 /// 列表的一条最多几个常用操作。
 const MAX_QUICK: usize = 3;
-const MAX_TAGS: usize = 6;
-const MAX_MINI: usize = 120;
-const MAX_ENTRIES: usize = 100;
+pub(super) const MAX_TAGS: usize = 6;
+pub(super) const MAX_MINI: usize = 120;
+/// 首页的要点里，小图最多几个数、最多几件事。
+pub(super) const MAX_GLANCE_MINI: usize = 31;
+pub(super) const MAX_TODOS: usize = 3;
+pub(super) const MAX_ENTRIES: usize = 100;
 /// 画布有几块，每块的 data 多大。
 const MAX_CANVASES: usize = 4;
-const MAX_CANVAS_DATA: usize = 256 * 1024;
+pub(super) const MAX_CANVAS_DATA: usize = 256 * 1024;
 /// 整个界面的图片，同一张出现几次算几张。
-const MAX_PICTURES: usize = 200;
-const MAX_PATH: usize = 4096;
+pub(super) const MAX_PICTURES: usize = 200;
+pub(super) const MAX_PATH: usize = 4096;
 /// 图里最多几组数。
 const MAX_SERIES: usize = 4;
-const MAX_TEXT: usize = 20_000;
+pub(super) const MAX_TEXT: usize = 20_000;
 /// 按钮、标题等短文字。
-const MAX_LABEL: usize = 40;
-const MAX_LINE: usize = 500;
+pub(super) const MAX_LABEL: usize = 40;
+pub(super) const MAX_LINE: usize = 500;
 /// 标签、日历格子里的字。
-const MAX_SHORT: usize = 12;
+pub(super) const MAX_SHORT: usize = 12;
 /// 操作名和操作带的数据。
 pub const MAX_ACTION_NAME: usize = 64;
-const MAX_ACTION_DATA: usize = 10_000;
+pub(super) const MAX_ACTION_DATA: usize = 10_000;
 
 /// 点了之后交给 `act` 的内容。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -72,7 +75,7 @@ pub struct UiAction {
     /// 部件里写的 `data`，没写是 null
     pub data: Value,
     /// 表单里填的，都是文字，没填的是空文字；开关是 "true" 或 "false"，多选的一行一个；
-    /// 勾选框是 `checked`："true" 或 "false"，勾选之后的样子
+    /// 勾选框是 `checked`："true" 或 "false"，勾选之后的样子；换先后是 `order` 和 `key`，见 `list` 的 `reorder`
     pub values: BTreeMap<String, String>,
 }
 
@@ -142,14 +145,14 @@ pub struct GlanceTodo {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Glance {
-    /// 最多 10 个字
+    /// 最多 10 个字，超过会截短
     pub label: String,
     /// 写好单位，超过 14 个字会截短
     pub value: String,
-    /// 最多 31 个数
+    /// 最多 31 个数，多了只画最后的
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mini: Option<Mini>,
-    /// 最前面的几件事，最多 3 件
+    /// 最前面的几件事，只显示前 3 件
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub todos: Vec<GlanceTodo>,
 }
@@ -165,6 +168,7 @@ pub enum Tone {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Tag {
+    /// 最多 12 个字，超过会截短
     pub text: String,
     /// 是好事、坏事还是要留意；只是分类就不写
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -220,7 +224,7 @@ impl Choice {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QuickAction {
-    /// 最多 12 个字
+    /// 最多 12 个字，超过会截短
     pub label: String,
     pub action: Action,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -298,7 +302,7 @@ pub struct ListItem {
     /// 属于哪一类，同一类用同一种颜色；不写就是应用的颜色
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<Color>,
-    /// 类别的名字，最多 12 个字。外面的 column 写了 `search`，就能按它筛
+    /// 类别的名字，最多 12 个字，超过会截短。外面的 column 写了 `search`，就能按它筛
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -316,7 +320,7 @@ pub struct ListItem {
     /// 0 到 1
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<f64>,
-    /// 如每天有没有做到，最多 120 个数
+    /// 如每天有没有做到，最多 120 个数，多了只画最后的
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mini: Option<Mini>,
     /// 直接放在这一行里的，如勾选框；和 `title` 至少写一样。
@@ -418,6 +422,15 @@ pub enum View {
         /// 只包住要搜的那几个列表，条目少时不显示
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         search: bool,
+        /// 代替 `search`：存下的比界面上放得下的多时，也能搜到没显示出来的。用户在搜什么会交给 `view` 的
+        /// `context.search`，这时里面只放找到的，如用 `state.list` 的 `contains` 找；整个界面最多一处。
+        /// 里面还可以有写了 `search` 的，那里只剩按类别筛
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        search_all: bool,
+        /// 界面开着时，到这个时刻再画一次，如倒计时结束、过了零点；是 `time.now` 那样的毫秒数，
+        /// 只能写在最外面的 column 上。不会通知，也不运行 `act`；接连几次至少隔 10 秒
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        redraw_at: Option<i64>,
         children: Vec<View>,
     },
     Row {
@@ -493,6 +506,10 @@ pub enum View {
         items: Vec<ListItem>,
         /// 一条都没有时显示的话
         empty: String,
+        /// 写了就能拖着换先后，排好后做这个操作：`values.order` 是全部条目新的先后，一行一个 `key`；
+        /// `values.key` 是挪动的那一条。先后由应用自己存，存一份 `key` 的数组就够
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reorder: Option<Action>,
     },
     Button {
         label: String,
@@ -502,7 +519,8 @@ pub enum View {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         style: Option<ButtonStyle>,
     },
-    /// 一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。里面不能再弹
+    /// 一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。
+    /// 里面和各处的 `detail` 里都不能再放 `popup`、`canvas`，列表不能写 `detail`、`quick`、`reorder`，按钮写进条目的 `children`
     Popup {
         label: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -564,7 +582,8 @@ pub enum View {
         /// 一件都没有时显示的话
         empty: String,
     },
-    /// 应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏
+    /// 应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏。
+    /// 不能放在 `popup` 和 `detail` 里
     Canvas {
         /// 用哪块画布：`main.ts` 里 `export const 名字: Canvas` 的名字
         name: String,
@@ -590,6 +609,17 @@ pub enum View {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         done: Option<String>,
     },
+    /// 系统的说明：这里有没显示完的，或有一处用不了。应用写了算错，见 `fit.rs`
+    #[schemars(skip)]
+    Notice {
+        /// 说的是应用的哪一个
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        text: String,
+        /// 有东西用不了时，给写应用的看的
+        #[serde(default, skip_serializing)]
+        hint: Option<String>,
+    },
 }
 
 /// 只用来一起生成声明。
@@ -600,7 +630,7 @@ pub struct UiTypes {
     action: UiAction,
 }
 
-/// 核对应用返回的界面。出错时说明是哪一处，给写应用的人看。
+/// 核对应用返回的界面，太长、太多的先换成放得下的样子。出错时说明是哪一处，给写应用的人看。
 pub fn check(v: &Value) -> Result<View, String> {
     if v.to_string().len() > MAX_BYTES {
         return Err(format!("界面超过 {} MB", MAX_BYTES >> 20));
@@ -614,9 +644,11 @@ pub fn check(v: &Value) -> Result<View, String> {
         main: false,
         popped: false,
         searching: false,
+        searched: false,
     };
-    w.node(v, "界面", 1)?;
-    serde_json::from_value(v.clone()).map_err(|e| format!("界面不合格：{e}"))
+    let v = super::fit::fit(v)?;
+    w.node(&v, "界面", 1)?;
+    serde_json::from_value(v).map_err(|e| format!("界面不合格：{e}"))
 }
 
 struct Walk {
@@ -633,6 +665,8 @@ struct Walk {
     popped: bool,
     /// 在能搜索的 column 里
     searching: bool,
+    /// 已经有能搜全部的 column
+    searched: bool,
 }
 
 fn label(at: &str, what: &str, s: &str, max: usize) -> Result<(), String> {
@@ -870,7 +904,9 @@ impl Walk {
             return Ok(());
         }
         if self.popped {
-            return Err(format!("{at}：弹出的内容里不能再弹出别的"));
+            return Err(format!(
+                "{at}：弹出的内容里不能再弹出别的：列表的 detail、quick 都不能写，要点的按钮、要填的表单直接写进 children"
+            ));
         }
         self.popped = true;
         for (i, v) in all.iter().enumerate() {
@@ -937,15 +973,27 @@ impl Walk {
             _ => "children",
         };
         match shallow::<View>(o, &[nested], at)? {
-            View::Column { glance, search, .. } => {
+            View::Column {
+                glance,
+                search,
+                search_all,
+                redraw_at,
+                ..
+            } => {
+                if redraw_at.is_some() && self.nodes > 1 {
+                    return Err(format!("{at} 的 redraw_at 只能写在最外面的 column 上"));
+                }
+                if search_all && std::mem::replace(&mut self.searched, true) {
+                    return Err(format!("{at}：整个界面只能有一处 search_all"));
+                }
                 if let Some(g) = glance {
                     if self.nodes > 1 {
                         return Err(format!("{at} 的 glance 只能写在最外面的 column 上"));
                     }
                     label(at, "glance.label", &g.label, 10)?;
                     line(at, "glance.value", &g.value, MAX_LINE)?;
-                    check_mini(at, &g.mini, 31)?;
-                    count(at, "件 glance.todos", g.todos.len(), 3)?;
+                    check_mini(at, &g.mini, MAX_GLANCE_MINI)?;
+                    count(at, "件 glance.todos", g.todos.len(), MAX_TODOS)?;
                     for t in &g.todos {
                         line(at, "glance.todos", &t.text, MAX_LINE)?;
                     }
@@ -953,9 +1001,14 @@ impl Walk {
                         return Err(format!("{at} 的 glance 里 mini 和 todos 只能写一样"));
                     }
                 }
-                if search && std::mem::replace(&mut self.searching, true) {
-                    return Err(format!("{at}：写了 search 的 column 里面不能再写 search"));
+                if search && search_all {
+                    return Err(format!("{at} 的 search 和 search_all 只能写一样"));
                 }
+                // 能搜全部的里面可以有：那里只用来按类别筛
+                if (search || search_all) && self.searching {
+                    return Err(format!("{at}：写了 search 的 column 里面不能再有能搜索的"));
+                }
+                self.searching |= search;
                 self.nodes(array(o, nested), at, level + 1)?;
                 if search {
                     self.searching = false;
@@ -979,12 +1032,13 @@ impl Walk {
             View::Tabs { style, start, .. } => {
                 let tabs =
                     self.each::<Tab>(o, nested, at, "{ label: \"…\", children: [部件…] }")?;
-                let (says, least, most) = match style {
-                    Some(TabsStyle::Pages) => ("一", 1, MAX_PAGES),
-                    None => ("两", 2, MAX_TABS),
+                let most = match style {
+                    Some(TabsStyle::Pages) => MAX_PAGES,
+                    None => MAX_TABS,
                 };
-                if tabs.len() < least {
-                    return Err(format!("{at} 至少要有{says}页"));
+                // 按数据分页时可能刚好只有一页
+                if tabs.is_empty() {
+                    return Err(format!("{at} 至少要有一页"));
                 }
                 count(at, "页", tabs.len(), most)?;
                 if let Some(x) = &start
@@ -1041,8 +1095,18 @@ impl Walk {
                 self.parts(text.split('\n').count())?;
             }
             View::List {
-                title, note, empty, ..
+                title,
+                note,
+                empty,
+                reorder,
+                ..
             } => {
+                if let Some(a) = &reorder {
+                    check_action(at, a)?;
+                    if self.popped {
+                        return Err(format!("{at}：弹出的内容里，列表不能写 reorder"));
+                    }
+                }
                 line(at, "title", &title.unwrap_or_default(), 200)?;
                 line(at, "note", &note.unwrap_or_default(), 200)?;
                 line(at, "empty", &empty, MAX_LINE)?;
@@ -1053,6 +1117,9 @@ impl Walk {
                     label(&at, "key", &item.key, 200)?;
                     if !keys.insert(item.key.clone()) {
                         return Err(format!("{at} 的 key 和前面的重复：{}", item.key));
+                    }
+                    if reorder.is_some() && item.key.contains('\n') {
+                        return Err(format!("{at} 的 key 里有换行，列表就不能写 reorder"));
                     }
                     let (children, detail) = (array(&o, "children"), array(&o, "detail"));
                     let title = item.title.as_deref().unwrap_or_default();
@@ -1098,7 +1165,7 @@ impl Walk {
                     self.parts(item.quick.len())?;
                     if !item.quick.is_empty() && self.popped {
                         return Err(format!(
-                            "{at}：弹出的内容里，列表不能写 quick，把按钮写进 children"
+                            "{at}：弹出的内容里，列表的 quick、detail 都不能写，把按钮直接写进 children"
                         ));
                     }
                     count(&at, "个标签", item.tags.len(), MAX_TAGS)?;
@@ -1223,6 +1290,7 @@ impl Walk {
                 }
                 count(at, "块画布", self.canvases.len(), MAX_CANVASES)?;
             }
+            View::Notice { .. } => {}
             View::Timer {
                 label: l,
                 from,
@@ -1387,8 +1455,12 @@ pub struct Found<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum FoundKind<'a> {
     Button,
-    Checkbox { checked: bool },
+    Checkbox {
+        checked: bool,
+    },
     Form(&'a [Field]),
+    /// 换先后：现在的先后
+    Order(Vec<&'a str>),
 }
 
 impl View {
@@ -1417,6 +1489,31 @@ impl View {
             }
             _ => {}
         }
+    }
+
+    /// 有没有能搜到没显示出来的地方。
+    pub fn searches_all(&self) -> bool {
+        let mut found = false;
+        self.visit(&mut |v| found |= matches!(v, View::Column { search_all, .. } if *search_all));
+        found
+    }
+
+    /// 因为太长、太多而用不了的地方，给写应用的看。
+    pub fn unusable(&self) -> Option<String> {
+        let mut out = vec![];
+        self.visit(&mut |v| {
+            if let View::Notice {
+                label,
+                hint: Some(h),
+                ..
+            } = v
+            {
+                let l = label.as_deref().unwrap_or("列表的一条");
+                out.push(format!("{}：{h}", clip(l, 40)));
+            }
+        });
+        out.dedup();
+        (!out.is_empty()).then(|| format!("界面上有用不了的：{}", clip(&out.join("；"), 1000)))
     }
 
     pub fn glance(&self) -> Option<&Glance> {
@@ -1474,6 +1571,7 @@ impl View {
                 note,
                 items,
                 empty,
+                ..
             } => {
                 out.extend(title.iter().chain(note).cloned());
                 if items.is_empty() {
@@ -1587,7 +1685,11 @@ impl View {
                     submit,
                     action,
                 } => found(action, submit, FoundKind::Form(fields)),
-                View::List { items, .. } => {
+                View::List { items, reorder, .. } => {
+                    if let (Some(a), true) = (reorder, items.len() > 1) {
+                        let keys = items.iter().map(|i| i.key.as_str()).collect();
+                        found(a, "换先后", FoundKind::Order(keys));
+                    }
                     for i in items {
                         if let (Some(a), Some(t)) = (&i.action, &i.title) {
                             found(a, t, FoundKind::Button);
@@ -1723,16 +1825,13 @@ mod tests {
             ),
             (
                 json!({"type": "column", "search": true, "children": [{"type": "column", "search": true, "children": []}]}),
-                "里面不能再写 search",
+                "不能再有能搜索的",
             ),
             (
                 json!({"type": "tabs", "start": "三月", "tabs": [{"label": "一月", "children": []}, {"label": "二月", "children": []}]}),
                 "start 要是其中一页的 label",
             ),
-            (
-                json!({"type": "tabs", "tabs": [{"label": "一月", "children": []}]}),
-                "至少要有两页",
-            ),
+            (json!({"type": "tabs", "tabs": []}), "至少要有一页"),
             (
                 json!({"type": "calendar", "month": "2026-12", "from": "2027-01", "days": []}),
                 "month 在它们之间",
@@ -1827,12 +1926,7 @@ mod tests {
         assert!(problem(many(5000, text)).contains("超过 5000 个"));
         let long = |n: usize| json!({"type": "text", "text": "长".repeat(n)});
         assert!(check(&long(20_000)).is_ok());
-        assert!(problem(long(20_001)).contains("超过 20000 个字"));
         assert!(problem(many(30, long(20_000))).contains("超过 1 MB"));
-        let items: Vec<_> = (0..501)
-            .map(|i| json!({"key": i.to_string(), "children": []}))
-            .collect();
-        assert!(problem(json!({"type": "list", "empty": "", "items": items})).contains("501 条"));
         let table =
             json!({"type": "table", "columns": vec!["a"; 20], "rows": vec![vec![""; 20]; 500]});
         assert!(problem(many(2, table)).contains("内容太多"));
@@ -1840,10 +1934,6 @@ mod tests {
             problem(many(20, json!({"type": "text", "text": "\n".repeat(1500)})))
                 .contains("内容太多")
         );
-        let label = json!({"type": "button", "label": "字".repeat(41), "action": {"name": "a"}});
-        assert!(problem(label).contains("超过 40 个字"));
-        let data = json!({"type": "button", "label": "a", "action": {"name": "a", "data": "x".repeat(10_000)}});
-        assert!(problem(data).contains("data 超过"));
     }
 
     /// 新部件里不合格的写法，都要说清楚哪里不对。
@@ -1858,7 +1948,32 @@ mod tests {
         let item = |i: Value| json!({"type": "list", "empty": "无", "items": [i]});
         let days = |d: Value| json!({"type": "calendar", "month": "2026-12", "days": [d]});
         let image = |path: &str| json!({"type": "image", "path": path, "alt": "收据"});
+        let order = |i: Value| json!({"type": "list", "empty": "无", "items": [i], "reorder": act});
+        let column = |c: Value| json!({"type": "column", "search_all": true, "children": [c]});
+        let plain = json!({"type": "column", "search": true, "children": []});
+        assert!(check(&column(plain)).is_ok(), "里面的只用来按类别筛");
         for (v, why) in [
+            (order(json!({"key": "a\nb", "title": "t"})), "key 里有换行"),
+            (
+                json!({"type": "popup", "label": "开", "children": [order(json!({"key": "a", "title": "t"}))]}),
+                "不能写 reorder",
+            ),
+            (
+                column(column(json!({"type": "text", "text": "x"}))),
+                "只能有一处",
+            ),
+            (
+                json!({"type": "column", "search": true, "children": [column(json!({"type": "text", "text": "x"}))]}),
+                "不能再有能搜索的",
+            ),
+            (
+                json!({"type": "column", "search": true, "search_all": true, "children": []}),
+                "只能写一样",
+            ),
+            (
+                json!({"type": "row", "children": [{"type": "column", "redraw_at": 1, "children": []}]}),
+                "最外面",
+            ),
             (image("https://example.com/a.png"), "不能写网址"),
             (image("data:image/png;base64,AAAA"), "不能写网址"),
             (image("收据/a.png"), "绝对路径"),
@@ -1878,10 +1993,6 @@ mod tests {
                 "不能再写 icon",
             ),
             (
-                json!({"type": "grid", "children": vec![image("~/a.png"); 201]}),
-                "超过 200 张",
-            ),
-            (
                 json!({"type": "grid", "children": [{"type": "column", "glance": {"label": "a", "value": "b"}, "children": []}]}),
                 "只能写在最外面",
             ),
@@ -1894,8 +2005,8 @@ mod tests {
                 "只能写一样",
             ),
             (
-                json!({"type": "tabs", "tabs": [{"label": "一", "children": []}]}),
-                "至少要有两页",
+                json!({"type": "tabs", "style": "pages", "tabs": []}),
+                "至少要有一页",
             ),
             (
                 json!({"type": "tabs", "tabs": [{"label": "一", "children": []}, {"label": "一", "children": []}]}),

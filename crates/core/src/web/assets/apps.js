@@ -112,20 +112,21 @@ export async function one(root, { id }) {
       uses && uses.alert,
       !info.pending && review.together && bringBack(info, review, redraw),
       results.has(id) && executed(results.get(id), info, redraw),
-      ready && !info.pending && entries.length > 0 && lately(entries, id),
-      info.pending ? (review.one_step ? together(info, review, settings, look, asks(info, models).length > 0, redraw)
-        : steps(info, review, settings, redraw))
-        : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review, info, redraw, false)],
-      setup(info, review, settings, uses && uses.row, redraw),
-      h("section", { "aria-labelledby": "more" }, h("h2", { id: "more" }, "更多"),
-        h("div", { class: "folds" },
-          h("a", { class: "fold", href: explain(id) }, "让模型用大白话解释它"),
-          h("details", { class: "inner", open: !!info.pending && !!info.active }, h("summary", {}, "版本和代码"),
-            versionList(info, versions, redraw),
-            source(info),
-            h("p", { class: "hint" }, "应用 ID：", u(info.app, "id"))),
-          going && going.rows),
-        going && going.notes));
+      h("div", { class: "parted app-split" },
+        ready && !info.pending && entries.length > 0 && lately(entries, id),
+        h("div", { class: "parted app-does" }, info.pending ? (review.one_step ? together(info, review, settings, look, asks(info, models).length > 0, redraw)
+          : steps(info, review, settings, redraw))
+          : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review, info, redraw, false)]),
+        setup(info, review, settings, uses && uses.row, redraw),
+        h("section", { class: "app-more", "aria-labelledby": "more" }, h("h2", { id: "more" }, "更多"),
+          h("div", { class: "folds" },
+            h("a", { class: "fold", href: explain(id) }, "让模型用大白话解释它"),
+            h("details", { class: "inner", open: !!info.pending && !!info.active }, h("summary", {}, "版本和代码"),
+              versionList(info, versions, redraw),
+              source(info),
+              h("p", { class: "hint" }, "应用 ID：", u(info.app, "id"))),
+            going && going.rows),
+          going && going.notes)));
     if (lost) toast("应用换了版本，没有保存的设置没有留下");
   }
   await draw(true);
@@ -164,7 +165,7 @@ function setup(info, review, settings, model, redraw) {
     settings.length > 0 && h("details", {}, h("summary", {}, "改设置",
       h("span", { class: "row-value" }, u(settings.map((s) => s.spec.title).join("、")))), settingsForm(info, settings, redraw, false, review.one_step)),
   ];
-  return (fixed || model) && h("section", { "aria-labelledby": "setup" }, h("h2", { id: "setup" }, "设置"),
+  return (fixed || model) && h("section", { class: "app-set", "aria-labelledby": "setup" }, h("h2", { id: "setup" }, "设置"),
     h("div", { class: "folds" }, fixed, model));
 }
 
@@ -263,7 +264,7 @@ const more = (info, redraw) => {
 };
 
 /** 最近做了什么；点进去看细节，或撤销。 */
-const lately = (entries, app) => h("section", { "aria-labelledby": "lately" },
+const lately = (entries, app) => h("section", { class: "app-did", "aria-labelledby": "lately" },
   h("div", { class: "heading" }, h("h2", { id: "lately" }, "最近做了什么"), h("a", { href: `#/timeline?app=${encodeURIComponent(app)}`, "aria-label": "它做过的全部" }, "全部")),
   h("ul", { class: "rows" }, entries.map((e) => h("li", {}, h("a", { class: "row", href: e.run_id ? `#/timeline?run=${e.run_id}` : "#/timeline" },
       h("span", { class: "row-main" }, h("strong", {}, saidOrDid(e)),

@@ -97,6 +97,9 @@ pub struct Context {
     /// 最近 10 次有结果的运行，新的在前，不含正在进行的。只有 view 和 act 里有
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<PastRun>,
+    /// 用户正在写了 `search_all` 的地方搜的字，几个词用空格隔开。只有 view 里有，没有在搜就没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
 }
 
 /// 应用以前的一次运行。
@@ -289,6 +292,7 @@ impl Core {
                 Some(_) => self.past_runs(r.app.id())?,
                 None => vec![],
             },
+            search: None,
         });
         let (export, input) = match export {
             Some(a) => (Export::Act, a),

@@ -235,6 +235,9 @@ pub enum Command {
         /// 看待启用的版本（要预演的应用，权限要确认过）；默认看正在用的
         #[serde(default)]
         preview: bool,
+        /// 用户在写了 `search_all` 的地方搜的字，交给应用
+        #[serde(default)]
+        search: Option<String>,
     },
     /// 取界面里的一张图片，见 `ui/picture.rs`。应用拿不到它
     AppPicture {

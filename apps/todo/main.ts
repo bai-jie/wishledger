@@ -1,4 +1,5 @@
 // 一件事一个键：todo/加入的时间-随机数，列出来就是先后顺序。due 是哪天要做，clock 是那天几点提醒，at 是什么时候做完的。
+// 拖着排过的，先后记在 order 里：键的数组。
 type Todo = { title: string; done: boolean; due?: string; clock?: string; at?: number };
 type Item = { key: string; value: Todo };
 const DAY = 86_400_000;
@@ -17,6 +18,8 @@ async function all() {
   } while (after);
   return items;
 }
+
+const arranged = async () => ((await state.get({ key: "order" })).value ?? []) as string[];
 
 /** “15:30”“下午3点”“晚上 8 点半”；说不通的不算。 */
 function clockOf(text: string): string | undefined {
@@ -74,11 +77,17 @@ export async function view(): Promise<View> {
   const today = (await time.now()).iso.slice(0, 10);
   const items = await all();
   const left = items.filter((i) => !i.value.done);
+  // 排过的在前，没排过的照加入的先后
+  const order = new Map((await arranged()).map((key, i) => [key, i]));
+  const rank = (i: Item) => order.get(i.key) ?? order.size;
+  left.sort((a, b) => rank(a) - rank(b));
   const finished = items.filter((i) => i.value.done).sort((a, b) => (b.value.at ?? 0) - (a.value.at ?? 0));
   const due = (i: Item) => i.value.due ?? "";
+  // 同一天的仍照排好的先后
   const dated = left.filter(due).sort((a, b) => due(a).localeCompare(due(b)));
   const late = dated.filter((i) => due(i) < today);
   const now = dated.filter((i) => due(i) === today);
+  // 按日子排的几组，先后由日子定，不能拖
   const groups: [string, Item[], boolean][] = [
     ["过期的", late, true],
     ["今天", now, false],
@@ -144,7 +153,7 @@ export async function view(): Promise<View> {
           ...groups.flatMap(([title, those, date]): View[] => {
             const shown = those.slice(0, room);
             room -= shown.length;
-            return shown.length > 0 ? [{ type: "list", title: title || undefined, empty: "", items: shown.map((i) => row(i, date)) }] : [];
+            return shown.length > 0 ? [{ type: "list", title: title || undefined, empty: "", items: shown.map((i) => row(i, date)), reorder: date || shown.length < those.length ? undefined : { name: "move" } }] : [];
           }),
           ...(finished.length > 0
             ? [{
@@ -185,6 +194,14 @@ export async function act(a: UiAction): Promise<string> {
     const done = (await all()).filter((i) => i.value.done).slice(0, 200);
     for (const i of done) await state.set({ key: i.key, value: null });
     return `清掉了 ${done.length} 件`;
+  }
+  if (a.name === "move") {
+    const now = a.values.order.split("\n");
+    // 删掉的不再记着
+    const known = new Set((await all()).map((i) => i.key));
+    const others = (await arranged()).filter((key) => known.has(key) && !now.includes(key));
+    await state.set({ key: "order", value: [...others, ...now.filter((key) => known.has(key))] });
+    return "排好了";
   }
   const old = (await state.get({ key: a.data })).value as Todo | null;
   if (!old) throw new InputError("这件事已经删掉了");

@@ -548,6 +548,7 @@ fn guide(c: &Client, app: &str) -> Result<(), String> {
                 let view = c.run(Command::AppView {
                     app: app.into(),
                     preview: true,
+                    search: None,
                 });
                 let text = match view {
                     Ok(Response::AppView(v)) => from + &show::look(&v, &r),
@@ -1005,7 +1006,11 @@ fn run(args: Args) -> Result<(), String> {
         Sub::ExportApp(a) => return data::export(&c, a, args.json),
         Sub::Share(a) => return data::share(&c, a, args.json),
         Sub::Trigger { app } => Command::Trigger { app },
-        Sub::View { app, preview } => Command::AppView { app, preview },
+        Sub::View { app, preview } => Command::AppView {
+            app,
+            preview,
+            search: None,
+        },
         Sub::Undo { run, request } => match (run, request) {
             (_, Some(request)) => Command::UndoRequest { request },
             (Some(run), None) => Command::UndoRun { run },

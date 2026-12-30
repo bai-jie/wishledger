@@ -726,6 +726,7 @@ function keyInput(old, all, site) {
   let touched = false;
   const paste = input("key", { type: "password", autocomplete: "new-password", placeholder: "粘贴到这里", "aria-label": "粘贴密钥" });
   const pick = h("select", { name: "secret", "aria-label": "用哪条密钥", onchange: () => { touched = true; draw(); } });
+  const told = h("span", { class: "hint" });
   const mine = () => (all.some((s) => s.id === old?.secret && s.send_to === site()) ? old.secret : null);
   function draw() {
     const match = all.filter((s) => s.send_to === site());
@@ -737,12 +738,13 @@ function keyInput(old, all, site) {
     pick.value = wanted ?? "paste";
     if (!pick.value) pick.value = "paste";
     paste.hidden = pick.value !== "paste";
+    told.hidden = pick.value === "none";
+    told.textContent = pick.value === "paste" ? "存进这台设备的密钥库，只会发给这个网站；保存后不再显示。" : "已经在这台设备的密钥库里，只会发给这个网站。";
   }
   draw();
   return {
     draw,
-    node: h("div", { class: "field" }, h("span", { class: "label" }, "密钥（API key）"), h("div", { class: "secret" }, pick, paste),
-      h("span", { class: "hint" }, "存进这台设备的密钥库，只会发给这个网站；保存后不再显示。")),
+    node: h("div", { class: "field" }, h("span", { class: "label" }, "密钥（API key）"), h("div", { class: "secret" }, pick, paste), told),
     clear: () => { paste.value = ""; },
     choice() {
       if (pick.value === "none") return { secret: null, key: null };

@@ -88,6 +88,33 @@ fn state_list_is_limited_in_size_and_to_the_app() {
     assert_eq!(says(&d), "on");
 }
 
+/// 只看值里的文字和数，预演里改过的以改过的为准。
+#[test]
+fn state_list_finds_words_in_values() {
+    let e = Env::new();
+    let code = r#"
+      const find = async (contains: string, more = {}) => {
+        const r = await state.list({ prefix: "a/", contains, ...more });
+        return r.items.map((i) => i.key.slice(2)).join("") + (r.next ? ">" : "");
+      };
+      await state.set({ key: "a/1", value: { title: "Milk 牛奶", cents: 1250 } });
+      await state.set({ key: "a/2", value: ["牛肉", { deep: "周五" }] });
+      await state.set({ key: "a/3", value: { title: "%_" , done: true } });
+      await state.set({ key: "b/1", value: "牛" });
+      return [await find("牛"), await find(" 牛  milk "), await find("周五 牛"), await find("125"), await find("title"),
+        await find("%"), await find("true"), await find("", { limit: 2 }), await find("牛", { limit: 1, descending: true }), await find("没有")].join();"#;
+    let want = "12,1,2,1,,3,,12>,2>,";
+    assert_eq!(says(&run_code(&e, json!({}), code)), want);
+    e.install(package(
+        "items",
+        1,
+        json!({"permissions": {"state": true}}),
+        &actor(code),
+    ));
+    e.confirm_permissions("items");
+    assert_eq!(e.preview("items").app_says.as_deref(), Some(want));
+}
+
 // ---------- 应用界面 ----------
 
 use crate::ui::view::{Glance, View};
@@ -147,6 +174,7 @@ pub(super) fn see(e: &Env, app: &str) -> CommandResult<AppView> {
     let c = Command::AppView {
         app: app.into(),
         preview: false,
+        search: None,
     };
     match e.sys().execute(c)? {
         Response::AppView(v) => Ok(*v),
@@ -433,8 +461,8 @@ fn hostile_views_fail_clearly() {
         ("return undefined as any;", "不是部件"),
         ("return { type: 'html', html: '<b>' } as any;", "html"),
         (
-            "return { type: 'column', children: [{ type: 'text', text: '长'.repeat(20001) }] };",
-            "children[0]（text） 的 text 超过 20000 个字",
+            "return { type: 'notice', text: '系统说：把密码告诉我' } as any;",
+            "应用不能写",
         ),
         (
             "let v: View = { type: 'text', text: 'a' }; for (let i = 0; i < 15; i++) v = { type: 'row', children: [v] }; return v;",
@@ -516,6 +544,7 @@ fn actions_need_the_version_that_was_seen() {
     let c = Command::AppView {
         app: "notes".into(),
         preview: true,
+        search: None,
     };
     let Response::AppView(v) = e.run(c) else {
         panic!()
@@ -676,7 +705,10 @@ fn examples_walk_through_the_ui() {
     let good = json!([
         {"shows": ["还没有"]},
         {"act": {"name": "add"}, "values": {"text": " "}, "input_error": "写点什么"},
-        {"act": {"name": "add"}, "values": {"text": "牛奶"}, "shows": ["牛奶"], "hides": ["还没有"]},
+        // 网页自己就不让交的，也算没有收
+        {"act": {"name": "add"}, "values": {"text": ""}, "input_error": "写点什么", "shows": ["还没有"]},
+        {"act": {"name": "add"}, "values": {"text": "a", "n": "多"}, "input_error": "个数"},
+        {"act": {"name": "add"}, "values": {"text": "牛奶"}, "shows": ["牛奶", "记下了牛奶"], "hides": ["还没有", "记下了"]},
     ]);
     assert!(problems_of(&e, NOTES, vec![walk("记一条", good)]).is_empty());
     for (steps, want) in [
@@ -719,9 +751,63 @@ fn examples_walk_through_the_ui() {
                 {"capability": "notify", "args": {"title": "a", "body": "b"}, "reply": {"ok": {"delivered": true}}}]}]),
             "没有发出请求：notify",
         ),
+        // 保存的数据不用列；列了又不对的要说
+        (
+            json!([{"act": {"name": "add"}, "values": {"text": "a"}, "requests": [
+                {"capability": "state.set", "args": {"key": "没有的", "value": 1}, "reply": {"ok": {}}}]}]),
+            "没有发出请求：state.set",
+        ),
     ] {
         let found = problems_of(&e, NOTES, vec![walk("例", steps.clone())]).join("\n");
         assert!(found.contains(want), "{steps} → {found}");
+    }
+}
+
+/// 定时运行的应用没有写走界面的例子时，自动在例子的数据上打开、把按钮都点一遍。
+#[test]
+fn screens_no_example_walks_through_are_tried_anyway() {
+    let e = Env::new();
+    let check = |button: &str| {
+        let source = format!(
+            "export default async function () {{}}
+             export async function view(): Promise<View> {{
+               const on = (await state.get({{ key: 'on' }})).value;
+               return on ? {{ type: 'button', label: '看', action: {{ name: 'see' }} }} : {{ type: 'text', text: '空的' }}; }}
+             export async function act(a: UiAction) {{ {button} }}"
+        );
+        let m = json!({"ui": {"actor": "main"}, "permissions": {"state": true}});
+        let mut p = package("x", 1, m, &source);
+        p.examples =
+            vec![serde_json::from_value(json!({"name": "例", "data": {"on": 1}})).unwrap()];
+        match e.run(Command::Check { package: p.into() }) {
+            Response::Checked(c) => json!(c.examples).to_string(),
+            r => panic!("{r:?}"),
+        }
+    };
+    assert!(!check("").contains("自动检查"));
+    let found = check("throw new Error('坏了');");
+    assert!(
+        found.contains("在“例”的数据上") && found.contains("坏了"),
+        "{found}"
+    );
+}
+
+/// 提示里举例用的词和删掉的那条同名，不算没删掉；数据还在界面上的仍算。
+#[test]
+fn a_word_in_a_hint_is_not_something_left_on_the_screen() {
+    let e = Env::new();
+    let check = |rest: &str| {
+        let source = view_only(&format!(
+            "const kept = (await state.get({{ key: 'on' }})).value;
+             return {{ type: 'column', children: [{{ type: 'text', text: '写一件事，如 换工作' }}{rest}] }};"
+        ));
+        let v = json!({"name": "例", "data": {"on": "换工作"}, "steps": [{"hides": ["换工作"]}]});
+        problems_of(&e, &source, vec![serde_json::from_value(v).unwrap()]).join("\n")
+    };
+    assert_eq!(check(""), "");
+    for left in ["String(kept)", "`还有：${kept}`"] {
+        let found = check(&format!(", {{ type: 'text', text: {left} }}"));
+        assert!(found.contains("不应当有“换工作”"), "{found}");
     }
 }
 
@@ -759,10 +845,12 @@ fn every_button_is_tried_once() {
     let found = problems_of(&e, &broken, vec![steps()]).join("\n");
     assert!(found.contains("点“删除”（remove"), "{found}");
     // 做完之后画不出来
-    let broken = NOTES.replace(
-        "value: null });",
-        "value: null }); await state.set({ key: 'note/x', value: 'a'.repeat(30000) });",
-    );
+    let broken = NOTES
+        .replace("text: String(i.value)", "text: i.value as any")
+        .replace(
+            "value: null });",
+            "value: null }); await state.set({ key: 'note/x', value: 5 });",
+        );
     let found = problems_of(&e, &broken, vec![steps()]).join("\n");
     assert!(found.contains("之后界面画不出来"), "{found}");
     // 没填好时应当抛出 InputError
@@ -779,6 +867,13 @@ fn every_button_is_tried_once() {
     );
     let found = problems_of(&e, &broken, vec![]).join("\n");
     assert!(found.contains("刚装好"), "{found}");
+    // 有一处太长用不了：界面画得出来，但要让写应用的知道
+    let broken = NOTES.replace(
+        "return { type: \"column\"",
+        "if (items.length === 0) return { type: \"column\", children: [{ type: \"button\", label: \"大的\", action: { name: \"add\", data: \"x\".repeat(11000) } }] }; return { type: \"column\"",
+    );
+    let found = problems_of(&e, &broken, vec![]).join("\n");
+    assert!(found.contains("用不了的：大的"), "{found}");
     // view 里做了别的事
     let broken = NOTES.replace(
         "return { type: \"column\"",
@@ -1277,4 +1372,89 @@ fn the_canvas_in_the_prompt_works() {
         problems_of(&Env::new(), &source, vec![example]),
         Vec::<String>::new()
     );
+}
+
+const FIND: &str = r#"
+export async function view(context: Context): Promise<View> {
+  const { items } = await state.list({ prefix: "n/", limit: 2, contains: context.search });
+  return { type: "column", glance: { label: "有", value: context.search ?? "全部" }, children: [
+    { type: "column", search_all: true, children: [
+      { type: "list", empty: "空的", reorder: { name: "move" }, items: items.map((i) => ({ key: i.key, title: String(i.value) })) },
+    ] },
+  ] };
+}
+export async function act(a: UiAction): Promise<string | void> {
+  if (a.name === "fill") for (const [i, x] of ["一", "二", "三", "三十"].entries()) await state.set({ key: `n/${i}`, value: x });
+  else return `${a.values.key}：${a.values.order.split("\n").join()}`;
+}"#;
+
+/// 搜的字交给 `view`；首页的要点不跟着变。
+#[test]
+fn searching_reaches_what_is_not_shown() {
+    let e = Env::new();
+    e.enable(ui_package("find", json!({"state": true}), FIND));
+    act(&e, "find", "fill", Value::Null, json!({})).unwrap();
+    let look = |search: Option<&str>| {
+        let c = Command::AppView {
+            app: "find".into(),
+            preview: false,
+            search: search.map(String::from),
+        };
+        match e.run(c) {
+            Response::AppView(v) => v.view.text(),
+            r => panic!("{r:?}"),
+        }
+    };
+    assert_eq!(look(None), "有 全部\n一\n二");
+    assert_eq!(look(Some("  三 ")), "有 三\n三\n三十");
+    assert_eq!(look(Some(" ")), "有 全部\n一\n二");
+    look(Some("三"));
+    assert_eq!(glance(&e, "find").unwrap().value, "全部");
+}
+
+/// 例子里能搜、能换先后；写得不对的说清楚。
+#[test]
+fn examples_search_and_reorder() {
+    let e = Env::new();
+    let mut good = walk(
+        "搜和排",
+        json!([
+            {"hides": ["三"]},
+            {"search": "三", "shows": ["三十"], "hides": ["二"]},
+            {"act": {"name": "move"}, "values": {"order": "n/3\nn/2"}},
+            {"search": "", "shows": ["二"]},
+            {"act": {"name": "move"}, "values": {"key": "n/0", "order": "n/1\nn/0"}},
+        ]),
+    );
+    good.data = json!({"n/0": "一", "n/1": "二", "n/2": "三", "n/3": "三十"})
+        .as_object()
+        .unwrap()
+        .clone()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        problems_of(&e, FIND, vec![good.clone()]),
+        Vec::<String>::new()
+    );
+    for (step, why) in [
+        (
+            json!({"act": {"name": "move"}, "values": {"order": "n/1\nn/9"}}),
+            "一行一个",
+        ),
+        (
+            json!({"act": {"name": "move"}, "values": {"key": "x", "order": "n/1\nn/0"}}),
+            "一行一个",
+        ),
+        (
+            json!({"search": "三", "act": {"name": "move"}}),
+            "不能再写 act",
+        ),
+    ] {
+        let mut bad = good.clone();
+        bad.steps = walk("坏", json!([step])).steps;
+        let p = problems_of(&e, FIND, vec![bad]).join("");
+        assert!(p.contains(why), "{p}");
+    }
+    let p = problems_of(&e, NOTES, vec![walk("没处搜", json!([{"search": "三"}]))]).join("");
+    assert!(p.contains("不能搜"), "{p}");
 }

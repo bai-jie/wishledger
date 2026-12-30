@@ -109,6 +109,144 @@ export function flick(box, close) {
   }, true);
 }
 
+/** 正拿着一行。 */
+let carrying = false;
+/** 按多久算拿起来；之前手指动了，就是要滚动或往左滑。 */
+const HOLD = 380;
+/** 拿着的离屏幕上下边多近，页面就跟着滚。 */
+const EDGE = 90;
+
+/**
+ * 拿起一行换位置：手指按住一会儿再拖，鼠标直接拖；按在 `.ui-grip` 上的不用等。`which(按在哪)` 返回那一行，
+ * 没有就不管；`lift(行)` 拿起来了；`drop(行, 到第几个)` 放下了，没有换地方就没有第二个。Esc 放回去。
+ */
+export function carry(box, which, lift, drop) {
+  let hand;
+  let wait;
+  /** 拖完跟来的点击不算。 */
+  let moved = false;
+  const middle = (r) => r.top + r.height / 2;
+
+  function take() {
+    const { on } = hand;
+    const rows = [...on.parentElement.children];
+    hand.spots = rows.map((e) => ({ e, top: e.offsetTop, height: e.offsetHeight }));
+    hand.from = hand.to = rows.indexOf(on);
+    hand.scroll = window.scrollY;
+    hand.held = carrying = true;
+    on.classList.add("carried");
+    on.parentElement.classList.add("carrying");
+    lift(on);
+    follow();
+  }
+
+  /** 跟着手走，别的让开。 */
+  function follow() {
+    if (!hand?.held) return;
+    if (!hand.on.isConnected) return end(false);
+    const near = Math.min(hand.now - EDGE, 0) || Math.max(hand.now - (innerHeight - EDGE), 0);
+    // 本来就在边上拿起来的，往那边拖才滚
+    if (near && (hand.now - hand.y) * near > 0) window.scrollBy({ top: Math.sign(near) * Math.min(14, 2 + Math.abs(near) / 6), behavior: "instant" });
+    const { spots, from, on } = hand;
+    const mine = spots[from];
+    const first = spots[0].top - mine.top;
+    const last = spots.at(-1).top + spots.at(-1).height - mine.top - mine.height;
+    const by = Math.min(last, Math.max(first, hand.now - hand.y + window.scrollY - hand.scroll));
+    const at = middle(mine) + by;
+    let to = from;
+    spots.forEach((s, i) => {
+      // 盖过那一行的一半就换
+      const half = mine.height / 2;
+      const away = i < from && at - half < middle(s) ? mine.height : i > from && at + half > middle(s) ? -mine.height : 0;
+      if (away > 0) to = Math.min(to, i);
+      if (away < 0) to = Math.max(to, i);
+      if (i !== from) s.e.style.transform = away ? `translateY(${away}px)` : "";
+    });
+    hand.to = to;
+    on.style.transform = `translateY(${by}px)`;
+    requestAnimationFrame(follow);
+  }
+
+  async function end(done) {
+    clearTimeout(wait);
+    const h = hand;
+    hand = undefined;
+    if (!h?.held) return;
+    moved = true;
+    setTimeout(() => { moved = false; });
+    const { on, spots, from } = h;
+    const to = done ? h.to : from;
+    const [mine, there] = [spots[from], spots[to]];
+    if (!done) for (const s of spots) if (s.e !== on) s.e.style.transform = "";
+    await glide(on, `translateY(${to > from ? there.top + there.height - mine.top - mine.height : there.top - mine.top}px)`, 160);
+    carrying = false;
+    on.classList.remove("carried");
+    on.parentElement?.classList.remove("carrying");
+    for (const s of spots) s.e.style.transform = "";
+    drop(on, to === from ? undefined : to);
+  }
+
+  const start = (e, x, y) => {
+    if (carrying) return;
+    clearTimeout(wait);
+    const on = which(e.target);
+    hand = on ? { on, x, y, now: y, grip: !!e.target.closest(".ui-grip") } : undefined;
+  };
+  box.addEventListener("touchstart", (e) => {
+    if (e.touches.length > 1) return void end(false);
+    start(e, e.touches[0].clientX, e.touches[0].clientY);
+    if (hand && !hand.held && !hand.grip) wait = setTimeout(() => hand && take(), HOLD);
+  }, { passive: true });
+  box.addEventListener("touchmove", (e) => {
+    if (!hand) return;
+    const { clientX: x, clientY: y } = e.touches[0];
+    if (hand.grip && !hand.held && Math.abs(y - hand.y) > 4) take();
+    if (hand.held) {
+      if (e.cancelable) e.preventDefault();
+      hand.now = y;
+    } else if (Math.hypot(x - hand.x, y - hand.y) > 8) {
+      clearTimeout(wait);
+      hand = undefined;
+    }
+  }, { passive: false });
+  box.addEventListener("touchend", (e) => {
+    if (hand?.held && e.cancelable) e.preventDefault();
+    end(true);
+  });
+  box.addEventListener("touchcancel", () => end(false));
+  // 按久了系统会弹出菜单、选中文字
+  box.addEventListener("contextmenu", (e) => { if (hand && e.pointerType !== "mouse") e.preventDefault(); });
+
+  box.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button === 0) start(e, e.clientX, e.clientY); });
+  box.addEventListener("dragstart", (e) => { if (e.target.closest?.(".moves")) e.preventDefault(); });
+  const mouse = (f) => (e) => { if (hand && e.pointerType === "mouse") f(e); };
+  // 拖到框外面、在外面松开也算
+  const all = {
+    pointermove: mouse((e) => {
+      hand.now = e.clientY;
+      if (!hand.held && Math.abs(e.clientY - hand.y) > 6) take();
+    }),
+    pointerup: mouse(() => end(true)),
+    pointercancel: mouse(() => end(false)),
+    keydown: (e) => {
+      if (e.key !== "Escape" || !hand?.held) return;
+      e.preventDefault();
+      e.stopPropagation();
+      end(false);
+    },
+  };
+  for (const [type, f] of Object.entries(all)) document.addEventListener(type, f, true);
+  box.addEventListener("click", (e) => {
+    if (!moved || e.detail === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+  return () => {
+    end(false);
+    for (const [type, f] of Object.entries(all)) document.removeEventListener(type, f, true);
+  };
+}
+
 /**
  * 按住一行往左滑，露出 `.ui-swipe` 里的按钮。`row(按在哪)` 返回那一行，没有就不管；
  * 松手后由 `settle(那一行, 露出多宽)` 定下来。上下滚动照常归浏览器（样式里写了 touch-action: pan-y）。
@@ -122,6 +260,8 @@ export function slide(box, row, settle) {
     hand = on ? { on, line, wide: line.querySelector(".ui-swipe").offsetWidth, x: e.touches[0].clientX, y: e.touches[0].clientY, time: e.timeStamp, from: offset(line), to: 0, held: false } : undefined;
   }, { passive: true });
   box.addEventListener("touchmove", (e) => {
+    // 按久了，变成挪动这一行
+    if (carrying) hand = undefined;
     if (!hand) return;
     const by = e.touches[0].clientX - hand.x;
     const down = Math.abs(e.touches[0].clientY - hand.y);

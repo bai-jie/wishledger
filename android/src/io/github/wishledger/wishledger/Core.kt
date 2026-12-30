@@ -250,7 +250,7 @@ object Core {
 
     private fun now() = JSONObject().put(
         "now", JSONObject().put("files", Environment.isExternalStorageManager()).put("looking", looking)
-            .put("reachable", visible || Notes.allowed(context)),
+            .put("reachable", visible || Notes.allowed(context)).put("pops", Notes.allowed(context)),
     )
 
     /** 改了时间或时区：以前说的下一次不算了，让它重新说。 */

@@ -5,7 +5,7 @@ import { appBar } from "/appbar.js";
 import { colored } from "/effects.js";
 import { opened } from "/look.js";
 import { run } from "/api.js";
-import { action, button, empty, escape, feel, fill, h, message, turns, u } from "/dom.js";
+import { action, button, empty, escape, feel, fill, h, hush, message, turns, u } from "/dom.js";
 import { firstReminder, hearing } from "/phone.js";
 import { board } from "/widgets.js";
 import { skipped } from "/apps.js";
@@ -15,6 +15,10 @@ import { appTitle, flags, notDone, tag } from "/words.js";
 
 /** 两次自动重画至少隔多久。 */
 const GAP = 2000;
+/** 应用说到什么时刻再画一次的，接连几次至少隔多久。 */
+const AGAIN = 10_000;
+/** 搜的字停多久没变才去找。 */
+const TYPED = 350;
 /** 离上一下多久之内算同一次双击；连着勾几件事比这慢。 */
 const DOUBLE = 350;
 /** 夹在系统的话里的应用的字、角上的说明，最多多长、几条。 */
@@ -124,6 +128,12 @@ export async function show(root, { id, reload }) {
   let broken = false;
   let last = 0;
   let timer;
+  /** 应用说的时刻，和上一次因此重画是什么时候 */
+  let alarm;
+  let woke = -Infinity;
+  /** 正在搜的字 */
+  let words = "";
+  let typing;
   let stopped = false;
   let composing = false;
   /** 做过操作，还没看它定没定提醒 */
@@ -140,7 +150,7 @@ export async function show(root, { id, reload }) {
   const foot = h("div", {});
   const queue = queueOf(id);
   const begin = turns();
-  const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing, stale: later, code: () => run("app_canvas", { app: id, version: drawn.version }), picture: (which) => run("app_picture", { app: id, drawing, ...which }),
+  const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing, stale: later, look: searchFor, code: () => run("app_canvas", { app: id, version: drawn.version }), picture: (which) => run("app_picture", { app: id, drawing, ...which }),
     // 面板弹出时，下面的都点不了：没做成的要在面板里说
     onsheet: (place) => {
       if (place && result.querySelector(".brief")) say();
@@ -198,6 +208,25 @@ export async function show(root, { id, reload }) {
       "按它的权限，在这里填的内容可能会发给：", info.sends_to.map((x, i) => [i > 0 && "、", u(x)]), "。"));
   }
 
+  function searchFor(next, now) {
+    words = next;
+    clearTimeout(typing);
+    typing = setTimeout(() => !stopped && refresh(true), now ? 0 : TYPED);
+  }
+
+  /** 到了应用说的时刻再画一次。早就过了的不理；没在看这个网页时不画，回来时本来就会画。 */
+  function rouse() {
+    clearTimeout(alarm);
+    const at = info.view.redraw_at;
+    if (stopped || at === undefined || at < Date.now() - AGAIN) return;
+    const wait = Math.max(at, woke + AGAIN) - Date.now();
+    alarm = setTimeout(() => {
+      if (Date.now() < at) return rouse();
+      woke = Date.now();
+      later();
+    }, Math.min(Math.max(wait + 100, 0), 3_600_000));
+  }
+
   /** 正在选日期、下拉框或用输入法时换掉元素会打断用户。 */
   const picking = () => composing || (body.contains(document.activeElement) && document.activeElement.matches("select, input[type=date], input[type=time]"));
 
@@ -205,11 +234,13 @@ export async function show(root, { id, reload }) {
     clearTimeout(timer);
     last = Date.now();
     const turn = begin(own);
+    const search = words;
     try {
-      const next = await run("app_view", { app: id });
+      const next = { ...await run("app_view", { app: id, search }), search: search.trim().split(/\s+/).join(" ") };
       await turn.free();
       if (stopped || turn.late()) return;
       info = next;
+      rouse();
       const was = broken;
       broken = false;
       if (!turn.must() && picking()) return later();
@@ -245,6 +276,7 @@ export async function show(root, { id, reload }) {
   /** 换成新的一条，不叠起来。 */
   const say = (box) => {
     clearTimeout(gone);
+    if (box) hush();
     fill(result, box);
   };
   /** 停在那里，等用户说知道了。 */
@@ -357,6 +389,7 @@ export async function show(root, { id, reload }) {
   queue.page = page;
   if (info.enabled) opened(id);
   draw(true);
+  rouse();
   if (queue.doing.size > 0) working();
   return {
     title: `应用“${escape(info.name)}”`,
@@ -368,6 +401,8 @@ export async function show(root, { id, reload }) {
       unguard();
       lifting.disconnect();
       clearTimeout(timer);
+      clearTimeout(alarm);
+      clearTimeout(typing);
       clearTimeout(gone);
       document.removeEventListener("visibilitychange", visible);
     },

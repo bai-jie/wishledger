@@ -701,6 +701,9 @@ fn reminded(r: &Record) -> String {
         let at = b["reminder"].as_i64().map(shown).unwrap_or_default();
         return format!("停用期间错过了 {at} 的提醒{what}");
     }
+    if b["unseen"] == true && b["refused"].is_null() {
+        return format!("到了定好的时刻，系统不让弹出通知，没有提醒到你{what}");
+    }
     match b["refused"].as_str() {
         Some(why) => format!("到了定好的时刻，没有提醒你{what}（{why}）"),
         None if b["late"] == true => format!("提醒了你{what}（比定好的时刻晚）"),

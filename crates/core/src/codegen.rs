@@ -53,8 +53,12 @@ fn ts(s: &Value, indent: usize) -> String {
     }
     for k in ["oneOf", "anyOf"] {
         if let Some(v) = o.get(k).and_then(Value::as_array) {
-            let v: Vec<_> = v.iter().map(|s| ts(s, indent)).collect();
-            return v.join(" | ");
+            // 每种写法自己的说明放在它前面，如哪些部件不能放在哪里
+            let one = |s: &Value| match (&s["description"], s["properties"].is_object()) {
+                (Value::String(d), true) => format!("/** {} */ {}", comment(d), ts(s, indent)),
+                _ => ts(s, indent),
+            };
+            return v.iter().map(one).collect::<Vec<_>>().join(" | ");
         }
     }
     let one = |t: &str| match t {
@@ -282,13 +286,15 @@ fn message(provides: &[&String]) -> String {
     let mut out = vec![];
     for one in all["oneOf"].as_array().into_iter().flatten() {
         if provides.is_empty() || one["properties"]["kind"]["const"] != "request" {
-            out.push(ts(one, 0));
+            // 先看 `kind` 还是先看 `type`，都能写
+            let request = "kind: \"request\";\n";
+            out.push(ts(one, 0).replace(request, &format!("{request}  type?: undefined;\n")));
             continue;
         }
         for name in provides {
             let name = Value::from(name.as_str());
             out.push(format!(
-                "{{\n  kind: \"request\";\n  capability: {name};\n  \
+                "{{\n  kind: \"request\";\n  type?: undefined;\n  capability: {name};\n  \
                  args: AppCapabilities[{name}][\"request\"];\n  /** 发出请求的应用 */\n  from: string;\n}}"
             ));
         }

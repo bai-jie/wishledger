@@ -199,6 +199,7 @@ fn stopping_keeps_them_silent_and_starting_tells_what_was_missed() {
         let c = Command::AppView {
             app: "a".into(),
             preview: false,
+            search: None,
         };
         let Response::AppView(v) = e.run(c) else {
             panic!()
@@ -399,4 +400,29 @@ fn deleting_contents_removes_what_was_said() {
     let all = json!(left.iter().map(|r| &r.body).collect::<Vec<_>>()).to_string();
     assert!(!all.contains("秘密") && !all.contains("别忘"), "{all}");
     assert!(e.timeline()[0].summary.starts_with("提醒了你（"));
+}
+
+/// 系统不让弹出通知：照样算到点了，动态里如实写。
+#[test]
+fn one_that_could_not_pop_up_is_told_as_it_is() {
+    let pops = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let p = pops.clone();
+    let e = Env::with(move |o| {
+        let p = p.clone();
+        o.may_pop = Arc::new(move || p.load(Ordering::SeqCst));
+    });
+    install(&e, "a");
+    let at = from(10 * MIN);
+    set(&e, "a", "一", at, false);
+    set(&e, "a", "二", at + 5 * MIN, false);
+    sent_at(&e, at);
+    pops.store(true, Ordering::SeqCst);
+    sent_at(&e, at + 5 * MIN);
+    let told: Vec<_> = e.timeline().into_iter().map(|t| t.summary).collect();
+    for s in [
+        "到了定好的时刻，系统不让弹出通知，没有提醒到你“该一了”：别忘",
+        "提醒了你“该二了”：别忘",
+    ] {
+        assert!(told.iter().any(|t| t == s), "{told:?}");
+    }
 }
