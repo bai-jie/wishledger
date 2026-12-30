@@ -36,7 +36,9 @@ oxc_transformer = "0.164.0"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 libc = "0.2.192"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
-rustix = { version = "1.1.7", features = ["event", "fs", "process"] }
+rustix = { version = "1.1.7", features = ["event", "fs", "net", "param", "process"] }
+# 设备互联的安全层（link/secure.rs）。ureq 已经带着它，加密后端也一样
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
 schemars = { version = "1.2.3", features = ["preserve_order"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
@@ -70,7 +72,6 @@ wasmtime = { version = "=52.0.1", default-features = false, features = ["craneli
 
 [dev-dependencies]
 rusqlite = { version = "0.44.0", features = ["trace"] }
-rustix = { version = "1.1.7", features = ["net"] }
 tempfile = "3.27.0"
 
 # 测试里假的 Secret Service

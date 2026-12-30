@@ -33,6 +33,7 @@ jobs:
       # Ubuntu 默认限制非特权用户建 namespace，命令沙箱要用
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: cargo test --locked --no-fail-fast
+      - run: tests/link/run.sh target/debug/wishledger
       - run: python3 -m unittest discover -s packaging
       # main 上的由 release.yml 另外编译、打包，这里只给 PR 留一份
       - if: github.event_name == 'pull_request'
