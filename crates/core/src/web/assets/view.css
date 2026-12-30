@@ -192,6 +192,8 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 /* 按钮 */
 .app-ui button.ui-press { border: 0; min-height: 40px; border-radius: 99px; font-size: calc(var(--text) * .97); font-weight: 600; line-height: 1.4; padding: var(--s2) var(--s4); gap: var(--s2); justify-content: center; background: var(--fill-2); color: var(--ink); white-space: normal; transition: transform .12s; }
 .app-ui button.ui-press:active:not(:disabled) { transform: scale(.97); }
+/* 缩小时按得到的地方不缩，见 effects.css */
+:is(body:not([data-feel="morph"], [data-feel="glow"]), dialog) .app-ui button.ui-press:active:not(:disabled)::after { content: ""; position: absolute; z-index: -1; inset: -1.55%; }
 .app-ui button.ui-press:is(.primary, .main) { background: var(--press); color: var(--press-ink); }
 .app-ui button.ui-press.danger { background: var(--bad-soft); color: var(--bad); }
 .ui-press .icon { width: 1.2em; height: 1.2em; }

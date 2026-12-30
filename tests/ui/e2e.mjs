@@ -2668,6 +2668,14 @@ async function phoneWork() {
       return r.paints > 0 && r.paints <= 20;
     }).catch((e) => { throw new Error(`${e.message} 重画了几次：${paints}`); });
   }
+  // 缩小的只是样子：按在边上、慢慢松手也算点了
+  await p.evaluate(() => { document.body.dataset.feel = "shrink"; window.scrollTo(0, 0); });
+  await sleep(600);
+  const side = await p.$eval(card, (e) => { const r = e.getBoundingClientRect(); return [r.x + 1, r.y + r.height / 2]; });
+  await p.touchscreen.touchStart(...side);
+  await sleep(200);
+  await p.touchscreen.touchEnd();
+  await until("按在卡片边上也打开", () => p.evaluate(() => location.hash !== "#/apps"));
   await p.close();
 }
 
@@ -3827,6 +3835,14 @@ async function doubleClicks() {
     await until(`在第 ${i + 1} 页`, async () => (await page.$eval(".app-ui", (e) => e.innerText)).includes(`在第 ${i + 1} 页`) && !(await (await find("下一页", ".app-ui")).evaluate((e) => e.disabled)));
   }
   assert.equal(await noted(), null);
+  // 按在宽按钮的边上、慢慢松手也算：它按下时会缩小一点，松手时鼠标下面已经不是它的样子了
+  for (const [n, x] of [[6, next.x + 2], [7, next.x + next.width - 2]]) {
+    await page.mouse.move(x, next.y + next.height / 2);
+    await page.mouse.down();
+    await sleep(200);
+    await page.mouse.up();
+    await until(`在第 ${n} 页`, async () => (await page.$eval(".app-ui", (e) => e.innerText)).includes(`在第 ${n} 页`) && !(await (await find("下一页", ".app-ui")).evaluate((e) => e.disabled)));
+  }
   await press(0, 5000, 1);
   await count(0);
 }

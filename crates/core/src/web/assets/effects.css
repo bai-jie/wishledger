@@ -259,6 +259,18 @@ html::view-transition-old(root), html::view-transition-new(root) { animation-dur
   :root:not([data-effects="off"]) :is(button:not(.link, .approve, .reject, .danger), .button, .app-card, .app-icons a, #nav a)[data-press=""] { transform: scale(.965); transition-duration: .07s; }
 }
 
+/* 缩小的只是样子，按得到的地方不缩：不然按在宽按钮的边上，松手时它已经缩到旁边去了，这一下就不算。它靠 transform 定位，只在真的缩小时有 */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-effects="off"]) {
+    & :is(body:not([data-feel="morph"], [data-feel="glow"]), .guard, dialog) {
+      & button:not(.link, .approve, .reject, .danger, .row, .entry-head, .ui-hit, .fold, .about, .back, .ui-look):active:not(:disabled)::after,
+      & .button:active:not(:disabled)::after, & .app-card:active::after, & .app-icons a:active::after,
+      & :is(button:not(.link, .approve, .reject, .danger, .fold, .about, .back, .ui-look), .button, .app-card, .app-icons a)[data-press=""]::after { content: ""; position: absolute; z-index: -1; inset: -1.82%; }
+    }
+    & #nav a:active::after, & #nav a[data-press=""]::after { content: ""; position: absolute; z-index: -1; inset: -1.82%; }
+  }
+}
+
 /* 按下的另外两种（外观里的“按下时”）：变方；从里面亮起来。都不画到自己的形状外面；一行一行的只变色（app.css 的 --pressed）。
    变方不慢慢变：圆角一帧一帧变，每帧都要重画，手指落在卡片上开始滚动时会掉帧 */
 [data-feel="morph"] :is(:active, [data-press=""]):is(button:not(.link, .approve, .reject, .danger, .row, .entry-head, .ui-hit, .fold, .ui-fold, .ui-float *), .button, .app-card, .app-icons a):not(:disabled, .guard *, dialog *) { transform: none !important; border-radius: 8px; background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 100%); }
