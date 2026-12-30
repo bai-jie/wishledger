@@ -5,7 +5,11 @@ use std::{
 };
 
 use super::*;
-use crate::{approver::RuleSpec, core::SystemOptions};
+use crate::{
+    approver::RuleSpec,
+    core::SystemOptions,
+    devices::{DeviceKind, DeviceRights, NewDevice},
+};
 
 struct Env {
     _root: tempfile::TempDir,
@@ -532,6 +536,85 @@ fn the_shell_can_pass_on_a_whole_app_file() {
         assert!(String::from_utf8_lossy(&r).contains("不完整"), "{path}");
     }
     assert_eq!(e.web.call("/api/command", big.as_bytes()).0, 413);
+}
+
+/// 别的设备发起的，只有它自己取得到结果；取的时候权限不够了也不给。
+#[test]
+fn results_go_only_to_the_device_that_asked() {
+    let e = Env::new();
+    let (a, b) = (DeviceKey([1; 32]), DeviceKey([2; 32]));
+    let core = e.web.system.core();
+    for (key, name) in [(a, "甲"), (b, "乙")] {
+        core.add_device(NewDevice {
+            key,
+            name: name.into(),
+            said: String::new(),
+            kind: DeviceKind::Phone,
+            mine: true,
+            rights: DeviceRights::Approve,
+        })
+        .unwrap();
+    }
+    let result = r#"{"ok":1}"#;
+    let put = |id, from: Option<Need>| {
+        let from = from.map(|need| (a, need));
+        let done = Some((Instant::now(), result.as_bytes().to_vec()));
+        lock(&e.web.jobs).all.insert(id, Work { from, done });
+    };
+    let take = |who: Option<&DeviceKey>, id: u64| {
+        let body = json!({"job": id}).to_string();
+        let (_, r) = match who {
+            Some(d) => e.web.call_from(d, JOB, body.as_bytes()),
+            None => e.web.call(JOB, body.as_bytes()),
+        };
+        String::from_utf8(r.into_owned()).unwrap()
+    };
+    put(71, Some(Need::Approve));
+    put(72, None);
+    // 编号猜得到，但不是它的
+    for (who, id) in [(None, 71), (Some(&b), 71), (Some(&a), 72), (Some(&b), 72)] {
+        assert!(take(who, id).contains("not_found"), "{who:?} {id}");
+    }
+    assert_eq!(take(Some(&a), 71), result);
+    assert!(take(Some(&a), 71).contains("not_found"), "只给一次");
+    assert_eq!(take(None, 72), result);
+
+    put(73, Some(Need::Approve));
+    put(74, Some(Need::Operate));
+    core.set_device_rights(&a, DeviceRights::Operate).unwrap();
+    assert!(take(Some(&a), 73).contains("not_granted"));
+    assert_eq!(take(Some(&a), 74), result);
+}
+
+/// 一台别的设备占得再满，也不耽误这一台自己的和别的设备的。
+#[test]
+fn one_device_cannot_take_all_the_room() {
+    let (a, b) = (DeviceKey([1; 32]), DeviceKey([2; 32]));
+    let mut jobs = Jobs::default();
+    let doing = |who: Option<DeviceKey>| Work {
+        from: who.map(|d| (d, Need::Operate)),
+        done: None,
+    };
+    for id in 0..MAX_DEVICE_JOBS as u64 {
+        assert!(jobs.make_room(Some(&a)));
+        jobs.all.insert(id, doing(Some(a)));
+    }
+    assert!(!jobs.make_room(Some(&a)));
+    assert!(jobs.make_room(Some(&b)) && jobs.make_room(None));
+    // 做完了没来取的，丢掉最早的一个
+    for id in [3, 5] {
+        jobs.all.get_mut(&id).unwrap().done = Some((Instant::now(), vec![]));
+    }
+    assert!(jobs.make_room(Some(&a)));
+    assert!(!jobs.all.contains_key(&3) && jobs.all.contains_key(&5));
+    // 这一台自己的照旧：只数没做完的
+    for id in 100..100 + MAX_JOBS as u64 {
+        assert!(jobs.make_room(None));
+        jobs.all.insert(id, doing(None));
+    }
+    assert!(!jobs.make_room(None) && jobs.make_room(Some(&b)));
+    jobs.all.get_mut(&100).unwrap().done = Some((Instant::now(), vec![]));
+    assert!(jobs.make_room(None) && jobs.all.contains_key(&100));
 }
 
 /// 每一页都要表态：整套外观都用，还是要看清再决定、只换底色。漏了的当成后一种。

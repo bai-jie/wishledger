@@ -9578,6 +9578,99 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "devices"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "认得的别的设备，见 devices.rs。配对以后才有"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "rename_device"
+          },
+          "device": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "device",
+          "name"
+        ],
+        "description": "给一台设备改个名字"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_device_rights"
+          },
+          "device": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "rights": {
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "operate",
+                  "approve"
+                ]
+              },
+              {
+                "type": "string",
+                "const": "none",
+                "description": "只知道有这台设备、在不在线"
+              }
+            ],
+            "description": "在这一台上给了一台设备什么；后一种包括前一种。它给不给我们，是它那边的事。"
+          }
+        },
+        "required": [
+          "command",
+          "device",
+          "rights"
+        ],
+        "description": "改一台设备在这一台上能做什么，马上生效"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "remove_device"
+          },
+          "device": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          }
+        },
+        "required": [
+          "command",
+          "device"
+        ],
+        "description": "移除一台设备：马上不再认得它，再要用得重新配对。它做过的事还在"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "types"
           }
         },
@@ -15753,6 +15846,30 @@
                       "null"
                     ]
                   },
+                  "device": {
+                    "description": "用户在哪台别的设备上让它运行的",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "pattern": "^[0-9a-fA-F]{64}$"
+                      },
+                      "name": {
+                        "description": "它现在的名字；移除了的是那时的",
+                        "type": "string"
+                      },
+                      "removed": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "name"
+                    ]
+                  },
                   "summary": {
                     "description": "由记录得出的事实",
                     "type": "string"
@@ -16064,6 +16181,30 @@
                         ]
                       },
                       "default": []
+                    },
+                    "answered_on": {
+                      "description": "用户在哪台别的设备上答复的",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "pattern": "^[0-9a-fA-F]{64}$"
+                        },
+                        "name": {
+                          "description": "它现在的名字；移除了的是那时的",
+                          "type": "string"
+                        },
+                        "removed": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "name"
+                      ]
                     },
                     "error": {
                       "type": [
@@ -19053,6 +19194,30 @@
                     "null"
                   ]
                 },
+                "device": {
+                  "description": "用户在哪台别的设备上让它运行的",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[0-9a-fA-F]{64}$"
+                    },
+                    "name": {
+                      "description": "它现在的名字；移除了的是那时的",
+                      "type": "string"
+                    },
+                    "removed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "name"
+                  ]
+                },
                 "summary": {
                   "description": "由记录得出的事实",
                   "type": "string"
@@ -19280,6 +19445,30 @@
                     "type": [
                       "string",
                       "null"
+                    ]
+                  },
+                  "device": {
+                    "description": "用户在哪台别的设备上让它运行的",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "pattern": "^[0-9a-fA-F]{64}$"
+                      },
+                      "name": {
+                        "description": "它现在的名字；移除了的是那时的",
+                        "type": "string"
+                      },
+                      "removed": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "name"
                     ]
                   },
                   "summary": {
@@ -19593,6 +19782,30 @@
                         ]
                       },
                       "default": []
+                    },
+                    "answered_on": {
+                      "description": "用户在哪台别的设备上答复的",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "pattern": "^[0-9a-fA-F]{64}$"
+                        },
+                        "name": {
+                          "description": "它现在的名字；移除了的是那时的",
+                          "type": "string"
+                        },
+                        "removed": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "name"
+                      ]
                     },
                     "error": {
                       "type": [
@@ -33119,6 +33332,30 @@
                     "string",
                     "null"
                   ]
+                },
+                "device": {
+                  "description": "用户命令是在哪台别的设备上做的；不在记录里，导出时才填",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[0-9a-fA-F]{64}$"
+                    },
+                    "name": {
+                      "description": "它现在的名字；移除了的是那时的",
+                      "type": "string"
+                    },
+                    "removed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "name"
+                  ]
                 }
               },
               "required": [
@@ -43422,6 +43659,90 @@
               "apps",
               "choose"
             ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "devices"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "description": "认得的一台设备。",
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{64}$"
+                },
+                "name": {
+                  "description": "用户确认过的名字",
+                  "type": "string"
+                },
+                "said": {
+                  "description": "它自己报的名字，不可信；去掉了看不见的字，太长的截短了",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "是什么设备。只用来显示。",
+                  "type": "string",
+                  "enum": [
+                    "phone",
+                    "computer",
+                    "server"
+                  ]
+                },
+                "mine": {
+                  "description": "我的设备；否则是别人的",
+                  "type": "boolean"
+                },
+                "rights": {
+                  "description": "在这一台上给了一台设备什么；后一种包括前一种。它给不给我们，是它那边的事。",
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "operate",
+                        "approve"
+                      ]
+                    },
+                    {
+                      "description": "只知道有这台设备、在不在线",
+                      "type": "string",
+                      "const": "none"
+                    }
+                  ]
+                },
+                "paired": {
+                  "description": "什么时候配对的（毫秒时间戳）",
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "seen": {
+                  "description": "最后一次在线",
+                  "type": "integer",
+                  "format": "int64"
+                }
+              },
+              "required": [
+                "key",
+                "name",
+                "said",
+                "kind",
+                "mine",
+                "rights",
+                "paired",
+                "seen"
+              ]
+            }
           }
         },
         "required": [

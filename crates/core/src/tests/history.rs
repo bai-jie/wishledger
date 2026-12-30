@@ -1,7 +1,10 @@
 use std::time::Instant;
 
-use super::*;
-use crate::{ledger::NewRecord, types::Event, ui};
+use super::{
+    devices::{PHONE, new},
+    *,
+};
+use crate::{devices::DeviceRights, ledger::NewRecord, types::Event, ui};
 
 const H: i64 = 3_600_000;
 const DAY: i64 = 24 * H;
@@ -86,6 +89,8 @@ fn everyday_queries_do_not_walk_the_whole_history() {
     e.enable(counter());
     e.enable(asks("counter.add"));
     let run = e.trigger("user").entry.run_id.unwrap();
+    let phone = new(PHONE, "手机", DeviceRights::Operate);
+    e.sys().core().add_device(phone).unwrap();
     let timeline = |app: Option<&str>| Command::Timeline {
         app: app.map(Into::into),
         before: None,
@@ -103,6 +108,12 @@ fn everyday_queries_do_not_walk_the_whole_history() {
         e.sys().tick().unwrap();
         e.trigger("user");
         e.undo(run);
+        // 从别的设备来的
+        let trigger = Command::Trigger { app: "user".into() };
+        e.sys().execute_from(&PHONE, trigger).unwrap();
+        e.sys().execute_from(&PHONE, timeline(None)).unwrap();
+        e.run(Command::Devices {});
+        e.records(RecordType::Command);
         e.sys().wait_idle();
     });
     assert!(plans.len() > 10, "{}", plans.len());

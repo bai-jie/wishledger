@@ -112,6 +112,8 @@ pub struct Limits {
     pub changes_bytes: u64,
     /// 命令前后整理改动各最多花多久
     pub changes_time: Duration,
+    /// 最多认得几台别的设备
+    pub devices: usize,
 }
 
 impl Default for Limits {
@@ -166,6 +168,7 @@ impl Default for Limits {
             },
             changes_bytes: 4 << 30,
             changes_time: Duration::from_secs(120),
+            devices: 50,
         }
     }
 }

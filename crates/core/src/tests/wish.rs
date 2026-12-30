@@ -420,7 +420,7 @@ fn slow_wishes_time_out_or_are_cancelled() {
     let mut f = f;
     f.e.system = None;
     f.e.options.limits.wish_call_time = Duration::from_secs(60);
-    f.e.system = Some(System::open(f.e.options.clone()).unwrap());
+    f.e.system = Some(Arc::new(System::open(f.e.options.clone()).unwrap()));
     let start = std::time::Instant::now();
     let id = f.start("x", None);
     // 进行中不妨碍别的命令，但不能同时太多

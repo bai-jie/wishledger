@@ -32,6 +32,7 @@ use crate::{
         AppRow, Core, LoadedApp, Pending, SystemOptions, find_app, json_column, package_hash,
         package_in, update_app,
     },
+    devices::{self, DeviceKey, Sent},
     examples::{ExampleResult, Tried, run_examples},
     failure::ASKER,
     ledger::{DbResult, NewRecord, RecordType, append, field},
@@ -250,10 +251,39 @@ impl System {
     }
 
     pub fn execute(&self, command: Command) -> CommandResult {
+        self.execute_for(None, command)
+    }
+
+    /// 执行从别的设备来的用户命令：它没有那样的权限就不做，做了的记下是哪一台。
+    /// 只由 `Web::call_from` 调用，页面不能用的命令在那里已经拒绝。
+    pub(crate) fn execute_from(&self, device: &DeviceKey, command: Command) -> CommandResult {
+        let sent = Sent::new(device, &command);
+        self.execute_for(Some(&sent), command)
+    }
+
+    /// 认不认得这台设备。
+    pub(crate) fn knows_device(&self, device: &DeviceKey) -> bool {
+        self.core.knows_device(device)
+    }
+
+    /// 这台设备现在能不能做要这种权限的事。
+    pub(crate) fn check_device(
+        &self,
+        device: &DeviceKey,
+        need: devices::Need,
+    ) -> CommandResult<()> {
+        self.core.check_device(device, need)
+    }
+
+    fn execute_for(&self, sent: Option<&Sent>, command: Command) -> CommandResult {
+        let c = &*self.core;
+        // 先查，才能碰别的；要记账的，写记录时在同一个事务里再查一次
+        if let Some(s) = sent {
+            c.check_device(s.device, s.need)?;
+        }
         if !command.is_change() {
             return self.perform(command, 0);
         }
-        let c = &*self.core;
         let import = matches!(command, Command::ImportApp { .. });
         let mut body = match &command {
             // 只留下是哪个应用；代码另存在版本表里，数据是用户的内容。文件很大，不先整个转换一遍
@@ -308,7 +338,7 @@ impl System {
             }
             _ => {}
         }
-        let running = RunningCommand::start(c, body)?;
+        let running = RunningCommand::start(c, body, sent)?;
         let id = running.id;
         let r = self.perform(command, id);
         let body = match &r {
@@ -806,6 +836,7 @@ impl System {
                     "id > ?1 ORDER BY id LIMIT ?2",
                     params![after, limit.min(10_000) as i64],
                 )?;
+                c.note_devices(&mut v)?;
                 if contents {
                     for r in &mut v {
                         // 已清理的保留引用
@@ -878,6 +909,14 @@ impl System {
             Command::SetAppLook { app, look } => {
                 Response::LookNow(Box::new(c.set_app_look(&app, look)?))
             }
+            Command::Devices {} => Response::Devices(c.devices()?),
+            Command::RenameDevice { device, name } => {
+                Response::Devices(c.rename_device(&device, &name)?)
+            }
+            Command::SetDeviceRights { device, rights } => {
+                Response::Devices(c.set_device_rights(&device, rights)?)
+            }
+            Command::RemoveDevice { device } => Response::Devices(c.remove_device(&device)?),
             Command::Types {} => Response::Types {
                 typescript: codegen::typescript(),
                 json_schema: codegen::json_schema(),
@@ -893,10 +932,23 @@ struct RunningCommand<'a> {
 }
 
 impl<'a> RunningCommand<'a> {
-    fn start(core: &'a Core, body: Value) -> CommandResult<Self> {
+    /// `sent`：从别的设备来的，这时还有权限才写。
+    fn start(core: &'a Core, body: Value, sent: Option<&Sent>) -> CommandResult<Self> {
         // 拿着锁写记录：删除内容时不会看到一条还没登记的
         let mut all = core.commands.lock().unwrap_or_else(|e| e.into_inner());
-        let id = core.append(NewRecord::new(RecordType::Command, body))?;
+        let id = core.store.tx(|tx| {
+            let now = core.now();
+            if let Some(s) = sent
+                && let Err(e) = devices::allowed(tx, now, s.device, s.need)?
+            {
+                return Ok(Err(e));
+            }
+            let id = append(tx, now, NewRecord::new(RecordType::Command, body))?;
+            if let Some(s) = sent {
+                devices::note(tx, id, s)?;
+            }
+            Ok(Ok(id))
+        })??;
         all.insert(id);
         Ok(Self { core, id })
     }

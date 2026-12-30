@@ -222,6 +222,13 @@ pub(crate) mod tests {
                 "UPDATE model_services SET body = json_set(body, '$.base_url', 'https://b.example.com/v1')",
                 "密钥能发给的网站变了",
             ),
+            (
+                "CREATE TABLE devices(
+                   key TEXT PRIMARY KEY, name TEXT NOT NULL, said TEXT NOT NULL, kind TEXT NOT NULL, mine INTEGER NOT NULL,
+                   rights TEXT NOT NULL, paired INTEGER NOT NULL, seen INTEGER NOT NULL, removed INTEGER);
+                 INSERT INTO devices VALUES(printf('%064d', 1), 'a', 'a', 'phone', 1, 'operate', 1, 1, NULL)",
+                "多认得了设备",
+            ),
         ] {
             let e = ok(sql).expect_err(sql);
             assert!(e.contains(why), "{sql}：{e}");

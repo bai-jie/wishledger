@@ -10,6 +10,7 @@ use wishledger_core::{
     builtin::time::local,
     capability::{self, TextEncoding},
     command::*,
+    devices::{Device, OnDevice},
     examples::ExampleResult,
     failure::Failure,
     llm::LlmUse,
@@ -283,6 +284,9 @@ fn entry(e: &TimelineEntry) -> String {
     if let Some(by) = &e.requested_by {
         let _ = write!(out, "（应 {} 的请求）", esc(by));
     }
+    if let Some(d) = &e.device {
+        let _ = write!(out, "（在{}操作的）", on_device(d));
+    }
     if e.merged > 1 {
         let _ = write!(out, "（{} 次", e.merged);
         if e.net_reads > 0 {
@@ -374,6 +378,9 @@ fn operation(o: &Operation) -> String {
     for a in &o.asked {
         let _ = write!(out, "\n        {}", asked(a));
     }
+    if let Some(d) = &o.answered_on {
+        let _ = write!(out, "\n        在{}答复的", on_device(d));
+    }
     if let Some(r) = &o.reason {
         let _ = write!(out, "\n        应用说的原因：{}", esc(r));
     }
@@ -394,6 +401,32 @@ fn operation(o: &Operation) -> String {
         );
     }
     out
+}
+
+/// 在哪台别的设备上。
+fn on_device(d: &OnDevice) -> String {
+    let gone = if d.removed { "（已移除）" } else { "" };
+    format!("“{}”{gone}上", esc(&d.name))
+}
+
+fn device(d: &Device) -> String {
+    let whose = if d.mine {
+        "我的设备"
+    } else {
+        "别人的设备"
+    };
+    let said = match d.said == d.name {
+        true => String::new(),
+        false => format!("；它自己报的名字：{}", esc(&d.said)),
+    };
+    format!(
+        "{}  {}，{whose}，{}，最后在线 {}{said}\n        设备公钥 {}",
+        esc(&d.name),
+        d.kind.title(),
+        d.rights.title(),
+        time(d.seen),
+        d.key
+    )
 }
 
 /// 询问过谁和答复。模型的话要标明是解读。
@@ -1735,6 +1768,7 @@ pub fn response(r: &Response) -> String {
         Response::LookNow(_) => "换好了".into(),
         Response::LookWish(w) => looks::wished(w),
         Response::LookPreview(p) => clean(&p.changes.join("\n")),
+        Response::Devices(all) => lines(all, device, "没有配对过别的设备"),
         Response::Types { typescript, .. } => typescript.clone(),
     }
 }
