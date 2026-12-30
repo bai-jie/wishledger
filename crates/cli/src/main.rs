@@ -113,8 +113,11 @@ enum Sub {
         /// 往网站提交的选 allow 时：24 小时内最多自动提交几次，或 unlimited（不限）；到了就先问你。默认 20
         #[arg(long, requires = "set", value_name = "次数|unlimited")]
         per_day: Option<String>,
+        /// 用到时才要的一组，马上生效：ask 收回，用到时再问；deny 不给，也不再问。给它要在它的界面里用到时给
+        #[arg(long, num_args = 2, value_names = ["哪一组", "ask|deny"], conflicts_with_all = ["confirm", "set"])]
+        optional: Vec<String>,
         /// 有待启用的版本时，看正在用的
-        #[arg(long, conflicts_with_all = ["confirm", "set"])]
+        #[arg(long, conflicts_with_all = ["confirm", "set", "optional"])]
         active: bool,
     },
     /// 约定：看一种能力会交出去什么、拿回来什么、哪些不记账；给自己写的应用放一份
@@ -818,6 +821,7 @@ fn run(args: Args) -> Result<(), String> {
                 note: String::new(),
                 whole_run,
                 always: None,
+                optional: None,
             }
         }
         Sub::Reject { id, digest, note } => Command::Answer {
@@ -827,6 +831,7 @@ fn run(args: Args) -> Result<(), String> {
             note,
             whole_run: false,
             always: None,
+            optional: None,
         },
         Sub::Unanswered => Command::Unanswered {},
         Sub::Rerun {
@@ -881,6 +886,11 @@ fn run(args: Args) -> Result<(), String> {
             println!("{}", add.run(&c)?);
             return Ok(());
         }
+        Sub::Permissions { app, optional, .. } if !optional.is_empty() => Command::SetOptional {
+            app,
+            refuse: permissions::refuse(&optional[1])?,
+            name: optional[0].clone(),
+        },
         Sub::Permissions {
             app,
             set,

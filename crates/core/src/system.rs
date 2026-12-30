@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::{
     app_file::{Brought, put_back},
     approver::{BasisKind, Decision, Rule, RuleSpec, add_rule, covers, list_rules, moved_text},
-    asking::AskedInRun,
+    asking::{AskedInRun, Said},
     broker::{Asker, Collector, PlanItem},
     builtin::{
         Cx,
@@ -30,7 +30,7 @@ use crate::{
     command::*,
     core::{
         AppRow, Core, LoadedApp, Pending, SystemOptions, find_app, json_column, package_hash,
-        update_app,
+        package_in, update_app,
     },
     examples::{ExampleResult, Tried, run_examples},
     failure::ASKER,
@@ -354,6 +354,10 @@ impl System {
                 }
                 Response::Permissions(c.permissions(&app)?.0)
             }
+            Command::SetOptional { app, name, refuse } => {
+                c.set_optional(&app, &name, refuse)?;
+                Response::Permissions(c.permissions(&app)?.0)
+            }
             Command::FindContracts { name } => Response::FoundContracts(c.find_contracts(&name)?),
             Command::Contract { capability, app } => {
                 Response::Contract(Box::new(c.contract(&capability, app.as_deref())?))
@@ -618,8 +622,16 @@ impl System {
                 note,
                 whole_run,
                 always,
+                optional,
             } => {
-                c.answer(id, &digest, allow, note, whole_run, always)?;
+                let said = Said {
+                    allow,
+                    note,
+                    whole_run,
+                    always,
+                    optional,
+                };
+                c.answer(id, &digest, said)?;
                 Response::Done
             }
             Command::Unanswered {} => Response::Unanswered(c.unanswered()?),
@@ -1566,6 +1578,13 @@ impl Core {
     ) -> DbResult<()> {
         let app = loaded.id();
         let was_running = a.enabled && a.paused.is_none();
+        let before = match &a.active {
+            Some(c) => package_in(tx, app, c.version)?
+                .map(|(p, _)| p.manifest.items(&c.settings))
+                .unwrap_or_default(),
+            None => vec![],
+        };
+        self.carry_optional(tx, loaded, before)?;
         a.active = Some(loaded.config.clone());
         let staged = a.pending.take().filter(|p| p.config == loaded.config);
         apply_staged(tx, app, staged.map(|p| p.sends).unwrap_or_default())?;

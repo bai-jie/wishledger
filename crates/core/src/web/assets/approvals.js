@@ -10,7 +10,7 @@ import { run, status } from "/api.js";
 import { button, clipped, empty, exact, exactLines, field, fill, h, inlineOrBlock, list, message, named, turns, u, verbatim, withSpaces } from "/dom.js";
 import { rested } from "/effects.js";
 import { tile } from "/icons.js";
-import { contract, perDay, whole } from "/permissions.js";
+import { contract, optionalItems, perDay, whole } from "/permissions.js";
 import { argument, asked, basis, called, capabilities, mistakable, sendsTo, siteIn, tag, time, want } from "/words.js";
 
 /** 要用户同意的按钮，出现后多久才点得了。 */
@@ -160,18 +160,20 @@ export function card(p, apps, home, rearm, answered) {
   const note = h("input", { name: "note", autocomplete: "off", maxlength: "1000" });
   const title = `ask-${p.id}`;
 
-  const ways = p.send && !p.truncated && howLong(p, from, () => { approve.textContent = ways.label(); rearm(); });
-  const answer = (allow, { always, whole_run = false } = {}) => async (event) => {
+  const changed = () => { approve.textContent = ways.label(); rearm(); };
+  const ways = !p.truncated && (p.optional ? giving(p, changed) : p.send && howLong(p, from, changed));
+  const answer = (allow, { always, whole_run = false, optional } = {}) => async (event) => {
     // 连按、按住回车都不算
     if (locked || over || sending || event.detail > 1) return;
     const way = allow && ways ? ways.value() : {};
     if (!way) return;
     whole_run ||= way.whole_run ?? false;
+    optional ??= way.optional;
     sending = true;
     update();
     fill(outcome, "正在答复…");
     try {
-      await run("answer", { id: p.id, digest: p.digest, allow, note: allow ? "" : note.value, whole_run, ...(way.always ? { always: way.always } : {}) });
+      await run("answer", { id: p.id, digest: p.digest, allow, note: allow ? "" : note.value, whole_run, ...(way.always ? { always: way.always } : {}), ...(optional ? { optional } : {}) });
       let more = "";
       if (always) {
         // 已经批准了：规则加不上也不能说成没有答复
@@ -182,7 +184,8 @@ export function card(p, apps, home, rearm, answered) {
       }
       if (whole_run) more = from ? "，这次运行引起的这一条都允许" : "，这次运行里这一条都允许";
       if (way.always) more = "，以后都允许；可以在它的权限里改回";
-      finish(allow ? `你批准了${more}` : "你拒绝了");
+      if (optional === "give") more = "，以后你操作时它都有这个权限；可以在它的权限里收回";
+      finish(allow ? `你批准了${more}` : optional === "refuse" ? "你没有给它，以后不会再问；可以在它的权限里改" : "你拒绝了");
       answered?.(allow);
     } catch (e) {
       sending = false;
@@ -193,13 +196,15 @@ export function card(p, apps, home, rearm, answered) {
   };
 
   const approve = button("批准", answer(true), { class: "approve" });
-  const reject = button("拒绝", answer(false), { class: "reject" });
+  // 要权限的：“不给”是记住的选择；只是这一次不想做的另有一个
+  const reject = ways && p.optional ? button("不给", answer(false, { optional: "refuse" }), { class: "reject" }) : button("拒绝", answer(false), { class: "reject" });
+  const notNow = button("这次先不做，下次再问我", answer(false), { class: "link" });
   const always = button("批准，以后在这个目录都允许完全相同的命令", answer(true, { always: true }), { class: "link" });
   const whole = button(h("span", {}, from
     ? ["批准，", from(), "这次运行引起的，", called(p.app, apps), "的这一条都允许：", u(p.whole_run)]
     : ["批准，这次运行里都允许：", u(p.whole_run)]), answer(true, { whole_run: true }), { class: "link" });
   const buttons = [reject, ...(p.truncated ? [] : [approve]), ...(p.command && !p.truncated ? [always] : []),
-    ...(p.whole_run && !p.send && !p.truncated ? [whole] : [])];
+    ...(p.whole_run && !p.send && !p.truncated ? [whole] : []), ...(ways && p.optional ? [notNow] : [])];
   const update = () => buttons.forEach((b) => { b.disabled = locked || over || sending; });
 
   const body = contents(p, apps, from, home);
@@ -207,7 +212,7 @@ export function card(p, apps, home, rearm, answered) {
     p.truncated && h("p", { class: "warning" }, "内容太长，上面显示的不完整，所以不能批准，只能拒绝。"),
     ways?.element,
     h("div", { class: "buttons decide" }, buttons),
-    h("details", {}, h("summary", {}, "附上拒绝的理由"), field("会告诉对方；可以不填", note)),
+    !p.optional && h("details", {}, h("summary", {}, "附上拒绝的理由"), field("会告诉对方；可以不填", note)),
     details(p, apps));
   const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": title },
     heading(p, apps, h("span", { class: "meta" }, time(p.since), left)), body, foot, outcome);
@@ -275,6 +280,33 @@ function howLong(p, from, changed) {
   };
 }
 
+/** 用到时才要的权限：整组都有什么，和给一次还是以后都给。给了以后往网站提交的仍然每次问。 */
+function giving(p, changed) {
+  const o = p.optional;
+  const sends = o.items.some((e) => e.of.permission === "net.send");
+  const words = { once: "只这一次", give: "给它，以后也能用" };
+  const more = {
+    once: () => h("p", { class: "hint" }, "只管你刚点的这一下，下次用到再问你。"),
+    give: () => h("div", { class: "risk" },
+      h("p", {}, "以后你在它的界面里操作时，它能直接用上面这些", sends && "；往网站提交的内容仍然每次先给你看", "。它自己运行时用不了。"),
+      h("p", {}, "随时能在它的权限里收回", sends && "，已经发出去的收不回", "。")),
+  };
+  let way = "once";
+  const box = h("div", { "aria-live": "polite" }, more.once());
+  const pick = (w) => h("label", { class: "check" }, h("input", {
+    type: "radio", name: `giving-${p.id}`, value: w, checked: w === way,
+    onchange: () => { way = w; fill(box, more[w]()); changed(); },
+  }), words[w]);
+  return {
+    element: h("div", { class: "giving" },
+      h("h3", {}, "要先给它权限，用于“", u(o.title), "”"),
+      optionalItems(o.items, true),
+      h("fieldset", { class: "how-long" }, h("legend", {}, "批准的话"), pick("once"), pick("give"), box)),
+    label: () => (way === "give" ? "批准，给它权限" : "批准"),
+    value: () => (way === "give" ? { optional: "give" } : {}),
+  };
+}
+
 /** 别的应用请求它做的：第一个是引起的，后面是经过的。每次调用都新画一份。 */
 function causedBy(p, apps) {
   const [by, ...through] = p.askers ?? [];
@@ -335,6 +367,7 @@ function contents(p, apps, from, home) {
   const c = p.command;
   const k = p.contract;
   return h("div", { class: "card-body" },
+    p.optional && h("p", {}, "这要用到“", u(p.optional.title), "”的权限，你还没有给它。先看这次要做什么，最后是它要的权限。"),
     from && h("p", {}, "由应用", from(), "引起，不是它自己要做的。"),
     c ? [
       hidden(c.special), verbatim(c.lines),

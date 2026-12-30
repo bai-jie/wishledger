@@ -320,7 +320,7 @@ fn storage(e: &Env) -> Option<crate::migrate::backup::UpgradeBackup> {
     }
 }
 
-/// 升级后应该有的：多一张空表，只少一份还没确认、要往网站提交的计划，它要重新预演。
+/// 升级后应该有的：多两张空表，只少一份还没确认、要往网站提交的计划，它要重新预演。
 fn upgraded(before: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<String>> {
     let mut after = before.clone();
     let plans = after.get_mut("plans").unwrap();
@@ -328,6 +328,7 @@ fn upgraded(before: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<Stri
     plans.retain(|p| !p.contains("'ready'"));
     assert_eq!(plans.len(), all - 1);
     after.insert("run_sends".into(), vec![]);
+    after.insert("optional".into(), vec![]);
     after
 }
 
@@ -455,7 +456,11 @@ fn everything_works_afterwards() {
     drop(sent);
     e.clock.fetch_add(7_200_000, Ordering::SeqCst);
     e.sys().tick().unwrap();
-    assert_eq!(e.note_titles(), ["吃药", "吃药"]);
+    // “草稿”这时也会运行，提交前问用户，没人答复另有通知，早晚不一定
+    let mut notes = e.notes.lock().unwrap().clone();
+    notes.retain(|n| n.app == "notes");
+    let titles: Vec<_> = notes.iter().map(|n| n.title.as_str()).collect();
+    assert_eq!(titles, ["吃药", "吃药"]);
     // 没有写限定的应用、那时选的“以后都允许”照旧，不问就能提交
     let d = e.trigger("poster");
     assert!(says(&d).starts_with("sent already_sent "), "{}", says(&d));
@@ -502,6 +507,7 @@ fn submissions_are_remembered() {
                         note: String::new(),
                         whole_run: false,
                         always: None,
+                        optional: None,
                     });
                 }
                 std::thread::sleep(Duration::from_millis(5));

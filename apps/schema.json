@@ -2104,6 +2104,32 @@
         },
         "description": "`net.send` 的每一项权限只能提交什么：键写成 \"net.send:api.example.com\"，由设置决定的写 \"net.send:@设置名\"。\n没有写的，提交什么不限"
       },
+      "optional": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "这个功能叫什么，如“导出到 Notion”"
+            },
+            "permissions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "`permissions` 里的哪几条，写成 \"net.send:api.notion.com\"、\"secret:@设置名\"、\"llm.ask:用途\""
+            }
+          },
+          "required": [
+            "title",
+            "permissions"
+          ],
+          "description": "一组用到时才要的权限，对应一个功能。"
+        },
+        "description": "用到时才问用户要的权限，按功能一组一组写：名字 → 哪几条。没有写进来的，启用时就给"
+      },
       "llm_uses": {
         "type": "object",
         "additionalProperties": {
@@ -3022,6 +3048,32 @@
                       "description": "应用能往这里提交什么。"
                     },
                     "description": "`net.send` 的每一项权限只能提交什么：键写成 \"net.send:api.example.com\"，由设置决定的写 \"net.send:@设置名\"。\n没有写的，提交什么不限"
+                  },
+                  "optional": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "description": "这个功能叫什么，如“导出到 Notion”"
+                        },
+                        "permissions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "`permissions` 里的哪几条，写成 \"net.send:api.notion.com\"、\"secret:@设置名\"、\"llm.ask:用途\""
+                        }
+                      },
+                      "required": [
+                        "title",
+                        "permissions"
+                      ],
+                      "description": "一组用到时才要的权限，对应一个功能。"
+                    },
+                    "description": "用到时才问用户要的权限，按功能一组一组写：名字 → 哪几条。没有写进来的，启用时就给"
                   },
                   "llm_uses": {
                     "type": "object",
@@ -4024,6 +4076,32 @@
                     },
                     "description": "`net.send` 的每一项权限只能提交什么：键写成 \"net.send:api.example.com\"，由设置决定的写 \"net.send:@设置名\"。\n没有写的，提交什么不限"
                   },
+                  "optional": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "description": "这个功能叫什么，如“导出到 Notion”"
+                        },
+                        "permissions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "`permissions` 里的哪几条，写成 \"net.send:api.notion.com\"、\"secret:@设置名\"、\"llm.ask:用途\""
+                        }
+                      },
+                      "required": [
+                        "title",
+                        "permissions"
+                      ],
+                      "description": "一组用到时才要的权限，对应一个功能。"
+                    },
+                    "description": "用到时才问用户要的权限，按功能一组一组写：名字 → 哪几条。没有写进来的，启用时就给"
+                  },
                   "llm_uses": {
                     "type": "object",
                     "additionalProperties": {
@@ -4677,6 +4755,32 @@
           "choice"
         ],
         "description": "收紧一条权限，或放回“允许”。马上生效，对正在用的版本也是"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_optional"
+          },
+          "app": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "refuse": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "name"
+        ],
+        "description": "一组用到时才要的权限：收回给过的，改回用到时再问；`refuse` 是不给，也不再问。马上生效。\n这里不能给，要在用到时看着内容给"
       },
       {
         "type": "object",
@@ -6413,6 +6517,30 @@
               "most"
             ],
             "description": "批准往网站提交时：以后都允许。就是把这一条的权限开关改成“允许”",
+            "default": null
+          },
+          "optional": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "give",
+                    "description": "给它，以后操作时都有"
+                  },
+                  {
+                    "type": "string",
+                    "const": "refuse",
+                    "description": "不给，以后也不问"
+                  }
+                ],
+                "description": "用户怎样答复一张要权限的卡。"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "问的是用到时才要的权限时：“给它”和批准一起用，“不给”和拒绝一起用；不写就只算这一次",
             "default": null
           }
         },
@@ -9591,6 +9719,13 @@
                           "description": "清单写了只能提交什么的，每一种的全文：写死的都在里面",
                           "type": "string"
                         },
+                        "optional": {
+                          "description": "用到时才要的：是 `PermissionReview::optional` 里的哪一组",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "contracts": {
                           "description": "它能请求哪些能力，约定用 `Contract` 看",
                           "type": "array",
@@ -9623,6 +9758,80 @@
                     "type": "array",
                     "items": {
                       "type": "string"
+                    }
+                  },
+                  "optional": {
+                    "description": "用到时才要的，按功能一组一组，和用户选了什么；各条也在 `items` 里",
+                    "type": "array",
+                    "items": {
+                      "description": "一组现在怎么样，给用户看。",
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "description": "应用写的",
+                          "type": "string"
+                        },
+                        "items": {
+                          "description": "是哪几条：`PermissionEntry::key`",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "choice": {
+                          "description": "没有就是用到时问；给过、但后来变了的也是",
+                          "anyOf": [
+                            {
+                              "description": "用户对一组选了什么。",
+                              "oneOf": [
+                                {
+                                  "description": "给了，只在用户操作时有效",
+                                  "type": "string",
+                                  "const": "given"
+                                },
+                                {
+                                  "description": "不给，也不再问",
+                                  "type": "string",
+                                  "const": "refused"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "since": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int64"
+                        },
+                        "missed": {
+                          "description": "它自己运行时要用、没有得到，最近一次是什么时候",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int64"
+                        },
+                        "unset": {
+                          "description": "要先填的设置",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "title",
+                        "items"
+                      ]
                     }
                   },
                   "runs_alone": {
@@ -10196,6 +10405,13 @@
                       "description": "清单写了只能提交什么的，每一种的全文：写死的都在里面",
                       "type": "string"
                     },
+                    "optional": {
+                      "description": "用到时才要的：是 `PermissionReview::optional` 里的哪一组",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "contracts": {
                       "description": "它能请求哪些能力，约定用 `Contract` 看",
                       "type": "array",
@@ -10228,6 +10444,80 @@
                 "type": "array",
                 "items": {
                   "type": "string"
+                }
+              },
+              "optional": {
+                "description": "用到时才要的，按功能一组一组，和用户选了什么；各条也在 `items` 里",
+                "type": "array",
+                "items": {
+                  "description": "一组现在怎么样，给用户看。",
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "description": "应用写的",
+                      "type": "string"
+                    },
+                    "items": {
+                      "description": "是哪几条：`PermissionEntry::key`",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "choice": {
+                      "description": "没有就是用到时问；给过、但后来变了的也是",
+                      "anyOf": [
+                        {
+                          "description": "用户对一组选了什么。",
+                          "oneOf": [
+                            {
+                              "description": "给了，只在用户操作时有效",
+                              "type": "string",
+                              "const": "given"
+                            },
+                            {
+                              "description": "不给，也不再问",
+                              "type": "string",
+                              "const": "refused"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "since": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    },
+                    "missed": {
+                      "description": "它自己运行时要用、没有得到，最近一次是什么时候",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    },
+                    "unset": {
+                      "description": "要先填的设置",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "title",
+                    "items"
+                  ]
                 }
               },
               "runs_alone": {
@@ -13083,6 +13373,32 @@
                       ]
                     }
                   },
+                  "optional": {
+                    "description": "用到时才问用户要的权限，按功能一组一组写：名字 → 哪几条。没有写进来的，启用时就给",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "一组用到时才要的权限，对应一个功能。",
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "description": "这个功能叫什么，如“导出到 Notion”",
+                          "type": "string"
+                        },
+                        "permissions": {
+                          "description": "`permissions` 里的哪几条，写成 \"net.send:api.notion.com\"、\"secret:@设置名\"、\"llm.ask:用途\"",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "title",
+                        "permissions"
+                      ]
+                    }
+                  },
                   "llm_uses": {
                     "description": "用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型",
                     "type": "object",
@@ -14159,6 +14475,13 @@
                               "description": "清单写了只能提交什么的，每一种的全文：写死的都在里面",
                               "type": "string"
                             },
+                            "optional": {
+                              "description": "用到时才要的：是 `PermissionReview::optional` 里的哪一组",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
                             "contracts": {
                               "description": "它能请求哪些能力，约定用 `Contract` 看",
                               "type": "array",
@@ -14191,6 +14514,80 @@
                         "type": "array",
                         "items": {
                           "type": "string"
+                        }
+                      },
+                      "optional": {
+                        "description": "用到时才要的，按功能一组一组，和用户选了什么；各条也在 `items` 里",
+                        "type": "array",
+                        "items": {
+                          "description": "一组现在怎么样，给用户看。",
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "description": "应用写的",
+                              "type": "string"
+                            },
+                            "items": {
+                              "description": "是哪几条：`PermissionEntry::key`",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "choice": {
+                              "description": "没有就是用到时问；给过、但后来变了的也是",
+                              "anyOf": [
+                                {
+                                  "description": "用户对一组选了什么。",
+                                  "oneOf": [
+                                    {
+                                      "description": "给了，只在用户操作时有效",
+                                      "type": "string",
+                                      "const": "given"
+                                    },
+                                    {
+                                      "description": "不给，也不再问",
+                                      "type": "string",
+                                      "const": "refused"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "since": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "format": "int64"
+                            },
+                            "missed": {
+                              "description": "它自己运行时要用、没有得到，最近一次是什么时候",
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "format": "int64"
+                            },
+                            "unset": {
+                              "description": "要先填的设置",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "title",
+                            "items"
+                          ]
                         }
                       },
                       "runs_alone": {
@@ -15106,6 +15503,10 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "lacks_optional": {
+                      "description": "没有做，是因为用到时才要的权限没有给",
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -18597,6 +18998,10 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "lacks_optional": {
+                      "description": "没有做，是因为用到时才要的权限没有给",
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -19412,6 +19817,286 @@
                     "type": "string"
                   }
                 },
+                "optional": {
+                  "description": "用到时才要的权限还没有给：批准就是这一次操作里给它。整组是什么都在这里，和请求的内容一起看",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "description": "这一组的全部，不只是这次用到的",
+                      "type": "array",
+                      "items": {
+                        "description": "权限里的一条，和它选了什么。",
+                        "type": "object",
+                        "properties": {
+                          "of": {
+                            "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                            "type": "object",
+                            "properties": {
+                              "permission": {
+                                "type": "string"
+                              },
+                              "item": {
+                                "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                "anyOf": [
+                                  {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "description": "引用一个设置的值",
+                                        "type": "object",
+                                        "properties": {
+                                          "setting": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "setting"
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "permission"
+                            ]
+                          },
+                          "key": {
+                            "description": "命令行里的写法",
+                            "type": "string"
+                          },
+                          "title": {
+                            "description": "短名字，如“读取网页”",
+                            "type": "string"
+                          },
+                          "about": {
+                            "description": "这项权限能做什么",
+                            "type": "string"
+                          },
+                          "scope": {
+                            "description": "管到哪里；没有范围的，或决定它的设置还没填时为空",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "unset": {
+                            "description": "决定范围的设置还没填",
+                            "type": "boolean"
+                          },
+                          "choice": {
+                            "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
+                            "oneOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "allow",
+                                  "deny"
+                                ]
+                              },
+                              {
+                                "description": "每次问我",
+                                "type": "string",
+                                "const": "ask"
+                              }
+                            ]
+                          },
+                          "choices": {
+                            "description": "可以选哪些；空的不能单独关，原因在 `fixed`",
+                            "type": "array",
+                            "items": {
+                              "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
+                              "oneOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "allow",
+                                    "deny"
+                                  ]
+                                },
+                                {
+                                  "description": "每次问我",
+                                  "type": "string",
+                                  "const": "ask"
+                                }
+                              ]
+                            }
+                          },
+                          "fixed": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "stricter": {
+                            "description": "管得更严的规则，和范围有重叠、选得更严的别的条目",
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "rule": {
+                                  "description": "用户自己加的规则的编号",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "int64"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "text"
+                              ]
+                            }
+                          },
+                          "added": {
+                            "description": "正在用的版本没有这一条",
+                            "type": "boolean"
+                          },
+                          "in_use": {
+                            "description": "正在用的版本有这一条：改了对它马上生效",
+                            "type": "boolean"
+                          },
+                          "other_scope": {
+                            "description": "正在用的和待启用的两个版本里管的地方不一样时，另一个版本里是哪里：选择对两边都有效",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "if_ask": {
+                            "description": "选“每次问我”时要知道的",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "if_deny": {
+                            "description": "选“不允许”时要知道的",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "opens": {
+                            "description": "现在收紧着，放回“允许”时要再看一遍的“注意”",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "seen": {
+                            "description": "标识会放开什么（`opens`、两个版本里各管到哪里），放回“允许”时要带上",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "auto": {
+                            "description": "往网站提交的才有：选“允许”时最多自动提交几次，和已经自动提交了几次",
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "per_day": {
+                                "description": "选了“允许”的是现在的上限，不然是默认的",
+                                "type": "object",
+                                "properties": {
+                                  "most": {
+                                    "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                    "type": "integer",
+                                    "format": "uint32",
+                                    "minimum": 0
+                                  }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                  "most"
+                                ]
+                              },
+                              "used": {
+                                "description": "24 小时内已经自动提交几次",
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              },
+                              "notice": {
+                                "description": "24 小时内自动提交到多少次会通知用户",
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              }
+                            },
+                            "required": [
+                              "per_day",
+                              "used",
+                              "notice"
+                            ]
+                          },
+                          "can_send": {
+                            "description": "往网站提交的才有：能提交到哪里、提交什么",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "send_full": {
+                            "description": "清单写了只能提交什么的，每一种的全文：写死的都在里面",
+                            "type": "string"
+                          },
+                          "optional": {
+                            "description": "用到时才要的：是 `PermissionReview::optional` 里的哪一组",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "contracts": {
+                            "description": "它能请求哪些能力，约定用 `Contract` 看",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "of",
+                          "key",
+                          "title",
+                          "about",
+                          "choice",
+                          "choices",
+                          "if_ask",
+                          "if_deny"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "title",
+                    "items"
+                  ]
+                },
                 "tap": {
                   "description": "用户刚在应用界面里点的那一下引起的：`AppAct` 给的名字。定时、后台来的没有。\n只用来决定在哪里问，不影响怎么批准，所以不算进 `digest`",
                   "type": [
@@ -20079,6 +20764,286 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "optional": {
+                      "description": "用到时才要的权限还没有给：批准就是这一次操作里给它。整组是什么都在这里，和请求的内容一起看",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "items": {
+                          "description": "这一组的全部，不只是这次用到的",
+                          "type": "array",
+                          "items": {
+                            "description": "权限里的一条，和它选了什么。",
+                            "type": "object",
+                            "properties": {
+                              "of": {
+                                "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                                "type": "object",
+                                "properties": {
+                                  "permission": {
+                                    "type": "string"
+                                  },
+                                  "item": {
+                                    "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                    "anyOf": [
+                                      {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "description": "引用一个设置的值",
+                                            "type": "object",
+                                            "properties": {
+                                              "setting": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "setting"
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                  "permission"
+                                ]
+                              },
+                              "key": {
+                                "description": "命令行里的写法",
+                                "type": "string"
+                              },
+                              "title": {
+                                "description": "短名字，如“读取网页”",
+                                "type": "string"
+                              },
+                              "about": {
+                                "description": "这项权限能做什么",
+                                "type": "string"
+                              },
+                              "scope": {
+                                "description": "管到哪里；没有范围的，或决定它的设置还没填时为空",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "unset": {
+                                "description": "决定范围的设置还没填",
+                                "type": "boolean"
+                              },
+                              "choice": {
+                                "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
+                                "oneOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "allow",
+                                      "deny"
+                                    ]
+                                  },
+                                  {
+                                    "description": "每次问我",
+                                    "type": "string",
+                                    "const": "ask"
+                                  }
+                                ]
+                              },
+                              "choices": {
+                                "description": "可以选哪些；空的不能单独关，原因在 `fixed`",
+                                "type": "array",
+                                "items": {
+                                  "description": "一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。",
+                                  "oneOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "allow",
+                                        "deny"
+                                      ]
+                                    },
+                                    {
+                                      "description": "每次问我",
+                                      "type": "string",
+                                      "const": "ask"
+                                    }
+                                  ]
+                                }
+                              },
+                              "fixed": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "stricter": {
+                                "description": "管得更严的规则，和范围有重叠、选得更严的别的条目",
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "rule": {
+                                      "description": "用户自己加的规则的编号",
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ],
+                                      "format": "int64"
+                                    },
+                                    "text": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "text"
+                                  ]
+                                }
+                              },
+                              "added": {
+                                "description": "正在用的版本没有这一条",
+                                "type": "boolean"
+                              },
+                              "in_use": {
+                                "description": "正在用的版本有这一条：改了对它马上生效",
+                                "type": "boolean"
+                              },
+                              "other_scope": {
+                                "description": "正在用的和待启用的两个版本里管的地方不一样时，另一个版本里是哪里：选择对两边都有效",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "if_ask": {
+                                "description": "选“每次问我”时要知道的",
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "if_deny": {
+                                "description": "选“不允许”时要知道的",
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "opens": {
+                                "description": "现在收紧着，放回“允许”时要再看一遍的“注意”",
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "seen": {
+                                "description": "标识会放开什么（`opens`、两个版本里各管到哪里），放回“允许”时要带上",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "auto": {
+                                "description": "往网站提交的才有：选“允许”时最多自动提交几次，和已经自动提交了几次",
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "per_day": {
+                                    "description": "选了“允许”的是现在的上限，不然是默认的",
+                                    "type": "object",
+                                    "properties": {
+                                      "most": {
+                                        "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                        "type": "integer",
+                                        "format": "uint32",
+                                        "minimum": 0
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "most"
+                                    ]
+                                  },
+                                  "used": {
+                                    "description": "24 小时内已经自动提交几次",
+                                    "type": "integer",
+                                    "format": "uint32",
+                                    "minimum": 0
+                                  },
+                                  "notice": {
+                                    "description": "24 小时内自动提交到多少次会通知用户",
+                                    "type": "integer",
+                                    "format": "uint32",
+                                    "minimum": 0
+                                  }
+                                },
+                                "required": [
+                                  "per_day",
+                                  "used",
+                                  "notice"
+                                ]
+                              },
+                              "can_send": {
+                                "description": "往网站提交的才有：能提交到哪里、提交什么",
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "send_full": {
+                                "description": "清单写了只能提交什么的，每一种的全文：写死的都在里面",
+                                "type": "string"
+                              },
+                              "optional": {
+                                "description": "用到时才要的：是 `PermissionReview::optional` 里的哪一组",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "contracts": {
+                                "description": "它能请求哪些能力，约定用 `Contract` 看",
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "of",
+                              "key",
+                              "title",
+                              "about",
+                              "choice",
+                              "choices",
+                              "if_ask",
+                              "if_deny"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "title",
+                        "items"
+                      ]
                     },
                     "tap": {
                       "description": "用户刚在应用界面里点的那一下引起的：`AppAct` 给的名字。定时、后台来的没有。\n只用来决定在哪里问，不影响怎么批准，所以不算进 `digest`",
@@ -26916,6 +27881,32 @@
                       ]
                     }
                   },
+                  "optional": {
+                    "description": "用到时才问用户要的权限，按功能一组一组写：名字 → 哪几条。没有写进来的，启用时就给",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "一组用到时才要的权限，对应一个功能。",
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "description": "这个功能叫什么，如“导出到 Notion”",
+                          "type": "string"
+                        },
+                        "permissions": {
+                          "description": "`permissions` 里的哪几条，写成 \"net.send:api.notion.com\"、\"secret:@设置名\"、\"llm.ask:用途\"",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "title",
+                        "permissions"
+                      ]
+                    }
+                  },
                   "llm_uses": {
                     "description": "用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型",
                     "type": "object",
@@ -30433,6 +31424,32 @@
                         ]
                       }
                     },
+                    "optional": {
+                      "description": "用到时才问用户要的权限，按功能一组一组写：名字 → 哪几条。没有写进来的，启用时就给",
+                      "type": "object",
+                      "additionalProperties": {
+                        "description": "一组用到时才要的权限，对应一个功能。",
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "description": "这个功能叫什么，如“导出到 Notion”",
+                            "type": "string"
+                          },
+                          "permissions": {
+                            "description": "`permissions` 里的哪几条，写成 \"net.send:api.notion.com\"、\"secret:@设置名\"、\"llm.ask:用途\"",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "title",
+                          "permissions"
+                        ]
+                      }
+                    },
                     "llm_uses": {
                       "description": "用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型",
                       "type": "object",
@@ -31762,6 +32779,79 @@
                                   }
                                 ]
                               }
+                            },
+                            "optional": {
+                              "description": "用到时给的：是哪一组，只在用户操作时有效，用 `SetOptional` 收回",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "description": "应用写的",
+                                  "type": "string"
+                                },
+                                "items": {
+                                  "description": "是哪几条：`PermissionEntry::key`",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "choice": {
+                                  "description": "没有就是用到时问；给过、但后来变了的也是",
+                                  "anyOf": [
+                                    {
+                                      "description": "用户对一组选了什么。",
+                                      "oneOf": [
+                                        {
+                                          "description": "给了，只在用户操作时有效",
+                                          "type": "string",
+                                          "const": "given"
+                                        },
+                                        {
+                                          "description": "不给，也不再问",
+                                          "type": "string",
+                                          "const": "refused"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "since": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "int64"
+                                },
+                                "missed": {
+                                  "description": "它自己运行时要用、没有得到，最近一次是什么时候",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "int64"
+                                },
+                                "unset": {
+                                  "description": "要先填的设置",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "title",
+                                "items"
+                              ]
                             }
                           },
                           "required": [
@@ -32436,6 +33526,79 @@
                                   }
                                 ]
                               }
+                            },
+                            "optional": {
+                              "description": "用到时给的：是哪一组，只在用户操作时有效，用 `SetOptional` 收回",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "description": "应用写的",
+                                  "type": "string"
+                                },
+                                "items": {
+                                  "description": "是哪几条：`PermissionEntry::key`",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "choice": {
+                                  "description": "没有就是用到时问；给过、但后来变了的也是",
+                                  "anyOf": [
+                                    {
+                                      "description": "用户对一组选了什么。",
+                                      "oneOf": [
+                                        {
+                                          "description": "给了，只在用户操作时有效",
+                                          "type": "string",
+                                          "const": "given"
+                                        },
+                                        {
+                                          "description": "不给，也不再问",
+                                          "type": "string",
+                                          "const": "refused"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "since": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "int64"
+                                },
+                                "missed": {
+                                  "description": "它自己运行时要用、没有得到，最近一次是什么时候",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "int64"
+                                },
+                                "unset": {
+                                  "description": "要先填的设置",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "title",
+                                "items"
+                              ]
                             }
                           },
                           "required": [
@@ -33110,6 +34273,79 @@
                                   }
                                 ]
                               }
+                            },
+                            "optional": {
+                              "description": "用到时给的：是哪一组，只在用户操作时有效，用 `SetOptional` 收回",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "description": "应用写的",
+                                  "type": "string"
+                                },
+                                "items": {
+                                  "description": "是哪几条：`PermissionEntry::key`",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "choice": {
+                                  "description": "没有就是用到时问；给过、但后来变了的也是",
+                                  "anyOf": [
+                                    {
+                                      "description": "用户对一组选了什么。",
+                                      "oneOf": [
+                                        {
+                                          "description": "给了，只在用户操作时有效",
+                                          "type": "string",
+                                          "const": "given"
+                                        },
+                                        {
+                                          "description": "不给，也不再问",
+                                          "type": "string",
+                                          "const": "refused"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "since": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "int64"
+                                },
+                                "missed": {
+                                  "description": "它自己运行时要用、没有得到，最近一次是什么时候",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "int64"
+                                },
+                                "unset": {
+                                  "description": "要先填的设置",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "title",
+                                "items"
+                              ]
                             }
                           },
                           "required": [
@@ -33791,6 +35027,79 @@
                                   }
                                 ]
                               }
+                            },
+                            "optional": {
+                              "description": "用到时给的：是哪一组，只在用户操作时有效，用 `SetOptional` 收回",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "description": "应用写的",
+                                  "type": "string"
+                                },
+                                "items": {
+                                  "description": "是哪几条：`PermissionEntry::key`",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "choice": {
+                                  "description": "没有就是用到时问；给过、但后来变了的也是",
+                                  "anyOf": [
+                                    {
+                                      "description": "用户对一组选了什么。",
+                                      "oneOf": [
+                                        {
+                                          "description": "给了，只在用户操作时有效",
+                                          "type": "string",
+                                          "const": "given"
+                                        },
+                                        {
+                                          "description": "不给，也不再问",
+                                          "type": "string",
+                                          "const": "refused"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "since": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "int64"
+                                },
+                                "missed": {
+                                  "description": "它自己运行时要用、没有得到，最近一次是什么时候",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "int64"
+                                },
+                                "unset": {
+                                  "description": "要先填的设置",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "title",
+                                "items"
+                              ]
                             }
                           },
                           "required": [
@@ -34476,6 +35785,79 @@
                                         }
                                       ]
                                     }
+                                  },
+                                  "optional": {
+                                    "description": "用到时给的：是哪一组，只在用户操作时有效，用 `SetOptional` 收回",
+                                    "type": [
+                                      "object",
+                                      "null"
+                                    ],
+                                    "properties": {
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "title": {
+                                        "description": "应用写的",
+                                        "type": "string"
+                                      },
+                                      "items": {
+                                        "description": "是哪几条：`PermissionEntry::key`",
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "choice": {
+                                        "description": "没有就是用到时问；给过、但后来变了的也是",
+                                        "anyOf": [
+                                          {
+                                            "description": "用户对一组选了什么。",
+                                            "oneOf": [
+                                              {
+                                                "description": "给了，只在用户操作时有效",
+                                                "type": "string",
+                                                "const": "given"
+                                              },
+                                              {
+                                                "description": "不给，也不再问",
+                                                "type": "string",
+                                                "const": "refused"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "since": {
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ],
+                                        "format": "int64"
+                                      },
+                                      "missed": {
+                                        "description": "它自己运行时要用、没有得到，最近一次是什么时候",
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ],
+                                        "format": "int64"
+                                      },
+                                      "unset": {
+                                        "description": "要先填的设置",
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "name",
+                                      "title",
+                                      "items"
+                                    ]
                                   }
                                 },
                                 "required": [

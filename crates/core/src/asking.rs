@@ -34,6 +34,7 @@ use crate::{
     llm::{self, LlmConfig, LlmUse},
     manifest::{ItemNow, PermissionItem},
     models::Chosen,
+    optional::{Closed, Group, OptionalAnswer, OptionalOffer},
     secrets::site_shown,
     send_items::SendItems,
     sends::{self, InRun, PerDay},
@@ -94,6 +95,9 @@ pub struct PendingApproval {
     /// 由哪些应用一层层请求出来的：第一个是引起它的，后面是经过的。没有就是 `app` 自己要做的
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub askers: Vec<String>,
+    /// 用到时才要的权限还没有给：批准就是这一次操作里给它。整组是什么都在这里，和请求的内容一起看
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optional: Option<OptionalOffer>,
     /// 用户刚在应用界面里点的那一下引起的：`AppAct` 给的名字。定时、后台来的没有。
     /// 只用来决定在哪里问，不影响怎么批准，所以不算进 `digest`
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,6 +140,22 @@ pub struct CommandView {
     pub timeout_seconds: u32,
 }
 
+/// 用户的答复，见 `Command::Answer`。
+pub struct Said {
+    pub allow: bool,
+    pub note: String,
+    /// 这次运行里，这一条都允许
+    pub whole_run: bool,
+    /// 往网站提交的，以后都允许
+    pub always: Option<PerDay>,
+    /// 要权限的卡，以后给不给
+    pub optional: Option<OptionalAnswer>,
+}
+
+/// 答复用到时才要的权限时，记下的理由。
+const GAVE: &str = "给它，以后你操作时都有";
+pub(crate) const REFUSED_IT: &str = "不给，以后也不问";
+
 /// 请求的参数写成 JSON，连同要做什么的说明，超过它就不能批准：太长，用户核对不了。
 const MAX_SHOWN: usize = 100_000;
 
@@ -175,6 +195,10 @@ pub struct AskedInRun {
     granted: Mutex<Option<String>>,
     /// 往网站提交了什么
     pub(crate) sends: InRun,
+    /// 用到时才要的权限，用户说了只这一次的：应用和哪一组
+    once: Mutex<BTreeSet<(String, String)>>,
+    /// 有请求因为用到时才要的权限没有做，而那时没有用户可以问
+    pub(crate) lacked: AtomicBool,
 }
 
 type AllowedList = Arc<Mutex<Vec<Allowed>>>;
@@ -237,6 +261,21 @@ impl AskedInRun {
             sends: InRun::of(origin),
             ..Self::default()
         }
+    }
+
+    /// 真的在运行，不是预演、执行计划。
+    pub(crate) fn is_real(&self) -> bool {
+        self.event.is_some()
+    }
+
+    pub(crate) fn once(&self, app: &str, name: &str) {
+        self.once.lock().unwrap().insert((app.into(), name.into()));
+    }
+
+    pub(crate) fn once_of(&self, app: &str) -> BTreeSet<String> {
+        let all = self.once.lock().unwrap();
+        let mine = all.iter().filter(|(a, _)| a == app);
+        mine.map(|(_, name)| name.clone()).collect()
     }
 
     /// 这就是用户批准过的那个请求：用掉。
@@ -338,6 +377,12 @@ impl Approvals {
         self.taps.lock().unwrap().insert(event, tap);
         Tapped(self, event)
     }
+
+    /// 这次运行是正在做的界面操作引起的。
+    pub(crate) fn is_tapped(&self, a: &AskedInRun) -> bool {
+        let taps = self.taps.lock().unwrap();
+        a.event.is_some_and(|e| taps.contains_key(&e))
+    }
 }
 
 /// 一次还在进行的“这次运行里都允许”。
@@ -396,7 +441,8 @@ pub(crate) fn digest(p: &PendingApproval, args: &Value) -> String {
         p.truncated,
         p.whole_run,
         p.send,
-        p.askers
+        p.askers,
+        p.optional
     ]);
     Sha256::digest(v.to_string().as_bytes())
         .iter()
@@ -501,7 +547,7 @@ impl Core {
         if ask_user {
             let id = a.request_id;
             (self.approvals.questions.lock().unwrap()).insert(id, q.clone());
-            let answer = self.ask_user(a, q, &need, &asked);
+            let answer = self.ask_user(a, q, &need, &asked, None);
             self.approvals.questions.lock().unwrap().remove(&id);
             asked.push(answer?);
         }
@@ -583,6 +629,7 @@ impl Core {
         q: &DecideRequest,
         need: &ToAsk,
         asked: &[Asked],
+        group: Option<&Closed>,
     ) -> RequestResult<Asked> {
         let basis = &need.basis;
         let no_answer = |reason: String| Asked {
@@ -625,6 +672,7 @@ impl Core {
             task: q.task.clone(),
             asked: asked.to_vec(),
             whole_run: (a.in_run.is_some()
+                && group.is_none()
                 && !truncated
                 && sends::again(&q.preview.data).is_none())
             .then(|| about(q, &touched)),
@@ -633,11 +681,20 @@ impl Core {
             expires: now + limit.as_millis() as i64,
             digest: String::new(),
             askers: a.askers.iter().map(|x| x.by.app_id.clone()).collect(),
+            optional: None,
             tap: None,
         };
+        if let Some(c) = group {
+            p.optional = Some(
+                self.offer_group(&q.app_id, &c.group)
+                    .map_err(RequestError::failed)?,
+            );
+        }
         // 看不全的不能算在“都允许”里
         let in_batch = match a.in_run {
-            Some(r) if !truncated && self.can_answer() => r.allows(q, &touched, &need.rules, now),
+            Some(r) if !truncated && group.is_none() && self.can_answer() => {
+                r.allows(q, &touched, &need.rules, now)
+            }
             _ => InBatch::No,
         };
         if let InBatch::Spent = in_batch {
@@ -656,10 +713,12 @@ impl Core {
         }
         p.digest = digest(&p, &q.args);
         let event = a.in_run.and_then(|r| r.event);
+        // 靠用到时才要的权限的，只有用户操作时能做：重新运行也做不成，不留着等他之后批准
+        let later = event.filter(|_| touched.iter().all(|i| i.group.is_none()));
         // 不等了。一次运行只存第一个：重新运行时，后面的会当场再问
         let not_waiting = |why: &str| {
             let missed = |r: &AskedInRun| r.missed.swap(true, Ordering::Relaxed);
-            if let (false, Some(event)) = (a.in_run.is_some_and(missed), event) {
+            if let (false, Some(event)) = (a.in_run.is_some_and(missed), later) {
                 self.keep_unanswered(event, q, need, &p, Some(why))
                     .map_err(RequestError::failed)?;
             }
@@ -692,7 +751,7 @@ impl Core {
         }
         self.record_ask(a, ASK_USER, basis, None)?;
         // 等的时候进程可能突然没了，所以先存下来
-        if let Some(event) = event {
+        if let Some(event) = later {
             self.keep_unanswered(event, q, need, &p, None)
                 .map_err(RequestError::failed)?;
         }
@@ -745,6 +804,48 @@ impl Core {
         }
     }
 
+    /// 在一张卡上问两样：给不给这一组用到时才要的权限，和现在要做的这一件。
+    /// `need`：给了以后本来还要问的。
+    pub(crate) fn ask_for_group(
+        &self,
+        a: &Asking,
+        q: &DecideRequest,
+        c: &Closed,
+        need: Option<ToAsk>,
+    ) -> RequestResult<Asked> {
+        let mut why = ToAsk::user("");
+        why.basis = c.basis();
+        if let Some(n) = need {
+            // 只是“往网站提交要先问你”的不用再说一遍
+            if n.basis.text != sends::ASKS {
+                let more = format!("；{}", n.basis.shown());
+                why.basis.detail.get_or_insert_default().push_str(&more);
+            }
+            why.rules = n.rules;
+        }
+        (self.approvals.questions.lock().unwrap()).insert(a.request_id, q.clone());
+        let answer = self.ask_user(a, q, &why, &[], Some(c));
+        self.approvals
+            .questions
+            .lock()
+            .unwrap()
+            .remove(&a.request_id);
+        answer
+    }
+
+    /// 这一组都有什么，和权限页上写的一样。
+    fn offer_group(&self, app: &str, g: &Group) -> Result<OptionalOffer, String> {
+        let active = self.app(app).map_err(|e| e.to_string())?;
+        let config = active.and_then(|a| a.active).ok_or("应用没有启用")?;
+        let mut items = self.look_at(app, &config, None)?.review.items;
+        items.retain(|e| e.optional.as_ref() == Some(&g.name));
+        Ok(OptionalOffer {
+            name: g.name.clone(),
+            title: g.title.clone(),
+            items,
+        })
+    }
+
     /// 批准往网站提交时还能怎样选。
     fn send_offer(
         &self,
@@ -778,7 +879,8 @@ impl Core {
             batch: (touched.iter())
                 .filter_map(|i| i.limits.as_ref()?.per_run)
                 .fold(sends::BATCH, u32::min),
-            always: need.rules.is_empty(),
+            // 只给了这一次的，谈不上以后
+            always: need.rules.is_empty() && !self.only_once(q)?,
             again: full.then(|| {
                 let n = auto.used;
                 format!("24 小时内已经自动提交 {n} 次，到了你定的上限，所以又问你")
@@ -787,6 +889,15 @@ impl Core {
             notes: e.opens,
             full: e.send_full,
         }))
+    }
+
+    /// 靠的是只给了这一次的权限。
+    fn only_once(&self, q: &DecideRequest) -> DbResult<bool> {
+        let lasting = DecideRequest {
+            once: BTreeSet::new(),
+            ..q.clone()
+        };
+        Ok(self.approver().closed(&lasting)?.is_some())
     }
 
     fn wait_for_answer(&self, a: &Asking, q: &DecideRequest, until: Instant) -> End {
@@ -906,16 +1017,14 @@ impl Core {
     }
 
     /// 用户的答复。必须对应看过的那份请求，而且只能答复一次。
-    /// `whole_run`：这次运行里，这一条都允许。`always`：往网站提交的，以后都允许。
-    pub fn answer(
-        &self,
-        id: i64,
-        digest: &str,
-        allow: bool,
-        note: String,
-        whole_run: bool,
-        always: Option<PerDay>,
-    ) -> CommandResult<()> {
+    pub fn answer(&self, id: i64, digest: &str, said: Said) -> CommandResult<()> {
+        let Said {
+            allow,
+            note,
+            whole_run,
+            always,
+            optional,
+        } = said;
         self.check_per_day(always)?;
         let q = self.approvals.questions.lock().unwrap().get(&id).cloned();
         if allow && let Some(basis) = q.as_ref().and_then(|q| self.closed(q)) {
@@ -933,14 +1042,39 @@ impl Core {
             };
             // 不是正在等的、看到的不是这一份的，下面会报错
             if let Some(can) = waits {
-                let q = q.filter(|_| allow && !whole_run && can).ok_or_else(|| {
-                    CommandError::new(CommandErrorCode::Invalid, "这个请求不能选“以后都允许”")
-                })?;
+                let q = (q.as_ref())
+                    .filter(|_| allow && !whole_run && can)
+                    .ok_or_else(|| {
+                        CommandError::new(CommandErrorCode::Invalid, "这个请求不能选“以后都允许”")
+                    })?;
                 let approver = self.approver();
-                let mut items = approver.touched(&q);
+                let mut items = approver.touched(q);
                 items.retain(|i| i.of.permission == capability::SEND);
                 // 先改好再答复：应用接着提交的就不会又来问
-                self.always_send(&q.app_id, &items, site(&q).unwrap_or_default(), per_day)?;
+                self.always_send(&q.app_id, &items, site(q).unwrap_or_default(), per_day)?;
+            }
+        }
+        if let Some(o) = optional {
+            let group = {
+                let s = self.approvals.state.lock().unwrap();
+                let p = s.pending.get(&id);
+                let p = p.filter(|(p, answer)| answer.is_none() && p.digest == digest);
+                p.map(|(p, _)| {
+                    let o = p.optional.as_ref().filter(|_| !(allow && p.truncated));
+                    o.map(|o| o.name.clone())
+                })
+            };
+            // 不是正在等的、看到的不是这一份的，下面会报错
+            if let Some(group) = group {
+                let fits = allow == (o == OptionalAnswer::Give) && !whole_run && always.is_none();
+                let (Some(name), Some(q), true) = (group, &q, fits) else {
+                    return Err(CommandError::new(
+                        CommandErrorCode::Invalid,
+                        "这个请求不能这样答复：“给它”要和批准一起，“不给”要和拒绝一起",
+                    ));
+                };
+                // 先存好再答复：应用接着做的就不会又来问
+                self.answer_optional(&q.app_id, &name, &q.items, o)?;
             }
         }
         let mut s = self.approvals.state.lock().unwrap();
@@ -963,6 +1097,8 @@ impl Core {
                 let note = match (whole_run, always) {
                     (true, _) => "这次运行里，这一条都允许".into(),
                     (_, Some(_)) => "以后都允许".into(),
+                    _ if optional == Some(OptionalAnswer::Give) => GAVE.into(),
+                    _ if optional == Some(OptionalAnswer::Refuse) => REFUSED_IT.into(),
                     _ => note.chars().take(1000).collect(),
                 };
                 let asked = Asked {

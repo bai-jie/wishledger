@@ -294,6 +294,9 @@ CREATE INDEX IF NOT EXISTS auto_sends_by_time ON auto_sends(app, item, time);
 CREATE TABLE IF NOT EXISTS run_sends(
   app TEXT NOT NULL, origin TEXT NOT NULL, item TEXT NOT NULL, request INTEGER NOT NULL,
   time INTEGER NOT NULL, PRIMARY KEY(app, origin, item, request)) WITHOUT ROWID;
+-- 用到时才要的权限，用户对每一组选了什么（见 optional.rs）
+CREATE TABLE IF NOT EXISTS optional(
+  app TEXT NOT NULL, name TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(app, name));
 -- 上次通知用户“自动提交得很多”是什么时候
 CREATE TABLE IF NOT EXISTS many_sends(app TEXT PRIMARY KEY, time INTEGER NOT NULL);
 -- 重新运行的事件、中断了的计划，原来是哪一次

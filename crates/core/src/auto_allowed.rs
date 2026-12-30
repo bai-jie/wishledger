@@ -23,6 +23,7 @@ use crate::{
     ledger::{DbResult, Record, activations, agreed_commands, app_id},
     llm::LlmUse,
     manifest::{ItemNow, PermissionItem, Permissions, SECRET, Scope, ScopeItem},
+    optional::{OptionalChoice, OptionalNow},
     secrets::site_shown,
     switches::{AutoSends, PermissionEntry},
     types::{Preview, Resource},
@@ -123,6 +124,9 @@ pub enum AutoWhat {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scope: Option<String>,
         choices: Vec<Choice>,
+        /// 用到时给的：是哪一组，只在用户操作时有效，用 `SetOptional` 收回
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        optional: Option<OptionalNow>,
     },
 }
 
@@ -205,6 +209,8 @@ fn probe(a: &LoadedApp, capability: &str, args: Value, resources: Vec<Resource>)
         askers: vec![],
         contract: None,
         agreed: None,
+        tapped: false,
+        once: Default::default(),
         raw_files: Default::default(),
     }
 }
@@ -406,7 +412,20 @@ impl Core {
     }
 
     /// 应用的一条权限，编出来的请求。没有填范围的没有。
-    fn item_probes(&self, a: &LoadedApp, i: &ItemNow) -> Vec<DecideRequest> {
+    /// 用到时给的，照用户正在操作时看。
+    fn item_probes(&self, a: &LoadedApp, i: &ItemNow) -> DbResult<Vec<DecideRequest>> {
+        let mut all = self.bare_probes(a, i);
+        if i.group.is_some() {
+            let items = self.items_of(a)?;
+            for q in &mut all {
+                q.tapped = true;
+                q.items = items.clone();
+            }
+        }
+        Ok(all)
+    }
+
+    fn bare_probes(&self, a: &LoadedApp, i: &ItemNow) -> Vec<DecideRequest> {
         let Some(scope) = &i.scope else {
             return vec![];
         };
@@ -505,7 +524,7 @@ impl Core {
             for a in self.enabled_apps().unwrap_or_default() {
                 let items = self.items_of(&a).unwrap_or_default();
                 let sends = items.iter().filter(|i| i.of.permission == capability::SEND);
-                out.extend(sends.flat_map(|i| self.item_probes(&a, i)));
+                out.extend(sends.flat_map(|i| self.item_probes(&a, i).unwrap_or_default()));
             }
         }
         // 没碰到这条规则的不算：它写了文件夹，而那种能力和文件夹无关
@@ -578,8 +597,8 @@ impl Core {
     }
 
     fn app_items(&self, agreed: &Agreed, a: &LoadedApp) -> DbResult<(Vec<AutoItem>, usize)> {
-        let entries: Vec<PermissionEntry> = match self.look_at(a.id(), &a.config, None) {
-            Ok(l) => l.review.items,
+        let (entries, groups) = match self.look_at(a.id(), &a.config, None) {
+            Ok(l) => (l.review.items, l.review.optional),
             Err(_) => return Ok((vec![], 0)),
         };
         let enabled = self.enabled_since(agreed, a.id())?;
@@ -588,6 +607,13 @@ impl Core {
         for (i, e) in (self.items_of(a)?.iter())
             .filter_map(|i| Some((i, entries.iter().find(|e| e.of == i.of)?)))
         {
+            // 用到时才要的，没给就会问，也不算收紧
+            let group = (i.group.as_ref())
+                .and_then(|g| groups.iter().find(|n| n.name == g.name))
+                .cloned();
+            if (group.as_ref()).is_some_and(|g| g.choice != Some(OptionalChoice::Given)) {
+                continue;
+            }
             // 往网站提交的本来就要问，那不算收紧；选了“允许”的另外列，见 `send_items`
             if i.of.permission == capability::SEND {
                 tightened += usize::from(e.choice == Choice::Deny);
@@ -597,7 +623,7 @@ impl Core {
                 tightened += 1;
                 continue;
             }
-            let Some(mut j) = self.judge_all(self.item_probes(a, i))? else {
+            let Some(mut j) = self.judge_all(self.item_probes(a, i)?)? else {
                 continue;
             };
             if j.really == Really::Auto {
@@ -613,12 +639,17 @@ impl Core {
                     title: e.title.clone(),
                     scope: e.scope.clone(),
                     choices: e.choices.clone(),
+                    optional: group.clone(),
                 },
                 really: j.really,
                 why: j.why,
                 partly: j.partly,
-                since: back.map(|r| r.time).or(enabled.map(|(_, t)| t)),
+                since: match &group {
+                    Some(g) => g.since,
+                    None => back.map(|r| r.time).or(enabled.map(|(_, t)| t)),
+                },
                 how: match back {
+                    _ if group.is_some() => AgreedHow::Approving,
                     Some(_) => AgreedHow::Permission,
                     None => AgreedHow::Enabling,
                 },
@@ -677,7 +708,7 @@ impl Core {
             let (Some(auto), Some(Scope::Domains(sites))) = (&e.auto, &i.scope) else {
                 continue;
             };
-            let Some(mut j) = self.judge_all(self.item_probes(a, i))? else {
+            let Some(mut j) = self.judge_all(self.item_probes(a, i)?)? else {
                 continue;
             };
             let shown: Vec<_> = sites

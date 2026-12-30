@@ -27,6 +27,7 @@ use crate::{
     examples::{Tried, not_sent, unexpected, wrong_answer},
     helper::Helper,
     manifest::{Example, ExampleRequest, ExampleStep, Package, SettingKind, Touch},
+    optional,
     runs::{Context, PastRun},
     sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
     text::clip,
@@ -612,6 +613,7 @@ impl Walker<'_> {
                 let last = i + 1 == many;
                 let plain = ExampleStep::default();
                 let s = if last { s } else { &plain };
+                let before = world.clone();
                 let done = self.act(world, context, a, &s.requests);
                 let end = done.result.as_ref().err().cloned();
                 said = (done.result.as_ref().ok())
@@ -620,6 +622,10 @@ impl Walker<'_> {
                 *stopped = end.map(|e| (e, s.input_error.is_some()));
                 problems = check_act(s, done);
                 if !problems.is_empty() {
+                    break;
+                }
+                if let Some(p) = self.without_optional(before, context, a, &s.requests) {
+                    problems.push(p);
                     break;
                 }
                 *stopped = None;
@@ -671,6 +677,38 @@ impl Walker<'_> {
             }
         }
         Ok(view)
+    }
+
+    /// 这一步用到了用到时才要的权限：用户不给时再做一遍，不能卡住，做完界面还画得出来。
+    /// 没做成而出错不算问题，由系统告诉用户。
+    fn without_optional(
+        &self,
+        mut world: World,
+        context: &Context,
+        a: &UiAction,
+        requests: &[ExampleRequest],
+    ) -> Option<String> {
+        let mut requests = requests.to_vec();
+        let mut any = false;
+        for r in &mut requests {
+            let m = &self.package.manifest;
+            if optional::asks_for(m, &r.capability, &r.args, false) {
+                r.reply = Reply::Error(optional::denied(&r.capability));
+                any = true;
+            }
+        }
+        if !any {
+            return None;
+        }
+        let at = "用户没有给用到时才要的权限（请求得到 denied）时，";
+        let done = self.act(&mut world, context, a, &requests);
+        if let Err(e) = &done.result
+            && e.by == StoppedBy::Limit
+        {
+            return Some(format!("{at}没有停下来：{}", clip(&e.reason, 600)));
+        }
+        let p = self.view(&world, context).err()?;
+        Some(format!("{at}界面画不出来：{}", clip(&p, 600)))
     }
 
     /// 界面上的这一行是代码里写好的，不是数据。

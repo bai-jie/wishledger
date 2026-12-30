@@ -185,6 +185,8 @@ impl Reader<'_> {
             askers: vec![],
             contract: None,
             agreed: None,
+            tapped: false,
+            once: Default::default(),
             raw_files: Default::default(),
         };
         // 要询问的也不行：没有记账，也不能为画界面打扰用户

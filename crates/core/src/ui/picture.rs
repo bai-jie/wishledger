@@ -274,6 +274,8 @@ impl Core {
             askers: vec![],
             contract: None,
             agreed: None,
+            tapped: false,
+            once: Default::default(),
             raw_files: Default::default(),
         };
         // 先看准不准，再说文件在不在

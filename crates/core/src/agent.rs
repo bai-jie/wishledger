@@ -260,6 +260,7 @@ pub(crate) fn app(workdir: &str) -> LoadedApp {
             ui: None,
             permissions: Default::default(),
             limits: Default::default(),
+            optional: Default::default(),
             llm_uses: Default::default(),
             provides: Default::default(),
         },

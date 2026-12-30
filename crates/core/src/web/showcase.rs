@@ -25,7 +25,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "confirm_permissions" | "set_settings" | "enable" | "disable" | "rollback" => "app",
         "install_sample" => "installed",
         "enable_together" => "enabled_together",
-        "permissions" | "set_permission" => "permissions",
+        "permissions" | "set_permission" | "set_optional" => "permissions",
         "contract" => "contract",
         "providers" => "providers",
         "check_provider" => "provider_check",

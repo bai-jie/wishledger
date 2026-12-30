@@ -511,6 +511,19 @@ pub fn update_app<T>(
     Ok(v)
 }
 
+pub(crate) fn package_in(
+    tx: &Transaction,
+    app: &str,
+    version: u32,
+) -> DbResult<Option<(Package, String)>> {
+    tx.query_row(
+        "SELECT package, code FROM versions WHERE app = ?1 AND version = ?2",
+        params![app, version],
+        |r| Ok((json_column(&r.get::<_, String>(0)?)?, r.get(1)?)),
+    )
+    .optional()
+}
+
 pub fn package_hash(tx: &Transaction, app: &str, version: u32) -> DbResult<Option<String>> {
     let parts: Option<(String, String)> = tx
         .prepare_cached("SELECT package, code FROM versions WHERE app = ?1 AND version = ?2")?
@@ -671,14 +684,7 @@ impl Core {
     }
 
     pub fn package(&self, app: &str, version: u32) -> DbResult<Option<(Package, String)>> {
-        self.store.tx(|tx| {
-            tx.query_row(
-                "SELECT package, code FROM versions WHERE app = ?1 AND version = ?2",
-                params![app, version],
-                |r| Ok((json_column(&r.get::<_, String>(0)?)?, r.get(1)?)),
-            )
-            .optional()
-        })
+        self.store.tx(|tx| package_in(tx, app, version))
     }
 
     /// 安装着的这个版本的标识。应用可能换过：ID 和版本号相同，内容不一定相同。

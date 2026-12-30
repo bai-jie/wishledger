@@ -102,6 +102,7 @@ pub fn review(r: &PermissionReview) -> String {
     let mut out = format!("应用 {} 版本 {}\n", named(&r.name, &r.app), r.version);
     list(&mut out, "什么时候运行", &r.triggers);
     out += &permissions::entries(&r.app, &r.items);
+    out += &permissions::optional(&r.app, &r.optional, &r.items);
     if r.pure {
         out += "没有任何权限：拿不到你的文件，不能联网，也留不下内容\n";
     }
@@ -575,6 +576,22 @@ fn approval_in(p: &PendingApproval, width: usize) -> String {
     let mut out = asked_for(p);
     if p.truncated {
         out.push_str("\n        内容太长，上面的不完整，所以不能批准，只能拒绝");
+    }
+    if let Some(o) = &p.optional {
+        let _ = write!(
+            out,
+            "\n        用到时才要的权限“{}”还没有给，批准只是给这一次，这一组有：",
+            esc(&o.title)
+        );
+        for e in &o.items {
+            let _ = write!(out, "\n          {}", permissions::name(e));
+        }
+        let _ = write!(
+            out,
+            "\n        以后也给它，到网页界面里选；不给，也不再问：wishledger permissions {} --optional {} deny",
+            esc(&p.app),
+            esc(&o.name)
+        );
     }
     if let Some(what) = whole_run(p) {
         let _ = write!(
@@ -1795,6 +1812,20 @@ mod tests {
         p.askers.push("cc".into());
         assert!(approval_in(&p, 80).contains("由应用 aa 引起（经过 cc）"));
         assert!(show(&"a\n".repeat(61)).contains("共 62 行"));
+        // 用到时才要的权限：写明批准只算这一次
+        let mut p = pending("x", "/w");
+        p.app = "bb".into();
+        p.optional = Some(wishledger_core::optional::OptionalOffer {
+            name: "export".into(),
+            title: "导出\n批准：".into(),
+            items: vec![],
+        });
+        let t = approval_in(&p, 200);
+        assert!(
+            t.contains("还没有给，批准只是给这一次") && t.contains("--optional export deny"),
+            "{t}"
+        );
+        assert!(!t.contains("导出\n"), "{t}");
         let mut p = pending("x", "/w");
         p.truncated = true;
         let t = approval_in(&p, 80);

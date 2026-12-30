@@ -41,6 +41,10 @@ function told({ what: w }, app) {
       h("p", { class: "hint" }, limit(w.auto.per_day), "。")],
     "改回每次问我", () => run("set_permission", { app: w.app, of: w.of, choice: "ask" }), "改好了，以后每次问你"];
   }
+  if (w.optional) {
+    return [[u(w.title), w.scope && ["：", exact(w.scope)], h("p", { class: "hint" }, "用到时给的，只在你操作时有效，用于“", u(w.optional.title), "”。")],
+      "收回", () => run("set_optional", { app, name: w.optional.name }), "收回了，用到时再问你"];
+  }
   const ask = w.choices.includes("ask");
   return [[u(w.title), w.scope && ["：", exact(w.scope)]], ask ? "改回每次问我" : "改成不允许",
     () => run("set_permission", { app, of: w.of, choice: ask ? "ask" : "deny" }), ask ? "改好了，以后每次问你" : "改好了，以后不允许"];

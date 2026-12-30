@@ -581,6 +581,7 @@ fn answer_no(p: &PendingApproval) -> Command {
         note: String::new(),
         whole_run: false,
         always: None,
+        optional: None,
     }
 }
 

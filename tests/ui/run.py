@@ -181,6 +181,25 @@ export async function act(a: UiAction) { await send(String(a.data)); return "发
 export default async function main(m: Message) { if ((m as any).source === "manual/main") await send("自己发的"); }
 """,
 }
+# 用到时才要权限的应用：点了才提交；手动运行（等于它自己运行）也试一次，接住了不说
+EXPORTER = {
+    "manifest.json": json.dumps({
+        "id": "exporter", "version": 1, "name": "读书笔记", "icon": "note", "color": "green",
+        "ui": {"actor": "main"}, "triggers": [{"event": "manual", "actor": "main"}],
+        "permissions": {"net.send": ["notes.example.com"]},
+        "optional": {"export": {"title": "抄到笔记网站", "permissions": ["net.send:notes.example.com"]}},
+    }),
+    "main.ts": """const send = (text: string) => net.send({ url: "http://notes.example.com/export", method: "POST", json: { text } });
+export async function view(): Promise<View> {
+  return { type: "row", children: ["抄第一条", "抄第二条"].map((label): View => ({ type: "button", label, action: { name: "send", data: label } })) };
+}
+export async function act(a: UiAction) {
+  try { await send(String(a.data)); return "抄好了"; }
+  catch (e) { return (e as RequestError).message; }
+}
+export default async function main(m: Message) { if ((m as any).source === "manual/main") try { await send("自己抄的"); } catch { /* 下次再说 */ } }
+""",
+}
 # 界面想冒充系统的应用
 PANEL = {
     "manifest.json": json.dumps({
@@ -610,6 +629,9 @@ class Host:
 
     def jotter(self):
         self.install("jotter", JOTTER)
+
+    def exporter(self):
+        self.install("exporter", EXPORTER)
 
     def site_got(self):
         return Site.got

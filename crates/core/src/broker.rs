@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 use crate::{
     agent::Session,
     approver::{
-        ASK_USER, Answer, Asked, AskedBy, Basis, DecideRequest, Decision, RequestedContract, ToAsk,
-        Verdict,
+        ASK_USER, Answer, Asked, AskedBy, Basis, BasisKind, DecideRequest, Decision,
+        RequestedContract, ToAsk, Verdict,
     },
     asking::{AskedInRun, Asking},
     bounds,
@@ -29,6 +29,8 @@ use crate::{
     core::{Core, LoadedApp},
     failure::{self, ASKER, HALTED, NOT_IN_MANIFEST, WITHDRAWN},
     ledger::{DbResult, NewRecord, RecordType, append},
+    manifest::ItemNow,
+    optional::{self, NOT_GIVEN, Why},
     progress::Chat,
     runs::ForRequest,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stop, Stopped, StoppedBy},
@@ -214,6 +216,8 @@ struct Step<'a> {
     sending: OnceLock<Sending>,
     /// 往网站提交、没有问过用户就允许了
     auto_send: OnceLock<()>,
+    /// 因为用到时才要的权限没有给，没有做：原因
+    lacked: OnceLock<String>,
     /// 应用读了哪个文件，`fs.read`、`fs.read_raw`、`fs.read_image` 执行后才有
     read: OnceLock<FileRead>,
 }
@@ -362,19 +366,23 @@ impl Core {
             asked_by: OnceLock::new(),
             sending: OnceLock::new(),
             auto_send: OnceLock::new(),
+            lacked: OnceLock::new(),
             read: OnceLock::new(),
         };
         let result = match &handler {
             Ok(h) => self.process(run, &step, h),
-            Err(e) => self.finish(&step, Err(e.clone()), None),
+            Err(e) => self.cannot_start(&step, e),
         };
-        if chat.is_some_and(|c| c.chat.halted()) && result.is_err() {
+        if chat.as_ref().is_some_and(|c| c.chat.halted()) && result.is_err() {
             run.unanswered.store(true, Ordering::Relaxed);
         }
         if let (Some(c), Err(e)) = (&run.preview, &result)
             && !timeline::no_folder(capability, e.code)
         {
-            let line = format!("{capability}：{}", e.message);
+            let line = match step.lacked.get() {
+                Some(why) => format!("{why}；预演时没有给，所以没做"),
+                None => format!("{capability}：{}", e.message),
+            };
             c.problems.lock().unwrap().push(line);
         }
         result
@@ -603,6 +611,10 @@ impl Core {
                 && step.session.is_some_and(|s| !s.allow_commands),
             workdir: step.session.map(|s| s.workdir.clone()),
             items: self.items_of(step.app)?,
+            tapped: self.tapped(step),
+            once: (step.asked)
+                .map(|a| a.once_of(step.app.id()))
+                .unwrap_or_default(),
             askers: step.askers.iter().map(|a| a.by.clone()).collect(),
             agreed: step.app.contracts.get(step.capability).cloned(),
             raw_files: (step.raw_files)
@@ -623,6 +635,140 @@ impl Core {
                 by_version: step.to.map(|a| a.config.version),
             }),
         })
+    }
+
+    /// 用户刚在这个应用的界面里点的那一下引起的，而且是它自己请求的。
+    fn tapped(&self, step: &Step) -> bool {
+        step.action
+            && step.askers.is_empty()
+            && step.session.is_none()
+            && step.asked.is_some_and(|a| self.approvals.is_tapped(a))
+    }
+
+    /// 要用到时才要的权限，而决定它管到哪里的设置还没填：应用多半因此连请求都写不对。
+    fn must_fill(&self, step: &Step) -> Option<Basis> {
+        if !self.tapped(step) {
+            return None;
+        }
+        let (m, settings) = (&step.app.manifest, &step.app.config.settings);
+        let key = capability::permission_of(step.capability);
+        let items = m.items(settings);
+        let missing = |i: &&ItemNow| i.of.permission == key && i.scope.is_none();
+        let group = items.iter().find(|i| missing(i) && i.group.is_some())?;
+        let g = group.group.as_ref()?;
+        Some(optional::must_fill(
+            &g.title,
+            &optional::unset(m, settings, &g.name),
+        ))
+    }
+
+    /// 格式不对、找不到负责者的请求。
+    fn cannot_start(&self, step: &Step, e: &RequestError) -> RequestResult {
+        let why = (self.must_fill(step)).filter(|_| e.code == ErrorCode::InvalidArgs);
+        let Some(why) = why else {
+            return self.finish(step, Err(e.clone()), None);
+        };
+        let d = Decision::by(false, why);
+        let what = capability::permission_title(capability::permission_of(step.capability));
+        let p = Preview::ok(what, "", Value::Null);
+        self.record_decision(step.run_id, step.request_id, &d, &p)?;
+        self.finish(step, Err(optional::denied(step.capability)), None)
+    }
+
+    /// 要靠用到时才要的权限：能问就问用户要。返回得出的决定和当时要求询问的规则；
+    /// 用不着它、或已经能用时为空，照平常的办。
+    fn ask_optional(
+        &self,
+        step: &Step,
+        preview: &Preview,
+        q: &mut DecideRequest,
+    ) -> RequestResult<Option<(Decision, BTreeSet<i64>)>> {
+        let mut given: Option<Decision> = None;
+        loop {
+            let mut rules = BTreeSet::new();
+            let refused = match self.approver().check(q).map_err(internal)? {
+                Verdict::Final(d) if !d.allowed => Some(d),
+                Verdict::Final(_) => None,
+                Verdict::Ask(need) => {
+                    rules = need.rules;
+                    None
+                }
+            };
+            let Some(d) = refused else {
+                // 批准那张卡时，这一次要做的全在上面，不用再问一遍
+                return Ok(given.map(|d| (d, rules)));
+            };
+            let deny = |why: Basis| Ok(Some((Decision::by(false, why), BTreeSet::new())));
+            if d.basis.kind != BasisKind::Optional {
+                return match (self.must_fill(step), d.basis.kind.clone()) {
+                    (Some(why), BasisKind::Permission) => deny(why),
+                    _ => Ok(given.map(|_| (d, rules))),
+                };
+            }
+            let Some(c) = self.approver().closed(q).map_err(internal)? else {
+                continue;
+            };
+            match c.why {
+                Why::NotGiven => {}
+                Why::NotTapped => {
+                    if let Some(a) = step.asked.filter(|a| a.is_real()) {
+                        a.lacked.store(true, Ordering::Relaxed);
+                        self.note_missed(step.app.id(), &c.group.name)
+                            .map_err(internal)?;
+                    }
+                    return deny(c.basis());
+                }
+                Why::Refused => return deny(c.basis()),
+            }
+            let (m, settings) = (&step.app.manifest, &step.app.config.settings);
+            let unset = optional::unset(m, settings, &c.group.name);
+            if !unset.is_empty() {
+                return deny(optional::must_fill(&c.group.title, &unset));
+            }
+            // 现在执行一定会失败，不用为它打扰用户
+            if matches!(preview.outcome, Reply::Error(_)) {
+                return deny(c.basis());
+            }
+            let mut then = q.clone();
+            then.once.insert(c.group.name.clone());
+            let need = match self.approver().check(&then).map_err(internal)? {
+                // 给了也还是不许：不用问
+                Verdict::Final(d) if !d.allowed && d.basis.kind != BasisKind::Optional => {
+                    return Ok(Some((d, BTreeSet::new())));
+                }
+                Verdict::Ask(need) => Some(need),
+                Verdict::Final(_) => None,
+            };
+            let cancelled = || self.stopped(step);
+            let a = Asking {
+                run_id: step.run_id,
+                request_id: step.request_id,
+                reason: step.reason,
+                askers: step.askers,
+                in_run: step.asked,
+                cancelled: &cancelled,
+            };
+            let answer = self.ask_for_group(&a, &then, &c, need)?;
+            let allowed = answer.answer == Answer::Allow;
+            let d = Decision {
+                asked: (given.map(|d| d.asked).into_iter().flatten())
+                    .chain([answer])
+                    .collect(),
+                ..Decision::by(allowed, c.basis())
+            };
+            if !allowed {
+                return Ok(Some((d, BTreeSet::new())));
+            }
+            // 选了“给它”的已经存下来了；不然只算这一次操作的
+            let now = self.approver().closed(q).map_err(internal)?;
+            if now.is_some_and(|now| now.group.name == c.group.name && now.why == Why::NotGiven)
+                && let Some(run) = step.asked
+            {
+                run.once(step.app.id(), &c.group.name);
+                q.once = run.once_of(step.app.id());
+            }
+            given = Some(d);
+        }
     }
 
     /// 已经允许、还没做完的请求，现在是不是不允许了，或多了一条要问的规则。查不了也算不允许。
@@ -654,16 +800,41 @@ impl Core {
 
     /// 送审并记账。得到“拒绝”时返回错误；给应用的说明里不含实际路径。
     fn decide(&self, step: &Step, preview: &Preview, asks: Asks) -> RequestResult<()> {
-        let q = self.question(step, preview).map_err(internal)?;
+        let mut q = self.question(step, preview).map_err(internal)?;
         let mut pointless = false;
         let mut rules = BTreeSet::new();
-        let mut verdict = self.approver().check(&q).map_err(internal)?;
+        // 不会再提交，只告诉它以前提交过了：没有给也不用问；选了不给的照样不行
+        if q.tapped && matches!(asks, Asks::Already) {
+            let groups = q.items.iter().filter_map(|i| i.group.as_ref());
+            q.once = groups.map(|g| g.name.clone()).collect();
+        }
+        let asked = match asks {
+            Asks::Ask => self.ask_optional(step, preview, &mut q)?,
+            _ => None,
+        };
+        let mut verdict = match asked {
+            Some((d, now)) => {
+                rules = now;
+                // 现在执行一定会失败，所以没有问；失败原因由 broker 返回
+                pointless = d.asked.is_empty() && d.basis.text == NOT_GIVEN;
+                Verdict::Final(d)
+            }
+            None => self.approver().check(&q).map_err(internal)?,
+        };
+        let answered = matches!(&verdict, Verdict::Final(d) if !d.asked.is_empty());
+        if let Verdict::Final(d) = &verdict
+            && !d.allowed
+            && d.basis.kind == BasisKind::Optional
+        {
+            step.lacked.get_or_init(|| d.basis.shown());
+        }
         let sends = step.capability == capability::SEND
             && matches!(asks, Asks::Ask)
             && matches!(preview.outcome, Reply::Ok(_));
         if let Verdict::Final(d) = &mut verdict
             && d.allowed
             && sends
+            && !answered
         {
             match self.auto_send(&q, step.request_id).map_err(internal)? {
                 Ok(said) => d.basis.text += &said,
@@ -1002,6 +1173,7 @@ impl Core {
             asked_by: OnceLock::new(),
             sending: OnceLock::new(),
             auto_send: OnceLock::new(),
+            lacked: OnceLock::new(),
             read: OnceLock::new(),
         };
         // 记下请求之后再看：在这之后才清除的，写数据时会发现

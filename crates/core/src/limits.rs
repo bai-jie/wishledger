@@ -700,6 +700,23 @@ fn plain_url(u: &Url) -> String {
     u.to_string()
 }
 
+impl SendLimits {
+    /// 用到的设置。
+    pub(crate) fn uses(&self) -> Vec<String> {
+        let mut out = vec![];
+        for w in &self.ways {
+            let path = w.path.iter().flat_map(|p| p.split('/'));
+            out.extend(path.filter_map(setting_in).map(String::from));
+            for (_, s) in w.shapes().unwrap_or_default() {
+                let mut used = vec![];
+                s.settings(&mut used);
+                out.extend(used.into_iter().map(String::from));
+            }
+        }
+        out
+    }
+}
+
 impl LimitsNow {
     /// 只有数字比 `old` 小，别的都一样。说不准的都不算。
     pub(crate) fn within(&self, old: &Self) -> bool {
