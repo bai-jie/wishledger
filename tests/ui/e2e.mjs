@@ -1018,7 +1018,8 @@ async function home() {
   if (NAME === "chromium") {
     await phoneMoves();
     await phoneBack();
-  } else ["手机上的换页和弹出", "安卓版的返回", "返回时上一页的颜色"].forEach(skip);
+    await phoneWork();
+  } else ["手机上的换页和弹出", "安卓版的返回", "返回时上一页的颜色", "手机上一帧做多少事"].forEach(skip);
 
   // 首页的到此为止
 }
@@ -2525,6 +2526,75 @@ async function phoneBack() {
   await cold.p.evaluate(() => window.shellSays({ back: "go" }));
   await until("回到首页", () => cold.p.evaluate(() => location.hash === "#/apps" && !!document.querySelector("#main > .page-apps:not([inert])")));
   await cold.p.close();
+}
+
+/**
+ * 手机上按下、滚动、展开、往回拖时，浏览器要做多少事：只数重算了样式的元素和重新排版，和机器快慢无关。
+ * 一条管着整页的样式、一个往里传的变量，就会从几个变成几千个，手机上便掉帧。
+ */
+async function phoneWork() {
+  step("手机上一帧做多少事");
+  const { p } = await phoneShell("#/me");
+  await p.setViewport({ width: 390, height: 500, isMobile: true, hasTouch: true });
+  const cdp = await p.createCDPSession();
+  const { frameTree: { frame: { id } } } = await cdp.send("Page.getFrameTree");
+  const says = (x) => p.evaluate((x) => window.shellSays(x), x);
+  const still = () => until("停下来", () => p.evaluate(() => !document.documentElement.dataset.go && !document.querySelector(".waiting, #behind, #main > [inert]")));
+  /** 做 `f` 时，每次重算了几个元素的样式，重新排版了几次。 */
+  const work = async (f) => {
+    const events = [];
+    const more = ({ value }) => events.push(...value.filter((e) => e.args.beginData?.frame === id));
+    cdp.on("Tracing.dataCollected", more);
+    await cdp.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { includedCategories: ["devtools.timeline"], excludedCategories: ["*"] } });
+    await f();
+    const done = new Promise((r) => { cdp.once("Tracing.tracingComplete", r); });
+    await cdp.send("Tracing.end");
+    await done;
+    cdp.off("Tracing.dataCollected", more);
+    const styled = events.filter((e) => e.name === "UpdateLayoutTree").map((e) => e.args.elementCount ?? 0);
+    return { most: Math.max(0, ...styled), all: styled.reduce((a, b) => a + b, 0), layouts: events.filter((e) => e.name === "Layout").length };
+  };
+  const count = () => p.evaluate(() => document.querySelectorAll("body *").length);
+  const row = "#main > .page-me a.row";
+  await p.waitForSelector(row);
+  await still();
+  const seen = [];
+  // 正好有别的变化、页面自己重画的那一次不算
+  await until("按下一行再滚动，只重算几个元素，不重新排版", async () => {
+    await p.evaluate(() => window.scrollTo(0, 0));
+    await sleep(1000);
+    const [x, y] = await p.$$eval(row, (all) => { const r = all[2].getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+    const r = await work(async () => {
+      await p.touchscreen.touchStart(x, y);
+      await sleep(150);
+      for (let i = 1; i <= 12; i++) {
+        await p.touchscreen.touchMove(x, y - i * 12);
+        await sleep(20);
+      }
+      await p.touchscreen.touchEnd();
+      await sleep(500);
+    });
+    assert.ok(await p.evaluate(() => scrollY) > 50, "滚动了");
+    seen.push(r);
+    return r.layouts === 0 && r.most <= 15;
+  }).catch((e) => { throw new Error(`${e.message} ${JSON.stringify(seen)}`); });
+  const all = await count();
+  await p.evaluate(() => { location.hash = "#/help"; });
+  await until("到了帮助", () => p.evaluate(() => !!document.querySelector("#main > .page-help")));
+  await still();
+  const pull = await work(async () => {
+    await says({ back: "start", left: true });
+    for (let i = 1; i <= 10; i++) {
+      await says({ back: "move", progress: i / 20, left: true });
+      await sleep(20);
+    }
+    await sleep(200);
+    await says({ back: "cancel" });
+    await still();
+  });
+  // 露出来的那一页要算一遍，放回去时这一页再算一遍，不会更多
+  assert.ok(pull.all <= all * 3, `往回拖又放下，两页一共 ${all} 个元素：${JSON.stringify(pull)}`);
+  await p.close();
 }
 
 /** 应用界面里会运行应用的部件；分页、展开、弹出只在网页里变，什么时候都能点 */
