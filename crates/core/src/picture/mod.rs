@@ -4,6 +4,7 @@
 //! 解崩了也只是这一张读不了。这一侧只看文件开头是什么格式、有多大。
 
 mod child;
+mod overlay;
 mod pdf;
 
 use std::{
@@ -60,6 +61,33 @@ pub(crate) struct Shrunk {
     pub original_height: u32,
     /// 是 PDF：一共几页
     pub page_count: Option<u32>,
+    #[serde(default)]
+    pub missing: Missing,
+}
+
+/// 叠整页时，哪几样没有照原样画出来。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Missing {
+    /// 有的字
+    pub words: bool,
+    /// 有的批注，文件里没写长什么样
+    pub notes: bool,
+    /// 有的图形，那里涂成了灰色
+    pub boxes: bool,
+}
+
+impl Missing {
+    /// 给应用和用户看的说明；都画出来了就没有。
+    pub fn told(self) -> Option<String> {
+        let all = [
+            (self.words, "有的字没有画出来，因为文件里没带它们的字体"),
+            (self.notes, "有的批注没有画出来，因为文件里没写它们长什么样"),
+            (self.boxes, "有的图形画不准，那里涂成了灰色"),
+        ];
+        let all: Vec<_> = all.iter().filter(|x| x.0).map(|x| x.1).collect();
+        (!all.is_empty()).then(|| format!("这一页另有没画出来的内容：{}", all.join("；")))
+    }
 }
 
 /// 同时只解一张：几张大图一起解会占很多内存。
@@ -150,7 +178,8 @@ pub(crate) fn shrink(
     // 子进程的结果不可信：确实是一张没有附带信息的 JPEG，大小也对得上
     let p = Picture::read(&out.data, most).map_err(|_| bad())?;
     let same = (p.kind, p.width, p.height) == ("jpeg", out.width, out.height);
-    match same && page.is_some() == out.page_count.is_some() {
+    let whole = page.is_some() || out.missing == Missing::default();
+    match same && whole && page.is_some() == out.page_count.is_some() {
         true => Ok(out),
         false => Err(bad()),
     }

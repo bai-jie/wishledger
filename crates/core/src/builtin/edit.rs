@@ -375,6 +375,7 @@ impl FsActor {
                 size,
                 sha256: sum,
                 shrunk: None,
+                partial: false,
             });
         }
         Ok(to_value(&FsReadReply {
@@ -398,6 +399,7 @@ impl FsActor {
             size,
             sha256: sum,
             shrunk: None,
+            partial: false,
         });
         Ok(to_value(&FsReadRawReply {
             data: base64(&raw),
@@ -440,6 +442,7 @@ impl FsActor {
             size,
             sha256: sum,
             shrunk: Some(sha256(&small)),
+            partial: r.missing.told().is_some(),
         });
         Ok(to_value(&FsReadImageReply {
             data: r.data,
@@ -448,6 +451,7 @@ impl FsActor {
             original_width: r.original_width,
             original_height: r.original_height,
             page_count: r.page_count,
+            not_drawn: r.missing.told(),
         }))
     }
 

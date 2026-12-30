@@ -428,11 +428,21 @@ impl Core {
                         (_, Some(sum)) => {
                             let page = step.args["page"].as_u64();
                             let page = page.map_or(String::new(), |n| format!(" 第 {n} 页"));
-                            Some((sum.clone(), format!("{at}{page}（缩小后的图片）")))
+                            let partial = if read.partial {
+                                "，有没画出来的"
+                            } else {
+                                ""
+                            };
+                            let what = format!("{at}{page}（缩小后的图片{partial}）");
+                            Some((sum.clone(), what))
                         }
                         _ => None,
                     };
-                    run.raw_files.lock().unwrap().extend(known);
+                    if let Some((sum, what)) = known {
+                        // 同样的内容读到两次，留先读到的
+                        let mut all = run.raw_files.lock().unwrap();
+                        all.entry(sum).or_insert(what);
+                    }
                 }
                 r
             }
