@@ -119,10 +119,11 @@ async function install(name) {
   await go("#/wish");
   await until(`打开现成的“${name}”`, async () => {
     if (page.url().includes("#/sample/")) return true;
-    const card = (await page.evaluateHandle((name) => [...document.querySelectorAll(".samples a")].find((e) => e.querySelector("strong").textContent === name), name)).asElement();
+    const card = (await page.evaluateHandle((name) => [...document.querySelectorAll(".samples a:is(.app-card, .row)")].find((e) => e.querySelector(":scope > :not(.sample-look) strong")?.textContent === name), name)).asElement();
     if (!card) return false;
-    if (!(await card.evaluate((e) => e.checkVisibility()))) await page.click(".samples summary");
-    await card.click();
+    // 收着的先展开，下一轮再点；小样里也有折叠的和粗体字，别点错
+    if (await card.evaluate((e) => !!e.closest("details:not([open])"))) await page.click(".samples > details > summary");
+    else await card.click();
     return false;
   });
   await see("现成的，还没安装");
@@ -3067,7 +3068,7 @@ async function newer() {
   await host.old_sample("quick-notes");
   await go("#/wish");
   await until("有新版的在最前", () => page.$eval(".samples .app-cards a", (e) => e.innerText.includes("有新版") && e.getAttribute("href") === "#/app/quick-notes"));
-  assert.equal(await page.$eval(".samples a[href='#/open/todo']", (e) => e.querySelector(".tag").textContent), "已安装", "装过的点开就是它");
+  assert.equal(await page.$eval(".samples a[href='#/open/todo']", (e) => e.querySelector(":scope > .tag").textContent), "已安装", "装过的点开就是它");
   await go("#/apps");
   await see("附带的“随手记”有新版。");
   await shot("附带的有新版-首页", { only: ["", "-手机"] });
