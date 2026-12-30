@@ -8,8 +8,8 @@ use image::{
 };
 
 use super::{
-    MAX_DECODED, MAX_PIXELS, MEMORY, ShrinkJob, Shrunk,
-    pdf::{self, Kind},
+    MAX_DECODED, MAX_PIXELS, MEMORY, Missing, ShrinkJob, Shrunk, overlay,
+    pdf::{self, Kind, Page},
 };
 use crate::{builtin::edit::base64, contract_value::unbase64};
 
@@ -26,11 +26,34 @@ fn shrink(job: &ShrinkJob) -> Result<Shrunk, String> {
     let broken = |_| BROKEN.to_string();
     let raw = unbase64(&job.data).ok_or(BROKEN)?;
     let Some(n) = job.page else {
+        #[cfg(feature = "heic")]
+        if super::is_heic(&raw) {
+            let (image, whole) = super::heic::open(&raw, job.longest)?;
+            let mut out = finish(job, image, Orientation::NoTransforms, None, None)?;
+            (out.original_width, out.original_height) = whole;
+            return Ok(out);
+        }
         let format = image::guess_format(&raw).map_err(broken)?;
         let (image, turned) = decode(&raw, format)?;
         return finish(job, image, turned, None, None);
     };
-    let p = pdf::page(&raw, n).map_err(|e| format!("取不出第 {n} 页的图片：{e}"))?;
+    let why = |e| format!("取不出第 {n} 页的图片：{e}");
+    let p = match pdf::page(&raw, n).map_err(why)? {
+        Page::Scan(p) => p,
+        Page::Layers(l) => {
+            let (pages, o) = (l.pages, overlay::draw(raw, n, l, job.longest).map_err(why)?);
+            let mut out = finish(
+                job,
+                o.image.into(),
+                Orientation::NoTransforms,
+                None,
+                Some(pages),
+            )?;
+            (out.original_width, out.original_height) = o.original;
+            out.missing = o.missing;
+            return Ok(out);
+        }
+    };
     let mut image = match p.image {
         Kind::Raw(i) => i,
         Kind::Jpeg(b) => decode(&b, ImageFormat::Jpeg)?.0,
@@ -107,6 +130,7 @@ fn finish(
                 original_width,
                 original_height,
                 page_count,
+                missing: Missing::default(),
             });
         }
     }

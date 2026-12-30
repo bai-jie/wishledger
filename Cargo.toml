@@ -36,3 +36,25 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.image-webp]
 opt-level = 3
+[profile.dev.package.hayro]
+opt-level = 3
+[profile.dev.package.hayro-interpret]
+opt-level = 3
+[profile.dev.package.hayro-syntax]
+opt-level = 3
+[profile.dev.package.vello_cpu]
+opt-level = 3
+[profile.dev.package.vello_common]
+opt-level = 3
+[profile.dev.package.pic-scale]
+opt-level = 3
+[profile.dev.package.moxcms]
+opt-level = 3
+[profile.dev.package.heifer]
+opt-level = 3
+[profile.dev.package.heifer-core]
+opt-level = 3
+[profile.dev.package.heifer-hevc-dec]
+opt-level = 3
+[profile.dev.package.heifer-isobmff]
+opt-level = 3

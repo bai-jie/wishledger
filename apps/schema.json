@@ -281,7 +281,7 @@
         "properties": {
           "path": {
             "type": "string",
-            "description": "图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧），和 PDF 里扫描成一整张图片的页"
+            "description": "图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧），和 PDF 里扫描的页"
           },
           "page": {
             "type": [
@@ -290,7 +290,7 @@
             ],
             "format": "uint32",
             "minimum": 1,
-            "description": "只用于 PDF，也必须写：看第几页，第一页是 1。这一页只有一张 JPEG 或普通压缩的图片才行；还有别的字、图形、批注，由几张拼成，或是 JBIG2、CCITT、JPEG 2000 的，都会失败（`unsupported`）并说明原因"
+            "description": "只用于 PDF，也必须写：看第几页，第一页是 1。这一页要大半是图片；另外的字、图形、公章、批注照原样叠上，叠不全的写在回复的 `not_drawn` 里。取不准的会失败（`unsupported`）并说明原因"
           }
         },
         "required": [
@@ -337,6 +337,13 @@
             "format": "uint32",
             "minimum": 0,
             "description": "是 PDF 时，一共几页"
+          },
+          "not_drawn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "只有 PDF 的页才可能有：这一页有哪些内容没有画出来，用中文写好的一句话。有它就说明图片不全，要告诉用户"
           }
         },
         "required": [

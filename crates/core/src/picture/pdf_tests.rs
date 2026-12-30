@@ -183,7 +183,7 @@ fn it_is_turned_the_way_the_page_shows_it() {
     // 摆正时转了几度的
     let mut s = scan();
     s.content = "q 599 21 -28 799 14 -10 cm /I Do Q".into();
-    assert!(refused(&s).contains("露出图片的一部分"));
+    assert!(is_red(&seen(&s).1[(16, 16)]));
     s.content = "q 540 19 -25 720 40 30 cm /I Do Q".into();
     assert!(is_red(&seen(&s).1[(10, 10)]));
 }
@@ -277,14 +277,15 @@ impl Scan {
     }
 }
 
-/// 看不见的字（识别出来的）、被整个盖住的，不要紧；其他只要会漏掉、看错，就不给。
+/// 看不见的字（识别出来的）、被整个盖住的，不要紧：直接取图片。
 #[test]
-fn pages_with_more_than_the_picture_are_refused() {
+fn what_cannot_be_seen_does_not_matter() {
     let with = |before: &str, after: &str| {
         let mut s = scan();
         s.content = format!("{before}\n{FULL}\n{after}");
         s
     };
+    let straight = |s: &Scan| assert!(matches!(pdf::page(&s.file(), 1), Ok(pdf::Page::Scan(_))));
     let hidden = "BT 3 Tr /F 12 Tf (hello \\) there) Tj [(a) 3 <4142>] TJ ET";
     for ok in [
         with("", hidden),
@@ -294,76 +295,229 @@ fn pages_with_more_than_the_picture_are_refused() {
         with("0 0 600 800 re W n", ""),
         with("% (comment\n/P <</MCID 0>> BDC", "EMC"),
     ] {
-        seen(&ok);
+        straight(&ok);
     }
-    for after in [
-        "BT /F 12 Tf (page 1) Tj ET",
-        // 涂掉的：原来的图片里还看得见，更不能给
-        "0 g 100 100 200 50 re f",
-        "1 g 100 100 200 50 re f",
-        "10 10 m 90 90 l S",
-        "/S sh",
-    ] {
-        let m = refused(&with("", after));
-        assert!(m.contains("还有字、图形或批注"), "{after}：{m}");
-    }
-    let smaller = |before: &str| {
-        let mut s = scan();
-        s.content = format!("{before} q 300 0 0 400 0 0 cm /I Do Q");
-        s
-    };
-    seen(&smaller("1 g 0 0 600 800 re f"));
-    assert!(refused(&smaller("BT (title) Tj ET")).contains("还有字、图形或批注"));
-
-    // 批注、盖章；链接、隐藏的不算
     let note = |kind: &str| {
         let mut s = scan();
-        s.page = format!("/Annots[<</Subtype/{kind}/Rect[9 9 90 90]/AP<</N 5 0 R>>>>]");
+        s.page = format!("/Annots[<</Subtype/{kind}/Rect[9 9 90 90]>>]");
         s
     };
-    assert!(refused(&note("Stamp")).contains("还有字、图形或批注"));
-    seen(&note("Link"));
-    seen(&note("Stamp/F 2"));
-
-    // 拼成的、裁掉的、半透明的
-    let cases = [
-        (with("", FULL), "几张图片拼成"),
-        (with("", "BI /W 1 /H 1 ID x EI"), "几张图片拼成"),
-        (with("0 0 300 800 re W n", ""), "露出图片的一部分"),
-        (
-            with("0 0 m 600 0 l 300 800 l h W n", ""),
-            "露出图片的一部分",
-        ),
-        (with("BT 7 Tr (a) Tj ET", ""), "露出图片的一部分"),
-        (with("/G gs", ""), "半透明"),
-    ];
-    for (mut s, want) in cases {
-        s.resources += "/ExtGState<</G<</ca .5>>>>";
-        let m = refused(&s);
-        assert!(m.contains(want), "{want}：{m}");
-    }
-    let mut s = scan();
-    s.page = "/CropBox[0 0 600 400]".into();
-    assert!(refused(&s).contains("露出图片的一部分"));
+    straight(&note("Link"));
+    straight(&note("Widget"));
+    straight(&note("Stamp/F 2"));
+    // 套了一层的一样看
+    straight(&form("q 300 0 0 400 0 0 cm /I Do Q"));
 
     // 图层
     let mut s = with("/OC /L BDC", "EMC");
-    seen(&s);
+    straight(&s);
     s.root = "/OCProperties<</OCGs[6 0 R]/D<</OFF[6 0 R]>>>>".into();
     assert!(refused(&s.with(b"<</Type/OCG>>".to_vec())).contains("图层"));
-
-    // 套了一层的一样看
-    let form = |body: &str| {
-        let mut s = scan();
-        s.content = "q 2 0 0 2 0 0 cm /X Do Q".into();
-        s.resources = "/XObject<</X 6 0 R>>".into();
-        let dict = "/Subtype/Form/BBox[0 0 300 400]/Resources<</XObject<</I 5 0 R/X 6 0 R>>>>";
-        s.with(stream(dict, body.as_bytes()))
-    };
-    let half = "q 300 0 0 400 0 0 cm /I Do Q";
-    seen(&form(half));
-    assert!(refused(&form(&format!("{half} (x) Tj"))).contains("还有字"));
     assert!(refused(&form(&"/X Do ".repeat(50))).contains("太复杂"));
+    // 只有一小张图片的是带插图的文件，不是扫描的
+    let mut s = scan();
+    s.content = "BT /F 12 Tf (title) Tj ET q 200 0 0 200 0 0 cm /I Do Q".into();
+    assert!(refused(&s).contains("还有字、图形或批注"));
+}
+
+fn form(body: &str) -> Scan {
+    let mut s = scan();
+    s.content = "q 2 0 0 2 0 0 cm /X Do Q".into();
+    s.resources = "/XObject<</X 6 0 R>>".into();
+    let dict = "/Subtype/Form/BBox[0 0 300 400]/Resources<</XObject<</I 5 0 R/X 6 0 R>>>>";
+    s.with(stream(dict, body.as_bytes()))
+}
+
+const FONTS: &str = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>\
+    /S<</Type/Font/Subtype/Type0/BaseFont/SimSun/Encoding/UniGB-UCS2-H/DescendantFonts[<</Type/Font\
+    /Subtype/CIDFontType2/BaseFont/SimSun/CIDSystemInfo<</Registry(Adobe)/Ordering(GB1)/Supplement 2>>\
+    /FontDescriptor<</Type/FontDescriptor/FontName/SimSun/Flags 4>>>>]>>\
+    /I<</Type/Font/Subtype/Type0/BaseFont/Odd/Encoding/Identity-H/DescendantFonts[<</Type/Font\
+    /Subtype/CIDFontType2/BaseFont/Odd/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>\
+    /FontDescriptor<</Type/FontDescriptor/FontName/Odd/Flags 4>>>>]>>>>\
+    /Pattern<</P<</PatternType 2/Shading<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 9 9]\
+    /Function<</FunctionType 2/Domain[0 1]/N 1/C0[1 0 0]/C1[0 0 1]>>>>>>>>\
+    /ExtGState<</M<</BM/Multiply>>/H<</ca .5>>>>";
+
+/// 扫描的图片上再画 `after`。
+fn on_scan(after: &str) -> Scan {
+    let mut s = scan();
+    s.content = format!("{FULL} {after}");
+    s.resources += FONTS;
+    s
+}
+
+fn is_green(p: Rgb<u8>) -> bool {
+    p[1] > 200 && p[0] < 60 && p[2] < 60
+}
+
+fn plain() -> RgbImage {
+    seen(&scan()).1
+}
+
+/// 一块地方里，和没加东西时差得明显的点有多少。
+fn changed(i: &RgbImage, [x0, y0, x1, y1]: [u32; 4]) -> usize {
+    let old = plain();
+    let far = |a: &Rgb<u8>, b: &Rgb<u8>| (0..3).any(|c| a[c].abs_diff(b[c]) > 60);
+    (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .filter(|p| far(&i[*p], &old[*p]))
+        .count()
+}
+
+/// 画得准的都照原样叠上，不多说；没加东西的地方不变。
+#[test]
+fn what_is_added_to_a_scan_is_drawn_over_it() {
+    // 页码
+    let (r, i) = seen(&on_scan("BT /F 20 Tf 280 20 Td (- 12 -) Tj ET"));
+    assert_eq!((r.width, r.height, r.page_count), (600, 800, Some(1)));
+    assert_eq!((r.original_width, r.original_height), (600, 800));
+    assert_eq!(r.missing, Missing::default());
+    assert!(is_red(&i[(10, 10)]));
+    let ink = changed(&i, [270, 755, 350, 790]);
+    assert!((60..800).contains(&ink), "{ink}");
+    assert_eq!(changed(&i, [0, 0, 600, 750]), 0);
+
+    // 涂掉的：看不到下面的
+    let i = seen(&on_scan("0 g 0 700 100 100 re f")).1;
+    assert!(i[(10, 10)].0.iter().all(|c| *c < 20), "{:?}", i[(10, 10)]);
+    // 半透明的章、正片叠底的荧光笔
+    let i = seen(&on_scan("q /H gs 0 1 0 rg 0 700 100 100 re f Q")).1;
+    let p = i[(10, 10)];
+    assert!(
+        (90..170).contains(&p[0]) && (90..170).contains(&p[1]),
+        "{p:?}"
+    );
+    let i = seen(&on_scan("q /M gs 1 1 0 rg 0 700 100 100 re f Q")).1;
+    assert!(is_red(&i[(10, 10)]));
+
+    // 公章：带透明的图片，四角透明，中间是蓝的
+    let mask = GrayImage::from_fn(50, 50, |x, y| {
+        let d = (x as i32 - 25).pow(2) + (y as i32 - 25).pow(2);
+        Luma([if d < 400 { 255 } else { 0 }])
+    });
+    let zip = |b: &[u8]| compress_to_vec_zlib(b, 6);
+    let mut s = on_scan("q 200 0 0 200 200 200 cm /C Do Q");
+    s.resources = s.resources.replace("/I 5 0 R", "/I 5 0 R/C 6 0 R");
+    let green = RgbImage::from_pixel(50, 50, Rgb([0, 255, 0]));
+    let flate = "/Filter/FlateDecode";
+    let s = s
+        .with(image(
+            50,
+            50,
+            &format!("{PLAIN}{flate}/SMask 7 0 R"),
+            &zip(&green),
+        ))
+        .with(image(
+            50,
+            50,
+            &format!("/ColorSpace/DeviceGray/BitsPerComponent 8{flate}"),
+            &zip(&mask),
+        ));
+    let (r, i) = seen(&s);
+    assert_eq!(r.missing, Missing::default());
+    assert!(is_green(i[(300, 500)]));
+    assert_eq!(changed(&i, [201, 401, 215, 415]), 0);
+
+    // 加在页面上的章、签名；画出来的样子要放到 Rect 里
+    for kind in ["Stamp", "Widget/FT/Sig", "Stamp/AS/On"] {
+        let mut s = scan();
+        let look = if kind.contains("/AS") {
+            "<</On 6 0 R>>"
+        } else {
+            "6 0 R"
+        };
+        s.page = format!("/Annots[<</Subtype/{kind}/Rect[300 100 400 200]/AP<</N {look}>>>>]");
+        let s = s.with(stream(
+            "/Subtype/Form/BBox[0 0 10 10]",
+            b"0 1 0 rg 0 0 10 10 re f",
+        ));
+        let (r, i) = seen(&s);
+        assert_eq!(r.missing, Missing::default());
+        assert!(is_green(i[(350, 650)]), "{kind}");
+        assert_eq!(changed(&i, [0, 0, 295, 800]), 0, "{kind}");
+    }
+
+    // 切成两条的、裁过的、转过的
+    let mut s = scan();
+    s.content = "q 600 0 0 400 0 0 cm /I Do Q q 600 0 0 400 0 400 cm /I Do Q".into();
+    let i = seen(&s).1;
+    assert!(is_red(&i[(10, 10)]) && is_red(&i[(10, 410)]));
+    let mut s = on_scan("0 1 0 rg 0 0 60 60 re f");
+    s.page = "/Rotate 90/CropBox[0 0 600 400]".into();
+    let (r, i) = seen(&s);
+    // 左下角转到左上角
+    assert_eq!((r.width, r.height), (400, 600));
+    assert!(is_green(i[(20, 20)]));
+    assert!(refused(&on_scan("BI /W 1 /H 1 ID x EI")).contains("几张图片拼成"));
+}
+
+/// 画不了的：字和批注要说，可能盖住别的东西的涂成灰色，不能露出下面的。
+#[test]
+fn what_cannot_be_drawn_is_said() {
+    let is_gray = |p: Rgb<u8>| p.0.iter().all(|c| (140..=160).contains(c));
+    let words = Missing {
+        words: true,
+        ..Default::default()
+    };
+    // 没带字体的中文；不能画成别的字
+    for text in [
+        "/S 40 Tf 100 100 Td <7B2C0031>",
+        "/I 40 Tf 100 100 Td <00410042>",
+    ] {
+        let (r, i) = seen(&on_scan(&format!("BT {text} Tj ET")));
+        assert_eq!(r.missing, words, "{text}");
+        assert_eq!(changed(&i, [0, 0, 600, 800]), 0, "{text}");
+        assert!(r.missing.told().unwrap().contains("有的字没有画出来"));
+    }
+    // 垫在扫描图下面的本来就看不见
+    let mut s = on_scan("BT /F 20 Tf 280 20 Td (12) Tj ET");
+    s.content = format!("BT /S 40 Tf <7B2C> Tj ET {}", s.content);
+    assert_eq!(seen(&s).0.missing, Missing::default());
+
+    // 图案填的、整组里有画不准的叠加：下面是红的，不能露出来
+    for what in [
+        "/Pattern cs /P scn 0 700 100 100 re f",
+        "q 0 700 100 100 re W n /P sh Q",
+        "q /Q gs 0 700 100 100 re f Q",
+    ] {
+        let mut s = on_scan(what);
+        s.resources = s.resources.replace("/M<<", "/Q<</BM/Unknown>>/M<<");
+        let (r, i) = seen(&s);
+        assert!(
+            r.missing.boxes && !r.missing.words,
+            "{what} {:?} {:?}",
+            r.missing,
+            i[(2, 2)]
+        );
+        let at = [i[(2, 2)], i[(50, 50)], i[(90, 90)], i[(2, 750)]];
+        assert!(is_gray(at[0]) && is_gray(at[2]), "{what} {at:?}");
+        assert_eq!(changed(&i, [110, 0, 600, 800]), 0, "{what}");
+        // 转过来的页，涂的地方也对
+        s.page = "/Rotate 90".into();
+        let i = seen(&s).1;
+        assert!(is_gray(i[(797, 2)]) && is_gray(i[(710, 90)]), "{what}");
+    }
+    let big = on_scan("/Pattern cs /P scn 0 0 600 500 re f");
+    assert!(refused(&big).contains("大块画不准"));
+
+    // 没写长什么样的批注
+    let note = |kind: &str| {
+        let mut s = scan();
+        s.page = format!("/Annots[<</Subtype/{kind}/Rect[0 700 100 800]>>]");
+        seen(&s)
+    };
+    let (r, i) = note("Highlight");
+    assert!(r.missing.notes && !r.missing.boxes && is_red(&i[(10, 10)]));
+    let (r, i) = note("Square/IC[0 0 0]");
+    assert!(r.missing.notes && r.missing.boxes && is_gray(i[(10, 10)]));
+    let (r, _) = note("Widget/FT/Tx/V(abc)");
+    assert!(r.missing.notes);
+    // 有一张图片解不开，说不准少了什么
+    let mut s = on_scan("q 50 0 0 50 0 0 cm /C Do Q");
+    s.resources = s.resources.replace("/I 5 0 R", "/I 5 0 R/C 6 0 R");
+    let bad = image(50, 50, &format!("{PLAIN}/Filter/JPXDecode"), b"nothing");
+    assert!(refused(&s.with(bad)).contains("解不开"));
 }
 
 #[test]
@@ -376,19 +530,17 @@ fn what_cannot_be_taken_out_says_why() {
     for (dict, want) in [
         (
             "/ColorSpace/DeviceGray/BitsPerComponent 1/Filter/JBIG2Decode",
-            "JBIG2",
+            "解不开",
         ),
         (
             "/ColorSpace/DeviceGray/BitsPerComponent 1/Filter[/CCITTFaxDecode]",
-            "CCITT",
+            "解不开",
         ),
-        ("/Filter/JPXDecode", "JPEG 2000"),
+        ("/Filter/JPXDecode", "解不开"),
         (
             "/ColorSpace/DeviceGray/BitsPerComponent 1/Filter/Other",
             "不支持的压缩方式",
         ),
-        ("/ImageMask true/BitsPerComponent 1", "半透明"),
-        (&format!("{dct}/DeviceRGB/SMask 5 0 R"), "半透明"),
         (&format!("{dct}/DeviceCMYK"), "CMYK"),
         // 说的和里面的不一样
         (&format!("{dct}/DeviceGray"), "CMYK"),
@@ -490,6 +642,32 @@ fn packed_and_updated_files_are_read() {
     );
     out.extend(end.bytes());
     assert!(!is_red(&see(&out, 1).unwrap().1[(10, 10)]));
+}
+
+/// 叠整页的也一样；出意外的由子进程那一头接住，这里只看停不停得下来。
+#[test]
+fn damaged_layers_end_quickly() {
+    let i = corner(8, 8);
+    let mut s = Scan::new(image(8, 8, PLAIN, &i));
+    s.content =
+        format!("{FULL} BT /F 20 Tf 280 20 Td (12) Tj ET q /H gs 0 0 99 99 re W n /P sh Q /S 9 Tf");
+    s.resources += FONTS;
+    s.page = "/Rotate 90/Annots[<</Subtype/Stamp/Rect[300 100 400 200]/AP<</N 6 0 R>>>>]".into();
+    let raw = s
+        .with(stream("/Subtype/Form/BBox[0 0 9 9]", b"0 0 9 9 re f"))
+        .file();
+    let start = std::time::Instant::now();
+    let mut drawn = 0;
+    for at in (0..raw.len()).step_by(2) {
+        let mut bad = raw.clone();
+        bad[at] = b"0123456789<>[]()/ R-.\xff\0"[at * 7 % 23];
+        if let Ok(pdf::Page::Layers(l)) = pdf::page(&bad, 1) {
+            drawn += 1;
+            let _ = std::panic::catch_unwind(|| overlay::draw(bad, 1, l, 200).map(|_| ()));
+        }
+    }
+    assert!(drawn > 200, "{drawn}");
+    assert!(start.elapsed() < Duration::from_secs(60));
 }
 
 /// 逐处改坏的：有结果就行，不能 panic、不能停不下来。

@@ -91,7 +91,7 @@ wl next notes-digest
 wl install apps/word-digest && wl settings word-digest "folder=~/笔记" && wl next word-digest
 ```
 
-Excel 和 PDF 也有附带的“Excel 读取”“PDF 读取”，许愿时直接说要读什么就行。扫描成图片的 PDF 没有字可读，但一页就是一整张图片的，可以和照片、截图一样交给模型看（如“把收据照片整理成一张账单表”），要选一个能看图片的模型；苹果手机的 HEIC 要先转成 JPEG。
+Excel 和 PDF 也有附带的“Excel 读取”“PDF 读取”，许愿时直接说要读什么就行。扫描成图片的 PDF 没有字可读，但大半是图片的页（另加了页码、公章也行），可以和照片、截图一样交给模型看（如“把收据照片整理成一张账单表”），要选一个能看图片的模型；苹果手机的 HEIC 要先转成 JPEG。
 
 写文件也一样要你选文件夹，只能写几种纯文本，每次写了什么都能看到、能撤销。样例 `apps/quick-notes`（随手记）在文件末尾一行行地加。
 

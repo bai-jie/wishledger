@@ -344,7 +344,7 @@ function operation(o, e, undo, erase, only) {
   const command = !o.erased && o.capability === "cmd.run" && typeof o.args?.command === "string" && o.args.command;
   const step = (...more) => h("li", {}, h("details", { class: "step", open: only || !["succeeded", "in_progress"].includes(o.status) },
     h("summary", {}, h("span", { class: "step-main" }, o.erased ? ERASED : exact(command ? command.split("\n")[0].slice(0, 120) : o.summary)),
-      h("span", { class: "step-kind" }, capability(o.capability), o.app_id !== e.app_id && ["，", u(o.app_id, "id")]),
+      h("span", { class: "step-kind" }, capability(o.capability), r.not_drawn && "，没画全", o.app_id !== e.app_id && ["，", u(o.app_id, "id")]),
       (!fine || o.undone_by) && status(state)),
     h("div", { class: "step-more" }, more)));
   const why = [o.basis && fact("依据", basis(o.basis)), o.asked.map((a) => fact("询问", asked(a)))];
@@ -400,7 +400,7 @@ const PARTS = {
 const parts = (names) => u(names.map((n) => PARTS[n] ?? (n === "args.content" ? "发出去的内容" : n)).join("、"));
 
 /** 读到的文件：内容不记，只有大小和校验和，文本还有编码，图片还有宽高。 */
-const read = (r) => [r.original_width && fact("图片", `${r.original_width}×${r.original_height}，应用看到的是 ${r.width}×${r.height}`), r.encoding && fact("编码", encoding(r.encoding)), (r.content ?? r.data) && fact("内容", u(r.content ?? r.data))];
+const read = (r) => [r.original_width && fact("图片", `${r.original_width}×${r.original_height}，应用看到的是 ${r.width}×${r.height}`), r.not_drawn && fact("没画全", u(r.not_drawn)), r.encoding && fact("编码", encoding(r.encoding)), (r.content ?? r.data) && fact("内容", u(r.content ?? r.data))];
 
 /** 用的模型、词元数和花费。 */
 function used(o) {
