@@ -60,6 +60,8 @@ async function worker() {
         if (simple) document.documentElement.dataset.effects = "off";
         if (large) document.documentElement.style.setProperty("--font", "1.25rem");
       }, look.has("simple"), look.has("large"));
+      // 底栏第一次出来时会滑一下，停稳了再量
+      await page.evaluate(() => Promise.all((document.getElementById("nav")?.getAnimations() ?? []).map((x) => x.finished.catch(() => {}))));
       (await page.evaluate(overflow)).forEach((t) => say(`横向溢出：${t}`));
       const { bad, look: listed } = await page.evaluate(layout);
       bad.forEach((t) => say(`布局：${t}`));
