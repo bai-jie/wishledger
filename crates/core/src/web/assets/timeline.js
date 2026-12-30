@@ -13,7 +13,7 @@ import { small } from "/touch.js";
 import { trying } from "/trial.js";
 import { goneOptions } from "/uninstall.js";
 import {
-  asked, basis, capability, encoding, flags, money, notDone, operationStatus, status, tag, time, undoLimits,
+  asked, basis, capability, encoding, flags, money, notDone, onDevice, operationStatus, status, tag, time, undoLimits,
 } from "/words.js";
 
 const kinds = { plan: "执行计划", undo: "撤销" };
@@ -155,12 +155,14 @@ async function one(root, id) {
     const long = !clicked(e) && (e.task ?? e.app_says ?? "").length > SHORT;
     fill(top, picture(e), h("div", {}, h("h1", { class: long && "long" }, main), h("p", { class: "hint" },
       e.uninstalled || e.kind === "agent" ? u(e.app_name, "name") : h("a", { href: `#/app/${encodeURIComponent(e.app_id)}` }, u(e.app_name, "name")),
-      "，", time(e.time), sub && ["，", sub]), h("div", { class: "entry-tags" }, tags(e))));
+      "，", time(e.time), place(e), sub && ["，", sub]), h("div", { class: "entry-tags" }, tags(e))));
   }
   await draw();
   return { title: "动态", changed: () => entry?.in_progress && !body.querySelector("details[open]") && draw() };
 }
 
+/** 别的设备上做的，写明是哪一台。 */
+const place = (e) => e.device && ["，", onDevice(e.device), "操作的"];
 /** 应用的图标；只在画的时候查。 */
 const looks = new Map();
 const dayOf = (ms) => {
@@ -210,7 +212,7 @@ function entryRow(e, today) {
       h("span", { class: "entry-summary" }, main), says,
       e.input_error && h("span", { class: "entry-more bad" }, `${notDone(e)}，它说：`, u(e.input_error.slice(0, 200))),
       e.error && h("span", { class: "entry-more bad" }, u(e.error.split("\n")[0].slice(0, 200))),
-      h("span", { class: "entry-app" }, u(e.app_name, "name"), "，", when(e), e.requested_by && ["（应 ", u(e.requested_by), " 的请求）"], sub && ["，", sub]),
+      h("span", { class: "entry-app" }, u(e.app_name, "name"), "，", when(e), e.requested_by && ["（应 ", u(e.requested_by), " 的请求）"], place(e), sub && ["，", sub]),
       undoLimits(e) && h("span", { class: "entry-more" }, undoLimits(e))),
     h("span", { class: "entry-tags" }, tags(e))];
   };
@@ -310,7 +312,7 @@ function runDetail(d, renew, body, merged, heading) {
         : h("ol", { class: "operations" }, ops.map((o) => operation(o, e, undo, erase, ops.length === 1)))),
     h("details", { class: "run-more" }, h("summary", {}, "记录和编号"),
       h("dl", { class: "facts" },
-        fact("由什么引起", d.cause === "用户的命令" ? "你的操作" : e.kind === "action" ? [e.action && "在它的界面里，", clicked(e)] : u(d.cause)),
+        fact("由什么引起", [d.cause === "用户的命令" ? "你的操作" : e.kind === "action" ? [e.action && "在它的界面里，", clicked(e)] : u(d.cause), place(e)]),
         fact("第几次运行", String(e.run_id)),
         !agent && fact("应用", named(e.app_name, e.app_id)), !agent && e.app_version && fact("版本", e.app_version)),
       d.logs && [h("p", { class: "label" }, agent ? "agent 说过的话" : "应用的日志"), block(d.logs, { max: 200 })],
@@ -349,7 +351,7 @@ function operation(o, e, undo, erase, only) {
       h("span", { class: "step-kind" }, capability(o.capability), r.not_drawn && "，没画全", o.app_id !== e.app_id && ["，", u(o.app_id, "id")]),
       (!fine || o.undone_by) && status(state)),
     h("div", { class: "step-more" }, more)));
-  const why = [o.basis && fact("依据", basis(o.basis)), o.asked.map((a) => fact("询问", asked(a)))];
+  const why = [o.basis && fact("依据", basis(o.basis)), o.asked.map((a) => fact("询问", asked(a, o.answered_on)))];
   if (o.erased) return step(h("dl", { class: "facts" }, why, used(o), o.trials > 0 && fact("换模型试过", `${o.trials} 次`)));
   return step(
     o.error && !absent && h("div", { class: "error-text" }, inlineOrBlock(o.error)),

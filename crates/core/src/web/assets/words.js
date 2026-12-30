@@ -188,9 +188,12 @@ export function basis(text) {
 }
 
 /** 询问过谁和答复。模型的话要标明是解读。 */
-export function asked(a) {
+export function asked(a, on) {
   const why = a.reason ? ["：", u(a.reason)] : [];
   return a.capability === "approval.ask_llm"
     ? ["问过模型（", u(a.model ?? "未知模型"), "；只是它的看法，可能有误）：", answers[a.answer], why]
-    : ["问过你：", answers[a.answer], why];
+    : ["问过你：", answers[a.answer], why, on && ["（", onDevice(on), "答复的）"]];
 }
+
+/** 在哪台别的设备上做的，见 devices.rs。 */
+export const onDevice = (d) => ["在“", u(d.name, "name"), "”", d.removed && "（已移除）", "上"];
