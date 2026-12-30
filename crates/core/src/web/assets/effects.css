@@ -118,7 +118,7 @@ body.offline #light { opacity: 0 !important; }
 /* 输入框的一圈光：等你说话。点进去才转 */
 :root:not([data-effects="off"]) [data-lit] .ask-box { isolation: isolate; background: none; box-shadow: var(--shadow); overflow: hidden; }
 :root:not([data-effects="off"]) .ask-box::before, :root:not([data-effects="off"]) .ask-box::after { content: ""; position: absolute; z-index: -1; pointer-events: none; }
-:root:not([data-effects="off"]) .ask-box::before { left: 50%; top: 50%; width: 120vmax; aspect-ratio: 1; margin: -60vmax; background: conic-gradient(#3fcfae, #6f97ff, #b48bff, #ffac80, #3fcfae); opacity: .55; }
+:root:not([data-effects="off"]) .ask-box::before { left: 50%; top: 50%; width: 120vmax; aspect-ratio: 1; margin: -60vmax; background: conic-gradient(#f08fb0, #6f97ff, #a58bff, #ffac80, #f08fb0); opacity: .55; }
 :root:not([data-effects="off"]) .ask-box::after { inset: 1.5px; border-radius: calc(var(--radius-round) - 1.5px); background: var(--surface); }
 :root:not([data-effects="off"]) .ask-box:focus-within::before { opacity: 1; }
 
@@ -142,8 +142,8 @@ body.offline #light { opacity: 0 !important; }
 
 /* 许愿时等着的光球：只在真的在做时有 */
 .orb { display: none; }
-:root:not([data-effects="off"]) .orb { display: block; position: relative; width: 132px; height: 132px; margin: var(--s1) auto var(--s1); border-radius: 50%; overflow: hidden; box-shadow: 0 14px 50px -12px #5b8cff99; }
-.orb i { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 50% 118%, #ffb27d, transparent 52%), radial-gradient(circle at 12% 72%, #3fd6b5, transparent 56%), radial-gradient(circle at 90% 40%, #9a6bff, transparent 58%), #4c74f5; }
+:root:not([data-effects="off"]) .orb { display: block; position: relative; width: 132px; height: 132px; margin: var(--s1) auto var(--s1); border-radius: 50%; overflow: hidden; box-shadow: 0 14px 50px -12px #6a5cff80; }
+.orb i { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 50% 118%, #ffb27d, transparent 52%), radial-gradient(circle at 12% 72%, #f0809a, transparent 56%), radial-gradient(circle at 90% 40%, #9a6bff, transparent 58%), #4c74f5; }
 .orb::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 34% 22%, #ffffffd0, #ffffff00 32%), radial-gradient(circle, transparent 58%, #ffffff66 71%); }
 
 /* 图标从卡片变到顶上 */
