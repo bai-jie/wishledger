@@ -1982,6 +1982,8 @@ async function reordering() {
   assert.match(await page.$eval(".app-ui > [role=status]", (e) => e.textContent), /第 1 个，共 3 个/);
   assert.ok(await page.evaluate(() => document.activeElement.matches(".ui-grip")), "挪了以后焦点还在");
   await order(0, 1, 2);
+  // 真的手指只有 Chromium 里模拟得出来
+  if (NAME !== "chromium") return;
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
   // 换成手机会重新打开网页
   await sleep(500);
