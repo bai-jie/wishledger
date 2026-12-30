@@ -145,7 +145,7 @@
   .connection.lost { color: var(--bad); }
   .connection.lost::before { background: var(--bad); }
   #offline { left: 224px; }
-  .page-apps { max-width: 1240px; }
+  .page:is(.page-apps, .page-app, .page-timeline:not(:has(.run-top))) { max-width: 1240px; }
   .page-open { max-width: 940px; }
 }
 @media (min-width: 1160px) {
@@ -156,6 +156,22 @@
   .page-apps > .home-side:not(:empty) { grid-column: 2; grid-row: 1 / span 2; }
   .page-apps > .home-side:not(:empty) + .home-main { grid-column: 1; }
   .page-apps:has(> .home-side:not(:empty)) > .home-head { grid-column: 1; }
+  /* 应用自己的一页：左边是能做什么、怎么做的，右边是最近做的和设置。第二行放多出来的高 */
+  .app-split { grid-template-columns: minmax(0, 1fr) 330px; grid-template-rows: auto 1fr auto; column-gap: var(--s8); }
+  .app-split > * { align-content: start; }
+  .app-did > .heading { min-height: 0; }
+  /* 右边没有东西时（多半是正在启用）：只有一栏，字不拉得太长，左边仍然对齐 */
+  .page:has(> .app-split:not(:has(> .app-did, > .app-set))) > * { max-width: 756px; }
+  .app-split:not(:has(> .app-did, > .app-set)) { grid-template-columns: minmax(0, 1fr); }
+  .app-split > .app-does { grid-column: 1; grid-row: 1 / span 2; }
+  .app-split > .app-more { grid-column: 1; grid-row: 3; }
+  .app-split > .app-did { grid-column: 2; grid-row: 1; }
+  .app-split > .app-set { grid-column: 2; grid-row: 1 / span 3; }
+  .app-split > .app-did + .app-does ~ .app-set { grid-row: 2 / span 2; }
+  /* 动态：左边是哪一天，右边是那天的事 */
+  .day:has(> h2) { display: grid; grid-template-columns: 120px minmax(0, 1fr); column-gap: var(--s6); }
+  .day > h2 { align-self: start; margin: 0; padding: var(--s4) 0; }
+  .day > h2[data-stuck] { background: none; box-shadow: none; }
   .home-side .need { flex-wrap: wrap; }
   .home-side .need .button { width: 100%; justify-content: center; margin-bottom: var(--s1); }
   .app-rows { display: grid; grid-template-columns: 1fr 1fr; column-gap: var(--s8); }
@@ -165,11 +181,11 @@
 }
 @media (max-width: 1159px) { .home-side .just-now, .home-side:not(:has(> :not(.just-now, :empty))) { display: none; } }
 @media (max-width: 760px) {
-  /* 内容滚到状态栏下面时才有，边上淡出：平时背景光一直铺到最上面 */
+  /* 内容滚到状态栏下面时才有，盖实了才不和时间叠在一起，只在边上淡出：平时背景光一直铺到最上面 */
   html { scroll-padding-top: calc(var(--safe-top) + 12px); }
   body::before {
-    content: ""; position: fixed; inset: 0 0 auto; height: calc(var(--safe-top) * 1.35); z-index: 3; pointer-events: none; opacity: 0; transition: opacity .2s;
-    background: linear-gradient(color-mix(in srgb, var(--bg) 90%, transparent), color-mix(in srgb, var(--bg) 78%, transparent) 65%, transparent);
+    content: ""; position: fixed; inset: 0 0 auto; height: calc(var(--safe-top) * 1.25); z-index: 3; pointer-events: none; opacity: 0; transition: opacity .2s;
+    background: linear-gradient(color-mix(in srgb, var(--bg) 97%, transparent) 80%, transparent);
   }
   [data-scrolled] body::before { opacity: 1; }
   #nav { left: 50%; transform: translateX(-50%); bottom: calc(14px + var(--safe-bottom)); max-width: calc(100vw - 24px); }

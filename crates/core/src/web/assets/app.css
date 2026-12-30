@@ -167,6 +167,11 @@ button:is(.primary, .approve, .danger)[aria-busy]::after { border-color: var(--p
 .buttons { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .action { display: inline-flex; flex-wrap: wrap; gap: var(--s1) var(--s2); align-items: center; }
 .action-note:empty { display: none; }
+/* 一排按钮的说明放在整排下面，不挤按钮；页面上本来就空着的地方够放一行，下面的不挪动。出错的话长，照常占地方 */
+.buttons.wide > .action { display: contents; }
+.app-split > :empty { display: none; }
+.buttons.wide > .action > .action-note { order: 1; flex: 1 0 100%; }
+.page > .buttons.wide > .action > .action-note:not(:has(.error-text)) { margin-bottom: calc(var(--s8) * -1); }
 .action-note { font-size: var(--text-s); color: var(--muted); overflow-wrap: anywhere; }
 .error-text { color: var(--bad); }
 .field { display: grid; gap: var(--s1); }
@@ -608,14 +613,15 @@ dialog .buttons { justify-content: flex-end; }
   .use select, .permission select { width: auto; justify-self: end; }
   .permission { grid-template-columns: minmax(0, 1fr) auto; }
   /* 主要的一步占满一行，手指好按 */
-  .buttons.wide > * { flex: 1 1 auto; }
-  .buttons.wide :is(button, .button) { flex: 1; justify-content: center; min-height: 52px; font-size: var(--font); }
+  .buttons.wide > :not(.action) { flex: 1 1 auto; }
+  .buttons.wide > .action > button, .buttons.wide > .button { flex: 1 1 auto; }
+  .buttons.wide :is(button, .button) { justify-content: center; min-height: 52px; font-size: var(--font); }
   .buttons.as-rows { display: grid; gap: 0; background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 0 var(--s4); }
   .buttons.as-rows > * + * { border-top: .5px solid var(--line); }
   .buttons.as-rows button { width: 100%; background: none; box-shadow: none; border-radius: 0; padding: 0; min-height: 52px; font-size: var(--font); font-weight: 600; }
   /* 启用时一步一屏，不再套一层卡片 */
-  .page > .steps { background: none; box-shadow: none; padding: 0; }
-  .page > .steps > :is(.abilities, section) > .rows { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 2px var(--s4); }
+  .app-does > .steps { background: none; box-shadow: none; padding: 0; }
+  .app-does > .steps > :is(.abilities, section) > .rows { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 2px var(--s4); }
   .app-head { gap: var(--s3); }
   .app-head .tile.big { width: 64px; height: 64px; border-radius: 18px; }
   .app-head > p:not(.meta) { color: var(--muted); }
