@@ -32,7 +32,12 @@ function onpick(i) {
   else a.click();
 }
 
-const draw = () => water.draw({ x: drop.at, ...place, lag: drop.lag, lift: drop.lift });
+/** 正在放的换页动画有几个。 */
+let turning = 0;
+function draw() {
+  water.bend(drop.held && !tired());
+  water.draw({ x: drop.at, ...place, lag: drop.lag, lift: drop.lift });
+}
 
 /** 底栏重画了，或换了页面、样子：水滴放回选中的那格。 */
 export function seat() {
@@ -96,5 +101,11 @@ nav.addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible"))
 
 addEventListener("resize", seat);
 for (const m of [plain, matchMedia("(prefers-reduced-motion: reduce)")]) m.addEventListener("change", seat);
+/** 换页的动画开始以前叫，等它做完再开始；动画放完再叫一次 `false`。
+    动画里浏览器把底栏当成一张画，弯折背景的那块不按形状裁，水滴会变成方的，所以动画里不弯。 */
+export async function turn(yes) {
+  turning += yes ? 1 : -1;
+  await water?.flat(turning > 0);
+}
 new MutationObserver(seat).observe(document.body, { attributes: true, attributeFilter: ["data-lit", "data-page"] });
 new MutationObserver(seat).observe(document.documentElement, { attributes: true, attributeFilter: ["data-effects", "data-tired", "data-keyboard"] });

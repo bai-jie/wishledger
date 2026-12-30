@@ -2,6 +2,7 @@
 // 样子全在 effects.css，由 <html> 上的 data-effects（off、light、strong）统一开关；不支持的浏览器里就是没有。
 
 import { h } from "/dom.js";
+import { turn } from "/bar.js";
 import { hue } from "/icons.js";
 import { moving as on, sheet, small } from "/touch.js";
 
@@ -140,6 +141,7 @@ let ended = -Infinity;
 export const rested = () => (going ? 0 : performance.now() - ended);
 async function slide(how, change) {
   const root = document.documentElement;
+  await turn(true);
   root.dataset.go = how;
   light.classList.add("scrolling");
   if (!watching && !tired()) watch();
@@ -147,6 +149,7 @@ async function slide(how, change) {
   going = t;
   t.ready.catch(() => {});
   t.finished.catch(() => {}).finally(() => {
+    turn(false);
     if (going !== t) return;
     going = undefined;
     ended = performance.now();
