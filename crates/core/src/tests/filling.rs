@@ -38,6 +38,35 @@ fn filled_app(more: Value) -> Package {
     package("opt", 1, m, source)
 }
 
+/// 发到哪由设置决定的：还没填时管不到任何网站。
+fn by_url() -> Package {
+    filled_app(json!({
+        "settings": {"to": {"title": "发到哪", "type": "url", "required": true},
+            "token": {"title": "密钥", "type": "secret", "required": true,
+                "send_to": "a.example.com", "send_as": {"header": "X-Key"}},
+            "word": {"title": "别的"}},
+        "permissions": {"net.send": [{"setting": "to"}], "state": true},
+        "limits": {},
+        "optional": {"post": {"title": "记到网站", "permissions": ["net.send:@to", "secret:@token"]}},
+    }))
+}
+
+/// 密钥库的文件里有哪几条，登记过没有都算。
+fn kept(e: &Env) -> Vec<String> {
+    kept_in(&e.sys().options().data_dir)
+}
+
+fn kept_in(data: &Path) -> Vec<String> {
+    let text = fs::read_to_string(data.join("secrets.json"));
+    let all: Value = serde_json::from_str(&text.unwrap_or("{}".into())).unwrap();
+    let values = all["values"].as_object();
+    values
+        .into_iter()
+        .flatten()
+        .map(|(k, _)| k.clone())
+        .collect()
+}
+
 const DENIED: &str = "denied: 没有得到允许：net.send";
 
 fn fill(p: &PendingApproval, values: Value, secret: Option<&str>) -> Command {
@@ -273,16 +302,7 @@ fn shared_settings_are_not_filled_here() {
 fn it_must_be_what_was_seen() {
     let s = site();
     let e = env(Some(&s), |_| {});
-    let more = json!({
-        "settings": {"to": {"title": "发到哪", "type": "url", "required": true},
-            "token": {"title": "密钥", "type": "secret", "required": true,
-                "send_to": "a.example.com", "send_as": {"header": "X-Key"}},
-            "word": {"title": "别的"}},
-        "permissions": {"net.send": [{"setting": "to"}], "state": true},
-        "limits": {},
-        "optional": {"post": {"title": "记到网站", "permissions": ["net.send:@to", "secret:@token"]}},
-    });
-    e.enable(filled_app(more));
+    e.enable(by_url());
     while_asked(&e, "one", |p| {
         let site = |p: &PendingApproval| {
             let o = p.optional.as_ref().unwrap();
@@ -313,10 +333,88 @@ fn it_must_be_what_was_seen() {
             .unwrap();
         assert_eq!(e.fail(reply(&b, Give)).code, CommandErrorCode::Stale);
         assert_eq!((settings(&e).len(), secrets(&e)), (1, 0));
+        assert_eq!(kept(&e), Vec::<String>::new(), "密钥库里的也撤掉了");
         assert_eq!(group(&e, "post").choice, None);
         nowhere(&e, &[VALUE]);
         e.run(reply(&b, No));
     });
+}
+
+/// 事务做到最后才出错：前面存的设置、给的权限一起退回，密钥库里的也撤掉；之后还能再存。
+#[test]
+fn a_failure_at_the_end_undoes_everything() {
+    let e = env(None, |_| {});
+    e.enable(by_url());
+    let sql = |text: &str| {
+        (e.sys().core().store)
+            .tx(|tx| tx.execute_batch(text))
+            .unwrap()
+    };
+    while_asked(&e, "one", |p| {
+        let p = redrawn(
+            &e,
+            fill(&p, json!({"to": "https://a.example.com/x"}), Some(VALUE)),
+        );
+        sql("CREATE TRIGGER no BEFORE INSERT ON secrets BEGIN SELECT RAISE(ABORT, '存不了'); END");
+        let r = e.fail(reply(&p, Give));
+        assert!(!r.message.contains(VALUE));
+        assert!(settings(&e).is_empty() && secrets(&e) == 0);
+        assert_eq!(group(&e, "post").choice, None);
+        assert_eq!(kept(&e), Vec::<String>::new());
+        nowhere(&e, &[VALUE]);
+        sql("DROP TRIGGER no");
+        e.run(reply(&p, Give));
+    });
+    assert_eq!((settings(&e).len(), secrets(&e), kept(&e).len()), (2, 1, 1));
+}
+
+/// 子进程：填好、给它，死在事务提交之前。
+pub(super) fn crash_child(s: &System) {
+    std::thread::scope(|t| {
+        t.spawn(|| s.execute(tap("one")));
+        let p = loop {
+            if let Some(p) = s.core().pending_approvals().pop() {
+                break p;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let c = fill(&p, json!({"to": "https://a.example.com/x"}), Some(VALUE));
+        let Ok(Response::Approvals(all)) = s.execute(c) else {
+            panic!()
+        };
+        *s.core().fault.lock().unwrap() = Some("filled");
+        let _ = s.execute(reply(&all[0], Give));
+        unreachable!("应当已经崩溃");
+    });
+}
+
+/// 值写进了密钥库、事务还没提交时进程没了：设置、登记、权限都没有；重开时把没有登记的值也清掉。
+#[test]
+fn a_crash_before_the_commit_gives_nothing() {
+    let root = crash_setup(by_url());
+    crash(root.path(), "filled");
+    assert_eq!(
+        kept_in(&root.path().join("data")).len(),
+        1,
+        "死在存好值以后"
+    );
+    let r = root.path().to_path_buf();
+    let e = Env::with(|o| {
+        *o = options(&r);
+        can_answer(o);
+    });
+    assert!(settings(&e).is_empty() && secrets(&e) == 0);
+    assert_eq!(group(&e, "post").choice, None);
+    assert_eq!(kept(&e), Vec::<String>::new());
+    nowhere(&e, &[VALUE]);
+    while_asked(&e, "one", |p| {
+        let p = redrawn(
+            &e,
+            fill(&p, json!({"to": "https://a.example.com/x"}), Some(VALUE)),
+        );
+        e.run(reply(&p, Give));
+    });
+    assert_eq!((settings(&e).len(), kept(&e).len()), (2, 1));
 }
 
 /// 库里已有的密钥可以直接选；待启用的版本里同样空着的也填上。

@@ -1713,6 +1713,9 @@ fn crash_child() {
         let package = Box::new(package("x", 1, json!({}), &actor("return '旧的'")));
         let _ = s.execute(Command::Install { package });
     }
+    if point == "filled" {
+        filling::crash_child(&s);
+    }
     let app = s.core().apps().unwrap()[0].app.clone();
     if point == "while_asking" {
         std::thread::scope(|t| {
