@@ -42,6 +42,7 @@
 - 导出备份、分享、看和装应用文件：`app_file.rs`，看和删它保存的数据：`uninstall.rs`，网页在 `saved.js`、`share.js`（分享、收到的）。外面来的文件只能到“看一看”那一页，不能直接装。
 - 内容的记录开关、保留时间、删除：`contents.rs`。
 - 数据在哪、占多大：`data_place.rs`，网页在 `place.js`；在数据目录以外新留下东西时，要在这里列出来。
+- 关于、检查更新：`updates.rs`（对方的回答不可信；下载页的网址只由 `version.rs` 的 `release_page` 拼），网页在 `about.js`。第三方许可证的清单在安装包里，网页从 `/licenses.txt` 取，安卓由 `Page.kt` 给。
 - 卸载、清除应用保存的数据：`uninstall.rs`（新加按应用存的东西，在它的 `remove` 里也要删；按应用 ID 找以前的运行、许愿时，用 `is_gone` 排除已经卸载的）。
 - 系统时间不对时怎么办：`clock.rs`，按时间删除东西、算“最近多久”用 `steady_now`，不用 `now`。
 - 常用的查询不能扫全部历史，`tests/history.rs` 用查询计划检查。

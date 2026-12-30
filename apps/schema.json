@@ -6966,6 +6966,66 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "about"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "这是哪一版、有没有新的（上次看到的，不联网）"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "licenses"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "编译在程序里的许可证"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "check_updates"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "现在联网看一次有没有新的试用版。只看，不下载"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_daily_updates"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "command",
+          "on"
+        ],
+        "description": "要不要每天自动看一次"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "set_content_retention"
           },
           "days": {
@@ -29131,6 +29191,146 @@
               "partial",
               "elsewhere",
               "mac"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "about"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "string"
+              },
+              "preview": {
+                "description": "自动发布的试用版；不是就是自己编译的",
+                "type": "boolean"
+              },
+              "format": {
+                "description": "数据格式号",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "updates": {
+                "description": "检查更新；自己编译的没有",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "host": {
+                    "description": "会连到哪里",
+                    "type": "string"
+                  },
+                  "daily": {
+                    "description": "每天自动看一次",
+                    "type": "boolean"
+                  },
+                  "checked": {
+                    "description": "上次看成了是什么时候（毫秒时间戳）",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "int64"
+                  },
+                  "failed": {
+                    "description": "之后又看过一次，没有看成",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "newer": {
+                    "description": "比现在用的新的，最新的在前",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "page": {
+                          "description": "下载页",
+                          "type": "string"
+                        },
+                        "files": {
+                          "description": "给这台设备的安装包，可能还没有",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "changes": {
+                          "description": "比它的上一版改了什么，是发布时写的",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "page",
+                        "files",
+                        "changes"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "host",
+                  "daily",
+                  "newer"
+                ]
+              }
+            },
+            "required": [
+              "version",
+              "preview",
+              "format"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "licenses"
+          },
+          "data": {
+            "description": "编译在程序里的许可证。各安装包另有一份第三方的清单，见 `third_party`。",
+            "type": "object",
+            "properties": {
+              "own": {
+                "description": "wishledger 自己的",
+                "type": "string"
+              },
+              "built_in": {
+                "description": "类型检查器、中文编码表的",
+                "type": "string"
+              }
+            },
+            "required": [
+              "own",
+              "built_in"
             ]
           }
         },

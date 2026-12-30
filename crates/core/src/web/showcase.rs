@@ -83,6 +83,8 @@ fn result_of(command: &str) -> Option<&'static str> {
         "explanation_call" => "wish_calls",
         "storage" | "set_content_retention" => "storage",
         "data_place" => "data_place",
+        "about" | "check_updates" | "set_daily_updates" => "about",
+        "licenses" => "licenses",
         "auto_allowed" => "auto_allowed",
         "check_delete_contents" => "contents_to_delete",
         "delete_contents" => "contents_deleted",
@@ -215,6 +217,9 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
         "last_record" => return data.as_i64().map(|_| ()).ok_or("要写一个整数".into()),
         // 安卓版的外壳给的，见 `android/` 里的 Shell.kt
         "phone_received" => return Ok(()),
+        // 安装包里的许可证清单，一行一项；没写就是自己编译的
+        "third_party" => return Ok(()),
+        "phone_browse" => return Ok(()),
         // `desktop_window`：在桌面版的窗口里
         "desktop_window" | "phone_ask" | "phone_explained" | "phone_keep" | "phone_restart"
         | "phone_bars" | "phone_back" | "phone_feel" | "phone_ready" => {

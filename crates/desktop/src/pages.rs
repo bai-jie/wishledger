@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use tauri::Url;
 
-use crate::notices::markup;
+use crate::{notices::markup, version::is_release};
 
 /// 说明页，不经常驻进程。没有脚本，按钮是链接，由 `check` 认出来。
 pub const SCHEME: &str = "desktop";
@@ -18,10 +18,12 @@ pub enum Go {
     Quit,
     /// 打开数据目录
     Folder,
+    /// 用浏览器打开这一版的下载页
+    Release(String),
 }
 
 /// 窗口只能停在常驻进程给的地址（`origin`）和说明页上。
-/// 界面里没有通向别处的链接，所以别的一律不去，也不交给浏览器。
+/// 别的一律不去；交给浏览器的只有我们自己的下载页。
 pub fn check(url: &Url, origin: Option<&str>) -> Go {
     if url.scheme() == SCHEME && url.host_str() == Some("localhost") {
         return match url.path() {
@@ -30,6 +32,11 @@ pub fn check(url: &Url, origin: Option<&str>) -> Go {
             "/quit" => Go::Quit,
             // 界面里的按钮。只说“打开”，打开哪个由总管决定；说明页上没有它
             "/open-data" if origin.is_some() && url.query().is_none() => Go::Folder,
+            // 只说是哪一版，网址由我们自己拼
+            "/open-release" if origin.is_some() => match url.query() {
+                Some(name) if is_release(name) => Go::Release(name.into()),
+                _ => Go::No,
+            },
             _ => Go::No,
         };
     }
@@ -236,6 +243,20 @@ mod tests {
         assert_eq!(go("desktop://localhost/quit"), Go::Quit);
         let folder = "desktop://localhost/open-data";
         assert_eq!(go(folder), Go::Folder);
+        let name = "dev-2026-12-29-071205-60f1008";
+        let release = format!("desktop://localhost/open-release?{name}");
+        assert_eq!(go(&release), Go::Release(name.into()));
+        for bad in [
+            "",
+            "?",
+            "?https://example.com",
+            "?dev-2026-12-29-071205-60f1008&x",
+        ] {
+            assert_eq!(
+                go(&format!("desktop://localhost/open-release{bad}")),
+                Go::No
+            );
+        }
         assert_eq!(check(&folder.parse().unwrap(), None), Go::No);
         for u in [
             "http://127.0.0.1:4001/",

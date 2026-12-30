@@ -30,6 +30,7 @@ use crate::{
     os_sandbox,
     providers::Selections,
     types::RequestResult,
+    updates::Channel,
 };
 
 /// 各种上限。
@@ -227,6 +228,8 @@ pub struct SystemOptions {
     pub keyring_first: bool,
     /// 等钥匙串多久
     pub keyring_wait: Duration,
+    /// 去哪里检查更新。自己编译的没有
+    pub updates: Option<Channel>,
 }
 
 /// 这台设备上做不到的一种能力。
@@ -274,6 +277,7 @@ impl SystemOptions {
             usual: false,
             keyring_first: false,
             keyring_wait: keyring::WAIT,
+            updates: Channel::ours(),
         }
     }
 }

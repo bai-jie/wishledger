@@ -6,7 +6,7 @@ import { run } from "/api.js";
 import { toast } from "/dom.js";
 
 /** 套用外观的页面。批准、权限、卸载、密钥等要看清再决定的不在里面，新加的页面默认也不在。 */
-export const dressed = (page, id) => ["apps", "open", "wish", "timeline", "me", "look", "explain", "help", "place"].includes(page) && !rescue(page, id);
+export const dressed = (page, id) => ["apps", "open", "wish", "timeline", "me", "look", "explain", "help", "about", "place"].includes(page) && !rescue(page, id);
 /** 救急的那一页：连深浅和字号都是默认的。 */
 const rescue = (page, id) => page === "look" && id === "default";
 

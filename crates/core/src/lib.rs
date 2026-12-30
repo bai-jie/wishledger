@@ -66,6 +66,7 @@ mod typescript;
 pub mod ui;
 pub mod unanswered;
 pub mod uninstall;
+pub mod updates;
 pub mod version;
 mod watching;
 pub mod web;

@@ -1,6 +1,7 @@
-// “我的”：待批准、规则、模型、花费、密钥、外观、记录、帮助的入口，和其中的帮助一页。
+// “我的”：待批准、规则、模型、花费、密钥、外观、记录、帮助、关于的入口，和其中的帮助一页。
 
 import { onPhone, run } from "/api.js";
+import { fresh } from "/about.js";
 import { h, fill, u } from "/dom.js";
 import { icon } from "/icons.js";
 import { look } from "/look.js";
@@ -12,7 +13,7 @@ import { total } from "/words.js";
 
 export async function show(root, { shared }) {
   async function draw() {
-    const [models, secrets, rules, storage, place] = await Promise.all([run("models"), run("secrets"), run("rules"), run("storage"), run("data_place")]);
+    const [models, secrets, rules, storage, place, about] = await Promise.all(["models", "secrets", "rules", "storage", "data_place", "about"].map((c) => run(c)));
     const n = shared.approvals.length;
     const off = onPhone() ? await lacking() : 0;
     const main = models.uses.find((x) => x.key === "default")?.config;
@@ -37,7 +38,7 @@ export async function show(root, { shared }) {
         row("history", "记录", "#/settings", storage.days ? `内容留 ${storage.days} 天` : "内容一直留着"),
         row("folder", onPhone() ? "占用空间" : "数据在哪", "#/place", taken(place))),
       onPhone() && group(row("bell", "在手机上：权限、保持运行", "#/phone", off > 0 ? `${off} 样没打开` : "", off > 0 && "warn")),
-      group(row("help", "帮助", "#/help", "")));
+      group(row("help", "帮助", "#/help", ""), row("info", "关于", "#/about", fresh(about) ? "有新版本" : "", fresh(about) && "warn")));
   }
   await draw();
   return { title: "我的", changed: draw };

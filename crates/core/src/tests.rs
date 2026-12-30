@@ -65,6 +65,7 @@ mod one_step;
 mod pdf;
 #[path = "tests/pictures.rs"]
 mod pictures;
+mod updates;
 
 mod providers;
 mod remind;
