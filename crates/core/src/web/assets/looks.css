@@ -56,7 +56,7 @@ body[data-selected="tint"] .app-ui .ui-pills button:is([aria-selected="true"], [
   body[data-selected="pill"] #nav a[aria-current]::before { content: ""; position: absolute; z-index: -1; left: calc(50% - 28px); top: 2px; width: 56px; height: 32px; border-radius: 16px; background: var(--accent-soft); }
   body[data-selected="pill"] #nav .nav-main a { align-content: start; padding-top: calc(var(--s2) - 1px); min-height: 56px; }
   /* 底栏贴着底边，和屏幕一样宽 */
-  body[data-bar="dock"] #nav { left: 0; right: 0; bottom: 0; max-width: none; transform: none; }
+  body[data-bar="dock"] #nav { left: 0; right: 0; bottom: 0; max-width: none; translate: none; transform: none; }
   body[data-bar="dock"] #nav .nav-main { --bar-round: 0; justify-content: space-around; padding: var(--s1) var(--s2) calc(var(--s1) + var(--safe-bottom)); box-shadow: 0 -.5px 0 var(--edge); }
   body[data-bar="dock"] #nav .nav-main > li { flex: 1; display: grid; }
   body[data-bar="dock"][data-tab] { --bar: 60px; }

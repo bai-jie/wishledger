@@ -112,7 +112,6 @@ body.offline #light { opacity: 0 !important; }
 [data-lit][data-material="tonal"] .ask-box::before { display: none; }
 @media (max-width: 760px) {
   :root:not([data-effects="off"]) [data-material="tonal"] #nav .nav-main, :root:not([data-effects="off"]) [data-bar="dock"]:not([data-material="glass"]) #nav .nav-main { background: var(--surface); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
-  :root:not([data-effects="off"]) [data-bar="dock"] #nav { transform: none; transition: none; }
 }
 
 /* 输入框的一圈光：等你说话。点进去才转 */
@@ -242,7 +241,7 @@ html:has(#main.held), body:has(#main.held) { overflow-x: clip; }
 /* 往下看时缩小，让出地方 */
 @media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
   #nav { transform-origin: 50% 100%; transition: transform var(--spring-ms) var(--spring); }
-  #nav[data-small] { transform: translateX(-50%) scale(.84); }
+  #nav[data-small] { transform: scale(.84); }
 }
 
 /* 应用里做完一步的那一行：从下面弹上来；接着做时只换字 */
