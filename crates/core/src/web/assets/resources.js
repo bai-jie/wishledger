@@ -829,7 +829,8 @@ function secrets(data, redraw) {
     data.secrets.length > 0 ? h("ul", { class: "rows" }, data.secrets.map((s) => h("li", {}, row(s)))) : h("p", { class: "lead" }, "还没有密钥。"),
     h("p", { class: "hint" }, "应用、历史和这个界面都只看得到名字。每条只会发给它登记的那个网站。"),
     h("details", {}, h("summary", {}, "添加密钥"), keep("secret", form)),
-    h("section", {}, h("h2", {}, "存在哪里"), kept(data.store, redraw))];
+    // 还没存过密钥时，还没定下存在哪里
+    data.store.place && h("section", {}, h("h2", {}, "存在哪里"), kept(data.store, redraw))];
 }
 
 function usedBy(s) {
