@@ -8,6 +8,7 @@ use libc as bpf;
 #[cfg(target_os = "android")]
 mod bpf {
     pub const BPF_LD: u32 = 0x00;
+    pub const BPF_ALU: u32 = 0x04;
     pub const BPF_JMP: u32 = 0x05;
     pub const BPF_RET: u32 = 0x06;
     pub const BPF_W: u32 = 0x00;
@@ -15,6 +16,7 @@ mod bpf {
     pub const BPF_JEQ: u32 = 0x10;
     pub const BPF_JGE: u32 = 0x30;
     pub const BPF_JSET: u32 = 0x40;
+    pub const BPF_AND: u32 = 0x50;
     pub const BPF_K: u32 = 0x00;
 }
 
@@ -37,6 +39,7 @@ pub(super) const LOAD: u16 = (bpf::BPF_LD | bpf::BPF_W | bpf::BPF_ABS) as u16;
 pub(super) const EQ: u16 = (bpf::BPF_JMP | bpf::BPF_JEQ | bpf::BPF_K) as u16;
 const GE: u16 = (bpf::BPF_JMP | bpf::BPF_JGE | bpf::BPF_K) as u16;
 pub(super) const SET: u16 = (bpf::BPF_JMP | bpf::BPF_JSET | bpf::BPF_K) as u16;
+const AND: u16 = (bpf::BPF_ALU | bpf::BPF_AND | bpf::BPF_K) as u16;
 pub(super) const RET: u16 = (bpf::BPF_RET | bpf::BPF_K) as u16;
 /// struct seccomp_data 里第 n 个参数的位置（小端的低 32 位）。
 pub(super) const fn arg(n: u32) -> u32 {
@@ -88,6 +91,15 @@ pub(super) fn install(mut f: Vec<libc::sock_filter>) -> Result<()> {
     }
 }
 
+/// 新建 namespace 的。
+pub(super) const NAMESPACES: u32 = (libc::CLONE_NEWUSER
+    | libc::CLONE_NEWNS
+    | libc::CLONE_NEWPID
+    | libc::CLONE_NEWNET
+    | libc::CLONE_NEWIPC
+    | libc::CLONE_NEWUTS
+    | libc::CLONE_NEWCGROUP) as u32;
+
 /// 应用的 actor 能用的系统调用：收发已打开的 fd、管理自己的内存和线程。其余一律失败。
 const PURE: &[libc::c_long] = &[
     libc::SYS_read,
@@ -111,26 +123,171 @@ const PURE: &[libc::c_long] = &[
     libc::SYS_exit_group,
 ];
 
-/// 本进程从此只能计算和收发已打开的 fd：不能打开文件、联网、启动程序、产生新的可执行内存。
-pub(crate) fn seccomp_pure_compute() -> Result<()> {
+/// 网络进程（link/）另外能用的：收发、等待、管理自己的线程。
+const NETWORK: &[libc::c_long] = &[
+    libc::SYS_readv,
+    libc::SYS_writev,
+    libc::SYS_close,
+    libc::SYS_bind,
+    libc::SYS_connect,
+    libc::SYS_getsockname,
+    libc::SYS_getpeername,
+    libc::SYS_getsockopt,
+    libc::SYS_setsockopt,
+    libc::SYS_sendto,
+    libc::SYS_recvfrom,
+    libc::SYS_sendmsg,
+    libc::SYS_recvmsg,
+    libc::SYS_sendmmsg,
+    libc::SYS_recvmmsg,
+    libc::SYS_shutdown,
+    libc::SYS_epoll_create1,
+    libc::SYS_epoll_ctl,
+    libc::SYS_epoll_pwait,
+    #[cfg(target_arch = "x86_64")]
+    libc::SYS_epoll_wait,
+    libc::SYS_ppoll,
+    #[cfg(target_arch = "x86_64")]
+    libc::SYS_poll,
+    libc::SYS_eventfd2,
+    libc::SYS_nanosleep,
+    libc::SYS_clock_nanosleep,
+    libc::SYS_sched_getaffinity,
+    libc::SYS_getpid,
+    libc::SYS_gettid,
+    libc::SYS_set_robust_list,
+    #[cfg(target_os = "linux")]
+    libc::SYS_rseq,
+];
+
+const ALLOW: libc::sock_filter = libc::sock_filter {
+    code: RET,
+    jt: 0,
+    jf: 0,
+    k: libc::SECCOMP_RET_ALLOW,
+};
+
+/// 调用号是 `n` 时照 `then` 办，它的每条路都要给出结果。
+fn when(f: &mut Vec<libc::sock_filter>, n: libc::c_long, then: &[libc::sock_filter]) {
+    f.push(op(EQ, n as u32, 0, then.len() as u8));
+    f.extend_from_slice(then);
+}
+
+/// 第 `n` 个参数是这几个之一才行。
+fn one_of(n: u32, values: &[libc::c_int]) -> Vec<libc::sock_filter> {
+    let mut f = vec![op(LOAD, arg(n), 0, 0)];
+    for (i, v) in values.iter().enumerate() {
+        f.push(op(EQ, *v as u32, (values.len() - i) as u8, 0));
+    }
+    f.extend([op(RET, errno(libc::EPERM), 0, 0), ALLOW]);
+    f
+}
+
+/// 只计算、收发已打开的 fd，再加上 `more`。内存不能变成可执行的。
+fn pure(more: &[libc::c_long]) -> Vec<libc::sock_filter> {
+    let mut f = filter_head();
+    for n in PURE.iter().chain(more) {
+        when(&mut f, *n, &[ALLOW]);
+    }
+    for n in [libc::SYS_mmap, libc::SYS_mprotect] {
+        let then = [
+            op(LOAD, arg(2), 0, 0),
+            op(SET, libc::PROT_EXEC as u32, 0, 1),
+            op(RET, errno(libc::EPERM), 0, 0),
+            ALLOW,
+        ];
+        when(&mut f, n, &then);
+    }
+    f
+}
+
+/// 其余的都不行；装上。
+fn only(mut f: Vec<libc::sock_filter>) -> Result<()> {
     // SAFETY: 没有指针参数
     check("no_new_privs", unsafe {
         libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0).into()
     })?;
-    let mut f = filter_head();
-    for n in PURE {
-        f.push(op(EQ, *n as u32, 0, 1));
-        f.push(op(RET, libc::SECCOMP_RET_ALLOW, 0, 0));
-    }
-    for n in [libc::SYS_mmap, libc::SYS_mprotect] {
-        f.extend([
-            op(EQ, n as u32, 0, 4),
-            op(LOAD, arg(2), 0, 0),
-            op(SET, libc::PROT_EXEC as u32, 0, 1),
-            op(RET, errno(libc::EPERM), 0, 0),
-            op(RET, libc::SECCOMP_RET_ALLOW, 0, 0),
-        ]);
-    }
     f.push(op(RET, errno(libc::EPERM), 0, 0));
     install(f)
+}
+
+/// 本进程从此只能计算和收发已打开的 fd：不能打开文件、联网、启动程序、产生新的可执行内存。
+pub(crate) fn seccomp_pure_compute() -> Result<()> {
+    only(pure(&[]))
+}
+
+fn network(tcp: bool) -> Vec<libc::sock_filter> {
+    let mut f = pure(NETWORK);
+    // 开自己的线程可以，开进程不行。clone3 的参数在内存里，过滤器看不到，说没有它，系统库就改用 clone
+    when(
+        &mut f,
+        libc::SYS_clone3,
+        &[op(RET, errno(libc::ENOSYS), 0, 0)],
+    );
+    let then = [
+        op(LOAD, arg(0), 0, 0),
+        op(SET, NAMESPACES, 2, 0),
+        op(SET, libc::CLONE_THREAD as u32, 0, 1),
+        ALLOW,
+        op(RET, errno(libc::EPERM), 0, 0),
+    ];
+    when(&mut f, libc::SYS_clone, &then);
+    when(&mut f, libc::SYS_prctl, &one_of(0, &[libc::PR_SET_NAME]));
+    // 设成不阻塞；网卡开没开、一次能发多大（安卓的 getifaddrs 用）
+    let ask = [
+        libc::FIONBIO as libc::c_int, // 两个系统里的类型不同
+        libc::SIOCGIFFLAGS as libc::c_int,
+        libc::SIOCGIFMTU as libc::c_int,
+    ];
+    when(&mut f, libc::SYS_ioctl, &one_of(1, &ask));
+    // 不给 F_SETOWN、F_SETSIG：能让内核替它给别的进程发信号
+    let plain = [
+        libc::F_GETFD,
+        libc::F_SETFD,
+        libc::F_GETFL,
+        libc::F_SETFL,
+        libc::F_DUPFD_CLOEXEC,
+    ];
+    when(&mut f, libc::SYS_fcntl, &one_of(1, &plain));
+    // 两头都在自己手里，tokio 要用。数据报的那种不行：它能再连到别的程序的 Unix socket
+    let then = [
+        op(LOAD, arg(1), 0, 0),
+        op(AND, 0xf, 0, 0),
+        op(EQ, libc::SOCK_STREAM as u32, 1, 0),
+        op(RET, errno(libc::EPERM), 0, 0),
+        ALLOW,
+    ];
+    when(&mut f, libc::SYS_socketpair, &then);
+    // UDP；要中转时加上 TCP；还有问网卡、地址、路由用的那种 netlink。别的协议不行，内核会为它们加载少有人用的模块
+    let stream = if tcp {
+        libc::SOCK_STREAM
+    } else {
+        libc::SOCK_DGRAM
+    };
+    let then = [
+        op(LOAD, arg(0), 0, 0),
+        op(EQ, libc::AF_NETLINK as u32, 0, 2),
+        op(LOAD, arg(2), 0, 0),
+        op(EQ, libc::NETLINK_ROUTE as u32, 11, 10),
+        op(EQ, libc::AF_INET as u32, 1, 0),
+        op(EQ, libc::AF_INET6 as u32, 0, 8),
+        op(LOAD, arg(1), 0, 0),
+        op(AND, 0xf, 0, 0), // 其余的位是 SOCK_NONBLOCK、SOCK_CLOEXEC
+        op(EQ, libc::SOCK_DGRAM as u32, 1, 0),
+        op(EQ, stream as u32, 0, 4),
+        op(LOAD, arg(2), 0, 0),
+        op(EQ, 0, 3, 0),
+        op(EQ, libc::IPPROTO_UDP as u32, 2, 0),
+        op(EQ, libc::IPPROTO_TCP as u32, 1, 0),
+        op(RET, errno(libc::EPERM), 0, 0),
+        ALLOW,
+    ];
+    when(&mut f, libc::SYS_socket, &then);
+    f
+}
+
+/// 本进程从此只能联网、收发已打开的 fd：不能打开文件、启动程序、碰别的进程，也不能连别的程序的
+/// Unix socket。`tcp`：能不能开 TCP，不用中转时不需要。
+pub(crate) fn seccomp_network(tcp: bool) -> Result<()> {
+    only(network(tcp))
 }

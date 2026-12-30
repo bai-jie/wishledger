@@ -4202,6 +4202,7 @@ dependencies = [
  "oxc_transformer",
  "rusqlite",
  "rustix",
+ "rustls",
  "schemars",
  "security-framework",
  "serde",

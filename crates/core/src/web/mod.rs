@@ -12,7 +12,7 @@
 //! 安卓版不监听端口（`Web::inside`）：app 自己转交页面的请求，别的程序够不着，所以没有登录。
 //! 能用哪些命令、页面能做什么，规定是同一份。
 
-mod http;
+pub(crate) mod http;
 #[cfg(test)]
 mod showcase;
 
