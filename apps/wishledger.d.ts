@@ -984,7 +984,8 @@ interface Pen {
 type ViewFunction = (context: Context) => Promise<View>;
 
 /** 写法：export async function act(a: UiAction, context: Context): Promise<string | void> { ... }。处理用户的一次操作，
- * 可以返回一句话告诉用户做了什么；之后会重新调用 view */
+ * 可以返回一句话告诉用户做了什么；之后会重新调用 view。
+ * 画布里自己记的（如游戏的进度）不用返回：只存了自己的数据时，不出提示 */
 type ActFunction = (a: UiAction, context: Context) => Promise<string | void>;
 
 /** 写法：export default async function (message: Message, context: Context) { ... }

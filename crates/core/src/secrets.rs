@@ -476,6 +476,35 @@ fn bound(id: &str, site: &str) -> String {
 /// 取不出值的错误都这样开头，`failure.rs` 靠它认出不是应用的错。
 pub(crate) const CANNOT_OPEN: &str = "密钥打不开：";
 
+/// 刚在卡上填、还没有存的一条，只在内存里。
+#[derive(Clone)]
+pub(crate) struct DraftSecret {
+    pub spec: SecretSpec,
+    pub value: SecretValue,
+}
+
+/// 一条新密钥的登记：核对名称和网站。
+fn new_spec(title: &str, send_to: &str) -> CommandResult<SecretSpec> {
+    let title = title.trim().to_string();
+    let site = site(send_to).ok_or(invalid("网站要写成 api.example.com 的样子"))?;
+    if title.chars().count() > 100 || title.chars().any(is_deceptive) {
+        return Err(invalid("密钥的名称太长，或含有换行等控制字符"));
+    }
+    if title.contains("://") {
+        return Err(invalid("名称里不要写网址，网址填在密钥那一栏"));
+    }
+    let title = if title.is_empty() {
+        site.clone()
+    } else {
+        title
+    };
+    Ok(SecretSpec {
+        title,
+        send_to: site,
+        address: None,
+    })
+}
+
 fn invalid(m: impl Into<String>) -> CommandError {
     CommandError::new(CommandErrorCode::Invalid, m)
 }
@@ -874,23 +903,7 @@ impl Core {
         value: Option<SecretValue>,
         address: bool,
     ) -> CommandResult<SecretInfo> {
-        let title = title.trim().to_string();
-        let site = site(send_to).ok_or(invalid("网站要写成 api.example.com 的样子"))?;
-        if title.chars().count() > 100 || title.chars().any(is_deceptive) {
-            return Err(invalid("密钥的名称太长，或含有换行等控制字符"));
-        }
-        if title.contains("://") {
-            return Err(invalid("名称里不要写网址，网址填在密钥那一栏"));
-        }
-        let mut spec = SecretSpec {
-            title: if title.is_empty() {
-                site.clone()
-            } else {
-                title
-            },
-            send_to: site,
-            address: None,
-        };
+        let mut spec = new_spec(&title, send_to)?;
         // 从起名字到登记完，中间不能有别的改动
         let _one = self.secrets.lock().unwrap();
         let is_new = id.is_none();
@@ -910,24 +923,7 @@ impl Core {
                 id
             }
             None if value.is_none() => return Err(invalid("没有填密钥")),
-            None => {
-                let have = self.all_secrets()?;
-                let base: String = spec
-                    .send_to
-                    .to_ascii_lowercase()
-                    .chars()
-                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-                    .take(60)
-                    .collect();
-                let base = base.trim_matches('-');
-                (1..)
-                    .map(|n| match n {
-                        1 => base.to_string(),
-                        n => format!("{base}-{n}"),
-                    })
-                    .find(|id| have.iter().all(|(h, _)| h != id))
-                    .expect("总有没用过的名字")
-            }
+            None => self.free_id(&spec.send_to, &[])?,
         };
         if let Some(v) = &value {
             v.check().map_err(invalid)?;
@@ -959,6 +955,97 @@ impl Core {
             .find(|s| s.id == id)
             .map(|s| SecretInfo { notice, ..s })
             .ok_or(CommandError::new(CommandErrorCode::Internal, "没有存进去"))
+    }
+
+    /// 还没有用过的名字。
+    fn free_id(&self, site: &str, taken: &[&String]) -> CommandResult<String> {
+        let have = self.all_secrets()?;
+        let base: String = site
+            .to_ascii_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .take(60)
+            .collect();
+        let base = base.trim_matches('-');
+        Ok((1..)
+            .map(|n| match n {
+                1 => base.to_string(),
+                n => format!("{base}-{n}"),
+            })
+            .find(|id| have.iter().all(|(h, _)| h != id) && !taken.contains(&id))
+            .expect("总有没用过的名字"))
+    }
+
+    /// 在卡上填的一条新密钥：核对好、起好名字，还没有存。
+    pub(crate) fn draft_secret(
+        &self,
+        s: &SettingSpec,
+        value: SecretValue,
+        taken: &[&String],
+    ) -> CommandResult<(String, DraftSecret)> {
+        let mut spec = new_spec(&s.title, s.send_to.as_deref().unwrap_or_default())?;
+        value.check().map_err(invalid)?;
+        if s.send_as.as_ref().is_some_and(SendAs::is_address) {
+            check_address(&value, &spec.send_to).map_err(invalid)?;
+            spec.address = Some(new_number()?);
+        }
+        let id = self.free_id(&spec.send_to, taken)?;
+        Ok((id, DraftSecret { spec, value }))
+    }
+
+    /// 存卡上填的新密钥，`then` 在登记它们的同一个事务里；`then` 说不行，就都不留下。
+    /// 返回做成了没有，和要告诉用户的话。
+    pub(crate) fn save_drafts(
+        &self,
+        drafts: &BTreeMap<String, DraftSecret>,
+        then: impl FnOnce(&Transaction) -> DbResult<bool>,
+    ) -> CommandResult<(bool, Option<String>)> {
+        let _one = self.secrets.lock().unwrap();
+        // 起好的名字，等的时候可能被别处用了
+        for id in drafts.keys() {
+            if self.secret(id)?.is_some() {
+                return Ok((false, None));
+            }
+        }
+        let undo = || -> CommandResult<()> {
+            if drafts.is_empty() {
+                return Ok(());
+            }
+            let mut kept = self.read_kept().map_err(failed)?;
+            kept.values.retain(|id, _| !drafts.contains_key(id));
+            self.write_kept(&kept)
+        };
+        let mut notice = None;
+        for (id, d) in drafts {
+            match self.save_value(id, &d.spec.send_to, d.value.clone()) {
+                Ok(n) => notice = n.or(notice),
+                Err(e) => {
+                    undo()?;
+                    return Err(e);
+                }
+            }
+        }
+        // 事务里返回 false 也要撤掉登记
+        let done = self.store.tx(|tx| {
+            if !then(tx)? {
+                return Ok(false);
+            }
+            for (id, d) in drafts {
+                tx.execute(
+                    "INSERT INTO secrets(id, body) VALUES(?1, ?2)",
+                    params![id, to_value(&d.spec).to_string()],
+                )?;
+            }
+            Ok(true)
+        });
+        match done {
+            Ok(true) => Ok((true, notice)),
+            Ok(false) => undo().map(|()| (false, None)),
+            Err(e) => {
+                undo()?;
+                Err(e.into())
+            }
+        }
     }
 
     /// 先删值再删登记：中途失败时还看得到它，可以再删一次。
@@ -1091,7 +1178,7 @@ impl Core {
     /// 选了但用不了的密钥，写成“设置（标题）：原因”。
     pub fn unusable_secrets(&self, m: &Manifest, c: &Config) -> DbResult<Vec<String>> {
         let mut out = vec![];
-        let later = only_optional(m);
+        let later = only_optional(m, &c.settings);
         for (key, id) in used(m, c).filter(|(k, _)| !later.contains(*k)) {
             let s = &m.settings[key];
             if let Err(e) = self.check_setting_secret(id, s)? {

@@ -2,7 +2,7 @@
   "id": "breakout",
   "version": 2,
   "name": "打砖块",
-  "description": "用挡板接住球，把砖块全打掉。记下最高分",
+  "description": "用挡板接住球，把砖块全打掉。过一关、掉一条命、中途离开都自动记下，下次接着玩",
   "icon": "game",
   "color": "purple",
   "ui": { "actor": "main" },

@@ -274,7 +274,8 @@ fn ui_types() -> String {
          * 只能用 state.get、state.list、time.now */\n\
          type ViewFunction = (context: Context) => Promise<View>;\n\n\
          /** 写法：export async function act(a: UiAction, context: Context): Promise<string | void> { ... }。处理用户的一次操作，\n \
-         * 可以返回一句话告诉用户做了什么；之后会重新调用 view */\n\
+         * 可以返回一句话告诉用户做了什么；之后会重新调用 view。\n \
+         * 画布里自己记的（如游戏的进度）不用返回：只存了自己的数据时，不出提示 */\n\
          type ActFunction = (a: UiAction, context: Context) => Promise<string | void>;\n\n",
     );
     out

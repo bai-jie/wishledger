@@ -865,6 +865,13 @@ impl World {
             name: mark("cmd-optional"),
             refuse: true,
         });
+        let one = |k: &str, v: &str| [(mark(k), mark(v))].into();
+        e.fail(Command::FillOptional {
+            id: 1,
+            digest: mark("cmd-fill-digest"),
+            values: one("cmd-fill-key", "cmd-fill-value"),
+            secrets: [(mark("cmd-fill-secret"), SecretValue(mark("cmd-fill-new")))].into(),
+        });
         e.fail(Command::Trigger {
             app: mark("cmd-app") + " 不是名字",
         });

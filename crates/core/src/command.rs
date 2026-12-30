@@ -19,6 +19,7 @@ use crate::{
     asking::PendingApproval,
     auto_allowed::AutoAllowed,
     broker::PlanItem,
+    bundled_updates::BundledUpdate,
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
     contract::{Contract, FoundContract},
     data_place::DataPlace,
@@ -64,6 +65,14 @@ pub enum Command {
     /// 安装一个版本，成为待启用版本；例子不通过则拒绝
     Install {
         package: Box<Package>,
+    },
+    /// 附带的应用有新版（`AppInfo::bundled_update`）：装成待启用的版本，正在用的不变
+    UpdateBundled {
+        app: String,
+    },
+    /// 附带的这一版不再在首页提醒
+    MuteBundled {
+        app: String,
     },
     /// 查看待启用（没有则为正在用的）版本的权限
     Permissions {
@@ -467,6 +476,16 @@ pub enum Command {
         #[serde(default)]
         optional: Option<OptionalAnswer>,
     },
+    /// 在要权限的卡上填设置：只能填卡上列出的几项。什么都不存，返回照新的范围重画的那张卡，
+    /// 标识也换了；选了“给它”才一起存。这条命令不记账；`secrets`（刚填的新密钥）也不在回复里
+    FillOptional {
+        id: i64,
+        digest: String,
+        #[serde(default)]
+        values: BTreeMap<String, String>,
+        #[serde(default)]
+        secrets: BTreeMap<String, SecretValue>,
+    },
     /// 没等到答复的请求
     Unanswered {},
     /// 重新运行一次没等到答复的那次运行，等它结束。`request` 是请求的编号，`digest` 是看到的那份的标识
@@ -760,6 +779,8 @@ impl Command {
         matches!(
             self,
             Install { .. }
+                | UpdateBundled { .. }
+                | MuteBundled { .. }
                 | SetPermission { .. }
                 | SetOptional { .. }
                 | ChooseProvider { .. }
@@ -902,6 +923,9 @@ pub struct AppInfo {
     /// 由应用文件装的，还没启用过；可能是别人给的
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_file: Option<FromFile>,
+    /// 它是附带的，程序里带的比正在用的新
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundled_update: Option<BundledUpdate>,
 }
 
 /// 一起启用做了什么。
@@ -1086,6 +1110,10 @@ pub struct Problem {
 #[serde(tag = "result", content = "data", rename_all = "snake_case")]
 pub enum Response {
     Done,
+    /// 答复好了，还有一句要告诉用户的，如密钥存成了明文
+    Answered {
+        notice: String,
+    },
     Checked(CheckResult),
     Installed(InstallResult),
     Permissions(PermissionReview),

@@ -2,19 +2,54 @@
   {
     "name": "开一局，不接球，三条命用完",
     "steps": [
-      { "shows": ["点一下开始"], "hides": ["最近几局的分数"] },
+      { "shows": ["打砖块", "自动记下"], "hides": ["玩完了", "接着上次"] },
+      { "canvas": [{ "tap": "go" }, { "tap": "field" }, { "wait": 9000 }], "shows": ["还有 2 条命", "已记下", "最高分", "0 局"] },
       {
-        "canvas": [
-          { "tap": "field" },
-          { "tap": "field" }, { "wait": 9000 },
-          { "tap": "field" }, { "wait": 9000 },
-          { "tap": "field" }, { "wait": 9000 }
-        ],
-        "shows": ["1 局", "第 1 关", "最近几局的分数"]
-      },
-      { "act": { "name": "over", "data": { "score": 4210, "level": 3 } }, "shows": ["4210", "第 3 关", "2 局"] },
-      { "act": { "name": "over", "data": { "score": 90, "level": 1 } }, "shows": ["4210", "第 3 关", "3 局"] },
-      { "act": { "name": "over", "data": { "score": -5, "level": 1 } }, "input_error": "看不懂", "shows": ["3 局"] }
+        "canvas": [{ "tap": "field" }, { "wait": 9000 }, { "tap": "field" }, { "wait": 9000 }],
+        "shows": ["1 局", "到第 1 关", "已记下", "再来一局"],
+        "hides": ["正在记"]
+      }
+    ]
+  },
+  {
+    "name": "接着上次没玩完的玩，打掉最后一块就过关",
+    "data": {
+      "best": { "at": 1767000000000, "score": 1240, "level": 2 },
+      "count": 4,
+      "run": { "id": 1767000000000, "score": 1240, "level": 2, "lives": 2, "bricks": "0000000000000000000000000000000000100000" }
+    },
+    "steps": [
+      { "shows": ["接着上次", "1240 分，还有 2 条命", "重新开始"] },
+      { "canvas": [{ "tap": "go" }, { "tap": "field" }, { "wait": 3000 }], "shows": ["第 3 关", "过关了，已记下", "新纪录"] }
+    ]
+  },
+  {
+    "name": "暂停时记下，不接着玩就从头开始",
+    "data": { "run": { "id": 1767000000000, "score": 1240, "level": 2, "lives": 2, "bricks": "1" } },
+    "steps": [
+      { "canvas": [{ "tap": "again" }, { "tap": "field" }, { "wait": 300 }, { "tap": "pause" }], "shows": ["停一会儿", "已记下，0 分"] }
+    ]
+  },
+  {
+    "name": "玩到一半离开，也记下",
+    "steps": [
+      { "canvas": [{ "tap": "go" }, { "tap": "field" }, { "wait": 300 }, { "leave": true }], "shows": ["停一会儿", "已记下", "最高分"] }
+    ]
+  },
+  {
+    "name": "以前的版本记下的还在，同一局只算一次",
+    "data": {
+      "best": { "at": 1767000000000, "score": 900, "level": 2 },
+      "count": 3,
+      "game/1766000000000": { "at": 1766000000000, "score": 300, "level": 1 },
+      "game/1766500000000": { "at": 1766500000000, "score": 500, "level": 1 },
+      "game/1767000000000": { "at": 1767000000000, "score": 900, "level": 2 }
+    },
+    "steps": [
+      { "shows": ["最高 900 分", "3 局", "最近几局"] },
+      { "act": { "name": "over", "data": { "id": 1767100000000, "score": 90, "level": 3 } }, "shows": ["900", "第 3 关", "4 局"] },
+      { "act": { "name": "over", "data": { "id": 1767100000000, "score": 90, "level": 3 } }, "shows": ["4 局"] },
+      { "act": { "name": "over", "data": { "id": 1767200000000, "score": -5, "level": 1 } }, "input_error": "看不懂", "shows": ["4 局"] }
     ]
   }
 ]

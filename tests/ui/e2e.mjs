@@ -532,6 +532,7 @@ async function appPages() {
   await sketching();
   step("应用自己画的");
   await canvases();
+  await newer();
 }
 
 /** 读文件、和附带的应用一起启用、密钥。接着 basics。 */
@@ -763,7 +764,10 @@ async function wishes() {
   await shot("许愿进行中", { only: ["", "-深色"] });
   await see("去看权限和计划", 40000);
   assert.ok((await text()).includes("\\u{202e}"), "双向控制符要显示出来");
-  await click("看代码、清单和例子");
+  await click("看清单、例子和代码");
+  await see('"permissions"');
+  await unseen("await notify");
+  await click("代码，", ".source", false);
   await see("await notify");
   await shot("许愿结果");
   await click("写了 2 次", undefined, false);
@@ -846,7 +850,12 @@ async function tightening() {
   assert.equal(await picked(), "deny");
   await shot("收紧的权限", { only: ["", "-手机"] });
   await click("移动文件");
-  await until("约定", () => page.$eval("dialog[open]", (e) => e.innerText.includes("拿回来的")));
+  const contract = () => until("约定", () => page.$eval("dialog[open]", (e) => e.innerText.includes("拿回来的")));
+  await contract();
+  await click("关闭", "dialog");
+  // 名称下面的说明也点得开
+  await page.click(`.permission:has(${moving}) .hint`);
+  await contract();
   await click("关闭", "dialog");
   await go("#/rules");
   await see("你改过的");
@@ -984,6 +993,8 @@ async function approving() {
   await askingHere();
   step("用到时才要的权限：给一次、给它、收回、不给");
   await optional();
+  step("在要权限的卡上填设置；开关打开、收回");
+  await filling();
 
   step("需要留意、设置、导出");
   await go("#/settings/command");
@@ -1382,6 +1393,93 @@ async function optional() {
   assert.equal((await sent()).length, 2);
   await click("打开它的权限", "#main");
   await until("写着不给", async () => (await choice().catch(() => "")) === "不给");
+}
+
+/** 要的权限还缺设置：在卡上填，看过再一起存；关掉就什么都不留。开关打开后自己运行也有，收回一起关。 */
+async function filling() {
+  const KEY = "not-a-real-key-e2e-fill";
+  const sent = async () => (await host.site_got()).filter((x) => x.path === "/fill").map((x) => JSON.parse(x.body));
+  const app = async () => JSON.parse(await cli("--json", "apps")).data.find((a) => a.app === "filler");
+  const card = () => page.$("dialog.asking[open]");
+  const closed = () => until("收起来了", async () => !(await card()));
+  const says = () => page.$eval("dialog.asking", (e) => e.innerText);
+  const armed = () => until("可以点了", () => page.$eval("dialog.asking .approve", (e) => !e.disabled));
+  const press = async () => {
+    if (!page.url().endsWith("#/open/filler")) await go("#/open/filler");
+    await page.waitForSelector("#main button");
+    await click("记一条", "#main");
+    await until("弹出来问", card);
+    await armed();
+  };
+  const put = async () => {
+    await page.type('dialog.asking input[name="book"]', "小本子");
+    await page.type("dialog.asking input[type=password]", KEY);
+    await click("填好了，看它要什么", "dialog.asking");
+    await until("写着要给什么", async () => (await says()).includes("要给它的权限"));
+    await armed();
+  };
+
+  await host.filler();
+  await host.enable("filler");
+  // 没填齐的留在原处
+  await press();
+  assert.ok((await says()).includes("要先填好设置，才能用“记到网站”"), await says());
+  await page.type('dialog.asking input[name="book"]', "大");
+  await click("填好了，看它要什么", "dialog.asking");
+  await until("说还差什么", async () => (await says()).includes("还没有填：网站的密钥"));
+  await armed();
+  await page.$eval('dialog.asking input[name="book"]', (e) => { e.value = ""; });
+  await put();
+  const seen = await says();
+  for (const t of ["小本子", "刚才粘贴的", "往网站提交内容：notes.example.com", "用密钥：", "存好以后再点一次"]) assert.ok(seen.includes(t), `没有写：${t}\n${seen}`);
+  assert.ok(!seen.includes(KEY) && !(await cli("--json", "approvals")).includes(KEY));
+  await shot("在卡上填设置", { only: ["", "-深色", "-手机"] });
+  // 这次先不做：什么都没有留下
+  await click("这次先不做，下次再问我", "dialog.asking");
+  await closed();
+  assert.deepEqual((await app()).active.settings, {});
+  assert.ok(!(await cli("--json", "secrets")).includes("notes.example.com"));
+
+  await press();
+  await put();
+  await click("改填的", "dialog.asking");
+  await armed();
+  assert.equal(await page.$eval('dialog.asking input[name="book"]', (e) => e.value), "小本子", "填过的还在");
+  await click("填好了，看它要什么", "dialog.asking");
+  await until("又写着要给什么", async () => (await says()).includes("要给它的权限"));
+  await armed();
+  await click("存好并给它", "dialog.asking");
+  await closed();
+  await see("这一次没有做");
+  assert.equal((await app()).active.settings.book, "小本子");
+  assert.deepEqual(await sent(), []);
+  await press();
+  assert.ok((await says()).includes('"text": "点的"') && !(await says()).includes("要先给它权限"));
+  await click("批准", "dialog.asking");
+  await closed();
+  await until("发了", async () => (await sent()).length === 1);
+  assert.deepEqual((await sent())[0], { book: "小本子", text: "点的" });
+
+  // 打开开关：和改设置一样要确认；确认前自己运行仍然没有
+  const choice = () => page.$eval('select[name="optional post"]', (e) => e.selectedOptions[0].textContent);
+  await go("#/app/filler");
+  await see("打开以后，它自己运行时也有");
+  await page.$eval('input[name="auto"]', (e) => { e.closest("details").open = true; });
+  await page.click('input[name="auto"]');
+  await click("保存设置", "#main");
+  await see("和正在用的版本比，变大了的");
+  await until("新旧并排", () => page.$(".then-now"));
+  await shot("打开开关要确认", { only: ["", "-手机"] });
+  assert.ok(!(await app()).active.settings.auto);
+  await host.enable("filler");
+  await go("#/apps");
+  await go("#/app/filler");
+  await until("写着打开着", async () => (await choice()) === "开关打开着");
+  assert.ok((await app()).next_run);
+  // 收回：开关一起关，定时也停
+  await page.select('select[name="optional post"]', "ask");
+  await until("收回了", async () => (await choice()) === "用到时问我" && !(await page.$('select[name="optional post"] option[value=on]')));
+  assert.ok(!(await app()).active.settings.auto && !(await app()).next_run);
 }
 
 /** 往网站提交内容；网站是假的，收到什么由 run.py 记着。 */
@@ -2241,7 +2339,7 @@ async function phoneBack() {
     await until("光停下了", async () => was === (was = (await beside()).still) || void await sleep(500));
     const y = await p.evaluate(() => scrollY);
     await says({ back: "start", left: true });
-    for (const [progress, main, behind] of [[0.175, [0.5, 0.9825], [0, 1.0825]], [0.35, [0, 0.965], [0, 1.065]], [0.675, [0, 0.9325], [0.5, 1.0325]]]) {
+    for (const [progress, main, behind] of [[0.15, [1, 0.985], [0, 1.085]], [0.3, [0.5, 0.97], [0.5, 1.07]], [0.35, [1 / 3, 0.965], [2 / 3, 1.065]], [0.45, [0, 0.955], [1, 1.055]], [0.675, [0, 0.9325], [1, 1.0325]]]) {
       await says({ back: "move", progress, left: true });
       const now = await until("跟着手指", async () => { const s = await beside(); return s.behind && Math.abs(s.main[1] - main[1]) < 0.001 && s; });
       near(now.main, main, `${name} 拖到 ${progress}`);
@@ -2717,7 +2815,7 @@ async function appUi() {
   await go("#/app/panel");
   await see("权限和正在用的版本一样", 30000);
   await see("它的界面现在画不出来");
-  assert.deepEqual(await page.$$eval(".steps button", (all) => all.filter((e) => e.checkVisibility()).map((e) => e.innerText)), ["让模型修", "保存自己的数据", "放弃这个版本"]);
+  assert.deepEqual(await page.$$eval(".steps button", (all) => all.filter((e) => e.checkVisibility()).map((e) => e.innerText)), ["让模型修", "放弃这个版本"]);
   await shot("启用-画不出来", { only: ["", "-手机"] });
   await cli("discard", "panel");
   await go("#/open/todo");
@@ -2836,6 +2934,35 @@ const spot = (label) => page.evaluate((l) => {
 }, label);
 const painted = () => page.waitForSelector(".page-open .ui-canvas > canvas[data-drawn]");
 
+/** 附带的应用有新版：首页一行、应用页和“现成的应用”里都有，点了也要看过、同意才换。 */
+async function newer() {
+  const now = () => page.evaluate(async () => (await (await import("/api.js")).run("apps")).find((a) => a.app === "quick-notes"));
+  await host.old_sample("quick-notes");
+  await go("#/wish");
+  await see("有新版（版本 2）");
+  await go("#/apps");
+  await see("附带的“随手记”有新版。");
+  await shot("附带的有新版-首页", { only: ["", "-手机"] });
+  await click("看看", ".newer");
+  await see("附带的有新版（版本 2）");
+  await click("更新", ".app-newer");
+  await until("装成待启用的", async () => (await now()).pending?.version === 2);
+  assert.equal((await now()).active.version, 1);
+  await see("权限和正在用的版本一样");
+  await shot("附带的有新版-看过再换", { only: ["", "-手机"] });
+  await click("启用", ".steps", true);
+  await until("换上了", async () => (await now()).active.version === 2);
+  assert.equal((await now()).active.settings.folder, "~/笔记");
+
+  // 换回旧的：还能更新，首页不说；说过不提醒的也不说
+  await cli("rollback", "quick-notes", "1");
+  await go("#/apps");
+  await see("随手记");
+  assert.equal(await page.$(".newer"), null);
+  await go("#/app/quick-notes");
+  await see("附带的有新版（版本 2）");
+}
+
 /** 应用自己画的：点、拖、键盘都和真的操作一样；停不下来的拆掉，页面不受影响。 */
 async function canvases() {
   await sample("board", "看板", "画布-启用前");
@@ -2907,7 +3034,6 @@ async function canvases() {
   const mute = NAME === "firefox" && await page.evaluate(() => [...window.heard.open][0]?.state === "suspended");
   if (mute) console.log("这里的 Firefox 没有声卡，不数响了几个");
   assert.ok(some.open === 1 && (mute ? some.notes === 0 : some.notes > 0), JSON.stringify(some));
-  await shot("画布-打砖块", { only: ["", "-手机"] });
   await click("静音", ".ui-canvas-bar");
   assert.equal((await heard()).open, 0, "静音就停");
   await lose();
@@ -2919,6 +3045,25 @@ async function canvases() {
   await page.evaluate(() => document.body.append(Object.assign(document.createElement("dialog"), { id: "over", open: true })));
   await until("停了", async () => (await heard()).open === 0, 1000);
   await page.evaluate(() => document.querySelector("#over").remove());
+  // 自己记下的不弹提示，动态里有
+  await until("记下了", () => page.evaluate(async () => (await (await import("/api.js")).run("app_data", { app: "breakout" })).items > 0));
+  await sleep(500);
+  assert.equal(await page.evaluate(() => document.querySelector(".ui-result .ui-told")?.innerText), undefined);
+  await shot("画布-打砖块", { only: ["", "-手机"] });
+  // 球还在飞就离开，那时的分数也记下了，回来能接着玩
+  const kept = async () => JSON.parse(await cli("--json", "data", "show", "breakout", "run")).data;
+  const before = JSON.stringify(await kept());
+  await tap("发球");
+  await sleep(1300);
+  assert.ok(await spot("正在玩"));
+  await go("#/apps");
+  await until("离开时记下了", async () => JSON.stringify(await kept()) !== before);
+  await go("#/open/breakout");
+  await painted();
+  await until("能接着玩", () => spot("接着玩"));
+  await shot("画布-打砖块-接着玩", { only: ["", "-手机"] });
+  await tap("接着玩");
+  await until("接着上次的", () => spot("发球"));
 
   await host.stuck();
   await enable(page, "stuck");

@@ -200,6 +200,30 @@ export async function act(a: UiAction) {
 export default async function main(m: Message) { if ((m as any).source === "manual/main") try { await send("自己抄的"); } catch { /* 下次再说 */ } }
 """,
 }
+# 要的权限还缺设置，在卡上填；打开开关，自己运行时也有
+FILLER = {
+    "manifest.json": json.dumps({
+        "id": "filler", "version": 1, "name": "记到本子", "icon": "note", "ui": {"actor": "main"},
+        "settings": {
+            "book": {"title": "哪个本子", "required": True},
+            "token": {"title": "网站的密钥", "type": "secret", "required": True, "send_to": "notes.example.com", "send_as": {"header": "X-Key"}},
+            "auto": {"title": "每小时记一次", "type": "switch"},
+        },
+        "triggers": [{"event": "timer", "every": "1h", "only_if": "auto", "actor": "main"}],
+        "permissions": {"net.send": ["notes.example.com"]},
+        "limits": {"net.send:notes.example.com": {"ways": [{"title": "记一条", "method": "POST", "path": "/fill",
+            "json": {"book": {"setting": "book"}, "text": {"any": "text", "title": "内容", "max": 50}}}]}},
+        "optional": {"post": {"title": "记到网站", "permissions": ["net.send:notes.example.com", "secret:@token"], "switch": "auto"}},
+    }),
+    "main.ts": """const send = (text: string, s: Context["settings"]) => net.send({ url: "http://notes.example.com/fill", method: "POST", secret: s.token, json: { book: s.book, text } });
+export async function view(): Promise<View> { return { type: "button", label: "记一条", action: { name: "send" } }; }
+export async function act(a: UiAction, c: Context) {
+  try { await send("点的", c.settings); return "记好了"; }
+  catch (e) { return (e as RequestError).message; }
+}
+export default async function main(m: Message, c: Context) { try { await send("自己记的", c.settings); } catch { /* 下次再说 */ } }
+""",
+}
 # 界面想冒充系统的应用
 PANEL = {
     "manifest.json": json.dumps({
@@ -602,6 +626,15 @@ class Host:
             assert r["code"] == 0, r
             self.enable(app)
 
+    def old_sample(self, app):
+        """装上附带的应用以前的一版（tests/old-apps），选好文件夹，启用。"""
+        (HOME / "笔记").mkdir(exist_ok=True)
+        r = self.cli("install", str(ROOT / "tests/old-apps" / app))
+        assert r["code"] == 0, r
+        r = self.cli("settings", app, "folder=~/笔记")
+        assert r["code"] == 0, r
+        self.enable(app)
+
     def drink(self):
         """许愿做出“喝水提醒”并启用。"""
         self.wish_command()
@@ -682,6 +715,9 @@ class Host:
 
     def exporter(self):
         self.install("exporter", EXPORTER)
+
+    def filler(self):
+        self.install("filler", FILLER)
 
     def site_got(self):
         return Site.got

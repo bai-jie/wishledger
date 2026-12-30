@@ -88,7 +88,7 @@ export function watchTap({ tap, label, here, told, home }) {
       const all = await run("approvals");
       if (ended) return;
       mine = all.filter((p) => p.tap === tap);
-      if (open && !mine.some((p) => p.id === open.p.id && p.digest === open.p.digest)) open.c.end();
+      if (open && !mine.some(open.c.is)) open.c.end();
       if (here()) told(mine.length, all.length - mine.length);
       const next = mine.find((p) => !shown.has(p.id));
       if (next && !open && here() && !document.hidden) await show(next);
