@@ -97,7 +97,7 @@ fn it_is_told_before_agreeing() {
         "{}",
         i.allows_full
     );
-    assert!(i.opens.iter().any(|o| o.contains("记一条")));
+    assert_eq!(i.opens[1..4], i.allows, "照这个先后");
     assert!(r.permissions.iter().any(|l| l.contains("记一条")), "{r:?}");
     let (_, asked) = run_and_agree(&e, "post", &[ONCE]);
     let notes = &asked[0].send.as_ref().unwrap().notes;

@@ -641,17 +641,16 @@ impl Look<'_> {
                 );
             }
         }
-        for a in [Some(self.app), self.active, self.pending]
+        // 上面几句有先后（“下面这样的”指后面几句），只排后果，免得看的是哪一版次序就不同
+        let mut risks: Vec<String> = [Some(self.app), self.active, self.pending]
             .into_iter()
             .flatten()
-        {
-            for r in opens(a, self.others, of, self.home()) {
-                if !out.contains(&r) {
-                    out.push(r);
-                }
-            }
-        }
-        out.sort();
+            .flat_map(|a| opens(a, self.others, of, self.home()))
+            .filter(|r| !out.contains(r))
+            .collect();
+        risks.sort();
+        risks.dedup();
+        out.extend(risks);
         out
     }
 
