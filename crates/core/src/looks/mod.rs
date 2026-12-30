@@ -234,7 +234,7 @@ pub struct Look {
     pub effects: Effects,
     pub edge: Edge,
     pub material: Material,
-    /// 半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清
+    /// 半透明的地方有多透：0 是不透，50 是平常的样子（玻璃时照苹果的），100 是最透；最透时字也看得清
     #[schemars(range(min = 0, max = 100))]
     pub clear: u8,
     /// 卡片的圆角，0～28 像素

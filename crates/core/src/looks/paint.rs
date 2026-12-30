@@ -124,13 +124,50 @@ fn lit(effects: Effects) -> f64 {
 /// 图标和底色至少要有的对比度（WCAG 的图形）。
 const ICON_ENOUGH: f64 = 3.0;
 
-/// 照 CSS 的滤镜改一种颜色：`contrast`、`brightness`、`saturate(200%)`。
-fn frost(c: Color, [contrast, brightness]: [f64; 2]) -> Color {
-    let [r, g, b] =
-        c.0.map(|x| ((f64::from(x) / 255.0 - 0.5) * contrast + 0.5).clamp(0.0, 1.0))
-            .map(|x| (x * brightness).clamp(0.0, 1.0));
-    let gray = 0.213 * r + 0.715 * g + 0.072 * b;
-    Color([r, g, b].map(|x| ((gray + (x - gray) * 2.0).clamp(0.0, 1.0) * 255.0).round() as u8))
+/// 一片玻璃：后面的颜色先提鲜艳、改明暗，再盖一层底色。数和 `effects.css` 的“材质是玻璃”一样（有测试）。
+struct Glass {
+    /// 盖的底色有多实
+    hold: f64,
+    /// 依次：`brightness`、`contrast`、`brightness`
+    tone: [f64; 3],
+}
+
+impl Glass {
+    /// `hold`：照官方时、更透时各少多少；`cap`：深色时最亮到哪里。
+    fn new(dark: bool, clear: u8, [to, past]: [f64; 2], cap: f64) -> Self {
+        let clear = f64::from(clear) / 50.0;
+        let more = (clear - 1.0).max(0.0);
+        let hold = 1.0 - to * clear.min(1.0) - past * more;
+        let steep = 2.333 - 0.333 * more;
+        let tone = match dark {
+            true => {
+                let last = (cap - 0.152 * hold) / (1.0 - hold).max(0.001);
+                [1.4 + 0.3 * more, 1.0, last.min(1.0)]
+            }
+            false => [0.5 + 0.5 / steep, steep, 1.0],
+        };
+        Self { hold, tone }
+    }
+
+    /// 底栏、顶上的圆按钮、菜单。
+    fn small(dark: bool, clear: u8) -> Self {
+        match dark {
+            true => Self::new(dark, clear, [0.33, 0.27], 0.38),
+            false => Self::new(dark, clear, [0.28, 0.15], 1.0),
+        }
+    }
+
+    fn over(&self, behind: Color, pane: Color) -> Color {
+        let [r, g, b] = behind.0.map(|x| f64::from(x) / 255.0);
+        let gray = 0.213 * r + 0.715 * g + 0.072 * b;
+        let [first, contrast, last] = self.tone;
+        let seen = [r, g, b]
+            .map(|x| (gray + (x - gray) * 1.5).clamp(0.0, 1.0))
+            .map(|x| (x * first).clamp(0.0, 1.0))
+            .map(|x| ((x - 0.5) * contrast + 0.5).clamp(0.0, 1.0))
+            .map(|x| ((x * last).clamp(0.0, 1.0) * 255.0).round() as u8);
+        Color(seen).under(pane, self.hold)
+    }
 }
 
 /// 底栏后面可能有的颜色：红绿蓝各取六档。
@@ -280,17 +317,17 @@ impl Base {
         }
     }
 
-    /// 玻璃的底栏，后面是 `behind` 时是什么颜色；和选中的那格是什么颜色。数和 `effects.css` 的一样（有测试）。
-    fn bar(&self, ground: Option<&Ground>, clear: u8, behind: Color) -> [Color; 2] {
+    /// 玻璃上盖的底色：比卡片往字的颜色靠一点，放在卡片上才看得出。
+    fn pane(&self, ground: Option<&Ground>) -> Color {
         let (surface, ink) = ground.map_or((self.surface, self.inks[0]), |g| (g.surface, g.ink));
-        // 浅色时玻璃比卡片灰一点，放在白卡片上才看得出
-        let (pane, thin, even, gray) = match self.dark {
-            true => (surface, 0.18, [0.5, 0.5], 82.0),
-            false => (surface.under(ink, 0.05), 0.23, [0.45, 1.35], 41.0),
-        };
-        let bar = frost(behind, even).under(pane, 1.0 - thin * f64::from(clear) / 50.0);
-        let cell = bar.under(pane, 0.6);
-        [bar, cell.under(Color([120, 120, 128]), gray / 255.0)]
+        surface.under(ink, if self.dark { 0.07 } else { 0.05 })
+    }
+
+    /// 玻璃的底栏，后面是 `behind` 时是什么颜色；和选中的那格是什么颜色。
+    fn bar(&self, ground: Option<&Ground>, clear: u8, behind: Color) -> [Color; 2] {
+        let bar = Glass::small(self.dark, clear).over(behind, self.pane(ground));
+        let gray = if self.dark { 82.0 } else { 41.0 };
+        [bar, bar.under(Color([120, 120, 128]), gray / 255.0)]
     }
 
     /// 底栏里选中的字和图标：色调和主题色一样，只调明暗，后面不管什么颜色都刚好够清楚。
@@ -529,21 +566,22 @@ mod tests {
     #[test]
     fn glass_stays_readable_over_anything() {
         let css = include_str!("../web/assets/effects.css");
-        // 照着 `bar` 里的数
+        // 照着 `Glass` 里的数
         for text in [
-            "calc(100% - 23% * var(--clear, 1))",
-            "calc(100% - 18% * var(--clear, 1))",
-            "contrast(.45) brightness(1.35)",
-            "contrast(.5) brightness(.5)",
-            "--frost: blur(6px) var(--even) saturate(200%)",
-            "--pane-solid: light-dark(color-mix(in srgb, var(--surface) 95%, var(--ink)), var(--surface))",
+            "--hold: calc(1 - (.28 + .05 * var(--dim)) * var(--to) - (.15 + .12 * var(--dim)) * var(--past)); --cap: .38;",
+            "--steep: calc(2.333 - .333 * var(--past));",
+            "saturate(150%) brightness(calc((1.4 + .3 * var(--past)) * var(--dim) + (1 - var(--dim)) * (.5 + .5 / var(--steep)))) contrast(calc(var(--dim) + (1 - var(--dim)) * var(--steep)))",
+            "brightness(max(1 - var(--dim), min(1, (var(--cap) - .152 * var(--hold)) / max(1 - var(--hold), .001))))",
+            "--hold: calc(1 - (.28 + .05 * var(--dim)) * var(--to) - (.02 + .13 * var(--dim)) * var(--past)); --cap: .32;",
+            "--hold: calc(1 - (.11 + .14 * var(--dim)) * var(--to) - (.07 + .08 * var(--dim)) * var(--past)); --cap: .25;",
+            "--muted: color-mix(in srgb, var(--muted-plain) 40%, var(--ink)); --bad: color-mix(in srgb, var(--bad-plain) 60%, var(--ink)); --warn: color-mix(in srgb, var(--warn-plain) 70%, var(--ink));",
+            "--pane-solid: light-dark(color-mix(in srgb, var(--surface) 95%, var(--ink)), color-mix(in srgb, var(--surface) 93%, var(--ink)))",
             "--pick: light-dark(#78788029, #78788052)",
-            "color-mix(in srgb, var(--pane-solid) 60%, transparent)",
         ] {
             assert!(css.contains(text), "{text}");
         }
         for (i, c) in behind().enumerate() {
-            for clear in [0, 50, 90, 100] {
+            for clear in [0, 25, 50, 75, 100] {
                 let look = Look {
                     accent: (i > 0).then_some(c),
                     background: (i % 3 == 0).then(|| behind().nth(i * 37 % 216).unwrap()),
@@ -565,19 +603,33 @@ mod tests {
                 }
             }
         }
-        let thin = |percent: f64| {
-            let text = format!("calc(100% - {percent}% * var(--clear, 1))");
-            assert!(css.contains(&text), "{text}");
-            1.0 - 2.0 * percent / 100.0
-        };
+        assert!(css.contains("calc(100% - 9% * var(--clear, 1))"));
         for base in [LIGHT, DARK] {
-            let [ink, muted, bad, ..] = base.inks;
+            let [ink, muted, bad, warn, good] = base.inks;
+            let words = [
+                ink,
+                ink.under(muted, 0.4),
+                ink.under(bad, 0.6),
+                ink.under(warn, 0.7),
+                ink.under(good, 0.7),
+            ];
+            for (clear, behind) in [0, 25, 50, 75, 100]
+                .into_iter()
+                .flat_map(|c| behind().map(move |b| (c, b)))
+            {
+                let (menu, sheet) = match base.dark {
+                    true => ([0.33, 0.15], [0.25, 0.15]),
+                    false => ([0.28, 0.02], [0.11, 0.07]),
+                };
+                for (hold, cap, inks) in [(menu, 0.32, &words[..3]), (sheet, 0.25, &words[..])] {
+                    let on = Glass::new(base.dark, clear, hold, cap).over(behind, base.pane(None));
+                    assert!(readable(on, inks), "{clear} {behind} {on} {cap}");
+                }
+            }
             // 直接写在光上的次要的字，深一些（`--muted-plain`）
             let muted = ink.under(muted, 0.7);
             for behind in [BLACK, WHITE] {
-                let sheet = behind.under(base.surface, thin(5.0));
-                assert!(readable(sheet, &[ink, muted, bad]));
-                assert!(readable(behind.under(base.bg, thin(9.0)), &[ink, muted]));
+                assert!(readable(behind.under(base.bg, 0.82), &[ink, muted]));
             }
         }
     }
