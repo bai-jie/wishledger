@@ -158,7 +158,7 @@ time, .left { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* 按钮和表单 */
 button, .button {
-  font: inherit; font-weight: 600; line-height: var(--leading); color: var(--ink); background: var(--button, var(--surface)); border: 0; box-shadow: var(--shadow);
+  font: inherit; font-weight: 600; line-height: var(--leading); color: var(--button-ink, var(--ink)); background: var(--button, var(--surface)); border: 0; box-shadow: var(--button-shadow, var(--shadow));
   border-radius: var(--radius-round); padding: var(--s2) var(--s4); min-height: 36px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: var(--s1); white-space: nowrap;
 }
 @media (hover: hover) { button:hover:not(:disabled), .button:hover { background: var(--sunken); } }
@@ -658,6 +658,8 @@ dialog .buttons { justify-content: flex-end; }
   .verbatim li { grid-template-columns: 32px minmax(0, 1fr); }
   .verbatim li::before { padding-right: var(--s2); }
   .card > header, .card-body, .card-foot { padding-inline: var(--s4); }
+  /* 大字时一行放不下的，折行，不撑宽整页 */
+  :is(.buttons, .decide) button:not(.link) { white-space: normal; max-width: 100%; }
   .decide .approve, .decide .reject { flex: 1 1 40%; min-height: 52px; font-size: var(--font); }
   .decide .link { min-height: 40px; }
   .inline, .pair, .resource { grid-template-columns: 1fr; }

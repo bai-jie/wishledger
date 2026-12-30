@@ -46,8 +46,8 @@ export function seat() {
   const ul = row();
   if (!ul) return;
   if (document.body.dataset.material === "glass") {
-    // 顶上的圆按钮都是 40（shell.css 的 .round）
-    pane("round", 40, 40);
+    // 和 effects.css 里顶上的圆按钮一样大
+    pane("round", 44, 44);
     if (small()) pane("bar", ul.offsetWidth, ul.offsetHeight);
   }
   // 在下一层时底栏藏着，照上一页的样子备好：手势会把它露出来
