@@ -1520,8 +1520,12 @@ async function phoneBack() {
   await says({ back: "move", progress: 0.5, left: true });
   await until("露出首页", () => p.evaluate(() => !!document.querySelector("#behind .page-apps")));
   assert.deepEqual(await tops("#behind"), before, "露出的首页");
+  // 应用的颜色跟着应用走，露出来的首页这时已经是自己的光；没有返回就放回来
+  const lights = () => p.evaluate(() => ["body > #light", ".held-light #light"].map((s) => /hue-/.test(document.querySelector(s)?.className ?? "")));
+  assert.deepEqual(await lights(), [false, true], "拖着时的光");
   await says({ back: "cancel" });
   await on(APPS, "#/open/expense");
+  await until("颜色回来了", async () => (await lights())[0]);
   await back(APPS);
   // 点了通知：回它的上一层
   await tap("timeline");

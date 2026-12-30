@@ -3,7 +3,7 @@
 
 import { hears, onPhone, shell } from "/api.js";
 import { h } from "/dom.js";
-import { glow } from "/effects.js";
+import { glow, unglow } from "/effects.js";
 import { glide, moving, sheet, small } from "/touch.js";
 
 const main = document.getElementById("main");
@@ -232,6 +232,7 @@ export function drop() {
   if (!behind) return;
   behind.remove();
   light.remove();
+  unglow();
   main.classList.remove("held");
   document.body.toggleAttribute("data-under", false);
   main.style.transformOrigin = main.style.clipPath = "";
