@@ -782,8 +782,9 @@ function secrets(data, redraw) {
     h("div", { class: "app-main" },
       h("strong", {}, named(s.title, s.id)), s.missing && [" ", tag(["值不见了，要重新填", "bad"])],
       h("p", {}, s.address ? ["整个网址都是密钥，只会往 ", u(s.send_to), " 提交"] : ["只会发给 ", u(s.send_to)]),
-      h("p", { class: "meta" }, usedBy(s) ?? "没有用到")),
-    h("div", { class: "buttons" },
+      h("p", { class: "meta" }, s.mail ? h("span", {}, "是邮箱 ", u(s.mail), " 的授权码") : usedBy(s) ?? "没有用到")),
+    // 授权码要登录试过才存，删了邮箱才删
+    s.mail ? h("div", { class: "buttons" }, h("a", { class: "button", href: `#/mail/${encodeURIComponent(s.mail)}`, "aria-label": `去邮箱页改${s.title}` }, "去改")) : h("div", { class: "buttons" },
       action("换值", async () => {
         const value = input("new_value", { type: "password", autocomplete: "new-password", placeholder: s.address ? "粘贴完整的网址" : "粘贴到这里" });
         const yes = await confirm({

@@ -289,6 +289,7 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
         [format!("app:{app}")],
     )?;
     forget_input_switch(tx, app)?;
+    crate::mail::forget_sensitive(tx, app)?;
     crate::looks::forget_app(tx, app)?;
     home::forget(tx, app)?;
     forget_app(tx, app)?;

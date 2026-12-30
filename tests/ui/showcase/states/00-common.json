@@ -162,6 +162,7 @@
     "package": { "$like": "package" },
     "models": { "$like": "models" },
     "secrets": [{ "$like": "secret" }],
+    "mail_accounts": { "$like": "mails" },
     "secret_store": { "place": "keyring", "why": null, "trouble": null, "lost": [], "sealed": [] },
     "rules": [],
     "wishes": [],

@@ -39,6 +39,8 @@ pub enum ScopeKind {
     Folders,
     Domains,
     Events,
+    /// 邮箱里的文件夹，只能由用户选
+    Mailboxes,
     /// 用户启动 agent 时给的工作目录；应用不能申请
     Workdir,
 }
@@ -636,6 +638,136 @@ types! {
         /// 内容，任意 JSON
         payload: Value,
     }
+    MailPerson {
+        /// 名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行”
+        name: String,
+        /// 地址；没有写就是空的
+        address: String,
+    }
+    MailListArgs {
+        /// 哪个邮箱的哪个文件夹：直接写“邮箱”类型设置的值
+        mailbox: String,
+        /// 只列比这一封新的：写它的 `id`
+        #[serde(default)]
+        after: Option<String>,
+        /// 接着往前列：写上次回复里的 `next`
+        #[serde(default)]
+        before: Option<String>,
+        /// 只列这个时刻起收到的（毫秒时间戳）
+        #[serde(default)]
+        since_ms: Option<i64>,
+        /// 只列这个时刻以前收到的（毫秒时间戳）
+        #[serde(default)]
+        until_ms: Option<i64>,
+        /// 只列没读过的
+        #[serde(default)]
+        unread: bool,
+        /// 只列发件人的名字或地址里有这些字的，不分大小写
+        #[serde(default)]
+        #[schemars(length(max = 200))]
+        from: Option<String>,
+        /// 只列主题里有这些字的，不分大小写
+        #[serde(default)]
+        #[schemars(length(max = 200))]
+        subject: Option<String>,
+        /// 最多列几封，默认 50
+        #[serde(default)]
+        #[schemars(range(min = 1, max = 200))]
+        limit: Option<u32>,
+    }
+    MailItem {
+        /// 编号，读它时用。邮箱偶尔会重新编号，那以后旧的编号就用不了（`not_found`）
+        id: String,
+        /// 发件人
+        from: MailPerson,
+        /// 主题
+        subject: String,
+        /// 收到的时间（毫秒时间戳）
+        received_ms: i64,
+        /// 有没有读过。应用读信不会改它
+        unread: bool,
+        /// 整封多大（字节），含附件
+        size: u64,
+    }
+    MailListReply {
+        /// 新的在前
+        mails: Vec<MailItem>,
+        /// 前面可能还有：接着列时写进 `before`，这一次可能一封都没有；列完了为 null
+        next: Option<String>,
+        /// 像验证码、重置密码、登录提醒而没有列出来的有几封
+        hidden: u32,
+    }
+    MailReadArgs {
+        /// 哪个邮箱的哪个文件夹：直接写“邮箱”类型设置的值
+        mailbox: String,
+        /// `mail.list` 或 `mail.received` 给的编号
+        id: String,
+    }
+    MailAttachmentInfo {
+        /// 第几个，取它时用；不一定从 1 开始，也不一定连着
+        number: u32,
+        /// 文件名，可能是空的
+        name: String,
+        /// 类型，如 `application/pdf`；是发信的人写的，不一定对
+        r#type: String,
+        /// 大小（字节），大的信里是估的
+        size: u64,
+        /// 插在正文里的，如签名里的小图
+        inline: bool,
+    }
+    MailReadReply {
+        /// 编号
+        id: String,
+        /// 发件人
+        from: MailPerson,
+        /// 收件人，最多 50 个
+        to: Vec<MailPerson>,
+        /// 抄送，最多 50 个
+        cc: Vec<MailPerson>,
+        /// 主题
+        subject: String,
+        /// 收到的时间（毫秒时间戳）
+        received_ms: i64,
+        /// 有没有读过
+        unread: bool,
+        /// 正文转成的文字，网页格式的只取文字（账本里只记校验和）
+        text: String,
+        /// 正文太长，只有前 200 KB
+        truncated: bool,
+        /// 附件的名称、类型、大小；内容用 `mail.attachment` 取
+        attachments: Vec<MailAttachmentInfo>,
+        /// 附件没有列全
+        more_attachments: bool,
+    }
+    MailAttachmentArgs {
+        /// 哪个邮箱的哪个文件夹：直接写“邮箱”类型设置的值
+        mailbox: String,
+        /// 哪封邮件
+        id: String,
+        /// 第几个附件：`mail.read` 给的 `number`
+        #[schemars(range(min = 1))]
+        number: u32,
+    }
+    MailAttachmentReply {
+        /// 原样的内容，用标准的 base64 写（账本里只记校验和）
+        data: String,
+        /// 大小（字节）
+        size: u64,
+        /// 文件名
+        name: String,
+        /// 类型
+        r#type: String,
+    }
+    MailReceivedEvent {
+        /// 哪个邮箱的哪个文件夹，和设置里的一样
+        mailbox: String,
+        /// 新来的，先到的在前，一次最多 50 封。看过后可能又被移走
+        mails: Vec<MailItem>,
+        /// 还有几封没列出来，会在下一批里
+        remaining: u32,
+        /// 像验证码、重置密码、登录提醒而没有列出来的有几封
+        hidden: u32,
+    }
     ManualEvent {
         /// 用户手动触发了哪个应用
         app: String,
@@ -785,6 +917,22 @@ pub fn file_content(permission: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+
+/// 看邮件的发件人、主题的权限；有新邮件时运行也要它。
+pub const MAIL_LIST: &str = "mail.list";
+/// 读邮件正文和附件的权限。
+pub const MAIL_READ: &str = "mail.read";
+pub const MAIL_ATTACHMENT: &str = "mail.attachment";
+
+/// 能读到用户邮件的权限；确认权限和解释应用时怎么说它。
+pub fn mail_content(permission: &str) -> Option<&'static str> {
+    match permission {
+        MAIL_LIST => Some("看里面全部邮件的发件人、主题和时间，看不到正文"),
+        MAIL_READ => Some("读里面全部邮件的正文和附件，可能有账单、没认出来的验证码"),
+        _ => None,
+    }
+}
+
 /// 应用写文件的权限。写到哪里也只能引用由用户填的设置。
 pub const SAVES: &[&str] = &["fs.create", "fs.append", "fs.replace"];
 
@@ -1095,6 +1243,59 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         unrecorded: &[],
     },
     CapabilitySpec {
+        name: MAIL_LIST,
+        title: "看有哪些邮件",
+        actor: "mail/main",
+        description: "列出邮箱里的邮件：发件人、主题、时间，看不到正文",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::Mailboxes,
+        permission: MAIL_LIST,
+        done: "列出邮件 {n} 次",
+        milestone: "—",
+        request: schema::<MailListArgs>,
+        reply: schema::<MailListReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
+        name: MAIL_READ,
+        title: "读邮件内容",
+        actor: "mail/main",
+        description: "读一封邮件的正文，和它有哪些附件；不会改成已读",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::Mailboxes,
+        permission: MAIL_READ,
+        done: "读了 {n} 次邮件",
+        milestone: "—",
+        request: schema::<MailReadArgs>,
+        reply: schema::<MailReadReply>,
+        unrecorded: &[Unrecorded {
+            reply: true,
+            field: "text",
+            how: Instead::Digest,
+        }],
+    },
+    CapabilitySpec {
+        name: MAIL_ATTACHMENT,
+        title: "取邮件的附件",
+        actor: "mail/main",
+        description: "取一封邮件里的一个附件，最大 3 MB",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::Mailboxes,
+        permission: MAIL_READ,
+        done: "取了 {n} 次附件",
+        milestone: "—",
+        request: schema::<MailAttachmentArgs>,
+        reply: schema::<MailAttachmentReply>,
+        unrecorded: &[Unrecorded {
+            reply: true,
+            field: "data",
+            how: Instead::Digest,
+        }],
+    },
+    CapabilitySpec {
         name: "llm.ask",
         title: "问模型",
         actor: "llm/main",
@@ -1228,6 +1429,8 @@ pub static OTHER_CAPABILITIES: &[OtherCapability] = &[
 
 /// 文件夹里出现了新文件。
 pub const FS_ADDED: &str = "fs.added";
+/// 邮箱里来了新邮件。
+pub const MAIL_RECEIVED: &str = "mail.received";
 
 pub struct EventSpec {
     pub name: &'static str,
@@ -1273,6 +1476,13 @@ pub static EVENTS: &[EventSpec] = &[
         content: "",
         milestone: "7 之后",
     },
+    EventSpec {
+        name: MAIL_RECEIVED,
+        actor: "mail/main",
+        payload: Some(schema::<MailReceivedEvent>),
+        content: "",
+        milestone: "—",
+    },
 ];
 
 /// 内置应用占用的名字空间：应用 ID 和应用实现的能力都不能用。
@@ -1284,6 +1494,7 @@ pub const RESERVED: &[&str] = &[
     "notify",
     "remind",
     "net",
+    "mail",
     "state",
     "event",
     "manual",

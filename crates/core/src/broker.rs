@@ -488,11 +488,19 @@ impl Core {
                     run.model_ms
                         .fetch_add(ms.as_millis() as u64, Ordering::Relaxed);
                 }
-                if let (Ok(_), Some(read), Some(Resource::Path(at) | Resource::Picked(at))) =
-                    (&r, step.read.get(), preview.resources.first())
+                if let (
+                    Ok(got),
+                    Some(read),
+                    Some(Resource::Path(at) | Resource::Picked(at) | Resource::Mailbox(at)),
+                ) = (&r, step.read.get(), preview.resources.first())
                 {
                     let known = match (step.capability, &read.shrunk) {
                         (capability::RAW_CONTENT, _) => Some((read.sha256.clone(), at.clone())),
+                        (capability::MAIL_ATTACHMENT, _) => {
+                            let name = got["name"].as_str().unwrap_or_default();
+                            let what = format!("邮件附件“{name}”");
+                            Some((read.sha256.clone(), what))
+                        }
                         (_, Some(sum)) => {
                             let page = step.args["page"].as_u64();
                             let page = page.map_or(String::new(), |n| format!(" 第 {n} 页"));

@@ -36,6 +36,7 @@ mod limits;
 pub mod llm;
 pub mod locks;
 pub mod looks;
+pub mod mail;
 pub mod manifest;
 pub mod mcp;
 pub mod migrate;

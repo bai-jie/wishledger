@@ -25,6 +25,7 @@ use crate::{
     keyring::{self, Keyring, Keys, NoKeyring},
     ledger::{DbResult, NewRecord, RecordType, Store, append},
     locks::ActorLocks,
+    mail::MailPolicy,
     manifest::{Config, Manifest, Package, Permissions, Trigger},
     news::SYSTEM,
     os_sandbox,
@@ -219,6 +220,7 @@ pub struct SystemOptions {
     pub swaps_files: bool,
     pub limits: Limits,
     pub net: NetPolicy,
+    pub mail: MailPolicy,
     /// 有人能答复待批准的请求：常驻进程，或在终端里
     pub can_answer: bool,
     /// 由外壳判断：现在问，用户能不能看到。不能就不等，存下来以后再答复。默认能
@@ -282,6 +284,7 @@ impl SystemOptions {
             swaps_files: true,
             limits: Limits::default(),
             net: NetPolicy::default(),
+            mail: MailPolicy::default(),
             can_answer: false,
             reachable: Arc::new(|| true),
             may_pop: Arc::new(|| true),
@@ -430,6 +433,7 @@ pub struct Core {
     pub(crate) pictures: crate::ui::picture::Pictures,
     pub(crate) files: FsActor,
     pub(crate) watching: crate::watching::Watching,
+    pub(crate) mailboxes: crate::mail::Mailboxes,
     /// 每个应用被停用、暂停过几次：开始时记下，之后变了就说明中途被停过
     stops: Mutex<HashMap<String, u64>>,
     /// 正在卸载的应用：不算启用，也不能对它做别的
@@ -572,6 +576,7 @@ impl Core {
             pictures: Default::default(),
             files,
             watching: Default::default(),
+            mailboxes: Default::default(),
             stops: Mutex::default(),
             leaving: Mutex::default(),
             installing: Mutex::default(),

@@ -22,6 +22,7 @@ use crate::{
     failure::ASKER,
     ledger::{DbResult, Store},
     limits::LimitsNow,
+    mail::Place,
     manifest::{
         ItemNow, PICKED, PermissionItem, Permissions, SECRET, Scope, ScopeItem, expand_home,
         valid_domain, valid_folder,
@@ -561,6 +562,7 @@ impl Approver<'_> {
             (Scope::Domains(d), Resource::Address(a)) => d.iter().any(|s| same_address(s, a)),
             (Scope::Events(e), Resource::Event(t)) => e.contains(t),
             (Scope::Secrets(s), Resource::Secret(id)) => s.contains(id),
+            (Scope::Mailboxes(all), Resource::Mailbox(m)) => all.contains(m),
             // 用哪种读法另外看
             (Scope::Picked(_), Resource::Picked(_)) => true,
             _ => false,
@@ -622,6 +624,9 @@ impl Approver<'_> {
             Some(Resource::Path(p)) if let Some(why) = moved(p) => deny(MOVED.into()).detail(&why),
             Some(Resource::Address(a)) => {
                 deny(format!("超出清单的 {key} 权限")).detail(&site_shown(a, None))
+            }
+            Some(Resource::Mailbox(m)) => {
+                deny(format!("超出清单的 {key} 权限")).detail(&Place::shown(m))
             }
             Some(
                 Resource::Path(r)
@@ -715,6 +720,7 @@ impl Approver<'_> {
                 | (Some(Scope::Domains(all)), Scope::Domains(s))
                 | (Some(Scope::Events(all)), Scope::Events(s))
                 | (Some(Scope::Secrets(all)), Scope::Secrets(s))
+                | (Some(Scope::Mailboxes(all)), Scope::Mailboxes(s))
                 | (Some(Scope::Picked(all)), Scope::Picked(s)) => all.extend(s),
                 (_, scope) => {
                     permissions.insert(key.into(), scope);
@@ -846,7 +852,10 @@ impl Approver<'_> {
             Resource::Domain(d) => r.domains.iter().any(|s| domain_matches(s, d)),
             Resource::Address(a) => r.domains.iter().any(|s| domain_matches(s, site_in(a))),
             // 不知道在哪个文件夹，管文件夹的规则对不上；是用户自己点着选的
-            Resource::Event(_) | Resource::Secret(_) | Resource::Picked(_) => false,
+            Resource::Event(_)
+            | Resource::Secret(_)
+            | Resource::Picked(_)
+            | Resource::Mailbox(_) => false,
         };
         let resources = &q.preview.resources;
         let scoped = !(r.folders.is_empty() && r.domains.is_empty());
@@ -1140,6 +1149,7 @@ pub(crate) fn rule_covers(c: &str, name: &str) -> bool {
     covers(c, name)
         // 不许读内容的地方，换一种读法也不许
         || capability::OTHER_READS.contains(&name) && covers(c, capability::FILE_CONTENT)
+        || name == capability::MAIL_ATTACHMENT && covers(c, capability::MAIL_READ)
 }
 
 /// 规则里写的能力（可以是 "fs.*"）包不包括 `name`。

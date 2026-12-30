@@ -30,6 +30,7 @@ use crate::{
     ledger::Record,
     llm::{LlmConfig, LlmUse},
     looks::{AppLook, Look, LookInfo, LookNow, LookPreview, wish::LookWish},
+    mail::accounts::{MailAccounts, MailInfo, MailSettings},
     manifest::{Config, Manifest, Package, PermissionItem, SettingSpec},
     models::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
@@ -382,6 +383,32 @@ pub enum Command {
         /// 打不开的先加密着留下，不等解锁。不写时，有一条要等解锁就什么也不改
         #[serde(default)]
         leave_locked: bool,
+    },
+    /// 用户加的邮箱，不含授权码
+    MailAccounts {},
+    /// 加一个邮箱，或改已有的。会真的登录一次，登录得了才存
+    SetMailAccount {
+        account: MailSettings,
+        /// 授权码；已有的邮箱不写就用原来的。记账时去掉
+        #[serde(default)]
+        code: Option<SecretValue>,
+    },
+    /// 用存着的授权码再登录一次；以前登录不了的，登录得了就接着用
+    TryMailAccount {
+        address: String,
+    },
+    /// 这个邮箱里有哪些文件夹，要登录一次
+    MailFolders {
+        address: String,
+    },
+    /// 不再用这个邮箱，授权码一起删掉；邮箱里的邮件不受影响
+    RemoveMailAccount {
+        address: String,
+    },
+    /// 让不让一个应用看像验证码、重置密码的邮件。默认不让，马上生效
+    SetMailSensitive {
+        app: String,
+        on: bool,
     },
     /// 模型服务、模型配置，和各用途用哪套
     Models {},
@@ -811,6 +838,10 @@ impl Command {
                 | EndWholeRun { .. }
                 | StopChat { .. }
                 | SetSecret { .. }
+                | SetMailAccount { .. }
+                | TryMailAccount { .. }
+                | RemoveMailAccount { .. }
+                | SetMailSensitive { .. }
                 | SetModelService { .. }
                 | RemoveModelService { .. }
                 | SetModelPrice { .. }
@@ -1172,6 +1203,9 @@ pub enum Response {
     Secrets(Vec<SecretInfo>),
     Secret(SecretInfo),
     SecretStore(SecretStore),
+    MailAccounts(MailAccounts),
+    MailAccount(MailInfo),
+    MailFolders(Vec<String>),
     WishNotice(WishNotice),
     Wish(Box<Wish>),
     Wishes(Vec<Wish>),

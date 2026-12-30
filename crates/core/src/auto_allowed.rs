@@ -245,6 +245,7 @@ fn place_in(s: &Scope, home: &Path) -> Vec<Resource> {
             .collect(),
         Scope::Events(e) => e.iter().cloned().map(Resource::Event).collect(),
         Scope::Secrets(s) => s.iter().cloned().map(Resource::Secret).collect(),
+        Scope::Mailboxes(m) => m.iter().cloned().map(Resource::Mailbox).collect(),
         Scope::Picked(_) => vec![Resource::Picked("任何文件".into())],
         Scope::On => vec![],
     }
@@ -509,6 +510,7 @@ impl Core {
                     }
                     ScopeKind::Domains => Scope::Domains(r.domains.clone()),
                     ScopeKind::Events => Scope::Events(vec!["wishledger-any".into()]),
+                    ScopeKind::Mailboxes => Scope::Mailboxes(vec!["wishledger-any".into()]),
                     _ => Scope::On,
                 };
                 let mut resources = place_in(&scope, home);
@@ -607,6 +609,7 @@ impl Core {
             Err(_) => return Ok((vec![], 0)),
         };
         let enabled = self.enabled_since(agreed, a.id())?;
+        let all_mail = self.gives_sensitive(a.id())?;
         let mut tightened = 0;
         let mut out = vec![];
         for (i, e) in (self.items_of(a)?.iter())
@@ -642,7 +645,10 @@ impl Core {
                 what: AutoWhat::Permission {
                     of: i.of.clone(),
                     key: e.key.clone(),
-                    title: e.title.clone(),
+                    title: match all_mail && capability::mail_content(&i.of.permission).is_some() {
+                        true => format!("{}（像验证码、重置密码的也给它看）", e.title),
+                        false => e.title.clone(),
+                    },
                     scope: e.scope.clone(),
                     choices: e.choices.clone(),
                     optional: group.clone(),

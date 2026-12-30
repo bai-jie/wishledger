@@ -13,7 +13,7 @@ import { tile } from "/icons.js";
 import { label, settingInput, usable } from "/inputs.js";
 import { contract, optionalItems, perDay, whole } from "/permissions.js";
 import { storing } from "/secret.js";
-import { argument, asked, basis, called, capabilities, mistakable, sendsTo, siteIn, tag, time, want } from "/words.js";
+import { argumentName, argumentValue, asked, basis, called, capabilities, mistakable, sendsTo, siteIn, tag, time, want } from "/words.js";
 
 /** 要用户同意的按钮，出现后多久才点得了。 */
 const ARM_MS = 1000;
@@ -500,12 +500,13 @@ function elsewhere(p, home) {
     if (r.kind === "path") return r.value !== written[n++];
     if (r.kind === "secret") return r.value !== a.secret;
     if (r.kind === "event") return r.value !== a.type;
+    if (r.kind === "mailbox") return r.value !== a.mailbox;
     // “发到”那里、说明里写了
     if (["address", "picked"].includes(r.kind)) return false;
     return !(["net.get", "net.send"].includes(p.capability) ? URL.canParse(a.url) && new URL(a.url).hostname === r.value : p.summary.includes(`（${r.value}）`));
   });
 }
-const places = { path: "实际位置", domain: "网站", event: "事件类型", secret: "带上密钥" };
+const places = { path: "实际位置", domain: "网站", event: "事件类型", secret: "带上密钥", mailbox: "邮箱" };
 
 /** 批准前一定要看到的：对象、交出去的全部内容、交给谁。`home`：`~` 是哪里。 */
 function contents(p, apps, from, home) {
@@ -533,7 +534,7 @@ function contents(p, apps, from, home) {
         : p.detail ? [given("path", p.args?.path), h("h3", {}, "改动（+ 加上，- 去掉）"), diff(p.detail, !!p.args?.path)]
         : p.fields?.length > 0 ? p.fields.map(handed)
         // 当场选的只有编号，文件名在说明里
-        : Object.entries(p.args ?? {}).filter(([, v]) => !(picked(p) && String(v).startsWith("picked:"))).map(([name, v]) => given(name, v)),
+        : Object.entries(p.args ?? {}).filter(([, v]) => !(picked(p) && String(v).startsWith("picked:"))).map(([name, v]) => given(name, v, p.capability)),
       elsewhere(p, home).map((r) => object(places[r.kind], exact(r.value))),
     ],
     p.reason && h("p", { class: "hint" }, "它说的原因：“", u(p.reason), "”"));
@@ -549,8 +550,12 @@ function handler(k, apps) {
 }
 
 /** 一个参数：短的一行，长的一块。 */
-const given = (name, v) => (v === undefined ? null
-  : h("div", { class: "argument" }, h("span", { class: "label" }, argument[name] ?? u(name)), v === null ? h("p", { class: "hint" }, "没有写") : words(typeof v === "string" ? v : JSON.stringify(v))));
+function given(name, v, capability = "") {
+  if (v === undefined) return null;
+  const plain = argumentValue(capability, name, v);
+  return h("div", { class: "argument" }, h("span", { class: "label" }, argumentName(capability, name) ?? u(name)),
+    v === null ? h("p", { class: "hint" }, "没有写") : plain ? h("p", {}, plain) : words(typeof v === "string" ? v : JSON.stringify(v)));
+}
 
 /** 核心从真正要发的正文里逐项列出来的，一项占一行；列不出来就说明，看下面原始的。 */
 function sendItems({ items, why }) {

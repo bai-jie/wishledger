@@ -188,6 +188,34 @@ function optional(r, changed) {
     }))];
 }
 
+/** 读邮件的应用：像验证码的默认不给它看。这里打开，打开之前先说清楚。 */
+function codes(r, changed) {
+  if (r.sensitive_mail === undefined) return null;
+  const problem = h("p", { class: "error-text", role: "alert" });
+  const box = h("input", { type: "checkbox", name: "mail-sensitive", checked: r.sensitive_mail, onchange: async () => {
+    const on = box.checked;
+    box.disabled = true;
+    fill(problem);
+    try {
+      if (on && !(await confirm({
+        title: "也给它看验证码这类邮件？",
+        body: h("div", { class: "risk" }, h("p", {}, "验证码、重置密码、登录提醒这类邮件，拿到的人可能就能登录你的账号、改你的密码。"),
+          h("p", {}, "只有这个应用就是用来看它们的，才需要打开。")),
+        ok: "给它看", danger: true,
+      }))) return void (box.checked = false);
+      await changed(await run("set_mail_sensitive", { app: r.app, on }));
+      toast(on ? "以后也给它看了" : "以后不给它看了");
+    } catch (x) {
+      box.checked = !on;
+      fill(problem, message(x));
+    } finally {
+      box.disabled = false;
+    }
+  } });
+  return h("div", { class: "mail-codes" }, h("label", { class: "check" }, box, "像验证码、重置密码、登录提醒的邮件，也给它看"),
+    h("p", { class: "hint" }, "默认不给，只告诉它有几封。是按字眼认的，认不全。"), problem);
+}
+
 /**
  * 启用前：会自己运行的应用往网站提交时，先问还是自动。和权限里的开关是同一个，只为待启用的版本选，启用了才生效。
  * `ready()`：填的次数存好了没有，没填好时返回 false。
@@ -330,6 +358,7 @@ export function abilities(r, info, redraw, when = true) {
       r.needs?.length > 0 && h("h3", {}, "允许它做的"),
       entries(r, changed),
       optional(r, changed)],
+    codes(r, changed),
     h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && ["可以单独收紧，马上生效",
       both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"], r.items.some((e) => e.contracts?.length > 0) && "点一条看它的约定。",
       info.status === "enabled" && h("a", { href: `#/auto/${encodeURIComponent(info.app)}` }, "哪些不问你就会做、用过几次")),

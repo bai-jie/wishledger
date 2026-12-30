@@ -15,10 +15,11 @@ use crate::{
     approver::{domain_matches, list_rules, moved_text},
     builtin::fs::{chosen_place, readable, resolve_scope},
     bundled,
-    capability::{self, FS_ADDED},
+    capability::{self, FS_ADDED, MAIL_RECEIVED},
     contract::changes as contract_changes,
     core::{Core, LoadedApp},
     limits,
+    mail::Place,
     manifest::{
         Config, IfMissed, ItemNow, Manifest, PICKED, Package, PermissionSpec, SECRET, Scope,
         ScopeItem, Trigger,
@@ -79,6 +80,9 @@ pub struct PermissionReview {
     /// 有的收紧以后，换成另一种的：如读不了内容，但还看得到文件名
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left: Vec<String>,
+    /// 要读邮件的才有：用户让不让它看像验证码、重置密码的，用 `SetMailSensitive` 改
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensitive_mail: Option<bool>,
     pub digest: String,
     /// false：和正在用的版本相同，或已经确认过
     pub needs_confirmation: bool,
@@ -126,6 +130,10 @@ pub(crate) fn scope_text(s: &Scope, home: &Path, secrets: &Secrets) -> String {
                 .collect();
             format!("：{}", v.join("、"))
         }
+        Scope::Mailboxes(v) => {
+            let v: Vec<_> = v.iter().map(|m| Place::shown(m)).collect();
+            format!("：{}", v.join("、"))
+        }
         Scope::Picked(_) => format!("：{WHAT}"),
     }
 }
@@ -135,33 +143,48 @@ pub(crate) fn trigger_texts(
     m: &Manifest,
     settings: Option<&BTreeMap<String, String>>,
 ) -> Vec<String> {
-    let one = |t: &Trigger| match t.event == FS_ADDED {
-        true => added_text(t, m, settings),
-        false => timer_text(t, m, settings),
+    let one = |t: &Trigger| match t.event.as_str() {
+        FS_ADDED | MAIL_RECEIVED => added_text(t, m, settings),
+        _ => timer_text(t, m, settings),
     };
     m.triggers.iter().map(one).collect()
 }
 
+/// 看着文件夹或邮箱的。
 fn added_text(t: &Trigger, m: &Manifest, settings: Option<&BTreeMap<String, String>>) -> String {
-    const HOW: &str = "里出现新文件时（停止变化 10 秒后，一起处理）";
+    let mail = t.event == MAIL_RECEIVED;
+    let (new, place, how) = match mail {
+        true => ("来了新邮件", "邮箱", "（约 5 分钟看一次，一起处理）"),
+        false => (
+            "出现新文件",
+            "文件夹",
+            "（停止变化 10 秒后，一起处理）",
+        ),
+    };
+    let how = format!("里{new}时{how}");
     let title = |k: &String| m.settings.get(k).map_or(k.clone(), |s| s.title.clone());
-    if let Some(f) = settings.and_then(|s| t.watches(s)) {
-        return format!("“{f}”{HOW}");
+    let quoted = |f: &str| match mail {
+        true => Place::shown(f),
+        false => format!("“{f}”"),
+    };
+    let now = settings.and_then(|s| t.watches(s).or_else(|| t.watches_mail(s)));
+    if let Some(f) = now {
+        return format!("{}{how}", quoted(&f));
     }
     let off = |s: &BTreeMap<_, String>, k| s.get(k).is_none_or(String::is_empty);
     let switch = match &t.only_if {
         Some(k) if settings.is_some_and(|s| off(s, k)) => {
-            return format!("出现新文件时不运行：设置“{}”关着", title(k));
+            return format!("{new}时不运行：设置“{}”关着", title(k));
         }
         Some(k) => format!("设置“{}”开着，", title(k)),
         None => String::new(),
     };
-    match &t.folder {
+    match t.folder.as_ref().or(t.mailbox.as_ref()) {
         Some(ScopeItem::Setting { setting }) => {
-            format!("{switch}设置“{}”选的文件夹{HOW}", title(setting))
+            format!("{switch}设置“{}”选的{place}{how}", title(setting))
         }
-        Some(ScopeItem::Literal(f)) => format!("{switch}“{f}”{HOW}"),
-        Some(ScopeItem::Picked { .. }) | None => format!("{switch}文件夹{HOW}"),
+        Some(ScopeItem::Literal(f)) => format!("{switch}{}{how}", quoted(f)),
+        Some(ScopeItem::Picked { .. }) | None => format!("{switch}{place}{how}"),
     }
 }
 
@@ -202,6 +225,10 @@ fn trigger_text(t: &Trigger) -> String {
     }
 }
 
+/// 用户打开了 `SetMailSensitive` 时，算进风险里。
+const SENSITIVE_MAIL: &str =
+    "你让它也看像验证码、重置密码的邮件：拿到它们，就可能登录你别的账号，或改掉密码";
+
 pub(crate) const HAS_UI: &str = "打开它的界面时；在里面点按钮、勾选、提交表单时，填的内容会交给它";
 
 /// 一项权限能做什么。
@@ -213,7 +240,8 @@ pub(crate) fn about(key: &str) -> &'static str {
         _ if key == SECRET => "使用密钥，但看不到密钥本身",
         _ if key == capability::LLM => "问模型，内容会发给你选的模型服务；下面的用途是应用自己写的",
         Some(_) if key == "state" => "读写本应用自己的数据",
-        Some(c) => capability::file_content(key).unwrap_or(c.description),
+        Some(c) => (capability::file_content(key).or(capability::mail_content(key)))
+            .unwrap_or(c.description),
         None => "请求其他应用实现的能力",
     }
 }
@@ -301,6 +329,7 @@ pub(crate) fn more(new: &mut Scope, old: Option<&Scope>, home: &Path) -> bool {
         }
         (Scope::Events(new), Some(Scope::Events(old)))
         | (Scope::Secrets(new), Some(Scope::Secrets(old)))
+        | (Scope::Mailboxes(new), Some(Scope::Mailboxes(old)))
         | (Scope::Picked(new), Some(Scope::Picked(old))) => {
             new.retain(|n| !old.contains(n));
             !new.is_empty()
@@ -350,8 +379,11 @@ fn digest(a: &LoadedApp, risks: &[String]) -> String {
     if !timers.is_empty() {
         v["timers"] = json!(timers);
     }
-    // 看哪个文件夹、开没开着，由设置决定
-    let watched = |t: &Trigger| t.watches(&a.config.settings);
+    // 看哪个文件夹、哪个邮箱，开没开着，由设置决定
+    let watched = |t: &Trigger| {
+        let s = &a.config.settings;
+        t.watches(s).or_else(|| t.watches_mail(s))
+    };
     let watches: Vec<_> = a.manifest.triggers.iter().filter_map(watched).collect();
     if !watches.is_empty() {
         v["watches"] = json!(watches);
@@ -373,6 +405,15 @@ fn reads_files(a: &LoadedApp) -> bool {
 
 fn reads_content(a: &LoadedApp) -> bool {
     (a.permissions.keys()).any(|k| capability::file_content(k).is_some())
+}
+
+/// 看得到邮件，至少是发件人和主题。
+pub(crate) fn reads_mail(a: &LoadedApp) -> bool {
+    (a.permissions.keys()).any(|k| capability::mail_content(k).is_some())
+}
+
+fn reads_letters(a: &LoadedApp) -> bool {
+    a.permissions.contains_key(capability::MAIL_READ)
 }
 
 fn uses_model(a: &LoadedApp) -> bool {
@@ -553,10 +594,25 @@ impl Risk {
 
 pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<Risk> {
     let mut out = vec![];
+    let mut to = [domains(app, "net.get"), domains(app, capability::SEND)].concat();
+    to.sort();
+    to.dedup();
+    if reads_mail(app) && uses_net(app) {
+        let what = match reads_letters(app) {
+            true => "既能读你的邮件又能联网：邮件里的内容",
+            false => "既能看到邮件的发件人和主题又能联网：它们",
+        };
+        let how = if sends(app) { "" } else { "放在网址里" };
+        let text = format!("{what}可能{how}发给 {}", to.join("、"));
+        out.push(Risk::with(text, "邮件", to.clone()));
+    }
+    if reads_mail(app) && uses_model(app) {
+        out.push(Risk::new(match reads_letters(app) {
+            true => "读到的邮件会发给你选的模型服务；选本机的模型才不离开这台设备",
+            false => "既能看到邮件的发件人和主题又能问模型：它们会发给你选的模型服务",
+        }));
+    }
     if reads_files(app) && uses_net(app) {
-        let mut to = [domains(app, "net.get"), domains(app, capability::SEND)].concat();
-        to.sort();
-        to.dedup();
         out.push(match reads_content(app) {
             true => Risk::with(
                 format!(
@@ -588,6 +644,9 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
         let mut what = vec![];
         if !from.is_empty() {
             what.push(format!("从 {} 读到的内容", from.join("、")));
+        }
+        if reads_mail(app) {
+            what.push("别人写在邮件里的内容".into());
         }
         if uses_model(app) {
             what.push("模型的回答".into());
@@ -684,13 +743,18 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
         let v = to(&sending, uses_net);
         add("它的数据可能经这些应用发到网上", &v, last);
     }
-    // 读到的文件内容也可能经别的应用发给模型
-    if uses_model(app) {
-        let v = from(&sending, &|a| reads_content(a) && !uses_model(a));
-        add("这些应用读到的文件内容可能经它发给模型服务", &v, first);
-    } else if reads_content(app) {
-        let v = to(&sending, uses_model);
-        add("它读到的文件内容可能经这些应用发给模型服务", &v, last);
+    // 读到的文件内容、邮件也可能经别的应用发给模型
+    let contents: [(Is, &str); 2] = [(reads_content, "文件内容"), (reads_mail, "邮件")];
+    for (reads, what) in contents {
+        if uses_model(app) {
+            let v = from(&sending, &|a| reads(a) && !uses_model(a));
+            let text = format!("这些应用读到的{what}可能经它发给模型服务");
+            add(&text, &v, first);
+        } else if reads(app) {
+            let v = to(&sending, uses_model);
+            let text = format!("它读到的{what}可能经这些应用发给模型服务");
+            add(&text, &v, last);
+        }
     }
     let changes: [(Is, _, _); 2] = [
         (
@@ -725,13 +789,14 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
     );
     // 自己既不读也不发，但一头接着会读的，一头接着会发的
     let sinks: [(Is, &str); 2] = [(uses_net, "发到网上"), (uses_model, "发给模型服务")];
-    for (sends, how) in sinks {
+    let ways = (contents.iter()).flat_map(|c| sinks.iter().map(move |s| (c, s)));
+    for ((reads, what), (sends, how)) in ways {
         if sends(app) {
             continue;
         }
         // 不经过它就到得了的，不关它的事。同一个应用的两份算一个
         let same = |a: usize, b: usize| all[a].id() == all[b].id();
-        let is_source = |i: usize| reads_content(all[i]) && !sends(all[i]);
+        let is_source = |i: usize| reads(all[i]) && !sends(all[i]);
         let is_end = |i: usize| sends(all[i]);
         let others = || 1..all.len();
         // 避开每个会发的，哪些会读的到得了它；避开每个会读的，它到得了哪些会发的
@@ -751,13 +816,17 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
         }
         if !sources.is_empty() {
             let line = format!(
-                "别的应用读到的文件内容可能经过它{how}：{} 读到的，交给 {}",
+                "别的应用读到的{what}可能经过它{how}：{} 读到的，交给 {}",
                 names(&sources, first),
                 names(&ends, last),
             );
             let pairs = ids(&sources, first).into_iter().zip(ids(&ends, last));
             let pairs = pairs.map(|(a, b)| format!("{a} {b}"));
-            out.push(Risk::with(line, how, pairs));
+            let kind = match *what {
+                "文件内容" => (*how).into(),
+                what => format!("{what}{how}"),
+            };
+            out.push(Risk::with(line, &kind, pairs));
         }
     }
     for (k, c) in &app.contracts {
@@ -951,6 +1020,10 @@ impl Core {
             self.unusable_secrets(&package.manifest, config)
                 .map_err(|e| e.to_string())?,
         );
+        missing.extend(
+            self.unusable_mailboxes(&package.manifest, config)
+                .map_err(|e| e.to_string())?,
+        );
         // 用到时才要的权限才用得着的，不挡启用
         let later = optional::only_optional(&package.manifest, &config.settings);
         let needed =
@@ -1008,6 +1081,11 @@ impl Core {
         let choices = choices_of(&rules, app);
         let all_risks = risks(&a, &others, self.home());
         let mut risks = text_of(&all_risks);
+        let gives_sensitive = self.gives_sensitive(app).map_err(db)?;
+        let sensitive = |x: &LoadedApp| {
+            (gives_sensitive && reads_mail(x)).then(|| SENSITIVE_MAIL.to_string())
+        };
+        risks.extend(sensitive(&a));
         let relying = self.relying_on(app, &a.selected, Some(&a)).map_err(db)?;
         if !relying.is_empty() {
             risks.push(format!(
@@ -1019,7 +1097,8 @@ impl Core {
         let items = self.items_of(&a).map_err(db)?;
         let digest = with_choices(&base, &items, &choices);
         let same = active.as_ref().is_some_and(|x| {
-            let risks = text_of(&self::risks(x, &others, self.home()));
+            let mut risks = text_of(&self::risks(x, &others, self.home()));
+            risks.extend(sensitive(x));
             let items = self.items_of(x).unwrap_or_default();
             with_choices(&self::digest(x, &risks), &items, &choices) == digest
         });
@@ -1112,6 +1191,7 @@ impl Core {
             together,
             pure: a.manifest.is_pure(),
             needs,
+            sensitive_mail: reads_mail(&a).then_some(gives_sensitive),
             optional: self.optional_now(&a, &items).map_err(db)?,
             items: entries,
             unmatched,

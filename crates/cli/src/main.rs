@@ -10,6 +10,7 @@ mod desktop;
 mod explain;
 mod fix;
 mod looks;
+mod mail;
 mod models;
 // 弹哪些通知，和桌面版同一份
 #[allow(dead_code)]
@@ -201,6 +202,11 @@ enum Sub {
     Secrets {
         #[command(subcommand)]
         action: Option<SecretAction>,
+    },
+    /// 应用能读的邮箱：查看、添加、删除。应用只能读，不能发、不能删
+    Mail {
+        #[command(subcommand)]
+        action: Option<mail::MailAction>,
     },
     /// 模型：查看、添加、选择模型服务和模型配置
     Models {
@@ -1151,6 +1157,8 @@ fn run(args: Args) -> Result<(), String> {
             },
             leave_locked,
         },
+        Sub::Mail { action: None } => Command::MailAccounts {},
+        Sub::Mail { action: Some(a) } => a.command(&c)?,
         Sub::Models { action: None } => Command::Models {},
         Sub::Models {
             action:

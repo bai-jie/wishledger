@@ -70,6 +70,9 @@ fn result_of(command: &str) -> Option<&'static str> {
         "secrets" => "secrets",
         "set_secret" => "secret",
         "secret_store" | "unlock_secrets" | "move_secrets" => "secret_store",
+        "mail_accounts" => "mail_accounts",
+        "set_mail_account" | "try_mail_account" => "mail_account",
+        "mail_folders" => "mail_folders",
         "llm_config" => "llm_config",
         "wish_notice" => "wish_notice",
         "check_fix" => "fix_check",
@@ -106,6 +109,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         | "set_llm_config"
         | "accept_wish_notice"
         | "remove_secret"
+        | "remove_mail_account"
         | "remove_model_service"
         | "remove_model_config"
         | "set_model_use"

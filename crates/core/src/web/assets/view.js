@@ -29,7 +29,7 @@ const LATE = 5;
 /** 顺利做完的那一行停多久；手指、鼠标或键盘停在上面，或没在看这个网页时不收。 */
 const BRIEF = 8000;
 /** 做成了也没有要撤销的；别的能力撤销不了时都要说出来，新加的也是。 */
-const NOTHING_TO_UNDO = ["fs.list", "fs.read", "fs.read_raw", "fs.read_image", "time.now", "random.bytes", "net.get", "llm.ask", "state.get", "state.list"];
+const NOTHING_TO_UNDO = ["fs.list", "fs.read", "fs.read_raw", "fs.read_image", "mail.list", "mail.read", "mail.attachment", "time.now", "random.bytes", "net.get", "llm.ask", "state.get", "state.list"];
 /** 这几种错误是还没开始就拒绝了；其余的（断线、出错、找不到结果）不知道做没做。 */
 const REFUSED = ["not_ready", "invalid", "stale"];
 

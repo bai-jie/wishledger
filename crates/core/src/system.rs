@@ -25,7 +25,7 @@ use crate::{
         fs::{FsActor, private_place},
         remind::{REMIND, drop_reminders, hold_reminders},
     },
-    capability::{self, FS_ADDED, FsRestoreReply, ManualEvent, to_value},
+    capability::{self, FS_ADDED, FsRestoreReply, MAIL_RECEIVED, ManualEvent, to_value},
     checker, codegen,
     command::*,
     core::{
@@ -36,6 +36,7 @@ use crate::{
     failure::ASKER,
     ledger::{DbResult, NewRecord, RecordType, append, field},
     locks::Guard,
+    mail::{self, forget_sensitive},
     manifest::{
         Config, Manifest, Package, PermissionSpec, ScopeItem, SettingKind, Trigger, check_setting,
         expand_home, valid_folder,
@@ -44,7 +45,7 @@ use crate::{
     news::{Notice, Waiting},
     optional::is_on,
     providers::{Need, forget_dropped, remember},
-    review::{PermissionReview, trigger_texts},
+    review::{PermissionReview, reads_mail, trigger_texts},
     runs::{RunKind, RunStart, end_record},
     sandbox::{self, Stop},
     secrets,
@@ -58,6 +59,7 @@ use crate::{
     ui::{look::look, view::UiAction},
     uninstall::{STATE_SET, is_cleared, is_gone},
     updates,
+    watching::Watched,
     wish::fix::FixRequest,
 };
 
@@ -192,6 +194,16 @@ impl System {
         Ok(self.core.watch_files()?)
     }
 
+    /// 看各应用要看的邮箱里有没有新邮件，到时间的才去看。常驻进程隔几秒在单独的线程里调用一次。
+    pub fn watch_mails(&self) -> CommandResult<()> {
+        Ok(self.core.watch_mails()?)
+    }
+
+    /// 有没有该看还没看完的邮箱；手机休眠了，最早什么时候该叫醒再看。
+    pub fn mail_turns(&self) -> (bool, Option<i64>) {
+        self.core.mailboxes.turns(self.core.now())
+    }
+
     /// 最后一条记录的编号；变了说明有新的历史，界面用它决定要不要刷新。
     pub fn last_record(&self) -> CommandResult<i64> {
         Ok(self
@@ -301,6 +313,13 @@ impl System {
                 }
             }
             Command::SetModelService { key: Some(_), .. } => body["key"] = json!(HIDDEN),
+            Command::SetMailAccount { account, code } => {
+                if code.is_some() {
+                    body["code"] = json!(HIDDEN);
+                }
+                // 授权码可能填错了格子
+                body["account"] = json!({"address": mail::servers::address(&account.address)});
+            }
             Command::SetSettings { app, values } => {
                 for key in c.misplaced_secrets(app, values)? {
                     body["values"][key] = json!(HIDDEN);
@@ -621,13 +640,35 @@ impl System {
                 send_to,
                 value,
                 address,
-            } => Response::Secret(c.set_secret(id, title, &send_to, value, address)?),
+            } => {
+                if let Some(id) = &id {
+                    c.not_mail_code(id, "改")?;
+                }
+                Response::Secret(c.set_secret(id, title, &send_to, value, address)?)
+            }
+            Command::MailAccounts {} => Response::MailAccounts(c.mail_accounts()?),
+            Command::SetMailAccount { account, code } => {
+                Response::MailAccount(c.set_mail_account(&account, code)?)
+            }
+            Command::TryMailAccount { address } => {
+                Response::MailAccount(c.try_mail_account(&address)?)
+            }
+            Command::MailFolders { address } => Response::MailFolders(c.mail_folders(&address)?),
+            Command::RemoveMailAccount { address } => {
+                c.remove_mail_account(&address)?;
+                Response::Done
+            }
+            Command::SetMailSensitive { app, on } => {
+                c.set_mail_sensitive(&app, on)?;
+                Response::Permissions(c.permissions(&app)?.0)
+            }
             Command::SecretStore {} => Response::SecretStore(c.secret_store()?),
             Command::UnlockSecrets {} => Response::SecretStore(c.unlock_secrets()?),
             Command::MoveSecrets { to, leave_locked } => {
                 Response::SecretStore(c.move_secrets(to, leave_locked)?)
             }
             Command::RemoveSecret { id } => {
+                c.not_mail_code(&id, "删")?;
                 c.remove_secret(&id)?;
                 Response::Done
             }
@@ -1336,7 +1377,7 @@ impl Core {
                 contract: None,
                 app: loaded.clone(),
                 kind: RunKind::Preview,
-                message: self.preview_message(&loaded),
+                message: self.preview_message(&loaded)?,
                 parent,
                 chain,
                 depth: 0,
@@ -1407,21 +1448,36 @@ impl Core {
     }
 
     /// 预演时交给 actor 的消息：像它的第一个 trigger 刚发生一样。
-    fn preview_message(&self, a: &LoadedApp) -> Message {
+    fn preview_message(&self, a: &LoadedApp) -> CommandResult<Message> {
         let timer = !a.timers().is_empty();
         let now = self.now();
         let (event_type, payload, source) = if timer {
             let p = json!({"scheduled_ms": now, "actual_ms": now, "missed": 0});
             ("timer", p, "time/main")
-        } else if let Some(p) = self.files_there(a) {
-            (FS_ADDED, to_value(&p), "fs/main")
+        } else if let Some(there) = self.what_is_there(a)? {
+            there
         } else {
             ("manual", json!({"app": a.id()}), "manual/main")
         };
-        Message::Event {
+        Ok(Message::Event {
             event_type: event_type.into(),
             payload,
             source: source.into(),
+        })
+    }
+
+    /// 只由新文件、新邮件引起的应用，预演和手动运行时交给它的事件、内容和来源：现在有的当作刚来的。
+    fn what_is_there(
+        &self,
+        a: &LoadedApp,
+    ) -> CommandResult<Option<(&'static str, Value, &'static str)>> {
+        if let Some(p) = self.files_there(a) {
+            return Ok(Some((FS_ADDED, to_value(&p), "fs/main")));
+        }
+        match self.mails_there(a) {
+            Some(Ok(p)) => Ok(Some((MAIL_RECEIVED, to_value(&p), "mail/main"))),
+            Some(Err(e)) => Err(not_ready(format!("看不了它的邮箱：{e}"))),
+            None => Ok(None),
         }
     }
 
@@ -1576,7 +1632,7 @@ impl Core {
         seen: Option<&Seen>,
         then: impl FnOnce(&Transaction) -> DbResult<T>,
     ) -> CommandResult<Option<T>> {
-        let places = self.watched_places(loaded);
+        let places = self.watched(loaded);
         let done = self.update_app(app, |tx, a| {
             if let Some(seen) = seen
                 && (seen.stops != self.stops(app)
@@ -1594,13 +1650,13 @@ impl Core {
         Ok(done)
     }
 
-    /// `places`：它看着的文件夹，在事务外面先找好。
+    /// `places`：它看着的地方，在事务外面先找好。
     pub(crate) fn activate_in(
         &self,
         tx: &Transaction,
         a: &mut AppRow,
         loaded: &LoadedApp,
-        places: &[String],
+        places: &Watched,
     ) -> DbResult<()> {
         let app = loaded.id();
         let was_running = a.enabled && a.paused.is_none();
@@ -1624,6 +1680,9 @@ impl Core {
             params![app, loaded.config.version],
         )?;
         forget_dropped(tx, loaded)?;
+        if !reads_mail(loaded) {
+            forget_sensitive(tx, app)?;
+        }
         if !loaded.permissions.contains_key(REMIND) {
             drop_reminders(tx, app, self.now())?;
         } else if !was_running {
@@ -1631,7 +1690,10 @@ impl Core {
         }
         tx.execute("DELETE FROM from_files WHERE app = ?1", [app])?;
         self.reset_timers(tx, app, &loaded.timers(), was_running)?;
-        self.reset_watches(tx, app, if was_running { places } else { &[] })
+        match was_running {
+            true => self.reset_watches(tx, app, places),
+            false => self.reset_watches(tx, app, &Watched::default()),
+        }
     }
 
     /// 从没启用过的应用，放弃就是卸载：留下什么都会让以后装的同名应用沿用。
@@ -1783,6 +1845,9 @@ impl Core {
         if spec.kind == SettingKind::Secret && !v.is_empty() {
             self.check_setting_secret(&v, spec)?.map_err(invalid)?;
         }
+        if spec.kind == SettingKind::Mailbox && !v.is_empty() {
+            self.check_mailbox(&v)?.map_err(invalid)?;
+        }
         if !v.is_empty() && m.chosen_folders().contains(&k) {
             return self.choose_folder(&v).map_err(invalid);
         }
@@ -1923,8 +1988,8 @@ impl Core {
         a.enabled = true;
         a.paused = None;
         a.failures = 0;
-        // 停用期间的定时不算错过，出现的文件不算新的
-        self.reset_watches(tx, loaded.id(), &[])?;
+        // 停用期间的定时不算错过，出现的文件、来的邮件不算新的
+        self.reset_watches(tx, loaded.id(), &Watched::default())?;
         hold_reminders(tx, loaded.id(), self.now())?;
         self.reset_timers(tx, loaded.id(), &loaded.timers(), false)
     }
@@ -1952,10 +2017,12 @@ impl Core {
             source: "manual/main".into(),
             target: Some(app.into()),
         };
-        // 只会处理新文件的：把现在有的都交给它
-        if let Some(p) = loaded.and_then(|l| self.files_there(&l)) {
-            event.event_type = FS_ADDED.into();
-            event.payload = to_value(&p);
+        // 只会处理新文件、新邮件的：把现在有的交给它
+        if let Some(l) = &loaded
+            && let Some((event_type, payload, _)) = self.what_is_there(l)?
+        {
+            event.event_type = event_type.into();
+            event.payload = payload;
         }
         self.publish_and_wait(event, parent, 0, |_, _| Ok(()))
     }
@@ -2262,7 +2329,7 @@ impl Core {
             }),
         };
         let watch_problem = match a.enabled && a.paused.is_none() {
-            true => self.watching.problem(&a.app),
+            true => self.watch_problem(&a.app),
             false => None,
         };
         let next_step = match &a.pending {
@@ -2427,12 +2494,12 @@ impl Core {
             // 换了位置的文件夹自然也看不了，只说一次
             if moved.is_empty()
                 && self.runs(&a)
-                && let Some(why) = self.watching.problem(&a.app)
+                && let Some(text) = self.watch_problem(&a.app)
             {
                 out.push(Problem {
                     kind: ProblemKind::Stuck,
                     app: a.app.clone(),
-                    text: format!("不会因新文件运行：{why}"),
+                    text,
                     run_id: None,
                     failure: None,
                 });

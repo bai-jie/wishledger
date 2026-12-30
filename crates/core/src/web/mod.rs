@@ -183,6 +183,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/share.js" => js(file!("share.js")),
         "/uninstall.js" => js(file!("uninstall.js")),
         "/resources.js" => js(file!("resources.js")),
+        "/mail.js" => js(file!("mail.js")),
         "/settings.js" => js(file!("settings.js")),
         "/phone.js" => js(file!("phone.js")),
         "/moves.js" => js(file!("moves.js")),
@@ -285,6 +286,12 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | SecretStore {}
         | UnlockSecrets {}
         | MoveSecrets { .. }
+        | MailAccounts {}
+        | SetMailAccount { .. }
+        | TryMailAccount { .. }
+        | MailFolders { .. }
+        | RemoveMailAccount { .. }
+        | SetMailSensitive { .. }
         | Models {}
         | SetModelService { .. }
         | RemoveModelService { .. }

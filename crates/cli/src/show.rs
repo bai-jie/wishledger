@@ -13,6 +13,7 @@ use wishledger_core::{
     examples::ExampleResult,
     failure::Failure,
     llm::LlmUse,
+    mail::Place,
     manifest::{Example, ExampleRequest, ON, Package, SettingKind},
     progress::{StepKind, WishProgress},
     review::PermissionReview,
@@ -28,7 +29,9 @@ use wishledger_core::{
 
 pub use wishledger_core::text::{escape as esc, json_text};
 
-use crate::{contents, data, explain, fix, looks, models, permissions, providers, uninstall};
+use crate::{
+    contents, data, explain, fix, looks, mail, models, permissions, providers, uninstall,
+};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -726,6 +729,7 @@ fn asked_for(p: &PendingApproval) -> String {
                 format!("实际位置：{}（完整的网址是密钥）", esc(site_in(s)))
             }
             Resource::Secret(s) => format!("带上密钥：{}", esc(s)),
+            Resource::Mailbox(s) => format!("邮箱：{}", esc(&Place::shown(s))),
             Resource::Picked(s) => format!("你在界面里选的文件：{}", esc(s)),
         });
         for r in places {
@@ -959,7 +963,7 @@ fn app(a: &AppInfo) -> String {
         );
     }
     if let Some(p) = &a.watch_problem {
-        let _ = write!(out, "\n  现在不会因新文件运行：{}", esc(p));
+        let _ = write!(out, "\n  现在{}", esc(p));
     }
     if let Some(r) = &a.paused_reason {
         let _ = write!(
@@ -1420,6 +1424,9 @@ fn secret(s: &SecretInfo) -> String {
         let apps: Vec<_> = s.used_by.iter().map(|a| esc(a)).collect();
         let _ = write!(out, "；在用它的应用：{}", apps.join("、"));
     }
+    if let Some(m) = &s.mail {
+        let _ = write!(out, "；{} 的授权码，在 wishledger mail 里改", esc(m));
+    }
     if !s.services.is_empty() {
         let all: Vec<_> = s.services.iter().map(|a| esc(a)).collect();
         let _ = write!(out, "；在用它的模型服务：{}", all.join("、"));
@@ -1470,7 +1477,7 @@ fn secret_store(s: &SecretStore) -> String {
     out
 }
 
-fn lines<T>(items: &[T], f: impl Fn(&T) -> String, empty: &str) -> String {
+pub fn lines<T>(items: &[T], f: impl Fn(&T) -> String, empty: &str) -> String {
     if items.is_empty() {
         return empty.into();
     }
@@ -1595,6 +1602,10 @@ pub fn response(r: &Response) -> String {
                         k = s.key
                     );
                 }
+                if s.spec.kind == SettingKind::Mailbox {
+                    out += "\n  填邮箱和文件夹，如 me@example.com/INBOX；邮箱要先加：wishledger mail add <地址>，\
+                            有哪些文件夹：wishledger mail folders <地址>";
+                }
                 if let Some(site) = &s.spec.send_to {
                     let whole = s.spec.send_as.as_ref().is_some_and(|s| s.is_address());
                     let _ = write!(
@@ -1654,6 +1665,9 @@ pub fn response(r: &Response) -> String {
         Response::TrialsCancelled { count } => format!("停了 {count} 个"),
         Response::Secrets(s) => lines(s, secret, "密钥库是空的"),
         Response::Secret(s) => secret(s),
+        Response::MailAccounts(a) => mail::list(a),
+        Response::MailAccount(a) => mail::account(a),
+        Response::MailFolders(f) => mail::folders(f),
         Response::SecretStore(s) => secret_store(s),
         Response::Approvals(a) => lines(a, approval, "没有等你批准的请求"),
         Response::Unanswered(a) => lines(a, unanswered, "没有没等到答复的请求"),

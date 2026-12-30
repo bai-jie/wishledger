@@ -18,7 +18,7 @@ import { abilities, helpers, names as quoted, offered, sending } from "/permissi
 import { tile } from "/icons.js";
 import { isPinned, pin } from "/look.js";
 import { still } from "/view.js";
-import { appStatus, flags, saidOrDid, status, stepLine, tag, time, undoLimits } from "/words.js";
+import { appStatus, flags, mailbox, saidOrDid, status, stepLine, tag, time, undoLimits } from "/words.js";
 
 export const explain = (app) => `#/explain/${encodeURIComponent(app)}`;
 export const opening = (app) => `#/open/${encodeURIComponent(app)}`;
@@ -76,6 +76,7 @@ export async function one(root, { id }) {
       await run("secrets"),
       await run("models"),
     ];
+    const mail = settings.some((s) => s.spec.type === "mailbox") && await run("mail_accounts");
     const look = info.next_step === "agree_and_enable" && await drawn(id);
     // 改样子的，和正在用的比着看；正在用的画不出来就只看新的
     if (look && info.active) look.now = await run("app_view", { app: id }).catch(() => undefined);
@@ -85,9 +86,10 @@ export async function one(root, { id }) {
     if (turn.late() || !turn.must() && busy()) return;
     turn.drawn();
     seen = now;
-    // 设置里能选的密钥
+    // 设置里能选的密钥、邮箱
     for (const s of settings) {
       if (s.spec.type === "secret") s.choices = usable(s, secrets);
+      if (s.spec.type === "mailbox") s.mail = mail;
       s.opens = review.optional?.find((g) => g.switch?.setting === s.key)?.title;
     }
     const redraw = () => draw(true);
@@ -106,7 +108,7 @@ export async function one(root, { id }) {
       ready && h("div", { class: "buttons wide" }, controls(info, review, redraw)),
       info.bundled_update && newer(info),
       info.paused_reason && h("div", { class: "risk" }, h("strong", {}, "系统暂停了它："), u(info.paused_reason)),
-      info.watch_problem && h("div", { class: "risk" }, h("strong", {}, "现在不会因新文件运行："), u(info.watch_problem)),
+      info.watch_problem && unwatched(info.watch_problem),
       info.failures > 0 && h("div", { class: "risk" },
         h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", failure(info.last_error ?? ""),
         h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
@@ -163,6 +165,12 @@ const acting = (text, f, ...more) => action(text, () => {
   if (folded) HTMLElement.prototype.closest.call(folded, "details").open = true;
   throw new ApiError("invalid", "设置改了还没保存，请先保存，再做这一步");
 }, ...more);
+
+/** 核心给的是整句“不会因新邮件运行：为什么”：前半当标题。 */
+function unwatched(text) {
+  const [what, ...why] = text.split("：");
+  return h("div", { class: "risk" }, h("strong", {}, "现在", u(what)), h("p", {}, u(why.join("："))));
+}
 
 /** 应用用模型做的事。 */
 const asks = (info, { uses }) => uses.filter((x) => x.app === info.app && x.key.includes("/"));
@@ -465,6 +473,9 @@ function pending(info, names, now, body, broken, redraw, change) {
       action("放弃这个版本", discard, { class: "danger-outline" }))));
 }
 
+/** 正在用的值。 */
+const shown = (s) => (s.spec.type === "mailbox" ? u(mailbox(s.active_value)) : u(s.active_value));
+
 const checkbox = (label, control, hint) =>
   h("div", {}, h("label", { class: "check" }, control, h("span", {}, label)), hint && h("p", { class: "hint" }, hint));
 
@@ -481,7 +492,7 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
       [label(s),
         s.opens && [" 打开着，它自己运行时也有“", u(s.opens), "”的权限；不开，就只在你操作时问你要。", info.active && "打开要再确认，关掉马上生效。"],
         info.active && s.value !== s.active_value
-          ? h("span", {}, " 正在用的是：", s.spec.type === "switch" ? (s.active_value ? "开着" : "关着") : s.active_value ? u(s.active_value) : "没填") : null])),
+          ? h("span", {}, " 正在用的是：", s.spec.type === "switch" ? (s.active_value ? "开着" : "关着") : s.active_value ? shown(s) : "没填") : null])),
     h("div", { class: "buttons" }, action(required ? "保存，下一步" : "保存设置", async () => {
       const values = {};
       for (const [s, input] of inputs) {

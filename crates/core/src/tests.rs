@@ -60,6 +60,8 @@ mod history;
 mod home;
 /// 外观：换上、试用、恢复。
 mod looks;
+/// 收邮件：邮箱、读信、有新邮件时运行。
+mod mail;
 /// 旧格式的数据升上来。
 pub(crate) mod migrate;
 /// 模型服务、模型配置和 `llm.ask`。

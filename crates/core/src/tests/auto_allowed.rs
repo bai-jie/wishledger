@@ -126,6 +126,41 @@ fn permissions_agreed_when_enabling() {
     assert!(auto(&e).apps.is_empty());
 }
 
+/// 读邮件的：打开了“像验证码的也给它看”，这一页要写明。
+#[test]
+fn reading_mail_and_the_switch_for_codes() {
+    let (e, _) = super::mail::mail_env();
+    super::mail::add(&e);
+    let inbox = json!([{"setting": "inbox"}]);
+    let m = json!({
+        "settings": {"inbox": {"title": "邮箱", "type": "mailbox", "required": true}},
+        "permissions": {"mail.list": inbox, "mail.read": inbox},
+        "triggers": [{"event": "mail.received", "mailbox": inbox[0], "actor": "main"}],
+    });
+    e.install(package("ma", 1, m, &actor("")));
+    super::mail::choose(&e, "ma", "me@example.com/INBOX");
+    e.finish_pending("ma");
+    let titles = || -> Vec<String> {
+        (auto(&e).apps.remove(0).items.into_iter())
+            .map(|i| match i.what {
+                AutoWhat::Permission { title, .. } => title,
+                w => panic!("{w:?}"),
+            })
+            .collect()
+    };
+    let before = titles();
+    assert_eq!(before.len(), 2);
+    assert!(before.iter().all(|t| !t.contains("验证码")), "{before:?}");
+    let i = item(&e, "ma", "mail.read:@inbox").unwrap();
+    assert_eq!(i.really, Really::Auto);
+    e.run(Command::SetMailSensitive {
+        app: "ma".into(),
+        on: true,
+    });
+    let after = titles();
+    assert!(after.iter().all(|t| t.contains("验证码")), "{after:?}");
+}
+
 /// 换了网站、更新了版本：没有同意过的不列，去掉了的也不列。
 #[test]
 fn other_places_are_not_listed_until_agreed() {

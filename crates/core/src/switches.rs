@@ -21,7 +21,7 @@ use crate::{
         rule_covers, rules_in,
     },
     builtin::fs::{chosen_place, resolve_scope},
-    capability::{self, FS_ADDED},
+    capability::{self, FS_ADDED, MAIL_LIST, MAIL_RECEIVED},
     command::{CommandError, CommandErrorCode, CommandResult},
     core::{Core, LoadedApp, Pending, find_app, save_app},
     ledger::DbResult,
@@ -497,20 +497,26 @@ impl Look<'_> {
         }
     }
 
-    /// 有新文件时运行，看的是不是这一条权限里的文件夹。
-    fn watches(&self, of: &PermissionItem) -> bool {
-        of.permission == "fs.list"
-            && (self.app.manifest.triggers.iter())
-                .any(|t| t.folder == of.item && t.watches(&self.app.config.settings).is_some())
+    /// 有新文件、新邮件时运行，看的是不是这一条权限里的地方；是的话，不能看了会怎样。
+    fn watches(&self, of: &PermissionItem) -> Option<&'static str> {
+        let settings = &self.app.config.settings;
+        let mut all = self.app.manifest.triggers.iter();
+        match &*of.permission {
+            "fs.list" => all
+                .any(|t| t.folder == of.item && t.watches(settings).is_some())
+                .then_some("这个文件夹里有新文件时，它不会再自动运行。"),
+            MAIL_LIST => all
+                .any(|t| t.mailbox == of.item && t.watches_mail(settings).is_some())
+                .then_some("这个邮箱里来了新邮件时，它不会再自动运行。"),
+            _ => None,
+        }
     }
 
     /// 收紧这一条，还会影响什么。
     fn beyond(&self, of: &PermissionItem) -> Vec<String> {
         let mut out = vec![];
-        // 看文件夹没有请求可以批准，所以选“每次问我”也不行，见 watching.rs 的 `refused`
-        if self.watches(of) {
-            out.push("这个文件夹里有新文件时，它不会再自动运行。".into());
-        }
+        // 看着它没有请求可以批准，所以选“每次问我”也不行，见 watching.rs 的 `may_not_watch`
+        out.extend(self.watches(of).map(Into::into));
         let has = |k: &&&str| self.app.permissions.contains_key(**k);
         let others = capability::OTHER_READS.iter().filter(has);
         let picked = matches!(of.item, Some(ScopeItem::Picked { .. }));
@@ -544,7 +550,8 @@ impl Look<'_> {
         let alone: Vec<_> = (m.triggers.iter().zip(trigger_texts(m, Some(settings))))
             .filter(|(t, _)| match t.event.as_str() {
                 "manual" => false,
-                FS_ADDED => t.watches(settings).is_some() && !self.watches(of),
+                FS_ADDED => t.watches(settings).is_some() && self.watches(of).is_none(),
+                MAIL_RECEIVED => t.watches_mail(settings).is_some() && self.watches(of).is_none(),
                 _ => t.is_on(settings),
             })
             .map(|(_, text)| text.split('（').next().unwrap_or_default().to_string())

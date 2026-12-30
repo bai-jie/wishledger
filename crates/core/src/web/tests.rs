@@ -147,6 +147,7 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/asking.js",
         "/auto.js",
         "/rules.js",
+        "/mail.js",
         "/settings.js",
         "/about.js",
         "/uninstall.js",

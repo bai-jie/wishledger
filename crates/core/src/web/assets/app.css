@@ -206,7 +206,7 @@ textarea { resize: vertical; max-width: none; }
 input:is([type=checkbox], [type=radio]) { accent-color: var(--primary); }
 .secret { display: grid; gap: var(--s2); }
 .folder { display: flex; gap: var(--s2); align-items: center; }
-.folder input { flex: 1; min-width: 0; }
+.folder > :is(input, select, span) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .folder button { flex: none; }
 .folders { list-style: none; margin: 0; padding: var(--s1) 0; max-height: min(320px, 45vh); overflow: auto; background: var(--sunken); border-radius: var(--radius-s); }
 .folders li { padding: var(--s1) var(--s3); overflow-wrap: anywhere; }

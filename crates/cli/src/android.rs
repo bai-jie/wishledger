@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use wishledger_core::{
     OpenError, System, SystemOptions,
     news::News,
-    server::{tell_news, watch_files},
+    server::{start_watching, tell_news},
     web::{Web, page},
 };
 
@@ -184,9 +184,9 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
         let _ = notices.ended().into_iter().try_for_each(tell);
     });
     let _ = say(&Say::Ready {});
-    let watcher = watch_files(&system);
+    let watchers = start_watching(&system);
     keep_time(&system);
-    watcher.stop();
+    watchers.stop();
     system.shut_down();
     OVER.store(true, Ordering::Relaxed);
     let _ = news.join();
@@ -205,7 +205,9 @@ fn keep_time(system: &System) {
         if let Err(e) = system.tick() {
             eprintln!("定时出错：{e}");
         }
-        let busy = system.is_busy();
+        // 该看的邮箱看完以前也不能睡
+        let (looking, look) = system.mail_turns();
+        let busy = system.is_busy() || looking;
         let record = system.last_record().unwrap_or_default();
         if next.is_none_or(|(at, t, _)| at != record || t.elapsed() > Duration::from_secs(60)) {
             match system.next_timer() {
@@ -213,7 +215,8 @@ fn keep_time(system: &System) {
                 Err(e) => eprintln!("定时出错：{e}"),
             }
         }
-        let state = (busy, next.and_then(|(_, _, n)| n));
+        let timer = next.and_then(|(_, _, n)| n);
+        let state = (busy, timer.into_iter().chain(look).min());
         if told != Some(state) {
             let (busy, next) = state;
             if say(&Say::State { busy, next }).is_err() {

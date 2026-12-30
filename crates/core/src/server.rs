@@ -22,7 +22,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    command::{Command, CommandError, CommandErrorCode, Response},
+    command::{Command, CommandError, CommandErrorCode, CommandResult, Response},
     news::News,
     system::System,
     web::{Opening, Web},
@@ -138,36 +138,56 @@ pub fn listen(system: Arc<System>, ui: Arc<Ui>) -> io::Result<Listening> {
     Ok(Listening(path))
 }
 
-/// 看新文件的线程。单独一个：断开的网络盘会卡很久，不能耽误定时和退出。
-pub struct Watcher {
+/// 看新文件、新邮件的线程。各一个：断开的网络盘、连不上的邮箱会卡很久，不能互相耽误，
+/// 也不能耽误定时和退出。
+pub struct Watchers([Watcher; 2]);
+
+struct Watcher {
     running: Sender<()>,
     done: Receiver<()>,
 }
 
-pub fn watch_files(system: &Arc<System>) -> Watcher {
-    let ((running, stopped), (alive, done)) = (channel::<()>(), channel::<()>());
-    let system = Arc::downgrade(system);
-    std::thread::spawn(move || {
-        let _alive = alive;
-        while let Some(s) = system.upgrade() {
-            if let Err(e) = s.watch_files() {
-                eprintln!("看新文件出错：{e}");
-            }
-            drop(s);
-            let wait = stopped.recv_timeout(Duration::from_secs(2));
-            if wait != Err(RecvTimeoutError::Timeout) {
-                break;
-            }
-        }
-    });
-    Watcher { running, done }
+pub fn start_watching(system: &Arc<System>) -> Watchers {
+    Watchers([
+        Watcher::start(system, 2, |s| (s.watch_files(), "新文件")),
+        Watcher::start(system, 5, |s| (s.watch_mails(), "新邮件")),
+    ])
 }
 
 impl Watcher {
+    /// 每隔 `seconds` 秒看一次。
+    fn start(
+        system: &Arc<System>,
+        seconds: u64,
+        look: fn(&System) -> (CommandResult<()>, &'static str),
+    ) -> Self {
+        let ((running, stopped), (alive, done)) = (channel::<()>(), channel::<()>());
+        let system = Arc::downgrade(system);
+        std::thread::spawn(move || {
+            let _alive = alive;
+            while let Some(s) = system.upgrade() {
+                if let (Err(e), what) = look(&s) {
+                    eprintln!("看{what}出错：{e}");
+                }
+                drop(s);
+                let wait = stopped.recv_timeout(Duration::from_secs(seconds));
+                if wait != Err(RecvTimeoutError::Timeout) {
+                    break;
+                }
+            }
+        });
+        Self { running, done }
+    }
+}
+
+impl Watchers {
     /// 正看着的看完；卡住的不等。
     pub fn stop(self) {
-        drop(self.running);
-        let _ = self.done.recv_timeout(Duration::from_secs(1));
+        let until = Instant::now() + Duration::from_secs(1);
+        let done = self.0.map(|w| w.done);
+        for d in done {
+            let _ = d.recv_timeout(until.saturating_duration_since(Instant::now()));
+        }
     }
 }
 
@@ -176,7 +196,7 @@ pub fn serve(system: Arc<System>, stop: &AtomicBool, ready: impl FnOnce(&Ui)) ->
     let ui = Arc::new(Ui::new());
     let listening = listen(system.clone(), ui.clone())?;
     ready(&ui);
-    let watcher = watch_files(&system);
+    let watchers = start_watching(&system);
     let mut last: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) {
         if last.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
@@ -188,7 +208,7 @@ pub fn serve(system: Arc<System>, stop: &AtomicBool, ready: impl FnOnce(&Ui)) ->
         std::thread::sleep(Duration::from_millis(100));
     }
     drop(listening);
-    watcher.stop();
+    watchers.stop();
     system.shut_down();
     Ok(())
 }

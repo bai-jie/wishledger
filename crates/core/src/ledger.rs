@@ -254,6 +254,12 @@ CREATE TABLE IF NOT EXISTS placed_files(
   folder TEXT NOT NULL, ino INTEGER NOT NULL, mtime INTEGER NOT NULL, app TEXT NOT NULL,
   request INTEGER NOT NULL, depth INTEGER NOT NULL, time INTEGER NOT NULL,
   PRIMARY KEY(folder, ino)) WITHOUT ROWID;
+-- 用户加的邮箱，授权码在密钥库里，见 mail/accounts.rs
+CREATE TABLE IF NOT EXISTS mail_accounts(address TEXT PRIMARY KEY, body TEXT NOT NULL);
+-- 因新邮件运行的应用在看哪里、看到了哪一封，见 mail/watch.rs
+CREATE TABLE IF NOT EXISTS mail_watches(
+  app TEXT NOT NULL, mailbox TEXT NOT NULL, validity INTEGER NOT NULL, uid INTEGER NOT NULL,
+  since INTEGER NOT NULL, PRIMARY KEY(app, mailbox)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS app_data(
   app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(app, key));
 -- 应用文件带来、还没启用的数据，time 是导出的时间，见 app_file.rs

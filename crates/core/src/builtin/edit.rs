@@ -50,7 +50,7 @@ pub(super) fn error(code: ErrorCode, m: impl Into<String>) -> RequestError {
     RequestError::new(code, m)
 }
 
-fn too_much(cx: &Cx) -> RequestError {
+pub(super) fn too_much(cx: &Cx) -> RequestError {
     let max = cx.core.limits().file_bytes >> 20;
     error(
         ErrorCode::LimitExceeded,

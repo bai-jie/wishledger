@@ -14,6 +14,7 @@ import * as fix from "/fix.js";
 import * as home from "/home.js";
 import { ask, dressed, enter, hear, look, under, watch } from "/look.js";
 import * as looks from "/looks.js";
+import * as mail from "/mail.js";
 import * as auto from "/auto.js";
 import * as me from "/me.js";
 import { drawNav as draw } from "/nav.js";
@@ -49,6 +50,7 @@ const pages = [
   ["help", "帮助", me.help],
   ["about", "关于", about.show],
   ["resources", "模型", resources.show],
+  ["mail", "邮箱", mail.show],
   ["settings", "记录", settings.show],
   ["place", "数据在哪", place.show],
 ];
@@ -59,7 +61,7 @@ const main = document.getElementById("main");
 /** 页面共用的：最近一次状态。 */
 const shared = { approvals: [], last_record: 0, samples: [], online: true, apps: [] };
 /** 从“我的”点进去的。 */
-const inMe = ["approvals", "rules", "auto", "resources", "settings", "place", "look", "phone", "help", "about"];
+const inMe = ["approvals", "rules", "auto", "resources", "mail", "settings", "place", "look", "phone", "help", "about"];
 let current = {};
 let wishes = 0;
 

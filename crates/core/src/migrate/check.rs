@@ -19,6 +19,7 @@ use crate::{
     ledger::{self, COLUMNS, DbResult, from_row, refused},
     llm::{LlmConfig, LlmUse},
     looks,
+    mail::{self, accounts::MailAccount},
     manifest::Package,
     models::{ModelConfig, ModelService},
     secrets::SecretSpec,
@@ -186,6 +187,7 @@ impl Before {
         each::<looks::Saved>(tx, "looks", "body")?;
         each::<looks::AppLook>(tx, "app_looks", "body")?;
         each::<SecretSpec>(tx, "secrets", "body")?;
+        each::<MailAccount>(tx, "mail_accounts", "body")?;
         each::<ModelService>(tx, "model_services", "body")?;
         each::<ModelConfig>(tx, "model_configs", "body")?;
         each::<String>(tx, "model_uses", "body")?;
@@ -199,6 +201,7 @@ impl Before {
         one::<clock::Seen>(tx, clock::KEY)?;
         one::<contents::Retention>(tx, contents::RETENTION)?;
         one::<BTreeSet<String>>(tx, contents::RECORD_INPUT)?;
+        one::<BTreeSet<String>>(tx, mail::SENSITIVE)?;
         one::<looks::State>(tx, looks::NOW)?;
         one::<String>(tx, wish::ACCEPTED)?;
         one::<backup::Noted>(tx, backup::KEY)?;
