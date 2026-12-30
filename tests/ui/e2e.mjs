@@ -1987,7 +1987,7 @@ async function backLooks(p, { says, to, tap, on }) {
   }, below.slice(2));
   const filmed = () => p.evaluate(() => { cancelAnimationFrame(window.filming); return [[...window.filmed], [...window.shown]]; });
   let below;
-  for (const name of ["霓虹", "暖色大字"]) {
+  for (const [name, font] of [["霓虹", "0.9375rem"], ["暖色大字", "1.0625rem"]]) {
     await cli("look", "use", name);
     await cli("look", "keep");
     // 不套用外观的、应用自己有颜色的，两种都从首页进；再从“我的”进
@@ -1995,7 +1995,7 @@ async function backLooks(p, { says, to, tap, on }) {
       below = from;
       await tap(from.slice(2));
       await on(...way.slice(0, -1));
-      await until("换上了", () => p.evaluate(() => document.body.style.getPropertyValue("--glow-1") !== ""));
+      await until("换上了", () => p.evaluate((f) => document.body.style.getPropertyValue("--glow-1") !== "" && document.documentElement.style.getPropertyValue("--font") === f, font));
       // 光移过来、变浓淡要一会儿
       let was;
       await until("光停下了", async () => was === (was = await seen()) || void await sleep(500));
@@ -3962,7 +3962,7 @@ async function grounds() {
   const [{ app: id }] = JSON.parse(await cli("--json", "apps")).data;
   const pages = [`#/app/${id}`, `#/data/${id}`, `#/share/${id}`, "#/approvals", "#/rules", "#/auto", "#/resources", "#/resources/secrets", "#/settings", "#/about", "#/fix/1"];
   /** 放一份提醒和按钮进去，量实际画出来的颜色。 */
-  const seen = (box) => page.evaluate(async (box) => {
+  const seen = (box) => until("量颜色", () => page.evaluate(async (box) => {
     const { h } = await import("/dom.js");
     const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
     const rgb = (c) => {
@@ -3990,6 +3990,8 @@ async function grounds() {
     };
     // 按钮的颜色会慢慢变，等它停下
     await new Promise((r) => setTimeout(r, 250));
+    // 页面正好重画了：再来一次
+    if (!all.isConnected) return undefined;
     const texts = [...all.querySelectorAll("strong, span, button, p, a")].map((e) => [e.className || e.parentElement.className || e.tagName, contrast(rgb(getComputedStyle(e).color), under(e))]);
     const fixed = [...kinds, ...buttons].map((e) => [e.className, getComputedStyle(e).color, e.className === "reject" ? getComputedStyle(e).boxShadow : "", getComputedStyle(e).backgroundColor].join());
     const base = under(to);
@@ -4005,7 +4007,7 @@ async function grounds() {
       extra: ["material", "edge", "density", "feel", "titles", "lists", "icons"].filter((k) => document.body.dataset[k]), level: document.body.dataset.level,
       theme: s.colorScheme, size: s.fontSize,
     };
-  }, box);
+  }, box));
   const { look } = (await page.evaluate(async () => (await import("/api.js")).run("look"))).now;
   /** 直接换上并保留。 */
   const put = (change) => page.evaluate(async (l) => {
