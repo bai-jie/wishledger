@@ -355,7 +355,7 @@ details[open]:not(.menu, .step, .folds > *) > summary { margin-left: calc(var(--
 /* 按时间排的流水直接排在页面上，不套卡片（docs/interaction.md 的“卡片”） */
 .day { display: block; margin-bottom: var(--s3); }
 .day > h2 { position: sticky; top: var(--safe-top); z-index: 1; font-size: var(--text-s); font-weight: 600; color: var(--muted); margin: 0 calc(var(--s4) * -1); padding: var(--s2) var(--s4); }
-.day > h2[data-stuck] { background: color-mix(in srgb, var(--bg) 94%, transparent); box-shadow: 0 .5px 0 var(--line); }
+.day > h2[data-stuck] { background: color-mix(in srgb, var(--bg) 98%, transparent); box-shadow: 0 .5px 0 var(--line); }
 .timeline { list-style: none; padding: 0; }
 .timeline > li { position: relative; padding: var(--s1) 0; }
 .timeline > li + li::before { content: ""; position: absolute; top: 0; left: calc(34px + var(--s3)); right: 0; border-top: .5px solid color-mix(in srgb, var(--ink) 16%, transparent); }

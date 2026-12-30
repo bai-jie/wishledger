@@ -185,7 +185,7 @@
   html { scroll-padding-top: calc(var(--safe-top) + 12px); }
   body::before {
     content: ""; position: fixed; inset: 0 0 auto; height: calc(var(--safe-top) * 1.25); z-index: 3; pointer-events: none; opacity: 0; transition: opacity .2s;
-    background: linear-gradient(color-mix(in srgb, var(--bg) 97%, transparent) 80%, transparent);
+    background: linear-gradient(var(--bg) 80%, transparent);
   }
   [data-scrolled] body::before { opacity: 1; }
   #nav { left: 50%; transform: translateX(-50%); bottom: calc(14px + var(--safe-bottom)); max-width: calc(100vw - 24px); }
