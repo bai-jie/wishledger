@@ -1,12 +1,13 @@
 // 换外观的页面、预览和试用时的那一条、第一次打开时的选择、只调一个应用。现在的外观在 look.js。
 // 预览只在这个窗口里；换上以后先试用，到时没点“保留”就换回去，由核心计时。
 
-import { run } from "/api.js";
+import { onPhone, run } from "/api.js";
 import { action, button, confirm, escape, exact, field, fill, h, handIn, list as ul, message, toast, u } from "/dom.js";
 import { deleteContents, ERASED } from "/contents.js";
 import { dim, tired } from "/effects.js";
 import { change, dress, endTrying, inUse, look, preview, previewing, reset, secondsLeft, use, watch } from "/look.js";
 import { replace } from "/moves.js";
+import { wallpaper } from "/phone.js";
 import { money, tag, time } from "/words.js";
 
 /** 选项和说法，同 looks/mod.rs（有测试）。 */
@@ -362,16 +363,23 @@ function controls(look, apps, tweak) {
     if (again) draw();
     tweak(mine);
   };
+  /** 只取这一次；取不到就还用现在的。 */
+  async function fromWallpaper() {
+    const found = await wallpaper().catch((e) => { console.error(e); });
+    if (found) put("accent", true)(found);
+    else toast("这台手机没有给出壁纸的颜色，主题色没有变");
+  }
   function draw() {
     const at = [...box.querySelectorAll("button, input, select")].indexOf(document.activeElement);
     const open = [...box.querySelectorAll("details")].map((d) => d.open);
     fill(box,
       line("深浅", choose("mode", mine.mode, put("mode"))),
       color("accent", "主题色", mine.accent, "#1d5c4a", put("accent", true)),
+      onPhone() && mine.material === "tonal" && line("手机壁纸", button("用壁纸的颜色", fromWallpaper)),
       range("字号", mine.font_size, [13, 22], "像素", put("font_size")),
       line("特效", choose("effects", mine.effects, put("effects"))),
       tired() && h("p", { class: "hint" }, "这台设备滚动时画不过来，所以现在不画背后的光。", button("再试一次", () => { dim(false); draw(); }, { class: "link" })),
-      line("材质", choose("material", mine.material, put("material"))),
+      line("材质", choose("material", mine.material, put("material", true))),
       range("透明程度", mine.clear, [0, 100], "%", put("clear")),
       line("首页的应用", choose("layout", mine.layout, put("layout"))),
       h("details", {}, h("summary", {}, "更多"), h("div", { class: "look-controls" },

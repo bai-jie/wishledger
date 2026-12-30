@@ -65,20 +65,42 @@ body.offline #light { opacity: 0 !important; }
   }
 }
 
-/* 材质是玻璃：内容是实的，只有浮着的才透；边上一圈暗，里面一道亮。
-   最透（--clear 是 2）时底栏剩 64%，垫在底下的不管多黑多白，ink 都够 4.5:1，所以上面的字和图标都用它 */
-:root:not([data-effects="off"]) [data-lit][data-material="glass"] { --solid: 100%; --rim: inset 0 1px 1px #ffffffd9, inset 0 0 8px #ffffff4d, 0 0 0 .5px #0000002e, 0 10px 30px -10px #00000052; }
-@supports (color: light-dark(#fff, #000)) {
-  :root:not([data-effects="off"]) [data-lit][data-material="glass"] { --rim: inset 0 1px 1px light-dark(#ffffffd9, #ffffff59), inset 0 0 8px light-dark(#ffffff4d, #ffffff14), 0 0 0 .5px light-dark(#0000002e, #000000b3), 0 10px 30px -10px #00000052; }
-}
-:root[data-bends]:not([data-effects="off"]) [data-lit][data-material="glass"] :is(.home-head, .app-bar) .round {
-  background: color-mix(in srgb, var(--surface) calc(100% - 18% * var(--clear, 1)), transparent); box-shadow: var(--rim); -webkit-backdrop-filter: blur(14px) saturate(180%); backdrop-filter: blur(14px) saturate(180%);
+/* 材质是玻璃：内容是实的，只有浮着的才透：底栏、应用顶上的一条、浮动按钮、菜单、弹出的面板。边上一圈暗，里面一道亮。
+   只在真的会模糊的引擎里（data-bends）、系统没要求少透明时有；弯折的镜片是 glass.js 的 pane，画不过来、正在换页时不弯。
+   字在最透时（--clear 是 2）、后面不管多黑多白都够 4.5:1，百分比改了要重算（looks/paint.rs 有测试） */
+:root:not([data-effects="off"]) [data-lit][data-material="glass"] { --solid: 100%; }
+@media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {
+  :root[data-bends]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] {
+    --pane: light-dark(color-mix(in srgb, color-mix(in srgb, var(--surface) 95%, var(--ink)) calc(100% - 23% * var(--clear, 1)), transparent), color-mix(in srgb, var(--surface) calc(100% - 18% * var(--clear, 1)), transparent));
+    --sheet-pane: color-mix(in srgb, var(--surface) calc(100% - 5% * var(--clear, 1)), transparent);
+    --veil: color-mix(in srgb, var(--bg) calc(100% - 9% * var(--clear, 1)), transparent);
+    --rim: inset 0 1.5px 1px -.5px light-dark(#fff, #ffffff80), inset 0 -1px 1px -.5px light-dark(#ffffffd9, #ffffff47), inset 0 0 7px light-dark(#ffffff80, #ffffff1a), 0 0 0 .5px light-dark(#00000038, #000000b3), 0 8px 26px -8px #0000004d;
+    --frost: blur(3px) saturate(200%);
+
+    & .page .app-bar .round { background: var(--pane); box-shadow: var(--rim); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); }
+    @media (max-width: 760px) {
+      & #nav .nav-main { background: var(--pane); box-shadow: var(--rim); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); }
+    }
+    & .page .home-head .round { background: var(--surface); box-shadow: var(--rim); }
+    & #nav .nav-main a:not([aria-current]) { color: var(--ink) !important; }
+    & .menu-items, & .ui-sheet { background: var(--sheet-pane); box-shadow: var(--rim); -webkit-backdrop-filter: blur(16px) saturate(190%); backdrop-filter: blur(16px) saturate(190%); }
+    /* 应用自己的颜色要认得出，字要够清楚，所以不透，只有边上的光 */
+    & .ui-float .ui-press.main { box-shadow: inset 0 1.5px 1px -.5px #ffffff99, inset 0 -1px 1px -.5px #ffffff59, inset 0 0 7px #ffffff33, 0 0 0 .5px #00000038, 0 10px 26px -8px #0000006b; }
+    /* 顶上没有横条：内容滚到下面时慢慢淡掉，按钮各自是一片玻璃 */
+    & .page-open > .app-head-stick, & .day > h2[data-stuck] { background: none; box-shadow: none; }
+    & .page-open > .app-head-stick::before, & .day > h2[data-stuck]::before {
+      content: ""; position: absolute; z-index: -1; inset: 0 0 -20px; pointer-events: none; background: var(--veil); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
+      -webkit-mask-image: linear-gradient(#000 calc(100% - 36px), transparent); mask-image: linear-gradient(#000 calc(100% - 36px), transparent);
+    }
+    & .page-open > .app-head-stick::before { opacity: 0; transition: opacity .2s; }
+  }
+  :root[data-bends][data-scrolled]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] .page-open > .app-head-stick::before { opacity: 1; }
+  @media (max-width: 760px) {
+    :root[data-pane-bar]:not([data-effects="off"], [data-tired], [data-go]) [data-lit][data-material="glass"] #nav .nav-main { backdrop-filter: var(--frost) url(#glass-bar); }
+  }
+  :root[data-pane-round]:not([data-effects="off"], [data-tired], [data-go]) [data-lit][data-material="glass"] .page .app-bar .round { backdrop-filter: var(--frost) url(#glass-round); }
 }
 @media (max-width: 760px) {
-  :root[data-bends]:not([data-effects="off"]) [data-lit][data-material="glass"] #nav .nav-main {
-    background: color-mix(in srgb, var(--surface) calc(100% - 18% * var(--clear, 1)), transparent); box-shadow: var(--rim); -webkit-backdrop-filter: blur(14px) saturate(180%); backdrop-filter: blur(14px) saturate(180%);
-  }
-  [data-lit][data-material="glass"] #nav .nav-main a:not([aria-current]) { color: var(--ink) !important; }
   /* 主题色只在实底上够清楚：垫在抄的那份图标下面 */
   [data-lit][data-material="glass"] .glass-drop::before { background: none; }
   [data-lit][data-material="glass"] #nav .glass-lit .nav-main { background: color-mix(in srgb, var(--sunken) calc(100% - 60% * var(--lift, 0)), transparent) !important; }

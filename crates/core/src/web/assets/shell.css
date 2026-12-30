@@ -75,7 +75,7 @@
 .tile.store { width: 48px; height: 48px; border-radius: 13px; }
 .samples .row, .welcome > .rows .row { min-height: 72px; gap: var(--s3); }
 .samples .action-note:not(:has(.error-text)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.samples .action > button { background: var(--sunken); box-shadow: none; color: var(--accent); min-width: 72px; justify-content: center; }
+.samples .action > button { background: var(--button-in, var(--sunken)); box-shadow: none; color: var(--accent); min-width: 72px; justify-content: center; }
 .found-wish .tile, .welcome > .rows .tile { color: var(--accent); background: var(--accent-soft); }
 .ideas { display: grid; gap: var(--s2); justify-items: start; }
 .ideas button { background: var(--sunken); box-shadow: none; font-weight: 400; white-space: normal; text-align: left; }

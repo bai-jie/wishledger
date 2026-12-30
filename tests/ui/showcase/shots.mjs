@@ -71,6 +71,9 @@ async function worker() {
       if (look.has("scroll")) {
         await page.evaluate(() => window.scrollTo(0, 230));
         await new Promise((r) => setTimeout(r, 400));
+        // 没有显卡，滚一下就会认为画不过来，把玻璃关掉
+        await page.evaluate(() => document.documentElement.removeAttribute("data-tired"));
+        await new Promise((r) => setTimeout(r, 200));
       } else if (!(await page.$("dialog[open], .ui-layer"))) {
         const height = await page.evaluate(() => document.documentElement.scrollHeight);
         if (height > viewport.height) await page.setViewport({ ...viewport, height: Math.min(height, 8000) });

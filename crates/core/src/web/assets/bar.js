@@ -3,7 +3,7 @@
 
 import { feel } from "/dom.js";
 import { tired } from "/effects.js";
-import { canBend, droplet } from "/glass.js";
+import { canBend, droplet, pane } from "/glass.js";
 import { LOOK, hold, slider, ticker } from "/motion.js";
 import { moving, small } from "/touch.js";
 
@@ -40,6 +40,11 @@ const draw = () => water.draw({ x: drop.at, ...place, lag: drop.lag, lift: drop.
 export function seat() {
   const ul = row();
   if (!ul) return;
+  if (document.body.dataset.material === "glass") {
+    // 顶上的圆按钮都是 40（shell.css 的 .round）
+    pane("round", 40, 40);
+    if (small()) pane("bar", ul.offsetWidth, ul.offsetHeight);
+  }
   // 在下一层时底栏藏着，照上一页的样子备好：手势会把它露出来
   const { body } = document;
   // 选中的样子是图标后面垫一块时，没有水滴
@@ -99,5 +104,5 @@ nav.addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible"))
 
 addEventListener("resize", seat);
 for (const m of [plain, matchMedia("(prefers-reduced-motion: reduce)")]) m.addEventListener("change", seat);
-new MutationObserver(seat).observe(document.body, { attributes: true, attributeFilter: ["data-lit", "data-page", "data-bar", "data-selected"] });
+new MutationObserver(seat).observe(document.body, { attributes: true, attributeFilter: ["data-lit", "data-page", "data-material", "data-bar", "data-selected"] });
 new MutationObserver(seat).observe(document.documentElement, { attributes: true, attributeFilter: ["data-effects", "data-tired", "data-keyboard"] });

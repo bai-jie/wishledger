@@ -163,25 +163,26 @@ impl Base {
                 at(l - 0.33, c.min(0.03)),
             ),
         };
-        let ink = |of: Color, c: f64| {
-            let same = of.contrast(sunken).max(ENOUGH);
-            let l = of.lch().l;
-            let tinted = Lch {
-                l,
-                c: w.c.min(c),
-                h: w.h,
-            };
-            tinted.until(self.dark, |x| x.contrast(sunken) >= same)
-        };
         Ground {
-            ink: ink(self.inks[0], 0.03),
-            muted: ink(self.inks[1], 0.045),
+            ink: self.tinted(self.inks[0], 0.03, w, sunken),
+            muted: self.tinted(self.inks[1], 0.045, w, sunken),
             bg: bg.color(),
             surface: surface.color(),
             sunken,
             line: line.color(),
             line_strong: strong.color(),
         }
+    }
+
+    /// 带一点 `hue` 的色调的字，在 `on` 上不比原来的差。
+    fn tinted(&self, of: Color, c: f64, hue: Lch, on: Color) -> Color {
+        let same = of.contrast(on).max(ENOUGH);
+        let from = Lch {
+            l: of.lch().l,
+            c: hue.c.min(c),
+            h: hue.h,
+        };
+        from.until(self.dark, |x| x.contrast(on) >= same)
     }
 
     /// 色块分层时的底：从主题色来，只留一点颜色。
@@ -198,8 +199,16 @@ impl Base {
             c: from.c * 0.5,
             h: w.h,
         };
+        // 没有影子，深色时卡片里的按钮、输入框全靠比卡片亮来分
+        let sunken = match self.dark {
+            true => Lch { l: 0.3, ..from }.color(),
+            false => ground.sunken,
+        };
         Ground {
             surface: surface.color(),
+            sunken,
+            ink: self.tinted(self.inks[0], 0.03, w, sunken),
+            muted: self.tinted(self.inks[1], 0.045, w, sunken),
             ..ground
         }
     }
@@ -371,6 +380,32 @@ mod tests {
                 }
                 assert_eq!(g.bg.lch().l < 0.5, base.dark, "{t:?}");
             }
+        }
+    }
+
+    /// 玻璃最透时（`effects.css` 的“材质是玻璃”），后面全黑、全白，字也看得清。
+    #[test]
+    fn glass_stays_readable_over_anything() {
+        let css = include_str!("../web/assets/effects.css");
+        let thin = |percent: f64| {
+            let text = format!("calc(100% - {percent}% * var(--clear, 1))");
+            assert!(css.contains(&text), "{text}");
+            1.0 - 2.0 * percent / 100.0
+        };
+        for (base, behind, bar) in [(LIGHT, BLACK, thin(23.0)), (DARK, WHITE, thin(18.0))] {
+            let [ink, muted, bad, _] = base.inks;
+            // 浅色时玻璃比卡片灰一点，放在白卡片上才看得出
+            let pane = if base.dark {
+                base.surface
+            } else {
+                base.surface.under(ink, 0.05)
+            };
+            assert!(ink.contrast(behind.under(pane, bar)) >= ENOUGH);
+            // 直接写在光上的次要的字，深一些（`--muted-plain`）
+            let muted = ink.under(muted, 0.7);
+            let sheet = behind.under(base.surface, thin(5.0));
+            assert!(readable(sheet, &[ink, muted, bad]));
+            assert!(readable(behind.under(base.bg, thin(9.0)), &[ink, muted]));
         }
     }
 

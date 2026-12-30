@@ -16,7 +16,7 @@ function svg(tag, attributes = {}, ...children) {
 const div = (name) => { const e = document.createElement("div"); e.className = name; return e; };
 
 /** 能不能弯折背景。只有 Chromium 会（安卓 WebView 是）；别的引擎认得写法却画不出来，只能看是谁。 */
-export const canBend = /\bChrom(e|ium)\//.test(navigator.userAgent);
+export const canBend = /Chrom(e|ium)\//.test(navigator.userAgent);
 
 let defs;
 const define = (e) => {
@@ -90,6 +90,15 @@ export function lens(name, { edge, power, rim, zoom = 1, spread = 0, blur = 0 })
       element.style.backdropFilter = (bend && canBend ? `${soft} url(#glass-${name})` : soft).trim() || "none";
     },
   };
+}
+
+const panes = {};
+/** 一片平时就弯着的玻璃，大小是 w、h：只有边上弯，不分红绿蓝，比水滴省。准备好了 <html> 上有 data-pane-…，
+    样式里用 url(#glass-名字)（effects.css 的“材质是玻璃”）。 */
+export function pane(name, w, h) {
+  if (!canBend || !w || !h) return;
+  panes[name] ??= lens(name, { edge: Math.min(20, h / 2.5), power: 12, rim: 10 });
+  panes[name].size(w, h).then(() => document.documentElement.setAttribute(`data-pane-${name}`, ""));
 }
 
 /** 水滴的边，一圈点，中心是原点；lean 从 -1 到 1，让一头收窄；round：角多圆，1 是半圆。 */

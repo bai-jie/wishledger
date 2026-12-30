@@ -104,7 +104,7 @@ const ALL: &[Preset] = &[
                 &[0xc9deff, 0xddd6ff, 0xc6ecf5],
             );
             (l.effects, l.edge, l.icons) = (Effects::Soft, Edge::Plain, IconStyle::Color);
-            (l.material, l.clear, l.selected) = (Material::Glass, 60, Selected::Tint);
+            (l.material, l.clear, l.selected) = (Material::Glass, 90, Selected::Tint);
             (l.titles, l.press, l.radius) = (Titles::Large, Press::Glow, 26);
         },
     },

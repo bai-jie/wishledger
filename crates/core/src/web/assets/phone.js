@@ -9,6 +9,12 @@ const STRICT = /xiaomi|redmi|poco|huawei|honor|oppo|realme|oneplus|vivo|iqoo|mei
 /** 系统的省电任务最短隔这么久。 */
 const SHORT = 15;
 
+/** 系统从壁纸取的颜色，`#rrggbb`；取不到，或给的不是这个样子，就是 undefined。看不看得清由核心算（looks/paint.rs）。 */
+export async function wallpaper() {
+  const { color } = (await shell("wallpaper")) ?? {};
+  return typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : undefined;
+}
+
 /** 打开系统的设置页或权限框。 */
 const ask = (what) => async () => {
   await shell("ask", { what });

@@ -727,10 +727,11 @@ wishledger ui ──(数据目录里的 socket)──► 常驻进程 ──► 
 照手机系统的规范各配了一套，只是上面那些可选项的一种搭配，代码里没有为哪一套单写的分支；许愿也能单独要其中一项。图标、字体用我们自己的。规范是 2026-12-30 查的。
 
 **清透**，接近苹果的 Liquid Glass，按 iOS 27 调整后的：
-- 玻璃只用在浮着的按钮和导航上，内容的卡片不透明；少上色，颜色留给主要按钮和选中的那一项（[材质](https://developer.apple.com/design/human-interface-guidelines/materials)、[颜色](https://developer.apple.com/design/human-interface-guidelines/color)、[标签栏](https://developer.apple.com/design/human-interface-guidelines/tab-bars)）。
+- 玻璃只用在浮着的一层：底栏、应用顶上的按钮、菜单、弹出的面板，透出并弯折后面的内容；内容的卡片不透明，应用的浮动按钮仍用自己的颜色，只加边上的光；少上色，颜色留给主要按钮和选中的那一项（[材质](https://developer.apple.com/design/human-interface-guidelines/materials)、[颜色](https://developer.apple.com/design/human-interface-guidelines/color)、[标签栏](https://developer.apple.com/design/human-interface-guidelines/tab-bars)）。
 - iOS 27 让玻璃后面散得更开，边缘加一圈暗边，高光更亮，用户能从最透调到完全着色，内容滚到浮着的栏下面时有统一的一层（[WWDC26](https://developer.apple.com/videos/play/wwdc2026/102/)）。“透明程度”就是照这个加的。
 
 **柔彩**，接近 Material 3 Expressive。它是 Material 3 的延续，不是新的一代（[说明](https://m3.material.io/blog/building-with-m3-expressive)、[2026 年 5 月的更新](https://m3.material.io/blog/whats-new-at-io26)）：
+- 从一种颜色调出整套；安卓版可以取壁纸的颜色（[动态颜色](https://developer.android.com/develop/ui/views/theming/dynamic-colors)）。
 - 动作像弹簧，会过头一点再回来（[动效](https://m3.material.io/styles/motion/overview/specs)）；按钮平时全圆，按下变方（[按钮](https://m3.material.io/components/buttons/specs)）。
 - 底栏贴着底边铺满，选中的在图标后面垫一块（[底栏](https://m3.material.io/components/navigation-bar/specs)）；列表一行一块，里角小、外角大（[列表](https://m3.material.io/components/lists/specs)）。
 
