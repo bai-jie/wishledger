@@ -2336,7 +2336,7 @@ async function phoneBack() {
     await until("光停下了", async () => was === (was = (await beside()).still) || void await sleep(500));
     const y = await p.evaluate(() => scrollY);
     await says({ back: "start", left: true });
-    for (const [progress, main, behind] of [[0.175, [0.5, 0.9825], [0, 1.0825]], [0.35, [0, 0.965], [0, 1.065]], [0.675, [0, 0.9325], [0.5, 1.0325]]]) {
+    for (const [progress, main, behind] of [[0.15, [1, 0.985], [0, 1.085]], [0.3, [0.5, 0.97], [0.5, 1.07]], [0.35, [1 / 3, 0.965], [2 / 3, 1.065]], [0.45, [0, 0.955], [1, 1.055]], [0.675, [0, 0.9325], [1, 1.0325]]]) {
       await says({ back: "move", progress, left: true });
       const now = await until("跟着手指", async () => { const s = await beside(); return s.behind && Math.abs(s.main[1] - main[1]) < 0.001 && s; });
       near(now.main, main, `${name} 拖到 ${progress}`);
