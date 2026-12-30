@@ -1117,3 +1117,39 @@ fn the_model_is_told_what_this_device_cannot_do() {
     let without = phone[..from].to_string() + &phone[to..];
     assert_eq!(without, computer);
 }
+
+/// 让模型改过的附带应用：有新版时说清楚会换掉改过的，不在首页说；换了还能换回。
+#[test]
+fn a_bundled_app_the_user_changed_can_still_be_updated() {
+    use super::bundled_updates::{enable_with_folder, old};
+    let f = Fake::new(false);
+    enable_with_folder(&f.e, old());
+    let p = old();
+    f.says(
+        1,
+        json!({
+            "outcome": "app", "message": "多写一句",
+            "manifest": p.manifest,
+            "source": format!("{}\n// 改过", p.sources["main"]),
+            "examples": p.examples,
+        }),
+    );
+    let w = f.wish("多写一句", Some("quick-notes"));
+    assert_eq!(w.status, WishStatus::Installed, "{w:?}");
+    f.e.finish_pending("quick-notes");
+    let update = f.e.app("quick-notes").bundled_update.unwrap();
+    assert!(
+        update.changed && !update.remind && update.version == 3,
+        "{update:?}"
+    );
+    f.e.run(Command::UpdateBundled {
+        app: "quick-notes".into(),
+    });
+    f.e.finish_pending("quick-notes");
+    assert_eq!(f.e.app("quick-notes").bundled_update, None);
+    f.e.run(Command::Rollback {
+        app: "quick-notes".into(),
+        version: 2,
+    });
+    assert!(f.e.app("quick-notes").bundled_update.unwrap().changed);
+}

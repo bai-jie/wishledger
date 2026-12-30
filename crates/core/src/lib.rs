@@ -11,6 +11,7 @@ pub mod bounds;
 pub mod broker;
 pub mod builtin;
 mod bundled;
+pub mod bundled_updates;
 pub mod capability;
 pub mod checker;
 pub(crate) mod clock;

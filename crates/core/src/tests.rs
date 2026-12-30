@@ -32,6 +32,8 @@ use crate::{
 mod app_file;
 /// 不问就会做的，都列得到；收回以后马上会问。
 mod auto_allowed;
+/// 附带的应用有新版。
+mod bundled_updates;
 /// 应用里的对话。
 mod chat;
 /// 记录发给模型的内容、内容保留多久、删除内容。
