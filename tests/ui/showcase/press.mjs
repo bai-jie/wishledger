@@ -103,11 +103,12 @@ export async function pressed(page, blank) {
   for (const [i, kind] of kinds.entries()) {
     if (done.has(kind)) continue;
     done.add(kind);
-    const { word, within, round, clip } = await page.evaluate(press, i);
-    if (clip.width < 1 || clip.height < 1) continue;
-    const shot = () => page.screenshot({ clip, encoding: "base64" });
     // 页面自己可能正好在变（按钮过一会儿才能点），连着三次都这样才算
     for (let again = 2; again >= 0; again--) {
+      // 悬浮的按钮停下来会自己挪开，每次都重新量；截图时也不能变窗口的大小，它贴着窗口底边
+      const { word, within, round, clip } = await page.evaluate(press, i);
+      if (clip.width < 1 || clip.height < 1) break;
+      const shot = () => page.screenshot({ clip, encoding: "base64", captureBeyondViewport: false });
       const before = await shot();
       await page.evaluate(touch, i, "touchstart");
       await page.evaluate(settle);
