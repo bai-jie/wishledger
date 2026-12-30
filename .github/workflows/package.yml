@@ -107,7 +107,8 @@ jobs:
       - run: ditto -c -k --keepParent dist/wishledger.app "dist/wishledger-$WISHLEDGER_VERSION-$WISHLEDGER_BUILD-macos-arm64.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: wishledger-macos
+          # 试用版的带上版本名：发布时按它找，见 packaging/dev_release.py 的 fetch_mac
+          name: wishledger-macos${{ inputs.name && format('-{0}', inputs.name) }}
           path: dist/*.zip
           if-no-files-found: error
           retention-days: 14

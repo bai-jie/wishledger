@@ -1,25 +1,30 @@
 name: Release
 
 # 试用版：main 有更新，CI 过了，就打包发一个预发布，只留最近几个。该不该发、说明、清理都在 packaging/dev_release.py。
-# 看 CI 里的各个任务，不看整体的结论：没有轮到 Mac 的机器时整体是失败，别的平台照发。
-# 之后重跑 CI 或这里的 Mac 任务，成功了就把 Mac 的包补进已经发了的那一版
+# CI 完成后发 Linux 和安卓的，不等 Mac。Mac 完成后另外运行一次，只打 Mac 的包，补进同一个提交的那一版。
+# 两边谁先做完都行，也不用互相等：Mac 的先把包留在 Artifacts 里，再看那一版发了没有；CI 的发布时看有没有留着的包。
+# 两步在同一组（dev-release-publish）里排队，所以总有一边看得到另一边
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, Mac]
     types: [completed]
 
 permissions: {}
 
 concurrency:
-  # 排队的由新的取代，正在做的不打断。不是 main 的、重跑的自成一组，免得把真的挤掉，或被挤掉
+  # 排队的由新的取代，正在做的不打断。Mac 的、不是 main 的、CI 没成功的、重跑的自成一组，免得把真的挤掉，或被挤掉
   group: >-
-    ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'
+    ${{ github.event.workflow_run.name == 'CI' && github.event.workflow_run.conclusion == 'success'
+    && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'
     && github.event.workflow_run.run_attempt == 1 && github.run_attempt == 1 && 'dev-release' || github.run_id }}
   cancel-in-progress: false
 
 jobs:
   plan:
-    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'
+    # CI 看里面的各个任务，不看整体的结论；Mac 只有一个任务，没成功就不用看了
+    if: >-
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'
+      && (github.event.workflow_run.name != 'Mac' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -107,6 +112,8 @@ jobs:
       queue: max
     permissions:
       contents: write
+      # 找 Mac 那次留下的包
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

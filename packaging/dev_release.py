@@ -2,14 +2,14 @@
 """自动发布试用版，由 .github/workflows/release.yml 运行。
 
   dev_release.py name [提交]        这个提交的发布名，如 dev-2026-12-29-071205-60f1008：提交时间（UTC）和提交号
-  dev_release.py plan 提交 运行编号    该不该发。运行编号是 CI 的那一次
-  dev_release.py publish 提交 目录     把目录里的安装包发成一个预发布，再清理旧的；已经发过就只补 Mac 的包
-  dev_release.py add-mac 提交 目录     只补 Mac 的包：别的文件不动，不清理，没有可补的发布就不做
+  dev_release.py plan 提交 运行编号    该不该发，或该不该做 Mac 的包。运行编号是 CI 或 Mac 的那一次
+  dev_release.py publish 提交 目录     把目录里的安装包发成一个预发布，再清理旧的；已经发过就只补 Mac 的包。Mac 那次已经留下包的，一起发
+  dev_release.py add-mac 提交 目录     只补 Mac 的包：别的文件不动，不清理，还没发布就不做，留给 publish
 
 按名字排就是按 main 的先后排，同一个提交总是同一个名字。用 git 和 gh（要 GH_TOKEN、GH_REPO）。
 """
 
-import datetime, hashlib, json, os, pathlib, re, subprocess, sys
+import datetime, hashlib, json, os, pathlib, re, subprocess, sys, zipfile
 
 KEEP = 10
 TAG = re.compile(r"dev-\d{4}-\d\d-\d\d-\d{6}-[0-9a-f]{7}")
@@ -26,6 +26,7 @@ PACKAGES = [
     ("-android-universal", "安卓（两种都能用）", "不知道选哪个时用它，下载大一倍。三个装的是同一个应用，可以互相覆盖。"),
 ]
 TEST_SIGNED = "-test-signed.apk"
+MAC_LATER = "**Mac 的另外做**：检查通过、做好了会补在上面。一直没有的，是检查没有通过或没有轮到机器，可以用以前的版本，或等下一个。"
 
 WARNING = """\
 早期试用版：main 有更新就自动发布，自动测试通过了，但没有人逐个试过。只保留最近 {keep} 个。
@@ -86,10 +87,8 @@ def only_docs(files):
     return all(f.startswith("docs/") or f.endswith(".md") for f in files)
 
 
-def why_not(checks, on_main, name, last, newer, files):
+def why_not(on_main, name, last, newer, files):
     """不发的原因，没有就是发。`newer`：这个提交在 `last` 之后；`files`：`last` 以来改了哪些。"""
-    if checks.get("linux-x64") != "success":
-        return "CI 的 Linux 检查没有通过"
     if not on_main:
         return "不在 main 上"
     if last and last["tag_name"] == name:
@@ -145,7 +144,7 @@ def plan_mac(commit, r, checks, on_main):
         # 传完了包、没来得及改说明的，只改说明
         return ("已经发过了，Mac 的也有" if f"`{there['name']}`" in r["body"] else None), False
     if checks.get("macos-arm64") != "success":
-        return "已经发过了，Mac 的检查还没有通过", False
+        return "已经发过了；Mac 的检查通过后会另外补", False
     return None, True
 
 
@@ -168,11 +167,14 @@ def plan(commit, run_id):
     before = last and last["target_commitish"]
     newer = bool(last) and ok("git", "merge-base", "--is-ancestor", before, commit)
     files = run("git", "diff", "--name-only", before, commit).splitlines() if newer else []
-    why = why_not(checks, on_main, this, last, newer, files)
-    # Mac 上的检查没通过或没轮到机器时，别的照发
-    mac = checks.get("macos-arm64") == "success"
-    print(f"{this}：{'不发，' + why if why else '发'}；Mac：{'做' if mac else '不做'}", file=sys.stderr)
-    print(f"go={str(not why).lower()}\nname={this}\nmac={str(mac).lower()}\nonly_mac=false")
+    why = why_not(on_main, this, last, newer, files)
+    # Mac 单独检查，常常晚做完。先做完的也先打包，CI 那边发布时带上
+    only_mac = "macos-arm64" in checks and "linux-x64" not in checks
+    needed = "macos-arm64" if only_mac else "linux-x64"
+    if checks.get(needed) != "success":
+        why = f"{needed} 的检查没有通过"
+    print(f"{this}：{'不做，' + why if why else '先做 Mac 的包，等 CI 那边发布' if only_mac else '发'}", file=sys.stderr)
+    print(f"go={str(not why).lower()}\nname={this}\nmac={str(only_mac).lower()}\nonly_mac={str(only_mac).lower()}")
 
 
 def line(file, who, how):
@@ -184,11 +186,14 @@ def notes(this, commit, files, changes):
     for mark, who, how in PACKAGES:
         found = next((f for f in files if mark in f), None)
         if not found:
-            left.append(who)
+            if mark != MAC:
+                left.append(who)
             continue
         out.append(line(found, who, how))
         if found.endswith(TEST_SIGNED):
             out.append("  - **换版本要先卸载，数据会清空**：这个包用临时的测试签名，每个版本的都不同，不能装在旧版本上面。")
+    if not any(MAC in f for f in files):
+        out.append(f"\n{MAC_LATER}")
     if left:
         out.append(f"\n**这次没有**：{'；'.join(left)}。没有通过检查，或没有轮到编译的机器；可以用以前的版本，或等下一个。")
     if changes:
@@ -200,22 +205,29 @@ def notes(this, commit, files, changes):
 
 
 def with_mac(body, file):
-    """说明里加上 Mac 的包，从“这次没有”里去掉它。别的字不动：旧版的包可能不是现在这样命名的。认不出来就是 None。"""
+    """说明里加上 Mac 的包，去掉说它还没有的话。别的字不动：旧版的包可能不是现在这样命名的。认不出来就是 None。"""
     body = body.replace("\r\n", "\n")
     if f"`{file}`" in body:
         return body
-    parts = re.fullmatch(r"(.*?\n\*\*下载\*\*\n\n)((?:(?:- |  ).*\n)*)\n\*\*这次没有\*\*：(.*?)。(.*?\n)(.*)", body, re.S)
+    parts = re.fullmatch(r"(.*?\n\*\*下载\*\*\n\n)((?:(?:- |  )[^\n]*\n)*)(.*)", body, re.S)
     if not parts:
         return None
-    before, have, left, why, after = parts.groups()
-    kept = [x for x in left.split("；") if not x.startswith("Mac（")]
-    if kept == left.split("；"):
+    before, have, after = parts.groups()
+    if after.startswith(f"\n{MAC_LATER}\n"):
+        after = after.removeprefix(f"\n{MAC_LATER}\n")
+    elif old := re.match(r"\n\*\*这次没有\*\*：(.*?)。(.*?\n)", after):
+        # 以前和别的平台写在一起
+        kept = [x for x in old[1].split("；") if not x.startswith("Mac（")]
+        if kept == old[1].split("；"):
+            return None
+        after = (f"\n**这次没有**：{'；'.join(kept)}。{old[2]}" if kept else "") + after[old.end():]
+    else:
         return None
     _, who, how = next(p for p in PACKAGES if p[0] == MAC)
     at = have.find("- **安卓")
     at = len(have) if at < 0 else at
     have = have[:at] + line(file, who, how) + "\n" + have[at:]
-    return before + have + (f"\n**这次没有**：{'；'.join(kept)}。{why}" if kept else "") + after
+    return before + have + after
 
 
 def remove(r):
@@ -234,14 +246,52 @@ def packages(directory):
     return sorted(p for p in pathlib.Path(directory).rglob("*") if p.is_file())
 
 
+def trusted(r):
+    """这次运行是不是 release.yml 自己的。从 fork 开的 PR 也能在这里留下同名的包，不能只认名字。
+    `workflow_run` 引起的总是用 main 上的工作流文件，PR 冒充不了。"""
+    return bool(
+        r["path"].split("@")[0] == ".github/workflows/release.yml" and r["event"] == "workflow_run"
+        and r["head_repository"] and r["head_repository"]["id"] == r["repository"]["id"]
+    )
+
+
+def fetch_mac(this, directory):
+    """Mac 那次先做完的话，包留在它的 Artifacts 里：取来放进目录。取不到不耽误别的平台。"""
+    repo, artifact = f"repos/{os.environ['GH_REPO']}", f"wishledger-macos-{this}"
+    if any(f.name.endswith(f"-{this}{MAC}") for f in packages(directory)):
+        return
+    try:
+        found = api(f"{repo}/actions/artifacts?per_page=100&name={artifact}", ".artifacts[] | {id, name, expired, created_at, run: .workflow_run.id} | tojson")
+        for a in sorted(found, key=lambda a: a["created_at"], reverse=True):
+            if a["name"] != artifact or a["expired"] or not a["run"] or not trusted(json.loads(run("gh", "api", f"{repo}/actions/runs/{a['run']}"))):
+                continue
+            # 按编号取，取到的就是核对过的那个
+            zipped = pathlib.Path(directory) / "mac.zip.part"
+            try:
+                with zipped.open("wb") as f:
+                    subprocess.run(["gh", "api", f"{repo}/actions/artifacts/{a['id']}/zip"], stdout=f, check=True)
+                with zipfile.ZipFile(zipped) as z:
+                    file = next((n for n in z.namelist() if n.endswith(f"-{this}{MAC}")), None)
+                    if file:
+                        z.extract(file, directory)
+                        return print("Mac 的包已经做好了，一起发", file=sys.stderr)
+            finally:
+                zipped.unlink(missing_ok=True)
+    except (subprocess.CalledProcessError, zipfile.BadZipFile) as e:
+        print(f"Mac 的包没有取到（{e}），别的照发；重跑那次 Mac 的任务可以再补", file=sys.stderr)
+
+
 def add_mac(commit, directory):
     """给已经发了的补上 Mac 的包：先传，核对过，最后才改说明。中途断了，再跑一次接着做。"""
     repo = f"repos/{os.environ['GH_REPO']}"
     commit = run("git", "rev-parse", commit).strip()
     this = name(commit)
-    r = find(releases(), this)
+    all_releases = releases()
+    r = find(all_releases, this)
     if not r:
-        return print(f"{this} 已经不在了，不补", file=sys.stderr)
+        last = newest(all_releases)
+        why = f"已经有更新的（{last['tag_name']}）" if last and last["tag_name"] > this else "还没有发布；CI 通过后发布时会带上这个包"
+        return print(f"{this} 不补：{why}", file=sys.stderr)
     if why := why_not_add(commit, r):
         sys.exit(why)
     r = full(r)
@@ -273,8 +323,9 @@ def add_mac(commit, directory):
 
 def publish(commit, directory):
     commit = run("git", "rev-parse", commit).strip()
-    this, files = name(commit), packages(directory)
-    all_releases = releases()
+    this = name(commit)
+    fetch_mac(this, directory)
+    files, all_releases = packages(directory), releases()
     if find(all_releases, this):
         return add_mac(commit, directory)
     if not files:
