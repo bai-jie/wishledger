@@ -150,6 +150,8 @@ WEBHOOK = {
         "settings": {"to": {"title": "频道的网址", "type": "secret", "required": True,
                             "send_to": "hooks.example.com", "send_as": {"url": {"wait": "true"}}}},
         "permissions": {"net.send": [{"setting": "to"}], "state": True},
+        "limits": {"net.send:@to": {"ways": [{"title": "发一条消息", "method": "POST",
+                                              "json": {"content": {"any": "text", "title": "消息", "max": 50}}}], "per_run": 1}},
     }),
     "main.ts": """export default async function main(_m: Message, context: Context) {
   const r = await net.send({ secret: context.settings.to, method: "POST", json: { content: "开播了" } });

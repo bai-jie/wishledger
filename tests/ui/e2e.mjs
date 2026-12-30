@@ -1321,7 +1321,9 @@ async function webhooks() {
   await shot("网址是密钥-先问还是自动", { only: ["", "-手机"] });
   await page.click(pick("allow"));
   await see("以后的内容不会先给你看，发出去收不回。");
-  await see("就这一个地址，提交什么不限");
+  await see("就这一个地址，而且只能提交下面这样的，别的一律拒绝。");
+  await see("每次变的：“消息”（最多 50 字）");
+  await see("一次运行最多 1 次。");
   const times = await page.waitForSelector(".sending input[name=per-day]");
   await times.evaluate((e) => { e.value = ""; });
   await times.type("1");
@@ -1339,6 +1341,10 @@ async function webhooks() {
   await go("#/timeline?app=webhook");
   await see("往网站提交内容");
   await hidden("动态");
+  await go("#/auto");
+  await click("能提交什么");
+  await see("它叫这件事“发一条消息”");
+  await hidden("自动同意");
 
   // 换了网址：又问
   await go("#/resources/secrets");

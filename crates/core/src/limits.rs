@@ -967,7 +967,7 @@ impl Teller<'_> {
                 None => format!("“{title}”（数字，不限大小）"),
             },
             Shape::Boolean { title } => format!("“{title}”（是或否）"),
-            Shape::OneOf { title, of } => format!("“{title}”（只能是 {}）", list(of)),
+            Shape::OneOf { title, of } => format!("“{title}”（只能是{}）", list(of)),
             _ => return None,
         })
     }
