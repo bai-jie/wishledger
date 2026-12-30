@@ -1,7 +1,8 @@
 name: Mac
 
 # 和 ci.yml 里 Linux 的同样检查。单独一个工作流：Mac 的机器常常要等，等不到会被 GitHub 取消，不能拖着别的平台。
-# release.yml 认这个名字和任务的名字
+# main 上的检查过了接着打包，用同一台机器，不用再等第二台；包留在 Artifacts 里，由 release.yml 放进试用版。
+# release.yml 和 packaging/dev_release.py 认这个文件的名字、工作流和任务的名字
 on:
   push:
     branches: [main]
@@ -18,7 +19,7 @@ jobs:
   check:
     name: macos-arm64
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       PACKAGE: wishledger-macos-arm64
     steps:
@@ -29,11 +30,16 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: macos-latest
+          workspaces: |
+            . -> target
+            crates/desktop -> target
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --no-fail-fast
       - run: python3 -m unittest discover -s packaging
-      # main 上的由 release.yml 另外编译、打包，这里只给 PR 留一份
+      - if: github.event_name == 'push'
+        uses: ./.github/actions/package-macos
+      # PR 的只留一份命令行版
       - if: github.event_name == 'pull_request'
         run: cargo build --locked --release -p wishledger
       # 先打包再上传，保留可执行权限
