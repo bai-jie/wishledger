@@ -155,6 +155,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/fix.js" => js(file!("fix.js")),
         "/view.js" => js(file!("view.js")),
         "/canvas.js" => js(file!("canvas.js")),
+        "/chat.js" => js(file!("chat.js")),
+        "/rich.js" => js(file!("rich.js")),
         http::WORKER => js(file!("canvas-worker.js")),
         "/canvas-prelude.js" => js(&CANVAS),
         "/engine.wasm" => ("application/wasm", engine::WASM),

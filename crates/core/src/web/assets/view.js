@@ -152,6 +152,11 @@ export async function show(root, { id, reload }) {
   const begin = turns();
   const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing, stale: later, look: searchFor, code: () => run("app_canvas", { app: id, version: drawn.version }), picture: (which) => run("app_picture", { app: id, drawing, ...which }),
     // 面板弹出时，下面的都点不了：没做成的要在面板里说
+    chat: {
+      progress: (request, from) => run("chat_progress", { app: id, request, from }),
+      stop: (request) => run("stop_chat", { app: id, request }),
+      refresh: () => refresh(true),
+    },
     onsheet: (place) => {
       if (place && result.querySelector(".brief")) say();
       (place ?? root).append(result);
@@ -305,8 +310,23 @@ export async function show(root, { id, reload }) {
   const unknown = (e) => [h("strong", {}, "不知道有没有做完："), h("span", {}, u(message(e)), "。"),
     h("a", { href: `#/timeline?app=${encodeURIComponent(id)}` }, "去“动态”里核对")];
 
-  function done(d) {
+  /** 在对话里说了一句：回答就在上面，没有别的要说就不说。返回还要不要照平常的说。 */
+  function chatted(d) {
     const e = d.entry;
+    const asked = d.operations.findLast((o) => o.capability === "llm.ask");
+    const answered = asked?.status === "succeeded";
+    if (e.input_error) return true;
+    if (!e.error) return d.operations.some((o) => o.status === "succeeded" && !o.capability.startsWith("state.") && !NOTHING_TO_UNDO.includes(o.capability));
+    if (answered) return !asked.reply?.stopped || !!d.failure?.code;
+    const f = d.failure;
+    paint.unanswered([f && !f.code ? h("p", {}, u(f.reason), f.advice && ` ${escape(f.advice)}`) : h("p", {}, failure(e)),
+      h("p", {}, link(e.run_id, "看详情"), " ", f?.code && failedRun(e))]);
+    return false;
+  }
+
+  function done(d, chat) {
+    const e = d.entry;
+    if (chat && !chatted(d)) return;
     const undo = action("撤销", async () => {
       const r = await run("undo_run", { run: e.run_id });
       if (r.done.length > 0 && r.skipped.length === 0) brief(r.run_id, "已撤销");
@@ -352,7 +372,7 @@ export async function show(root, { id, reload }) {
   };
 
   /** 一次一个，按点的顺序；等着的时候别的还能点。 */
-  function act(a, values, label, key) {
+  function act(a, values, label, key, chat = false) {
     if (queue.doing.has(key)) return;
     const back = paint.remember();
     queue.doing.set(key, label);
@@ -362,12 +382,12 @@ export async function show(root, { id, reload }) {
     const late = (...content) => tellLater("应用“", line(name, LABEL), "”（", u(id), "）里，它写着“", line(label, LABEL), "”的操作：", content);
     queue.tail = queue.tail.then(async () => {
       unsent--;
-      const slow = setTimeout(() => queue.page?.working(), 700);
+      const slow = chat ? undefined : setTimeout(() => queue.page?.working(), 700);
       try {
         const d = await run("app_act", { app: id, version, action: a.name, data: a.data ?? null, values, label });
         clearTimeout(slow);
         if (!d.entry.input_error && !d.entry.error) paint.submitted(key, values);
-        if (queue.page) queue.page.done(d);
+        if (queue.page) queue.page.done(d, chat);
         else if (d.entry.input_error || d.entry.error) late(failure(d.entry), " ", link(d.entry.run_id, "看详情"));
       } catch (e) {
         clearTimeout(slow);

@@ -48,6 +48,8 @@ fn result_of(command: &str) -> Option<&'static str> {
         "app_view" => "app_view",
         "app_picture" => "app_picture",
         "app_canvas" => "app_canvas",
+        "chat_progress" => "chat_progress",
+        "stop_chat" => "done",
         "glance" => "glance",
         "trigger" | "app_act" | "rerun" => "triggered",
         "timeline" => "timeline",

@@ -384,9 +384,11 @@ function question(o) {
   const text = (name, value) => typeof value === "string" && value && part(name, block(value, { max: 60 }));
   const answer = o.reply?.text ?? (o.reply?.json ? JSON.stringify(o.reply.json, null, 2) : "");
   const images = Array.isArray(o.args?.images) ? o.args.images : [];
-  return [text("模型的回答", answer),
+  return [text(o.reply?.stopped ? "模型的回答，你点了停止，只有写出的部分" : "模型的回答", answer),
     o.input_recorded
-      ? [text("发给模型的要求", o.args?.instructions), text("发给模型的内容", o.args?.content)]
+      ? [text("发给模型的要求", o.args?.instructions), text("发给模型的内容", o.args?.content),
+        Array.isArray(o.args?.messages) && part(`发给模型的对话：${o.args.messages.length} 条，全部由应用给出`,
+          o.args.messages.map((m) => [h("p", { class: "hint" }, m.role === "user" ? "用户说" : "模型说"), block(String(m.text), { max: 20 })]))]
       : o.input_recorded === false && h("p", { class: "hint" }, "没有记录发给模型的内容。", !o.uninstalled && ["要看的话，在",
         h("a", { href: `#/app/${encodeURIComponent(o.app_id)}` }, "应用页"), "打开“记录发给模型的完整内容”，之后的就会记。"]),
     images.length > 0 && part(`发给模型的图片：${images.length} 张`,

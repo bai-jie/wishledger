@@ -473,6 +473,7 @@ types! {
         #[schemars(length(min = 1, max = 100))]
         messages: Option<Vec<ChatMessage>>,
     }
+    #[derive(PartialEq)]
     ChatMessage {
         /// 谁说的
         role: ChatRole,
