@@ -285,6 +285,7 @@ fn approving_shows_which_pictures_are_sent() {
         allow: true,
         note: String::new(),
         whole_run,
+        always: None,
     };
     let d = std::thread::scope(|s| {
         let t = s.spawn(|| e.trigger("see"));
@@ -505,6 +506,7 @@ fn a_scanned_page_is_shown_to_the_model() {
             allow: true,
             note: String::new(),
             whole_run: false,
+            always: None,
         });
         t.join().unwrap()
     });

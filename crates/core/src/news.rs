@@ -89,11 +89,16 @@ impl Core {
         if app == AGENT {
             return "agent 会话".into();
         }
+        called(&self.name_of(app), app)
+    }
+
+    /// 应用的名称，正在用的版本的；查不到就是它的 ID。
+    pub(crate) fn name_of(&self, app: &str) -> String {
         // 首次启用时执行计划，那时还没有在用的版本
         let version = |a: AppRow| Some(a.active.or(a.pending.map(|p| p.config))?.version);
         let package = self.app(app).ok().flatten().and_then(version);
         let package = package.and_then(|v| self.package(app, v).ok().flatten());
-        called(package.as_ref().map_or(app, |(p, _)| &p.manifest.name), app)
+        package.map_or_else(|| app.into(), |(p, _)| p.manifest.name)
     }
 
     /// 点了应用的通知打开哪一页：能用的界面，没有就是它自己的一页。

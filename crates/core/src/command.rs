@@ -37,6 +37,7 @@ use crate::{
     providers::{ProviderCheck, Selection},
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore, SecretValue},
+    sends::PerDay,
     timeline::{RunDetail, TimelineEntry},
     trial::{Trial, TrialInfo},
     types::Reply,
@@ -77,6 +78,9 @@ pub enum Command {
         /// 放回“允许”时要带上看到的那一条的 `seen`
         #[serde(default)]
         seen: Option<String>,
+        /// 往网站提交的选“允许”时：最多自动提交几次。不写就照现在的，没有选过就是 20 次
+        #[serde(default)]
+        per_day: Option<PerDay>,
     },
     /// 看约定：交出去什么、拿回来什么、哪些不记账
     Contract {
@@ -436,6 +440,9 @@ pub enum Command {
         /// 批准时：这次运行里，这一条都允许。只有应用的请求能选
         #[serde(default)]
         whole_run: bool,
+        /// 批准往网站提交时：以后都允许。就是把这一条的权限开关改成“允许”
+        #[serde(default)]
+        always: Option<PerDay>,
     },
     /// 没等到答复的请求
     Unanswered {},

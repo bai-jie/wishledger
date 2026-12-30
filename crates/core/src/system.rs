@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::{
     app_file::{Brought, put_back},
     approver::{BasisKind, Decision, Rule, RuleSpec, add_rule, covers, list_rules, moved_text},
+    asking::AskedInRun,
     broker::{Asker, Collector, PlanItem},
     builtin::{
         Cx,
@@ -43,6 +44,7 @@ use crate::{
     runs::{RunKind, RunStart, end_record},
     sandbox::{self, Stop},
     secrets::HIDDEN,
+    sends,
     switches::{chosen_lines, item_text},
     text::clip,
     timeline::{Operation, OperationStatus, RunDetail},
@@ -317,8 +319,9 @@ impl System {
                 of,
                 choice,
                 seen,
+                per_day,
             } => {
-                c.set_permission(&app, &of, choice, seen.as_deref())?;
+                c.set_permission(&app, &of, choice, seen.as_deref(), per_day)?;
                 // 去掉的是卸载以后留下的：没有权限可列
                 if c.app(&app)?.is_none() {
                     return Ok(Response::Done);
@@ -476,13 +479,14 @@ impl System {
             Command::AddRule { rule } => {
                 rule.validate().map_err(invalid)?;
                 let notice = c.rule_notice(&rule)?;
-                let id = c.store.tx(|tx| add_rule(tx, &rule, None))?;
+                let id = c.store.tx(|tx| add_rule(tx, &rule, None, None))?;
                 Response::RuleAdded {
                     notice,
                     rule: Rule {
                         id,
                         spec: rule,
                         switch: None,
+                        per_day: None,
                     },
                 }
             }
@@ -584,8 +588,9 @@ impl System {
                 allow,
                 note,
                 whole_run,
+                always,
             } => {
-                c.answer(id, &digest, allow, note, whole_run)?;
+                c.answer(id, &digest, allow, note, whole_run, always)?;
                 Response::Done
             }
             Command::Unanswered {} => Response::Unanswered(c.unanswered()?),
@@ -1262,7 +1267,7 @@ impl Core {
                 preview: Some(collector.clone()),
                 stops,
                 askers: vec![],
-                asked: Arc::default(),
+                asked: Arc::new(AskedInRun::preview(self.origin_of_plan(app, parent)?)),
             })?;
             (done.id, done.result.map_err(|e| e.reason))
         };
@@ -1431,7 +1436,8 @@ impl Core {
             tx.execute(
                 "UPDATE plans SET status = 'done', body = ?2 WHERE id = ?1",
                 params![id, to_value(&plan).to_string()],
-            )
+            )?;
+            sends::plan_done(tx, &plan.app)
         })?;
         // 执行时又停用、换了版本、改了设置的，新的没有启用
         result.enabled = if enables {
@@ -2064,6 +2070,7 @@ impl Core {
             cancelled: &|| None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            sending: None,
             read: &OnceLock::new(),
             session: None,
             record_data: &|_| Ok(()),

@@ -327,10 +327,11 @@ export async function show(root, { id, reload }) {
   function done(d, chat) {
     const e = d.entry;
     if (chat && !chatted(d)) return;
+    const lost = e.lasting?.length > 0 && `${e.lasting.join("、")}收不回`;
     const undo = action("撤销", async () => {
       const r = await run("undo_run", { run: e.run_id });
-      if (r.done.length > 0 && r.skipped.length === 0) brief(r.run_id, "已撤销");
-      else tell(r.done.length > 0 ? "" : "bad", h("strong", {}, r.done.length > 0 ? "已撤销。" : "没有撤销成。"), skipped(r));
+      if (r.done.length > 0 && r.skipped.length === 0) brief(r.run_id, lost ? `已撤销，${lost}` : "已撤销");
+      else tell(r.done.length > 0 ? "" : "bad", h("strong", {}, r.done.length > 0 ? "已撤销。" : "没有撤销成。"), r.done.length > 0 && lost && `${lost}。`, skipped(r));
       await refresh(true);
     }, { class: "link" }, "正在撤销…");
     if (e.input_error || e.error) {

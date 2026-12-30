@@ -31,6 +31,7 @@ use crate::{
     core::{Core, LoadedApp},
     progress::Chat,
     sandbox::Stop,
+    sends::Sending,
     text::clip,
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
@@ -74,6 +75,8 @@ pub struct Cx<'a> {
     pub model_time: Duration,
     /// 这次运行读到的文件内容有多少字节
     pub file_bytes: &'a AtomicU64,
+    /// 往网站提交时：是哪件事，以前提交过没有
+    pub(crate) sending: Option<&'a Sending>,
     /// 应用读了哪个文件，由 `fs.read`、`fs.read_raw`、`fs.read_image` 填，记账时用
     pub read: &'a OnceLock<FileRead>,
     /// 由 agent 发出时有值

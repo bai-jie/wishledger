@@ -1,6 +1,6 @@
 // 待批准。这里点错的后果最重：
 // - 先一句话说清哪个应用想做什么，这句话由系统写。真正会发生的事、交出去的内容、看不出里面是什么、
-//   名称会认错，都在按钮上方，不收起来。命令总是全部显示；别的内容太长时先放开头，写明还有多少。
+//   名称会认错，都在按钮上方，不收起来。命令、往网站提交的总是全部显示；别的内容太长时先放开头，写明还有多少。
 //   为什么问、模型的看法、约定、校验和在按钮下面的“细节”里。核心标为不完整的没有批准按钮。
 // - 每张卡片固定对应一份请求，答复带着它的标识。新来的加在最后；处理完、过期的留在原位，
 //   下面的不会移上来。卡片出现、列表变化、切回这个标签页之后，按钮有一小段时间点不了。
@@ -10,7 +10,7 @@ import { run, status } from "/api.js";
 import { button, clipped, empty, exact, exactLines, field, fill, h, inlineOrBlock, list, message, named, turns, u, verbatim, withSpaces } from "/dom.js";
 import { rested } from "/effects.js";
 import { tile } from "/icons.js";
-import { contract } from "/permissions.js";
+import { contract, perDay } from "/permissions.js";
 import { argument, asked, basis, called, capabilities, mistakable, tag, time, want } from "/words.js";
 
 /** 要用户同意的按钮，出现后多久才点得了。 */
@@ -160,14 +160,18 @@ function card(p, apps, home, rearm) {
   const note = h("input", { name: "note", autocomplete: "off", maxlength: "1000" });
   const title = `ask-${p.id}`;
 
+  const ways = p.send && !p.truncated && howLong(p, from, () => { approve.textContent = ways.label(); rearm(); });
   const answer = (allow, { always, whole_run = false } = {}) => async (event) => {
     // 连按、按住回车都不算
     if (locked || over || sending || event.detail > 1) return;
+    const way = allow && ways ? ways.value() : {};
+    if (!way) return;
+    whole_run ||= way.whole_run ?? false;
     sending = true;
     update();
     fill(outcome, "正在答复…");
     try {
-      await run("answer", { id: p.id, digest: p.digest, allow, note: allow ? "" : note.value, whole_run });
+      await run("answer", { id: p.id, digest: p.digest, allow, note: allow ? "" : note.value, whole_run, ...(way.always ? { always: way.always } : {}) });
       let more = "";
       if (always) {
         // 已经批准了：规则加不上也不能说成没有答复
@@ -177,6 +181,7 @@ function card(p, apps, home, rearm) {
         } }).then(() => "，并加了一条规则", (e) => `，但规则没有加上，下次还会问你：${message(e)}`);
       }
       if (whole_run) more = from ? "，这次运行引起的这一条都允许" : "，这次运行里这一条都允许";
+      if (way.always) more = "，以后都允许；可以在它的权限里改回";
       finish(allow ? `你批准了${more}` : "你拒绝了");
     } catch (e) {
       sending = false;
@@ -193,12 +198,13 @@ function card(p, apps, home, rearm) {
     ? ["批准，", from(), "这次运行引起的，", called(p.app, apps), "的这一条都允许：", u(p.whole_run)]
     : ["批准，这次运行里都允许：", u(p.whole_run)]), answer(true, { whole_run: true }), { class: "link" });
   const buttons = [reject, ...(p.truncated ? [] : [approve]), ...(p.command && !p.truncated ? [always] : []),
-    ...(p.whole_run && !p.truncated ? [whole] : [])];
+    ...(p.whole_run && !p.send && !p.truncated ? [whole] : [])];
   const update = () => buttons.forEach((b) => { b.disabled = locked || over || sending; });
 
   const body = contents(p, apps, from, home);
   const foot = h("div", { class: "card-foot" },
     p.truncated && h("p", { class: "warning" }, "内容太长，上面显示的不完整，所以不能批准，只能拒绝。"),
+    ways?.element,
     h("div", { class: "buttons decide" }, buttons),
     h("details", {}, h("summary", {}, "附上拒绝的理由"), field("会告诉对方；可以不填", note)),
     details(p, apps));
@@ -233,6 +239,41 @@ function card(p, apps, home, rearm) {
   };
 }
 
+/** 往网站提交：批准这一次、这次运行，还是以后。后两种说清楚再点“批准”，不会一点就成。 */
+function howLong(p, from, changed) {
+  const s = p.send;
+  const times = perDay(s.auto);
+  // 上面已经说了的不重复
+  const notes = s.notes.filter((x) => !x.startsWith("以后它往这里提交"));
+  const only = ["只管这个应用往 ", u(s.site), " 提交", from && ["，并且是", from(), "引起的"], "。"];
+  const more = {
+    run: () => h("div", { class: "risk" }, h("p", {}, "这次运行里，它后面要提交的内容不会先给你看，发出去的收不回。"),
+      h("p", {}, only, `最多再自动提交 ${s.batch} 次，到了再问你。`)),
+    always: () => h("div", { class: "risk" }, h("p", {}, "以后它要提交的内容不会先给你看，发出去的收不回。"),
+      h("p", {}, "只管这个应用往 ", u(s.site), " 提交；换了网站会重新问。随时能在它的权限里改回“每次问我”。"),
+      notes.length > 0 && list(notes.map((x) => u(x))), times.element),
+  };
+  const labels = { once: "批准", run: "批准，这次运行里都允许", always: "批准，以后都允许" };
+  const words = { once: "只这一次", run: "这次运行里都允许", always: "以后都允许" };
+  let way = "once";
+  const box = h("div", { "aria-live": "polite" });
+  const pick = (w) => h("label", { class: "check" }, h("input", {
+    type: "radio", name: `how-long-${p.id}`, value: w, checked: w === way,
+    onchange: () => { way = w; fill(box, more[w]?.()); changed(); },
+  }), words[w]);
+  return {
+    element: h("fieldset", { class: "how-long" }, h("legend", {}, "批准的话"),
+      s.again && h("p", { class: "warning" }, u(s.again), "。", s.always && "想改次数，选“以后都允许”。"), pick("once"), pick("run"), s.always && pick("always"), box),
+    label: () => labels[way],
+    value: () => {
+      if (way === "run") return { whole_run: true };
+      if (way !== "always") return {};
+      const always = times.value();
+      return always && { always };
+    },
+  };
+}
+
 /** 别的应用请求它做的：第一个是引起的，后面是经过的。每次调用都新画一份。 */
 function causedBy(p, apps) {
   const [by, ...through] = p.askers ?? [];
@@ -262,6 +303,7 @@ const plainly = {
   "fs.create": (a) => `新建 ${a.path}`, "fs.append": (a) => `在 ${a.path} 末尾加内容`, "fs.replace": (a) => `把 ${a.path} 整个换成新的内容`,
   "fs.write": (a) => `写入 ${a.path}`, "fs.edit": (a) => `修改 ${a.path}`,
   "net.get": (a) => `读取 ${a.url}${a.secret ? `，带上密钥 ${a.secret}` : ""}`,
+  "net.send": (a) => URL.canParse(a.url) && `向 ${new URL(a.url).hostname} 提交内容：${a.method} ${a.url}，${a.secret ? `带上密钥 ${a.secret}` : "不带密钥"}`,
   "notify": (a) => `通知“${a.title}”：${a.body}`,
 };
 function told(p, apps) {
@@ -280,7 +322,7 @@ function elsewhere(p, home) {
     if (r.kind === "path") return r.value !== written[n++];
     if (r.kind === "secret") return r.value !== a.secret;
     if (r.kind === "event") return r.value !== a.type;
-    return !(p.capability === "net.get" ? URL.canParse(a.url) && new URL(a.url).hostname === r.value : p.summary.includes(`（${r.value}）`));
+    return !(["net.get", "net.send"].includes(p.capability) ? URL.canParse(a.url) && new URL(a.url).hostname === r.value : p.summary.includes(`（${r.value}）`));
   });
 }
 const places = { path: "实际位置", domain: "网站", event: "事件类型", secret: "带上密钥" };
@@ -300,7 +342,14 @@ function contents(p, apps, from, home) {
         !k.ours && h("p", {}, "这件事是应用自己定的，不是 wishledger 定的。它自己说是：“", u(k.title ?? ""), "”"),
         k.by_app ? object("交给", handler(k, apps)) : h("p", { class: "warning" }, "现在没有应用来做它。"),
       ],
-      p.detail ? [given("path", p.args?.path), h("h3", {}, "改动（+ 加上，- 去掉）"), diff(p.detail, !!p.args?.path)]
+      p.capability === "net.send" ? [
+        object("发到", exact(p.resources.find((r) => r.kind === "domain")?.value ?? "?")),
+        object("密钥", p.args?.secret ? exact(p.args.secret) : "不带密钥"),
+        p.items && [h("h3", {}, "内容"), sendItems(p.items)],
+        h("h3", {}, p.items ? "原始请求，要发出去的全部内容" : "要发出去的全部内容"), inFull(p.detail.replace(/\n+$/, "")),
+        h("p", { class: "hint" }, "批准以后发出的就是这一份，发出去收不回。"),
+      ]
+        : p.detail ? [given("path", p.args?.path), h("h3", {}, "改动（+ 加上，- 去掉）"), diff(p.detail, !!p.args?.path)]
         : p.fields?.length > 0 ? p.fields.map(handed)
         : Object.entries(p.args ?? {}).map(([name, v]) => given(name, v)),
       elsewhere(p, home).map((r) => object(places[r.kind], exact(r.value))),
@@ -320,6 +369,23 @@ function handler(k, apps) {
 /** 一个参数：短的一行，长的一块。 */
 const given = (name, v) => (v === undefined ? null
   : h("div", { class: "argument" }, h("span", { class: "label" }, argument[name] ?? u(name)), v === null ? h("p", { class: "hint" }, "没有写") : words(typeof v === "string" ? v : JSON.stringify(v))));
+
+/** 核心从真正要发的正文里逐项列出来的，一项占一行；列不出来就说明，看下面原始的。 */
+function sendItems({ items, why }) {
+  if (why) return h("p", { class: "warning" }, "没有逐项列出：", u(why), "。请看下面的原始请求。");
+  if (items.length === 0) return h("p", { class: "hint" }, "里面没有内容。");
+  const value = (v) => (v.kind === "text" ? exact(v.text)
+    : v.kind === "long" ? [v.start && [exact(v.start), "… "], h("span", { class: "hint" }, `（只是开头，共 ${v.lines > 1 ? `${v.lines} 行、` : ""}${v.chars} 字，全文在下面）`)]
+    : h("span", { class: "hint" }, v.kind === "group" ? (v.count > 0 ? `（${v.count} 项）` : "（没有内容）") : v.kind === "empty" ? "（空的）" : "（没有值）"));
+  return h("ul", { class: "send-items" }, items.map((i) => h("li", { class: `depth-${i.depth}` },
+    h("span", { class: "label" }, i.name.nth ? `第 ${i.name.nth} 个` : exact(i.name.name), "："), value(i.value))));
+}
+
+/** 全部显示，不收起来。 */
+function inFull(text) {
+  const { lines, special } = exactLines(text);
+  return [hidden(special), verbatim(lines)];
+}
 
 function words(text) {
   const { lines, special } = exactLines(text);

@@ -17,6 +17,7 @@ use wishledger_core::{
     progress::{StepKind, WishProgress},
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore},
+    send_items::{ItemName, ItemValue, SendItems},
     switches::item_text,
     text::exact,
     timeline::{EntryKind, Flag, Operation, OperationStatus, RunDetail, TimelineEntry},
@@ -121,6 +122,14 @@ pub fn review(r: &PermissionReview) -> String {
     clean(out.trim_end())
 }
 
+/// 预演给出的细节是什么。
+fn detail_title(capability: &str) -> &'static str {
+    match capability {
+        capability::SEND => "要发出去的全部内容",
+        _ => "改动",
+    }
+}
+
 pub fn plan(p: &Plan) -> String {
     let mut out = format!(
         "计划 {}（{} 版本 {}）\n",
@@ -141,7 +150,12 @@ pub fn plan(p: &Plan) -> String {
         let _ = writeln!(out, "  - {by}{}{undo}", esc(&i.preview.summary));
         // 写文件的：和原来哪里不同；太长时另外给出要写的全部内容
         if !i.preview.detail.is_empty() {
-            let _ = writeln!(out, "    改动：{}", block(&i.preview.detail));
+            let _ = writeln!(
+                out,
+                "    {}：{}",
+                detail_title(&i.capability),
+                block(&i.preview.detail)
+            );
         }
         if let (true, Some(s)) = (i.preview.truncated, i.args["content"].as_str()) {
             let _ = writeln!(
@@ -267,6 +281,10 @@ fn entry(e: &TimelineEntry) -> String {
     }
     if e.undoable > 0 {
         let _ = write!(out, " 可撤销 {}", e.undoable);
+        if !e.lasting.is_empty() {
+            let (can, not) = (e.undo_kinds.join("、"), e.lasting.join("、"));
+            let _ = write!(out, "（只有{can}；{not}收不回）");
+        }
     }
     if e.undone > 0 {
         let _ = write!(out, " 已撤销 {}", e.undone);
@@ -395,6 +413,17 @@ fn effects(o: &Operation) -> String {
     }
     if let Some(s) = r["stopped"].as_str() {
         let _ = write!(out, "\n        被中止：{}", esc(s));
+    }
+    if o.capability == capability::SEND {
+        let what = match r["result"].as_str() {
+            Some("already_sent") => "以前提交过一样的，这次没有再提交；那次的状态码",
+            Some("preview") => return out,
+            _ => "状态码",
+        };
+        let _ = write!(out, "\n        {what} {}", r["status"]);
+        if let Some(to) = r["location"].as_str() {
+            let _ = write!(out, "，要转到 {}，没有跟着去", esc(to));
+        }
     }
     // 读到的文件内容不记，这里只有大小和校验和
     if capability::file_content(&o.capability).is_some() {
@@ -531,6 +560,13 @@ pub fn whole_run(p: &PendingApproval) -> Option<String> {
             esc(&p.app)
         ),
         None => format!("这次运行里，“{what}”都允许"),
+    })
+    .map(|s| match &p.send {
+        Some(o) => format!(
+            "{s}（后面的内容不会先给你看；最多再自动提交 {} 次）",
+            o.batch
+        ),
+        None => s,
     })
 }
 
@@ -683,8 +719,19 @@ fn asked_for(p: &PendingApproval) -> String {
                 let _ = write!(out, "\n        {}，{}", esc(k), text(&v));
             }
         } else if !p.detail.is_empty() {
+            if let Some(x) = &p.items {
+                out += &send_items(x);
+            }
             let detail = p.detail.trim_end_matches('\n');
-            let _ = write!(out, "\n        改动，{}", text(detail));
+            let _ = write!(
+                out,
+                "\n        {}，{}",
+                detail_title(&p.capability),
+                text(detail)
+            );
+            if p.capability == capability::SEND {
+                out += "\n        批准以后发出的就是这一份，发出去收不回";
+            }
         }
     }
     if let Some((by, through)) = caused_by(p) {
@@ -723,6 +770,40 @@ fn asked_for(p: &PendingApproval) -> String {
             esc(&p.capability),
             permissions::of_app(&p.app)
         );
+    }
+    out
+}
+
+/// 往网站提交的，逐项列出来；全文另外显示。
+fn send_items(x: &SendItems) -> String {
+    if let Some(why) = &x.why {
+        return format!("\n        没有逐项列出：{why}。请看下面的原始请求");
+    }
+    let mut out = String::from("\n        内容（逐项）：");
+    for i in &x.items {
+        let name = match &i.name {
+            // 名字里有冒号的加上引号，看得出到哪里为止
+            ItemName::Name(n) if n.contains(['：', ':', '"']) => format!("{n:?}"),
+            ItemName::Name(n) => esc(n),
+            ItemName::Nth(n) => format!("第 {n} 个"),
+        };
+        let value = match &i.value {
+            ItemValue::Text { text } => esc(text),
+            ItemValue::Long {
+                start,
+                chars,
+                lines,
+            } => format!(
+                "{}…（只是开头，共 {lines} 行、{chars} 字，全文在下面）",
+                esc(start)
+            ),
+            ItemValue::Group { count: 0 } => "（没有内容）".into(),
+            ItemValue::Group { count } => format!("（{count} 项）"),
+            ItemValue::Empty => "（空的）".into(),
+            ItemValue::Null => "（没有值）".into(),
+        };
+        let depth = "  ".repeat(i.depth as usize);
+        let _ = write!(out, "\n          {depth}{name}：{value}");
     }
     out
 }
@@ -1234,11 +1315,13 @@ pub fn rule(r: &Rule) -> String {
     let s = &r.spec;
     if let (Some(of), Some(app)) = (&r.switch, &s.app) {
         return format!(
-            "{:>4}  {}  应用 {}  权限 {}（在 wishledger permissions 里改）",
+            "{:>4}  {}  应用 {}  权限 {}{}（在 wishledger permissions 里改）",
             r.id,
             r.choice().title(),
             esc(app),
-            esc(&item_text(of))
+            esc(&item_text(of)),
+            r.per_day
+                .map_or(String::new(), |n| format!("，{}", permissions::limit(&n)))
         );
     }
     let outcome = match &s.outcome {

@@ -161,6 +161,7 @@ impl Reader<'_> {
             cancelled: &|| None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            sending: None,
             read: &OnceLock::new(),
             session: None,
             record_data: &|_| Ok(()),

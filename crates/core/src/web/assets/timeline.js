@@ -13,13 +13,16 @@ import { small } from "/touch.js";
 import { trying } from "/trial.js";
 import { goneOptions } from "/uninstall.js";
 import {
-  asked, basis, capability, encoding, flags, money, notDone, operationStatus, status, tag, time,
+  asked, basis, capability, encoding, flags, money, notDone, operationStatus, status, tag, time, undoLimits,
 } from "/words.js";
 
 const kinds = { plan: "执行计划", undo: "撤销" };
 /** 用户在应用的界面里点了什么；按钮上的字是应用写的。 */
 const clicked = (e) => e.kind === "action" && (e.action ? ["你点了“", u(e.action), "”"] : "你在它的界面里的操作");
 const MAX = 500;
+/** 应用说的话，标题里、一行里大约放得下几个字。 */
+const SHORT = 40;
+const ROW = 100;
 
 export async function show(root, { query }) {
   if (query.get("run")) return one(root, Number(query.get("run")));
@@ -148,7 +151,9 @@ async function one(root, id) {
   function renew(e) {
     entry = e;
     const { main, sub } = headline(e, true);
-    fill(top, picture(e), h("div", {}, h("h1", {}, main), h("p", { class: "hint" },
+    // 应用和 agent 说的可能很长，标题只露开头，全文在下面
+    const long = !clicked(e) && (e.task ?? e.app_says ?? "").length > SHORT;
+    fill(top, picture(e), h("div", {}, h("h1", { class: long && "long" }, main), h("p", { class: "hint" },
       e.uninstalled || e.kind === "agent" ? u(e.app_name, "name") : h("a", { href: `#/app/${encodeURIComponent(e.app_id)}` }, u(e.app_name, "name")),
       "，", time(e.time), sub && ["，", sub]), h("div", { class: "entry-tags" }, tags(e))));
   }
@@ -169,7 +174,7 @@ const dayOf = (ms) => {
 const picture = (e) => tile(!e.uninstalled && looks.get(e.app_id) || { icon: e.kind === "agent" ? "terminal" : "blocks" });
 const tags = (e) => [e.flags.map((f) => tag(flags[f])),
   e.in_progress && tag(["进行中", "new"]),
-  e.undone > 0 && tag([e.undoable > 0 ? `已撤销 ${e.undone}` : "已撤销", "off"]),
+  e.undone > 0 && tag([e.undoable > 0 ? `已撤销 ${e.undone}` : e.lasting?.length > 0 ? "撤销了能撤的" : "已撤销", "off"]),
   e.erased && tag(["内容已删除", "off"]),
   e.uninstalled && tag(["应用已卸载", "off"])];
 
@@ -205,7 +210,8 @@ function entryRow(e, today) {
       h("span", { class: "entry-summary" }, main), says,
       e.input_error && h("span", { class: "entry-more bad" }, `${notDone(e)}，它说：`, u(e.input_error.slice(0, 200))),
       e.error && h("span", { class: "entry-more bad" }, u(e.error.split("\n")[0].slice(0, 200))),
-      h("span", { class: "entry-app" }, u(e.app_name, "name"), "，", when(e), e.requested_by && ["（应 ", u(e.requested_by), " 的请求）"], sub && ["，", sub])),
+      h("span", { class: "entry-app" }, u(e.app_name, "name"), "，", when(e), e.requested_by && ["（应 ", u(e.requested_by), " 的请求）"], sub && ["，", sub]),
+      undoLimits(e) && h("span", { class: "entry-more" }, undoLimits(e))),
     h("span", { class: "entry-tags" }, tags(e))];
   };
   const open = async () => {
@@ -239,22 +245,28 @@ function entryRow(e, today) {
     renew(did.fresh.entry);
     // 顺利的说一声就够了；有没恢复的，或它还会自己再做的，要停下来说
     const { r } = did;
-    if (r.done.length > 0 && r.skipped.length === 0 && (!r.enabled || e.kind === "action")) toast(`撤销了 ${r.done.length} 项`);
-    else await confirm({ title: "撤销的结果", body: undone(r, e), ok: "知道了" });
+    if (r.done.length > 0 && r.skipped.length === 0 && (!r.enabled || e.kind === "action")) toast([`撤销了 ${r.done.length} 项`, undoLimits(now)].filter(Boolean).join("，"));
+    else await confirm({ title: "撤销的结果", body: undone(r, now), ok: "知道了" });
   }, { "aria-label": `撤销：${e.summary.slice(0, 40)}` }, "正在撤销…"));
   const row = h("li", { class: "entry-row", "data-run": e.run_id }, head, undo, body);
   return row;
 }
 
+/** 列出几项，多的只说还有几项。 */
+const FEW = 5;
+const few = (all) => [ul(all.slice(0, FEW).map((o) => exact(o.summary)), "plain dots"), all.length > FEW && h("p", {}, `还有 ${all.length - FEW} 项。`)];
+
 /** 先说清会撤销什么，同意了才做。返回结果，和撤销以后的这次运行。 */
 async function undoing(d, args) {
   const all = d.operations.filter((o) => o.undoable && (!args.request || o.request_id === args.request));
-  const FEW = 5;
+  const lost = d.operations.filter((o) => o.lasting);
+  const reads = d.operations.some((o) => o.capability === "net.get" && o.status === "succeeded");
   const yes = await confirm({
     title: all.length > 1 ? `撤销这次运行的 ${all.length} 项操作？` : "撤销这项操作？",
-    body: [ul(all.slice(0, FEW).map((o) => exact(o.summary)), "plain dots"), all.length > FEW && h("p", {}, `还有 ${all.length - FEW} 项。`),
+    body: [few(all),
       h("p", {}, "会恢复成操作之前的样子。之后又被改过或移走的不会动，会列出来让你自己处理。"),
-      h("p", {}, "已经发出的通知和网络请求收不回来。")],
+      lost.length > 0 && h("div", { class: "risk" }, h("strong", {}, `${d.entry.lasting.join("、")}收不回，撤销后还在：`), few(lost)),
+      reads && h("p", {}, "读网页时发出的请求也收不回。")],
     ok: "撤销",
   });
   if (!yes) return null;
@@ -275,22 +287,24 @@ function runDetail(d, renew, body, merged, heading) {
   };
   const undo = (args) => async () => {
     const did = await undoing(d, args);
-    if (did) redraw(did.fresh, undone(did.r, e));
+    if (did) redraw(did.fresh, undone(did.r, did.fresh.entry));
   };
   const erase = (what, title, also) => async () => {
     if (await deleteContents(what, title, also)) redraw(await run("run", { run: e.run_id }));
   };
   const says = e.app_says && e.app_says.trim() !== e.summary.trim();
+  // 标题里放不下的，在这里给全文；自己的一页标题更大，放得更少
+  const whole = (text) => text.includes("\n") || text.length > (heading === "h2" ? SHORT : ROW);
   return h("div", { class: "run" },
     e.erased && h("p", { class: "erased" }, `${ERASED}。发生过什么、结果和花费的记录还在。`),
     (e.error || e.input_error) && h("div", { class: "trouble" },
       e.input_error && [h("strong", {}, `${notDone(e)}，它说：`), inlineOrBlock(e.input_error)],
       e.error && [h("strong", {}, "出错了"), failure(e.error)]),
-    e.task && e.task.includes("\n") && h("div", { class: "saying" }, h("small", {}, "你交给它的任务"), inlineOrBlock(e.task)),
-    says && (agent || e.kind !== "run" || e.error || e.app_says.includes("\n")) && h("div", { class: "saying" }, h("small", {}, agent ? "agent 说" : "应用说"), inlineOrBlock(e.app_says)),
+    e.task && whole(e.task) && h("div", { class: "saying" }, h("small", {}, "你交给它的任务"), inlineOrBlock(e.task)),
+    says && (agent || e.kind !== "run" || e.error || whole(e.app_says)) && h("div", { class: "saying" }, h("small", {}, agent ? "agent 说" : "应用说"), inlineOrBlock(e.app_says)),
     h("div", { class: "run-do" },
       e.undoable > 0 && action(e.undoable > 1 ? `撤销全部 ${e.undoable} 项` : "撤销", undo({ run: e.run_id }), {}, "正在撤销…"),
-      fixing(d)),
+      fixing(d), undoLimits(e) && h("p", { class: "hint" }, undoLimits(e), "。")),
     h("section", {}, h(heading, {}, "做了什么"),
       ops.length === 0 ? h("p", { class: "hint" }, "没有发出任何请求。")
         : h("ol", { class: "operations" }, ops.map((o) => operation(o, e, undo, erase, ops.length === 1)))),
@@ -318,6 +332,7 @@ function undone(r, e) {
     h("strong", {}, r.done.length > 0 ? `撤销了 ${r.done.length} 项` : "没有撤销成"),
     ul(r.done.map((x) => exact(x)), "plain"), skipped(r),
     r.removed_dirs.length > 0 && [h("p", {}, "顺便删掉了已经空了的文件夹："), ul(r.removed_dirs.map((x) => exact(x)), "plain")],
+    r.done.length > 0 && undoLimits(e) && h("p", {}, undoLimits(e), "。"),
     r.enabled && still);
 }
 
@@ -341,6 +356,7 @@ function operation(o, e, undo, erase, only) {
     command && block(command, { max: 40 }),
     question(o),
     o.capability === "llm.ask" && o.status !== "in_progress" && trying(o),
+    o.capability === "net.send" && submitted(o),
     changes(r),
     typeof r.diff === "string" && r.diff && part("改动内容", block(r.diff, { diff: true, max: 200 })),
     [["stdout", "标准输出"], ["stderr", "标准错误"]].map(([k, name]) => typeof r[k] === "string" && r[k] && part(name, block(r[k], { max: 200 }))),
@@ -361,6 +377,21 @@ function operation(o, e, undo, erase, only) {
 }
 /** 点开以后不再套着折起来的，长的由 `block` 自己截。 */
 const part = (name, ...what) => h("div", { class: "part" }, h("p", { class: "label" }, name), what);
+
+const RESULTS = { sent: "提交了", already_sent: "以前提交过一样的，这次没有再提交", preview: "只预演，没有提交" };
+/** 往网站提交：发出去的正文，和对方的回复。 */
+function submitted(o) {
+  const a = o.args ?? {};
+  const r = o.reply;
+  const body = a.text ?? (a.json === undefined ? a.form && Object.entries(a.form).map(([k, v]) => `${JSON.stringify(k)} = ${JSON.stringify(v)}`).join("\n") : JSON.stringify(a.json, null, 2));
+  const text = (name, value) => typeof value === "string" && value
+    && h("details", { open: value.length < 1000 }, h("summary", {}, name), block(value, { max: 200 }));
+  return h("div", {},
+    r && h("dl", { class: "facts" }, fact("结果", RESULTS[r.result] ?? "？"),
+      r.result !== "preview" && fact("状态码", [String(r.status), r.status >= 400 && "，对方没有收下", r.location && ["，要转到 ", exact(r.location), "，没有跟着去"]])),
+    text("提交的内容", body), text("对方的回复", r?.body),
+    r?.incomplete && h("p", { class: "hint" }, "对方的回复没有收全。"));
+}
 
 const PARTS = {
   args: "请求的内容", reply: "回复", "reply.body": "网页正文", "reply.content": "文件内容", "reply.data": "文件内容", "reply.diff": "改动内容",

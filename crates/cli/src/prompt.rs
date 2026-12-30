@@ -26,6 +26,29 @@ fn pending(c: &Client, run: Option<i64>) -> Result<Vec<PendingApproval>, String>
     }
 }
 
+/// 往网站提交的选“这次运行里都允许”，后面的内容不会先给用户看：说清楚，再问一次。
+fn sure(p: &PendingApproval) -> bool {
+    let Some(s) = &p.send else {
+        return true;
+    };
+    let text = format!(
+        "这次运行里，它接着往 {} 提交的内容不会先给你看，发出去收不回；最多再自动提交 {} 次，到了再问你。",
+        show::esc(&s.site),
+        s.batch
+    );
+    if !std::io::stdin().is_terminal() {
+        eprintln!("{text}\n要在终端里确认，或到网页界面里选；没有答复");
+        return false;
+    }
+    terminal::ask_yes(&text, "这次运行里都允许吗？")
+}
+
+/// `approve --whole-run`：往网站提交的要再确认一次。
+pub fn sure_of_whole_run(c: &Client, id: i64) -> Result<bool, String> {
+    let all = pending(c, None)?;
+    Ok(all.iter().find(|p| p.id == id).is_none_or(sure))
+}
+
 fn ask(c: &Client, p: &PendingApproval, stop: &dyn Fn() -> bool) -> Result<(), String> {
     let more = match (&p.command, show::whole_run(p)) {
         (Some(_), _) => "，a = 以后在这个目录（不含子目录）都允许完全相同的命令".into(),
@@ -50,12 +73,17 @@ fn ask(c: &Client, p: &PendingApproval, stop: &dyn Fn() -> bool) -> Result<(), S
         "n" | "N" | "no" | "否" => (false, String::new()),
         other => (false, other.to_string()),
     };
+    if whole_run && !sure(p) {
+        println!("没有答复，它还在等。");
+        return ask(c, p, stop);
+    }
     let answer = Command::Answer {
         id: p.id,
         digest: p.digest.clone(),
         allow,
         note,
         whole_run,
+        always: None,
     };
     c.run(answer)?;
     if let (true, Some(command)) = (always, &p.command) {

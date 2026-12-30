@@ -17,13 +17,13 @@ use serde_json::{Value, json};
 use crate::{
     agent::Session,
     approver::{
-        ASK_USER, Answer, Asked, AskedBy, Basis, DecideRequest, Decision, RequestedContract,
+        ASK_USER, Answer, Asked, AskedBy, Basis, DecideRequest, Decision, RequestedContract, ToAsk,
         Verdict,
     },
     asking::{AskedInRun, Asking},
     bounds,
     builtin::{BuiltinActor, Cx, FileRead, Overlay},
-    capability::{self, CapabilitySpec, Effect, LLM, ScopeKind},
+    capability::{self, CapabilitySpec, Effect, LLM, NetSendArgs, ScopeKind},
     contract_file::{Agreed, is_versioned},
     contract_value::{RawFiles, for_ledger},
     core::{Core, LoadedApp},
@@ -32,6 +32,7 @@ use crate::{
     progress::Chat,
     runs::ForRequest,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stop, Stopped, StoppedBy},
+    sends::{self, Sending},
     text::clip,
     types::{ErrorCode, Message, Preview, Reply, RequestError, RequestResult, Resource},
     uninstall::is_cleared,
@@ -208,6 +209,10 @@ struct Step<'a> {
     raw_files: Option<&'a Mutex<RawFiles>>,
     /// 得到允许时，哪些规则要求过询问；还没有决定时为空
     asked_by: OnceLock<BTreeSet<i64>>,
+    /// 往网站提交时：是哪件事，以前提交过没有
+    sending: OnceLock<Sending>,
+    /// 往网站提交、没有问过用户就允许了
+    auto_send: OnceLock<()>,
     /// 应用读了哪个文件，`fs.read`、`fs.read_raw`、`fs.read_image` 执行后才有
     read: OnceLock<FileRead>,
 }
@@ -219,6 +224,8 @@ enum Asks {
     Ask,
     /// 只是预演，不会执行：不打扰用户
     Later,
+    /// 以前往网站提交过，这次不会再提交
+    Already,
     /// 用户刚确认了包含它的计划，就是答复
     Confirmed,
 }
@@ -352,6 +359,8 @@ impl Core {
             file_bytes: &run.file_bytes,
             raw_files: Some(&run.raw_files),
             asked_by: OnceLock::new(),
+            sending: OnceLock::new(),
+            auto_send: OnceLock::new(),
             read: OnceLock::new(),
         };
         let result = match &handler {
@@ -377,11 +386,22 @@ impl Core {
 
     fn process(&self, run: &Run, step: &Step, handler: &Handler) -> RequestResult {
         let collector = run.preview.as_deref();
+        if let Some(a) = sending_args(step)
+            && let Err(e) = (self.sending(step.app.id(), &a, &run.asked.sends))
+                .map(|s| step.sending.get_or_init(|| s))
+        {
+            return self.finish(step, Err(e), None);
+        }
         let preview = self.preview(step, handler, collector);
+        let already = sends::already(&preview.data);
         let waiting = Instant::now();
         let only_preview = collector.is_some()
             && matches!(handler, Handler::Builtin(s, _) if s.effect == Effect::Mutating);
-        let asks = if only_preview { Asks::Later } else { Asks::Ask };
+        let asks = match only_preview {
+            _ if already => Asks::Already,
+            true => Asks::Later,
+            false => Asks::Ask,
+        };
         let decision = self.decide(step, &preview, asks);
         run.idle(waiting.elapsed());
         if let Err(e) = decision.and_then(|_| {
@@ -398,6 +418,9 @@ impl Core {
         }
         if let Reply::Error(e) = preview.outcome {
             return self.finish(step, Err(e), None);
+        }
+        if already {
+            return self.finish(step, preview.outcome.into_result(), None);
         }
         if let (Some(c), Handler::Builtin(spec, actor)) = (collector, handler)
             && spec.effect == Effect::Mutating
@@ -544,6 +567,7 @@ impl Core {
             cancelled,
             model_time: step.model_time,
             file_bytes: step.file_bytes,
+            sending: step.sending.get(),
             read: &step.read,
             session: step.session,
             record_data,
@@ -603,6 +627,12 @@ impl Core {
             {
                 Some(format!("没有得到允许：{}，{WITHDRAWN}", step.capability))
             }
+            // 往网站提交，没有问过用户；他刚刚改回了每次都问
+            Ok(Verdict::Ask(now))
+                if step.auto_send.get().is_some() && now.capability == ASK_USER =>
+            {
+                Some(format!("没有得到允许：{}，{WITHDRAWN}", step.capability))
+            }
             Ok(_) => None,
             Err(e) => Some(internal(e).message),
         }
@@ -613,7 +643,20 @@ impl Core {
         let q = self.question(step, preview);
         let mut pointless = false;
         let mut rules = BTreeSet::new();
-        let decision = match self.approver().check(&q).map_err(internal)? {
+        let mut verdict = self.approver().check(&q).map_err(internal)?;
+        let sends = step.capability == capability::SEND
+            && matches!(asks, Asks::Ask)
+            && matches!(preview.outcome, Reply::Ok(_));
+        if let Verdict::Final(d) = &mut verdict
+            && d.allowed
+            && sends
+        {
+            match self.auto_send(&q, step.request_id).map_err(internal)? {
+                Ok(said) => d.basis.text += &said,
+                Err(why) => verdict = Verdict::Ask(ToAsk::user(why)),
+            }
+        }
+        let decision = match verdict {
             Verdict::Final(d) => d,
             Verdict::Ask(need) => {
                 rules.clone_from(&need.rules);
@@ -637,6 +680,17 @@ impl Core {
                         allowed: true,
                         basis: Basis {
                             text: format!("{}（只预演，没有询问）", need.basis.text),
+                            ..need.basis
+                        },
+                        asked: vec![],
+                    },
+                    Asks::Already => Decision {
+                        allowed: true,
+                        basis: Basis {
+                            text: format!(
+                                "{}（以前提交过，没有再提交，也没有询问）",
+                                need.basis.text
+                            ),
                             ..need.basis
                         },
                         asked: vec![],
@@ -670,6 +724,9 @@ impl Core {
         };
         self.record_decision(step.run_id, step.request_id, &decision, preview)?;
         if decision.allowed {
+            if sends && (decision.asked.last()).is_none_or(|a| a.capability != ASK_USER) {
+                step.auto_send.get_or_init(|| ());
+            }
             // 执行中遇到新的资源时还会再查，那时的不算
             step.asked_by.get_or_init(|| rules);
             Ok(())
@@ -782,9 +839,9 @@ impl Core {
             };
             self.record_start(step.run_id, step.request_id, step.capability, &p)
         };
-        // 问模型要排队、重试，可能等很久：其间收紧了就不再发
+        // 问模型要排队、重试，可能等很久：其间收紧了就不再发。往网站提交的收不回，发之前也再看一次
         let cancelled = || {
-            let slow = step.capability == "llm.ask";
+            let slow = ["llm.ask", capability::SEND].contains(&step.capability);
             self.stopped(step)
                 .or_else(|| slow.then(|| self.withdrawn(step, preview))?)
         };
@@ -929,6 +986,8 @@ impl Core {
             file_bytes: &AtomicU64::new(0),
             raw_files: None,
             asked_by: OnceLock::new(),
+            sending: OnceLock::new(),
+            auto_send: OnceLock::new(),
             read: OnceLock::new(),
         };
         // 记下请求之后再看：在这之后才清除的，写数据时会发现
@@ -946,12 +1005,26 @@ impl Core {
             let e = RequestError::failed("计划里只能有内置 actor 的操作");
             return self.finish(&step, Err(e), None);
         };
+        // 是哪件事在预演时就定了
+        if step.capability == capability::SEND {
+            let key = item.preview.check["key"].as_str().unwrap_or_default();
+            let s = self.sent_before(app.id(), key.into()).map_err(internal)?;
+            step.sending.get_or_init(|| s);
+        }
         let now = self.preview(&step, &handler, None);
-        if let Err(e) = self.decide(&step, &now, Asks::Confirmed) {
+        let already = sends::already(&now.data);
+        let asks = match already {
+            true => Asks::Already,
+            false => Asks::Confirmed,
+        };
+        if let Err(e) = self.decide(&step, &now, asks) {
             return self.finish(&step, Err(e), None);
         }
         if let Reply::Error(e) = now.outcome {
             return self.finish(&step, Err(e), None);
+        }
+        if already {
+            return self.finish(&step, now.outcome.into_result(), None);
         }
         if now.check != item.preview.check {
             let e = RequestError::new(ErrorCode::Changed, "和预演时不一样了，已跳过");
@@ -959,6 +1032,11 @@ impl Core {
         }
         self.execute(&step, actor, &now, None)
     }
+}
+
+/// 格式对的 `net.send` 的参数。
+fn sending_args(step: &Step) -> Option<NetSendArgs> {
+    (step.capability == capability::SEND).then(|| capability::parse(step.args).ok())?
 }
 
 fn check(schema: &Value, value: &Value, what: &str) -> RequestResult<()> {

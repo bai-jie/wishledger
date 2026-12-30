@@ -18,6 +18,7 @@ use crate::{
     core::{Core, json_column},
     ledger::{DbResult, Record, RecordType},
     news::SYSTEM,
+    sends,
     timeline::RunDetail,
     types::Event,
     ui,
@@ -474,8 +475,12 @@ impl Core {
         }
         let run = self.run_of_event(r.event, &r.apps[0])?;
         let (event, depth) = self.original(r.event, &r.apps[0], run.as_ref())?;
-        let until = self.now() + GRANT_TIME;
+        let now = self.now();
+        let until = now + GRANT_TIME;
+        // 已经往网站提交过的，重新运行时不再提交
+        let origin = self.origin_of_event(r.event)?;
         self.publish_and_wait(event, parent, depth, |tx, event| {
+            sends::rerun(tx, event, &r.apps[0], &origin, now)?;
             let n = tx.execute(
                 "UPDATE unanswered SET rerun = ?2, until = ?3, view = 'null'
                  WHERE request_id = ?1 AND rerun IS NULL",

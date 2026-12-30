@@ -24,6 +24,7 @@ use crate::{
         ItemNow, PermissionItem, Permissions, SECRET, Scope, ScopeItem, expand_home, valid_domain,
         valid_folder,
     },
+    sends::PerDay,
     types::{Preview, Resource},
 };
 
@@ -74,9 +75,12 @@ pub struct Rule {
     /// 只能在权限那里改，不能当规则添加、删除
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch: Option<PermissionItem>,
+    /// 往网站提交的开关选了“允许”时，24 小时内最多自动提交几次
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub per_day: Option<PerDay>,
 }
 
-/// 一条权限选了什么（权限开关）。
+/// 一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize, JsonSchema,
 )]
@@ -90,6 +94,14 @@ pub enum Choice {
 }
 
 impl Choice {
+    /// 没有选过时是哪个。往网站提交的收不回，所以先问；其他的，确认权限就是允许。
+    pub fn unset(permission: &str) -> Self {
+        match permission {
+            capability::SEND => Self::Ask,
+            _ => Self::Allow,
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Self::Allow => "允许",
@@ -116,6 +128,22 @@ impl Rule {
             Outcome::Allow => Choice::Allow,
             Outcome::Ask { .. } => Choice::Ask,
             Outcome::Deny => Choice::Deny,
+        }
+    }
+
+    /// 权限开关现在算什么。往网站提交的“允许”只对选的时候看到的网站有效：
+    /// 设置换了别的网站，就回到每次都问。
+    pub(crate) fn choice_for(&self, i: &ItemNow) -> Choice {
+        let unset = Choice::unset(&i.of.permission);
+        match (self.choice(), &i.scope) {
+            (Choice::Allow, Some(Scope::Domains(now))) if unset != Choice::Allow => {
+                match now.iter().all(|d| self.spec.domains.contains(d)) {
+                    true => Choice::Allow,
+                    false => unset,
+                }
+            }
+            (Choice::Allow, _) => unset,
+            (c, _) => c,
         }
     }
 }
@@ -349,6 +377,23 @@ pub struct ToAsk {
     pub rules: BTreeSet<i64>,
 }
 
+impl ToAsk {
+    /// 没有规则要求，但要先问用户。
+    pub(crate) fn user(why: impl Into<String>) -> Self {
+        Self {
+            capability: ASK_USER.into(),
+            basis: Basis {
+                kind: BasisKind::Default,
+                rule_id: None,
+                text: why.into(),
+                detail: None,
+            },
+            note: String::new(),
+            rules: BTreeSet::new(),
+        }
+    }
+}
+
 /// 决定。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Decision {
@@ -403,11 +448,13 @@ pub fn list_rules(store: &Store) -> DbResult<Vec<Rule>> {
 pub(crate) fn rules_in(tx: &Transaction) -> DbResult<Vec<Rule>> {
     let read = |id: i64, body: &str| -> serde_json::Result<Rule> {
         let mut spec: Value = serde_json::from_str(body)?;
-        let switch = spec.as_object_mut().and_then(|o| o.remove("switch"));
+        let mut take = |k: &str| spec.as_object_mut().and_then(|o| o.remove(k));
+        let (switch, per_day) = (take("switch"), take("per_day"));
         Ok(Rule {
             id,
             spec: serde_json::from_value(spec)?,
             switch: switch.map(serde_json::from_value).transpose()?,
+            per_day: per_day.map(serde_json::from_value).transpose()?,
         })
     };
     tx.prepare_cached("SELECT id, body FROM rules ORDER BY id")?
@@ -428,10 +475,14 @@ pub(crate) fn add_rule(
     tx: &Transaction,
     spec: &RuleSpec,
     switch: Option<&PermissionItem>,
+    per_day: Option<PerDay>,
 ) -> DbResult<i64> {
     let mut body = capability::to_value(spec);
     if let Some(s) = switch {
         body["switch"] = capability::to_value(s);
+    }
+    if let Some(n) = per_day {
+        body["per_day"] = capability::to_value(&n);
     }
     tx.execute("INSERT INTO rules(body) VALUES(?1)", [body.to_string()])?;
     Ok(tx.last_insert_rowid())
@@ -682,6 +733,8 @@ impl Approver<'_> {
         let mut ask: Option<ToAsk> = None;
         let mut asking = BTreeSet::new();
         let mut allow = None;
+        // 往网站提交的：用户在开关里选了“允许”的那几条
+        let mut opened: Vec<(&PermissionItem, Basis)> = vec![];
         let command = q.workdir.as_deref().filter(|_| q.capability == "cmd.run");
         for rule in rules {
             let matched = self.matches(&rule, q);
@@ -729,10 +782,19 @@ impl Approver<'_> {
                         });
                     }
                 }
-                Outcome::Allow => {
-                    allow.get_or_insert(basis(&rule, None));
-                }
+                Outcome::Allow => match matched.flatten() {
+                    Some(i) if rule.choice_for(i) == Choice::Allow => {
+                        opened.push((&i.of, basis(&rule, Some(i))));
+                    }
+                    Some(_) => {}
+                    None => {
+                        allow.get_or_insert(basis(&rule, None));
+                    }
+                },
             }
+        }
+        if q.capability == capability::SEND {
+            return Ok(self.check_send(q, base, ask, asking, opened));
         }
         Ok(match (ask, allow) {
             (Some(a), _) => Verdict::Ask(ToAsk { rules: asking, ..a }),
@@ -754,6 +816,41 @@ impl Approver<'_> {
             }),
             _ => Verdict::Final(base),
         })
+    }
+
+    /// 往网站提交：只有用户自己能同意。他在开关里选了“允许”的才不问；
+    /// 一般的“允许”规则、模型的同意都不算。更严的规则照样有效。
+    fn check_send(
+        &self,
+        q: &DecideRequest,
+        base: Decision,
+        ask: Option<ToAsk>,
+        rules: BTreeSet<i64>,
+        opened: Vec<(&PermissionItem, Basis)>,
+    ) -> Verdict {
+        let again = crate::sends::again(&q.preview.data).is_some();
+        let touched: Vec<_> = (self.touched(q).into_iter())
+            .filter(|i| i.of.permission == capability::SEND)
+            .collect();
+        let open = !touched.is_empty()
+            && (touched.iter()).all(|i| opened.iter().any(|(of, _)| **of == i.of));
+        match ask {
+            Some(a) if a.capability == ASK_USER || open && !again => {
+                Verdict::Ask(ToAsk { rules, ..a })
+            }
+            None if open && !again => Verdict::Final(Decision {
+                basis: (opened.into_iter().next()).map_or(base.basis, |(_, b)| b),
+                allowed: true,
+                asked: vec![],
+            }),
+            _ => Verdict::Ask(ToAsk {
+                rules,
+                ..ToAsk::user(match again {
+                    true => "以前提交过一次，不知道有没有成功，再提交要先问你",
+                    false => crate::sends::ASKS,
+                })
+            }),
+        }
     }
 
     /// 规则里的一个目录：解析符号链接前后的位置都算，免得换一个链接就管不到。

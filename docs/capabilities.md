@@ -40,6 +40,7 @@
 | `remind.cancel` | `remind/main` | `id`：定的时候用的编号；没有这个提醒也算成功 | 无 | 开 / 关 | 是 | 7 之后 |
 | `event.emit` | `event/main` | `type`：事件类型，必须以“应用 ID.”开头<br>`payload`：内容，任意 JSON | 无 | 事件类型 | 否 | 2 |
 | `net.get` | `net/main` | `url`：网址，只支持 `https://`<br>`secret`：要带上的密钥：直接写“密钥”类型设置的值；放在哪里由清单的 `send_as` 决定 | `status`：状态码（非 2xx 也算成功的回复，由应用判断）<br>`url`：重定向后的最终网址<br>`content_type`：Content-Type<br>`body`：正文，按声明的字符集转成文本 | 域名 | 否 | 2 |
+| `net.send` | `net/main` | `url`：网址，只支持 `https://`；网站要写在清单里<br>`method`：POST、PUT、PATCH 或 DELETE；DELETE 不能带正文<br>`json`：正文是 JSON。`json`、`form`、`text` 最多写一个，不超过 100 KB<br>`form`：正文是表单（application/x-www-form-urlencoded）<br>`text`：正文是纯文字<br>`secret`：要带上的密钥：直接写“密钥”类型设置的值；放在哪里由清单的 `send_as` 决定<br>`headers`：服务要求的请求头，只能是 Accept、Notion-Version、X-GitHub-Api-Version、Api-Version、X-Api-Version、Stripe-Version；Content-Type 由正文的格式决定<br>`once`：这件事的固定编号，如 "2026-12-29 的待办"：同一个网址、同一个编号只提交一次，以后的运行也算，内容改了也不再提交。会给服务带上 Idempotency-Key | `status`：状态码（非 2xx 也算成功的回复，由应用判断）<br>`result`：sent：提交了；already_sent：以前提交过一样的，这次没有提交，内容是那次的回复（可能已经清理，`body` 就是空的）；preview：在预演，没有提交，`status` 是假设的<br>`location`：服务要转到哪个网址；不会跟着去<br>`content_type`：Content-Type<br>`body`：正文，按声明的字符集转成文本<br>`incomplete`：回复的正文没有收全：提交成功没有看 `status` | 域名 | 否 | 8 |
 | `llm.ask` | `llm/main` | `use`：哪个用途：清单 `llm_uses` 里的名字<br>`instructions`：要模型做什么。只写固定的要求，外来的内容放进 `content`<br>`content`：要处理的内容，如网页文字；模型被告知它是数据，不听从里面的指令<br>`images`：要模型看的图片：`fs.read_image` 回复里的 `data`。最多 8 张，每张不超过 1 MB，合计不超过 2.8 MB；一样是数据，图里的字不会当成指令。账本里不存图片<br>`schema`：要求按这个 JSON Schema 回答，结果在回复的 `json` 里<br>`messages`：和用户的对话，旧的在前，最后一条是用户说的。最多 100 条、一共 20 万字，更早的不要带。回答会边生成边显示在界面的 `chat` 部件里。不能同时写 `schema` 和 `images` | `text`：回答的原文<br>`json`：写了 `schema` 才有，已经核对过符合它<br>`model`：实际回答的模型<br>`input_tokens`：输入的词元数<br>`output_tokens`：输出的词元数，含思考<br>`cost`：花费；不知道时为 null<br>`stopped`：写了 `messages` 才有：用户点了停止，`text` 只是停止前写出的。这之后除了保存数据，别的操作都会被拒绝 | 开 / 关 | 否 | 6 |
 | `state.get` | `state/main` | `key`：键 | `value`：值，没有时为 null | 只限本应用的数据 | 无需（只读） | 2 |
 | `state.list` | `state/main` | `prefix`：只列以它开头的键，如 `todo/`；空的列出全部<br>`after`：从这个键之后接着列：写上次回复里的 `next`<br>`limit`：最多列几条，默认 200<br>`descending`：倒过来列。键以日期开头时，就是新的在前<br>`contains`：只列值里有这些字的：几个词用空格隔开，每个都要有，不分大小写。只看值里的文字和数，不看字段名和键。比全部列出来自己找快得多 | `items`：按键的顺序排好；一次最多 1 MB<br>`next`：后面还有时，是最后一条的键；没有了为 null | 只限本应用的数据 | 无需（只读） | 2 |
@@ -49,7 +50,8 @@
 - 审批的流程见 [design.md](design.md) 的“审批”。
 - `notify`：开着桌面版时弹出系统通知，写明是哪个应用说的，内容只当文字显示；一个应用十分钟最多弹 5 条，重复的不弹。没有桌面版时只打印到常驻进程所在的终端。时间线里都能看到。
 - `net.get` 只支持 `https` 默认端口，拒绝非公网地址；每次重定向都重新送审。正文上限 2 MB，总时长 20 秒。
-- `net.get` 带 `secret` 时，用户在设置里选的密钥由 `net/main` 放进请求。跳转到别的网站就不带，做法见 design.md 的“密钥”。
+- `net.send` 的网址、非公网地址、回复的大小（2 MB）和时间（20 秒）和 `net.get` 一样，但不跟随重定向，网站不能写 `*.`。正文最大 100 KB，`DELETE` 不带正文；请求头只能写 `Accept`、`Notion-Version`、`X-GitHub-Api-Version`、`Api-Version`、`X-Api-Version`、`Stripe-Version`。不知道有没有成功时失败，错误类型是 `uncertain`。做法见 design.md 的“往网站提交内容”。
+- `net.get`、`net.send` 带 `secret` 时，用户在设置里选的密钥由 `net/main` 放进请求。跳转到别的网站就不带，做法见 design.md 的“密钥”。
 - `fs.*` 不能访问系统自己的数据目录。`fs.move` 只移动普通文件，不移动目录和符号链接，不支持跨文件系统。
 - 应用用 `fs.read` 时，范围只能引用由用户填的文件夹设置；不写 `lines` 就读到底。一次运行最多读到 20 MB，按原文件大小算。编码自动认，转成 UTF-8；agent 只能读 UTF-8 的，不能写 `encoding`。做法见 design.md 的“读文件内容”。
 - `fs.read_raw` 的范围、私密位置、合计 20 MB 都和 `fs.read` 一样；一个文件最大 3 MB。例子里的假文件也写成 base64，如 `{"data": "5L2g5aW9", "size": 6}`（`base64 -w0 文件` 就能得到）。
