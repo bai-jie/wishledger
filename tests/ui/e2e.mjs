@@ -1026,9 +1026,13 @@ async function home() {
 /** 暂时没有响应。接着 approving。 */
 async function offline() {
   step("断开：暂时没有响应会自己恢复");
+  // 最早的那一个等了一路，机器忙时可能快满五分钟了：换一个新的
+  const waiting = async () => JSON.parse(await cli("--json", "approvals")).data;
+  for (const p of await waiting()) await cli("reject", String(p.id), p.digest, "换一个");
+  await host.agent("true");
+  const left = await until("新的一个", async () => (await waiting())[0]);
   await go("#/approvals/99999");
   await see("你要看的那个请求已经答复过");
-  const [left] = JSON.parse(await cli("--json", "approvals")).data;
   await page.evaluate((h) => { location.hash = h; }, `#/approvals/${left.id}`);
   // 换页动画还在放、刚放完时都锁着：在页面里一直看，分两步查会晚
   const locked = await page.evaluate(async () => {
@@ -1459,6 +1463,8 @@ async function optional() {
   await closed();
   await see("你没有给它这个权限");
   await shot("用到时要权限-不给", { only: ["", "-手机"] });
+  // 先收起这一句：下面等到的要是新的一句，不然点它时正好被换掉
+  await click("知道了", "#main");
   await click("抄第二条", "#main");
   await see("改主意了");
   assert.equal(await card(), null, "不给以后不再弹");
