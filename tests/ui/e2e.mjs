@@ -476,6 +476,9 @@ async function basics() {
   await shot("撤销确认", { only: ["", "-手机"] });
   await click("撤销", "dialog");
   await see("撤销了 2 项");
+  // 按文件夹分开，只写文件名，不列一长串完整路径
+  const undone = (await page.$eval(".result", (e) => e.innerText)).replace(/\s+/g, " ");
+  for (const t of ["移回 ~/Downloads，2 个", "旅行.jpg 从 ~/Downloads/图片", "setup.dmg 从 ~/Downloads/安装包", "已经空了的文件夹：~/Downloads/"]) assert.ok(undone.includes(t), `没有写：${t}\n${undone}`);
   assert.ok(!(await text()).includes("可撤销 2"), "这一行的标记也要更新");
   assert.deepEqual(await host.files("Downloads"), ["notes.txt", "setup.dmg", "旅行.jpg"].sort());
   await shot("撤销后", { only: [""] });
@@ -2583,6 +2586,7 @@ async function writing() {
   await click("撤销全部 2 项");
   await click("撤销", "dialog");
   await see("撤销了 2 项");
+  await see(`删除新建的 ~/Downloads/${added[0]}`);
   assert.deepEqual(await host.files("Downloads"), before);
 }
 

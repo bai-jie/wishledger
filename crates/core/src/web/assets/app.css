@@ -279,6 +279,7 @@ h1 .tag { vertical-align: 4px; }
 .app-head { display: grid; gap: var(--s1); }
 .steps, .result { padding: var(--s4) var(--s6); }
 .result { display: grid; gap: var(--s2); }
+.result > h3 { font-size: var(--font); color: var(--ink); }
 .stepper { list-style: none; padding: 0; display: flex; gap: var(--s1); }
 .stepper li { flex: 1; color: var(--muted); font-size: var(--text-xs); padding-top: var(--s2); border-top: 4px solid var(--sunken); border-image: none; white-space: nowrap; }
 .stepper .done { border-color: var(--accent); }
@@ -618,6 +619,8 @@ dialog[open] { display: grid; gap: var(--s3); }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 .dialog-body { display: grid; gap: var(--s2); }
 .dialog-body ul { padding-left: var(--s4); }
+.dialog-body ul.rows { padding-left: 0; }
+.dialog-body > .result { padding: 0; background: none; box-shadow: none; }
 dialog .buttons { justify-content: flex-end; }
 #notice { position: fixed; right: 24px; bottom: 24px; z-index: 5; }
 #notice p { background: var(--ink); color: var(--bg); padding: var(--s2) var(--s4); border-radius: var(--radius-m); max-width: 420px; }

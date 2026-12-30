@@ -852,13 +852,11 @@ fn tidy_preview_confirm_undo() {
     assert!(e.dl("new.jpg").exists() && e.dl("图片/b.png").exists());
     let u = e.undo(r.run_id);
     assert_eq!(u.done.len(), 2);
-    assert_eq!(
-        u.removed_dirs,
-        [e.dl("安装包")
-            .canonicalize()
-            .unwrap_or(e.options.home.join("Downloads/安装包"))
-            .display()
-            .to_string()]
+    assert_eq!(u.removed_dirs, ["~/Downloads/安装包"], "写给用户看的不写全");
+    assert!(
+        u.done
+            .contains(&"把 ~/Downloads/安装包/app.dmg 移回 ~/Downloads/app.dmg".into()),
+        "{u:?}"
     );
     assert!(e.dl("a.jpg").exists() && !e.dl("安装包").exists() && e.dl("图片").exists());
     let again = e.fail(Command::UndoRun { run: r.run_id });

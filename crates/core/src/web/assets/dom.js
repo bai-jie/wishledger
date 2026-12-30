@@ -370,16 +370,16 @@ export function raise(d, closed) {
 /** 说给手指听（phone.js）：done 做好了，error 没做成。 */
 export const feel = (kind) => document.dispatchEvent(new CustomEvent("feel", { detail: kind }));
 
-/** 要用户再确认一次的对话框。`body` 说清后果；返回是否同意。 */
-export function confirm({ title, body, ok, danger = false, check, ready = () => true }) {
+/** 要用户再确认一次的对话框。`body` 说清后果；返回是否同意。`told`：已经做完了，只是告诉他，没有“取消”。 */
+export function confirm({ title, body, ok, danger = false, check, ready = () => true, told }) {
   return new Promise((resolve) => {
     const agreed = check && h("input", { type: "checkbox", onchange: () => { yes.disabled = !agreed.checked; } });
-    const yes = button(ok, () => { if (ready()) d.close("yes"); }, { class: danger ? "danger" : "primary", disabled: !!check });
+    const yes = button(ok, () => { if (ready()) d.close("yes"); }, { class: danger ? "danger" : "primary", disabled: !!check, autofocus: !!told });
     const d = h("dialog", { "aria-labelledby": "dialog-title" },
       h("h2", { id: "dialog-title" }, title),
       h("div", { class: "dialog-body" }, body),
       check && h("label", { class: "check" }, agreed, check),
-      h("div", { class: "buttons" }, button("取消", () => d.close(), { autofocus: true }), yes));
+      h("div", { class: "buttons" }, !told && button("取消", () => d.close(), { autofocus: true }), yes));
     raise(d, () => resolve(d.returnValue === "yes"));
   });
 }

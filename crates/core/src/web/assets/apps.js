@@ -516,19 +516,29 @@ const isMove = (i) => i.capability === "fs.move" && typeof i.args.from === "stri
   && i.preview.summary === `把 ${i.args.from} 移动到 ${i.args.to}` && !elsewhere(i);
 /** 经过符号链接等，实际位置和写的不是一处。 */
 const elsewhere = (i) => i.capability === "fs.move" && i.preview.resources.some((r, n) => !r.value.endsWith(String([i.args.from, i.args.to][n]).replace(/^~/, "")));
-function moved(items) {
+function moved(items, { move = "移到", old = "原来叫", most = items.length, heading = "h3" } = {}) {
   const to = new Map();
   for (const i of items) {
     const [folder] = parts(i.args.to);
     if (!to.has(folder)) to.set(folder, []);
     to.get(folder).push(i);
   }
-  return [...to].map(([folder, all]) => h("section", { class: "moves" }, h("h3", {}, `移到 `, exact(folder), `，${all.length} 个`),
-    h("ul", { class: "rows" }, all.map((i) => {
-      const [[from, was], [, name]] = [parts(i.args.from), parts(i.args.to)];
-      return h("li", {}, h("p", {}, exact(name), " ", !i.undoable && tag(["不能撤销", "warn"])),
-        h("p", { class: "hint" }, "从 ", exact(from), was !== name && ["，原来叫 ", exact(was)]));
-    }))));
+  const rows = (some) => h("ul", { class: "rows" }, some.map((i) => {
+    const [[from, was], [, name]] = [parts(i.args.from), parts(i.args.to)];
+    return h("li", {}, h("p", {}, exact(name), " ", !i.undoable && tag(["不能撤销", "warn"])),
+      h("p", { class: "hint" }, "从 ", exact(from), was !== name && [`，${old} `, exact(was)]));
+  }));
+  return [...to].map(([folder, all]) => h("section", { class: "moves" }, h(heading, {}, `${move} `, exact(folder), `，${all.length} 个`),
+    rows(all.slice(0, most)),
+    all.length > most && h("details", {}, h("summary", {}, `还有 ${all.length - most} 个`), rows(all.slice(most)))));
+}
+
+/** 撤销了的：移回去的按文件夹分开，和移的时候一样；别的照核心写的。`ops`：那次运行的操作；`heading`：小标题是第几级。 */
+export function takenBack(done, ops, heading) {
+  const back = new Map(ops.filter((o) => o.capability === "fs.move" && o.args).map((o) => [`把 ${o.args.to} 移回 ${o.args.from}`, o.args]));
+  const others = done.filter((x) => !back.has(x));
+  const moves = done.filter((x) => back.has(x)).map((x) => ({ args: { from: back.get(x).to, to: back.get(x).from }, undoable: true }));
+  return [moved(moves, { move: "移回", old: "刚才叫", most: 5, heading }), others.length > 0 && ul(others.map((x) => exact(x)), "plain")];
 }
 
 /** 预演中没成的，核心写成“能力：原因”。 */
