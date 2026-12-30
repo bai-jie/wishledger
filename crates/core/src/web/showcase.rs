@@ -23,7 +23,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "apps" => "apps",
         "home" | "opened" => "home",
         "confirm_permissions" | "set_settings" | "enable" | "disable" | "rollback" => "app",
-        "install_sample" => "installed",
+        "install_sample" | "update_bundled" => "installed",
         "enable_together" => "enabled_together",
         "permissions" | "set_permission" | "set_optional" => "permissions",
         "contract" => "contract",
@@ -112,7 +112,8 @@ fn result_of(command: &str) -> Option<&'static str> {
         | "set_model_price"
         | "set_record_input"
         | "delete_upgrade_backup"
-        | "cancel_look_wish" => "done",
+        | "cancel_look_wish"
+        | "mute_bundled" => "done",
         _ => return None,
     })
 }

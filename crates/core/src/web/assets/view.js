@@ -420,7 +420,8 @@ export async function show(root, { id, reload, shared }) {
     const late = (...content) => tellLater("应用“", line(name, LABEL), "”（", u(id), "）里，它写着“", line(label, LABEL), "”的操作：", content);
     queue.tail = queue.tail.then(async () => {
       unsent--;
-      const slow = from === "chat" ? undefined : setTimeout(() => queue.page?.working(), 700);
+      // 画布里自己记的不打断；真的慢了才说
+      const slow = from === "chat" ? undefined : setTimeout(() => queue.page?.working(), from === "canvas" ? 3000 : 700);
       const tap = crypto.randomUUID();
       queue.tap = watchTap({ tap, label, here: () => !!queue.page, home: shared.home_folder, told: (mine, others) => queue.page?.working(mine, others, true) });
       try {
