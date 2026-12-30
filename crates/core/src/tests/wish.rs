@@ -56,7 +56,14 @@ impl Fake {
         fs::read_to_string(self.dir.join(format!("prompt{n}"))).unwrap()
     }
     fn calls(&self) -> usize {
-        fs::read_to_string(self.dir.join("n")).map_or(0, |t| t.trim().parse().unwrap())
+        loop {
+            match fs::read_to_string(self.dir.join("n")) {
+                Err(_) => return 0,
+                // 脚本写之前先清空，正好读到空的就再读
+                Ok(t) if t.is_empty() => std::thread::yield_now(),
+                Ok(t) => return t.trim().parse().unwrap(),
+            }
+        }
     }
     /// 开始一次许愿，不等它。
     fn start(&self, text: &str, app: Option<&str>) -> i64 {
