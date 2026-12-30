@@ -21,21 +21,21 @@
 :root, .guard, dialog:not(.ui-sheet), .sketch {
   --space: 1; --radius: 20px;
   --bg: #f5f6f7; --surface: #ffffff; --sunken: #eef0f2; --ink: #131416; --muted: #5f636b; --faint: #9a9ea6; --line: #0000000f; --line-strong: #8e939b;
-  --primary: #131416; --primary-ink: #ffffff; --accent: #0f6e53; --accent-ink: #ffffff; --accent-soft: #e2f2ec; --bad: #b0271d; --bad-soft: #fbe9e7;
+  --primary: #131416; --primary-ink: #ffffff; --accent: #4f3fc4; --accent-ink: #ffffff; --accent-soft: #ebe8fc; --good: #0f6e53; --good-soft: #e2f2ec; --bad: #b0271d; --bad-soft: #fbe9e7;
   --warn: #7a5100; --warn-soft: #fdf1d8; --warn-line: #d9a63a; --add: #e3f3e8; --del: #fae6e3; --edge: #0000000f; --shade: #1a24301a;
-  --glow-1: #a9e8d9; --glow-2: #bccfff; --glow-3: #ffe0c8;
+  --glow-1: #cdc6ff; --glow-2: #c4d8ff; --glow-3: #ffd6e4;
 }
 @supports (color: light-dark(#fff, #000)) {
   :root, .guard, dialog:not(.ui-sheet), .sketch {
     --bg: light-dark(#f5f6f7, #0c0d0f); --surface: light-dark(#ffffff, #17181b); --sunken: light-dark(#eef0f2, #212327);
     --ink: light-dark(#131416, #f1f2f4); --muted: light-dark(#5f636b, #9ba0a8); --faint: light-dark(#9a9ea6, #656a72);
     --line: light-dark(#0000000f, #ffffff14); --line-strong: light-dark(#8e939b, #6a6f78); --primary: light-dark(#131416, #f1f2f4);
-    --primary-ink: light-dark(#ffffff, #131416); --accent: light-dark(#0f6e53, #5fd0a5); --accent-ink: light-dark(#ffffff, #0d2119);
-    --accent-soft: light-dark(#e2f2ec, #17352b); --bad: light-dark(#b0271d, #ff9c8d); --bad-soft: light-dark(#fbe9e7, #3a201d);
+    --primary-ink: light-dark(#ffffff, #131416); --accent: light-dark(#4f3fc4, #b3a6ff); --accent-ink: light-dark(#ffffff, #17113a);
+    --accent-soft: light-dark(#ebe8fc, #29244d); --good: light-dark(#0f6e53, #5fd0a5); --good-soft: light-dark(#e2f2ec, #17352b); --bad: light-dark(#b0271d, #ff9c8d); --bad-soft: light-dark(#fbe9e7, #3a201d);
     --warn: light-dark(#7a5100, #efc567); --warn-soft: light-dark(#fdf1d8, #33290f); --warn-line: light-dark(#d9a63a, #a47c26);
     --add: light-dark(#e3f3e8, #1c3627); --del: light-dark(#fae6e3, #40241f); --edge: light-dark(#0000000f, #ffffff14);
     --shade: light-dark(#1a24301a, #00000080);
-    --glow-1: light-dark(#a9e8d9, #0f4a3f); --glow-2: light-dark(#bccfff, #1f3177); --glow-3: light-dark(#ffe0c8, #3b1f66);
+    --glow-1: light-dark(#cdc6ff, #2e2578); --glow-2: light-dark(#c4d8ff, #1b3a78); --glow-3: light-dark(#ffd6e4, #4d1d4c);
   }
 }
 /* 由上面几个算出来的：在哪里换，就在哪里重新算。
@@ -144,7 +144,7 @@ time, .left { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* 按钮和表单 */
 button, .button {
-  font: inherit; font-weight: 600; line-height: var(--leading); color: var(--ink); background: var(--surface); border: 0; box-shadow: var(--shadow);
+  font: inherit; font-weight: 600; line-height: var(--leading); color: var(--ink); background: var(--button, var(--surface)); border: 0; box-shadow: var(--shadow);
   border-radius: var(--radius-round); padding: var(--s2) var(--s4); min-height: 36px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: var(--s1); white-space: nowrap;
 }
 @media (hover: hover) { button:hover:not(:disabled), .button:hover { background: var(--sunken); } }
@@ -230,13 +230,14 @@ input:is([type=checkbox], [type=radio]) { accent-color: var(--primary); }
 @media (hover: hover) { .app-name:hover .name { text-decoration: underline; } }
 .status::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: var(--s2); border: 1.5px solid currentColor; vertical-align: 1px; }
 .status { white-space: nowrap; color: var(--muted); font-size: var(--text-s); }
-.status.on { color: var(--accent); }
+.status.on { color: var(--good); }
 .status.on::before { background: currentColor; }
 .status.bad { color: var(--bad); }
 .status.bad::before { background: currentColor; border-radius: 1px; }
 .tag { display: inline-block; font-size: var(--text-xs); padding: 0 var(--s2); border-radius: 6px; background: var(--sunken); color: var(--muted); white-space: nowrap; font-weight: 600; }
 .tag.bad { background: var(--bad-soft); color: var(--bad); }
-.tag.new, .tag.on { background: var(--accent-soft); color: var(--accent); }
+.tag.new { background: var(--accent-soft); color: var(--accent); }
+.tag.on { background: var(--good-soft); color: var(--good); }
 .tag.warn { background: var(--warn-soft); color: var(--warn); }
 h1 .tag { vertical-align: 4px; }
 .attention, .risk { display: grid; gap: var(--s1); background: var(--warn-soft); border-radius: var(--radius-m); padding: var(--s3) var(--s4); }
@@ -328,7 +329,7 @@ details[open]:not(.menu, .step, .folds > *) > summary { margin-left: calc(var(--
 .wish-tools { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); padding: var(--s1); }
 .wish-tools > :last-child { margin-left: auto; flex: none; }
 .wish-tools button { min-height: 42px; padding-inline: var(--s6); }
-.wish-tools select, .filters select { width: auto; min-width: 0; max-width: 100%; border: 0; border-radius: var(--radius-round); background-color: var(--sunken); font-size: var(--text-s); font-weight: 600; padding: var(--s2) var(--s8) var(--s2) var(--s4); min-height: 38px; text-overflow: ellipsis; }
+.wish-tools select, .filters select { width: auto; min-width: 0; max-width: 100%; border: 0; border-radius: var(--radius-round); background-color: var(--button-in, var(--sunken)); font-size: var(--text-s); font-weight: 600; padding: var(--s2) var(--s8) var(--s2) var(--s4); min-height: 38px; text-overflow: ellipsis; }
 .filters select { background-color: var(--surface); box-shadow: var(--shadow); }
 .wishes a { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; gap: var(--s3); padding: var(--s3) 0; color: inherit; text-decoration: none; align-items: baseline; }
 @media (hover: hover) { .wishes a:hover .wish-text { text-decoration: underline; } }
@@ -340,7 +341,7 @@ details[open]:not(.menu, .step, .folds > *) > summary { margin-left: calc(var(--
 .bubble { max-width: 88%; padding: var(--s2) var(--s3); border-radius: var(--radius-m); background: var(--surface); box-shadow: var(--shadow); overflow-wrap: anywhere; }
 .mine > .bubble { background: var(--sunken); box-shadow: none; }
 .bubble > .prose { border: 0; padding: 0; }
-.tried .yes { color: var(--accent); font-weight: 600; } .tried .no { color: var(--bad); font-weight: 600; }
+.tried .yes { color: var(--good); font-weight: 600; } .tried .no { color: var(--bad); font-weight: 600; }
 .prose { display: grid; gap: var(--s1); border-left: 3px solid var(--line); padding-left: var(--s3); overflow-wrap: anywhere; min-width: 0; }
 .prose p { min-height: 1em; unicode-bidi: isolate; }
 
@@ -349,7 +350,7 @@ details[open]:not(.menu, .step, .folds > *) > summary { margin-left: calc(var(--
 .now-doing { font-weight: 600; }
 .now-steps { list-style: none; padding: 0; display: grid; gap: var(--s2); }
 .now-steps li { display: grid; grid-template-columns: 18px minmax(0, max-content) minmax(0, 1fr) auto; gap: var(--s2); align-items: baseline; color: var(--muted); }
-.now-steps li::before { content: "✓"; color: var(--accent); font-weight: 600; }
+.now-steps li::before { content: "✓"; color: var(--good); font-weight: 600; }
 .now-steps .now-last { color: var(--ink); }
 .now-steps .now-last::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); align-self: center; justify-self: center; }
 .now-time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: var(--text-s); }
@@ -375,7 +376,7 @@ a.entry-head { color: inherit; text-decoration: none; }
 /* 展开的一项自成一块：底色不同、缩进，里面的字都比它小 */
 .entry-row > .detail { grid-column: 1 / -1; margin: 0 0 var(--s3) calc(34px + var(--s3)); background: var(--surface); border-radius: var(--radius-m); padding: var(--s4) var(--s4); } /* 34 是图标的宽度，不是间距 */
 .entry-row[data-open] .entry-summary { font-weight: 600; }
-.entry-undo button { min-height: 32px; padding: var(--s1) var(--s4); font-size: var(--text-s); }
+.entry-undo button { min-height: 32px !important; padding: var(--s1) var(--s4); font-size: var(--text-s); }
 @media (hover: hover) { .entry-head:is(a, button):hover:not(:disabled) { background: none; } }
 @media (hover: hover) { .entry-head:is(a, button):hover .entry-summary { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); } }
 .entry-head time { color: var(--muted); font-size: var(--text-s); }

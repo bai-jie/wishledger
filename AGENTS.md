@@ -86,6 +86,7 @@
 ## 代码在哪：桌面版、安卓版
 
 - 桌面版：`crates/desktop/src/`（`shell.rs` 总管，`server.rs` 启动 `wishledger`，`pages.rs` 窗口能去哪里，`notices.rs` 弹哪些通知，`linux.rs` 和 `mac.rs` 各管一个系统的托盘、通知、退出等，函数要一样；`once.rs` 只开一个（Mac 用），`received.rs` 读用户打开的应用文件，`autostart.rs` 登录后自动启动（和命令行共用核心的 `autostart.rs`），`packaging/`、`mac/` 打包），它要的消息从核心的 `news.rs` 来；不要给网页 Tauri 的权限。
+- 图标：只改 `packaging/icon.py`，再运行它，各处的图标都由它生成。
 - 安卓版：外壳 `android/`，核心那一头 `crates/cli/src/android.rs`，网页里只有手机才有的在 `phone.js`；分享出去和别的 app 交来的文件在 `Files.kt`；通知弹哪些和桌面版共用 `crates/desktop/src/notices.rs`。
 
 ## 约定

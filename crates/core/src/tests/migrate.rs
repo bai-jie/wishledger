@@ -381,7 +381,13 @@ fn everything_works_afterwards() {
     let only = &["a.example.com".to_string()][..];
     assert_eq!(sends, [("tidy", only), ("poster", only)], "没有变宽");
     let look = e.look().now;
-    assert_eq!((look.look.font_size, look.trying), (18, None));
+    // 以前没有的几项是默认的，看起来和升级前一样
+    let same = crate::looks::Look {
+        font_size: 18,
+        pinned: vec!["notes".into()],
+        ..Default::default()
+    };
+    assert_eq!((look.look, look.trying), (same, None));
     assert_eq!(look.apps.len(), 1);
     assert_eq!(super::models::info(&e).configs.len(), 1);
     let Response::Secrets(secrets) = e.run(Command::Secrets {}) else {

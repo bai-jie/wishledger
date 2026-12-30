@@ -33,6 +33,7 @@ use paint::{Paint, paint};
 
 pub const RADIUS: std::ops::RangeInclusive<u8> = 0..=28;
 pub const FONT_SIZE: std::ops::RangeInclusive<u8> = 13..=22;
+pub const CLEAR: std::ops::RangeInclusive<u8> = 0..=100;
 pub const MAX_COLUMNS: u8 = 4;
 pub const MAX_GLOW: usize = 3;
 pub const MAX_PINNED: usize = 12;
@@ -83,6 +84,89 @@ pub enum Density {
     #[default]
     Normal,
     Roomy,
+}
+
+/// 卡片、按钮、底栏用什么做的。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Material {
+    /// 白卡片加影子，稍微透一点
+    #[default]
+    Soft,
+    /// 没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色
+    Tonal,
+    /// 内容是实的，浮在上面的底栏和按钮是玻璃
+    Glass,
+}
+
+/// 手机上底栏的样子。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Bar {
+    /// 浮着的一条
+    #[default]
+    Float,
+    /// 贴着底边，和屏幕一样宽
+    Dock,
+}
+
+/// 选中的那一项。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Selected {
+    /// 整格垫一块灰底
+    #[default]
+    Fill,
+    /// 整格垫底，图标和字用主题色
+    Tint,
+    /// 只在图标后面垫一块主题色的浅底
+    Pill,
+}
+
+/// 列表的各行。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Lists {
+    /// 连成一片，中间一条细线
+    #[default]
+    Joined,
+    /// 一行一块，隔开一点
+    Apart,
+}
+
+/// 按下时怎么变。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Press {
+    /// 缩小一点
+    #[default]
+    Shrink,
+    /// 圆角变方，颜色变深
+    Morph,
+    /// 变大一点，亮起来
+    Glow,
+}
+
+/// 动作的弹性。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Motion {
+    /// 直接到位，不回弹
+    Calm,
+    #[default]
+    Normal,
+    /// 回弹明显
+    Lively,
+}
+
+/// 页名和段标题。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Titles {
+    #[default]
+    Normal,
+    /// 更大更粗
+    Large,
 }
 
 /// 首页上的应用怎么排。
@@ -149,6 +233,10 @@ pub struct Look {
     pub glow: Option<Vec<Color>>,
     pub effects: Effects,
     pub edge: Edge,
+    pub material: Material,
+    /// 半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清
+    #[schemars(range(min = 0, max = 100))]
+    pub clear: u8,
     /// 卡片的圆角，0～28 像素
     #[schemars(range(min = 0, max = 28))]
     pub radius: u8,
@@ -156,6 +244,10 @@ pub struct Look {
     #[schemars(range(min = 13, max = 22))]
     pub font_size: u8,
     pub density: Density,
+    pub titles: Titles,
+    pub lists: Lists,
+    pub press: Press,
+    pub motion: Motion,
     pub icons: IconStyle,
     pub layout: Layout,
     /// 首页的卡片分几列，0 是按宽度自动
@@ -169,6 +261,8 @@ pub struct Look {
     pub large: Vec<String>,
     /// 底栏从左到右；四项都要有
     pub nav: Vec<NavItem>,
+    pub bar: Bar,
+    pub selected: Selected,
 }
 
 impl Default for Look {
@@ -180,9 +274,15 @@ impl Default for Look {
             glow: None,
             effects: Effects::default(),
             edge: Edge::default(),
+            material: Material::default(),
+            clear: 50,
             radius: 20,
             font_size: 15,
             density: Density::default(),
+            titles: Titles::default(),
+            lists: Lists::default(),
+            press: Press::default(),
+            motion: Motion::default(),
             icons: IconStyle::default(),
             layout: Layout::default(),
             columns: 0,
@@ -190,6 +290,8 @@ impl Default for Look {
             pinned: vec![],
             large: vec![],
             nav: vec![NavItem::Apps, NavItem::Wish, NavItem::Timeline, NavItem::Me],
+            bar: Bar::default(),
+            selected: Selected::default(),
         }
     }
 }
@@ -217,6 +319,7 @@ impl Look {
             false => Err(format!("{what}要在 {} 到 {} 之间", r.start(), r.end())),
         };
         range("圆角", self.radius, RADIUS)?;
+        range("透明程度", self.clear, CLEAR)?;
         range("字号", self.font_size, FONT_SIZE)?;
         range("首页的列数", self.columns, 0..=MAX_COLUMNS)?;
         if self.glow.as_ref().is_some_and(|g| g.len() > MAX_GLOW) {
@@ -274,6 +377,12 @@ impl Look {
         say("背景光", glow(&from.glow), glow(&self.glow));
         say("特效", word(from.effects).into(), word(self.effects).into());
         say("卡片的边", word(from.edge).into(), word(self.edge).into());
+        say(
+            "材质",
+            word(from.material).into(),
+            word(self.material).into(),
+        );
+        say("透明程度", from.clear.to_string(), self.clear.to_string());
         say("圆角", from.radius.to_string(), self.radius.to_string());
         say(
             "字号",
@@ -281,6 +390,10 @@ impl Look {
             self.font_size.to_string(),
         );
         say("疏密", word(from.density).into(), word(self.density).into());
+        say("标题", word(from.titles).into(), word(self.titles).into());
+        say("列表", word(from.lists).into(), word(self.lists).into());
+        say("按下时", word(from.press).into(), word(self.press).into());
+        say("动作", word(from.motion).into(), word(self.motion).into());
         say("图标", word(from.icons).into(), word(self.icons).into());
         say(
             "首页的应用",
@@ -303,6 +416,12 @@ impl Look {
         );
         let words = |v: &[NavItem]| join(v.iter().map(|s| word(*s)));
         say("底栏", words(&from.nav), words(&self.nav));
+        say("底栏的样子", word(from.bar).into(), word(self.bar).into());
+        say(
+            "选中的",
+            word(from.selected).into(),
+            word(self.selected).into(),
+        );
         out
     }
 }
@@ -333,6 +452,13 @@ macro_rules! words {
 words!(Mode { System "跟随系统" Light "浅色" Dark "深色" });
 words!(Effects { Off "关" Soft "淡" Strong "强" });
 words!(Edge { Plain "普通" Glow "发光" });
+words!(Material { Soft "白卡片" Tonal "色块" Glass "玻璃" });
+words!(Bar { Float "浮着" Dock "贴着底边" });
+words!(Selected { Fill "灰底" Tint "主题色的字" Pill "图标垫底" });
+words!(Lists { Joined "连成一片" Apart "一行一块" });
+words!(Press { Shrink "缩小" Morph "变方" Glow "亮起" });
+words!(Motion { Calm "平稳" Normal "标准" Lively "活泼" });
+words!(Titles { Normal "标准" Large "大而粗" });
 words!(Density { Compact "紧凑" Normal "标准" Roomy "宽松" });
 words!(IconStyle { Color "彩色" Mono "单色" });
 words!(Layout { Cards "卡片" Rows "一行一个" Icons "图标" });
@@ -879,6 +1005,13 @@ mod tests {
         same("mode", Mode::ALL);
         same("effects", Effects::ALL);
         same("edge", Edge::ALL);
+        same("material", Material::ALL);
+        same("titles", Titles::ALL);
+        same("lists", Lists::ALL);
+        same("press", Press::ALL);
+        same("motion", Motion::ALL);
+        same("bar", Bar::ALL);
+        same("selected", Selected::ALL);
         same("density", Density::ALL);
         same("icons", IconStyle::ALL);
         same("layout", Layout::ALL);

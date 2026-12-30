@@ -275,6 +275,7 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 - 安卓版：外壳在 `android/`（Kotlin，不用 Gradle），和核心之间传什么写在 `crates/cli/src/android.rs`，做法见 [docs/android.md](docs/android.md)。先用 NDK（API 33）编译 `cargo build -p wishledger --target aarch64-linux-android`，再用 `android/build.sh arm64-v8a=…` 打安装包，要的工具见脚本开头。平时编译别的部分不需要这些。
 - 去哪里检查更新：编译时的环境变量 `WISHLEDGER_REPO`（`package.yml` 给的），和发布的名字 `WISHLEDGER_BUILD` 都有才会检查。
 - 试用版：`release.yml` 在 `main` 的 CI 结束后运行，用 `package.yml` 打包；该不该发、说明怎么写、清理哪些旧的都在 `packaging/dev_release.py`。只改了文档的不发。某一版缺 Mac 的包时，在 GitHub 上重跑那个提交的 CI 里的 `macos-arm64`（CI 里通过了、只是打包没成的，也可以重跑那次 Release 里失败的任务），成功后会自动补进那一版并改好说明；只能补还留着的版本，要在 30 天内重跑。
+- 换图标：改 `packaging/icon.py` 开头的“图形”，再运行 `python3 packaging/icon.py`（要 Pillow），网页、安卓、桌面版的图标一起换；不要直接改生成的文件，测试会核对。
 - 许可证：各安装包里的 `THIRD-PARTY-LICENSES.txt` 由 `packaging/licenses.py` 在打包时生成；新的依赖许可证不认识或缺原文时会失败，照它说的补。
 - 展示页：`python3 tests/ui/showcase.py`，打开它给的网址，不用编译、不启动常驻进程，就能看每个界面的各种状态（换宽度、深浅色；网址 `#状态编号` 直接指到一个状态），改了前端刷新就行。`--shots 输出目录` 给全部状态截图、拼成一张，并列出脚本错误、横向溢出和不合布局约定的地方（见 `docs/interaction.md` 的“布局”），约一分钟，要 Docker；再加 `--frames` 就不截图，改量滚动、换页每帧要多久。示意数据在 `tests/ui/showcase/states/`，由 `cargo test` 核对没有过时。
 - 改了许愿的提示词或部件，想知道做出来的界面好不好看：`tests/ui/looks.py`，同样几句愿望用新旧两个程序各做一遍，截图并排放，会花模型的钱。

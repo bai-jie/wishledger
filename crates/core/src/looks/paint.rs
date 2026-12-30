@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Effects, Look, Mode,
+    Effects, Look, Material, Mode,
     color::{BLACK, Color, Lch, WHITE},
 };
 
@@ -62,7 +62,7 @@ struct Base {
     surface: Color,
     sunken: Color,
     /// 直接写在底色上的字，都要看得清
-    inks: [Color; 4],
+    inks: [Color; 5],
     accent: Color,
     glow: [Color; 3],
 }
@@ -72,18 +72,19 @@ const LIGHT: Base = Base {
     bg: Color([0xf5, 0xf6, 0xf7]),
     surface: WHITE,
     sunken: Color([0xee, 0xf0, 0xf2]),
-    // ink、muted、bad、warn
+    // ink、muted、bad、warn、good
     inks: [
         Color([0x13, 0x14, 0x16]),
         Color([0x5f, 0x63, 0x6b]),
         Color([0xb0, 0x27, 0x1d]),
         Color([0x7a, 0x51, 0x00]),
+        Color([0x0f, 0x6e, 0x53]),
     ],
-    accent: Color([0x0f, 0x6e, 0x53]),
+    accent: Color([0x4f, 0x3f, 0xc4]),
     glow: [
-        Color([0xa9, 0xe8, 0xd9]),
-        Color([0xbc, 0xcf, 0xff]),
-        Color([0xff, 0xe0, 0xc8]),
+        Color([0xcd, 0xc6, 0xff]),
+        Color([0xc4, 0xd8, 0xff]),
+        Color([0xff, 0xd6, 0xe4]),
     ],
 };
 const DARK: Base = Base {
@@ -96,12 +97,13 @@ const DARK: Base = Base {
         Color([0x9b, 0xa0, 0xa8]),
         Color([0xff, 0x9c, 0x8d]),
         Color([0xef, 0xc5, 0x67]),
+        Color([0x5f, 0xd0, 0xa5]),
     ],
-    accent: Color([0x5f, 0xd0, 0xa5]),
+    accent: Color([0xb3, 0xa6, 0xff]),
     glow: [
-        Color([0x0f, 0x4a, 0x3f]),
-        Color([0x1f, 0x31, 0x77]),
-        Color([0x3b, 0x1f, 0x66]),
+        Color([0x2e, 0x25, 0x78]),
+        Color([0x1b, 0x3a, 0x78]),
+        Color([0x4d, 0x1d, 0x4c]),
     ],
 };
 
@@ -163,19 +165,9 @@ impl Base {
                 at(l - 0.33, c.min(0.03)),
             ),
         };
-        let ink = |of: Color, c: f64| {
-            let same = of.contrast(sunken).max(ENOUGH);
-            let l = of.lch().l;
-            let tinted = Lch {
-                l,
-                c: w.c.min(c),
-                h: w.h,
-            };
-            tinted.until(self.dark, |x| x.contrast(sunken) >= same)
-        };
         Ground {
-            ink: ink(self.inks[0], 0.03),
-            muted: ink(self.inks[1], 0.045),
+            ink: self.tinted(self.inks[0], 0.03, w, sunken),
+            muted: self.tinted(self.inks[1], 0.045, w, sunken),
             bg: bg.color(),
             surface: surface.color(),
             sunken,
@@ -184,14 +176,61 @@ impl Base {
         }
     }
 
-    fn accent(&self, wanted: Color, ground: Option<&Ground>) -> Accent {
+    /// 带一点 `hue` 的色调的字，在 `on` 上不比原来的差。
+    fn tinted(&self, of: Color, c: f64, hue: Lch, on: Color) -> Color {
+        let same = of.contrast(on).max(ENOUGH);
+        let from = Lch {
+            l: of.lch().l,
+            c: hue.c.min(c),
+            h: hue.h,
+        };
+        from.until(self.dark, |x| x.contrast(on) >= same)
+    }
+
+    /// 色块分层时的底：从主题色来，只留一点颜色。
+    fn tonal(&self, accent: Color) -> Ground {
+        let w = accent.lch();
+        let from = Lch {
+            l: if self.dark { 0.17 } else { 0.935 },
+            c: (w.c * 0.2).min(0.02),
+            h: w.h,
+        };
+        let ground = self.ground(from.color());
+        let surface = Lch {
+            l: if self.dark { 0.235 } else { 0.985 },
+            c: from.c * 0.5,
+            h: w.h,
+        };
+        // 没有影子，深色时卡片里的按钮、输入框全靠比卡片亮来分
+        let sunken = match self.dark {
+            true => Lch { l: 0.3, ..from }.color(),
+            false => ground.sunken,
+        };
+        Ground {
+            surface: surface.color(),
+            sunken,
+            ink: self.tinted(self.inks[0], 0.03, w, sunken),
+            muted: self.tinted(self.inks[1], 0.045, w, sunken),
+            ..ground
+        }
+    }
+
+    fn accent(&self, wanted: Color, ground: Option<&Ground>, material: Material) -> Accent {
         let w = wanted.lch();
+        // 色块分层时按钮、选中的都靠这块底，要看得出
+        let (l, c) = match (material == Material::Tonal, self.dark) {
+            (true, true) => (0.34, 0.07),
+            (true, false) => (0.9, 0.06),
+            (false, true) => (0.32, 0.06),
+            (false, false) => (0.94, 0.035),
+        };
+        let (ink, muted) = ground.map_or((self.inks[0], self.inks[1]), |g| (g.ink, g.muted));
         let soft = Lch {
-            l: if self.dark { 0.32 } else { 0.94 },
-            c: w.c.min(if self.dark { 0.06 } else { 0.035 }),
+            l,
+            c: w.c.min(c),
             h: w.h,
         }
-        .color();
+        .until(!self.dark, |c| readable(c, &[ink, muted]));
         let on = match ground {
             Some(g) => [g.bg, g.surface, g.sunken, soft],
             None => [self.bg, self.surface, self.sunken, soft],
@@ -211,22 +250,28 @@ impl Base {
     }
 
     /// 直接写在底色上的字。
-    fn inks(&self, ground: Option<&Ground>, accent: Option<&Accent>) -> [Color; 5] {
-        let [ink, muted, bad, warn] = self.inks;
+    fn inks(&self, ground: Option<&Ground>, accent: Option<&Accent>) -> [Color; 6] {
+        let [ink, muted, bad, warn, good] = self.inks;
         let (ink, muted) = ground.map_or((ink, muted), |g| (g.ink, g.muted));
         [
             ink,
             muted,
             bad,
             warn,
+            good,
             accent.map_or(self.accent, |a| a.accent),
         ]
     }
 
     fn tones(&self, look: &Look) -> Tones {
-        let ground = look.background.map(|c| self.ground(c));
+        let tonal = look.material == Material::Tonal;
+        let accent = (look.accent).or_else(|| tonal.then_some(self.accent));
+        let ground = match look.background {
+            Some(c) => Some(self.ground(c)),
+            None => accent.filter(|_| tonal).map(|c| self.tonal(c)),
+        };
         let on = ground.as_ref();
-        let accent = look.accent.map(|c| self.accent(c, on));
+        let accent = accent.map(|c| self.accent(c, on, look.material));
         let inks = self.inks(on, accent.as_ref());
         let bg = on.map_or(self.bg, |g| g.bg);
         // 默认的光配换过的颜色，也要核对
@@ -315,7 +360,9 @@ mod tests {
             let other = all[(i * 37 + 11) % all.len()];
             let look = Look {
                 accent: Some(*c),
-                background: Some(other),
+                material: Material::ALL[i % 3],
+                background: (i % 2 == 0 || Material::ALL[i % 3] != Material::Tonal)
+                    .then_some(other),
                 glow: Some(vec![*c, other]),
                 effects: Effects::ALL[i % 3],
                 ..Look::default()
@@ -339,6 +386,32 @@ mod tests {
         }
     }
 
+    /// 玻璃最透时（`effects.css` 的“材质是玻璃”），后面全黑、全白，字也看得清。
+    #[test]
+    fn glass_stays_readable_over_anything() {
+        let css = include_str!("../web/assets/effects.css");
+        let thin = |percent: f64| {
+            let text = format!("calc(100% - {percent}% * var(--clear, 1))");
+            assert!(css.contains(&text), "{text}");
+            1.0 - 2.0 * percent / 100.0
+        };
+        for (base, behind, bar) in [(LIGHT, BLACK, thin(23.0)), (DARK, WHITE, thin(18.0))] {
+            let [ink, muted, bad, ..] = base.inks;
+            // 浅色时玻璃比卡片灰一点，放在白卡片上才看得出
+            let pane = if base.dark {
+                base.surface
+            } else {
+                base.surface.under(ink, 0.05)
+            };
+            assert!(ink.contrast(behind.under(pane, bar)) >= ENOUGH);
+            // 直接写在光上的次要的字，深一些（`--muted-plain`）
+            let muted = ink.under(muted, 0.7);
+            let sheet = behind.under(base.surface, thin(5.0));
+            assert!(readable(sheet, &[ink, muted, bad]));
+            assert!(readable(behind.under(base.bg, thin(9.0)), &[ink, muted]));
+        }
+    }
+
     /// 默认的颜色抄自 `app.css`，它们自己也要看得清。
     #[test]
     fn defaults_are_those_in_the_css() {
@@ -355,7 +428,7 @@ mod tests {
             assert_eq!(of("surface")[i], base.surface);
             assert_eq!(of("sunken")[i], base.sunken);
             assert_eq!(of("accent")[i], base.accent);
-            let inks = ["ink", "muted", "bad", "warn"].map(|n| of(n)[i]);
+            let inks = ["ink", "muted", "bad", "warn", "good"].map(|n| of(n)[i]);
             assert_eq!(inks, base.inks);
             let glow = ["glow-1", "glow-2", "glow-3"].map(|n| of(n)[i]);
             assert_eq!(glow, base.glow);

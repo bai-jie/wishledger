@@ -27,15 +27,13 @@ number=$(echo "${WISHLEDGER_BUILD:-}" | sed -n 's/^dev-\(....\)-\(..\)-\(..\)-0*
 sed "s/@VERSION@/$version/; s/@BUILD@/${number:-$version}/" "$here/Info.plist" >"$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 
-# 图标：原图是 256×256，更大的尺寸系统自己放大
+# 图标：原图是 1024×1024，由 packaging/icon.py 生成
 set=$(mktemp -d)/icon.iconset
 mkdir "$set"
-for s in 16 32 128 256; do
-  sips -z $s $s "$here/../icons/icon.png" --out "$set/icon_${s}x${s}.png" >/dev/null
+for s in 16 32 128 256 512; do
+  sips -z $s $s "$here/../icons/mac.png" --out "$set/icon_${s}x${s}.png" >/dev/null
+  sips -z $((s * 2)) $((s * 2)) "$here/../icons/mac.png" --out "$set/icon_${s}x${s}@2x.png" >/dev/null
 done
-sips -z 32 32 "$here/../icons/icon.png" --out "$set/icon_16x16@2x.png" >/dev/null
-sips -z 64 64 "$here/../icons/icon.png" --out "$set/icon_32x32@2x.png" >/dev/null
-cp "$here/../icons/icon.png" "$set/icon_128x128@2x.png"
 iconutil -c icns "$set" -o "$app/Contents/Resources/icon.icns"
 rm -r "$(dirname "$set")"
 

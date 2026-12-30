@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Resources
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -16,6 +17,7 @@ import android.util.Log
 import android.view.HapticFeedbackConstants
 import org.json.JSONObject
 import java.io.Writer
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /** 页面要手机做的事，页面那一头是 `api.js` 的 `shell`。权限都由用户在系统里给，这里只问和打开那一页。 */
@@ -64,6 +66,15 @@ class Shell(private val at: MainActivity) {
                 at.shown()
                 done(none)
             }
+            // 系统从壁纸取的颜色里最主要的一种；有的手机没有，就空着
+            "wallpaper" -> done(
+                try {
+                    val c = at.getColor(android.R.color.system_accent1_600)
+                    JSONObject().put("color", String.format(Locale.ROOT, "#%06x", c and 0xffffff))
+                } catch (_: Resources.NotFoundException) {
+                    none
+                },
+            )
             "restart" -> {
                 Core.restart()
                 done(none)

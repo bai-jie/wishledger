@@ -1,1 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#1d5c4a"/><path d="M8 10h16M8 16h16M8 22h7" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><path d="M19 22l2.2 2.2L25.500 20" stroke="#9fe0c4" stroke-width="2.400" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72">
+<!-- 由 packaging/icon.py 生成，不要直接改 -->
+<defs><linearGradient id="back" gradientUnits="userSpaceOnUse" x1="30" y1="18" x2="78" y2="90"><stop offset="0" stop-color="#3a35b8"/><stop offset="0.6" stop-color="#7a4fd6"/><stop offset="1" stop-color="#f0809a"/></linearGradient><linearGradient id="tail0" gradientUnits="userSpaceOnUse" x1="30.06" y1="58.62" x2="45.18" y2="43.5"><stop offset="0" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="1"/></linearGradient><linearGradient id="tail1" gradientUnits="userSpaceOnUse" x1="29.22" y1="77.94" x2="48.54" y2="58.62"><stop offset="0" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="1"/></linearGradient><linearGradient id="tail2" gradientUnits="userSpaceOnUse" x1="50.22" y1="80.04" x2="64.5" y2="65.76"><stop offset="0" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="1"/></linearGradient><linearGradient id="star" gradientUnits="userSpaceOnUse" x1="49.38" y1="31.32" x2="76.26" y2="58.2"><stop offset="0" stop-color="#fff0b8"/><stop offset="1" stop-color="#ffc247"/></linearGradient></defs>
+<rect x="18" y="18" width="72" height="72" rx="16.2" fill="url(#back)"/>
+<path d="M33.42 55.26L45.18 43.5" stroke="url(#tail0)" stroke-width="7.14" stroke-linecap="round"/>
+<path d="M32.58 74.58L48.54 58.62" stroke="url(#tail1)" stroke-width="7.14" stroke-linecap="round"/>
+<path d="M53.58 76.68L64.5 65.76" stroke="url(#tail2)" stroke-width="7.14" stroke-linecap="round"/>
+<path d="M65.77 32.94L67.67 40.69L74.97 43.91L68.19 48.12L67.38 56.05L61.29 50.91L53.49 52.59L56.5 45.2L52.49 38.31L60.45 38.89Z" fill="url(#star)" stroke="url(#star)" stroke-width="5.04" stroke-linejoin="round"/>
+</svg>

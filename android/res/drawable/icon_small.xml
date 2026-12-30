@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-  <group android:translateX="-4" android:translateY="-4">
-    <path android:pathData="M8 10h16M8 16h16M8 22h7M19 22l2.2 2.2L25.5 20" android:strokeColor="#fff" android:strokeWidth="2.4" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+<!-- 由 packaging/icon.py 生成，不要直接改 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="24dp" android:height="24dp" android:viewportWidth="58.47" android:viewportHeight="58.47">
+  <group android:translateX="-23.76" android:translateY="-25.76">
+    <path android:pathData="M32.4 56.3L40.2 48.5M31 76.2L45.2 62M54.4 77.8L63 69.2" android:strokeColor="#fff" android:strokeWidth="6.6" android:strokeLineCap="round"/>
+    <path android:pathData="M65.77 32.94L67.67 40.69L74.97 43.91L68.19 48.12L67.38 56.05L61.29 50.91L53.49 52.59L56.5 45.2L52.49 38.31L60.45 38.89Z" android:fillColor="#fff" android:strokeColor="#fff" android:strokeWidth="5.04" android:strokeLineJoin="round"/>
   </group>
 </vector>
