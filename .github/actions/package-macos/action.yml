@@ -1,0 +1,37 @@
+name: Package for macOS
+description: 编译 Mac 的桌面版，打成 wishledger.app，看能不能启动，留在这次运行的 Artifacts 里
+
+# mac.yml（给试用版的）和 package.yml（手动运行）共用。检出、Rust、缓存由用它的任务准备好。
+# 要放在任务的最后：这里设的环境变量，后面的步骤也看得到
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      # WISHLEDGER_REPO 编译进程序，检查更新时去那里看
+      run: |
+        build=$(python3 packaging/dev_release.py name)
+        version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+        printf '%s\n' "WISHLEDGER_BUILD=$build" "WISHLEDGER_VERSION=$version" "WISHLEDGER_REPO=$GITHUB_REPOSITORY" >> "$GITHUB_ENV"
+    - shell: bash
+      run: cargo build --locked --release -p wishledger
+    - shell: bash
+      run: |
+        cargo build --locked --release --manifest-path crates/desktop/Cargo.toml
+        cp crates/desktop/target/release/wishledger-desktop target/release/
+    - shell: bash
+      run: crates/desktop/mac/bundle.sh target/release dist
+    - shell: bash
+      run: |
+        dist/wishledger.app/Contents/MacOS/wishledger --version | grep -F "$WISHLEDGER_BUILD"
+        dist/wishledger.app/Contents/MacOS/wishledger-desktop --version
+        dist/wishledger.app/Contents/MacOS/wishledger apps
+    # 上传会丢掉可执行权限，先压缩
+    - shell: bash
+      run: ditto -c -k --keepParent dist/wishledger.app "dist/wishledger-$WISHLEDGER_VERSION-$WISHLEDGER_BUILD-macos-arm64.zip"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        # 发布时按这个名字找，见 packaging/dev_release.py 的 fetch_mac
+        name: wishledger-macos-${{ env.WISHLEDGER_BUILD }}
+        path: dist/*.zip
+        if-no-files-found: error
+        retention-days: 14
