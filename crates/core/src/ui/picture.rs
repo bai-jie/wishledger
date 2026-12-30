@@ -193,6 +193,7 @@ impl Core {
             app: Some(&loaded),
             request_id: 0,
             depth: 0,
+            in_run: None,
             sending: None,
             overlay: None,
             approve: &|_, _| Ok(()),

@@ -143,6 +143,16 @@ pub enum SendMethod {
     Delete,
 }
 
+/// `net.send` 能写的请求头：都只说明要哪个版本、什么格式。
+pub(crate) const SEND_HEADERS: &[&str] = &[
+    "Accept",
+    "Notion-Version",
+    "X-GitHub-Api-Version",
+    "Api-Version",
+    "X-Api-Version",
+    "Stripe-Version",
+];
+
 impl SendMethod {
     pub fn name(self) -> &'static str {
         match self {

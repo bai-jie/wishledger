@@ -1,6 +1,7 @@
 //! `net.send`：往网站提交内容。收不回，所以：
 //!
 //! - 要发的东西只由参数决定（`Outgoing::new`），给用户看的全文和实际发出的是同一份；
+//! - 清单写了限定的（limits.rs），就拿这一份去核对，超出的不发；
 //! - 不跟随重定向：不把内容再发给别处；
 //! - 连接之前先占住（sends.rs），开始写数据之后出的错都算“不知道有没有成功”。
 
@@ -25,11 +26,16 @@ use url::Url;
 
 use super::{Credential, NetActor, decode, network};
 use crate::{
+    approver::domain_matches,
     broker::internal,
     builtin::Cx,
-    capability::{NetSendArgs, NetSendReply, SendMethod, SendResult, parse, to_value},
+    capability::{
+        self, NetSendArgs, NetSendReply, SEND_HEADERS, SendMethod, SendResult, parse, to_value,
+    },
+    limits::{self, Sent},
+    manifest::{ItemNow, Manifest, Scope},
     net_error,
-    secrets::{SendAs, fixed_in, site, site_in, site_shown},
+    secrets::{SendAs, fixed_in, same_address, site, site_in, site_shown},
     send_items::{self, SendItems},
     sends::{Before, Claim, Outcome, again, outcome_of},
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
@@ -39,15 +45,6 @@ use crate::{
 const MAX_BODY: usize = 100_000;
 const MAX_URL: usize = 4000;
 const MAX_HEADER: usize = 200;
-/// 应用能写的请求头：都只说明要哪个版本、什么格式。
-const HEADERS: &[&str] = &[
-    "Accept",
-    "Notion-Version",
-    "X-GitHub-Api-Version",
-    "Api-Version",
-    "X-Api-Version",
-    "Stripe-Version",
-];
 const CONTENT_TYPE: &str = "Content-Type";
 const ONCE: &str = "Idempotency-Key";
 
@@ -93,6 +90,40 @@ fn body_of(a: &NetSendArgs) -> RequestResult<BodyOf> {
 pub(crate) fn items_of(a: &NetSendArgs) -> Option<SendItems> {
     let b = body_of(a).ok()?;
     send_items::list(b.kind?, &b.body?)
+}
+
+/// 例子里写的提交，不合清单里写的限定的地方。
+pub(crate) fn beyond_limits(
+    m: &Manifest,
+    settings: &BTreeMap<String, String>,
+    a: &NetSendArgs,
+) -> Option<String> {
+    let items = m.items(settings);
+    let url = a.url.as_deref().and_then(|u| Url::parse(u).ok());
+    let here = |d: &String| match (&url, d.split_once('@')) {
+        (Some(u), None) => u.host_str().is_some_and(|h| domain_matches(d, h)),
+        (None, Some((id, _))) => a.secret.as_deref() == Some(id),
+        _ => false,
+    };
+    let touched: Vec<_> = (items.iter())
+        .filter(|i| i.of.permission == capability::SEND)
+        .filter(|i| matches!(&i.scope, Some(Scope::Domains(d)) if d.iter().any(here)))
+        .collect();
+    let b = body_of(a).ok()?;
+    let headers: Vec<_> = (a.headers.iter().flatten())
+        .map(|(k, v)| {
+            let known = SEND_HEADERS.iter().find(|h| h.eq_ignore_ascii_case(k));
+            (known.map_or(&**k, |h| *h), &**v)
+        })
+        .collect();
+    let sent = Sent {
+        method: a.method,
+        url: url.as_ref(),
+        headers,
+        kind: b.kind,
+        body: b.body.as_deref(),
+    };
+    limits::fitting(&touched, &sent).err()
 }
 
 /// 发到哪里。
@@ -186,11 +217,11 @@ impl Outgoing {
         }
         let mut headers = BTreeMap::new();
         for (name, value) in a.headers.iter().flatten() {
-            let known = HEADERS.iter().find(|h| h.eq_ignore_ascii_case(name));
+            let known = SEND_HEADERS.iter().find(|h| h.eq_ignore_ascii_case(name));
             let Some(known) = known else {
                 return Err(bad(format!(
                     "请求头 {name:?} 不能写，只能写 {}；密钥用 secret",
-                    HEADERS.join("、")
+                    SEND_HEADERS.join("、")
                 )));
             };
             let plain = |b: u8| b == b' ' || b.is_ascii_graphic();
@@ -213,6 +244,31 @@ impl Outgoing {
             body,
             shown,
         })
+    }
+
+    /// 清单的哪几条“往网站提交”管得到它，合不合那几条的限定。
+    fn fitting<'a>(&self, items: &'a [ItemNow]) -> RequestResult<Vec<&'a ItemNow>> {
+        let here = |d: &String| match &self.to {
+            To::Url(_) => domain_matches(d, &self.host),
+            To::Address { mark, .. } => same_address(d, mark),
+        };
+        let touched: Vec<_> = (items.iter())
+            .filter(|i| i.of.permission == capability::SEND)
+            .filter(|i| matches!(&i.scope, Some(Scope::Domains(d)) if d.iter().any(here)))
+            .collect();
+        let kind = self.headers.iter().find(|(k, _)| k == CONTENT_TYPE);
+        let headers = self.headers.iter().filter(|(k, _)| k != CONTENT_TYPE);
+        let sent = Sent {
+            method: self.method,
+            url: match &self.to {
+                To::Url(u) => Some(u),
+                To::Address { .. } => None,
+            },
+            headers: headers.map(|(k, v)| (&**k, &**v)).collect(),
+            kind: kind.map(|(_, v)| &**v),
+            body: self.body.as_deref(),
+        };
+        limits::fitting(&touched, &sent).map_err(bad)
     }
 
     /// 密钥放得进去，而且不和别的混在一起。
@@ -305,6 +361,16 @@ impl<T: Transport> Transport for Watched<T> {
     }
 }
 
+/// 清单的各条权限；agent 没有。
+fn items_now(cx: &Cx) -> RequestResult<Vec<ItemNow>> {
+    let items = cx.app.map(|a| cx.core.items_of(a)).transpose();
+    Ok(items.map_err(internal)?.unwrap_or_default())
+}
+
+fn names(items: &[&ItemNow]) -> Vec<String> {
+    items.iter().map(|i| i.of.to_string()).collect()
+}
+
 const UNSURE: &str = "不知道有没有成功：先到那边看看有没有，不要直接再提交";
 
 impl NetActor {
@@ -340,6 +406,11 @@ impl NetActor {
             Some(id) => format!("，带上密钥 {id}"),
             None => "，不带密钥".into(),
         };
+        let items = items_now(cx);
+        let fitting = match (items.as_ref().map_err(Clone::clone)).and_then(|i| out.fitting(i)) {
+            Ok(f) => f,
+            Err(e) => return Preview::failed(summary, e).resources(resources),
+        };
         let key = (out.key(cx, &a)).and_then(|c| match c {
             Some(c) => out.check(self, &c).map(|_| Some(c)),
             None => Ok(None),
@@ -352,6 +423,16 @@ impl NetActor {
             let e = RequestError::failed("不清楚以前提交过没有");
             return Preview::failed(summary, e).resources(resources);
         };
+        if !matches!(s.before, Before::Done(_)) {
+            match cx.core.run_full(cx.app_id, s, &fitting, cx.in_run) {
+                Ok(None) => {}
+                Ok(Some(why)) => {
+                    let e = RequestError::new(ErrorCode::LimitExceeded, why);
+                    return Preview::failed(summary, e).resources(resources);
+                }
+                Err(e) => return Preview::failed(summary, internal(e)).resources(resources),
+            }
+        }
         let mut reply = NetSendReply {
             status: 200,
             result: SendResult::Preview,
@@ -377,14 +458,14 @@ impl NetActor {
             }
         }
         let behavior = format!("net.send {} {}", out.method.name(), out.host);
+        let mut check = json!({"key": s.key, "again": again(&data), "origin": s.origin,
+            "within": names(&fitting)});
+        // 网址是密钥的，编号也在里面：换了网址，以前批准的、计划好的都不算
+        if let To::Address { mark, .. } = &out.to {
+            check["address"] = json!(mark);
+        }
         Preview {
-            // 网址是密钥的，编号也在里面：换了网址，以前批准的、计划好的都不算
-            check: match &out.to {
-                To::Url(_) => json!({"key": s.key, "again": again(&data)}),
-                To::Address { mark, .. } => {
-                    json!({"key": s.key, "again": again(&data), "address": mark})
-                }
-            },
+            check,
             data,
             detail: out.text(&a, key.as_ref()),
             ..Preview::ok(summary, behavior, to_value(&reply)).resources(resources)
@@ -398,6 +479,15 @@ impl NetActor {
             // 按批准时的来取，换过就取不到
             *mark = (approved.check["address"].as_str().unwrap_or_default()).into();
         }
+        // 再核对一遍真正要发的
+        let items = items_now(cx)?;
+        let fitting = out.fitting(&items)?;
+        if json!(names(&fitting)) != approved.check["within"] {
+            return Err(RequestError::new(
+                ErrorCode::Changed,
+                "和批准时不一样了，没有提交",
+            ));
+        }
         let key = out.key(cx, &a)?;
         let secret_to = matches!(out.to, To::Address { .. });
         let s = cx
@@ -407,7 +497,7 @@ impl NetActor {
             return Err(RequestError::new(ErrorCode::Denied, why));
         }
         let (core, app, id) = (cx.core, cx.app_id, cx.request_id);
-        let claim = core.claim_send(app, &s.key, id, again(&approved.data));
+        let claim = core.claim_send(app, s, id, again(&approved.data), &fitting);
         let service_key = match claim.map_err(internal)? {
             Claim::Go(k) => a.once.is_some().then_some(k),
             Claim::Done(request) => {
@@ -416,6 +506,7 @@ impl NetActor {
                     .map(|r| to_value(&r))
                     .map_err(internal);
             }
+            Claim::Full(why) => return Err(RequestError::new(ErrorCode::LimitExceeded, why)),
             Claim::Unknown => {
                 let m = format!("刚刚有一次一样的正在提交，或{UNSURE}");
                 return Err(RequestError::new(ErrorCode::Uncertain, m));

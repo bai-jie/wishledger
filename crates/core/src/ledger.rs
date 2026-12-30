@@ -288,6 +288,10 @@ CREATE TABLE IF NOT EXISTS sends(
 CREATE TABLE IF NOT EXISTS auto_sends(
   app TEXT NOT NULL, item TEXT NOT NULL, time INTEGER NOT NULL, request INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS auto_sends_by_time ON auto_sends(app, item, time);
+-- 清单写了一次运行最多提交几次的，一次一行；`origin` 是哪一次运行，和 `sends` 一样只留 30 天
+CREATE TABLE IF NOT EXISTS run_sends(
+  app TEXT NOT NULL, origin TEXT NOT NULL, item TEXT NOT NULL, request INTEGER NOT NULL,
+  time INTEGER NOT NULL, PRIMARY KEY(app, origin, item, request)) WITHOUT ROWID;
 -- 上次通知用户“自动提交得很多”是什么时候
 CREATE TABLE IF NOT EXISTS many_sends(app TEXT PRIMARY KEY, time INTEGER NOT NULL);
 -- 重新运行的事件、中断了的计划，原来是哪一次

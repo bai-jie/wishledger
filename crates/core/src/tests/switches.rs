@@ -1497,7 +1497,7 @@ fn switches_do_not_outlive_the_app() {
             commands: vec![],
             note: String::new(),
         };
-        crate::approver::add_rule(tx, &spec, Some(&of), None)
+        crate::approver::add_rule(tx, &spec, Some((&of, &Default::default())))
     };
     core.leaving.lock().unwrap().insert("ls".into());
     let x = e.fail(change("ls", CHOSEN, Choice::Deny, None));

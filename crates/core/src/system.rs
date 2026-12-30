@@ -503,7 +503,7 @@ impl System {
             Command::AddRule { rule } => {
                 rule.validate().map_err(invalid)?;
                 let notice = c.rule_notice(&rule)?;
-                let id = c.store.tx(|tx| add_rule(tx, &rule, None, None))?;
+                let id = c.store.tx(|tx| add_rule(tx, &rule, None))?;
                 Response::RuleAdded {
                     notice,
                     rule: Rule {
@@ -511,6 +511,7 @@ impl System {
                         spec: rule,
                         switch: None,
                         per_day: None,
+                        limits: None,
                     },
                 }
             }
@@ -2092,6 +2093,7 @@ impl Core {
             cancelled: &|| None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            in_run: None,
             sending: None,
             read: &OnceLock::new(),
             session: None,
