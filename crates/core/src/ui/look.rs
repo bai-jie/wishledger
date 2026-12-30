@@ -95,6 +95,45 @@ mod tests {
         assert_eq!(hues, want);
     }
 
+    /// 应用的主要按钮用它自己的颜色做底，上面的字（`--on-hue`）要够 4.5:1，深浅都算。
+    #[test]
+    fn text_on_an_apps_color_is_readable() {
+        let css = include_str!("../web/assets/app.css");
+        assert!(css.contains("--on-hue: light-dark(#fff, #101312)"));
+        assert!(
+            css.contains("--hue: light-dark(var(--own), color-mix(in srgb, var(--own) 60%, #fff))")
+        );
+        let rgb = |hex: &str| {
+            [0, 2, 4].map(|i| f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()))
+        };
+        let light = |c: [f64; 3]| {
+            let [r, g, b] = c.map(|x| {
+                let x = x / 255.0;
+                if x <= 0.04045 {
+                    x / 12.92
+                } else {
+                    ((x + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let owns: Vec<_> = css
+            .lines()
+            .filter_map(|l| l.strip_prefix(".hue-")?.split_once("--own: #"))
+            .map(|(_, rest)| rgb(&rest[..6]))
+            .collect();
+        assert_eq!(owns.len(), Color::ALL.len());
+        for own in owns {
+            let white = 1.05 / (light(own) + 0.05);
+            let dark = own.map(|x| x * 0.6 + 255.0 * 0.4);
+            let black = (light(dark) + 0.05) / (light(rgb("101312")) + 0.05);
+            assert!(
+                white >= 4.5 && black >= 4.5,
+                "{own:?}：{white:.2}、{black:.2}"
+            );
+        }
+    }
+
     #[test]
     fn an_app_without_a_look_always_gets_the_same_one() {
         let a = look("tidy-downloads", None, None);

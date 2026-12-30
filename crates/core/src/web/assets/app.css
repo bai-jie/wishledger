@@ -51,7 +51,7 @@
 [data-theme="dark"] { color-scheme: dark; }
 @media (prefers-contrast: more) { :root, .guard, dialog:not(.ui-sheet) { --muted: var(--ink); --faint: var(--muted); --edge: var(--line-strong); --line: var(--line-strong); } }
 /* 应用的颜色，名字同 ui/look.rs（有测试）。
-   --hue：图标和图表的线，浅色时也能当白字的底；--hue-soft：图标的浅底；--hue-ink：浅底和卡片上的字，够 4.5:1 */
+   --hue：图标、图表的线和应用的主要按钮，上面的字用 --on-hue，够 4.5:1（有测试）；--hue-soft：图标的浅底；--hue-ink：浅底和卡片上的字，够 4.5:1 */
 .hue-red { --own: #d23c4f; --own-ink: #a3283a; }
 .hue-orange { --own: #c2551a; --own-ink: #99400f; }
 .hue-amber { --own: #946800; --own-ink: #735000; }
@@ -63,12 +63,13 @@
 .hue-pink { --own: #c43d85; --own-ink: #9c2b67; }
 .hue-brown { --own: #8c6040; --own-ink: #6e4a30; }
 .hue-gray { --own: #656d74; --own-ink: #4c545a; }
-[class*="hue-"] { --hue: var(--own); --hue-soft: color-mix(in srgb, var(--own) 12%, #fff); --hue-ink: var(--own-ink); }
+[class*="hue-"] { --hue: var(--own); --hue-soft: color-mix(in srgb, var(--own) 12%, #fff); --hue-ink: var(--own-ink); --on-hue: #fff; }
 @supports (color: light-dark(#fff, #000)) {
   [class*="hue-"] {
     --hue: light-dark(var(--own), color-mix(in srgb, var(--own) 60%, #fff));
     --hue-soft: light-dark(color-mix(in srgb, var(--own) 12%, #fff), color-mix(in srgb, var(--own) 26%, #17181b));
     --hue-ink: light-dark(var(--own-ink), color-mix(in srgb, var(--own) 45%, #fff));
+    --on-hue: light-dark(#fff, #101312);
   }
 }
 .icon { width: 1.35em; height: 1.35em; flex: none; fill: currentColor; }

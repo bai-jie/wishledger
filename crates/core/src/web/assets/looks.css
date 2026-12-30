@@ -1,7 +1,7 @@
 /* 换外观：预览和试用时的一条、外观页、缩小的首页，和不常见的几种选择。 */
 
 /* 单色的图标、发光的边、没有背景光 */
-body[data-icons="mono"] [class*="hue-"]:not(#light), .sketch[data-icons="mono"] .sk-icon { --hue: var(--ink); --hue-soft: var(--sunken); --hue-ink: var(--ink); }
+body[data-icons="mono"] [class*="hue-"]:not(#light), .sketch[data-icons="mono"] .sk-icon { --hue: var(--ink); --hue-soft: var(--sunken); --hue-ink: var(--ink); --on-hue: var(--bg); }
 body[data-glow="none"] #light { display: none !important; }
 body[data-glow="own"] .ask-box::before { background: conic-gradient(var(--glow-1), var(--accent), var(--glow-2), var(--glow-3), var(--glow-1)) !important; }
 body[data-edge="glow"][data-lit] .page .app-card { box-shadow: 0 0 0 1px var(--hue), 0 0 26px -6px var(--hue) !important; }

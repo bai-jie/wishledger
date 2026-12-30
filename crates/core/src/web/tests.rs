@@ -518,7 +518,6 @@ fn app_files_go_through_their_own_path() {
 }
 
 /// 间距只用 `--s1` 到 `--s8`（docs/interaction.md 的“布局”）。3 像素以下的微调不管；别的例外在同一行注明“不是间距”。
-/// 应用界面的 view.css 还没有归并。
 #[test]
 fn spacing_comes_from_the_scale() {
     let mut wrong = vec![];
@@ -527,6 +526,7 @@ fn spacing_comes_from_the_scale() {
         ("shell.css", include_str!("assets/shell.css")),
         ("looks.css", include_str!("assets/looks.css")),
         ("effects.css", include_str!("assets/effects.css")),
+        ("view.css", include_str!("assets/view.css")),
     ] {
         for (n, line) in css.lines().enumerate() {
             if line.contains("不是间距") {
