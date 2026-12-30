@@ -3126,8 +3126,15 @@ async function canvases() {
   // 球还在飞就离开，那时的分数也记下了，回来能接着玩
   const kept = async () => JSON.parse(await cli("--json", "data", "show", "breakout", "run")).data;
   const before = JSON.stringify(await kept());
+  // 没碰到砖就没有要记的。机器忙时画得慢，球也跟着慢，所以看画出来的分数，不按时间等
+  await page.evaluate(() => {
+    const was = CanvasRenderingContext2D.prototype.fillText;
+    window.wrote = [];
+    CanvasRenderingContext2D.prototype.fillText = function (...a) { window.wrote.push(a[0]); return was.apply(this, a); };
+  });
   await tap("发球");
-  await sleep(1300);
+  const { score } = JSON.parse(JSON.parse(before).text);
+  await until("碰到砖了", () => page.evaluate((s) => window.wrote.some((t) => Number(t) > s), score), 30000);
   assert.ok(await spot("正在玩"));
   await go("#/apps");
   await until("离开时记下了", async () => JSON.stringify(await kept()) !== before);
