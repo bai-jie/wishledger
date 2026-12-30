@@ -10,7 +10,9 @@ import { run, status } from "/api.js";
 import { button, clipped, empty, exact, exactLines, field, fill, h, inlineOrBlock, list, message, named, turns, u, verbatim, withSpaces } from "/dom.js";
 import { rested } from "/effects.js";
 import { tile } from "/icons.js";
+import { label, settingInput, usable } from "/inputs.js";
 import { contract, optionalItems, perDay, whole } from "/permissions.js";
+import { storing } from "/secret.js";
 import { argument, asked, basis, called, capabilities, mistakable, sendsTo, siteIn, tag, time, want } from "/words.js";
 
 /** 要用户同意的按钮，出现后多久才点得了。 */
@@ -81,10 +83,10 @@ export async function show(root, { id, shared }) {
     const now = new Set(shared.approvals.map(key));
     let moved = false;
     for (const [k, c] of cards) {
-      if (!now.has(k) && shared.online && c.end()) moved = true;
+      if (!now.has(k) && !shared.approvals.some(c.is) && shared.online && c.end()) moved = true;
     }
     for (const p of shared.approvals) {
-      if (cards.has(key(p))) continue;
+      if ([...cards.values()].some((c) => c.is(p))) continue;
       const c = card(p, apps, shared.home_folder, rearm);
       cards.set(key(p), c);
       box.append(c.element);
@@ -146,11 +148,19 @@ export async function show(root, { id, shared }) {
 }
 
 const key = (p) => `${p.id} ${p.digest}`;
+const remaining = (p) => {
+  const s = Math.max(0, Math.round((p.expires - Date.now()) / 1000));
+  return `还剩 ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
 
 const hidden = (special) => special && h("p", { class: "warning" }, "里面有看不见的字符，已写成 \\u{…} 的样子；原有的 \\ 写成两个。");
 
-/** `apps`：各应用的名称、图标和颜色。`answered(批准没有)`：答复成了。asking.js 弹出来问时也用它。 */
+/**
+ * `apps`：各应用的名称、图标和颜色。`answered(批准没有)`：答复成了。asking.js 弹出来问时也用它。
+ * 返回的 `is(p)`：列表里的这一份是不是这张卡上的；填设置的卡，填一次就换一份，还是同一张。
+ */
 export function card(p, apps, home, rearm, answered) {
+  if (p.optional?.fill?.length > 0) return fillingCard(p, apps, rearm, answered);
   const from = causedBy(p, apps);
   let over = false;
   let locked = true;
@@ -229,17 +239,150 @@ export function card(p, apps, home, rearm, answered) {
   }
   const tick = () => {
     if (over) return;
-    const s = Math.max(0, Math.round((p.expires - Date.now()) / 1000));
-    left.textContent = `还剩 ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    left.textContent = remaining(p);
   };
   tick();
   update();
   return {
     element, tick,
+    is: (x) => key(x) === key(p),
     lock: (yes) => { locked = yes; update(); },
     end: () => {
       if (over || sending) return false;
-      finish("这个请求不用答复了：已经过期、作废、在别处答复过了，或者你改成了“不允许”");
+      finish(ENDED);
+      return true;
+    },
+  };
+}
+const ENDED = "这个请求不用答复了：已经过期、作废、在别处答复过了，或者你改成了“不允许”";
+
+/**
+ * 要的权限还缺设置：先在这里填，再照填好的看要给什么，“存好并给它”一次存下。应用刚才那个请求是照没填时写的，
+ * 不会做，所以不显示它的内容。填到一半的只在核心的内存里，不答复就什么都不留。
+ */
+function fillingCard(p, apps, rearm, answered) {
+  let over = false;
+  let locked = true;
+  let sending = false;
+  let editing = true;
+  let secrets = [];
+  let inputs = [];
+  const left = h("span", { class: "left" });
+  const outcome = h("p", { class: "outcome", role: "status" });
+  const inside = h("div", { class: "filling" });
+  const buttons = h("div", { class: "buttons decide" });
+  const o = () => p.optional;
+
+  const act = (what, busy) => async (event) => {
+    if (locked || over || sending || event.detail > 1) return;
+    sending = true;
+    update();
+    fill(outcome, busy);
+    try {
+      await what();
+    } catch (e) {
+      if (["stale", "not_found"].includes(e.code)) finish(message(e));
+      else fill(outcome, h("span", { class: "error-text" }, message(e)));
+    }
+    sending = false;
+    update();
+    rearm();
+  };
+  const say = (allow, text, optional) => act(async () => {
+    const args = { id: p.id, digest: p.digest, allow, note: "", whole_run: false, ...(optional ? { optional } : {}) };
+    // 新填的密钥这时才存：钥匙串锁着时由用户选
+    await (allow ? storing("answer", args) : run("answer", args));
+    finish(text);
+    answered?.(allow);
+  }, allow ? "正在存…" : "正在答复…");
+  const ready = act(async () => {
+    const values = {};
+    const fresh = {};
+    for (const [s, input] of inputs) {
+      const given = input.given?.() ?? { id: await input.value() };
+      if (given.fresh) fresh[s.key] = given.fresh;
+      else if (given.id !== (s.value ?? "") || input.touched?.()) values[s.key] = given.id;
+    }
+    [p] = await run("fill_optional", { id: p.id, digest: p.digest, values, secrets: fresh });
+    const empty = o().fill.filter((f) => !f.value);
+    editing = empty.length > 0;
+    draw();
+    fill(outcome, editing && h("span", { class: "error-text" }, "还没有填：", u(empty.map((f) => f.spec.title).join("、"))));
+    if (!editing) element.focus();
+  }, "正在看…");
+
+  const no = [button("不给", say(false, "你没有给它，以后不会再问；可以在它的权限里改", "refuse"), { class: "reject" })];
+  const later = button("这次先不做，下次再问我", say(false, "这次没有做，填的没有留下"), { class: "link" });
+  const update = () => buttons.querySelectorAll("button").forEach((b) => { b.disabled = locked || over || sending; });
+
+  function draw() {
+    const sends = o().items.some((e) => e.of.permission === "net.send");
+    if (editing) {
+      inputs = o().fill.map((f) => {
+        const s = { ...f };
+        if (f.spec.type === "secret") {
+          s.choices = usable(s, secrets);
+          if (f.new_secret) s.choices = [{ id: f.value, title: "刚才粘贴的，还没有存" }, ...s.choices];
+        }
+        return [s, settingInput(s, () => {})];
+      });
+      fill(inside, h("p", {}, "填好以后，先给你看它要什么权限，再决定给不给。"),
+        inputs.map(([s, input]) => field(u(s.spec.title), input.node, label(s))));
+      fill(buttons, no, button("填好了，看它要什么", ready, { class: "approve" }), later);
+    } else {
+      fill(inside,
+        o().fill.map((f) => h("div", { class: "argument" }, h("span", { class: "label" }, u(f.spec.title)),
+          h("p", {}, f.new_secret ? "刚才粘贴的，批准后存进密钥库" : f.spec.type === "folder" || f.spec.type === "url" ? exact(f.value) : words(f.value)))),
+        h("h3", {}, "要给它的权限，用于“", u(o().title), "”"),
+        optionalItems(o().items, true),
+        h("div", { class: "risk" },
+          h("p", {}, "以后你在它的界面里操作时，它能直接用上面这些", sends && "；往网站提交的内容仍然每次先给你看", "。它自己运行时用不了。"),
+          h("p", {}, "随时能在它的权限里收回。你刚点的这一下不会做，存好以后再点一次。")));
+      fill(buttons, no, button("存好并给它", say(true, "存好了，也给了它。回到它的界面，再点一次就会做", "give"), { class: "approve" }),
+        button("改填的", () => { editing = true; draw(); fill(outcome); rearm(); }, { class: "link" }), later);
+    }
+    update();
+  }
+
+  const title = `ask-${p.id}`;
+  const app = apps.get(p.app);
+  const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": title },
+    h("header", {}, tile(app), h("div", {},
+      h("h2", { id: title }, tag(["应用", "plain"]), " ", called(p.app, apps), "要先填好设置，才能用“", u(o().title), "”"),
+      h("span", { class: "meta" }, time(p.since), left), app && warnOf(app.name, p.app, apps))),
+    h("form", { class: "card-body", onsubmit: (e) => e.preventDefault() }, inside),
+    h("div", { class: "card-foot" }, buttons), outcome);
+
+  function finish(text) {
+    over = true;
+    element.style.minHeight = `${element.getBoundingClientRect().height}px`;
+    element.classList.add("over");
+    left.textContent = "";
+    inside.parentElement.hidden = true;
+    buttons.parentElement.hidden = true;
+    fill(outcome, text);
+  }
+  const tick = () => {
+    if (!over) left.textContent = remaining(p);
+  };
+  // 在别处填过一半的，接着看
+  editing = o().fill.some((f) => !f.value);
+  draw();
+  tick();
+  if (o().fill.some((f) => f.spec.type === "secret")) {
+    run("secrets").then((all) => {
+      secrets = all;
+      // 已经在填的不动它
+      if (editing && !over && inputs.every(([, i]) => !i.dirty())) draw();
+    }, () => {});
+  }
+  return {
+    element, tick,
+    is: (x) => x.id === p.id && (sending || x.digest === p.digest),
+    lock: (yes) => { locked = yes; update(); },
+    end: () => {
+      if (over || sending) return false;
+      finish(ENDED);
       return true;
     },
   };

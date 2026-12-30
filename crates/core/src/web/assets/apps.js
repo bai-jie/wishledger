@@ -2,7 +2,7 @@
 
 import { ApiError, run } from "/api.js";
 import { menu, turnOff } from "/appbar.js";
-import { action, block, button, chooseFolder, confirm, empty, escape, exact, failure, field, fill, h, handIn, list as ul, message, refill, thenGo, toast, turns, u, untilNext } from "/dom.js";
+import { action, block, button, confirm, empty, escape, exact, failure, field, fill, h, list as ul, message, refill, thenGo, toast, turns, u, untilNext } from "/dom.js";
 import { recordInput } from "/contents.js";
 import { replace } from "/moves.js";
 import { needs } from "/phone.js";
@@ -12,7 +12,7 @@ import { sharePage } from "/share.js";
 import { leaving, missing } from "/uninstall.js";
 import { afterSeen } from "/approvals.js";
 import { blind } from "/resources.js";
-import { storing } from "/secret.js";
+import { label, settingInput, usable } from "/inputs.js";
 import { abilities, helpers, names as quoted, offered, sending } from "/permissions.js";
 import { tile } from "/icons.js";
 import { isPinned, pin } from "/look.js";
@@ -86,7 +86,8 @@ export async function one(root, { id }) {
     seen = now;
     // 设置里能选的密钥
     for (const s of settings) {
-      if (s.spec.type === "secret") s.choices = secrets.filter((x) => x.send_to === s.spec.send_to && !!x.address === !!whole(s));
+      if (s.spec.type === "secret") s.choices = usable(s, secrets);
+      s.opens = review.optional?.find((g) => g.switch?.setting === s.key)?.title;
     }
     const redraw = () => draw(true);
     const ready = info.status !== "not_enabled_yet";
@@ -463,47 +464,12 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
   const sorted = [...settings].sort((a, b) => Number(b.spec.required) - Number(a.spec.required));
   // 改回原样的不算改过
   const changed = () => (inputs.some(([, i]) => i.dirty()) ? form.setAttribute("data-changed", "") : form.removeAttribute("data-changed"));
-  const inputs = sorted.map((s) => {
-    if (s.spec.type === "secret") return [s, secretInput(s, changed)];
-    if (s.spec.type === "switch") {
-      const box = h("input", { type: "checkbox", name: s.key, checked: s.value === "on", onchange: changed });
-      return [s, { node: box, value: () => (box.checked ? "on" : ""), dirty: () => box.checked !== (s.value === "on"), stored: (v) => { s.value = v; } }];
-    }
-    // 重新选过的，即使是同一个名字也要交：那里可能换了位置。没动过就不交，免得外接盘不在时别的设置也存不了
-    let touched = false;
-    const props = {
-      value: s.value ?? "", name: s.key, autocomplete: "off", spellcheck: "false",
-      "aria-required": s.spec.required ? "true" : undefined,
-      inputmode: s.spec.type === "url" ? "url" : undefined,
-      placeholder: { url: "https://…", folder: "~/…" }[s.spec.type],
-      oninput: () => {
-        touched = true;
-        changed();
-      },
-    };
-    const input = h("input", props);
-    // 名称末尾可以有空格，不能去掉
-    if (s.spec.type !== "folder") return [s, { node: input, value: () => input.value, dirty: () => input.value !== (s.value ?? ""), stored: (v) => { s.value = v; } }];
-    const pick = button("选择…", async () => {
-      const chosen = await chooseFolder(`选择：${s.spec.title}`, input.value.trimStart(), (folder) => run("folders", { folder }));
-      if (chosen === null) return;
-      input.value = chosen;
-      touched = true;
-      changed();
-    }, { "aria-label": `选择${s.spec.title}` });
-    return [s, { node: h("div", { class: "folder" }, input, pick), value: () => input.value.trimStart(), touched: () => touched, dirty: () => touched,
-      stored: (v) => {
-        s.value = v;
-        touched = input.value.trimStart() !== v;
-      } }];
-  });
+  const inputs = sorted.map((s) => [s, settingInput(s, changed)]);
   const form = h("form", { onsubmit: (e) => e.preventDefault() },
     inputs.map(([s, input]) => (s.spec.type === "switch" ? checkbox : field)(
       [u(s.spec.title), s.spec.required && h("span", { class: "required" }, "（必填）")], input.node,
-      [s.spec.description && u(s.spec.description),
-        s.spec.type === "secret" && (whole(s) ? [" 粘贴完整的网址。它本身就是密钥：只会往 ", u(s.spec.send_to), " 提交，应用和记录里都看不到。",
-          Object.keys(whole(s)).length > 0 && ["发送时另加 ", u(Object.entries(whole(s)).map(([k, v]) => `${k}=${v}`).join("、")), "。"]]
-          : [" 只会发给 ", u(s.spec.send_to), "；应用看不到密钥本身。"]),
+      [label(s),
+        s.opens && [" 打开着，它自己运行时也有“", u(s.opens), "”的权限；不开，就只在你操作时问你要。", info.active && "打开要再确认，关掉马上生效。"],
         info.active && s.value !== s.active_value
           ? h("span", {}, " 正在用的是：", s.spec.type === "switch" ? (s.active_value ? "开着" : "关着") : s.active_value ? u(s.active_value) : "没填") : null])),
     h("div", { class: "buttons" }, action(required ? "保存，下一步" : "保存设置", async () => {
@@ -513,6 +479,8 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
         if (value !== (s.value ?? "") || input.touched?.()) values[s.key] = value;
       }
       await run("set_settings", { app: info.app, values });
+      const closed = inputs.filter(([s]) => s.opens && s.active_value === "on" && values[s.key] === "");
+      if (closed.length > 0) toast(`关掉了“${closed.map(([s]) => escape(s.spec.title)).join("”“")}”，马上生效`);
       // 等的时候又填了的，重画时留着
       for (const [s, input] of inputs) if (s.key in values) input.stored(values[s.key]);
       changed();
@@ -521,50 +489,6 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
   const { version } = info.pending ?? info.active;
   return h("section", { class: "settings", "data-keep": `settings ${info.app} ${version}` }, form,
     info.active && !info.pending && h("p", { class: "hint" }, oneStep ? "改了之后要再看一眼、启用才生效。" : "改了之后要重新预演、看过计划才生效。"));
-}
-
-/** 整个网址都是密钥的，发送时另加的固定参数；不是这种就没有。 */
-const whole = (s) => s.spec.send_as?.url;
-
-/** 密钥：选密钥库里已有的，或粘贴新的（保存时才存进去）。只传名字，不传值给应用。 */
-function secretInput(s, changed) {
-  const paste = h("input", {
-    type: "password", autocomplete: "off", spellcheck: "false", placeholder: whole(s) ? `粘贴 https://${s.spec.send_to}/… 的完整网址` : "粘贴到这里",
-    "aria-label": `粘贴${s.spec.title}`, oninput: changed,
-  });
-  let have = s.value ?? "";
-  const save = async () => {
-    if (!paste.value.trim()) return have;
-    const clear = handIn(paste);
-    const made = await storing("set_secret", { title: s.spec.title, send_to: s.spec.send_to, value: paste.value.trim(), address: !!whole(s) });
-    // 后面的步骤失败再点一次时，不要又存一条
-    clear();
-    have = made.id;
-    return have;
-  };
-  // 选的那条不见了也要列出来，不然看不出填过
-  const lost = have && !s.choices.some((c) => c.id === have);
-  if (s.choices.length === 0 && !lost) return { node: paste, value: save, dirty: () => paste.value !== "", stored: (v) => { s.value = v; } };
-  const pick = h("select", {
-    "aria-label": s.spec.title,
-    onchange: () => {
-      changed();
-      paste.hidden = pick.value !== "new";
-    },
-  },
-    h("option", { value: "" }, "不用密钥"),
-    lost && h("option", { value: have }, `${have}（用不了，请换一条）`),
-    s.choices.map((c) => h("option", { value: c.id }, c.title === c.id ? c.id : `${c.title}（${c.id}）`)),
-    h("option", { value: "new" }, "粘贴新的…"));
-  pick.value = have || (s.spec.required ? "new" : "");
-  paste.hidden = pick.value !== "new";
-  let first = pick.value;
-  const stored = (v) => {
-    s.value = v;
-    // 存的途中又改选了别的，仍算没存
-    first = pick.value === "new" ? "new" : v;
-  };
-  return { stored, dirty: () => pick.value !== first || paste.value !== "", node: h("div", { class: "secret" }, pick, paste), value: async () => (pick.value === "new" ? save() : pick.value) };
 }
 
 /** 写文件的：和原来哪里不同。太长显示不全的，另外列出要写的全部内容。 */
