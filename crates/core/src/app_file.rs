@@ -24,7 +24,7 @@ use crate::{
     manifest::{
         Config, Example, Manifest, Package, PermissionSpec, ScopeItem, SettingKind, check_setting,
     },
-    picking::WHAT,
+    picking::{self, WHAT},
     review::{HAS_UI, about, trigger_texts},
     text::json_text,
     ui::look::{Color, Icon},
@@ -295,21 +295,31 @@ fn asked_for(p: &Package) -> Vec<String> {
         }
         ScopeItem::Picked { .. } => WHAT.into(),
     };
-    let line = |(k, spec): (&String, &PermissionSpec)| {
+    let lines = |(k, spec): (&String, &PermissionSpec)| -> Vec<String> {
         let what = match p.contracts.get(k) {
             Some(c) => format!("它自己说是：{}", c.title),
             None => about(k).into(),
         };
         match spec {
-            PermissionSpec::Switch(false) => None,
-            PermissionSpec::Switch(true) => Some(format!("{k}（{what}）")),
+            PermissionSpec::Switch(false) => vec![],
+            PermissionSpec::Switch(true) => vec![format!("{k}（{what}）")],
             PermissionSpec::Scope(items) => {
-                let items: Vec<_> = items.iter().map(item).collect();
-                Some(format!("{k}（{what}）：{}", items.join("、")))
+                // 当场选的能读什么不一样，另写一行
+                let (picked, items): (Vec<_>, Vec<_>) =
+                    (items.iter()).partition(|i| matches!(i, ScopeItem::Picked { .. }));
+                let items: Vec<_> = items.into_iter().map(item).collect();
+                let rest = format!("{k}（{what}）：{}", items.join("、"));
+                let picked =
+                    (picked.first()).map(|i| format!("{k}（{}）：{}", picking::about(k), item(i)));
+                (!items.is_empty())
+                    .then_some(rest)
+                    .into_iter()
+                    .chain(picked)
+                    .collect()
             }
         }
     };
-    m.permissions.iter().filter_map(line).collect()
+    m.permissions.iter().flat_map(lines).collect()
 }
 
 /// 文件里的设置，用得了的和用不了的。
