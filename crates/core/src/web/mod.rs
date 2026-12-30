@@ -160,6 +160,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/fix.js" => js(file!("fix.js")),
         "/view.js" => js(file!("view.js")),
         "/canvas.js" => js(file!("canvas.js")),
+        "/sound.js" => js(file!("sound.js")),
         "/chat.js" => js(file!("chat.js")),
         "/rich.js" => js(file!("rich.js")),
         "/code-colors.js" => js(file!("code-colors.js")),

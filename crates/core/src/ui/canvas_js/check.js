@@ -9,10 +9,11 @@
     hues: Object.fromEntries(hues.map((k) => [k, { solid: "#2f6ad9", ink: "#2353b0", soft: "#e6edfb" }])),
     dark: false, reduced: false, radius: 20,
   };
+  const TONES = ["soft", "bright", "buzz", "bell", "noise"];
   const name = (id) => `“${id}”`;
   const some = (ids) => [...ids].slice(0, 20).join("、") || "（一个都没有）";
 
-  function look(widget, { past = [], data: last, now, width, limits }) {
+  function look(widget, { past = [], data: last, now, width, limits, images = [], sound }) {
     let data = past[0]?.data ?? last;
     const handle = open(widget);
     const nodes = new Map();
@@ -38,12 +39,35 @@
         if (props) check(id, props);
       }
       if (nodes.size > limits.nodes) throw new Error(`图形超过 ${limits.nodes} 个`);
-      let total = 0;
-      for (const { pen } of nodes.values()) total += pen.length;
+      let [total, pictures] = [0, 0];
+      for (const [id, { props, pen }] of nodes) {
+        total += pen.length;
+        const drawn = pen.filter((c) => c[0] === "image");
+        pictures += drawn.length;
+        if (drawn.length > 0 && !props.label) problems.add(`${name(id)} 里画了图片，要写 label 说明是什么，看不见的人靠它`);
+        for (const [, picture, ...at] of drawn) {
+          if (!images.includes(picture)) problems.add(`没有叫${name(picture)}的图片；部件的 images 里写的有：${some(images)}`);
+          if (!at.slice(0, 4).every(Number.isFinite)) problems.add(`${name(id)} 里图片${name(picture)}的位置和大小不是数`);
+        }
+      }
+      if (pictures > limits.images) throw new Error(`一共画了 ${pictures} 处图片，最多 ${limits.images} 处`);
       if (total > limits.commands) throw new Error(`画图的指令超过 ${limits.commands} 条`);
+      if (b.sound) hear(b.sound);
       sends.push(...b.send);
       if (b.send.length > 0 && !touched) problems.add("没有人碰它就发了操作；只在用户做完一件事时发");
     };
+    function hear(all) {
+      if (!sound) problems.add("用了 env.sound，部件里要写 sound: true");
+      if (!touched) problems.add("没有人碰它就发声了；只在用户做了什么、游戏里发生了什么时发");
+      if (all.length > limits.sounds) problems.add(`一次发了 ${all.length} 个声音，最多 ${limits.sounds} 个`);
+      for (const s of all) {
+        for (const [k, low, high] of [["pitch", 50, 6000], ["to", 50, 6000], ["ms", 10, 1000], ["after", 0, 2000], ["volume", 0, 1]]) {
+          if (s?.[k] === undefined && k !== "pitch") continue;
+          if (!(s?.[k] >= low && s[k] <= high)) problems.add(`声音的 ${k} 要在 ${low} 到 ${high} 之间，得到的是 ${s?.[k]}`);
+        }
+        if (s?.tone !== undefined && !TONES.includes(s.tone)) problems.add(`没有音色 ${s.tone}；有 ${TONES.join("、")}`);
+      }
+    }
     function check(id, p) {
       for (const k of ["x", "y", "w", "h"]) if (typeof p[k] !== "number" || !Number.isFinite(p[k])) problems.add(`${name(id)} 的 ${k} 不是数：${p[k]}`);
       for (const k of ["z", "scale", "rotate", "opacity", "ease"]) if (p[k] != null && !Number.isFinite(p[k])) problems.add(`${name(id)} 的 ${k} 不是数`);
@@ -52,6 +76,7 @@
       if ((p.tap || p.drag) && (p.x + p.w <= 0 || p.x >= width)) problems.add(`${name(id)} 在画布外面，按不到（宽 ${width}）`);
     }
     let touched = false;
+    let away = false;
     tell(env());
     const has = (id, what) => nodes.get(id) ?? (() => { throw new Error(`画布上没有图形${name(id)}，不能${what}；有的是：${some(nodes.keys())}`); })();
     const middle = ({ props: p }) => ({ x: p.x, y: p.y, cx: p.x + p.w / 2, cy: p.y + p.h / 2 });
@@ -64,7 +89,14 @@
     };
     const touch = (t) => {
       touched = true;
-      if (t.tap !== undefined) {
+      if (away) tell(["event", { type: "resume" }]);
+      away = false;
+      if (t.leave) {
+        const before = sends.length;
+        tell(["event", { type: "leave" }]);
+        if (sends.length - before > 1) throw new Error(`收到 leave 时发了 ${sends.length - before} 个操作，只能发 1 个：要存的放在一起`);
+        away = true;
+      } else if (t.tap !== undefined) {
         const n = has(t.tap, "点");
         const p = n.props;
         if (!p.tap && !p.pointer) throw new Error(`${name(t.tap)} 没有写 tap 或 pointer，点不动`);
@@ -72,6 +104,12 @@
         if (p.pointer) tell(["event", { type: "down", ...at }]);
         if (p.pointer) tell(["event", { type: "up", ...at }]);
         if (p.tap) tell(["event", { type: "tap", ...at }]);
+      } else if (t.half !== undefined) {
+        // 画到一半，第二根手指落下来放大：这一笔不算
+        const at = { id: t.half, ...middle(has(t.half, "画")) };
+        for (const type of ["down", "move"]) tell(["event", { type, id: t.half, x: at.cx, y: at.cy, over: t.half }]);
+        tell(["event", { type: "back", ...at }]);
+        if (sends.length > 0) problems.add(`${name(t.half)} 上画到一半变成两指放大（收到 back）时，不能发操作：这一笔不算`);
       } else if (t.drag !== undefined) {
         const n = has(t.drag, "拖");
         if (!n.props.drag) throw new Error(`${name(t.drag)} 没有写 drag，拖不动`);
@@ -112,6 +150,12 @@
     const problems = new Set();
     // 窄的、宽的都画一遍
     for (const width of job.widths.slice(1)) for (const p of look(widget, { ...job, past: [], width }).problems) problems.add(`宽 ${width} 时，${p}`);
+    if (job.zoom) {
+      const half = look(widget, { ...job, width: job.widths[0] });
+      const id = [...half.nodes].find(([, n]) => n.props.pointer)?.[0];
+      if (id !== undefined) half.touch({ half: id });
+      for (const p of half.problems) problems.add(p);
+    }
     const l = look(widget, { ...job, width: job.widths[0] });
     for (const t of job.touches) l.touch(t);
     for (const p of l.problems) problems.add(p);

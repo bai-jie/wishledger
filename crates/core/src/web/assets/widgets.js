@@ -452,7 +452,7 @@ const monday = (d) => later(d, -((d.getDay() + 6) % 7));
  */
 export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, look, chat, onsheet = () => {} }) {
   const pics = pictures(picture, stale);
-  const drawn = canvases({ code, act, enabled, busy, calm });
+  const drawn = canvases({ code, act, enabled, busy, calm, pictures: pics });
   const drafts = new Map();
   /** 表单里当场选的文件：哪个表单 → 字段名 → 文件。只在这里，点了提交才读 */
   const given = new Map();

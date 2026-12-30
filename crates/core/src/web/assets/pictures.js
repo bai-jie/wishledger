@@ -14,7 +14,8 @@ const AHEAD = "400px";
 /** 没有取到，多久以后再试。 */
 const AGAIN = 5000;
 
-const WORDS = {
+/** 没有图时写的原因；还在取的不写。 */
+export const WORDS = {
   later: "启用后才显示",
   not_allowed: "没有权限看",
   gone: "图片不在了",
@@ -26,9 +27,10 @@ const WORDS = {
 export function frame({ path, alt }, { large = false, says = true } = {}) {
   const e = h("span", { class: `ui-pic ${says ? "" : "tiny"}`, "data-state": "wait" });
   e.append(h("img", { alt, draggable: "false" }), h("span", { class: "ui-pic-says", role: "img", "aria-label": `${alt}，还没有显示出来` }));
-  asked.set(e, { path, alt, large, says, key: `${large ? "L" : "S"}${path}` });
+  asked.set(e, { path, alt, large, says, key: keyOf({ path, large }) });
   return e;
 }
+const keyOf = ({ path, large }) => `${large ? "L" : "S"}${path}`;
 /** 位置 → 要哪一张 */
 const asked = new WeakMap();
 
@@ -47,6 +49,9 @@ export function pictures(ask, stale = () => {}) {
   const all = new Map();
   const near = new Set();
   const placed = new Set();
+  /** 画布 → { list 要哪几张, changed 有变化时叫 }：它自己画，这里只管取 */
+  const held = new Map();
+  const wants = (e) => held.get(e)?.list ?? [asked.get(e)];
   let going = 0;
   let round = 0;
   let over = false;
@@ -82,7 +87,10 @@ export function pictures(ask, stale = () => {}) {
     why.setAttribute("aria-label", words ? `${alt}：${words}` : `${alt}，还没有显示出来`);
     fill(why, words && (says ? [appIcon("image"), h("b", {}, words), p.why && h("small", {}, p.why)] : appIcon("image")));
   }
-  const show = (key) => placed.forEach((e) => { if (asked.get(e).key === key) paint(e); });
+  const show = (key) => {
+    placed.forEach((e) => { if (asked.get(e).key === key) paint(e); });
+    held.forEach(({ list, changed }) => { if (list.some((a) => a.key === key)) changed(); });
+  };
 
   /** 单独的大图两边空着的地方：同一张图缩成十几个点再拉大，自然是糊的，不用滤镜。 */
   function behind(e, img) {
@@ -99,7 +107,7 @@ export function pictures(ask, stale = () => {}) {
 
   /** 放掉最久没用、现在看不到的。 */
   function makeRoom() {
-    const needed = new Set([...near].map((e) => asked.get(e).key));
+    const needed = new Set([...near].flatMap(wants).map((a) => a.key));
     let total = [...all.values()].reduce((n, p) => n + (p.size ?? 0), 0);
     for (const [key, p] of [...all].sort((a, b) => a[1].used - b[1].used)) {
       if (total <= KEEP) return;
@@ -153,15 +161,16 @@ export function pictures(ask, stale = () => {}) {
   function next() {
     if (!ask || over) return;
     for (const e of near) {
-      if (going >= AT_ONCE) return;
       if (!e.isConnected) {
         forget(e);
         continue;
       }
-      const a = asked.get(e);
-      const p = of(a.key);
-      p.used = performance.now();
-      if (!p.busy && !p.fresh) load(a.key, a);
+      for (const a of wants(e)) {
+        if (going >= AT_ONCE) return;
+        const p = of(a.key);
+        p.used = performance.now();
+        if (!p.busy && !p.fresh) load(a.key, a);
+      }
     }
   }
 
@@ -169,9 +178,24 @@ export function pictures(ask, stale = () => {}) {
     watch.unobserve(e);
     near.delete(e);
     placed.delete(e);
+    held.delete(e);
   }
 
   return {
+    /** 画布要的几张：`list` 每项写 `path`、`large`；可以再叫，换成新的。 */
+    hold(e, list, changed) {
+      const known = held.has(e);
+      held.set(e, { list: list.map(({ path, large }) => ({ path, large, key: keyOf({ path, large }) })), changed });
+      if (!known) watch.observe(e);
+      next();
+    },
+    /** 现在有没有：`url`；没有时 `state` 是为什么。 */
+    look(one) {
+      if (!ask) return { state: "later" };
+      const { state, url } = all.get(keyOf(one)) ?? { state: "wait" };
+      return { state, url };
+    },
+    release: forget,
     /** 画完以后调用：记下新放进来的，去掉已经不在的。 */
     settle(root) {
       placed.forEach((e) => { if (!e.isConnected) forget(e); });

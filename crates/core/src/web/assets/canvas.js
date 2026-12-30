@@ -6,8 +6,11 @@
 // 而且要用户碰过才发得出去。
 
 import { button, escape, feel, fill, h, u } from "/dom.js";
+import { icon } from "/icons.js";
+import { WORDS as WHY } from "/pictures.js";
+import { mute, muted, voice } from "/sound.js";
 
-const MAX = { nodes: 1000, commands: 20000, height: 4000, batch: 1048576, text: 500, path: 20000, sends: 10 };
+const MAX = { nodes: 1000, commands: 20000, height: 4000, batch: 1048576, images: 300, zoom: 8, text: 500, path: 20000, sends: 10 };
 /** 一块画布最多多少个点；高的、清楚的屏幕上画得粗一点。 */
 const PIXELS = 12e6;
 /** 留着的图一共最多多少个点。 */
@@ -17,9 +20,15 @@ const PAD = 36;
 /** 多久没有回应就拆掉；打开时可以久一些。 */
 const PATIENCE = 1500;
 const OPENING = 10000;
+/** 离开这一页时，最多再等应用这么久，好发出最后一个操作。 */
+const LEAVING = 500;
 /** 用户碰一下，最多发出几个操作。 */
 const CREDIT = 5;
 const MEMORY = 64 << 20;
+/** 画得比这大（屏幕上的点），就取大图；和 ui/picture.rs 的缩略图一样大。 */
+const SMALL = 480;
+/** 放大、挪动停下多久以后，再重画清楚。 */
+const SETTLED = 150;
 
 const METHODS = new Set(["beginPath", "closePath", "moveTo", "lineTo", "quadraticCurveTo", "bezierCurveTo", "arc", "arcTo", "ellipse", "rect",
   "roundRect", "fill", "stroke", "clip", "fillRect", "strokeRect", "clearRect", "translate", "rotate", "scale", "setLineDash"]);
@@ -118,13 +127,39 @@ function trace(g, [d, o]) {
   }
 }
 
-function perform(g, theme, commands) {
+/** 一张图片。`shot`：{ img, state, enough(要多大) }；没有就由系统写明原因，应用不知道。 */
+function place(g, theme, shot, [, x, y, w, high, given]) {
+  const [left, top, wide, tall] = [num(x), num(y), num(w), num(high)];
+  if (!shot || !(wide > 0 && tall > 0)) return;
+  const m = g.getTransform();
+  shot.enough(Math.max(wide * Math.hypot(m.a, m.b), tall * Math.hypot(m.c, m.d)));
+  const { img, state } = shot;
+  if (img) {
+    const [a, b] = [img.naturalWidth, img.naturalHeight];
+    const cover = isObject(given) && given.fit === "cover";
+    const k = (cover ? Math.max : Math.min)(wide / a, tall / b);
+    const [sw, sh] = [Math.min(a, wide / k), Math.min(b, tall / k)];
+    const [dw, dh] = [sw * k, sh * k];
+    g.drawImage(img, (a - sw) / 2, (b - sh) / 2, sw, sh, left + (wide - dw) / 2, top + (tall - dh) / 2, dw, dh);
+    return;
+  }
+  g.save();
+  g.fillStyle = theme.sunken;
+  g.fillRect(left, top, wide, tall);
+  const why = WHY[state];
+  if (why) write(g, theme, wide > 80 && tall > 24 ? [why, left + 4, top + tall / 2, { width: wide - 8, align: "center", middle: true, size: 13, color: theme.muted }]
+    : ["×", left, top + tall / 2, { width: wide, align: "center", middle: true, size: Math.min(20, tall), color: theme.muted }]);
+  g.restore();
+}
+
+function perform(g, theme, commands, shots) {
   let depth = 0;
   for (const c of commands) {
     if (!Array.isArray(c)) continue;
     const [name, ...a] = c;
     if (name === "text") write(g, theme, a);
     else if (name === "path") trace(g, a);
+    else if (name === "image") place(g, theme, shots.get(a[0]), a);
     else if (name === "save") {
       depth++;
       g.save();
@@ -201,10 +236,13 @@ const worker = () => new Worker(policy ? policy.createScriptURL("") : "/canvas-w
  * 在 `box` 里打开。`code()` 取应用的代码；`send(name, data)`：用户做完了一件事，返回收没收下；
  * `ended(原因)`：拆掉了，已经不能用。
  */
-function start(box, { name, data, code, theme, send, ended }) {
+function start(box, { name, data, images, zoom, sound, code, theme, pictures, send, ended }) {
   const canvas = h("canvas", { "aria-hidden": "true" });
+  // 跟着放大的，和留在原处的（fixed）
   const over = h("div", { class: "ui-canvas-over" });
-  fill(box, canvas, over);
+  const front = h("div", { class: "ui-canvas-over" });
+  const bar = h("div", { class: "ui-canvas-bar" });
+  fill(box, canvas, over, front, bar);
   const g = canvas.getContext("2d");
   const nodes = new Map();
   const controls = new Map();
@@ -227,21 +265,47 @@ function start(box, { name, data, code, theme, send, ended }) {
   let [seq, waiting, since] = [0, 0, 0];
   let credit = 0;
   let touchedAt = -Infinity;
+  /** 上次离开以后，用户又碰过；没碰过就没有什么要存的 */
+  let used = false;
+  /** 说过要离开了，还没有答 */
+  let parting = false;
   let followedAt = -Infinity;
   let kept = 0;
   let count = 0;
+  /** 应用起的名字 → 图片。代码只知道名字；取到没有、多大，都不告诉它。 */
+  const shots = new Map();
+  /** 最多放大几倍，1 是不能；现在放大了几倍、挪到哪里：屏幕上 = 画布上 × k + (x, y)。应用不知道。 */
+  let most = 1;
+  let eye = { k: 1, x: 0, y: 0 };
+  const zoomed = () => eye.k > 1;
+  /** 正在自己放大、还原 */
+  let glide = null;
+  /** 上次放大、挪动是什么时候：停下来再按新的大小画清楚 */
+  let lookedAt = -Infinity;
+  /** 按着的手指，两指捏着的，一指挪着的 */
+  const fingers = new Map();
+  let pinch = null;
+  let pan = null;
   const end = new AbortController();
   const listen = (e, type, f, more) => e.addEventListener(type, f, { signal: end.signal, ...more });
 
+  /** 写了 sound 才有。响不响由系统定，应用不知道。 */
+  let voices = null;
+
   const stop = (why) => {
     if (dead) return;
+    // 是用户离开了，不是出错：让它来得及存一次。页面不等它
+    if (typeof why !== "string") lastly();
     dead = true;
-    running?.terminate();
+    if (parting) farewell();
+    else running?.terminate();
     cancelAnimationFrame(raf);
     clearInterval(watch);
     size.disconnect();
     view.disconnect();
     end.abort();
+    pictures.release(box);
+    voices?.stop();
     if (why !== undefined) ended(why);
   };
 
@@ -268,12 +332,110 @@ function start(box, { name, data, code, theme, send, ended }) {
     if (events.length < 200) events.push(["event", e]);
     flush();
   };
+  /** 用户要离开了。一次离开只说一次，这时多让它发一个操作。 */
+  function lastly() {
+    if (dead || !ready || !used) return;
+    used = false;
+    parting = true;
+    credit++;
+    tell({ type: "leave" });
+  }
+  /** 画布已经拆了，只等它答完，把发出的交出去；不等太久。 */
+  function farewell() {
+    const mine = running;
+    const late = setTimeout(() => mine.terminate(), LEAVING);
+    const over = () => {
+      clearTimeout(late);
+      mine.terminate();
+    };
+    mine.onerror = over;
+    mine.onmessage = ({ data: m }) => {
+      try {
+        const b = m.out.length <= MAX.batch && JSON.parse(m.out).done;
+        if (Array.isArray(b?.send)) hand(b.send);
+      } catch {
+        // 出错了就当没有要存的
+      }
+      waiting = 0;
+      if (events.length === 0) return over();
+      flush();
+    };
+  }
   const inform = (again = false) => {
     if (dead || !ready) return;
     const before = events.find(([what]) => what === "env");
     events = events.filter(([what]) => what !== "env");
     events.push(["env", envNow(), again || !!before?.[2]]);
     flush();
+  };
+
+  // ---- 图片 ----
+
+  /** 向核心要用得着的几张，见 pictures.js；每次重画都会再问还能不能看。 */
+  const ask = () => pictures.hold(box, [...shots.values()].filter((s) => s.used), arrived);
+  function show(next) {
+    for (const name of shots.keys()) if (!Object.hasOwn(next, name)) shots.delete(name);
+    for (const [name, path] of Object.entries(next)) {
+      if (shots.get(name)?.path === path) continue;
+      const s = { path, large: false, used: false, state: "wait" };
+      s.enough = (points) => {
+        const large = s.large || points > SMALL;
+        if (s.used && s.large === large) return;
+        [s.used, s.large] = [true, large];
+        // 正在画，画完再要
+        queueMicrotask(() => !dead && shots.get(name) === s && (ask(), arrived()));
+      };
+      shots.set(name, s);
+    }
+    repaint(shots);
+    ask();
+  }
+  function arrived() {
+    const changed = new Set();
+    for (const [name, s] of shots) {
+      if (!s.used) continue;
+      let now = pictures.look(s);
+      // 大的还没到，先用小的
+      if (s.large && now.state === "wait") now = { ...now, url: pictures.look({ ...s, large: false }).url };
+      if (now.state !== s.state) changed.add(name);
+      s.state = now.state;
+      if (now.url === s.url) continue;
+      s.url = now.url;
+      if (!now.url) {
+        s.img = null;
+        changed.add(name);
+        continue;
+      }
+      const img = new Image();
+      const mine = () => !dead && shots.get(name) === s && s.url === now.url;
+      img.onload = () => {
+        if (!mine()) return;
+        s.img = img;
+        repaint(new Set([name]));
+      };
+      img.onerror = () => {
+        if (!mine()) return;
+        [s.img, s.state] = [null, "unreadable"];
+        repaint(new Set([name]));
+      };
+      img.src = now.url;
+    }
+    if (changed.size > 0) repaint(changed);
+  }
+  /** 画着这几张的图形重新画。`names`：能用 has 查的。 */
+  function repaint(names) {
+    for (const n of nodes.values()) {
+      if (!n.images?.some((x) => names.has(x))) continue;
+      forget(n);
+      access(n);
+      dirty = true;
+    }
+    want();
+  }
+  /** 看不见的人也要知道图片没有出来。 */
+  const lost = (n) => {
+    const s = n.images?.map((x) => shots.get(x)).find((x) => WHY[x?.state]);
+    return s ? `（${WHY[s.state].startsWith("图片") ? "" : "图片"}${WHY[s.state]}）` : "";
   };
 
   const drop = (id) => {
@@ -286,7 +448,7 @@ function start(box, { name, data, code, theme, send, ended }) {
     const p = n.p;
     const kind = isObject(p.input) ? "input" : p.label ? (p.tap || p.drag || p.pointer ? "button" : "span") : null;
     let e = controls.get(n.id);
-    if (e && e.localName !== kind) {
+    if (e && (e.localName !== kind || front.contains(e) !== !!p.fixed)) {
       drop(n.id);
       e = undefined;
     }
@@ -295,7 +457,9 @@ function start(box, { name, data, code, theme, send, ended }) {
       e = h(kind, kind === "button" ? { type: "button" } : kind === "span" ? { role: "img" } : { class: "ui-canvas-input", maxlength: String(MAX.text) });
       controls.set(n.id, e);
       // 回车算不算提交由浏览器判断：选字时的不算，而手机键盘上写英文时一直像在选字
-      over.append(kind === "input" ? h("form", { class: "ui-canvas-form" }, e) : e);
+      const whole = kind === "input" ? h("form", { class: "ui-canvas-form" }, e) : e;
+      (p.fixed ? front : over).append(whole);
+      if (kind !== "span") e.addEventListener("focus", () => bring(nodes.get(n.id)));
       if (kind === "button") {
         // 看不见屏幕的人和键盘用它；鼠标、手指点的是画布
         e.addEventListener("click", () => {
@@ -333,7 +497,7 @@ function start(box, { name, data, code, theme, send, ended }) {
       if (focus && !n.focused && performance.now() - touchedAt < 1000) e.focus({ preventScroll: true });
       n.focused = true;
     }
-    e.setAttribute("aria-label", said(p.label ?? p.input?.placeholder ?? "", 200));
+    e.setAttribute("aria-label", said(p.label ?? p.input?.placeholder ?? "", 200) + lost(n));
     Object.assign(e.style, { left: `${n.to.x}px`, top: `${n.to.y}px`, width: `${Math.max(0, n.to.w)}px`, height: `${Math.max(0, n.to.h)}px` });
   }
 
@@ -360,6 +524,7 @@ function start(box, { name, data, code, theme, send, ended }) {
     }
     if (isObject(props)) {
       const old = n.p;
+      if (!!old.fixed !== !!props.fixed) forget(n);
       const p = props;
       n.p = p;
       const to = { x: num(p.x), y: num(p.y), w: num(p.w), h: num(p.h), scale: num(p.scale, 1), rotate: num(p.rotate), opacity: within(num(p.opacity, 1), 0, 1) };
@@ -383,14 +548,15 @@ function start(box, { name, data, code, theme, send, ended }) {
         }
       }
       if (fresh || p.z !== old.z) order = null;
-      access(n);
     }
     if (Array.isArray(commands)) {
       n.commands = commands;
-      // 字和影子画起来慢，先画好留着
-      n.heavy = commands.length > 12 || commands.some((c) => c?.[0] === "text" || c?.[0] === "shadowBlur=");
+      n.images = commands.filter((c) => c?.[0] === "image").map((c) => c[1]);
+      // 字、影子、图片画起来慢，先画好留着
+      n.heavy = commands.length > 12 || n.images.length > 0 || commands.some((c) => c?.[0] === "text" || c?.[0] === "shadowBlur=");
       forget(n);
     }
+    if (isObject(props) || n.images?.length > 0) access(n);
     dirty = true;
   }
 
@@ -416,8 +582,12 @@ function start(box, { name, data, code, theme, send, ended }) {
       dirty = true;
     }
     for (const [id, props, commands] of b.put) put(id, props, commands, now);
-    let total = 0;
-    for (const n of nodes.values()) total += n.commands.length;
+    let [total, pictured] = [0, 0];
+    for (const n of nodes.values()) {
+      total += n.commands.length;
+      pictured += n.images?.length ?? 0;
+    }
+    if (pictured > MAX.images) throw new Error(`画的图片超过 ${MAX.images} 处`);
     if (total > MAX.commands) throw new Error(`画图的指令超过 ${MAX.commands} 条`);
     order ??= [...nodes.values()].sort((a, c) => num(a.p.z) - num(c.p.z) || a.at - c.at);
     // 放下的，去应用说的位置；没有换位置就滑回去
@@ -427,13 +597,17 @@ function start(box, { name, data, code, theme, send, ended }) {
       tween(n, { x: n.x, y: n.y }, theme.reduced ? 1 : 240, "out", now);
     }
     opened = true;
-    for (const [what, given] of b.send.slice(0, MAX.sends)) {
+    voices?.play(b.sound);
+    hand(b.send);
+    want();
+  }
+  function hand(sends) {
+    for (const [what, given] of sends.slice(0, MAX.sends)) {
       // 用户没有碰过，就不是用户做的
       if (credit <= 0) continue;
       credit--;
       if (!send(String(what), given)) inform(true);
     }
-    want();
   }
 
   // ---- 每一帧 ----
@@ -444,8 +618,11 @@ function start(box, { name, data, code, theme, send, ended }) {
   };
   /** 又看得见了。 */
   const wake = () => {
+    voices?.check();
     if (paused()) {
       hidden = true;
+      // 只是滚出去的，用户还在这一页
+      if (document.hidden) lastly();
       return;
     }
     if (hidden) tell({ type: "resume" });
@@ -478,6 +655,15 @@ function start(box, { name, data, code, theme, send, ended }) {
       busy = true;
       dirty = true;
     }
+    if (glide) {
+      const t = within((now - glide.at) / 220, 0, 1);
+      const [a, b] = [glide.from, glide.to];
+      const mix = (k) => a[k] + (b[k] - a[k]) * EASE.out(t);
+      const going = glide;
+      see(mix("k"), mix("x"), mix("y"));
+      glide = t === 1 ? null : going;
+      busy = true;
+    }
     if (frames) tell({ type: "frame", dt });
     for (const d of downs.values()) if (d.dragging && nudge(d, dt)) busy = true;
     if (dirty) {
@@ -492,23 +678,42 @@ function start(box, { name, data, code, theme, send, ended }) {
     if (busy) want();
   }
 
-  const scaled = (v) => Math.ceil((v + PAD * 2) * dpr);
+  /** 按多大画：放大后要重画才清楚。 */
+  const grown = (n) => (n.p.fixed ? 1 : eye.k);
+  /** 画布上看得见的一块：[左, 上, 右, 下]。 */
+  const part = (n) => {
+    const k = grown(n);
+    return k === 1 ? [0, 0, w, height] : [-eye.x / k, -eye.y / k, (w - eye.x) / k, (height - eye.y) / k];
+  };
+  const outside = (n) => {
+    const [left, top, right, bottom] = part(n);
+    return n.x > right + PAD || n.y > bottom + PAD || n.x + n.w < left - PAD || n.y + n.h < top - PAD;
+  };
   /** 没在变的先画好留成图，一帧只花几毫秒。返回还有没有没做的。 */
   function keep() {
     const began = performance.now();
+    // 正在捏、挪的时候先用原来的，停下来再画清楚
+    if (pinch || glide || began - lookedAt < SETTLED) return false;
+    let redo = false;
     for (const n of order ?? []) {
-      if (n.bitmap || !n.heavy || n.tween?.from.w !== undefined || n.tween?.from.h !== undefined) continue;
-      const [a, b] = [scaled(n.w), scaled(n.h)];
+      const k = grown(n);
+      if (n.bitmap && n.bitmapAt !== k && !outside(n)) {
+        forget(n);
+        dirty = redo = true;
+      }
+      if (n.bitmap || !n.heavy || (k > 1 && outside(n)) || n.tween?.from.w !== undefined || n.tween?.from.h !== undefined) continue;
+      const [a, b] = [n.w, n.h].map((v) => Math.ceil((v + PAD * 2) * dpr * k));
       if (!(a > 0 && b > 0) || a * b > 2e6 || kept + a * b > KEPT) continue;
       if (performance.now() - began > 4) return true;
       const c = h("canvas", { width: String(a), height: String(b) });
       const x = c.getContext("2d");
-      x.setTransform(dpr, 0, 0, dpr, PAD * dpr, PAD * dpr);
-      perform(x, theme, n.commands);
+      x.setTransform(dpr * k, 0, 0, dpr * k, PAD * dpr * k, PAD * dpr * k);
+      perform(x, theme, n.commands, shots);
       n.bitmap = c;
+      n.bitmapAt = k;
       kept += a * b;
     }
-    return false;
+    return redo;
   }
 
   function draw() {
@@ -516,17 +721,21 @@ function start(box, { name, data, code, theme, send, ended }) {
     g.clearRect(0, 0, w, height);
     const all = order ?? [];
     for (const n of [...all.filter((x) => !x.held), ...all.filter((x) => x.held)]) {
-      if (n.opacity <= 0 || n.x > w + PAD || n.y > height + PAD || n.x + n.w < -PAD || n.y + n.h < -PAD) continue;
+      if (n.opacity <= 0 || outside(n)) continue;
       const lift = n.held && n.p.drag !== "now" ? 1 : 0;
       const scale = n.scale * (1 + 0.03 * lift) * (1 - Math.min(0.05, 3 / Math.max(20, n.w)) * n.press);
       g.save();
       g.globalAlpha = n.opacity * (1 - 0.12 * n.press);
+      if (zoomed() && !n.p.fixed) {
+        g.translate(eye.x, eye.y);
+        g.scale(eye.k, eye.k);
+      }
       g.translate(n.x + n.w / 2, n.y + n.h / 2);
       g.rotate(n.rotate + 0.02 * lift);
       g.scale(scale, scale);
       g.translate(-n.w / 2, -n.h / 2);
-      if (n.bitmap) g.drawImage(n.bitmap, -PAD, -PAD, n.bitmap.width / dpr, n.bitmap.height / dpr);
-      else perform(g, theme, n.commands);
+      if (n.bitmap) g.drawImage(n.bitmap, -PAD, -PAD, n.bitmap.width / dpr / n.bitmapAt, n.bitmap.height / dpr / n.bitmapAt);
+      else perform(g, theme, n.commands, shots);
       g.restore();
     }
   }
@@ -535,14 +744,22 @@ function start(box, { name, data, code, theme, send, ended }) {
 
   const touched = () => {
     credit = CREDIT;
+    used = true;
     touchedAt = performance.now();
+    voices?.touched();
   };
   const where = (e) => {
     const r = canvas.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
   };
   const usable = (p) => p.tap || p.drag || p.pointer;
-  const under = (x, y, which = usable) => (order ?? []).findLast((n) => which(n.p) && n.opacity > 0 && x >= n.x && x <= n.x + n.w && y >= n.y && y <= n.y + n.h);
+  /** 屏幕上的位置换成图形所在的：放大后，除了 fixed 的都要换算。 */
+  const at = (n, x, y) => (zoomed() && !n.p.fixed ? [(x - eye.x) / eye.k, (y - eye.y) / eye.k] : [x, y]);
+  const under = (sx, sy, which = usable) => (order ?? []).findLast((n) => {
+    if (!which(n.p) || !(n.opacity > 0)) return false;
+    const [x, y] = at(n, sx, sy);
+    return x >= n.x && x <= n.x + n.w && y >= n.y && y <= n.y + n.h;
+  });
   const middle = (n) => ({ id: n.id, x: n.x, y: n.y, cx: n.x + n.w / 2, cy: n.y + n.h / 2 });
   const press = (n, on) => {
     if (n.p.drag === "now" || !(n.p.tap || n.p.drag)) return;
@@ -564,10 +781,11 @@ function start(box, { name, data, code, theme, send, ended }) {
     if (d.touch) feel("pick");
     want();
   };
-  function follow(x, y) {
+  function follow(sx, sy) {
     for (const n of nodes.values()) {
       const axis = n.p.follow;
       if (axis !== "x" && axis !== "y") continue;
+      const [x, y] = at(n, sx, sy);
       n[axis] = axis === "x" ? within(x - n.w / 2, 0, Math.max(0, w - n.w)) : within(y - n.h / 2, 0, Math.max(0, height - n.h));
       n.to[axis] = n[axis];
       followedAt = performance.now();
@@ -580,11 +798,20 @@ function start(box, { name, data, code, theme, send, ended }) {
   listen(canvas, "pointerdown", (e) => {
     if (e.button || dead) return;
     touched();
-    const [x, y] = where(e);
-    const n = under(x, y);
-    follow(x, y);
-    if (!n) return;
-    const d = { n, x, y, dx: x - n.x, dy: y - n.y, touch: e.pointerType === "touch" };
+    const [sx, sy] = where(e);
+    if (most > 1 && e.pointerType === "touch") {
+      fingers.set(e.pointerId, [sx, sy]);
+      if (fingers.size === 2) return squeeze();
+      if (fingers.size > 2) return;
+    }
+    const n = under(sx, sy);
+    follow(sx, sy);
+    if (!n) {
+      if (zoomed()) haul(e, [e.clientX, e.clientY]);
+      return;
+    }
+    const [x, y] = at(n, sx, sy);
+    const d = { n, x, y, sx, sy, from: [e.clientX, e.clientY], dx: x - n.x, dy: y - n.y, touch: e.pointerType === "touch" };
     downs.set(e.pointerId, d);
     canvas.setPointerCapture(e.pointerId);
     if (n.p.pointer) tell({ type: "down", id: n.id, x, y, over: n.id });
@@ -596,16 +823,18 @@ function start(box, { name, data, code, theme, send, ended }) {
   // 玩着、拿着时，手指移动不滚动页面
   listen(canvas, "touchstart", (e) => {
     const [x, y] = where(e.changedTouches[0]);
-    const holds = under(x, y, (p) => p.pointer || p.drag === "now") || [...nodes.values()].some((n) => n.p.follow);
+    // 两指是放大，放大后一指是挪动：都不滚动页面
+    const holds = zoomed() || (most > 1 && e.touches.length > 1) || under(x, y, (p) => p.pointer || p.drag === "now") || [...nodes.values()].some((n) => n.p.follow);
     if (holds) e.preventDefault();
   }, { passive: false });
   listen(canvas, "touchmove", (e) => {
-    if ([...downs.values()].some((d) => d.dragging)) e.preventDefault();
+    if (pinch || pan || [...downs.values()].some((d) => d.dragging)) e.preventDefault();
   }, { passive: false });
   listen(canvas, "contextmenu", (e) => downs.size > 0 && e.preventDefault());
   /** 拿着的跟着手指。 */
-  function carry(d, x, y) {
+  function carry(d, sx, sy) {
     const { n } = d;
+    const [x, y] = at(n, sx, sy);
     if (n.p.axis !== "y") n.x = x - d.dx;
     if (n.p.axis !== "x") n.y = y - d.dy;
     if (n.p.inside) {
@@ -629,17 +858,26 @@ function start(box, { name, data, code, theme, send, ended }) {
     return true;
   }
   listen(canvas, "pointermove", (e) => {
-    const [x, y] = where(e);
+    const [sx, sy] = where(e);
+    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [sx, sy]);
+    if (pinch) return squeezed();
+    if (pan?.id === e.pointerId) return hauled(e);
     const d = downs.get(e.pointerId);
     if (d) d.at = e;
-    follow(x, y);
+    follow(sx, sy);
     if (!d) {
-      const n = under(x, y);
-      canvas.style.cursor = !n ? "" : n.p.drag ? "grab" : "pointer";
+      const n = under(sx, sy);
+      canvas.style.cursor = !n ? (zoomed() ? "move" : "") : n.p.drag ? "grab" : "pointer";
       return;
     }
     const { n } = d;
-    const far = Math.hypot(x - d.x, y - d.y);
+    const [x, y] = at(n, sx, sy);
+    const far = Math.hypot(sx - d.sx, sy - d.sy);
+    // 放大后，按在只能点、要按住才拿得起来的上面一划，是要挪动
+    if (zoomed() && far > 8 && !d.dragging && !n.p.pointer && (d.touch || !n.p.drag)) {
+      leave(e.pointerId, d);
+      return haul(e, d.from);
+    }
     if (n.p.drag && !d.dragging) {
       if (d.touch && far > 8) {
         clearTimeout(d.timer);
@@ -648,26 +886,40 @@ function start(box, { name, data, code, theme, send, ended }) {
     }
     if (d.dragging) {
       canvas.style.cursor = "grabbing";
-      carry(d, x, y);
-    } else if (n.p.pointer) tell({ type: "move", id: n.id, x, y, over: under(x, y)?.id ?? null });
+      carry(d, sx, sy);
+    } else if (n.p.pointer) tell({ type: "move", id: n.id, x, y, over: under(sx, sy)?.id ?? null });
   });
+  /** 不算按着它了。 */
+  const leave = (id, d) => {
+    downs.delete(id);
+    clearTimeout(d.timer);
+    press(d.n, false);
+  };
   const up = (e) => {
+    fingers.delete(e.pointerId);
+    if (pinch?.ids.includes(e.pointerId)) {
+      pinch = null;
+      // 差不多还原了，就还原
+      if (eye.k < 1.05) turn(1);
+      settle();
+    }
+    if (pan?.id === e.pointerId) {
+      pan = null;
+      settle();
+    }
     const d = downs.get(e.pointerId);
     if (!d) return;
-    downs.delete(e.pointerId);
-    clearTimeout(d.timer);
+    leave(e.pointerId, d);
     const { n } = d;
-    const [x, y] = where(e);
+    const [sx, sy] = where(e);
+    const [x, y] = at(n, sx, sy);
     const cancelled = e.type === "pointercancel";
-    press(n, false);
     touched();
     if (d.dragging) {
-      n.held = false;
-      tell({ type: cancelled ? "back" : "drop", ...middle(n) });
-      n.settle = events.length > 0 ? seq + 1 : seq;
+      putDown(n, cancelled ? "back" : "drop");
     } else {
-      if (n.p.pointer) tell({ type: "up", id: n.id, x, y, over: under(x, y)?.id ?? null });
-      if (!cancelled && n.p.tap && Math.hypot(x - d.x, y - d.y) < 10) tell({ type: "tap", id: n.id, x, y });
+      if (n.p.pointer) tell({ type: "up", id: n.id, x, y, over: under(sx, sy)?.id ?? null });
+      if (!cancelled && n.p.tap && Math.hypot(sx - d.sx, sy - d.sy) < 10) tell({ type: "tap", id: n.id, x, y });
     }
     canvas.style.cursor = "";
     dirty = true;
@@ -675,8 +927,169 @@ function start(box, { name, data, code, theme, send, ended }) {
   };
   listen(canvas, "pointerup", up);
   listen(canvas, "pointercancel", up);
+
+  // ---- 放大、挪动：全由这里做，应用只收到换算好的位置 ----
+
+  /** 停下来了，再按现在的大小画清楚。 */
+  const settle = () => {
+    lookedAt = performance.now();
+    setTimeout(want, SETTLED + 20);
+  };
+  function see(k, x, y) {
+    glide = null;
+    eye.k = within(k, 1, most);
+    eye.x = within(x, w - w * eye.k, 0);
+    eye.y = within(y, height - height * eye.k, 0);
+    over.style.transform = zoomed() ? `translate(${eye.x}px, ${eye.y}px) scale(${eye.k})` : "";
+    dirty = true;
+    lookedAt = performance.now();
+    say();
+    want();
+  }
+  /** 放大到 `k` 倍，屏幕上 (x, y) 那一点不动。 */
+  const aim = (k, x = w / 2, y = height / 2) => {
+    const to = within(k, 1, most);
+    return [to, x - ((x - eye.x) / eye.k) * to, y - ((y - eye.y) / eye.k) * to];
+  };
+  /** 现在多大；正在过去的，算要到的那么大。 */
+  const aimed = () => glide?.to.k ?? eye.k;
+  /** 点按钮、按键盘时：慢慢过去。 */
+  function turn(k) {
+    const [to, x, y] = aim(k, ...middleShown());
+    if (theme.reduced) see(to, x, y);
+    else {
+      glide = { from: { ...eye }, to: { k: to, x: within(x, w - w * to, 0), y: within(y, height - height * to, 0) }, at: performance.now() };
+      want();
+    }
+    settle();
+  }
+  /** 画布比屏幕高时，以看得见的那一段为中心。 */
+  function middleShown() {
+    const r = canvas.getBoundingClientRect();
+    const [top, bottom] = [Math.max(0, -r.top), Math.min(height, innerHeight - r.top)];
+    return [w / 2, bottom > top ? (top + bottom) / 2 : height / 2];
+  }
+  /** 键盘停到的图形在外面时，挪到看得见的地方。 */
+  function bring(n) {
+    if (!n || n.p.fixed || !zoomed()) return;
+    const { k } = eye;
+    const put = (v, size, now, all) => {
+      const [from, to] = [v * k + now, (v + size) * k + now];
+      return from >= 0 && to <= all ? now : all / 2 - (v + size / 2) * k;
+    };
+    see(k, put(n.to.x, n.to.w, eye.x, w), put(n.to.y, n.to.h, eye.y, height));
+    settle();
+  }
+  const apart = ([a, b]) => ({ far: Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 });
+  const putDown = (n, type) => {
+    n.held = false;
+    tell({ type, ...middle(n) });
+    n.settle = events.length > 0 ? seq + 1 : seq;
+  };
+  /** 第二根手指落下：正在画、正在拖的那一下作废。 */
+  function squeeze() {
+    for (const [id, d] of [...downs]) {
+      leave(id, d);
+      if (d.dragging) putDown(d.n, "back");
+      else if (d.n.p.pointer) tell({ type: "back", ...middle(d.n) });
+    }
+    pan = null;
+    glide = null;
+    pinch = { ids: [...fingers.keys()], from: apart([...fingers.values()]), eye: { ...eye } };
+    for (const id of pinch.ids) canvas.setPointerCapture(id);
+  }
+  function squeezed() {
+    const now = apart(pinch.ids.map((id) => fingers.get(id)));
+    const { from, eye: was } = pinch;
+    const k = within(was.k * (now.far / from.far), 1, most);
+    see(k, now.x - ((from.x - was.x) / was.k) * k, now.y - ((from.y - was.y) / was.k) * k);
+  }
+  /** 一根手指或鼠标按住挪动。`from`：从窗口的哪里开始。 */
+  function haul(e, from) {
+    pan = { id: e.pointerId, from, x: eye.x, y: eye.y, rest: 0 };
+    glide = null;
+    canvas.setPointerCapture(e.pointerId);
+  }
+  function hauled(e) {
+    const y = pan.y + e.clientY - pan.from[1];
+    see(eye.k, pan.x + e.clientX - pan.from[0], y);
+    // 挪到头了，接着滚动页面，不会困在画布里
+    const rest = y - eye.y;
+    if (rest !== pan.rest) scrollBy(0, pan.rest - rest);
+    pan.rest = rest;
+  }
+  function wheel(e) {
+    if (most <= 1 || dead) return;
+    const unit = e.deltaMode === 1 ? 16 : 1;
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      see(...aim(eye.k * Math.exp(-within(e.deltaY * unit, -30, 30) * 0.01), ...where(e)));
+      settle();
+    } else if (zoomed()) {
+      const [x, y] = [eye.x, eye.y];
+      see(eye.k, x - e.deltaX * unit, y - e.deltaY * unit);
+      // 到头了就让页面滚
+      if (eye.x !== x || eye.y !== y) e.preventDefault();
+      settle();
+    }
+  }
+  /** 系统用掉的键：放大、缩小、还原，Shift 加方向键挪动。 */
+  function steer(e) {
+    if (most <= 1) return false;
+    const to = { "+": aimed() * 1.5, "=": aimed() * 1.5, "-": aimed() / 1.5, _: aimed() / 1.5, 0: 1 }[e.key];
+    const by = zoomed() && e.shiftKey && { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] }[e.key];
+    if (!to && !by) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === "keyup") return true;
+    if (to) turn(to);
+    else {
+      see(eye.k, eye.x + by[0], eye.y + by[1]);
+      settle();
+    }
+    return true;
+  }
+  const shown = h("output", {});
+  const [less, more, back] = [["缩小", "−", () => turn(aimed() / 1.5)], ["放大", "+", () => turn(aimed() * 1.5)], ["还原", "还原", () => turn(1)]]
+    .map(([label, text, onclick]) => h("button", { type: "button", "aria-label": label, onclick: (e) => e.currentTarget.getAttribute("aria-disabled") !== "true" && onclick() }, text));
+  /** 画布下边写着现在多大。 */
+  function say() {
+    const text = `${Math.round(eye.k * 100)}%`;
+    if (shown.value !== text) shown.value = text;
+    for (const [b, off] of [[less, !zoomed()], [more, eye.k >= most], [back, !zoomed()]]) b.setAttribute("aria-disabled", String(off));
+  }
+  /** 上面弹出了别的（多半是问要不要批准）、在后台、滚出去了、只能看时，都不响。 */
+  const audible = () => !dead && !paused() && !box.inert && !document.querySelector("dialog[open]");
+  const silent = h("button", { type: "button", onclick: () => {
+    mute(!muted());
+    // 自己点开的，接着就响
+    if (!muted()) voices?.touched();
+  } });
+  const hearing = () => {
+    fill(silent, icon(muted() ? "muted" : "sound"));
+    silent.setAttribute("aria-label", "静音");
+    silent.setAttribute("aria-pressed", String(muted()));
+    silent.title = muted() ? "打开声音" : "静音";
+  };
+  /** 画布下边的一条：能放大、有声音才有。 */
+  function tools() {
+    most = within(num(zoom, 1), 1, MAX.zoom);
+    if (eye.k > most) see(most, eye.x, eye.y);
+    if (sound && !voices) voices = voice(audible, hearing);
+    if (!sound) {
+      voices?.stop();
+      voices = null;
+    }
+    if (sound) hearing();
+    fill(bar, sound && silent, most > 1 && [less, shown, more, back]);
+    bar.hidden = most <= 1 && !sound;
+    say();
+  }
+  listen(canvas, "wheel", wheel, { passive: false });
+
   function key(e, id = null) {
     if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || ["Tab", "Escape", "Enter"].includes(e.key)) return;
+    if (steer(e)) return;
     // 停在按钮上时，空格留给按钮
     if (e.key === " " && id) return;
     // 不然会滚动页面
@@ -694,8 +1107,10 @@ function start(box, { name, data, code, theme, send, ended }) {
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(height * dpr);
     Object.assign(canvas.style, { width: `${w}px`, height: `${height}px` });
+    for (const e of [over, front]) e.style.height = `${height}px`;
     for (const n of nodes.values()) forget(n);
     dirty = true;
+    if (zoomed()) see(eye.k, eye.x, eye.y);
   }
   const size = new ResizeObserver(([e]) => {
     const now = Math.round(e.contentRect.width);
@@ -716,6 +1131,7 @@ function start(box, { name, data, code, theme, send, ended }) {
     // 页面自己停住的那段不算它的
     if (now - beat > 600) since += now - beat - 250;
     beat = now;
+    voices?.check();
     // 离开了这一页
     if (!box.isConnected) return stop(null);
     if (waiting && !paused() && now - since > (ready ? PATIENCE : OPENING)) stop("它没有回应，已经停下");
@@ -738,6 +1154,7 @@ function start(box, { name, data, code, theme, send, ended }) {
         return;
       }
       waiting = 0;
+      if (events.length === 0) parting = false;
       if (!ready) {
         ready = true;
         w = Math.round(box.clientWidth);
@@ -752,8 +1169,16 @@ function start(box, { name, data, code, theme, send, ended }) {
     running.postMessage({ seq, open: { wasm, job: JSON.stringify(job) } });
   }).catch((e) => stop(e.message));
 
+  show(images);
+  tools();
+
   return {
-    update(next, again) {
+    update(next, again, pictured, grow, loud) {
+      if (grow !== zoom || loud !== sound) {
+        [zoom, sound] = [grow, loud];
+        tools();
+      }
+      if (JSON.stringify(pictured) !== JSON.stringify(images)) show(images = pictured);
       const changed = JSON.stringify(next) !== JSON.stringify(data);
       data = next;
       if (changed || again) inform(again);
@@ -774,9 +1199,9 @@ function start(box, { name, data, code, theme, send, ended }) {
 
 /**
  * `code()` 取应用的代码；`act(a, {}, label, key, { from: "canvas" })`：做一个操作；`enabled()`：现在能不能操作；
- * `busy`：还没做完的操作，按名字；`calm()`：要不要减少动态。
+ * `busy`：还没做完的操作，按名字；`calm()`：要不要减少动态；`pictures`：取图片，见 pictures.js。
  */
-export function canvases({ code, act, enabled = () => false, busy = new Map(), calm }) {
+export function canvases({ code, act, enabled = () => false, busy = new Map(), calm, pictures }) {
   /** 元素 → { v, key, live, asked 发过还没有收到结果, count } */
   const all = new Map();
 
@@ -791,6 +1216,10 @@ export function canvases({ code, act, enabled = () => false, busy = new Map(), c
     one.live = start(e, {
       name: one.v.name,
       data: one.v.data ?? null,
+      images: one.v.images ?? {},
+      zoom: one.v.zoom,
+      sound: one.v.sound,
+      pictures,
       code,
       theme: themeAt(e, calm()),
       send(name, data) {
@@ -835,7 +1264,7 @@ export function canvases({ code, act, enabled = () => false, busy = new Map(), c
         one.v = v;
         // 它发出的还没做完，数据还是旧的：等做完再给，不然刚拖过去的又跳回来
         if ([...busy.keys()].some((k) => k.startsWith(`${key}#`))) continue;
-        one.live?.update(v.data ?? null, one.asked);
+        one.live?.update(v.data ?? null, one.asked, v.images ?? {}, v.zoom, v.sound);
         one.asked = false;
       }
       restyle();

@@ -133,8 +133,8 @@ async function shot(name, { only } = {}) {
       // 换了宽度，底栏正滑到新的地方；机器忙时等不到它停
       for (const a of document.querySelector("#nav")?.getAnimations() ?? []) a.finish();
       const w = document.documentElement.clientWidth;
-      // 自己能左右滚的一排，和收在行外面、往左滑才出来的操作，不算
-      return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *, .look-choice .look-presets *, .ui-pills *, .ui-form.with .ui-chips *, .ui-swipe, .ui-swipe *") && e.getBoundingClientRect().right > w + 1)
+      // 自己能左右滚的一排，和收在行外面、往左滑才出来的操作，放大后画布裁掉的，不算
+      return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *, .look-choice .look-presets *, .ui-pills *, .ui-form.with .ui-chips *, .ui-swipe, .ui-swipe *, .ui-canvas-over, .ui-canvas-over *") && e.getBoundingClientRect().right > w + 1)
         .slice(0, 5).map((e) => `${e.tagName}.${e.className} ${e.innerText?.slice(0, 40)}`);
     });
     assert.deepEqual(wide, [], `${name}${suffix} 横向溢出`);
@@ -529,6 +529,8 @@ async function appPages() {
 
   step("应用的界面：图片");
   await album();
+  step("应用自己画的，里面有图片");
+  await sketching();
   step("应用自己画的");
   await canvases();
   await newer();
@@ -3081,17 +3083,54 @@ async function canvases() {
 
   await sample("breakout", "打砖块");
   await painted();
+  // 数一数响了几个、开着几个
+  await page.evaluate(() => {
+    window.heard = { notes: 0, open: new Set() };
+    const [start, Was] = [AudioScheduledSourceNode.prototype.start, AudioContext];
+    AudioScheduledSourceNode.prototype.start = function (...a) { window.heard.notes++; return start.apply(this, a); };
+    window.AudioContext = class extends Was {
+      constructor() { super(); window.heard.open.add(this); }
+      close() { window.heard.open.delete(this); return super.close(); }
+    };
+  });
+  const heard = () => page.evaluate(() => ({ notes: window.heard.notes, open: window.heard.open.size }));
+  const lose = async () => {
+    await tap("发球");
+    await until("球在飞", () => spot("正在玩"));
+    await until("没接住，回到发球", () => spot("发球"), 30000);
+  };
+  assert.deepEqual(await heard(), { notes: 0, open: 0 }, "没碰过就不出声");
   await tap("开始");
-  await tap("发球");
-  await until("球在飞", () => spot("正在玩"));
-  await until("没接住，回到发球", () => spot("发球"), 30000);
+  await lose();
+  const some = await heard();
+  // 没有声卡时 Firefox 的声音不会开始（别的浏览器照样走），那时一个也不该攒着
+  const mute = NAME === "firefox" && await page.evaluate(() => [...window.heard.open][0]?.state === "suspended");
+  if (mute) console.log("这里的 Firefox 没有声卡，不数响了几个");
+  assert.ok(some.open === 1 && (mute ? some.notes === 0 : some.notes > 0), JSON.stringify(some));
+  await click("静音", ".ui-canvas-bar");
+  assert.equal((await heard()).open, 0, "静音就停");
+  await lose();
+  assert.equal((await heard()).notes, some.notes, "静音了就不响");
+  assert.equal(await page.$eval(".ui-canvas-bar button", (e) => e.ariaPressed), "true");
+  await click("静音", ".ui-canvas-bar");
+  await until("又开了", async () => (await heard()).open === 1);
+  // 上面弹出了别的，如问要不要批准，马上停
+  await page.evaluate(() => document.body.append(Object.assign(document.createElement("dialog"), { id: "over", open: true })));
+  await until("停了", async () => (await heard()).open === 0, 1000);
+  await page.evaluate(() => document.querySelector("#over").remove());
   // 自己记下的不弹提示，动态里有
   await until("记下了", () => page.evaluate(async () => (await (await import("/api.js")).run("app_data", { app: "breakout" })).items > 0));
   await sleep(500);
   assert.equal(await page.evaluate(() => document.querySelector(".ui-result .ui-told")?.innerText), undefined);
   await shot("画布-打砖块", { only: ["", "-手机"] });
-  // 中途离开，回来能接着玩
+  // 球还在飞就离开，那时的分数也记下了，回来能接着玩
+  const kept = async () => JSON.parse(await cli("--json", "data", "show", "breakout", "run")).data;
+  const before = JSON.stringify(await kept());
+  await tap("发球");
+  await sleep(1300);
+  assert.ok(await spot("正在玩"));
   await go("#/apps");
+  await until("离开时记下了", async () => JSON.stringify(await kept()) !== before);
   await go("#/open/breakout");
   await painted();
   await until("能接着玩", () => spot("接着玩"));
@@ -3181,6 +3220,157 @@ async function album() {
   assert.equal(seen.length, 1, "一天只记一条");
   // 后面的步骤要从没有收紧过的开始
   await cli("permissions", "album", "--set", "fs.read_image:@folder", "allow", "--yes");
+}
+
+/** 画布里的图片：代码只写名字，图由系统画；能在上面画；收紧以后跟着没有。接着 album。 */
+async function sketching() {
+  await cli("settings", "sketch", "folder=~/照片");
+  await go("#/app/sketch");
+  await page.waitForSelector(".ui-canvas > canvas[data-drawn]");
+  // 画布正中间那一点的颜色，[红, 绿, 蓝]
+  const color = (y = 100) => page.$eval(".ui-canvas > canvas", (c, y) => {
+    const k = c.width / c.clientWidth;
+    const one = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+    one.drawImage(c, -Math.round(c.width * 0.45), -Math.round(y * k));
+    return [...one.getImageData(0, 0, 1, 1).data.slice(0, 3)].join();
+  }, y);
+  const says = (l) => page.$$eval(".ui-canvas-over [aria-label]", (all, l) => all.map((e) => e.getAttribute("aria-label")).find((x) => x.startsWith(l)), l);
+  assert.equal(await says("地图"), "地图（图片启用后才显示）");
+  const empty = await color(30);
+  await enable(page, "sketch");
+  await go("#/open/sketch");
+  await painted();
+  await until("图出来了", async () => (await color(30)) !== empty && (await says("地图")) === "地图");
+  await until("没有了的", async () => (await says("gone")) === "gone（图片不在了）");
+  await until("不许看的", async () => (await says("far")) === "far（图片没有权限看）");
+  const drawn = await color(30);
+  const box = await (await page.$(".ui-canvas > canvas")).boundingBox();
+  await page.mouse.move(box.x + 90, box.y + 50);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 140, box.y + 90, { steps: 6 });
+  await page.mouse.up();
+  await see("画了 1 笔，最后一笔从 90,50 起");
+  assert.equal(await color(30), drawn, "画了一笔，图还在");
+  await shot("画布-图片", { only: ["", "-手机", "-深色"] });
+  await parted();
+  await zooming();
+  await cli("permissions", "sketch", "--set", "fs.read_image:@folder", "deny");
+  await until("图收起来了", async () => (await says("地图")) === "地图（图片没有权限看）" && (await color(30)) !== drawn);
+  await cli("permissions", "sketch", "--set", "fs.read_image:@folder", "allow", "--yes");
+}
+
+/** 放大由系统做：应用收到的位置照旧是画布上的；工具条留在原处；有办法还原。接着 sketching。 */
+/** 离开时让它存一次：换页、切到后台，同一次离开只给一次，没有碰过就不给。 */
+async function parted() {
+  const back = async () => {
+    await go("#/open/sketch");
+    await painted();
+  };
+  const away = async () => {
+    await go("#/apps");
+    await sleep(900);
+  };
+  const behind = (yes) => page.evaluate((yes) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => yes });
+    document.dispatchEvent(new Event("visibilitychange"));
+    if (!yes) delete document.hidden;
+  }, yes);
+  await see("离开过 0 次");
+  await away();
+  await back();
+  await see("离开过 1 次");
+  await away();
+  await back();
+  await see("离开过 1 次");
+  const [tx, ty] = await spot("工具");
+  await page.mouse.click(tx, ty);
+  await behind(true);
+  await sleep(900);
+  // 在后台又被关掉，还是同一次
+  await away();
+  await behind(false);
+  await back();
+  await see("离开过 2 次");
+}
+
+async function zooming() {
+  const eye = () => page.evaluate(() => {
+    const m = new DOMMatrix(getComputedStyle(document.querySelector(".ui-canvas-over")).transform);
+    const r = document.querySelector(".ui-canvas > canvas").getBoundingClientRect();
+    return { k: m.a, x: m.e, y: m.f, left: r.left, top: r.top, scroll: scrollY };
+  });
+  const still = async () => {
+    await sleep(350);
+    return eye();
+  };
+  const large = () => page.$eval(".ui-canvas-bar output", (e) => e.value);
+  const tool = await spot("工具");
+  await page.focus(".ui-canvas");
+  await page.keyboard.press("+");
+  await until("放大了", async () => (await large()) === "150%");
+  assert.deepEqual(await spot("工具"), tool, "工具条不动");
+  await page.$eval(".ui-canvas > canvas", (c) => c.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, ctrlKey: true, clientX: 300, clientY: 200, cancelable: true, bubbles: true })));
+  await until("滚轮再放大", async () => parseInt(await large()) > 190);
+  // 画一笔：存下的是画布上的位置
+  let at = await still();
+  const [x, y] = [at.left + 200, at.top + 110];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 50, y + 20, { steps: 4 });
+  await page.mouse.up();
+  await see(`最后一笔从 ${Math.round((200 - at.x) / at.k)},${Math.round((110 - at.y) / at.k)} 起`);
+  await shot("画布-放大", { only: ["", "-手机"] });
+  at = await still();
+  await page.focus(".ui-canvas");
+  await page.keyboard.down("Shift");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.up("Shift");
+  await until("挪了", async () => Math.abs((await eye()).x - at.x) > 20);
+  await click("还原", ".ui-canvas-bar");
+  await until("还原了", async () => (await large()) === "100%" && (await eye()).k === 1);
+  if (NAME !== "chromium") return;
+
+  // 真的手指：两指捏开，正画着的那一笔不算；放大后一指挪动，到头了接着滚动页面
+  await page.setViewport({ width: 390, height: 420, isMobile: true, hasTouch: true });
+  await go("#/open/sketch");
+  await painted();
+  const cdp = await page.createCDPSession();
+  const touch = (type, ...points) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  const count = () => page.$eval(".app-ui", (e) => e.innerText.match(/画了 (\d+) 笔/)[1]);
+  const [had, from] = [await count(), await still()];
+  const [cx, cy] = [from.left + 180, from.top + 110];
+  await touch("touchStart", [cx, cy]);
+  await touch("touchMove", [cx + 4, cy]);
+  await touch("touchStart", [cx, cy], [cx + 40, cy]);
+  for (const by of [20, 40, 60]) await touch("touchMove", [cx - by, cy], [cx + 40 + by, cy]);
+  await touch("touchEnd");
+  const big = await still();
+  assert.ok(big.k > 2 && big.scroll === from.scroll, JSON.stringify(big));
+  assert.equal(await count(), had, "捏的时候没有画上");
+  // 两指一起往上，挪到最下面空着的地方
+  for (let i = 0; i < 4; i++) {
+    const pair = (y) => [[from.left + 60, y], [from.left + 160, y]];
+    await touch("touchStart", ...pair(280));
+    for (const y of [220, 160, 110]) await touch("touchMove", ...pair(y));
+    await touch("touchEnd");
+  }
+  const low = await still();
+  assert.ok(low.y === 300 - 300 * low.k && low.scroll === from.scroll, JSON.stringify(low));
+  // 一指按在空处：能挪就挪，到头了接着滚页面
+  const line = async (a, b) => {
+    await touch("touchStart", [from.left + 60, a]);
+    for (let i = 1; i <= 8; i++) await touch("touchMove", [from.left + 60, a + ((b - a) * i) / 8]);
+    await touch("touchEnd");
+    return still();
+  };
+  const down = await line(200, 240);
+  assert.ok(down.y > low.y + 30 && down.scroll === from.scroll, JSON.stringify([low, down]));
+  const end = await line(260, 120);
+  assert.ok(end.y === low.y && end.scroll > from.scroll, JSON.stringify([down, end]));
+  await cdp.detach();
+  await page.setViewport({ width: 1200, height: 860 });
+  await go("#/open/sketch");
+  await painted();
 }
 
 async function trickyUi() {

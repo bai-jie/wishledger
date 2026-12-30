@@ -22,10 +22,27 @@ interface CanvasEnv {
   send(name: string, data?: JsonValue): void;
   /** true：以后每一帧叫一次 event（type 是 "frame"），只给游戏用，不玩时关掉 */
   frames(on: boolean): void;
+  /** 发一个或几个短音，部件要写 sound: true。只在用户碰过之后响，用户可能静音，所以画面上也要看得出来 */
+  sound(s: CanvasSound | CanvasSound[]): void;
   /** 0 到 1 的随机数 */
   random(): number;
   /** 一段字大约多宽 */
   textWidth(text: string, size?: number, weight?: number): number;
+}
+
+interface CanvasSound {
+  /** 音高，每秒振动几次，50 到 6000；中音 do 是 262，高八度就乘 2 */
+  pitch: number;
+  /** 响完时滑到多高，不写就不变 */
+  to?: number;
+  /** 多长，10 到 1000 毫秒，默认 120 */
+  ms?: number;
+  /** 过多少毫秒再响，最多 2000；几个接起来就是一小段曲子 */
+  after?: number;
+  /** soft 柔和（默认），bright 清亮，buzz 电子音，bell 铃声，noise 沙沙声：撞击、爆炸 */
+  tone?: "soft" | "bright" | "buzz" | "bell" | "noise";
+  /** 0 到 1，默认 0.6 */
+  volume?: number;
 }
 
 /** 都是能直接用的颜色，跟着用户的外观和深浅变；不要写死别的底色和字的颜色 */
@@ -92,6 +109,8 @@ interface ShapeProps {
   pointer?: boolean;
   /** 自己跟着手指或鼠标，如游戏的挡板；位置从 follow 事件得到；手指没在动时也听 put 里写的 */
   follow?: "x" | "y";
+  /** 部件写了 zoom 时：放大后也留在原处、不变大，如工具条、分数。x、y 照没有放大时的写 */
+  fixed?: boolean;
   /** 在这里放一个真的输入框 */
   input?: { value?: string; placeholder?: string; focus?: boolean };
 }
@@ -100,12 +119,14 @@ type CanvasEvent =
   | { type: "tap"; id: string; x: number; y: number }
   /** move 的 over 是手指现在在哪个图形上 */
   | { type: "down" | "move" | "up"; id: string; x: number; y: number; over: string | null }
-  /** cx、cy 是它的中心现在在哪；back 是拖到一半取消了 */
+  /** cx、cy 是它的中心现在在哪；back 是拖到一半取消了。能放大时，pointer 的图形在两指落下时也收到 back：正画的这一笔不算，去掉它，不会再有 up */
   | { type: "grab" | "drag" | "drop" | "back" | "follow"; id: string; x: number; y: number; cx: number; cy: number }
   /** id 是焦点在哪个图形上，没有就是 null */
   | { type: "key"; key: string; down: boolean; repeat: boolean; id: string | null }
   | { type: "input" | "submit" | "blur"; id: string; value: string }
   | { type: "cancel" | "arrived"; id: string }
+  /** 用户要离开了：去别的页面、切到后台、锁屏。还没存的进度这时用 env.send 存，只发一次；只有短短一会儿，不保证存得上，要紧的平时就存。只是滚出去看不见，不会收到 */
+  | { type: "leave" }
   /** 刚才看不见，停过；游戏这时该先暂停 */
   | { type: "resume" }
   /** dt 是离上一帧多少秒 */
@@ -115,10 +136,13 @@ interface CanvasGradient {
   addColorStop(at: number, color: string): void;
 }
 
-/** 和网页的 Canvas 2D 一样，只有这些；没有 drawImage。写字用 text，画图标用 path */
+/** 和网页的 Canvas 2D 一样，只有这些；图片用 image，不能读出画好的内容。写字用 text，画图标用 path */
 interface Pen {
   /** y 是字的上边，middle 时是中间。给了 width：太长就换行（最多 lines 行，默认 1）再省略，align 是在 x 到 x+width 之间怎么排 */
   text(text: string, x: number, y: number, o?: { size?: number; weight?: number; color?: string; align?: "left" | "center" | "right"; width?: number; lines?: number; middle?: boolean }): void;
+  /** 画一张图片，name 是部件的 images 里写的名字。默认整张放进这个框里（contain），cover 是填满、裁掉边。
+   * 图有多大、取到没有都不会告诉你；没取到时系统会在这里画出说明。只要一角的，先 clip 再画大一点。图形要写 label */
+  image(name: string, x: number, y: number, w: number, h: number, o?: { fit?: "contain" | "cover" }): void;
   /** SVG 的路径 */
   path(d: string, o: { fill?: string; stroke?: string; width?: number }): void;
   fillStyle: string | CanvasGradient;

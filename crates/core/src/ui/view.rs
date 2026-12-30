@@ -43,6 +43,10 @@ pub(super) const MAX_ENTRIES: usize = 100;
 /// 画布有几块，每块的 data 多大。
 const MAX_CANVASES: usize = 4;
 pub(super) const MAX_CANVAS_DATA: usize = 256 * 1024;
+/// 一块画布能画几张图片。
+pub(super) const MAX_CANVAS_IMAGES: usize = 12;
+/// 画布最多能放大几倍。
+pub(super) const MAX_ZOOM: f64 = 8.0;
 /// 对话最多几条，每条多长。
 pub(super) const MAX_SAYS: usize = 300;
 pub(super) const MAX_SAY: usize = 50_000;
@@ -603,6 +607,17 @@ pub enum View {
         /// 交给它显示的内容
         #[serde(default)]
         data: Value,
+        /// 画布里要画的图片，最多 12 张：名字（字母、数字、下划线）→ 文件，写法和 `image` 的 `path` 一样，也要权限
+        /// `fs.read_image`。画布的代码里用 `g.image(名字, …)` 画，只认名字
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        images: BTreeMap<String, String>,
+        /// 用户能放大看，最多几倍（大于 1，最多 8）：地图、大图、平面图才写。两指、滚轮、键盘、还原都由系统做，
+        /// 画布收到的位置已经换算好
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        zoom: Option<f64>,
+        /// 会发声（`env.sound`），小游戏等才写；系统会放一个静音的按钮
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sound: bool,
     },
     /// 和模型的对话：两边的话，和下面的输入框。模型的回答由系统边生成边显示、可以停止，不用应用管；
     /// `act` 里用 `llm.ask` 的 `messages` 问。整个界面最多一个，写在最后；不能放在 `popup` 和 `detail` 里
@@ -658,6 +673,20 @@ fn is_zero(n: &usize) -> bool {
 pub struct UiTypes {
     view: View,
     action: UiAction,
+}
+
+/// 界面里的一块画布。
+#[derive(Debug, Clone)]
+pub struct Placed<'a> {
+    pub name: &'a str,
+    /// 交给它的内容
+    pub data: &'a Value,
+    /// 能画的图片的名字
+    pub images: Vec<&'a str>,
+    /// 能放大
+    pub zoom: bool,
+    /// 会发声
+    pub sound: bool,
 }
 
 /// 核对应用返回的界面，太长、太多的先换成放得下的样子。出错时说明是哪一处，给写应用的人看。
@@ -1303,7 +1332,15 @@ impl Walk {
                 name,
                 label: l,
                 data,
+                images,
+                zoom,
+                sound: _,
             } => {
+                if zoom.is_some_and(|z| !(z > 1.0 && z <= MAX_ZOOM)) {
+                    return Err(format!(
+                        "{at} 的 zoom 要大于 1，最多 {MAX_ZOOM}；不能放大就不写"
+                    ));
+                }
                 let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
                 if name.is_empty()
                     || name.len() > 40
@@ -1329,6 +1366,16 @@ impl Walk {
                     return Err(format!("{at} 的 name 和前面的重复：{name}"));
                 }
                 count(at, "块画布", self.canvases.len(), MAX_CANVASES)?;
+                count(at, "张图片", images.len(), MAX_CANVAS_IMAGES)?;
+                for (name, path) in &images {
+                    if name.is_empty() || name.len() > 40 || !name.chars().all(plain) {
+                        return Err(format!(
+                            "{at} 的 images 里，名字只能用字母、数字、下划线，最长 40，得到的是 {:?}",
+                            clip(name, 40)
+                        ));
+                    }
+                    self.picture(&format!("{at} 的 images.{name}"), path)?;
+                }
             }
             View::Notice { .. } => {}
             View::Chat {
@@ -1588,18 +1635,32 @@ impl View {
         }
     }
 
-    /// 里面的画布：名字、是什么、交给它的内容。
-    pub fn canvases(&self) -> Vec<(&str, &str, &Value)> {
+    /// 里面的画布。
+    pub fn canvases(&self) -> Vec<Placed<'_>> {
         let mut out = vec![];
         self.visit(&mut |v| {
-            if let View::Canvas { name, label, data } = v {
-                out.push((name.as_str(), label.as_str(), data));
+            if let View::Canvas {
+                name,
+                data,
+                images,
+                zoom,
+                sound,
+                ..
+            } = v
+            {
+                out.push(Placed {
+                    name,
+                    data,
+                    images: images.keys().map(String::as_str).collect(),
+                    zoom: zoom.is_some(),
+                    sound: *sound,
+                });
             }
         });
         out
     }
 
-    /// 里面全部图片的路径，照应用写的。
+    /// 里面全部图片的路径，照应用写的，画布要画的也算。只有这些能取，见 `ui/picture.rs`。
     pub fn pictures(&self) -> BTreeSet<&str> {
         let mut out = BTreeSet::new();
         self.visit(&mut |v| match v {
@@ -1607,6 +1668,7 @@ impl View {
                 out.insert(path.as_str());
             }
             View::List { items, .. } => out.extend(items.iter().filter_map(|i| i.image.as_deref())),
+            View::Canvas { images, .. } => out.extend(images.values().map(String::as_str)),
             _ => {}
         });
         out
@@ -2031,6 +2093,8 @@ mod tests {
         let item = |i: Value| json!({"type": "list", "empty": "无", "items": [i]});
         let days = |d: Value| json!({"type": "calendar", "month": "2026-12", "days": [d]});
         let image = |path: &str| json!({"type": "image", "path": path, "alt": "收据"});
+        let drawn = |name: &str, path: &str| json!({"type": "canvas", "name": "c", "label": "图", "images": {name: path}});
+        let grow = |n: f64| json!({"type": "canvas", "name": "c", "label": "图", "zoom": n});
         let order = |i: Value| json!({"type": "list", "empty": "无", "items": [i], "reorder": act});
         let column = |c: Value| json!({"type": "column", "search_all": true, "children": [c]});
         let plain = json!({"type": "column", "search": true, "children": []});
@@ -2059,6 +2123,10 @@ mod tests {
             ),
             (image("https://example.com/a.png"), "不能写网址"),
             (image("data:image/png;base64,AAAA"), "不能写网址"),
+            (drawn("map", "https://example.com/a.png"), "不能写网址"),
+            (drawn("地图", "~/a.png"), "字母、数字"),
+            (grow(1.0), "大于 1"),
+            (grow(9.0), "最多 8"),
             (image("收据/a.png"), "绝对路径"),
             (image("undefined"), "绝对路径"),
             (image("~/a\nb.png"), "控制字符"),

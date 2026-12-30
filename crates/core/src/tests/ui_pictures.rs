@@ -309,7 +309,8 @@ fn showing_a_picture_counts_as_using_the_permission() {
     let e = Env::with(|o| o.check_types = true);
     let unused = |view: &str| {
         let source = format!(
-            "export async function view(context: Context): Promise<View> {{ const path = context.settings.folder + '/a.png'; {view} }}\n\
+            "export const c: Canvas = {{ draw() {{}} }};
+             export async function view(context: Context): Promise<View> {{ const path = context.settings.folder + '/a.png'; {view} }}\n\
              export async function act(): Promise<void> {{}}"
         );
         let m = json!({"triggers": [], "ui": {"actor": "main"}, "permissions": {"fs.read_image": [{"setting": "folder"}]},
@@ -331,8 +332,110 @@ fn showing_a_picture_counts_as_using_the_permission() {
         )
         .is_empty()
     );
+    assert!(
+        unused("return { type: 'canvas', name: 'c', label: '图', images: { a: path } };")
+            .is_empty()
+    );
     assert_eq!(
         unused("return { type: 'text', text: 'image ' + path };"),
         ["fs.read_image"]
     );
+}
+
+const PINS: &str = "
+export const map: Canvas = {
+  draw(stage, env) {
+    stage.height(200);
+    stage.put('map', { x: 0, y: 0, w: env.width, h: 200, label: '地图' }, (g, w, h) => g.image('map', 0, 0, w, h));
+  },
+};
+export async function view(context: Context): Promise<View> {
+  const path = String((await state.get({ key: 'path' })).value ?? '~/Downloads/in/a.png');
+  return { type: 'canvas', name: 'map', label: '地图', images: { map: path } };
+}
+export async function act(a: UiAction): Promise<void> { await state.set({ key: 'path', value: a.data }); }";
+
+fn pins(id: &str, permissions: Value) -> Package {
+    let m = json!({
+        "triggers": [], "ui": {"actor": "main"}, "permissions": permissions,
+        "settings": {"folder": {"title": "文件夹", "type": "folder", "required": true}},
+    });
+    package(id, 1, m, PINS)
+}
+
+/// 画布里的图片走同一条路：只能取这一次写着的，照样查权限、文件夹、开关。
+#[test]
+fn canvases_get_pictures_by_the_same_checks() {
+    let e = Env::new();
+    fs::create_dir_all(e.dl("in")).unwrap();
+    for p in ["in/a.png", "in/另.png", "out.png"] {
+        fs::write(e.dl(p), photo(3)).unwrap();
+    }
+    e.install(pins(
+        "m",
+        json!({"fs.read_image": [{"setting": "folder"}], "state": true}),
+    ));
+    choose(&e, "m", "~/Downloads/in").unwrap();
+    e.finish_pending("m");
+    let d = drawing(&e, "m");
+    let path = "~/Downloads/in/a.png";
+    assert!(is_ready(&take(&e, "m", d, path).unwrap()));
+    // 在选的文件夹里，但画布没有写它；画布用的名字也不能当路径
+    for other in ["~/Downloads/in/另.png", "map"] {
+        let no = take(&e, "m", d, other).unwrap_err();
+        assert_eq!(no.code, CommandErrorCode::Invalid);
+    }
+    // 写了文件夹外面的，画的时候也取不到
+    super::ui::act(&e, "m", "set", json!("~/Downloads/out.png"), json!({})).unwrap();
+    let now = drawing(&e, "m");
+    let got = take(&e, "m", now, "~/Downloads/out.png").unwrap();
+    assert!(matches!(got, AppPicture::NotAllowed { .. }), "{got:?}");
+    // 收紧以后，以前那次画的也不给了
+    e.run(Command::SetPermission {
+        app: "m".into(),
+        of: ITEM.into(),
+        choice: Choice::Deny,
+        seen: None,
+        per_day: None,
+        active: false,
+    });
+    let got = take(&e, "m", d, path).unwrap();
+    assert!(matches!(got, AppPicture::NotAllowed { .. }), "{got:?}");
+}
+
+/// 启用前就说得出来的：没写权限、名字写错、没写 label、位置不是数、画得太多。
+#[test]
+fn wrong_canvas_pictures_are_told_before_enabling() {
+    let e = Env::new();
+    let may = json!({"fs.read_image": [{"setting": "folder"}], "state": true});
+    let tell = |permissions: &Value, from: &str, to: &str| {
+        let mut p = pins("m", permissions.clone());
+        for source in p.sources.values_mut() {
+            assert!(source.contains(from));
+            *source = source.replace(from, to);
+        }
+        format!("{:?}", e.run(Command::Check { package: p.into() }))
+    };
+    let fine = tell(&may, "'map'", "'map'");
+    assert!(!fine.contains("画布"), "{fine}");
+    for (permissions, from, to, want) in [
+        (json!({"state": true}), "'map'", "'map'", "没有写权限"),
+        (
+            may.clone(),
+            "g.image('map'",
+            "g.image('mop'",
+            "没有叫“mop”的图片",
+        ),
+        (may.clone(), ", label: '地图' }, (g", " }, (g", "要写 label"),
+        (may.clone(), "'map', 0, 0, w", "'map', NaN, 0, w", "不是数"),
+        (
+            may.clone(),
+            "=> g.image('map', 0, 0, w, h)",
+            "=> { for (let i = 0; i < 301; i++) g.image('map', 0, 0, w, h); }",
+            "最多 300 处",
+        ),
+    ] {
+        let got = tell(&permissions, from, to);
+        assert!(got.contains(want), "{want}：{got}");
+    }
 }

@@ -1,4 +1,4 @@
-// 打砖块。玩的时候都在画布里算；过一关、掉一条命、暂停时交给应用存一次。
+// 打砖块。玩的时候都在画布里算；过一关、掉一条命、暂停、离开时交给应用存一次。
 /** 没玩完的一局。id 是开始的时刻，bricks 是每块砖还要打几下 */
 type Run = { id: number; score: number; level: number; lives: number; bricks: string };
 type Game = { at: number; score: number; level: number };
@@ -17,7 +17,7 @@ export async function view(): Promise<View> {
     type: "column",
     glance: run ? { label: "接着玩", value: `第 ${run.level} 关` } : { label: "最高分", value: String(best?.score ?? 0) },
     children: [
-      { type: "canvas", name: "game", label: "打砖块", data },
+      { type: "canvas", name: "game", label: "打砖块", sound: true, data },
       ...(best
         ? [
             {
@@ -248,6 +248,8 @@ function hit(i: number, env: CanvasEnv) {
   bricks[i]--;
   combo++;
   longest = Math.max(longest, combo);
+  // 连着打中，一个比一个高
+  env.sound({ pitch: 392 * 2 ** (Math.min(combo, 12) / 12), ms: 90, tone: bricks[i] > 0 ? "buzz" : "bright", volume: 0.5 });
   const got = 10 * Math.min(combo, 10);
   score += got;
   if (combo % 5 === 0) say(env, `连击 ×${combo}`, cx, cy + 40, true);
@@ -315,6 +317,7 @@ function step(b: Ball, dt: number, env: CanvasEnv) {
     b.y = f.floor - R;
     combo = 0;
     dip = 1;
+    env.sound({ pitch: 196, ms: 70, volume: 0.5 });
   }
 }
 
@@ -336,6 +339,7 @@ function frame(dt: number, env: CanvasEnv) {
     g.y += 150 * dt;
     if (g.y > f.floor - 12 && g.y < f.floor + 20 && g.x > paddle - 14 && g.x < paddle + w + 14) {
       take(g.what);
+      env.sound([523, 659, 784].map((pitch, i) => ({ pitch, ms: 110, after: i * 70, tone: "bell" as const })));
       say(env, GIFTS[g.what].says, g.x, f.floor - 24, true);
       g.y = 1e4;
     }
@@ -344,6 +348,7 @@ function frame(dt: number, env: CanvasEnv) {
   if (balls[0]) trail = [{ x: balls[0].x, y: balls[0].y }, ...trail].slice(0, 6);
   if (bricks.every((n) => n <= 0)) {
     level++;
+    env.sound([523, 659, 784, 1047].map((pitch, i) => ({ pitch, ms: 160, after: i * 100, tone: "bell" as const })));
     build();
     for (const at of [0.25, 0.5, 0.75]) burst(env, f.left + f.w * at, f.h * 0.4, env.theme.hues[TONES[level % TONES.length][Math.floor(at * 3)]].solid, 9, 90);
     hold(env);
@@ -351,6 +356,7 @@ function frame(dt: number, env: CanvasEnv) {
     save(env);
   } else if (balls.length === 0) {
     lives--;
+    env.sound({ pitch: 330, to: lives > 0 ? 165 : 82, ms: lives > 0 ? 260 : 700, tone: "buzz", volume: 0.5 });
     gifts = [];
     cleared = false;
     if (lives > 0) {
@@ -383,7 +389,7 @@ export const game: Canvas = {
     else if (e.type === "key" && e.key === "p" && e.down) pause(env);
     else if (e.type === "key" && e.key === "ArrowLeft") direction = e.down ? -1 : Math.max(0, direction);
     else if (e.type === "key" && e.key === "ArrowRight") direction = e.down ? 1 : Math.min(0, direction);
-    else if (e.type === "resume" && mode === "play") mode = "paused";
+    else if (e.type === "leave" || e.type === "resume") pause(env);
   },
 
   draw(stage, env) {
@@ -581,7 +587,7 @@ function drawPanel(stage: Stage, env: CanvasEnv) {
   const p = {
     idle: run
       ? { small: "接着上次", big: `第 ${run.level} 关`, more: `${run.score} 分，还有 ${run.lives} 条命`, go: "接着玩" }
-      : { small: best > 0 ? `最高 ${best} 分` : "手指或鼠标移动挡板", big: "打砖块", more: "过一关、掉一条命时自动记下", go: "开始" },
+      : { small: best > 0 ? `最高 ${best} 分` : "手指或鼠标移动挡板", big: "打砖块", more: "过关、掉命、离开时自动记下", go: "开始" },
     paused: { small: `第 ${level} 关`, big: "停一会儿", more: saved(env) ? `已记下，${score} 分` : `${score} 分`, go: "接着玩" },
     over: { small: record ? "新纪录" : goal > 0 ? `最高 ${goal} 分` : "这一局", big: `${score}`, more: `到第 ${level} 关，最长连击 ${longest}，${kept}`, go: "再来一局" },
   }[mode as "idle" | "paused" | "over"];

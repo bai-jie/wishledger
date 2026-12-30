@@ -323,6 +323,55 @@ ALBUM = {
 export async function act(): Promise<void> { await state.set({ key: 'first', value: '5.png' }); }
 """,
 }
+# 画布里画图片：一张好的能在上面画，一张没有了，一张不许看。画了几笔、坐标存起来
+SKETCH = {
+    "manifest.json": json.dumps({
+        "id": "sketch", "version": 1, "name": "图上画", "icon": "pin", "triggers": [], "ui": {"actor": "main"},
+        "settings": {"folder": {"title": "照片在哪里", "type": "folder", "required": True}},
+        "permissions": {"fs.read_image": [{"setting": "folder"}], "state": True}}),
+    "main.ts": """type Point = [number, number];
+let lines: Point[][] = [];
+let now: Point[] | null = null;
+export const pad: Canvas = {
+  data(d: { lines: Point[][] }) { lines = d.lines; },
+  event(e, env) {
+    if (e.type === 'down') now = [[Math.round(e.x), Math.round(e.y)]];
+    if (e.type === 'move' && now) now.push([Math.round(e.x), Math.round(e.y)]);
+    if (e.type === 'back') now = null;
+    if (e.type === 'leave') env.send('left', { pen: !!now });
+    if (e.type === 'up' && now) { env.send('line', { line: now }); now = null; }
+  },
+  draw(stage, env) {
+    const w = env.width;
+    stage.height(300);
+    stage.put('photo', { x: 0, y: 0, w, h: 200, pointer: true, label: '地图' }, (g, w, h) => {
+      g.image('photo', 0, 0, w, h, { fit: 'cover' });
+      g.strokeStyle = env.theme.accent; g.lineWidth = 4;
+      for (const l of now ? [...lines, now] : lines) { g.beginPath(); l.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); }
+    });
+    stage.put('tool', { x: 8, y: 8, w: 60, h: 44, z: 2, fixed: true, tap: true, label: '工具' }, (g, w, h) => { g.fillStyle = env.theme.surface; g.fillRect(0, 0, w, h); });
+    ['gone', 'far'].forEach((n, i) => stage.put(n, { x: i * w / 2, y: 210, w: w / 2 - 8, h: 80, label: n }, (g, w, h) => g.image(n, 0, 0, w, h)));
+  },
+};
+export async function view(context: Context): Promise<View> {
+  const at = (n: string) => context.settings.folder + '/' + n;
+  const lines = ((await state.get({ key: 'lines' })).value ?? []) as Point[][];
+  return { type: 'column', children: [
+    { type: 'canvas', name: 'pad', label: '图上画', data: { lines }, zoom: 4, images: { photo: at('2.png'), gone: at('没有.png'), far: '~/别处的.png' } },
+    { type: 'text', text: '离开过 ' + ((await state.get({ key: 'left' })).value ?? 0) + ' 次' },
+    { type: 'text', text: '画了 ' + lines.length + ' 笔，最后一笔从 ' + (lines.at(-1)?.[0]?.join() ?? '无') + ' 起' },
+  ] };
+}
+export async function act(a: UiAction): Promise<void> {
+  if (a.name === 'left') {
+    await state.set({ key: 'left', value: Number((await state.get({ key: 'left' })).value ?? 0) + 1 });
+    return;
+  }
+  const lines = ((await state.get({ key: 'lines' })).value ?? []) as Point[][];
+  await state.set({ key: 'lines', value: [...lines, a.data.line] });
+}
+""",
+}
 
 
 def picture(w, h, n):
@@ -658,6 +707,7 @@ class Host:
         (d / "网页.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
         (HOME / "别处的.png").write_bytes(picture(60, 60, 99))
         self.install("album", ALBUM)
+        self.install("sketch", SKETCH)
 
     def notes(self):
         for f in ["笔记/周会.md", "笔记/家里/装修.txt", "笔记/<b>粗/x.jpg", "笔记/末尾有空格 /x.jpg", ".ssh/config"]:

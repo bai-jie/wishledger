@@ -18,7 +18,8 @@ use super::{
     canvas::{self, Canvas, Looked, Played},
     draw, not_in_view,
     view::{
-        Action, Field, FieldKind, Found, FoundKind, UiAction, View, are_options, is_date, is_time,
+        Action, Field, FieldKind, Found, FoundKind, Placed, UiAction, View, are_options, is_date,
+        is_time,
     },
 };
 use crate::{
@@ -347,30 +348,21 @@ impl Walker<'_> {
         }
         let view = self.files(view)?;
         let mut canvases = vec![];
-        for (name, _, data) in view.canvases() {
-            canvases.push(self.canvas(world, name, data, &[])?);
+        for on in view.canvases() {
+            canvases.push(self.canvas(world, &on, &[])?);
         }
         Ok(Drawn { view, canvases })
     }
 
     /// 试一块画布，在上面做这几下。
-    fn canvas(
-        &self,
-        world: &World,
-        name: &str,
-        data: &Value,
-        touches: &[Touch],
-    ) -> Result<Looked, String> {
+    fn canvas(&self, world: &World, on: &Placed, touches: &[Touch]) -> Result<Looked, String> {
         let time = self.time_left().ok_or_else(|| self.too_long())?;
         let time = time.min(Duration::from_secs(5));
         let now = world.now.timestamp_millis();
-        let past = world.played.iter().filter(|p| p.name == name).collect();
-        let c = Canvas {
-            name,
-            data,
-            past,
-            now,
-        };
+        let past = (world.played.iter())
+            .filter(|p| p.name == on.name)
+            .collect();
+        let c = Canvas { on, past, now };
         let r = canvas::look(
             self.helper,
             self.code,
@@ -380,7 +372,7 @@ impl Walker<'_> {
             self.limits,
             self.stop,
         );
-        let at = format!("画布 {name}");
+        let at = format!("画布 {}", on.name);
         let r = r.map_err(|e| format!("{at} 出错：{}", clip(&e.reason, 1000)))?;
         match r.problems.is_empty() {
             true => Ok(r),
@@ -398,10 +390,10 @@ impl Walker<'_> {
         let all = view.view.canvases();
         let wanted = touches.iter().find_map(|t| t.name.as_deref());
         let found = match wanted {
-            Some(n) => all.iter().find(|(name, ..)| *name == n),
+            Some(n) => all.iter().find(|on| on.name == n),
             None => all.first(),
         };
-        let Some((name, _, data)) = found else {
+        let Some(on) = found else {
             return Err(match wanted {
                 Some(n) => format!("界面里没有画布 {}", clip(n, 40)),
                 None => "界面里没有画布，不能写 canvas".into(),
@@ -409,17 +401,19 @@ impl Walker<'_> {
         };
         for t in touches {
             let what = [&t.tap, &t.drag, &t.key, &t.input];
-            let n = what.iter().filter(|x| x.is_some()).count() + usize::from(t.wait.is_some());
+            let n = what.iter().filter(|x| x.is_some()).count()
+                + usize::from(t.wait.is_some())
+                + usize::from(t.leave == Some(true));
             if n != 1 || t.drag.is_some() != t.to.is_some() {
                 return Err(
-                    "canvas 的每一项只写 tap、drag（和 to）、key、input、wait 中的一样".into(),
+                    "canvas 的每一项只写 tap、drag（和 to）、key、input、wait、leave: true 中的一样".into(),
                 );
             }
         }
-        let sends = self.canvas(world, name, data, touches)?.sends();
+        let sends = self.canvas(world, on, touches)?.sends();
         world.played.push(Played {
-            name: name.to_string(),
-            data: (*data).clone(),
+            name: on.name.to_string(),
+            data: on.data.clone(),
             touches: touches.to_vec(),
         });
         Ok(sends)
@@ -661,7 +655,7 @@ impl Walker<'_> {
                 *stopped = None;
                 // 不在界面上了的画布就关了，再出现时从头来
                 view = draw(world, &format!("{at}做完之后，"))?;
-                let still: Vec<_> = view.view.canvases().iter().map(|c| c.0).collect();
+                let still: Vec<_> = view.view.canvases().iter().map(|c| c.name).collect();
                 world.played.retain(|p| still.contains(&&*p.name));
             }
             if many == 0 && !s.canvas.is_empty() {
@@ -831,7 +825,8 @@ impl Walker<'_> {
         world: &World,
         problems: &mut Vec<String>,
     ) {
-        for ((name, _, data), l) in drawn.view.canvases().into_iter().zip(&drawn.canvases) {
+        for (on, l) in drawn.view.canvases().iter().zip(&drawn.canvases) {
+            let name = on.name;
             let mut tries: Vec<Touch> = (l.taps.iter().take(MAX_TOUCHES))
                 .map(|id| Touch {
                     tap: Some(id.clone()),
@@ -850,13 +845,18 @@ impl Walker<'_> {
                     return;
                 }
                 let at = match (&t.tap, &t.drag) {
-                    (Some(id), _) => format!("在画布 {name} 上点“{}”", clip(id, 60)),
+                    (Some(id), _) => format!("在画布 {name} 上点“{}”，再离开", clip(id, 60)),
                     (_, id) => format!(
-                        "在画布 {name} 上拖“{}”",
+                        "在画布 {name} 上拖“{}”，再离开",
                         clip(id.as_deref().unwrap_or_default(), 60)
                     ),
                 };
-                let sends = match limited.canvas(world, name, data, &[t]) {
+                // 接着离开：那时发出的也要做得成
+                let away = Touch {
+                    leave: Some(true),
+                    ..Default::default()
+                };
+                let sends = match limited.canvas(world, on, &[t, away]) {
                     Ok(l) => l.sends(),
                     Err(_) if limited.time_left().is_none() => return,
                     Err(p) => {

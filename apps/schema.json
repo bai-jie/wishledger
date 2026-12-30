@@ -2394,7 +2394,7 @@
                 "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
                 "type": "array",
                 "items": {
-                  "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                  "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}、{\"leave\": true}。",
                   "type": "object",
                   "properties": {
                     "name": {
@@ -2454,6 +2454,13 @@
                       ],
                       "format": "uint32",
                       "minimum": 0
+                    },
+                    "leave": {
+                      "description": "写 true：离开这一页或切到后台（收到 leave）；后面还有别的，就是又回来了",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     }
                   },
                   "additionalProperties": false
@@ -3383,7 +3390,7 @@
                             "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
                             "type": "array",
                             "items": {
-                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}、{\"leave\": true}。",
                               "type": "object",
                               "properties": {
                                 "name": {
@@ -3443,6 +3450,13 @@
                                   ],
                                   "format": "uint32",
                                   "minimum": 0
+                                },
+                                "leave": {
+                                  "description": "写 true：离开这一页或切到后台（收到 leave）；后面还有别的，就是又回来了",
+                                  "type": [
+                                    "boolean",
+                                    "null"
+                                  ]
                                 }
                               },
                               "additionalProperties": false
@@ -4447,7 +4461,7 @@
                             "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
                             "type": "array",
                             "items": {
-                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}、{\"leave\": true}。",
                               "type": "object",
                               "properties": {
                                 "name": {
@@ -4507,6 +4521,13 @@
                                   ],
                                   "format": "uint32",
                                   "minimum": 0
+                                },
+                                "leave": {
+                                  "description": "写 true：离开这一页或切到后台（收到 leave）；后面还有别的，就是又回来了",
+                                  "type": [
+                                    "boolean",
+                                    "null"
+                                  ]
                                 }
                               },
                               "additionalProperties": false
@@ -14179,7 +14200,7 @@
                             "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
                             "type": "array",
                             "items": {
-                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}、{\"leave\": true}。",
                               "type": "object",
                               "properties": {
                                 "name": {
@@ -14239,6 +14260,13 @@
                                   ],
                                   "format": "uint32",
                                   "minimum": 0
+                                },
+                                "leave": {
+                                  "description": "写 true：离开这一页或切到后台（收到 leave）；后面还有别的，就是又回来了",
+                                  "type": [
+                                    "boolean",
+                                    "null"
+                                  ]
                                 }
                               },
                               "additionalProperties": false
@@ -18552,6 +18580,25 @@
                       "data": {
                         "description": "交给它显示的内容",
                         "default": null
+                      },
+                      "images": {
+                        "description": "画布里要画的图片，最多 12 张：名字（字母、数字、下划线）→ 文件，写法和 `image` 的 `path` 一样，也要权限\n`fs.read_image`。画布的代码里用 `g.image(名字, …)` 画，只认名字",
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      },
+                      "zoom": {
+                        "description": "用户能放大看，最多几倍（大于 1，最多 8）：地图、大图、平面图才写。两指、滚轮、键盘、还原都由系统做，\n画布收到的位置已经换算好",
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "format": "double"
+                      },
+                      "sound": {
+                        "description": "会发声（`env.sound`），小游戏等才写；系统会放一个静音的按钮",
+                        "type": "boolean"
                       }
                     },
                     "additionalProperties": false,
@@ -24538,7 +24585,7 @@
                                     "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
                                     "type": "array",
                                     "items": {
-                                      "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                                      "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}、{\"leave\": true}。",
                                       "type": "object",
                                       "properties": {
                                         "name": {
@@ -24598,6 +24645,13 @@
                                           ],
                                           "format": "uint32",
                                           "minimum": 0
+                                        },
+                                        "leave": {
+                                          "description": "写 true：离开这一页或切到后台（收到 leave）；后面还有别的，就是又回来了",
+                                          "type": [
+                                            "boolean",
+                                            "null"
+                                          ]
                                         }
                                       },
                                       "additionalProperties": false
@@ -24931,7 +24985,7 @@
                                     "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
                                     "type": "array",
                                     "items": {
-                                      "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                                      "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}、{\"leave\": true}。",
                                       "type": "object",
                                       "properties": {
                                         "name": {
@@ -24991,6 +25045,13 @@
                                           ],
                                           "format": "uint32",
                                           "minimum": 0
+                                        },
+                                        "leave": {
+                                          "description": "写 true：离开这一页或切到后台（收到 leave）；后面还有别的，就是又回来了",
+                                          "type": [
+                                            "boolean",
+                                            "null"
+                                          ]
                                         }
                                       },
                                       "additionalProperties": false
@@ -25834,7 +25895,7 @@
                                       "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
                                       "type": "array",
                                       "items": {
-                                        "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                                        "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}、{\"leave\": true}。",
                                         "type": "object",
                                         "properties": {
                                           "name": {
@@ -25894,6 +25955,13 @@
                                             ],
                                             "format": "uint32",
                                             "minimum": 0
+                                          },
+                                          "leave": {
+                                            "description": "写 true：离开这一页或切到后台（收到 leave）；后面还有别的，就是又回来了",
+                                            "type": [
+                                              "boolean",
+                                              "null"
+                                            ]
                                           }
                                         },
                                         "additionalProperties": false
@@ -26227,7 +26295,7 @@
                                       "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
                                       "type": "array",
                                       "items": {
-                                        "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                                        "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}、{\"leave\": true}。",
                                         "type": "object",
                                         "properties": {
                                           "name": {
@@ -26287,6 +26355,13 @@
                                             ],
                                             "format": "uint32",
                                             "minimum": 0
+                                          },
+                                          "leave": {
+                                            "description": "写 true：离开这一页或切到后台（收到 leave）；后面还有别的，就是又回来了",
+                                            "type": [
+                                              "boolean",
+                                              "null"
+                                            ]
                                           }
                                         },
                                         "additionalProperties": false
@@ -29209,7 +29284,7 @@
                             "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
                             "type": "array",
                             "items": {
-                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}。",
+                              "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}、{\"leave\": true}。",
                               "type": "object",
                               "properties": {
                                 "name": {
@@ -29269,6 +29344,13 @@
                                   ],
                                   "format": "uint32",
                                   "minimum": 0
+                                },
+                                "leave": {
+                                  "description": "写 true：离开这一页或切到后台（收到 leave）；后面还有别的，就是又回来了",
+                                  "type": [
+                                    "boolean",
+                                    "null"
+                                  ]
                                 }
                               },
                               "additionalProperties": false
@@ -45486,6 +45568,25 @@
               "data": {
                 "description": "交给它显示的内容",
                 "default": null
+              },
+              "images": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "画布里要画的图片，最多 12 张：名字（字母、数字、下划线）→ 文件，写法和 `image` 的 `path` 一样，也要权限\n`fs.read_image`。画布的代码里用 `g.image(名字, …)` 画，只认名字"
+              },
+              "zoom": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double",
+                "description": "用户能放大看，最多几倍（大于 1，最多 8）：地图、大图、平面图才写。两指、滚轮、键盘、还原都由系统做，\n画布收到的位置已经换算好"
+              },
+              "sound": {
+                "type": "boolean",
+                "description": "会发声（`env.sound`），小游戏等才写；系统会放一个静音的按钮"
               }
             },
             "required": [
