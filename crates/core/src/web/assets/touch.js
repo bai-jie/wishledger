@@ -41,7 +41,7 @@ export async function glide(e, to, how) {
   const a = moving() ? e.animate([{ transform: e.style.transform || "none" }, { transform: to }], { ...sheet, ...how }) : undefined;
   gliding.set(e, a);
   await a?.finished.catch(() => {});
-  if (gliding.get(e) === a) e.style.transform = "";
+  if (gliding.get(e) === a) e.style.transform = e.style.willChange = "";
 }
 /** 抓住一样可能还在动的（刚升起来、正弹回去）：停在现在的地方，返回往下了多少。 */
 function grab(e) {
@@ -51,16 +51,19 @@ function grab(e) {
   return at;
 }
 
-/** 手指有多快，像素每毫秒：只看最近一小会儿，停一下再松手就是 0。 */
-function speed() {
-  let [at, time, v] = [0, undefined, 0];
+/** 手指移开这么多才算拖。只有这一段不跟着动，多走的马上跟上：手机忙时一整下快甩可能只送来一个事件，全扣掉就等于没动。 */
+const SLIP = 8;
+
+/** 手指有多快，像素每毫秒：只看最近一小会儿，停一下再松手就是 0。`time`：什么时候按下的。 */
+function speed(time) {
+  let [at, v] = [0, 0];
   const fade = (ms) => Math.exp(-ms / 30);
   return {
     move(to, now) {
       if (now > time) v += ((to - at) / (now - time) - v) * (1 - fade(now - time));
       [at, time] = [to, now];
     },
-    at: (now) => (time === undefined ? 0 : v * fade(Math.max(0, now - time - 16))),
+    at: (now) => v * fade(Math.max(0, now - time - 16)),
   };
 }
 
@@ -71,26 +74,32 @@ function speed() {
 export function pull(box, which, close) {
   let hand;
   box.addEventListener("touchstart", (e) => {
+    // 拖着时又放下一根手指：照旧跟着第一根
+    if (e.touches.length > 1 && hand?.held) return;
     hand = undefined;
     const on = small() && e.touches.length === 1 && which(e.target);
     if (!on || e.target.closest("textarea, select, input:not([type=checkbox], [type=radio])")) return;
     for (let x = e.target; x && x !== on.parentElement; x = x.parentElement) if (x.scrollTop > 0) return;
-    hand = { on, x: e.touches[0].clientX, y: e.touches[0].clientY, speed: speed(), from: 0, down: 0, held: false };
+    hand = { on, x: e.touches[0].clientX, y: e.touches[0].clientY, speed: speed(e.timeStamp), from: 0, down: 0, held: false };
   }, { passive: true });
   box.addEventListener("touchmove", (e) => {
     if (!hand) return;
     const down = e.touches[0].clientY - hand.y;
     const aside = Math.abs(e.touches[0].clientX - hand.x);
-    if (!hand.held && (e.touches.length > 1 || down < -4 || aside > Math.max(8, down))) {
+    if (!hand.held && (e.touches.length > 1 || down < -4 || aside > Math.max(SLIP, down))) {
       hand = undefined;
       return;
     }
     if (down > 0 && e.cancelable) e.preventDefault();
     hand.speed.move(down, e.timeStamp);
-    if (!hand.held && down < 8) return;
-    // 从它现在的地方接着走，认出是拖以前走的那几个像素不算，不会跳一下
-    if (!hand.held) hand.from = grab(hand.on) - down;
-    hand.held = true;
+    if (!hand.held && down < SLIP) return;
+    if (!hand.held) {
+      // 从它现在的地方接着走，不会跳一下
+      hand.from = grab(hand.on) - SLIP;
+      // 拖着时自己是一层，不每一帧连着后面的页面重画一遍；放下就没有了
+      hand.on.style.willChange = "transform";
+      hand.held = true;
+    }
     hand.down = Math.max(0, hand.from + down);
     hand.on.style.transform = `translateY(${hand.down}px)`;
   }, { passive: false });
@@ -113,25 +122,28 @@ export function flick(box, close) {
   let slid = false;
   box.addEventListener("dragstart", (e) => e.preventDefault());
   box.addEventListener("pointerdown", (e) => {
+    if (!e.isPrimary) return;
     slid = false;
-    hand = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY, speed: speed(), held: false, by: 0 } : undefined;
+    hand = e.button === 0 ? { x: e.clientX, y: e.clientY, speed: speed(e.timeStamp), held: false, by: 0 } : undefined;
   });
   box.addEventListener("pointermove", (e) => {
-    if (!hand) return;
+    if (!hand || !e.isPrimary) return;
     const x = e.clientX - hand.x;
     const y = Math.max(0, e.clientY - hand.y);
     if (!hand.held) {
-      if (Math.max(Math.abs(x), y) < 8) return;
+      if (Math.max(Math.abs(x), y) < SLIP) return;
       hand.held = slid = true;
       hand.aside = Math.abs(x) >= y;
-      hand.from = hand.aside ? x : y;
+      hand.from = hand.aside ? Math.sign(x) * SLIP : SLIP;
       box.setPointerCapture(e.pointerId);
     }
-    hand.by = (hand.aside ? x : y) - hand.from;
-    hand.speed.move(hand.by, e.timeStamp);
+    const far = hand.aside ? x : y;
+    hand.by = far - hand.from;
+    hand.speed.move(far, e.timeStamp);
     box.style.transform = hand.aside ? `translateX(${hand.by}px)` : `translateY(${Math.max(0, hand.by)}px)`;
   });
   const end = async (e) => {
+    if (!e.isPrimary) return;
     const h = hand;
     hand = undefined;
     if (!h?.held) return;
@@ -298,9 +310,10 @@ export function slide(box, row, settle) {
   let hand;
   const offset = (line) => new DOMMatrix(getComputedStyle(line).transform).m41;
   box.addEventListener("touchstart", (e) => {
+    if (e.touches.length > 1 && hand?.held) return;
     const on = e.touches.length === 1 && row(e.target);
     const line = on && on.querySelector(".ui-line");
-    hand = on ? { on, line, wide: line.querySelector(".ui-swipe").offsetWidth, x: e.touches[0].clientX, y: e.touches[0].clientY, speed: speed(), from: offset(line), to: 0, held: false } : undefined;
+    hand = on ? { on, line, wide: line.querySelector(".ui-swipe").offsetWidth, x: e.touches[0].clientX, y: e.touches[0].clientY, speed: speed(e.timeStamp), from: offset(line), to: 0, held: false } : undefined;
   }, { passive: true });
   box.addEventListener("touchmove", (e) => {
     // 按久了，变成挪动这一行
@@ -313,8 +326,9 @@ export function slide(box, row, settle) {
       return;
     }
     hand.speed.move(by, e.timeStamp);
+    // 比往下拖的多一点，斜着滚动时不会滑开
     if (!hand.held && Math.abs(by) < 10) return;
-    if (!hand.held) hand.from -= by;
+    if (!hand.held) hand.from -= Math.sign(by) * 10;
     hand.held = true;
     hand.to = Math.min(0, Math.max(-hand.wide - 12, hand.from + by));
     hand.line.style.transition = "none";

@@ -2139,10 +2139,14 @@ async function phoneMoves() {
       await sleep(40);
     }
     await sleep(200);
+    assert.equal(await layer(), "transform", "拖着时自己是一层，不每一帧连着后面的重画");
     await p.touchscreen.touchEnd();
   };
+  const layer = () => p.$eval("dialog[open]", (e) => getComputedStyle(e).willChange);
+  assert.equal(await layer(), "auto");
   await drag(20);
   await until("弹回原处", async () => (await box()).top === top);
+  await until("放下就不占着一层", async () => (await layer()) === "auto");
   assert.equal(await say(), "等着");
   await drag(bottom - top - 5);
   await until("拖下去就是取消", async () => (await say()) === false);
@@ -2162,6 +2166,37 @@ async function phoneMoves() {
   assert.equal(Math.round((await box()).bottom), 500);
   await p.touchscreen.tap(195, 20);
   await at("点外面就关", () => !document.querySelector(".ui-sheet"));
+  // 手机忙时，一整下快甩只送来一个事件：走过的、有多快都不能丢
+  await p.evaluate(async () => {
+    const { flick, pull, slide } = await import("/touch.js");
+    const [box, line, swipe] = ["", "ui-line", "ui-swipe"].map((className) => Object.assign(document.createElement("div"), { className }));
+    swipe.style.width = "80px";
+    line.append(swipe);
+    box.append(line);
+    document.body.append(box);
+    box.setPointerCapture = () => {}; // 假的手指没有编号
+    window.swift = [];
+    pull(box, () => box, () => window.swift.push("收走"));
+    slide(box, () => box, (_, width) => window.swift.push(width > 0 ? "滑开" : "合上"));
+    flick(box, () => window.swift.push("划掉"));
+    /** 每一步：做什么、第几毫秒、走了多远、屏幕上几根手指。 */
+    const act = (kind, ...steps) => {
+      for (const [type, timeStamp, x, y, fingers = 1] of steps) {
+        const e = new Event(kind + type, { bubbles: true, cancelable: true });
+        const at = { clientX: 100 + x, clientY: 100 + y };
+        const own = { timeStamp, touches: Array(fingers).fill(at), isPrimary: true, button: 0, ...at };
+        for (const [k, value] of Object.entries(own)) Object.defineProperty(e, k, { value });
+        line.dispatchEvent(e);
+      }
+    };
+    act("touch", ["start", 1000, 0, 0], ["move", 1060, 0, 60], ["end", 1065, 0, 60, 0]);
+    act("touch", ["start", 2000, 0, 0], ["move", 2060, -60, 0], ["end", 2065, -60, 0, 0]);
+    // 拖着时又放下一根手指：照旧跟着第一根，不停在半路
+    act("touch", ["start", 3000, 0, 0], ["move", 3060, 0, 60], ["start", 3070, 0, 60, 2], ["move", 3080, 0, 80, 2], ["end", 3085, 0, 80, 1]);
+    act("pointer", ["down", 4000, 0, 0], ["move", 4060, 60, 0], ["up", 4065, 60, 0]);
+  });
+  await until("一下快甩也算", () => p.evaluate(() => window.swift.length === 4));
+  assert.deepEqual(await p.evaluate(() => window.swift), ["收走", "滑开", "收走", "划掉"]);
   await p.close();
 }
 
