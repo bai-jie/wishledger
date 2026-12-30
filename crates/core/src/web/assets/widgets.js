@@ -947,11 +947,15 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     // 填一两样就能交的画成一行；日期、类别这些附在下面，不改也行
     const quick = !inSheet && !lead.hint && (lead.kind === "text" || (lead.kind === "number" && rest.length > 0 && lead.max === undefined))
       && rest.length <= EXTRAS && rest.every(brisk);
+    // 每一项都要填，就在上面说一次，不一项项标；开关总有个值，不算
+    const asked = fields.filter((f) => f.kind !== "toggle");
+    const every = !quick && asked.length > 1 && asked.every((f) => f.required);
     return note(el("form", { class: `ui-form ${quick ? "quick" : ""} ${quick && rest.length > 0 ? "with" : ""}`, onsubmit: submit },
+      every && note(h("p", { class: "hint" }, "每一项都要填"), { key: "every" }),
       fields.map((f) => (quick && f !== lead ? extra : field)(f, `${key}/${f.name}`, valueOf(f), (x, draw) => {
         typed.set(f.name, x);
         if (draw) again();
-      }, quick, { files, first: f === fields.find((x) => x.kind === "file") })),
+      }, quick, { every, files, first: f === fields.find((x) => x.kind === "file") })),
       note(place(h("button", { type: "submit", class: "ui-press primary", disabled: off(key) }, h("span", {}, v.submit)), at, v.action, v.submit), { spot: key })), { key });
   }
 
@@ -969,8 +973,8 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       value && !f.required && el("button", { type: "button", class: "ui-more", disabled: off_, "aria-label": `不填${f.label}`, onclick: () => { set("", true); find(root, spot)?.focus(); } }, icon("close"))), { key: f.name });
   }
 
-  function field(f, spot, value, set, quick, picks) {
-    const label = h("span", { class: "label" }, f.label, f.required && !quick && h("span", { class: "required" }, "（必填）"));
+  function field(f, spot, value, set, quick, said) {
+    const label = h("span", { class: "label" }, f.label, f.required && !quick && !said?.every && h("span", { class: "required" }, "（必填）"));
     const hint = f.hint && h("span", { class: "hint" }, f.hint);
     // 字段名由应用起，会盖住表单自己的方法和属性（有个字段叫 remove，form.remove 就成了那个输入框）：加上前缀
     const props = { name: `field-${f.name}`, required: f.required, autocomplete: "off", disabled: !act || !enabled() };
@@ -981,7 +985,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     if (f.kind === "toggle") {
       return wrap(note(el("input", { ...props, required: false, type: "checkbox", role: "switch", checked: value === "true", onchange: (e) => set(String(e.currentTarget.checked)) }), { spot }), "toggle");
     }
-    if (f.kind === "file") return note(h("div", { class: "ui-field" }, label, fileInput(f, props, spot, value, set, picks, hint)), { key: f.name });
+    if (f.kind === "file") return note(h("div", { class: "ui-field" }, label, fileInput(f, props, spot, value, set, said, hint)), { key: f.name });
     if (f.kind === "multi" || (f.kind === "select" && (pictured || (flat && f.required)))) {
       const multi = f.kind === "multi";
       const chosen = value.split("\n");
