@@ -309,6 +309,50 @@
    ]
   },
   {
+   "id": "move-beside",
+   "title": "从“我的”划回“应用”：平级，原地换",
+   "page": "#/apps",
+   "steps": [
+    {
+     "wait": 900
+    },
+    {
+     "go": "#/me"
+    },
+    {
+     "wait": 900
+    },
+    {
+     "gesture": "go"
+    },
+    {
+     "wait": 700
+    }
+   ]
+  },
+  {
+   "id": "move-beside-cancel",
+   "title": "从“我的”划一半放回去",
+   "page": "#/apps",
+   "steps": [
+    {
+     "wait": 900
+    },
+    {
+     "go": "#/me"
+    },
+    {
+     "wait": 900
+    },
+    {
+     "gesture": "cancel"
+    },
+    {
+     "wait": 700
+    }
+   ]
+  },
+  {
    "id": "move-approvals",
    "title": "待批准也一样",
    "page": "#/me",

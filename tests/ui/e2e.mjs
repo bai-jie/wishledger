@@ -2137,6 +2137,58 @@ async function phoneBack() {
   await on(APPS, "#/open/expense");
   await until("颜色回来了", lights);
   await back(APPS);
+  // 四个第一页平级：从许愿、动态、“我的”拖回“应用”，内容原地换，底栏和光都不动；系统的返回键和点底栏一样
+  const beside = () => p.evaluate(() => {
+    const of = (q) => { const e = document.querySelector(q); return e && getComputedStyle(e); };
+    const { x, y, width, height } = document.querySelector("#nav .nav-main").getBoundingClientRect();
+    return {
+      still: JSON.stringify([x, y, width, height, of("#nav").opacity, of("#nav .nav-main").visibility, document.querySelector("#nav [aria-current]").getAttribute("href"),
+        [...document.querySelectorAll("body > #light, body > #light i")].map((e) => [getComputedStyle(e).transform, getComputedStyle(e).opacity]), document.documentElement.dataset.go]),
+      main: [Number(of("#main").opacity), new DOMMatrix(of("#main").transform).a], behind: of("#behind") && [Number(of("#behind").opacity), new DOMMatrix(of("#behind").transform).a],
+    };
+  });
+  const near = (a, b, what) => a.forEach((x, i) => assert.ok(Math.abs(x - b[i]) < 0.01, `${what}：${a}，应该是 ${b}`));
+  for (const name of ["wish", "timeline", "me"]) {
+    await tap(name);
+    await on(APPS, `#/${name}`);
+    await p.evaluate(() => window.scrollTo(0, 60));
+    let was;
+    await until("光停下了", async () => was === (was = (await beside()).still) || void await sleep(500));
+    const y = await p.evaluate(() => scrollY);
+    await says({ back: "start", left: true });
+    for (const [progress, main, behind] of [[0.175, [0.5, 0.9825], [0, 1.0825]], [0.35, [0, 0.965], [0, 1.065]], [0.675, [0, 0.9325], [0.5, 1.0325]]]) {
+      await says({ back: "move", progress, left: true });
+      const now = await until("跟着手指", async () => { const s = await beside(); return s.behind && Math.abs(s.main[1] - main[1]) < 0.001 && s; });
+      near(now.main, main, `${name} 拖到 ${progress}`);
+      near(now.behind, behind, `“应用”拖到 ${progress}`);
+      assert.equal(now.still, was, `${name}：底栏和光不动`);
+    }
+    await says({ back: "cancel" });
+    await on(APPS, `#/${name}`);
+    const now = await beside();
+    assert.deepEqual([now.still, now.main, now.behind, await p.evaluate(() => scrollY)], [was, [1, 1], null, y], `${name}：放回去`);
+    // 一下子甩过去，中间也看得到换
+    await p.evaluate(() => {
+      window.passed = new Set();
+      (function frame() {
+        const e = document.querySelector("#behind");
+        if (e) window.passed.add(getComputedStyle(e).opacity);
+        window.passing = requestAnimationFrame(frame);
+      })();
+    });
+    await says({ back: "start", left: true });
+    await says({ back: "move", progress: 0.05, left: true });
+    await says({ back: "go" });
+    await on(APPS);
+    const passed = await p.evaluate(() => { cancelAnimationFrame(window.passing); return [...window.passed].map(Number); });
+    assert.ok(passed.some((x) => x > 0.05 && x < 0.95), `甩过去时淡入：${passed}`);
+    assert.equal(JSON.parse((await beside()).still)[6], APPS);
+  }
+  await tap("me");
+  await on(APPS, ME);
+  await p.evaluate(() => { window.went = []; new MutationObserver(() => window.went.push(document.documentElement.dataset.go)).observe(document.documentElement, { attributes: true, attributeFilter: ["data-go"] }); });
+  await back(APPS);
+  assert.equal(await p.evaluate(() => window.went[0]), "side");
   // 点了通知：回它的上一层
   await tap("timeline");
   await on(APPS, "#/timeline");

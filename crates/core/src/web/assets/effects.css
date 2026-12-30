@@ -191,6 +191,8 @@ body.offline #light { opacity: 0 !important; }
 /* 返回手势：被拖走的是当前页的一张画，页面上放的是上一页 */
 #behind { position: fixed; inset: 0; z-index: -1; overflow: hidden; }
 #main.held { opacity: 0; pointer-events: none; }
+/* 四个第一页之间：原地换内容，各自绕屏幕中间缩放 */
+#main.beside { transform-origin: 50% var(--middle); }
 
 /* 从底部升起、退下去 */
 @media (max-width: 760px) and (prefers-reduced-motion: no-preference) {

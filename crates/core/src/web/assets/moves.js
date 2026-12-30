@@ -102,13 +102,14 @@ function wayTo(to) {
   return way;
 }
 
-/** 手机上：从现在这页到 `to`，新的一条路和往哪边动。 */
-function step(to, tab, link) {
+/** 手机上：从现在这页到 `to`，新的一条路和往哪边动；`up`：退回到路上已有的一页。 */
+function step(to, tab, link, was) {
   const known = trail.lastIndexOf(to);
   // 收到的文件都是外面交来的
   if (direct || to === "#/received") return { how: "forward", way: wayTo(to) };
   if (link === "side") return { how: "side", way: wayTo(to) };
-  if (known >= 0) return { how: "back", way: trail.slice(0, known + 1) };
+  // 底栏四页平级，回“应用”也是到旁边的一页
+  if (known >= 0) return { how: tab && was.tab ? "side" : "back", way: trail.slice(0, known + 1), up: true };
   if (replacing) return { how: "forward", way: [...trail.slice(0, -1), to] };
   if (tab) return { how: link ?? "side", way: wayTo(to) };
   // 往上走，去的却不是来的那页：现在这页也不要了
@@ -161,10 +162,10 @@ function walk(was, link, state, done) {
     at = trail.length - 1;
     return settle({ how: "none" });
   }
-  const { how, way } = to === trail[at] ? { how: "none", way: trail } : step(to, page.tab, link);
+  const { how, way, up } = to === trail[at] ? { how: "none", way: trail } : step(to, page.tab, link, was);
   const same = (n) => trail[n] === way[n];
   // 退回来时才放出原来的样子；别的多半是刚做成了什么，那时的已经不对了
-  const kept = how === "back" && (hand || link === "back" || returning) ? left.get(way.length - 1) : undefined;
+  const kept = up && (hand || link === "back" || returning) ? left.get(way.length - 1) : undefined;
   if (how !== "none") keep(was, done);
   for (const n of [...left.keys()]) if (n >= way.length - 1 || !same(n)) left.delete(n);
   trail = way;
@@ -232,6 +233,13 @@ export function drop() {
     mine.sheet.style.transform = "";
     return;
   }
+  if (mine.beside) {
+    mine.behind.remove();
+    main.classList.remove("beside");
+    main.style.removeProperty("--middle");
+    for (const a of mine.moving) a.cancel();
+    return;
+  }
   if (mine.behind) {
     mine.behind.remove();
     main.classList.remove("held");
@@ -250,6 +258,7 @@ export function drop() {
  * 颜色、光、圆角、字号、深浅都是它自己的，没有留样子的就只有它的底色和光。
  */
 function hold() {
+  if (page.tab) return aside();
   if (!document.startViewTransition) return;
   const to = trail[at - 1];
   const kept = left.get(at - 1);
@@ -259,11 +268,7 @@ function hold() {
   turn(true);
   mine.turning = document.startViewTransition(() => {
     if (hand !== mine) return;
-    const inner = h("div", {}, kept?.nodes ?? []);
-    inner.style.transform = `translateY(${-(kept?.y ?? 0)}px)`;
-    mine.behind = h("div", { id: "behind", "aria-hidden": "true" }, inner);
-    mine.behind.inert = true;
-    main.before(mine.behind);
+    mine.behind = lay(kept);
     main.classList.add("held");
     wear(to, kept?.color);
     root.toggleAttribute("data-scrolled", kept?.y > 2);
@@ -275,6 +280,41 @@ function hold() {
     if (hand === mine && !mine.out) drop();
   });
 }
+/** 在这一页后面放上离开时留下的样子。 */
+function lay(kept) {
+  const inner = h("div", {}, kept?.nodes ?? []);
+  inner.style.transform = `translateY(${-(kept?.y ?? 0)}px)`;
+  const behind = h("div", { id: "behind", "aria-hidden": "true" }, inner);
+  behind.inert = true;
+  main.before(behind);
+  return behind;
+}
+
+/** 从许愿、动态、“我的”回“应用”，它们平级：不是盖在上面的一层，所以原地换内容，光和底栏都不动。 */
+function aside() {
+  const middle = window.scrollY + innerHeight / 2;
+  const mine = { p: 0, beside: true, behind: lay(left.get(at - 1)) };
+  hand = mine;
+  main.classList.add("beside");
+  main.style.setProperty("--middle", `${middle}px`);
+  // 这一页到 35% 时淡完，“应用”从那里开始淡入（安卓的 Full screen surfaces）
+  mine.moving = [
+    main.animate([{ opacity: 1, transform: "none" }, { opacity: 0, offset: 0.35 }, { opacity: 0, transform: "scale(.9)" }], { duration: 1000, fill: "both" }),
+    mine.behind.animate([{ opacity: 0, transform: "scale(1.1)" }, { opacity: 0, offset: 0.35 }, { opacity: 1, transform: "none" }], { duration: 1000, fill: "both" }),
+  ];
+  for (const a of mine.moving) a.pause();
+}
+/** 从拖到的地方放到头（`to` 是 1）或放回去（0），`ms` 毫秒。 */
+function finish(mine, to, ms) {
+  // 已经在头上了：再放会从另一头重来
+  if (mine.p === to) return Promise.resolve();
+  for (const a of mine.moving) {
+    a.playbackRate = (to - mine.p) * 1000 / ms;
+    a.play();
+  }
+  return Promise.all(mine.moving.map((a) => a.finished)).catch(() => {});
+}
+
 /** 被拖走的那张画，拖到 `p` 时在哪里。 */
 const pulled = (p) => `translateX(${p * innerWidth * 0.08}px) scale(${1 - p * 0.1})`;
 function picture(mine, frames, options) {
@@ -299,8 +339,14 @@ const did = {
   },
   move({ progress }) {
     if (!hand || hand.out) return;
+    const raw = Math.min(1, Math.max(0, Number(progress) || 0));
+    if (hand.beside) {
+      hand.p = raw;
+      for (const a of hand.moving) a.currentTime = raw * 1000;
+      return;
+    }
     // 先快后慢
-    const p = 1 - (1 - Math.min(1, Math.max(0, Number(progress) || 0))) ** 2.5;
+    const p = 1 - (1 - raw) ** 2.5;
     hand.p = p;
     if (hand.sheet) hand.sheet.style.transform = `translateY(${p * 56}px)`;
     else if (hand.pull) follow(hand);
@@ -309,6 +355,7 @@ const did = {
     const mine = hand;
     if (!mine || mine.out) return;
     if (mine.sheet) await glide(mine.sheet, "none", 160);
+    else if (mine.beside) await finish(mine, 0, 160);
     else if (mine.pull) await picture(mine, [{ transform: pulled(mine.p) }, { transform: "none" }], { ...sheet, duration: 160 }).finished.catch(() => {});
     if (hand === mine && !mine.out) drop();
   },
@@ -327,7 +374,11 @@ const did = {
     }
     const mine = hand;
     if (!mine || mine.p === 0) drop();
-    else {
+    else if (mine.beside) {
+      // 甩得再快也看得到换过去
+      mine.out = finish(mine, 1, Math.max(200, sheet.duration * (1 - mine.p)));
+      setTimeout(() => hand === mine && drop(), 3000);
+    } else {
       // 接着做完，和点左上角的返回（effects.css 的 go-out）一样。甩得快时，画可能还没准备好
       const away = () => picture(mine, [{ transform: pulled(mine.p) }, { transform: "translateX(100%) scale(.9)" }], sheet).finished;
       mine.out = mine.turning.ready.then(() => Promise.race([away(), mine.turning.finished])).catch(() => {});
