@@ -3126,17 +3126,34 @@ async function canvases() {
   // 球还在飞就离开，那时的分数也记下了，回来能接着玩
   const kept = async () => JSON.parse(await cli("--json", "data", "show", "breakout", "run")).data;
   const before = JSON.stringify(await kept());
+  // 没碰到砖就没有要记的。机器忙时画得慢，球也跟着慢，所以看画出来的分数，不按时间等
+  await page.evaluate(() => {
+    const was = CanvasRenderingContext2D.prototype.fillText;
+    window.wrote = [];
+    CanvasRenderingContext2D.prototype.fillText = function (...a) { window.wrote.push(a[0]); return was.apply(this, a); };
+  });
   await tap("发球");
-  await sleep(1300);
+  const hits = (was) => until("碰到砖了", () => page.evaluate((s) => window.wrote.some((t) => Number(t) > s), was), 30000);
+  await hits(JSON.parse(JSON.parse(before).text).score);
   assert.ok(await spot("正在玩"));
   await go("#/apps");
   await until("离开时记下了", async () => JSON.stringify(await kept()) !== before);
+  // 机器忙时，“看不见了”和“又看得见了”会一起来，照后来的算，不能停住不动
+  await page.evaluate(() => {
+    window.IntersectionObserver = class extends IntersectionObserver {
+      constructor(f, o) { super((all, me) => f([...all.map((e) => ({ target: e.target, isIntersecting: false, intersectionRatio: 0 })), ...all], me), o); }
+    };
+  });
   await go("#/open/breakout");
   await painted();
   await until("能接着玩", () => spot("接着玩"));
   await shot("画布-打砖块-接着玩", { only: ["", "-手机"] });
   await tap("接着玩");
   await until("接着上次的", () => spot("发球"));
+  const again = JSON.parse((await kept()).text).score;
+  await page.evaluate(() => { window.wrote = []; });
+  await tap("发球");
+  await hits(again);
 
   await host.stuck();
   await enable(page, "stuck");
