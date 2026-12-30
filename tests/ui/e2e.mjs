@@ -1886,9 +1886,10 @@ async function onTerms(got) {
     return null;
   });
   assert.equal((await got()).length, 6, "没批准不能发");
-  await until("可以点了", () => card.$eval(".reject", (e) => !e.disabled));
-  await (await card.$(".reject")).click();
-  await until("拒绝了", () => card.evaluate((e) => e.innerText.includes("你拒绝了")));
+  // 批准这一次，不拒绝：失败了会占掉首页“要你处理的”一行，后面要看那里
+  await until("可以点了", () => card.$eval(".approve", (e) => !e.disabled));
+  await (await card.$(".approve")).click();
+  await until("批准的这一次发了", async () => (await got()).length === 7);
 
   // 只改次数，期限不变；改成一直，就没有期限了
   const rule = async () => JSON.parse(await cli("--json", "rules")).data.find((r) => r.app === "webhook");
