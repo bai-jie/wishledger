@@ -191,7 +191,8 @@ return { type: "column", children: [{ type: "chat", messages: says, action: { na
 - `content` 仍然放外来的资料（文件、网页里的文字）；`messages` 里只放用户说的和它答过的。写了 `messages` 就不能写 `schema` 和 `images`；还要取出几项时，答完再另问一次。
 - 用户点了停止时 `stopped` 是 true，`text` 只是前半截：照样存下就返回，后面不要再做别的，除了保存都会被拒绝。
 - 给一个“重新开始”的按钮，放在 `chat` 前面，不要直接删掉以前说的：换一个开头存新的，如 `say/第几次/毫秒数`。
-- 例子里说一句就是 `act` 写 `say`、`values` 写 `{"text": "…"}`，`requests` 里 `llm.ask` 的 `args` 写 `use` 和 `messages`（以前说的先放进 `data`），`reply` 写 `{"ok": {"text": "…"}}`。
+- 例子里说一句就是 `act` 写 `say`、`values` 写 `{"text": "…"}`，`requests` 里 `llm.ask` 的 `args` 写 `use` 和 `messages`（以前说的先放进 `data`），`reply` 写 `{"ok": {"text": "…"}}`。空的话发不出去，不要写说空话的一步。
+- 要它先开口的（面试、讲故事），放一个“开始”按钮，`act` 里用一句你写的 `{ role: "user", text: "开始吧" }` 去问，只把回答存下；`messages` 不能是空的。
 
 ## 读文件
 
